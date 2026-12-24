@@ -118,6 +118,16 @@ describe('registerTurnStartedConsumer', () => {
     });
   });
 
+  it('says which start of the Turn it is, when the event does (legacy 1180)', async () => {
+    const dispatcher = createFakeDispatcher();
+    const { runtime, started } = fakeRuntime();
+    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running, notRolling);
+
+    await dispatcher.emit('outbox-1', { ...EVENT, startAttempt: 2 });
+
+    expect(started[0]).toMatchObject({ turnId: EVENT.turnId, startAttempt: 2 });
+  });
+
   it('passes the event to resolvePrompt so a real resolver can look up its chatMessageId', async () => {
     const dispatcher = createFakeDispatcher();
     const { runtime, started } = fakeRuntime();

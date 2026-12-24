@@ -12,8 +12,8 @@
  */
 import type {
   AgentHostPromptImage,
-  EvaluationStartRefusal,
   TurnModelRefusal,
+  TurnNotStartedReason,
 } from '@nexttime/shared';
 
 export interface StartTurnInput {
@@ -33,6 +33,8 @@ export interface StartTurnInput {
   /** C-005 AT3: the images the message gives the model with the prompt (its attachment list names
    *  them `image 1`, `image 2`, … in this order); absent when it gives none. */
   readonly images?: readonly AgentHostPromptImage[];
+  /** Legacy 1180: which start of the Turn this is (`TurnStarted.startAttempt`); absent: the first. */
+  readonly startAttempt?: number;
 }
 
 /** `status` values a Turn can end in — same three design doc §5.5 uses for Activity/Turn
@@ -85,16 +87,23 @@ export type AgentRuntimeEventFields =
   | {
       readonly type: 'turnEnded';
       readonly status: TurnEndStatus;
-      /** Legacy 515: the evaluation seal kept the Turn from starting, and why — the chat is told
-       *  (`system.turn_not_started`). Absent for any other end, a seal check that could not run
-       *  included (nothing was found to say). */
-      readonly notStarted?: EvaluationStartRefusal;
+      /** Legacy 515, 1180: the agent never got the message, and why — the chat is told
+       *  (`system.turn_not_started`). Absent for any other end. */
+      readonly notStarted?: TurnNotStartedReason;
       /** Legacy 168 / 1066: the Turn's last model call was refused or ended in another error, and
        *  which kind (agent-host reads it from pi's record of the call; legacy 901: not checked
        *  against llm-proxy's records) — a `completed` Turn then ends `failed`, and the chat is told
        *  (`system.agent_reconnecting` for `unbound_source`, `system.model_call_failed` for the
        *  rest). Absent for any other end. */
       readonly modelRefusal?: TurnModelRefusal;
+    }
+  /** Legacy 1180: the agent is still on another Turn — one the kernel had already ended — and did
+   *  not take this one's message. Not an end: the Turn goes back to the queue and is started again
+   *  (application/chat/turn-queue.ts `requeueTurn`). */
+  | {
+      readonly type: 'agentBusy';
+      /** The start that was refused (`StartTurnInput.startAttempt`): a later one is left alone. */
+      readonly startAttempt: number;
     };
 
 /**
@@ -104,7 +113,8 @@ export type AgentRuntimeEventFields =
  * (§9.4 "chat.stream 永不持久化"); from the two tool events the sink also stores one redacted,
  * size-capped `role='tool'` record per call (application/chat/tool-call-record.ts). `message` is a
  * persisted chat_message (role `assistant` or `tool`); `turnEnded` is exactly one per Turn,
- * however it ends (natural completion, `stopTurn`, or a runtime failure).
+ * however it ends (natural completion, `stopTurn`, or a runtime failure). `agentBusy` instead of
+ * it, and before anything else, hands the Turn back unstarted.
  */
 export type AgentRuntimeEvent = AgentRuntimeEventBase & AgentRuntimeEventFields;
 
@@ -165,4 +175,17 @@ export interface AgentRuntime {
    * method existed.
    */
   ownsTurnEnd?(turnId: string): boolean;
+  /**
+   * Whether a Turn handed over now can start at all — legacy 1180: a queued Turn is not taken out of
+   * the queue while it cannot (application/chat/turn-queue.ts), so that a restart of agent-host does
+   * not end the queue one failure after another. Optional: a runtime without it (a test double, the
+   * fake runtime) always can.
+   */
+  ready?(): boolean;
+  /**
+   * Calls `listener` whenever the runtime becomes able to start Turns — legacy 1180: agent-host
+   * connected, so what waited in the queue for it need not wait for the next sweep. Optional, like
+   * `ready`.
+   */
+  onReady?(listener: () => void): void;
 }

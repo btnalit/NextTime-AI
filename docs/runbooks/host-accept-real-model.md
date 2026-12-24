@@ -59,8 +59,8 @@ stdout/stderr，长 token 已脱敏）为 `DIAG` 行后直接失败，一个场�
 路径的目标场景用它），发布后由 `real-ledger-withheld` 证明这扇门已发布的只有 `stock.get`。所以入口智能体在
 `api_observe` 里看到的工具和加账本之前相同，这个场景的成功率可以和以前的运行直接比。
 
-`accept_s2.sh --real … --extended` 再加六个场景（`deny` / `memory` / `stop` / `docker_observe` /
-`worker_egress` / `concurrent`，见 §4），每个同样跑 `--runs` 次，花费约为不加时的三倍。另外每次
+`accept_s2.sh --real … --extended` 再加七个场景（`deny` / `memory` / `stop` / `docker_observe` /
+`worker_egress` / `concurrent` / `same_person`，见 §4），每个同样跑 `--runs` 次，花费约为不加时的三倍。另外每次
 `--real` 都会在所有场景之后检查没有 `pi.dev` 及其子域的出网（`real-no-pi-egress`）：本工作区所有 Activity 的
 `metadata.egress`，以及 egress-proxy 自己的日志（归属不到 Turn 的观测会被丢弃，日志里仍在）。带 `--extended` 时
 `worker_egress` 至少成功一次是正向对照——证明出网记录链路本身在工作，否则这一步直接失败。
@@ -105,7 +105,8 @@ dependency` 判定脚本本身失败的条件（§5）；`1 ≤ k < 8` 不会让
 | `stop`（accept_s2.sh `--extended`，`real_stop_run`） | 长文请求发出 5 秒后 `stop_agent` → 该 Turn 结束 → 同一 Chat 再发一句 | `stop_agent` 返回 `stopped=true`、被停的 Turn（`activities` 行）终态 `interrupted`、下一轮 `completed` 且回复含本次随机标记 |
 | `docker_observe`（accept_s2.sh `--extended`，`real_docker_observe_run`） | 问 fixture 容器的完整镜像引用（含 digest）和运行状态，要求入口 agent 自己观察、不派 Worker。只问 docker 门观察结果里有的字段：门只返回 id / name / image / state / status / labels，不含容器命令 | Turn `completed`、回复含 `3.20`、且说明容器在运行（`running` / `运行中` / `正在运行`；先排除 `not running` / `未运行` / `已停止` / `exited` 这类否定说法，光有「运行」二字不算，因为问题里就有）（digest 只报告、不判定）、本次 docker 门上**有** `observe_operation` 审计（`payload.params.gatekeeperId`）、没有任何 ActionRequest、`tasks` 行数不变——fixture 是常见默认值，只看回复可以靠猜 |
 | `worker_egress`（accept_s2.sh `--extended`，`real_worker_egress_run`） | Worker 不经任何门，在自己的 shell 里经 egress-proxy curl `https://example.com`，把页面标题写进结果 | Task `completed`、`tasks.result` 含 `Example Domain`、该 WorkerRun 的 Activity `metadata.egress` 有 `example.com` |
-| `concurrent`（accept_s2.sh `--extended`，`real_concurrent_run`） | alice 和 bob 同时各开一个 Chat，各要求只回复自己的随机标记 | 两个 Turn 都 `completed` 且时间区间相交（两个 `agent_turn` Activity 的 `[created_at, ended_at]` 重叠、`started_by` 各是 alice / bob——否则只是先后执行）、各自回复含自己的标记；**任何一方回复里出现对方的标记，脚本直接失败**（`real-isolation`：两边都没见过对方的标记，只能是路由串线） |
+| `concurrent`（accept_s2.sh `--extended`，`real_concurrent_run`） | alice 和 bob 同时各开一个 Chat，各要求只回复自己的随机标记 | 两个 Turn 都 `completed` 且时间区间相交（两个 `agent_turn` Activity 的 `[started_at, ended_at]` 重叠、`started_by` 各是 alice / bob——否则只是先后执行）、各自回复含自己的标记；**任何一方回复里出现对方的标记，脚本直接失败**（`real-isolation`：两边都没见过对方的标记，只能是路由串线） |
+| `same_person`（accept_s2.sh `--extended`，`real_same_person_run`，遗留 1180） | alice 同时开三个 Chat，各要求只回复这个 Chat 自己的随机标记。她的入口智能体是一个进程，一次答一条，后发的排队 | 三个 Turn 都 `completed`、各自回复含自己的标记、三个 Turn 的 `[started_at, ended_at]` 两两不相交；RUN 行的 `queued=` 是发送时被告知要等的个数（通常是 2，容器起得慢时可能更少，只报告、不判定）；**回复里出现另一个 Chat 的标记，脚本直接失败**（`real-isolation`）。管理员智能体的同一件事只在 fake 路径跑（`admin-several-chats-*`），那里由 fake-llm 扣住第一条的回答，一定排得上队 |
 | `dependency_chat`（accept_s3.sh，`real_chat_dependency_step`） | "哪个服务依赖哪个" → 入口 agent 自己决定调 `search`/`traverse`（或等价工具）→ 回复读起来像一句依赖关系陈述，并且点名真实存在的那条边（kernel depends_on postgres） | Turn `completed` 且回复文本命中 `depends_on`/"依赖" 且命中 `postgres` |
 
 ## 5. 怎么读输出

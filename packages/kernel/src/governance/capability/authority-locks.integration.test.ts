@@ -46,7 +46,7 @@ const MIGRATION_0043 = path.join(MIGRATIONS_DIR, 'governance', '0043_authority_l
 
 const SCOPE: CapabilityScope = { capabilities: ['search'], resources: {} };
 
-type SessionKind = 'entry' | 'worker_run' | 'mcp_session';
+type SessionKind = 'entry' | 'web' | 'worker_run' | 'mcp_session';
 
 interface Member {
   readonly workspaceId: string;
@@ -706,7 +706,33 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await handleState(at, system.jti)).toBe('valid');
       });
 
-      it.each(['console session', 'API key'] as const)(
+      it('issues for a message while the web session it was sent in is not revoked, expired or not, and refuses after (credential_revoked) — an unknown session, one of another kind too (legacy 1180)', async () => {
+        const at = await member();
+        const sentIn = (sessionId: string): IssuanceBasis => ({
+          kind: 'role',
+          role: at.role,
+          credential: { kind: 'web_session', sessionId },
+        });
+        const web = await openSession(at, 'web');
+        const issued = await issueOnNewSession(at, sentIn(web));
+        expect(await handleState(at, issued.jti)).toBe('valid');
+        await asOwner(at.workspaceId, (client) =>
+          client.query(
+            `update sessions set expires_at = now() - interval '1 minute' where id = $1`,
+            [web],
+          ),
+        );
+        await issueOnNewSession(at, sentIn(web));
+
+        await asPlatform((client) => revokeUserCredentials(client, at.userId));
+        for (const sessionId of [web, randomUUID(), await openSession(at, 'mcp_session')]) {
+          const thrown = await refusal(() => issueOnNewSession(at, sentIn(sessionId)));
+          expect(refusalCode(thrown)).toBe('credential_revoked');
+          expect((thrown as Error).message).not.toContain(sessionId);
+        }
+      });
+
+      it.each(['console session', 'API key', 'message'] as const)(
         'a password reset that comes first makes the issuer wait, and the issuer then refuses its %s (credential_revoked)',
         async (credential) => {
           const at = await member();
@@ -714,7 +740,13 @@ describe.runIf(DATABASE_URL !== undefined)(
           const basis =
             credential === 'console session'
               ? viaConsole(at, await consoleSession(at.userId))
-              : viaApiKey(at);
+              : credential === 'API key'
+                ? viaApiKey(at)
+                : ({
+                    kind: 'role',
+                    role: at.role,
+                    credential: { kind: 'web_session', sessionId: await openSession(at, 'web') },
+                  } as const);
           const revoked = latch();
           const commit = latch();
           const reset = asPlatform(async (client) => {

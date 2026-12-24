@@ -103,6 +103,7 @@ function chatRow(overrides: Partial<ChatWire> = {}): ChatWire {
     archivedAt: null,
     lastActivityAt: NOW,
     hasRunningTurn: false,
+    hasQueuedTurn: false,
     agentKind: 'entry',
     ...overrides,
   };

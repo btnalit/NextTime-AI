@@ -113,8 +113,8 @@ export function createAgentHostMetrics(options: AgentHostMetricsOptions = {}): A
         stop: () => link.stop(),
         isConnected: () => link.isConnected(),
         sendTurnAccepted: (turnId) => link.sendTurnAccepted(turnId),
-        sendTurnRejected: (turnId, reason) => {
-          link.sendTurnRejected(turnId, reason);
+        sendTurnRejected: (turnId, reason, busyTurnId) => {
+          link.sendTurnRejected(turnId, reason, busyTurnId);
           finish(turnId, 'rejected');
         },
         sendRuntimeEvent: (event: AgentRuntimeEventWire) => {

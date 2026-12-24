@@ -187,14 +187,20 @@ test.describe('batch C: an open console page across a kernel restart, an outage 
     await openNewChat(page);
     await expect(page.getByTestId('ws-status')).toHaveAttribute('data-status', 'connected');
 
+    // Typed before the session expires: from then on any background read may be the one that takes
+    // the page to sign-in, and the box goes with it.
+    const draft = `resilience-expired-${Date.now()}`;
+    await page.getByPlaceholder('输入消息…').fill(draft);
+
     await run(EXPIRE_SESSIONS as string, OWNER_LOGIN as string);
 
     // The open socket authenticated before the expiry; the kernel re-checks the session on every
     // call (session-revocation.ts), so this send is refused as unauthorized and the console goes
-    // back to sign-in.
-    const draft = `resilience-expired-${Date.now()}`;
-    await page.getByPlaceholder('输入消息…').fill(draft);
-    await page.getByRole('button', { name: '发送' }).click();
+    // back to sign-in — unless a background read got there first, as in the Skill editor case below.
+    await page
+      .getByRole('button', { name: '发送' })
+      .click({ timeout: 5_000 })
+      .catch(() => undefined);
     await expect(page.getByTestId('login-submit')).toBeVisible({ timeout: 15_000 });
     // Legacy 658: sign-in says why it is back.
     await expect(page.getByText('会话已过期')).toBeVisible();

@@ -5,7 +5,7 @@ import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import { generateKeyPair } from 'jose';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
@@ -677,6 +677,22 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       const address = await app.listen({ port: 0, host: '127.0.0.1' });
       wsUrl = `${address.replace('http://', 'ws://')}/ws`;
+    });
+
+    // One person's agent runs one Turn at a time (legacy 1180): a Turn an earlier case left open
+    // would keep the next one's queued.
+    beforeEach(async () => {
+      await withWorkspace(
+        pool,
+        { workspaceId, principalId: ownerId },
+        (client) =>
+          client.query(
+            `update activities set status = 'interrupted', ended_at = now()
+             where workspace_id = $1 and kind = 'agent_turn' and ended_at is null`,
+            [workspaceId],
+          ),
+        { skipRoleSwitch: true },
+      );
     });
 
     afterAll(async () => {

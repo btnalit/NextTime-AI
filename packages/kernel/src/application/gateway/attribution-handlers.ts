@@ -96,7 +96,7 @@ export function toWireTurnAttribution(record: TurnAttributionRecord) {
     chatId: record.chatId,
     startedBy: record.startedBy,
     status: record.status,
-    startedAt: record.startedAt.toISOString(),
+    startedAt: record.startedAt ? record.startedAt.toISOString() : null,
     endedAt: record.endedAt ? record.endedAt.toISOString() : null,
     procedure: record.procedure ? toWireProcedureClaim(record.procedure) : null,
     outcome: toWireObjectiveOutcome(record.outcome),
@@ -148,7 +148,7 @@ export const recordProcedureFollowedHandler: CapabilityHandler = async (
 ) => {
   const { procedureId, version } = params as { procedureId: string; version: number };
   const principalId = ctx?.principalId || (await currentPrincipalId(client));
-  const turn = await findAttributableTurn(client, { workspaceId, principalId, at: new Date() });
+  const turn = await findAttributableTurn(client, { workspaceId, principalId });
   if (!turn?.wasRunning) throw new NoActiveTurnError('record_procedure_followed', 'a Procedure');
   const claim = await recordProcedureFollowed(client, workspaceId, principalId, turn.id, {
     procedureId,

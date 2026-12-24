@@ -7,7 +7,7 @@ import {
   MODEL_CALL_FAILURE_VALUES,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { entryScope, issueHandle } from '../../governance/capability/index.js';
@@ -209,6 +209,20 @@ describe.runIf(DATABASE_URL !== undefined)(
       // Those rows are no part of this file; see interfaces/ws/server.test.ts for the same reset.
       await pool.query('update outbox set dispatched_at = now() where dispatched_at is null');
     });
+
+    // One person's agent runs one Turn at a time (legacy 1180): a Turn an earlier case left open
+    // would keep the next one's queued.
+    async function endOpenTurns(): Promise<void> {
+      await admin((client) =>
+        client.query(
+          `update activities set status = 'interrupted', ended_at = now()
+           where workspace_id = $1 and kind = 'agent_turn' and ended_at is null`,
+          [workspaceId],
+        ),
+      );
+    }
+
+    beforeEach(endOpenTurns);
 
     afterAll(async () => {
       await pool.end();
@@ -1042,6 +1056,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         await expect(
           dispatchCapability({ pool }, human(), 'send_chat_message', { chatId, text: 'again' }),
         ).resolves.toMatchObject({ turnId: expect.any(String) });
+        await endOpenTurns();
       }
     });
 

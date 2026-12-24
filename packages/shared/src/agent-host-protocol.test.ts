@@ -229,6 +229,7 @@ describe('AgentHostToKernelFrameSchema', () => {
     for (const frame of [
       { type: 'turnAccepted', turnId, seq: 1 },
       { type: 'turnRejected', turnId, reason: 'busy', seq: 2 },
+      { type: 'turnRejected', turnId, reason: 'busy', busyTurnId: randomUUID(), seq: 2 },
       { type: 'runtimeEvent', event: { type: 'textDelta', delta: 'hi', ...correlation() }, seq: 3 },
       { type: 'turnUnknown', turnId, seq: 4 },
       { type: 'turnUnknown', turnId },
