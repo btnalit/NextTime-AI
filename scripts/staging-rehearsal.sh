@@ -741,7 +741,9 @@ if [ "$rollback_drill" -eq 1 ]; then
       if rb_goals=$(rollback_goals_read "$REPO/scripts/lib/rollback-goals-read.mjs" "$LOGS/stack.log"); then
         rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals"
       else
-        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in the kernel's own log, the rest is in $LOGS/stack.log"
+        # Now, not with the logs collected at the end: the restore below starts another container.
+        docker compose logs --no-color --no-log-prefix kernel >"$LOGS/rollback-unread-kernel.log" 2>&1 || true
+        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log"
       fi ;;
     acceptance-failures=*)
       rb_note="rollback-code NOTE $rb_result — $FROM's acceptance fails after its code is back on $TO_TAG's schema; read the orphans line and the failing step above before writing release.md §6 for this release as irreversible" ;;

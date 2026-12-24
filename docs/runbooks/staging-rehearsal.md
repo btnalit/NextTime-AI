@@ -172,7 +172,7 @@ secret 缺任何一个时，真实模型部分在 job 摘要里标 **SKIPPED** �
 先看 `STEP rollback-code orphans …` 那一行（目标版本新加的服务删掉没有；WARNING 的原因在 `stack.log`），再读 `STEP rollback-code | …` 里失败的那一行，
 确认是 `--from` 的代码读不了新 schema，才在 `release.md` §6 表里把这一版写成不可逆、回滚要恢复数据库（#1778 曾因孤儿服务的 compose 警告写错，遗留 1098）。
 `STEP rollback-code NOTE unread goals …` 是另一种：`--from` 的验收过了，但它的内核读不全留下的目标。`HTTP 500` 是计划它整个读不了，`answered without <字段>` 是读得了但丢了那个字段；
-两种多半说明 `--from` 早于这一版的回滚底线，500 的原因在内核日志里。`ok` 那一行列出的字段里没有这一版新写的那个，说明目标版本的验收没有留下它，`ok` 就没有证明到它。
+两种多半说明 `--from` 早于这一版的回滚底线，500 的原因在 `rollback-unread-kernel.log`（恢复数据库会换掉容器，所以当场存下内核日志）。`ok` 那一行列出的字段里没有这一版新写的那个，说明目标版本的验收没有留下它，`ok` 就没有证明到它。
 `degraded` 是 `apply-release.sh` 的结果原样转出：版本已应用并在运行，但某个不致命的步骤没做完（如
 BACKUP_NOW 失败导致 raw-secret-scrub 跳过、scrub 中途失败），该步骤的 `STEP` 行写了要重跑的命令；预演里出现
 它同样算失败。`STEP apply | …` 是 `apply-release.sh` 自己日志里的行。完整日志在 artifact `staging-logs`（保留 7 天）：
