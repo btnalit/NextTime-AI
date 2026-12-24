@@ -26,7 +26,7 @@
 | ④ 接口层一致性校验 | `packages/shared` 的 capability 注册表 → `docs/contracts/{capabilities,events}.json` 快照；`scripts/guards/vocabulary.mjs` 词表守卫 | `pnpm contract:check`、`node scripts/guards/vocabulary.mjs`（先 `node --test scripts/guards/vocabulary.test.mjs` 跑守卫自身的单测） | `quality` | 能跑（纯 Node 脚本，读编译产物，不需要 Docker） |
 | ⑤ 端到端 | 三个主机验收脚本 `scripts/accept_s{1,2,3}.sh`；两个 S3.10 运维演练脚本 `scripts/drill-restore.sh`/`scripts/drill-add-gatekeeper.sh`（见 §4）；`packages/web` 的 Playwright（`pnpm --filter @nexttime/web e2e`） | 见 §4 | 验收脚本与演练**不在** CI（需要真实主机，staging 预演覆盖验收脚本）；Playwright 在 `e2e.yml` 的 `web-e2e`（必需检查） | 不能跑——都需要真实容器（入口容器、Worker 容器、门服务、真实 Postgres） |
 
-`pnpm -r test`（`make test`；CI 的 `test` 检查跑同样的测试，分在 `test-kernel`（内核，三片，各有
+`pnpm -r test`（`make test`；CI 的 `test` 检查跑同样的测试，分在 `test-kernel`（内核，两片，各有
 自己的 Postgres）与 `test-packages`（其余各包）里，全部成功才算过）一次性跑①②③层里每个包各自的 `vitest run`——②层的 DB 套件是否真的执行
 取决于 `DATABASE_URL` 是否设置（见 §2、§5），不是这条命令本身区分层。
 

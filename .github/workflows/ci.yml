@@ -277,7 +277,7 @@ jobs:
   # The workspace tests, split so a pull request does not wait for them one after another
   # (weekly maintenance 2026-12-24: one job took 18 minutes at the median, about 15 of them the
   # kernel's test files, which run one at a time because they share a database —
-  # packages/kernel/vitest.config.ts). `test-kernel` runs those files in three parts, each on its own
+  # packages/kernel/vitest.config.ts). `test-kernel` runs those files in two parts, each on its own
   # runner with its own Postgres and still one file at a time; `test-packages` runs every other
   # package. `test`, the required check, passes only when all of them did.
   test-kernel:
@@ -289,7 +289,9 @@ jobs:
       # Every part's result is worth having, as with --no-bail below.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        # Two, not more: a part then takes about as long as a web-e2e part, so a third would only
+        # occupy one more of the account's runners, which every open pull request shares.
+        shard: [1, 2]
     # The GHCR copy of pgvector/pgvector:pg17 by digest (deploy/image-mirrors.json, the same image
     # docker-compose.yml runs), pulled anonymously, not Docker Hub: an anonymous Docker Hub pull
     # limit failed this job before any test ran (2026-10-09).
