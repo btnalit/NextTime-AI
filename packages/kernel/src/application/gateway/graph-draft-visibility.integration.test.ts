@@ -27,6 +27,7 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * and `get_entry_context` (plus its recent Facts) — exactly like an id that does not exist.
  * Its proposer, builders and the owner see it. On the Handle channel the viewer is the Handle's
  * `obo` with that principal's role. Published Operations stay visible to everyone.
+ * `get_entry_context`'s `visibilityKey` (legacy 1195) changes with exactly that rule.
  */
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -434,6 +435,35 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await recentTargets(otherMemberId)).not.toContain(memberDraftId);
       expect(await recentTargets(otherMemberId)).not.toContain(importDraftId);
       expect(await recentTargets(proposerId)).toContain(memberDraftId);
+    });
+
+    it("get_entry_context's visibilityKey changes when the person's drafts do, not with every role", async () => {
+      const keyOf = async (obo: string) =>
+        (
+          (await dispatchCapability({ pool }, handleCaller(obo), 'get_entry_context', {})) as {
+            visibilityKey: string;
+          }
+        ).visibilityKey;
+      const setRole = (role: Role) =>
+        withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+          client.query('update principals set role = $3 where workspace_id = $1 and id = $2', [
+            workspaceId,
+            otherMemberId,
+            role,
+          ]),
+        );
+      const asMember = await keyOf(otherMemberId);
+      expect(await keyOf(otherMemberId)).toBe(asMember);
+      expect(await keyOf(proposerId)).not.toBe(asMember);
+      try {
+        await setRole('operator');
+        expect(await keyOf(otherMemberId)).toBe(asMember);
+        await setRole('builder');
+        expect(await keyOf(otherMemberId)).not.toBe(asMember);
+      } finally {
+        await setRole('member');
+      }
+      expect(await keyOf(otherMemberId)).toBe(asMember);
     });
 
     it.each(['get_entry_context', 'graph_overview'] as const)(

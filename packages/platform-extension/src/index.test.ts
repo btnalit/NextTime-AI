@@ -179,9 +179,9 @@ describe('platformExtension() activation', () => {
     expect(registeredNames).not.toContain('report_turn');
     expect(registeredNames).not.toContain('propose_goal');
     const subscribedEvents = vi.mocked(pi.on).mock.calls.map(([event]) => event);
-    // No `context` hook (entry mode's per-call `get_entry_context`) and no `agent_settled` hook
-    // (its `report_turn`): the admin agent's Handle carries neither.
-    expect(subscribedEvents).not.toContain('context');
+    // No `turn_end` hook (entry mode's live context, `get_entry_context`) and no `agent_settled`
+    // hook (its `report_turn`): the admin agent's Handle carries neither.
+    expect(subscribedEvents).not.toContain('turn_end');
     expect(subscribedEvents).not.toContain('agent_settled');
     expect(subscribedEvents).toEqual(
       expect.arrayContaining(['session_start', 'input', 'before_agent_start']),

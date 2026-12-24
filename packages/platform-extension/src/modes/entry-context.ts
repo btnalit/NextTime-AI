@@ -19,6 +19,8 @@ export interface EntryContextResult {
   facts?: unknown[];
   factCountsByLinkType?: unknown[];
   precedents?: unknown[];
+  /** Opaque: another value when what the caller may read may have become less (legacy 1191). */
+  visibilityKey?: unknown;
 }
 
 interface LinkTypeCount {
@@ -222,9 +224,21 @@ export function renderEntryContextSections(context: EntryContextResult): EntryCo
 
 /** `title` is the mode's own heading (`NextTime entry context`, `NextTime interactive-session
  *  context`). Empty string when there are no sections. */
-export function joinEntryContext(sections: readonly EntryContextSection[], title: string): string {
+export function joinEntryContext(
+  sections: readonly EntryContextSection[],
+  title: string,
+  options: { readonly replacesEarlier?: boolean } = {},
+): string {
   if (sections.length === 0) return '';
-  return [`## ${title}`, ...sections.map((section) => section.text)].join('\n\n');
+  return [
+    `## ${title}`,
+    ...(options.replacesEarlier
+      ? [
+          `Written in full again: this is the current state, and it replaces every ${title} and update earlier in this conversation, and any such state in a summary of it. What is not listed here is no longer current; a result reported there still stands.`,
+        ]
+      : []),
+    ...sections.map((section) => section.text),
+  ].join('\n\n');
 }
 
 /** `title` is the mode's own heading (`NextTime entry context`, `NextTime interactive-session
@@ -336,7 +350,39 @@ export function renderEntryContextUpdate(
   if (changed.length === 0) return '';
   return [
     `## ${title} — update`,
-    `These sections changed since the ${title} earlier in this conversation. A section headed "— changes" lists only what changed in it; any other section here replaces the same section there in full; every section not repeated here is unchanged.`,
+    `These sections changed since the latest ${title} or update above. A section headed "— changes" lists only what changed in it; any other section here replaces the same section above in full; every section not repeated here is unchanged. A result reported above still stands when its entry is no longer listed.`,
     ...changed,
   ].join('\n\n');
+}
+
+/** A section read back from a session file (`session-context.ts`), or `undefined` when `value` is not a
+ *  list of them: the agent's own tools can write that file. */
+export function readStoredSections(value: unknown): EntryContextSection[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const sections: EntryContextSection[] = [];
+  for (const item of value as unknown[]) {
+    if (!isStoredSection(item)) return undefined;
+    sections.push(item);
+  }
+  return sections;
+}
+
+function isStoredSection(value: unknown): value is EntryContextSection {
+  const { key, text, list } = (value ?? {}) as Partial<Record<string, unknown>>;
+  if (typeof key !== 'string' || !Object.hasOwn(SECTION_NAMES, key) || typeof text !== 'string')
+    return false;
+  if (list === undefined) return true;
+  const { heading, entries, trailer } = (list ?? {}) as Partial<Record<string, unknown>>;
+  return (
+    typeof heading === 'string' &&
+    Array.isArray(entries) &&
+    entries.every(
+      (entry: { line?: unknown; id?: unknown; ref?: unknown } | null) =>
+        typeof entry?.line === 'string' &&
+        (entry.id === undefined || typeof entry.id === 'string') &&
+        (entry.ref === undefined || typeof entry.ref === 'string'),
+    ) &&
+    (trailer === undefined ||
+      (Array.isArray(trailer) && trailer.every((line) => typeof line === 'string')))
+  );
 }

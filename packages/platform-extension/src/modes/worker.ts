@@ -1,4 +1,5 @@
 import type {
+  ContextEvent,
   ExtensionAPI,
   ExtensionContext,
   ToolDefinition,
@@ -9,7 +10,7 @@ import { type KernelClient, KernelError, refusalText } from '../kernel-client.js
 import { gateToolParameters, toToolParameters } from '../tool-schema.js';
 import { BUDGET_HINT_TEXT, BudgetTracker } from './budget.js';
 import { type AllowedOperationWire, gateToolDescription, gateToolName } from './gate-tools.js';
-import { keepCacheBreakpointOnHistory } from './prompt-cache.js';
+import { installReasoningCut } from './reasoning-cut.js';
 import { paramNames, renderToolResult } from './tool-result.js';
 import { renderRelevantFacts, renderVocabulary } from './vocabulary.js';
 import { ToolCallReporter } from './worker-tool-calls.js';
@@ -36,7 +37,7 @@ import { ToolCallReporter } from './worker-tool-calls.js';
  * token (59% of one Task's budget) with no cap. Legacy 967 stage 1: it goes through
  * `tool-result.ts`'s `renderToolResult` — compact JSON, cut by whole items with a note line — and
  * the model is told to report what it has once the Task's token budget is nearly used up
- * (`budget.ts`), a notice appended last with the cache breakpoint kept on the history before it.
+ * (`budget.ts`), one notice after the tool results it follows.
  */
 
 // -------------------------------------------------------------------------------------------
@@ -501,6 +502,7 @@ export interface WorkerModeOptions {
 }
 
 const REPORT_RESULT_TOOL_NAME = 'report_result';
+const BUDGET_NOTICE_TYPE = 'nexttime-worker-budget-notice';
 
 const KICKOFF_MESSAGE =
   'Begin working on your assigned Task now — see "Task input" under "## NextTime worker context" ' +
@@ -527,9 +529,6 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
   /** Legacy 967: what the kernel will charge this Task, and when to tell the model to wrap up
    *  (budget.ts). */
   const budget = new BudgetTracker();
-  /** The budget notice goes last; the cache breakpoint stays on the history before it. */
-  const noteAppendedNotice = keepCacheBreakpointOnHistory(pi);
-  let noticeLogged = false;
 
   async function postResultContract(
     contract: WorkerResultContract,
@@ -690,7 +689,6 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
   });
 
   pi.on('context', async (event) => {
-    noteAppendedNotice(undefined);
     if (!taskContext) {
       try {
         const task = await options.kernelClient.call<{
@@ -752,23 +750,37 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
       display: false,
       timestamp: Date.now(),
     };
-    const messages = withWorkerContextFirst(event.messages, contextMessage);
-    if (!budget.shouldHint()) return { messages };
-    if (!noticeLogged) {
-      noticeLogged = true;
-      console.log(
-        `nexttime-worker check=budget_notice result=shown charged=${budget.charged} budget=${budget.limit}`,
-      );
-    }
-    noteAppendedNotice(BUDGET_HINT_TEXT);
-    const notice: (typeof event.messages)[number] = {
-      role: 'custom',
-      customType: 'nexttime-worker-budget-notice',
-      content: BUDGET_HINT_TEXT,
-      display: false,
-      timestamp: Date.now(),
-    };
-    return { messages: [...messages, notice] };
+    return { messages: withWorkerContextFirst(event.messages, contextMessage) };
+  });
+  installReasoningCut(pi, { component: 'worker' });
+
+  // Legacy 967: once most of the budget is used, one notice after the tool results. It is a message
+  // of the session (legacy 1191), so every later call repeats it where it stands; put into each
+  // request by the hook above it moved to the end every time.
+  const notice = {
+    customType: BUDGET_NOTICE_TYPE,
+    content: BUDGET_HINT_TEXT,
+    display: false,
+  } as const;
+  /** Another model call follows the one that just ended (its tools have run). */
+  let callFollows = false;
+
+  /** Whether to say it now: not while the conversation still has it (compaction can take it). */
+  function noticeDue(messages: readonly ContextEvent['messages'][number][]): boolean {
+    if (!budget.shouldHint()) return false;
+    if (messages.some((one) => one.role === 'custom' && one.customType === BUDGET_NOTICE_TYPE))
+      return false;
+    console.log(
+      `nexttime-worker check=budget_notice result=shown charged=${budget.charged} budget=${budget.limit}`,
+    );
+    return true;
+  }
+
+  // Comes after `message_end`, which counted the call.
+  pi.on('turn_end', (event) => {
+    callFollows = event.outcome === 'completed' && event.toolResults.length > 0;
+    if (!callFollows || !noticeDue(event.context.contextMessages)) return undefined;
+    return { entries: [...event.entries, { type: 'custom_message', ...notice }] };
   });
 
   // Legacy 967: every call the kernel charges this Task, as it finishes (budget.ts).
@@ -778,8 +790,12 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
   pi.on('session_before_compact', (event) => {
     budget.compactionStarting(event.preparation);
   });
-  pi.on('session_compact', (event) => {
+  pi.on('session_compact', (event, ctx) => {
     budget.compactionEnded(event.compactionEntry.usage);
+    // After the last call nothing is said: a queued message would start another one.
+    if (!callFollows && !event.willRetry) return;
+    if (noticeDue(ctx.sessionManager.buildSessionProjection().messages))
+      pi.sendMessage(notice, { deliverAs: 'steer' });
   });
   pi.on('session_compact_failed', () => {
     budget.compactionFailed();
@@ -797,6 +813,7 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
   });
 
   pi.on('agent_end', (event) => {
+    callFollows = false;
     const summary = latestAssistantSummary(event.messages);
     if (summary) latestTurnSummary = summary;
   });
