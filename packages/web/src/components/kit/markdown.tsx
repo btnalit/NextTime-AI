@@ -224,6 +224,21 @@ function spellOutUnseen(node: TreeNode): void {
   for (const child of node.children ?? []) spellOutUnseen(child);
 }
 
+/** A list in a list is two levels of the tree. A browser tab can crash on a page some thousand
+ *  levels deep, so a tree past this many is not rendered: `kit/markdown-lazy` then shows the text as
+ *  it was written. */
+const MAX_TREE_DEPTH = 100;
+
+function refuseTooDeep() {
+  return (tree: TreeNode): void => {
+    let level: readonly TreeNode[] = [tree];
+    for (let depth = 0; level.length > 0; depth += 1) {
+      if (depth > MAX_TREE_DEPTH) throw new Error('Markdown nested too deep to render');
+      level = level.flatMap((node) => node.children ?? []);
+    }
+  };
+}
+
 const embeddedPlugins = [() => spellOutUnseen];
 
 const embeddedComponents: Components = {
@@ -245,7 +260,7 @@ export function Markdown({ content, className, embedded = false }: MarkdownProps
   return (
     <ReactMarkdown
       className={cn('markdown-body break-words', className)}
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, refuseTooDeep]}
       rehypePlugins={embedded ? embeddedPlugins : undefined}
       skipHtml={false}
       urlTransform={urlTransform}

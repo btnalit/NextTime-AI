@@ -43,9 +43,10 @@ class PlainTextOnError extends Component<
   }
 }
 
-/** One line that opens more than 50 quotes or lists inside each other. Nobody writes that, and the
- *  renderer slows with every level. */
-const NESTED_TOO_DEEP = /^[ \t]*(?:(?:>|[*+-][ \t]|\d{1,9}[.)][ \t])[ \t]*){50}/m;
+/** Fifty quotes, lists or footnotes opened inside each other on one line. Nobody writes that, and
+ *  the parser slows with every level; `kit/markdown` refuses a depth built up over several lines. */
+const NESTED_TOO_DEEP =
+  /(?:(?:>|[*+-][ \t]|\d{1,9}[.)][ \t]|\[\^(?:\\.|[^\]\\\s]){1,999}\]:)[ \t]*){50}/;
 
 /**
  * components/kit/markdown-lazy: `kit/markdown`, its chunk fetched the first time some text needs
