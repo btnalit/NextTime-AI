@@ -808,6 +808,8 @@ test('stageProgress: a merged pull request that did a part of an item leaves it 
   assert.deepEqual([RS2.merged, RS2.mergedBy, RS2.partBy, RS2.unrecorded, RS2.position], [false, [], [1904], false, 5]);
   const done = progress([], [slice, mergedPull(1950, 'feat(goal): the baseline (RS2)')]).RS2;
   assert.deepEqual([done.merged, done.mergedBy, done.partBy], [true, [1950], [1904]]);
+  const last = progress([], [slice, mergedPull(1951, 'feat(goal): the page (RS2-3)', { body: '认领：RS2（最后一片）' })]).RS2;
+  assert.deepEqual([last.merged, last.mergedBy, last.unrecorded], [true, [1951], true]);
   // Bound by `pr` to one that did a part: open once it is merged, and the next one can finish it.
   const bind = staged((s) => Object.assign(s.lanes.A.queue[4], { plan: 'A3', pr: 1915 }));
   const first = mergedPull(1915, 'feat(goals): a plan names the text the goal hands its requester (A3-1)');

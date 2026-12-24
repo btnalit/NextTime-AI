@@ -74,19 +74,21 @@ export function claimsOf(pr, queue = []) {
 
 /**
  * Whether `pr`, which claims the queue item `item`, says it does only a part of it:
+ *   its `认领：` line says so where it names the item: `认领：RS3（未完）、C-021`; or
  *   its title names a slice: the item's id, or its row of the plan, with a number after it that is
- *   not an item of its own (#1904 did RS2-0 of RS2; #1915 does A3-1 of goal-deliverable, row A3);
- *   or its `认领：` line says 未完 where it names the item: `认领：RS3（未完）、C-021`.
+ *   not an item of its own (#1904 did RS2-0 of RS2; #1915 does A3-1 of goal-deliverable, row A3).
+ * The last slice has such a title too, so its line says `认领：RS3（最后一片）`: with it the item is done.
  */
 export function claimsPart(pr, item, queue = []) {
+  // What the line says of the item itself: the words up to the next one, with their brackets.
+  const named = tokenIn(claimLine(pr), item.id.replace(/^遗留 /, ''));
+  const said = named?.input.slice(named.index + named[0].length).match(/^[^、，,；;。（(]*(?:[（(][^）)]*)?/)[0] ?? '';
+  if (said.includes('未完')) return true;
+  if (said.includes('最后一片')) return false;
   const names = [item.id, item.plan].filter((name) => name !== undefined);
   const words = (pr.title ?? '').match(/[A-Za-z0-9.-]+/g) ?? [];
   const isSlice = (word) => names.some((name) => word.startsWith(`${name}-`) && /^\d+[a-z]?$/.test(word.slice(name.length + 1)));
-  if (words.some((word) => isSlice(word) && !queue.some((other) => other.id === word))) return true;
-  // What the line says of the item itself: the words up to the next one, with their brackets.
-  const named = tokenIn(claimLine(pr), item.id.replace(/^遗留 /, ''));
-  const said = named?.input.slice(named.index + named[0].length).match(/^[^、，,；;。（(]*(?:[（(][^）)]*)?/)[0];
-  return said?.includes('未完') ?? false;
+  return words.some((word) => isSlice(word) && !queue.some((other) => other.id === word));
 }
 
 /** item id → the open PRs claiming it, in PR-number order. */

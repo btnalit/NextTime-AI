@@ -101,6 +101,9 @@ test('a claim says when it is only a part of the item: a slice in the title, or 
   assert.equal(part(RS2, 'feat(shared): read an acceptance check\'s intent in stored plans and Procedures (RS2-0)', 'RS2 的契约片（RS2-0，路线图条目，没有遗留号）'), true);
   assert.equal(part({ id: 'goal-deliverable', plan: 'A3' }, 'feat(goals): a plan names the text the goal hands its requester (A3-1)', 'goal-deliverable'), true);
   assert.equal(part({ id: '遗留 1175' }, 'feat(goal): read steps stored by a later version (GO19-0)', '遗留 1175（随 GO19 一并做，未完）'), true);
+  // The last slice says that it is, and finishes the item.
+  assert.equal(part(RS2, 'feat(goal): the baseline on the page (RS2-3)', 'RS2'), true);
+  assert.equal(part(RS2, 'feat(goal): the baseline on the page (RS2-3)', 'RS2（最后一片）'), false);
   // The whole item, another item's number, and an item of its own that looks like a slice.
   assert.equal(part(RS2, 'feat(goal): the pre-work baseline (RS2)', 'RS2'), false);
   for (const title of ['feat: x (RS2-0-rc)', 'feat: x (RS21-0)', 'feat: x (RS2-next)', 'feat: x (XRS2-0)']) assert.equal(part(RS2, title), false, title);
