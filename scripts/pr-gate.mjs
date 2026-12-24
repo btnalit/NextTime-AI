@@ -21,7 +21,8 @@
 // (docs/runbooks/dev-loop.md §2.1). All the seats post as the owner, so a verdict is bookkeeping
 // against a missed review, not authentication. The latest counted line of a seat counts. It covers
 // the head while every later commit of the pull request only merges the base branch in
-// (isBaseMerge); any other push needs a new verdict.
+// (isBaseMerge); any other push needs a new verdict. So does such a merge when the base changed,
+// beside the pull request, a file the seat answers for at risk R3 (changedOnBothSides).
 //
 // `ref` says what the verdict was judged against: the id of an input in docs/state/stage.json (a
 // design draft, a round of findings), or one of the map's `verdictRef.plain` (`dod`: the usability
@@ -157,6 +158,73 @@ export function verdictCovers(verdictHead, commits, isBaseMerge) {
   return at >= 0 && commits.slice(at + 1).every((c) => isBaseMerge(c));
 }
 
+const CI = '.github/workflows/ci.yml';
+const TEST_FILE = 'scripts/[\\w./-]+\\.test\\.mjs';
+// A line that registers one more check: a step's name, a command that only runs test files or a
+// guard, one more test file for such a command, or the blank line between two steps.
+const ONE_MORE_CHECK = new RegExp(`^\\s*(?:- name: \\S.*|run: node --test(?: ${TEST_FILE})+|${TEST_FILE}|run: node scripts/guards/[\\w-]+\\.mjs)?$`);
+// A step's name replaced by another, the rest of the step untouched: no job reads it.
+const RENAMED_STEP = /^-( *)- name: \S.*\n\+\1- name: \S.*$/gm;
+
+/**
+ * Whether `patch`, one side's change to ci.yml, only adds such lines, renames steps or edits
+ * comments. Two changes like that cannot weaken each other. Anything else can, and leaves the
+ * checks green: one side puts a condition on a job, the other adds a step to it that is meant to
+ * run every time.
+ */
+export function onlyAddsChecks(patch) {
+  if (patch === undefined) return false; // GitHub leaves out a patch that is too long
+  return patch
+    .replace(RENAMED_STEP, '')
+    .split('\n')
+    .filter((l) => /^[-+]/.test(l))
+    .every((l) => /^.\s*#/.test(l) || (l.startsWith('+') && ONE_MORE_CHECK.test(l.slice(1))));
+}
+
+/**
+ * The files that `seat` answers for at risk R3 and that both sides changed: the pull request
+ * (`files`) and the base, merged in after the seat's verdict on `verdictHead`. Each of the two
+ * changes was reviewed, the file they make together was not: one may add a check and the other a
+ * way around it, and the text still merges cleanly. `baseSide(commit)` says what a merge brought.
+ * One `{ files, from, to }` per merge that has any. Only R3, and only the same file (dev-loop §3):
+ * a seat's whole area would have asked for half of the merges to be looked at again. Every new script
+ * test adds a line to ci.yml, so there two changes that only add checks (onlyAddsChecks) are not
+ * asked about: `ownPatch(file)` is the pull request's change to a file, as GitHub's patch text.
+ */
+export function changedOnBothSides({ seat, verdictHead, commits, files, map, baseSide, ownPatch }) {
+  const later = commits.slice(commits.findIndex((c) => c.sha.startsWith(verdictHead)) + 1);
+  return later.flatMap((c) => {
+    const { files: theirs, from, to, patch } = baseSide(c);
+    const both = theirs.filter((f) => files.includes(f) && !(f === CI && onlyAddsChecks(patch(f)) && onlyAddsChecks(ownPatch(f))));
+    const mine = route(map, both).groups.filter((g) => g.risk === 'R3' && g.seats.includes(seat)).flatMap((g) => g.files);
+    return mine.length > 0 ? [{ files: mine, from, to }] : [];
+  });
+}
+
+/**
+ * What the merge commit `c` brought in: the files its second parent changed since the two parents
+ * diverged (filesOf), that span, and `patch(file)`, the text of one file's change.
+ */
+export function baseSide(compare, { parents: [mine, theirs] }, runGit) {
+  const r = compare(mine, theirs);
+  return {
+    files: filesOf(r, theirs, runGit),
+    from: r.merge_base_commit.sha,
+    to: theirs,
+    patch: (file) => r.files?.find((f) => f.filename === file)?.patch,
+  };
+}
+
+/** `compare(a, b)`, asked for once per pair: every seat goes over the same commits (legacy 1019). */
+export function once(compare) {
+  const compared = new Map();
+  return (a, b) => {
+    const key = `${a}...${b}`;
+    if (!compared.has(key)) compared.set(key, compare(a, b));
+    return compared.get(key);
+  };
+}
+
 /**
  * A pull request's own commits, oldest first, as `[{ sha, parents }]`, from GitHub's compare of
  * `base...head` read page by page (`getJson(path)` reads `repos/<slug>/<path>`), with the count
@@ -235,12 +303,7 @@ export function filesOf(r, b, runGit) {
 export function baseMergeTester(compare, baseRef, runGit = () => undefined) {
   // verdictCovers runs once per seat over the same commits, and a stack's merges share their
   // second parents: each compare and each commit's answer is asked for once (legacy 1019).
-  const compared = new Map();
-  const cached = (a, b) => {
-    const key = `${a}...${b}`;
-    if (!compared.has(key)) compared.set(key, compare(a, b));
-    return compared.get(key);
-  };
+  const cached = once(compare);
   const answers = new Map();
   const test = (c) => {
     if (c.parents.length !== 2) return false;
@@ -300,11 +363,12 @@ export function refProblems({ seat, verdict: { ref, at }, rule, stage, pr }) {
 }
 
 /**
- * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, comments, map, stage,
- * steward, labels }. `labels` are the labels the PR has or ever had (prLabels); without it, its
- * current ones. `stage` is the base's docs/state/stage.json, undefined when it has none.
+ * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, baseSide, ownPatch,
+ * comments, map, stage, steward, labels }. `labels` are the labels the PR has or ever had
+ * (prLabels); without it, its current ones. `stage` is the base's docs/state/stage.json, undefined
+ * when it has none.
  */
-export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, comments, map, stage, steward, labels }) {
+export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, ownPatch, comments, map, stage, steward, labels }) {
   const routed = route(map, files, labels ?? (pr.labels ?? []).map((l) => l.name));
   const needsUx = routed.seats.includes('ux');
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
@@ -325,7 +389,12 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
     else if (unread) missing.push(`${seat}: the gate read ${commits.length} of the pull request's ${pr.commits} commits, so it cannot check what came after ${v.head}`);
     else if (!verdictCovers(v.head, commits, isBaseMerge)) {
       missing.push(`${seat}: passed ${v.head}, but the head ${pr.head.sha.slice(0, 8)} has later changes`);
-    } else missing.push(...refProblems({ seat, verdict: v, rule: map.verdictRef, stage, pr }));
+    } else {
+      for (const both of changedOnBothSides({ seat, verdictHead: v.head, commits, files, map, baseSide, ownPatch })) {
+        missing.push(`${seat}: ${pr.base.ref} changed ${both.files.join(', ')} after your pass (commits ${both.from.slice(0, 8)}..${both.to.slice(0, 8)}) — look at the merged file and give a verdict on ${pr.head.sha.slice(0, 8)}`);
+      }
+      missing.push(...refProblems({ seat, verdict: v, rule: map.verdictRef, stage, pr }));
+    }
   }
   for (const [seat, line] of unreadVerdicts(comments, counted)) {
     if (seat === undefined) missing.push(`a verdict line that names no seat: ${line} — correct the comment`);
@@ -467,6 +536,7 @@ function main() {
 
   let checks;
   if (mode === 'merge') {
+    const compare = once((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)));
     const stageText = unlessMissing(() => fromBase(STAGE_STATE));
     checks = mergeChecks({
       pr,
@@ -478,7 +548,9 @@ function main() {
       commits: compareCommits((path) => JSON.parse(gh(`repos/${slug}/${path}`)), pr.base.sha, pr.head.sha).commits,
       // Asked only for commits pushed after a verdict. The second parent is on the base branch
       // when the base is not behind it.
-      isBaseMerge: baseMergeTester((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)), pr.base.ref, git),
+      isBaseMerge: baseMergeTester(compare, pr.base.ref, git),
+      baseSide: (c) => baseSide(compare, c, git),
+      ownPatch: (file) => pages(`repos/${slug}/pulls/${number}/files`).find((f) => f.filename === file)?.patch,
       // A seat may answer in a comment or in a review body; the latest of either counts.
       comments: trustedBodies([
         ...pages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
