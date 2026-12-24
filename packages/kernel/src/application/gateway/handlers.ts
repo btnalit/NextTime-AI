@@ -294,6 +294,7 @@ import {
   draftOriginOf,
   graphReadViewerOf,
   taskViewerOf,
+  visibilityKeyOf,
 } from './draft-viewer.js';
 import {
   attestFactHandler,
@@ -1178,6 +1179,7 @@ const getEntryContextHandler: CapabilityHandler = async (client, workspaceId, pa
         (await goalViewer(client, ctx)).principalId,
         GOAL_PRECEDENT_CONTEXT_LIMIT,
       ),
+      visibilityKey: visibilityKeyOf(workspaceId, viewer),
     },
   };
 };

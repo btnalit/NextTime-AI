@@ -35,6 +35,7 @@ import {
   UPSTREAM_ERROR_BODY_MAX_BYTES,
   oversizedUpstreamErrorBody,
   scrubUpstreamErrorBody,
+  upstreamErrorClassification,
 } from './upstream-error-body.js';
 import {
   MAX_USAGE_SCAN_CHARS,
@@ -914,6 +915,18 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
       const body = read.tooLarge
         ? oversizedUpstreamErrorBody()
         : scrubUpstreamErrorBody(read.text, keyCheck.key);
+      // Legacy 1191: the metrics and the usage record say that a call failed, only this says how.
+      log(
+        JSON.stringify({
+          level: 'warn',
+          msg: 'llm-proxy: upstream answered with an error',
+          correlationId,
+          provider: providerName,
+          model: modelId,
+          status: upstreamRes.status,
+          ...(read.tooLarge ? {} : upstreamErrorClassification(read.text, keyCheck.key)),
+        }),
+      );
       // The body is this proxy's own plain re-serialization (fetch already decoded whatever the
       // upstream compressed), so the upstream's content-encoding no longer describes it.
       const headers = upstreamHeadersToNodeHeaders(

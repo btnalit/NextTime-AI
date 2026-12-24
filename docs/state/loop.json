@@ -37,6 +37,10 @@
       {
         "version": "v0.75.0",
         "what": "目标计划与流程里的审批步、操作步（GO19），以及验收检查的 intent（RS2）"
+      },
+      {
+        "version": "v0.76.0",
+        "what": "目标计划与流程里的交付物声明 deliverable（A3），以及规划器修订原因码 deliverable_changed"
       }
     ]
   },
