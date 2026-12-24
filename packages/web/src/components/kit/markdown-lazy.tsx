@@ -44,9 +44,14 @@ class PlainTextOnError extends Component<
 }
 
 /** Fifty quotes, lists or footnotes opened inside each other on one line. Nobody writes that, and
- *  the parser slows with every level; `kit/markdown` refuses a depth built up over several lines. */
+ *  the parser slows with every level; `kit/markdown` refuses a depth built up over several lines. A
+ *  footnote's name holds no bare `[`, as in the parser: allowing one made every `[^` a new start. */
 const NESTED_TOO_DEEP =
-  /(?:(?:>|[*+-][ \t]|\d{1,9}[.)][ \t]|\[\^(?:\\.|[^\]\\\s]){1,999}\]:)[ \t]*){50}/;
+  /(?:(?:>|[*+-][ \t]|\d{1,9}[.)][ \t]|(?<!\\)\[\^(?:\\.|[^[\]\\\s]){1,999}\]:)[ \t]*){50}/;
+
+export function isNestedTooDeep(text: string): boolean {
+  return NESTED_TOO_DEEP.test(text);
+}
 
 /**
  * components/kit/markdown-lazy: `kit/markdown`, its chunk fetched the first time some text needs
@@ -55,7 +60,7 @@ const NESTED_TOO_DEEP =
  * through it.
  */
 export function MarkdownLazy(props: MarkdownProps) {
-  if (NESTED_TOO_DEEP.test(props.content)) {
+  if (isNestedTooDeep(props.content)) {
     return (
       <span className="pre-wrap" data-markdown="too-deep">
         {props.content}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MarkdownLazy } from './markdown-lazy.js';
+import { MarkdownLazy, isNestedTooDeep } from './markdown-lazy.js';
 
 afterEach(cleanup);
 
@@ -33,6 +33,13 @@ describe('kit/markdown-lazy', () => {
       LAZY_TIMEOUT,
     );
     logged.mockRestore();
+  });
+
+  it.each([['[^'], ['[^a'], ['\\\\[^']])('decides at once on a long run of %s', (unit) => {
+    const text = unit.repeat(Math.ceil(128_000 / unit.length));
+    const start = performance.now();
+    expect(isNestedTooDeep(text)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(100);
   });
 
   it('renders ordinary nesting, rules and wide tables', async () => {
