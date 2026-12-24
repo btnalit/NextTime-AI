@@ -135,6 +135,7 @@ test('its design: the file, how long it is, and the rows that split the item; or
   const split = '| GO19a-1 | 内核 |\n| GO19a-2 | 控制台 |\n| GO19a-12 | 别的 |\n| **GO19-p** | 提示词 |';
   assert.deepEqual(designRows(split, 'GO19a-1').map(({ line }) => line), [1]);
   assert.deepEqual(designRows(split, 'GO19-p').map(({ line }) => line), [4]);
+  assert.deepEqual(designRows('| 14a 今天 | x |\n| 14b 目录 | y |\n| console-14a | z |', 'console-14a').map(({ line }) => line), [1, 3]);
 });
 
 test('the inputs that name it, with the section to read and the part that is declined', () => {

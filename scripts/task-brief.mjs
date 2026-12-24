@@ -53,9 +53,9 @@ export function requestEntry(md, id) {
   return [...rows, ...section.filter(({ text }) => text.trim() !== '')];
 }
 
-/** The table rows of a design whose first cell starts with `id` or a part of it (RS3-1 of RS3): how it is split. */
+/** The table rows of a design whose first cell starts with `id` or a part of it (RS3-1 of RS3): how it is split. The console's designs write 14a for console-14a. */
 export function designRows(md, id) {
-  const own = new RegExp(`^${id}(?:-\\d+[a-z]?)?(?![\\w-])`);
+  const own = new RegExp(`^${id.replace(/^console-/, '(?:console-)?')}(?:-\\d+[a-z]?)?(?![\\w-])`);
   return md
     .split('\n')
     .map((text, i) => ({ line: i + 1, text }))
