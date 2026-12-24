@@ -644,6 +644,16 @@ EOF
     select status, count(*) as n from llm_usage
     where started_at >= '$real_since' and provider <> 'fake' group by status) c" |
     sed 's/^/STEP real-usage-status /'
+  # How much of each kind of session's input came from the prompt cache. A history that is only
+  # appended to is read back from it; one that is edited is written again. Calls that ended in an
+  # error carry no tokens and are left out.
+  psql_q "select s.kind, count(*),
+      coalesce(round(100.0 * sum(coalesce(u.cache_read_tokens,0)) / nullif(sum(u.input_tokens
+        + coalesce(u.cache_read_tokens,0) + coalesce(u.cache_write_tokens,0)), 0), 1)::text, '-')
+    from llm_usage u join sessions s on s.workspace_id = u.workspace_id and s.id = u.session_id
+    where u.started_at >= '$real_since' and u.provider <> 'fake' and u.status <> 'error'
+    group by 1 order by 1" |
+    awk -F'|' '{ printf "STEP real-usage-cache session=%s calls=%s cache_read_pct=%s\n", $1, $2, $3 }'
   # The entry agent's share, by where a call sits in its Turn (legacy 228 / 229): a Turn's first
   # call writes what the previous Turn left (and the live context when it changed); its later
   # calls should read the history and the live context from cache, leaving little fresh input.
