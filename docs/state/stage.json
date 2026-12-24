@@ -164,8 +164,11 @@
       "queue": [
         { "id": "loop-stage", "what": "阶段账本与守卫，巡检按它报；提醒连续三天要换处置" },
         { "id": "loop-journeys", "what": "旅程四层覆盖表与守卫，升级简报列出没测的旅程；UX 裁定带参照；判定器合入前要红过一次", "needs": ["loop-stage"] },
+        { "id": "task-brief", "what": "任务简报：一条命令打印一项任务该读的几节、要等的、要补的验证缺口；一页交接（brief）的守卫" },
+        { "id": "遗留 1188", "what": "失败不拦的 CI 步骤登记失败去了哪里，巡检读开着的漂移 issue" },
         { "id": "loop-lanes", "what": "删去按账户分的两条车道的规则与巡检项（维护者 2026-12-23 定：协作者账户不再使用）", "needs": ["loop-journeys"] },
-        { "id": "遗留 1188", "what": "失败不拦的 CI 步骤登记失败去了哪里，巡检读开着的漂移 issue", "needs": ["loop-lanes"] }
+        { "id": "loop-goals", "what": "效率、质量、完成度各一个数，巡检每天报并带上一个窗口的对照；遗留行记「发现于」哪一层", "needs": ["loop-journeys"] },
+        { "id": "loop-remerge", "what": "席位通过之后 main 改了同一个 R3 文件的，这个席位对新 head 再给一次裁定", "needs": ["loop-journeys"] }
       ]
     }
   }
