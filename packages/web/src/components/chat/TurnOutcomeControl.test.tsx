@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { TurnOutcomeControl } from './TurnOutcomeControl.js';
+import { TurnOutcomeControl, TurnProcedure } from './TurnOutcomeControl.js';
 
 afterEach(cleanup);
 
@@ -80,22 +80,27 @@ describe('TurnOutcomeControl (S10 E1)', () => {
     expect(screen.queryByTestId('turn-outcome')).toBeNull();
   });
 
-  it('labels the Procedure as agent-reported, also for a viewer who cannot mark', () => {
-    setup(
-      turn({
-        procedure: {
-          procedureId: 'proc-1',
-          version: 2,
-          name: 'diagnose-flow',
-          basis: 'claimed',
-          claimedAt: '2026-10-08T00:00:05.000Z',
-        },
-      }),
-      'p-other',
+  it('does not ask about a Turn that was stopped', () => {
+    setup(turn({ status: 'interrupted' }));
+    expect(screen.queryByTestId('turn-outcome')).toBeNull();
+  });
+
+  it('labels the Procedure as agent-reported', () => {
+    render(
+      <TurnProcedure
+        turn={turn({
+          procedure: {
+            procedureId: 'proc-1',
+            version: 2,
+            name: 'diagnose-flow',
+            basis: 'claimed',
+            claimedAt: '2026-10-08T00:00:05.000Z',
+          },
+        })}
+      />,
     );
     expect(screen.getByTestId('turn-outcome-procedure').textContent).toContain('diagnose-flow v2');
     expect(screen.getByText('agent 自报')).toBeTruthy();
-    expect(screen.queryByTestId('turn-outcome-achieved')).toBeNull();
   });
 
   it('offers one correction through a confirm, and none after it', async () => {
@@ -110,7 +115,7 @@ describe('TurnOutcomeControl (S10 E1)', () => {
       },
     });
     const { calls, onChanged } = setup(given);
-    expect(screen.getByTestId('turn-outcome-chip').getAttribute('data-status')).toBe('achieved');
+    expect(screen.getByTestId('turn-outcome-given').textContent).toBe('你标了：解决了');
     fireEvent.click(screen.getByTestId('turn-outcome-correct'));
     fireEvent.click(await screen.findByRole('button', { name: '更正' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
@@ -130,6 +135,8 @@ describe('TurnOutcomeControl (S10 E1)', () => {
       }),
     );
     expect(screen.queryByTestId('turn-outcome-correct')).toBeNull();
-    expect(screen.getByText(/已更正，原为 达成/)).toBeTruthy();
+    expect(screen.getByTestId('turn-outcome-given').textContent).toBe(
+      '你标了：没解决（已更正，原为 解决了）',
+    );
   });
 });

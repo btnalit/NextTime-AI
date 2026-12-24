@@ -1607,7 +1607,7 @@ describe('ChatPage per-Turn outcome (S10 E1)', () => {
     // Rendered right after the Turn's last reply, not after its first.
     const nodes = Array.from(document.querySelectorAll('.message-assistant'));
     const lastReply = nodes.find((node) => node.textContent?.includes('root cause: disk full'));
-    expect(lastReply?.nextElementSibling).toBe(control);
+    expect(lastReply?.nextElementSibling?.contains(control)).toBe(true);
   });
 });
 
@@ -1690,6 +1690,132 @@ describe('ChatPage: a reply while it is made, and one that was stopped (batch 13
     expect((await screen.findByTestId('turn-stopped')).textContent).toContain(
       '这条消息在排队时取消了，智能体没有处理它',
     );
+  });
+});
+
+describe('ChatPage: what can be done with a message (batch 13b)', () => {
+  const turnRow = (id: string, status: string) => ({
+    id,
+    chatId: 'chat-1',
+    startedBy: 'p-1',
+    status,
+    startedAt: '2026-10-08T00:00:01.000Z',
+    endedAt: '2026-10-08T00:00:09.000Z',
+    procedure: null,
+    outcome: null,
+    usedAttachments: [],
+  });
+  const REPLY = '## Cause\n\nThe **disk** is full.';
+
+  async function openWith(messages: readonly ChatMessage[], status = 'completed') {
+    const fake = fakeClient();
+    renderChat(
+      fake.client,
+      scriptedHttp({ list_chat_turns: () => ({ items: [turnRow('turn-1', status)] }) }),
+    );
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      for (const message of messages) fake.deliver({ turnId: 'turn-1', ...message });
+      fake.caughtUp();
+    });
+    return fake;
+  }
+  const sent = (fake: ReturnType<typeof fakeClient>) =>
+    (fake.client.sendChatMessage as ReturnType<typeof vi.fn>).mock.calls;
+  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement;
+
+  it('quotes a reply and puts an earlier message back into the box, after the draft', async () => {
+    await openWith([persisted(1, 'user', 'why is it slow?'), persisted(2, 'assistant', REPLY)]);
+    fireEvent.change(box(), { target: { value: 'my draft' } });
+    fireEvent.click(screen.getByRole('button', { name: /^引用这条回复/ }));
+    expect(box().value).toBe('my draft\n\n> ## Cause\n>\n> The **disk** is full.\n\n');
+    expect(document.activeElement).toBe(box());
+    fireEvent.change(box(), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '改一改再发' }));
+    expect(box().value).toBe('why is it slow?');
+    expect(box().selectionStart).toBe(box().value.length);
+  });
+
+  it('copies the whole reply as it is read, and as Markdown from the menu', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await openWith([
+      persisted(1, 'user', 'why?'),
+      persisted(2, 'assistant', 'Let me look.'),
+      persisted(3, 'assistant', REPLY),
+    ]);
+    await screen.findByRole('heading', { name: 'Cause' }, { timeout: 5000 });
+    // One reply, one row of actions.
+    const copy = screen.getByRole('button', { name: '复制这条回复' });
+    fireEvent.click(copy);
+    await waitFor(() => expect(copy.textContent).toBe('已复制'));
+    expect(writeText).toHaveBeenLastCalledWith('Let me look.\n\nCause\n\nThe disk is full.');
+
+    fireEvent.keyDown(screen.getByTestId('reply-more'), { key: 'Enter' });
+    expect(
+      (await screen.findByRole('menuitem', { name: '看这一轮的记录' })).getAttribute('href'),
+    ).toBe('#/govern/audit?nodeId=turn-1');
+    fireEvent.click(screen.getAllByRole('menuitem')[0] as HTMLElement);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(`Let me look.\n\n${REPLY}`));
+  });
+
+  it('asks the last message again under a new key, and leaves the draft alone', async () => {
+    const fake = await openWith([
+      persisted(1, 'user', 'why is it slow?'),
+      persisted(2, 'assistant', REPLY),
+    ]);
+    fireEvent.change(box(), { target: { value: 'my draft' } });
+    fireEvent.click(await screen.findByRole('button', { name: /^再问一次/ }));
+    await waitFor(() => expect(sent(fake)).toHaveLength(1));
+    expect(sent(fake)[0]?.[1]).toBe('why is it slow?');
+    expect(sent(fake)[0]?.[3]).toEqual([]);
+    expect(box().value).toBe('my draft');
+    // A Turn is open now: nothing to ask again until it ends.
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^再问一次/ })).toBeNull());
+  });
+
+  it('a second try after no answer is the same send, and the text waits in the empty box', async () => {
+    const fake = await openWith([
+      persisted(1, 'user', 'why is it slow?'),
+      persisted(2, 'assistant', REPLY),
+    ]);
+    (fake.client.sendChatMessage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new RpcTimeoutError('send_chat_message', 1000),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /^再问一次/ }));
+    await waitFor(() => expect(box().value).toBe('why is it slow?'));
+    fireEvent.click(await screen.findByRole('button', { name: /^再问一次/ }));
+    await waitFor(() => expect(sent(fake)).toHaveLength(2));
+    expect(sent(fake)[1]?.[2]).toBe(sent(fake)[0]?.[2]);
+  });
+
+  it('a stopped Turn offers copying and asking again only; one without a reply, asking again', async () => {
+    await openWith([persisted(1, 'user', 'go'), persisted(2, 'assistant', 'It is')], 'interrupted');
+    await screen.findByTestId('turn-stopped');
+    const row = screen.getByTestId('reply-actions');
+    expect(
+      within(row)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['复制', '再问一次']);
+    cleanup();
+    await openWith([persisted(1, 'user', 'go')], 'interrupted');
+    await screen.findByTestId('turn-stopped');
+    expect(screen.getByTestId('ask-again').textContent).toBe('再问一次');
+  });
+
+  it('a reply being written has no actions, stored parts of it included', async () => {
+    const fake = await openWith([
+      persisted(1, 'user', 'go'),
+      persisted(2, 'assistant', 'Part one.'),
+    ]);
+    expect(screen.getByTestId('reply-actions')).toBeTruthy();
+    act(() => {
+      handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'running' });
+      fake.stream('turn-1', { streamKind: 'textDelta', delta: 'Part one.\n\nPart two' });
+    });
+    expect(screen.queryByTestId('reply-actions')).toBeNull();
+    expect(screen.queryByRole('button', { name: '复制这条回复' })).toBeNull();
   });
 });
 

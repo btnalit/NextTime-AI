@@ -574,26 +574,57 @@
   padding: 0 4px;
 }
 
-/* S10 E1 结果归因: the line under a finished Turn's last reply — the Procedure the agent said it
- * followed (`.turn-outcome-basis` marks it as the agent's own claim) and the requester's outcome. */
-.turn-outcome {
-  align-self: flex-start;
+/* Batch 13b: what can be done with a message, under it. The newest reply's row always shows; an
+ * earlier message's when the pointer or the keyboard is on it; every one where nothing hovers. */
+.message-acts {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
   align-items: center;
-  max-width: 100%;
+  gap: 2px;
+  margin-left: -8px;
+  transition: opacity var(--transition);
+}
+
+.message-meta .message-acts {
+  margin-left: 0;
+}
+
+/* Three dots, not three hairlines, at this size. */
+.message-more {
+  stroke-width: 3;
+}
+
+@media (hover: hover) {
+  .thread-block:not([data-latest-reply]):not(:hover):not(:focus-within)
+    .message-acts:not(:has([data-state="open"])) {
+    opacity: 0;
+  }
+}
+
+/* S10 E1 结果归因: the requester's judgement at the end of that row, and over it the Procedure the
+ * agent said it followed (`.turn-outcome-basis` marks it as the agent's own claim). */
+.turn-outcome {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding-left: 8px;
   font-size: var(--fs-12);
   color: var(--text-3);
 }
 
-.turn-outcome-procedure,
-.turn-outcome-ask,
-.turn-outcome-given {
+.turn-outcome-value {
+  color: var(--text);
+}
+
+.turn-outcome-procedure {
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
+  font-size: var(--fs-12);
+  color: var(--text-3);
 }
 
 .turn-outcome-name {

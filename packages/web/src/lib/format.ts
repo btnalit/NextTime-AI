@@ -219,6 +219,12 @@ export function formatStepDuration(
   return t(`${seconds} 秒`, `${seconds}s`);
 }
 
+/** `formatDuration` for a run of steps: whole seconds, and a decimal only where there is not one. */
+export function formatStepsDuration(startIso: string, endIso: string, t: Translate): string {
+  const took = Date.parse(endIso) - Date.parse(startIso);
+  return (took < 1000 ? formatStepDuration : formatDuration)(startIso, endIso, t);
+}
+
 /** The day a message was sent, over the first one of that day: 今天 / 昨天 / `MM-DD` (with the year
  *  when it is not this one). */
 export function formatDay(iso: string, t: Translate, now: number = Date.now()): string {

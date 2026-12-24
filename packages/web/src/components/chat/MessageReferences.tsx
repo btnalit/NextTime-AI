@@ -10,6 +10,8 @@ import { RefChip } from '../kit/ref-chip.js';
 export interface MessageReferencesProps {
   readonly http: CapabilityCaller;
   readonly text: string;
+  /** The Turn the message belongs to: its own record is in the reply's 「⋯」, not a source. */
+  readonly turnId?: string | null;
 }
 
 interface ResolvedReference {
@@ -70,10 +72,13 @@ function labelFor(
 export const MessageReferences = memo(function MessageReferences({
   http,
   text,
+  turnId,
 }: MessageReferencesProps) {
   const t = useT();
   const canOpen = useCanOpen();
-  const idsKey = extractIdCandidates(text).join(',');
+  const idsKey = extractIdCandidates(text)
+    .filter((id) => id !== turnId)
+    .join(',');
   const [resolved, setResolved] = useState<readonly ResolvedReference[]>([]);
 
   // `t` is read at resolve time only (a language switch mid-flight is not worth a re-resolve);
@@ -113,7 +118,7 @@ export const MessageReferences = memo(function MessageReferences({
 
   return (
     <div className="row-wrap message-references" data-testid="message-references">
-      <span className="text-3 text-small">{t('引用', 'References')}</span>
+      <span className="text-3 text-small">{t('依据', 'Sources')}</span>
       {resolved.map((ref) => (
         <RefChip
           key={ref.id}
