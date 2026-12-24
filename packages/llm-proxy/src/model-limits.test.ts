@@ -24,7 +24,7 @@ describe('modelLimitsInEffect', () => {
     expect(modelLimitsInEffect('m')).toEqual({
       contextWindow: { tokens: 128_000, source: 'default', reportedTokens: null },
       outputLimit: { tokens: 16_384, source: 'default', reportedTokens: null },
-      compactAtTokens: 128_000 - 16_384,
+      effectiveCompactAtTokens: 128_000 - 16_384,
     });
   });
 
@@ -39,7 +39,9 @@ describe('modelLimitsInEffect', () => {
     [32_000, undefined, 24_000],
     [8_193, undefined, 8_193 - 2_048],
   ])('a window of %d with a line of %s compacts at %d', (window, line, expected) => {
-    expect(limits({}, { contextWindowTokens: window }, line).compactAtTokens).toBe(expected);
+    expect(limits({}, { contextWindowTokens: window }, line).effectiveCompactAtTokens).toBe(
+      expected,
+    );
   });
 });
 

@@ -3062,6 +3062,13 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   color: var(--warn);
 }
 
+/* Legacy 1193: a model's limits in one line, and under it what to know of a short context. */
+.provider-model-limits-summary {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
 /* Legacy 1193: a model's context window and output limit, next to each other with their notes. */
 .provider-model-limits-fields {
   display: grid;

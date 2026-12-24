@@ -9,6 +9,8 @@ import {
   emptyLimit,
   modelLimitsInvalid,
   modelLimitsText,
+  overReported,
+  overReportedText,
   shortContextText,
   tokensText,
 } from '../../../lib/provider-limits.js';
@@ -48,15 +50,16 @@ export function ModelLimitFields({
   const invalid = modelLimitsInvalid(reading);
   const unknown = contextWindowUnknown(limits);
   const assumed = tokensText(limits.contextWindow.tokens);
-  const short = shortContextText(limits, t);
+  const over = MODEL_LIMIT_FIELDS.some((field) => overReported(field, limits));
+  const short = invalid ? null : shortContextText(limits, t);
   return (
-    <>
-      <details className="disclosure provider-model-price" data-testid="provider-model-limits">
-        <summary>
-          <Icon name="chevron-right" size="s" className="icon-chevron" />
+    <details className="disclosure provider-model-price" data-testid="provider-model-limits">
+      <summary>
+        <Icon name="chevron-right" size="s" className="icon-chevron" />
+        <span className="provider-model-limits-summary">
           <span
             data-testid="provider-model-limits-summary"
-            data-state={invalid ? 'invalid' : unknown ? 'attention' : 'known'}
+            data-state={invalid ? 'invalid' : unknown || over ? 'attention' : 'known'}
           >
             {invalid
               ? t('上下文没有填对', 'Context not filled in correctly')
@@ -67,52 +70,58 @@ export function ModelLimitFields({
                   )
                 : modelLimitsText(limits, t)}
           </span>
-        </summary>
-        <div className="disclosure-body">
-          <div className="provider-model-limits-fields">
-            {MODEL_LIMIT_FIELDS.map((field) => {
-              const id = `provider-model-${index}-${field}`;
-              const entry = reading[field];
-              const empty = emptyLimit(field, limits, t);
-              return (
-                <div className="field" key={field}>
-                  <label className="field-label" htmlFor={id}>
-                    {t(FIELD_LABEL[field].zh, FIELD_LABEL[field].en)}
-                  </label>
-                  <input
-                    id={id}
-                    className="input"
-                    value={draft[field]}
-                    placeholder={empty.tokens}
-                    onChange={(event) => onChange({ ...draft, [field]: event.target.value })}
-                    disabled={disabled}
-                    autoComplete="off"
-                    aria-invalid={entry.kind === 'invalid' || undefined}
-                    aria-label={t(
-                      `模型 ${index} 的${FIELD_LABEL[field].zh}`,
-                      `Model ${index} ${FIELD_LABEL[field].en.toLowerCase()}`,
-                    )}
-                    aria-describedby={`${id}-note`}
-                    data-testid={`provider-model-${field}`}
-                  />
-                  <p
-                    className={entry.kind === 'invalid' ? 'field-error' : 'field-hint'}
-                    id={`${id}-note`}
-                    data-testid={`provider-model-${field}-note`}
-                  >
-                    {entry.kind === 'invalid' ? entry.problem : empty.hint}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
+          {short === null ? null : (
+            <span className="field-hint" data-testid="provider-model-short-context">
+              {short}
+            </span>
+          )}
+        </span>
+      </summary>
+      <div className="disclosure-body">
+        <div className="provider-model-limits-fields">
+          {MODEL_LIMIT_FIELDS.map((field) => {
+            const id = `provider-model-${index}-${field}`;
+            const entry = reading[field];
+            const empty = emptyLimit(field, limits, t);
+            const more = entry.kind === 'set' && overReported(field, limits);
+            return (
+              <div className="field" key={field}>
+                <label className="field-label" htmlFor={id}>
+                  {t(FIELD_LABEL[field].zh, FIELD_LABEL[field].en)}
+                </label>
+                <input
+                  id={id}
+                  className="input"
+                  value={draft[field]}
+                  placeholder={empty.tokens}
+                  onChange={(event) => onChange({ ...draft, [field]: event.target.value })}
+                  disabled={disabled}
+                  autoComplete="off"
+                  aria-invalid={entry.kind === 'invalid' || undefined}
+                  aria-label={t(
+                    `模型 ${index} 的${FIELD_LABEL[field].zh}`,
+                    `Model ${index} ${FIELD_LABEL[field].en.toLowerCase()}`,
+                  )}
+                  aria-describedby={`${id}-note`}
+                  data-testid={`provider-model-${field}`}
+                />
+                <p
+                  className={entry.kind === 'invalid' ? 'field-error' : 'field-hint'}
+                  data-state={more ? 'attention' : undefined}
+                  id={`${id}-note`}
+                  data-testid={`provider-model-${field}-note`}
+                >
+                  {entry.kind === 'invalid'
+                    ? entry.problem
+                    : more
+                      ? overReportedText(field, limits, t)
+                      : empty.hint}
+                </p>
+              </div>
+            );
+          })}
         </div>
-      </details>
-      {short !== null && !invalid ? (
-        <p className="field-hint" data-testid="provider-model-short-context">
-          {short}
-        </p>
-      ) : null}
-    </>
+      </div>
+    </details>
   );
 }
