@@ -224,3 +224,35 @@ describe("an acceptance check's intent (RS2)", () => {
     }
   });
 });
+
+describe("a plan's deliverable (A3)", () => {
+  const work = {
+    key: 'report',
+    worker: { definitionId: '00000000-0000-4000-8000-000000000003', version: 1 },
+    outputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+  };
+  const deliverable = { step: 'report', field: 'text' };
+
+  it('reads which step and field a stored plan hands its requester', () => {
+    const plan = { steps: [work], deliverable };
+    expect(GoalPlanSchema.parse(plan)).toEqual(plan);
+    const reads = (said: unknown) =>
+      GoalPlanSchema.safeParse({ steps: [work], deliverable: said }).success;
+    expect(reads(undefined)).toBe(true);
+    for (const said of [
+      'report',
+      [deliverable],
+      { step: 'report' },
+      { ...deliverable, field: '' },
+      { ...deliverable, step: 'no such key' },
+      { ...deliverable, title: 'Report' },
+    ]) {
+      expect(reads(said)).toBe(false);
+    }
+  });
+
+  it('a plan being written names none: an earlier version reads it', () => {
+    expect(ProposedGoalPlanSchema.safeParse({ steps: [work] }).success).toBe(true);
+    expect(ProposedGoalPlanSchema.safeParse({ steps: [work], deliverable }).success).toBe(false);
+  });
+});

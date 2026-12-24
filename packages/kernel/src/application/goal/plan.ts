@@ -1095,7 +1095,8 @@ function reviewStep(
  * (`decide.ts`). Were others to write revisions (an admin agent), this rule needs another look — a
  * stored value given back in a new context would carry it there.
  *
- * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}).
+ * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}). A3: this version acts on no
+ * `deliverable`, so the plan returned names none, whatever was sent or stored.
  */
 export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPlan {
   const read = planAsRead(stored);

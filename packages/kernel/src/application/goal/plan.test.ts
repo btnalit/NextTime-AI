@@ -1002,6 +1002,13 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
     });
   });
 
+  it('A3: names no deliverable, sent or stored', () => {
+    const plan = planShape({ steps: [step('a')], deliverable: { step: 'a', field: 'text' } });
+    const { deliverable: _named, ...rest } = plan;
+    expect(reviewRevisedPlan(planAsRead(plan), plan)).toEqual(rest);
+    expect(reviewRevisedPlan(plan, rest)).toEqual(rest);
+  });
+
   // RS2: only the goal planner's report can say one — propose_goal and revise_goal take none.
   describe("a check's intent", () => {
     const observe = (key: string, extra: Record<string, unknown> = {}, state = 'running') => ({
