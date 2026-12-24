@@ -240,6 +240,7 @@ jobs:
           scripts/pr-gate.test.mjs
           scripts/host-upgrade-brief.test.mjs
           scripts/stack-advance.test.mjs
+          scripts/guards/soft-fail.test.mjs
 
       - name: Transaction-wait guard unit tests
         run: node --test scripts/guards/tx-external-calls.test.mjs
@@ -554,6 +555,9 @@ jobs:
 
       - name: Review routing map is well-formed (docs/state/review-map.json — scripts/review-route.mjs)
         run: node scripts/review-route.mjs --check
+
+      - name: CI steps whose failure leaves the workflow green say where it goes (docs/state/soft-fail.json — scripts/guards/soft-fail.mjs)
+        run: node scripts/guards/soft-fail.mjs
 
       - name: The design document's type names and invariant numbers match the code (scripts/guards/domain-terms.mjs, design §5.9)
         run: node scripts/guards/domain-terms.mjs

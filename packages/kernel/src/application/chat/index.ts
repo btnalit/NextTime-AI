@@ -64,6 +64,7 @@ export type {
   NewChatInput,
   RenameChatInput,
   OpenTurn,
+  MessageAccess,
   SendChatMessageInput,
   SendChatMessageResult,
   SetChatArchivedInput,

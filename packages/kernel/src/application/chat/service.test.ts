@@ -92,6 +92,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     let pool: Pool;
     let workspaceId: string;
     let ownerId: string;
+    const sentWith = { webSessionId: randomUUID() };
     let otherId: string;
 
     async function adminInsertWorkspace(name: string): Promise<string> {
@@ -181,7 +182,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       const chat = await inTxAs(ownerId, (client) => newChat(client, workspaceId, ownerId, {}));
 
       const { message, turnId } = await inTxAs(ownerId, (client) =>
-        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'hello' }),
+        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'hello', sentWith }),
       );
 
       expect(message.role).toBe('user');
@@ -210,12 +211,16 @@ describe.runIf(DATABASE_URL !== undefined)(
     it('a second send_chat_message while a Turn is running throws TurnAlreadyRunningError and writes nothing (§9.4)', async () => {
       const chat = await inTxAs(ownerId, (client) => newChat(client, workspaceId, ownerId, {}));
       await inTxAs(ownerId, (client) =>
-        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'first' }),
+        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'first', sentWith }),
       );
 
       await expect(
         inTxAs(ownerId, (client) =>
-          sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'second' }),
+          sendChatMessage(client, workspaceId, ownerId, {
+            chatId: chat.id,
+            text: 'second',
+            sentWith,
+          }),
         ),
       ).rejects.toThrow(TurnAlreadyRunningError);
 
@@ -230,7 +235,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     it('after the running Turn ends, send_chat_message can start a new one', async () => {
       const chat = await inTxAs(ownerId, (client) => newChat(client, workspaceId, ownerId, {}));
       const { turnId } = await inTxAs(ownerId, (client) =>
-        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'first' }),
+        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'first', sentWith }),
       );
 
       await inTxAs(ownerId, async (client) => {
@@ -241,7 +246,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
 
       const second = await inTxAs(ownerId, (client) =>
-        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'second' }),
+        sendChatMessage(client, workspaceId, ownerId, {
+          chatId: chat.id,
+          text: 'second',
+          sentWith,
+        }),
       );
       expect(second.turnId).not.toBe(turnId);
       expect(second.message.sequence).toBe(2);
@@ -250,7 +259,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     it('getChatHistory pages by cursor=sequence, newest-last, and reports nextCursor only on a full page', async () => {
       const chat = await inTxAs(ownerId, (client) => newChat(client, workspaceId, ownerId, {}));
       const { turnId } = await inTxAs(ownerId, (client) =>
-        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'm1' }),
+        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'm1', sentWith }),
       );
       // Simulate the agent's own persisted replies directly via insertChatMessage (event-sink.ts's
       // own write path, exercised indirectly by the WS end-to-end test) so this test does not need
@@ -318,7 +327,11 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       const longText = `  first\nline ${'x'.repeat(60)}`;
       await inTxAs(ownerId, (client) =>
-        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: longText }),
+        sendChatMessage(client, workspaceId, ownerId, {
+          chatId: chat.id,
+          text: longText,
+          sentWith,
+        }),
       );
       const afterFirst = await inTxAs(ownerId, (client) =>
         requireChatAccess(client, workspaceId, chat.id),
@@ -341,7 +354,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         ),
       );
       await inTxAs(ownerId, (client) =>
-        sendChatMessage(client, workspaceId, ownerId, { chatId: chat.id, text: 'second message' }),
+        sendChatMessage(client, workspaceId, ownerId, {
+          chatId: chat.id,
+          text: 'second message',
+          sentWith,
+        }),
       );
       const afterSecond = await inTxAs(ownerId, (client) =>
         requireChatAccess(client, workspaceId, chat.id),
@@ -354,7 +371,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         newChat(client, workspaceId, ownerId, { title: 'given up front' }),
       );
       await inTxAs(ownerId, (client) =>
-        sendChatMessage(client, workspaceId, ownerId, { chatId: titled.id, text: 'hello there' }),
+        sendChatMessage(client, workspaceId, ownerId, {
+          chatId: titled.id,
+          text: 'hello there',
+          sentWith,
+        }),
       );
       const titledAfter = await inTxAs(ownerId, (client) =>
         requireChatAccess(client, workspaceId, titled.id),
@@ -363,7 +384,11 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       const blank = await inTxAs(ownerId, (client) => newChat(client, workspaceId, ownerId, {}));
       await inTxAs(ownerId, (client) =>
-        sendChatMessage(client, workspaceId, ownerId, { chatId: blank.id, text: '   \n  ' }),
+        sendChatMessage(client, workspaceId, ownerId, {
+          chatId: blank.id,
+          text: '   \n  ',
+          sentWith,
+        }),
       );
       const blankAfter = await inTxAs(ownerId, (client) =>
         requireChatAccess(client, workspaceId, blank.id),
@@ -386,6 +411,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         sendChatMessage(client, workspaceId, ownerId, {
           chatId: chat.id,
           text: 'this would have been the auto-title',
+          sentWith,
         }),
       );
       const after = await inTxAs(ownerId, (client) =>

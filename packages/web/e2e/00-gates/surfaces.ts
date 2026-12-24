@@ -94,10 +94,10 @@ export const SURFACES: readonly Surface[] = [
   },
   {
     id: 'approvals',
-    labelZh: '待我审批',
+    labelZh: '审批中心',
     hash: '#/work/approvals',
     role: 'owner',
-    ready: (page) => heading(page, '待我审批'), // ApprovalQueuePage.tsx
+    ready: (page) => heading(page, '审批中心'), // ApprovalQueuePage.tsx
   },
   // S11 GO6: 目标 — empty in CI until a goal can be proposed (GO5c).
   {
@@ -109,16 +109,16 @@ export const SURFACES: readonly Surface[] = [
   },
   {
     id: 'tasks',
-    labelZh: '任务',
+    labelZh: '任务与定时',
     hash: '#/work/tasks',
     role: 'owner',
-    ready: (page) => heading(page, '任务'), // TasksPage.tsx
+    ready: (page) => heading(page, '任务与定时'), // TasksPage.tsx
   },
   // S11 TR2b: 任务 → 定时任务 — empty on the shared CI workspace (journey ⑲ makes its scheduled task
   // in a fresh workspace of its own).
   {
     id: 'triggers',
-    labelZh: '任务 · 定时任务',
+    labelZh: '任务与定时 · 定时任务',
     hash: '#/work/triggers',
     role: 'owner',
     ready: (page) => page.getByTestId('triggers-empty').or(page.getByTestId('triggers-list')), // triggers/TriggersPage.tsx
@@ -215,7 +215,7 @@ export const SURFACES: readonly Surface[] = [
   // --- the workspace console (能力 / 管理, lib/nav.ts) ----------------------------------------
   {
     id: 'members',
-    labelZh: '成员与授权',
+    labelZh: '成员',
     hash: '#/govern/members',
     role: 'owner',
     ready: (page) => page.getByTestId('members-list'), // MembersPage.tsx
@@ -303,7 +303,7 @@ export const SURFACES: readonly Surface[] = [
     // S11 AA4a: the admin proposals addressed to this workspace (owners only; none in CI, so the
     // empty state).
     id: 'approvals-proposals',
-    labelZh: '待我审批 · 管理员提案',
+    labelZh: '审批中心 · 管理员提案',
     hash: '#/work/approvals?tab=proposals',
     role: 'owner',
     ready: (page) => page.getByTestId('catalog-proposals-empty'),

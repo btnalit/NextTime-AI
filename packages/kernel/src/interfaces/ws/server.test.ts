@@ -1733,6 +1733,30 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       });
 
+      /** The status, now, of the session a message sent on `client` is recorded as sent in: one
+       *  sent in a revoked session never starts (host-bridge/queued-turn-recheck.integration.test.ts). */
+      async function sessionOfNextMessage(client: WsRpcClient): Promise<string | undefined> {
+        const { id: chatId } = await client.call<{ id: string }>('new_chat', {});
+        const { turnId } = await client.call<{ turnId: string }>('send_chat_message', {
+          chatId,
+          text: 'hello',
+        });
+        const { rows } = await withWorkspace(
+          pool,
+          { workspaceId: revWorkspaceId, principalId: randomUUID() },
+          (admin) =>
+            admin.query<{ status: string }>(
+              `select s.status from activities a
+                 join sessions s on s.workspace_id = a.workspace_id
+                                and s.id = (a.metadata ->> 'sentInSessionId')::uuid
+                where a.workspace_id = $1 and a.id = $2`,
+              [revWorkspaceId, turnId],
+            ),
+          { skipRoleSwitch: true },
+        );
+        return rows[0]?.status;
+      }
+
       it('R-13: a self-service password change closes the user’s other console sockets and API-key sockets, never its own', async () => {
         const user = await newConsoleUser();
         const memberKey = generateApiKey();
@@ -1764,8 +1788,32 @@ describe.runIf(DATABASE_URL !== undefined)(
         }
         const chats = await making.call<{ items: unknown[] }>('list_chats', {});
         expect(Array.isArray(chats.items)).toBe(true);
+        // Legacy 1192: and what the person goes on to send on it is sent in a session that stands.
+        expect(await sessionOfNextMessage(making)).toBe('active');
+        expect(await sessionOfNextMessage(making)).toBe('active');
         expect(making.unsolicitedErrors).toEqual([]);
         making.close();
+      });
+
+      it('a message sent on a socket that stayed open while the workspace was disabled and enabled again is sent in a session that stands (legacy 1192)', async () => {
+        const memberKey = generateApiKey();
+        await insertMember({ apiKey: memberKey });
+        const user = await newConsoleUser();
+        await insertMember({ userId: user.id });
+        const clients = [
+          await cookieSocket(await loginForCookie(user.login)),
+          await apiKeySocket(memberKey),
+        ];
+        for (const status of ['disabled', 'active']) {
+          await adminExec('update workspaces set status = $2 where id = $1', [
+            revWorkspaceId,
+            status,
+          ]);
+        }
+        for (const client of clients) {
+          expect(await sessionOfNextMessage(client)).toBe('active');
+          client.close();
+        }
       });
 
       it('set_user_status → disabled closes the user’s sockets on every credential, API key included', async () => {

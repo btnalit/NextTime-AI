@@ -284,7 +284,7 @@ test.describe('Journey ⑳: 入口智能体提议定时任务', () => {
         );
         await expect(page.getByTestId('trigger-proposal-card-actions')).toHaveCount(0);
 
-        await goToByLabel(page, '任务');
+        await goToByLabel(page, '任务与定时');
         await page
           .getByRole('tablist', { name: '任务' })
           .getByRole('tab', { name: '定时任务', exact: true })

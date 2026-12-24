@@ -77,7 +77,7 @@ function MoreIcon() {
 }
 
 /**
- * components/MembersPage (console redesign P3-4 part B, on `components/kit/*` only): 成员与授权
+ * components/MembersPage (console redesign P3-4 part B, on `components/kit/*` only): 成员
  * Members (`/govern/members`, S3.11) — `list_principals`, `add_member`, `create_principal`,
  * `set_principal_role`, `rotate_api_key`, `disable_principal`. All owner-only per the design
  * doc's own minRole table ("成员/授权/策略 = owner"), except `rotate_api_key` ("owner 或本人" — a
@@ -257,7 +257,7 @@ export function MembersPage({
     <div className="page">
       <PageHeader
         breadcrumb={breadcrumbFor('members', t)}
-        title={t('成员与授权', 'Members')}
+        title={t('成员', 'Members')}
         description={t(
           '谁能进入这个工作区、持有什么角色、API key 的生命周期。',
           'Who can sign in, what role they hold, and their API key lifecycle.',

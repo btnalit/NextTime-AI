@@ -463,8 +463,8 @@ export const EvaluationStartRefusalSchema = asEnum(EVALUATION_START_REFUSAL_VALU
  *   - `not_allowed`: the person may not run this agent now (the admin agent is switched off, their
  *     administration ended, or the session the message was sent under did);
  *   - `access_revoked`: the access the message was sent with was taken back since (a password reset or
- *     change, an account, membership or workspace that was disabled) — the person may use the agent
- *     again, and sends the message again if they want it answered;
+ *     change, a replaced API key, an account, membership or workspace that was disabled) — the person
+ *     may use the agent again, and sends the message again if they want it answered;
  *   - `agent_unavailable`: no agent host is connected to the kernel;
  *   - `agent_busy`: the agent never became free (it kept reporting another Turn);
  *   - `waited_too_long`: the message waited in the queue past the platform's limit (an hour), and an

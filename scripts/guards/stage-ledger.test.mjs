@@ -140,6 +140,19 @@ test('a handover page (`brief`) is a file of the repository that fits on a page'
   assert.deepEqual(broken((s) => (s.lanes.B.queue[0].brief = 'docs/gone.md')), []);
 });
 
+test('the design an item names is a file of the repository, however long', () => {
+  const withDesign = (value) => {
+    const stage = structuredClone(STAGE);
+    stage.lanes.B.queue[0].design = value;
+    return lintStage(stage, { fileText: (rel) => (rel === 'docs/long.md' ? '字'.repeat(BRIEF_LIMIT + 1) : undefined) });
+  };
+  assert.deepEqual(withDesign('docs/long.md'), []);
+  only(withDesign('docs/gone.md'), /item "console-7a": its design docs\/gone\.md is not a file of the repository/);
+  for (const value of ['共享文件夹 console-ux/design.md', '../design.md', 'docs/long.md §18', '', null]) {
+    only(withDesign(value), /item "console-7a": "design" must be the path of a file in this repository/);
+  }
+});
+
 test('what an item waits for exists, and nothing waits for itself in a circle', () => {
   only(broken((s) => s.lanes.B.queue[1].needs = ['GO99']), /item "C-038": needs "GO99", which is in no lane's queue/);
   only(broken((s) => s.lanes.B.queue[1].needs = 'RS3'), /item "C-038": "needs" must be a list/);

@@ -350,7 +350,7 @@ function MadeResourceLink({ made }: { readonly made: MadeResource }) {
       return (
         <span className="text-small" data-testid="tool-call-task">
           <RouteLink href={hrefs.task(made.id)} testId="tool-call-task-link">
-            {t('在 任务 查看', 'View it in Tasks')}
+            {t('在「任务与定时」查看', 'View it in Tasks & schedules')}
           </RouteLink>
         </span>
       );
@@ -583,7 +583,7 @@ export const ToolCallGroupView = memo(function ToolCallGroupView({
             {t('智能体报告已派出一个任务。', 'The agent reports it started a Task.')}
             {sentenceGap(t)}
             <RouteLink href={hrefs.task(made.id)} testId="tool-call-group-task-link">
-              {t('在 任务 查看', 'View it in Tasks')}
+              {t('在「任务与定时」查看', 'View it in Tasks & schedules')}
             </RouteLink>
           </p>
         ) : made.kind === 'admin_proposal' ? (

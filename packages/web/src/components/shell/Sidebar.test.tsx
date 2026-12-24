@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import type { WireMembership } from '../../lib/auth-api.js';
 import { LangProvider, useLang } from '../../lib/i18n.js';
+import { rememberWorkspace } from '../../lib/recent-workspaces.js';
 import type { WorkspaceRole } from '../../lib/role.js';
-import { MobileTopBar, NavDrawer, Sidebar } from './Sidebar.js';
+import { MobileTopBar, NavDrawer, Sidebar, type SidebarProps } from './Sidebar.js';
 
 afterEach(cleanup);
 
@@ -34,7 +35,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={{ kind: 'known', role: 'operator' }}
         authMode="apiKey"
@@ -49,7 +49,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={{ kind: 'known', role: 'auditor' }}
         authMode="apiKey"
@@ -60,7 +59,7 @@ describe('Sidebar', () => {
     expect(screen.queryByTestId('nav-members')).toBeNull();
   });
 
-  it('#541 acceptance P2: 待我审批 shows only for a role that reads the queue (operator, owner)', () => {
+  it('#541 acceptance P2: 审批中心 shows only for a role that reads the queue (operator, owner)', () => {
     for (const [role, shown] of [
       ['owner', true],
       ['operator', true],
@@ -72,7 +71,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="chats"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={{ kind: 'known', role }}
           authMode="apiKey"
@@ -91,7 +89,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="chats"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={role}
           authMode="apiKey"
@@ -108,7 +105,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="chats"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={role}
           authMode="apiKey"
@@ -130,7 +126,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="cookie"
@@ -153,7 +148,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="apiKey"
@@ -204,7 +198,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={{ kind: 'known', role: 'builder' }}
         authMode="apiKey"
@@ -218,7 +211,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_MEMBER}
         authMode="apiKey"
@@ -236,7 +228,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="cookie"
@@ -262,7 +253,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="security"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="cookie"
@@ -299,7 +289,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="account"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName=""
         role={INFERRED_UNKNOWN}
         authMode="cookie"
@@ -311,7 +300,7 @@ describe('Sidebar', () => {
     );
     expect(screen.getByTestId('sidebar-settings-block').textContent).toBe('设置你的账户');
     // Legacy 1023 (#1665): an admin with no workspace is 「平台管理员」 here too, never 「Ada · —」.
-    expect(screen.getByTestId('current-user').textContent).toBe('Ada · 平台管理员');
+    expect(document.querySelector('.sidebar-user-text')?.textContent).toBe('Ada平台管理员');
     expect(screen.getByRole('button', { name: /^账户菜单：Ada · 平台管理员$/ })).toBeTruthy();
     expect(screen.queryByTestId('nav-agent')).toBeNull();
     expect(screen.queryByTestId('nav-connections')).toBeNull();
@@ -325,7 +314,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="account"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={{ kind: 'known', role: 'auditor' }}
         authMode="cookie"
@@ -344,7 +332,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="cookie"
@@ -357,7 +344,7 @@ describe('Sidebar', () => {
     openUserMenu('Ada');
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByTestId('user-menu-identity').textContent).toBe(
-      'Adaada · Acme · 所有者',
+      'Adaada · Acme · 所有者 · 平台管理员',
     );
     expect(within(menu).getByRole('menuitem', { name: '设置' }).getAttribute('href')).toBe(
       '#/settings/account',
@@ -372,7 +359,6 @@ describe('Sidebar', () => {
   it('D1: a platform page opens the platform shell — its own block, six groups, a way back', async () => {
     const props = {
       pendingCount: null,
-      wsStatus: 'connected' as const,
       workspaceName: 'Acme',
       role: KNOWN_MEMBER,
       authMode: 'cookie' as const,
@@ -381,7 +367,7 @@ describe('Sidebar', () => {
       currentUser: { displayName: 'Ada', login: 'ada' },
     };
     render(<Sidebar active="platformWorkspaces" {...props} selectedWorkspaceId="ws-1" />);
-    expect(screen.getByTestId('sidebar-platform-block').textContent).toBe('平台管理全平台');
+    expect(screen.getByTestId('sidebar-platform-block').textContent).toBe('平平台管理全平台');
     expect(screen.queryByTestId('workspace-switcher')).toBeNull();
     expect(screen.queryByTestId('role-badge')).toBeNull();
     // No workspace page in this shell...
@@ -407,7 +393,7 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('nav-platformAudit')).toBeTruthy();
     // ...and the way back to 今天 (D7), in the top row and in the user menu. Legacy 1023
     // (nav-fold): it takes 新对话's place beside 搜索 rather than a row of its own in the nav.
-    const back = screen.getByRole('link', { name: '返回工作区' });
+    const back = screen.getByRole('link', { name: /^返回 Acme$/ });
     expect(back.getAttribute('href')).toBe('#/work/today');
     expect(back.closest('.sidebar-actions')).not.toBeNull();
     expect(
@@ -420,7 +406,7 @@ describe('Sidebar', () => {
     );
     expect(within(menu).queryByRole('menuitem', { name: '平台管理' })).toBeNull();
     // The footer says which role this shell is for.
-    expect(screen.getByTestId('current-user').textContent).toBe('Ada · 平台管理员');
+    expect(document.querySelector('.sidebar-user-text')?.textContent).toBe('Ada平台管理员');
     cleanup();
 
     // A platform-only admin (no workspace membership) has no workspace to go back to.
@@ -438,7 +424,6 @@ describe('Sidebar', () => {
           <Sidebar
             active={active}
             pendingCount={null}
-            wsStatus="connected"
             workspaceName="Acme"
             role={KNOWN_OWNER}
             authMode="apiKey"
@@ -462,7 +447,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="cookie"
@@ -481,7 +465,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme Workspace"
         role={INFERRED_OWNER}
         authMode="apiKey"
@@ -495,12 +478,11 @@ describe('Sidebar', () => {
     expect(badge.getAttribute('title')).toBe('推断的角色：所有者（工作区信息还没读到）');
   });
 
-  it('shows the exact role from get_workspace.caller once it is known, via the shared role StatusChip', () => {
+  it('shows the exact role from get_workspace.caller once it is known, in words', () => {
     render(
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme Workspace"
         role={{ kind: 'known', role: 'auditor' }}
         authMode="apiKey"
@@ -508,19 +490,17 @@ describe('Sidebar', () => {
       />,
     );
     const badge = screen.getByTestId('role-badge');
-    // S8 W1-A10: the role StatusChip is bilingual now; default zh-CN renders '审计员'.
     expect(badge.textContent).toBe('审计员');
     // Legacy sweep (console batch, 2026-10-16): so does its tooltip, never the raw role.
     expect(badge.getAttribute('title')).toBe('角色：审计员');
     expect(badge.getAttribute('title')).not.toContain('auditor');
   });
 
-  it('renders the kernel version and current user in the footer only when known (S6-A0)', () => {
+  it('names the user over their role in the footer, and the kernel version last in their menu, when known', async () => {
     const { rerender } = render(
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="cookie"
@@ -529,15 +509,10 @@ describe('Sidebar', () => {
     );
     expect(screen.queryByTestId('kernel-version')).toBeNull();
     expect(screen.queryByTestId('current-user')).toBeNull();
-    // `ws-status` keeps its exact `data-status` (S8 W3 F1: the visible text is now bilingual via
-    // `t()`, no longer a stable selector) — e2e keys on the attribute instead.
-    expect(screen.getByTestId('ws-status').getAttribute('data-status')).toBe('connected');
-
     rerender(
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="cookie"
@@ -546,14 +521,17 @@ describe('Sidebar', () => {
         currentUser={{ displayName: 'Ada', login: 'ada' }}
       />,
     );
-    expect(screen.getByTestId('kernel-version').textContent).toBe('0.13.2');
-    // Console redesign batch 1: the identity row is the user menu's trigger — the avatar initial,
-    // then "name · role"; the login is on the trigger's title.
-    expect(screen.getByTestId('current-user').textContent).toBe('Ada · 所有者');
+    // Batch 7b: two lines — the name, then the role; the login is on the trigger's title.
+    expect(screen.getByTestId('current-user').textContent).toBe('Ada');
+    expect(document.querySelector('.sidebar-user-role')?.textContent).toBe('所有者');
     // Legacy 1023 (WCAG 2.5.3): the name holds the whole visible line, role included.
     const trigger = screen.getByRole('button', { name: /^账户菜单：Ada · 所有者$/ });
     expect(trigger.getAttribute('title')).toBe('Ada (ada)');
     expect(trigger.contains(screen.getByTestId('current-user'))).toBe(true);
+    expect(screen.queryByTestId('kernel-version')).toBeNull();
+    openUserMenu('Ada');
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByTestId('user-menu-version').textContent).toBe('NextTime AI 0.13.2');
   });
 
   it('legacy 1023: a role not read yet and not inferable leaves the footer at the name, no 「· —」', () => {
@@ -561,7 +539,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={INFERRED_UNKNOWN}
         authMode="cookie"
@@ -571,6 +548,7 @@ describe('Sidebar', () => {
       />,
     );
     expect(screen.getByTestId('current-user').textContent).toBe('Ada');
+    expect(document.querySelector('.sidebar-user-role')).toBeNull();
     expect(screen.getByRole('button', { name: /^账户菜单：Ada$/ })).toBeTruthy();
   });
 
@@ -579,7 +557,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="catalog"
         pendingCount={null}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="apiKey"
@@ -613,7 +590,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="catalog"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={KNOWN_OWNER}
           authMode="apiKey"
@@ -629,7 +605,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="audit"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={KNOWN_OWNER}
           authMode="apiKey"
@@ -646,7 +621,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={0}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="apiKey"
@@ -659,7 +633,6 @@ describe('Sidebar', () => {
       <Sidebar
         active="chats"
         pendingCount={3}
-        wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_OWNER}
         authMode="apiKey"
@@ -668,7 +641,7 @@ describe('Sidebar', () => {
     );
     expect(screen.getByLabelText('3 件等你决定').textContent).toBe('3');
     // Design review P2-9: the count is part of the item's accessible name.
-    expect(screen.getByRole('link', { name: /^待我审批\s*3 件等你决定$/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /^审批中心\s*3 件等你决定$/ })).toBeTruthy();
   });
 
   describe('design review P2-9: the icon rail names each item on hover and keyboard focus', () => {
@@ -692,19 +665,20 @@ describe('Sidebar', () => {
         <Sidebar
           active="chats"
           pendingCount={2}
-          wsStatus="connected"
           workspaceName="Acme"
           role={KNOWN_OWNER}
           authMode="apiKey"
           onLogout={vi.fn()}
         />,
       );
-      const approvals = screen.getByRole('link', { name: /^待我审批/ });
+      const approvals = screen.getByRole('link', { name: /^审批中心/ });
       // No bilingual `title` any more: the tooltip is the one hint.
       expect(approvals.getAttribute('title')).toBeNull();
       fireEvent.focus(approvals);
       const tip = await screen.findByRole('tooltip');
-      expect(tip.textContent).toContain('待我审批 · 2 件等你决定');
+      expect(tip.textContent).toContain('审批中心 · 2 件等你决定');
+      // Not inside the scrolling list, which would cut it off at the rail's edge.
+      expect(tip.closest('nav, .sidebar')).toBeNull();
     });
 
     it('renders no tooltip outside the rail', () => {
@@ -712,7 +686,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="chats"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={KNOWN_OWNER}
           authMode="apiKey"
@@ -741,6 +714,34 @@ describe('Sidebar', () => {
         role: 'member',
       },
     ];
+    const GAMMA: WireMembership = {
+      workspaceId: 'ws-3',
+      workspaceName: 'Gamma',
+      workspacePurpose: 'standard',
+      principalId: 'p-3',
+      role: 'operator',
+    };
+
+    afterEach(() => window.localStorage.clear());
+
+    const optionTexts = () => screen.getAllByRole('option').map((option) => option.textContent);
+
+    function renderSwitcher(props: Partial<SidebarProps>): void {
+      render(
+        <Sidebar
+          active="chats"
+          pendingCount={null}
+          workspaceName="Acme"
+          role={KNOWN_OWNER}
+          authMode="cookie"
+          onLogout={vi.fn()}
+          memberships={MEMBERSHIPS}
+          selectedWorkspaceId="ws-1"
+          onSwitchWorkspace={vi.fn()}
+          {...props}
+        />,
+      );
+    }
 
     it('the user menu labels sign-out "清除密钥" in apiKey mode and "登出" in cookie mode', async () => {
       const onLogout = vi.fn();
@@ -748,7 +749,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="chats"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={KNOWN_OWNER}
           authMode="apiKey"
@@ -767,7 +767,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="chats"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={KNOWN_OWNER}
           authMode="cookie"
@@ -791,7 +790,6 @@ describe('Sidebar', () => {
           <Sidebar
             active="chats"
             pendingCount={null}
-            wsStatus="connected"
             workspaceName="Acme"
             role={KNOWN_OWNER}
             authMode="apiKey"
@@ -818,7 +816,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="chats"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={KNOWN_OWNER}
           authMode="cookie"
@@ -833,7 +830,6 @@ describe('Sidebar', () => {
         <Sidebar
           active="chats"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={KNOWN_OWNER}
           authMode="apiKey"
@@ -845,13 +841,12 @@ describe('Sidebar', () => {
       expect(screen.queryByTestId('workspace-switcher')).toBeNull();
     });
 
-    it('renders a switcher listing every membership when there is more than one, in cookie mode', () => {
+    it('opens a list of every membership when there is more than one, in cookie mode', () => {
       const onSwitchWorkspace = vi.fn();
       render(
         <Sidebar
           active="chats"
           pendingCount={null}
-          wsStatus="connected"
           workspaceName="Acme"
           role={KNOWN_OWNER}
           authMode="cookie"
@@ -861,10 +856,85 @@ describe('Sidebar', () => {
           onSwitchWorkspace={onSwitchWorkspace}
         />,
       );
-      const select = screen.getByTestId('workspace-switcher') as HTMLSelectElement;
-      expect(select.value).toBe('ws-1');
-      fireEvent.change(select, { target: { value: 'ws-2' } });
+      const trigger = screen.getByRole('button', { name: '切换工作区：Acme，所有者' });
+      expect(trigger.getAttribute('data-workspace-id')).toBe('ws-1');
+      fireEvent.click(trigger);
+      expect(optionTexts()).toEqual(['AAcme所有者 · 当前', 'BBeta成员']);
+      fireEvent.click(screen.getByRole('option', { name: /Beta/ }));
       expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-2');
+      expect(screen.queryByTestId('workspace-popover')).toBeNull();
+    });
+
+    it('choosing the workspace in scope closes the list and switches nothing', () => {
+      const onSwitchWorkspace = vi.fn();
+      renderSwitcher({ onSwitchWorkspace });
+      fireEvent.click(screen.getByTestId('workspace-switcher'));
+      fireEvent.click(screen.getByRole('option', { name: /Acme/ }));
+      expect(onSwitchWorkspace).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('workspace-popover')).toBeNull();
+    });
+
+    it('lists the user’s recent workspaces first, then the others, and filters by name from the keyboard', () => {
+      rememberWorkspace('u-1', 'ws-1');
+      rememberWorkspace('u-1', 'ws-2');
+      const onSwitchWorkspace = vi.fn();
+      renderSwitcher({
+        onSwitchWorkspace,
+        userId: 'u-1',
+        memberships: [...MEMBERSHIPS, GAMMA],
+      });
+      fireEvent.click(screen.getByTestId('workspace-switcher'));
+      const list = screen.getByRole('listbox');
+      expect(
+        within(list)
+          .getAllByRole('group')
+          .map((group) => group.getAttribute('aria-label')),
+      ).toEqual(['最近', '其他工作区']);
+      expect(optionTexts()).toEqual(['BBeta成员', 'AAcme所有者 · 当前', 'GGamma操作员']);
+
+      const box = screen.getByRole('combobox', { name: '搜索工作区' });
+      fireEvent.keyDown(box, { key: 'ArrowUp' });
+      expect(box.getAttribute('aria-activedescendant')).toBe(
+        screen.getByRole('option', { name: /Gamma/ }).id,
+      );
+      fireEvent.change(box, { target: { value: 'nope' } });
+      expect(screen.getByText('没有找到「nope」')).toBeTruthy();
+      fireEvent.change(box, { target: { value: 'gam' } });
+      expect(optionTexts()).toEqual(['GGamma操作员']);
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-3');
+    });
+
+    it('Enter opens the option the arrows moved to, and not while an input method is composing', () => {
+      const onSwitchWorkspace = vi.fn();
+      renderSwitcher({ onSwitchWorkspace, memberships: [...MEMBERSHIPS, GAMMA] });
+      fireEvent.click(screen.getByTestId('workspace-switcher'));
+      const box = screen.getByRole('combobox', { name: '搜索工作区' });
+      fireEvent.keyDown(box, { key: 'ArrowDown' });
+      fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+      expect(onSwitchWorkspace).not.toHaveBeenCalled();
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(onSwitchWorkspace.mock.calls).toEqual([['ws-2']]);
+    });
+
+    it('tells two workspaces of one name apart by a short id', () => {
+      renderSwitcher({ memberships: [...MEMBERSHIPS, { ...GAMMA, workspaceName: 'Beta' }] });
+      fireEvent.click(screen.getByTestId('workspace-switcher'));
+      expect(screen.getAllByTestId('same-name-id').map((id) => id.textContent)).toEqual([
+        ' · ws-2',
+        ' · ws-3',
+      ]);
+      // Beside the name, not in what an ellipsis may cut.
+      for (const id of screen.getAllByTestId('same-name-id')) {
+        expect(id.closest('.truncate')).toBeNull();
+      }
+    });
+
+    it('while a switch is under way the button waits', () => {
+      renderSwitcher({ switchingWorkspace: true });
+      const trigger = screen.getByTestId('workspace-switcher') as HTMLButtonElement;
+      expect(trigger.disabled).toBe(true);
+      expect(trigger.getAttribute('aria-busy')).toBe('true');
     });
 
     it('legacy 596: marks a trial workspace 「（试验）」 in the switcher and with an amber chip in the caption while it is the one in scope', () => {
@@ -881,19 +951,18 @@ describe('Sidebar', () => {
       const props = {
         active: 'chats' as const,
         pendingCount: null,
-        wsStatus: 'connected' as const,
         role: KNOWN_OWNER,
         authMode: 'cookie' as const,
         onLogout: vi.fn(),
+        onSwitchWorkspace: vi.fn(),
         memberships,
       };
       const { rerender } = render(
         <Sidebar {...props} workspaceName="Acme" selectedWorkspaceId="ws-1" />,
       );
-      const options = Array.from(
-        (screen.getByTestId('workspace-switcher') as HTMLSelectElement).options,
-      ).map((option) => option.textContent);
-      expect(options).toEqual(['Acme (所有者)', 'Beta (成员)', 'Sandbox（试验） (所有者)']);
+      fireEvent.click(screen.getByTestId('workspace-switcher'));
+      expect(optionTexts()).toEqual(['AAcme所有者 · 当前', 'BBeta成员', 'SSandbox（试验）所有者']);
+      fireEvent.click(screen.getByRole('option', { name: /Acme/ }));
       // An ordinary workspace in scope: no chip.
       expect(screen.queryByTestId('sidebar-workspace-trial')).toBeNull();
       expect(screen.queryByTestId('sidebar-rail-trial')).toBeNull();
@@ -902,9 +971,8 @@ describe('Sidebar', () => {
       const chip = screen.getByTestId('sidebar-workspace-trial');
       expect(chip.textContent).toBe('试验');
       expect(chip.getAttribute('data-tone')).toBe('warn');
-      // 「工作区 · 试验 · 所有者」: the chip sits between the caption's word and the role.
-      const caption = chip.closest('.sidebar-workspace-caption');
-      expect(caption?.textContent).toBe('工作区·试验·所有者');
+      // The chip sits before the role.
+      expect(chip.closest('.scope-caption')?.textContent).toBe('试验所有者');
       // S11 AA4c-3: the icon rail (≤1100px) hides the caption, so a trial workspace keeps a
       // marker there too, named for screen readers.
       const rail = screen.getByTestId('sidebar-rail-trial');
@@ -937,7 +1005,6 @@ describe('MobileTopBar', () => {
         pageTitle="对话"
         workspaceName="Acme"
         role={{ kind: 'known', role: 'owner' }}
-        wsStatus="connected"
         onOpenMenu={onOpenMenu}
       />,
     );
@@ -955,7 +1022,6 @@ describe('MobileTopBar', () => {
         pageTitle="对话"
         workspaceName="NextTime AI"
         role={KNOWN_OWNER}
-        wsStatus="connected"
         onOpenMenu={vi.fn()}
       />,
     );
@@ -970,9 +1036,8 @@ describe('MobileTopBar', () => {
         pageTitle="概览"
         workspaceName="Acme"
         role={KNOWN_OWNER}
-        wsStatus="connected"
         onOpenMenu={vi.fn()}
-        showBell={false}
+        inWorkspace={false}
         onPlatform
       />,
     );
@@ -987,7 +1052,6 @@ describe('MobileTopBar', () => {
         pageTitle="对话"
         workspaceName="Acme"
         role={{ kind: 'inferred', role: 'operator+' }}
-        wsStatus="connected"
         onOpenMenu={vi.fn()}
       />,
     );
@@ -1005,7 +1069,6 @@ describe('MobileTopBar', () => {
         workspaceName="Sandbox"
         workspacePurpose="admin_trial"
         role={KNOWN_OWNER}
-        wsStatus="connected"
         onOpenMenu={vi.fn()}
       />,
     );
@@ -1017,7 +1080,6 @@ describe('MobileTopBar', () => {
           workspaceName="Sandbox"
           workspacePurpose={purpose}
           role={KNOWN_OWNER}
-          wsStatus="connected"
           onOpenMenu={vi.fn()}
         />,
       );
@@ -1025,38 +1087,24 @@ describe('MobileTopBar', () => {
     }
   });
 
-  // S8 W1-A3 follow-up (audit S2, journey ③ narrow-screen fix): ws-status is invisible at ≤960px
-  // unless MobileTopBar carries its own copy — every spec's login helper and this suite's own
-  // AppShell.test.tsx both wait on it.
-  it('carries the sole ws-status testid at this width, reflecting the live connection state', () => {
-    const { rerender } = render(
+  // Batch 7b: the shell's three fixed actions are here, not in the drawer.
+  it('offers 搜索 everywhere, and no 新对话 outside a shell that can start one', () => {
+    render(
       <MobileTopBar
         pageTitle="对话"
         workspaceName="Acme"
         role={KNOWN_OWNER}
-        wsStatus="connected"
         onOpenMenu={vi.fn()}
       />,
     );
-    expect(screen.getByTestId('ws-status').getAttribute('data-status')).toBe('connected');
-
-    rerender(
-      <MobileTopBar
-        pageTitle="对话"
-        workspaceName="Acme"
-        role={KNOWN_OWNER}
-        wsStatus="reconnecting"
-        onOpenMenu={vi.fn()}
-      />,
-    );
-    expect(screen.getByTestId('ws-status').getAttribute('data-status')).toBe('reconnecting');
+    expect(screen.getByRole('button', { name: '搜索' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '新对话' })).toBeNull();
   });
 });
 
 const NAV_DRAWER_BASE = {
   active: 'chats' as const,
   pendingCount: null,
-  wsStatus: 'connected' as const,
   workspaceName: 'Acme',
   role: KNOWN_OWNER,
   authMode: 'cookie' as const,
@@ -1067,6 +1115,8 @@ const NAV_DRAWER_BASE = {
 };
 
 describe('NavDrawer', () => {
+  afterEach(() => window.localStorage.clear());
+
   it('renders nothing until open, then the full labelled nav — groups, workspace, current user, sign-out', async () => {
     const { rerender } = render(
       <NavDrawer open={false} onOpenChange={vi.fn()} {...NAV_DRAWER_BASE} />,
@@ -1098,7 +1148,6 @@ describe('NavDrawer', () => {
           pageTitle="对话"
           workspaceName="Acme"
           role={KNOWN_OWNER}
-          wsStatus="connected"
           onOpenMenu={() => setOpen(true)}
         />
         <NavDrawer open={open} onOpenChange={setOpen} {...NAV_DRAWER_BASE} />
@@ -1128,21 +1177,40 @@ describe('NavDrawer', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  // S8 W1-A3 follow-up (audit S2): the coordinator's own success criterion — a duplicate
-  // `ws-status` would make `getByTestId('ws-status')` ambiguous for every journey/login helper
-  // that waits on it, at exactly the width (≤960px) that drawer opens.
-  it('never duplicates the ws-status testid — MobileTopBar keeps the sole one, open or closed', async () => {
-    render(<TopBarPlusDrawer />);
-    expect(screen.getAllByTestId('ws-status')).toHaveLength(1);
-    fireEvent.click(screen.getByTestId('nav-open'));
-    await screen.findByRole('dialog');
-    // Open: MobileTopBar's copy is still the only *testid*-carrying one — the drawer's own
-    // connection line (SidebarContent's footer) still renders visually (`wsStatusTestId={false}`
-    // drops only the attribute), so this also proves it didn't just vanish.
-    expect(screen.getAllByTestId('ws-status')).toHaveLength(1);
-    const dialog = screen.getByRole('dialog');
-    expect(dialog.querySelector('.conn-status-label')?.getAttribute('data-status')).toBe(
-      'connected',
-    );
+  // Batch 7b (shell board §06): groups fold; the one holding the current page starts open, and
+  // what the reader opened stays open the next time.
+  it('folds every group but the current page’s, and remembers the ones the reader opened', () => {
+    const props = { ...NAV_DRAWER_BASE, active: 'graph' as const, onOpenChange: vi.fn() };
+    const group = (name: string) => screen.getByRole('button', { name });
+    const first = render(<NavDrawer open {...props} />);
+    expect(group('工作').getAttribute('aria-expanded')).toBe('true');
+    expect(group('管理').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('nav-audit').closest('[hidden]')).not.toBeNull();
+    // A group of one is that item, with nothing to unfold.
+    expect(screen.queryByRole('button', { name: '审批' })).toBeNull();
+    expect(screen.getByTestId('nav-approvals').closest('[hidden]')).toBeNull();
+
+    fireEvent.click(group('管理'));
+    expect(screen.getByTestId('nav-audit').closest('[hidden]')).toBeNull();
+    first.unmount();
+    render(<NavDrawer open {...props} />);
+    expect(group('管理').getAttribute('aria-expanded')).toBe('true');
+    expect(group('能力').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('a folded group says what waits inside it', () => {
+    render(<NavDrawer open onOpenChange={vi.fn()} {...NAV_DRAWER_BASE} goalCount={2} />);
+    const work = screen.getByRole('button', { name: /^工作/ });
+    expect(within(work).getByLabelText('2 件等你决定')).toBeTruthy();
+    fireEvent.click(work);
+    expect(within(work).queryByLabelText('2 件等你决定')).toBeNull();
+    expect(within(screen.getByTestId('nav-goals')).getByText('2')).toBeTruthy();
+  });
+
+  it('leaves 新对话, 搜索 and the bell to the top bar', () => {
+    render(<NavDrawer open onOpenChange={vi.fn()} {...NAV_DRAWER_BASE} />);
+    expect(screen.queryByTestId('sidebar-search')).toBeNull();
+    expect(screen.queryByTestId('sidebar-new-chat')).toBeNull();
+    expect(screen.getByRole('button', { name: '关闭导航' })).toBeTruthy();
   });
 });

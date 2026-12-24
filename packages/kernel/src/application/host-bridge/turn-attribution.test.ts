@@ -52,7 +52,7 @@ describe('findAttributableTurn', () => {
 
     expect(result).toEqual({ id: 'turn-running', wasRunning: true });
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.text).toContain('a.started_at <= $3::timestamptz');
+    expect(calls[0]?.text).toContain("a.started_at < $3::timestamptz + interval '1 millisecond'");
     expect(calls[0]?.text).toContain('order by a.started_at desc');
     // S11 AA4c: no admin session named — the entry agent's Turns.
     expect(calls[0]?.values).toEqual([

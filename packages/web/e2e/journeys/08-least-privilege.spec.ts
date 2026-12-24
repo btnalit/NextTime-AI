@@ -7,6 +7,7 @@ import {
   watchForbiddenCapabilityCalls,
   watchLocalRefusals,
 } from '../lib/ux-lint.js';
+import { expectWorkspace, openWorkspaceOption } from '../lib/workspace-switcher.js';
 import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from './helpers.js';
 
 /**
@@ -14,7 +15,7 @@ import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from
  *
  * 步骤（operator、builder、member、auditor 各走一次）:
  *   1. （平台管理员）新建一个平台用户。
- *   2. （工作区 owner）在 成员与授权 页把这个用户加进来，选这一轮的角色。
+ *   2. （工作区 owner）在 成员 页把这个用户加进来，选这一轮的角色。
  *   3. 这个人用临时密码登录、改密，切到这个工作区。
  *   4. 依次打开侧栏工作区各组（工作、审批、能力、管理）里这个角色看得到的每一页，再经用户菜单进「设置」，
  *      打开它的每一页（账户、外观、我的智能体、连接、安全；控制台重构第 2 批起这些个人页在设置外壳里）。
@@ -126,7 +127,7 @@ test.describe('Journey ⑧: 非所有者角色走一遍', () => {
 
       // Step 2: owner adds them with this round's role.
       await asOwner(page);
-      await goToByLabel(page, '成员与授权');
+      await goToByLabel(page, '成员');
       await page.getByRole('button', { name: /添加成员/ }).click();
       const addDrawer = page.getByTestId('add-member-drawer');
       await expect(addDrawer).toBeVisible();
@@ -158,16 +159,13 @@ test.describe('Journey ⑧: 非所有者角色走一遍', () => {
       await page.locator('#cp-new-password').fill(newPassword);
       await page.locator('#cp-confirm-password').fill(newPassword);
       await page.getByTestId('change-password-submit').click();
-      const switcher = page.getByTestId('workspace-switcher');
-      await expect(switcher).toBeVisible({ timeout: 15_000 });
-      const workspaceId = await switcher
-        .locator('option', { hasText: 'ci-e2e' })
-        .getAttribute('value');
+      const target = await openWorkspaceOption(page, 'ci-e2e');
+      const workspaceId = (await target.getAttribute('data-workspace-id')) ?? '';
       // Judged from the switch on: the pages this role opens in this workspace.
       const expectNoForbiddenCalls = watchForbiddenCapabilityCalls(page);
       const settled = trackCapabilityCalls(page);
-      await switcher.selectOption(workspaceId as string);
-      await expect(switcher).toHaveValue(workspaceId as string, { timeout: 15_000 });
+      await target.click();
+      await expectWorkspace(page, workspaceId);
       // The tooltip names the role in words (legacy sweep, 2026-10-16); the raw role is on
       // `data-role`.
       await expect(page.getByTestId('role-badge')).toHaveAttribute('data-role', role, {

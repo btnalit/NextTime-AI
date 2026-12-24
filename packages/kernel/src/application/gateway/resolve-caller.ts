@@ -334,7 +334,13 @@ export async function resolveRequestCaller(
   }
   if (!workspaceId) throw new WorkspaceRequiredError();
 
-  const human = await authenticateUserInWorkspace(deps.pool, { userId: user.id, workspaceId });
+  const human = await authenticateUserInWorkspace(deps.pool, {
+    userId: user.id,
+    consoleSessionId: user.consoleSessionId,
+    workspaceId,
+  });
   if (!human) throw new ForbiddenError('no active membership in the requested workspace');
-  return { channel: 'human', principal: human.principal, session: human.session, user };
+  const { principal, session } = human;
+  if (!session) throw new UnauthorizedError('console session no longer valid');
+  return { channel: 'human', principal, session, user };
 }

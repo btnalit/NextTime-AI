@@ -3,6 +3,7 @@ import { goToByLabel } from './journeys/helpers.js';
 import { OWNER_API_KEY, loginAsOwner } from './lib/auth.js';
 import { clickNav, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
+import { switchWorkspace, workspaceSwitcher } from './lib/workspace-switcher.js';
 
 /**
  * e2e/integrations.spec.ts: the P-B1 acceptance flow (docs/development-tasks.md "### P-B" →
@@ -37,7 +38,7 @@ import { type Page, expect, test } from './lib/test.js';
  * pre-created platform administrator `workspaces.spec.ts` uses (see that file's own doc comment).
  * The admin is assumed to be the owner of the platform default workspace (true on a fresh stack:
  * `ensureDefaultWorkspace` creates it with the earliest administrator as owner) — every 管理 page
- * this file visits (系统与授权/成员与授权/能力目录) needs a workspace in scope, and this file
+ * this file visits (系统与授权/成员/能力目录) needs a workspace in scope, and this file
  * creates no workspace of its own the way `workspaces.spec.ts` does.
  */
 
@@ -110,17 +111,13 @@ async function signOut(page: Page): Promise<void> {
  *  workspace's name is site-configured (`ensureDefaultWorkspace`), not a fixed string this file can
  *  match on. */
 async function ensureOwnedWorkspaceSelected(page: Page): Promise<void> {
-  const switcher = page.getByTestId('workspace-switcher');
-  if (!(await switcher.isVisible().catch(() => false))) return;
-  // S8 W1-A10: the switcher's role suffix is bilingual now (lib/labels.ts roleLabel); default
-  // zh-CN renders '(所有者)'.
-  const option = switcher.locator('option', { hasText: '(所有者)' });
-  await expect(option).toHaveCount(1);
-  const workspaceId = await option.getAttribute('value');
-  expect(workspaceId ?? '').not.toBe('');
-  await switcher.selectOption(workspaceId as string);
-  await expect(switcher).toHaveValue(workspaceId as string, { timeout: 15_000 });
-  await expect(switcher).toBeEnabled();
+  if (
+    await workspaceSwitcher(page)
+      .isVisible()
+      .catch(() => false)
+  ) {
+    await switchWorkspace(page, '所有者');
+  }
 }
 
 /** Ticks/unticks one Operation name in a connector's allow-list checklist (`ConnectorDenyList`) and
@@ -463,12 +460,12 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     await ensureOwnedWorkspaceSelected(page);
 
     // D3 (docs/console-redesign-plan-2026-09-25.md §7): the service-Handle section moved from 访问
-    // Access to 成员与授权 Members, alongside `create_principal` — both owner-only writes for a
+    // Access to 成员 Members, alongside `create_principal` — both owner-only writes for a
     // service Principal now live on the one page. Screenshot review of #305: the full form was too
     // heavy to render inline under the member list, so it now opens from a header button into its
     // own `Drawer` (same one `MembersPage` uses for 添加成员/服务凭证/成员详情).
-    await clickNav(page, '成员与授权');
-    await expect(page.getByRole('heading', { name: '成员与授权', exact: true })).toBeVisible({
+    await clickNav(page, '成员');
+    await expect(page.getByRole('heading', { name: '成员', exact: true })).toBeVisible({
       timeout: 15_000,
     });
     // Console redesign P3-1 (V7): 服务凭证/签发外部运行时凭证 moved behind the header's "更多操作"

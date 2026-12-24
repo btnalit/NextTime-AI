@@ -165,7 +165,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
   // Legacy 355: one term per concept, the same the pages use — 工作区策略 (the models page card),
   // 智能体配置 (「我的智能体」 and the purge counts), 审批策略 (an always-allow rule; the purge
   // counts), 流程 (every Procedure surface); legacy 359: 动作请求 and 授权, as the purge counts and
-  // the navigation (成员与授权) say.
+  // the navigation (成员) say.
   agent_policy: { zh: '工作区策略', en: 'Agent policy' },
   agent_profile: { zh: '智能体配置', en: 'Agent profile' },
   capability_grant: { zh: '授权', en: 'Capability grant' },

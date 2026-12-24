@@ -115,7 +115,7 @@ export function goalDecisions(
 /** A request made on this person's behalf that the policy does not let them decide
  *  (`requesterCanApprove === false`, a high blast radius by default — the owner is not exempt). The
  *  approval page and the chat card lock their buttons on the same rule (`ownRequestLocked`); it
- *  waits on someone else, so it is not in the bell, on 今天 or in 待我审批's count. */
+ *  waits on someone else, so it is not in the bell, on 今天 or in 审批中心's count. */
 export function waitsOnSomeoneElse(
   row: Pick<ActionRequestWire, 'requesterCanApprove' | 'onBehalfOf'>,
   principalId: string | null,

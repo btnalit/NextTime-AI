@@ -109,10 +109,11 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
     { label: t('定时任务', 'Scheduled tasks'), href: listHref },
   ];
   const refreshing = detail.state.status === 'ready' && detail.state.refreshing;
-  const header = (title: string) => (
+  /** `name` once the scheduled task is read: the title, and the trail's last crumb. */
+  const header = (name: string | null) => (
     <PageHeader
-      breadcrumb={breadcrumb}
-      title={title}
+      breadcrumb={name === null ? breadcrumb : [...breadcrumb, { label: name }]}
+      title={name ?? t('定时任务', 'Scheduled task')}
       actions={
         <Button variant="ghost" aria-busy={refreshing} disabled={refreshing} onClick={reloadAll}>
           {t('刷新', 'Refresh')}
@@ -124,7 +125,7 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
   if (detail.state.status === 'loading') {
     return (
       <div className="page trigger-page">
-        {header(t('定时任务', 'Scheduled task'))}
+        {header(null)}
         <SkeletonRows
           count={6}
           label={t('正在加载定时任务…', 'Loading scheduled task')}
@@ -137,7 +138,7 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
     const notFound = describeError(detail.state.error).code === 'not_found';
     return (
       <div className="page trigger-page">
-        {header(t('定时任务', 'Scheduled task'))}
+        {header(null)}
         {notFound ? (
           <EmptyState
             title={t('找不到这个定时任务', 'Scheduled task not found')}

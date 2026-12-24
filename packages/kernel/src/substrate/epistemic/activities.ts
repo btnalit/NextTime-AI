@@ -92,7 +92,9 @@ function mapActivityRow(row: ActivityDbRow): ActivityRow {
 }
 
 /** Starts an Activity (`status = 'running'`, or the one the caller gives: a Turn whose agent is busy
- *  begins `queued`, application/chat/turn-queue.ts). */
+ *  begins `queued`, application/chat/turn-queue.ts). `started_at` is the clock's time, not the
+ *  transaction's: a Turn's transaction may have waited for the Turn before it to end, and must not
+ *  seem to have begun before that end. */
 export async function startActivity(
   client: PoolClient,
   workspaceId: string,
@@ -104,7 +106,7 @@ export async function startActivity(
   const result = await client.query<ActivityDbRow>(
     `insert into activities (workspace_id, kind, chat_id, status, metadata, started_by, started_at)
      values ($1, $2, $3, $6::text, $4::jsonb, $5,
-             case when $6::text = 'queued' then null else now() end)
+             case when $6::text = 'queued' then null else clock_timestamp() end)
      returning workspace_id, id, kind, chat_id, sequence, status, metadata, started_by, created_at, ended_at`,
     [
       workspaceId,
@@ -120,7 +122,8 @@ export async function startActivity(
   return mapActivityRow(row);
 }
 
-/** Ends an Activity: sets `status` (caller-chosen, e.g. `'completed'`/`'failed'`) and `ended_at`.
+/** Ends an Activity: sets `status` (caller-chosen, e.g. `'completed'`/`'failed'`) and `ended_at`
+ *  (the clock's time, as `started_at` is: many start and end in one transaction).
  *  Unguarded, so the kernel ends a Turn (`kind = 'agent_turn'`) through `application/chat`'s
  *  `endTurn` instead, which follows `TURN_TRANSITIONS` (2026-10-02 review R-55 — this UPDATE was
  *  how a late `completed` overwrote an `interrupted` Turn). Test fixtures still use it to end one. */
@@ -131,7 +134,7 @@ export async function endActivity(
   status: string,
 ): Promise<ActivityRow> {
   const result = await client.query<ActivityDbRow>(
-    `update activities set status = $3, ended_at = now()
+    `update activities set status = $3, ended_at = clock_timestamp()
      where workspace_id = $1 and id = $2
      returning workspace_id, id, kind, chat_id, sequence, status, metadata, started_by, created_at, ended_at`,
     [workspaceId, id, status],
