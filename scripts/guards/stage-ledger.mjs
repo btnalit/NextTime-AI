@@ -15,7 +15,8 @@
 //                  by queue items or says why nothing is done about it (`declined`).
 //   lanes          queue items have an id that scripts/claims.mjs can find in a pull request title
 //                  or claim line, unique over all lanes; what they wait for (`needs`, `needsTag`)
-//                  exists, and nothing waits for itself in a circle.
+//                  exists, and nothing waits for itself in a circle. A handover page an item names
+//                  (`brief`) is a file of the repository of at most BRIEF_LIMIT characters.
 //   frozen exits   against a base (`--base <ref>`), no exit is added or dropped, and neither what
 //                  an exit is (`what`) nor how it is verified (`verify`) is reworded: a stage does
 //                  not get to change what it is measured by. Who owns an exit and which tasks bring
@@ -36,6 +37,8 @@ export const STAGE_STATE = 'docs/state/stage.json';
 export const OWNER_ROLES = ['协调线程', '维护者', '合并线程'];
 /** The numbers scripts/loop-health.mjs can read for an exit: open P2 rows, P3 rows 阶段内处理. */
 export const MEASURES = ['open-p2', 'in-stage'];
+/** The most characters a handover page (`brief`) has: it holds what is in no ledger, not a second plan. */
+export const BRIEF_LIMIT = 6000;
 
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const filled = (v) => typeof v === 'string' && v.trim() !== '';
@@ -82,8 +85,12 @@ export function needsCycle(items) {
   return undefined;
 }
 
-/** Problems of the parsed docs/state/stage.json as printable lines; `[]` means it is clean. */
-export function lintStage(stage) {
+/**
+ * Problems of the parsed docs/state/stage.json as printable lines; `[]` means it is clean.
+ * `fileText(path)` gives a repository file's text, undefined when there is none; without it the
+ * handover pages (`brief`) are not looked up. The guard passes it.
+ */
+export function lintStage(stage, { fileText } = {}) {
   const problems = [];
   const need = (ok, message) => ok || problems.push(`${STAGE_STATE}: ${message}`);
 
@@ -100,6 +107,15 @@ export function lintStage(stage) {
     need(Array.isArray(lane?.queue), `lane ${id}: "queue" must be a list of items`);
   }
   const ids = new Set(items.map((i) => i.id));
+  const lintBrief = (where, brief) => {
+    const inRepo = typeof brief === 'string' && /^[\w.-]+(\/[\w.-]+)*$/.test(brief) && !brief.split('/').includes('..');
+    need(inRepo, `${where}: "brief" must be the path of a file in this repository, not ${JSON.stringify(brief)}`);
+    if (!inRepo || !fileText) return;
+    const text = fileText(brief);
+    const length = [...(text ?? '')].length;
+    need(text !== undefined, `${where}: its brief ${brief} is not a file of the repository`);
+    need(length <= BRIEF_LIMIT, `${where}: its brief ${brief} has ${length} characters, more than the ${BRIEF_LIMIT} of a one-page handover`);
+  };
   const laneOf = new Map();
   for (const item of items) {
     const where = `lane ${item.lane}, item ${JSON.stringify(item.id)}`;
@@ -116,6 +132,7 @@ export function lintStage(stage) {
     for (const key of ['pr', 'mergedIn']) {
       need(item[key] === undefined || isPullNumber(item[key]), `${where}: "${key}" must be a pull request number when given`);
     }
+    if (item.brief !== undefined) lintBrief(where, item.brief);
   }
   const cycle = needsCycle(items);
   need(!cycle, `"needs" go in a circle, so none of these can start: ${cycle?.join(' -> ')}`);
@@ -199,6 +216,15 @@ export function readStage() {
   return JSON.parse(text);
 }
 
+/** The text of a file of the checkout, or undefined when there is none. */
+function fileText(rel) {
+  try {
+    return readRepoFile(rel);
+  } catch {
+    return undefined; // not there, or a directory
+  }
+}
+
 function main() {
   const args = process.argv.slice(2);
   const at = args.indexOf('--base');
@@ -213,7 +239,7 @@ function main() {
   try {
     stage = readStage();
     if (stage === undefined) problems.push(`${STAGE_STATE}: the file is missing (a missing sample is not a pass)`);
-    else problems.push(...lintStage(stage));
+    else problems.push(...lintStage(stage, { fileText }));
   } catch (err) {
     problems.push(`${STAGE_STATE}: ${err.message}`);
   }
