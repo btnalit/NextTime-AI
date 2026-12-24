@@ -51,11 +51,9 @@ export function itemsIn(text) {
   return [...found];
 }
 
-/** Whether `text` names the task token `id` whole: `RS3` is not in `RS30`, nor `GO19b` in `GO19b-1`. */
-function namesToken(text, id) {
-  const token = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![A-Za-z0-9.-])${token}(?![A-Za-z0-9.-])`).test(text);
-}
+/** Where `text` names the task token `id` whole: `RS3` is not in `RS30`, nor `GO19b` in `GO19b-1`. */
+const tokenIn = (text, id) => new RegExp(`(?<![A-Za-z0-9.-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9.-])`).exec(text);
+const namesToken = (text, id) => tokenIn(text, id) !== null;
 
 /** What the `认领：` line of a PR's body says, '' without one. */
 export const claimLine = (pr) => CLAIM_LINE.exec(pr.body ?? '')?.[1].trim() ?? '';
@@ -72,6 +70,23 @@ export function claimsOf(pr, queue = []) {
   const tokens = queue.filter((item) => itemId(item.id) === null && (namesToken(title, item.id) || namesToken(line, item.id)));
   const bound = queue.filter((item) => item.pr !== undefined && item.pr === pr.number);
   return [...new Set([...itemsIn(title), ...itemsIn(line), ...[...tokens, ...bound].map((item) => item.id)])];
+}
+
+/**
+ * Whether `pr`, which claims the queue item `item`, says it does only a part of it:
+ *   its title names a slice: the item's id, or its row of the plan, with a number after it that is
+ *   not an item of its own (#1904 did RS2-0 of RS2; #1915 does A3-1 of goal-deliverable, row A3);
+ *   or its `认领：` line says 未完 where it names the item: `认领：RS3（未完）、C-021`.
+ */
+export function claimsPart(pr, item, queue = []) {
+  const names = [item.id, item.plan].filter((name) => name !== undefined);
+  const words = (pr.title ?? '').match(/[A-Za-z0-9.-]+/g) ?? [];
+  const isSlice = (word) => names.some((name) => word.startsWith(`${name}-`) && /^\d+[a-z]?$/.test(word.slice(name.length + 1)));
+  if (words.some((word) => isSlice(word) && !queue.some((other) => other.id === word))) return true;
+  // What the line says of the item itself: the words up to the next one, with their brackets.
+  const named = tokenIn(claimLine(pr), item.id.replace(/^遗留 /, ''));
+  const said = named?.input.slice(named.index + named[0].length).match(/^[^、，,；;。（(]*(?:[（(][^）)]*)?/)[0];
+  return said?.includes('未完') ?? false;
 }
 
 /** item id → the open PRs claiming it, in PR-number order. */

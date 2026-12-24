@@ -1,7 +1,7 @@
 // Tests for scripts/claims.mjs: what a PR claims, and how a typed item id is read.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { claimBoard, claimsOf, itemId, itemsIn, lane } from './claims.mjs';
+import { claimBoard, claimsOf, claimsPart, itemId, itemsIn, lane } from './claims.mjs';
 
 test('a typed item id is normalised', () => {
   assert.equal(itemId('657'), '遗留 657');
@@ -92,4 +92,21 @@ test('a queue item bound by its `pr` is claimed by that PR, whatever the PR says
   assert.deepEqual(claimsOf({ title: 'no number', body: null }, QUEUE), []); // an unbound item is not bound to it
   const board = claimBoard([{ number: 1891, title: 'fix(web): x', body: null }, { number: 1890, title: 'feat: y (console-align)', body: null }], QUEUE);
   assert.deepEqual(board.get('console-align').map((pr) => pr.number), [1890, 1891]);
+});
+
+test('a claim says when it is only a part of the item: a slice in the title, or 未完 on the line', () => {
+  const RS2 = { id: 'RS2', plan: 'A6' };
+  const part = (item, title, line = '') => claimsPart({ number: 30, title, body: `认领：${line}` }, item, [...QUEUE, RS2]);
+  // #1904 and #1915 name their slice; #1893 did a part of 遗留 1175 and could have said so like this.
+  assert.equal(part(RS2, 'feat(shared): read an acceptance check\'s intent in stored plans and Procedures (RS2-0)', 'RS2 的契约片（RS2-0，路线图条目，没有遗留号）'), true);
+  assert.equal(part({ id: 'goal-deliverable', plan: 'A3' }, 'feat(goals): a plan names the text the goal hands its requester (A3-1)', 'goal-deliverable'), true);
+  assert.equal(part({ id: '遗留 1175' }, 'feat(goal): read steps stored by a later version (GO19-0)', '遗留 1175（随 GO19 一并做，未完）'), true);
+  // The whole item, another item's number, and an item of its own that looks like a slice.
+  assert.equal(part(RS2, 'feat(goal): the pre-work baseline (RS2)', 'RS2'), false);
+  for (const title of ['feat: x (RS2-0-rc)', 'feat: x (RS21-0)', 'feat: x (RS2-next)', 'feat: x (XRS2-0)']) assert.equal(part(RS2, title), false, title);
+  assert.equal(part({ id: 'GO19b' }, 'feat: x (GO19b-1)', 'GO19b'), false);
+  // 未完 belongs to the item it follows.
+  const line = 'RS3、遗留 1170、1175（一处，未完）、console-7a 未完，pi-1.11.0（做完）';
+  const said = (id) => part({ id }, 'feat: x', line);
+  assert.deepEqual(['RS3', '遗留 1170', '遗留 1175', 'console-7a', 'pi-1.11.0', 'C-038'].map(said), [false, false, true, true, false, false]);
 });

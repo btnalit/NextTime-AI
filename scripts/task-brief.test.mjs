@@ -192,6 +192,9 @@ test('with GitHub: who claims it, and what merged that the stage does not record
   hasNot(lines, /没查 GitHub/);
   assert.deepEqual(under(of('RS3', { github: { open: [], merged: [], claims: [] } }), '现在谁认领着'), ['- 没有开放的 PR 认领它']);
   hasNot(of('RS3'), /认领着/);
+  const slice = { number: 1904, title: 'feat(goal): the contract (RS3-0)', body: '认领：RS3', merged_at: '2026-12-23T10:00:00Z' };
+  assert.ok(of('RS3', { github: { open: [], merged: [slice], claims: [] } }).includes('已经合入了它的一部分，先看做到哪：#1904'));
+  hasNot(lines, /一部分/);
 });
 
 test('every brief ends with the same three things to read', () => {
