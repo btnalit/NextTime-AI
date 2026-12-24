@@ -55,6 +55,44 @@ export function scrubUpstreamErrorBody(text: string, realKey: string): string {
   return JSON.stringify(scrubJson(parsed, realKey, undefined));
 }
 
+/** A classification as providers write them, `invalid_request_error`. The body is the provider's:
+ *  whatever else stands in the field is not repeated in the log, not even in part. */
+const CLASSIFICATION = /^[a-z][a-z_]{0,39}$/;
+/** Logged for a field that holds anything else. */
+export const OTHER_CLASSIFICATION = 'other';
+
+function classification(value: unknown, realKey: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const known =
+    typeof value === 'string' &&
+    CLASSIFICATION.test(value) &&
+    !(realKey !== '' && value.includes(realKey));
+  return known ? value : OTHER_CLASSIFICATION;
+}
+
+/**
+ * What of a provider's error body goes into the log (legacy 1191): its own classification,
+ * `error.type` and `error.code`, or the body's own fields when it has no `error` object. Never the
+ * message: a refused request's message can quote the conversation.
+ */
+export function upstreamErrorClassification(
+  text: string,
+  realKey: string,
+): { errorType?: string; errorCode?: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  const body = (parsed ?? {}) as { error?: unknown; type?: unknown; code?: unknown };
+  const error =
+    typeof body.error === 'object' && body.error !== null ? (body.error as typeof body) : body;
+  const errorType = classification(error.type, realKey);
+  const errorCode = classification(error.code, realKey);
+  return { ...(errorType ? { errorType } : {}), ...(errorCode ? { errorCode } : {}) };
+}
+
 /** What replaces an error body past `UPSTREAM_ERROR_BODY_MAX_BYTES`: the provider's error shape,
  *  so an SDK still reads a message. */
 export function oversizedUpstreamErrorBody(): string {

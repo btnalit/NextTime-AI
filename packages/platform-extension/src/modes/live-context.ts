@@ -10,7 +10,14 @@ import {
 import { keepCacheBreakpointOnHistory } from './prompt-cache.js';
 
 /**
- * Where the live context goes in each model call (legacy 229, entry and interactive mode).
+ * Where the live context goes in each model call (legacy 229; interactive mode only since 1191).
+ *
+ * Entry mode writes the context into the session instead (`session-context.ts`), which keeps every
+ * request a repeat of the one before it. This way does not: an update moves with the end of the
+ * conversation and a new run places a changed context again, so either costs the cache from there
+ * on, and a model that checks its history refuses the call once (`reasoning-cut.ts`). Interactive
+ * mode stays with it for now because its session file is on the person's own computer, out of reach
+ * when they leave the workspace (legacy 1194).
  *
  * Before: the whole context (pending approvals, running tasks, graph overview, recent Facts) was
  * appended as the last message of every call. A prefix cache can only reuse what a later request

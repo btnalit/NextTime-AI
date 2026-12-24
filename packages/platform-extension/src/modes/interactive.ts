@@ -6,6 +6,7 @@ import type { EntryContextResult } from './entry-context.js';
 import { type AllowedOperationWire, gateToolDescription, gateToolName } from './gate-tools.js';
 import { resolveInvokeWorkerCallPlan } from './invoke-worker-call.js';
 import { installLiveContext } from './live-context.js';
+import { installReasoningCut } from './reasoning-cut.js';
 
 /**
  * `interactive` mode (design doc §7.4 row "interactive | 你本机的 pi | 同 entry 或按 Handle | 同
@@ -228,4 +229,5 @@ export function registerInteractiveMode(pi: ExtensionAPI, options: InteractiveMo
     liveContext.startRun();
     return undefined;
   });
+  installReasoningCut(pi, { component: 'interactive' });
 }
