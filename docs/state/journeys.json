@@ -14,6 +14,7 @@
           "covered": [
             { "file": "packages/web/e2e/journeys/01-entry-agent.spec.ts" },
             { "file": "packages/web/e2e/chat.spec.ts" },
+            { "file": "packages/web/e2e/chat-composer.spec.ts" },
             { "file": "packages/web/e2e/journeys/24-several-chats.spec.ts" }
           ]
         },
@@ -126,11 +127,11 @@
       "layers": {
         "pr": {
           "covered": [
-            { "file": "packages/web/e2e/journeys/09-admin-agent.spec.ts" },
+            { "file": "packages/web/e2e/journeys/09-admin-agent.spec.ts", "has": "chat-admin-agent-elsewhere" },
             { "file": "packages/web/e2e/journeys/10-admin-agent-pack.spec.ts" },
             { "file": "packages/web/e2e/journeys/14-pack-lifecycle.spec.ts" }
           ],
-          "gaps": [{ "what": "收到它做不了的请求时怎么回、页面怎么指路（遗留 1184）", "task": "console-13c" }]
+          "gaps": [{ "what": "收到它做不了的请求时，它自己怎么回（页面指路已由旅程 09 断言，遗留 1184）", "task": "chain-real" }]
         },
         "staging": {
           "covered": [
@@ -138,7 +139,10 @@
             { "file": "scripts/lib/accept-s2-admin-agent-pack.sh" }
           ]
         },
-        "real": { "covered": [{ "file": "scripts/lib/accept-s2-real-admin-agent.sh", "has": "real_admin_tickets_step" }] },
+        "real": {
+          "covered": [{ "file": "scripts/lib/accept-s2-real-admin-agent.sh", "has": "real_admin_tickets_step" }],
+          "gaps": [{ "what": "把「请提一个目标」发给管理员智能体，它说明自己做不了，并指到入口智能体", "task": "chain-real" }]
+        },
         "host": { "manual": "维护者打开开关后自己用（2026-12-23 用过一次）" }
       }
     },

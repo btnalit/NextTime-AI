@@ -1,4 +1,5 @@
 import { OWNER_API_KEY, loginAsOwner, signedInOwner } from '../lib/auth.js';
+import { chatWithTurn } from '../lib/chat-turn.js';
 import {
   MASKED_WIDTH_STYLE_PATH,
   MASK_SELECTORS,
@@ -76,10 +77,10 @@ test.describe('S8 W1-B screenshot gate', () => {
     await clickNav(page, '对话');
 
     await newChatButton(page).click();
-    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+    await expect(page.getByTestId('chat-title')).toBeVisible();
     await page.getByPlaceholder('输入消息…').fill(CHAT_FIXTURE_PROMPT);
     await page.getByRole('button', { name: '发送' }).click();
-    await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 15_000,
     });
     // S8 W1-A2: the assistant bubble renders through a lazy-loaded chunk
@@ -92,6 +93,11 @@ test.describe('S8 W1-B screenshot gate', () => {
     await expect(page.locator('.message-assistant .markdown-body')).toBeVisible({
       timeout: 15_000,
     });
+
+    // The list beside it is read again for the title the message gave the chat and the Turn's end.
+    const openRow = page.locator('[data-testid="chat-row"][aria-current="true"]');
+    await expect(openRow).toContainText(CHAT_FIXTURE_PROMPT.slice(0, 20));
+    await expect(openRow).not.toContainText('正在回复');
 
     // The fake runtime's echoed reply embeds a random `turn_id` (chat.spec.ts's own doc comment) as
     // bubble text in a proportional font: its width, and near a wrap the bubble's height, change

@@ -1,4 +1,5 @@
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
+import { chatWithTurn } from './lib/chat-turn.js';
 import { clickNav, newChatButton } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
@@ -42,8 +43,8 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
     await newChatButton(page).click();
 
-    // --- chat page: send a message (the header's back control is an icon button) ---
-    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+    // --- chat page: send a message ---
+    await expect(page.getByTestId('chat-title')).toBeVisible();
     const prompt = `e2e-${Date.now()}`;
     await page.getByPlaceholder('输入消息…').fill(prompt);
     await page.getByRole('button', { name: '发送' }).click();
@@ -58,7 +59,7 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     );
     // S8 W1-A10: the badge text is bilingual via t() now (language-dependent); `data-status` is
     // the language-independent hook.
-    await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 15_000,
     });
     // `.message-user .message-text` / `.message-assistant .message-text`: the bubble element
@@ -87,12 +88,12 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await loginWithApiKey(page, apiKey);
     await clickNav(page, '对话');
     await newChatButton(page).click();
-    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+    await expect(page.getByTestId('chat-title')).toBeVisible();
 
     const marker = `md-${Date.now()}`;
     await page.getByPlaceholder('输入消息…').fill(`## 标题 ${marker}\n\n**粗体 ${marker}**`);
     await page.getByRole('button', { name: '发送' }).click();
-    await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 15_000,
     });
 
@@ -119,7 +120,7 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await clickNav(page, '对话');
     await expect(page.getByRole('heading', { name: /对话/ })).toBeVisible();
     await newChatButton(page).click();
-    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+    await expect(page.getByTestId('chat-title')).toBeVisible();
 
     // A brand-new chat reads as the placeholder until the first message lands …
     await expect(page.getByTestId('chat-title')).toHaveText('新对话');
@@ -128,7 +129,7 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await page.getByRole('button', { name: '发送' }).click();
     // … then the `chat.metadata {title}` push (the first 40 code points of the message) names it.
     await expect(page.getByTestId('chat-title')).toHaveText(prompt, { timeout: 15_000 });
-    await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 15_000,
     });
 
@@ -141,14 +142,14 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await page.getByTestId('chat-rename-input').press('Enter');
     await expect(page.getByTestId('chat-title')).toHaveText(renamed);
 
-    // Console redesign P3-2: "模式：入口 agent" moved out of the model pill into the header's own
-    // status line; the model pill itself is purely about the model now.
-    await expect(page.getByTestId('chat-header-status')).toContainText('入口 agent');
+    // Batch 13c: beside the title only what the chat is doing now — nothing runs any more. The model
+    // is chosen in the message box.
+    await expect(page.getByTestId('chat-header-status')).toBeEmpty();
     await expect(page.getByTestId('chat-model-select')).toBeEnabled();
 
     // Back to the list: the row carries the new title; archive it from the row (tier low → toast
     // with 撤销 Undo), undo, then archive again and find it under 已归档.
-    await page.getByRole('button', { name: '返回对话列表' }).click();
+    await clickNav(page, '对话');
     const row = page.getByTestId('chat-row').filter({ hasText: renamed });
     await expect(row).toBeVisible();
     await row.getByTestId('chat-row-archive').click();
@@ -172,7 +173,7 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     // Opening an archived chat is read-only; 恢复 from the composer note re-enables it.
     await archivedRow.click();
     await expect(page.getByTestId('chat-archived-notice')).toBeVisible();
-    await expect(page.getByPlaceholder('已归档')).toBeDisabled();
+    await expect(page.getByPlaceholder('输入消息…')).toHaveCount(0);
     await page.getByTestId('chat-composer-restore').click();
     await expect(page.getByTestId('chat-archived-notice')).toHaveCount(0);
     await expect(page.getByPlaceholder('输入消息…')).toBeEnabled();

@@ -57,7 +57,10 @@ export interface ComposerState {
    *  refusal and returns focus to the box; it does not send — the person checks the message first.
    *  Returns how many it removed. */
   readonly removeUnstorableChars: () => number;
+  /** A send or a stop is waiting for its answer. */
   readonly busy: boolean;
+  /** A send is waiting for its answer: what is in the box is that message, so it cannot change. */
+  readonly sending: boolean;
   /** Legacy 673: the last send got no answer — it timed out, or its connection closed under it —
    *  so it may have gone through. Cleared once the message shows up in the chat, the send is
    *  tried again, or the text is edited. */
@@ -76,7 +79,6 @@ export interface ComposerState {
   /** Whether `askAgain(text)` would send: not while another message may still have gone out. */
   readonly canAskAgain: (text: string) => boolean;
   readonly textareaRef: RefObject<HTMLTextAreaElement>;
-  readonly composerDisabled: boolean;
   readonly handleSubmit: (event: FormEvent<HTMLFormElement>) => void;
   readonly handleComposerKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   readonly handleStop: () => Promise<void>;
@@ -84,10 +86,11 @@ export interface ComposerState {
 
 /**
  * components/chat/useComposer: `ChatPage`'s message box. The human channel has no "is a Turn
- * running" read (S1.8 假设与偏离); the composer starts enabled and learns of a foreign Turn from
+ * running" read (S1.8 假设与偏离); the composer starts open and learns of a foreign Turn from
  * `send_chat_message`'s -32010 (`TurnAlreadyRunningError`, surfaced via `setSendError` from the
  * caller). An archived chat is read-only *here* — the kernel does not refuse `send_chat_message` on
- * an archived chat, so this is a client-side rule.
+ * an archived chat, so this is a client-side rule. While a Turn is open the box takes text (batch
+ * 13c) and nothing sends it.
  *
  * Legacy 658: the unsent text is kept under `draftScope` (`lib/drafts.ts`, who is typing in which
  * chat) as it changes, and put back into an empty box when the box opens again for the same scope —
@@ -117,7 +120,9 @@ export function useComposer(
   files: ComposerFiles = NO_FILES,
 ): ComposerState {
   const [composerText, setComposerText] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const busy = sending || stopping;
   const [sendUncertain, setSendUncertain] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pending = useRef<PendingSend | null>(null);
@@ -180,7 +185,7 @@ export function useComposer(
       setSendError(null);
       setSendUncertain(false);
     }
-    setBusy(true);
+    setSending(true);
     try {
       const result = await client.sendChatMessage(chatId, text, attempt.idempotencyKey, ids);
       keepPending(null);
@@ -209,7 +214,7 @@ export function useComposer(
       setSendUncertain(answerLost(err));
       setSendError(err);
     } finally {
-      setBusy(false);
+      setSending(false);
     }
   }
 
@@ -240,13 +245,13 @@ export function useComposer(
   }
 
   async function handleStop(): Promise<void> {
-    setBusy(true);
+    setStopping(true);
     try {
       await client.stopAgent(chatId);
     } catch (err) {
       setSendError(err);
     } finally {
-      setBusy(false);
+      setStopping(false);
     }
   }
 
@@ -263,7 +268,6 @@ export function useComposer(
     () => findUnstorableText(composerText)?.character,
     [composerText],
   );
-  const composerDisabled = isTurnOpen(turnStatus) || busy || archived;
 
   return {
     composerText,
@@ -272,6 +276,7 @@ export function useComposer(
     unstorableCharacter,
     removeUnstorableChars,
     busy,
+    sending,
     sendUncertain,
     resendable:
       sendUncertain &&
@@ -282,7 +287,6 @@ export function useComposer(
     askAgain: (text) => void send(text),
     canAskAgain,
     textareaRef,
-    composerDisabled,
     handleSubmit,
     handleComposerKeyDown,
     handleStop,
