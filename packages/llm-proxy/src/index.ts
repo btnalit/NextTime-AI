@@ -17,6 +17,7 @@ import {
 } from './gen-models-json.js';
 import { loadHandlePublicKey } from './handle-auth.js';
 import { KeyStore } from './key-store.js';
+import { ModelLimitsStore, modelLimitsFile } from './model-limits.js';
 import {
   ProviderHealthWriteError,
   buildProviderHealthFile,
@@ -170,6 +171,7 @@ export async function startLlmProxy(config: LlmProxyConfig = loadConfig()): Prom
     config.providerStoreFile,
     config.keyStoreFile,
     testedKeysFile(config.keyStoreFile),
+    modelLimitsFile(config.providerStoreFile),
     config.modelsJsonOutFile,
     providerHealthOutFile(config.modelsJsonOutFile),
   ]) {
@@ -206,11 +208,19 @@ export async function startLlmProxy(config: LlmProxyConfig = loadConfig()): Prom
   // changed while a test ran) leaves the old result unshown (tested-keys.ts).
   const testedKeys = new TestedKeys(testedKeysFile(config.keyStoreFile), log);
   await testedKeys.load();
-  const catalog = new ProviderCatalog(providersFile.providers, store, {
-    store: testedKeys,
-    currentKey: (id, apiKeyEnv) =>
-      currentProviderKey(id, apiKeyEnv, (providerId) => keyStore.get(providerId), resolveApiKey),
-  });
+  // Legacy 1193: how long each model's conversations and answers may be (model-limits.ts).
+  const modelLimits = new ModelLimitsStore(modelLimitsFile(config.providerStoreFile), log);
+  await modelLimits.load();
+  const catalog = new ProviderCatalog(
+    providersFile.providers,
+    store,
+    {
+      store: testedKeys,
+      currentKey: (id, apiKeyEnv) =>
+        currentProviderKey(id, apiKeyEnv, (providerId) => keyStore.get(providerId), resolveApiKey),
+    },
+    modelLimits,
+  );
 
   // A provider whose saved base URL breaks the bare-base rule is loaded but never used
   // (catalog.ts `unsafeBaseUrls`) — say so at startup, once per provider.
@@ -312,6 +322,7 @@ export async function startLlmProxy(config: LlmProxyConfig = loadConfig()): Prom
     catalog,
     store,
     keyStore,
+    modelLimits,
     publicKey,
     writeProviderHealth,
     writeModelsJson: () =>

@@ -14,7 +14,8 @@ import { asAdmin, goToByLabel } from './helpers.js';
  * 步骤:
  *   1. （平台管理员）打开 模型与供应商，点"新增供应商"。
  *   2. 点 DeepSeek 快速选择：API 种类、Base URL、鉴权头、id 一次填好，并显示代理实际请求的完整 URL。
- *   3. 只填 API 密钥。失焦后从供应商拉回模型列表，自动勾选并逐个探测（补全 + 工具调用）。
+ *   3. 只填 API 密钥。失焦后从供应商拉回模型列表，自动勾选并逐个探测（补全 + 工具调用）；列表里有的
+ *      上下文长度直接显示出来，没有的提示填写（遗留 1193）。
  *   4. 保存：先建供应商行，再写密钥，再跑一次"测试调用"，抽屉里给出一句话结论。
  * 状态覆盖:
  *   - 空: 从零新增本身。
@@ -43,7 +44,16 @@ interface StubOptions {
   readonly noModelList?: boolean;
 }
 
-function providerRow(input: { id: string; displayName: string; models: Array<{ id: string }> }) {
+interface RowInput {
+  readonly id: string;
+  readonly displayName: string;
+  readonly models: ReadonlyArray<{
+    readonly id: string;
+    readonly contextWindowTokens?: number | null;
+  }>;
+}
+
+function providerRow(input: RowInput) {
   return {
     id: input.id,
     displayName: input.displayName,
@@ -57,7 +67,25 @@ function providerRow(input: { id: string; displayName: string; models: Array<{ i
     enabled: true,
     source: 'store',
     overridesFile: false,
-    models: input.models.map((m) => ({ id: m.id, displayName: null, cost: null })),
+    models: input.models.map((m) => ({
+      id: m.id,
+      displayName: null,
+      cost: null,
+      vision: false,
+      contextWindowTokens: m.contextWindowTokens ?? null,
+      outputLimitTokens: null,
+    })),
+    modelLimits: input.models.map((m) => ({
+      modelId: m.id,
+      contextWindow: {
+        tokens: m.contextWindowTokens ?? 128_000,
+        source: typeof m.contextWindowTokens === 'number' ? 'administrator' : 'default',
+        reportedTokens: null,
+      },
+      outputLimit: { tokens: 16_384, source: 'default', reportedTokens: null },
+      compactAtTokens: 111_616,
+    })),
+    compactAtTokens: null,
     lastTest: null,
     createdAt: null,
     updatedAt: null,
@@ -99,8 +127,18 @@ async function stubProxy(page: Page, options: StubOptions = {}): Promise<ProxyCa
       }
       return json(route, 200, {
         models: [
-          { id: 'deepseek-chat', displayName: null },
-          { id: 'deepseek-reasoner', displayName: null },
+          {
+            id: 'deepseek-chat',
+            displayName: null,
+            contextWindowTokens: 1_000_000,
+            outputLimitTokens: 8_192,
+          },
+          {
+            id: 'deepseek-reasoner',
+            displayName: null,
+            contextWindowTokens: null,
+            outputLimitTokens: null,
+          },
         ],
         credentialSource: 'inline',
         truncated: false,
@@ -201,6 +239,13 @@ test.describe('Journey ⑦: 接入一个 LLM 供应商并选好能用的模型',
     await expect(
       form.locator('[data-testid="provider-model-probe"][data-state="chat-only"]'),
     ).toHaveCount(1);
+    // Legacy 1193: what the list says of a model's context is shown; what it does not say is asked.
+    const limits = form.getByTestId('provider-model-limits-summary');
+    await expect(limits.nth(0)).toContainText('上下文 1,000,000（供应商返回）');
+    await expect(limits.nth(1)).toContainText('上下文长度未知');
+    await form.getByText('上下文长度未知').click();
+    await form.getByLabel('模型 2 的上下文长度').fill('200K');
+    await expect(limits.nth(1)).toContainText('上下文 200,000（管理员填写）');
 
     await expect(form.getByTestId('provider-submit')).toBeEnabled();
     await form.getByTestId('provider-submit').click();
@@ -223,8 +268,8 @@ test.describe('Journey ⑦: 接入一个 LLM 供应商并选好能用的模型',
       id: 'deepseek',
       upstreamBaseUrl: 'https://api.deepseek.com',
       models: [
-        { id: 'deepseek-chat', displayName: null, cost: null },
-        { id: 'deepseek-reasoner', displayName: null, cost: null },
+        { id: 'deepseek-chat', displayName: null, cost: null, contextWindowTokens: null },
+        { id: 'deepseek-reasoner', displayName: null, cost: null, contextWindowTokens: 200_000 },
       ],
     });
     // The key goes only in the secret call, never on the provider row.

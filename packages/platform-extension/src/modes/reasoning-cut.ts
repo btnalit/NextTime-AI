@@ -118,6 +118,22 @@ export function afterCut(
   return [...withoutAnyReasoning(messages.slice(0, last + 1)), ...messages.slice(last + 1)];
 }
 
+/** Whether the model has answered anything since the last cut; true without one. */
+function answeredSinceCut(entries: readonly SessionEntry[]): boolean {
+  const cut = entries.findLastIndex(isCut);
+  return (
+    cut < 0 ||
+    entries
+      .slice(cut + 1)
+      .some(
+        (entry) =>
+          entry.type === 'message' &&
+          entry.message.role === 'assistant' &&
+          entry.message.stopReason !== 'error',
+      )
+  );
+}
+
 export function installReasoningCut(
   pi: ExtensionAPI,
   options: { readonly component: string },
@@ -138,9 +154,12 @@ export function installReasoningCut(
     if (!refused || answer?.role !== 'assistant' || answer.stopReason !== 'error') return undefined;
     const error = answer.errorMessage ?? '';
     if (!/^400\b/.test(error)) return undefined;
-    // Once: the call after a cut has none left to take out, so its refusal ends here.
+    // Once: the call after a cut has none left to take out, so its refusal ends here. Counted as
+    // well, since every further one is a paid call with the whole conversation in it.
+    const entries = ctx.sessionManager.getBranch();
+    if (!answeredSinceCut(entries)) return undefined;
     const sent = event.context.contextMessages.filter((message) => message !== answer);
-    if (!afterCut(sent, ctx.sessionManager.getBranch()).some(hasReasoning)) return undefined;
+    if (!afterCut(sent, entries).some(hasReasoning)) return undefined;
     if (!error.includes(REFUSED_FOR_REASONING)) {
       // Another reason, as a rule. When every later call of a Chat ends here, the sentence may
       // have changed.

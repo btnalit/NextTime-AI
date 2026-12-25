@@ -142,6 +142,7 @@ export function useProviderActions(
       authScheme: provider.authScheme,
       ...(provider.apiKeyEnv ? { apiKeyEnv: provider.apiKeyEnv } : {}),
       models: provider.models,
+      compactAtTokens: provider.compactAtTokens,
       enabled,
     });
     replaceRow(updated);
@@ -183,6 +184,8 @@ export function useProviderActions(
       const result = await client.testProvider(provider.id, model ? { model } : {});
       setTestResults((prev) => ({ ...prev, [provider.id]: result }));
       replaceRow({ ...provider, lastTest: result });
+      // Legacy 1193: the test also reads the models' limits, which its answer does not carry.
+      void list.reload();
       const passed = result.completion === 'ok' && result.toolCall === 'ok';
       toast.push({
         tone: passed ? 'ok' : 'warn',

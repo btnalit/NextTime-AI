@@ -42,7 +42,13 @@ export function buildProviderHealthFile(
   const providers: Record<string, ProviderHealthFile['providers'][string]> = {};
   for (const provider of catalog.resolve()) {
     const facts = credentialFacts(provider);
-    const wire = toWireProvider(provider, facts.present, facts.source, facts.invalid);
+    const wire = toWireProvider(
+      provider,
+      catalog.limitsOf(provider),
+      facts.present,
+      facts.source,
+      facts.invalid,
+    );
     providers[provider.id] = providerHealth(wire, wire.lastTest);
   }
   return { version: PROVIDER_HEALTH_FILE_VERSION, writtenAt: now().toISOString(), providers };

@@ -5,9 +5,10 @@ import type {
   LlmProviderModelCostWire,
   LlmProviderModelDiscoveryResultWire,
   LlmProviderModelProbeOutcomeWire,
+  LlmProviderModelWire,
   LlmProviderWire,
 } from '@nexttime/shared';
-import { LLM_PROVIDER_PROBE_MAX_MODELS } from '@nexttime/shared';
+import { LLM_PROVIDER_PROBE_MAX_MODELS, effectiveModelLimits } from '@nexttime/shared';
 import { type FormEvent, useMemo, useRef, useState } from 'react';
 import { useFocusWhenLost } from '../../../hooks/useFocusWhenLost.js';
 import { presentError } from '../../../lib/errors.js';
@@ -37,6 +38,18 @@ import {
   readModelPrice,
   slugifyProviderId,
 } from '../../../lib/provider-form.js';
+import {
+  DEFAULT_COMPACT_AT_TEXT,
+  type ModelLimitsDraft,
+  compactAtDraft,
+  modelLimitsDraft,
+  modelLimitsInvalid,
+  readCompactAt,
+  readModelLimits,
+  reportedLimits,
+  tokensOrNull,
+  typedLimits,
+} from '../../../lib/provider-limits.js';
 import { useGuardedClose } from '../../kit/discard-guard.js';
 import { ErrorDetails } from '../../kit/error-details.js';
 import { InlineError } from '../../kit/inline-error.js';
@@ -46,6 +59,7 @@ import { ErrorBanner } from '../../ui/ErrorBanner.js';
 import { Field, Input, Select } from '../../ui/Field.js';
 import { Icon } from '../../ui/Icon.js';
 import { Notice } from '../../ui/Notice.js';
+import { ModelLimitFields } from './ModelLimitFields.js';
 import { ModelPriceFields } from './ModelPriceFields.js';
 
 /** What the page does after the provider row itself is saved: set the typed key as the
@@ -107,16 +121,20 @@ interface ModelRowDraft {
   /** The price this row was loaded with, for the volume tiers the form keeps but does not edit.
    *  Stays with the row, as the typed price does, when its id is changed. */
   readonly storedCost: LlmProviderModelCostWire | null;
+  /** The context window and output limit as typed (legacy 1193); empty is "as read, or the
+   *  default". */
+  readonly limits: ModelLimitsDraft;
 }
 
 /** A model row the form adds (by hand, from the provider's list). A model the provider already
- *  had (unticked, then ticked again) comes back with its stored price. */
+ *  had (unticked, then ticked again) comes back with its stored price and limits. */
 function newModelRow(
   key: number,
   id: string,
   displayName: string,
-  storedCost: LlmProviderModelCostWire | null = null,
+  stored: LlmProviderModelWire | null = null,
 ): ModelRowDraft {
+  const storedCost = stored?.cost ?? null;
   return {
     key,
     id,
@@ -124,6 +142,7 @@ function newModelRow(
     vision: false,
     price: modelPriceDraft(storedCost),
     storedCost,
+    limits: modelLimitsDraft(stored),
   };
 }
 
@@ -238,10 +257,13 @@ export function ProviderForm({
           vision: m.vision,
           price: modelPriceDraft(m.cost),
           storedCost: m.cost,
+          limits: modelLimitsDraft(m),
         }))
       : [newModelRow(0, '', '')],
   );
   const nextKey = useRef(models.length);
+  /** Legacy 1193: where conversations with this provider's models are compacted; empty = default. */
+  const [compactAt, setCompactAt] = useState(() => compactAtDraft(initial));
   const [discovery, setDiscovery] = useState<Discovery>({ status: 'idle' });
   const [probes, setProbes] = useState<Readonly<Record<string, Probe>>>({});
   const [filter, setFilter] = useState('');
@@ -281,6 +303,12 @@ export function ProviderForm({
   const unfinishedPrices = models
     .map((m, index) => ({ m, index }))
     .filter(({ m, index }) => m.id.trim().length > 0 && priceReadings[index]?.kind === 'invalid');
+  const compactAtReading = readCompactAt(compactAt, t);
+  const limitReadings = models.map((m) => readModelLimits(m.limits, t));
+  const wrongLimits = models.filter((m, index) => {
+    const reading = limitReadings[index];
+    return m.id.trim().length > 0 && reading !== undefined && modelLimitsInvalid(reading);
+  });
 
   const storedCredential = editing && initial.credentialPresent;
   const upstreamChanged =
@@ -304,6 +332,13 @@ export function ProviderForm({
   const discovered = discovery.status === 'ready' ? discovery.result.models : null;
   const discoveredIds = useMemo(() => new Set((discovered ?? []).map((m) => m.id)), [discovered]);
   const discoveryStale = discovery.status === 'ready' && discovery.fingerprint !== fingerprint;
+  /** What the provider says of a model's limits: nothing read at another address counts. */
+  const reportedFor = (modelId: string) =>
+    reportedLimits(
+      modelId,
+      discoveryStale ? null : discovered,
+      upstreamChanged ? undefined : initial,
+    );
   // The provider refused this credential while listing models (401 / 403): probing models with it
   // would only spend calls on the same refusal, so ticking or typing a model does not probe until
   // the key changes (the next listing replaces this state). 「验证所选模型」 still runs on request.
@@ -325,6 +360,13 @@ export function ProviderForm({
   for (const { m } of unfinishedPrices) {
     const modelId = m.id.trim();
     missing.push(t(`填完 ${modelId} 的价格`, `${modelId}’s price finished`));
+  }
+  for (const m of wrongLimits) {
+    const modelId = m.id.trim();
+    missing.push(t(`改好 ${modelId} 的上下文`, `${modelId}’s context corrected`));
+  }
+  if (compactAtReading.kind === 'invalid') {
+    missing.push(t('改好自动压缩的长度', 'the compaction length corrected'));
   }
   const ready = missing.length === 0 && !submitting;
 
@@ -399,14 +441,14 @@ export function ProviderForm({
       nextKey.current += 1;
       // Fill the first empty manual row before adding a new one.
       const emptyIndex = rows.findIndex((row) => row.id.trim().length === 0);
-      const added = newModelRow(rowKey, modelId, name ?? '', storedCostOf(modelId));
+      const added = newModelRow(rowKey, modelId, name ?? '', storedModel(modelId));
       if (emptyIndex >= 0) return rows.map((row, i) => (i === emptyIndex ? added : row));
       return [...rows, added];
     });
   }
 
-  function storedCostOf(modelId: string): LlmProviderModelCostWire | null {
-    return initial?.models.find((model) => model.id === modelId)?.cost ?? null;
+  function storedModel(modelId: string): LlmProviderModelWire | null {
+    return initial?.models.find((model) => model.id === modelId) ?? null;
   }
 
   function updateModel(rowKey: number, patch: Partial<ModelRowDraft>): void {
@@ -480,7 +522,7 @@ export function ProviderForm({
           result.models.map((model) => {
             const rowKey = nextKey.current;
             nextKey.current += 1;
-            return newModelRow(rowKey, model.id, model.displayName ?? '', storedCostOf(model.id));
+            return newModelRow(rowKey, model.id, model.displayName ?? '', storedModel(model.id));
           }),
         );
         void probe(result.models.map((model) => model.id));
@@ -511,13 +553,20 @@ export function ProviderForm({
       ...(apiKeyEnv.length > 0 ? { apiKeyEnv } : {}),
       models: models
         .filter((m) => m.id.trim().length > 0)
-        .map((m) => ({
-          id: m.id.trim(),
-          displayName: m.displayName.trim().length > 0 ? m.displayName.trim() : null,
-          // Legacy 1104: the price typed in the row (`ready` holds no unfinished one).
-          cost: modelCostFor(readModelPrice(m.price, t), m.storedCost),
-          vision: m.vision,
-        })),
+        .map((m) => {
+          const limits = readModelLimits(m.limits, t);
+          return {
+            id: m.id.trim(),
+            displayName: m.displayName.trim().length > 0 ? m.displayName.trim() : null,
+            // Legacy 1104: the price typed in the row (`ready` holds no unfinished one).
+            cost: modelCostFor(readModelPrice(m.price, t), m.storedCost),
+            vision: m.vision,
+            // Legacy 1193: only what the administrator typed.
+            contextWindowTokens: tokensOrNull(limits.contextWindow),
+            outputLimitTokens: tokensOrNull(limits.outputLimit),
+          };
+        }),
+      compactAtTokens: tokensOrNull(compactAtReading),
       enabled,
     };
     setSubmitting(true);
@@ -1009,8 +1058,15 @@ export function ProviderForm({
               'Price: open the price under each model and fill in the four rates, in US dollars per million tokens from the provider’s price list. Input excludes the tokens read from or written to the cache, which the two cache rates price; clear all four for no price. A new price counts calls made after saving.',
             )}
           </p>
+          <p className="field-hint" data-testid="provider-model-limits-hint">
+            {t(
+              '上下文：模型一次能看多长、一次最多回答多长，单位是 token。获取模型列表、保存和测试时自动从供应商读取；读不到的在每个模型下方按供应商的说明填，可以写 200K、1M。',
+              'Context: how much the model takes at once and how much it answers at most, in tokens. Read from the provider when the list is fetched, on saving and on testing; enter what is not read under each model, as the provider documents it (200K and 1M work).',
+            )}
+          </p>
           {models.map((row, index) => {
             const trimmed = row.id.trim();
+            const limits = limitReadings[index] ?? readModelLimits(row.limits, t);
             const unlisted =
               discovered !== null && trimmed.length > 0 && !discoveredIds.has(trimmed);
             const duplicate = trimmed.length > 0 && duplicateIds.includes(trimmed);
@@ -1083,6 +1139,20 @@ export function ProviderForm({
                   disabled={submitting}
                   onChange={(price) => updateModel(row.key, { price })}
                 />
+                {trimmed.length > 0 ? (
+                  <ModelLimitFields
+                    index={index + 1}
+                    draft={row.limits}
+                    reading={limits}
+                    limits={effectiveModelLimits(
+                      typedLimits(limits),
+                      reportedFor(trimmed),
+                      tokensOrNull(compactAtReading) ?? undefined,
+                    )}
+                    disabled={submitting}
+                    onChange={(next) => updateModel(row.key, { limits: next })}
+                  />
+                ) : null}
               </div>
             );
           })}
@@ -1104,9 +1174,28 @@ export function ProviderForm({
       <details className="disclosure" data-testid="provider-advanced">
         <summary>
           <Icon name="chevron-right" size="s" className="icon-chevron" />
-          {t('高级：鉴权头', 'Advanced: auth header')}
+          {t('高级：自动压缩、鉴权头', 'Advanced: compaction, auth header')}
         </summary>
         <div className="disclosure-body">
+          <Field
+            id="provider-compact-at"
+            label={t('对话到多长自动压缩（token）', 'Compact a conversation at (tokens)')}
+            hint={t(
+              `留空就是 ${DEFAULT_COMPACT_AT_TEXT}。到了这个长度，较早的内容会换成一段摘要；上下文放不下这么长的模型会提前压缩。调大能多记住一些，但每次调用都更贵。`,
+              `Empty means ${DEFAULT_COMPACT_AT_TEXT}. At this length the older part is replaced with a summary; a model with a shorter context is compacted earlier. A larger number keeps more, and makes every call cost more.`,
+            )}
+            error={compactAtReading.kind === 'invalid' ? compactAtReading.problem : undefined}
+          >
+            <Input
+              id="provider-compact-at"
+              value={compactAt}
+              onChange={(event) => setCompactAt(event.target.value)}
+              disabled={submitting}
+              placeholder={DEFAULT_COMPACT_AT_TEXT}
+              autoComplete="off"
+              data-testid="provider-compact-at"
+            />
+          </Field>
           <Field
             id="provider-auth-header"
             label={t('鉴权头', 'Auth header')}

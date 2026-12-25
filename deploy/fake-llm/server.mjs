@@ -110,7 +110,7 @@ function lastUserMessageText(messages) {
 
 /** C-005 AT3: the images this request's newest user input gives the model — the `role: 'user'`
  *  messages after the last message of any other role (the prompt, then the live context pi sends
- *  as a user message right after it, `platform-extension` `live-context.ts`) — OpenAI's
+ *  as a user message right after it, `platform-extension` `session-context.ts`) — OpenAI's
  *  `image_url` parts, whose `url` is a `data:<media type>;base64,<bytes>` URL, in order, each as
  *  `<media type> <n> bytes` (the decoded size). The echo names them, so an acceptance run sees that
  *  an image reached the model whole and which, without this double reading the picture. A URL

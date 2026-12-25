@@ -1,6 +1,9 @@
 import {
+  LlmModelContextWindowWireSchema,
+  LlmModelOutputLimitWireSchema,
   type LlmProviderDiscoveredModelWire,
   LlmProviderModelIdInputWireSchema,
+  type ModelLimits,
   isRedirectStatus,
 } from '@nexttime/shared';
 import type { ProviderApiKind } from './config.js';
@@ -22,6 +25,9 @@ import {
  * `{data: [{id, display_name}]}` (`anthropic-version` required; `limit` raised to its maximum so
  * one page covers every current model).
  *
+ * Some lists also say how long a conversation and an answer may be (legacy 1193, `reportedLimits`).
+ * There is no common name for either, so the known ones are read; most providers say neither.
+ *
  * Same posture as provider-test.ts: a fixed request (no caller-supplied path, query or body), a
  * redirect is a failure rather than a second destination for the key (R-23), the key never
  * appears in a result or error (`scrubUpstreamText`), and the caller (admin-api.ts) decides which
@@ -42,6 +48,8 @@ export type ListUpstreamModelsResult =
       readonly ok: true;
       readonly models: readonly LlmProviderDiscoveredModelWire[];
       readonly truncated: boolean;
+      /** The limits of every model in the list that has any, the ones cut from `models` included. */
+      readonly limits: ReadonlyMap<string, ModelLimits>;
     }
   | {
       readonly ok: false;
@@ -65,6 +73,47 @@ export const MAX_MODEL_LIST_BYTES = 8 * 1024 * 1024;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The smallest of `values` that could be such a limit; the rest is as good as not said. */
+function readLimit(
+  schema: typeof LlmModelContextWindowWireSchema,
+  values: readonly unknown[],
+): number | undefined {
+  const usable = values.flatMap((value) => {
+    if (typeof value !== 'number') return [];
+    const parsed = schema.safeParse(value);
+    return parsed.success ? [parsed.data] : [];
+  });
+  return usable.length > 0 ? Math.min(...usable) : undefined;
+}
+
+/** What one entry of a model list says of the model's limits. The names are the ones in use by the
+ *  providers and relays that publish them; `max_tokens` is the whole window for some of them, so a
+ *  value that is not below the window is not taken for an output limit. */
+function reportedLimits(item: Record<string, unknown>): ModelLimits {
+  const top = isRecord(item.top_provider) ? item.top_provider : {};
+  const contextWindowTokens = readLimit(LlmModelContextWindowWireSchema, [
+    item.context_window,
+    item.context_length,
+    item.max_context_length,
+    item.max_model_len,
+    item.max_input_tokens,
+    top.context_length,
+  ]);
+  const outputLimitTokens = readLimit(LlmModelOutputLimitWireSchema, [
+    item.max_output_tokens,
+    item.max_completion_tokens,
+    item.max_tokens,
+    top.max_completion_tokens,
+  ]);
+  return {
+    ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
+    ...(outputLimitTokens !== undefined &&
+    outputLimitTokens < (contextWindowTokens ?? Number.POSITIVE_INFINITY)
+      ? { outputLimitTokens }
+      : {}),
+  };
 }
 
 export async function listUpstreamModels(
@@ -155,6 +204,7 @@ export async function listUpstreamModels(
   }
   const seen = new Set<string>();
   const models: LlmProviderDiscoveredModelWire[] = [];
+  const limits = new Map<string, ModelLimits>();
   for (const item of data) {
     if (!isRecord(item) || typeof item.id !== 'string') continue;
     const id = item.id.trim();
@@ -165,7 +215,14 @@ export async function listUpstreamModels(
       typeof item.display_name === 'string' && item.display_name.trim().length > 0
         ? item.display_name.trim().slice(0, 120)
         : null;
-    models.push({ id, displayName: name });
+    const limit = reportedLimits(item);
+    if (Object.keys(limit).length > 0) limits.set(id, limit);
+    models.push({
+      id,
+      displayName: name,
+      contextWindowTokens: limit.contextWindowTokens ?? null,
+      outputLimitTokens: limit.outputLimitTokens ?? null,
+    });
   }
   // Upstream order is kept: Anthropic lists newest first, which is the order an administrator
   // wants to pick from; the console filters, it does not need a sorted list.
@@ -173,5 +230,6 @@ export async function listUpstreamModels(
     ok: true,
     models: models.slice(0, MAX_DISCOVERED_MODELS),
     truncated: models.length > MAX_DISCOVERED_MODELS,
+    limits,
   };
 }

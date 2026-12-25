@@ -77,7 +77,8 @@ API key）与 `providers.json` 一并进了 `files-<ts>.tgz`；`tar` 默认保�
 `BACKUP_RETENTION` 自然过期，不做特殊清除。同目录的 `tested-keys.json`（同样 `0600`，遗留
 202 / 203）记着每个供应商最近一次测试所用密钥的 scrypt 摘要，env / 密钥文件来源的密钥也在内：这类
 密钥本身留在 `secrets/`、不进档，但它的摘要进档。随机生成的厂商密钥无法从摘要反推；人设的短口令
-（比如自建网关的）拿到归档的人可以离线逐个猜，scrypt 让每猜一次都要几十毫秒。`models/` 只含 `models.json`（可用 `make gen-models`
+（比如自建网关的）拿到归档的人可以离线逐个猜，scrypt 让每猜一次都要几十毫秒。`model-limits.json`（遗留 1193，模型的
+上下文长度和压缩线）也在这个目录、一并进档，不含密钥。`models/` 只含 `models.json`（可用 `make gen-models`
 重建，非敏感，一并备份只是图省事）。
 
 **门宿主的数据进档，它的密钥不进（遗留 1070）。** `gate-host/<实例>/` 里是门宿主实例录入的连接账户凭证

@@ -7,6 +7,7 @@ import type {
   LlmProviderInputWire,
   LlmProviderListWire,
   LlmProviderWire,
+  ModelLimits,
   ProviderHealthFile,
 } from '@nexttime/shared';
 import {
@@ -17,9 +18,9 @@ import {
 } from '@nexttime/shared';
 import { SignJWT, generateKeyPair } from 'jose';
 import type { CryptoKey } from 'jose';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { KernelAuditEvent } from './admin-api.js';
-import { createAdminApi, upstreamKey } from './admin-api.js';
+import { createAdminApi } from './admin-api.js';
 import { type UpstreamCallLimits, createUpstreamCallLimiter } from './admin-limits.js';
 import { ProviderCatalog } from './catalog.js';
 import type { ProviderConfig } from './config.js';
@@ -29,6 +30,7 @@ import {
   writeModelsJsonAtomic,
 } from './gen-models-json.js';
 import { KeyStore, KeyStoreError } from './key-store.js';
+import { MODEL_LIMITS_FILE_NAME, ModelLimitsStore } from './model-limits.js';
 import { buildProviderHealthFile, refreshProviderHealthFile } from './provider-health-file.js';
 import { currentProviderKey, providerCredentialFacts } from './provider-keys.js';
 import type { ListUpstreamModelsResult } from './provider-models.js';
@@ -36,6 +38,7 @@ import { ProviderStore } from './provider-store.js';
 import type { StoreTestResult } from './provider-store.js';
 import { createProxyServer } from './proxy.js';
 import { TestedKeys } from './tested-keys.js';
+import { upstreamKey } from './upstream-key.js';
 
 /**
  * admin-api.test: the S6-B / S7-A admin endpoints end-to-end through the real proxy listener (the
@@ -120,6 +123,10 @@ const NEW_PROVIDER: LlmProviderInputWire = {
   models: [{ id: 'acme-large', displayName: 'Acme Large', cost: null }],
 };
 
+/** What models.json says of a model nobody has named a limit for (legacy 1193): pi's own defaults,
+ *  and the line at which pi compacted before. */
+const DEFAULT_LIMITS = { contextWindow: 128_000, maxTokens: 16_384, compactAtTokens: 111_616 };
+
 interface Harness {
   port: number;
   publicKey: CryptoKey;
@@ -169,11 +176,18 @@ async function harness(
   // As index.ts wires it: a test result shows only for the key it ran with (legacy 202, 203).
   const testedKeys = new TestedKeys(join(dir, 'state', 'tested-keys.json'), () => {});
   await testedKeys.load();
-  const catalog = new ProviderCatalog({ openai: FILE_PROVIDER }, store, {
-    store: testedKeys,
-    currentKey: (id, apiKeyEnv) =>
-      currentProviderKey(id, apiKeyEnv, (providerId) => keyStore.get(providerId), resolveApiKey),
-  });
+  const modelLimits = new ModelLimitsStore(join(dir, 'state', MODEL_LIMITS_FILE_NAME), () => {});
+  await modelLimits.load();
+  const catalog = new ProviderCatalog(
+    { openai: FILE_PROVIDER },
+    store,
+    {
+      store: testedKeys,
+      currentKey: (id, apiKeyEnv) =>
+        currentProviderKey(id, apiKeyEnv, (providerId) => keyStore.get(providerId), resolveApiKey),
+    },
+    modelLimits,
+  );
   const modelsJsonFile = options.modelsJsonUnwritable
     ? join(dir, 'missing-config-dir', 'models.json')
     : join(dir, 'models.json');
@@ -187,6 +201,7 @@ async function harness(
     catalog,
     store,
     keyStore,
+    modelLimits,
     publicKey,
     resolveApiKey,
     writeModelsJson: () =>
@@ -233,15 +248,19 @@ async function harness(
       return (
         options.listResult ?? {
           ok: true,
-          models: [
-            { id: 'acme-large', displayName: null },
-            { id: 'acme-small', displayName: null },
-          ],
+          models: ['acme-large', 'acme-small'].map((id) => ({
+            id,
+            displayName: null,
+            contextWindowTokens: null,
+            outputLimitTokens: null,
+          })),
           truncated: false,
+          limits: new Map(),
         }
       );
     },
     ...(options.limits ? { upstreamCallLimiter: createUpstreamCallLimiter(options.limits) } : {}),
+    limitsWaitMs: 200,
     maxRequestBodyBytes: 1_000_000,
     log: (line) => logLines.push(line),
   });
@@ -401,7 +420,9 @@ describe('admin API — catalog lifecycle', () => {
     // models.json: merged, atomic (no .tmp left behind), with pi's `name`.
     const modelsJson = JSON.parse(readFileSync(h.modelsJsonFile, 'utf8'));
     expect(Object.keys(modelsJson.providers)).toEqual(['openai', 'acme']);
-    expect(modelsJson.providers.acme.models).toEqual([{ id: 'acme-large', name: 'Acme Large' }]);
+    expect(modelsJson.providers.acme.models).toEqual([
+      { id: 'acme-large', name: 'Acme Large', ...DEFAULT_LIMITS },
+    ]);
     expect(readdirSync(h.dir).filter((f) => f.startsWith('models.json'))).toEqual(['models.json']);
 
     // Audit: the proxy's own line and the kernel event share the token's jti; no key anywhere.
@@ -621,8 +642,9 @@ describe('admin API — catalog lifecycle', () => {
         name: 'Acme Large',
         input: ['text', 'image'],
         inputLimits: { images: { resize: VISION_IMAGE_RESIZE } },
+        ...DEFAULT_LIMITS,
       },
-      { id: 'acme-small' },
+      { id: 'acme-small', ...DEFAULT_LIMITS },
     ]);
 
     // A full replace: the model sent without `vision` is text-only again, and the audit names the
@@ -633,14 +655,23 @@ describe('admin API — catalog lifecycle', () => {
     });
     expect(updated.status).toBe(200);
     expect((updated.body as LlmProviderWire).models).toEqual([
-      { id: 'acme-large', displayName: 'Acme Large', cost: null, vision: false },
+      {
+        id: 'acme-large',
+        displayName: 'Acme Large',
+        cost: null,
+        vision: false,
+        contextWindowTokens: null,
+        outputLimitTokens: null,
+      },
     ]);
     expect(h.kernelEvents.at(-1)).toMatchObject({
       action: 'provider_updated',
       details: { changed: ['models'] },
     });
     modelsJson = JSON.parse(readFileSync(h.modelsJsonFile, 'utf8'));
-    expect(modelsJson.providers.acme.models).toEqual([{ id: 'acme-large', name: 'Acme Large' }]);
+    expect(modelsJson.providers.acme.models).toEqual([
+      { id: 'acme-large', name: 'Acme Large', ...DEFAULT_LIMITS },
+    ]);
 
     const refused = await request(h.port, 'PUT', '/admin/providers/acme', {
       headers: admin,
@@ -1335,6 +1366,330 @@ describe('admin API — a key only goes to the upstream it was provisioned for (
   });
 });
 
+describe('admin API — model limits (legacy 1193)', () => {
+  /** The provider is saved and given its key; the reply to the key. */
+  async function connect(
+    h: Harness,
+    admin: Record<string, string>,
+    body: LlmProviderInputWire = NEW_PROVIDER,
+  ): Promise<Reply> {
+    const created = await request(h.port, 'POST', '/admin/providers', { headers: admin, body });
+    expect(created.status).toBe(201);
+    return request(h.port, 'PUT', `/admin/providers/${body.id}/secret`, {
+      headers: admin,
+      body: { key: 'sk-acme' },
+    });
+  }
+
+  /** The provider's model list, with these limits in it. */
+  function listed(limits: Record<string, ModelLimits>): ListUpstreamModelsResult {
+    return {
+      ok: true,
+      models: Object.entries(limits).map(([id, limit]) => ({
+        id,
+        displayName: null,
+        contextWindowTokens: limit.contextWindowTokens ?? null,
+        outputLimitTokens: limit.outputLimitTokens ?? null,
+      })),
+      truncated: false,
+      limits: new Map(Object.entries(limits)),
+    };
+  }
+
+  const ACME_LISTED = listed({
+    'acme-large': { contextWindowTokens: 1_000_000, outputLimitTokens: 128_000 },
+    'acme-other': { contextWindowTokens: 9_999 },
+  });
+
+  const piModel = (h: Harness, id = 'acme') =>
+    JSON.parse(readFileSync(h.modelsJsonFile, 'utf8')).providers[id].models[0];
+  const reads = (h: Harness) =>
+    h.kernelEvents.filter((event) => event.action === 'provider_models_listed');
+
+  it('a provider is asked once it can be, and what it says is in the reply and in models.json', async () => {
+    const h = await harness({ listResult: ACME_LISTED });
+    const admin = await h.adminHeaders();
+    expect((await connect(h, admin)).body).toMatchObject({
+      models: [{ id: 'acme-large', contextWindowTokens: null, outputLimitTokens: null }],
+      modelLimits: [
+        {
+          modelId: 'acme-large',
+          contextWindow: { tokens: 1_000_000, source: 'provider', reportedTokens: 1_000_000 },
+          // One answer is at most 32,768 unless the administrator says otherwise.
+          outputLimit: { tokens: 32_768, source: 'provider', reportedTokens: 128_000 },
+          compactAtTokens: 600_000,
+        },
+      ],
+      compactAtTokens: null,
+    });
+    expect(piModel(h)).toMatchObject({
+      contextWindow: 1_000_000,
+      maxTokens: 32_768,
+      compactAtTokens: 600_000,
+    });
+    expect(h.listRuns).toEqual([
+      {
+        upstreamBaseUrl: 'https://acme.example.invalid',
+        authHeader: 'authorization',
+        realKey: 'sk-acme',
+      },
+    ]);
+    expect(reads(h).map(({ details }) => details)).toEqual([
+      {
+        trigger: 'key_set',
+        upstreamBaseUrl: 'https://acme.example.invalid',
+        count: 2,
+        withLimits: 1,
+      },
+    ]);
+    expect(JSON.stringify([h.logLines, h.kernelEvents])).not.toContain('sk-acme');
+
+    // Everything is known now: nothing to ask for on the next save, until there is another model.
+    await request(h.port, 'PUT', '/admin/providers/acme', {
+      headers: admin,
+      body: { ...NEW_PROVIDER, displayName: 'Renamed' },
+    });
+    expect(h.listRuns).toHaveLength(1);
+    // Only this provider's own models are kept.
+    const file = join(h.dir, 'state', MODEL_LIMITS_FILE_NAME);
+    expect(readFileSync(file, 'utf8')).not.toContain('acme-other');
+    const added = await request(h.port, 'PUT', '/admin/providers/acme', {
+      headers: admin,
+      body: {
+        ...NEW_PROVIDER,
+        models: [...NEW_PROVIDER.models, { id: 'acme-other', displayName: null, cost: null }],
+      },
+    });
+    expect(added.body).toMatchObject({
+      modelLimits: [{}, { modelId: 'acme-other', contextWindow: { tokens: 9_999 } }],
+    });
+    expect(reads(h).at(-1)?.details.trigger).toBe('saved');
+  });
+
+  it('what the administrator typed stays, whatever the provider says; cleared, the provider’s is used', async () => {
+    const h = await harness({ listResult: ACME_LISTED });
+    const admin = await h.adminHeaders();
+    await connect(h, admin);
+    const typed = {
+      ...NEW_PROVIDER,
+      models: [
+        {
+          id: 'acme-large',
+          displayName: null,
+          cost: null,
+          contextWindowTokens: 200_000,
+          outputLimitTokens: 64_000,
+        },
+      ],
+      compactAtTokens: 150_000,
+    };
+    await request(h.port, 'PUT', '/admin/providers/acme', { headers: admin, body: typed });
+    expect(h.kernelEvents.at(-1)).toMatchObject({
+      action: 'provider_updated',
+      details: { changed: ['compact_at_tokens', 'model_limits', 'models'] },
+    });
+    const set = { contextWindow: 200_000, maxTokens: 64_000, compactAtTokens: 150_000 };
+    expect(piModel(h)).toMatchObject(set);
+    // Read again, by a test and by the form: the typed values are still the ones in effect.
+    await request(h.port, 'POST', '/admin/providers/acme/test', { headers: admin, body: {} });
+    await request(h.port, 'POST', '/admin/model-discovery', {
+      headers: admin,
+      body: {
+        id: 'acme',
+        api: 'openai-completions',
+        upstreamBaseUrl: 'https://acme.example.invalid',
+        authHeader: 'authorization',
+      },
+    });
+    const read = await request(h.port, 'GET', '/admin/providers/acme', { headers: admin });
+    expect(read.body).toMatchObject({
+      models: [{ contextWindowTokens: 200_000, outputLimitTokens: 64_000 }],
+      modelLimits: [
+        {
+          contextWindow: { tokens: 200_000, source: 'administrator', reportedTokens: 1_000_000 },
+          outputLimit: { tokens: 64_000, source: 'administrator', reportedTokens: 128_000 },
+          compactAtTokens: 150_000,
+        },
+      ],
+      compactAtTokens: 150_000,
+    });
+    expect(piModel(h)).toMatchObject(set);
+
+    await request(h.port, 'PUT', '/admin/providers/acme', { headers: admin, body: NEW_PROVIDER });
+    expect(piModel(h)).toMatchObject({ contextWindow: 1_000_000, compactAtTokens: 600_000 });
+  });
+
+  it('a provider that says nothing, or fails, changes nothing and fails nothing', async () => {
+    const failed: ListUpstreamModelsResult = {
+      ok: false,
+      reason: 'upstream_status',
+      status: 404,
+      message: 'UPSTREAM SAID SO',
+    };
+    for (const listResult of [undefined, failed]) {
+      const h = await harness(listResult ? { listResult } : {});
+      const admin = await h.adminHeaders();
+      const connected = await connect(h, admin);
+      expect(connected.status).toBe(200);
+      expect(connected.body).toMatchObject({
+        modelLimits: [
+          {
+            contextWindow: { tokens: 128_000, source: 'default', reportedTokens: null },
+            outputLimit: { tokens: 16_384, source: 'default', reportedTokens: null },
+            compactAtTokens: 111_616,
+          },
+        ],
+      });
+      expect(piModel(h)).toMatchObject(DEFAULT_LIMITS);
+      const tested = await request(h.port, 'POST', '/admin/providers/acme/test', {
+        headers: admin,
+        body: {},
+      });
+      expect(tested.body).toMatchObject({ completion: 'ok' });
+      expect(reads(h).map(({ details }) => details.trigger)).toEqual(['key_set', 'tested']);
+      expect(JSON.stringify(h.kernelEvents)).not.toContain('UPSTREAM SAID SO');
+      expect(existsSync(join(h.dir, 'state', MODEL_LIMITS_FILE_NAME))).toBe(false);
+    }
+  });
+
+  it('nothing is sent for a provider that is off, has no key, or is over the administrator’s limits', async () => {
+    const off = await harness({ listResult: ACME_LISTED });
+    await connect(off, await off.adminHeaders(), { ...NEW_PROVIDER, enabled: false });
+    expect(off.listRuns).toEqual([]);
+
+    const keyless = await harness({ listResult: ACME_LISTED });
+    await request(keyless.port, 'POST', '/admin/providers', {
+      headers: await keyless.adminHeaders(),
+      body: NEW_PROVIDER,
+    });
+    expect(keyless.listRuns).toEqual([]);
+
+    const limited = await harness({
+      listResult: ACME_LISTED,
+      limits: { maxConcurrent: 2, maxQueued: 4, budget: 0, windowMs: 60_000 },
+    });
+    expect((await connect(limited, await limited.adminHeaders())).status).toBe(200);
+    expect(limited.listRuns).toEqual([]);
+  });
+
+  it.each([
+    { change: 'given another key', method: 'PUT', path: '/secret', body: { key: 'sk-new' } },
+    { change: 'switched off', method: 'PUT', path: '', body: { ...NEW_PROVIDER, enabled: false } },
+    { change: 'deleted', method: 'DELETE', path: '', body: undefined },
+  ])('a read that waited for its turn goes by the provider as it is then: $change', async (row) => {
+    let openGate = () => {};
+    const testGate = new Promise<void>((resolve) => {
+      openGate = resolve;
+    });
+    const h = await harness({
+      listResult: ACME_LISTED,
+      limits: { maxConcurrent: 1, maxQueued: 4, budget: 100, windowMs: 60_000 },
+      testGate,
+    });
+    const admin = await h.adminHeaders();
+    // Holds the administrator's only turn until the gate opens.
+    const probe = request(h.port, 'POST', '/admin/model-probe', {
+      headers: admin,
+      body: {
+        id: 'probed',
+        api: 'openai-completions',
+        upstreamBaseUrl: 'https://probed.example.invalid',
+        authHeader: 'authorization',
+        key: 'sk-probed',
+        models: ['a'],
+      },
+    });
+    await vi.waitFor(() => expect(h.testRuns).toHaveLength(1));
+    expect((await connect(h, admin)).status).toBe(200);
+    const changed = await request(h.port, row.method, `/admin/providers/acme${row.path}`, {
+      headers: admin,
+      ...(row.body ? { body: row.body } : {}),
+    });
+    expect(changed.status).toBeLessThan(300);
+    expect(h.listRuns).toEqual([]);
+
+    openGate();
+    await probe;
+    // The turn after every read that was waiting.
+    await request(h.port, 'POST', '/admin/model-discovery', {
+      headers: admin,
+      body: {
+        id: 'last',
+        api: 'openai-completions',
+        upstreamBaseUrl: 'https://last.example.invalid',
+        authHeader: 'authorization',
+        key: 'sk-last',
+      },
+    });
+    const keys = h.listRuns.map(({ realKey }) => realKey);
+    expect(keys.at(-1)).toBe('sk-last');
+    expect(new Set(keys.slice(0, -1))).toEqual(new Set(row.path ? ['sk-new'] : []));
+  });
+
+  it('a list read for another upstream, in the form, leaves the saved provider’s limits alone', async () => {
+    const h = await harness({ listResult: ACME_LISTED });
+    const admin = await h.adminHeaders();
+    await connect(h, admin);
+    const file = join(h.dir, 'state', MODEL_LIMITS_FILE_NAME);
+    const before = readFileSync(file, 'utf8');
+    const listedElsewhere = await request(h.port, 'POST', '/admin/model-discovery', {
+      headers: admin,
+      body: {
+        id: 'acme',
+        api: 'openai-completions',
+        upstreamBaseUrl: 'https://elsewhere.example.invalid',
+        authHeader: 'authorization',
+        key: 'sk-elsewhere',
+      },
+    });
+    expect(listedElsewhere.status).toBe(200);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(piModel(h).contextWindow).toBe(1_000_000);
+  });
+
+  it('another upstream: the console key is gone and nothing is sent; the old limits are not taken over', async () => {
+    const h = await harness({ listResult: ACME_LISTED });
+    const admin = await h.adminHeaders();
+    await connect(h, admin);
+    expect(piModel(h).contextWindow).toBe(1_000_000);
+    const moved = await request(h.port, 'PUT', '/admin/providers/acme', {
+      headers: admin,
+      body: { ...NEW_PROVIDER, upstreamBaseUrl: 'https://elsewhere.example.invalid' },
+    });
+    expect(moved.body).toMatchObject({
+      credentialPresent: false,
+      modelLimits: [{ contextWindow: { source: 'default', reportedTokens: null } }],
+    });
+    expect(piModel(h)).toMatchObject(DEFAULT_LIMITS);
+    expect(h.listRuns.map((run) => run.upstreamBaseUrl)).toEqual(['https://acme.example.invalid']);
+  });
+
+  it('deleting the provider forgets its limits', async () => {
+    const h = await harness({ listResult: ACME_LISTED });
+    const admin = await h.adminHeaders();
+    await connect(h, admin, { ...NEW_PROVIDER, compactAtTokens: 300_000 });
+    await request(h.port, 'DELETE', '/admin/providers/acme', { headers: admin });
+    expect(
+      JSON.parse(readFileSync(join(h.dir, 'state', MODEL_LIMITS_FILE_NAME), 'utf8')).providers,
+    ).toEqual({});
+  });
+
+  it('refuses a value outside what a model can have', async () => {
+    const h = await harness();
+    const admin = await h.adminHeaders();
+    const [model] = NEW_PROVIDER.models;
+    for (const body of [
+      { ...NEW_PROVIDER, compactAtTokens: 1_000 },
+      { ...NEW_PROVIDER, compactAtTokens: 40_000.5 },
+      { ...NEW_PROVIDER, models: [{ ...model, contextWindowTokens: 100 }] },
+      { ...NEW_PROVIDER, models: [{ ...model, outputLimitTokens: 0 }] },
+    ]) {
+      const refused = await request(h.port, 'POST', '/admin/providers', { headers: admin, body });
+      expect(refused.status).toBe(400);
+    }
+  });
+});
+
 describe('admin API — POST /model-discovery', () => {
   const DISCOVER = {
     id: 'acme',
@@ -1395,7 +1750,9 @@ describe('admin API — POST /model-discovery', () => {
     });
     expect(elsewhere.status).toBe(409);
     expect((elsewhere.body as { error: { code: string } }).error.code).toBe('credential_missing');
-    expect(h.listRuns).toHaveLength(1);
+    expect(h.listRuns.map((run) => run.upstreamBaseUrl)).not.toContain(
+      'https://attacker.example.invalid',
+    );
   });
 
   it('sends an environment key only to an upstream it is paired with', async () => {

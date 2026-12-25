@@ -48,7 +48,7 @@ export const BUDGET_HINT_TEXT =
   'of the work will need: whoever continues it reads only your report.';
 
 /** pi's default compaction `reserveTokens` (`DEFAULT_COMPACTION_SETTINGS`, pi 1.1.0); the summary
- *  call's output is capped at 80% of it. */
+ *  call's output is capped at 80% of it, and at the model's own limit. */
 const DEFAULT_RESERVE_TOKENS = 16_384;
 
 /** The weight that counts a cache re-read in full: a kernel before legacy 967 stage 2. */
@@ -108,12 +108,15 @@ export function refreshTokens(usage: unknown, cacheReadPermille: number): number
   );
 }
 
-/** The charge assumed for a compaction pi gives no usage for (`CompactionPreparation`). */
-export function compactionEstimate(preparation: unknown): number {
+/** The charge assumed for a compaction pi gives no usage for (`CompactionPreparation`). `maxTokens` is
+ *  the model's, which caps the summary too: with a compaction line far below the context window the
+ *  reserve alone would allow a summary of several hundred thousand tokens (legacy 1193). */
+export function compactionEstimate(preparation: unknown, maxTokens?: unknown): number {
   const fields = recordOf(preparation);
   if (!fields) return 0;
   const before = count(fields.tokensBefore);
   const reserve = count(recordOf(fields.settings)?.reserveTokens) || DEFAULT_RESERVE_TOKENS;
+  const summary = Math.min(Math.floor(0.8 * reserve), count(maxTokens) || Number.POSITIVE_INFINITY);
   const lengthOf = (value: unknown) => (Array.isArray(value) ? value.length : 0);
   // A split turn summarizes the history and the turn's prefix in two calls (pi's `compact`).
   const calls =
@@ -122,7 +125,7 @@ export function compactionEstimate(preparation: unknown): number {
     lengthOf(fields.messagesToSummarize) > 0
       ? 2
       : 1;
-  return calls * (before + Math.floor(0.8 * reserve));
+  return calls * (before + summary);
 }
 
 export class BudgetTracker {
@@ -176,8 +179,8 @@ export class BudgetTracker {
   }
 
   /** `session_before_compact`: what to count if the compaction ends without usage. */
-  compactionStarting(preparation: unknown): void {
-    this.pendingCompaction = compactionEstimate(preparation);
+  compactionStarting(preparation: unknown, maxTokens?: unknown): void {
+    this.pendingCompaction = compactionEstimate(preparation, maxTokens);
   }
 
   /** `session_compact`, with the compaction entry's `usage` when pi had one. */

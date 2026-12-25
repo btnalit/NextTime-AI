@@ -40,10 +40,11 @@ describe('listUpstreamModels', () => {
     expect(result).toEqual({
       ok: true,
       models: [
-        { id: 'gpt-b', displayName: null },
-        { id: 'gpt-a', displayName: null },
+        { id: 'gpt-b', displayName: null, contextWindowTokens: null, outputLimitTokens: null },
+        { id: 'gpt-a', displayName: null, contextWindowTokens: null, outputLimitTokens: null },
       ],
       truncated: false,
+      limits: new Map(),
     });
     expect(calls[0]?.url).toBe('https://api.example.invalid/v1/models');
     const headers = new Headers(calls[0]?.init.headers);
@@ -94,14 +95,88 @@ describe('listUpstreamModels', () => {
     });
     expect(result).toEqual({
       ok: true,
-      models: [{ id: 'claude-x', displayName: 'Claude X' }],
+      models: [
+        {
+          id: 'claude-x',
+          displayName: 'Claude X',
+          contextWindowTokens: null,
+          outputLimitTokens: null,
+        },
+      ],
       truncated: false,
+      limits: new Map(),
     });
     expect(calls[0]?.url).toBe('https://api.anthropic.example.invalid/v1/models?limit=1000');
     const headers = new Headers(calls[0]?.init.headers);
     expect(headers.get('x-api-key')).toBe('sk-ant-real');
     expect(headers.get('anthropic-version')).toBe('2023-06-01');
     expect(headers.get('authorization')).toBeNull();
+  });
+
+  describe('the limits a list names (legacy 1193)', () => {
+    async function limitsOf(...items: Record<string, unknown>[]) {
+      const { fetchImpl } = fakeFetch(() =>
+        json(200, { data: items.map((item, index) => ({ id: `m-${index}`, ...item })) }),
+      );
+      const result = await listUpstreamModels({
+        api: 'openai-completions',
+        upstreamBaseUrl: 'https://api.example.invalid',
+        authHeader: 'authorization',
+        realKey: 'sk-real',
+        timeoutMs: 1000,
+        fetchImpl,
+      });
+      if (!result.ok) throw new Error(result.message);
+      return result;
+    }
+
+    it.each([
+      [{ context_window: 1_000_000, max_output_tokens: 384_000 }, 1_000_000, 384_000],
+      [{ context_length: 262_144 }, 262_144, undefined],
+      [{ max_context_length: 131_072 }, 131_072, undefined],
+      [{ max_model_len: 32_768 }, 32_768, undefined],
+      [{ max_input_tokens: 200_000, max_tokens: 64_000 }, 200_000, 64_000],
+      // A relay's own offer of the model can be shorter than the model is.
+      [
+        {
+          context_length: 1_000_000,
+          top_provider: { context_length: 400_000, max_completion_tokens: 32_000 },
+        },
+        400_000,
+        32_000,
+      ],
+      // Some lists have the whole window under `max_tokens`.
+      [{ context_length: 131_072, max_tokens: 131_072 }, 131_072, undefined],
+      [{ max_completion_tokens: 8_192 }, undefined, 8_192],
+    ])('%j', async (item, contextWindowTokens, outputLimitTokens) => {
+      const { models, limits } = await limitsOf(item);
+      expect(limits.get('m-0')).toEqual({
+        ...(contextWindowTokens ? { contextWindowTokens } : {}),
+        ...(outputLimitTokens ? { outputLimitTokens } : {}),
+      });
+      expect(models[0]).toMatchObject({
+        contextWindowTokens: contextWindowTokens ?? null,
+        outputLimitTokens: outputLimitTokens ?? null,
+      });
+    });
+
+    it('anything that is not a whole number a model could have is not taken', async () => {
+      const values = [0, -1, 1.5, 12, 1e12, '200000', null, {}, [200_000], true];
+      const { limits } = await limitsOf(
+        ...values.map((value) => ({ context_window: value, max_output_tokens: value })),
+        { top_provider: 'no', context_length: 'no' },
+      );
+      expect(limits).toEqual(new Map());
+    });
+
+    it('covers the models past the ones that are offered', async () => {
+      const { models, limits, truncated } = await limitsOf(
+        ...Array.from({ length: MAX_DISCOVERED_MODELS + 1 }, () => ({ context_length: 64_000 })),
+      );
+      expect(truncated).toBe(true);
+      expect(models).toHaveLength(MAX_DISCOVERED_MODELS);
+      expect(limits.has(`m-${MAX_DISCOVERED_MODELS}`)).toBe(true);
+    });
   });
 
   it('a non-2xx is upstream_status with the key scrubbed from the message', async () => {
