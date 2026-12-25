@@ -932,6 +932,22 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
     }
   }
 
+  const filterBar =
+    rows.length > 0 ? (
+      <OperationFilterBar
+        rows={rows}
+        value={filter}
+        onChange={setFilter}
+        gateLabel={(id) => {
+          // Legacy 1023 (#1669): as the rows below name a gate — the short id while the name is
+          // not read, and the short id beside a name two gates share.
+          const name = nameOf(gatekeeperNames, id);
+          return name === null ? shortId(id) : withSameNameId(name, id, gateSame);
+        }}
+        matched={matched.length}
+      />
+    ) : null;
+
   const list =
     operations.state.status !== 'ready' ? (
       <DegradedList
@@ -951,18 +967,6 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
       />
     ) : (
       <>
-        <OperationFilterBar
-          rows={rows}
-          value={filter}
-          onChange={setFilter}
-          gateLabel={(id) => {
-            // Legacy 1023 (#1669): as the rows below name a gate — the short id while the name is
-            // not read, and the short id beside a name two gates share.
-            const name = nameOf(gatekeeperNames, id);
-            return name === null ? shortId(id) : withSameNameId(name, id, gateSame);
-          }}
-          matched={matched.length}
-        />
         {matched.length === 0 ? (
           <EmptyState
             title={t('没有符合筛选的 Operation', 'No operations match these filters')}
@@ -1130,6 +1134,12 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   return (
     <>
       <MasterDetail
+        filters={filterBar}
+        autoSelect={{
+          firstId: shown[0] ? catalogOperationKey(shown[0]) : undefined,
+          selectedId: itemId,
+          select: onSelectItem,
+        }}
         list={list}
         detail={nothingToPick(operations.state.status, rows.length, itemId) ? null : detailContent}
         open={itemId !== undefined}

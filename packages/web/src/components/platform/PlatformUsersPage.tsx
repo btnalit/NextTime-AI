@@ -5,12 +5,13 @@ import type {
   UserStatusWire,
   UserWire,
 } from '@nexttime/shared';
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   invalidateCapability,
   useCapability,
   useCapabilityList,
 } from '../../hooks/useCapability.js';
+import { useDebounced } from '../../lib/audit-id-picker.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
@@ -19,13 +20,13 @@ import { breadcrumbFor } from '../../lib/nav.js';
 import { envAdminTitle } from '../../lib/platform-errors.js';
 import { deriveUserStatus } from '../../lib/status-tone.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
+import { FilterBar, FilterCheckbox, FilterSearch, FilterSelect } from '../kit/filter-bar.js';
+import { FirstOfMany } from '../kit/first-of-many.js';
 import { PageHeader } from '../kit/page-header.js';
-import { Select } from '../kit/select.js';
 import { Button } from '../ui/Button.js';
 import { Drawer } from '../ui/Drawer.js';
 import { EmptyState } from '../ui/EmptyState.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
-import { Field, Input } from '../ui/Field.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 import { StatusChip } from '../ui/StatusChip.js';
 import { useToast } from '../ui/Toast.js';
@@ -44,11 +45,7 @@ export interface PlatformUsersPageProps {
 
 const PAGE_SIZE = 50;
 
-/** A row's 工作区 shows this many and says how many more; 管理 → 成员资格 has them all. They wrap in
- *  a width the table has room for at 1280 beside the pinned columns: on one line, a second or third
- *  workspace was cut at the table's edge. */
-const WORKSPACE_CHIPS_SHOWN = 3;
-const WORKSPACE_CHIPS_WIDTH = 280;
+const SEARCH_DEBOUNCE_MS = 300;
 
 type StatusFilter = 'all' | UserStatusWire;
 
@@ -92,7 +89,8 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [hideResidual, setHideResidual] = useState(true);
   const [queryInput, setQueryInput] = useState('');
-  const [appliedQuery, setAppliedQuery] = useState('');
+  // Applies once the typing pauses: the list is the kernel's to search, one read per pause.
+  const appliedQuery = useDebounced(queryInput.trim(), SEARCH_DEBOUNCE_MS);
   const [panel, setPanel] = useState<Panel>({ kind: 'closed' });
 
   // `list_users`'s `query` is `min(1)` — an empty box omits the field rather than sending `''`;
@@ -148,11 +146,6 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
       ...data,
       items: data.items.map((row) => (row.id === updated.id ? updated : row)),
     }));
-  }
-
-  function handleFilterSubmit(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    setAppliedQuery(queryInput.trim());
   }
 
   function handleCreated(result: CreateUserResultWire): void {
@@ -212,50 +205,45 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
         }
       />
 
-      <form
-        className="inline-form row-wrap"
-        onSubmit={handleFilterSubmit}
-        data-testid="platform-users-filter-form"
+      <FilterBar
+        testId="platform-users-filter-form"
+        onReset={
+          statusFilter !== 'all' || queryInput !== '' || !hideResidual
+            ? () => {
+                setStatusFilter('all');
+                setQueryInput('');
+                setHideResidual(true);
+              }
+            : undefined
+        }
       >
-        <Select
+        <FilterSearch
+          id="platform-users-query"
+          label={t('搜索用户', 'Search users')}
+          placeholder={t('登录名或显示名', 'Login or display name')}
+          value={queryInput}
+          onChange={setQueryInput}
+        />
+        <FilterSelect
           id="platform-users-status"
           label={t('状态', 'Status')}
           value={statusFilter}
-          onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+          onChange={(value) => setStatusFilter(value as StatusFilter)}
         >
           <option value="all">{t('全部', 'All')}</option>
           <option value="active">{t('活跃', 'Active')}</option>
           <option value="disabled">{t('已停用', 'Disabled')}</option>
-        </Select>
-        <Field
-          id="platform-users-query"
-          label={t('搜索', 'Search')}
-          hint={t('登录名或显示名', 'Login or display name')}
-        >
-          <Input
-            id="platform-users-query"
-            value={queryInput}
-            onChange={(event) => setQueryInput(event.target.value)}
-          />
-        </Field>
-        <Button type="submit" variant="secondary">
-          {t('应用', 'Apply')}
-        </Button>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={hideResidual}
-            onChange={(event) => setHideResidual(event.target.checked)}
-            data-testid="platform-users-hide-residual"
-          />
-          <span>
-            {t(
-              '隐藏验收残留（待激活，且成员资格全在已停用或临时工作区）',
-              'Hide residue (pending activation, all memberships in disabled or temporary workspaces)',
-            )}
-          </span>
-        </label>
-      </form>
+        </FilterSelect>
+        <FilterCheckbox
+          label={t(
+            '隐藏验收残留（待激活，且成员资格全在已停用或临时工作区）',
+            'Hide residue (pending activation, all memberships in disabled or temporary workspaces)',
+          )}
+          checked={hideResidual}
+          onChange={setHideResidual}
+          data-testid="platform-users-hide-residual"
+        />
+      </FilterBar>
 
       {users.state.status === 'loading' ? (
         <SkeletonRows
@@ -278,14 +266,23 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
         />
       ) : (
         <DataTable
-          columns={userColumns(envAdmins, (userId) => setPanel({ kind: 'user', userId }), t)}
+          columns={userColumns(envAdmins, t)}
+          rowActions={(user) => (
+            <Button
+              variant="ghost"
+              size="s"
+              onClick={() => setPanel({ kind: 'user', userId: user.id })}
+            >
+              {t('管理', 'Manage')}
+            </Button>
+          )}
           data={rows}
           getRowId={(row) => row.id}
           ariaLabel={t('用户', 'Users')}
           // S8 W4-C (ui-audit PU1 "1280 预算列折 4 行、表头折行；LOGIN 折行"): nine columns is too
           // many to fit one screen even at 1280 — `layout="sticky"` (the same fix
           // `PlatformModelsPage`'s providers table already uses for the identical problem) pins
-          // displayName/status/actions and lets login/role/workspaces/budget/dates scroll
+          // displayName/login/status and the row's action, and lets login/role/workspaces/budget/dates scroll
           // underneath, instead of the browser compressing every column until text wraps.
           layout="sticky"
           testId="platform-users-table"
@@ -404,14 +401,12 @@ function membershipLabel(membership: UserWire['memberships'][number], t: Transla
 
 /**
  * S8 W1-A4 (audit S3): column definitions for the responsive `DataTable` — `displayName` is the
- * card title (`primary`), `status` and the 管理 Manage action stay always-visible next to it
- * (`high`), everything else becomes a label/value pair at ≤ 768px. `envAdmins`/`onOpen` are
- * closed over per render rather than module-level state, matching the row callbacks the original
+ * card title (`primary`), `status` stays always-visible next to it (`high`), everything else
+ * becomes a label/value pair at ≤ 768px. `envAdmins` is closed over per render rather than module-level state, matching the row callbacks the original
  * `<table>` markup captured the same way.
  */
 function userColumns(
   envAdmins: readonly string[],
-  onOpen: (userId: string) => void,
   t: Translate,
 ): readonly DataTableColumn<UserWire>[] {
   return [
@@ -467,28 +462,6 @@ function userColumns(
       ),
     },
     {
-      id: 'actions',
-      header: t('操作', 'Actions'),
-      priority: 'high',
-      hideInCard: true,
-      // Sticky layout: the pinned width fits the one button (管理 42px, Manage 64px, plus the
-      // cell's 12px padding each side) instead of the 140px `high` default. The page is capped at
-      // 1120px wide, and at that width the default left the last column, 创建, cut off at the
-      // table's right edge with ordinary data (a login yesterday, a creation date last year).
-      width: 88,
-      cell: (user) => (
-        // Pulled back by its own padding, so 管理 starts where the header 操作 does.
-        <Button
-          variant="ghost"
-          size="s"
-          style={{ marginLeft: 'calc(-1 * var(--space-2))' }}
-          onClick={() => onOpen(user.id)}
-        >
-          {t('管理', 'Manage')}
-        </Button>
-      ),
-    },
-    {
       id: 'platformRole',
       header: t('平台角色', 'Role'),
       cell: (user) => <StatusChip machine="platformRole" status={user.platformRole} size="s" />,
@@ -496,45 +469,29 @@ function userColumns(
     {
       id: 'workspaces',
       header: t('工作区', 'Workspaces'),
-      cell: (user) => {
-        const more = user.memberships.slice(WORKSPACE_CHIPS_SHOWN);
-        return (
-          <div
-            className="row-wrap"
-            style={{ width: 'max-content', maxWidth: WORKSPACE_CHIPS_WIDTH }}
-          >
-            {user.memberships.length === 0 ? <span className="text-3">—</span> : null}
-            {user.memberships.slice(0, WORKSPACE_CHIPS_SHOWN).map((membership) => (
-              <span
-                key={membership.workspaceId}
-                className={`chip chip-s ${membership.disabled ? 'chip-neutral' : 'chip-info'}`}
-                title={
-                  membership.disabled
-                    ? t('已移出这个工作区', 'Removed from this workspace')
-                    : undefined
-                }
-                data-testid="platform-user-workspace-chip"
-              >
-                {membershipLabel(membership, t)}
-              </span>
-            ))}
-            {more.length > 0 ? (
-              <span
-                className="text-3 text-small"
-                title={more
-                  .map(
-                    (membership) =>
-                      `${membershipLabel(membership, t)}${membership.disabled ? t('（已移出）', ' (removed)') : ''}`,
-                  )
-                  .join('\n')}
-                data-testid="platform-user-workspace-more"
-              >
-                {t(`另 ${more.length} 个`, `+${more.length} more`)}
-              </span>
-            ) : null}
-          </div>
-        );
-      },
+      // The first one and 「+N」; 管理 → 成员资格 lists them all.
+      cell: (user) => (
+        <FirstOfMany
+          items={user.memberships}
+          text={(membership) =>
+            `${membershipLabel(membership, t)}${membership.disabled ? t('（已移出）', ' (removed)') : ''}`
+          }
+          render={(membership) => (
+            <span
+              className={`chip chip-s max-w-full ${membership.disabled ? 'chip-neutral' : 'chip-info'}`}
+              title={
+                membership.disabled
+                  ? t('已移出这个工作区', 'Removed from this workspace')
+                  : undefined
+              }
+              data-testid="platform-user-workspace-chip"
+            >
+              <span className="truncate">{membershipLabel(membership, t)}</span>
+            </span>
+          )}
+          moreTestId="platform-user-workspace-more"
+        />
+      ),
     },
     {
       id: 'budget',

@@ -396,7 +396,6 @@
     "page.locator('#login-password').fill(newPassword)": 1,
     "page.locator('#platform-workspaces-purpose').selectOption('admin_trial')": 1,
     "preview.getByTestId('purge-workspace-continue').click()": 1,
-    "purgeButtons.first().click()": 1,
     "purpose.selectOption('admin_trial')": 1
   }
 }

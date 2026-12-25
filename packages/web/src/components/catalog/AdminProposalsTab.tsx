@@ -34,7 +34,7 @@ import { describeError, isForbiddenError } from '../../lib/errors.js';
 import { formatDateTime, formatRelative, shortId } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { operationFieldLabel, principalShownName } from '../../lib/labels.js';
-import { hrefs } from '../../lib/router.js';
+import { type NavigateOptions, hrefs } from '../../lib/router.js';
 import { ADMIN_PROPOSAL_SEGMENT_TONES, labelText } from '../../lib/status-tone.js';
 import { EnableGateConfirm } from '../connect/EnableGateConfirm.js';
 import { Button } from '../kit/button.js';
@@ -92,7 +92,7 @@ export interface AdminProposalsTabProps {
   readonly http: CapabilityCaller;
   /** The selected segment's id (`#/work/approvals?tab=proposals&item=<id>`). */
   readonly itemId: string | undefined;
-  readonly onSelectItem: (itemId: string | null) => void;
+  readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
   /** `session.user?.platformRole === 'admin'`: a system the platform has to offer first says so
    *  with a way to 平台 · 集成. */
   readonly platformAdmin?: boolean;
@@ -514,6 +514,7 @@ export function AdminProposalsTab({
   return (
     <MasterDetail
       list={list}
+      autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
       detail={detail}
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}

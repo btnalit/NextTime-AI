@@ -6,7 +6,7 @@ import { cn } from '../../lib/cn.js';
 /** Mirrors `components/ui/Button`'s four weights and two sizes (docs/console-completion-plan.md
  *  §5.9; design system v2: primary is the brand `--primary` with hover and press steps, one per
  *  page). `s` stays at the 28px floor §5.9 principle 6 allows for in-row/toast placement; `m` is
- *  the default 36px minimum click height. */
+ *  `--button-h`: 30px, and 36px below 960px. */
 export const buttonVariants = cva(
   'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-m text-13 font-medium transition-[color,background-color,border-color,box-shadow] duration-150 ease-out disabled:pointer-events-none disabled:opacity-55',
   {
@@ -19,7 +19,7 @@ export const buttonVariants = cva(
       },
       size: {
         s: 'h-7 px-2 text-12',
-        m: 'h-9 px-3',
+        m: 'h-(--button-h) px-3',
       },
     },
     defaultVariants: {

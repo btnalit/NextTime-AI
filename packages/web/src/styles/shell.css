@@ -617,39 +617,50 @@
   flex-wrap: wrap;
 }
 
+/* A segmented control (round-4 design): options side by side inside one outline, the selected one on
+ * the neutral selected fill. `kit/tabs` draws the same. */
 .tabs {
   display: inline-flex;
-  gap: 2px;
-  padding: 2px;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-m);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  background: var(--surface-1);
 }
 
 .tab {
-  padding: 4px 12px;
+  min-height: calc(var(--button-h) - 2px);
+  padding: 0 12px;
   border: 0;
+  border-left: 1px solid var(--border-strong);
   background: transparent;
   color: var(--text-2);
-  border-radius: var(--radius-s);
   font-size: var(--fs-13);
-  font-weight: 500;
-  min-height: 28px;
+}
+
+.tab:first-child {
+  border-left: 0;
 }
 
 .tab:hover {
   color: var(--text);
 }
 
+/* The outline clips at the control's edge, so an option's own focus ring is drawn inside it. */
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+
 .tab[aria-selected="true"] {
-  background: var(--surface-1);
-  color: var(--accent);
-  box-shadow: 0 0 0 1px var(--border-strong);
+  background: var(--surface-4);
+  color: var(--text);
+  font-weight: 500;
 }
 
 .tab-count {
   margin-left: 6px;
-  color: var(--text-3);
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
 

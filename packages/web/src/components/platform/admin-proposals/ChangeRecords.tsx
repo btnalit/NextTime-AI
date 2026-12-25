@@ -16,7 +16,7 @@ import type { CapabilityCaller } from '../../../lib/clients.js';
 import { describeError } from '../../../lib/errors.js';
 import { formatDateTime, formatRelative } from '../../../lib/format.js';
 import { type Translate, useT } from '../../../lib/i18n.js';
-import { hrefs } from '../../../lib/router.js';
+import { type NavigateOptions, hrefs } from '../../../lib/router.js';
 import { PLATFORM_CHANGE_SEGMENT_TONES, labelText } from '../../../lib/status-tone.js';
 import { Button } from '../../kit/button.js';
 import { Confirm } from '../../kit/confirm.js';
@@ -62,7 +62,7 @@ export function ChangeRecordsTab({
 }: {
   readonly http: CapabilityCaller;
   readonly itemId: string | undefined;
-  readonly onSelectItem: (id: string | null) => void;
+  readonly onSelectItem: (id: string | null, options?: NavigateOptions) => void;
 }) {
   const t = useT();
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -204,6 +204,7 @@ export function ChangeRecordsTab({
   return (
     <MasterDetail
       list={list}
+      autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
       detail={detail}
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}

@@ -31,7 +31,7 @@ import { formatUsd, trialOutcomeStatus } from '../../lib/eval-runs.js';
 import { pinnedWorkerName } from '../../lib/evaluation.js';
 import { formatDateTime, formatRelative, shortId } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
-import { hrefs } from '../../lib/router.js';
+import { type NavigateOptions, hrefs } from '../../lib/router.js';
 import type { WorkerDefinitionSummary } from '../../lib/tasks.js';
 import { nameOf } from '../approvals/useDirectoryNames.js';
 import { MarkdownPreview } from '../catalog/MarkdownPreview.js';
@@ -130,7 +130,7 @@ export interface DraftEvaluationsTabProps {
   readonly http: CapabilityCaller;
   readonly evaluations: Resource<readonly DraftEvaluationSummaryWire[]>;
   readonly evaluationId: string | undefined;
-  readonly onSelect: (evaluationId: string | null) => void;
+  readonly onSelect: (evaluationId: string | null, options?: NavigateOptions) => void;
   readonly definitions: readonly WorkerDefinitionSummary[] | undefined;
   readonly principalNames: ReadonlyMap<string, string>;
   /** An evaluation moved on while shown (a stage, its verdict, its cancel): the budget moves too. */
@@ -175,6 +175,7 @@ export function DraftEvaluationsTab({
 
   return (
     <MasterDetail
+      autoSelect={{ firstId: rows[0]?.id, selectedId: evaluationId, select: onSelect }}
       list={
         <EvaluationsList
           t={t}
@@ -227,7 +228,7 @@ function EvaluationsList({
   readonly evaluations: Resource<readonly DraftEvaluationSummaryWire[]>;
   readonly rows: readonly DraftEvaluationSummaryWire[];
   readonly selectedId: string | undefined;
-  readonly onSelect: (evaluationId: string | null) => void;
+  readonly onSelect: (evaluationId: string | null, options?: NavigateOptions) => void;
   /** Whether the reader may start one: only then does the empty state point at the catalog. */
   readonly canStart: boolean;
 }) {

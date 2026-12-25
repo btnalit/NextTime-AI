@@ -26,6 +26,7 @@ import { type Translate, useT } from '../lib/i18n.js';
 import { actorRuntimeLabel } from '../lib/labels.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { capabilityHolders } from '../lib/role-holders.js';
+import type { NavigateOptions } from '../lib/router.js';
 import type { ApprovalsTab } from '../lib/router.js';
 import { labelText, statusChipStyle } from '../lib/status-tone.js';
 import { ActionFailureLine } from './approvals/ActionFailure.js';
@@ -43,12 +44,12 @@ import { AdminProposalsTab } from './catalog/AdminProposalsTab.js';
 import { Button } from './kit/button.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
+import { FilterBar, FilterSelect } from './kit/filter-bar.js';
 import { List, ListRow } from './kit/list-row.js';
 import { MasterDetail, nothingToPick } from './kit/master-detail.js';
 import { PageHeader } from './kit/page-header.js';
 import { RedactedNote } from './kit/redacted-note.js';
 import { SameNameId } from './kit/same-name-id.js';
-import { Select } from './kit/select.js';
 import { SkeletonRows } from './kit/skeleton.js';
 import { StatusChip } from './kit/status-chip.js';
 import { Tabs } from './kit/tabs.js';
@@ -73,12 +74,12 @@ export interface ApprovalQueuePageProps {
   /** The ActionRequest whose detail is open (`#/work/approvals/<id>`), if any — rendered in the
    *  wide layout's own detail pane, or in a `kit/sheet` at narrower widths. */
   readonly selectedId?: string;
-  readonly onSelect: (actionRequestId: string | null) => void;
+  readonly onSelect: (actionRequestId: string | null, options?: NavigateOptions) => void;
   /** Console redesign batch 3 (D3): which of 审批中心's tabs is open — 动作 by default — and the
    *  admin proposal open under 管理员提案 (`hrefs.approvalsTab`). */
   readonly section?: ApprovalsTab;
   readonly sectionItemId?: string | null;
-  readonly onSection?: (tab: ApprovalsTab, itemId?: string) => void;
+  readonly onSection?: (tab: ApprovalsTab, itemId?: string, options?: NavigateOptions) => void;
   /** `session.user?.platformRole === 'admin'`, for 管理员提案 (`AdminProposalsTab`'s own prop). */
   readonly platformAdmin?: boolean;
 }
@@ -155,10 +156,13 @@ export function ApprovalQueuePage({
     [principals.same, gatekeepers.same],
   );
   const [filter, setFilter] = useState<Filter>('pending');
-  const [historyList, setHistoryList] = useState<HistoryListShape>({
-    status: 'loading',
-    rowCount: 0,
-  });
+  const history = useApprovalHistory(http, filter === 'history');
+  // A request is on one of the two lists: the open one goes with the list it was picked from.
+  const showList = (next: Filter) => {
+    if (next === filter) return;
+    setFilter(next);
+    if (selectedId !== undefined) onSelect(null, { replace: true });
+  };
   const queue = useApprovalQueue({ http, pushes, selectedId, permissions, toast, t });
   const { pending, rows, pendingCount, forbidden, selectedRow, detailError } = queue;
 
@@ -267,7 +271,7 @@ export function ApprovalQueuePage({
         <AdminProposalsTab
           http={http}
           itemId={sectionItemId ?? undefined}
-          onSelectItem={(itemId) => onSection?.('proposals', itemId ?? undefined)}
+          onSelectItem={(itemId, options) => onSection?.('proposals', itemId ?? undefined, options)}
           platformAdmin={platformAdmin}
         />
       ) : shownSection === 'requests' ? (
@@ -278,7 +282,7 @@ export function ApprovalQueuePage({
             <Tabs<Filter>
               ariaLabel="Filter approvals"
               value={filter}
-              onChange={setFilter}
+              onChange={showList}
               options={[
                 { value: 'pending', label: t('待处理', 'Pending'), count: pendingCount },
                 { value: 'history', label: t('历史', 'History') },
@@ -287,6 +291,18 @@ export function ApprovalQueuePage({
           </div>
 
           <MasterDetail
+            // A role that may not read the history gets no filters for a list it cannot see
+            // (#559 acceptance P3).
+            filters={
+              filter === 'history' && !history.forbidden ? (
+                <ApprovalHistoryFilters history={history} />
+              ) : undefined
+            }
+            autoSelect={{
+              firstId: filter === 'pending' ? rows[0]?.id : history.rows[0]?.id,
+              selectedId,
+              select: onSelect,
+            }}
             list={
               filter === 'pending' ? (
                 <PendingList
@@ -304,7 +320,7 @@ export function ApprovalQueuePage({
               ) : (
                 <ApprovalHistoryTab
                   http={http}
-                  onListChange={setHistoryList}
+                  history={history}
                   selectedId={selectedId}
                   onSelect={onSelect}
                   principalNames={principalNames}
@@ -327,7 +343,7 @@ export function ApprovalQueuePage({
               (
                 filter === 'pending'
                   ? nothingToPick(pending.state.status, rows.length, selectedId)
-                  : nothingToPick(historyList.status, historyList.rowCount, selectedId)
+                  : nothingToPick(history.list.state.status, history.rows.length, selectedId)
               )
                 ? null
                 : detailContent
@@ -576,11 +592,105 @@ function PendingList({
   );
 }
 
+type ApprovalHistory = ReturnType<typeof useApprovalHistory>;
+
+/** 历史's rows and filters, held by the page: its filters sit above both panes, its rows in the
+ *  list pane, and the page asks what there is to pick. Read only while the tab is open. */
+function useApprovalHistory(http: CapabilityCaller, enabled: boolean) {
+  const [status, setStatus] = useState<HistoryStatusFilter>('all');
+  const [failure, setFailure] = useState<HistoryFailureFilter>('all');
+  const params = useMemo(() => {
+    const next: Record<string, unknown> = { limit: HISTORY_PAGE_SIZE };
+    if (status !== 'all') next.status = status;
+    if (failure !== 'all') next.failureKind = failure;
+    return next;
+  }, [status, failure]);
+  const list = useCapabilityList<ActionRequestRow>(http, 'list_action_requests', params, {
+    enabled,
+  });
+  return {
+    status,
+    setStatus,
+    failure,
+    setFailure,
+    list,
+    rows: list.state.status === 'ready' ? list.state.data.items : [],
+    forbidden: list.state.status === 'error' && isForbiddenError(list.state.error),
+  };
+}
+
+function ApprovalHistoryFilters({ history }: { readonly history: ApprovalHistory }) {
+  const t = useT();
+  const { status, setStatus, failure, setFailure, list } = history;
+  // A failure kind is only on a failed or compensated row: any other status with a kind is an
+  // empty list, so choosing a kind clears such a status rather than leaving a dead combination.
+  const canFail = (value: HistoryStatusFilter) =>
+    value === 'all' || value === 'failed' || value === 'compensated';
+  const refreshing = list.state.status === 'ready' && list.state.refreshing;
+  return (
+    <FilterBar
+      testId="approval-history-toolbar"
+      onReset={
+        status !== 'all' || failure !== 'all'
+          ? () => {
+              setStatus('all');
+              setFailure('all');
+            }
+          : undefined
+      }
+    >
+      <FilterSelect
+        id="approval-history-status"
+        label={t('状态', 'Status')}
+        value={status}
+        onChange={(value) => {
+          const next = value as HistoryStatusFilter;
+          setStatus(next);
+          if (!canFail(next)) setFailure('all');
+        }}
+      >
+        <option value="all">{t('全部', 'All statuses')}</option>
+        {ACTION_REQUEST_STATUS_VALUES.map((value) => (
+          <option key={value} value={value}>
+            {labelText(statusChipStyle('actionRequest', value), t)}
+          </option>
+        ))}
+      </FilterSelect>
+      <FilterSelect
+        id="approval-history-failure-kind"
+        label={t('失败类别', 'Failure kind')}
+        value={failure}
+        onChange={(value) => {
+          const next = value as HistoryFailureFilter;
+          setFailure(next);
+          if (next !== 'all' && !canFail(status)) setStatus('all');
+        }}
+        data-testid="approval-history-failure-kind"
+      >
+        <option value="all">{t('全部', 'Any')}</option>
+        {ACTION_REQUEST_FAILURE_KIND_VALUES.map((kind) => (
+          <option key={kind} value={kind}>
+            {failureKindOptionText(kind, t)}
+          </option>
+        ))}
+      </FilterSelect>
+      <Button
+        variant="ghost"
+        aria-busy={refreshing}
+        disabled={refreshing}
+        onClick={() => void list.reload()}
+      >
+        {t('刷新', 'Refresh')}
+      </Button>
+    </FilterBar>
+  );
+}
+
 interface ApprovalHistoryTabProps {
   readonly http: CapabilityCaller;
-  readonly onListChange: (shape: HistoryListShape) => void;
+  readonly history: ApprovalHistory;
   readonly selectedId?: string;
-  readonly onSelect: (actionRequestId: string | null) => void;
+  readonly onSelect: (actionRequestId: string | null, options?: NavigateOptions) => void;
   readonly principalNames: ReadonlyMap<string, string>;
   readonly gatekeeperNames: ReadonlyMap<string, string>;
   readonly sameNames: ReadonlySet<string>;
@@ -592,16 +702,9 @@ interface ApprovalHistoryTabProps {
  * `useCapabilityList`'s `loadMore`. Its own component so the capability call only fires while this
  * tab is actually selected.
  */
-/** What the history list currently offers, reported up so the page can drop the "pick one"
- *  placeholder when there is nothing to pick. */
-interface HistoryListShape {
-  readonly status: 'loading' | 'ready' | 'error';
-  readonly rowCount: number;
-}
-
 function ApprovalHistoryTab({
   http,
-  onListChange,
+  history,
   selectedId,
   onSelect,
   principalNames,
@@ -610,90 +713,18 @@ function ApprovalHistoryTab({
 }: ApprovalHistoryTabProps) {
   const t = useT();
   const ask = useAskForAccess(http);
-  const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>('all');
-  const [failureFilter, setFailureFilter] = useState<HistoryFailureFilter>('all');
-  // A failure kind is only on a failed or compensated row: any other status with a kind is an
-  // empty list, so choosing a kind clears such a status rather than leaving a dead combination.
-  const statusCanFail =
-    statusFilter === 'all' || statusFilter === 'failed' || statusFilter === 'compensated';
-  const params = useMemo(() => {
-    const next: Record<string, unknown> = { limit: HISTORY_PAGE_SIZE };
-    if (statusFilter !== 'all') next.status = statusFilter;
-    if (failureFilter !== 'all') next.failureKind = failureFilter;
-    return next;
-  }, [statusFilter, failureFilter]);
-  const history = useCapabilityList<ActionRequestRow>(http, 'list_action_requests', params);
-  const forbidden = history.state.status === 'error' && isForbiddenError(history.state.error);
-  const rows = history.state.status === 'ready' ? history.state.data.items : [];
-  const nextCursor = history.state.status === 'ready' ? history.state.data.nextCursor : undefined;
-  const listStatus = history.state.status;
-  useEffect(() => {
-    onListChange({ status: listStatus, rowCount: rows.length });
-  }, [onListChange, listStatus, rows.length]);
+  const { list, rows, forbidden } = history;
+  const nextCursor = list.state.status === 'ready' ? list.state.data.nextCursor : undefined;
 
   return (
     <div className="stack">
-      {/* A role that may not read the history gets no filters for a list it cannot see
-          (#559 acceptance P3). */}
-      {forbidden ? null : (
-        <div className="page-toolbar" data-testid="approval-history-toolbar">
-          <Select
-            id="approval-history-status"
-            label={t('状态', 'Status')}
-            value={statusFilter}
-            onChange={(event) => {
-              const next = event.target.value as HistoryStatusFilter;
-              setStatusFilter(next);
-              if (next !== 'all' && next !== 'failed' && next !== 'compensated') {
-                setFailureFilter('all');
-              }
-            }}
-            className="approvals-status-select"
-          >
-            <option value="all">{t('全部', 'All statuses')}</option>
-            {ACTION_REQUEST_STATUS_VALUES.map((status) => (
-              <option key={status} value={status}>
-                {labelText(statusChipStyle('actionRequest', status), t)}
-              </option>
-            ))}
-          </Select>
-          <Select
-            id="approval-history-failure-kind"
-            label={t('失败类别', 'Failure kind')}
-            value={failureFilter}
-            onChange={(event) => {
-              const next = event.target.value as HistoryFailureFilter;
-              setFailureFilter(next);
-              if (next !== 'all' && !statusCanFail) setStatusFilter('all');
-            }}
-            className="approvals-status-select"
-            data-testid="approval-history-failure-kind"
-          >
-            <option value="all">{t('全部', 'Any')}</option>
-            {ACTION_REQUEST_FAILURE_KIND_VALUES.map((kind) => (
-              <option key={kind} value={kind}>
-                {failureKindOptionText(kind, t)}
-              </option>
-            ))}
-          </Select>
-          <Button
-            variant="ghost"
-            aria-busy={history.state.status === 'ready' && history.state.refreshing}
-            disabled={history.state.status === 'ready' && history.state.refreshing}
-            onClick={() => void history.reload()}
-          >
-            {t('刷新', 'Refresh')}
-          </Button>
-        </div>
-      )}
-
-      {history.state.status === 'loading' ? (
+      {list.state.status === 'loading' ? (
         <SkeletonRows
           count={4}
           label={t('正在加载审批历史…', 'Loading approval history')}
           testId="approval-history-loading"
         />
-      ) : history.state.status === 'error' ? (
+      ) : list.state.status === 'error' ? (
         forbidden ? (
           <EmptyState
             title={t(
@@ -705,9 +736,9 @@ function ApprovalHistoryTab({
           />
         ) : (
           <ErrorBanner
-            error={history.state.error}
+            error={list.state.error}
             title={t('无法加载审批历史', 'Could not load approval history')}
-            onRetry={() => void history.reload()}
+            onRetry={() => void list.reload()}
             testId="approval-history-error"
           />
         )
@@ -722,8 +753,8 @@ function ApprovalHistoryTab({
         />
       ) : (
         <>
-          {history.state.refreshError ? (
-            <ErrorBanner error={history.state.refreshError} onRetry={() => void history.reload()} />
+          {list.state.refreshError ? (
+            <ErrorBanner error={list.state.refreshError} onRetry={() => void list.reload()} />
           ) : null}
           <List ariaLabel="Approval history" testId="approval-history-list">
             {rows.map((row) => {
@@ -845,17 +876,17 @@ function ApprovalHistoryTab({
             <div className="row" style={{ justifyContent: 'center' }}>
               <Button
                 variant="secondary"
-                aria-busy={history.loadingMore}
-                disabled={history.loadingMore}
-                onClick={() => void history.loadMore()}
+                aria-busy={list.loadingMore}
+                disabled={list.loadingMore}
+                onClick={() => void list.loadMore()}
               >
                 {t('加载更多', 'Load more')}
               </Button>
             </div>
           ) : null}
-          {history.loadMoreError !== null ? (
+          {list.loadMoreError !== null ? (
             <ErrorBanner
-              error={history.loadMoreError}
+              error={list.loadMoreError}
               title={t('无法加载更多审批历史', 'Could not load more approval history')}
               testId="approval-history-load-more-error"
             />

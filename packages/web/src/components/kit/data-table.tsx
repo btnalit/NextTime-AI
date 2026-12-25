@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { NARROW_TABLE_QUERY, useMediaQuery } from '../../hooks/useMediaQuery.js';
 import { cn } from '../../lib/cn.js';
+import { useT } from '../../lib/i18n.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table.js';
 
 export type DataTableColumnPriority = 'primary' | 'high' | 'low';
@@ -27,9 +28,9 @@ export interface DataTableColumn<T> {
    * `'primary'` — the row's name/title. Always visible: the card title, and (in `layout="sticky"`)
    * the first pinned column. At most one column should use this.
    *
-   * `'high'` — status and the row's primary action belong here. Always visible next to the title
-   * in card mode, and pinned alongside `primary` in `layout="sticky"` above 768px. A page typically marks its
-   * status column and its one always-visible action column `'high'`.
+   * `'high'` — status belongs here. Always visible next to the title in card mode, and pinned
+   * alongside `primary` in `layout="sticky"` above 768px. The row's actions are not a column: they
+   * are the table's `rowActions`.
    *
    * `'low'` (default) — everything else: a label/value pair under the card title in card mode,
    * part of the horizontally-scrolling region in `layout="sticky"` mode, an ordinary column at
@@ -41,8 +42,7 @@ export interface DataTableColumn<T> {
   readonly sortable?: boolean;
   readonly sortValue?: (row: T) => string | number | null | undefined;
   /** Card mode only: omit this column's label/value pair — its content already shows through a
-   *  `primary`/`high` column, or is redundant there (e.g. an "Actions" header with no label worth
-   *  repeating). */
+   *  `primary`/`high` column, or is redundant there. */
   readonly hideInCard?: boolean;
   readonly headerClassName?: string;
   readonly cellClassName?: string;
@@ -66,9 +66,20 @@ export interface DataTableProps<T> {
    *
    * `'sticky'` — for a table with too many columns to ever fit one screen (e.g. Providers, audit
    * S3: overflows even at 1440). Always a real `<table>`: the `primary`/`high` columns pin to the
-   * left and the rest scrolls horizontally underneath, at every width — never collapses to cards.
+   * left, `rowActions` to the right, and the rest scrolls horizontally underneath, at every width —
+   * never collapses to cards.
    */
   readonly layout?: 'card' | 'sticky';
+  /**
+   * What can be done to a row, always drawn at its right end (the card's top right in card mode)
+   * under a header only assistive technology reads: one action as a text button, two or more as a
+   * `kit/row-menu`. Not a column, so it can never land in the middle or under a blank header
+   * (`table-actions.guard.test.ts`).
+   */
+  readonly rowActions?: (row: T) => ReactNode;
+  /** `'card'` (default) — the table sits in a card of its own. `'none'` — it is already inside one
+   *  (a `DashboardCard`), so it draws no second outline. */
+  readonly frame?: 'card' | 'none';
   readonly onRowClick?: (row: T) => void;
   readonly rowClassName?: (row: T) => string | undefined;
   /** The exact `data-testid` for one row — e.g. `` (row) => `provider-row-${row.id}` `` — kept
@@ -88,6 +99,14 @@ const DEFAULT_PINNED_WIDTH: Readonly<Record<DataTableColumnPriority, number>> = 
   low: 160,
 };
 
+/** On a phone the title column gives way, so a scrolling column fits between it and the actions. */
+const NARROW_PRIMARY_MAX = 160;
+
+function pinnedWidth<T>(col: DataTableColumn<T>, narrow: boolean): number {
+  const width = col.width ?? DEFAULT_PINNED_WIDTH[col.priority ?? 'low'];
+  return narrow ? Math.min(width, NARROW_PRIMARY_MAX) : width;
+}
+
 /** At ≤ 768px only the `primary` column stays pinned — pinning every `high` column too (status +
  *  actions + an id, ~600px) would leave the scrolling region almost no width at all. */
 function isPinned(priority: DataTableColumnPriority, narrow: boolean): boolean {
@@ -105,7 +124,7 @@ function pinnedOffsets<T>(
     const priority = col.priority ?? 'low';
     if (!isPinned(priority, narrow)) continue;
     offsets.set(col.id, left);
-    left += col.width ?? DEFAULT_PINNED_WIDTH[priority];
+    left += pinnedWidth(col, narrow);
   }
   return offsets;
 }
@@ -137,6 +156,8 @@ export function DataTable<T>({
   getRowId,
   ariaLabel,
   layout = 'card',
+  rowActions,
+  frame = 'card',
   onRowClick,
   rowClassName,
   rowTestId,
@@ -144,6 +165,7 @@ export function DataTable<T>({
   testId,
   defaultSort,
 }: DataTableProps<T>) {
+  const t = useT();
   const isNarrow = useMediaQuery(NARROW_TABLE_QUERY);
   const asCards = layout === 'card' && isNarrow;
 
@@ -230,7 +252,7 @@ export function DataTable<T>({
     const low = columns.filter((col) => (col.priority ?? 'low') === 'low' && !col.hideInCard);
     return (
       <ul
-        className="m-0 flex list-none flex-col gap-2 p-0"
+        className="data-cards m-0 flex list-none flex-col gap-2"
         aria-label={ariaLabel}
         data-testid={testId}
       >
@@ -251,23 +273,26 @@ export function DataTable<T>({
             >
               {/* Legacy 313: the title keeps room for itself — the `high` columns wrap below it
                   rather than squeeze it to nothing on a narrow card. */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-32 flex-1 truncate font-medium text-text">
-                  {primary.map((col) => (
-                    <span key={col.id} className={col.cellClassName}>
-                      {col.cell(row)}
-                    </span>
-                  ))}
-                </div>
-                {high.length > 0 ? (
-                  <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
-                    {high.map((col) => (
+              <div className="flex items-start gap-2">
+                <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-32 flex-1 font-medium text-text [overflow-wrap:anywhere]">
+                    {primary.map((col) => (
                       <span key={col.id} className={col.cellClassName}>
                         {col.cell(row)}
                       </span>
                     ))}
                   </div>
-                ) : null}
+                  {high.length > 0 ? (
+                    <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+                      {high.map((col) => (
+                        <span key={col.id} className={col.cellClassName}>
+                          {col.cell(row)}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+                {rowActions ? <div className="shrink-0">{rowActions(row)}</div> : null}
               </div>
               {low.length > 0 ? (
                 <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-13">
@@ -300,7 +325,7 @@ export function DataTable<T>({
     maxWidth: width,
   });
 
-  return (
+  const tableElement = (
     <Table
       aria-label={ariaLabel}
       data-testid={testId}
@@ -312,7 +337,7 @@ export function DataTable<T>({
             const priority = col.priority ?? 'low';
             const pinned = sticky && isPinned(priority, isNarrow);
             const left = pinned ? offsets?.get(col.id) : undefined;
-            const width = pinned ? (col.width ?? DEFAULT_PINNED_WIDTH[priority]) : undefined;
+            const width = pinned ? pinnedWidth(col, isNarrow) : undefined;
             return (
               <TableHead
                 key={col.id}
@@ -327,6 +352,11 @@ export function DataTable<T>({
               </TableHead>
             );
           })}
+          {rowActions ? (
+            <TableHead className={cn('w-px', sticky && 'table-actions-pinned z-30')}>
+              <span className="visually-hidden">{t('操作', 'Actions')}</span>
+            </TableHead>
+          ) : null}
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -345,7 +375,7 @@ export function DataTable<T>({
                 const priority = col.priority ?? 'low';
                 const pinned = sticky && isPinned(priority, isNarrow);
                 const left = pinned ? offsets?.get(col.id) : undefined;
-                const width = pinned ? (col.width ?? DEFAULT_PINNED_WIDTH[priority]) : undefined;
+                const width = pinned ? pinnedWidth(col, isNarrow) : undefined;
                 return (
                   <TableCell
                     key={col.id}
@@ -362,10 +392,22 @@ export function DataTable<T>({
                   </TableCell>
                 );
               })}
+              {rowActions ? (
+                <TableCell
+                  className={cn(
+                    // Less padding than the other cells: a 28px button must not make every row taller.
+                    'w-px whitespace-nowrap py-1 text-right',
+                    sticky && 'table-actions-pinned',
+                  )}
+                >
+                  {rowActions(row)}
+                </TableCell>
+              ) : null}
             </TableRow>
           );
         })}
       </TableBody>
     </Table>
   );
+  return frame === 'card' ? <div className="table-frame">{tableElement}</div> : tableElement;
 }

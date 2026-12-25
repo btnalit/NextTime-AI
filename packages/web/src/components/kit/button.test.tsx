@@ -12,7 +12,7 @@ describe('kit/Button', () => {
     expect(button.tagName).toBe('BUTTON');
     expect(button.getAttribute('type')).toBe('button');
     expect(button.className).toContain('bg-surface-1');
-    expect(button.className).toContain('h-9');
+    expect(button.className).toContain('h-(--button-h)');
   });
 
   it('applies the primary variant class (brand primary background, design system v2)', () => {

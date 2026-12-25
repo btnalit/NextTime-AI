@@ -27,7 +27,23 @@ export function nothingToPick(
   return selectedId === undefined && !(listStatus === 'ready' && rowCount > 0);
 }
 
+export interface AutoSelect {
+  /** The first row as the list shows it; `undefined` while there is none, or while the detail pane
+   *  holds something other than a row (a new draft's form). */
+  readonly firstId: string | undefined;
+  readonly selectedId: string | undefined;
+  /** Called with `replace`, so going back leaves the page instead of landing on the empty
+   *  selection, which would only be filled again. */
+  readonly select: (id: string | null, options: { readonly replace: true }) => void;
+}
+
 export interface MasterDetailProps {
+  /** Filters for the list, in a row above both panes: the list pane is too narrow to hold them. */
+  readonly filters?: ReactNode;
+  /** Wide layout: opens the first row when nothing is selected, so a desktop never shows an empty
+   *  detail pane (docs/console/modules-design-2026-12-24.md 11.5 rule 2). The narrow layout shows
+   *  the list alone and never opens a sheet nobody asked for. Focus stays where it is. */
+  readonly autoSelect?: AutoSelect;
   /** The list pane's own content — a page decides what renders there (rows, tabs, its own
    *  loading/empty/error states); this component only supplies the pane shell. */
   readonly list: ReactNode;
@@ -82,6 +98,8 @@ export interface MasterDetailProps {
  * anchor, and it is not placed again (#767 UX acceptance P3-2, P3-3).
  */
 export function MasterDetail({
+  filters,
+  autoSelect,
   list,
   detail,
   footer,
@@ -126,6 +144,7 @@ export function MasterDetail({
     },
     [host],
   );
+  useAutoSelect(autoSelect, isNarrowViewport, isNarrow, host);
   const showDetail = isNarrow ? open : detail !== null;
   // What had focus as the sheet opened — where the sheet hands it back on close.
   const opener = useRef<Element | null>(null);
@@ -136,6 +155,7 @@ export function MasterDetail({
 
   return (
     <>
+      {filters}
       <div className={`md-layout md-layout--${isNarrow || detail === null ? 'narrow' : 'wide'}`}>
         <div className="md-pane md-list-pane">
           <div className="md-pane-body">{list}</div>
@@ -212,6 +232,46 @@ export function MasterDetail({
         : null}
     </>
   );
+}
+
+/** `autoSelect`'s two moves: open the first row in the wide layout, and let go of it when the window
+ *  becomes narrow, where it would open as a sheet over the list. A row the reader picked, or one
+ *  they have used the detail of (focus or a press inside it), is theirs and stays. */
+function useAutoSelect(
+  autoSelect: AutoSelect | undefined,
+  narrowViewport: boolean,
+  narrowLayout: boolean,
+  detailHost: HTMLElement | null,
+): void {
+  const opened = useRef<string | undefined>(undefined);
+  const select = useRef(autoSelect?.select);
+  select.current = autoSelect?.select;
+  const firstId = autoSelect?.firstId;
+  const selectedId = autoSelect?.selectedId;
+  useEffect(() => {
+    if (narrowViewport || selectedId !== undefined || firstId === undefined) return;
+    opened.current = firstId;
+    select.current?.(firstId, { replace: true });
+  }, [narrowViewport, selectedId, firstId]);
+  useEffect(() => {
+    if (!narrowLayout || selectedId === undefined || opened.current !== selectedId) return;
+    opened.current = undefined;
+    select.current?.(null, { replace: true });
+  }, [narrowLayout, selectedId]);
+  // Listened for on the host itself: the detail is portaled there, so its React events never pass
+  // through the pane around it.
+  useEffect(() => {
+    if (detailHost === null) return;
+    const used = () => {
+      opened.current = undefined;
+    };
+    detailHost.addEventListener('pointerdown', used);
+    detailHost.addEventListener('focusin', used);
+    return () => {
+      detailHost.removeEventListener('pointerdown', used);
+      detailHost.removeEventListener('focusin', used);
+    };
+  }, [detailHost]);
 }
 
 /** Below this window width the wide layout has no room left for the detail pane (the list pane

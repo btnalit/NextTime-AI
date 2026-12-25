@@ -6,6 +6,7 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
+import type { NavigateOptions } from '../../lib/router.js';
 import type { PlatformProposalsTab } from '../../lib/router.js';
 import { ADMIN_PROPOSAL_TONES, labelText } from '../../lib/status-tone.js';
 import { Button } from '../kit/button.js';
@@ -29,7 +30,11 @@ export interface PlatformAdminProposalsPageProps {
   readonly tab: PlatformProposalsTab;
   /** The open proposal's id, or the open platform change record's. */
   readonly itemId: string | undefined;
-  readonly onNavigate: (tab: PlatformProposalsTab, itemId: string | null) => void;
+  readonly onNavigate: (
+    tab: PlatformProposalsTab,
+    itemId: string | null,
+    options?: NavigateOptions,
+  ) => void;
 }
 
 /**
@@ -100,14 +105,14 @@ export function PlatformAdminProposalsPage({
           key={epoch}
           http={http}
           itemId={itemId}
-          onSelectItem={(id) => onNavigate('proposals', id)}
+          onSelectItem={(id, options) => onNavigate('proposals', id, options)}
         />
       ) : (
         <ChangeRecordsTab
           key={epoch}
           http={http}
           itemId={itemId}
-          onSelectItem={(id) => onNavigate('records', id)}
+          onSelectItem={(id, options) => onNavigate('records', id, options)}
         />
       )}
     </div>
@@ -161,7 +166,7 @@ function ProposalsTab({
 }: {
   readonly http: CapabilityCaller;
   readonly itemId: string | undefined;
-  readonly onSelectItem: (id: string | null) => void;
+  readonly onSelectItem: (id: string | null, options?: NavigateOptions) => void;
 }) {
   const t = useT();
   // Every proposal by default: this page is where the whole of each one is read, not only the
@@ -298,6 +303,7 @@ function ProposalsTab({
   return (
     <MasterDetail
       list={list}
+      autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
       detail={detail}
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}

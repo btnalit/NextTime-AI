@@ -218,7 +218,10 @@ describe('ApprovalQueuePage state machine', () => {
     await waitFor(() => expect(screen.queryByTestId('approval-row')).toBeNull());
     expect(screen.getByTestId('approvals-empty')).toBeTruthy();
 
+    onSelect.mockClear();
     fireEvent.click(screen.getByRole('tab', { name: /历史/ }));
+    // The request open beside 待处理 goes with its list, without a step in the history.
+    expect(onSelect).toHaveBeenCalledWith(null, { replace: true });
     const historyRow = await screen.findByTestId('approval-history-row');
     expect(within(historyRow).getByTestId('approval-row-status').getAttribute('data-status')).toBe(
       'approved',

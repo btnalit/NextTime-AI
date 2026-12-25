@@ -457,3 +457,100 @@ describe('kit/MasterDetail', () => {
     await waitFor(() => expect(sheet.getAttribute('role')).toBe('dialog'));
   });
 });
+
+describe('kit/MasterDetail: the first row opens by itself on a desktop', () => {
+  function Page({
+    rows,
+    start,
+    onSelect,
+  }: {
+    readonly rows: readonly string[];
+    readonly start?: string;
+    readonly onSelect: (id: string | null, options?: { readonly replace?: boolean }) => void;
+  }) {
+    const [selected, setSelected] = useState<string | undefined>(start);
+    return (
+      <MasterDetail
+        filters={<input aria-label="filter" />}
+        autoSelect={{
+          firstId: rows[0],
+          selectedId: selected,
+          select: (id, options) => {
+            onSelect(id, options);
+            setSelected(id ?? undefined);
+          },
+        }}
+        list={<div data-testid="the-list">{rows.join(',')}</div>}
+        detail={<button type="button">{selected ?? 'none'}</button>}
+        open={selected !== undefined}
+        onClose={() => setSelected(undefined)}
+        sheetTitle="Detail"
+        detailTestId="md-detail"
+      />
+    );
+  }
+
+  it('selects the first row with `replace` once there is one, and leaves focus alone', () => {
+    mockMatchMedia(false);
+    const onSelect = vi.fn();
+    const { rerender } = render(<Page rows={[]} onSelect={onSelect} />);
+    expect(onSelect).not.toHaveBeenCalled();
+    const filter = screen.getByLabelText('filter');
+    filter.focus();
+    rerender(<Page rows={['a', 'b']} onSelect={onSelect} />);
+    expect(onSelect.mock.calls).toEqual([['a', { replace: true }]]);
+    expect(screen.getByTestId('md-detail').textContent).toBe('a');
+    expect(document.activeElement).toBe(filter);
+    // Rows changing under it (a reload, a filter) do not move the selection.
+    rerender(<Page rows={['b']} onSelect={onSelect} />);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the row the address names', () => {
+    mockMatchMedia(false);
+    const onSelect = vi.fn();
+    render(<Page rows={['a', 'b']} start="b" onSelect={onSelect} />);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByTestId('md-detail').textContent).toBe('b');
+  });
+
+  it('opens nothing in the narrow layout', () => {
+    mockMatchMedia(true);
+    const onSelect = vi.fn();
+    render(<Page rows={['a', 'b']} onSelect={onSelect} />);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('md-detail')).toBeNull();
+  });
+
+  it('narrowing the window lets go of a row that opened by itself, not of one in use', () => {
+    let listener: ((event: { readonly matches: boolean }) => void) | undefined;
+    const query = {
+      matches: false,
+      media: '',
+      addEventListener: vi.fn((_: string, next: typeof listener) => {
+        listener = next;
+      }),
+      removeEventListener: vi.fn(),
+    };
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => query),
+    );
+    const cross = (narrow: boolean) =>
+      act(() => {
+        query.matches = narrow;
+        listener?.({ matches: narrow });
+      });
+    const onSelect = vi.fn();
+    render(<Page rows={['a']} onSelect={onSelect} />);
+    cross(true);
+    expect(onSelect).toHaveBeenLastCalledWith(null, { replace: true });
+    expect(screen.queryByTestId('md-detail')).toBeNull();
+    cross(false);
+    expect(onSelect).toHaveBeenLastCalledWith('a', { replace: true });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'a' }));
+    cross(true);
+    expect(onSelect).toHaveBeenLastCalledWith('a', { replace: true });
+    expect(screen.getByTestId('md-detail').textContent).toContain('a');
+  });
+});

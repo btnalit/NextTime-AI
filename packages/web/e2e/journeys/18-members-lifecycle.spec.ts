@@ -136,8 +136,7 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
 
     // --- 1. 用户 → 管理 → 管理成员资格：加入这条旅程的工作区，角色保持成员 --------------------------
     await goToByLabel(page, '用户');
-    await page.getByRole('textbox', { name: '搜索', exact: true }).fill(MEMBER_LOGIN);
-    await page.getByRole('button', { name: '应用', exact: true }).click();
+    await page.getByRole('searchbox', { name: /搜索/ }).fill(MEMBER_LOGIN);
     const userRow = page.getByTestId('platform-user-row').filter({ hasText: MEMBER_LOGIN });
     await userRow.getByRole('button', { name: '管理', exact: true }).click({ timeout: 15_000 });
     await page

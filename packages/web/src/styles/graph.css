@@ -40,11 +40,6 @@
   top: var(--space-4);
 }
 
-.graph-search .inline-form .field {
-  flex: 1 1 140px;
-  min-width: 0;
-}
-
 .graph-type-tag {
   font-family: var(--font-mono);
   font-size: var(--fs-12);
