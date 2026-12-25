@@ -1,14 +1,39 @@
 import { type GoalDetailWire, visibleLines, visibleText } from '@nexttime/shared';
 import { useState } from 'react';
 import { deliverableName, goalDeliverable } from '../../lib/goal-deliverable.js';
-import { useT } from '../../lib/i18n.js';
+import { type Translate, useT } from '../../lib/i18n.js';
 import { infoTip } from '../../lib/info-tips.js';
-
 import { Button } from '../kit/button.js';
 import { ReadableText } from '../kit/markdown-reader.js';
 import { RedactedNote } from '../kit/redacted-note.js';
 import { DashboardCard } from '../kit/section.js';
 import { StatusChip } from '../kit/status-chip.js';
+
+/** What a text that is there does not mean yet: nobody accepted the goal it is from. */
+function notAccepted(status: GoalDetailWire['status'], t: Translate): string {
+  switch (status) {
+    case 'cancelling':
+      return t(
+        '目标正在取消，这份结果没有验收完。',
+        'The goal is being cancelled; this was never fully accepted.',
+      );
+    case 'cancelled':
+      return t(
+        '目标已经取消，这份结果没有验收完。',
+        'The goal was cancelled; this was never fully accepted.',
+      );
+    case 'failed':
+      return t(
+        '目标中途失败了，这份结果没有验收完。',
+        'The goal failed; this was never fully accepted.',
+      );
+    default:
+      return t(
+        '目标还没有验收完，这份结果可能还会重写。',
+        'The goal is not accepted yet, so this may still be rewritten.',
+      );
+  }
+}
 
 /**
  * components/goals/GoalDeliverableSection (A3, docs/plan-2026-12-23.md §5.1): what the goal hands
@@ -72,6 +97,14 @@ export function GoalDeliverableSection({ goal }: { readonly goal: GoalDetailWire
             )}
           </span>
         ) : null}
+        {view.state === 'unfinished' ? (
+          <span>
+            {t(
+              `目标在步骤「${step}」做完之前就结束了，没有这份结果。`,
+              `The goal ended before step ${step} was done, so there is no result.`,
+            )}
+          </span>
+        ) : null}
         {view.state === 'empty' ? (
           <span>
             {t(
@@ -82,10 +115,7 @@ export function GoalDeliverableSection({ goal }: { readonly goal: GoalDetailWire
         ) : null}
         {view.state === 'ready' && goal.status !== 'completed' ? (
           <span className="text-small text-3" data-testid="goal-deliverable-open">
-            {t(
-              '目标还没有验收完，这份结果可能还会重写。',
-              'The goal is not accepted yet, so this may still be rewritten.',
-            )}
+            {notAccepted(goal.status, t)}
           </span>
         ) : null}
         {view.state === 'ready' && goal.outcome === 'not_achieved' ? (

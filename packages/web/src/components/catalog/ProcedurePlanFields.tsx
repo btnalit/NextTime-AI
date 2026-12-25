@@ -5,7 +5,6 @@ import {
   PROCEDURE_PARAMS_SOURCE,
   type ProcedureStep,
   StepAcceptanceCheckSchema,
-  StepOutputSchemaSchema,
   visibleText,
 } from '@nexttime/shared';
 import { useRef, useState } from 'react';
@@ -21,10 +20,10 @@ import {
   procedurePreviousWorkerKey,
   procedureWaiters,
   procedureWorkerKeys,
-  schemaValue,
+  stepDeliverableFields,
+  stepDeliverableProblem,
 } from '../../lib/catalog.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { deliverableFields } from '../../lib/goal-deliverable.js';
 import { DEFAULT_ATTEMPTS } from '../../lib/goal-plan-draft.js';
 import { absenceOperationKey, factCheckObjectIds, planCheckSentence } from '../../lib/goals.js';
 import type { GatekeeperListRow } from '../../lib/governance.js';
@@ -713,22 +712,12 @@ function StepDeliverableField({
   readonly onChange: (field: string) => void;
 }) {
   const t = useT();
-  const declared = StepOutputSchemaSchema.safeParse(
-    step.outputSchema === null ? undefined : schemaValue(step.outputSchema),
-  );
   const named = step.deliverable as { readonly field?: unknown } | undefined;
   const chosen = typeof named?.field === 'string' ? named.field : '';
-  const allowed = deliverableFields(declared.success ? declared.data : undefined);
+  const allowed = stepDeliverableFields(step);
   const fields = chosen === '' || allowed.includes(chosen) ? allowed : [...allowed, chosen];
   if (fields.length === 0 && error === null) return null;
-  const problem =
-    error ??
-    (chosen !== '' && !allowed.includes(chosen)
-      ? t(
-          '输出约定里没有这个必填的文本字段。',
-          'The output contract declares no such required text field.',
-        )
-      : null);
+  const problem = error ?? stepDeliverableProblem(step, t);
   const tip = infoTip('goalDeliverable', t);
   return (
     <Field

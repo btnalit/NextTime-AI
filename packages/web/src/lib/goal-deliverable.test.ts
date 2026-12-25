@@ -66,6 +66,18 @@ describe('lib/goal-deliverable (A3)', () => {
       'pending in a cancelled goal',
       { status: 'pending' as const, output: null },
       { status: 'cancelled' as const },
+      'unfinished',
+    ],
+    [
+      'cancelled with its goal',
+      { status: 'cancelled' as const, output: null },
+      { status: 'cancelled' as const },
+      'unfinished',
+    ],
+    [
+      'failed before its goal was cancelled',
+      { status: 'failed' as const, output: null },
+      { status: 'cancelled' as const },
       'none',
     ],
   ])('%s', (_name, run, overrides, state) => {
@@ -77,6 +89,10 @@ describe('lib/goal-deliverable (A3)', () => {
       state: 'waiting',
       step: { run: null },
     });
+  });
+
+  it('a rejected proposal ended before its step, which failed nothing', () => {
+    expect(goalDeliverable(goal({ status: 'cancelled', steps: [] }))?.state).toBe('unfinished');
   });
 
   it('offers what the kernel takes: required texts at the top, not named like a secret or with an unseen character', () => {

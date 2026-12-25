@@ -765,6 +765,49 @@ describe('ProcedureEditor (S6-A A2)', () => {
     expect(sent.procedure.steps).toEqual([{ ...worker, deliverable: { field: 'report' } }, worker]);
   });
 
+  it('A3: a deliverable its output contract no longer offers is refused here, not at publish', async () => {
+    const { caller, calls } = http({
+      propose_procedure: () => ({ id: 'pr-8', version: 1, status: 'draft', name: 'Report' }),
+    });
+    const step = (field: string) => ({
+      kind: 'worker',
+      definitionId: 'wd-1',
+      version: 1,
+      outputSchema: {
+        type: 'object',
+        properties: { [field]: { type: 'string' } },
+        required: [field],
+      },
+      deliverable: { field: 'report' },
+    });
+    render(
+      <ProcedureEditor
+        http={caller}
+        copyOf={{
+          id: 'pr-1',
+          version: 1,
+          status: 'published',
+          name: 'Report',
+          description: 'One step',
+          steps: [step('weekly')],
+        }}
+        onProposed={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    );
+    const pick = screen.getByTestId('procedure-step-deliverable') as HTMLSelectElement;
+    expect(pick.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByTestId('procedure-submit'));
+    await waitFor(() => expect(document.activeElement).toBe(pick));
+    expect(calls.some((call) => call.name === 'propose_procedure')).toBe(false);
+    fireEvent.change(pick, { target: { value: 'weekly' } });
+    fireEvent.click(screen.getByTestId('procedure-submit'));
+    await screen.findByTestId('draft-proposed');
+    expect(calls.find((call) => call.name === 'propose_procedure')?.params).toMatchObject({
+      procedure: { steps: [{ ...step('weekly'), deliverable: { field: 'weekly' } }] },
+    });
+  });
+
   it('a renamed key is followed by what named it, and a removal keeps a named step’s key (legacy 453)', async () => {
     const { caller, calls } = http({
       propose_procedure: () => ({ id: 'pr-6', version: 1, status: 'draft', name: 'Two' }),

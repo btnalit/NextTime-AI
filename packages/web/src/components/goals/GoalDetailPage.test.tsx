@@ -193,6 +193,31 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       );
       expect(within(await section()).getByTestId('goal-deliverable-not-achieved')).toBeTruthy();
     });
+
+    it.each([
+      ['cancelling', '目标正在取消，这份结果没有验收完。'],
+      ['cancelled', '目标已经取消，这份结果没有验收完。'],
+      ['failed', '目标中途失败了，这份结果没有验收完。'],
+    ] as const)('a text of a goal that is %s will not be rewritten', async (status, line) => {
+      renderPage(
+        scriptedHttp(baseHandlers(declared({ status, outcome: null, outcomeBasis: null }))),
+      );
+      const note = within(await section()).getByTestId('goal-deliverable-open');
+      expect(note.textContent).toBe(line);
+    });
+
+    it('a goal rejected before its step ran says the goal ended, not that the step says why', async () => {
+      renderPage(
+        scriptedHttp(
+          baseHandlers(
+            declared({ status: 'cancelled', outcome: null, outcomeBasis: null, steps: [] }),
+          ),
+        ),
+      );
+      const card = await section();
+      expect(card.textContent).toContain('目标在步骤「fetch」做完之前就结束了，没有这份结果。');
+      expect(card.textContent).not.toContain('原因看下面');
+    });
   });
 
   it('a goal judged by an independent review says that is not counted toward attainment; one the platform checked does not (S11 W1a)', async () => {

@@ -20,6 +20,7 @@ import {
   factCheckDraftProblems,
   factCheckFromDraft,
 } from './fact-check-draft.js';
+import { deliverableFields } from './goal-deliverable.js';
 import type { CapabilityNameRow } from './governance.js';
 import type { Translate } from './i18n.js';
 import {
@@ -822,6 +823,26 @@ export function procedureContentFromForm(form: ProcedureForm): Record<string, un
   };
 }
 
+/** The fields a step's output contract, as it stands in the form, offers as the deliverable. */
+export function stepDeliverableFields(step: ProcedureStepForm): readonly string[] {
+  const declared = StepOutputSchemaSchema.safeParse(
+    step.outputSchema === null ? undefined : schemaValue(step.outputSchema),
+  );
+  return deliverableFields(declared.success ? declared.data : undefined);
+}
+
+/** A3: the field a step names is no longer one its contract offers (renamed, no longer required) —
+ *  a draft saved like this could only be refused at publish, and a draft cannot be corrected. */
+export function stepDeliverableProblem(step: ProcedureStepForm, t: Translate): string | null {
+  const field = (step.deliverable as { readonly field?: unknown } | undefined)?.field;
+  return typeof field !== 'string' || field === '' || stepDeliverableFields(step).includes(field)
+    ? null
+    : t(
+        '输出约定里没有这个必填的文本字段。',
+        'The output contract declares no such required text field.',
+      );
+}
+
 /** What the form can tell before the schema does: JSON that does not parse, and a field list's
  *  rows without a name or with one used twice — by the content path the problem is at
  *  (`steps.0.input`; a list row as `….fields.<row>`). */
@@ -851,6 +872,8 @@ function formProblems(form: ProcedureForm, t: Translate): Record<string, string>
       schema(`${at}.outputSchema`, step.outputSchema);
       // A3: a goal has one deliverable (the kernel refuses a second at publish).
       if (step.deliverable !== undefined) {
+        const problem = stepDeliverableProblem(step, t);
+        if (problem !== null) problems[`${at}.deliverable`] = problem;
         if (delivers === null) delivers = index;
         else {
           problems[`${at}.deliverable`] = t(

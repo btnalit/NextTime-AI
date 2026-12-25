@@ -23,12 +23,14 @@ export type DeliverableView = {
   | { readonly state: 'empty' }
   /** The step has not ended, and the goal may still get to it. */
   | { readonly state: 'waiting' }
-  /** The step ended without an output, or the goal ended before it wrote one. */
+  /** The step ended without handing it over; the step says why. */
   | { readonly state: 'none' }
+  /** The goal ended — rejected, cancelled, given up — before the step was done: no step failed it. */
+  | { readonly state: 'unfinished' }
 );
 
 const ENDED_GOAL: ReadonlySet<string> = new Set(['completed', 'cancelling', 'cancelled', 'failed']);
-const ENDED_WITHOUT_OUTPUT: ReadonlySet<string> = new Set(['failed', 'cancelled', 'skipped']);
+const ENDED_WITHOUT_OUTPUT: ReadonlySet<string> = new Set(['failed', 'skipped']);
 
 /** The deliverable the goal's plan in force declares, and where it stands — `null` when it declares
  *  none. The text is the page's own copy of the step's output, masked as every read is. */
@@ -48,8 +50,8 @@ export function goalDeliverable(goal: GoalDetailWire): DeliverableView | null {
     }
     return { declared, step, state: 'none' };
   }
-  const over = ENDED_GOAL.has(goal.status) || (run && ENDED_WITHOUT_OUTPUT.has(run.status));
-  return { declared, step, state: over ? 'none' : 'waiting' };
+  if (run && ENDED_WITHOUT_OUTPUT.has(run.status)) return { declared, step, state: 'none' };
+  return { declared, step, state: ENDED_GOAL.has(goal.status) ? 'unfinished' : 'waiting' };
 }
 
 /** The fields of a step's declared output that may be the goal's deliverable, by the kernel's rule
