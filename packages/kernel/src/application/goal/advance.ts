@@ -1930,6 +1930,15 @@ class Advance {
         ...(continuedFrom !== null ? { continuedFrom } : {}),
         ...(result.trialApprovalId ? { trialApproval: result.trialApprovalId } : {}),
         ...((entry.bindings ?? []).length > 0 ? { bound: (entry.bindings ?? []).length } : {}),
+        // Legacy 1215: where the bound text holds a redacted value — the paths, never the text.
+        ...(input.redacted
+          ? {
+              redactedInput: {
+                redactedValues: input.redacted.count,
+                redactedPaths: input.redacted.paths,
+              },
+            }
+          : {}),
         ...(upstreamFiles.length > 0
           ? { filesFrom: upstreamFiles.map((file) => file.stepKey) }
           : {}),

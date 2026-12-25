@@ -839,6 +839,109 @@ describe.runIf(DATABASE_URL !== undefined)(
       }
     });
 
+    it('bindings, legacy 1215: text with a redacted value inside starts the step, the audit saying where — a value redacted whole, or one a check still counts, does not', async () => {
+      const requester = await newPrincipal('member');
+      const plan = (bindings: readonly Record<string, unknown>[]) => [
+        { key: 'scan', outputSchema: OPEN_SCHEMA },
+        { key: 'apply', dependsOn: ['scan'], bindings },
+      ];
+      const output = {
+        // What a step wrote where a credential stood, and one it did not take out itself.
+        log: 'GET /v1/items\nAuthorization: Bearer 「<略>」\nstatus 200',
+        items: ['all of them listed', { text: `sent sk-ant-${FAKE} and got 200` }],
+        word: `sk-ant-${FAKE}`,
+        words: ['h1', `sk-ant-${FAKE}`],
+        twice: `sk-ant-${FAKE}, sk-ant-${FAKE}`,
+        named: { [`sk-ant-${FAKE}`]: 'plain text' },
+        service: { apiKey: `sk-ant-${FAKE}`, host: 'db1' },
+        // JSON text, a field name of it redacted; text inside JSON text; and JSON text nested deep.
+        jsonNamed: JSON.stringify({ [`sk-ant-${FAKE}`]: 'plain text' }),
+        jsonText: JSON.stringify({ sent: `with sk-ant-${FAKE} in it`, status: 200 }),
+        nested: `${'['.repeat(12_000)}"with sk-ant-${FAKE} in it"${']'.repeat(12_000)}`,
+        db: { password: 'plain-word-1' },
+        tail: FAKE,
+      };
+      const run = async (bindings: readonly Record<string, unknown>[]) => {
+        const goalRunId = await startGoal(requester, plan(bindings));
+        await report((await latest(goalRunId, 'scan')).id, { summary: 'scanned', output });
+        await advanceOnce(goalRunId, requester);
+        return goalRunId;
+      };
+
+      const started = await run([
+        { to: 'evidence.log', from: 'scan', path: 'log' },
+        { to: 'evidence.items', from: 'scan', path: 'items' },
+        { to: 'evidence.json', from: 'scan', path: 'jsonText' },
+        { to: 'evidence.nested', from: 'scan', path: 'nested' },
+        { to: 'host', from: 'scan', path: 'service.host' },
+      ]);
+      expect((await latest(started, 'apply')).input).toEqual({
+        evidence: {
+          log: 'GET /v1/items\nAuthorization: [redacted]\nstatus 200',
+          items: ['all of them listed', { text: 'sent [redacted] and got 200' }],
+          json: '{"sent":"with [redacted] in it","status":200}',
+          nested: expect.stringContaining('["with [redacted] in it"]'),
+        },
+        host: 'db1',
+      });
+      const startAudit = async (goalRunId: string) =>
+        (
+          await raw<{ payload: Record<string, unknown> }>(
+            `select payload from audit_records
+              where workspace_id = $1 and resource_id = $2 and action = 'step_run.start'`,
+            [workspaceId, (await stepRun(goalRunId, 'apply')).id],
+          )
+        )[0]?.payload;
+      const audited = await startAudit(started);
+      expect(audited).toMatchObject({
+        bound: 5,
+        redactedInput: {
+          redactedValues: 4,
+          redactedPaths: [
+            'evidence.log',
+            'evidence.items[1].text',
+            'evidence.json',
+            'evidence.nested',
+          ],
+        },
+      });
+      expect(JSON.stringify(audited)).not.toContain('status 200');
+      expect((await bindingHints(started, requester)).hints).toEqual([]);
+      // Nothing redacted in it, nothing said of it.
+      const plain = await run([{ to: 'host', from: 'scan', path: 'service.host' }]);
+      expect(await startAudit(plain)).not.toHaveProperty('redactedInput');
+
+      for (const [to, path, reason] of [
+        // Nothing is left of the value, or of a part of it, however the path reaches it.
+        ['note', 'word', 'credential_redacted'],
+        ['note', 'twice', 'credential_redacted'],
+        ['note', 'words', 'credential_redacted'],
+        ['note', 'named', 'credential_redacted'],
+        ['note', 'service', 'credential_redacted'],
+        ['note', 'jsonNamed', 'credential_redacted'],
+        ['note', "join(' ', ['the key is', service.apiKey])", 'credential_redacted'],
+        ['note', '[log, word]', 'credential_redacted'],
+        // Text the credential review counts where it would sit, or beside what was redacted.
+        ['password', 'log', 'credential_suspected'],
+        ['note', "join(' ', [log, join('', ['sk-ant-', tail])])", 'credential_suspected'],
+        // A field named for a credential, taken with it.
+        ['note', '[log, db.password]', 'credential_field'],
+      ] as const) {
+        const goalRunId = await run([{ to, from: 'scan', path }]);
+        expect(await goalRow(goalRunId), path).toEqual({
+          status: 'paused',
+          pause_reason: 'needs_decision',
+        });
+        const { hints } = await bindingHints(goalRunId, requester);
+        expect(hints[0]?.unavailableBindings, path).toEqual([{ reason, to, from: 'scan', path }]);
+        const said = JSON.stringify([await lastPause(goalRunId), hints]);
+        for (const value of [FAKE, 'plain-word-1', 'status 200']) {
+          expect(said, path).not.toContain(value);
+        }
+        expect(await attempts((await stepRun(goalRunId, 'apply')).id), path).toEqual([]);
+      }
+    });
+
     it('legacy 192: a step’s output, and a report its contract refused, read masked by field name; the rework’s own Worker reads what it redoes as reported', async () => {
       const requester = await newPrincipal('member');
       const goalRunId = await startGoal(requester, [{ key: 'scan', outputSchema: DB_SCHEMA }]);

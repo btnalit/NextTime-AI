@@ -375,11 +375,21 @@ export function refuseRedactedText(field: string, text: string | undefined): voi
  *  included, at any depth (dot paths, `[i]` for array items, the first 20 places); empty when it
  *  holds none. */
 export function redactedPathsIn(value: unknown): readonly string[] {
+  return redactedValuesIn(value).paths;
+}
+
+/** Legacy 1215: {@link redactedPathsIn} with the exact count, as `findSuspectedSecrets` gives them
+ *  — for an audit row that says what a value carries, never the value. */
+export function redactedValuesIn(value: unknown): Pick<SuspectedSecrets, 'count' | 'paths'> {
+  let count = 0;
   const paths: string[] = [];
+  const found = (path: string): void => {
+    count += 1;
+    if (paths.length < MAX_PATHS) paths.push(path);
+  };
   const visit = (node: unknown, path: string): void => {
-    if (paths.length >= MAX_PATHS) return;
     if (typeof node === 'string') {
-      if (node.includes(SECRET_FIELD_MASK)) paths.push(path || '(the value)');
+      if (node.includes(SECRET_FIELD_MASK)) found(path || '(the value)');
       return;
     }
     if (node === null || typeof node !== 'object') return;
@@ -389,12 +399,12 @@ export function redactedPathsIn(value: unknown): readonly string[] {
     }
     for (const [key, inner] of Object.entries(node as Record<string, unknown>)) {
       const at = path === '' ? segment(key) : `${path}.${segment(key)}`;
-      if (key.includes(SECRET_FIELD_MASK) && paths.length < MAX_PATHS) paths.push(at);
+      if (key.includes(SECRET_FIELD_MASK)) found(at);
       visit(inner, at);
     }
   };
   visit(value, '');
-  return paths;
+  return { count, paths };
 }
 
 /**

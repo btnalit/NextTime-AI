@@ -298,6 +298,10 @@ apply_failed（本段整体回滚）→ verifying → verified | verification_fa
 - **Worker 的 `output` 在它名下的动作都到终态之前只是暂定的**：Worker 交结果时，被审批挡住的动作还没执行。步骤要等名下所有 ActionRequest
   到终态、步骤验收通过才算 `succeeded`，下游才能读它的输出。
 - 下游步骤的输入由推进器按绑定（`{from: stepId, path}`）从上游 `output` 组装，不再靠模型阅读摘要转述。
+  - 上游交结果时平台把疑似凭证换成 `[redacted]`。绑定取到的值里有整个被换掉的部分（一个值、数组里的一项、JSON 文本里的一个字段）或字段名里有
+    这个标记，步骤不开始，`paused(needs_decision)`；标记只夹在一段别的文字里（日志里的 `Authorization: [redacted]`），照样开始，审计
+    `step_run.start` 的 `redactedInput` 记个数和位置、不记内容（遗留 1215）。其余凭证检查不变：放进输入后仍数得出疑似凭证，或值来自名字像凭证的
+    字段，照旧暂停。只对 Worker 步的输入；操作步的参数会原样发给外部系统，带标记的一律不放。
 - **产物文件（W2，GO14）**：先比较两个方案。(a) worker-supervisor 把同一 GoalRun 上游 Task 的工作目录只读挂进下游容器，保留期跟随
   GoalRun——文件本来就在主机上，且与"内核不碰文件系统"的既有边界一致（`worker-result.ts:99-111`）；(b) 内核管理的产物存储（按内容摘要
   寻址、大小上限、工作区 RLS、范围限本目标）。**建议先做 (a)**，跨主机或长期保留的需求出现再评 (b)。W1 只用结构化 `output` 与现有内联产物。
