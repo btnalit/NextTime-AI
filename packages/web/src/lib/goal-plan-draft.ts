@@ -260,6 +260,9 @@ export interface BudgetDraft {
 export interface PlanDraft {
   readonly steps: readonly StepDraft[];
   readonly acceptance: readonly CheckDraft[];
+  /** A3: the plan's deliverable as read — the step by its `uid`, so it follows a new key. Not edited
+   *  here; it goes with its step when that one is removed. Absent: the plan names none. */
+  readonly deliverable?: { readonly uid: string; readonly field: string };
   readonly budget: BudgetDraft;
   readonly reason: string;
   /** Per live step this revision removes or changes: terminate (absent) or let it finish. */
@@ -300,24 +303,29 @@ export function newUid(prefix: string): string {
 
 export function draftFromDetail(detail: GoalDetailWire): PlanDraft {
   const plan = detail.planRevision.plan;
+  // Only `worker` steps are edited: a plan with another kind is not revised here (GO19,
+  // `goalOperations`).
+  const steps = plan.steps.filter(isWorkerPlanStep).map((step) => ({
+    uid: newUid('step'),
+    original: step,
+    key: step.key,
+    definitionId: step.worker.definitionId,
+    version: String(step.worker.version),
+    dependsOn: step.dependsOn ?? [],
+    filesFrom: step.filesFrom ?? [],
+    maxAttempts: step.maxAttempts === undefined ? '' : String(step.maxAttempts),
+    inputText: prettyInput(step.input),
+    adoptedOutputSchema: null,
+    adoptionDropped: false,
+    spec: specDraftOf(step.spec),
+    removed: false,
+  }));
+  const delivers = steps.find((step) => step.key === plan.deliverable?.step);
   return {
-    // Only `worker` steps are edited: a plan with another kind is not revised here (GO19,
-    // `goalOperations`).
-    steps: plan.steps.filter(isWorkerPlanStep).map((step) => ({
-      uid: newUid('step'),
-      original: step,
-      key: step.key,
-      definitionId: step.worker.definitionId,
-      version: String(step.worker.version),
-      dependsOn: step.dependsOn ?? [],
-      filesFrom: step.filesFrom ?? [],
-      maxAttempts: step.maxAttempts === undefined ? '' : String(step.maxAttempts),
-      inputText: prettyInput(step.input),
-      adoptedOutputSchema: null,
-      adoptionDropped: false,
-      spec: specDraftOf(step.spec),
-      removed: false,
-    })),
+    steps,
+    ...(plan.deliverable && delivers
+      ? { deliverable: { uid: delivers.uid, field: plan.deliverable.field } }
+      : {}),
     acceptance: (plan.acceptance ?? []).map((check) => ({
       uid: newUid('check'),
       original: check,
@@ -675,7 +683,14 @@ export function planOf(draft: PlanDraft): ProposedGoalPlan | null {
             : check.original,
     );
   const original = draft.acceptance.some((check) => check.original !== null);
-  return acceptance.length > 0 || original ? { steps, acceptance } : { steps };
+  const delivers = draft.steps.find((step) => step.uid === draft.deliverable?.uid && !step.removed);
+  return {
+    steps,
+    ...(draft.deliverable && delivers
+      ? { deliverable: { step: delivers.key, field: draft.deliverable.field } }
+      : {}),
+    ...(acceptance.length > 0 || original ? { acceptance } : {}),
+  };
 }
 
 /** The budget the draft brings — `null` when it is the current one (none is sent). */

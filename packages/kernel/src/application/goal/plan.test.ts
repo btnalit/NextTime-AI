@@ -828,6 +828,106 @@ describe('parsePlan — absence is never proof, wherever a predicate sits (S11 G
   );
 });
 
+describe("parsePlan — the goal's deliverable (A3)", () => {
+  const text = { type: 'string' };
+  const report = (extra: Record<string, unknown> = {}) =>
+    step('report', {
+      outputSchema: { type: 'object', properties: { text }, required: ['text'], ...extra },
+    });
+  const named = (steps: readonly unknown[], field = 'text', of = 'report') => ({
+    steps,
+    deliverable: { step: of, field },
+  });
+
+  it('takes a required text its step declares, and keeps it', () => {
+    const plan = named([step('fetch'), report()]);
+    expect(parsePlan(plan).deliverable).toEqual({ step: 'report', field: 'text' });
+    expect(parsePlan({ steps: [report()] })).not.toHaveProperty('deliverable');
+    const single = report({ properties: { text: { type: ['string'] } } });
+    expect(() => parsePlan(named([single]))).not.toThrow();
+  });
+
+  it.each([
+    [
+      'a step the plan does not have',
+      named([report()], 'text', 'gone'),
+      'deliverable: names step "gone", which is not in the plan',
+    ],
+    [
+      'a step that declares no output',
+      named([step('report')]),
+      'deliverable: step "report" declares no outputSchema',
+    ],
+    [
+      'a field its output does not declare',
+      named([report()], 'summary'),
+      'deliverable: the outputSchema of step "report" declares no property "summary" at its top level',
+    ],
+    [
+      'a name every object has',
+      named([report()], 'constructor'),
+      'declares no property "constructor" at its top level',
+    ],
+    [
+      'a path into the output',
+      named([report()], 'text.body'),
+      'declares no property "text.body" at its top level',
+    ],
+    [
+      'a field that is not text',
+      named([report({ properties: { text: { type: 'object' } } })]),
+      'deliverable: "text" of step "report" is not declared as text',
+    ],
+    [
+      'a field that may be something else than text',
+      named([report({ properties: { text: { type: ['string', 'null'] } } })]),
+      'deliverable: "text" of step "report" is not declared as text',
+    ],
+    [
+      'a field of any type',
+      named([report({ properties: { text: {} } })]),
+      'deliverable: "text" of step "report" is not declared as text',
+    ],
+    [
+      'a field the step may leave out',
+      named([report({ required: [] })]),
+      'deliverable: the outputSchema of step "report" does not require "text"',
+    ],
+    [
+      'a field whose name every read hides the value of',
+      named([report({ properties: { password: text }, required: ['password'] })], 'password'),
+      'deliverable: every read hides what a field named "password" holds',
+    ],
+    [
+      'a field whose name every read shows otherwise than the output holds it',
+      named(
+        [report({ properties: { 'te\u200Dxt': text }, required: ['te\u200Dxt'] })],
+        'te\u200Dxt',
+      ),
+      'deliverable: the name "te\\u{200D}xt" holds a character nobody sees',
+    ],
+    [
+      'a field nobody sees the whole name of, quoted as a reader sees it',
+      named([report()], 'a\nb'),
+      'declares no property "a\\nb" at its top level',
+    ],
+  ])('refuses %s, naming the deliverable', (_name, plan, problem) => {
+    expect(problemsOf(plan)).toEqual([expect.stringContaining(problem)]);
+  });
+
+  it('says once that a step of a kind this version does not run is one', () => {
+    const approval = {
+      key: 'go',
+      kind: 'approval',
+      prompt: 'Go on?',
+      approver: { kind: 'requester' },
+    };
+    expect(problemsOf(named([step('a'), approval], 'text', 'go'))).toEqual([
+      expect.stringContaining('step "go": this version does not run approval steps'),
+    ]);
+  });
+});
+
 describe('planStep and samePlanEntry', () => {
   const plan = { steps: [step('a', { input: { n: 1 } }), step('b', { dependsOn: ['a'] })] };
 
@@ -896,6 +996,15 @@ describe('refusePlanCredentials', () => {
       suspectedSecretPaths: ['plan.steps.0.input.password', 'plan.steps.1.input.targets.1.header'],
     });
     expect(JSON.stringify(refused)).not.toContain(FAKE);
+  });
+
+  it("refuses a credential in the deliverable's field (A3)", () => {
+    const refused = refusalOf({
+      steps: [step('a')],
+      deliverable: { step: 'a', field: `Bearer ${FAKE}` },
+    });
+    expect(refused).toBeInstanceOf(TextCarriesCredentialsError);
+    expect(refused.details).toMatchObject({ field: 'plan.deliverable.field' });
   });
 
   it('refuses one anywhere else in the plan — a confirmation prompt — the same way, before the plan’s other problems', () => {
@@ -1002,11 +1111,34 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
     });
   });
 
-  it('A3: names no deliverable, sent or stored', () => {
-    const plan = planShape({ steps: [step('a')], deliverable: { step: 'a', field: 'text' } });
-    const { deliverable: _named, ...rest } = plan;
-    expect(reviewRevisedPlan(planAsRead(plan), plan)).toEqual(rest);
-    expect(reviewRevisedPlan(plan, rest)).toEqual(rest);
+  describe("A3: the plan's deliverable", () => {
+    const named = (field: string): GoalPlan =>
+      planShape({ steps: [step('a')], deliverable: { step: 'a', field } });
+
+    it('is what was sent: kept, changed, added or taken out', () => {
+      const { deliverable: _named, ...none } = named('text');
+      for (const [sent, stored] of [
+        [named('text'), named('text')],
+        [named('summary'), named('text')],
+        [named('text'), none],
+        [none, named('text')],
+      ] as const) {
+        expect(reviewRevisedPlan(sent, stored)).toEqual(sent);
+      }
+    });
+
+    it('sent as read keeps what is stored', () => {
+      const stored = named('report\u200D');
+      const read = planAsRead(stored);
+      expect(read.deliverable?.field).not.toBe(stored.deliverable?.field);
+      expect(reviewRevisedPlan(read, stored)).toEqual(stored);
+    });
+
+    it('newly written, carries no credential', () => {
+      expect(() =>
+        reviewRevisedPlan(named(`ghp_${'abcdefghij'.repeat(4)}`), named('text')),
+      ).toThrow(TextCarriesCredentialsError);
+    });
   });
 
   // RS2: only the goal planner's report can say one — propose_goal and revise_goal take none.

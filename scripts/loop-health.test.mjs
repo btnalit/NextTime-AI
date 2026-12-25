@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { lintJourneys } from './guards/journeys.mjs';
 import { parseLegacyTable } from './guards/loop-ledger.mjs';
 import { lintStage } from './guards/stage-ledger.mjs';
 import {
@@ -70,6 +71,24 @@ const SMALL_STAGE = {
   lanes: { A: { name: '内核', queue: [{ id: 'RS1', what: '唯一的一项' }] } },
 };
 
+/** docs/state/journeys.json as small as it gets: one journey, whose only gap waits for no task. */
+const SMALL_JOURNEYS = {
+  schema: 1,
+  mustPlace: [],
+  journeys: [
+    {
+      id: 'chat',
+      name: '对话',
+      layers: {
+        pr: { covered: [{ file: 'e2e/chat.spec.ts' }] },
+        staging: { covered: [{ file: 'scripts/accept.sh' }] },
+        real: { gaps: [{ what: '没跑过', accepted: '下一轮' }] },
+        host: { manual: '维护者自己用' },
+      },
+    },
+  ],
+};
+
 /** A quiet week: host on the latest tag, documents under target, nothing new registered. */
 function quiet(overrides = {}) {
   const legacy = rows(row(900, '开放（挂起 2026-11-20：只是排版）'));
@@ -82,6 +101,7 @@ function quiet(overrides = {}) {
     legacyWeekAgo: legacy,
     commits: commits(['feat(kernel): a', 'fix(web): b', 'fix(kernel): c', 'docs(status): d']),
     stage: SMALL_STAGE,
+    journeys: SMALL_JOURNEYS,
     ...overrides,
   };
 }
@@ -192,7 +212,7 @@ test('assess: a quiet week has nothing to act on', () => {
     findings.filter((f) => f.level !== 'ok'),
     [],
   );
-  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 9/);
+  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 10/);
 });
 
 test('assess: host lag acts on the release count or on days with a release waiting', () => {
@@ -986,6 +1006,97 @@ test('assess: a stage file that fails its guard is the merge thread\'s to repair
   assert.match(find(assess(quiet({ stage: undefined, stageUnreadable: 'Unexpected token' })), 'stage').message, /Unexpected token/);
   assert.equal(find(assess(quiet({ stage: undefined })), 'stage').level, 'no-sample');
   assert.equal(find(assess(quiet({ stage: null })), 'stage').level, 'act');
+});
+
+// --- the journeys (docs/state/journeys.json) ---
+
+/** SMALL_JOURNEYS with these gaps of the chat journey at staging, over the stage's queue items. */
+const withGaps = (...gaps) => {
+  const table = structuredClone(SMALL_JOURNEYS);
+  table.journeys[0].layers.staging.gaps = gaps;
+  return table;
+};
+const journeyKeys = (findings) => findings.map((f) => f.key).filter((key) => key.startsWith('journey'));
+
+test('the journeys fixture is well-formed', () => {
+  assert.deepEqual(lintJourneys(SMALL_JOURNEYS), []);
+});
+
+test('assess: the open gaps are one line, which names those to close before the next host upgrade', () => {
+  const quietLine = find(assess(quiet()), 'journey-gaps');
+  assert.deepEqual([quietLine.level, quietLine.owner], ['ok', '协调线程']);
+  assert.equal(quietLine.message, '1 条旅程，开着的缺口 1 处，其中上主机前必须补的 0 处');
+  const line = (...tasks) => {
+    const journeys = withGaps({ what: '不挡', task: 'console-7a' }, ...tasks.map((task) => ({ what: `补 ${task}`, task, gate: true })));
+    const findings = withPulls([], [], { journeys });
+    assert.deepEqual(journeyKeys(findings), ['journey-gaps']);
+    return find(findings, 'journey-gaps').message;
+  };
+  assert.equal(line('RS3', '遗留 1175'), '1 条旅程，开着的缺口 4 处，其中上主机前必须补的 2 处：chat/staging（RS3）、chat/staging（遗留 1175）');
+  // A long list is cut, and says so.
+  assert.match(line('RS3', 'RS2', 'GO19-0', 'GO19a-1', 'chain-fake'), /必须补的 5 处：chat\/staging（RS3）、chat\/staging（RS2）、chat\/staging（GO19-0），另有 2 处$/);
+});
+
+test('assess: a gap whose task is merged and is still in the table is the lane\'s author\'s to settle', () => {
+  const journeys = withGaps({ what: '反证没有场景', task: 'RS3', gate: true }, { what: '筛选栏没有断言', task: 'console-align' }, { what: '开工前基线', task: 'RS2' });
+  const mergedPulls = [mergedPull(1897, 'feat(goal): refute a finding (RS3)'), mergedPull(1891, 'fix(web): align')];
+  const findings = withPulls([], mergedPulls, { journeys });
+  assert.deepEqual(journeyKeys(findings).sort(), ['journey-gap:chat/staging:RS3', 'journey-gap:chat/staging:console-align', 'journey-gaps']);
+  const f = find(findings, 'journey-gap:chat/staging:RS3');
+  assert.deepEqual([f.level, f.owner], ['act', '车道 A 的作者']);
+  assert.equal(f.message, 'RS3 已由 #1897 合入，它要补的缺口还在旅程表里：对话（chat/staging），反证没有场景');
+  assert.equal(f.action, '补上了的，由补它的 PR 在 docs/state/journeys.json 里把这处缺口改成 covered；没补上的，把缺口改写成还差什么、由哪项任务做');
+  assert.equal(find(findings, 'journey-gap:chat/staging:console-align').owner, '车道 B 的作者');
+  assert.equal(find(findings, 'journey-gaps').level, 'ok');
+  // Merged is what the stage's lines mean by it: a design does not close the gap, nor does work that goes on.
+  assert.deepEqual(journeyKeys(withPulls([], [mergedPull(1897, 'docs(goal): design it (RS3)')], { journeys })), ['journey-gaps']);
+  assert.deepEqual(journeyKeys(withPulls([pull(1899, 'feat(goal): the rest (RS3)')], [mergedPulls[0]], { journeys })), ['journey-gaps']);
+  // stage.json records it: known without the GitHub reading.
+  const recorded = staged((s) => (s.lanes.A.queue[3].mergedIn = 1897));
+  const daily = assess(quiet({ stage: recorded, journeys }));
+  assert.deepEqual(journeyKeys(daily), ['journey-gap:chat/staging:RS3', 'journey-gaps']);
+  // Left there, it is escalated on the third day like any other finding.
+  const acts = { 'journey-gap:chat/staging:RS3': { since: '2026-11-25', last: '2026-11-26' } };
+  assert.match(find(actStreaks(daily, { acts }, '2026-11-27', cfg.cadence).findings, 'act-streak').message, /：journey-gap:chat\/staging:RS3（3 天）$/);
+});
+
+test('assess: with the pull requests unread no gap is called merged, and the line says it was not checked', () => {
+  const journeys = withGaps({ what: '反证没有场景', task: 'RS3', gate: true });
+  const stage = staged((s) => (s.lanes.A.queue[3].mergedIn = 1897));
+  for (const unread of [{ pullsUnread: true, mergedPulls: [] }, { openPulls: [], mergedPullsUnread: true }]) {
+    const findings = assess(quiet({ stage, journeys, ...unread }));
+    assert.deepEqual(journeyKeys(findings), ['journey-gaps']);
+    const f = find(findings, 'journey-gaps');
+    assert.equal(f.level, 'no-sample');
+    assert.match(f.message, /必须补的 1 处：chat\/staging（RS3）；GitHub 上的 PR 这次没读全，缺口的任务合没合入没查$/);
+  }
+});
+
+test('assess: a journeys table that fails its guard is the merge thread\'s to repair; a missing one is watched', () => {
+  const bad = withGaps({ what: '没人做', task: 'RS9' }, { what: '', task: 'RS3' }, { what: '两样都写', task: 'RS3', accepted: 'x' }, { what: '都没写' });
+  const findings = withPulls([], [mergedPull(1897, 'feat(goal): refute a finding (RS3)')], { journeys: bad });
+  const f = find(findings, 'journeys');
+  assert.deepEqual([f.level, f.owner, f.action], ['act', '合并线程', '改到 node scripts/guards/journeys.mjs 通过']);
+  assert.match(f.message, /task "RS9" is in no lane's queue.*；.*；.*；另有 1 处$/);
+  assert.deepEqual(journeyKeys(findings), ['journeys']); // nothing is judged by a table that cannot be trusted
+  assert.match(find(assess(quiet({ journeys: undefined, journeysUnreadable: 'Unexpected token' })), 'journeys').message, /Unexpected token/);
+  assert.equal(find(assess(quiet({ journeys: null })), 'journeys').level, 'act');
+
+  const missing = assess(quiet({ journeys: undefined }));
+  assert.deepEqual(journeyKeys(missing), ['journey-gaps']);
+  assert.deepEqual([find(missing, 'journey-gaps').level, find(missing, 'journey-gaps').message], ['watch', '没有 docs/state/journeys.json，用户旅程各在哪层验证过这次没查']);
+  // A gap names a task of the stage, so a stage that cannot be used leaves the table unjudged.
+  for (const stage of [undefined, null]) assert.deepEqual(journeyKeys(assess(quiet({ stage }))), []);
+});
+
+test('assess: the files the table names are looked up in the checkout the patrol reads', () => {
+  const files = { 'e2e/chat.spec.ts': '', 'scripts/accept.sh': '' };
+  const repo = { fileText: (file) => files[file], listDir: () => ['chat.spec.ts', 'new.spec.ts'] };
+  assert.equal(find(assess(quiet({ repo })), 'journeys'), undefined);
+  const placed = { ...SMALL_JOURNEYS, mustPlace: [{ dir: 'e2e', suffix: '.spec.ts' }] };
+  assert.match(find(assess(quiet({ repo, journeys: placed })), 'journeys').message, /e2e\/new\.spec\.ts is in no journey's "covered"/);
+  delete files['scripts/accept.sh'];
+  assert.match(find(assess(quiet({ repo })), 'journeys').message, /chat, staging: covered by scripts\/accept\.sh, which is not a file/);
 });
 
 // --- streaks (--patrol-state) ---

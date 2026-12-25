@@ -6,6 +6,7 @@ import {
   type CapabilityScope,
   GOAL_RUN_EDGES,
   GOAL_RUN_STATUS_VALUES,
+  PLANNER_REVISION_MAJOR_REASON_VALUES,
   PLAN_REVISION_EDGES,
   PLAN_REVISION_STATUS_VALUES,
   STEP_RUN_EDGES,
@@ -687,6 +688,24 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(after).toBe(
           before.replace(retry, `('running', 'ready'), ('waiting', 'ready'), ${retry}`),
         );
+      });
+    });
+
+    describe('goal/0026 takes the reasons a planner revision may be major for (A3, GO19)', () => {
+      const valid = async (code: string) => {
+        const result = await pool.query<{ valid: boolean }>(
+          'select goal_planning_class_reasons_valid($1::jsonb) as valid',
+          [JSON.stringify([{ code, stepKey: 'a' }])],
+        );
+        return result.rows[0]?.valid;
+      };
+
+      it.each(PLANNER_REVISION_MAJOR_REASON_VALUES)('%s', async (code) => {
+        expect(await valid(code)).toBe(true);
+      });
+
+      it('and no code the platform does not know', async () => {
+        expect(await valid('something_else')).toBe(false);
       });
     });
 

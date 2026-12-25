@@ -181,6 +181,8 @@ export function lintStage(stage, { fileText } = {}) {
   unique('input', inputs);
   for (const input of inputs) {
     const where = `input ${input?.id}`;
+    // A review verdict names the input it was judged against (`ref=<id>`, scripts/pr-gate.mjs).
+    need(/^[\w.-]+$/.test(input?.id ?? ''), `${where}: an input id is a token a verdict line can carry (letters, digits, "_", "." and "-")`);
     for (const key of ['what', 'source']) need(filled(input?.[key]), `${where}: "${key}" must not be empty`);
     const tasks = covered(where, input?.tasks);
     need(tasks || filled(input?.declined), `${where}: name the "tasks" that cover it, or say in "declined" why nothing is done about it`);

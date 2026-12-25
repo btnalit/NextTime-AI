@@ -390,6 +390,9 @@ export interface ProcedureStepForm {
   readonly bindings: readonly ProcedureBindingForm[];
   /** `null`: no output contract. */
   readonly outputSchema: SchemaDraft | null;
+  /** A3: the field of its output that is the goal's deliverable, as read — not edited in the form
+   *  (the JSON view is); absent: the step names none. */
+  readonly deliverable?: unknown;
   // S11 GO5d-2 / legacy 453: a `verify` step's check.
   readonly checkKind: ProcedureCheckKind;
   readonly checkKey: string;
@@ -692,6 +695,7 @@ export function procedureStepFromWire(step: unknown): ProcedureStepForm {
           })
         : [],
       outputSchema: record.outputSchema === undefined ? null : schemaDraftFrom(record.outputSchema),
+      ...(record.deliverable !== undefined ? { deliverable: record.deliverable } : {}),
     };
   }
   if (kind === 'verify') return { ...base, ...checkFormFrom(record.check) };
@@ -796,6 +800,7 @@ export function procedureStepToWire(step: ProcedureStepForm): Record<string, unk
             }
           : {}),
         ...(step.outputSchema !== null ? { outputSchema: schemaValue(step.outputSchema) } : {}),
+        ...(step.deliverable !== undefined ? { deliverable: step.deliverable } : {}),
         ...(step.maxAttempts !== ''
           ? { maxAttempts: Number.isNaN(attempts) ? step.maxAttempts : attempts }
           : {}),

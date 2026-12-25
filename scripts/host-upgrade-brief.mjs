@@ -14,16 +14,22 @@
 //     releases that first read what later ones store, and an upgrade that starts before one and
 //     goes past it cannot be undone by going back to its starting tag;
 //   - the staging rehearsal of this exact path (`--staging-run <id>`): checked on GitHub to be
-//     green and to be this from -> to, or the command that dispatches it.
+//     green and to be this from -> to, or the command that dispatches it;
+//   - what no automated layer verifies, from the target tag's docs/state/journeys.json (dev-loop
+//     §2.3): the gaps that had to be closed before a host upgrade, what a person has to look at on
+//     the host, and which journeys can be handed to the maintainer. A gap is open as long as that
+//     table lists it.
 //
 // It refuses a starting tag that is not the host version recorded in docs/state/loop.json
 // (`--force` to print anyway, for a what-if), and exits 1 when the rehearsal named is not a green
-// run of this path. The steward adds the notes that need judgment; the standing rules of the host
+// run of this path, or when a gap that had to be closed before a host upgrade is open (not with
+// `--force`). The steward adds the notes that need judgment; the standing rules of the host
 // session are in docs/runbooks/host-upgrade-session.md and are not repeated in the brief.
 //
 //   node scripts/host-upgrade-brief.mjs --from v0.63.0 --to v0.70.1 [--staging-run <id>] [--force]
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { JOURNEYS_STATE, openGaps } from './guards/journeys.mjs';
 import {
   RELEASE_MD,
   compareVersions,
@@ -32,6 +38,7 @@ import {
   readLoopState,
   releaseSections,
 } from './guards/loop-ledger.mjs';
+import { STAGE_STATE, queueItems } from './guards/stage-ledger.mjs';
 import { repoSlug } from './review-route.mjs';
 
 const MIGRATIONS = 'packages/kernel/migrations';
@@ -41,6 +48,7 @@ const MAINTAINER_WORDS = /victor|维护者|在控制台|轮换/;
 const PRECHECK_WORDS = /升级前|预检|主机动作|psql/;
 // Paths whose change between the two tags changes what the window does.
 const WINDOW_PATHS = ['docker-compose.yml', '.env.example', 'scripts/apply-release.sh', 'deploy'];
+const LAYER_NAMES = { pr: '每个 PR', staging: 'staging', real: '真实模型', host: '主机' };
 
 /**
  * Sorts the sections of an upgrade by their host-step line: `{ none, steps: { 窗口前: […], … },
@@ -109,6 +117,37 @@ export function floorsCrossed(floors, from, to) {
     .sort((a, b) => compareVersions(a.version, b.version));
 }
 
+/**
+ * What section 5 says of the target tag's docs/state/journeys.json and docs/state/stage.json:
+ *   gate    the open gaps that had to be closed before a host upgrade
+ *   other   the other open gaps at staging or on the real model: on the host only a person looks
+ *   ready   the journeys that are run on the host and have no `gate` gap
+ * Gaps are openGaps' rows with the `lane` whose queue has the task, when the stage names one.
+ */
+export function journeyBrief(journeys, stage) {
+  const lanes = new Map(queueItems(stage).map((i) => [i.id, i.lane]));
+  const gaps = openGaps(journeys).map((g) => ({ ...g, lane: lanes.get(g.task) }));
+  const gate = gaps.filter((g) => g.gate);
+  const withheld = new Set(gate.map((g) => g.journey));
+  return {
+    gate,
+    other: gaps.filter((g) => !g.gate && ['staging', 'real'].includes(g.layer)),
+    ready: journeys.journeys
+      .filter((j) => (j.layers.host.manual || j.layers.host.covered) && !withheld.has(j.id))
+      .map((j) => ({ journey: j.id, name: j.name, manual: j.layers.host.manual, files: (j.layers.host.covered ?? []).map((c) => c.file) })),
+  };
+}
+
+/**
+ * The exit code of a brief that was printed: 1 when it is not to be handed on, because the
+ * rehearsal named is not a green run of this path, or because a gap that had to be closed before a
+ * host upgrade is open. `--force` prints a what-if and lets only the gaps pass.
+ */
+export function briefExit({ staging, journeys }, force) {
+  if (staging && !staging.ok) return 1;
+  return journeys.gate?.length > 0 && !force ? 1 : 0;
+}
+
 const span = ([a, b], prefix = '') => (a === b ? `${prefix}${a}` : `${prefix}${a}–${prefix}${b}`);
 
 export function renderBrief(d) {
@@ -123,7 +162,10 @@ export function renderBrief(d) {
     `> 具体步骤以 \`${d.to}\` tag 上的 \`${RELEASE_MD}\` 为准，本简报只说读哪些节。`,
     '',
   );
-  for (const w of d.warnings) add(`> **注意**：${w}`, '');
+  const gate = d.journeys.gate ?? [];
+  const warnings = [...d.warnings];
+  if (gate.length > 0) warnings.push(`${d.to} 上还有 ${gate.length} 处「上主机前必须补」的缺口没补（第 5 节），补上之前不要下发这份简报。`);
+  for (const w of warnings) add(`> **注意**：${w}`, '');
 
   add('## 1. 起点与目标', '');
   add(`- 起点 \`${d.from}\`（${d.fromCommit.slice(0, 7)}）：执行会话第一步用 \`git describe --tags --exact-match\` 核对，不一致就停。`);
@@ -207,7 +249,26 @@ export function renderBrief(d) {
   }
   add('');
 
-  add('## 5. 合并线程补充的要点', '', '<!-- 需要判断的内容写在这里：哪几节会挡住升级、staging 没覆盖而要在主机上看的项、这次窗口特有的事。 -->', '');
+  add(`## 5. 自动验证没覆盖的（${JOURNEYS_STATE}）`, '');
+  if (d.journeys.missing) add(`- ${d.to} 上没有 \`${JOURNEYS_STATE}\`，各条旅程哪一层验证过、哪些不能交给维护者，这份简报说不了。`);
+  else {
+    const { other, ready } = d.journeys;
+    const rows = (list) =>
+      list.map((g) => `  - ${g.name}，${LAYER_NAMES[g.layer]}：${g.what}（${g.task ? `${g.task}${g.lane ? `，车道 ${g.lane}` : ''}` : `暂不补：${g.accepted}`}）`);
+    if (gate.length > 0) add(`- **上主机前必须补，还没补**的 ${gate.length} 处：`, ...rows(gate));
+    else add('- 没有「上主机前必须补」的缺口。');
+    if (other.length > 0) add(`- 主机上这些没有自动验证兜底，要人看，${other.length} 处：`, ...rows(other));
+    if (ready.length > 0) {
+      add(
+        `- 可以请维护者在主机上跑的旅程，${ready.length} 条：`,
+        ...ready.map((j) => `  - ${j.name}：${[...(j.manual ? [j.manual] : []), ...j.files.map((f) => `\`${f}\``)].join('；')}`),
+      );
+    }
+    if (gate.length > 0) add('- **先不要交给维护者**，上面必须补的缺口补上再说：', ...[...new Set(gate.map((g) => g.name))].map((name) => `  - ${name}`));
+  }
+  add('');
+
+  add('## 6. 合并线程补充的要点', '', '<!-- 需要判断的内容写在这里：哪几节会挡住升级、staging 没覆盖而要在主机上看的项、这次窗口特有的事。 -->', '');
   return lines.join('\n');
 }
 
@@ -222,6 +283,7 @@ function main() {
   const [from, to] = [value('--from'), value('--to')];
   if (!from || !to) {
     console.error('usage: host-upgrade-brief.mjs --from <tag> --to <tag> [--staging-run <id>] [--force]');
+    console.error(`  --force: a what-if — another --from than the recorded host version, and exit 0 with gaps of ${JOURNEYS_STATE} still open`);
     process.exit(2);
   }
   if (compareVersions(from, to) >= 0) fail(`--from ${from} must be older than --to ${to}`);
@@ -267,6 +329,10 @@ function main() {
     staging = { id: runId, title, url: run.html_url, ok: problem === undefined, problem };
   }
 
+  // Of the target tag, not of this checkout: what it brings to the host is what it was verified as.
+  const [table, stage] = [JOURNEYS_STATE, STAGE_STATE].map((file) => show(to, file)).map((text) => (text === undefined ? undefined : JSON.parse(text)));
+  const journeys = table === undefined ? { missing: true } : journeyBrief(table, stage);
+
   console.log(
     renderBrief({
       from,
@@ -282,11 +348,12 @@ function main() {
       floors: floorsCrossed(readLoopState().release.rollbackFloors, from, to),
       sections: newSections(fromMd, toMd),
       staging,
+      journeys,
       slug,
       warnings,
     }),
   );
-  if (staging && !staging.ok) process.exit(1);
+  process.exitCode = briefExit({ staging, journeys }, args.includes('--force'));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
