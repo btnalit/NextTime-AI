@@ -20,6 +20,16 @@ function model(id: string, contextWindow: number, line?: number) {
   return { id, contextWindow, maxTokens: 1024, compactAtTokens: lineFor(contextWindow, line) };
 }
 
+describe('the settings in the image, as pi reads them', () => {
+  it.each(['pi-settings.json', 'pi-settings-read-only.json'])('%s', (file) => {
+    const path = join(import.meta.dirname, '../../../deploy/worker-runtime', file);
+    const settings = SettingsManager.inMemory(JSON.parse(readFileSync(path, 'utf8')));
+    expect(settings.getDefaultProjectTrust()).toBe('never');
+    // pi's default (1.5.1) lets it call the model on its own between two runs.
+    expect(settings.getCacheWarmingMode()).toBe('off');
+  });
+});
+
 describe('compactionOverrides', () => {
   it('puts pi’s threshold on the line models.json gives', () => {
     const overrides = compactionOverrides(

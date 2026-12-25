@@ -55,6 +55,11 @@ import {
  * carries `aborted` and `tool_execution_end` carries `durationMs`, neither of which this module
  * reads.
  *
+ * Re-verified the same way for the pi 1.11.0 upgrade (docs/runbooks/pi-upgrade.md §2.7): identical
+ * event-type sequences against 1.1.0. Different and not read here: `usage.cost` carries
+ * `totalFromProvider`, the system message's `sections` carry `model`, and an assistant message that
+ * will call a tool starts (`message_start`) with empty `content`.
+ *
  * Scope decisions (see PR body "假设与偏离"):
  *   - Only `assistantMessageEvent.type === 'text_delta'` from `message_update` becomes a
  *     `textDelta` — every other streaming sub-type (`thinking_*`, `toolcall_*`, `text_start`/
@@ -189,7 +194,7 @@ function translateMessageEnd(event: Record<string, unknown>): BridgeResult {
 /**
  * Legacy 1066 (#1740 R3): the HTTP status of the answer that ended a model call, as it reaches
  * pi's `errorMessage` — pi keeps the provider SDK's error text, and every provider API llm-proxy
- * serves puts the status at its head, in one of three forms (pi-ai 1.1.0; pinned by
+ * serves puts the status at its head, in one of three forms (pi-ai 1.11.0; pinned by
  * `model-refusal.sdk.test.ts` against a local server answering as llm-proxy does):
  *   - `"<status> <body or message>"` — the SDKs' own message (anthropic-messages; any API's answer
  *     with no body, `"429 status code (no body)"`);
@@ -276,7 +281,7 @@ export function translatePiEvent(raw: unknown): BridgeResult {
  *  marked and forwards it verbatim).
  *
  *  C-005 AT3: `images` — the images the message gives the model (the `startTurn` frame's
- *  `images`), forwarded as pi 1.1.0's own `prompt` `images` (`docs/rpc-commands.md` "prompt",
+ *  `images`), forwarded as pi's own `prompt` `images` (`docs/rpc-commands.md` "prompt",
  *  `ImageContent` items) in the same order; pi fits each to the model before keeping it in the
  *  session. Named only when there is one, so a prompt without images is written as before. */
 export function buildPromptCommand(

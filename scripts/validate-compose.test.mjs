@@ -1,8 +1,8 @@
 // Tests for scripts/validate-compose.mjs's attachment-parser check (C-005 AT4,
-// docs/attachment-parser-design-2026-12-11.md §10.1, I-AP1) and, at the end, its check that the
-// docker socket proxies start on a host without IPv6: each change below is one a check exists to
-// refuse, made to a copy of the checkout's docker-compose.yml; the controls are changes it must let
-// through.
+// docs/attachment-parser-design-2026-12-11.md §10.1, I-AP1) and, at the end, its checks that the
+// docker socket proxies start on a host without IPv6 and that worker-supervisor is given the
+// runtime-image allowlist: each change below is one a check exists to refuse, made to a copy of the
+// checkout's docker-compose.yml; the controls are changes it must let through.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -374,3 +374,23 @@ test('host without IPv6: refused when a proxy network enables IPv6', () => {
     `${NO_IPV6}docker-socket-proxy's network dockerapi enables IPv6`,
   ]);
 });
+
+const IMAGES = 'runtime images: ';
+const ALLOWLIST = '        WORKER_IMAGE_ALLOWLIST: "${WORKER_IMAGE_ALLOWLIST:-}",\n';
+
+test('worker-supervisor is given WORKER_IMAGE_ALLOWLIST from .env', () => {
+  assert.deepEqual(checked(original, IMAGES), [
+    `${IMAGES}worker-supervisor reads WORKER_IMAGE_ALLOWLIST from .env`,
+  ]);
+});
+
+for (const [what, to] of [
+  ['missing', ''],
+  ['fixed in the compose file', '        WORKER_IMAGE_ALLOWLIST: "",\n'],
+]) {
+  test(`refused: WORKER_IMAGE_ALLOWLIST ${what}`, () => {
+    const lines = checked(inService(original, 'worker-supervisor', ALLOWLIST, to), IMAGES);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /must pass WORKER_IMAGE_ALLOWLIST/);
+  });
+}

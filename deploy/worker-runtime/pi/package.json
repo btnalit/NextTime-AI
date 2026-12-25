@@ -3,13 +3,9 @@
   "private": true,
   "description": "Pins the pi CLI and its whole dependency tree for the worker-runtime image (see docs/runbooks/pi-upgrade.md §3). The version must equal pi.version (scripts/check-pi-version-consistency.sh).",
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.1.0"
+    "@earendil-works/pi-coding-agent": "1.11.0"
   },
   "overrides": {
-    "undici": "^8.12.2",
-    "minimatch": "^11.0.8",
-    "ws": "^8.23.0",
-    "cross-spawn": "^7.1.0",
     "semver": "^7.8.6"
   }
 }

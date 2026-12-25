@@ -22,7 +22,9 @@ import { type ProviderLimits, modelLimitsInEffect } from './model-limits.js';
  * `docs/models.md` and `dist/core/model-config.js` (`ModelDefinitionSchema`) and
  * `provider-composer.js` (`input: definition.input ?? ["text"]`). Leaving `promptCache` unset also
  * keeps 0.86's prompt-cache warming inert for platform models (`modelFromJson` copies it only from
- * the definition; no lifetime -> no warm requests):
+ * the definition; no lifetime -> no warm requests). Re-verified for the pi 1.11.0 upgrade
+ * (docs/runbooks/pi-upgrade.md §2.7): every new field is optional, and pi's settings in the image
+ * turn warming off as well:
  *
  *   - Shape (`packages/coding-agent/src/core/model-config.ts` `ProviderConfigSchema`/
  *     `ModelDefinitionSchema`/`ModelsConfigSchema`): `{ providers: { <id>: { baseUrl?, apiKey?,

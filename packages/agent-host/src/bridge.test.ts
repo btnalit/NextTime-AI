@@ -19,7 +19,14 @@ describe('translatePiEvent — message_update', () => {
   it('translates a text_delta into textDelta', () => {
     const result = translatePiEvent({
       type: 'message_update',
-      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: {} },
+      usage: {
+        input: 1,
+        output: 1,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 2,
+        cost: { total: 0, totalFromProvider: false },
+      },
       assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Hello' },
     });
     expect(result).toEqual({ kind: 'event', fields: { type: 'textDelta', delta: 'Hello' } });
@@ -231,7 +238,12 @@ describe('translatePiEvent — message_end', () => {
       {
         role: 'system',
         content: '',
-        sections: { preamble: 'You are the entry agent.\n', cwd: '<cwd>\n/workspace\n</cwd>' },
+        sections: {
+          preamble: 'You are the entry agent.\n',
+          // pi 1.9.1 names the model as well.
+          model: '<model>\nYou are powered by the model model-a (provider: platform).\n</model>',
+          cwd: '<cwd>\n/workspace\n</cwd>',
+        },
         timestamp: 1790440399742,
         toolsAdded: [
           {

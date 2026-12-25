@@ -108,6 +108,26 @@ try {
     }
   }
   console.log("worker-runtime self-check: pi's grep tool searches a binary file line by line");
+
+  // With lines around the match, a file with a NUL byte shows the same lines as any other; and a match
+  // in a file whose name is not UTF-8 is reported.
+  const around = join(root, 'around');
+  await mkdir(around);
+  await writeFile(join(around, 'nul.txt'), `one\n\0two\nbefore\n${NEEDLE_TEXT}\nafter\n`);
+  await writeFile(
+    Buffer.concat([Buffer.from(join(around, 'name-')), Buffer.from([0xe9]), Buffer.from('.log')]),
+    `${NEEDLE_TEXT}\n`,
+  );
+  const text = await answer('grep', around, { context: 1 });
+  if (
+    !/before.*\n.*nexttime-runtime-selfcheck.*\n.*after/.test(text) ||
+    !/name-.*\.log/.test(text)
+  ) {
+    throw new Error(`pi's grep tool left out a match or the lines around it; it answered: ${text}`);
+  }
+  console.log(
+    "worker-runtime self-check: pi's grep tool shows every match with the lines around it",
+  );
 } catch (error) {
   failure = error instanceof Error ? error.message : String(error);
 } finally {

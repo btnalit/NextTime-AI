@@ -6,7 +6,7 @@
 # `NEXTTIME_MODE` (entry/admin/worker/interactive) is read by @nexttime/platform-extension itself;
 # here it only picks which checks run (below) — this script's job is to prepare pi's directories
 # and exec pi with an explicit whitelist of everything it loads, with the flags verified against
-# pi 0.84.4's own CLI and re-verified on 0.87.1, 0.99.2 and 1.1.0 (see Dockerfile header for the
+# pi 0.84.4's own CLI and re-verified on 0.87.1, 0.99.2, 1.1.0 and 1.11.0 (see Dockerfile header for the
 # exact source files/lines cited).
 #
 # Whitelist start (STATUS leftover 422, docs/runbooks/pi-upgrade.md §2.6; maintainer 2026-10-23:
@@ -20,7 +20,7 @@
 #     mount), written / linked into a fresh agent directory under `/tmp` at every start. The settings
 #     are the image's plus where each model of models.json compacts a conversation (legacy 1193,
 #     the platform extension's `src/pi-settings.ts`).
-# Everything else is switched off (pi 1.1.0 `dist/cli/args.js`, `dist/core/resource-loader.js`):
+# Everything else is switched off (pi 1.11.0 `dist/cli/args.js`, `dist/core/resource-loader.js`):
 #   --no-context-files            AGENTS.md / CLAUDE.md from the agent dir, cwd and every parent.
 #   --no-extensions               extension discovery, settings/package extensions, and pi's
 #                                  built-in extensions (llama.cpp, codemode, tool-search, mcp —
@@ -43,7 +43,7 @@
 # outlives the conversation it was made in.
 #
 # Flags, verified against pi 0.84.4 (packages/coding-agent/src/cli/args.ts) and unchanged in
-# 0.87.1, 0.99.2 and 1.1.0 (`dist/cli/args.js`, `pi --help`):
+# 0.87.1, 0.99.2, 1.1.0 and 1.11.0 (`dist/cli/args.js`, `pi --help`):
 #   --mode rpc                    JSON-RPC over stdio (agent-host's later half attaches to this).
 #                                  0.87.1 exits non-zero on a missing/invalid --mode value
 #                                  instead of silently falling back; `rpc` is valid.
@@ -52,7 +52,7 @@
 #                                  entry/worker/interactive inside it — @nexttime/platform-
 #                                  extension's src/index.ts).
 #   --system-prompt <path>        NOT a `--system-prompt-file` flag (no such flag exists in
-#                                  0.84.4 through 1.1.0) — `resource-loader.ts` `resolvePromptInput`
+#                                  0.84.4 through 1.11.0) — `resource-loader.ts` `resolvePromptInput`
 #                                  reads this value as a *file's contents* whenever the path
 #                                  exists, so passing a path here does the same thing a `-file`
 #                                  flag would.
@@ -61,7 +61,7 @@
 # edit / write / grep / find / ls. pi's own default active set is only read / bash / edit / write
 # (`core/sdk.js` `defaultActiveToolNames`; 0.99.2: `core/settings-manager.js` `DEFAULT_TOOL_NAMES`);
 # the wider set is `defaultTools` in pi's global settings (`pi-settings.json`, next to this file) — a
-# plain-name list, which still replaces the default set on 1.1.0 (the `+name`/`-name` modifiers are
+# plain-name list, which still replaces the default set on 1.11.0 (the `+name`/`-name` modifiers are
 # not used).
 # 0.99's built-in `codemode`/`tool_search` tools are `defaultActive: false` and not listed, so they
 # stay off (docs/runbooks/pi-upgrade.md §2.4). NOT via `--tools`: that option is an allowlist over *every* tool,
