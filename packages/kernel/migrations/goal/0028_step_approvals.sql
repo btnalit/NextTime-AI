@@ -44,8 +44,9 @@
 -- goal that reaches an approval step, or waits on one, pauses for its requester there; what it asked
 -- stays pending, and may be cancelled or revised away (the request is then withdrawn by the trigger).
 -- One still pending past its time expires with the first advance after the upgrade. To remove the
--- schema as well, with the kernel stopped and only while no plan holds such a step: `drop table
--- step_approvals`, drop the triggers and functions this file creates, restore
+-- schema as well, with the kernel stopped and only while no plan holds such a step: undo task/0023
+-- first (its trigger reads `step_runs.kind`, and without the column refuses every Task of a goal's
+-- step), then `drop table step_approvals`, drop the triggers and functions this file creates, restore
 -- `step_runs_waiting_reason_values` as in goal/0006 and `step_runs_failure_category_check` as in
 -- goal/0001, `alter table step_runs drop column kind`, then `delete from schema_migrations where
 -- module = 'goal' and version = 28`; that loses who approved what (the `step_approval.*` audit
