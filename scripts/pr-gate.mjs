@@ -48,8 +48,9 @@ const NOTES = ['升级须知', '这一版是什么', '已知问题', '回滚'];
 const HANDOFF = /合入后.*写入的状态/;
 const VERDICT = /<!--\s*review-verdict\s+seat=([\w-]+)\s+head=([0-9a-f]{7,40})\s+verdict=(pass|block)(?:\s+ref=([\w.-]+))?\s*-->/g;
 
-// A fenced block, or a code span, which does not go past a blank line.
-const CODE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[^]*?^[ \t]*\1|(?<!`)(`+)(?!`)(?:(?!\n\s*\n)[^])*?(?<!`)\2(?!`)/gm;
+// A fenced block, or a code span, which does not go past a blank line or over a line that starts
+// with an HTML comment (GitHub takes such a line as the comment, whatever backticks are around it).
+const CODE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[^]*?^[ \t]*\1|(?<!`)(`+)(?!`)(?:(?!\n\s*(?:\n|<!--))[^])*?(?<!`)\2(?!`)/gm;
 
 // Who may write a verdict line: GitHub's author_association of the comment or review.
 const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];

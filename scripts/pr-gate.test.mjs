@@ -162,6 +162,7 @@ test('mergeChecks: a verdict line nobody can read is not passed over', () => {
     assert.equal(reviews(verdict('kernel'), own(`${quoted}\n${block.body}`)).ok, false, quoted);
   }
   assert.equal(reviews(verdict('kernel'), own(`多一个 \` 号\n\n${block.body}\n\n还有一个 \` 号`)).ok, false);
+  assert.equal(reviews(verdict('kernel'), own(`多一个 \` 号\n${block.body.split('\n')[1]}\n还有一个 \` 号`)).ok, false);
   assert.equal(reviews(verdict('kernel'), own(form)).ok, false);
   // A verdict that can be read counts in code too, as latestVerdicts reads it.
   assert.equal(reviews(block, own(`\`${line('kernel', HEAD).split('\n')[1]}\``)).ok, true);
