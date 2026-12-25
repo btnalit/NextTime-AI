@@ -34,6 +34,10 @@ test('an opening is written, not sent; the next message waits for the Turn; 停�
   await box.press('Enter');
   await expect(chatWithTurn(page, 'running')).toBeVisible();
   await expect(page.getByTestId('chat-header-status')).toHaveText('正在回复');
+  // The list hears of the Turn and of the title the message gave the chat.
+  const row = page.locator('[data-testid="chat-row"][aria-current="true"]');
+  await expect(row).toContainText('正在回复');
+  await expect(row).toContainText(FAKE_SLOW_MARKER);
   await expect(page.getByRole('button', { name: '发送' })).toHaveCount(0);
   await box.fill('写着下一条');
   await box.press('Enter');
@@ -46,6 +50,7 @@ test('an opening is written, not sent; the next message waits for the Turn; 停�
   await expect(box).toHaveValue('写着下一条');
   await expect(page.getByRole('button', { name: '发送' })).toBeEnabled();
   await expect(page.getByTestId('chat-header-status')).toBeEmpty();
+  await expect(row).not.toContainText('正在回复');
 });
 
 test('on a phone the title and the menu are in the top bar, and the box is one row', async ({

@@ -35,6 +35,9 @@ export interface ChatListPaneProps {
    *  rendered alongside an open conversation (console redesign P3-2, V3): the same pane is shared
    *  by `ChatListPage` (no chat open, `selectedChatId` omitted) and `ChatPage` (a chat open). */
   readonly selectedChatId?: string | null;
+  /** What the open chat's own page knows of it (its Turn's state, its title): the list is read
+   *  again when this changes. */
+  readonly selectedChatRevision?: string;
   readonly onSelectChat: (chatId: string) => void;
   /** S11 AA4c-3: a platform administrator in a trial workspace — the pane offers 新管理员对话, and
    *  `#/work/chats?open=admin_agent` (the 管理员智能体 page's 打开管理员对话) opens their latest
@@ -73,6 +76,7 @@ const OPEN_TURN_REFRESH_MS = 5_000;
 export function ChatListPane({
   client,
   selectedChatId,
+  selectedChatRevision,
   onSelectChat,
   adminAgent = false,
   onCollapse,
@@ -109,23 +113,31 @@ export function ChatListPane({
   // until no Chat here has either. A read that fails leaves the list as it is.
   const hasOpenTurn = split.active.some((chat) => chat.hasRunningTurn || chat.hasQueuedTurn);
   const { mutate } = chats;
+  const latestRead = useRef(0);
+  const readAgain = useCallback((): void => {
+    latestRead.current += 1;
+    const read = latestRead.current;
+    load().then(
+      (list) => {
+        if (read === latestRead.current) mutate(() => list);
+      },
+      () => {},
+    );
+  }, [load, mutate]);
   useEffect(() => {
     if (!hasOpenTurn) return;
-    let current = true;
     const timer = setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      load().then(
-        (list) => {
-          if (current) mutate(() => list);
-        },
-        () => {},
-      );
+      if (document.visibilityState === 'visible') readAgain();
     }, OPEN_TURN_REFRESH_MS);
-    return () => {
-      current = false;
-      clearInterval(timer);
-    };
-  }, [hasOpenTurn, load, mutate]);
+    return () => clearInterval(timer);
+  }, [hasOpenTurn, readAgain]);
+  // The open Chat's page hears at once that a Turn began or ended there, or that it got its title.
+  const readRevision = useRef(selectedChatRevision);
+  useEffect(() => {
+    if (readRevision.current === selectedChatRevision) return;
+    readRevision.current = selectedChatRevision;
+    readAgain();
+  }, [selectedChatRevision, readAgain]);
   const byFilter = filter === 'active' ? split.active : split.archived;
   const query = search.trim().toLowerCase();
   const visible = useMemo(
@@ -167,6 +179,8 @@ export function ChatListPane({
 
   const onChanged = useCallback(
     (chat: ChatSummary): void => {
+      // A read begun before this change would put the row back as it was.
+      latestRead.current += 1;
       chats.mutate((list) => spliceChat(list, chat));
       setRenamingId((current) => (current === chat.id ? null : current));
     },

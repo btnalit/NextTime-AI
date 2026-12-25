@@ -278,6 +278,7 @@ export function ChatPage({
         <ChatListPane
           client={client}
           selectedChatId={chatId}
+          selectedChatRevision={`${chatId} ${turn.status} ${chat?.title ?? ''}`}
           onSelectChat={onSelectChat}
           adminAgent={adminAgent}
           {...(singlePane ? {} : { onCollapse: () => collapseList(true) })}

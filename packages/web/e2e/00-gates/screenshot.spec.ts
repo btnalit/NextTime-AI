@@ -94,6 +94,11 @@ test.describe('S8 W1-B screenshot gate', () => {
       timeout: 15_000,
     });
 
+    // The list beside it is read again for the title the message gave the chat and the Turn's end.
+    const openRow = page.locator('[data-testid="chat-row"][aria-current="true"]');
+    await expect(openRow).toContainText(CHAT_FIXTURE_PROMPT.slice(0, 20));
+    await expect(openRow).not.toContainText('正在回复');
+
     // The fake runtime's echoed reply embeds a random `turn_id` (chat.spec.ts's own doc comment) as
     // bubble text in a proportional font: its width, and near a wrap the bubble's height, change
     // from run to run, which a mask does not hide (legacy 1137). It is written over with a fixed id
