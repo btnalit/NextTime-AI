@@ -187,7 +187,7 @@ export function Composer({
                 key="send"
                 type="submit"
                 variant="primary"
-                className="composer-send"
+                className="composer-send p-0"
                 aria-label={t('发送', 'Send')}
                 title={
                   fileDraft.waiting

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useChatChangeListener } from '../../hooks/useChatUpdates.js';
+import { byData, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import { useResource } from '../../hooks/useResource.js';
 import { type ChatSummary, chatTitle, isArchived, spliceChat } from '../../lib/chat-lifecycle.js';
 import {
@@ -94,6 +95,8 @@ export function ChatListPane({
   const [createError, setCreateError] = useState<unknown | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ChatSummary | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
 
   const all = chats.state.status === 'ready' ? chats.state.data : undefined;
   const split = useMemo(() => {
@@ -169,18 +172,34 @@ export function ChatListPane({
     },
     [chats.mutate],
   );
+  // The rename form takes itself off the screen: focus goes back to the button that opened it.
+  function endRename(chat: ChatSummary): void {
+    setRenamingId(null);
+    focusAfterRender(() =>
+      byData(listRef.current, '[data-chat-id]', 'chatId', chat.id)?.querySelector<HTMLElement>(
+        '[data-testid="chat-row-rename"]',
+      ),
+    );
+  }
   // 遗留 57: an archive Undo toast fired from elsewhere reaches every currently-mounted listener —
   // see `hooks/useChatUpdates.tsx`'s own doc comment.
   useChatChangeListener(onChanged);
   const { restore, restoringId } = useRestoreChat(client, onChanged);
 
   return (
-    <aside className="chat-list-pane" id={CHAT_LIST_PANE_ID} data-testid="chat-list-pane">
+    <aside
+      className="chat-list-pane"
+      id={CHAT_LIST_PANE_ID}
+      aria-labelledby={`${groupId}-title`}
+      data-testid="chat-list-pane"
+    >
       <header className="chat-list-pane-header">
         <div className="chat-list-pane-title-row">
           {/* Legacy 668: beside an open chat the page's one h1 is that chat's title
               (`ChatHeader`); the list is a section of it. */}
-          <ListTitle className="chat-list-pane-title">{t('对话', 'Chats')}</ListTitle>
+          <ListTitle className="chat-list-pane-title" id={`${groupId}-title`}>
+            {t('对话', 'Chats')}
+          </ListTitle>
           {onCollapse !== undefined ? (
             <TooltipProvider>
               <Tooltip>
@@ -294,7 +313,7 @@ export function ChatListPane({
             {chats.state.refreshError ? (
               <ErrorBanner error={chats.state.refreshError} onRetry={() => void chats.reload()} />
             ) : null}
-            <div className="chat-groups" data-testid="chats-list">
+            <div className="chat-groups" ref={listRef} data-testid="chats-list">
               {groupChatsByDay(visible).map((group) => (
                 <section key={group.day} className="chat-group">
                   <p className="chat-group-name" id={`${groupId}-${group.day}`}>
@@ -310,6 +329,7 @@ export function ChatListPane({
                           key={chat.id}
                           className={`chat-row-item${selected ? ' chat-row-item-selected' : ''}`}
                           data-testid="chat-row"
+                          data-chat-id={chat.id}
                           aria-current={selected ? 'true' : undefined}
                           // Same interactive-<li> pattern `components/ui/DataList.tsx`'s `DataRow` uses
                           // (there via a ternary that happens to dodge biome's static check; every row
@@ -338,8 +358,11 @@ export function ChatListPane({
                             <ChatRenameForm
                               client={client}
                               chat={chat}
-                              onSaved={onChanged}
-                              onCancel={() => setRenamingId(null)}
+                              onSaved={(updated) => {
+                                onChanged(updated);
+                                endRename(updated);
+                              }}
+                              onCancel={() => endRename(chat)}
                             />
                           ) : (
                             <>

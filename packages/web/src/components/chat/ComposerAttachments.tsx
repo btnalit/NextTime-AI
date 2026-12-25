@@ -117,7 +117,7 @@ export interface DraftFilesProps {
 /**
  * components/chat/ComposerAttachments `DraftFiles` (C-005): the files the message being written
  * carries, above the box — each with its state and 「不带上」 — and what still holds the send. A
- * ready image (AT3) is drawn small in place of the clip, so the person sees which picture goes;
+ * ready image (AT3) is drawn small in place of the file mark, so the person sees which picture goes;
  * the box holds only the reader's own files, so it is drawn wherever its download is a link.
  */
 export function DraftFiles({ draft, textEmpty, transport }: DraftFilesProps) {
@@ -180,7 +180,7 @@ function DraftFileChip({
       {thumbnail !== null ? (
         <AttachmentThumbnail attachment={thumbnail.attachment} url={thumbnail.url} size="draft" />
       ) : (
-        <Icon name="paperclip" size="s" />
+        <Icon name="document" size="s" />
       )}
       <span className="composer-file-name" title={view.filename}>
         {view.filename}

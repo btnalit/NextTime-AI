@@ -1330,18 +1330,12 @@
 .composer-controls .composer-send {
   flex-shrink: 0;
   width: 32px;
-  height: 32px;
-  min-height: 0;
-  padding: 0;
-  border-radius: 9px;
+  min-height: 32px;
 }
 
 .composer-controls .composer-stop {
   flex-shrink: 0;
-  height: 32px;
-  min-height: 0;
-  padding: 0 var(--space-3);
-  border-radius: 9px;
+  min-height: 32px;
 }
 
 .composer-stop-square {
@@ -1439,7 +1433,7 @@
 
   .composer-controls :is(button, .chat-model-choice) {
     min-width: 40px;
-    height: 40px;
+    min-height: 40px;
   }
 
   .composer-controls .composer-send {

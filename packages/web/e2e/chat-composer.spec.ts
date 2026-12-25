@@ -71,8 +71,9 @@ test('on a phone the title and the menu are in the top bar, and the box is one r
 
   await bar.getByRole('button', { name: '更多操作' }).click();
   await page.getByRole('menuitem', { name: '改名' }).click();
-  await page.getByTestId('chat-rename-input').fill('手机上改的名字');
-  await page.getByTestId('chat-rename-input').press('Enter');
+  const title = page.getByRole('textbox', { name: '对话标题' });
+  await title.fill('手机上改的名字');
+  await title.press('Enter');
   await expect(bar.getByTestId('chat-title')).toHaveText('手机上改的名字');
   await bar.getByRole('button', { name: '返回对话列表' }).click();
   await expect(page.getByRole('searchbox', { name: '搜索对话' })).toBeVisible();

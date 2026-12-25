@@ -437,6 +437,7 @@ describe('ChatListPage rename (W1)', () => {
       params: { chatId: 'c-ops', title: 'Ops chat — web-1' },
     });
     expect(screen.queryByTestId('chat-rename-form')).toBeNull();
+    expect(document.activeElement).toBe(within(opsRow).getByTestId('chat-row-rename'));
     // Typing in the editor never opened the chat.
     expect(onSelectChat).not.toHaveBeenCalled();
   });
@@ -454,6 +455,7 @@ describe('ChatListPage rename (W1)', () => {
     expect(client.calls.some((call) => call.name === 'rename_chat')).toBe(false);
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByTestId('chat-rename-form')).toBeNull();
+    expect(document.activeElement).toBe(within(opsRow).getByTestId('chat-row-rename'));
     expect(rowTitles()).toEqual(['新对话', 'Ops chat']);
   });
 
