@@ -1,34 +1,127 @@
-import { OUTPUT_MAX_CHARS, type WorkerPlanStep } from '@nexttime/shared';
+import {
+  OUTPUT_MAX_CHARS,
+  type StepBinding,
+  type StepRunStatus,
+  type WorkerPlanStep,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { assembleStepInput, planBindingHints } from './bindings.js';
 import { planAsRead } from './plan.js';
 import type { StepRunRow } from './types.js';
 
+/**
+ * Unit tests of the check a step's input goes through (S11 GO5d-1) and what a paused run says of it
+ * (legacy 1216), over outputs held here. `goal-output-contract.integration.test.ts` has the rest,
+ * on real Postgres.
+ */
+
+const { outputs, readStepAttemptOutput } = vi.hoisted(() => {
+  const outputs = new Map<string, unknown>();
+  return {
+    /** By StepRun and attempt: `sr-scan#1`. */
+    outputs,
+    readStepAttemptOutput: vi.fn(
+      async (_client: unknown, _workspaceId: string, stepRunId: string, attempt: number) => {
+        const key = `${stepRunId}#${attempt}`;
+        return outputs.has(key) ? { found: true, output: outputs.get(key) } : { found: false };
+      },
+    ),
+  };
+});
+vi.mock('../task/index.js', () => ({ readStepAttemptOutput }));
+
+beforeEach(() => {
+  outputs.clear();
+  readStepAttemptOutput.mockClear();
+});
+
 /** Synthetic — `.gitleaks.toml` allows fixtures spelled out from the alphabet. */
 const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+const client = {} as PoolClient;
 const worker = { definitionId: '6f9619ff-8b86-4d01-b42d-00cf4fc964ff', version: 1 };
-const scanned = [
-  { id: 'sr-scan', stepKey: 'scan', status: 'succeeded', attemptCount: 1 },
-] as unknown as readonly StepRunRow[];
 
-const applyStep = (path: string, to = 'note'): WorkerPlanStep => ({
+const run = (id: string, stepKey: string, attemptCount = 1, status: StepRunStatus = 'succeeded') =>
+  ({ id, stepKey, status, attemptCount }) as StepRunRow;
+const scanned = [run('sr-scan', 'scan')];
+
+const applyStep = (...bindings: StepBinding[]): WorkerPlanStep => ({
   key: 'apply',
   worker,
   dependsOn: ['scan'],
-  bindings: [{ to, from: 'scan', path }],
+  input: { mode: 'dry' },
+  bindings,
 });
+const taking = (path: string, to = 'note') => applyStep({ to, from: 'scan', path });
+
+const assembled = (step: WorkerPlanStep, steps: readonly StepRunRow[] = scanned) =>
+  assembleStepInput(client, 'ws', step, steps);
+const unavailable = async (step: WorkerPlanStep, steps: readonly StepRunRow[] = scanned) =>
+  (await planBindingHints(client, 'ws', [step], steps)).hints.flatMap(
+    (hint) => hint.unavailableBindings ?? [],
+  );
 
 /** What `step` starts with, and what a read of the paused goal says, once scan reported `output`. */
 async function judged(output: unknown, step: WorkerPlanStep) {
-  const client = {
-    query: async () => ({ rows: [{ status: 'completed', output, has_output: true }] }),
-  } as unknown as PoolClient;
+  outputs.set('sr-scan#1', output);
   return {
-    input: await assembleStepInput(client, 'ws', step, scanned),
+    input: await assembled(step),
     hints: (await planBindingHints(client, 'ws', [step], scanned)).hints,
   };
 }
+
+describe('where a value comes from', () => {
+  it('the step it names: that step’s live StepRun, its accepted attempt — each output read once', async () => {
+    outputs.set('sr-old#1', { host: 'superseded' });
+    outputs.set('sr-scan#1', { host: 'first-attempt' });
+    outputs.set('sr-scan#2', { host: 'h1', port: 22 });
+    outputs.set('sr-probe#1', { host: 'h2' });
+    const steps = [
+      run('sr-old', 'scan', 1, 'superseded'),
+      run('sr-scan', 'scan', 2),
+      run('sr-probe', 'probe'),
+    ];
+    const step = applyStep(
+      { to: 'from.scan', from: 'scan', path: 'host' },
+      { to: 'from.probe', from: 'probe', path: 'host' },
+      { to: 'port', from: 'scan', path: 'port' },
+    );
+    expect(await assembled(step, steps)).toEqual({
+      kind: 'ready',
+      input: { mode: 'dry', from: { scan: 'h1', probe: 'h2' }, port: 22 },
+    });
+    expect(readStepAttemptOutput).toHaveBeenCalledTimes(2);
+    expect(await unavailable(step, steps)).toEqual([]);
+  });
+
+  it('a step skipped, and one that reported nothing, stop the attempt and are said; one not ended yet stops it and is not', async () => {
+    const steps = [
+      run('sr-scan', 'scan', 0, 'skipped'),
+      run('sr-probe', 'probe'),
+      run('sr-look', 'look', 1, 'running'),
+    ];
+    const from = (key: string) => ({ to: key, from: key, path: 'host' });
+    for (const [key, detail] of [
+      ['scan', 'step scan was skipped, so there is no output'],
+      ['probe', 'attempt 1 of step probe reported no output'],
+      ['look', 'step look has not succeeded, so there is no output'],
+    ] as const) {
+      expect(await assembled(applyStep(from(key)), steps), key).toEqual({
+        kind: 'blocked',
+        detail: expect.stringContaining(detail),
+      });
+    }
+    expect(await unavailable(applyStep(from('scan'), from('probe'), from('look')), steps)).toEqual([
+      { reason: 'source_skipped', ...from('scan') },
+      { reason: 'no_output', ...from('probe') },
+    ]);
+  });
+
+  it('a value redacted in part that also looks like a credential where it would sit is said as redacted', async () => {
+    outputs.set('sr-scan#1', { db: { note: '[redacted]', word: 'plain-word-1' } });
+    expect((await unavailable(taking('db', 'password')))[0]?.reason).toBe('credential_redacted');
+  });
+});
 
 const outputWith = (password: string, pin: number) => ({
   db: { host: 'h1', password },
@@ -53,7 +146,7 @@ describe('a binding and the values a read of the output hides', () => {
       "{ok: ends_with(db.password, '1')}",
       "db.password == 'plain-word-1' && host || 'none'",
     ]) {
-      const step = applyStep(path);
+      const step = taking(path);
       const one = await judged(outputWith('plain-word-1', 4711), step);
       expect(one.input.kind, path).toBe('blocked');
       expect(one.hints[0]?.unavailableBindings?.[0]?.reason, path).toBe('credential_field');
@@ -71,51 +164,42 @@ describe('a binding and the values a read of the output hides', () => {
       ['db.* | [0]', 'h1'],
       ['keys(db)', ['host', 'password']],
     ] as const) {
-      const { input, hints } = await judged(outputWith('plain-word-1', 4711), applyStep(path));
-      expect(input, path).toEqual({ kind: 'ready', input: { note: value } });
+      const { input, hints } = await judged(outputWith('plain-word-1', 4711), taking(path));
+      expect(input, path).toEqual({ kind: 'ready', input: { mode: 'dry', note: value } });
       expect(hints, path).toEqual([]);
     }
   });
 
   it('judges each binding of a step by itself', async () => {
     const paths = ["starts_with(db.password, 'p')", "users[?state=='up'].name"];
-    const step: WorkerPlanStep = {
-      ...applyStep('note'),
-      bindings: paths.map((path, i) => ({ to: `field${i}`, from: 'scan', path })),
-    };
+    const step = applyStep(...paths.map((path, i) => ({ to: `field${i}`, from: 'scan', path })));
     const { hints } = await judged(outputWith('plain-word-1', 4711), step);
     expect(hints[0]?.unavailableBindings?.map((binding) => binding.path)).toEqual([paths[0]]);
   });
 
   it('refuses a value longer than a step takes, and says nothing of the length of one a read hides', async () => {
     const text = 'the disk is full '.repeat(OUTPUT_MAX_CHARS / 20);
-    const many = await judged({ text }, applyStep('[text, text, text, text, text, text]'));
+    const many = await judged({ text }, taking('[text, text, text, text, text, text]'));
     expect(many.input).toEqual({
       kind: 'blocked',
       detail: expect.stringContaining('selects more of the output of step scan than a step takes'),
     });
     expect(many.hints[0]?.unavailableBindings?.[0]?.reason).toBe('value_too_long');
-    expect((await judged({ text }, applyStep('[text, text]'))).input.kind).toBe('ready');
+    expect((await judged({ text }, taking('[text, text]'))).input.kind).toBe('ready');
 
-    const copies = applyStep(`db.password | [${Array(60).fill('@').join(', ')}]`);
+    const copies = taking(`db.password | [${Array(60).fill('@').join(', ')}]`);
     const short = await judged(outputWith('plain-word-1', 4711), copies);
     expect(short.hints[0]?.unavailableBindings?.[0]?.reason).toBe('credential_field');
     expect(await judged(outputWith('plain word '.repeat(300), 4711), copies)).toEqual(short);
   });
 
   it('one read judges so much and no more: the steps the run tried to start first, and it says which it left', async () => {
-    const output = { hosts: Array.from({ length: 2_000 }, (_, i) => `host-${i}`) };
-    const client = {
-      query: async () => ({ rows: [{ status: 'completed', output, has_output: true }] }),
-    } as unknown as PoolClient;
+    outputs.set('sr-scan#1', { hosts: Array.from({ length: 2_000 }, (_, i) => `host-${i}`) });
     const checked = Array.from({ length: 20 }, (_, i) => ({
-      ...applyStep(i % 5 === 4 ? 'missing' : 'hosts'),
+      ...taking(i % 5 === 4 ? 'missing' : 'hosts'),
       key: `s${i}`,
     }));
-    const runs = [
-      ...scanned,
-      { id: 'sr-19', stepKey: 's19', status: 'ready', attemptCount: 0 },
-    ] as unknown as readonly StepRunRow[];
+    const runs = [...scanned, run('sr-19', 's19', 0, 'ready')];
     const { hints, notJudged } = await planBindingHints(client, 'ws', checked, runs);
     // In the plan's order, whichever was judged first.
     expect(hints.map((hint) => hint.stepKey)).toEqual(['s4', 's9', 's19']);
@@ -129,7 +213,7 @@ describe('a binding and the values a read of the output hides', () => {
 it('legacy 1216: a hint hides in a binding what a read of the plan hides', async () => {
   const path = `items[?key=='sk-ant-${FAKE}'].id | [0]`;
   const to = `sk-ant-${FAKE}`;
-  const step = applyStep(path, to);
+  const step = taking(path, to);
   const { hints } = await judged({ items: [] }, step);
   const [shown] = planAsRead({ steps: [step] }).steps;
   const binding = shown && 'bindings' in shown ? shown.bindings?.[0] : undefined;

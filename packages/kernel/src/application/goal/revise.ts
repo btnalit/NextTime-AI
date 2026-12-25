@@ -4,6 +4,7 @@ import {
   MAX_REVISION_REASON_CHARS,
   StepRemovalsSchema,
   type StepRunStatus,
+  isWorkerPlanStep,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../../governance/approval/index.js';
 import { refuseCredentialText, refuseRedactedText } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { planBindingHints } from './bindings.js';
 import { planContractHints } from './contract-hints.js';
 import { moveStepRun } from './moves.js';
 import {
@@ -535,6 +537,13 @@ export async function adoptRevision(
   // S11 GO13: and what its steps still to start leave out of, or do not meet in, their Workers'
   // contracts (`contract-hints.ts`) — advice; they start as the plan says.
   const contract = await planContractHints(client, workspaceId, toStart);
+  // Legacy 1216: and what they take from a step the revision kept that has ended (`bindings.ts`).
+  const bindings = await planBindingHints(
+    client,
+    workspaceId,
+    toStart.steps.filter(isWorkerPlanStep),
+    await listStepRuns(client, workspaceId, goal.id),
+  );
   // Legacy 1074 (site 16): the gates are asked by the caller, once the run's row and its steps
   // are released with the commit (`accountHints`).
   const authority = await checkPlanAuthority(client, workspaceId, goal.onBehalfOf, toStart, {
@@ -547,7 +556,7 @@ export async function adoptRevision(
     createdStepRunIds: created,
     withdrawnActionRequestIds: withdrawn,
     releasedActionRequestIds: released,
-    hints: [...reported, ...contract, ...authority.hints],
+    hints: [...reported, ...contract, ...bindings.hints, ...authority.hints],
     accountHints: authority.accountHints,
   };
 }

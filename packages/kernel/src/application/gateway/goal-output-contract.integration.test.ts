@@ -636,18 +636,13 @@ describe.runIf(DATABASE_URL !== undefined)(
       const requester = await newPrincipal('member');
       const apply = { key: 'apply', dependsOn: ['scan'] };
       const scan = { key: 'scan', outputSchema: OPEN_SCHEMA };
-      const goalRunId = await startGoal(requester, [
-        scan,
-        {
-          ...apply,
-          bindings: [
-            { to: 'note', from: 'scan', path: 'word' },
-            { to: 'host', from: 'scan', path: 'hosts[0]' },
-            { to: 'secret', from: 'scan', path: 'db.password' },
-            { to: 'zone', from: 'scan', path: 'zone' },
-          ],
-        },
-      ]);
+      const bindings = [
+        { to: 'note', from: 'scan', path: 'word' },
+        { to: 'host', from: 'scan', path: 'hosts[0]' },
+        { to: 'secret', from: 'scan', path: 'db.password' },
+        { to: 'zone', from: 'scan', path: 'zone' },
+      ];
+      const goalRunId = await startGoal(requester, [scan, { ...apply, bindings }]);
       expect((await bindingHints(goalRunId, requester)).hints).toEqual([]);
       // Paused before the first step ended: nothing is known of its output yet.
       await dispatchCapability({ pool }, human(requester), 'pause_goal', { goalRunId });
@@ -678,17 +673,26 @@ describe.runIf(DATABASE_URL !== undefined)(
       await advanceOnce(goalRunId, requester);
       expect((await bindingHints(goalRunId, requester)).hints).toHaveLength(1);
 
-      await dispatchCapability({ pool }, human(requester), 'revise_goal', {
-        goalRunId,
-        basedOnRevision: 1,
-        plan: {
-          steps: [
-            { worker, ...scan },
-            { worker, ...apply, bindings: [{ to: 'host', from: 'scan', path: 'hosts[0]' }] },
-          ],
-        },
-        reason: 'hand on only what carries no credential',
-      });
+      // A revision answers what it leaves without a value, as the read after it does.
+      const revise = async (basedOnRevision: number, change: Record<string, unknown>) => {
+        const answer = (await dispatchCapability({ pool }, human(requester), 'revise_goal', {
+          goalRunId,
+          basedOnRevision,
+          plan: {
+            steps: [
+              { worker, ...scan },
+              { worker, ...apply, ...change },
+            ],
+          },
+          reason: 'hand on only what carries no credential',
+        })) as { hints: { code: string }[] };
+        return answer.hints.filter((hint) => hint.code === 'step_binding_unavailable');
+      };
+      expect(await revise(1, { input: { mode: 'dry' }, bindings })).toEqual(hints);
+      expect((await bindingHints(goalRunId, requester)).hints).toEqual(hints);
+      expect(
+        await revise(2, { bindings: [{ to: 'host', from: 'scan', path: 'hosts[0]' }] }),
+      ).toEqual([]);
       expect(await bindingHints(goalRunId, requester)).toEqual({ hints: [], checked: ['apply'] });
     });
 
