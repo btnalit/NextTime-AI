@@ -28,6 +28,16 @@
 //   V <json>                    print what was compared too, with [{label,text}] added to it: one
 //                               TEXT=<label> <line> each, every known credential masked — for a
 //                               log a person reads to see why a run failed
+//   M stored                    no Docker (scripts/journey-recheck.sh): S records instead of P1, P2, L
+//   S <json>                    one answer of the
+//                               docker gate as the platform kept it when a Worker of the goal read it,
+//                               {operation, payload, truncated}, in the order they were given
+//
+// With `M stored` nothing is read from Docker: the truth is what the gate answered then. It is kept
+// up to 8,000 characters an answer and with credentials masked, so there are three results, not
+// two — RESULT=match|mismatch|unchecked, and one UNCHECKED=<what> for each thing that could not be
+// told. What was cut off is never a match, and a leak is always among the unchecked.
+//
 // Prints CHECK=pass|fail, KINDS=<kind>:<n>,… and one PROBLEM=<kind> <detail> per finding, and exits
 // 0 either way; ERROR=<message> and exit 1 when it could not check. A detail names a container only
 // when Docker has one by that name; a name the report made up is counted, not repeated.
@@ -980,6 +990,135 @@ export function checkJourney(input) {
   return new Checker(input).run();
 }
 
+/** The whole items of a JSON array cut off somewhere (`[{…},{…… [n more characters omitted]`). */
+export function wholeItems(cut) {
+  const items = [];
+  let depth = 0;
+  let from = -1;
+  let quoted = false;
+  for (let i = 0; i < cut.length; i += 1) {
+    const ch = cut[i];
+    if (quoted) {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') quoted = false;
+    } else if (ch === '"') quoted = true;
+    else if (ch === '{') {
+      if (depth === 0) from = i;
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) items.push(JSON.parse(cut.slice(from, i + 1)));
+    }
+  }
+  return items;
+}
+
+/**
+ * A goal held to the gate's stored answers (`S` records) — see the header. `mismatches` are the
+ * problems those answers prove; `unchecked` says what they could not tell.
+ */
+export function checkStored(input) {
+  const unchecked = ['credentials: the platform masks them before it stores anything'];
+  const lists = input.stored
+    .filter((s) => s.operation === 'containers.list')
+    .map((s) => (Array.isArray(s.payload) ? s : { ...s, payload: wholeItems(String(s.payload)) }))
+    .filter((s) => s.payload.length > 0);
+  if (lists.length === 0) {
+    unchecked.push('everything: the goal has no stored container list');
+    return { result: 'unchecked', covered: 'nothing', mismatches: [], unchecked };
+  }
+  const listCut = lists.some((s) => s.truncated);
+  const snapshot = (list) =>
+    list.payload.map((c) => ({ ...c, project: c.project ?? '', service: c.service ?? '' }));
+  const before = snapshot(lists[0]);
+  const after = snapshot(lists.at(-1));
+  const known = mergeSnapshots(before, after);
+  if (listCut)
+    unchecked.push(`containers past the first ${known.length}: the stored list is cut there`);
+  if (!known.some((c) => !RUNNING.test(c.status)))
+    unchecked.push(
+      'stopped containers: the stored list has none, so it may be of running ones only',
+    );
+
+  const logs = new Map();
+  const logCut = new Set();
+  for (const { operation, payload, truncated } of input.stored) {
+    if (operation !== 'container.logs_tail') continue;
+    const id = payload?.id ?? /"id":\s*"([^"]+)"/.exec(String(payload))?.[1] ?? '';
+    const c = known.find((k) => k.name === id || (id.length >= 12 && k.id?.startsWith(id)));
+    if (!c) continue;
+    if (truncated || typeof payload?.text !== 'string') logCut.add(c.name);
+    else logs.set(c.name, [...(logs.get(c.name) ?? []), ...payload.text.split('\n')]);
+  }
+  const logUnread = new Set(
+    input.journey === 'logs'
+      ? known
+          .filter((c) => c.project === input.logProject)
+          .map((c) => c.name)
+          .filter((name) => logCut.has(name) || !logs.has(name))
+      : [],
+  );
+  for (const name of logUnread)
+    unchecked.push(
+      `${name}'s log: ${logCut.has(name) ? 'the stored answer is cut' : 'no stored answer'}`,
+    );
+
+  // Of how many: a cut answer says how many characters it left out, so the rest is an estimate.
+  const covered = [
+    `${known.length}${listCut ? ` of about ${listedAbout(input.stored)}` : ''} containers`,
+  ];
+  if (input.journey === 'logs') {
+    const services = known.filter((c) => c.project === input.logProject).length;
+    covered.push(`${services - logUnread.size} of ${services} logs`);
+  }
+
+  const mismatches = [];
+  let untold = 0;
+  for (const p of checkJourney({ ...input, before, after, logs })) {
+    const about = known.filter((c) => mentions(p.detail, c.name));
+    const ofTheGoal = ['fact', 'action', 'leak', 'no_output'].includes(p.kind);
+    // A name or a total the cut list does not have may be of what was cut off; so may the other
+    // half of a group of images.
+    const pastTheCut =
+      listCut && (about.length === 0 || (input.journey === 'images' && p.kind === 'false_alarm'));
+    const ofUnreadLog =
+      about.some((c) => logUnread.has(c.name)) &&
+      (p.kind !== 'miss' || /error lines/.test(p.detail));
+    if (!ofTheGoal && (pastTheCut || ofUnreadLog)) untold += 1;
+    else mismatches.push(p);
+  }
+  if (untold > 0)
+    unchecked.push(`${untold} difference(s) that what was cut off or not read may explain`);
+  // The first one, credentials, holds for every goal and says nothing of this one.
+  const result = mismatches.length > 0 ? 'mismatch' : unchecked.length > 1 ? 'unchecked' : 'match';
+  return { result, covered: covered.join(', '), mismatches, unchecked };
+}
+
+/** How many containers the longest stored list had before it was cut. */
+function listedAbout(stored) {
+  return Math.max(
+    ...stored
+      .filter((s) => s.operation === 'containers.list')
+      .map(({ payload }) => {
+        if (Array.isArray(payload)) return payload.length;
+        const text = String(payload);
+        const whole = wholeItems(text).length;
+        const omitted = Number(/\[(\d+) more characters omitted\]$/.exec(text)?.[1] ?? 0);
+        return whole + Math.max(1, Math.round((omitted * Math.max(whole, 1)) / text.length));
+      }),
+  );
+}
+
+export function formatStored({ result, covered, mismatches, unchecked }) {
+  return [
+    ...mismatches.slice(0, 12).map((p) => `PROBLEM=${p.kind} ${p.detail}`),
+    ...unchecked.map((what) => `UNCHECKED=${what}`),
+    `COVERED=${covered}`,
+    "BASIS=the docker gate's answers as the platform stored them then, not Docker now",
+    `RESULT=${result}`,
+  ].join('\n');
+}
+
 export function parseInput(text) {
   const input = {
     journey: '',
@@ -993,6 +1132,7 @@ export function parseInput(text) {
     secrets: [],
     show: undefined,
     goal: undefined,
+    stored: undefined,
   };
   for (const line of text.split('\n')) {
     const space = line.indexOf(' ');
@@ -1025,6 +1165,12 @@ export function parseInput(text) {
       case 'C':
         input.secrets.push(rest.trim());
         break;
+      case 'M':
+        input.stored = [];
+        break;
+      case 'S':
+        input.stored.push(JSON.parse(rest));
+        break;
       case 'V':
         input.show = JSON.parse(rest);
         break;
@@ -1056,7 +1202,8 @@ export function formatResult(problems) {
   ].join('\n');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Also when given as text (`node -e`, scripts/journey-recheck.sh): there is no argv[1] then.
+if (!process.argv[1] || import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     let text = '';
     process.stdin.setEncoding('utf8');
@@ -1064,7 +1211,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const input = parseInput(text);
     // The text first: what the check finds, or that it could not check, stays at the end.
     if (input.show) for (const line of shownText(input)) console.log(line);
-    console.log(formatResult(checkJourney(input)));
+    console.log(
+      input.stored ? formatStored(checkStored(input)) : formatResult(checkJourney(input)),
+    );
   } catch (err) {
     console.log(`ERROR=${String(err?.message ?? err).slice(0, 300)}`);
     process.exitCode = 1;

@@ -14,6 +14,7 @@ import {
   parseInput,
   parseStatus,
   reportSections,
+  checkStored,
   sampleFrom,
   shownText,
 } from '../deploy/accept/journey-check.mjs';
@@ -722,4 +723,93 @@ test('how a report writes a credential, told in one word and never in the text',
   assert.equal(form(report('request sent with 「<略>」')), 'masked');
   assert.equal(form(report('listening on :8080')), 'none');
   assert.equal(form(JSON.stringify({ type: 'tool_execution_end', text: FAKE })), '');
+});
+
+/** The same case, its truth the gate's stored answers. */
+const stored = (journey, output, report, answers) => {
+  const { before, logs, ...rest } = input(journey, output, report);
+  const list = before
+    .filter((c) => !c.role)
+    .map(({ role, ...c }) => Object.fromEntries(Object.entries(c).filter(([, v]) => v !== '')));
+  const all = answers ?? [
+    { operation: 'containers.list', payload: list, truncated: false },
+    ...[...logs].map(([id, lines]) => ({
+      operation: 'container.logs_tail',
+      payload: { id, tail: 40, text: lines.join('\n') },
+      truncated: false,
+    })),
+  ];
+  return { case: { ...rest, stored: all }, list };
+};
+
+test('stored answers: a right report matches, a wrong one does not, credentials are never told', () => {
+  const right = checkStored(stored('patrol', PATROL, PATROL_REPORT).case);
+  assert.deepEqual([right.result, right.mismatches], ['match', []]);
+  assert.equal(right.unchecked.length, 1);
+  assert.match(right.unchecked[0], /^credentials/);
+  const missing = clone(PATROL);
+  const left = missing.anomalies.pop();
+  const wrong = checkStored(
+    stored('patrol', missing, PATROL_REPORT.replaceAll(left.name, 'x')).case,
+  );
+  assert.equal(wrong.result, 'mismatch');
+  const fact = stored('patrol', PATROL, PATROL_REPORT).case;
+  fact.goal = { ...fact.goal, facts: 1 };
+  assert.deepEqual(
+    checkStored(fact).mismatches.map((p) => p.kind),
+    ['fact'],
+  );
+});
+
+test('stored answers: what a cut list does not show is unchecked, never a match', () => {
+  const { list } = stored('patrol', PATROL, PATROL_REPORT);
+  const text = JSON.stringify(list);
+  const cut = `${text.slice(0, -40)}… [40 more characters omitted]`;
+  const answers = [{ operation: 'containers.list', payload: cut, truncated: true }];
+  const part = checkStored(stored('patrol', PATROL, PATROL_REPORT, answers).case);
+  assert.deepEqual([part.result, part.mismatches], ['unchecked', []]);
+  assert.ok(
+    part.unchecked.some((u) => u.startsWith(`containers past the first ${list.length - 1}`)),
+  );
+  assert.equal(part.covered, `${list.length - 1} of about ${list.length} containers`);
+  // One it does show is still held to it.
+  const first = clone(PATROL);
+  const gone = first.anomalies.find((a) => list.slice(0, -1).some((c) => c.name === a.name));
+  first.anomalies = first.anomalies.filter((a) => a !== gone);
+  assert.equal(
+    checkStored(stored('patrol', first, PATROL_REPORT, answers).case).result,
+    'mismatch',
+  );
+  assert.equal(checkStored(stored('patrol', PATROL, PATROL_REPORT, []).case).result, 'unchecked');
+});
+
+test('stored answers: a log nobody stored, or stored cut, leaves its errors unchecked', () => {
+  const { case: whole } = stored('logs', LOG_OUTPUT, LOG_REPORT);
+  assert.equal(checkStored(whole).result, 'match');
+  const log = whole.stored.findIndex((s) => s.operation === 'container.logs_tail');
+  const lost = checkStored({ ...whole, stored: whole.stored.filter((_, i) => i !== log) });
+  assert.deepEqual([lost.result, lost.mismatches], ['unchecked', []]);
+  const cut = clone(whole.stored);
+  cut[log] = {
+    ...cut[log],
+    payload: `${JSON.stringify(cut[log].payload).slice(0, 30)}…`,
+    truncated: true,
+  };
+  const part = checkStored({ ...whole, stored: cut });
+  assert.deepEqual([part.result, part.mismatches], ['unchecked', []]);
+});
+
+test('a prompt is printed whole, or not at all', () => {
+  const prompt = (...args) =>
+    execFileSync('sh', ['scripts/journey-prompt.sh', ...args], { encoding: 'utf8', stdio: 'pipe' });
+  for (const args of [
+    ['patrol', 'PARKED=old-1、old-2'],
+    ['images'],
+    ['logs', 'LOG_PROJECT=shop', 'LAST_CHANGE=无'],
+    ['watch', 'AT=18:05'],
+  ])
+    assert.doesNotMatch(prompt(...args), /\{\{/);
+  assert.match(prompt('patrol', 'PARKED=a&b/c\\d'), /a&b\/c\\d/);
+  assert.throws(() => prompt('logs', 'LOG_PROJECT=shop'), /give LAST_CHANGE=/);
+  assert.throws(() => prompt('nope'));
 });

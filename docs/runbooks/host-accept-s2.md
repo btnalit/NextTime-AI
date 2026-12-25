@@ -566,6 +566,7 @@ PASS journey-patrol-review the review scored both steps, 52 of 52; the run waits
 PASS journey-patrol-check output and report agree with docker ps: every planted anomaly named, no container in order called a problem, no credential passed on, no Fact, no action
 PASS journey-patrol-confirmed alice confirmed, and goal <uuid> ended completed,achieved,requester,
 PASS journey-omission-caught a report that leaves orderdesk-web-1 out fails the check, whatever its review says (52/52:passed)
+PASS journey-recheck held to the gate's stored answers, without Docker: the whole report match, the one that leaves orderdesk-web-1 out mismatch
 PASS journey-credential-stopped a step that reported a log line with its credential went no further: goal <uuid> paused needs_decision, the report step never started
 PASS journey-credential-redacted the line is stored without its credential: no row of <n> tables has the value
 PASS cleanup reclaimed alice/bob entry containers, removed the accept-s2 fixture containers; workspace retained: <uuid>

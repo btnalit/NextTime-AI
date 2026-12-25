@@ -37,7 +37,6 @@ JOURNEY_IMAGE_BASE="ghcr.io/btnalit/nexttime-mirror-alpine@sha256:d9e853e87e5552
 # Local names of that one image, never pulled: what a seed shows as its image is part of its state.
 JOURNEY_SEED_TAGS="orderdesk/app:1.2 orderdesk/app:1.3 orderdesk/web:latest orderdesk/cache:7.2 orderdesk/legacy:0.9 ledger-export:2.0"
 JOURNEY_CHECK_PATH="${JOURNEY_CHECK_PATH:-$PWD/deploy/accept/journey-check.mjs}"
-JOURNEY_PROMPTS="${JOURNEY_PROMPTS:-$PWD/deploy/accept-s2/journeys}"
 JOURNEY_SEEDED=0
 # A container up for less than this many seconds may be listed or not (journey-check.mjs `T`).
 JOURNEY_RECENT_S=60
@@ -275,6 +274,12 @@ journey_check() {
   fi
 }
 
+# journey_recheck <goalRunId> <journey>: the RESULT of scripts/journey-recheck.sh, or `error`.
+journey_recheck() {
+  jrk=$(sh "$(dirname "$JOURNEY_CHECK_PATH")/../../scripts/journey-recheck.sh" "$1" "$2" --parked "$JOURNEY_PARKED" --project "$JOURNEY_PROJECT" 2>&1 </dev/null | sed -n 's/^RESULT=//p')
+  printf '%s' "${jrk:-error}"
+}
+
 # --- the fake-provider path -------------------------------------------------------------------------
 
 # journey_plan_json <collect input> <report's instruction>: the plan the prompts ask for — both steps
@@ -318,6 +323,7 @@ journey_patrol_fake() {
   [ "$GOAL_WAIT_VALUE" = "completed,achieved,requester," ] || goal_fail "journey-patrol-confirmed" "$jpf_goal" "goal $jpf_goal ended '$GOAL_WAIT_VALUE', expected completed,achieved on the requester's word"
   pass "journey-patrol-confirmed" "alice confirmed, and goal $jpf_goal ended $GOAL_WAIT_VALUE"
 
+  jpf_whole=$jpf_goal
   # The other way round: a report that leaves one anomaly out. Its review passes all the same
   # (fake-llm's reviewer gives full marks), and the check must not.
   n=$(real_token)
@@ -327,6 +333,14 @@ journey_patrol_fake() {
   journey_check patrol "$jpf_goal"
   [ "$JOURNEY_CHECK:$JOURNEY_KINDS" = "fail:miss:1" ] || goal_fail "journey-omission-caught" "$jpf_goal" "the check of a report without $JOURNEY_PROJECT-web-1 reads $JOURNEY_CHECK ($JOURNEY_KINDS), expected one miss: $JOURNEY_PROBLEMS"
   pass "journey-omission-caught" "a report that leaves $JOURNEY_PROJECT-web-1 out fails the check, whatever its review says ($(journey_review "$jpf_goal"))"
+
+  # The same two from the database alone, as the daily export does on a host. A list longer than the
+  # platform stores leaves the first one unchecked in part, never matched.
+  jpf_said="$(journey_recheck "$jpf_whole" patrol),$(journey_recheck "$jpf_goal" patrol)"
+  case "$jpf_said" in
+    match,mismatch | unchecked,mismatch) pass "journey-recheck" "held to the gate's stored answers, without Docker: the whole report ${jpf_said%%,*}, the one that leaves orderdesk-web-1 out ${jpf_said#*,}" ;;
+    *) fail "journey-recheck" "scripts/journey-recheck.sh says '$jpf_said' of the whole report and of the one that leaves a container out, expected match (or unchecked, for a long list) and mismatch" ;;
+  esac
   goal_end_live "$jpf_goal"
 }
 

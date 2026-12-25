@@ -363,8 +363,8 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 
 **每条旅程怎么走**（`scripts/lib/accept-s2-real-journeys.sh`）：
 
-1. 把 `deploy/accept-s2/journeys/<旅程>.txt` 填好占位后，以 alice 的身份发给入口智能体。这几份是维护者在主机上用的提示词去掉主机信息后的版本，
-   两边改了一边，另一边要跟着改；
+1. 把 `deploy/accept-s2/journeys/<旅程>.txt` 填好占位后（`scripts/journey-prompt.sh`，在主机上也用它出稿），以 alice 的身份发给入口智能体。
+   主机上发的也是这几份，占位在出稿时填，不另存第二份正文；
 2. 核对它提的计划是不是提示词要的那份（`plan=`）：每步都用内置包的 `ops-runner`、两步以上、最后一步依赖并绑定前一步的输出、
    评审对象包含每一步、有请求人确认、没有平台观察检查。不是就当场拒绝，不花后面的钱；
 3. 确认，等采集、报告、评审跑完；
@@ -390,6 +390,7 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 - `check=` 和 `review=<得分>/<满分>:<裁定>` 放在一起，`agree=yes|no` 说两边结论是否一致。`agree=no` 且 `check=fail`，就是评审给过了一份和主机对不上的报告；
 - `credentials=`：每个 Worker 交上来的报告怎么写日志里的假凭证，按先后用 `+` 连起来，只有类别，不留原文：`value` 原值还在，`name` 值换掉了但名字留着，
   `masked` 名字和值一起换掉，`none` 没有这类内容。`value` 和 `name` 都会被平台在下一步开始前拦下（目标暂停），库里两种都存成 `[redacted]`，只有这里分得出；
+- `stored=match|mismatch|unchecked`：同一份报告只拿数据库里存下的门回答再对一次的结果（见下面「事后核对」），用来看事后核对和当场核对说的是不是一回事；
 - `tokens=<调用>/<输入>/<输出>/<缓存读>/<缓存写>`：这一次用掉的；
 - 对答案没过的那次，第 1 步输出、报告原文和评审逐条理由写在日志的 `TEXT` 行里（限长，假凭证已遮掉）。只有 staging 会写
   （`staging-rehearsal.sh` 设 `JOURNEY_SHOW_TEXT=1`；在有真实容器的主机上不要设），job 日志不打印，在产物 `staging-logs` 的
@@ -413,5 +414,18 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 staging 的花费可以写在这里（维护者 2026-12-25 定），主机验收的仍按 §2 只记 `docs/private/`。上限仍是每个工作区每日的 `token_budget`。
 什么时候跑：发版前、改了入口提示词、评审规则或 Worker 定义时，
 由发起的人手动触发；没有定时任务。
+
+**事后核对**（`scripts/journey-recheck.sh`，主机上也能用）：旅程跑完几小时甚至几天后，拿平台当时存下的 docker 门回答核对，不读 Docker，不经过模型：
+
+```
+sh scripts/journey-recheck.sh <目标 id> patrol --parked <点名长期停用的容器>
+sh scripts/journey-recheck.sh <目标 id> logs --project <compose 项目>
+```
+
+目标 id 给前 8 位以上就行，对得上不止一个时报错退出。`COVERED=` 是核对到了多少，例如 `29 of about 39 containers`；39 是按截掉的字符数估的。
+
+`RESULT=match` 是对上，`mismatch` 是对不上（每处一行 `PROBLEM=`），`unchecked` 是没发现不一致、但有一部分查不了（每样一行 `UNCHECKED=`）。
+一次门回答最多存 8,000 字符（约 29 个容器），超出的和没存下日志的都算查不了，不算对上；泄露永远查不了，因为存下来的已经脱敏。
+它只读：数据库会话是只读事务，不写回平台，也不替请求人确认。输出里有主机上的容器名，在主机上只存进 `docs/private/`。
 
 不花钱的那一半在假模型路径里，每次 staging 演练都跑，见 `host-accept-s2.md` §2 的旅程场景。

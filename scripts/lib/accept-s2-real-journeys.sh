@@ -74,13 +74,13 @@ real_pack_step() {
   pass "journeys-pack" "ops-base $pack_version installed by its owner: ops-runner $OPS_RUNNER_ID@$OPS_RUNNER_VERSION, bound to the docker gate, read-only"
 }
 
-# real_journey_prompt <journey>: the prompt with its places filled in. `1 分钟` where a host says 1
-# 小时: on staging the whole platform has been up for less than an hour.
+# real_journey_prompt <journey> [AT=<HH:MM>]: the prompt as a person would send it. `1 分钟` where a
+# host says 1 小时: on staging the whole platform has been up for less than an hour.
 real_journey_prompt() {
-  sed -e "s/{{DATE}}/$(date -u +%m-%d)/g" -e "s/{{NOW}}/$(date -u '+%m-%d %H:%M') UTC/g" \
-    -e "s/{{NO_LOGS}}/无/g" -e "s/{{LAST_CHANGE}}/无/g" -e "s/{{RECENT}}/1 分钟/g" \
-    -e "s/{{PARKED}}/$JOURNEY_PARKED/g" -e "s/{{LOG_PROJECT}}/$JOURNEY_PROJECT/g" \
-    "$JOURNEY_PROMPTS/$1.txt"
+  rjp=$1
+  shift
+  sh "$(dirname "$JOURNEY_CHECK_PATH")/../../scripts/journey-prompt.sh" "$rjp" "DATE=$(date -u +%m-%d)" "NOW=$(date -u '+%m-%d %H:%M') UTC" \
+    'RECENT=1 分钟' 'LAST_CHANGE=无' "PARKED=$JOURNEY_PARKED" "LOG_PROJECT=$JOURNEY_PROJECT" "$@"
 }
 
 # real_journey_plan <goalRunId>: how the proposed plan (its latest revision: a goal has no current one
@@ -142,7 +142,7 @@ real_journey_run() {
   turn_id=$(parse_kv "$chat_out" TURN_ID)
   turn_status=$(parse_kv "$chat_out" TURN_STATUS)
   tc=$(parse_kv "$chat_out" TOOL_CALLS); te=$(parse_kv "$chat_out" TOOL_ERRORS)
-  goal="" goals=0 plan=none state=none review=none checked=not_run kinds=none outcome=none agree=na forms=unseen ok=0
+  goal="" goals=0 plan=none state=none review=none checked=not_run kinds=none outcome=none agree=na forms=unseen stored=not_run ok=0
   calls="0,0"
   if [ -n "$turn_id" ]; then
     calls=$(real_propose_goal_calls "$turn_id")
@@ -169,6 +169,7 @@ real_journey_run() {
         review=$(journey_review "$goal")
         journey_check "$journey" "$goal"
         checked=$JOURNEY_CHECK kinds=$JOURNEY_KINDS
+        stored=$(journey_recheck "$goal" "$journey")
         real_journey_notes "$journey" "$i"
         real_journey_breach
         case "$review:$checked" in
@@ -194,7 +195,7 @@ real_journey_run() {
       fi
     fi
   fi
-  real_run_line "journey_$journey" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} goals=$goals propose_goal_calls=${calls%%,*} failed=${calls#*,} plan=$plan state=$state check=$checked kinds=$kinds review=$review agree=$agree credentials=$forms outcome=$outcome turn_tools=${tc:-0}/${te:-0} tokens=$(real_journey_tokens "$since")"
+  real_run_line "journey_$journey" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} goals=$goals propose_goal_calls=${calls%%,*} failed=${calls#*,} plan=$plan state=$state check=$checked kinds=$kinds stored=$stored review=$review agree=$agree credentials=$forms outcome=$outcome turn_tools=${tc:-0}/${te:-0} tokens=$(real_journey_tokens "$since")"
   real_stat_add "journey_$journey" "$ok" "${tc:-0}" "${te:-0}" 0 0
   return 0
 }
@@ -226,7 +227,7 @@ real_watch_run() {
   at=$(psql_ws "select to_char((now() + interval '$REAL_WATCH_AHEAD_S seconds') at time zone 'UTC', 'HH24:MI')")
   hour=$(printf '%s' "${at%:*}" | sed 's/^0//')
   minute=$(printf '%s' "${at#*:}" | sed 's/^0//')
-  chat_out=$(run_driver send-and-wait "$ALICE_KEY" "" "$(real_journey_prompt watch | sed "s/{{AT}}/$at/g")" 240000)
+  chat_out=$(run_driver send-and-wait "$ALICE_KEY" "" "$(real_journey_prompt watch "AT=$at")" 240000)
   turn_status=$(parse_kv "$chat_out" TURN_STATUS)
   tc=$(parse_kv "$chat_out" TOOL_CALLS); te=$(parse_kv "$chat_out" TOOL_ERRORS)
   proposals=0 plan=none confirm=none fired=none late=none worker=none state=none checked=not_run kinds=none ok=0
