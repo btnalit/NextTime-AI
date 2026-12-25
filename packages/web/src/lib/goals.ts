@@ -2938,7 +2938,7 @@ function admissionPauseText(
           )
         : t(
             `需要人决定：步骤「${step}」${held.zh}。它要取步骤${sourcesZh}交回的结果，但要的内容取不到。只按「继续」还会停在这里；可以怎么做，见下面「步骤」里的说明。`,
-            `A person must decide: step “${step}” ${heldEn}. It takes what step ${sourcesEn} handed back, and what it needs is not there. Resuming alone pauses it here again; see the note under Steps for what you can do.`,
+            `A person must decide: step “${step}” ${heldEn}. It takes what step ${sourcesEn} handed back, and what it needs cannot be had. Resuming alone pauses it here again; see the note under Steps for what you can do.`,
           );
     }
     default:
