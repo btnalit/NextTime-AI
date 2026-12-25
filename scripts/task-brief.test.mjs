@@ -201,7 +201,7 @@ test('every brief ends with the same three things to read', () => {
   for (const { id } of queueItems(STAGE)) {
     const last = of(id).slice(-3);
     assert.match(last[0], /docs\/STATUS\.md §3/);
-    assert.match(last[1], /dev-loop\.md §2\.2.*§3/);
+    assert.match(last[1], /dev-loop\.md §2\.1.*§2\.2.*§3/);
     assert.match(last[2], /CLAUDE\.md/);
   }
 });
@@ -220,7 +220,7 @@ test('a legacy row or a console request in no queue prints what is written of it
   assert.match(row[0], /^遗留 1201 不在 .*是队列以外的工作$/);
   assert.ok(row.includes('| 1201 | 没有测试钉住它 | P3 |'));
   assert.ok(row.some((line) => line.includes('node scripts/claims.mjs 1201')));
-  assert.ok(row.some((line) => /dev-loop\.md §2\.2.*§3/.test(line)));
+  assert.ok(row.some((line) => /dev-loop\.md §2\.1.*§2\.2.*§3/.test(line)));
   assert.ok(outside('C-005').includes('## 7.5 C-005 附件'));
   for (const id of ['遗留 9999', 'C-099', 'RS4']) assert.equal(outside(id), undefined, id);
 });

@@ -280,6 +280,13 @@ export const SURFACES: readonly Surface[] = [
     hash: '#/govern/catalog/workers',
     role: 'owner',
     ready: (page) => heading(page, '能力目录'),
+    // The entry agent's detail opens by itself here (console redesign batch 8a). How many lines its
+    // prompt has and what it may do change with the platform's entry template, not with the page.
+    masks: [
+      '[data-testid="worker-detail-prompt"] > summary',
+      '[data-testid="worker-detail"] dt:has(+ dd [data-testid="worker-detail-capabilities"])',
+      '[data-testid="worker-detail-capabilities"]',
+    ],
   },
   // Console redesign batch 4b (refactor plan §4.2): 能力包 is its own page — the two tabs keep their
   // `#/govern/catalog/<tab>` addresses (`routes.tsx`) — and the admin proposals are 审批中心's.

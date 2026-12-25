@@ -11,6 +11,7 @@ import {
 import { cn } from '../../lib/cn.js';
 import { useT } from '../../lib/i18n.js';
 import { useFieldDescribedBy } from './field-description.js';
+import { Icon } from './icon.js';
 
 /** One pickable row: `value` is what `onChange` receives, `label` what is shown (and matched),
  *  `secondary` a muted note on the right (a blast radius, a group, a kind) that is matched too. */
@@ -416,7 +417,7 @@ export function Combobox({
             inputRef.current?.focus();
           }}
         >
-          <span aria-hidden>▾</span>
+          <Icon name="chevron-down" size="s" />
         </button>
       </span>
       {open ? (

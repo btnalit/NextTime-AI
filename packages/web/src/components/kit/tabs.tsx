@@ -21,9 +21,8 @@ export interface TabsProps<V extends string> {
 }
 
 /**
- * components/kit/tabs (console redesign P3-1, DesignSystem.dc.html): a segmented control — the
- * selected option is a raised surface chip on a recessed track (design system v2), the rest are
- * ghost. Same tablist contract as the legacy
+ * components/kit/tabs (console redesign P3-1, DesignSystem.dc.html): a segmented control — options
+ * side by side in one outline, the selected one on the neutral selected fill (round-4 design). Same tablist contract as the legacy
  * `components/ui/Tabs` (`role="tablist"`/`role="tab"`, roving `tabIndex`, arrow keys move
  * selection) plus Home/End and DOM focus following the selection, so a page can adopt this look
  * without changing how it drives the component. Radix has no bare tablist/toggle-group primitive
@@ -55,7 +54,7 @@ export function Tabs<V extends string>({
         // wrap to a second row instead of stretching the page sideways (UX acceptance of #663 P2-1).
         page
           ? 'flex w-full flex-wrap gap-x-6 border-border border-b'
-          : 'inline-flex max-w-full flex-wrap gap-0.5 rounded-m border border-border bg-surface-3 p-0.5',
+          : 'inline-flex max-w-full flex-wrap self-start overflow-hidden rounded-m border border-control-border bg-surface-1',
         className,
       )}
       role="tablist"
@@ -102,14 +101,16 @@ export function Tabs<V extends string>({
               page
                 ? // The selected section's 2px accent rule sits on the row's own 1px line (-mb-px).
                   '-mb-px inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap border-b-2 px-0.5 text-14 font-medium transition-colors'
-                : 'inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap rounded-s px-3 text-13 font-medium transition-colors',
+                : // `-ml-px`: the line between two options, which a wrapped row's first option tucks under the
+                  // outline. The focus ring sits inside, since the outline clips.
+                  '-ml-px inline-flex min-h-[calc(var(--button-h)-2px)] items-center gap-1.5 whitespace-nowrap border-l border-border-strong px-3 text-13 transition-colors focus-visible:-outline-offset-2',
               page
                 ? selected
                   ? 'border-accent text-text'
                   : 'border-transparent text-text-2 hover:border-border-strong hover:text-text'
                 : selected
-                  ? 'bg-surface-1 text-accent shadow-card'
-                  : 'bg-transparent text-text-2 hover:text-text',
+                  ? 'bg-surface-4 font-medium text-text'
+                  : 'bg-transparent text-text-2 hover:bg-surface-2 hover:text-text',
             )}
             data-value={option.value}
             data-testid={option.testId}

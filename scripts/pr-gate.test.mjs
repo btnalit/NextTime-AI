@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, route } from './review-route.mjs';
-import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, counted, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers, filesOf } from './pr-gate.mjs';
+import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, baseSide, bringsOnly, checkProblems, compareCommits, counted, filesOf, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, once, onlyAddsChecks, releaseChecks, render, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -46,6 +46,7 @@ const merge = (over = {}) =>
     files: ['packages/kernel/src/a.ts'],
     commits: [{ sha: HEAD, parents: ['p0'] }],
     isBaseMerge: (c) => c.parents.length === 2 && c.parents[1].startsWith('main'),
+    baseSide: ({ parents: [, to] }) => ({ files: ['docs/of-main.md'], from: 'fork', to }),
     comments: [verdict('kernel')],
     map: MAP,
     steward: false,
@@ -486,6 +487,128 @@ test('GATE_SOURCES: the real map routes each of them as R3 to the host-ci seat',
     assert.equal(routed.risk, 'R3', file);
     assert.ok(routed.seats.includes('host-ci'), file);
   }
+});
+
+test('mergeChecks: a seat looks again at an R3 file of its own that main changed under its pass', () => {
+  // p1 is the work, m2 and HEAD merge main in; what main had changed by then is `brought`.
+  const HANDLERS = 'packages/kernel/src/redaction/handlers.ts'; // R3, credentials and kernel
+  const commits = [
+    { sha: 'aaaaaaa1', parents: ['p0'] },
+    { sha: 'bbbbbbb2', parents: ['aaaaaaa1', 'main1'] },
+    { sha: HEAD, parents: ['bbbbbbb2', 'main2'] },
+  ];
+  const reviews = ({ files = [HANDLERS], brought = {}, credentials = 'aaaaaaa', kernel = 'aaaaaaa' } = {}) =>
+    merge({
+      files,
+      commits,
+      baseSide: ({ parents: [, to] }) => ({ files: brought[to] ?? [], from: `fork-of-${to}`, to }),
+      comments: [verdict('credentials', credentials), verdict('kernel', kernel)],
+    }).find((c) => c.name === 'reviews');
+
+  const red = reviews({ brought: { main2: [HANDLERS, 'docs/x.md'] } });
+  assert.equal(red.ok, false);
+  assert.equal(
+    red.detail,
+    ['kernel', 'credentials'].map((seat) => `${seat}: main changed ${HANDLERS} after your pass (commits fork-of-..main2) — look at the merged file and give a verdict on ${HEAD.slice(0, 8)}`).join('; '),
+  );
+  // Each merge after the pass counts, not the last one only.
+  assert.match(reviews({ brought: { main1: [HANDLERS] } }).detail, /\.\.main1\)/);
+  // A seat that gave its verdict again on the merged head is not asked a second time; the other one is.
+  const again = reviews({ brought: { main2: [HANDLERS] }, credentials: HEAD.slice(0, 8) }).detail;
+  assert.doesNotMatch(again, /credentials/);
+  assert.match(again, /^kernel: main changed/);
+  // The merge came before the pass: the seat saw the merged file.
+  assert.equal(reviews({ brought: { main1: [HANDLERS] }, credentials: 'bbbbbbb', kernel: 'bbbbbbb' }).ok, true);
+  // Another file, though of the same seat and at R3.
+  assert.equal(reviews({ brought: { main2: ['packages/kernel/src/redaction/other.ts'] } }).ok, true);
+  // The same file, at R1: CI answers for how the two changes go together.
+  const plain = 'packages/kernel/src/a.ts';
+  assert.equal(reviews({ files: [HANDLERS, plain], brought: { main2: [plain] } }).ok, true);
+});
+
+test('mergeChecks: a file both sides changed is asked only of the seats its own R3 rule names', () => {
+  const web = 'packages/web/src/a.tsx';
+  const file = 'packages/kernel/src/redaction/a.ts';
+  const merged = merge({
+    runs: [...GREEN, run('web-e2e')],
+    files: [web, file],
+    commits: [{ sha: 'aaaaaaa1', parents: ['p0'] }, { sha: HEAD, parents: ['aaaaaaa1', 'main1'] }],
+    baseSide: () => ({ files: [web, file], from: 'f0', to: 'main1' }),
+    comments: ['credentials', 'kernel', 'ux'].map((seat) => verdict(seat, 'aaaaaaa')),
+  });
+  const { detail } = merged.find((c) => c.name === 'reviews');
+  assert.doesNotMatch(detail, /ux/);
+  assert.equal(detail.split('; ').length, 2);
+});
+
+// One side's change to ci.yml, as GitHub's patch text.
+const patchOf = (...lines) => ['@@ -120,6 +120,9 @@ jobs:', '         run: node --test scripts/other.test.mjs', ...lines].join('\n');
+const ADDS_TEST = patchOf('+      - name: Staging log scrub unit tests (scripts/scrub-logs.mjs)', '+        run: node --test scripts/scrub-logs.test.mjs', '+');
+const ADDS_CONDITION = patchOf("+    if: github.event_name == 'push'");
+
+test('onlyAddsChecks: a registered check, a new name for a step or a comment; anything else on a line is not', () => {
+  assert.equal(onlyAddsChecks(ADDS_TEST), true);
+  assert.equal(onlyAddsChecks(patchOf('+        run: node --test scripts/a.test.mjs scripts/guards/b.test.mjs')), true);
+  assert.equal(onlyAddsChecks(patchOf('+          scripts/guards/soft-fail.test.mjs')), true);
+  assert.equal(onlyAddsChecks(patchOf('+      - name: A guard', '+        run: node scripts/guards/soft-fail.mjs')), true);
+  assert.equal(onlyAddsChecks(patchOf('-      # the old reason', '+      # the new reason')), true);
+  assert.equal(onlyAddsChecks(patchOf('-      - name: Claim board (§2.1 lanes)', '+      - name: Claim board (§2.1)')), true); // #1940 and #1937
+  // Another step in its place, or a name that moved to another list, is not a new name.
+  assert.equal(onlyAddsChecks(patchOf('-      - name: A', '-        run: node --test scripts/a.test.mjs', '+      - name: B', '+        run: node --test scripts/b.test.mjs')), false);
+  assert.equal(onlyAddsChecks(patchOf('-          - name: A', '+      - name: B')), false);
+  for (const line of [
+    ADDS_CONDITION,
+    '-        run: node --test scripts/a.test.mjs',
+    '-      - name: A guard',
+    '+        run: node --test scripts/a.test.mjs || true',
+    '+        run: node scripts/guards/a.mjs --skip',
+    '+        run: node scripts/release-channel.mjs',
+    '+        continue-on-error: true',
+    '+    needs: changes',
+    '+      contents: write',
+    '+      - uses: actions/checkout@v7',
+    '-',
+  ]) {
+    assert.equal(onlyAddsChecks(`${ADDS_TEST}\n${line}`), false, line);
+  }
+  assert.equal(onlyAddsChecks(undefined), false); // a patch GitHub left out was not read
+});
+
+test('mergeChecks: ci.yml changed on both sides is looked at again unless both only add checks', () => {
+  const detail = (own, theirs, file = '.github/workflows/ci.yml') =>
+    merge({
+      files: [file],
+      map: { ...MAP, rules: [{ name: 'ci', risk: 'R3', seats: ['kernel'], paths: ['.github/workflows/**'] }] },
+      commits: [{ sha: 'aaaaaaa1', parents: ['p0'] }, { sha: HEAD, parents: ['aaaaaaa1', 'main1'] }],
+      baseSide: () => ({ files: [file], from: 'f0', to: 'main1', patch: () => theirs }),
+      ownPatch: () => own,
+      comments: [verdict('kernel', 'aaaaaaa')],
+    }).find((c) => c.name === 'reviews').detail;
+  assert.equal(detail(ADDS_TEST, ADDS_TEST), 'R3: kernel');
+  // A condition on the job, and a step added to it as if it ran every time: green, and weaker.
+  assert.match(detail(ADDS_TEST, ADDS_CONDITION), /^kernel: main changed \.github\/workflows\/ci\.yml/);
+  assert.match(detail(ADDS_CONDITION, ADDS_TEST), /^kernel: main changed/);
+  // Only ci.yml collects such lines from everybody.
+  assert.match(detail(ADDS_TEST, ADDS_TEST, '.github/workflows/staging.yml'), /^kernel: main changed \.github\/workflows\/staging\.yml/);
+});
+
+test('baseSide: what the second parent changed since the two parents diverged; once asks for a pair once', () => {
+  const asked = [];
+  const compare = once((a, b) => {
+    asked.push(`${a}...${b}`);
+    return { merge_base_commit: { sha: 'fork' }, files: [{ filename: 'a.ts', patch: '+a' }, { filename: 'b.ts' }] };
+  });
+  const c = { sha: 'm', parents: ['mine', 'theirs'] };
+  const { patch, ...side } = baseSide(compare, c);
+  assert.deepEqual(side, { files: ['a.ts', 'b.ts'], from: 'fork', to: 'theirs' });
+  assert.deepEqual(['a.ts', 'b.ts', 'c.ts'].map(patch), ['+a', undefined, undefined]);
+  baseSide(compare, c);
+  compare('theirs', 'mine');
+  assert.deepEqual(asked, ['mine...theirs', 'theirs...mine']);
+  // A file past the 300th that compare lists is one of them (legacy 1203).
+  const cut = () => ({ merge_base_commit: { sha: 'fork' }, files: Array.from({ length: 300 }, (_, k) => ({ filename: `f${k}.ts` })) });
+  const past = baseSide(cut, c, (args) => (args.slice(-2).join(' ') === 'fork theirs' ? 'f0.ts\0past.ts\0' : undefined));
+  assert.deepEqual(past.files, ['f0.ts', 'past.ts']);
 });
 
 test('baseMergeTester: two parents, the second on the base, and only what it brought', () => {

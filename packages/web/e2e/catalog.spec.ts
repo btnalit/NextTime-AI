@@ -1,4 +1,5 @@
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
+import { openRow } from './lib/master-detail.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -15,6 +16,20 @@ async function login(page: import('@playwright/test').Page, apiKey: string): Pro
   await page.goto('/');
   await reachLoginForm(page);
   await loginWithApiKey(page, apiKey);
+}
+
+async function callCap<T>(
+  page: import('@playwright/test').Page,
+  name: string,
+  data: unknown,
+): Promise<T> {
+  const res = await page.request.post(`/api/cap/${name}`, {
+    headers: { authorization: `Bearer ${API_KEY}` },
+    data,
+  });
+  const body = await res.json();
+  if (!body.ok) throw new Error(`capability ${name} failed: ${JSON.stringify(body.error)}`);
+  return body.result as T;
 }
 
 test.describe('catalog editors', () => {
@@ -85,9 +100,11 @@ test.describe('catalog editors', () => {
     await expect(drawer.getByTestId('draft-publish')).toBeHidden({ timeout: 15_000 });
     await drawer.getByTestId('draft-done').click();
 
-    const row = page.getByTestId('catalog-row').filter({ hasText: name });
+    const row = page
+      .getByRole('list', { name: 'Skills', exact: true })
+      .getByRole('button', { name: new RegExp(name) });
     await expect(row.locator('[data-status="published"]')).toBeVisible({ timeout: 15_000 });
-    await row.click();
+    await openRow(row);
     const detail = page.getByTestId('skill-detail');
     await detail.getByTestId('catalog-edit-as-draft').click();
     const next = page.getByTestId('skill-editor-drawer');
@@ -102,7 +119,7 @@ test.describe('catalog editors', () => {
       'v1 已发布（在用）· v2 草稿待发布',
       { timeout: 15_000 },
     );
-    await row.click();
+    await openRow(row);
     await expect(detail.getByTestId('skill-detail-in-use-note')).toContainText(
       '已发布的 v1 仍在用',
     );
@@ -121,6 +138,45 @@ test.describe('catalog editors', () => {
     await detail.getByTestId('skill-detail-open-draft').click();
     await expect(detail.getByTestId('skill-detail-in-use-note')).toBeVisible();
     await expect(detail.getByRole('button', { name: '发布', exact: true })).toBeVisible();
+  });
+
+  test('the first row opens by itself on a desktop, takes no step in the history, and never on a phone', async ({
+    page,
+  }) => {
+    await login(page, API_KEY as string);
+    await callCap(page, 'propose_skill', {
+      skill: {
+        name: `e2e-first-row-${Date.now()}`,
+        description: 'Created by catalog.spec.ts',
+        markdown: '# Steps\n\n1. Nothing to do.',
+      },
+    });
+    await page.goto('/#/govern/members');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15_000 });
+    const before = page.url();
+
+    await page.evaluate(() => {
+      window.location.hash = '#/govern/catalog/skills';
+    });
+    const rows = page.getByTestId('catalog-row');
+    await expect(rows.first()).toBeVisible({ timeout: 15_000 });
+    await expect(page).toHaveURL(/#\/govern\/catalog\/skills\/.+/);
+    await expect(page.getByTestId('catalog-detail')).toBeVisible();
+    // Nobody asked for the detail, so focus did not go there.
+    expect(
+      await page
+        .getByTestId('catalog-detail')
+        .evaluate((detail) => detail.contains(document.activeElement)),
+    ).toBe(false);
+    // One Back leaves the page, instead of stopping at a list with nothing picked.
+    await page.goBack();
+    await expect(page).toHaveURL(before);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/#/govern/catalog/skills');
+    await expect(rows.first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('catalog-detail')).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/govern\/catalog\/skills$/);
   });
 
   test('procedures / workers: the editors open with their form and JSON views', async ({

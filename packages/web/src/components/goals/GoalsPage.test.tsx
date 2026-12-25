@@ -108,7 +108,7 @@ describe('GoalsPage (S11 GO6)', () => {
     const filter = (await screen.findByTestId('goals-requester-filter')) as HTMLSelectElement;
     await waitFor(() =>
       expect([...filter.options].map((option) => option.textContent)).toEqual([
-        '所有请求人',
+        '全部',
         'alice',
         'bob',
       ]),

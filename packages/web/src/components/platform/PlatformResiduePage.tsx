@@ -162,6 +162,7 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
         ) : (
           <DataTable
             columns={workspaceColumns}
+            frame="none"
             data={residueWorkspaces}
             getRowId={(workspace) => workspace.id}
             ariaLabel={t('残留工作区', 'Residue workspaces')}
@@ -233,6 +234,7 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
           <>
             <DataTable
               columns={containerColumns}
+              frame="none"
               data={exitedContainers}
               getRowId={(container) => container.containerId}
               ariaLabel={t('已退出的入口容器', 'Exited entry containers')}

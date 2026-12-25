@@ -139,6 +139,9 @@ test('a handover page (`brief`) is a file of the repository that fits on a page'
   }
   // Without a checkout to look in only the form is held.
   assert.deepEqual(broken((s) => (s.lanes.B.queue[0].brief = 'docs/gone.md')), []);
+  // Merged: the page has nobody left to read it, whether the file is still there or not.
+  only(broken((s) => Object.assign(s.lanes.B.queue[0], { brief: 'docs/console/batch-8.md', mergedIn: 1943 })), /item "console-7a": is merged, so delete its handover page and drop "brief"/);
+  assert.deepEqual(broken((s) => (s.lanes.B.queue[0].mergedIn = 1943)), []);
 });
 
 test('the design an item names is a file of the repository, however long', () => {
