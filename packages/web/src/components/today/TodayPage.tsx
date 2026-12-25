@@ -168,7 +168,7 @@ function AskBox({
 
   return (
     <form className="today-ask" onSubmit={onSubmit} data-testid="today-ask">
-      <div className="composer-box">
+      <div className="today-ask-box">
         <Textarea
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -192,7 +192,7 @@ function AskBox({
           {t('开始对话', 'Start a chat')}
         </Button>
       </div>
-      <p className="composer-hint">
+      <p className="today-ask-hint">
         <span>
           {t(
             '会开一个新对话；执行类动作仍会先经审批。',

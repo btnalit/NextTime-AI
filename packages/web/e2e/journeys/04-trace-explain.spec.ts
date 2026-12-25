@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { chatWithTurn } from '../lib/chat-turn.js';
 import { navLink, newChatButton, signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
@@ -183,11 +184,11 @@ test.describe('Journey ④: 追溯"agent 为什么这么说"', () => {
     // --- 1. 对话: 发一条引用了这个 Fact id 的消息 ------------------------------------------------
     await goToByLabel(page, '对话');
     await newChatButton(page).click();
-    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+    await expect(page.getByTestId('chat-title')).toBeVisible();
     const prompt = `追溯测试 ${factId}`;
     await page.getByPlaceholder('输入消息…').fill(prompt);
     await page.getByRole('button', { name: '发送' }).click();
-    await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 15_000,
     });
 

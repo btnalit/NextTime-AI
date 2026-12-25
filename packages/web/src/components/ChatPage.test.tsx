@@ -418,8 +418,7 @@ async function startRunningTurn(fake: FakeClient): Promise<Geometry> {
   fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'restart web' } });
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   await waitFor(() => expect(fake.client.sendChatMessage).toHaveBeenCalled(), TURN_START_WAIT);
-  // S8 W1-A10: TurnStatusBadge text is bilingual via t() now; default zh-CN renders '回复中'.
-  await screen.findByText('回复中', undefined, TURN_START_WAIT);
+  await waitFor(() => expect(turnStatus()).toBe('running'), TURN_START_WAIT);
   return geometry;
 }
 
@@ -615,7 +614,7 @@ describe('ChatPage send and stream (C22)', () => {
     await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
     expect(fake.client.subscribeChat).toHaveBeenCalledWith('chat-1', 0, expect.anything());
     act(() => fake.caughtUp());
-    expect(screen.getByText(/还没有消息/)).toBeTruthy();
+    expect(screen.getByTestId('chat-empty')).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'restart web-1' } });
     fireEvent.keyDown(screen.getByLabelText('Message'), { key: 'Enter' });
@@ -628,9 +627,15 @@ describe('ChatPage send and stream (C22)', () => {
         [],
       ),
     );
-    // S8 W1-A10: TurnStatusBadge text is bilingual via t() now; default zh-CN renders '回复中'.
-    await screen.findByText('回复中');
-    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).disabled).toBe(true);
+    await waitFor(() => expect(turnStatus()).toBe('running'));
+    // Batch 13c: what comes next can be written meanwhile; Enter does not send it.
+    const next = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    expect(next.disabled).toBe(false);
+    fireEvent.change(next, { target: { value: 'and web-2' } });
+    fireEvent.keyDown(next, { key: 'Enter' });
+    expect(fake.client.sendChatMessage).toHaveBeenCalledTimes(1);
+    expect(next.value).toBe('and web-2');
+    expect(screen.queryByRole('button', { name: '发送' })).toBeNull();
 
     act(() => {
       fake.deliver(persisted(1, 'user', 'restart web-1'));
@@ -659,8 +664,7 @@ describe('ChatPage send and stream (C22)', () => {
       // Turn-end metadata: the reducer settles and the composer re-enables.
       handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'completed' });
     });
-    // S8 W1-A10: TurnStatusBadge text is bilingual via t() now; default zh-CN renders '本轮完成'.
-    await screen.findByText('本轮完成');
+    await waitFor(() => expect(turnStatus()).toBe('completed'));
     expect(document.querySelector('.message-streaming')).toBeNull();
     expect(document.querySelectorAll('.message-assistant .message-text')).toHaveLength(1);
     // S8 W4 (audit C4 "角色标签原样显示 user / assistant"): the meta line names the speaker, not
@@ -856,7 +860,7 @@ describe('ChatPage send that got no answer (legacy 673)', () => {
     expect(second?.[2]).toBe(first?.[2]);
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('');
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).disabled).toBe(false);
-    expect(screen.queryByText('回复中')).toBeNull();
+    expect(turnStatus()).not.toBe('running');
   });
 
   it('gives edited text a new key and no 「再发一次」', async () => {
@@ -880,15 +884,15 @@ describe('ChatPage send that got no answer (legacy 673)', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     act(() => fake.stream('turn-late', { streamKind: 'textDelta', delta: 'On it' }));
 
-    const stop = await screen.findByRole('button', { name: '停止本轮' });
+    const stop = await screen.findByRole('button', { name: '停止这一轮' });
     expect(stop).toBeTruthy();
     expect(document.querySelector('.message-streaming .message-text')?.textContent).toContain(
       'On it',
     );
-    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: '发送' })).toBeNull();
 
     act(() => handlersOf(fake).onMetadata({ turnId: 'turn-late', turnStatus: 'completed' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: '停止本轮' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: '停止这一轮' })).toBeNull());
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).disabled).toBe(false);
     expect(sendCalls(fake)).toHaveLength(1);
   });
@@ -917,7 +921,7 @@ describe('ChatPage send that got no answer (legacy 673)', () => {
     expect(document.querySelector('.message-streaming .message-text')?.textContent).toContain(
       'echo',
     );
-    expect(screen.getByRole('button', { name: '停止本轮' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '停止这一轮' })).toBeTruthy();
   });
 
   it('drops a key the kernel refuses as reused, so the next send goes under a new one', async () => {
@@ -1051,20 +1055,23 @@ describe('ChatPage message that waits for the agent (legacy 1180)', () => {
       '排队中：智能体正在处理另一个对话，答完后自动开始，不用重发。',
     );
     expect(screen.getByText('排队中')).toBeTruthy();
-    expect(screen.queryByText('回复中')).toBeNull();
+    expect(turnStatus()).toBe('queued');
     expect(box().value).toBe('');
-    expect(box().disabled).toBe(true);
-    expect(box().placeholder).toBe('这条消息在排队…');
+    // Batch 13c: the next message can be written, not sent.
+    fireEvent.change(box(), { target: { value: 'and web-2' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(fake.client.sendChatMessage).toHaveBeenCalledTimes(1);
+    expect(sendButton().disabled).toBe(true);
 
     act(() => handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'running' }));
     expect(screen.queryByTestId('chat-queued')).toBeNull();
-    expect(screen.getByText('回复中')).toBeTruthy();
+    expect(turnStatus()).toBe('running');
     act(() => fake.stream('turn-1', { streamKind: 'textDelta', delta: 'On it' }));
     expect(document.querySelector('.message-streaming .message-text')?.textContent).toContain(
       'On it',
     );
     act(() => handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'completed' }));
-    expect(box().disabled).toBe(false);
+    expect(sendButton().disabled).toBe(false);
     expect(fake.client.sendChatMessage).toHaveBeenCalledTimes(1);
   });
 
@@ -1090,11 +1097,12 @@ describe('ChatPage message that waits for the agent (legacy 1180)', () => {
     act(() => fake.caughtUp());
     expect(screen.getByTestId('chat-queued')).toBeTruthy();
     expect(screen.queryByTestId('chat-empty')).toBeNull();
-    expect(box().disabled).toBe(true);
+    fireEvent.change(box(), { target: { value: 'and web-2' } });
+    expect(sendButton().disabled).toBe(true);
 
     act(() => handlersOf(fake).onMetadata({ openTurn: null }));
     expect(screen.queryByTestId('chat-queued')).toBeNull();
-    expect(box().disabled).toBe(false);
+    expect(sendButton().disabled).toBe(false);
   });
 
   it('names the admin agent in its own chats', async () => {
@@ -1354,12 +1362,69 @@ function handlersOf(fake: FakeClient): ChatSubscriptionHandlers {
   return call[2] as ChatSubscriptionHandlers;
 }
 
+/** What the page takes its Turn to be doing, whatever the language. */
+function turnStatus(): string | undefined {
+  return screen.getByTestId('chat-thread').dataset.turnStatus;
+}
+
+function sendButton(): HTMLButtonElement {
+  return screen.getByRole('button', { name: '发送' });
+}
+
 /** S8 W1-A3 (audit C3): the header's overflow menu (`kit/dropdown-menu`, Radix) opens on
  *  `pointerdown`, not `click` (`DropdownMenuTrigger`'s own `onPointerDown` handler) — a plain
  *  `fireEvent.click` leaves it closed in jsdom. */
 function openChatHeaderMenu(): void {
   fireEvent.pointerDown(screen.getByTestId('chat-header-menu'), { button: 0 });
 }
+
+describe('ChatPage message box (batch 13c)', () => {
+  it('hands the focus from 停止 to the box once the Turn has stopped', async () => {
+    const fake = fakeClient();
+    renderChat(fake.client, scriptedHttp({}));
+    await startRunningTurn(fake);
+    const stop = screen.getByRole('button', { name: '停止这一轮' });
+    stop.focus();
+    fireEvent.click(stop);
+    await waitFor(() => expect(fake.client.stopAgent).toHaveBeenCalledWith('chat-1'));
+    act(() => handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'interrupted' }));
+    expect(screen.queryByRole('button', { name: '停止这一轮' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText('Message'));
+  });
+
+  it('leaves the focus where it is when the Turn ends by itself', async () => {
+    const fake = fakeClient();
+    renderChat(fake.client, scriptedHttp({}));
+    await startRunningTurn(fake);
+    const menu = await screen.findByTestId('chat-header-menu');
+    menu.focus();
+    act(() => handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'completed' }));
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it('writes an opening of an empty chat into the box, to be sent by the person', async () => {
+    const fake = fakeClient();
+    renderChat(fake.client, scriptedHttp({}));
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => fake.caughtUp());
+    fireEvent.click(await screen.findByRole('button', { name: /看看现在接入了哪些系统/ }));
+    const box = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    expect(box.value).toBe('看看现在接入了哪些系统，各自能做什么？');
+    expect(fake.client.sendChatMessage).not.toHaveBeenCalled();
+  });
+
+  it('legacy 1184: an admin agent chat says under the box where everyday work belongs', async () => {
+    const fake = fakeClient({}, chatRow({ agentKind: 'admin_agent' }));
+    renderChat(fake.client, scriptedHttp({}));
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.caughtUp();
+      fake.deliver(persisted(1, 'assistant', 'ok'));
+    });
+    expect(await screen.findByText(/请到工作区的对话里说/)).toBeTruthy();
+    expect(screen.queryByTestId('chat-empty')).toBeNull();
+  });
+});
 
 describe('ChatPage header (S6-A W1 / W2)', () => {
   it('looks the chat up with includeArchived and applies a chat.metadata {title} push', async () => {
@@ -1372,7 +1437,7 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
     expect(screen.getByTestId('chat-title').textContent).toBe('restart web-1');
   });
 
-  it('shows 模式 · 模型 · 来源 from the profile and switches the model with set_agent_profile (下一轮生效)', async () => {
+  it('shows the model from the profile and switches the model with set_agent_profile (下一轮生效)', async () => {
     const fake = fakeClient();
     const http = headerHttp({
       set_agent_profile: (params) => ({
@@ -1384,12 +1449,10 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
     renderChat(fake.client, http);
     const line = await screen.findByTestId('chat-model-line');
     await waitFor(() => expect(within(line).getByTestId('chat-model-select')).toBeTruthy());
-    // Console redesign P3-2: "模式：入口 agent" moved out of the model pill into the header's own
-    // status line (`chat-header-status`) — the pill itself is now purely about the model.
-    const status = screen.getByTestId('chat-header-status');
-    expect(status.textContent).toContain('入口');
-    expect(status.textContent).toContain('agent');
-    expect(screen.getByTestId('chat-model-source').textContent).toContain('工作区默认');
+    // Batch 13c: it stands in the message box, by its short name.
+    expect(line.closest('.composer-box')).toBeTruthy();
+    expect(line.dataset.source).toBe('workspace_default');
+    expect(line.querySelector('.chat-model-name')?.textContent).toBe('工作区默认');
     const select = screen.getByTestId('chat-model-select') as HTMLSelectElement;
     expect(select.disabled).toBe(false);
     expect(Array.from(select.options).map((option) => option.value)).toEqual([
@@ -1415,8 +1478,9 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
     );
     await screen.findByText('下一轮生效');
     await waitFor(() =>
-      expect(screen.getByTestId('chat-model-source').textContent).toContain('我的覆盖'),
+      expect(screen.getByTestId('chat-model-line').dataset.source).toBe('override'),
     );
+    expect(document.querySelector('.chat-model-name')?.textContent).toBe('anthropic/claude-sonnet');
 
     // Back to the workspace default clears the override with `null` (S3.13).
     fireEvent.change(screen.getByTestId('chat-model-select'), { target: { value: '' } });
@@ -1465,9 +1529,8 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
     act(() => fake.caughtUp());
     await screen.findByTestId('chat-archived-notice');
     expect(screen.getByTestId('chat-archived-chip')).toBeTruthy();
-    const textarea = screen.getByLabelText('Message') as HTMLTextAreaElement;
-    expect(textarea.disabled).toBe(true);
-    expect(textarea.placeholder).toBe('已归档');
+    // Batch 13c: 恢复 stands where the message box was.
+    expect(screen.queryByLabelText('Message')).toBeNull();
     // S8 W1-A3 (audit C3): rename/archive/restore moved from always-visible buttons into the
     // header's overflow menu — open it to see which items it offers.
     openChatHeaderMenu();
@@ -1482,6 +1545,20 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).disabled).toBe(false);
     openChatHeaderMenu();
     expect(screen.getByTestId('chat-header-archive')).toBeTruthy();
+  });
+
+  it('恢复 at the message box hands the focus to the box', async () => {
+    const archivedRow = chatRow({ archivedAt: '2026-09-04T00:00:00.000Z' });
+    const fake = fakeClient(
+      { unarchive_chat: () => ({ ...archivedRow, archivedAt: null }) },
+      archivedRow,
+    );
+    renderChat(fake.client, scriptedHttp({}));
+    const restore = await screen.findByTestId('chat-composer-restore');
+    restore.focus();
+    fireEvent.click(restore);
+    const box = await screen.findByLabelText('Message');
+    await waitFor(() => expect(document.activeElement).toBe(box));
   });
 
   it('归档', async () => {
@@ -1661,7 +1738,7 @@ describe('ChatPage: a reply while it is made, and one that was stopped (batch 13
   it('says who stopped the Turn only where this page did', async () => {
     const rows = { items: [] as unknown[] };
     const fake = await startTurn(rows);
-    fireEvent.click(screen.getByRole('button', { name: '停止本轮' }));
+    fireEvent.click(screen.getByRole('button', { name: '停止这一轮' }));
     await waitFor(() => expect(fake.client.stopAgent).toHaveBeenCalled());
     rows.items = [turnRow('interrupted', '2026-10-08T00:00:01.000Z')];
     act(() => {
@@ -1921,7 +1998,7 @@ describe('ChatPage persisted tool calls', () => {
     act(() => fake.caughtUp());
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'go' } });
     fireEvent.keyDown(screen.getByLabelText('Message'), { key: 'Enter' });
-    await screen.findByText('回复中');
+    await waitFor(() => expect(turnStatus()).toBe('running'));
     act(() => {
       fake.deliver({ ...persisted(1, 'user', 'go'), turnId: 'turn-1' });
       fake.stream('turn-1', {
@@ -2270,13 +2347,13 @@ describe('ChatPage in an admin agent chat (S11 AA4c-3, UX P2-1 on #943)', () => 
     await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
     act(() => fake.caughtUp());
     const empty = await screen.findByTestId('chat-empty');
-    await waitFor(() => expect(empty.textContent).toContain('问管理员智能体点什么'));
+    await waitFor(() => expect(empty.textContent).toContain('平台上要改什么？'));
     expect(empty.textContent).toContain('提出管理员提案');
     // S11 AA5b: it connects systems and tries Workers now (AA5a-1) — no "it does not delegate".
-    expect(empty.textContent).toContain('申请接入系统、试跑');
+    expect(empty.textContent).toContain('申请接入系统、试');
     expect(empty.textContent).not.toContain('不委派');
     // #501 P3 on #961: low-impact actions can be auto-approved, so it must not promise that every action waits.
-    expect(empty.textContent).toContain('照常走审批，要人批准的会等你');
+    expect(empty.textContent).toContain('都走审批，要人批准的会等你');
     expect(empty.textContent).not.toContain('等你批准');
     expect(empty.textContent).not.toMatch(/入口/);
 
@@ -2420,7 +2497,8 @@ describe('ChatPage in an admin agent chat (S11 AA4c-3, UX P2-1 on #943)', () => 
     renderChat(fake.client, scriptedHttp({}));
     await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
     act(() => fake.caughtUp());
-    expect((await screen.findByTestId('chat-empty')).textContent).toMatch(/问入口\sagent\s点什么/);
+    expect((await screen.findByTestId('chat-empty')).textContent).toContain('今天要处理什么？');
+    expect(screen.queryByTestId('chat-admin-agent-elsewhere')).toBeNull();
     act(() => fake.deliver(persisted(1, 'assistant', 'ok')));
     expect(document.querySelector('.message-assistant .message-meta-lead')?.textContent).toMatch(
       /入口\sagent/,

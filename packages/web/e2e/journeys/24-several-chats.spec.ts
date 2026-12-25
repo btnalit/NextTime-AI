@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN, OWNER_API_KEY } from '../lib/auth.js';
+import { chatWithTurn } from '../lib/chat-turn.js';
 import { newChatButton } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import { asAdmin, asOwner, goToByLabel } from './helpers.js';
@@ -45,7 +46,7 @@ async function newChat(page: Page, kind: AgentKind): Promise<string> {
     ? page.getByRole('button', { name: '新管理员对话' })
     : newChatButton(page)
   ).click();
-  await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+  await expect(page.getByTestId('chat-title')).toBeVisible();
   await expect.poll(() => page.url()).not.toBe(before);
   await expect(page.locator('.message-user')).toHaveCount(0);
   return page.url();
@@ -126,7 +127,7 @@ async function severalChatsAtOnce(page: Page, kind: AgentKind): Promise<void> {
   await expectWaiting(page);
   await page.getByRole('button', { name: '取消排队' }).click();
   await expect(page.getByTestId('chat-queued')).toHaveCount(0);
-  await expect(page.locator('.turn-badge[data-status="interrupted"]')).toBeVisible();
+  await expect(chatWithTurn(page, 'interrupted')).toBeVisible();
   await expectOwnReply(page, a, again, [second, third, dropped], 2);
   // 第一个对话答完了，取消的那条仍然没有回复；接着发照常有。
   await sendIn(page, b, after);
