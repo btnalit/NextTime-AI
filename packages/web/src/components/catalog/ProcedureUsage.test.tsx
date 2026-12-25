@@ -168,6 +168,20 @@ function show(http: CapabilityCaller) {
 }
 
 describe('ProcedureUsageSection (S11 W1a E2-2)', () => {
+  it('RS3: beside the rate, how many of its outcomes were marked as not achieved afterwards; none says nothing', async () => {
+    const base = stats();
+    const versions = base.versions.map((version) =>
+      version.version === 2
+        ? { ...version, outcomes: { ...version.outcomes, refuted: 2 }, segments: [] }
+        : version,
+    );
+    show(scriptedHttp('builder', () => ({ ...base, versions })));
+    await screen.findByTestId('procedure-usage-version-2');
+    expect(
+      screen.getAllByTestId('procedure-usage-attainment-refuted').map((said) => said.textContent),
+    ).toEqual(['其中 2 个结果事后标为没达成']);
+  });
+
   it('per version: goals by status, the attainment rate with its sample, proxy outcomes and claimed turns apart', async () => {
     show(scriptedHttp('builder', () => stats()));
     const v2 = await screen.findByTestId('procedure-usage-version-2');
@@ -225,7 +239,7 @@ describe('ProcedureUsageSection (S11 W1a E2-2)', () => {
     expect(groups[0]?.textContent).toContain('结果不明');
     expect(groups[1]?.textContent).toContain('修订计划后加入的步骤');
     expect(groups[1]?.textContent).toContain('动作被拒');
-    expect(groups[2]?.textContent).toContain('请求人结束或取消，没有失败的步骤');
+    expect(groups[2]?.textContent).toContain('请求人结束、取消或事后标为没达成，没有失败的步骤');
   });
 
   it('published versions not used share one line, listed the Chinese way', async () => {

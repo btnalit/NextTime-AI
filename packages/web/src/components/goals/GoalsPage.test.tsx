@@ -145,6 +145,37 @@ describe('GoalsPage (S11 GO6)', () => {
     expect(rows[0]?.textContent).toMatch(/达成/);
   });
 
+  it('RS3: a goal its requester marked as not achieved afterwards says so beside its outcome', async () => {
+    const done = { status: 'completed', outcome: 'achieved', outcomeBasis: 'requester' } as const;
+    const refutation = {
+      id: 'ref-1',
+      cause: 'surfaced_later',
+      reason: '第二天又过期了',
+      givenBy: 'p-alice',
+      givenAt: '2026-10-21T00:00:00.000Z',
+      withdrawnBy: null,
+      withdrawnAt: null,
+      withdrawalNote: null,
+    } as const;
+    renderPage(
+      scriptedHttp({
+        list_goals: () => ({
+          items: [
+            goalRun({ id: 'goal-a', ...done, refutation }),
+            goalRun({ id: 'goal-b', ...done }),
+          ],
+        }),
+        list_principals: () => PRINCIPALS,
+      }),
+    );
+    const rows = await screen.findAllByTestId('goal-row');
+    expect(rows[0]?.querySelector('[data-status="achieved"]')).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByTestId('goal-row-refuted').textContent).toBe(
+      '事后标为没达成',
+    );
+    expect(within(rows[1] as HTMLElement).queryByTestId('goal-row-refuted')).toBeNull();
+  });
+
   it('no goals yet says how one comes to exist', async () => {
     const http = scriptedHttp({
       list_goals: () => ({ items: [] }),

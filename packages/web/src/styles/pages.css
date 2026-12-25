@@ -634,9 +634,13 @@
 /* A finger needs a taller button; and on a phone the question is asked by its two icons, whose words
  * are still read out, so that the row stays one line. */
 @media (max-width: 640px), (hover: none) {
-  .message-acts .text-action,
-  .thread-block > .ask-again {
+  .message-acts .text-action {
     height: 40px;
+  }
+
+  /* A kit button: its own height is a utility class, which a height here does not beat. */
+  .thread-block > .ask-again {
+    min-height: 40px;
   }
 }
 
