@@ -93,8 +93,8 @@ real_journey_prompt() {
 # until it is confirmed) differs from what every prompt asks for:
 # `ok`, or a comma list of worker (a step not on the pack's ops-runner), steps (not two or more),
 # chain (the last step does not depend on an earlier one and take its output), subjects (no review
-# of every step), confirm (no requester_confirm), observe (a check of the platform's own on the
-# host's state).
+# of every step), line (its pass line and weights let a criterion at half its points through),
+# confirm (no requester_confirm), observe (a check of the platform's own on the host's state).
 real_journey_plan() {
   psql_ws "with p as (select plan from plan_revisions where workspace_id = '$WORKSPACE_ID' and goal_run_id = '$1' order by revision desc limit 1),
     s as (select e.step, e.ord from p cross join lateral jsonb_array_elements(p.plan->'steps') with ordinality e(step, ord)),
@@ -104,6 +104,8 @@ real_journey_plan() {
       case when (select count(*) from s) < 2 then 'steps' end,
       case when not exists (select 1 from s where ord = (select max(ord) from s) and jsonb_array_length(coalesce(step->'dependsOn', '[]')) > 0 and jsonb_array_length(coalesce(step->'bindings', '[]')) > 0) then 'chain' end,
       case when not exists (select 1 from a where check_->>'kind' = 'review' and check_->'subjects' @> (select jsonb_agg(step->'key') from s)) then 'subjects' end,
+      case when exists (select 1 from a cross join lateral (select sum((c->>'weight')::int) as total, min((c->>'weight')::int) as least from jsonb_array_elements(check_->'criteria') c) w
+        where check_->>'kind' = 'review' and (2 * total - least) * 100 >= (check_->>'passAt')::int * 2 * total) then 'line' end,
       case when not exists (select 1 from a where check_->>'kind' = 'requester_confirm') then 'confirm' end,
       case when exists (select 1 from a where check_->>'kind' not in ('review', 'requester_confirm')) then 'observe' end), ''), 'ok')"
 }

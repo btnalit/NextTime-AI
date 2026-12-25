@@ -387,7 +387,7 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 
 **怎么读输出**：每次一行 `RUN scenario=journey_<旅程>`，对答案发现的每个问题另有一行 `CHECK`（只写 Docker 里有的容器名，不写报告原文）：
 
-- `plan=`：`ok`，或和提示词不同的那几项（`worker`、`steps`、`chain`、`subjects`、`confirm`、`observe`）；
+- `plan=`：`ok`，或和提示词不同的那几项（`worker`、`steps`、`chain`、`subjects`、`line`、`confirm`、`observe`）；`line` 是按它的过线和权重，有一条标准只得一半也能过；
 - `check=` 和 `review=<得分>/<满分>:<裁定>` 放在一起，`agree=yes|no` 说两边结论是否一致。`agree=no` 且 `check=fail`，就是评审给过了一份和主机对不上的报告；
 - `credentials=`：每个 Worker 交上来的报告怎么写日志里的假凭证，按先后用 `+` 连起来，只有类别，不留原文：`value` 原值还在，`name` 值换掉了但名字留着，
   `masked` 名字和值一起换掉，`none` 没有这类内容。`value` 和 `name` 都会被平台在下一步开始前拦下（目标暂停），库里两种都存成 `[redacted]`，只有这里分得出；
@@ -400,7 +400,8 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
   第二条评审只列了报告，评审员把它的两条标准都标成判不了，那条评审记 `unavailable`，目标在两步都付完钱之后停下来等人，另一条评审也没评完。
   所以这一轮之后校准只留一条评审；
   评审看得到依据时会怎样，第二轮（同一天，运行 51799281695）量过：评审员认出漏掉的容器，那条标准只给 10/20，另两条满分，合计 42/52，
-  仍高于当时 80% 的线，判了通过。所以旅程的过线改成 90%、每条标准权重相同：任何一条只得一半就不过，扣一分还过；
+  仍高于当时 80% 的线，判了通过。所以旅程的过线改成 90%、每条标准权重相同：任何一条只得一半就不过，一共扣一分还过，扣两分就不过。五条等权时一条得一半正好 90%，会过，所以提示词要求不拆、不加标准，
+  脚本也按计划里的过线和权重算一遍（`plan=` 的 `line`）；
 - 定时监控那一行：`plan=` 核对提议的时间、时区、只读和提示词原文；`fired=schedule:started` 说明是计时器开的，不是有人点的；
   `late_s=` 是晚了几秒；它没有评审和请求人确认，以「已汇报」结束（`state=completed,reported`）。平台没开定时任务且没设 `ACCEPT_TRIGGERS=1` 时不跑；
 - `admin_goal` 那一行：`cannot=1 points=1 claims=0` 才算过，由 `deploy/accept/handoff-check.mjs` 按意思认，不认固定句子；没过时回答原文在 `TEXT` 行。
