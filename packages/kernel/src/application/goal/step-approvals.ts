@@ -230,6 +230,14 @@ export async function withdrawStepApproval(
   return approval.id;
 }
 
+/** `step_approvals_guard` (goal/0028) reads the clock once more, just after the UPDATE's own
+ *  condition has: a request whose time ran out between the two. The transaction is over with it, and
+ *  the caller refuses the answer. */
+const isPastItsTime = (err: unknown): boolean =>
+  (err as { code?: unknown } | null)?.code === 'P0001' &&
+  err instanceof Error &&
+  err.message.startsWith('step_approvals: a request past its time is not decided');
+
 /** `decidedBy` answers `approval` on the word of the Decision `decisionId`, having read the card
  *  `cardDigest` is of. The step moves with it (the caller's move). `null`: its time is up — by the
  *  database's clock, which is the one `step_approvals_guard` holds an answer to. */
@@ -246,24 +254,29 @@ export async function recordStepApprovalAnswer(
   },
 ): Promise<StepApprovalRow | null> {
   const to = transition(STEP_APPROVAL_TRANSITIONS, approval.status, answer.event);
-  const result = await client.query<StepApprovalDbRow>(
-    `update step_approvals
+  const result = await client
+    .query<StepApprovalDbRow>(
+      `update step_approvals
         set status = $3, settled_at = clock_timestamp(), decided_by = $5, decision_id = $6,
             card_digest = $7, reject_reason = $8
       where workspace_id = $1 and id = $2 and status = $4 and expires_at > clock_timestamp()
       returning ${STEP_APPROVAL_ROW_COLUMNS}`,
-    [
-      approval.workspaceId,
-      approval.id,
-      to,
-      approval.status,
-      answer.decidedBy,
-      answer.decisionId,
-      answer.cardDigest,
-      answer.rejectReason,
-    ],
-  );
-  const row = result.rows[0];
+      [
+        approval.workspaceId,
+        approval.id,
+        to,
+        approval.status,
+        answer.decidedBy,
+        answer.decisionId,
+        answer.cardDigest,
+        answer.rejectReason,
+      ],
+    )
+    .catch((err: unknown) => {
+      if (isPastItsTime(err)) return null;
+      throw err;
+    });
+  const row = result?.rows[0];
   if (!row) return null;
   const settled = mapStepApprovalRow(row);
   await recordStepApproval(client, settled, answer.event, answer.decidedBy, {

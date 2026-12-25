@@ -326,6 +326,18 @@ describe.runIf(DATABASE_URL !== undefined)(
         [workspaceId, goalRunId],
       );
 
+    /** Until somebody waits for a lock that `pid` holds. */
+    const waitsFor = (pid: number | undefined) =>
+      vi.waitFor(
+        async () =>
+          expect(
+            await raw('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [
+              pid,
+            ]),
+          ).toHaveLength(1),
+        { timeout: 4_000, interval: 20 },
+      );
+
     /** What the goal's step `go` asks now. */
     async function asked(goalRunId: string): Promise<string> {
       const rows = await raw<{ id: string }>(
@@ -467,9 +479,40 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect((await card(id, approverId)).cardDigest).toBe(forApprover.cardDigest);
       });
 
+      it('masks a credential in what the steps before it reported', async () => {
+        const { goalRunId } = await propose([
+          work('fetch', {
+            outputSchema: { type: 'object', properties: { note: { type: 'string' } } },
+          }),
+          ask({ dependsOn: ['fetch'] }),
+        ]);
+        await call('confirm_goal', { goalRunId, revision: 1 }, human(requesterId));
+        const [taskId] = (await advance(goalRunId)).startedTaskIds;
+        if (!taskId) throw new Error('the step started no Task');
+        const [run] = await raw<{ id: string }>(
+          'select id from worker_runs where workspace_id = $1 and task_id = $2',
+          [workspaceId, taskId],
+        );
+        await as(requesterId, (client) =>
+          completeTaskWithResult(client, workspaceId, requesterId, taskId, run?.id ?? '', {
+            summary: 'read',
+            output: { note: `use password=${SECRET}` },
+          }),
+        );
+        await advance(goalRunId);
+        const { upstream } = await card(await asked(goalRunId));
+        expect(JSON.stringify(upstream)).toContain('use password=');
+        expect(JSON.stringify(upstream)).not.toContain(SECRET);
+      });
+
       it('says who wrote the question: the requester, their entry agent, or the goal planner', async () => {
         const { goalRunId, id } = await waiting();
-        const authored = async () => (await card(id)).promptAuthor;
+        const digests = new Set<string>();
+        const authored = async () => {
+          const { promptAuthor, cardDigest } = await card(id);
+          digests.add(cardDigest);
+          return promptAuthor;
+        };
         expect(await authored()).toBe('requester');
         await raw(
           'update goal_runs set originated_in_turn_id = $3 where workspace_id = $1 and id = $2',
@@ -484,6 +527,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           [workspaceId, goalRunId, planner],
         );
         expect(await authored()).toBe('planner');
+        // Who wrote it is part of what is decided by.
+        expect(digests.size).toBe(3);
       });
 
       it('is not there for anyone else: another member, one whose grant is for their agent, one who may approve elsewhere', async () => {
@@ -695,6 +740,13 @@ describe.runIf(DATABASE_URL !== undefined)(
             decidedBy: { id: approverId, displayName: 'the approver' },
           },
         });
+        // What came of asking before is part of what is decided by.
+        const { cardDigest } = await card(next, approverId);
+        await raw(
+          'update step_approvals set reject_reason = $3 where workspace_id = $1 and id = $2',
+          [workspaceId, id, 'the window is open'],
+        );
+        expect((await card(next, approverId)).cardDigest).not.toBe(cardDigest);
         // `get_goal` has what the current attempt asks.
         expect((await detail(goalRunId)).steps[0]?.approval).toMatchObject({ id: next });
         await decide(next, 'approve', approverId);
@@ -795,6 +847,36 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await stepRow(goalRunId)).toMatchObject({ status: 'waiting' });
       });
 
+      it('nobody’s role changes between the check and the answer: the change waits for it', async () => {
+        const once = await person('operator');
+        await grantGate(once);
+        const { goalRunId, id } = await waiting(gate());
+        const { cardDigest } = await card(id, once);
+        let answer: Promise<unknown> = Promise.resolve();
+        await admin(async (holder) => {
+          // The answer has asked who may, and waits for the goal.
+          await holder.query(
+            'select 1 from goal_runs where workspace_id = $1 and id = $2 for update',
+            [workspaceId, goalRunId],
+          );
+          const pid = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid'))
+            .rows[0]?.pid;
+          answer = decide(id, 'approve', once, { digest: cardDigest });
+          answer.catch(() => undefined);
+          await waitsFor(pid);
+          await expect(
+            admin(async (client) => {
+              await client.query("set local lock_timeout = '200ms'");
+              await client.query(
+                "update principals set role = 'member' where workspace_id = $1 and id = $2",
+                [workspaceId, once],
+              );
+            }),
+          ).rejects.toMatchObject({ code: '55P03' });
+        });
+        expect(await answer).toMatchObject({ changed: true });
+      });
+
       it('no agent and no service, whatever its scope says (I-G15)', async () => {
         const { goalRunId, id } = await waiting();
         const { cardDigest } = await card(id);
@@ -845,6 +927,40 @@ describe.runIf(DATABASE_URL !== undefined)(
         } finally {
           behind.mockRestore();
         }
+        expect(await decisions(goalRunId)).toEqual([]);
+        expect(await stepRow(goalRunId)).toMatchObject({ status: 'waiting' });
+      });
+
+      it('not when its time runs out as the answer is written: the guard reads the clock after the UPDATE', async () => {
+        const { goalRunId, id } = await waiting();
+        const { cardDigest } = await card(id);
+        await raw(
+          `update step_approvals set expires_at = clock_timestamp() + interval '1 second'
+            where workspace_id = $1 and id = $2`,
+          [workspaceId, id],
+        );
+        let answer: Promise<unknown> = Promise.resolve();
+        await admin(async (holder) => {
+          // The UPDATE finds it in time, then waits for the row: its trigger runs only after.
+          const [held] = (
+            await holder.query<{ pid: number }>(
+              `select pg_backend_pid() as pid from step_approvals
+                where workspace_id = $1 and id = $2 for update`,
+              [workspaceId, id],
+            )
+          ).rows;
+          answer = refusal(decide(id, 'approve', requesterId, { digest: cardDigest }));
+          await waitsFor(held?.pid);
+          await holder.query(
+            `select pg_sleep(extract(epoch from expires_at - clock_timestamp()) + 0.01)
+               from step_approvals where workspace_id = $1 and id = $2`,
+            [workspaceId, id],
+          );
+        });
+        expect(await answer).toMatchObject({
+          ...CONFLICT,
+          message: expect.stringContaining('ran out of time'),
+        });
         expect(await decisions(goalRunId)).toEqual([]);
         expect(await stepRow(goalRunId)).toMatchObject({ status: 'waiting' });
       });
