@@ -221,6 +221,69 @@ describe('where a conversation is compacted', () => {
     expect(requests()).toMatch(/^\.{3}S+\.{2}$/);
   });
 
+  // Legacy 1213: pi writes the first 2,000 characters of a result into the text for a summary.
+  it('the summary is written from the end of a long result as well', async () => {
+    let read = 0;
+    kernel.setHandler('get_object', () => {
+      read += 1;
+      return {
+        ok: true as const,
+        result: { id: 'obj-1', note: `START ${read} ${'n'.repeat(48_000)} LAST LINE ${read}` },
+      };
+    });
+    await open([LOOK, LOOK, LOOK, { text: 'done' }], 1_000_000, {
+      counts: true,
+      compaction: platformSettings(1_000_000, 40_000),
+    });
+    expect(await ask()).toBe(true);
+    const summarized = JSON.stringify(model.requests.filter(isSummaryRequest));
+    expect(summarized).toMatch(/START 1.*characters left out.*LAST LINE 1/);
+    expect(summarized).toMatch(/START 2.*characters left out.*LAST LINE 2/);
+    // Pi had nothing left to cut.
+    expect(summarized).not.toContain('truncated]');
+  });
+
+  // Legacy 1214: a model that reads again and again what the summary left out.
+  describe('a Turn that goes over the line again and again', () => {
+    const compactions = () =>
+      session?.sessionManager.getBranch().filter(({ type }) => type === 'compaction').length;
+
+    beforeEach(() => {
+      kernel.setHandler('get_object', () => ({
+        ok: true as const,
+        result: { id: 'obj-1', note: 'n'.repeat(48_000) },
+      }));
+    });
+
+    it('is compacted 20 times, then sees more of the conversation and comes to its answer', async () => {
+      const looks = Array.from({ length: 60 }, () => LOOK);
+      await open([...looks, { text: 'done' }, LOOK, LOOK, { text: 'next' }], 1_000_000, {
+        counts: true,
+        compaction: platformSettings(1_000_000, 40_000),
+      });
+      expect(await ask()).toBe(true);
+      expect(compactions()).toBe(20);
+      const said = logSpy.mock.calls.filter(([line]) => String(line).includes('result=no_more'));
+      expect(said).toEqual([['nexttime-entry check=compaction_fit result=no_more most=20']]);
+      // The next Turn has its own.
+      expect(await ask()).toBe(true);
+      expect(compactions()).toBeGreaterThan(20);
+    }, 60_000);
+
+    it('fails once that is more than the model can read, and the next Turn is answered', async () => {
+      const replies: FakeModelReply[] = Array.from({ length: 80 }, () => LOOK);
+      await open(replies, 128_000, {
+        counts: true,
+        compaction: platformSettings(128_000, 40_000),
+      });
+      expect(await ask()).toBe(false);
+      expect(compactions()).toBe(20);
+      replies.fill({ text: 'answer' });
+      expect(await ask()).toBe(true);
+      expect(compactions()).toBeGreaterThan(20);
+    }, 60_000);
+  });
+
   // A character of these takes a token, and pi counts four of them as one: on its own default it finds
   // nothing old enough to summarize here, and the conversation ends at "prompt is too long".
   const HAN = '\u5b57';
