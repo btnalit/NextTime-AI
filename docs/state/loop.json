@@ -30,6 +30,28 @@
     "docs/runbooks/release.md": { "ceiling": 200000, "target": 150000 }
   },
   "release": {
+    "freeze": {
+      "version": "0.77.0",
+      "since": "2026-12-24",
+      "tasks": [
+        {
+          "id": "RS3-1",
+          "what": "事后反证的内核第一片（#1932）：只发这一片，先例已经算负面，达成率却没变；控制台片 RS3-3 不在等的范围里",
+          "mergedIn": null
+        },
+        {
+          "id": "RS3-2",
+          "what": "事后反证的统计，和 RS3-1 同一版发",
+          "mergedIn": null
+        },
+        {
+          "id": "legacy-1207",
+          "what": "长对话换到上下文更短的模型后接着答（#1933），和 #1927 同一版发：线上字段在它里面改了名，发版之后再改就要兼容旧名",
+          "mergedIn": null
+        }
+      ],
+      "legacy": []
+    },
     "hostStepTagFromSection": 222,
     "hostConfigDepFromSection": 241,
     "hostConfigNames": ["LLM_DAILY_TOKEN_BUDGET"],
