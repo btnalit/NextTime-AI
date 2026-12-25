@@ -132,6 +132,10 @@ export ACCEPT_ATTACHMENTS="${ACCEPT_ATTACHMENTS:-1}"
 # accept-s2-journeys.sh) only with this set: six throwaway ones, some unhealthy or failed on
 # purpose. A target release without those scenarios ignores it.
 export ACCEPT_JOURNEYS="${ACCEPT_JOURNEYS:-1}"
+# ... and a real-model journey the check did not pass leaves what it compared in its log (TEXT
+# lines). Here only: this host holds planted containers and no one's data, and the workflow scrubs
+# the logs before it uploads them (scripts/scrub-logs.mjs). Anywhere else the output is a real host's.
+export JOURNEY_SHOW_TEXT=1
 [ -n "$FROM" ] && [ -n "$TO" ] && [ -n "$WORK" ] || die "--from, --to and --work are required"
 [ "$(id -u)" -eq 0 ] || die "run as root (the host-init scripts chown the data root to the container uid)"
 [ -f docker-compose.yml ] && [ -f scripts/apply-release.sh ] || die "run from the repository root"
@@ -387,13 +391,13 @@ accept() {
   rc=$?
   nfail=$(grep -c '^FAIL' "$log")
   step "$(basename "$log" .log) exit=$rc pass=$(grep -c '^PASS' "$log") fail=$nfail"
-  grep -E '^FAIL|^REAL |^S[1-4] (OK|NOTE)' "$log" | sort -u | head -n 12 | sed 's/^/STEP   /'
+  grep -E '^FAIL|^REAL |^S[1-4] (OK|NOTE)' "$log" | sort -u | head -n 40 | sed 's/^/STEP   /'
   # Real-model runs that missed: their RUN line carries only outcomes, counts and tool names (the
   # scripts' own contract: no secrets, no reply text), so a partial ok=x/N is diagnosable from the
   # job log; the full per-run log is in the uploaded artifact.
   # A journey's RUN and CHECK lines are printed whatever the outcome: the check's answer beside the
-  # review's score is the result.
-  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_' "$log" | head -n 60 | sed 's/^/STEP   /'
+  # review's score is the result. So are `reask`'s (not_exercised is neither a pass nor a failure) and `next_turn`'s.
+  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn) ' "$log" | head -n 60 | sed 's/^/STEP   /'
   # accept_s2's real-smoke diagnostics (the dead entry container's state and output, redacted).
   grep '^DIAG ' "$log" | head -n 90 | sed 's/^/STEP   /'
   [ "$rc" -eq 0 ] && [ "$nfail" -eq 0 ]
@@ -635,6 +639,25 @@ EOF
     coalesce(sum(cache_read_tokens),0), coalesce(sum(cache_write_tokens),0), coalesce(sum(cost_usd),0)
     from llm_usage where started_at >= '$real_since' and provider <> 'fake'")
   printf '%s\n' "$usage" | awk -F'|' '{ printf "STEP real-usage calls=%s input_tokens=%s output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cost_usd=%s\n", $1, $2, $3, $4, $5, $6 }'
+  # How those calls ended. A scenario is judged by what it left behind, so one can read `ok` with a
+  # Turn that failed because the provider turned a call down (run 51620866483: docker_restart ok,
+  # turn=failed). Reported, not a gate: a run whose `reask` scenario got as far as
+  # its break has one error by design, the call that was turned down before the platform asked again.
+  psql_q "select coalesce(string_agg(status || '=' || n, ' ' order by status), 'none') from (
+    select status, count(*) as n from llm_usage
+    where started_at >= '$real_since' and provider <> 'fake' group by status) c" |
+    sed 's/^/STEP real-usage-status /'
+  # How much of each kind of session's input came from the prompt cache. A history that is only
+  # appended to is read back from it; one that is edited is written again. Calls that were
+  # not answered (an error, or refused by the budget before they were sent) are left out.
+  psql_q "select s.kind, count(*), coalesce(sum(u.input_tokens),0),
+      coalesce(sum(u.cache_read_tokens),0), coalesce(sum(u.cache_write_tokens),0),
+      coalesce(round(100.0 * sum(coalesce(u.cache_read_tokens,0)) / nullif(sum(u.input_tokens
+        + coalesce(u.cache_read_tokens,0) + coalesce(u.cache_write_tokens,0)), 0), 1)::text, '-')
+    from llm_usage u join sessions s on s.workspace_id = u.workspace_id and s.id = u.session_id
+    where u.started_at >= '$real_since' and u.provider <> 'fake' and u.status in ('completed', 'client_closed')
+    group by 1 order by 1" |
+    awk -F'|' '{ printf "STEP real-usage-cache session=%s calls=%s input_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cache_read_pct=%s\n", $1, $2, $3, $4, $5, $6 }'
   # The entry agent's share, by where a call sits in its Turn (legacy 228 / 229): a Turn's first
   # call writes what the previous Turn left (and the live context when it changed); its later
   # calls should read the history and the live context from cache, leaving little fresh input.
