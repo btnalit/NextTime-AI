@@ -42,7 +42,7 @@ function labelFor(
     return {
       name:
         result.activity.kind === 'agent_turn'
-          ? t('本轮记录', 'This turn')
+          ? t('一轮对话的记录', "A turn's record")
           : t('活动记录', 'Activity record'),
       typeName: undefined,
     };

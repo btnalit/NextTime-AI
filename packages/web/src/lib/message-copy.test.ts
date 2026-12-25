@@ -4,8 +4,8 @@ import {
   addToDraft,
   asQuote,
   renderedCopy,
+  seenText,
   selectionWithin,
-  sourceForClipboard,
   writeToClipboard,
 } from './message-copy.js';
 
@@ -64,10 +64,20 @@ describe('renderedCopy (batch 13b): a reply as it is read', () => {
     });
   });
 
-  it('the Markdown of a reply spells out what the screen would not show', () => {
-    expect(sourceForClipboard('`ls \u202eab`\n\n👨\u200d💻')).toBe(
-      '`ls \\u{202E}ab`\n\n👨\u200d💻',
+  it('white space inside a cell does not make it two', () => {
+    const body = rendered(
+      '<table><tbody><tr><td>x\t=A1</td><td>x&#13;=A1</td><td>x&#10;=A1</td></tr></tbody></table>',
     );
+    expect(renderedCopy([body]).text).toBe('x =A1\tx\\u{D}=A1\tx =A1');
+  });
+
+  it('every form of a reply spells out what a reader cannot see', () => {
+    expect(seenText('`ls \u202eab\u001b[2J`\r\n\n👨\u200d💻\u2028')).toBe(
+      '`ls \\u{202E}ab\\u{1B}[2J`\r\n\n👨\u200d💻\\u{2028}',
+    );
+    const copy = renderedCopy([rendered('<p>pay \u202etxt\u200b 👨\u200d💻</p>')]);
+    expect(copy.text).toBe('pay \\u{202E}txt\\u{200B} 👨\u200d💻');
+    expect(copy.html).toBe('<p>pay \\u{202E}txt\\u{200B} 👨\u200d💻</p>');
   });
 
   it('a reply stored in parts is one text', () => {

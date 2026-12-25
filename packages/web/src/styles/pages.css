@@ -608,10 +608,38 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+  position: relative;
   margin-left: auto;
   padding-left: 8px;
   font-size: var(--fs-12);
   color: var(--text-3);
+}
+
+/* A finger needs a taller button; and on a phone the question is asked by its two icons, whose words
+ * are still read out, so that the row stays one line. */
+@media (max-width: 640px), (hover: none) {
+  .message-acts .text-action {
+    height: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  .turn-outcome {
+    padding-left: 0;
+  }
+
+  .turn-outcome-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .turn-outcome .text-action:has(.turn-outcome-word) {
+    justify-content: center;
+    width: 40px;
+  }
 }
 
 .turn-outcome-value {

@@ -1,5 +1,5 @@
-import { visibleText } from '@nexttime/shared';
-import { isFormula } from './table-copy.js';
+import { visibleLines } from '@nexttime/shared';
+import { cellForClipboard, isFormula } from './table-copy.js';
 
 /**
  * lib/message-copy: what of a chat's message goes to the clipboard and into the message box (batch
@@ -41,6 +41,7 @@ export function renderedCopy(roots: readonly Element[]): RenderedCopy {
   const bodies = roots.map((root) => {
     const body = root.cloneNode(true) as Element;
     for (const el of [...body.querySelectorAll(CHROME)]) el.remove();
+    spellOut(body);
     for (const cell of body.querySelectorAll('th, td')) asText(cell);
     return body;
   });
@@ -55,13 +56,19 @@ function asText(cell: Element): void {
   if (isFormula(cell.textContent ?? '')) cell.prepend("'");
 }
 
-/** A stored reply on its way to the clipboard or the message box as Markdown: an unseen character
- *  is spelled out, so nothing travels that the screen did not show. Only what joins an emoji or a
+/** A reply's text on its way to the clipboard or the message box, in any form: an unseen character
+ *  is spelled out, so nothing travels that a reader cannot see. Only what joins an emoji or a
  *  letter stays. */
-export function sourceForClipboard(source: string): string {
-  return source.replace(/\p{Cf}/gu, (ch) =>
-    ch === '\u200d' || ch === '\u200c' ? ch : visibleText(ch),
-  );
+export function seenText(text: string): string {
+  return text
+    .split(/([\u200c\u200d])/)
+    .map((part) => (/^[\u200c\u200d]$/.test(part) ? part : visibleLines(part)))
+    .join('');
+}
+
+function spellOut(node: Node): void {
+  if (node.nodeType === Node.TEXT_NODE) node.nodeValue = seenText(node.nodeValue ?? '');
+  for (const child of node.childNodes) spellOut(child);
 }
 
 function blockText(parent: Element): string {
@@ -90,7 +97,9 @@ function textOfBlock(el: Element): string {
       return (el.textContent ?? '').replace(/\n+$/, '');
     case 'TABLE':
       return [...el.querySelectorAll('tr')]
-        .map((row) => [...row.children].map((cell) => inlineText(cell).trim()).join('\t'))
+        .map((row) =>
+          [...row.children].map((cell) => cellForClipboard(inlineText(cell))).join('\t'),
+        )
         .join('\n');
     case 'UL':
     case 'OL':

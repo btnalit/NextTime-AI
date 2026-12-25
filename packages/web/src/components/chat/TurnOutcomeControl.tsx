@@ -1,5 +1,5 @@
 import type { ObjectiveOutcome, TurnAttributionWire } from '@nexttime/shared';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePermissions } from '../../hooks/usePermissions.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -50,6 +50,18 @@ export function TurnOutcomeControl({
   const isRequester =
     viewerId !== null && turn.startedBy === viewerId && can('mark_turn_outcome') !== false;
   const outcome = turn.outcome;
+  const row = useRef<HTMLDivElement>(null);
+  const answered = useRef(false);
+
+  // The button that was pressed is gone once the answer is in: the keyboard goes on from what
+  // stands there now, unless it is somewhere else already.
+  useEffect(() => {
+    if (outcome === null || !answered.current) return;
+    answered.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && !row.current?.contains(active)) return;
+    row.current?.querySelector<HTMLElement>('button, [tabindex]')?.focus();
+  }, [outcome]);
 
   if (turn.status === 'running') return null;
   if (outcome === null && (!isRequester || turn.status === 'interrupted')) return null;
@@ -59,6 +71,7 @@ export function TurnOutcomeControl({
       turnId: turn.id,
       outcome: next,
     })) as TurnAttributionWire;
+    answered.current = true;
     onChanged(updated);
   }
 
@@ -79,6 +92,7 @@ export function TurnOutcomeControl({
 
   return (
     <div
+      ref={row}
       className="turn-outcome"
       data-testid="turn-outcome"
       data-turn-id={turn.id}
@@ -87,7 +101,9 @@ export function TurnOutcomeControl({
       {outcome === null ? (
         isRequester ? (
           <>
-            <span>{t('这一轮解决问题了吗？', 'Did this turn solve it?')}</span>
+            <span className="turn-outcome-word">
+              {t('这一轮解决问题了吗？', 'Did this turn solve it?')}
+            </span>
             {(['achieved', 'not_achieved'] as const).map((value) => (
               <button
                 type="button"
@@ -99,7 +115,7 @@ export function TurnOutcomeControl({
                 data-testid={`turn-outcome-${value}`}
               >
                 <Icon name={ICON[value]} size="s" />
-                {outcomeLabel(value)}
+                <span className="turn-outcome-word">{outcomeLabel(value)}</span>
               </button>
             ))}
           </>
@@ -109,6 +125,7 @@ export function TurnOutcomeControl({
           <span
             title={`${formatDateTime(outcome.givenAt)} · ${formatRelative(outcome.givenAt, t)}`}
             data-testid="turn-outcome-given"
+            tabIndex={outcome.revision === 1 ? undefined : -1}
           >
             {outcome.givenBy === viewerId
               ? t('你标了：', 'You said: ')
@@ -118,7 +135,7 @@ export function TurnOutcomeControl({
             </span>
             {outcome.revision === 2 && outcome.previousOutcome !== null
               ? t(
-                  `（已更正，原为 ${outcomeLabel(outcome.previousOutcome)}）`,
+                  `（已更正，原为${outcomeLabel(outcome.previousOutcome)}）`,
                   ` (corrected from ${outcomeLabel(outcome.previousOutcome)})`,
                 )
               : null}

@@ -286,6 +286,19 @@ test.describe('batch 13a: a reply, stage by stage (stand-in pushes)', () => {
       const newest = page.locator('.thread-block').last();
       const acts = newest.getByTestId('reply-actions');
       await expect(acts).toHaveText(/复制.*引用.*再问一次.*这一轮解决问题了吗？解决了没解决/);
+      if (width === 390) {
+        // One line, each button tall enough for a finger; the two answers are icons with a name.
+        for (const name of ['解决了', '没解决']) {
+          await expect(acts.getByRole('button', { name, exact: true })).toBeVisible();
+        }
+        const boxes = await acts
+          .getByRole('button')
+          .evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON()));
+        expect(boxes).toHaveLength(6);
+        expect(new Set(boxes.map((box) => box.top)).size).toBe(1);
+        for (const box of boxes)
+          expect(Math.min(box.height, box.width + 10)).toBeGreaterThanOrEqual(40);
+      }
       await acts.getByRole('button', { name: '复制这条回复' }).click();
       await expect(acts.getByRole('button', { name: '复制这条回复' })).toHaveText('已复制');
       await shot('5-done-copied');

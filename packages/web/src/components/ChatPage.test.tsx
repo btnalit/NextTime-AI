@@ -1759,6 +1759,23 @@ describe('ChatPage: what can be done with a message (batch 13b)', () => {
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(`Let me look.\n\n${REPLY}`));
   });
 
+  it('spells out what a reader cannot see in a copy, a Markdown copy and a quotation', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await openWith([
+      persisted(1, 'user', 'why?'),
+      persisted(2, 'assistant', '## Cause\n\npay \u202etxt'),
+    ]);
+    await screen.findByRole('heading', { name: 'Cause' }, { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: '复制这条回复' }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('Cause\n\npay \\u{202E}txt'));
+    fireEvent.click(screen.getByRole('button', { name: /^引用这条回复/ }));
+    expect(box().value).toBe('> ## Cause\n>\n> pay \\u{202E}txt\n\n');
+    fireEvent.keyDown(screen.getByTestId('reply-more'), { key: 'Enter' });
+    fireEvent.click((await screen.findAllByRole('menuitem'))[0] as HTMLElement);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('## Cause\n\npay \\u{202E}txt'));
+  });
+
   it('asks the last message again under a new key, and leaves the draft alone', async () => {
     const fake = await openWith([
       persisted(1, 'user', 'why is it slow?'),

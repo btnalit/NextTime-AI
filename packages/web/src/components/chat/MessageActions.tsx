@@ -6,8 +6,8 @@ import {
   type RenderedCopy,
   asQuote,
   renderedCopy,
+  seenText,
   selectionWithin,
-  sourceForClipboard,
 } from '../../lib/message-copy.js';
 import type { ChatMessage } from '../../lib/ws-client.js';
 import { Button } from '../kit/button.js';
@@ -54,7 +54,7 @@ export function ReplyActions({
   const canOpen = useCanOpen();
   const { outcome, copy } = useCopy();
   const row = useRef<HTMLDivElement>(null);
-  const source = sourceForClipboard(parts.map((part) => part.text).join('\n\n'));
+  const source = seenText(parts.map((part) => part.text).join('\n\n'));
 
   /** Each part as it stands in the thread. */
   function shown(): Element[] {
@@ -84,7 +84,7 @@ export function ReplyActions({
           aria-label={t('引用这条回复，或选中的一段', 'Quote this reply, or the selected part')}
           // The selection is what is quoted: pressing the button must not clear it.
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onWrite(asQuote(selectionWithin(shown()) ?? source))}
+          onClick={() => onWrite(asQuote(seenText(selectionWithin(shown()) ?? source)))}
         >
           <Icon name="quote" size="s" />
           {t('引用', 'Quote')}

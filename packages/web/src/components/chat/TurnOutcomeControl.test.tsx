@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { TurnAttributionWire } from '@nexttime/shared';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -85,6 +86,57 @@ describe('TurnOutcomeControl (S10 E1)', () => {
     expect(screen.queryByTestId('turn-outcome')).toBeNull();
   });
 
+  it('leaves the keyboard on what stands where the pressed button was', async () => {
+    const http: CapabilityCaller = {
+      call: vi.fn(async (name: string, params?: unknown) => {
+        if (name === 'get_workspace') throw new Error('not scripted');
+        const { outcome } = params as { outcome: 'achieved' | 'not_achieved' };
+        const first = outcome === 'achieved';
+        return turn({
+          outcome: {
+            basis: 'requester',
+            outcome,
+            givenBy: 'p-me',
+            givenAt: '2026-10-08T00:02:00.000Z',
+            revision: first ? 1 : 2,
+            previousOutcome: first ? null : 'achieved',
+          },
+        });
+      }) as CapabilityCaller['call'],
+    };
+    function Harness() {
+      const [value, setValue] = useState(turn());
+      return (
+        <TurnOutcomeControl
+          http={http}
+          turn={value}
+          viewerId="p-me"
+          onChanged={setValue}
+          onError={() => {}}
+        />
+      );
+    }
+    render(
+      <PermissionsProvider>
+        <Harness />
+      </PermissionsProvider>,
+    );
+    screen.getByTestId('turn-outcome-achieved').focus();
+    fireEvent.click(screen.getByTestId('turn-outcome-achieved'));
+    const correct = await screen.findByTestId('turn-outcome-correct');
+    await waitFor(() => expect(document.activeElement).toBe(correct));
+    fireEvent.click(correct);
+    fireEvent.click(
+      within(await screen.findByTestId('turn-outcome-correct-confirm')).getByRole('button', {
+        name: '更正',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('turn-outcome-correct')).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('turn-outcome-given')),
+    );
+  });
+
   it('labels the Procedure as agent-reported', () => {
     render(
       <TurnProcedure
@@ -136,7 +188,7 @@ describe('TurnOutcomeControl (S10 E1)', () => {
     );
     expect(screen.queryByTestId('turn-outcome-correct')).toBeNull();
     expect(screen.getByTestId('turn-outcome-given').textContent).toBe(
-      '你标了：没解决（已更正，原为 解决了）',
+      '你标了：没解决（已更正，原为解决了）',
     );
   });
 });
