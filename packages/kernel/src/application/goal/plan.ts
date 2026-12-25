@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   type AcceptanceCheck,
   AcceptanceCheckSchema,
+  type ApprovalPlanStep,
   DEFAULT_MAX_ATTEMPTS,
   type FactCheck,
   type FactObjectRef,
@@ -142,9 +143,14 @@ import { type DraftViewer, classifySkillRefs, getWorkerDefinition } from '../wor
  * look like it is in force.
  *
  * `kind` (GO19, docs/procedure-steps-in-goals-design-2026-12-22.md): the above is a `worker` step,
- * what an entry that names no kind is. The schema also knows `operation` and `approval` steps, so a
- * goal a later version made still reads here — masked as every plan is ({@link planAsRead}) — but
- * this version runs neither: `parsePlan` refuses a plan that holds one ({@link kindNotRun}), and a
+ * what an entry that names no kind is. An `approval` step (GO19a) is a checkpoint: `prompt` is asked
+ * of `approver` — the requester, or whoever may approve actions on a gate, which must be there — and
+ * the steps that depend on it start once they approve (`step-approvals.ts`). It hands nothing on, so
+ * no binding, `filesFrom`, review or deliverable names one. So far only a plan already stored holds
+ * one: `propose_goal` and `revise_goal` take Worker steps alone, and a revision may keep the ones its
+ * goal has ({@link newApprovalStepProblems}). The schema also knows `operation` steps, so a goal a
+ * later version made still reads here — masked as every plan is ({@link planAsRead}) — but this
+ * version does not run them: `parsePlan` refuses a plan that holds one ({@link kindNotRun}), and a
  * running goal that reaches one pauses for a person (`advance.ts`).
  *
  * The plan's `acceptance` (S11 GO4a, plan §4.6, I-G5) — what has to hold before the goal is
@@ -225,8 +231,11 @@ export {
 };
 export type { AcceptanceCheck, GoalPlan, PlanHint, PlanStep, StepAcceptanceCheck, StepReconcile };
 
-/** A plan this version runs: every step a Worker's (GO19). */
-export type RunnablePlan = Omit<GoalPlan, 'steps'> & { readonly steps: WorkerPlanStep[] };
+/** A step this version runs (GO19): a Worker's, or a person's to decide. */
+export type RunnablePlanStep = WorkerPlanStep | ApprovalPlanStep;
+
+/** A plan this version runs. */
+export type RunnablePlan = Omit<GoalPlan, 'steps'> & { readonly steps: RunnablePlanStep[] };
 
 export class GoalPlanValidationError extends Error {
   readonly problems: readonly string[];
@@ -295,7 +304,8 @@ export function parsePlan(plan: unknown): RunnablePlan {
   for (const step of shaped.steps) {
     if (keys.has(step.key)) problems.push(`step "${step.key}": the key appears more than once`);
     keys.add(step.key);
-    if (!isWorkerPlanStep(step)) problems.push(kindNotRun(step));
+    if (step.kind === 'operation') problems.push(kindNotRun(step));
+    else if (step.kind === 'approval') problems.push(...approvalPromptProblems(step));
     else if (step.nested === true) problems.push(nestedProblem(step.key));
   }
   for (const step of shaped.steps) {
@@ -314,8 +324,7 @@ export function parsePlan(plan: unknown): RunnablePlan {
   }
   const lintBudget: PredicateLintBudget = { remaining: PREDICATE_LINT_PLAN_WORK };
   const byStepKey = new Map(shaped.steps.map((step) => [step.key, step]));
-  const steps = shaped.steps.filter(isWorkerPlanStep);
-  for (const step of steps) {
+  for (const step of shaped.steps.filter(isWorkerPlanStep)) {
     problems.push(...bindingProblems(step, byStepKey));
     problems.push(...filesFromProblems(step, byStepKey));
     problems.push(...reconcileShapeProblems(step, shaped.acceptance ?? [], lintBudget));
@@ -324,14 +333,30 @@ export function parsePlan(plan: unknown): RunnablePlan {
     );
   }
   problems.push(...acceptanceShapeProblems(shaped.acceptance ?? [], lintBudget, ''));
-  problems.push(...reviewShapeProblems(shaped.acceptance ?? [], keys));
+  problems.push(...reviewShapeProblems(shaped.acceptance ?? [], byStepKey));
   problems.push(...deliverableProblems(shaped.deliverable, byStepKey));
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
   return {
     ...shaped,
-    steps: steps.map(({ kind, ...step }) => step),
+    steps: shaped.steps.flatMap((step): RunnablePlanStep[] => {
+      if (step.kind === 'operation') return [];
+      if (step.kind === 'approval') return [step];
+      const { kind, ...entry } = step;
+      return [entry];
+    }),
     ...(shaped.acceptance ? { acceptance: shaped.acceptance.map(withoutDefaultIntent) } : {}),
   };
+}
+
+/** GO19a: an approval step's question carries nothing the credential review counts — whoever may
+ *  decide it reads it, and it stays with the goal — as a confirmation's prompt does not. */
+function approvalPromptProblems(step: ApprovalPlanStep): readonly string[] {
+  const found = findSuspectedSecrets(step.prompt);
+  return found.count === 0
+    ? []
+    : [
+        `step "${step.key}": the prompt looks like it carries a credential (${found.count} suspected) — a plan does not carry credentials`,
+      ];
 }
 
 /** The acceptance checks of the plan, or of one step (`prefix` names it): keys unique, at most one
@@ -395,7 +420,7 @@ function acceptanceShapeProblems(
  *  the plan read them as written). */
 function reviewShapeProblems(
   acceptance: readonly AcceptanceCheck[],
-  stepKeys: ReadonlySet<string>,
+  steps: ReadonlyMap<string, PlanStep>,
 ): readonly string[] {
   const problems: string[] = [];
   let reviews = 0;
@@ -408,10 +433,15 @@ function reviewShapeProblems(
     }
     const subjects = new Set<string>();
     for (const subject of check.subjects) {
+      const reviewed = steps.get(subject);
       if (subjects.has(subject)) {
         problems.push(`${where}: reviews step "${subject}" more than once`);
-      } else if (!stepKeys.has(subject)) {
+      } else if (!reviewed) {
         problems.push(`${where}: reviews step "${subject}", which is not in the plan`);
+      } else if (reviewed.kind === 'approval') {
+        problems.push(
+          `${where}: reviews step "${subject}", an approval step — it produces nothing to review`,
+        );
       }
       subjects.add(subject);
     }
@@ -455,6 +485,36 @@ export function factSelectorProblems(fact: FactCheck): readonly string[] {
 /** The hints a valid plan carries — for the confirmation card (GO6), recorded with the revision's
  *  validation (`PlanHint`, `@nexttime/shared`). */
 export function planHints(plan: GoalPlan): readonly PlanHint[] {
+  return [...decidedByHints(plan), ...reviewInputHints(plan)];
+}
+
+/** Legacy 1182: the steps whose output or files a reviewed step works from and that review does not
+ *  name — its reviewer reads what its subjects produced and nothing else (`review.ts`
+ *  `reviewerInput`), so a report scored alone is scored on its own word. In the plan's order. */
+function reviewInputHints(plan: GoalPlan): readonly PlanHint[] {
+  const unseen = new Set<string>();
+  for (const check of plan.acceptance ?? []) {
+    if (check.kind !== 'review') continue;
+    for (const step of plan.steps) {
+      if (!check.subjects.includes(step.key)) continue;
+      const sources = [
+        ...('bindings' in step ? (step.bindings ?? []).map((binding) => binding.from) : []),
+        ...('filesFrom' in step ? (step.filesFrom ?? []) : []),
+      ];
+      for (const source of sources) if (!check.subjects.includes(source)) unseen.add(source);
+    }
+  }
+  return plan.steps
+    .filter((step) => unseen.has(step.key))
+    .map((step) => ({
+      code: 'review_input_unseen',
+      stepKey: step.key,
+      message: `a review scores a step that works from what step "${step.key}" produced, but does not name "${step.key}" in its subjects: its reviewer cannot see it, so it cannot tell what the scored step left out or got wrong — add "${step.key}" to the subjects when a criterion compares the two`,
+    }));
+}
+
+/** Who decides, when no check the platform makes does. */
+function decidedByHints(plan: GoalPlan): readonly PlanHint[] {
   const acceptance = plan.acceptance ?? [];
   if (acceptance.some((check) => isPlatformAcceptanceCheck(check.kind))) return [];
   // S11 GO18 (independent review N4: a hint, no confirmation added): reviews and
@@ -613,6 +673,9 @@ function deliverableProblems(
   const named = steps.get(deliverable.step);
   const step = `step "${deliverable.step}"`;
   if (!named) return [`deliverable: names ${step}, which is not in the plan`];
+  if (named.kind === 'approval') {
+    return [`deliverable: names ${step}, an approval step — it produces nothing to hand over`];
+  }
   // A step of a kind this version does not run is refused already ({@link kindNotRun}).
   if (!isWorkerPlanStep(named)) return [];
   const schema = named.outputSchema;
@@ -688,6 +751,8 @@ function filesFromProblems(
       problems.push(
         `${where}: names step "${from}", which this step does not depend on — add it to dependsOn`,
       );
+    } else if (steps.get(from)?.kind === 'approval') {
+      problems.push(`${where}: names step "${from}", an approval step — it has no files`);
     }
   });
   return problems;
@@ -1060,8 +1125,21 @@ function newHoldProblems(reviewed: readonly AcceptanceCheck[], stored: GoalPlan)
   );
 }
 
-/** A step sent against the stored step of its key: each of its calls on its own. A step of a kind
- *  this version does not run (GO19), on either side, is as sent: `parsePlan` refuses it. */
+/** GO19a: the approval steps of a revision that are not in `stored` as they are. Nothing shows a
+ *  person the question of one yet, so a revision may keep the ones its goal has, or take them out,
+ *  and not add or change one. `propose_goal` and `revise_goal` take none at all; the goal planner's
+ *  report is the writer this is for. */
+function newApprovalStepProblems(reviewed: readonly PlanStep[], stored: GoalPlan): string[] {
+  const before = new Map(stored.steps.map((step) => [step.key, step]));
+  return reviewed.flatMap((step) =>
+    step.kind === 'approval' && !isDeepStrictEqual(step, before.get(step.key))
+      ? [`step "${step.key}": this version does not take a new or changed approval step`]
+      : [],
+  );
+}
+
+/** A step sent against the stored step of its key: each of its calls on its own. A step that is not
+ *  a Worker's (GO19), on either side, is one call. */
 function reviewStep(
   step: PlanStep,
   match: { readonly original: PlanStep; readonly shown: PlanStep } | undefined,
@@ -1069,7 +1147,7 @@ function reviewStep(
   if (match === undefined) return { value: step, written: step };
   const { original, shown } = match;
   if (!isWorkerPlanStep(step) || !isWorkerPlanStep(original) || !isWorkerPlanStep(shown)) {
-    return { value: step, written: step };
+    return reviewCall(step, shown, original);
   }
   const value: Record<string, unknown> = { ...step };
   const written: Record<string, unknown> = { ...step };
@@ -1163,7 +1241,8 @@ function reviewStep(
  *
  * A3: the plan's `deliverable` is one call too.
  *
- * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}).
+ * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}); GO19a: an approval step that
+ * is not one it had ({@link newApprovalStepProblems}).
  */
 export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPlan {
   const read = planAsRead(stored);
@@ -1173,8 +1252,14 @@ export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPl
     submitted.acceptance === undefined
       ? undefined
       : reviewChecks(submitted.acceptance, byKey(stored.acceptance, read.acceptance));
-  const holds = newHoldProblems(acceptance?.value ?? [], stored);
-  if (holds.length > 0) throw new GoalPlanValidationError(holds);
+  const problems = [
+    ...newApprovalStepProblems(
+      steps.map((step) => step.value),
+      stored,
+    ),
+    ...newHoldProblems(acceptance?.value ?? [], stored),
+  ];
+  if (problems.length > 0) throw new GoalPlanValidationError(problems);
   const deliverable =
     submitted.deliverable === undefined
       ? undefined
@@ -1224,7 +1309,8 @@ export interface PlanReferenceSources {
   readonly modelCatalog?: () => Promise<ReadonlySet<string>>;
 }
 
-/** {@link parsePlan}, then every step's worker must be a published `kind='worker'` version in the
+/** {@link parsePlan}, then every approval step's gate must be there, and every other step's worker a
+ *  published `kind='worker'` version in the
  *  workspace — what `invoke_worker` would accept today. `requester` (legacy 492): the goal's
  *  requester, whom the problems are for — another principal's WorkerDefinition draft does not
  *  exist for them (I16), so neither its status nor its kind is named.
@@ -1248,6 +1334,18 @@ export async function validatePlan(
   // S11 GO18: so is the goal reviewer's, for review checks only.
   const reviewerFamily = await findGoalReviewerFamily(client, workspaceId);
   for (const step of parsed.steps) {
+    if (step.kind === 'approval') {
+      const { approver } = step;
+      if (
+        approver.kind === 'gate' &&
+        !(await getGatekeeper(client, workspaceId, approver.gatekeeperId))
+      ) {
+        problems.push(
+          `step "${step.key}": approver: Gatekeeper ${approver.gatekeeperId} is not enabled in this workspace`,
+        );
+      }
+      continue;
+    }
     const definition = await getWorkerDefinition(client, workspaceId, step.worker);
     const ref = `${step.worker.definitionId}@${step.worker.version}`;
     if (!definition || (definition.status === 'draft' && definition.proposedBy !== requester)) {

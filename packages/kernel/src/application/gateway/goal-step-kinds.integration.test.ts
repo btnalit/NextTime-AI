@@ -14,7 +14,7 @@ import type {
 import { generateEphemeralHandleKeyPair } from '../../governance/capability/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { advanceGoalRun } from '../goal/advance.js';
-import { createGoalRun, listStepRuns, markReconcileDue, plannableFailure } from '../goal/index.js';
+import { createGoalRun, listStepRuns, plannableFailure } from '../goal/index.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
@@ -22,10 +22,12 @@ import type { ResolvedCaller } from './resolve-caller.js';
 /**
  * Integration tests (real Postgres; auto-skip without DATABASE_URL) for GO19-0
  * (docs/procedure-steps-in-goals-design-2026-12-22.md §12): this version is what a later one, which
- * runs `operation` and `approval` steps, is rolled back to. So a goal holding them — written here
- * straight to the tables, as nothing in this version writes one — reads whole on every goal read,
- * ended or not, with its text masked; an advance that reaches such a step pauses the run for a
- * person and starts, fails and retries nothing; and nobody can propose, revise into or confirm one.
+ * runs `operation` steps, is rolled back to. So a goal holding them — written here straight to the
+ * tables, as nothing in this version writes one — reads whole on every goal read, ended or not, with
+ * its text masked; an advance that reaches such a step pauses the run for a person and starts, fails
+ * and retries nothing; and nobody can propose, revise into or confirm one. An `approval` step runs
+ * (GO19a, `goal-step-approvals.integration.test.ts`); here it is read, and still refused from a
+ * person.
  * A stored check's `intent` (RS2) reads and runs as if it said none.
  *
  * Every run this file moves is left with no `next_tick_at`, so no advancer of another file claims
@@ -188,6 +190,10 @@ describe.runIf(DATABASE_URL !== undefined)(
       await storePlan(goalRunId, 1, workerOnly);
       await call('confirm_goal', { goalRunId, revision: 1 });
       await storePlan(goalRunId, 1, steps);
+      // As the insert trigger sets it from the plan (goal/0028), which said otherwise by then.
+      for (const step of steps) {
+        await setStep(goalRunId, step.key, `kind = '${'kind' in step ? step.kind : 'worker'}'`);
+      }
       return goalRunId;
     }
 
@@ -363,33 +369,28 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    it.each([
-      ['an approval step', withoutDependsOn(GO), 'approval'],
-      ['an operation step', withoutDependsOn(ACT), 'operation'],
-    ])(
-      'an advance that reaches %s pauses the run for a person: nothing started, and again after a resume',
-      async (_name, step, kind) => {
-        const spawned = supervisor.spawnCalls.length;
-        const goalRunId = await startStored([step]);
-        const detail = `step "${step.key}": this version does not run ${kind} steps — resume the run once the platform does, or cancel it`;
-        for (let round = 0; round < 2; round += 1) {
-          expect(await advance(goalRunId)).toEqual({
-            status: 'paused',
-            pause_reason: 'needs_decision',
-          });
-          expect(await stepRow(goalRunId, step.key)).toMatchObject({
-            status: 'ready',
-            attempt_count: 0,
-          });
-          expect(await lastPauseDetail(goalRunId)).toBe(detail);
-          if (round === 0) await call('resume_goal', { goalRunId });
-        }
-        expect(await taskCount(goalRunId)).toBe(0);
-        expect(supervisor.spawnCalls).toHaveLength(spawned);
-        // Its requester can still leave it.
-        await call('cancel_goal', { goalRunId });
-      },
-    );
+    it('an advance that reaches an operation step pauses the run for a person: nothing started, and again after a resume', async () => {
+      const spawned = supervisor.spawnCalls.length;
+      const goalRunId = await startStored([withoutDependsOn(ACT)]);
+      for (let round = 0; round < 2; round += 1) {
+        expect(await advance(goalRunId)).toEqual({
+          status: 'paused',
+          pause_reason: 'needs_decision',
+        });
+        expect(await stepRow(goalRunId, 'act')).toMatchObject({
+          status: 'ready',
+          attempt_count: 0,
+        });
+        expect(await lastPauseDetail(goalRunId)).toBe(
+          'step "act": this version does not run operation steps — resume the run once the platform does, or cancel it',
+        );
+        if (round === 0) await call('resume_goal', { goalRunId });
+      }
+      expect(await taskCount(goalRunId)).toBe(0);
+      expect(supervisor.spawnCalls).toHaveLength(spawned);
+      // Its requester can still leave it.
+      await call('cancel_goal', { goalRunId });
+    });
 
     it.each([
       ['running', `status = 'running', attempt_count = 1`],
@@ -438,46 +439,6 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
       },
     );
-
-    // A later version schedules such a run for when its approval expires, days ahead.
-    it('the reconcile scan sets due a running run whose step waits on a step approval, not a paused one', async () => {
-      const goalRunId = await startStored([withoutDependsOn(GO)]);
-      const client = await pool.connect();
-      const inThisTransaction = {
-        query: client.query.bind(client),
-        release: () => undefined,
-      } as unknown as PoolClient;
-      const due = async (status: string) => {
-        await client.query(
-          `update goal_runs set status = $2, pause_reason = $3, next_tick_at = now() + interval '1 day'
-            where id = $1`,
-          [goalRunId, status, status === 'paused' ? 'needs_decision' : null],
-        );
-        await markReconcileDue({ connect: async () => inThisTransaction });
-        const { rows } = await client.query<{ due: boolean }>(
-          'select next_tick_at <= now() as due from goal_runs where id = $1',
-          [goalRunId],
-        );
-        return rows[0]?.due;
-      };
-      try {
-        await client.query('begin');
-        await client.query('set local session_replication_role = replica');
-        expect(await due('running')).toBe(false);
-        // The tables of this version hold no such value yet: rolled back below.
-        await client.query('alter table step_runs drop constraint step_runs_waiting_reason_values');
-        await client.query(
-          `update step_runs set status = 'waiting', waiting_reason = 'step_approval'
-            where goal_run_id = $1`,
-          [goalRunId],
-        );
-        expect(await due('running')).toBe(true);
-        expect(await due('paused')).toBe(false);
-      } finally {
-        await client.query('rollback');
-        client.release();
-      }
-    });
 
     it('the goal planner plans nothing around the failure of such a step', async () => {
       const goalRunId = await startStored([fetchStep(), withoutDependsOn(ACT)]);
@@ -543,7 +504,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         status: 400,
         details: {
           problems: [
-            'step "go": this version does not run approval steps',
+            'step "go": the prompt looks like it carries a credential (1 suspected) — a plan does not carry credentials',
             'step "act": this version does not run operation steps',
           ],
         },

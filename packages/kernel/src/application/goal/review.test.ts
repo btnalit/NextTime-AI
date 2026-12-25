@@ -341,6 +341,8 @@ describe('reviewerInput — a step’s report as every read shows it (legacy 117
 
   it('tells the reviewer that a hidden value was given', () => {
     expect(read({}).rules).toContainEqual(expect.stringMatching(/\[redacted\].*never .*missing/));
+    // Legacy 1182: what a criterion compares with but the reviewer was not given.
+    expect(read({}).rules).toContainEqual(expect.stringMatching(/not given.*scored null.*never/));
   });
 });
 

@@ -331,7 +331,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-P1–I-P4 | 能力包 | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
-| I-G10–I-G16 | 目标里的操作步与审批步（方案，未实现） | `procedure-steps-in-goals-design-2026-12-22.md` |
+| I-G10–I-G16 | 目标里的操作步与审批步。审批步已由内核执行（GO19a-1，提出它的入口还没开），操作步是方案、未实现 | `procedure-steps-in-goals-design-2026-12-22.md` §6；本文 §5.10.4 有摘要 |
 | I-G17–I-G20 | 事后反证 | `goal-refutation-design-2026-12-23.md` §3.2；本文 §5.10.4 有摘要 |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
@@ -426,11 +426,13 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-G3 | 修订基于当前版本，无环、引用可解析、在预算内 | 修订校验；基线不是当前版本即拒绝 |
 | I-G4 | 同一步内同一业务动作至多执行一次；结果不明的先核对 | 步骤范围的去重键；`outcome_unknown` 先核对再放行 |
 | I-G5 | `achieved` 只能来自平台观察、独立评审或请求人本人确认，执行者自报与入口自报都不行 | 依据随结果一起记，数据库与检查器按依据表守 |
-| I-G6 | 花费、步骤数、修订次数、时长不超预算；超出是暂停，不是失败 | 推进前检查 |
+| I-G6 | 花费、步骤数、修订次数、时长不超预算；超出是暂停，不是失败 | 推进前检查。步骤数是各步骤尝试次数之和，审批步也算；token 预算不拦不花 token 的步骤 |
 | I-G7 | 每一步开始时按请求人当时的授权铸 Handle；授权缩小后不再开新步骤 | 现算入口范围再求交集；`authority_lost` 暂停 |
 | I-G8 | WorkerSpec 组合不增权 | 准入函数，拒绝或转审批 |
 | I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | 三样：`request_action` 入口锁住 StepRun 检查；取消或修订步骤的同一事务里把它未开始的请求改成 `withdrawn`；数据库不许已撤回的请求再动。执行那一侧不另查 |
 | I-AB1 | 「不存在」检查只能在比基线更晚的观察上通过，且基线看到过它在 | 数据库触发器加 I-G5 检查器 |
+
+审批步（出处：`procedure-steps-in-goals-design-2026-12-22.md` §6）：只有 Worker 步有 Task，`step_runs.kind` 由触发器按计划条目写、之后不可变，给别的步骤建 Task 由数据库拒绝（I-G10）；审批步只随它这次尝试的 StepApproval 动：批准才成功，被拒或到期才失败，决定的必须是当时有权的在用成员，凭本人写明这个目标的 Decision，到期时间过了不再收（I-G15）——由 `step_approvals_guard`、`step_runs_approval_guard`、`step_runs_withdraw_approval` 三个触发器守，巡检各有计数。谁持有那个门的范围由决定那一刻的能力判断（I14），数据库不重算。
 
 事后反证（出处：`goal-refutation-design-2026-12-23.md` §3.2）：反证不改结论，只能指向记成达成的目标（I-G17）；只由请求人本人经人工通道给出和撤回（I-G18）；只增，给出后不可改不可删，只能撤回一次，同一目标同时至多一条未撤回的（I-G19）——这三条由 `goal_refutations_guard` 触发器与部分唯一索引守，巡检各有一条计数；凡是把目标结果当「做成了」来用的读取都穿过未撤回的反证（I-G20）：先例读成负面，达成率、`find_workers` 与 `find_procedures` 的提示、组合候选按请求人的「没达成」计，用量统计另给 `refuted` 个数；读目标结果的内核文件都登记在 `scripts/guards/goal-outcome-readers-baseline.json`，由守卫核对。
 
@@ -477,7 +479,7 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 **StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`。GO19 另加等待原因 `step_approval` 与失败分类 `not_approved`：词表里有，还没有写它们的代码。
 
-**StepApproval**（GO19，审批步的一次询问；转移表已有，还没有表和代码写它）：`pending → approved | rejected | expired | withdrawn`，四个都是终态，再问一次是新的一行。它只让计划往下走，不批准任何动作。
+**StepApproval**（GO19a，审批步的一次询问，表 `step_approvals`）：`pending → approved | rejected | expired | withdrawn`，四个都是终态，再问一次是新的一行、步骤新的一次尝试。它只让计划往下走，不批准任何动作。推进器开始审批步时建它并让步骤 `waiting(step_approval)`；到期只由推进器转移，步骤随之 `failed(not_approved)`；步骤被取消或被修订移除时同一事务撤回。
 
 **规划轮**：`running → proposed | applied | no_revision | failed | abandoned`。五个都是终态；数据库由 `goal` 模块的触发器守。
 
