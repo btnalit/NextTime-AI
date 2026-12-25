@@ -66,7 +66,7 @@
           ],
           "gaps": [
             { "what": "开工前已为真的目标暂停等决定", "task": "RS2", "gate": true },
-            { "what": "审批步的目标场景（S17 起）", "task": "GO19a-1", "gate": true }
+            { "what": "审批步的目标场景（S17 起）", "task": "GO19a-2", "gate": true }
           ]
         },
         "real": {
