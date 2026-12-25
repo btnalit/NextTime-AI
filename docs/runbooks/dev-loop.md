@@ -303,7 +303,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 主机落后、遗留净流入、挂起满期与没写日期的挂起行、一天的记录提交超过 `cadence.recordBatchesPerDayMax` 次、文档体积、沉寂的 PR、该归档的稿子 | `scripts/loop-health.mjs` | 协调线程的定时巡检 |
 | 认领了工作的 draft PR、非维护者账户的无裁定 PR、巡检状态里的等待项，超过 `cadence.unattendedHours` | `scripts/loop-health.mjs --github --patrol-state` | 同上 |
 | main 上工作流最近一次是红的、main 的分支保护和必过检查还在、仓库可见性与 `loop.json` 的 `repository` 一致 | `scripts/loop-health.mjs --github` | 同上 |
-| 失败了也不让工作流变红的 CI 步骤和 job（`continue-on-error`）都在 `docs/state/soft-fail.json` 登记了失败去了哪里、谁看，只进日志的写明为什么行；每一行都还对得上工作流 | `scripts/guards/soft-fail.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| 失败了也不让工作流变红的 CI 步骤和 job（`continue-on-error`）都在 `docs/state/soft-fail.json` 登记了失败去了哪里、谁看，只进日志的写明为什么行；每一行都还对得上工作流；折叠写法的命令（`run: >-`）里没有 `#`，否则它后面的那几行不跑而步骤照样绿 | `scripts/guards/soft-fail.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 登记了去向的那几处现在有没有在失败：对应的 issue 开着没有，最近一次运行里有没有失败的 job | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 可选建议的主题词在第二个 PR 出现而没有登记 | `scripts/loop-health.mjs --github` | 同上 |
 | 主机上次升级前就「待主机」的 P3 还在「待主机」 | 同上 | 同上 |

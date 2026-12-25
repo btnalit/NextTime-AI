@@ -2,7 +2,7 @@
 // workflows in the `guards` job, which also runs on docs-only changes (this file's job does not).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lintSoftFails, softFails } from './soft-fail.mjs';
+import { cutCommands, lintSoftFails, softFails } from './soft-fail.mjs';
 
 const DRIFT = `name: drift
 # a comment about continue-on-error: true is not a step
@@ -117,6 +117,17 @@ test('where a failure goes: an issue the workflow really creates, a failed job, 
 
 test('a task that deals with the failure is in a queue', () => {
   only(broken(([drift]) => (drift.task = 'pi-2')), /task "pi-2" is in no lane's queue/);
+});
+
+test('a comment in a folded command leaves the rest of the command out', () => {
+  const step = (run, ...lines) => ['jobs:', '  a:', '    steps:', '      - name: x', `        run: ${run}`, ...lines, '      # the next step', '      - run: exit 1 # why'].join('\n');
+  const tests = ['          node --test', '          a.test.mjs', '          # the slow ones', '          b.test.mjs'];
+  assert.deepEqual(cutCommands(step('>-', ...tests)), [8]);
+  assert.deepEqual(cutCommands(step('> # folded', '          node --test a.test.mjs # quick', '', '          b.test.mjs')), [6]);
+  assert.deepEqual(cutCommands(['steps:', '  - run: >', '      node a.mjs', '      # then b', '      node b.mjs'].join('\n')), [4]);
+  assert.deepEqual(cutCommands(step('|', ...tests)), []); // each line is a command of its own
+  assert.deepEqual(cutCommands(step('>-', '          node --test', '          a#b.test.mjs')), []);
+  only(lint(TABLE, new Map(WORKFLOWS).set('ci.yml', step('>-', ...tests))), /ci\.yml:8: .*this # leaves out the rest of it and the step stays green/);
 });
 
 test('nothing passes on an empty sample', () => {
