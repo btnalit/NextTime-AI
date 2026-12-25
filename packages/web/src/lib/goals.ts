@@ -800,6 +800,46 @@ function namesIn(names: readonly string[]): readonly [string, string] {
   ];
 }
 
+/** Where a goal stands, for what can still be done about how its plan is verified: a proposal is
+ *  turned down, a paused run revised, a running one paused first, an ended one left as it is. */
+export type GoalHintStage = 'proposed' | 'running' | 'paused' | 'ended';
+
+export function goalHintStage(status: GoalRunStatus): GoalHintStage {
+  if (status === 'proposed' || status === 'paused') return status;
+  return status === 'cancelling' || isTerminalGoalStatus(status) ? 'ended' : 'running';
+}
+
+/** Legacy 1182: the steps a review cannot see — one sentence for all of them — and what to do
+ *  about it now; for an ended goal the fact alone (UX on #1956). */
+function reviewInputUnseen(
+  steps: readonly string[],
+  stage: GoalHintStage,
+): readonly [string, string] {
+  const [zh, en] = namesIn(steps);
+  const one = steps.length === 1;
+  const those = one ? zh : '这几步';
+  const them = one ? en : 'these steps';
+  const next: Readonly<Record<GoalHintStage, readonly [string, string]>> = {
+    proposed: [
+      `要评这一点，可以驳回，让助手把${those}也选进评审。`,
+      ` To have that judged, turn the plan down and ask the assistant to have ${them} reviewed too.`,
+    ],
+    running: [
+      `要评这一点，先暂停目标，再在「修订计划…」的「评审哪些步骤的产出」里勾上${those}。`,
+      ` To have that judged, pause the goal, then tick ${them} under “Whose output it reviews” in “Revise plan…”.`,
+    ],
+    paused: [
+      `要评这一点，在「修订计划…」的「评审哪些步骤的产出」里勾上${those}。`,
+      ` To have that judged, tick ${them} under “Whose output it reviews” in “Revise plan…”.`,
+    ],
+    ended: ['', ''],
+  };
+  return [
+    `评审看不到步骤${zh}的产出，判断不了它评的步骤有没有漏掉或写错其中的内容。${next[stage][0]}`,
+    `The review cannot see what ${one ? 'step' : 'steps'} ${en} produced, so it cannot tell whether the steps it scores left out or got wrong any of it.${next[stage][1]}`,
+  ];
+}
+
 interface PlanHintArgs {
   readonly step: string;
   /** Where the hint is read: a proposal can be turned down, a revision is in force already. */
@@ -869,6 +909,9 @@ const PLAN_HINT: Readonly<
     '这个计划没有平台能做的验收检查：评审打分过线、再由请求人确认，目标才算达成。',
     'No check the platform makes: the goal is achieved only when its reviews pass and the requester then confirms it.',
   ],
+  // Legacy 1182: the reviewer is given what its subjects produced, nothing they were given.
+  review_input_unseen: ({ step, context }) =>
+    reviewInputUnseen([step], context === 'proposal' ? 'proposed' : 'paused'),
   requester_cannot_start_workers: () => [
     '请求人现在不能启动 Worker（角色不允许，或已被停用）：这个计划的步骤都不会开始，目标会在第一步就停下等人处理。可以请工作区所有者在「成员」查看请求人的角色和状态。',
     'The requester cannot start Workers now (their role, or they are disabled): no step of this plan would start, and the goal would pause at its first step for a person. A workspace owner can check the requester’s role and status in Members.',
@@ -1113,6 +1156,28 @@ export function planHintText(
   return t(zh, en);
 }
 
+/** The plan hints as lines to show, in their order: each its own (`planHintText`), but the steps a
+ *  review cannot see are one line, where the first of them stands (UX on #1956). */
+export function planHintLines(
+  hints: readonly PlanHint[],
+  t: Translate,
+  gateNames: ReadonlyMap<string, string>,
+  stage: GoalHintStage,
+): readonly { readonly key: string; readonly text: string }[] {
+  const unseen = stepKeysOf(hints.filter((hint) => hint.code === 'review_input_unseen'));
+  const context = stage === 'proposed' ? 'proposal' : 'revision';
+  let said = false;
+  return hints.flatMap((hint) => {
+    if (hint.code !== 'review_input_unseen') {
+      return [{ key: planHintKey(hint), text: planHintText(hint, t, gateNames, context) }];
+    }
+    if (said) return [];
+    said = true;
+    const [zh, en] = reviewInputUnseen(unseen, stage);
+    return [{ key: hint.code, text: t(zh, en) }];
+  });
+}
+
 /** S11 GO8a: why confirming a proposal was refused, when its read already said so — a model the
  *  catalog no longer offers (`step_model_not_offered`): offered again, it can be confirmed (UX on
  *  #853); legacy 544, a step's Worker version no longer published (`step_worker_unavailable`),
@@ -1163,9 +1228,9 @@ export function isStepContractHint(hint: PlanHint): boolean {
 }
 
 /** Whether a plan hint is about the requester's authority over a step (S11 GO5c) — the steps card
- *  shows those; `requester_confirm_only`, `review_only` and `review_and_confirm` (S11 GO18), about
- *  how the goal is verified, stay with acceptance; a contract hint (S11 GO13) is advice the steps
- *  card shows apart. */
+ *  shows those; `requester_confirm_only`, `review_only`, `review_and_confirm` (S11 GO18) and
+ *  `review_input_unseen` (legacy 1182), about how the goal is verified, stay with acceptance; a
+ *  contract hint (S11 GO13) is advice the steps card shows apart. */
 export function isStepAuthorityHint(hint: PlanHint): boolean {
   return PLAN_HINT_ADMISSION[hint.code] !== 'plan' && !isStepContractHint(hint);
 }

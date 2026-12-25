@@ -40,6 +40,7 @@ describe('PLAN_HINT_ADMISSION (S11 GO15a)', () => {
     expect(PLAN_HINT_ADMISSION.requester_confirm_only).toBe('plan');
     expect(PLAN_HINT_ADMISSION.review_only).toBe('plan');
     expect(PLAN_HINT_ADMISSION.review_and_confirm).toBe('plan');
+    expect(PLAN_HINT_ADMISSION.review_input_unseen).toBe('plan');
     expect(PLAN_HINT_ADMISSION.approval_outlasts_budget).toBe('plan');
     const refused = PLAN_HINT_CODE_VALUES.filter((code) => PLAN_HINT_ADMISSION[code] === 'refused');
     expect(refused).toEqual([
@@ -64,6 +65,7 @@ describe('stepAdmissionOf (S11 GO15a)', () => {
       { code: 'requester_confirm_only', message: 'm' },
       { code: 'review_only', message: 'm' },
       { code: 'review_and_confirm', message: 'm' },
+      { code: 'review_input_unseen', message: 'm', stepKey: 'a' },
       { code: 'step_input_mismatch', message: 'm', stepKey: 'a' },
       { code: 'step_account_not_connected', message: 'm', stepKey: 'a', gatekeeperIds: [] },
       { code: 'step_model_not_allowed', message: 'm', stepKey: 'b', model: 'x' },
