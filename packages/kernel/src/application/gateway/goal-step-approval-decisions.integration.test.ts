@@ -14,7 +14,7 @@ import {
   type StepApprover,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type {
@@ -835,9 +835,17 @@ describe.runIf(DATABASE_URL !== undefined)(
           mayDecide: false,
           deciderCount: null,
         });
-        expect(
-          await refusal(decide(id, 'approve', requesterId, { digest: cardDigest })),
-        ).toMatchObject({ ...CONFLICT, message: expect.stringContaining('ran out of time') });
+        const tooLate = { ...CONFLICT, message: expect.stringContaining('ran out of time') };
+        const answer = () => refusal(decide(id, 'approve', requesterId, { digest: cardDigest }));
+        expect(await answer()).toMatchObject(tooLate);
+        // By the database's clock, whatever the kernel's says.
+        const behind = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 3_600_000);
+        try {
+          expect(await answer()).toMatchObject(tooLate);
+        } finally {
+          behind.mockRestore();
+        }
+        expect(await decisions(goalRunId)).toEqual([]);
         expect(await stepRow(goalRunId)).toMatchObject({ status: 'waiting' });
       });
 
@@ -966,6 +974,32 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await sees(ownerId)).toBe(true);
         expect(await sees(await person('member'))).toBe(false);
         expect(await sees(await person('operator'))).toBe(false);
+      });
+
+      it('an agent reads its Decision only for the requester, and a credential in its reason masked', async () => {
+        const { id } = await waiting(gate());
+        const { stepApproval } = await decide(id, 'reject', approverId, { reason: 'too early' });
+        const decisionId = stepApproval.decisionId;
+        await raw(
+          `update decisions set rationale = rationale || jsonb_build_object('reason', $3::text)
+            where workspace_id = $1 and id = $2`,
+          [workspaceId, decisionId, `use password=${SECRET}`],
+        );
+        const readBy = async (principalId: string) => {
+          const agent = agentOf(principalId, ['query_decisions', 'explain']);
+          const { items } = await call<{ items: { id: string }[] }>('query_decisions', {}, agent);
+          const explained = await dispatchCapability({ pool }, agent, 'explain', {
+            nodeId: decisionId,
+          }).catch(() => null);
+          return JSON.stringify([items.filter((item) => item.id === decisionId), explained]);
+        };
+        const read = await readBy(requesterId);
+        expect(read).toContain('"reason":"use password=');
+        expect(read).toContain('"nodeType":"decision"');
+        expect(read).not.toContain(SECRET);
+        for (const other of [ownerId, approverId, await person('operator')]) {
+          expect(await readBy(other)).toBe('[[],null]');
+        }
       });
     });
 

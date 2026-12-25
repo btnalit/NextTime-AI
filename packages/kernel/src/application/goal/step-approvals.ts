@@ -231,7 +231,8 @@ export async function withdrawStepApproval(
 }
 
 /** `decidedBy` answers `approval` on the word of the Decision `decisionId`, having read the card
- *  `cardDigest` is of. The step moves with it (the caller's move). */
+ *  `cardDigest` is of. The step moves with it (the caller's move). `null`: its time is up — by the
+ *  database's clock, which is the one `step_approvals_guard` holds an answer to. */
 export async function recordStepApprovalAnswer(
   client: PoolClient,
   approval: StepApprovalRow,
@@ -243,13 +244,13 @@ export async function recordStepApprovalAnswer(
     /** Given exactly to reject. */
     readonly rejectReason: string | null;
   },
-): Promise<StepApprovalRow> {
+): Promise<StepApprovalRow | null> {
   const to = transition(STEP_APPROVAL_TRANSITIONS, approval.status, answer.event);
   const result = await client.query<StepApprovalDbRow>(
     `update step_approvals
         set status = $3, settled_at = clock_timestamp(), decided_by = $5, decision_id = $6,
             card_digest = $7, reject_reason = $8
-      where workspace_id = $1 and id = $2 and status = $4
+      where workspace_id = $1 and id = $2 and status = $4 and expires_at > clock_timestamp()
       returning ${STEP_APPROVAL_ROW_COLUMNS}`,
     [
       approval.workspaceId,
@@ -263,7 +264,7 @@ export async function recordStepApprovalAnswer(
     ],
   );
   const row = result.rows[0];
-  if (!row) throw new Error(`step approval ${approval.id} is no longer ${approval.status}`);
+  if (!row) return null;
   const settled = mapStepApprovalRow(row);
   await recordStepApproval(client, settled, answer.event, answer.decidedBy, {
     by: 'person',

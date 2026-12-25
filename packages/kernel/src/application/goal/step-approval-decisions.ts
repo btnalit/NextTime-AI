@@ -45,7 +45,8 @@ import { type StepApprovalRow, recordStepApprovalAnswer } from './step-approvals
  * `pending` its step waits on it: whatever ends the step withdraws it (goal/0028).
  *
  * What was read is what is decided: the card is read again under the locks, and one that reads
- * otherwise by now ({@link StepApprovalChangedError}) decides nothing.
+ * otherwise by now ({@link StepApprovalChangedError}) decides nothing. Whether there is still time is
+ * the last thing asked, as the answer is written ({@link recordStepApprovalAnswer}).
  */
 
 /** 409 `card_changed`: the card reads otherwise than the one the caller decided by. */
@@ -117,11 +118,6 @@ export async function decideStepApproval(
   if (approval.status !== 'pending') {
     throw new GoalRunStateError(`step approval ${approval.id} is already ${approval.status}`);
   }
-  if (approval.expiresAt.getTime() <= Date.now()) {
-    throw new GoalRunStateError(
-      `step approval ${approval.id} ran out of time at ${approval.expiresAt.toISOString()}`,
-    );
-  }
   if (input.decision === 'reject' && reason === undefined) {
     throw new GoalRunInputError('a rejection says why: give a reason');
   }
@@ -140,6 +136,11 @@ export async function decideStepApproval(
     cardDigest: card.cardDigest,
     rejectReason: input.decision === 'reject' ? (reason ?? null) : null,
   });
+  if (!settled) {
+    throw new GoalRunStateError(
+      `step approval ${approval.id} ran out of time at ${approval.expiresAt.toISOString()}`,
+    );
+  }
 
   const actor: GoalMoveActor = { principalId: person.principalId, by: 'person' };
   await moveStepRun(client, actor, step, STEP_MOVE[input.decision], {
