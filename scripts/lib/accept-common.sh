@@ -124,7 +124,7 @@ run_driver() (
       export NT_ACCEPT_TOKEN NT_ACCEPT_PARAMS
       set -- gate-host-credential env:NT_ACCEPT_TOKEN "$3" env:NT_ACCEPT_PARAMS
       ;;
-    send-and-wait | send-only | isolation-check | get-history | wait-task | explorer | logout | new-chat | upload)
+    send-and-wait | send-only | provider-line | isolation-check | get-history | wait-task | explorer | logout | new-chat | upload)
       [ "$#" -ge 2 ] || { echo "run_driver: $1 needs <token>" >&2; exit 2; }
       driver_cmd=$1
       NT_ACCEPT_TOKEN=$2
@@ -342,7 +342,7 @@ accept_provider_up() {
   # /data/accept. Run-private files live in their own 0750 subdirectory (accept_s3.sh), never here.
   chmod 0755 "$NEXTTIME_DATA/accept" || return 1
   # The override mounts this directory as llm-proxy's /data/state: an empty provider store per run.
-  rm -f "$NEXTTIME_DATA/accept/providers.json"
+  rm -f "$NEXTTIME_DATA/accept/providers.json" "$NEXTTIME_DATA/accept/model-limits.json"
   # The catalog has a directory of its own: the kernel mounts it read-only as /data/models, and
   # nothing else of ${NEXTTIME_DATA}/accept — llm-proxy's state, keys.json among it — reaches the
   # kernel. Where the file was before (accept/models.json) is no longer read.
