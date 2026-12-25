@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   GOAL_ACCEPTANCE_CHECK_KIND_VALUES,
   type GoalPlan,
+  type PlanStep,
   type ProcedureStep,
   type WorkerPlanStep,
   isWorkerPlanStep,
@@ -41,7 +42,7 @@ import {
 const worker = { definitionId: randomUUID(), version: 1 };
 const step = (key: string, extra: Record<string, unknown> = {}) => ({ key, worker, ...extra });
 
-const workerSteps = (plan: GoalPlan) => plan.steps.filter(isWorkerPlanStep);
+const workerSteps = (plan: Pick<GoalPlan, 'steps'>) => plan.steps.filter(isWorkerPlanStep);
 
 function problemsOf(plan: unknown): readonly string[] {
   try {
@@ -74,7 +75,7 @@ describe('parsePlan', () => {
     expect(nestedProblem('c')).toContain('step "c"');
     expect(nestedProblem('c')).toContain('invoke_worker');
     const plan = parsePlan({ steps: [step('a', { nested: false })] });
-    expect(plan.steps[0]?.nested).toBe(false);
+    expect(workerSteps(plan)[0]?.nested).toBe(false);
   });
 
   // GO19 (design §12): what it returns is what a revision stores, and a stored Worker step says no
@@ -159,7 +160,7 @@ describe('parsePlan', () => {
   });
 });
 
-describe('a plan with steps this version does not run (GO19)', () => {
+describe('a plan with steps that are not a Worker’s (GO19)', () => {
   const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
   const gatekeeperId = randomUUID();
   const go = {
@@ -178,11 +179,89 @@ describe('a plan with steps this version does not run (GO19)', () => {
   };
   const stored = { steps: [step('a'), go, act] };
 
-  it('refuses it, naming every such step', () => {
+  it('refuses the operation step, which this version does not run, and a question with a credential in it', () => {
     expect(problemsOf(stored)).toEqual([
-      'step "go": this version does not run approval steps',
+      'step "go": the prompt looks like it carries a credential (1 suspected) — a plan does not carry credentials',
       'step "act": this version does not run operation steps',
     ]);
+  });
+
+  it('takes an approval step as it is, in its place, and a worker step without its kind (GO19a)', () => {
+    const ask = { ...go, prompt: 'Go on?' };
+    expect(
+      parsePlan({
+        steps: [{ ...step('a'), kind: 'worker' }, ask, step('b', { dependsOn: ['go'] })],
+      }).steps,
+    ).toEqual([step('a'), ask, step('b', { dependsOn: ['go'] })]);
+  });
+
+  it('refuses taking anything from an approval step: a binding, files, a review (GO19a)', () => {
+    const ask = { ...go, prompt: 'Go on?' };
+    const problems = problemsOf({
+      steps: [
+        step('a'),
+        ask,
+        step('b', {
+          dependsOn: ['go'],
+          filesFrom: ['go'],
+          bindings: [{ from: 'go', path: 'answer', to: 'answer' }],
+        }),
+      ],
+      acceptance: [
+        {
+          kind: 'review',
+          key: 'good',
+          subjects: ['go'],
+          criteria: [{ key: 'c', description: 'It is good.', weight: 1 }],
+          passAt: 75,
+        },
+        { kind: 'requester_confirm', key: 'ok', prompt: 'Ok?' },
+      ],
+    });
+    expect(problems).toEqual([
+      expect.stringMatching(/^step "b": bindings.*"go"/),
+      expect.stringMatching(/names step "go", an approval step — it has no files$/),
+      expect.stringMatching(/reviews step "go", an approval step — it produces nothing to review$/),
+    ]);
+  });
+
+  it('a revision keeps an approval step its goal has, or takes it out; it adds or changes none (GO19a)', () => {
+    const had = {
+      steps: [
+        step('a'),
+        { ...go, prompt: 'Family \u{1F468}\u200D\u{1F469}?' },
+        step('b', { dependsOn: ['go'] }),
+      ],
+    };
+    const goal = planShape(had);
+    const read = planAsRead(goal);
+    const [a, shown, b] = read.steps as [PlanStep, PlanStep, PlanStep];
+    const revise = (...steps: unknown[]) => reviewRevisedPlan(planShape({ steps }), goal).steps;
+    expect(revise(a, shown, b)).toEqual(goal.steps);
+    expect(revise(a, step('b'))).toEqual([step('a'), step('b')]);
+
+    const refusal = (...steps: unknown[]) => {
+      try {
+        revise(...steps);
+      } catch (err) {
+        return (err as GoalPlanValidationError).problems;
+      }
+      throw new Error('expected the revision to be refused');
+    };
+    const not = (key: string) => [
+      `step "${key}": this version does not take a new or changed approval step`,
+    ];
+    expect(refusal(a, shown, b, { ...go, key: 'more', prompt: 'Sure?' })).toEqual(not('more'));
+    expect(refusal(a, { ...shown, key: 'renamed' }, step('b'))).toEqual(not('renamed'));
+    expect(refusal({ ...go, key: 'a', dependsOn: [] }, shown, b)).toEqual(not('a'));
+    for (const change of [
+      { prompt: 'Say yes.' },
+      { approver: { kind: 'gate', gatekeeperId, requesterMayDecide: true } },
+      { timeoutSeconds: 3600 },
+      { dependsOn: [] },
+    ]) {
+      expect(refusal(a, { ...shown, ...change }, b), JSON.stringify(change)).toEqual(not('go'));
+    }
   });
 
   it('still finds another kind’s own problems first: the shape it is stored in is known', () => {
@@ -261,7 +340,7 @@ describe('parsePlan — reconcile declarations (S11 GO3d)', () => {
       action: { gatekeeperId: gate, operation: 'svc.reload' },
     };
     const plan = parsePlan({ steps: [step('a', { reconcile: [declaration(), other] })] });
-    expect(plan.steps[0]?.reconcile).toHaveLength(2);
+    expect(workerSteps(plan)[0]?.reconcile).toHaveLength(2);
   });
 
   it('refuses an empty list, unknown fields and the same action twice', () => {
@@ -364,7 +443,7 @@ describe('parsePlan — reconcile declarations with an absence call (S11 「门�
     const own = parsePlan({
       steps: [step('a', { reconcile: [{ action, check: call }], acceptance: [absent('gone')] })],
     });
-    expect(own.steps[0]?.reconcile?.[0]?.check).toEqual(call);
+    expect(workerSteps(own)[0]?.reconcile?.[0]?.check).toEqual(call);
     expect(() =>
       parsePlan({
         steps: [step('a', { reconcile: [{ action, check: call }] })],
@@ -560,6 +639,44 @@ describe('parsePlan — acceptance checks (S11 GO4a)', () => {
     expect(planHints(parsePlan({ steps: [step('a')], acceptance: [observe('up')] }))).toEqual([]);
   });
 
+  it('a review that leaves out a step its subject works from says which, whatever else the plan checks (legacy 1182)', () => {
+    const outputSchema = { type: 'object', properties: { rows: { type: 'array' } } };
+    const steps = [
+      step('collect', { outputSchema }),
+      step('files'),
+      step('unused'),
+      step('report', {
+        dependsOn: ['collect', 'files', 'unused'],
+        bindings: [{ to: 'rows', from: 'collect', path: 'rows' }],
+        filesFrom: ['files'],
+      }),
+    ];
+    const review = (key: string, subjects: string[]) => ({
+      kind: 'review' as const,
+      key,
+      subjects,
+      criteria: [{ key: 'complete', description: 'nothing collected is left out', weight: 1 }],
+      passAt: 60,
+    });
+    const unseen = (acceptance: unknown[]) =>
+      planHints(parsePlan({ steps, acceptance }))
+        .filter((hint) => hint.code === 'review_input_unseen')
+        .map((hint) => hint.stepKey);
+    expect(unseen([review('r', ['report'])])).toEqual(['collect', 'files']);
+    // What another review sees, this one does not.
+    expect(unseen([review('r', ['report']), review('all', ['collect', 'files'])])).toEqual([
+      'collect',
+      'files',
+    ]);
+    expect(
+      unseen([review('one', ['collect', 'report']), review('two', ['files', 'report'])]),
+    ).toEqual(['collect', 'files']);
+    expect(unseen([observe('up'), review('r', ['collect', 'report'])])).toEqual(['files']);
+    expect(unseen([review('r', ['collect', 'files', 'report'])])).toEqual([]);
+    expect(unseen([review('r', ['collect'])])).toEqual([]);
+    expect(unseen([confirm('ok')])).toEqual([]);
+  });
+
   it('a round checks the plan’s acceptance — or, without any, asks the requester to confirm the statement; an unreadable plan gives none', () => {
     expect(roundAcceptance({ steps: [step('a')] }, 'ship the report')).toEqual([
       { kind: 'requester_confirm', key: IMPLICIT_CONFIRM_KEY, prompt: 'ship the report' },
@@ -591,7 +708,7 @@ describe('parsePlan — a step’s acceptance checks (S11 GO4b)', () => {
       ],
       acceptance: [observe('up')],
     });
-    expect(plan.steps.map((entry) => entry.acceptance?.map((check) => check.key))).toEqual([
+    expect(workerSteps(plan).map((entry) => entry.acceptance?.map((check) => check.key))).toEqual([
       ['up', 'healthy'],
       ['up'],
     ]);
@@ -683,7 +800,7 @@ describe('parsePlan — acceptance checks on a Fact of the graph (S11 GO4c)', ()
     expect(plan.acceptance).toEqual([
       fact('runs', { expect: { path: 'port', op: 'eq', value: 443 } }),
     ]);
-    expect(plan.steps[0]?.acceptance).toEqual([fact('runs')]);
+    expect(workerSteps(plan)[0]?.acceptance).toEqual([fact('runs')]);
     // A Fact the platform judges is a check it makes: the goal is not achieved on a word alone.
     expect(planHints(parsePlan({ steps: [step('a')], acceptance: [fact('runs')] }))).toEqual([]);
     expect(
@@ -915,7 +1032,7 @@ describe("parsePlan — the goal's deliverable (A3)", () => {
     expect(problemsOf(plan)).toEqual([expect.stringContaining(problem)]);
   });
 
-  it('says once that a step of a kind this version does not run is one', () => {
+  it('is a Worker step’s: an approval step has nothing to hand over, an operation step is refused once', () => {
     const approval = {
       key: 'go',
       kind: 'approval',
@@ -923,7 +1040,15 @@ describe("parsePlan — the goal's deliverable (A3)", () => {
       approver: { kind: 'requester' },
     };
     expect(problemsOf(named([step('a'), approval], 'text', 'go'))).toEqual([
-      expect.stringContaining('step "go": this version does not run approval steps'),
+      'deliverable: names step "go", an approval step — it produces nothing to hand over',
+    ]);
+    const operation = {
+      key: 'act',
+      kind: 'operation',
+      operation: { gatekeeperId: randomUUID(), name: 'cert.replace' },
+    };
+    expect(problemsOf(named([step('a'), operation], 'text', 'act'))).toEqual([
+      expect.stringContaining('step "act": this version does not run operation steps'),
     ]);
   });
 });
@@ -1453,7 +1578,7 @@ describe('parsePlan — output schemas and input bindings (S11 GO5d-1)', () => {
         }),
       ],
     });
-    expect(plan.steps[1]?.bindings).toHaveLength(5);
+    expect(workerSteps(plan)[1]?.bindings).toHaveLength(5);
   });
 
   it('refuses a binding from a step not depended on, or one without an output schema', () => {
@@ -1609,9 +1734,11 @@ describe('a step’s WorkerSpec (S11 GO8a)', () => {
 
   it('takes what a step sets differently, and refuses one that sets nothing or a field it does not know', () => {
     expect(
-      parsePlan({
-        steps: [step('a', { spec: { instructions: 'Only the backups.', tokenBudget: 4000 } })],
-      }).steps[0]?.spec,
+      workerSteps(
+        parsePlan({
+          steps: [step('a', { spec: { instructions: 'Only the backups.', tokenBudget: 4000 } })],
+        }),
+      )[0]?.spec,
     ).toEqual({ instructions: 'Only the backups.', tokenBudget: 4000 });
     expect(problemsOf({ steps: [step('a', { spec: {} })] }).join(' ')).toMatch(/sets nothing/);
     // Its fields are the only ones: a prompt of its own would replace the definition's.
@@ -1667,8 +1794,8 @@ describe('parsePlan — S11 GO14 filesFrom', () => {
     const plan = parsePlan({
       steps: [step('a'), step('b'), step('c', { dependsOn: ['a', 'b'], filesFrom: ['b', 'a'] })],
     });
-    expect(plan.steps[2]?.filesFrom).toEqual(['b', 'a']);
-    expect(plan.steps[0]?.filesFrom).toBeUndefined();
+    expect(workerSteps(plan)[2]?.filesFrom).toEqual(['b', 'a']);
+    expect(workerSteps(plan)[0]?.filesFrom).toBeUndefined();
   });
 
   it('refuses a step not in the plan, the step itself, one not depended on, and a step named twice', () => {

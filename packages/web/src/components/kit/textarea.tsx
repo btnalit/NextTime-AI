@@ -87,7 +87,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
     // biome-ignore lint/correctness/useExhaustiveDependencies: see above
     useLayoutEffect(() => {
       resize();
-    }, [props.value]);
+    }, [props.value, minRows]);
 
     const textarea = (
       <textarea

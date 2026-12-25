@@ -1297,6 +1297,29 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await facts()).toBe(before);
     });
 
+    it('GO19a: a planner report that puts a checkpoint in the plan is refused, and nothing is stored', async () => {
+      const requester = await newPrincipal('member');
+      const { goalRunId } = await failedForPerson(requester);
+      const [round] = await rounds(goalRunId);
+      if (!round) throw new Error('no round');
+      const task = await plannerTask(round.id);
+      const plan = reroute(await getGoal(goalRunId, requester));
+      const go = { key: 'go', kind: 'approval', prompt: 'Go on?', approver: { kind: 'requester' } };
+      const refused = await refusal(
+        report(task.id, {
+          decision: 'revise',
+          plan: { ...plan, steps: [go, ...plan.steps] },
+          reason: 'Ask first.',
+        }),
+      );
+      expect(refused).toMatchObject({ status: 400 });
+      expect(JSON.stringify(refused.details)).toContain(
+        'this version does not take a new or changed approval step',
+      );
+      expect(await rounds(goalRunId)).toMatchObject([{ status: 'running', revision: null }]);
+      expect((await plannerTask(round.id)).status).toBe('running');
+    });
+
     it('a rejected proposal stays rejected: no accepting it after, no new round for the same failure', async () => {
       const requester = await newPrincipal('member');
       const { goalRunId } = await proposed(requester);

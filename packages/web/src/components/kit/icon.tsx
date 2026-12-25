@@ -22,6 +22,7 @@ export type IconName =
   | 'plus'
   | 'arrow-left'
   | 'arrow-down'
+  | 'arrow-up'
   | 'eye'
   | 'eye-off'
   | 'refresh'
@@ -94,6 +95,7 @@ const PATHS: Readonly<Record<IconName, string>> = {
   plus: 'M12 5v14M5 12h14',
   'arrow-left': 'M19 12H5m6-6-6 6 6 6',
   'arrow-down': 'M12 5v14m6-6-6 6-6-6',
+  'arrow-up': 'M12 19V5M5 12l7-7 7 7',
   eye: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   'eye-off':
     'M3 3l18 18M10 10.6A3 3 0 0 0 13.4 14M6.5 6.7C3.8 8.5 2 12 2 12s3.5 6 10 6c1.6 0 3-.4 4.3-1M9.9 6.2A10 10 0 0 1 12 6c6.5 0 10 6 10 6s-1 1.7-2.8 3.3',

@@ -129,6 +129,8 @@ const PURGE_COUNT_LABELS = {
   goalReviewAssessments: { zh: '目标评审的打分结果', en: 'Goal review assessments' },
   // RS3 (goal/0027): records, not goals — one goal may have been marked, taken back and marked again.
   goalRefutations: { zh: '目标标为没达成的记录', en: 'Records of goals marked as not achieved' },
+  // GO19a (goal/0028): one per time a checkpoint asked, not one per checkpoint.
+  stepApprovals: { zh: '检查点等人决定的记录', en: 'Checkpoint decision requests' },
   chats: { zh: '对话', en: 'Chats' },
   chatMessages: { zh: '消息', en: 'Messages' },
   activities: { zh: '活动', en: 'Activities' },

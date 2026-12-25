@@ -37,7 +37,7 @@ import {
   filesFromSentence,
   goalBudgetRows,
   goalPlanSource,
-  planHintText,
+  planHintLines,
   planSourceParameterText,
   planSourceParameters,
   stepFilesPauseStep,
@@ -272,8 +272,8 @@ export function GoalOperationsBar({
             // S11 GO5c: what the plan's checks leave to your word, and any step your authority
             // would not start now (the kernel works it out on every read of a proposal) — marked, so
             // they do not read like the lines above.
-            ...goal.planRevision.hints.map(
-              (hint) => `${t('注意：', 'Note: ')}${planHintText(hint, t, gateNames)}`,
+            ...planHintLines(goal.planRevision.hints, t, gateNames, 'proposed').map(
+              (line) => `${t('注意：', 'Note: ')}${line.text}`,
             ),
           ]}
           confirmLabel={t('确认并开始', 'Confirm and start')}

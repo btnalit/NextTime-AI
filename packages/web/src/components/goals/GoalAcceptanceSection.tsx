@@ -14,12 +14,12 @@ import {
   confirmCheckOrigin,
   goalEndsReported,
   goalFirstAttemptAt,
+  goalHintStage,
   goalPlanSource,
   isStepAuthorityHint,
   isStepContractHint,
   planCheckSentence,
-  planHintKey,
-  planHintText,
+  planHintLines,
   reviewSubjectsSentence,
   roundCheckSentence,
 } from '../../lib/goals.js';
@@ -82,13 +82,18 @@ export function GoalAcceptanceSection({
       <div className="stack">
         {/* What the plan's checks leave to the requester's word; hints about a step's authority
             (S11 GO5c) are the steps card's. */}
-        {detail.planRevision.hints
-          .filter((hint) => !isStepAuthorityHint(hint) && !isStepContractHint(hint))
-          .map((hint) => (
-            <Notice key={planHintKey(hint)} tone="warn" testId="goal-plan-hint">
-              {planHintText(hint, t, gateNames)}
-            </Notice>
-          ))}
+        {planHintLines(
+          detail.planRevision.hints.filter(
+            (hint) => !isStepAuthorityHint(hint) && !isStepContractHint(hint),
+          ),
+          t,
+          gateNames,
+          goalHintStage(detail.status),
+        ).map((line) => (
+          <Notice key={line.key} tone="warn" testId="goal-plan-hint">
+            {line.text}
+          </Notice>
+        ))}
         {overridden.length > 0 ? (
           <Notice tone="warn" testId="goal-overridden-checks">
             <div className="stack-s">

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
 import type { WireMembership } from '../../lib/auth-api.js';
 import { type Translate, useLang, useT } from '../../lib/i18n.js';
@@ -543,6 +543,9 @@ export interface MobileTopBarProps {
   /** A platform admin on a platform page: the identity line says 「平台管理 · 全平台」 as the wide
    *  sidebar's header does, not the workspace the reader came from (D1: the shell says the scope). */
   readonly onPlatform?: boolean;
+  /** Where an open page puts its own title and its 「⋯」 (`shell/top-bar-slots`). */
+  readonly titleSlotRef?: Ref<HTMLDivElement>;
+  readonly endSlotRef?: Ref<HTMLDivElement>;
 }
 
 /** Legacy 572: a workspace may be named after the product itself; the top bar then says it once,
@@ -555,7 +558,8 @@ const PRODUCT_NAME = 'NextTime AI';
  * (`data-testid="nav-open"`, the hook Playwright/journey helpers use to reach the full nav at this
  * width), the current page's title as the prominent line, a second, smaller line carrying the
  * identity (product, workspace, role), and, batch 7b, the shell's three fixed actions: 新对话, 搜索
- * and the bell. Rendered by `AppShell` in place of `Sidebar` — never both at once, so there is
+ * and the bell. An open page may put its own title over the page's and its menu after the bell
+ * (`shell/top-bar-slots`). Rendered by `AppShell` in place of `Sidebar` — never both at once, so there is
  * exactly one `nav-<section>` set of testids in the DOM at any given viewport.
  */
 export function MobileTopBar({
@@ -566,6 +570,8 @@ export function MobileTopBar({
   onOpenMenu,
   inWorkspace = true,
   onPlatform = false,
+  titleSlotRef,
+  endSlotRef,
 }: MobileTopBarProps) {
   const t = useT();
   const { newChat, creatingChat, openPalette } = useShellActions();
@@ -589,7 +595,8 @@ export function MobileTopBar({
       >
         <Icon name="menu" />
       </button>
-      <div className="mobile-topbar-text">
+      <div className="mobile-topbar-slot" ref={titleSlotRef} />
+      <div className="mobile-topbar-text mobile-topbar-page">
         <span className="mobile-topbar-title truncate">{pageTitle}</span>
         <span className="mobile-topbar-sub truncate">{identity.join(' · ')}</span>
       </div>
@@ -617,6 +624,7 @@ export function MobileTopBar({
         <Icon name="search" />
       </button>
       {inWorkspace ? <DecisionsBell /> : null}
+      <div className="mobile-topbar-slot-end" ref={endSlotRef} />
     </header>
   );
 }

@@ -1,6 +1,7 @@
 import type { AttachmentWire, PlatformSettingsWire } from '@nexttime/shared';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN, loginAsAdmin } from '../lib/auth.js';
 import { openNewChat } from '../lib/chat-stand-ins.js';
+import { chatWithTurn } from '../lib/chat-turn.js';
 import { signOut } from '../lib/nav.js';
 import { withRestore } from '../lib/restore.js';
 import { type Page, expect, test } from '../lib/test.js';
@@ -179,7 +180,7 @@ test.describe('Journey ㉑: 在对话里带文件给入口智能体', () => {
         await expect(page.getByTestId('composer-files')).toHaveCount(0, { timeout: 15_000 });
         const reply = page.locator('.message-assistant');
         await expect(reply).toHaveCount(1, { timeout: 30_000 });
-        await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
+        await expect(chatWithTurn(page, 'completed')).toBeVisible({
           timeout: 30_000,
         });
         // The fake runtime echoes the prompt it got: the file's text reached the agent.
