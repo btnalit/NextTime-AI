@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { loadDraft, saveDraft } from '../../lib/drafts.js';
 import { describeError } from '../../lib/errors.js';
+import { addToDraft } from '../../lib/message-copy.js';
 import {
   type PendingSend,
   isSameSend,
@@ -66,6 +67,14 @@ export interface ComposerState {
   readonly resendable: boolean;
   /** Legacy 673: sends the draft again (under the same key while `resendable`). */
   readonly resend: () => void;
+  /** Batch 13b: puts a text (a quotation, an earlier message) into the box after what is there, and
+   *  the cursor behind it. */
+  readonly write: (text: string) => void;
+  /** Batch 13b: sends an earlier message once more, as a message of its own; the box and its files
+   *  are left alone. */
+  readonly askAgain: (text: string) => void;
+  /** Whether `askAgain(text)` would send: not while another message may still have gone out. */
+  readonly canAskAgain: (text: string) => boolean;
   readonly textareaRef: RefObject<HTMLTextAreaElement>;
   readonly composerDisabled: boolean;
   readonly handleSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -149,10 +158,19 @@ export function useComposer(
     }
   });
 
-  async function send(): Promise<void> {
-    const text = composerText.trim();
-    if (!text || isTurnOpen(turnStatus) || busy || archived || files.waiting) return;
-    const ids = files.ids;
+  /** Of a text whose own send got no answer, asking again is that same send (its key). */
+  function canAskAgain(text: string): boolean {
+    if (isTurnOpen(turnStatus) || busy || archived) return false;
+    return !sendUncertain || pending.current?.text === text.trim();
+  }
+
+  /** What is in the box with its files, or `again`: an earlier message's text, without files — a
+   *  file goes with one message only, and stays in the chat for the agent to read. */
+  async function send(again?: string): Promise<void> {
+    const text = (again ?? composerText).trim();
+    if (!text || isTurnOpen(turnStatus) || busy || archived) return;
+    if (again === undefined ? files.waiting : !canAskAgain(again)) return;
+    const ids = again === undefined ? files.ids : [];
     const attempt = pendingSendFor(text, ids, pending.current, messages);
     // The same message again after a send that got no answer: until this try is answered, what
     // the page knows is still that the first may have gone out.
@@ -166,7 +184,7 @@ export function useComposer(
     try {
       const result = await client.sendChatMessage(chatId, text, attempt.idempotencyKey, ids);
       keepPending(null);
-      files.sent(ids);
+      if (again === undefined) files.sent(ids);
       setSendError(null);
       setSendUncertain(false);
       // A second try the kernel answered with the first message: its Turn may be over already,
@@ -178,10 +196,12 @@ export function useComposer(
           streamReducer(prev, { kind: 'turnStarted', turnId: result.turnId, status }),
         );
       }
-      setComposerText('');
+      if (again === undefined) setComposerText('');
       setFollow(true);
       textareaRef.current?.focus();
     } catch (err) {
+      // From here it is a draft like any other that did not go out, with the same ways on.
+      if (again !== undefined) setComposerText((draft) => (draft.trim() === '' ? again : draft));
       // Refused before it left (no connection): it says nothing about the first try, so the note
       // that it may have gone out stays, and so does 「再发一次」 for when the connection is back.
       if (resending && neverLeft(err)) return;
@@ -192,6 +212,20 @@ export function useComposer(
       setBusy(false);
     }
   }
+
+  const [written, setWritten] = useState(0);
+  function write(text: string): void {
+    setComposerText((draft) => addToDraft(draft, text));
+    setWritten((count) => count + 1);
+  }
+  // Once the box holds it.
+  useEffect(() => {
+    const box = textareaRef.current;
+    if (written === 0 || box === null) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    box.scrollTop = box.scrollHeight;
+  }, [written]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -244,6 +278,9 @@ export function useComposer(
       pending.current !== null &&
       isSameSend(pending.current, composerText.trim(), files.ids),
     resend: () => void send(),
+    write,
+    askAgain: (text) => void send(text),
+    canAskAgain,
     textareaRef,
     composerDisabled,
     handleSubmit,

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { chatThread, replyTurn, singleToolRunTurns, unstoredText } from './chat-thread.js';
+import {
+  askAgainAt,
+  chatThread,
+  repliesByLastPart,
+  replyTurn,
+  singleToolRunTurns,
+  unstoredText,
+} from './chat-thread.js';
 import type { ChatMessage } from './ws-client.js';
 
 const DAY = '2026-12-24T09:00:00';
@@ -113,5 +120,50 @@ describe('unstoredText', () => {
     expect(unstoredText('Fir', stored, 'a')).toBe('Fir');
     expect(unstoredText('First.', stored, null)).toBe('First.');
     expect(unstoredText('token [redacted] x', stored, 'a')).toBe('token [redacted] x');
+  });
+});
+
+describe('what can be done with a reply (batch 13b)', () => {
+  const refused = (sequence: number, turnId: string) =>
+    message(sequence, 'system', turnId, {
+      kind: 'system.model_refused',
+      content: {
+        kind: 'system.model_refused',
+        turnId,
+        scope: 'monthly',
+      } as unknown as ChatMessage['content'],
+    });
+  const keyOf = (messages: readonly ChatMessage[]) =>
+    askAgainAt(chatThread(messages, null).blocks)?.blockKey;
+
+  it('a reply is all that its Turn stored, at the last part', () => {
+    const parts = repliesByLastPart([
+      message(1, 'user', 'a'),
+      message(2, 'assistant', 'a'),
+      message(3, 'assistant', 'b'),
+      message(4, 'assistant', 'a'),
+      message(5, 'assistant', null),
+    ]);
+    expect([...parts].map(([at, of]) => [at, of.map((part) => part.sequence)])).toEqual([
+      [4, [2, 4]],
+      [3, [3]],
+      [5, [5]],
+    ]);
+  });
+
+  it('asks the last message again at its reply, at why it has none, or at what it left', () => {
+    const before = [message(1, 'user', 'a'), message(2, 'assistant', 'a')];
+    expect(keyOf(before)).toBe('message-2');
+    expect(keyOf([...before, message(3, 'user', 'b'), message(4, 'assistant', 'b')])).toBe(
+      'message-4',
+    );
+    expect(keyOf([...before, message(3, 'user', 'b'), refused(4, 'b')])).toBe('message-4');
+    expect(keyOf([...before, message(3, 'user', 'b')])).toBe('message-3');
+    expect(keyOf([...before, message(3, 'user', 'b'), tool(4, 'b')])).toBe('tools-4');
+  });
+
+  it('asks nothing again without a message that names its Turn', () => {
+    expect(keyOf([])).toBeUndefined();
+    expect(keyOf([message(1, 'user', null), message(2, 'assistant', 'a')])).toBeUndefined();
   });
 });

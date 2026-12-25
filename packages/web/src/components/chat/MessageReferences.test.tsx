@@ -76,7 +76,7 @@ describe('MessageReferences', () => {
     const refs = await screen.findByTestId('message-references');
     const chip = refs.querySelector(`[data-ref-id="${ACTIVITY_ID}"]`);
     expect(chip).not.toBeNull();
-    expect(chip?.textContent).toContain('本轮记录');
+    expect(chip?.textContent).toContain('一轮对话的记录');
     expect(chip?.textContent).not.toContain('agent_turn');
     expect(chip?.textContent).not.toContain('activity');
   });

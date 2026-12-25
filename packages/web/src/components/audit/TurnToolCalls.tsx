@@ -14,7 +14,7 @@ import { SkeletonRows } from '../kit/skeleton.js';
 
 /**
  * components/audit/TurnToolCalls (legacy 255, 审计 P1-15 余项): under `explain` of an agent Turn
- * (the chat's 「本轮记录」 chip lands here), the tool calls that Turn made — read with
+ * (the chat's 「看这一轮的记录」 lands here), the tool calls that Turn made — read with
  * `get_turn_tool_calls{turnId}`, which reads them as `get_chat_history` does (the Turn's Chat must
  * be one the reader can read; stored redacted). Each call is the chat's own persisted row
  * (`PersistedToolCallRowView`, which takes a record and nothing of the chat's live state), oldest
