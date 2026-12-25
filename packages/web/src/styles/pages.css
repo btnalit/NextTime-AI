@@ -1308,6 +1308,11 @@
   box-shadow: none;
 }
 
+/* The box around it shows the focus; a second ring inside it would only be noise. */
+.composer-box textarea:focus-visible {
+  box-shadow: none;
+}
+
 .composer-box textarea::placeholder {
   color: var(--text-3);
 }
