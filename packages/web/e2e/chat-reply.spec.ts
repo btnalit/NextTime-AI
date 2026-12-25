@@ -334,6 +334,68 @@ test.describe('batch 13a: a reply, stage by stage (stand-in pushes)', () => {
     });
   }
 
+  for (const { width, height } of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ] as const) {
+    test(`reading further up while a reply is written, at ${width}`, async ({ page }) => {
+      await answerTurns(page, [attribution(FIRST, 'completed', at(60), at(50))]);
+      const { push } = await appendToChatHistory(page, (last) => [
+        userMessage(last + 1, at(60), '重启它，再给我一份清单', FIRST),
+        toolMessage(last + 2, FIRST, {
+          name: 'docker.container_restart',
+          args: { name: 'payment-api-staging-blue' },
+          result: '{}',
+          startedAt: at(59),
+          endedAt: at(58.4),
+        }),
+        replyMessage(last + 3, at(50), `${FIRST_REPLY}\n\n`.repeat(4), FIRST),
+        userMessage(last + 4, at(5), '继续', LIVE),
+      ]);
+      await openStandIn(page, 'light', width, height);
+      const group = page.getByTestId('tool-call-group');
+      await expect(group).toBeVisible({ timeout: 15_000 });
+      push('chat.metadata', { metadata: { openTurn: { turnId: LIVE, turnStatus: 'running' } } });
+      const live = page.locator('.message-streaming');
+      await expect(live).toBeVisible();
+
+      // --- a dot after the last word, at any depth of a list --------------------------------------
+      const dotted = () =>
+        live
+          .locator('.markdown-body *')
+          .evaluateAll((all) =>
+            all
+              .filter((el) => getComputedStyle(el, '::after').animationName === 'breathe')
+              .map((el) => el.textContent?.trim()),
+          );
+      for (const [delta, end] of [
+        ['- 一\n- 二', '二'],
+        ['\n  - 嵌套', '嵌套'],
+        ['\n    1. 三层', '三层'],
+        ['\n- 又回到外层', '又回到外层'],
+        ['\n\n  一段后文', '一段后文'],
+        ['\n  - 段落后的一项', '段落后的一项'],
+      ] as const) {
+        push('chat.stream', { turnId: LIVE, payload: { streamKind: 'textDelta', delta } });
+        await expect.poll(dotted).toEqual([end]);
+      }
+
+      // --- the way back to the end is on screen, wherever the reader is ---------------------------
+      const pill = page.getByRole('button', { name: /回到最新/ });
+      await expect(pill).toHaveCount(0);
+      await page.locator('.chat-scroll').evaluate((el) => el.scrollTo(0, 0));
+      await expect(pill).toBeInViewport({ ratio: 1 });
+      // A step's own name keeps to one line; what it is about gives way.
+      await expect(group.locator('summary').first()).toHaveText('用了 1 个工具 · 10 秒');
+      await group.getByText('用了 1 个工具 · 10 秒').click();
+      const name = await group.getByText('docker.container_restart').boundingBox();
+      expect(name?.height).toBeLessThan(28);
+      await pill.click();
+      await expect(pill).toHaveCount(0);
+      await expect(live).toBeInViewport();
+    });
+  }
+
   for (const width of [1440, 1280, 768, 390] as const) {
     test(`a long line of code, a wide table and a long link stay in the thread at ${width}`, async ({
       page,

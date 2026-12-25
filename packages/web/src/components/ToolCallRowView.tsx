@@ -388,7 +388,9 @@ export function ToolCallRowView({
             ) : null}
             <WaitingNote outcome={action} />
             {made !== null ? <MadeResourceLink made={made} /> : null}
-            <pre className="code-block">{resultText}</pre>
+            <pre className="code-block" data-failed={failed || undefined}>
+              {resultText}
+            </pre>
           </>
         ) : null}
         {row.args === undefined && (row.status !== 'ended' || row.result === undefined) ? (
@@ -545,7 +547,9 @@ export function PersistedToolCallRowView({
             ) : null}
             <WaitingNote outcome={action} />
             {made !== null ? <MadeResourceLink made={made} /> : null}
-            <pre className="code-block">{previewDisplayText(record.result)}</pre>
+            <pre className="code-block" data-failed={record.outcome === 'failed' || undefined}>
+              {previewDisplayText(record.result)}
+            </pre>
             {record.result.truncated ? (
               <span className="text-3 text-small">
                 {t(
@@ -635,7 +639,7 @@ export const ToolCallGroupView = memo(function ToolCallGroupView({
           <span>
             {t(`用了 ${count} 个工具`, `Used ${count} tool${count === 1 ? '' : 's'}`)}
             {startedAt && endedAt ? (
-              <span data-volatile=""> · {formatDuration(startedAt, endedAt, t)}</span>
+              <span data-volatile=""> · {formatStepDuration(startedAt, endedAt, t)}</span>
             ) : null}
           </span>
           {failed > 0 ? (

@@ -48,7 +48,11 @@ export function TurnStoppedNote({
       data-turn-id={turn.id}
       data-never-started={neverStarted || undefined}
     >
-      <Icon name={neverStarted ? 'clock' : 'stop'} size="s" />
+      <Icon
+        name={neverStarted ? 'clock' : 'stop'}
+        size="s"
+        data-solid={neverStarted ? undefined : ''}
+      />
       <span>{text}</span>
     </p>
   );
