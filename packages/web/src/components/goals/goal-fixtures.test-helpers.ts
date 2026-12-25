@@ -46,6 +46,7 @@ export function goalRun(overrides: Partial<GoalRunWire> = {}): GoalRunWire {
     endedAt: null,
     readOnly: false,
     awaitingConfirmation: false,
+    refutation: null,
     ...overrides,
   };
 }
@@ -162,6 +163,7 @@ export function goalDetail(overrides: Partial<GoalDetailWire> = {}): GoalDetailW
     planner: null,
     planningRounds: [],
     requesterAgentsPaused: false,
+    refutations: [],
     ...overrides,
   };
 }

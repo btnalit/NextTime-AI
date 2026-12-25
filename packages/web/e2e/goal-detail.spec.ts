@@ -83,6 +83,7 @@ function run(overrides: Record<string, unknown> = {}) {
     endedAt: null,
     readOnly: false,
     awaitingConfirmation: false,
+    refutation: null,
     ...overrides,
   };
 }
@@ -178,6 +179,7 @@ function revision(n: 1 | 2) {
               outcome: 'achieved',
               outcomeBasis: 'verified_by_check',
               polarity: 'positive',
+              refutedAt: null,
             },
           ]
         : [],
@@ -310,6 +312,7 @@ const DETAIL = {
   planner: null,
   planningRounds: [],
   requesterAgentsPaused: false,
+  refutations: [],
 };
 
 const UNRESOLVED = [
@@ -636,6 +639,78 @@ test.describe('Plan B3: a step’s report reads as a document (stand-in reads)',
       await expect(output).toContainText('"expiresInDays": 6');
       expect(outside).toEqual([]);
     });
+  }
+});
+
+// A3: the plan names `fetch`'s report as what the goal hands its requester.
+test.describe('A3: a goal’s page opens with its deliverable (stand-in reads)', () => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY to run this suite');
+
+  const plan = {
+    ...PLAN_V2,
+    steps: [
+      {
+        ...PLAN_V2.steps[0],
+        outputSchema: {
+          ...FETCH_OUTPUT_SCHEMA,
+          properties: { ...FETCH_OUTPUT_SCHEMA.properties, report: { type: 'string' } },
+          required: [...FETCH_OUTPUT_SCHEMA.required, 'report'],
+        },
+      },
+      ...PLAN_V2.steps.slice(1),
+    ],
+    deliverable: { step: 'fetch', field: 'report' },
+  };
+
+  for (const width of [1440, 390] as const) {
+    for (const written of [true, false]) {
+      const state = written ? 'written' : 'waiting';
+      test(`${state} at ${width}`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 900 });
+        await answerGoalReads(page);
+        await page.route('**/api/cap/get_goal', (route) =>
+          route.fulfill(
+            answer('get_goal', {
+              ...DETAIL,
+              planRevision: { ...revision(2), plan },
+              steps: DETAIL.steps.map((step) =>
+                step.stepKey !== 'fetch' || step.supersededInRevision !== null
+                  ? step
+                  : written
+                    ? { ...step, output: { ...step.output, report: REPORT } }
+                    : { ...step, status: 'running', endedAt: null, output: null },
+              ),
+            }),
+          ),
+        );
+        await loginAsOwner(page);
+        await page.goto(`/#/work/goals/${GOAL}`);
+
+        const card = page.getByTestId('goal-deliverable');
+        await expect(card).toHaveAttribute('data-state', written ? 'ready' : 'waiting', {
+          timeout: 15_000,
+        });
+        await expect(card.getByRole('heading', { name: '交付物', level: 2 })).toBeVisible();
+        if (written) {
+          await expect(card.getByRole('heading', { name: '证书巡检报告', level: 3 })).toBeVisible();
+          await expect(card.getByRole('button', { name: '下载 report' })).toBeVisible();
+        } else {
+          await expect(card).toContainText('步骤「fetch」做完后，这份结果会显示在这里。');
+        }
+        // Above the overview: the first section of the page that is not a decision to make.
+        const top = async (testId: string) =>
+          (await page.getByTestId(testId).boundingBox())?.y ?? Number.NaN;
+        expect(await top('goal-deliverable')).toBeLessThan(await top('goal-overview'));
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        expect(overflow).toBe(0);
+        await page.screenshot({
+          path: testInfo.outputPath(`goal-deliverable-${state}-${width}.png`),
+          fullPage: true,
+        });
+      });
+    }
   }
 });
 

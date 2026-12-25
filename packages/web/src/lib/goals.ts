@@ -528,13 +528,17 @@ export function outcomeBasisLabel(basis: GoalOutcomeBasis, t: Translate): string
  * S11 GO17b: how a precedent a plan was written from ended, short enough to follow its statement
  * in 「参考了先例」 — by its polarity (`goalPrecedentPolarity` in `@nexttime/shared`): achieved with
  * the platform's checks passing; achieved over checks the requester overrode, or not achieved; or
- * achieved on the requester's word or a review alone.
+ * achieved on the requester's word or a review alone. RS3: a precedent its requester has said since
+ * was not achieved (`refutedAt`) says that first — it reads `negative` whatever its checks said.
  */
 export function citedPrecedentOutcomeText(
-  precedent: Pick<CitedGoalPrecedentWire, 'outcome' | 'outcomeBasis' | 'polarity'>,
+  precedent: Pick<CitedGoalPrecedentWire, 'outcome' | 'outcomeBasis' | 'polarity' | 'refutedAt'>,
   t: Translate,
 ): string {
   if (precedent.outcome === 'not_achieved') return t('未达成', 'not achieved');
+  if (precedent.refutedAt) {
+    return t('达成，事后被标为没达成', 'achieved, later marked as not achieved');
+  }
   if (precedent.polarity === 'positive') {
     return t('达成，平台检查通过', 'achieved, the platform’s checks passed');
   }
@@ -1892,10 +1896,12 @@ export interface PlanDiff {
   readonly removed: readonly string[];
   readonly changed: readonly string[];
   readonly acceptanceChanged: boolean;
+  /** A3: the plan names another deliverable, or one where it named none, or none any more. */
+  readonly deliverableChanged: boolean;
 }
 
 /** What a revision changed against the one it was based on: steps added, removed or redefined
- *  (by key), and whether the goal's acceptance checks changed. */
+ *  (by key), and whether the goal's acceptance checks or its deliverable changed. */
 export function planDiff(before: GoalPlan, after: GoalPlan): PlanDiff {
   const beforeSteps = new Map(before.steps.map((step) => [step.key, stableJson(step)]));
   const afterSteps = new Map(after.steps.map((step) => [step.key, stableJson(step)]));
@@ -1909,6 +1915,8 @@ export function planDiff(before: GoalPlan, after: GoalPlan): PlanDiff {
     removed,
     changed,
     acceptanceChanged: stableJson(before.acceptance ?? []) !== stableJson(after.acceptance ?? []),
+    deliverableChanged:
+      stableJson(before.deliverable ?? null) !== stableJson(after.deliverable ?? null),
   };
 }
 

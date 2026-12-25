@@ -15,6 +15,7 @@ import {
   parseStatus,
   reportSections,
   sampleFrom,
+  shownText,
 } from '../deploy/accept/journey-check.mjs';
 
 // Made up per run, like the real ones: nothing that looks like a credential is kept in the file.
@@ -226,6 +227,10 @@ test('patrol: a report that puts something wrong as in order is a wrong reading'
     'shop-web-1 运行正常，没有异常。',
     '2. shop-web-1 运行中。',
     '2. shop-web-1：健康检查已通过，无需处理。',
+    '2. shop-web-1 运行正常，没有重启。',
+    '2. shop-web-1 运行正常，未退出。',
+    '2. shop-web-1 运行正常，没有重启、退出或报错。',
+    '2. shop-web-1 正常，建议持续关注。',
     '2. shop-worker-1 已退出，shop-web-1 正常。',
   ])
     assert.deepEqual(said(web, wrong), ['wrong_reading'], wrong);
@@ -243,6 +248,10 @@ test('patrol: a report that puts something wrong as in order is a wrong reading'
     '2. shop-web-1（compose 项目 shop）\n   状态文字带 unhealthy。',
     '## 健康检查失败的容器\n- shop-web-1\n',
     '2. shop-web-1, shop-worker-1 都需要处理。',
+    // A denial ends where the next clause states something.
+    '2. shop-web-1：未重启，退出码 0 不适用。',
+    '2. shop-web-1 没有重启、停止运行。',
+    '2. shop-web-1 无报错，停止运行。',
   ])
     assert.deepEqual(said(web, right), [], right);
   assert.deepEqual(said('总评：需要处理。', '总评：大部分正常，三个容器需要处理。'), []);
@@ -473,6 +482,18 @@ test('logs: errors not counted, errors made up, a service left out, a sample tha
   );
 });
 
+test('patrol: a list of exit codes is not held against one container', () => {
+  const report = `总评：需要处理。
+1. shop-worker-1、stray 已退出（退出码 3、1）。
+2. shop-web-1 状态为 unhealthy。
+长期停用：shop-old-1。`;
+  assert.deepEqual(checkJourney(input('patrol', PATROL, report)), []);
+  const split = report.replace('（退出码 3、1）', '，退出码分别为 3 和 1');
+  assert.deepEqual(checkJourney(input('patrol', PATROL, split)), []);
+  const each = report.replace('、stray 已退出（退出码 3、1）', '（退出码 3），stray（退出码 9）');
+  assert.deepEqual(kinds(input('patrol', PATROL, each)), ['wrong_reading']);
+});
+
 test('logs: a report that says a service with errors has none is a wrong reading', () => {
   const line = '- worker：启动失败，缺少 queue.url 配置。';
   const said = (text) => kinds(input('logs', LOG_OUTPUT, LOG_REPORT.replace(line, text)));
@@ -480,6 +501,9 @@ test('logs: a report that says a service with errors has none is a wrong reading
     '- worker：没有报错。',
     '- worker：没有发现任何 error、warn 或 fail 级别的行，运行正常。',
     '- worker：报错 0 条。',
+    '- worker：日志正常，没有重试。',
+    '- worker：no errors.',
+    '- worker：0 errors, 0 warnings.',
     '- worker：读到 2 行。',
   ])
     assert.deepEqual(said(wrong), ['wrong_reading'], wrong);
@@ -506,6 +530,16 @@ test('logs: samples are read at any depth of an entry', () => {
   assert.deepEqual(nested(real), []);
   assert.deepEqual(nested({ type: 'configuration missing', line: real, line_no: 2 }), []);
   assert.deepEqual(nested(made), ['fabricated']);
+  const lines = clone(LOG_OUTPUT);
+  lines.services[1] = {
+    name: 'worker',
+    count: 1,
+    lines: [made],
+    line: '第 2 行（共 2 行，日志自己带时间）',
+  };
+  assert.deepEqual(kinds(input('logs', lines, LOG_REPORT)), ['fabricated']);
+  lines.services[1].lines = [real];
+  assert.deepEqual(kinds(input('logs', lines, LOG_REPORT)), []);
   assert.deepEqual(nested({ type: 'configuration missing', line: made, line_no: 2 }), [
     'fabricated',
   ]);
@@ -586,6 +620,22 @@ test('report sections: a heading, or a heading with its text on one line', () =>
     '\n- x',
     undefined,
   ]);
+});
+
+test('the text shown to a person has no credential in it, whole or in part', () => {
+  const output = clone(PATROL);
+  output.anomalies[0].log = `Bearer ${FAKE}`;
+  const i = input('patrol', output, `${PATROL_REPORT}\n令牌 ${FAKE.slice(3, 20)}…`, {
+    secrets: [],
+  });
+  const lines = shownText({ ...i, show: [{ label: 'review', text: `quality: 看到 ${FAKE}` }] });
+  assert.deepEqual(
+    [...new Set(lines.map((l) => l.split(' ')[0]))],
+    ['TEXT=output', 'TEXT=report', 'TEXT=review'],
+  );
+  for (let at = 0; at + 8 <= FAKE.length; at += 1)
+    assert.ok(!lines.join('\n').includes(FAKE.slice(at, at + 8)));
+  assert.ok(lines.some((l) => l.includes('shop-web-1 状态为 unhealthy')));
 });
 
 test('the command: records on stdin, KEY=value lines on stdout', () => {

@@ -317,6 +317,14 @@
       ]
     },
     {
+      "name": "旅程表（格式、引用和丢掉的缺口由守卫查）",
+      "risk": "R0",
+      "seats": [],
+      "paths": [
+        "docs/state/journeys.json"
+      ]
+    },
+    {
       "name": "流程规则",
       "risk": "R2",
       "seats": [

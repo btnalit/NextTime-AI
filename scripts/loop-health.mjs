@@ -55,7 +55,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { claimLine, claimsOf } from './claims.mjs';
+import { claimLine, claimsOf, claimsPart } from './claims.mjs';
 import { JOURNEYS_STATE, checkout, lintJourneys, openGaps, readJourneys } from './guards/journeys.mjs';
 import {
   STATUS,
@@ -382,14 +382,17 @@ export function unclaimedPulls(pulls, queue) {
  *   merged     whether it is done
  *   unrecorded whether it is done and stage.json does not say so yet
  *   docsBy     merged pull requests of type docs that claim it
+ *   partBy     merged pull requests that did a part of it (claimsPart)
  *   position   its place among the items of its lane that are not merged, from 1
  *
  * A claim says who works on an item, not that the pull request finishes it, so a merged one that
  * claims an item counts as having done it only when nothing says otherwise: an open pull request
  * still claims the item (#1893 claimed 遗留 1175 for the pull request after it); the merged one is of
- * type docs, a design or a record of the item (#1897 designs RS3); the item is bound by `pr` to
- * another pull request; or it was merged before the stage began. Being bound by `pr` settles it:
- * once that pull request is merged the item is done, whatever its type and whoever else claims it.
+ * type docs, a design or a record of the item (#1897 designs RS3); it did a part of the item
+ * (#1904 did RS2-0 of RS2); the item is bound by `pr` to another pull request; or it was merged
+ * before the stage began. Being bound by `pr` settles it: once that pull request is merged the item
+ * is done, whatever its type and whoever else claims it. Unless it did a part: then the item is
+ * open, and only what was merged after it can finish it — an earlier claim is why it was bound.
  */
 export function stageProgress(stage, openPulls = [], mergedPulls = []) {
   const queue = queueItems(stage);
@@ -406,10 +409,14 @@ export function stageProgress(stage, openPulls = [], mergedPulls = []) {
   const left = new Map();
   return queue.map((item) => {
     const openBy = open(item.id).map((p) => p.number);
-    const claims = merged(item.id).filter((p) => (item.pr === undefined ? Date.parse(p.merged_at) >= began : p.number === item.pr));
-    const isDocs = (p) => item.pr === undefined && commitType(p.title) === 'docs';
-    const goesOn = item.pr === undefined && openBy.length > 0;
-    const did = goesOn ? [] : claims.filter((p) => !isDocs(p)).map((p) => p.number);
+    const isPart = (p) => claimsPart(p, item, queue);
+    const spent = merged(item.id).find((p) => p.number === item.pr && isPart(p));
+    const bound = item.pr !== undefined && spent === undefined;
+    const from = spent === undefined ? began : Date.parse(spent.merged_at);
+    const claims = merged(item.id).filter((p) => (bound ? p.number === item.pr : Date.parse(p.merged_at) >= from));
+    const isDocs = (p) => !bound && commitType(p.title) === 'docs';
+    const goesOn = !bound && openBy.length > 0;
+    const did = goesOn ? [] : claims.filter((p) => !isDocs(p) && !isPart(p)).map((p) => p.number);
     const mergedBy = item.mergedIn === undefined ? did : [item.mergedIn];
     const done = mergedBy.length > 0;
     if (!done) left.set(item.lane, (left.get(item.lane) ?? 0) + 1);
@@ -420,6 +427,7 @@ export function stageProgress(stage, openPulls = [], mergedPulls = []) {
       merged: done,
       unrecorded: done && item.mergedIn === undefined,
       docsBy: claims.filter(isDocs).map((p) => p.number),
+      partBy: claims.filter((p) => !isDocs(p) && isPart(p)).map((p) => p.number),
       position: done ? undefined : left.get(item.lane),
     };
   });
@@ -580,18 +588,25 @@ function assessStage(input, add) {
     add('stage-record', 'no-sample', '合并线程', '读不到近来合入的 PR（GitHub 调用失败），stage.json 漏没漏记这次没查');
   } else if (input.mergedPulls !== undefined) {
     const unrecorded = items.filter((i) => i.unrecorded);
+    // The claim as it was written: a part said in other words than claimsPart knows is seen here.
+    const claimed = ({ id, mergedBy }) => {
+      const lines = mergedBy.map((n) => claimLine(input.mergedPulls.find((p) => p.number === n) ?? {})).filter((line) => line !== '' && line !== id);
+      return lines.length > 0 ? `，认领写的是「${lines.join('」「')}」` : '';
+    };
     for (const i of unrecorded) {
       add(
         `stage-record:${i.id}`,
         'act',
         '合并线程',
-        `stage.json 还没记：${i.id} 已由 ${pullRefs(i.mergedBy)} 合入`,
-        '下一批记录里填 mergedIn；这个 PR 没有做完它的，把接着做它的 PR 号填进这一项的 pr',
+        `stage.json 还没记：${i.id} 已由 ${pullRefs(i.mergedBy)} 合入${claimed(i)}`,
+        '下一批记录里填 mergedIn；这个 PR 没有做完它的，在它「认领：」行的这一项后面补「（未完）」，或者把接着做它的 PR 号填进这一项的 pr',
       );
     }
     if (unrecorded.length === 0) {
-      const docs = items.filter((i) => !i.merged && i.docsBy.length > 0).map((i) => `${i.id}（${pullRefs(i.docsBy)}）`);
-      add('stage-record', 'ok', '合并线程', `合入的 PR 做完的任务都记在 stage.json 里了${docs.length > 0 ? `；只合了文档、不算做完的：${docs.join('、')}` : ''}`);
+      const left = (by) => items.filter((i) => !i.merged && i[by].length > 0).map((i) => `${i.id}（${pullRefs(i[by])}）`);
+      const docs = left('docsBy');
+      const parts = left('partBy');
+      add('stage-record', 'ok', '合并线程', `合入的 PR 做完的任务都记在 stage.json 里了${docs.length > 0 ? `；只合了文档、不算做完的：${docs.join('、')}` : ''}${parts.length > 0 ? `；只做了一部分的：${parts.join('、')}` : ''}`);
     }
   }
   return items;

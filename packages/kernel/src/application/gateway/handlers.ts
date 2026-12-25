@@ -385,10 +385,12 @@ import {
   pauseGoalHandler,
   proposeGoalHandler,
   reconcileGoalActionHandler,
+  refuteGoalHandler,
   rejectGoalHandler,
   releaseGoalHoldHandler,
   resumeGoalHandler,
   reviseGoalHandler,
+  withdrawGoalRefutationHandler,
 } from './goal-handlers.js';
 // S8 W4-A (ui-audit G1, STATUS leftover 70/62) — same one-capability-per-file convention as
 // execution-readiness-handler.ts/resolve-refs-handler.ts just above.
@@ -3350,6 +3352,9 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['confirm_goal_acceptance', confirmGoalAcceptanceHandler],
   ['end_goal', endGoalHandler],
   ['reconcile_goal_action', reconcileGoalActionHandler],
+  // RS3 the requester's word that an achieved goal was not (goal-handlers.ts)
+  ['refute_goal', refuteGoalHandler],
+  ['withdraw_goal_refutation', withdrawGoalRefutationHandler],
   ['approve_step_trial', approveStepTrialHandler],
   ['decide_plan_revision', decidePlanRevisionHandler],
   // S10 E3-1a evaluation suites (eval-handlers.ts)

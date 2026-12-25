@@ -506,6 +506,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           'outcome',
           'outcomeBasis',
           'polarity',
+          'refutedAt',
           'statement',
         ].sort(),
       );

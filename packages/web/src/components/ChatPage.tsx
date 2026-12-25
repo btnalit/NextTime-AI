@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusAfterRender } from '../hooks/useFocusAfterRender.js';
 import { useMediaQuery } from '../hooks/useMediaQuery.js';
 import { usePermissions } from '../hooks/usePermissions.js';
@@ -6,7 +6,14 @@ import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
 import { useWsStatus } from '../hooks/useWsStatus.js';
 import type { AttachmentTransport } from '../lib/attachments.js';
-import { messageRoleLabel } from '../lib/chat-messages.js';
+import {
+  type ToolRun,
+  chatThread,
+  replyTurn,
+  singleToolRunTurns,
+  turnOf,
+  unstoredText,
+} from '../lib/chat-thread.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { draftScope } from '../lib/drafts.js';
 import {
@@ -18,23 +25,26 @@ import {
   describeError,
   unstorableCharacterOf,
 } from '../lib/errors.js';
+import { formatDateTime, formatDay } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { hrefs } from '../lib/router.js';
 import { loadChatListCollapsed, saveChatListCollapsed } from '../lib/shortcuts.js';
 import { isTurnOpen } from '../lib/streaming-reducer.js';
 import { goalRunIdsIn, latestGoalStatuses } from '../lib/system-status.js';
-import { persistedToolCallIds, threadItems } from '../lib/tool-call-record.js';
+import { persistedToolCallIds } from '../lib/tool-call-record.js';
 import type { WsClient } from '../lib/ws-client.js';
-import { ToolCallGroupView, ToolCallRowView } from './ToolCallRowView.js';
+import { ToolCallGroupView } from './ToolCallRowView.js';
 import { AdminAgentTargetsHint } from './chat/AdminAgentTargetsHint.js';
 import { ChatFilesSheet, MessageFiles, TurnReadFiles } from './chat/ChatAttachmentViews.js';
 import { ChatHeader } from './chat/ChatHeader.js';
 import { ChatListPane } from './chat/ChatListPane.js';
 import { ChatMessageRow } from './chat/ChatMessageRow.js';
 import { AttachFileButton, DraftFiles } from './chat/ComposerAttachments.js';
-import { MessageBody } from './chat/MessageBody.js';
+import { LiveTurn, TurnEndAnnouncement } from './chat/LiveTurn.js';
 import { ChatModelHealthNotice, type RunningModelHealth } from './chat/ModelSwitcher.js';
+import { ReplyLead } from './chat/ReplyLead.js';
 import { TurnOutcomeControl } from './chat/TurnOutcomeControl.js';
+import { TurnStoppedNote } from './chat/TurnStoppedNote.js';
 import { useActionCards } from './chat/useActionCards.js';
 import { useAttachmentDraft } from './chat/useAttachmentDraft.js';
 import { useAutoFollow } from './chat/useAutoFollow.js';
@@ -44,6 +54,7 @@ import { useChatMessages } from './chat/useChatMessages.js';
 import { useChatSummary } from './chat/useChatSummary.js';
 import { useComposer } from './chat/useComposer.js';
 import { useTurnAttributions } from './chat/useTurnAttributions.js';
+import { Icon } from './kit/icon.js';
 import { RouteLink } from './kit/route-link.js';
 import { Textarea } from './kit/textarea.js';
 import { Button } from './ui/Button.js';
@@ -187,11 +198,49 @@ export function ChatPage({
     return new Set(last.values());
   }, [messages]);
 
-  // A Turn's tool calls are persisted as each one ends (`lib/tool-call-record`): fold them into one
-  // group per Turn, and drop a live row once its persisted record has arrived.
-  const items = useMemo(() => threadItems(messages), [messages]);
+  // The history as the thread draws it (`lib/chat-thread`): a Turn's tool calls stand inside the
+  // reply they led to, and the running Turn's inside its live one. A call is persisted as it ends:
+  // its live row goes once the record has arrived.
+  const runningTurnId = turn.status === 'running' ? turn.turnId : null;
+  const { blocks, liveTools } = useMemo(
+    () => chatThread(messages, runningTurnId),
+    [messages, runningTurnId],
+  );
+  const singleRunTurns = useMemo(() => singleToolRunTurns(blocks), [blocks]);
   const persistedIds = useMemo(() => persistedToolCallIds(messages), [messages]);
   const liveToolCalls = turn.toolCalls.filter((row) => !persistedIds.has(row.toolCallId));
+  const liveText = useMemo(
+    () => unstoredText(turn.streamingText, messages, turn.turnId),
+    [turn.streamingText, messages, turn.turnId],
+  );
+  const lastBlock = blocks.at(-1);
+  const liveContinues =
+    lastBlock !== undefined && runningTurnId !== null && replyTurn(lastBlock) === runningTurnId;
+  // Its reply is in the history and nothing has come since: the Turn is about to end.
+  const liveIdle =
+    liveContinues && liveTools === null && liveToolCalls.length === 0 && liveText === '';
+  // The Turns stopped from this page: only of those does it know who stopped them.
+  const [stoppedHere, setStoppedHere] = useState<ReadonlySet<string>>(new Set());
+
+  function stop(): void {
+    const { turnId } = turn;
+    if (turnId !== null) setStoppedHere((current) => new Set(current).add(turnId));
+    void composer.handleStop();
+  }
+
+  function toolGroup(tools: ToolRun) {
+    const attribution = tools.turnId ? turnAttributions.byTurn.get(tools.turnId) : undefined;
+    const whole = attribution !== undefined && singleRunTurns.has(attribution.id);
+    return (
+      <ToolCallGroupView
+        records={tools.records}
+        http={http}
+        turnId={tools.turnId}
+        startedAt={whole ? attribution.startedAt : null}
+        endedAt={whole ? attribution.endedAt : null}
+      />
+    );
+  }
 
   const canAlwaysAllow = can('set_auto_approved_action_kind') !== false;
   const canDecide = can('approve') !== false && can('reject') !== false;
@@ -242,7 +291,7 @@ export function ChatPage({
             stopBusy={composer.busy}
             onBack={onBack}
             {...(listFolded ? { onExpandList: () => collapseList(false) } : {})}
-            onStop={() => void composer.handleStop()}
+            onStop={stop}
             onChatChanged={chatSummary.onChatChanged}
             toolCallCount={turn.toolCalls.length}
             onRunningModel={setRunningModel}
@@ -303,56 +352,95 @@ export function ChatPage({
                       )}
                 </p>
               ) : null}
-              {items.map((item) => {
-                if (item.kind === 'tools') {
-                  return (
-                    <ToolCallGroupView
-                      key={`tools-${item.key}`}
-                      records={item.records}
-                      http={http}
-                    />
-                  );
-                }
-                const { message } = item;
-                const turnAttribution =
-                  message.turnId && lastReplyOfTurn.has(message.sequence)
-                    ? turnAttributions.byTurn.get(message.turnId)
+              {blocks.map((block) => {
+                const turnId = turnOf(block);
+                const attribution = turnId ? turnAttributions.byTurn.get(turnId) : undefined;
+                const stopped = attribution?.status === 'interrupted';
+                const message = block.kind === 'message' ? block.message : null;
+                const ofReply =
+                  message !== null && lastReplyOfTurn.has(message.sequence)
+                    ? attribution
                     : undefined;
-                return (
-                  <Fragment key={message.sequence}>
-                    <ChatMessageRow
-                      message={message}
-                      http={http}
-                      pushes={client}
-                      actionStatusOverrides={actionCards.actionStatusOverrides}
-                      latestActionStatus={actionCards.latestActionStatus}
-                      cardErrors={actionCards.cardErrors}
-                      canAlwaysAllow={canAlwaysAllow}
-                      canDecide={canDecide}
-                      viewerId={viewerId}
-                      onApprove={actionCards.handleApprove}
-                      onReject={actionCards.handleReject}
-                      onOpenApproval={onOpenApproval}
-                      onOpenTask={onOpenTask}
-                      latestGoalStatus={latestGoalStatus}
-                      goals={goals}
-                      onOpenGoal={onOpenGoal}
-                      agentKind={agentKind}
+                const note =
+                  attribution !== undefined &&
+                  stopped &&
+                  block.endsTurn &&
+                  message?.role !== 'system' ? (
+                    <TurnStoppedNote
+                      turn={attribution}
+                      byYou={stoppedHere.has(attribution.id)}
+                      replied={message?.role === 'assistant'}
                     />
-                    {attachments !== undefined && message.role === 'user' ? (
+                  ) : null;
+                return (
+                  <div
+                    key={block.key}
+                    className="thread-block"
+                    data-continued={block.continued || undefined}
+                  >
+                    {block.newDay !== null ? (
+                      <div className="thread-day" title={formatDateTime(block.newDay)}>
+                        <span data-volatile="">{formatDay(block.newDay, t)}</span>
+                      </div>
+                    ) : null}
+                    {block.kind === 'tools' ? (
+                      <div className="message message-tools">
+                        {block.continued ? null : (
+                          <ReplyLead
+                            agentKind={agentKind}
+                            state={stopped ? 'stopped' : undefined}
+                            at={attribution?.startedAt ?? undefined}
+                          />
+                        )}
+                        {toolGroup(block.tools)}
+                      </div>
+                    ) : (
+                      <ChatMessageRow
+                        message={block.message}
+                        http={http}
+                        pushes={client}
+                        actionStatusOverrides={actionCards.actionStatusOverrides}
+                        latestActionStatus={actionCards.latestActionStatus}
+                        cardErrors={actionCards.cardErrors}
+                        canAlwaysAllow={canAlwaysAllow}
+                        canDecide={canDecide}
+                        viewerId={viewerId}
+                        onApprove={actionCards.handleApprove}
+                        onReject={actionCards.handleReject}
+                        onOpenApproval={onOpenApproval}
+                        onOpenTask={onOpenTask}
+                        latestGoalStatus={latestGoalStatus}
+                        goals={goals}
+                        onOpenGoal={onOpenGoal}
+                        agentKind={agentKind}
+                        tools={block.tools ? toolGroup(block.tools) : undefined}
+                        continued={block.continued}
+                        stopped={stopped}
+                      />
+                    )}
+                    {attachments !== undefined && message?.role === 'user' ? (
                       <MessageFiles
                         attachments={chatFiles.byMessage.get(message.id) ?? []}
                         viewerId={viewerId}
                         transport={attachments}
                       />
                     ) : null}
-                    {turnAttribution && turnAttribution.usedAttachments.length > 0 ? (
-                      <TurnReadFiles used={turnAttribution.usedAttachments} />
+                    {ofReply && ofReply.usedAttachments.length > 0 ? (
+                      <TurnReadFiles used={ofReply.usedAttachments} />
                     ) : null}
-                    {turnAttribution ? (
+                    {note !== null && message?.role === 'user' && attribution?.startedAt ? (
+                      // Stopped before it wrote or did anything: the note is all of its reply.
+                      <div className="message message-notice">
+                        <ReplyLead agentKind={agentKind} state="stopped" />
+                        {note}
+                      </div>
+                    ) : (
+                      note
+                    )}
+                    {ofReply ? (
                       <TurnOutcomeControl
                         http={http}
-                        turn={turnAttribution}
+                        turn={ofReply}
                         viewerId={viewerId}
                         onChanged={turnAttributions.apply}
                         onError={(title, description) =>
@@ -360,56 +448,44 @@ export function ChatPage({
                         }
                       />
                     ) : null}
-                  </Fragment>
+                  </div>
                 );
               })}
 
-              {turn.status === 'running' ? (
-                <div className="message message-assistant message-streaming" data-role="assistant">
-                  <div className="message-meta message-meta-lead">
-                    <span className="message-avatar" aria-hidden="true">
-                      A
-                    </span>
-                    <span>{messageRoleLabel('assistant', t, agentKind)}</span>
-                    <span aria-hidden>·</span>
-                    <span>{t('正在输出', 'Streaming')}</span>
-                  </div>
-                  <MessageBody
-                    messageRole="assistant"
-                    text={turn.streamingText}
-                    trailing={<span className="streaming-caret" aria-hidden />}
+              {turn.status === 'running' && !liveIdle ? (
+                <div className="thread-block" data-continued={liveContinues || undefined}>
+                  <LiveTurn
+                    http={http}
+                    agentKind={agentKind}
+                    text={liveText}
+                    tools={liveTools}
+                    rows={liveToolCalls}
+                    paused={turn.streamPaused}
+                    continued={liveContinues}
                   />
-                  {turn.streamPaused ? (
-                    <p className="text-3 text-small" data-testid="chat-stream-paused">
-                      {t(
-                        '实时输出已暂停：这段内容可能含凭据，回复完成后会显示完整内容（凭据已替换）。',
-                        'Live output paused: this part may contain a credential. The full reply, with credentials replaced, shows when it finishes.',
-                      )}
-                    </p>
-                  ) : null}
-                  {liveToolCalls.length > 0 ? (
-                    <div className="tool-calls">
-                      {liveToolCalls.map((row) => (
-                        <ToolCallRowView key={row.toolCallId} row={row} http={http} />
-                      ))}
-                    </div>
-                  ) : null}
                 </div>
               ) : null}
               {turn.status === 'queued' ? (
                 // Legacy 1180. Not which chat it waits for: others may read this one.
-                <output className="chat-queued" data-testid="chat-queued">
-                  {agentKind === 'admin_agent'
-                    ? t(
-                        '排队中：管理员智能体正在处理另一个对话，答完后自动开始，不用重发。',
-                        'Waiting: the admin agent is on another chat. This one starts by itself when it finishes; no need to send again.',
-                      )
-                    : t(
-                        '排队中：智能体正在处理另一个对话，答完后自动开始，不用重发。',
-                        'Waiting: the agent is on another chat. This one starts by itself when it finishes; no need to send again.',
-                      )}
-                </output>
+                <div className="chat-queued">
+                  <Icon name="clock" size="s" />
+                  <output data-testid="chat-queued">
+                    {agentKind === 'admin_agent'
+                      ? t(
+                          '排队中：管理员智能体正在处理另一个对话，答完后自动开始，不用重发。',
+                          'Waiting: the admin agent is on another chat. This one starts by itself when it finishes; no need to send again.',
+                        )
+                      : t(
+                          '排队中：智能体正在处理另一个对话，答完后自动开始，不用重发。',
+                          'Waiting: the agent is on another chat. This one starts by itself when it finishes; no need to send again.',
+                        )}
+                  </output>
+                  <Button variant="secondary" size="s" onClick={stop} disabled={composer.busy}>
+                    {t('取消排队', 'Stop waiting')}
+                  </Button>
+                </div>
               ) : null}
+              <TurnEndAnnouncement status={turn.status} />
               <div ref={follow.sentinelRef} aria-hidden data-testid="chat-bottom-sentinel" />
             </div>
             {!follow.following ? (
@@ -623,17 +699,15 @@ export function ChatPage({
                 <span className="mono" title={chatId} data-volatile="">
                   {chatId.slice(0, 8)}
                 </span>
-                {isTurnOpen(turn.status) ? (
+                {turn.status === 'running' ? (
                   <Button
                     variant="secondary"
                     size="s"
                     className="composer-stop"
-                    onClick={() => void composer.handleStop()}
+                    onClick={stop}
                     disabled={composer.busy}
                   >
-                    {turn.status === 'queued'
-                      ? t('取消排队', 'Stop waiting')
-                      : t('停止本轮', 'Stop this turn')}
+                    {t('停止本轮', 'Stop this turn')}
                   </Button>
                 ) : null}
               </div>

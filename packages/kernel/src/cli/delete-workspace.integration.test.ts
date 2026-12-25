@@ -113,6 +113,9 @@ describe.runIf(DATABASE_URL !== undefined)('deleteWorkspace (integration, real P
     before('trigger_revisions', 'worker_definitions');
     before('trigger_runs', 'trigger_revisions');
     before('trigger_runs', 'goal_runs');
+    // RS3 (migrations/goal/0027).
+    before('goal_refutations', 'goal_runs');
+    before('goal_refutations', 'principals');
     // C-006 TR3 (migrations/goal/0022): a goal names the Trigger that started it.
     before('goal_runs', 'triggers');
   });

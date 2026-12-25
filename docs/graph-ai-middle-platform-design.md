@@ -310,6 +310,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | 门上一个可调用的接口 | `Operation`（接口清单的一行，带 `mode`、`blast_radius`、`auto_approvable` 等） | 接口（Operation） | 治理字段以它为准（I8、I17） |
 | 验收条件的一项 | `AcceptanceCheck`，五种：`observe_predicate`、`observe_absent`、`fact_predicate`、`requester_confirm`、`review` | 验收检查 | 「平台检查」只指前三种（平台自己去观察）。执行者自报不是一种验收（I-G5） |
 | 做完了没有，做对了没有 | 执行状态 `GoalRunStatus`；目标结果 `GoalOutcome`（`achieved` / `not_achieved` / `reported`）与依据 `GoalOutcomeBasis` | 执行状态、目标结果 | 两个分开记。`completed` 不等于达成；`reported` 是只读定时运行的「已汇报」，不判达成 |
+| 达成之后请求人说它其实没达成 | `GoalRefutation`，原因 `GoalRefutationCause`；能力 `refute_goal`、`withdraw_goal_refutation` | 事后反证；按钮和记录里写「标为实际没达成」 | 不改目标结果，也不是一种目标结果：结论照旧是达成，旁边多一条记录。不是评测里草稿的判定 `refuted`（那是说草稿没有变好） |
 | 目标最后交给请求人读的那份文本 | 计划里的 `deliverable`（`GoalDeliverable`：哪一步、它输出里的哪个字段） | 交付物 | 不是产物（`Artifact`，Worker 存下的文件）。它只说哪份输出是结果，不参与验收：有交付物不等于达成 |
 | 一组变更按授权分段应用 | 变更计划（ChangePlan）的核心：干跑计划 + `ChangeSegment` + `ChangeItem`。代码里没有叫 ChangePlan 的类型或表，这个词只指这套核心 | 变更计划 | 一段只属于一个授权主体。来源目前两种：能力包安装、管理员提案 |
 | 管理员 Agent 交给人的一份提案 | `AdminProposal`、`AdminProposalSegment` | 管理员提案 | 它是变更计划的一种来源，不是另一套应用机制：工作区段被应用时记成一条 ChangeSegment，平台段记在平台自己的段表里（§5.10.5） |
@@ -331,7 +332,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
 | I-G10–I-G16 | 目标里的操作步与审批步（方案，未实现） | `procedure-steps-in-goals-design-2026-12-22.md` |
-| I-G17–I-G20 | 事后反证（方案，未实现） | `goal-refutation-design-2026-12-23.md` |
+| I-G17–I-G20 | 事后反证（I-G20 目前只到先例，统计一半还没实现） | `goal-refutation-design-2026-12-23.md` §3.2；本文 §5.10.4 有摘要 |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
 | I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
@@ -374,7 +375,8 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | **不存在基线** | Epistemic | `observe_absent` 检查开工前平台先看一眼它在不在（`GoalAbsenceBaselineStatus`） | 没看到过它在，就不能拿「不存在」当达成（I-AB1） |
 | **规划轮 / 规划许可** | Governance | 一步失败而平台不会自己重试，或目标的验收没过时，平台按请求人给的许可起一个规划 Task 提修订。提议轮（`proposal`）：目标已暂停等决定，修订由请求人决定。自主轮（`autonomous`，许可 `apply_minor`）：目标继续跑，小修订由平台代请求人接受，大修订暂停等请求人 | 大小由平台的分类规则定，不听规划器自己说；验收没过只开提议轮（I-PL6） |
 | **独立评审** | Epistemic | `review` 检查：平台运行的评审 Worker 按请求人确认过的评分标准打分，是否通过由内核按分数算 | 依据记 `reviewer_assessed`，不记成平台检查 |
-| **先例** | Epistemic | 已结束的目标作为下一次规划的参考（`find_goal_precedents`） | 是参考，不是事实，也不是规则；`reported` 的不作正例 |
+| **先例** | Epistemic | 已结束的目标作为下一次规划的参考（`find_goal_precedents`） | 是参考，不是事实，也不是规则；`reported` 的不作正例；被事后反证的读成负面 |
+| **事后反证（GoalRefutation）** | Epistemic | 请求人在目标记成达成之后说的一句话：它其实没达成。带原因分类与理由，可以撤回一次，撤回后可以再标（新的一行） | 不改 GoalRun 的任何一列；不是 Decision（那是结论的依据），也没有时限。只有请求人本人能标 |
 | **步骤试用批准** | Governance | 计划里一步要用未发布的 Skill 草稿时，人逐步批准的一次试用 | 不等于发布 |
 | **ChangeSegment / ChangeItem** | Governance | 变更计划的一段与其中一项。一段属于一个授权主体，绑定审阅时的内容摘要 | 一段行只在应用成功后才有（见 §5.10.5） |
 | **AdminProposal / AdminProposalSegment** | Governance | 管理员 Agent 在试验工作区提交的提案，每个目标一段：工作区段，或平台段 | 平台段目前只有一种项：新建门实例 |
@@ -390,6 +392,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 - `GoalRun requested_by Principal`（人）；`GoalRun originated_in Turn`（0..1）；`GoalRun started_by Trigger`（0..1，经 TriggerRun）；`GoalRun current PlanRevision`（1）；`PlanRevision based_on PlanRevision`（0..1）。
 - `StepRun introduced_in PlanRevision`；`StepRun superseded_in PlanRevision`（0..1）；`StepRun depends_on StepRun`（N:M，无环）。
 - `Task executes StepRun`（N:1，带计划版本与尝试号）；步骤尝试的 `Task ran_with` 运行配置快照（1:1；不是步骤尝试的 Task 没有快照）；`ActionRequest raised_in StepRun`（经 Task）。
+- `GoalRefutation refutes GoalRun`（一个目标同时至多一条未撤回的）；`GoalRefutation given_by`、`withdrawn_by` 目标的请求人。
 - `AcceptanceCheck belongs_to GoalRun | StepRun`；`AcceptanceCheck confirmed_by` 人；平台执行检查时产生 Observation 作证据。
 - `PlanRevision hands_over` 一步输出约定里的一个字段（0..1，`deliverable`）；流程的 `worker` 步可以声明自己的字段是交付物，一个流程至多一步，生成计划时落到计划上。
 - `PlanRevision generated_from Procedure@version`（0..1，只在第一版，`fromProcedure`）；`Trigger pins Procedure@version`（`procedure` 动作）或 `WorkerDefinition@version`（`prompt` 动作）。
@@ -403,6 +406,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 - 执行某一步的 Task 给同一目标的验收检查打分（执行者不是验收者）。
 - 被修订移除的步骤、或已取消目标的步骤，提交新的外部动作，或它已批准未执行的动作被执行（I-G9）。唯一的例外：请求人修订时选了「让它跑完」并逐条放行的请求，步骤已被移除也照常审批和执行。
 - 步骤 Handle 的范围超出请求人当时的入口范围与 Grant 的交集。
+- 事后反证指向没有记成达成的目标，由请求人以外的人（所有者也不行）或任何 Handle 给出，或改动目标已有的结果。
 - 已被修订移除或改动的步骤，它名下 Task 的迟到结果推进当前计划的步骤。
 - 规划器观察、发动作、起 Worker，或它的输入里带验收检查观察到的值。
 - 平台替人接受大修订，或替人解除人下的暂停或锁定。
@@ -427,6 +431,8 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-G8 | WorkerSpec 组合不增权 | 准入函数，拒绝或转审批 |
 | I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | 三样：`request_action` 入口锁住 StepRun 检查；取消或修订步骤的同一事务里把它未开始的请求改成 `withdrawn`；数据库不许已撤回的请求再动。执行那一侧不另查 |
 | I-AB1 | 「不存在」检查只能在比基线更晚的观察上通过，且基线看到过它在 | 数据库触发器加 I-G5 检查器 |
+
+事后反证（出处：`goal-refutation-design-2026-12-23.md` §3.2）：反证不改结论，只能指向记成达成的目标（I-G17）；只由请求人本人经人工通道给出和撤回（I-G18）；只增，给出后不可改不可删，只能撤回一次，同一目标同时至多一条未撤回的（I-G19）——这三条由 `goal_refutations_guard` 触发器与部分唯一索引守，巡检各有一条计数；凡是把目标结果当「做成了」来用的读取都穿过未撤回的反证（I-G20）。**现状**：先例的三处读取已经穿过，达成率一侧的统计还没有。
 
 目标规划器（I-PL1–I-PL7）：
 
@@ -463,7 +469,9 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 任意非终态 ──fail──▶ failed
 ```
 
-终态 `completed`、`cancelled`、`failed`。请求人用 `end_goal` 越过检查记达成时，被越过的每一项写进 Decision、审计与目标的 `overriddenChecks`，这是 I-G5「请求人本人确认」的一种形态，不是平台验收通过。暂停带原因：`requested`、`budget_exhausted`、`no_progress`、`authority_lost`、`needs_decision`、`awaiting_reconcile`、`model_refused`。目标结果 `achieved` / `not_achieved` / `reported`，前两个带依据 `verified_by_check` / `requester` / `reviewer_assessed`。取消时还有残留的 Task 或执行中的动作，记 `cleanupPending` 并逐条列出，不是另一个状态。
+终态 `completed`、`cancelled`、`failed`。事后反证不是一次转移：目标仍是 `completed`、结果仍是 `achieved`。请求人用 `end_goal` 越过检查记达成时，被越过的每一项写进 Decision、审计与目标的 `overriddenChecks`，这是 I-G5「请求人本人确认」的一种形态，不是平台验收通过。暂停带原因：`requested`、`budget_exhausted`、`no_progress`、`authority_lost`、`needs_decision`、`awaiting_reconcile`、`model_refused`。目标结果 `achieved` / `not_achieved` / `reported`，前两个带依据 `verified_by_check` / `requester` / `reviewer_assessed`。取消时还有残留的 Task 或执行中的动作，记 `cleanupPending` 并逐条列出，不是另一个状态。
+
+**GoalRefutation**：给出即生效，`生效 → 已撤回`（终态，盖在同一行上：谁、什么时候、可选说明）。没有状态列，由 `withdrawn_at` 读出。
 
 **PlanRevision**：`proposed → accepted | rejected`，不可变；接受者记 `person` 或 `platform`（后者只在 `apply_minor` 许可下的小修订）。
 

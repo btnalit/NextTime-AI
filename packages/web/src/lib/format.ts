@@ -204,6 +204,41 @@ export function formatDuration(
   return t(`${h} 小时 ${mm} 分`, `${h}h ${mm}m`);
 }
 
+/** `formatDuration` for one quick step: under ten seconds it keeps a decimal ("0.8 秒"), so a call
+ *  that took part of a second does not read "0 秒". */
+export function formatStepDuration(
+  startIso: string | null | undefined,
+  endIso: string | null | undefined,
+  t: Translate,
+): string {
+  const start = parse(startIso);
+  const end = parse(endIso);
+  if (start === undefined || end === undefined || end - start >= 9950 || end < start)
+    return formatDuration(startIso, endIso, t);
+  const seconds = ((end - start) / 1000).toFixed(1);
+  return t(`${seconds} 秒`, `${seconds}s`);
+}
+
+/** The day a message was sent, over the first one of that day: 今天 / 昨天 / `MM-DD` (with the year
+ *  when it is not this one). */
+export function formatDay(iso: string, t: Translate, now: number = Date.now()): string {
+  const ms = parse(iso);
+  if (ms === undefined) return '—';
+  const days = Math.round((localDayStart(now) - localDayStart(ms)) / 86_400_000);
+  if (days === 0) return t('今天', 'Today');
+  if (days === 1) return t('昨天', 'Yesterday');
+  return formatShortDate(ms, now);
+}
+
+/** Whether two instants fall on one local day. */
+export function isSameDay(a: string, b: string): boolean {
+  const first = parse(a);
+  const second = parse(b);
+  return (
+    first === undefined || second === undefined || localDayStart(first) === localDayStart(second)
+  );
+}
+
 /** `docker.container_restart` → `docker container restart` (the kernel's own label convention,
  *  `application/linkage/content.ts`). */
 export function humanizeKind(kind: string): string {

@@ -65,9 +65,18 @@ const reads = (http: { calls: { name: string }[] }) =>
 
 describe('goal operations on the goal page (S11 GO6)', () => {
   it('the requester confirms a proposal on the revision they read, and the page reads it again', async () => {
+    const field = 'report';
     const http = scriptedHttp(
       handlers(
-        goalDetail({ status: 'proposed', currentRevision: null, confirmedAt: null }),
+        goalDetail({
+          status: 'proposed',
+          currentRevision: null,
+          confirmedAt: null,
+          planRevision: {
+            ...goalDetail().planRevision,
+            plan: { ...goalDetail().planRevision.plan, deliverable: { step: 'fetch', field } },
+          },
+        }),
         workspace('p-alice', 'member'),
         {
           confirm_goal: () => ({
@@ -82,7 +91,10 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     renderPage(http);
     fireEvent.click(await screen.findByTestId('goal-op-confirm'));
     const confirm = await screen.findByTestId('goal-op-confirm-confirm');
-    expect(within(confirm).getByTestId('confirm-impact').textContent).toMatch(/2 个步骤/);
+    const impact = within(confirm).getByTestId('confirm-impact').textContent;
+    expect(impact).toMatch(/2 个步骤/);
+    // A3: what they will get to read.
+    expect(impact).toContain(`最后交给你读的：步骤「fetch」的 ${field}`);
     expect(screen.getByTestId('goal-op-reject')).toBeTruthy();
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() =>

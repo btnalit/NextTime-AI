@@ -57,12 +57,13 @@ describe('chat/MessageBody', () => {
     expect(userBubble.style.whiteSpace).toBe('');
   });
 
-  it('appends `trailing` after the content, for the streaming caret', () => {
-    // Present even during the Suspense fallback — trailing is a sibling of Suspense, not inside it.
-    const { container } = render(
-      <MessageBody messageRole="assistant" text="typing" trailing={<span data-testid="caret" />} />,
-    );
-    expect(container.querySelector('[data-testid="caret"]')).toBeTruthy();
+  it('offers to copy a code block of a stored reply, never one still being written', async () => {
+    const text = '```yaml\nmax: 50\n```';
+    const { rerender } = render(<MessageBody messageRole="assistant" text={text} live />);
+    await waitFor(() => expect(screen.getByText('yaml')).toBeTruthy(), LAZY_TIMEOUT);
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(<MessageBody messageRole="assistant" text={text} />);
+    expect(screen.getByRole('button', { name: '复制代码' })).toBeTruthy();
   });
 
   it('does not render Markdown for tool/system roles', () => {

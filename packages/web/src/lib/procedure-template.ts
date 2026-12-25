@@ -264,6 +264,71 @@ function bindingReasonText(reason: string, t: Translate, raw: string): string | 
   return null;
 }
 
+/** What is wrong with the goal's deliverable as the kernel words it (`plan.ts`
+ *  `deliverableProblems`, `from-procedure.ts`), as {@link bindingReasonText} gives a binding's
+ *  reason. A field is echoed as the kernel quotes it, so its name reads the same in both. */
+function deliverableReasonText(problem: string, t: Translate, raw: string): string | null {
+  const second =
+    /^Procedure step (\d+) says the goal's deliverable is its own, and so does step "([^"]+)" — a goal has one$/.exec(
+      problem,
+    );
+  if (second) {
+    return t(`第 ${second[1]} 步和步骤 ${second[2]} 都选了交付物：一个目标只有一个交付物`, raw);
+  }
+  const reason = /^deliverable: (.+)$/.exec(problem)?.[1];
+  if (reason === undefined) return null;
+  const noContract =
+    /^step "([^"]+)" declares no outputSchema — the deliverable is a field of a declared output$/.exec(
+      reason,
+    );
+  if (noContract) {
+    return t(
+      `交付物：步骤 ${noContract[1]} 没有声明输出约定，交付物要是它声明过的一个输出字段`,
+      raw,
+    );
+  }
+  const undeclared =
+    /^the outputSchema of step "([^"]+)" declares no property "(.+)" at its top level$/.exec(
+      reason,
+    );
+  if (undeclared) {
+    return t(`交付物：步骤 ${undeclared[1]} 的输出约定最外层没有字段 ${undeclared[2]}`, raw);
+  }
+  const notText =
+    /^"(.+)" of step "([^"]+)" is not declared as text — the deliverable is a text a person reads \(type string\)$/.exec(
+      reason,
+    );
+  if (notText) {
+    return t(
+      `交付物：步骤 ${notText[2]} 的字段 ${notText[1]} 不是文本，交付物要是给人读的一段文本`,
+      raw,
+    );
+  }
+  const optional =
+    /^the outputSchema of step "([^"]+)" does not require "(.+)" — list it in required, so that the step cannot end without it$/.exec(
+      reason,
+    );
+  if (optional) {
+    return t(
+      `交付物：步骤 ${optional[1]} 的字段 ${optional[2]} 不是必填，要设成必填，这一步才不会漏交`,
+      raw,
+    );
+  }
+  const hidden =
+    /^every read hides what a field named "(.+)" holds — give the field another name$/.exec(reason);
+  if (hidden) {
+    return t(`交付物：字段名 ${hidden[1]} 像是密钥，它的内容在哪里读都会被遮住，请换个字段名`, raw);
+  }
+  const unseen =
+    /^the name "(.+)" holds a character nobody sees — give the field a name without it$/.exec(
+      reason,
+    );
+  if (unseen) {
+    return t(`交付物：字段名 ${unseen[1]} 里有看不见的字符，请换个字段名`, raw);
+  }
+  return null;
+}
+
 /** A problem the kernel refused publishing for, in Chinese when it is one the kernel words the
  *  same way each time (`raw` in English) — else `null`. */
 function templateProblemText(problem: string, t: Translate, raw: string): string | null {
@@ -289,7 +354,7 @@ function templateProblemText(problem: string, t: Translate, raw: string): string
   if (problem === "the Procedure has no worker step — a goal's plan runs at least one Worker") {
     return t('这个流程没有 Worker 步骤：目标的计划至少要运行一个 Worker', raw);
   }
-  return null;
+  return deliverableReasonText(problem, t, raw);
 }
 
 /**

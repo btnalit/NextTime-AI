@@ -14,6 +14,9 @@ import {
   checkIG5,
   checkIG6,
   checkIG9,
+  checkIG17,
+  checkIG18,
+  checkIG19,
 } from './goal-invariant-checks.js';
 import { renderInvariantMetricsPrometheus, runInvariantChecks } from './invariant-checks.js';
 
@@ -2015,20 +2018,121 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
     });
 
+    describe('I-G17, I-G18, I-G19 (RS3): the requester’s word that an achieved goal was not', () => {
+      async function refutation(
+        goalRunId: string,
+        fields: { readonly givenBy?: string; readonly withdrawnBy?: string } = {},
+      ): Promise<string> {
+        const rows = await raw<{ id: string }>(
+          `insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by,
+             withdrawn_by, withdrawn_at)
+           values ($1, $2, 'surfaced_later', 'it broke the day after', $3, $4, $5) returning id`,
+          [
+            workspaceId,
+            goalRunId,
+            fields.givenBy ?? ownerId,
+            fields.withdrawnBy ?? null,
+            fields.withdrawnBy === undefined ? null : new Date(),
+          ],
+        );
+        return rows[0]?.id as string;
+      }
+
+      async function principal(kind: 'human' | 'service'): Promise<string> {
+        const id = randomUUID();
+        await raw(
+          `insert into principals (workspace_id, id, kind, role, display_name)
+           values ($1, $2, $3, 'member', 'another')`,
+          [workspaceId, id, kind],
+        );
+        return id;
+      }
+
+      it('counts a refutation of a goal that did not end achieved', async () => {
+        const healthy = await refutation(await goal({ status: 'completed' }));
+        const notAchieved = await refutation(
+          await goal({ status: 'completed', outcome: 'not_achieved' }),
+        );
+        const reported = await refutation(
+          await goal({ status: 'completed', outcome: null, fromTrigger: true }),
+        );
+        const running = await refutation(await goal());
+        const result = await check((client) => checkIG17(client, ALL));
+        expect(result.invariant).toBe('I-G17');
+        for (const id of [notAchieved, reported, running]) {
+          expect(flagged(result, 'not-achieved', id)).toBe(true);
+        }
+        expect(mentioned(result, healthy)).toBe(false);
+      });
+
+      it('counts one given by another than the requester or by no person, or withdrawn by another', async () => {
+        const other = await principal('human');
+        const service = await principal('service');
+        const healthy = await refutation(await goal({ status: 'completed' }), {
+          withdrawnBy: ownerId,
+        });
+        const byAnother = await refutation(await goal({ status: 'completed' }), { givenBy: other });
+        const ofService = await goal({ status: 'completed' });
+        await raw('update goal_runs set on_behalf_of = $3 where workspace_id = $1 and id = $2', [
+          workspaceId,
+          ofService,
+          service,
+        ]);
+        const byService = await refutation(ofService, { givenBy: service });
+        const takenByAnother = await refutation(await goal({ status: 'completed' }), {
+          withdrawnBy: other,
+        });
+        const result = await check((client) => checkIG18(client, ALL));
+        expect(result.invariant).toBe('I-G18');
+        expect(flagged(result, 'not-the-requester', byAnother)).toBe(true);
+        expect(flagged(result, 'not-the-requester', byService)).toBe(true);
+        expect(flagged(result, 'withdrawn-by-another', takenByAnother)).toBe(true);
+        expect(mentioned(result, healthy)).toBe(false);
+      });
+
+      it('counts the guard switched off and the index gone, with the goals several stand for', async () => {
+        for (const breach of [
+          'alter table goal_refutations disable trigger goal_refutations_guard',
+          'alter table goal_refutations enable replica trigger goal_refutations_guard',
+        ]) {
+          const result = await checkRolledBack(breach, (client) => checkIG19(client, ALL));
+          expect(result.sample, breach).toEqual([
+            'guard goal_refutations:goal_refutations_guard (missing or not enabled)',
+          ]);
+        }
+        const twice = await goal({ status: 'completed' });
+        const result = await checkRolledBack(
+          `drop index goal_refutations_live_uidx;
+           insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by)
+           select '${workspaceId}', '${twice}', 'surfaced_later', 'said ' || n, '${ownerId}'
+             from generate_series(1, 2) n`,
+          (client) => checkIG19(client, ALL),
+        );
+        expect(result.sample).toEqual([
+          'index goal_refutations:goal_refutations_live_uidx (missing or not a valid unique index)',
+          `several-in-force ${workspaceId}:${twice} (2 refutations in force)`,
+        ]);
+        const intact = await check((client) => checkIG19(client, ALL));
+        expect(intact).toEqual({ invariant: 'I-G19', violations: 0, sample: [] });
+      });
+    });
+
     it('runs with every other invariant and is exported as a gauge per invariant', async () => {
       const results = await runInvariantChecks(pool);
-      for (const id of ['I-G1', 'I-G2', 'I-G5', 'I-G6', 'I-G9']) {
+      for (const id of ['I-G1', 'I-G2', 'I-G5', 'I-G6', 'I-G9', 'I-G17', 'I-G18']) {
         const result = results.find((candidate) => candidate.invariant === id);
         expect(result, id).toBeDefined();
         // This file left breaches of each behind.
         expect(result?.violations, id).toBeGreaterThan(0);
       }
       const metrics = renderInvariantMetricsPrometheus(results, new Date());
-      for (const id of ['I-G1', 'I-G2', 'I-G5', 'I-G6', 'I-G9']) {
+      for (const id of ['I-G1', 'I-G2', 'I-G5', 'I-G6', 'I-G9', 'I-G17', 'I-G18']) {
         expect(metrics).toMatch(
           new RegExp(`^nexttime_invariant_violations\\{invariant="${id}"\\} [1-9]\\d*$`, 'm'),
         );
       }
+      // Its breaches above were rolled back: the database makes them unrepresentable.
+      expect(metrics).toMatch(/^nexttime_invariant_violations\{invariant="I-G19"\} 0$/m);
     });
   },
 );
