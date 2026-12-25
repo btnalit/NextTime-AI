@@ -18,11 +18,14 @@
 //                  a gap to close before the next host upgrade, so it needs a task.
 //   decisions      `na` and `accepted` are somebody's decision, not a fact: `by` says whose and when
 //                  (「协调线程 2026-12-25」). Against a base, a new one must have it.
-//   against a base (`--base <ref>`) a journey is not dropped, and a gap that a task was to close, or
-//                  its `gate`, goes only for a new `covered` entry or a decision with `by`. A pull
-//                  request that touches this table alone has no review seat (review-map.json), so
-//                  nobody else would see it. A reviewed exception carries the `ratchet-raise` label
-//                  (`--allow-raise`), as scripts/guards/stage-ledger.mjs.
+//   against a base (`--base <ref>`) a journey is not dropped, `mustPlace` does not narrow, and a
+//                  cell does not say less: its `covered`, `gaps` and `manual` are counted, so each
+//                  gap goes for an entry of its own in `covered` and evidence that goes leaves a
+//                  gap. A `gate` goes the same way or for an `accepted`, and only where a review
+//                  seat looks: this table asks for none (review-map.json), so when it is all that a
+//                  pull request changes nobody would see a gap that holds the host upgrade go. A
+//                  reviewed exception carries the `ratchet-raise` label (`--allow-raise`), as
+//                  scripts/guards/stage-ledger.mjs, and the label brings the host-ci seat.
 //   host           a journey that is run on the host has a staging scenario first, or says why
 //                  staging does not apply: a person is not the first one to try it.
 //   mustPlace      every file of a listed directory with the listed suffix is in some journey's
@@ -37,6 +40,7 @@
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readMap, route } from '../review-route.mjs';
 import { REPO_ROOT, git, readRepoFile } from './loop-ledger.mjs';
 import { STAGE_STATE, lintStage, queueItems, readStage } from './stage-ledger.mjs';
 
@@ -181,15 +185,21 @@ export function lintJourneys(data, { queueIds = [], fileText, listDir } = {}) {
 
 /**
  * What `now` changes against the base's table `was` that nobody would see otherwise, as
- * `[{ line, allowed }]`: a new decision without `by`, a journey dropped, a gap that a task was to
- * close or its `gate` dropped with nothing new to cover it. `allowed` marks what the ratchet-raise
- * label lets through; a decision only has to name who took it. Both tables pass lintJourneys.
+ * `[{ line, allowed }]` (the header says the rules). `seats` are the review seats that the changed
+ * files ask for. `allowed` marks what the ratchet-raise label lets through; a decision only has to
+ * name who took it. Both tables pass lintJourneys.
  */
-export function tableChanges(was, now) {
+export function tableChanges(was, now, seats) {
   const out = [];
+  const report = (line, allowed = true) => out.push({ line, allowed });
   const rows = new Map(now.journeys.map((j) => [j.id, j]));
   const old = new Map(was.journeys.map((j) => [j.id, j]));
   const accepted = (cell) => list(cell?.gaps).filter((gap) => gap.accepted !== undefined);
+  const gates = (cell) => list(cell?.gaps).filter((gap) => gap.gate === true).length;
+  // Counted once each, so an entry written twice closes nothing.
+  const evidence = (cell) => new Set(list(cell?.covered).map((e) => `${e.file}\n${e.has ?? ''}`)).size + (cell?.manual === undefined ? 0 : 1);
+  const says = (cell) => evidence(cell) + new Set(list(cell?.gaps).map((gap) => gap.what)).size;
+  const more = (a, b) => Math.max(0, a - b);
   for (const [id, journey] of rows) {
     for (const layer of LAYERS) {
       const cell = journey.layers[layer];
@@ -201,18 +211,22 @@ export function tableChanges(was, now) {
           .filter((gap) => !accepted(before).some((g) => g.accepted === gap.accepted))
           .map((gap) => ({ said: `"accepted" (${gap.what})`, by: gap.by })),
       ];
-      for (const { said } of decided.filter((d) => d.by === undefined)) {
-        out.push({ allowed: false, line: `${where}: a new ${said} is a decision — "by" says who took it and on which day` });
+      for (const { said } of decided.filter((d) => d.by === undefined)) report(`${where}: a new ${said} is a decision — "by" says who took it and on which day`, false);
+      // `na` is said of the whole cell, so it takes the place of whatever was there.
+      const isNa = cell.na !== undefined;
+      if (!isNa && says(cell) < says(before)) {
+        report(`${where}: ${says(before)} things were said in "covered", "gaps" and "manual", and now ${says(cell)} — each gap that is closed has an entry of its own in "covered" (with "has"), and evidence that is gone leaves a gap`);
       }
-      const covered = list(before?.covered).map((entry) => JSON.stringify(entry));
-      if (decided.length > 0 || list(cell.covered).some((entry) => !covered.includes(JSON.stringify(entry)))) continue;
-      for (const [key, what] of [['task', 'a gap that a task was to close'], ['gate', 'the "gate" of a gap']]) {
-        const count = (c) => list(c?.gaps).filter((gap) => gap[key] !== undefined).length;
-        if (count(cell) < count(before)) out.push({ allowed: true, line: `${where}: ${what} is gone, and nothing new in "covered" and no decision says why` });
-      }
+      const gone = more(gates(before), gates(cell));
+      const answered = more(evidence(cell), evidence(before)) + more(accepted(cell).length, accepted(before).length);
+      if (!isNa && gone > answered) report(`${where}: ${gone} "gate" gone, and ${answered} new in "covered" or "accepted" to answer for it`);
+      else if (gone > 0 && seats.length === 0) report(`${where}: ${gone} "gate" gone, and what this pull request changes asks for no review seat, so nobody sees whether the gap is closed`);
     }
   }
-  for (const id of old.keys()) if (!rows.has(id)) out.push({ allowed: true, line: `journey ${id}: dropped from the table` });
+  for (const id of old.keys()) if (!rows.has(id)) report(`journey ${id}: dropped from the table`);
+  for (const { dir, suffix } of was.mustPlace) {
+    if (!now.mustPlace.some((e) => e.dir === dir && suffix.endsWith(e.suffix))) report(`mustPlace ${dir}: files ending in ${suffix} are no longer looked at`);
+  }
   return out;
 }
 
@@ -307,12 +321,17 @@ function main() {
   }
   if (problems.length === 0) problems.push(...lintJourneys(journeys, { queueIds, ...checkout }));
   if (problems.length === 0 && base) {
-    // A ref that does not resolve is not a base without the file.
-    if (git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`]) === undefined) {
+    // Where this branch left the base, so that what the base did since is not read as undone here.
+    // In CI that is the base itself (the merge commit's first parent). A ref that does not resolve
+    // is not a base without the file.
+    const from = git(['merge-base', base, 'HEAD'])?.trim();
+    const changed = from && git(['diff', '--name-only', '-z', from]);
+    if (changed === undefined) {
       problems.push(`cannot read the base ${base}, so the table is not compared with it`);
     } else {
-      const baseText = git(['show', `${base}:${JOURNEYS_STATE}`]);
-      for (const { line, allowed } of baseText === undefined ? [] : tableChanges(JSON.parse(baseText), journeys)) {
+      const { seats } = route(readMap(), changed.split('\0').filter(Boolean));
+      const baseText = git(['show', `${from}:${JOURNEYS_STATE}`]);
+      for (const { line, allowed } of baseText === undefined ? [] : tableChanges(JSON.parse(baseText), journeys, seats)) {
         if (allowed && args.includes('--allow-raise')) console.log(`journeys: ${line} (allowed: ratchet-raise label)`);
         else problems.push(`${JOURNEYS_STATE}: ${line}`);
       }

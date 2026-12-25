@@ -136,16 +136,32 @@ test('mergeChecks: a verdict line nobody can read is not passed over', () => {
   const block = own(`看过了，这里要改。\n<!-- review-verdict seat=kernel head=${HEAD} verdict=block ref=a.p1,a.p2 -->`);
   const bad = reviews(verdict('kernel'), block);
   assert.equal(bad.ok, false);
-  assert.match(bad.detail, /^kernel: its last verdict line cannot be read, so it does not count: review-verdict seat=kernel .*ref=a\.p1,a\.p2/);
+  assert.match(bad.detail, /^kernel: its last verdict line cannot be read, so it does not count: <!-- review-verdict seat=kernel .*ref=a\.p1,a\.p2/);
   // A later line of the seat that can be read settles it, in the same comment too.
   assert.equal(reviews(block, verdict('kernel')).ok, true);
   assert.equal(reviews(own(`${block.body}\n${line('kernel', HEAD)}`)).ok, true);
   assert.equal(reviews(own(`${line('kernel', HEAD)}\n${block.body}`)).ok, false);
-  for (const text of ['<!-- review-verdict seat=kernel head=xyz verdict=block -->', '<!-- review-verdict seat=kernel head=aaaaaaa verdict=blocked -->', 'review-verdict seat=kernel verdict=block']) {
-    assert.equal(reviews(verdict('kernel'), own(text)).ok, false, text);
+  for (const text of [
+    '<!-- review-verdict seat=kernel head=xyz verdict=block -->',
+    '<!-- review-verdict seat=kernel head=aaaaaaa verdict=blocked -->',
+    '<!-- review-verdict head=aaaaaaa seat=kernel verdict=block -->',
+    '<!-- review-verdict: seat=kernel head=aaaaaaa verdict=block -->',
+    '<!-- review-verdict seat = kernel head=aaaaaaa verdict=block -->',
+    '<!-- review-verdict seat="kernel" head=aaaaaaa verdict=block -->',
+    '<!-- Review-Verdict Seat=Kernel head=aaaaaaa verdict=block -->',
+    '<!--\nreview_verdict seat: kernel\nverdict: block\n-->',
+    '<!-- review-verdict seat=kernel head=aaaaaaa verdict=block',
+  ]) {
+    const bad = reviews(verdict('kernel'), own(text));
+    assert.match(bad.detail, /^kernel: its last verdict line cannot be read/, text);
+    assert.equal(reviews(own(text), verdict('kernel')).ok, true, text);
+    assert.equal(reviews(own(`${text}\n${line('kernel', HEAD)}`)).ok, true, text); // an open one ends where the next starts
   }
-  // A seat this pull request does not need, the form quoted without a seat, and a line of somebody who does not speak for the seat.
-  for (const entry of [own('<!-- review-verdict seat=ux 写坏了 -->'), own('写 `review-verdict seat=<席位> head=…`，或 `review-verdict seat=`'), { ...block, association: 'COLLABORATOR' }, verdict('kernal', HEAD, 'block', 'COLLABORATOR')]) {
+  // No seat to hold it to: no later verdict settles it, only the comment itself.
+  assert.match(reviews(own('<!-- review-verdict kernel block -->'), verdict('kernel')).detail, /^a verdict line that names no seat: <!-- review-verdict kernel block --> — correct the comment/);
+  // A seat this pull request does not need, talk about verdicts, a seat's own note, and a line of somebody who does not speak for the seat.
+  const talk = ['review-verdict seat=kernel verdict=block', '凡是 `<!--` 开头、含 `review-verdict seat=kernel` 的', '<!-- review-note topic=review-verdict-unread seat=kernel -->'];
+  for (const entry of [own('<!-- review-verdict seat=ux 写坏了 -->'), ...talk.map(own), { ...block, association: 'COLLABORATOR' }, verdict('kernal', HEAD, 'block', 'COLLABORATOR')]) {
     assert.equal(reviews(verdict('kernel'), entry).ok, true, entry.body);
   }
   // A seat that does not exist: the line can be read, and it was dropped all the same.

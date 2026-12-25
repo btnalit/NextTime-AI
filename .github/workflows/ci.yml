@@ -531,11 +531,11 @@ jobs:
       # runner's own Node.
       #
       # Against the base (the merge commit's first parent, as the ratchet step in `quality`) a doc
-      # budget ceiling in docs/state/loop.json only goes down, and the stage's exit criteria in
-      # docs/state/stage.json stay as they are; a reviewed raise or change carries the ratchet-raise
-      # label, read from the API at run time so a re-run sees a label added later. The guards run in
-      # one step because they take the same base and label (journeys.mjs compares nothing with the
-      # base and ignores both); one that fails does not hide the others.
+      # budget ceiling in docs/state/loop.json only goes down, the stage's exit criteria in
+      # docs/state/stage.json stay as they are, and docs/state/journeys.json does not lose a gap or
+      # its evidence unsaid; a reviewed raise or change carries the ratchet-raise label, read from
+      # the API at run time so a re-run sees a label added later. The guards run in one step because
+      # they take the same base and label; one that fails does not hide the others.
       - name: Dev-loop ledgers (legacy table rows, doc budgets, host-step lines, recorded host version — scripts/guards/loop-ledger.mjs; stage exits, lanes and queues — scripts/guards/stage-ledger.mjs; where each user journey is verified — scripts/guards/journeys.mjs)
         env:
           GH_TOKEN: ${{ github.token }}

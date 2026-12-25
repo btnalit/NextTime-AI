@@ -48,6 +48,9 @@ const REPO = {
   listDir: (dir) => Object.keys(FILES).filter((f) => f.startsWith(`${dir}/`)).map((f) => f.slice(dir.length + 1)),
 };
 
+/** A decision's `by`. */
+const by = '协调线程 2026-12-25';
+
 /** The problems of TABLE after `change` edited a copy of it; `chat` and `look` are its journeys' layers. */
 function broken(change, repo = REPO) {
   const table = structuredClone(TABLE);
@@ -163,7 +166,6 @@ test('`gate` is true or left out, and only on a gap that a task closes', () => {
 });
 
 test('`by` says who took a decision and on which day', () => {
-  const by = '协调线程 2026-12-25';
   assert.deepEqual(
     broken((t, chat, look) => {
       look.real.by = by;
@@ -177,32 +179,82 @@ test('`by` says who took a decision and on which day', () => {
   only(broken((t, chat) => (chat.pr.by = by)), /journey chat, pr: "by" says who decided an "na" or an "accepted", and there is none/);
 });
 
-test('against the base: a new decision names who took it, and a gap does not just go', () => {
-  /** What the guard says of TABLE after `change`, held to TABLE; `*` marks what the label lets through. */
-  const changes = (change, was = TABLE) => {
-    const now = structuredClone(TABLE);
-    change(now, now.journeys[0].layers, now.journeys[1].layers);
-    return tableChanges(was, now).map(({ line, allowed }) => `${allowed ? '* ' : ''}${line}`);
-  };
-  const by = '协调线程 2026-12-25';
+/** What the guard says of TABLE after `change`, held to TABLE (or `was`); `*` marks what the label lets through. */
+function changes(change, { was = TABLE, seats = ['ux'] } = {}) {
+  const now = structuredClone(was);
+  change(now, now.journeys[0].layers, now.journeys[1].layers);
+  return tableChanges(was, now, seats).map(({ line, allowed }) => `${allowed ? '* ' : ''}${line}`);
+}
+
+test('against the base: a new decision names who took it', () => {
   assert.deepEqual(changes(() => {}), []); // the decisions that were there before `by` stay as they are
-  // Closed by what covers it, moved to another task, or put into other words.
-  assert.deepEqual(changes((t, chat) => (chat.real = { covered: [{ file: 'docs/accept.md' }] })), []);
-  assert.deepEqual(changes((t, chat) => Object.assign(chat.staging.gaps[0], { task: 'chain-real', what: '还差两个对话' })), []);
-  // A decision, with and without `by`; an old one with a new reason is a new one.
+  // With and without `by`; an old one with a new reason is a new one.
   only(changes((t, chat) => (chat.real = { na: '不跑' })), /^journey chat, real: a new "na" is a decision/);
   only(changes((t, chat) => (chat.real.gaps = [{ what: 'x', accepted: '不补' }])), /^journey chat, real: a new "accepted" \(x\) is a decision/);
   only(changes((t, chat, look) => (look.staging.na = '另一个理由')), /^journey console-look, staging: a new "na"/);
-  assert.deepEqual(changes((t, chat) => (chat.real = { na: '不跑', by })), []);
+  assert.deepEqual(changes((t, chat) => (chat.staging = { na: '不跑', by })), []);
   assert.deepEqual(changes((t, chat) => (chat.staging.gaps = [{ what: 'x', accepted: '不补', by }])), []);
   only(changes((t) => t.journeys.push({ id: 'new', name: '新', layers: { ...t.journeys[1].layers, pr: { covered: [{ file: 'x' }] }, real: { na: '不跑', by } } })), /^journey new, staging: a new "na"/);
-  // Gone with nothing said: what no review seat would see.
-  assert.deepEqual(changes((t, chat) => delete chat.staging.gaps), [
-    '* journey chat, staging: a gap that a task was to close is gone, and nothing new in "covered" and no decision says why',
-    '* journey chat, staging: the "gate" of a gap is gone, and nothing new in "covered" and no decision says why',
-  ]);
-  only(changes((t, chat) => delete chat.staging.gaps[0].gate), /^\* journey chat, staging: the "gate" of a gap is gone/);
+});
+
+test('against the base: a cell does not say less than before', () => {
+  // Closed by what covers it, moved to another task, put into other words, covered elsewhere, evidence lost and said so.
+  assert.deepEqual(changes((t, chat) => (chat.real = { covered: [{ file: 'docs/accept.md' }] })), []);
+  assert.deepEqual(changes((t, chat) => Object.assign(chat.staging.gaps[0], { task: 'chain-real', what: '还差两个对话' })), []);
+  assert.deepEqual(changes((t, chat) => (chat.pr.covered[0].file = 'docs/accept.md')), []);
+  assert.deepEqual(changes((t, chat) => (chat.pr = { gaps: [{ what: '脚本删了', task: 'chain-real' }] })), []);
+  assert.deepEqual(changes((t, chat, look) => (look.host = { covered: [{ file: 'docs/accept.md' }] })), []);
+  // Gone with nothing said.
+  const less = (layer, was, now) => new RegExp(`^\\* journey chat, ${layer}: ${was} things were said in "covered", "gaps" and "manual", and now ${now} `);
+  only(changes((t, chat) => (chat.real = { covered: [] })), less('real', 1, 0));
+  only(changes((t, chat) => chat.host.covered.pop()), less('host', 2, 1));
+  only(changes((t, chat, look) => (look.host = {})), /^\* journey console-look, host: 1 things were said/);
+  only(changes((t, chat, look) => delete look.pr.gaps), /^\* journey console-look, pr: 2 things were said/);
   assert.deepEqual(changes((t) => t.journeys.shift()), ['* journey chat: dropped from the table']);
+
+  // Four gaps that hold the host upgrade (the goal journey on 2026-12-25), and one answer for all of them.
+  const was = structuredClone(TABLE);
+  was.journeys[0].layers.staging.gaps = ['一', '二', '三', '四'].map((what) => ({ what, task: 'chain-real', gate: true }));
+  const four = (change) => changes((t, chat) => change(chat.staging), { was });
+  const readme = { file: 'docs/accept.md' };
+  const answers = [
+    [(cell) => Object.assign(cell, { covered: [...cell.covered, readme], gaps: [] }), 1],
+    [(cell) => Object.assign(cell, { covered: [{ file: 'scripts/accept.sh', has: 'other_step' }], gaps: [] }), 0],
+    [(cell) => (cell.gaps = [{ what: '四', accepted: '不补', by }]), 1],
+    [(cell) => Object.assign(cell, { covered: [...cell.covered, readme, readme, readme, readme], gaps: [] }), 1], // one entry written four times
+  ];
+  for (const [change, answered] of answers) {
+    const said = four(change);
+    assert.equal(said.length, 2, said.join('\n'));
+    assert.match(said[0], less('staging', 5, 1 + answered));
+    assert.match(said[1], new RegExp(`^\\* journey chat, staging: 4 "gate" gone, and ${answered} new in "covered" or "accepted"`));
+  }
+  // One for each is enough, and so is what is left standing.
+  assert.deepEqual(four((cell) => Object.assign(cell, { covered: [...cell.covered, readme], gaps: cell.gaps.slice(1) })), []);
+  assert.deepEqual(four((cell) => Object.assign(cell, { covered: [...cell.covered, readme], gaps: [...cell.gaps.slice(2), { what: '二', accepted: '不补', by }] })), []);
+});
+
+test('against the base: a "gate" goes only with an answer, and only where a review seat looks', () => {
+  only(changes((t, chat) => delete chat.staging.gaps[0].gate), /^\* journey chat, staging: 1 "gate" gone, and 0 new in/);
+  // Said with something new in the cell, or decided: a seat sees it, or the label brings one.
+  const answered = [
+    (t, chat) => (chat.staging = { covered: [...chat.staging.covered, { file: 'docs/accept.md' }] }),
+    (t, chat) => (chat.staging.gaps = [{ what: 'x', accepted: '不补', by }]),
+    (t, chat) => (chat.staging = { na: '不跑', by }),
+  ];
+  for (const change of answered) {
+    assert.deepEqual(changes(change), []);
+    only(changes(change, { seats: [] }), /^\* journey chat, staging: 1 "gate" gone, and what this pull request changes asks for no review seat/);
+  }
+  // A gap that does not hold the upgrade needs no seat.
+  assert.deepEqual(changes((t, chat) => (chat.real = { covered: [{ file: 'docs/accept.md' }] }), { seats: [] }), []);
+});
+
+test('against the base: mustPlace looks at no fewer files', () => {
+  assert.deepEqual(changes((t) => (t.mustPlace[0].suffix = '.ts')), []);
+  assert.deepEqual(changes((t) => t.mustPlace.push({ dir: 'x', suffix: '.y' })), []);
+  only(changes((t) => (t.mustPlace[0].suffix = '-look.spec.ts')), /^\* mustPlace e2e\/journeys: files ending in \.spec\.ts are no longer looked at/);
+  only(changes((t) => t.mustPlace.pop()), /^\* mustPlace deploy\/prompts: files ending in \.txt/);
 });
 
 test('mustPlace: every file of a listed directory with the suffix is in some journey', () => {

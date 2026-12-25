@@ -83,8 +83,8 @@ export function claimsPart(pr, item, queue = []) {
   // What the line says of the item itself: the words up to the next one, with their brackets.
   const named = tokenIn(claimLine(pr), item.id.replace(/^遗留 /, ''));
   const said = named?.input.slice(named.index + named[0].length).match(/^[^、，,；;。/（(]*(?:[（(][^）)]*)?/)[0] ?? '';
-  const words = said.split(/[\s、，,；;。（(]+/); // whole words: 不是最后一片 is not 最后一片
-  if (words.includes('未完')) return true;
+  const words = said.split(/[\s、，,；;。：:（(]+/); // whole words: 不是最后一片 is not 最后一片
+  if (words.includes('未完') || words.includes('未完成')) return true;
   if (words.includes('最后一片')) return false;
   const names = [item.id, item.plan].filter((name) => name !== undefined);
   const titled = (pr.title ?? '').match(/[A-Za-z0-9.-]+/g) ?? [];
