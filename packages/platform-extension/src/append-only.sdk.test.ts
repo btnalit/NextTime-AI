@@ -626,10 +626,10 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
       };
       during = [
         () => {
+          // Until both are queued: pi stamps a message after it has waited for the extensions.
           const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
-          void session?.steer('typed one');
-          void session?.steer('typed two');
-          clock.mockRestore();
+          const queued = [session?.steer('typed one'), session?.steer('typed two')];
+          void Promise.all(queued).finally(() => clock.mockRestore());
         },
       ];
       await ask('first');

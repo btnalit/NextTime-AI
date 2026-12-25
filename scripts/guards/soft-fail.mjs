@@ -12,6 +12,9 @@
 //   goesTo       `issue`: the workflow creates an issue with the row's `label`; `job`: the whole job
 //                may fail, which GitHub still shows as a failed job of a green run; `log`: nobody is
 //                told, and `because` says why that is all right. The first two name who acts on it.
+//   cut          no `#` in a folded command (`run: >-`): its lines become one, so what follows the
+//                `#` is a comment of the shell. One in the middle of ci.yml's list of test files
+//                would leave the rest of them out, and the step green.
 //   task         when a row says that a queue item is dealing with a failure, the item is in a
 //                lane's queue (docs/state/stage.json).
 //
@@ -76,6 +79,19 @@ export function softFails(workflow) {
   return found;
 }
 
+/** The lines (from 1) of a workflow's folded commands (`run: >`) where a `#` cuts off the rest of the command. */
+export function cutCommands(workflow) {
+  const cut = [];
+  let column; // of the `run` whose folded lines these are
+  for (const [i, line] of workflow.split('\n').entries()) {
+    if (column !== undefined && line.trim() !== '' && line.search(/\S/) <= column) column = undefined;
+    if (column !== undefined && /(^|\s)#/.test(line)) cut.push(i + 1);
+    const at = keyOf(line);
+    if (column === undefined && at?.key === 'run' && at.value.startsWith('>')) column = at.column;
+  }
+  return cut;
+}
+
 /**
  * Problems of the parsed docs/state/soft-fail.json as printable lines; `[]` means it is clean.
  * `workflows` maps each workflow's file name to its text; `queueIds` are the ids of the stage's
@@ -92,6 +108,9 @@ export function lintSoftFails(table, workflows, queueIds) {
 
   const inCode = new Set();
   for (const [workflow, text] of workflows) {
+    for (const line of cutCommands(text)) {
+      problems.push(`${WORKFLOWS}/${workflow}:${line}: the lines of a folded command (run: >) become one, so this # leaves out the rest of it and the step stays green — move the comment above the step`);
+    }
     for (const { line, problem, ...place } of softFails(text)) {
       if (problem) {
         problems.push(`${WORKFLOWS}/${workflow}:${line}: ${problem}`);

@@ -9,6 +9,8 @@ import {
   checkIG5,
   checkIG6,
   checkIG9,
+  checkIG10,
+  checkIG15,
   checkIG17,
   checkIG18,
   checkIG19,
@@ -108,7 +110,7 @@ import {
  * A self-connected gate moved by an approved address change is at the address that change moved
  * it to — the Gatekeeper Object's address and its self connection's key alike (`checkIGA1`).
  *
- * ## S11 goal execution — I-G1, I-G2, I-G5, I-G6, I-G9, and RS3's I-G17, I-G18, I-G19
+ * ## S11 goal execution — I-G1, I-G2, I-G5, I-G6, I-G9, GO19a's I-G10, I-G15, RS3's I-G17 to I-G19
  *
  * docs/goal-orchestration-and-admin-agent-plan-2026-10-16.md §3.3, in `goal-invariant-checks.ts`
  * (its doc comment has the conditions each one counts): one Task per StepRun attempt (I-G1); only
@@ -118,6 +120,8 @@ import {
  * pauses (I-G6, with a grace period — default 10 minutes, `goalBudgetGraceMs`); only a live step
  * of a live GoalRun raises actions and has them run (I-G9). I-G3/I-G4/I-G7/I-G8 are enforced where
  * their mechanism lives (a DB trigger for I-G3's base revision; GO2–GO4 code for the rest).
+ * docs/procedure-steps-in-goals-design-2026-12-22.md §6: only a Worker's step has Tasks (I-G10),
+ * and an approval step moves only on what a person who may decide it answered (I-G15).
  * docs/goal-refutation-design-2026-12-23.md §3.2: a refutation is of an achieved goal (I-G17),
  * given and withdrawn by its requester alone (I-G18), and only ever added (I-G19).
  *
@@ -1037,6 +1041,8 @@ export const INVARIANT_CHECK_IDS: readonly string[] = [
   'I-G5',
   'I-G6',
   'I-G9',
+  'I-G10',
+  'I-G15',
   'I-G17',
   'I-G18',
   'I-G19',
@@ -1085,6 +1091,8 @@ export async function runInvariantChecks(
       await checkIG5(client, SAMPLE_LIMIT),
       await checkIG6(client, SAMPLE_LIMIT, goalBudgetGraceMs),
       await checkIG9(client, SAMPLE_LIMIT),
+      await checkIG10(client, SAMPLE_LIMIT),
+      await checkIG15(client, SAMPLE_LIMIT),
       await checkIG17(client, SAMPLE_LIMIT),
       await checkIG18(client, SAMPLE_LIMIT),
       await checkIG19(client, SAMPLE_LIMIT),
