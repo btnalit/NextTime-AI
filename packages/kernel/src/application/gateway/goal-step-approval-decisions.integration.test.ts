@@ -28,7 +28,8 @@ import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { WS_ERROR_CODES, mapDispatchError } from '../../interfaces/ws/rpc.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { advanceGoalRun } from '../goal/advance.js';
-import { createGoalRun, reviseGoalRun } from '../goal/index.js';
+import { createGoalRun, getGoalRun, reviseGoalRun } from '../goal/index.js';
+import { classifyPlannerRevision, plannerRevisionFacts } from '../goal/revision-class.js';
 import { completeTaskWithResult, getOrCreateGoalPlannerPrincipal } from '../task/index.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { dispatchCapability } from './dispatch.js';
@@ -1193,6 +1194,170 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(checkpointHints(planRevision?.hints)).toEqual([]);
         expect(planRevision?.checkedStepKeys).toEqual(['go']);
       });
+    });
+
+    it('the same answer given several times at once is one answer', async () => {
+      const { goalRunId, id } = await waiting(gate());
+      const { cardDigest } = await card(id, approverId);
+      const answers = await Promise.all(
+        [1, 2, 3].map(() => decide(id, 'approve', approverId, { digest: cardDigest })),
+      );
+      expect(answers.filter((answer) => answer.changed)).toHaveLength(1);
+      expect(await decisions(goalRunId)).toHaveLength(1);
+    });
+
+    it('a planner’s revision round a checkpoint that was refused is the requester’s to accept', async () => {
+      const { goalRunId, id } = await waiting(gate());
+      await decide(id, 'reject', approverId, { reason: 'no' });
+      const base = { steps: [ask({ approver: gate() }), work('replace', { dependsOn: ['go'] })] };
+      const candidate = { steps: [ask({ approver: gate() }), work('replace')] };
+      const plans = { base, candidate } as unknown as { base: GoalPlan; candidate: GoalPlan };
+      const facts = await as(requesterId, async (client) => {
+        const goal = await getGoalRun(client, workspaceId, goalRunId);
+        if (!goal) throw new Error('no goal run');
+        return plannerRevisionFacts(client, workspaceId, goal, plans.base, plans.candidate);
+      });
+      expect(classifyPlannerRevision({ ...plans, ...facts })).toMatchObject({
+        revisionClass: 'major',
+        reasons: [{ code: 'approval_step_changed', stepKey: 'replace' }],
+      });
+    });
+
+    it('the card names what was asked last, and the step that is in the plan now', async () => {
+      const { goalRunId } = await propose([
+        work('fetch'),
+        ask({ dependsOn: ['fetch'] }),
+        work('replace', { dependsOn: ['go'] }),
+      ]);
+      await call('confirm_goal', { goalRunId, revision: 1 }, human(requesterId));
+      await advance(goalRunId);
+      await call('pause_goal', { goalRunId }, human(requesterId));
+      const fetch = work('fetch', {
+        outputSchema: { type: 'object', properties: { expires: { type: 'string' } } },
+      });
+      await as(requesterId, (client) =>
+        reviseGoalRun(client, workspaceId, {
+          goalRunId,
+          actor: { principalId: requesterId, role: 'member' },
+          basedOnRevision: 1,
+          plan: {
+            steps: [fetch, ask({ dependsOn: ['fetch'] }), work('replace', { dependsOn: ['go'] })],
+          } as unknown as GoalPlan,
+        }),
+      );
+      await call('resume_goal', { goalRunId }, human(requesterId));
+      // The first round retires the step's old attempt, the next starts the new one.
+      let taskId: string | undefined;
+      for (let round = 0; round < 2 && !taskId; round += 1) {
+        [taskId] = (await advance(goalRunId)).startedTaskIds;
+      }
+      if (!taskId) throw new Error('the step started no Task');
+      const [run] = await raw<{ id: string }>(
+        'select id from worker_runs where workspace_id = $1 and task_id = $2',
+        [workspaceId, taskId],
+      );
+      await as(requesterId, (client) =>
+        completeTaskWithResult(client, workspaceId, requesterId, taskId, run?.id ?? '', {
+          summary: 'read',
+          output: { expires: 'tomorrow' },
+        }),
+      );
+      await advance(goalRunId);
+      expect(await card(await asked(goalRunId))).toMatchObject({
+        previous: null,
+        upstream: [{ stepKey: 'fetch', output: { expires: 'tomorrow' } }],
+      });
+      for (const reason of ['too early', 'still too early']) {
+        await decide(await asked(goalRunId), 'reject', requesterId, { reason });
+        await call('resume_goal', { goalRunId, retrySteps: ['go'] }, human(requesterId));
+        await advance(goalRunId);
+        expect((await card(await asked(goalRunId))).previous).toMatchObject({
+          rejectReason: reason,
+        });
+      }
+    });
+
+    it('the digest is of everything on the card that a decision rests on', async () => {
+      const { goalRunId, id } = await waiting(gate());
+      await decide(id, 'reject', approverId, { reason: 'no' });
+      await call('resume_goal', { goalRunId, retrySteps: ['go'] }, human(requesterId));
+      await advance(goalRunId);
+      const again = await asked(goalRunId);
+      const seen = new Set([(await card(again, ownerId)).cardDigest]);
+      const other = await person('member');
+      const changes: readonly [string, readonly unknown[]][] = [
+        [
+          "update goal_runs set statement = 'revoke it' where workspace_id = $1 and id = $2",
+          [goalRunId],
+        ],
+        [
+          'update goal_runs set originated_in_turn_id = $3 where workspace_id = $1 and id = $2',
+          [goalRunId, randomUUID()],
+        ],
+        ["update step_approvals set prompt = 'Sure?' where workspace_id = $1 and id = $2", [again]],
+        [
+          'update step_approvals set requester_may_decide = true where workspace_id = $1 and id = $2',
+          [again],
+        ],
+        [
+          'update step_approvals set requester_id = $3 where workspace_id = $1 and id = $2',
+          [again, other],
+        ],
+        [
+          "update step_approvals set reject_reason = 'yes' where workspace_id = $1 and id = $2",
+          [id],
+        ],
+      ];
+      for (const [sql, params] of changes) {
+        await raw(sql, [workspaceId, ...params]);
+        const { cardDigest } = await card(again, ownerId);
+        expect(seen, sql).not.toContain(cardDigest);
+        seen.add(cardDigest);
+      }
+    });
+
+    it('its audit records name the Decision and the card, and a revision says what its checkpoints would run into', async () => {
+      const wait = (key: string, dependsOn: string[], timeoutSeconds: number) =>
+        ask({ key, dependsOn, timeoutSeconds });
+      const steps = [
+        ask({ approver: gate(), timeoutSeconds: 5000 }),
+        work('replace', { dependsOn: ['go'] }),
+        // Side by side before the same step: the longer of the two counts.
+        wait('left', ['go'], 600),
+        wait('right', ['go'], 900),
+        wait('last', ['left', 'right'], 1100),
+      ];
+      const { goalRunId } = await propose(steps);
+      await call('confirm_goal', { goalRunId, revision: 1 }, human(requesterId));
+      await advance(goalRunId);
+      const id = await asked(goalRunId);
+      const { cardDigest } = await card(id, approverId);
+      const { stepApproval } = await decide(id, 'approve', approverId);
+      const { decisionId } = stepApproval;
+      expect(await audits(goalRunId, 'step_approval.approve')).toMatchObject([
+        { payload: { decisionId, cardDigest } },
+      ]);
+      expect(await audits(goalRunId, 'step_run.succeed')).toMatchObject([
+        { payload: { decisionId, stepApproval: 'approved' } },
+      ]);
+      await call('pause_goal', { goalRunId }, human(requesterId));
+      const revise = async (basedOnRevision: number, maxWallClockSeconds: number) =>
+        (
+          await as(requesterId, (client) =>
+            reviseGoalRun(client, workspaceId, {
+              goalRunId,
+              actor: { principalId: requesterId, role: 'member' },
+              basedOnRevision,
+              plan: {
+                steps: [...steps, work(`more-${basedOnRevision}`)],
+              } as unknown as GoalPlan,
+              budget: { ...BUDGET, maxWallClockSeconds },
+            }),
+          )
+        ).hints.filter((hint) => hint.code === 'approval_outlasts_budget');
+      // The one that was passed (its 5,000 s) waits for nobody any more.
+      expect(await revise(1, 2000)).toEqual([]);
+      expect(await revise(2, 1999)).toMatchObject([{ waitSeconds: 2000 }]);
     });
 
     it('a person’s revision that takes one out, or lets a step round it, says so in its audit record', async () => {
