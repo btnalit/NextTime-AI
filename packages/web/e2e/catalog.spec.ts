@@ -1,4 +1,5 @@
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
+import { openRow } from './lib/master-detail.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -99,9 +100,11 @@ test.describe('catalog editors', () => {
     await expect(drawer.getByTestId('draft-publish')).toBeHidden({ timeout: 15_000 });
     await drawer.getByTestId('draft-done').click();
 
-    const row = page.getByTestId('catalog-row').filter({ hasText: name });
+    const row = page
+      .getByRole('list', { name: 'Skills', exact: true })
+      .getByRole('button', { name: new RegExp(name) });
     await expect(row.locator('[data-status="published"]')).toBeVisible({ timeout: 15_000 });
-    await row.click();
+    await openRow(row);
     const detail = page.getByTestId('skill-detail');
     await detail.getByTestId('catalog-edit-as-draft').click();
     const next = page.getByTestId('skill-editor-drawer');
@@ -116,7 +119,7 @@ test.describe('catalog editors', () => {
       'v1 已发布（在用）· v2 草稿待发布',
       { timeout: 15_000 },
     );
-    await row.click();
+    await openRow(row);
     await expect(detail.getByTestId('skill-detail-in-use-note')).toContainText(
       '已发布的 v1 仍在用',
     );

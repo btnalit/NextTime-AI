@@ -330,6 +330,46 @@ describe('ApprovalQueuePage after a WS reconnect (R-63)', () => {
   });
 });
 
+describe('待处理: the request that opened by itself', () => {
+  it('stays when a push takes it off the list, and when a newer one comes to the top', async () => {
+    const first = row({ id: 'ar-1', requestedAt: '2026-09-03T00:02:00.000Z' });
+    const second = row({ id: 'ar-2', requestedAt: '2026-09-03T00:01:00.000Z' });
+    const newest = row({ id: 'ar-3', requestedAt: '2026-09-03T00:03:00.000Z' });
+    const http = scriptedHttp(
+      [() => Promise.resolve([first, second]), () => Promise.resolve([newest, second])],
+      { get_action: () => Promise.resolve({ ...first, status: 'approved' }) },
+    );
+    const pushes = pushSourceWithUpdated();
+    const onSelect = vi.fn();
+    function Page() {
+      const [selectedId, setSelectedId] = useState<string | undefined>();
+      return (
+        <ApprovalQueuePage
+          http={http}
+          pushes={pushes}
+          selectedId={selectedId}
+          onSelect={(id, options) => {
+            onSelect(id, options);
+            setSelectedId(id ?? undefined);
+          }}
+        />
+      );
+    }
+    render(<Page />);
+    const opened = () =>
+      screen.getByTestId('approval-detail').getAttribute('data-action-request-id');
+    await waitFor(() => expect(opened()).toBe('ar-1'));
+
+    // Someone else decided it: the next request must not take its place under the reader's hand.
+    act(() => pushes.emitUpdated({ id: 'ar-1', status: 'approved' }));
+    await waitFor(() => expect(screen.getAllByTestId('approval-row')).toHaveLength(1));
+    act(() => pushes.resync());
+    await waitFor(() => expect(screen.getAllByTestId('approval-row')).toHaveLength(2));
+    expect(opened()).toBe('ar-1');
+    expect(onSelect.mock.calls).toEqual([['ar-1', { replace: true }]]);
+  });
+});
+
 describe('ApprovalHistoryTab (list_action_requests, S5.5 leftover 21)', () => {
   it('历史: a new filter opens its own first row in place of the one that opened by itself', async () => {
     const failed = row({ id: 'ar-1', status: 'failed' });
