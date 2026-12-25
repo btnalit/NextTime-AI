@@ -423,7 +423,8 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 第三轮连同回归（`real_scope=both`、`runs=1`）实测 2.66 美元。
 staging 的花费可以写在这里（维护者 2026-12-25 定），主机验收的仍按 §2 只记 `docs/private/`。上限仍是每个工作区每日的 `token_budget`。
 什么时候跑：发版前、改了入口提示词、评审规则或 Worker 定义时，
-由发起的人手动触发；没有定时任务。
+由发起的人手动触发；没有定时任务（协调线程 2026-12-25 定）。连续两周没有发版时，由巡检提醒手动派一次（`dev-loop.md` §7）：
+几周不发版，模型或供应商变差就没有别的地方看得到。
 
 **事后核对**（`scripts/journey-recheck.sh`，主机上也能用）：旅程跑完几小时甚至几天后，拿平台当时存下的 docker 门回答核对，不读 Docker，不经过模型：
 
