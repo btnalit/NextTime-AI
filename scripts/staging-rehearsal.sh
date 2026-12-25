@@ -641,8 +641,8 @@ EOF
   printf '%s\n' "$usage" | awk -F'|' '{ printf "STEP real-usage calls=%s input_tokens=%s output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cost_usd=%s\n", $1, $2, $3, $4, $5, $6 }'
   # How those calls ended. A scenario is judged by what it left behind, so one can read `ok` with a
   # Turn that failed because the provider turned a call down (run 51620866483: docker_restart ok,
-  # turn=failed). Reported, not a gate: a run whose `reask` scenario got as far as
-  # its break has one error by design, the call that was turned down before the platform asked again.
+  # turn=failed). Reported, not a gate: with a model that checks its history a run has two errors by
+  # design, the calls turned down in `reask` and in `admin_tickets` before the platform asked again.
   psql_q "select coalesce(string_agg(status || '=' || n, ' ' order by status), 'none') from (
     select status, count(*) as n from llm_usage
     where started_at >= '$real_since' and provider <> 'fake' group by status) c" |
