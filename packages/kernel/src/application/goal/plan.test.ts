@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   GOAL_ACCEPTANCE_CHECK_KIND_VALUES,
   type GoalPlan,
+  type PlanStep,
   type ProcedureStep,
   type WorkerPlanStep,
   isWorkerPlanStep,
@@ -222,6 +223,45 @@ describe('a plan with steps that are not a Worker’s (GO19)', () => {
       expect.stringMatching(/names step "go", an approval step — it has no files$/),
       expect.stringMatching(/reviews step "go", an approval step — it produces nothing to review$/),
     ]);
+  });
+
+  it('a revision keeps an approval step its goal has, or takes it out; it adds or changes none (GO19a)', () => {
+    const had = {
+      steps: [
+        step('a'),
+        { ...go, prompt: 'Family \u{1F468}\u200D\u{1F469}?' },
+        step('b', { dependsOn: ['go'] }),
+      ],
+    };
+    const goal = planShape(had);
+    const read = planAsRead(goal);
+    const [a, shown, b] = read.steps as [PlanStep, PlanStep, PlanStep];
+    const revise = (...steps: unknown[]) => reviewRevisedPlan(planShape({ steps }), goal).steps;
+    expect(revise(a, shown, b)).toEqual(goal.steps);
+    expect(revise(a, step('b'))).toEqual([step('a'), step('b')]);
+
+    const refusal = (...steps: unknown[]) => {
+      try {
+        revise(...steps);
+      } catch (err) {
+        return (err as GoalPlanValidationError).problems;
+      }
+      throw new Error('expected the revision to be refused');
+    };
+    const not = (key: string) => [
+      `step "${key}": this version does not take a new or changed approval step`,
+    ];
+    expect(refusal(a, shown, b, { ...go, key: 'more', prompt: 'Sure?' })).toEqual(not('more'));
+    expect(refusal(a, { ...shown, key: 'renamed' }, step('b'))).toEqual(not('renamed'));
+    expect(refusal({ ...go, key: 'a', dependsOn: [] }, shown, b)).toEqual(not('a'));
+    for (const change of [
+      { prompt: 'Say yes.' },
+      { approver: { kind: 'gate', gatekeeperId, requesterMayDecide: true } },
+      { timeoutSeconds: 3600 },
+      { dependsOn: [] },
+    ]) {
+      expect(refusal(a, { ...shown, ...change }, b), JSON.stringify(change)).toEqual(not('go'));
+    }
   });
 
   it('still finds another kind’s own problems first: the shape it is stored in is known', () => {

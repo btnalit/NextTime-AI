@@ -576,8 +576,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await stepRow(goalRunId)).toMatchObject({ status: 'ready', attempt_count: 0 });
         expect(await requests(goalRunId)).toHaveLength(0);
 
-        // A member's grant does not do: deciding takes the role an approval takes (I14).
+        // A member's grant does not do: deciding takes the role an approval takes (I14); nor does a
+        // service's: a person decides.
         await grantGate(await person('member'), otherGate);
+        await grantGate(await person('operator', 'service'), otherGate);
         await call('resume_goal', { goalRunId }, ownerId);
         expect(await advance(goalRunId, ownerId)).toEqual(PAUSED);
         await grantGate(await person('operator'), otherGate);
@@ -1095,6 +1097,32 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await sees(approverId)).toBe(true);
         expect(await sees(someone)).toBe(false);
         expect(await sees(elsewhere)).toBe(false);
+
+        // A grant on every gate does; one on a single kind of action, revoked or run out does not.
+        const every = await person('operator');
+        await grantGate(every, null);
+        expect(await sees(every)).toBe(true);
+        for (const change of [
+          `resource_type = 'cert.replace'`,
+          `status = 'revoked', revoked_at = now()`,
+          `expires_at = now() - interval '1 minute'`,
+        ]) {
+          const holder = await person('operator');
+          await grantGate(holder);
+          expect(await sees(holder)).toBe(true);
+          await raw(
+            `update capability_grants set ${change} where workspace_id = $1 and principal_id = $2`,
+            [workspaceId, holder],
+          );
+          expect(await sees(holder), change).toBe(false);
+        }
+        const former = await person('owner');
+        expect(await sees(former)).toBe(true);
+        await raw('update principals set disabled_at = now() where workspace_id = $1 and id = $2', [
+          workspaceId,
+          former,
+        ]);
+        expect(await sees(former)).toBe(false);
 
         // What is asked of the requester is no approver's to read.
         const own = (await waiting()).approval.id;

@@ -29,7 +29,9 @@
 --     a rejected or expired one. It never goes back to `running`.
 --   - a pending request does not outlive its step's wait: whatever ends the step without an answer —
 --     a revision, a cancelled goal — withdraws it. The application does it first, with its audit
---     record; the trigger is what holds when a release that does not know the table ends the step.
+--     record; the trigger is what holds when a release that does not know the table ends the step. It
+--     writes as whoever ends the step, so it reaches a request they may read: the requester and an
+--     owner, who alone end a goal's steps, always may.
 --
 -- Read by the goal's requester, a workspace owner, whoever decided the request, and the holders of a
 -- grant on its gate. The row-level policy is the outer bound; which grant holders may decide, and so
