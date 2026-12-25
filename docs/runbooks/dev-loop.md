@@ -92,7 +92,8 @@
   不在队列里的遗留号或 C-号，它打印那一行和该读什么。
 - **一页交接**（队列项的 `brief`，仓库里的文件路径，不超过 6,000 字）：交出的线程在结束前写，只写账本里没有的，固定六节：开工条件、看哪几张图或哪几节、
   做什么改哪些文件、会踩的坑、怎么验收、要谁定的事。它进了仓库就是公开的：主机信息和还没修的安全细节不写，只写「细节在线程里」。
-  `brief` 和队列的其余字段一样由合并线程填，路径写在 PR 的交接一节。
+  `brief` 和队列的其余字段一样由合并线程填，路径写在 PR 的交接一节。合并线程填 `mergedIn` 时，在同一个记录 PR 里删掉这份文件和 `brief` 字段：
+  它只对接手的作者有用，合入后内容已在代码和 PR 里，留着会和代码对不上，要查看 git 历史。
 - **方案**（队列项的 `design`）：这一项照哪份方案文档做，仓库里的文件路径；方案合入时填。`task-brief` 打印它，和里面讲这一项的表格行（以 id 开头）或标题（「第 N 批」）。
 - **谁写**：派活、重排、改范围都是改这个文件的 PR，协调线程定、合并线程写；任务合入后合并线程在成批记录里填 `mergedIn`。
   作者不改它。一个 PR 认领了任务却没做完它、自己又没写明的，由合并线程在那个 PR 的「认领：」行补「（未完）」，或把接着做的 PR 号填进那一项的 `pr`。
@@ -271,7 +272,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 裁定行只认仓库所有者写的；`--steward` 只给所有者的 PR；门脚本与路由表是 base 的 | 同上 | 同上 |
 | 席位通过之后并进来的 main 改了 PR 也改的 R3 文件时，这个文件的席位对新 head 再给过一次（§3 第 3 条） | `scripts/pr-gate.mjs merge` | 合并线程，每次合并前 |
 | 开工前有没有开放 PR 认领了同一个遗留号或 C-号 | `scripts/claims.mjs` | 作者开工前 |
-| 队列项的一页交接（`brief`）是仓库里的文件、不超过 6,000 字（§2.2） | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| 队列项的一页交接（`brief`）是仓库里的文件、不超过 6,000 字，合入的项不再带它（§2.2） | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 近 `cadence.outsideMergeAuditDays` 天合入的、不是仓库所有者开的 PR，要求的席位是否都对合入的 head 给了 pass | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 内核事务开着时不等没登记的外部调用；登记写明 A、B 档，两档的数与基线一致、只降不升；只在允许的文件里手开事务（规则见 `docs/kernel-transactions.md`） | `packages/kernel/src/substrate/tx-external-call`（测试里抛错、生产里警告）、`scripts/guards/tx-external-calls.mjs`、`ratchet-shrinks.mjs` | 内核测试、CI `guards`、`pnpm ci:guards` |
 | 内核里读目标结果的文件都登记了是「穿过反证」还是「只显示原结论」；登记成穿过反证的确实用了那个连接片段或带着它的读取（一个已登记的文件里再加一处读取查不出，靠评审） | `scripts/guards/goal-outcome-readers.mjs` 与它的基线 | CI `guards`、`pnpm ci:guards` |
