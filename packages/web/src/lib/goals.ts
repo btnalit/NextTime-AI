@@ -13,6 +13,7 @@ import type {
   GoalOutcome,
   GoalOutcomeBasis,
   GoalPlan,
+  GoalRefutationCause,
   GoalRunChange,
   GoalRunPauseReason,
   GoalRunStatus,
@@ -522,6 +523,44 @@ const OUTCOME_BASIS: Readonly<Record<GoalOutcomeBasis, readonly [string, string]
 export function outcomeBasisLabel(basis: GoalOutcomeBasis, t: Translate): string {
   const [zh, en] = OUTCOME_BASIS[basis];
   return t(zh, en);
+}
+
+const REFUTATION_CAUSES: Readonly<
+  Record<
+    GoalRefutationCause,
+    { readonly label: readonly [string, string]; readonly hint: readonly [string, string] }
+  >
+> = {
+  wrong_at_completion: {
+    label: ['结束时就不对', 'It was already wrong when it ended'],
+    hint: [
+      '目标结束的时候，结果就没有达到要求。',
+      'The result did not meet the goal when the goal ended.',
+    ],
+  },
+  surfaced_later: {
+    label: ['当时是对的，后来出了问题', 'It was right then; a problem came up later'],
+    hint: [
+      '结束时结果没问题，之后又坏了或失效了。',
+      'The result held when the goal ended, and broke or stopped holding afterwards.',
+    ],
+  },
+  not_by_this_run: {
+    label: ['结果是对的，但不是这个目标做成的', 'The result is right, but not this goal’s doing'],
+    hint: [
+      '比如中间有人手工处理好了，或者开始之前就已经是这样。',
+      'Someone fixed it by hand meanwhile, for example, or it already held before the goal started.',
+    ],
+  },
+};
+
+/** RS3: why the requester marked an achieved goal as not achieved, and what each reason covers. */
+export function refutationCauseText(
+  cause: GoalRefutationCause,
+  t: Translate,
+): { readonly label: string; readonly hint: string } {
+  const { label, hint } = REFUTATION_CAUSES[cause];
+  return { label: t(label[0], label[1]), hint: t(hint[0], hint[1]) };
 }
 
 /**
@@ -2866,6 +2905,21 @@ function completedNote(goal: GoalRunWire, t: Translate): GoalStateNote | null {
     };
   }
   const basis = goal.outcomeBasis ? outcomeBasisLabel(goal.outcomeBasis, t) : null;
+  if (goal.outcome === 'achieved' && goal.refutation !== null) {
+    // RS3: the outcome stands as recorded, so the note says both.
+    return {
+      tone: 'warn',
+      text: basis
+        ? t(
+            `目标结束时记为达成，${basis}；请求人事后标为没达成。原来的结论不变，但它不再算作成功的先例。`,
+            `Recorded as achieved when it ended — ${basis.toLowerCase()}; its requester has marked it as not achieved since. The recorded outcome stays, but the goal no longer counts as a success to learn from.`,
+          )
+        : t(
+            '目标结束时记为达成；请求人事后标为没达成。原来的结论不变，但它不再算作成功的先例。',
+            'Recorded as achieved when it ended; its requester has marked it as not achieved since. The recorded outcome stays, but the goal no longer counts as a success to learn from.',
+          ),
+    };
+  }
   if (goal.outcome === 'achieved') {
     return {
       tone: 'info',

@@ -56,6 +56,7 @@ import { GoalPlannerSection } from './GoalPlannerSection.js';
 
 import { infoTip } from '../../lib/info-tips.js';
 import { GoalReconcileControls } from './GoalReconcileControls.js';
+import { GoalRefutationSection, RefutedMark } from './GoalRefutation.js';
 import { GoalRevisionsSection } from './GoalRevisionsSection.js';
 import { GoalStepsSection } from './GoalStepsSection.js';
 import { GoalUnresolvedSection } from './GoalUnresolvedSection.js';
@@ -129,9 +130,16 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       setRevising(true);
     else forgetDraft(scope);
   }, [identity.principalId, viewer.isOwner, loadedGoal, goalRunId, t]);
+  // The goal as it was read before an operation that takes its own button away (`takesFocus`).
+  const [focusOnceReread, setFocusOnceReread] = useState<GoalDetailWire | null>(null);
+  const loadedGoalRef = useRef(loadedGoal);
+  loadedGoalRef.current = loadedGoal;
   const onDone = useCallback(
     (outcome: GoalOperationOutcome) => {
       setDone(outcome);
+      setFocusOnceReread(
+        outcome.kind === 'done' && outcome.takesFocus === true ? loadedGoalRef.current : null,
+      );
       setRevising(false);
       reloadAll();
     },
@@ -153,6 +161,17 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
     doneRef.current.focus();
     setFocusDone(false);
   });
+
+  // Only when the button that went away had it: a reader who has moved on keeps their place.
+  useEffect(() => {
+    if (focusOnceReread === null || loadedGoal === focusOnceReread) return;
+    // Not before the dialog has closed: a quick answer can come while it still holds the focus.
+    const timer = setTimeout(() => {
+      setFocusOnceReread(null);
+      if (document.activeElement === document.body) doneRef.current?.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [focusOnceReread, loadedGoal]);
 
   const data = detail.state.status === 'ready' ? detail.state.data : undefined;
   // Legacy 470: the Objects the goal's checks name by id, by name and type.
@@ -291,6 +310,9 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       onDone={onDone}
     />
   );
+  const refutations = (
+    <GoalRefutationSection goal={goal} viewer={viewer} http={http} onDone={onDone} />
+  );
   return (
     <div className="page goal-page stack" data-testid="goal-detail" data-goal-id={goal.id}>
       {header(excerpt(goal.statement, 80) ?? null)}
@@ -307,6 +329,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
           </span>
         ) : null}
         {goal.outcome ? <StatusChip machine="goalOutcome" status={goal.outcome} /> : null}
+        {goal.refutation ? <RefutedMark testId="goal-refuted" /> : null}
         {goal.outcome && goal.outcomeBasis ? (
           <span className="text-3">{outcomeBasisLabel(goal.outcomeBasis, t)}</span>
         ) : null}
@@ -343,13 +366,16 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
           setRevising(true);
         }}
         onDone={onDone}
+        onButtonGone={() => setFocusDone(true)}
       />
       <output aria-live="polite" ref={doneRef} tabIndex={-1}>
         {/* After a 409, only once the goal is read again: a failed re-read keeps the old goal
             (its error banner above), from which nothing can be said about where it stands. */}
         {done && !(done.kind === 'stale' && (refreshing || detail.state.refreshError)) ? (
           <Notice tone={done.kind === 'stale' ? 'warn' : 'info'} testId="goal-op-done">
-            {done.kind === 'done' ? done.message : staleText(done.before, goal, t)}
+            {done.kind === 'done'
+              ? done.message
+              : (done.message ?? staleText(done.before, goal, t))}
           </Notice>
         ) : null}
         {done?.kind === 'done'
@@ -363,6 +389,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       {/* S11 GO9a: the planner's proposal is a decision the requester makes now — above the
           overview, next to the page's other decisions; with nothing to act on, below it. */}
       {plannerFirst ? planner : null}
+      {goal.refutation !== null ? refutations : null}
 
       <GoalDeliverableSection goal={goal} />
       <DashboardCard title={t('概览', 'Overview')} data-testid="goal-overview">
@@ -443,6 +470,8 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
         objectNames={objectNames}
         absenceOperations={absenceOperations}
       />
+      {/* RS3: marks taken back are history, after the checks the outcome rests on. */}
+      {goal.refutation === null ? refutations : null}
       <GoalRevisionsSection detail={goal} http={http} gateNames={gateNames} />
     </div>
   );
