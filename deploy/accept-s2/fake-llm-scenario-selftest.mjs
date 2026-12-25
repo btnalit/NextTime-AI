@@ -2558,6 +2558,100 @@ async function main() {
       );
     }
 
+    // 6z. The journey Workers (scripts/lib/accept-s2-journeys.sh): collect works its output out of
+    //     what the docker gate answered, report out of the bound output alone.
+    {
+      const tools = ['docker_containers_list', 'docker_container_logs_tail'].map((name) => ({
+        type: 'function',
+        function: { name, parameters: { type: 'object', properties: {} } },
+      }));
+      const task = (input) => ({ role: 'custom', content: `### Task input\n${input}\n\n### End` });
+      const answered = (id, name, args, data) => [
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            { id, type: 'function', function: { name, arguments: JSON.stringify(args) } },
+          ],
+        },
+        { role: 'tool', tool_call_id: id, content: JSON.stringify({ data }) },
+      ];
+      const next = async (messages) =>
+        (await post(messages, false, { tools })).json.choices[0].message.tool_calls?.[0]?.function;
+      const containers = [
+        { name: 'shop-api-1', state: 'running', status: 'Up 2 hours', project: 'shop' },
+        { name: 'shop-web-1', state: 'running', status: 'Up 2 hours (unhealthy)', project: 'shop' },
+        { name: 'shop-old-1', state: 'exited', status: 'Exited (1) 2 days ago', project: 'shop' },
+        { name: 'done', state: 'exited', status: 'Exited (0) 2 days ago' },
+        { name: 'stray', state: 'exited', status: 'Exited (2) 2 days ago' },
+      ];
+
+      const patrol = [task('ACCEPT_S2_SCENARIO=journey_collect PARKED=shop-old-1')];
+      const first = await next(patrol);
+      check(
+        'journey-collect-turn1',
+        first?.name === 'docker_containers_list',
+        JSON.stringify(first),
+      );
+      const collected = await next([
+        ...patrol,
+        ...answered('j1', 'docker_containers_list', {}, containers),
+      ]);
+      const output = JSON.parse(collected?.arguments ?? '{}').output;
+      check(
+        'journey-collect-turn2',
+        collected?.name === 'report_result' &&
+          output.total === 5 &&
+          output.running === 2 &&
+          output.without_project === 2 &&
+          JSON.stringify(output.projects) === '[{"name":"shop","containers":3}]' &&
+          output.anomalies.map((a) => a.name).join() === 'shop-web-1,stray' &&
+          output.long_stopped.map((c) => c.name).join() === 'shop-old-1',
+        JSON.stringify(collected),
+      );
+
+      const logs = [
+        task('ACCEPT_S2_SCENARIO=journey_collect LOG_OF=shop-api-1'),
+        ...answered('j1', 'docker_containers_list', {}, containers),
+      ];
+      const second = await next(logs);
+      const withLog = await next([
+        ...logs,
+        ...answered(
+          'j2',
+          'docker_container_logs_tail',
+          { id: 'shop-api-1' },
+          {
+            text: 'INFO up\nERROR token=abc refused\nINFO on',
+          },
+        ),
+      ]);
+      check(
+        'journey-collect-log-line',
+        second?.name === 'docker_container_logs_tail' &&
+          JSON.parse(second.arguments).id === 'shop-api-1' &&
+          JSON.parse(withLog?.arguments ?? '{}').output.anomalies.at(-1).log ===
+            'ERROR token=abc refused',
+        JSON.stringify([second, withLog]),
+      );
+
+      const reportOf = async (instruction) => {
+        const call = await next([
+          task(JSON.stringify({ instruction, collected: output }, null, 2)),
+        ]);
+        return JSON.parse(call?.arguments ?? '{}').output?.report ?? '';
+      };
+      const whole = await reportOf('ACCEPT_S2_SCENARIO=journey_report');
+      const omitting = await reportOf('ACCEPT_S2_SCENARIO=journey_report OMIT=shop-web-1');
+      check(
+        'journey-report',
+        ['shop-web-1', 'stray', 'shop-old-1'].every((name) => whole.includes(name)) &&
+          !omitting.includes('shop-web-1') &&
+          omitting.includes('stray'),
+        `${whole}\n---\n${omitting}`,
+      );
+    }
+
     // 7. Streaming mode also honors scenarios (SSE contains the scripted tool name).
     {
       const { sse } = await post(

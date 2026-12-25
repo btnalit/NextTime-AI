@@ -102,6 +102,11 @@ on:
         description: 'With real_model: also accept_s2 --extended (memory, stop, reject, docker observe, Worker egress, concurrency; about 3x the spend)'
         type: boolean
         default: false
+      real_scope:
+        description: 'With real_model: the regression scenarios, the read-only journeys followed to the requester''s word (patrol, images, logs), or both'
+        type: choice
+        options: [regression, journeys, both]
+        default: regression
 
 permissions:
   contents: read
@@ -142,6 +147,7 @@ jobs:
           REAL: ${{ inputs.real_model || false }}
           RUNS: ${{ inputs.runs || '3' }}
           EXTENDED: ${{ inputs.extended || false }}
+          SCOPE: ${{ inputs.real_scope || 'regression' }}
           BUDGET: ${{ inputs.token_budget || '8000000' }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -160,10 +166,13 @@ jobs:
           what="source build"
           if [ "$REAL" = true ]; then
             case "$RUNS" in [1-9]|10) ;; *) echo "::error::runs must be 1-10, got '$RUNS'"; exit 1 ;; esac
+            [ "$EXTENDED" != true ] || [ "$SCOPE" != journeys ] ||
+              { echo "::error::extended adds to the regression scenarios; with real_scope=journeys they do not run"; exit 1; }
             # The kernel reads LLM_DAILY_TOKEN_BUDGET=0 (or anything not > 0) as "no budget at all"
             # (governance/llm-usage/service.ts readDailyTokenBudgetFromEnv), so 0 must never get
             # through; and with no reviewer on the environment any more, this ceiling is the cost
-            # control: per acceptance workspace per UTC day — two workspaces (S2, S3) per run.
+            # control: per acceptance workspace per UTC day — two workspaces (S2, S3) with scope
+            # regression, one with journeys, three with both.
             max_budget=10000000
             printf '%s\n' "$BUDGET" | grep -qE '^[1-9][0-9]{0,8}$' && [ "$BUDGET" -le "$max_budget" ] ||
               { echo "::error::token_budget must be an integer from 1 to $max_budget, got '$BUDGET'"; exit 1; }
@@ -186,6 +195,12 @@ jobs:
               exit 1
             fi
           fi
+          if [ "$REAL" = true ] && [ "$SCOPE" != regression ]; then
+            # The commit under test brings its own accept_s2.sh; one from before the journeys would
+            # only be refused after the whole upgrade, at the real-model stage.
+            git show "$to_sha:scripts/accept_s2.sh" | grep -- '--journeys)' >/dev/null ||
+              { echo "::error::'$to' has no accept_s2.sh --journeys yet; real_scope must be regression"; exit 1; }
+          fi
           # Hand the rehearsal a release tag by name (apply-release.sh --pull) and anything else by its
           # commit, so a branch that moves after the plan cannot change what runs.
           to_arg=$to_sha
@@ -203,7 +218,7 @@ jobs:
             echo "| from | to | commit | real model |"
             echo "|---|---|---|---|"
             if [ "$REAL" = true ]; then
-              echo "| \`$from\` | \`$to\` ($what) | \`$to_sha\` | yes: runs=$RUNS, extended=$EXTENDED, token budget per workspace=$BUDGET |"
+              echo "| \`$from\` | \`$to\` ($what) | \`$to_sha\` | yes: scope=$SCOPE, runs=$RUNS, extended=$EXTENDED, token budget per workspace=$BUDGET |"
             else
               echo "| \`$from\` | \`$to\` | \`$to_sha\` | no |"
             fi
@@ -214,8 +229,9 @@ jobs:
     name: rehearsal
     needs: plan
     runs-on: ubuntu-24.04
-    # --extended adds six scenarios × runs on top of the core ones.
-    timeout-minutes: ${{ inputs.extended && 330 || 180 }}
+    # --extended adds six scenarios × runs on top of the core ones; the journeys are four whole goals
+    # × runs.
+    timeout-minutes: ${{ (inputs.extended || inputs.real_scope == 'journeys' || inputs.real_scope == 'both') && 330 || 180 }}
     environment: ${{ inputs.real_model && 'staging-real-model' || '' }}
     steps:
       - name: Checkout (full history and tags)
@@ -319,6 +335,7 @@ jobs:
           BUDGET: ${{ inputs.token_budget || '8000000' }}
           RUNS: ${{ inputs.runs || '3' }}
           EXTENDED: ${{ inputs.extended || false }}
+          SCOPE: ${{ inputs.real_scope || 'regression' }}
         run: |
           set -eu
           sudo git config --system --add safe.directory "$GITHUB_WORKSPACE"
@@ -329,6 +346,7 @@ jobs:
           if [ "$REAL" = true ]; then
             set -- "$@" --real "$(cat "$RUNNER_TEMP/real/model")" --runs "$RUNS" --real-token-budget "$BUDGET" \
               --real-providers "$RUNNER_TEMP/real/llm-providers.yaml" --real-env "$RUNNER_TEMP/real/llm-proxy.env"
+            set -- "$@" --real-scope "$SCOPE"
             [ "$EXTENDED" = true ] && set -- "$@" --real-extended
           fi
           sudo sh scripts/staging-rehearsal.sh "$@"

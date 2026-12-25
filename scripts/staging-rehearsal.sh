@@ -16,7 +16,7 @@
 #        [--worker-runtime runc|runsc] [--no-seed] [--no-rollback-drill] [--no-verify]
 #        [--allow-baseline-failures]
 #        [--real <provider/model> --real-providers <llm-providers.yaml> --real-env <file> [--runs N]
-#         [--real-token-budget TOKENS] [--real-extended]]
+#         [--real-token-budget TOKENS] [--real-extended] [--real-scope regression|journeys|both]]
 #
 #   --disposable-host   required acknowledgement: this script bootstraps a fresh NEXTTIME_DATA,
 #                       starts the whole `nexttime-ai` compose project and leaves it running. It
@@ -58,6 +58,9 @@
 #                       this script; the accept scripts do print the model id — callers scrub logs
 #                       before publishing them (staging.yml does). --real-extended adds
 #                       accept_s2.sh --extended (its further agent scenarios, about 3x the spend).
+#                       --real-scope journeys runs accept_s2.sh --journeys instead of those two
+#                       suites — the read-only journeys followed to the requester's word
+#                       (scripts/lib/accept-s2-real-journeys.sh); both runs all three.
 #
 # Output follows apply-release.sh: one "STEP <name> …" line per step, "FAIL <name>" on a stop, and
 # a last line "RESULT ok" or "RESULT failed-at=<step>" / "RESULT acceptance-failures=<n>" /
@@ -74,7 +77,7 @@ set -u
 die() { echo "staging-rehearsal: $*" >&2; exit 2; }
 
 disposable=0 FROM= TO= WORK= RUNTIME= seed=1 rollback_drill=1 verify_flag= allow_baseline=0
-REAL_MODEL= REAL_PROVIDERS= REAL_ENV= RUNS=3 BUDGET=8000000 REAL_EXTENDED=
+REAL_MODEL= REAL_PROVIDERS= REAL_ENV= RUNS=3 BUDGET=8000000 REAL_EXTENDED= REAL_SCOPE=regression
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --disposable-host) disposable=1 ;;
@@ -92,6 +95,7 @@ while [ "$#" -gt 0 ]; do
     --runs) RUNS=${2:-}; shift ;;
     --real-token-budget) BUDGET=${2:-}; shift ;;
     --real-extended) REAL_EXTENDED=--extended ;;
+    --real-scope) REAL_SCOPE=${2:-}; shift ;;
     *) die "unknown argument '$1' (see this script's header comment)" ;;
   esac
   shift
@@ -124,11 +128,17 @@ export ACCEPT_TRIGGERS="${ACCEPT_TRIGGERS:-1}"
 # container (scripts/lib/accept-s2-documents.sh) — what the parser design's upgrade rehearsal asks
 # of a staging run (docs/attachment-parser-design-2026-12-11.md §11).
 export ACCEPT_ATTACHMENTS="${ACCEPT_ATTACHMENTS:-1}"
+# The target's accept_s2 plants containers for its journey scenarios (scripts/lib/
+# accept-s2-journeys.sh) only with this set: six throwaway ones, some unhealthy or failed on
+# purpose. A target release without those scenarios ignores it.
+export ACCEPT_JOURNEYS="${ACCEPT_JOURNEYS:-1}"
 [ -n "$FROM" ] && [ -n "$TO" ] && [ -n "$WORK" ] || die "--from, --to and --work are required"
 [ "$(id -u)" -eq 0 ] || die "run as root (the host-init scripts chown the data root to the container uid)"
 [ -f docker-compose.yml ] && [ -f scripts/apply-release.sh ] || die "run from the repository root"
 case "$FROM" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--from must be a release tag vX.Y.Z, got '$FROM'" ;; esac
 case "$RUNTIME" in ''|runc|runsc) ;; *) die "--worker-runtime must be runc or runsc" ;; esac
+case "$REAL_SCOPE" in regression|journeys|both) ;; *) die "--real-scope must be regression, journeys or both" ;; esac
+[ -z "$REAL_EXTENDED" ] || [ "$REAL_SCOPE" != journeys ] || die "--real-extended adds to the regression scenarios; with --real-scope journeys they do not run"
 case "$RUNS" in ''|*[!0-9]*) die "--runs must be a positive integer" ;; esac
 # 0 would switch the kernel's budget off entirely (LLM_DAILY_TOKEN_BUDGET <= 0 means none).
 case "$BUDGET" in ''|*[!0-9]*|0*) die "--real-token-budget must be a positive integer (0 means no budget to the kernel)" ;; esac
@@ -148,6 +158,8 @@ fi
 REPO=$(pwd -P)
 # shellcheck source=scripts/lib/rollback-orphans.sh
 . "$REPO/scripts/lib/rollback-orphans.sh" || die "cannot read scripts/lib/rollback-orphans.sh"
+# shellcheck source=scripts/lib/rollback-goals.sh
+. "$REPO/scripts/lib/rollback-goals.sh" || die "cannot read scripts/lib/rollback-goals.sh"
 git rev-parse -q --verify "refs/tags/$FROM" >/dev/null || die "tag $FROM not found in this clone (fetch tags first)"
 if [ -d "$WORK" ] && [ -n "$(ls -A "$WORK" 2>/dev/null)" ]; then
   die "--work $WORK is not empty"
@@ -379,7 +391,9 @@ accept() {
   # Real-model runs that missed: their RUN line carries only outcomes, counts and tool names (the
   # scripts' own contract: no secrets, no reply text), so a partial ok=x/N is diagnosable from the
   # job log; the full per-run log is in the uploaded artifact.
-  grep '^RUN .* outcome=fail' "$log" | head -n 30 | sed 's/^/STEP   /'
+  # A journey's RUN and CHECK lines are printed whatever the outcome: the check's answer beside the
+  # review's score is the result.
+  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_' "$log" | head -n 60 | sed 's/^/STEP   /'
   # accept_s2's real-smoke diagnostics (the dead entry container's state and output, redacted).
   grep '^DIAG ' "$log" | head -n 90 | sed 's/^/STEP   /'
   [ "$rc" -eq 0 ] && [ "$nfail" -eq 0 ]
@@ -601,13 +615,18 @@ EOF
   step "real-setup ok token-budget-per-workspace=$BUDGET"
   real_fail=0
   real_since=$(psql_q "select now()")
-  accept "real-s2" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" $REAL_EXTENDED || real_fail=$((real_fail + 1))
-  if grep -q '^FAIL real-smoke' "$LOGS/real-s2.log"; then
-    # The entry agent could not finish one Turn; accept_s3's chats would only time out the same way.
-    step "real-s3 skipped — real-s2's smoke Turn failed"
-    real_fail=$((real_fail + 1))
-  else
-    accept "real-s3" scripts/accept_s3.sh --real "$REAL_MODEL" --runs "$RUNS" || real_fail=$((real_fail + 1))
+  if [ "$REAL_SCOPE" != regression ]; then
+    accept "real-journeys" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" --journeys || real_fail=$((real_fail + 1))
+  fi
+  if [ "$REAL_SCOPE" != journeys ]; then
+    accept "real-s2" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" $REAL_EXTENDED || real_fail=$((real_fail + 1))
+    if grep -q '^FAIL real-smoke' "$LOGS/real-s2.log"; then
+      # The entry agent could not finish one Turn; accept_s3's chats would only time out the same way.
+      step "real-s3 skipped — real-s2's smoke Turn failed"
+      real_fail=$((real_fail + 1))
+    else
+      accept "real-s3" scripts/accept_s3.sh --real "$REAL_MODEL" --runs "$RUNS" || real_fail=$((real_fail + 1))
+    fi
   fi
   # What the real-model phase spent, from the kernel's own llm_usage ledger (one row per proxied
   # call; the runner and its database are gone after the job), real provider only — the scripts'
@@ -680,7 +699,9 @@ fi
 #     prefetched first like any apply — then the recovery point. Two answers, kept apart:
 #     a) code only: does --from's acceptance pass on the target's schema, with the data the seed and
 #        the target's suites left? This is release.md §6's reversibility question on real tables
-#        (reversibility-probe.yml asks it on an empty database). Reported, never a gate: a release
+#        (reversibility-probe.yml asks it on an empty database). That acceptance reads only the goals
+#        of its own workspace, so once it passes --from's kernel is asked for every goal the others
+#        left, and one it cannot read whole is a NOTE too. Reported, never a gate: a release
 #        may be irreversible on purpose, and §6 then says the database has to be restored.
 #     b) code + database: restore the target apply's own pre-upgrade dump over the live database
 #        (--from's scripts/restore.sh, --target-db nexttime --i-know) and run --from's S1. A gate:
@@ -738,7 +759,14 @@ if [ "$rollback_drill" -eq 1 ]; then
   rb_on_from=0
   [ "$(git describe --tags --exact-match HEAD 2>/dev/null)" = "$FROM" ] && rb_on_from=1
   case "$rb_result" in
-    ok) rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema (code-only rollback works on this data)" ;;
+    ok)
+      if rb_goals=$(rollback_goals_read "$REPO/scripts/lib/rollback-goals-read.mjs" "$LOGS/stack.log"); then
+        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals"
+      else
+        # Now, not with the logs collected at the end: the restore below starts another container.
+        docker compose logs --no-color --no-log-prefix kernel >"$LOGS/rollback-unread-kernel.log" 2>&1 || true
+        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log"
+      fi ;;
     acceptance-failures=*)
       rb_note="rollback-code NOTE $rb_result — $FROM's acceptance fails after its code is back on $TO_TAG's schema; read the orphans line and the failing step above before writing release.md §6 for this release as irreversible" ;;
     degraded=*)

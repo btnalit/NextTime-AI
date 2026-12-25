@@ -396,7 +396,48 @@ describe('classifyPlannerRevision', () => {
     },
   ];
 
-  for (const { name, input, reasons } of [...cases, ...kindCases]) {
+  const hands = (made: GoalPlan, step: string, field = 'text'): GoalPlan => ({
+    ...made,
+    deliverable: { step, field },
+  });
+  const deliverableCases: typeof cases = [
+    {
+      name: 'A3: another step as the goal’s deliverable is the requester’s, named',
+      input: {
+        base: hands(plan([step('report')]), 'report'),
+        candidate: hands(plan([step('report'), step('report-2')]), 'report-2'),
+      },
+      reasons: [reason('deliverable_changed', 'report-2')],
+    },
+    {
+      name: 'A3: so is another field of the same step',
+      input: {
+        base: hands(plan([step('report')]), 'report'),
+        candidate: hands(plan([step('report')]), 'report', 'summary'),
+      },
+      reasons: [reason('deliverable_changed', 'report')],
+    },
+    {
+      name: 'A3: a deliverable where there was none is the requester’s',
+      input: { base: plan([step('a')]), candidate: hands(plan([step('a')]), 'a') },
+      reasons: [reason('deliverable_changed', 'a')],
+    },
+    {
+      name: 'A3: a deliverable taken out is the requester’s',
+      input: { base: hands(plan([step('a')]), 'a'), candidate: plan([step('a')]) },
+      reasons: [reason('deliverable_changed')],
+    },
+    {
+      name: 'A3: the deliverable’s step done otherwise under its key asks nothing',
+      input: {
+        base: hands(plan([step('report')]), 'report'),
+        candidate: hands(plan([step('report', { worker: workerB })]), 'report'),
+      },
+      reasons: [],
+    },
+  ];
+
+  for (const { name, input, reasons } of [...cases, ...kindCases, ...deliverableCases]) {
     it(name, () => {
       const result = classify(input);
       expect(result.reasons).toEqual(reasons);

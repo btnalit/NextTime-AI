@@ -391,6 +391,28 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(writtenCard.fromProcedure).toBeNull();
       });
 
+      it('A3: names the deliverable its worker step says, by the key the step gets', async () => {
+        const text = {
+          type: 'object',
+          properties: { report: { type: 'string' } },
+          required: ['report'],
+        };
+        const procedure = await publishedProcedure([
+          workerStep(),
+          workerStep({ outputSchema: text, deliverable: { field: 'report' } }),
+        ]);
+        const agent = entryAgent(requesterId);
+        const { goalRunId } = await propose(
+          agent,
+          proposalFrom({ procedureId: procedure.procedureId }, 'report on the site'),
+        );
+        const { plan } = PlanRevisionWireSchema.parse(
+          await call(agent, 'get_goal_revision', { goalRunId, revision: 1 }),
+        );
+        expect(plan.deliverable).toEqual({ step: 'step-2', field: 'report' });
+        expect(plan.steps[1]).not.toHaveProperty('deliverable');
+      });
+
       it('takes the latest published version unless the call names one; a retry from the same session is the same run', async () => {
         const first = await publishedProcedure([workerStep({ input: { round: 1 } })]);
         await publishedProcedure(
@@ -669,6 +691,16 @@ describe.runIf(DATABASE_URL !== undefined)(
           status: 400,
           code: 'invalid_params',
           details: { problems: [expect.stringMatching(/^the plan it makes: step "step-2"/)] },
+        });
+        // A3: a step that says only that its field is the deliverable is held to it too.
+        expect(
+          await publishRefusal([workerStep({ deliverable: { field: 'report' } })]),
+        ).toMatchObject({
+          status: 400,
+          code: 'invalid_params',
+          details: {
+            problems: [expect.stringMatching(/^the plan it makes: deliverable: step "step-1"/)],
+          },
         });
         // Reviewed or not, a credential never goes into a plan.
         const credential = await publishRefusal([workerStep({ input: { password: FAKE } })]);

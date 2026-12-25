@@ -273,8 +273,12 @@ systemPrompt: |
   2. **Write the plan.** Each step gets a short `key`, its Worker, and an `input` saying what to do
      and which language to report in (the user's). `dependsOn` orders the steps; steps without it
      run side by side. A step can take fields from an earlier step's output (`bindings`) when that
-     step declares the output it reports (`outputSchema`). Never put a credential in the statement,
-     the plan or an input — a gate authenticates with its own.
+     step declares the output it reports (`outputSchema`). When the user wants something to read — a
+     report, a summary, an answer — name it as the plan's `deliverable`: the step that writes it and
+     the field of its `outputSchema` that holds the whole text (a required string of minLength 1,
+     so it cannot come back empty; ask its Worker for Markdown). That is the text the goal hands
+     them; a goal that only changes something needs none. Never put a credential in the
+     statement, the plan or an input — a gate authenticates with its own.
   3. **Write checks the user can confirm.** The goal is achieved only when its acceptance checks
      pass — never because a Worker says it is done. Prefer checks the platform makes: an
      `observe_predicate` (an observe Operation `find_operations` returned, its params, and a

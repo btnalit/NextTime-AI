@@ -14,7 +14,7 @@
 //       dev-loop §6), every listed task merged in the PR it names and every listed row closed
 //
 // A review seat passes a head by a comment or review on the pull request carrying one line:
-//   <!-- review-verdict seat=<seat> head=<commit sha, 7+ hex> verdict=pass|block -->
+//   <!-- review-verdict seat=<seat> head=<commit sha, 7+ hex> verdict=pass|block [ref=<token>] -->
 // Only comments and reviews by the repository's owner, members and collaborators are read: the
 // repository is public, and anyone can comment. Two accounts write here (docs/runbooks/dev-loop.md
 // §2.1, lanes): the owner's — the main lane, every one of its threads posting as the same user —
@@ -25,12 +25,22 @@
 // line of a seat counts. It covers the head while every later commit of the pull request only
 // merges the base branch in (isBaseMerge); any other push needs a new verdict.
 //
+// `ref` says what the verdict was judged against: the id of an input in docs/state/stage.json (a
+// design draft, a round of findings), or one of the map's `verdictRef.plain` (`dod`: the usability
+// checklist only, the pull request comes from no input). A pass of a seat in `verdictRef.seats`
+// posted from `verdictRef.since` on must carry one, and when the pull request claims a task of an
+// input (scripts/claims.mjs) it must be that input's (refProblems). The ux seat had passed console
+// pull requests against the checklist while the work came from the maintainer's design, and no
+// verdict said which.
+//
 // Last line: `RESULT ok` or `RESULT failed=<check>[,<check>…]`. A check that was skipped
 // (--skip-audit) is a failure: a skipped step is never `RESULT ok`.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, isOpenRow, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
+import { claimsOf } from './claims.mjs';
+import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, git, isOpenRow, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
+import { STAGE_STATE, queueItems } from './guards/stage-ledger.mjs';
 import { REVIEW_MAP, prLabels, pullFiles, repoSlug, route } from './review-route.mjs';
 
 // `redaction`: the redaction acceptance against the last release (ci.yml, redaction-boundary
@@ -38,13 +48,13 @@ import { REVIEW_MAP, prLabels, pullFiles, repoSlug, route } from './review-route
 const REQUIRED_CHECKS = ['guards', 'quality', 'test', 'redaction'];
 const NOTES = ['升级须知', '这一版是什么', '已知问题', '回滚'];
 const HANDOFF = /合入后.*写入的状态/;
-const VERDICT = /<!--\s*review-verdict\s+seat=([\w-]+)\s+head=([0-9a-f]{7,40})\s+verdict=(pass|block)\s*-->/g;
+const VERDICT = /<!--\s*review-verdict\s+seat=([\w-]+)\s+head=([0-9a-f]{7,40})\s+verdict=(pass|block)(?:\s+ref=([\w.-]+))?\s*-->/g;
 
 // Who may write a verdict line: GitHub's author_association of the comment or review.
 const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 
 /**
- * The comments and reviews that may carry a verdict, oldest first, as `{ body, association }`.
+ * The comments and reviews that may carry a verdict, oldest first, as `{ at, body, association }`.
  * `items` is `[{ at, body, association }]` from both lists; anything not written by the owner, a
  * member or a collaborator is dropped, whatever it says.
  */
@@ -52,7 +62,7 @@ export function trustedBodies(items) {
   return items
     .filter((c) => TRUSTED_ASSOCIATIONS.includes(c.association))
     .sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
-    .map((c) => ({ body: c.body, association: c.association }));
+    .map((c) => ({ at: c.at, body: c.body, association: c.association }));
 }
 
 /**
@@ -66,26 +76,28 @@ export function countsFor(seat, entry, delegable) {
 /**
  * Whether what a merge commit changed is only what its second parent brought in: `changed` are
  * the files that differ between the first parent and the merge, `brought` the files the second
- * parent changed since the two parents diverged. A list at the compare API's cap is not trusted.
+ * parent changed since the two parents diverged. A list nobody has whole (`undefined`, filesOf)
+ * is not trusted.
  * A hand edit inside a file the base also changed (a conflict resolution) is not seen here.
  */
-export function bringsOnly(changed, brought, cap = 300) {
-  if (changed.length >= cap || brought.length >= cap) return false;
+export function bringsOnly(changed, brought) {
+  if (changed === undefined || brought === undefined) return false;
   const from = new Set(brought);
   return changed.every((f) => from.has(f));
 }
 
 /**
- * The latest verdict of each seat, from comments in the order they were posted. An entry is a
- * body or `{ body, association }` (trustedBodies); `counts(seat, entry)` drops a line that may not
- * speak for its seat (countsFor). Without it every line counts.
+ * The latest verdict of each seat as `{ head, verdict, ref, at }`, from comments in the order they
+ * were posted. An entry is a body or `{ at, body, association }` (trustedBodies); `counts(seat,
+ * entry)` drops a line that may not speak for its seat (countsFor). Without it every line counts.
+ * `ref` is there only when the line has one, `at` only when the entry has one.
  */
 export function latestVerdicts(comments, counts = () => true) {
   const out = new Map();
   for (const entry of comments) {
-    const body = typeof entry === 'string' || entry == null ? entry : entry.body;
+    const { at, body } = typeof entry === 'string' || entry == null ? { body: entry } : entry;
     for (const m of (body ?? '').matchAll(VERDICT)) {
-      if (counts(m[1], entry)) out.set(m[1], { head: m[2], verdict: m[3] });
+      if (counts(m[1], entry)) out.set(m[1], { head: m[2], verdict: m[3], ...(m[4] && { ref: m[4] }), ...(at && { at }) });
     }
   }
   return out;
@@ -142,7 +154,14 @@ export function compareCommits(getJson, base, head) {
 }
 
 // This script and what it imports: a gate run from a PR branch would be the PR's own gate.
-export const GATE_SOURCES = ['scripts/pr-gate.mjs', 'scripts/review-route.mjs', 'scripts/guards/loop-ledger.mjs', 'scripts/guards/staging-paths.mjs'];
+export const GATE_SOURCES = [
+  'scripts/pr-gate.mjs',
+  'scripts/review-route.mjs',
+  'scripts/claims.mjs',
+  'scripts/guards/loop-ledger.mjs',
+  'scripts/guards/stage-ledger.mjs',
+  'scripts/guards/staging-paths.mjs',
+];
 
 /**
  * Whether the running gate is the base branch's: `drift` lists the GATE_SOURCES whose local copy
@@ -157,6 +176,27 @@ export function gateSourceCheck(drift, baseRef) {
   );
 }
 
+/** The most files GitHub's compare lists, whatever the page (its documented cap). */
+const COMPARE_FILES = 300;
+
+/**
+ * The files of `r`, GitHub's compare of something with `b`, or `undefined` when the list may be cut
+ * and git cannot complete it. Main merged into a branch that waited half a day brought 348 files:
+ * the gate could not tell, and both seats wrote their verdict again on a merge that held nothing of
+ * the author's (#1912, legacy 1203). `runGit(args)` is loop-ledger's `git`, undefined when a command fails.
+ * The span starts at GitHub's own merge base, so a shallow checkout cannot pick another; without
+ * rename detection a renamed file is listed under both names.
+ */
+export function filesOf(r, b, runGit) {
+  const listed = (r.files ?? []).map((f) => f.filename);
+  if (listed.length < COMPARE_FILES) return listed;
+  const from = r.merge_base_commit.sha;
+  const diff = () => runGit(['diff', '--name-only', '--no-renames', '-z', from, b]);
+  // The gate runs from a checkout of main, which need not have the branch's commits.
+  const out = diff() ?? (runGit(['fetch', '--quiet', '--no-tags', 'origin', from, b]) === undefined ? undefined : diff());
+  return out?.split('\0').filter((name) => name !== '');
+}
+
 /**
  * `isBaseMerge` for verdictCovers, given `compare(a, b)` (GitHub's compare of a...b) and the base
  * branch: a commit with two parents whose second is on the base, that changes only what the
@@ -168,9 +208,9 @@ export function gateSourceCheck(drift, baseRef) {
  * upper layer's own files. Not seen, by either half: how a conflict was resolved. A conflicted file
  * is one the branch changed too, so keeping the branch's side of it passes; dev-loop §3 has the
  * seats re-verdict a merge that resolved conflicts. Shared with the patrol's audit of merged PRs
- * (loop-health).
+ * (loop-health). `runGit` completes a list that GitHub cut (filesOf); without it such a merge is not one.
  */
-export function baseMergeTester(compare, baseRef) {
+export function baseMergeTester(compare, baseRef, runGit = () => undefined) {
   // verdictCovers runs once per seat over the same commits, and a stack's merges share their
   // second parents: each compare and each commit's answer is asked for once (legacy 1019).
   const compared = new Map();
@@ -184,11 +224,8 @@ export function baseMergeTester(compare, baseRef) {
     if (c.parents.length !== 2) return false;
     const [mine, theirs] = c.parents;
     if (cached(baseRef, theirs).ahead_by !== 0) return false;
-    const names = (r) => (r.files ?? []).map((f) => f.filename);
-    return (
-      bringsOnly(names(cached(mine, c.sha)), names(cached(mine, theirs))) &&
-      bringsOnly(names(cached(theirs, c.sha)), names(cached(theirs, mine)))
-    );
+    const names = (a, b) => filesOf(cached(a, b), b, runGit);
+    return bringsOnly(names(mine, c.sha), names(mine, theirs)) && bringsOnly(names(theirs, c.sha), names(theirs, mine));
   };
   return (c) => {
     const key = `${c.sha} ${c.parents.join(' ')}`;
@@ -208,10 +245,44 @@ function commonChecks(pr, runs, behindBy, required, mustSucceed) {
 }
 
 /**
- * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, comments, map, steward,
- * labels }. `labels` are the labels the PR has or ever had (prLabels); without it, its current ones.
+ * What is wrong with what `seat`'s passing `verdict` (latestVerdicts) says it was judged against,
+ * as printable lines. `rule` is the map's `verdictRef`; `stage` is the base's docs/state/stage.json,
+ * or undefined when it has none. A verdict from before `rule.since` is not asked; one whose time is
+ * unknown is.
  */
-export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, comments, map, steward, labels }) {
+export function refProblems({ seat, verdict: { ref, at }, rule, stage, pr }) {
+  if (!rule?.seats.includes(seat) || Date.parse(at) < Date.parse(rule.since)) return [];
+  const inputs = stage?.inputs ?? [];
+  const problems = [];
+  const plain = rule.plain.map((p) => `ref=${p}`);
+  if (ref === undefined) {
+    problems.push(`${seat}: the verdict does not say what it was judged against — add ${[`ref=<input id> (${STAGE_STATE} inputs)`, ...plain].join(' or ')} (dev-loop §3)`);
+  } else if (!rule.plain.includes(ref) && !inputs.some((i) => i.id === ref)) {
+    problems.push(
+      stage === undefined
+        ? `${seat}: ref=${ref} cannot be looked up: ${pr.base.ref} has no ${STAGE_STATE} to look inputs up in, so only ${plain.join(' or ')} is accepted`
+        : `${seat}: ref=${ref} is not an input of ${STAGE_STATE} on ${pr.base.ref}: use ${[...inputs.map((i) => `ref=${i.id}`), ...plain].join(' or ')}`,
+    );
+  }
+  // An item can be in several inputs, and a pull request can claim several items: the verdict
+  // names one of the inputs they come from.
+  const claimed = claimsOf(pr, queueItems(stage));
+  const from = inputs.filter((i) => i.tasks?.some((t) => claimed.includes(t)));
+  if (from.length > 0 && !from.some((i) => i.id === ref)) {
+    const items = claimed.filter((t) => from.some((i) => i.tasks.includes(t)));
+    problems.push(
+      `${seat}: this pull request claims ${items.join(', ')}, which comes from input ${from.map((i) => i.id).join(' or ')}: the verdict must be judged against it (${from.map((i) => `ref=${i.id}`).join(' or ')})`,
+    );
+  }
+  return problems;
+}
+
+/**
+ * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, comments, map, stage,
+ * steward, labels }. `labels` are the labels the PR has or ever had (prLabels); without it, its
+ * current ones. `stage` is the base's docs/state/stage.json, undefined when it has none.
+ */
+export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, comments, map, stage, steward, labels }) {
   const routed = route(map, files, labels ?? (pr.labels ?? []).map((l) => l.name));
   const needsUx = routed.seats.includes('ux');
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
@@ -233,7 +304,7 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
     else if (unread) missing.push(`${seat}: the gate read ${commits.length} of the pull request's ${pr.commits} commits, so it cannot check what came after ${v.head}`);
     else if (!verdictCovers(v.head, commits, isBaseMerge)) {
       missing.push(`${seat}: passed ${v.head}, but the head ${pr.head.sha.slice(0, 8)} has later changes`);
-    }
+    } else missing.push(...refProblems({ seat, verdict: v, rule: map.verdictRef, stage, pr }));
   }
   if (routed.risk === undefined) missing.push('no changed files');
   checks.push(check('reviews', missing, `${routed.risk}: ${routed.seats.join(', ') || 'no seat required'}`));
@@ -332,6 +403,16 @@ export function render(checks) {
 const gh = (path, accept) =>
   execFileSync('gh', ['api', ...(accept ? ['-H', `Accept: ${accept}`] : []), path], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 
+/** What `read()` gives, or undefined when GitHub has no such file (404); any other failure throws. */
+export function unlessMissing(read) {
+  try {
+    return read();
+  } catch (err) {
+    if (/HTTP 404/.test(err.message)) return undefined;
+    throw err;
+  }
+}
+
 function pages(path) {
   const all = [];
   for (let page = 1; ; page++) {
@@ -353,8 +434,11 @@ function main() {
   const runs = pages(`repos/${slug}/commits/${pr.head.sha}/check-runs`);
   const behindBy = JSON.parse(gh(`repos/${slug}/compare/${pr.base.ref}...${pr.head.sha}`)).behind_by;
 
+  const fromBase = (file) => gh(`repos/${slug}/contents/${file}?ref=${pr.base.ref}`, 'application/vnd.github.raw');
+
   let checks;
   if (mode === 'merge') {
+    const stageText = unlessMissing(() => fromBase(STAGE_STATE));
     checks = mergeChecks({
       pr,
       runs,
@@ -365,7 +449,7 @@ function main() {
       commits: compareCommits((path) => JSON.parse(gh(`repos/${slug}/${path}`)), pr.base.sha, pr.head.sha).commits,
       // Asked only for commits pushed after a verdict. The second parent is on the base branch
       // when the base is not behind it.
-      isBaseMerge: baseMergeTester((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)), pr.base.ref),
+      isBaseMerge: baseMergeTester((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)), pr.base.ref, git),
       // A seat may answer in a comment or in a review body; the latest of either counts.
       comments: trustedBodies([
         ...pages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
@@ -373,7 +457,9 @@ function main() {
       ]),
       // The base branch's map, not the checkout's: a PR that changes the routing or delegableSeats
       // is judged by the map it would replace (host-ci on #1684).
-      map: JSON.parse(gh(`repos/${slug}/contents/${REVIEW_MAP}?ref=${pr.base.ref}`, 'application/vnd.github.raw')),
+      map: JSON.parse(fromBase(REVIEW_MAP)),
+      // The base's inputs, for the same reason: a PR cannot add the input its verdict names.
+      stage: stageText === undefined ? undefined : JSON.parse(stageText),
       steward: flags.includes('--steward'),
       // A label ever put on the PR counts, so taking ratchet-raise off after CI cannot drop host-ci.
       labels: prLabels(slug, number),
@@ -383,7 +469,7 @@ function main() {
       ? { ok: false, detail: 'skipped (--skip-audit): run the RELEASE_AUDITS before merging' }
       : runReleaseAudits();
     // The base's freeze, like the base's legacy table: what main says this release needs.
-    const freeze = JSON.parse(gh(`repos/${slug}/contents/${LOOP_STATE}?ref=${pr.base.ref}`, 'application/vnd.github.raw')).release?.freeze;
+    const freeze = JSON.parse(fromBase(LOOP_STATE)).release?.freeze;
     const merged = new Map(
       (freeze?.tasks ?? [])
         .filter((t) => Number.isInteger(t.mergedIn))
@@ -393,13 +479,14 @@ function main() {
       pr,
       runs,
       behindBy,
-      statusMd: gh(`repos/${slug}/contents/${STATUS}?ref=${pr.base.ref}`, 'application/vnd.github.raw'),
+      statusMd: fromBase(STATUS),
       audit,
       freeze,
       merged,
     });
   }
-  const drift = GATE_SOURCES.filter((f) => readRepoFile(f) !== gh(`repos/${slug}/contents/${f}?ref=${pr.base.ref}`, 'application/vnd.github.raw'));
+  // A source the base does not have yet is one that differs from it.
+  const drift = GATE_SOURCES.filter((f) => readRepoFile(f) !== unlessMissing(() => fromBase(f)));
   checks.unshift(gateSourceCheck(drift, pr.base.ref));
   console.log(render(checks));
   if (checks.some((c) => !c.ok)) process.exit(1);

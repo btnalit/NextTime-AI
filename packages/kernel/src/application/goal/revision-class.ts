@@ -57,7 +57,10 @@ import type { GoalRunRow } from './types.js';
  *     Workers at all;
  *   - `stops_live_work`: a step it changes or removes still has a Task running or an action in
  *     flight — adopting it would stop that work;
- *   - `unresolvable`: what a step it adds or changes would be able to do could not be worked out.
+ *   - `unresolvable`: what a step it adds or changes would be able to do could not be worked out;
+ *   - `deliverable_changed` (A3): the plan's `deliverable` names another step or field, or is new —
+ *     what the goal hands its requester is theirs to change (a report that leaves one out is asked
+ *     for it, `planner.ts`). Named with the step it is now of.
  * GO19: a revision that takes out or replaces an approval step of the plan in force is major too
  * (`approval_step_changed`: who has to say yes is the requester's to change), and one that does so
  * to an operation step is an `execution_step`. This version writes neither kind, so a planner's
@@ -160,6 +163,9 @@ export function classifyPlannerRevision(
   // either way (`plan.ts` `planHints`, `roundAcceptance`) — so only the checks are compared.
   if (canonicalJson(base.acceptance ?? []) !== canonicalJson(candidate.acceptance ?? [])) {
     add('goal_acceptance_changed', null);
+  }
+  if (canonicalJson(base.deliverable ?? null) !== canonicalJson(candidate.deliverable ?? null)) {
+    add('deliverable_changed', candidate.deliverable?.step ?? null);
   }
 
   const proposedByKey = new Map(candidate.steps.map((step) => [step.key, step]));

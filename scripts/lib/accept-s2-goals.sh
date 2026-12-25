@@ -1,10 +1,11 @@
 # scripts/lib/accept-s2-goals.sh — S11 GO7a: goal scenarios S1, S2 and S4 to S12 of
 # docs/goal-orchestration-and-admin-agent-plan-2026-10-16.md §7.2, S13 — the goal planner of
-# GO9a/GO9b (legacy 549) — S14 — files between a goal's steps (GO14) — and S15 — a quality goal
-# judged by an independent review (GO18) — run by scripts/accept_s2.sh in
-# its fake-provider path after step 9 (which covers proposing from chat, confirming, the platform's
-# acceptance and S3's idempotent propose/confirm). Sourced by accept_s2.sh right after
-# accept-common.sh; POSIX sh, same conventions (pass/fail, cap, parse_kv, no temp file, no jq).
+# GO9a/GO9b (legacy 549) — S14 — files between a goal's steps (GO14) — S15 — a quality goal
+# judged by an independent review (GO18) — and S16 — the deliverable a plan declares (A3) — run by
+# scripts/accept_s2.sh in its fake-provider path after step 9 (which covers proposing from chat,
+# confirming, the platform's acceptance and S3's idempotent propose/confirm). Sourced by
+# accept_s2.sh right after accept-common.sh; POSIX sh, same conventions (pass/fail, cap, parse_kv,
+# no temp file, no jq).
 #
 # Everything here runs on what accept_s2.sh already set up: alice (owner) and bob (member, holding
 # no gate until S9 grants some) with their API keys, the ops-runner Worker (fake model), the http
@@ -42,9 +43,9 @@
 # background on checks that fail on purpose — the platform retries an unmet acceptance check
 # (GOAL_ACCEPTANCE_CHECK_MAX_ATTEMPTS / _MAX_DURATION_MS) and an unmet reconcile check
 # (GOAL_RECONCILE_CHECK_MAX_ATTEMPTS / _MAX_DURATION_MS) with backoff, by default 5 attempts within
-# about 7.5 minutes, before it pauses the run — while S1, S11, S13, S14, S15, S5, S4, S7, S9, S10, S12 and S8 run
-# one after the other (S12 only with ACCEPT_DISRUPTIVE=1); S6 and the reverse S4 are finished
-# next, and S2 (also only with ACCEPT_DISRUPTIVE=1) runs last, alone: the
+# about 7.5 minutes, before it pauses the run — while S1, S11, S13, S14, S15, S16, S5, S4, S7, S9,
+# S10, S12 and S8 run one after the other (S12 only with ACCEPT_DISRUPTIVE=1); S6 and the reverse
+# S4 are finished next, and S2 (also only with ACCEPT_DISRUPTIVE=1) runs last, alone: the
 # kernel's restarts would drop a background goal's checks and every connection to the kernel. No
 # two scenarios have a step's Worker running at the same time, and no two have a write at the http
 # gate at the same time (S7 reads the gate's queue); only S6's goal planner, once its check gives
@@ -1654,6 +1655,45 @@ goal_s15_review() {
   pass "s15-review-below-line" "goal $S15_BELOW_GOAL_ID: its review scored 4 of 16, below the 12 its line asks — paused needs_decision for alice, no planning round opened, its one reviewer Task not run again"
 }
 
+# --- S16: the goal's deliverable, declared by the plan (A3) ------------------------------------
+#
+# Two ops-runner steps, the second reporting `{report}` (`GOAL_REPORT`), which the plan names as its
+# deliverable:
+#   - deliverable-refused: the same plan naming a field the step's outputSchema does not declare is
+#     refused (400 invalid_params, a problem that starts with `deliverable:`);
+#   - deliverable: the goal completes, get_goal reads the declaration back on the plan, and the
+#     declared field of that step's output is the text the step reported — what the console shows
+#     at the top of the goal's page.
+S16_DELIVERABLE_EXPR="(() => { const at = d.result.planRevision.plan.deliverable; const step = at && d.result.steps.find((s) => s.stepKey === at.step && s.status === 'succeeded'); return at ? [at.step, at.field, (step && step.output && step.output[at.field]) || '-'].join(',') : 'none'; })()"
+
+# goal_s16_params <nonce> <field>: propose_goal's params, `<field>` of step `report` the deliverable.
+goal_s16_params() {
+  schema='{"type":"object","properties":{"report":{"type":"string","minLength":1}},"required":["report"],"additionalProperties":false}'
+  gather=$(goal_step_json gather "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$1")
+  report=$(goal_step_json report "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$1 GOAL_REPORT=$1" "\"dependsOn\":[\"gather\"],\"outputSchema\":$schema")
+  printf '%s' "{\"statement\":\"accept_s2 S16 $1: two ops-runner steps, the second writes the report the goal hands its requester.\",\"plan\":{\"steps\":[$gather,$report],\"deliverable\":{\"step\":\"report\",\"field\":\"$2\"},\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s16-$1-$2\"}"
+}
+
+goal_s16_deliverable() {
+  n=$(real_token)
+  out=$(cap "$ALICE_KEY" propose_goal "$(goal_s16_params "$n" summary)" "")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  case "$status,$(parse_kv "$out" BODY)" in
+    400,*'"deliverable: '*summary*) : ;;
+    *) fail "s16-deliverable-refused" "a plan whose deliverable names a field its step does not declare answered HTTP $status, expected 400 with a problem that starts with 'deliverable:': $(parse_kv "$out" BODY)" ;;
+  esac
+  pass "s16-deliverable-refused" "a deliverable its step's outputSchema does not declare is refused, naming the place"
+
+  goal_propose_confirm s16 "$(goal_s16_params "$n" report)"
+  S16_GOAL_ID=$GOAL_RUN_ID
+  goal_wait "$S16_GOAL_ID" 360 "$GOAL_END_EXPR" 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "s16-deliverable" "$S16_GOAL_ID" "goal $S16_GOAL_ID did not settle within 360s (last '$GOAL_WAIT_VALUE')"
+  [ "$GOAL_WAIT_VALUE" = "completed,achieved,verified_by_check," ] || goal_fail "s16-deliverable" "$S16_GOAL_ID" "goal $S16_GOAL_ID ended '$GOAL_WAIT_VALUE', expected completed,achieved,verified_by_check"
+  deliverable=$(goal_get "$S16_GOAL_ID" "$S16_DELIVERABLE_EXPR")
+  [ "$deliverable" = "report,report,accept_s2 report $n for goal step $n" ] || goal_fail "s16-deliverable" "$S16_GOAL_ID" "the goal's deliverable reads '$deliverable', expected step report, field report and the text that step wrote"
+  pass "s16-deliverable" "goal $S16_GOAL_ID completed: its plan names step report's field report as the deliverable, and get_goal gives the text there"
+}
+
 # goal_scenarios_step: the scenarios, in the order the header explains; S12 and S2 only with
 # ACCEPT_DISRUPTIVE=1.
 goal_scenarios_step() {
@@ -1666,6 +1706,7 @@ goal_scenarios_step() {
   goal_s13_planner
   goal_s14_handoff
   goal_s15_review
+  goal_s16_deliverable
   goal_s5_approval
   goal_s4_seen
   goal_s7_cancel_drain
