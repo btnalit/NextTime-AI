@@ -125,7 +125,7 @@ export function outsideQueue({ id, legacy, backendRequests }) {
     '',
     `要开 PR 的，先跑 node scripts/claims.mjs ${id.replace(/^遗留 /, '')}，再读：`,
     `- ${STATUS} §3「当前波次」，和这一行点到的 docs/development-tasks.md 小节`,
-    '- docs/runbooks/dev-loop.md §2.2（队列与认领）、§3（交接与评审）',
+    '- docs/runbooks/dev-loop.md §2.1（认领、并发、谁的裁定算数）、§2.2（队列）、§3（交接与评审）',
     '- CLAUDE.md 全文（底线、红线、合并与权限的边界）',
   ];
 }
@@ -209,7 +209,7 @@ export function brief({ id, stage, journeys, legacy, backendRequests, designText
   out.push(
     '',
     `还要读：${STATUS} §3「当前波次」`,
-    '还要读：docs/runbooks/dev-loop.md §2.2（队列与认领）、§3（交接与评审）',
+    '还要读：docs/runbooks/dev-loop.md §2.1（认领、并发、谁的裁定算数）、§2.2（队列）、§3（交接与评审）',
     '还要读：CLAUDE.md 全文（底线、红线、合并与权限的边界）',
   );
   return out;

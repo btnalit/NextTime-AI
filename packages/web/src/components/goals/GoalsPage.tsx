@@ -19,9 +19,9 @@ import { usePrincipalNames } from '../approvals/useDirectoryNames.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { FilterBar, FilterSelect } from '../kit/filter-bar.js';
 import { List, ListRow } from '../kit/list-row.js';
 import { PageHeader } from '../kit/page-header.js';
-import { Select } from '../kit/select.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { Tabs } from '../kit/tabs.js';
@@ -109,7 +109,16 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
         }
       />
 
-      <div className="page-toolbar row-wrap">
+      <FilterBar
+        onReset={
+          requester === ANY_REQUESTER
+            ? undefined
+            : () => {
+                setRequester(ANY_REQUESTER);
+                setFilter('all');
+              }
+        }
+      >
         <Tabs<GoalFilter>
           ariaLabel="Filter goals"
           value={filter}
@@ -125,22 +134,22 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
           ]}
         />
         {requesters.length > 1 ? (
-          <Select
-            className="select-fit"
+          <FilterSelect
+            label={t('请求人', 'Requester')}
             aria-label={t('按请求人筛选', 'Filter by requester')}
             value={requester}
-            onChange={(event) => setRequester(event.target.value)}
+            onChange={setRequester}
             data-testid="goals-requester-filter"
           >
-            <option value={ANY_REQUESTER}>{t('所有请求人', 'Every requester')}</option>
+            <option value={ANY_REQUESTER}>{t('全部', 'All')}</option>
             {requesters.map((id) => (
               <option key={id} value={id}>
                 {withSameNameId(principalNames.get(id) ?? shortId(id), id, requesterSame)}
               </option>
             ))}
-          </Select>
+          </FilterSelect>
         ) : null}
-      </div>
+      </FilterBar>
 
       <GoalsList
         state={goals.state}

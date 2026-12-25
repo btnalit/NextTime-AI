@@ -88,7 +88,7 @@ describe('kit/DataTable', () => {
     // Legacy 313: cards, not bullets — and a title that keeps room beside the high columns,
     // which wrap below it instead of squeezing it away on a narrow card.
     expect(list.className).toContain('list-none');
-    const title = items[0]?.firstElementChild;
+    const title = items[0]?.firstElementChild?.firstElementChild;
     expect(title?.className).toContain('flex-wrap');
     expect(title?.firstElementChild?.className).toContain('min-w-32');
   });
@@ -158,18 +158,10 @@ describe('kit/DataTable', () => {
   it('calls onRowClick with the row, but not when a nested button is clicked', () => {
     mockMatchMedia(false);
     const onRowClick = vi.fn();
-    const columnsWithAction: readonly DataTableColumn<Row>[] = [
-      ...COLUMNS,
-      {
-        id: 'action',
-        header: '',
-        priority: 'high',
-        cell: () => <button type="button">操作</button>,
-      },
-    ];
     render(
       <DataTable
-        columns={columnsWithAction}
+        columns={COLUMNS}
+        rowActions={() => <button type="button">操作</button>}
         data={ROWS}
         getRowId={(row) => row.id}
         ariaLabel="Test rows"
@@ -191,5 +183,60 @@ describe('kit/DataTable', () => {
       <DataTable columns={COLUMNS} data={[]} getRowId={(row) => row.id} ariaLabel="Test rows" />,
     );
     expect(screen.getAllByRole('row')).toHaveLength(1); // header row only
+  });
+
+  it('rowActions: the last cell of every row, under a header only a screen reader hears', () => {
+    mockMatchMedia(false);
+    render(
+      <DataTable
+        columns={COLUMNS}
+        rowActions={(row) => (row.id === 'a' ? <button type="button">管理</button> : null)}
+        data={ROWS}
+        getRowId={(row) => row.id}
+        ariaLabel="Test rows"
+        rowTestId={(row) => `row-${row.id}`}
+      />,
+    );
+    const headers = screen.getAllByRole('columnheader');
+    expect(headers).toHaveLength(COLUMNS.length + 1);
+    expect(headers.at(-1)?.querySelector('.visually-hidden')?.textContent).toBe('操作');
+    const button = screen.getByRole('button', { name: '管理' });
+    expect(button.closest('td')).toBe(screen.getByTestId('row-a').lastElementChild);
+    // A row with nothing to do keeps the cell, so the row lines still reach the table's edge.
+    expect(screen.getByTestId('row-b').children).toHaveLength(COLUMNS.length + 1);
+  });
+
+  it('rowActions in a card: beside the title, outside the folded details', () => {
+    mockMatchMedia(true);
+    render(
+      <DataTable
+        columns={COLUMNS}
+        rowActions={() => <button type="button">管理</button>}
+        data={ROWS}
+        getRowId={(row) => row.id}
+        ariaLabel="Test rows"
+      />,
+    );
+    const card = screen.getAllByRole('listitem')[0] as HTMLElement;
+    const button = within(card).getByRole('button', { name: '管理' });
+    expect(card.firstElementChild?.contains(button)).toBe(true);
+    expect(button.closest('dl')).toBeNull();
+  });
+
+  it('frame: a card by default, bare inside a card', () => {
+    mockMatchMedia(false);
+    const table = (frame?: 'none') => (
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        getRowId={(row) => row.id}
+        ariaLabel="Test rows"
+        frame={frame}
+      />
+    );
+    const { container, rerender } = render(table());
+    expect(container.querySelector('.table-frame')).not.toBeNull();
+    rerender(table('none'));
+    expect(container.querySelector('.table-frame')).toBeNull();
   });
 });

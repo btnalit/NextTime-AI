@@ -230,11 +230,7 @@ describe('PlatformAuditPage', () => {
     expect(list.textContent).not.toContain('list_users');
     expect(screen.queryByTestId('platform-audit-hidden-reads-note')).toBeNull();
 
-    fireEvent.click(
-      screen
-        .getByTestId('platform-audit-show-reads-toggle')
-        .querySelector('input') as HTMLInputElement,
-    );
+    fireEvent.click(screen.getByTestId('platform-audit-show-reads-toggle') as HTMLInputElement);
     await waitFor(() =>
       expect(
         within(screen.getByTestId('platform-audit-list')).getAllByTestId('platform-audit-row'),
@@ -336,9 +332,7 @@ describe('PlatformAuditPage', () => {
     });
     renderPage(http);
     await screen.findByTestId('platform-audit-empty');
-    const toggle = screen
-      .getByTestId('platform-audit-show-reads-toggle')
-      .querySelector('input') as HTMLInputElement;
+    const toggle = screen.getByTestId('platform-audit-show-reads-toggle') as HTMLInputElement;
     const form = screen.getByTestId('platform-audit-filter-form');
     fireEvent.change(within(form).getByLabelText('动作'), { target: { value: 'list_users' } });
     fireEvent.click(within(form).getByRole('button', { name: '应用' }));
@@ -370,9 +364,9 @@ describe('PlatformAuditPage', () => {
     await waitFor(() => expect(screen.getAllByTestId('platform-audit-row')).toHaveLength(1));
     expect(screen.queryByTestId('platform-audit-empty')).toBeNull();
     // Legacy 479 (same class): the button went away; focus is on the toggle that now says so.
-    const toggle = screen.getByTestId('platform-audit-show-reads-toggle').querySelector('input');
+    const toggle = screen.getByTestId<HTMLInputElement>('platform-audit-show-reads-toggle');
     expect(document.activeElement).toBe(toggle);
-    expect(toggle?.checked).toBe(true);
+    expect(toggle.checked).toBe(true);
   });
 
   it('renders an unattributed-actor row (遗留 54: an operator-CLI purge with no resolvable administrator) with a clear label, never blank or "null"', async () => {

@@ -4,6 +4,7 @@ import type {
   PreviewGateInstanceEnableResultWire,
 } from '@nexttime/shared';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { openRow } from '../lib/master-detail.js';
 import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
@@ -124,7 +125,7 @@ test.describe('Journey ⑫: 发布 Operation 修订，再与门的公告对齐',
     const draftRow = catalog
       .getByRole('button', { name: new RegExp(EXECUTE_OP) })
       .filter({ hasText: 'v2' });
-    await draftRow.click({ timeout: 15_000 });
+    await openRow(draftRow);
     await page.getByRole('button', { name: '发布', exact: true }).click();
     const publish = page.getByRole('dialog', { name: '发布这个 Operation' });
     await expect(publish).toContainText(EXECUTE_OP);

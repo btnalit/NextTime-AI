@@ -1,7 +1,7 @@
 import type { CapabilityCaller } from '../lib/clients.js';
 import { useT } from '../lib/i18n.js';
 import { breadcrumbFor } from '../lib/nav.js';
-import { DEFINITION_TABS, type DefinitionTab, hrefs } from '../lib/router.js';
+import { DEFINITION_TABS, type DefinitionTab, type NavigateOptions, hrefs } from '../lib/router.js';
 import { OperationsTab } from './catalog/OperationsTab.js';
 import { ProceduresTab } from './catalog/ProceduresTab.js';
 import { SkillsTab } from './catalog/SkillsTab.js';
@@ -20,7 +20,7 @@ export interface CatalogPageProps {
    *  route exists for Operations (drafts arrive from a connected system's manifest, never a
    *  console "propose"). */
   readonly itemId?: string;
-  readonly onSelectItem: (itemId: string | null) => void;
+  readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
 }
 
 /** S8 W1-A10 (i18n remainder): `Operation`/`Skill`/`Worker` stay English proper nouns even in zh

@@ -82,6 +82,13 @@ export function splitRow(line) {
   return cells.slice(1, -1).map((c) => c.trim());
 }
 
+/** The legacy row a line is (`| <digits> | …`), or undefined. */
+function legacyRow(text, at) {
+  if (!/^\| *\d+ *\|/.test(text)) return undefined;
+  const cells = splitRow(text);
+  return { line: at + 1, id: Number(cells[0]), cells, level: cells[2] ?? '', status: cells.at(-1) ?? '' };
+}
+
 /**
  * Rows of the legacy table: the lines starting `| <digits> |` between the 「遗留清单」 heading and
  * the next `## ` heading. Throws when the section is missing.
@@ -92,18 +99,14 @@ export function parseLegacyTable(statusMd) {
   if (start < 0) throw new Error(`${STATUS}: no "## … 遗留清单" section`);
   const rows = [];
   for (let i = start + 1; i < lines.length && !/^## /.test(lines[i]); i++) {
-    if (!/^\| *\d+ *\|/.test(lines[i])) continue;
-    const cells = splitRow(lines[i]);
-    rows.push({
-      line: i + 1,
-      id: Number(cells[0]),
-      cells,
-      level: cells[2] ?? '',
-      status: cells.at(-1) ?? '',
-    });
+    const row = legacyRow(lines[i], i);
+    if (row) rows.push(row);
   }
   return rows;
 }
+
+/** Every legacy row of STATUS_HISTORY, where closed rows are moved to, under whatever heading. */
+export const closedLegacyRows = (historyMd) => historyMd.split('\n').map(legacyRow).filter(Boolean);
 
 /** The state a status cell starts with (leading bold markers ignored), or undefined. */
 export function rowState(status) {
@@ -152,8 +155,21 @@ export function isReleaseBlocker(row) {
   return isOpenRow(row) && row.cells.join(' ').includes('发版前必须关闭');
 }
 
-/** Rule violations of one row: `[{ id, rule, message }]`. */
-function rowViolations(row, legacy) {
+/**
+ * Where a finding can come up (docs/runbooks/dev-loop.md §4 item 2), and whether the pull request
+ * that brought it was merged by then: the verification that should have stopped it had passed.
+ */
+export const FOUND_IN = { 评审: 'before', CI: 'before', staging: 'after', 真实模型: 'after', 主机: 'after', 巡检: 'after', 使用: 'after' };
+const FOUND = /（发现于 *([^）]*)）$/;
+
+/** What a row says of where and when it was found, `{ layer, day }`: 「…（发现于 <layer> YYYY-MM-DD）」 ends its item cell. */
+export function foundIn(row) {
+  const [, layer, day] = /^(\S+) (\d{4}-\d{2}-\d{2})$/.exec(FOUND.exec(row.cells[1] ?? '')?.[1] ?? '') ?? [];
+  return Object.hasOwn(FOUND_IN, layer ?? '') && isDay(day) ? { layer, day } : undefined;
+}
+
+/** Rule violations of one row: `[{ id, rule, message }]`; `today` is a UTC day. */
+function rowViolations(row, legacy, today) {
   const out = [];
   const add = (rule, message) => out.push({ id: row.id, rule, message });
   if (row.cells.length !== 5) {
@@ -172,11 +188,19 @@ function rowViolations(row, legacy) {
   ) {
     add('tier', 'an open P3 says its tier: 「开放（阶段内处理…）」 or 「开放（挂起 YYYY-MM-DD：<理由>）」');
   }
+  // Older rows need not say it; one that does says it in this form, or the patrol would not count it.
+  const found = foundIn(row);
+  if ((row.id >= legacy.foundRequiredFromId || FOUND.test(row.cells[1])) && !found) {
+    add('found', `the item cell ends with where and when it was found: 「（发现于 <${Object.keys(FOUND_IN).join(' / ')}> YYYY-MM-DD）」`);
+  } else if (found?.day > today) {
+    // Counted by its day, it would be in no window until then.
+    add('found', `found on ${found.day}, which is still to come (UTC)`);
+  }
   return out;
 }
 
 /** Legacy-table problems as printable lines; `[]` means the table is clean. */
-export function lintLegacy(rows, legacy) {
+export function lintLegacy(rows, legacy, today = new Date().toISOString().slice(0, 10)) {
   if (rows.length === 0) return ['legacy table: no rows found (an empty sample is not a pass)'];
   const problems = [];
   const grandfathered = new Map(Object.entries(legacy.grandfathered ?? {}).map(([k, v]) => [Number(k), v]));
@@ -187,7 +211,7 @@ export function lintLegacy(rows, legacy) {
       problems.push(`legacy ${row.id} (line ${row.line}): ids ascend and are unique; this one follows ${previous}`);
     }
     previous = Math.max(previous, row.id);
-    for (const v of rowViolations(row, legacy)) {
+    for (const v of rowViolations(row, legacy, today)) {
       if (grandfathered.get(v.id) === v.rule) used.add(v.id);
       else problems.push(`legacy ${v.id} (line ${row.line}): ${v.message}`);
     }
@@ -406,10 +430,14 @@ export function lintConfig(cfg) {
     );
   }
   const legacy = cfg?.legacy ?? {};
-  for (const key of ['tierRequiredFromId', 'inStageWipCap', 'weeklyNewP3Soft']) {
+  for (const key of ['tierRequiredFromId', 'foundRequiredFromId', 'inStageWipCap', 'weeklyNewP3Soft']) {
     need(isCount(legacy[key]), `"legacy.${key}" must be a non-negative integer`);
   }
   need(isCount(legacy.parkedExpiryDays) && legacy.parkedExpiryDays > 0, '"legacy.parkedExpiryDays" must be a positive integer');
+  // The windows of the three numbers the patrol reports (dev-loop §7).
+  for (const key of ['speedDays', 'qualityDays']) {
+    need(isCount(cfg?.goals?.[key]) && cfg.goals[key] > 0, `"goals.${key}" must be a positive integer`);
+  }
   for (const key of ['hostStepTagFromSection', 'hostConfigDepFromSection']) {
     need(isCount(cfg?.release?.[key]) && cfg.release[key] > 0, `"release.${key}" must be a positive integer`);
   }

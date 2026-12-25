@@ -7,11 +7,11 @@
 
 - **作者**（做 `docs/state/stage.json` 队列里的一项）：先跑 `node scripts/task-brief.mjs <任务 id>`，它打印这一项、它等谁、
   点名它的输入行和该读的小节、它要补的验证缺口；照着读那几节。`docs/STATUS.md` 只读 §3「当前波次」，
-  `docs/runbooks/dev-loop.md` 读 §2.2、§3。上一个线程留了一页交接的，先读它。
+  `docs/runbooks/dev-loop.md` 读 §2.1–§2.2、§3。上一个线程留了一页交接的，先读它。
 - **评审席位**：被评的 PR、`dev-loop.md` §3；本席位留在项目记忆里的评审心得（不入库，开线程时带上，没有就跳过）。
 - **合并线程、协调线程、巡检**：`docs/STATUS.md` 与 `dev-loop.md` 全文。
 - **不在队列里的工作**，分两种：
-  - 要开 PR 的（修一条不在队列里的遗留、跟进 bot 的 PR）：照作者那一档读 `docs/STATUS.md` §3 与 `dev-loop.md` §2.2、§3，
+  - 要开 PR 的（修一条不在队列里的遗留、跟进 bot 的 PR）：照作者那一档读 `docs/STATUS.md` §3 与 `dev-loop.md` §2.1–§2.2、§3，
     再读 `docs/STATUS.md` 遗留表里那一行和它点到的 `docs/development-tasks.md` 小节；开工前同样先跑 `claims.mjs`。
   - 不开 PR 的（主机会话、一次性的调查）：`docs/STATUS.md` §1、§3，再读与任务相关的 `docs/development-tasks.md` 小节与
     `docs/runbooks/` 对应手册。

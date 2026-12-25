@@ -1,14 +1,14 @@
 import type { ObjectWire, OntologyObjectTypeWire } from '@nexttime/shared';
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { groupObjectsByType } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
+import { FilterBar, FilterSearch } from '../kit/filter-bar.js';
 import { Button } from '../ui/Button.js';
 import { DataList } from '../ui/DataList.js';
 import { EmptyState } from '../ui/EmptyState.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
-import { Field, Input } from '../ui/Field.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 import { useGraphObjects } from './GraphObjectsContext.js';
 import { ObjectRow } from './ObjectCard.js';
@@ -70,11 +70,6 @@ export function ObjectSearch({
     if (items) prime(items);
   }, [items, prime]);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    onSubmit(draftQ.trim(), draftType);
-  }
-
   const browsing = q === '' && type === '';
   // S8 W4 (audit G2): only the unfiltered browse page groups by type — a type-filtered or
   // text-searched result is already one group (`lib/graph-view.ts`'s own doc comment).
@@ -85,26 +80,33 @@ export function ObjectSearch({
 
   return (
     <div className="stack graph-search" data-testid="graph-search">
-      <form
-        className="inline-form row-wrap"
-        onSubmit={handleSubmit}
-        data-testid="graph-search-form"
+      <FilterBar
+        testId="graph-search-form"
+        onSubmit={() => onSubmit(draftQ.trim(), draftType)}
+        onReset={
+          browsing && draftQ === '' && draftType === ''
+            ? undefined
+            : () => {
+                setDraftQ('');
+                setDraftType('');
+                onSubmit('', '');
+              }
+        }
       >
+        <FilterSearch
+          id="graph-q"
+          label={t('关键字', 'Query')}
+          placeholder="web / 192.0.2.1 / sha256:…"
+          aria-describedby="graph-q-hint"
+          value={draftQ}
+          onChange={setDraftQ}
+          data-testid="graph-q"
+        />
         <TypeFilter id="graph-type" value={draftType} onChange={setDraftType} types={types} />
-        {/* S8 W4 (audit G3): the hint renders once, below the whole row, not under this field. */}
-        <Field id="graph-q" label={t('关键字', 'Query')}>
-          <Input
-            id="graph-q"
-            value={draftQ}
-            onChange={(event) => setDraftQ(event.target.value)}
-            placeholder="web / 192.0.2.1 / sha256:…"
-            data-testid="graph-q"
-          />
-        </Field>
-        <Button type="submit" variant="primary" icon="search" data-testid="graph-search-submit">
+        <Button type="submit" variant="primary" data-testid="graph-search-submit">
           {t('搜索', 'Search')}
         </Button>
-      </form>
+      </FilterBar>
       <p className="field-hint" id="graph-q-hint">
         {t('按属性与身份子串匹配', 'Substring over properties / identity')}
       </p>

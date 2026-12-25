@@ -148,34 +148,36 @@ export function PlatformModulesPage({ http }: PlatformModulesPageProps) {
           testId="modules-empty"
         />
       ) : (
-        <div className="table-scroll">
-          <table className="data-table data-table-cards" data-testid="modules-table">
-            <thead>
-              <tr>
-                <th>{t('名称', 'Name')}</th>
-                <th>{t('最新版本', 'Latest')}</th>
-                <th>{t('已装到', 'Installed in')}</th>
-                <th>{t('有新版', 'Newer available')}</th>
-                <th>{t('默认安装', 'Default')}</th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((module) => (
-                <ModuleRow
-                  key={module.name}
-                  module={module}
-                  isDefault={effectiveDefaults.includes(module.name)}
-                  savingDefault={savingDefault !== null || settings.state.status !== 'ready'}
-                  onToggleDefault={() => void toggleDefault(module.name)}
-                  expanded={expanded === module.name}
-                  onToggleExpanded={() =>
-                    setExpanded((current) => (current === module.name ? null : module.name))
-                  }
-                />
-              ))}
-            </tbody>
-          </table>
+        <div className="table-frame">
+          <div className="table-scroll">
+            <table className="data-table data-table-cards" data-testid="modules-table">
+              <thead>
+                <tr>
+                  <th>{t('名称', 'Name')}</th>
+                  <th>{t('最新版本', 'Latest')}</th>
+                  <th>{t('已装到', 'Installed in')}</th>
+                  <th>{t('有新版', 'Newer available')}</th>
+                  <th>{t('默认安装', 'Default')}</th>
+                  <th aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((module) => (
+                  <ModuleRow
+                    key={module.name}
+                    module={module}
+                    isDefault={effectiveDefaults.includes(module.name)}
+                    savingDefault={savingDefault !== null || settings.state.status !== 'ready'}
+                    onToggleDefault={() => void toggleDefault(module.name)}
+                    expanded={expanded === module.name}
+                    onToggleExpanded={() =>
+                      setExpanded((current) => (current === module.name ? null : module.name))
+                    }
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

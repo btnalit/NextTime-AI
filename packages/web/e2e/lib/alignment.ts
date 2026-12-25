@@ -12,7 +12,7 @@ import { type Page, expect } from '@playwright/test';
  */
 
 /** The bars checked: filter and query forms, list filters, the chat's header and list header. */
-const CONTROL_BARS = '.inline-form, .list-filters, .chat-header, .chat-list-pane-title-row';
+const CONTROL_BARS = '.inline-form, .filter-bar, .chat-header, .chat-list-pane-title-row';
 
 /** Rounding of half-pixel layout, not a visible step. */
 const TOLERANCE_PX = 1.5;

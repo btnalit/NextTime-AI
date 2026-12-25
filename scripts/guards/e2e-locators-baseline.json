@@ -40,7 +40,6 @@
     "page.getByTestId('workers-new-draft').click()": 1,
     "procedure.getByTestId('procedure-add-step').click()": 1,
     "procedure.getByTestId('procedure-view-json').click()": 1,
-    "row.click()": 2,
     "worker.getByTestId('worker-view-json').click()": 1
   },
   "packages/web/e2e/chat-goal.spec.ts": {
@@ -211,8 +210,7 @@
     "tall.getByTestId('confirm-cancel').click()": 1
   },
   "packages/web/e2e/journeys/03-approve-action.spec.ts": {
-    "historyRows.nth(i).press('Enter')": 1,
-    "row.press('Enter')": 1
+    "historyRows.nth(i).press('Enter')": 1
   },
   "packages/web/e2e/journeys/04-trace-explain.spec.ts": {
     "chain.getByTestId('prov-raw').locator('summary').click()": 1,
@@ -305,12 +303,10 @@
     "page.locator('#login-password').fill(newPassword)": 1
   },
   "packages/web/e2e/modules.spec.ts": {
-    "catalogRow.click()": 1,
     "createDrawer.locator('#cw-name').fill(workspaceName)": 1,
     "detailDrawer.getByTestId('open-workspace-config').click()": 1,
     "ownerBox.fill(ADMIN_LOGIN as string)": 1,
     "packDetail.getByTestId('catalog-pack-install-trigger').click()": 1,
-    "page.getByTestId('catalog-pack-row-ops-assets').click()": 1,
     "page.getByTestId('change-password-submit').click()": 1,
     "page.getByTestId('login-submit').click()": 1,
     "page.getByTestId('new-workspace').click()": 1,
@@ -396,7 +392,6 @@
     "page.locator('#login-password').fill(newPassword)": 1,
     "page.locator('#platform-workspaces-purpose').selectOption('admin_trial')": 1,
     "preview.getByTestId('purge-workspace-continue').click()": 1,
-    "purgeButtons.first().click()": 1,
     "purpose.selectOption('admin_trial')": 1
   }
 }
