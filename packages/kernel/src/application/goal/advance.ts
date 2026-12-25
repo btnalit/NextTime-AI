@@ -101,6 +101,12 @@ import { endsReported } from './reported.js';
 import { readRunReviews, reviewTasksToStop, reviewUnmetDetail, runReviews } from './review.js';
 import { lockGoalRun } from './service.js';
 import {
+  expireStepApproval,
+  listStepApprovalDeciders,
+  openStepApproval,
+  readStepApproval,
+} from './step-approvals.js';
+import {
   type StepFilesAnswers,
   type StepFilesPort,
   askStepFiles,
@@ -149,9 +155,15 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      GO5d-1, §4.7, legacy 358) is reworked once; every other category pauses the GoalRun. A step
  *      no longer part of the current plan is not judged at all (I-G2: a late result is kept on
  *      its Task, it moves nothing) and the GoalRun pauses `needs_decision`. So it does, whatever
- *      the phase, at a step of a kind this version does not run (GO19: `operation`, `approval` —
- *      only the plan of a goal a later version made holds one): nothing of it is judged or started,
- *      and it stays where it is for the version that runs it.
+ *      the phase, at a step of a kind this version does not run (GO19: `operation` — only the plan of
+ *      a goal a later version made holds one): nothing of it is judged or started, and it stays where
+ *      it is for the version that runs it.
+ *      **An approval step** (GO19a, `step-approvals.ts`) has no Task: it waits for a person
+ *      (`waiting(step_approval)`), whose decision moves it in its own transaction. Here, only its
+ *      time running out does: the request `expired` and the step `failed(not_approved)` together,
+ *      whether the run is running or paused, and the run pauses `needs_decision`. Nobody's silence
+ *      is a yes, and the platform never asks again on its own — the requester does, naming the step
+ *      in a resume's `retrySteps`.
  *      **A step's acceptance** (S11 GO4b, plan §4.5, §4.6): a successful attempt of a step that
  *      declares acceptance checks does not succeed yet — the step waits on them
  *      (`waiting(acceptance)`) and a verification round of its declared checks opens for that
@@ -204,7 +216,10 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      overlap). Otherwise the budget is checked (I-G6: wall clock from
  *      confirmation, tokens used by the GoalRun's Tasks; past either → `paused(budget_exhausted)`,
  *      never failed), then each
- *      `ready` step starts one attempt while the step budget allows, the attempts of one advance
+ *      `ready` approval step is asked (GO19a: `ready → running → waiting(step_approval)`, its request
+ *      made — or, when nobody may decide it, the run pauses `needs_decision` and no attempt is
+ *      spent); it uses no tokens, so a spent token budget stops the Worker steps and not it. Then each
+ *      `ready` Worker step starts one attempt while the step budget allows, the attempts of one advance
  *      splitting the goal's token headroom (`readGoalRunTokenHeadroom`: the budget less what every
  *      Task of the run holds — a live Task its own budget), so the live Tasks' budgets together
  *      never exceed what is left of the goal's: `createStepAttemptTask` inserts the attempt's
@@ -1006,8 +1021,42 @@ class Advance {
 
   // ----- A ------------------------------------------------------------------------------------
 
+  /**
+   * GO19a: an approval step — see the module comment, phase A. The person's decision moves the step
+   * in the transaction that records it, so what is left to do here is the time running out; a
+   * request found decided with its step still waiting is a broken row, and a person's to look at.
+   */
+  private async settleApproval(step: StepRunRow): Promise<void> {
+    const approval = await readStepApproval(this.client, this.ws, step.id, step.attemptCount);
+    if (step.status !== 'waiting' || approval?.status !== 'pending') {
+      await this.pause(
+        'needs_decision',
+        `step ${step.stepKey}: is ${step.status} and its request is ${approval?.status ?? 'missing'} (I-G15)`,
+      );
+      return;
+    }
+    const due = approval.expiresAt.getTime();
+    if (due > this.now.getTime()) {
+      this.timers.push(due);
+      return;
+    }
+    await expireStepApproval(this.client, approval, this.requester);
+    await this.moveStep(step, 'fail', {
+      failureCategory: 'not_approved',
+      audit: { attempt: step.attemptCount, stepApprovalId: approval.id, stepApproval: 'expired' },
+    });
+    await this.pause(
+      'needs_decision',
+      `step ${step.stepKey}: nobody decided it in time — resume retrying the step to ask again, revise the plan or cancel`,
+    );
+  }
+
   private async recordAttempt(step: StepRunRow): Promise<void> {
-    // GO19: what a step that is not a Worker's waits on is a later version's to judge.
+    if (step.kind === 'approval') {
+      await this.settleApproval(step);
+      return;
+    }
+    // GO19: what an operation step waits on is a later version's to judge.
     const defined = await this.entry(step);
     if (defined && !isWorkerPlanStep(defined)) {
       await this.pause('needs_decision', kindNotRunDetail(defined));
@@ -1522,13 +1571,24 @@ class Advance {
       );
       return;
     }
+    const ready = live.filter((step) => step.status === 'ready');
+    const asks = ready.filter((step) => step.kind === 'approval');
     const usage = await readGoalRunUsage(this.client, this.ws, this.goal.id);
-    // Judged on what the run's calls counted (legacy 967 stage 2), as every token budget is.
-    if (usage.tokensCounted >= this.goal.budget.maxTokens) {
-      await this.pause(
-        'budget_exhausted',
-        `tokens: ${usage.tokensCounted} of ${this.goal.budget.maxTokens}`,
-      );
+    // Judged on what the run's calls counted (legacy 967 stage 2), as every token budget is. An
+    // approval step uses no tokens (GO19a, design §9.9): it is asked first, and a run whose Worker
+    // steps all wait behind one goes on waiting for the person.
+    const tokensOut =
+      usage.tokensCounted >= this.goal.budget.maxTokens &&
+      live.some(
+        (step) =>
+          step.kind !== 'approval' &&
+          step.status !== 'pending' &&
+          !DONE_STEP_STATUSES.has(step.status),
+      )
+        ? `tokens: ${usage.tokensCounted} of ${this.goal.budget.maxTokens}`
+        : null;
+    if (tokensOut !== null && asks.length === 0) {
+      await this.pause('budget_exhausted', tokensOut);
       return;
     }
     // GO9b: while the planner takes a failure, attempts already running go on but none starts —
@@ -1538,7 +1598,6 @@ class Advance {
       this.timers.push(this.now.getTime() + this.blockedRetryRecheckMs);
       return;
     }
-    const ready = live.filter((step) => step.status === 'ready');
     if (ready.length === 0) return;
     // Review #493 on #633: a request of any superseded step whose outcome is unknown holds every
     // new attempt, whatever key the revision gave the work — renaming a step must not re-run an
@@ -1554,19 +1613,34 @@ class Advance {
       return;
     }
     let attemptsSoFar = usage.steps;
-    if (attemptsSoFar >= this.goal.budget.maxSteps) {
+    const stepsLeft = async (): Promise<boolean> => {
+      if (attemptsSoFar < this.goal.budget.maxSteps) return true;
       await this.pause(
         'budget_exhausted',
         `steps: ${attemptsSoFar} of ${this.goal.budget.maxSteps} attempts started`,
       );
+      return false;
+    };
+    for (const step of asks) {
+      if (!(await stepsLeft())) return;
+      const predecessor = await this.waitsForPredecessor(steps, step);
+      if (predecessor === 'stop') return;
+      if (predecessor === 'later') continue;
+      if (!(await this.askApproval(step))) return;
+      attemptsSoFar += 1;
+    }
+    if (tokensOut !== null) {
+      await this.pause('budget_exhausted', tokensOut);
       return;
     }
+    const attempts = ready.filter((step) => step.kind !== 'approval');
+    if (attempts.length === 0 || !(await stepsLeft())) return;
     // #619 deviation 6 (I-G6): the attempts this advance starts split what the goal can still hand
     // out, read under the quota lock that every Task of the requester is created under — a nested
     // child Task's `invoke_worker` included — so nothing claims the same tokens twice.
     await lockTaskQuotas(this.client, this.ws, this.requester);
     const headroom = await readGoalRunTokenHeadroom(this.client, this.ws, this.goal.id);
-    const starting = Math.min(ready.length, this.goal.budget.maxSteps - attemptsSoFar);
+    const starting = Math.min(attempts.length, this.goal.budget.maxSteps - attemptsSoFar);
     const share = Math.floor(headroom / starting);
     if (share < 1) {
       // Held by live Tasks: their unspent budget comes back when they end, and their end wakes
@@ -1579,26 +1653,11 @@ class Advance {
       }
       return;
     }
-    for (const step of ready) {
-      if (attemptsSoFar >= this.goal.budget.maxSteps) {
-        await this.pause(
-          'budget_exhausted',
-          `steps: ${attemptsSoFar} of ${this.goal.budget.maxSteps} attempts started`,
-        );
-        return;
-      }
-      const predecessor = await this.predecessorBusy(steps, step);
-      if (predecessor === 'reconcile') {
-        await this.pause(
-          'awaiting_reconcile',
-          `step ${step.stepKey}: an action of the step it replaces may have run (outcome unknown)`,
-        );
-        return;
-      }
-      if (predecessor === 'busy') {
-        this.timers.push(this.now.getTime() + this.blockedRetryRecheckMs);
-        continue;
-      }
+    for (const step of attempts) {
+      if (!(await stepsLeft())) return;
+      const predecessor = await this.waitsForPredecessor(steps, step);
+      if (predecessor === 'stop') return;
+      if (predecessor === 'later') continue;
       const started = await this.startAttempt(step, share, steps);
       if (started === 'stop') return;
       if (started === 'started') attemptsSoFar += 1;
@@ -1659,6 +1718,70 @@ class Advance {
       busy = true;
     }
     return busy ? 'busy' : null;
+  }
+
+  /** Whether `step` may start beside what it replaces ({@link predecessorBusy}): `go`; `later` when
+   *  that still runs, and the run looks again; `stop` when an action of it may have run, which
+   *  pauses the run. */
+  private async waitsForPredecessor(
+    steps: readonly StepRunRow[],
+    step: StepRunRow,
+  ): Promise<'go' | 'later' | 'stop'> {
+    const predecessor = await this.predecessorBusy(steps, step);
+    if (predecessor === 'reconcile') {
+      await this.pause(
+        'awaiting_reconcile',
+        `step ${step.stepKey}: an action of the step it replaces may have run (outcome unknown)`,
+      );
+      return 'stop';
+    }
+    if (predecessor === 'busy') {
+      this.timers.push(this.now.getTime() + this.blockedRetryRecheckMs);
+      return 'later';
+    }
+    return 'go';
+  }
+
+  /** GO19a: starts one attempt of a `ready` approval step — asks its question of whoever may answer
+   *  it (design §7.3: `ready → running → waiting(step_approval)` in this transaction, no Task).
+   *  `false`, the run paused, when nobody may: the step stays ready and no attempt is spent. */
+  private async askApproval(step: StepRunRow): Promise<boolean> {
+    const entry = await this.entry(step);
+    if (entry?.kind !== 'approval') {
+      await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
+      return false;
+    }
+    if (!(await this.inCurrentPlan(step))) {
+      await this.pause('needs_decision', `step ${step.stepKey}: no longer in the current plan`);
+      return false;
+    }
+    const deciders = await listStepApprovalDeciders(
+      this.client,
+      this.ws,
+      entry.approver,
+      this.requester,
+    );
+    if (deciders.length === 0) {
+      await this.pause(
+        'needs_decision',
+        entry.approver.kind === 'gate'
+          ? `step ${step.stepKey}: nobody may decide it now — no active person other than the requester may approve actions on gate ${entry.approver.gatekeeperId}; grant someone that scope and resume, revise the plan or cancel`
+          : `step ${step.stepKey}: nobody may decide it now — its requester is no longer active here`,
+      );
+      return false;
+    }
+    const running = await this.moveStep(step, 'start', { audit: { kind: 'approval' } });
+    const approval = await openStepApproval(this.client, this.goal, running, entry);
+    await this.moveStep(running, 'wait', {
+      waitingReason: 'step_approval',
+      audit: {
+        attempt: running.attemptCount,
+        stepApprovalId: approval.id,
+        expiresAt: approval.expiresAt.toISOString(),
+      },
+    });
+    this.timers.push(approval.expiresAt.getTime());
+    return true;
   }
 
   /** Starts one attempt of a `ready` step with at most `tokenCap` tokens: `started`; `later` when
@@ -1845,8 +1968,15 @@ class Advance {
     for (const step of failed) {
       // GO19: nor does a retry run a step of a kind this version does not run.
       const entry = await this.entry(step);
-      if (entry && !isWorkerPlanStep(entry)) {
+      if (entry?.kind === 'operation') {
         waits.push(`${kindNotRun(entry)} — resume the run once the platform does`);
+        continue;
+      }
+      // GO19a: who said no, and why, is on the request, for whoever may read it.
+      if (step.kind === 'approval') {
+        waits.push(
+          `step ${step.stepKey}: it was not approved — answered no, or not in time — and is not asked again on its own: retry it to ask again`,
+        );
         continue;
       }
       const outcomes = await listStepActionOutcomes(this.client, this.ws, step.id);

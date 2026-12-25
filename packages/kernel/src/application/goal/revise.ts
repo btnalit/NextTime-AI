@@ -621,6 +621,14 @@ function parseRemovals(
         `removals: step ${key} is not a step this revision removes or changes while it runs`,
       );
     }
+    if (
+      removal.mode === 'let_finish' &&
+      superseded.some((step) => step.stepKey === key && step.kind === 'approval')
+    ) {
+      throw new GoalRunStateError(
+        `removals: step ${key} waits for a person's decision, which nothing would take once it is removed — it is withdrawn`,
+      );
+    }
     if (removal.release && removal.mode !== 'let_finish') {
       throw new GoalRunInputError(
         `removals: step ${key}: requests are released only from a step let to finish`,
