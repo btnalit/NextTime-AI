@@ -1,7 +1,7 @@
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogTitle } from './dialog.js';
 import { MasterDetail } from './master-detail.js';
@@ -515,6 +515,21 @@ describe('kit/MasterDetail: the first row opens by itself on a desktop', () => {
     // Rows changing under it (a reload, a filter) do not move the selection.
     rerender(<Page rows={['b']} onSelect={onSelect} />);
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens it in the commit that shows the list, so no click on another row comes before it', () => {
+    mockMatchMedia(false);
+    const onSelect = vi.fn();
+    let opened: number | undefined;
+    // A parent's layout effect: the last thing to run before the list can be seen and clicked.
+    function Shown() {
+      useLayoutEffect(() => {
+        opened = onSelect.mock.calls.length;
+      }, []);
+      return <Page rows={['a', 'b']} onSelect={onSelect} />;
+    }
+    render(<Shown />);
+    expect(opened).toBe(1);
   });
 
   it('keeps the row the address names', () => {

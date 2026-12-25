@@ -1,4 +1,12 @@
-import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useMediaQuery } from '../../hooks/useMediaQuery.js';
 import { useT } from '../../lib/i18n.js';
@@ -262,7 +270,8 @@ function useAutoSelect(
   select.current = autoSelect?.select;
   const firstId = autoSelect?.firstId;
   const selectedId = autoSelect?.selectedId;
-  useEffect(() => {
+  // In the same commit as the list: run later, it would undo a click on another row that comes in between.
+  useLayoutEffect(() => {
     if (narrowViewport || selectedId !== undefined || firstId === undefined) return;
     opened.current = firstId;
     select.current?.(firstId, { replace: true });
