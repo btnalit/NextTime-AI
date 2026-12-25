@@ -128,6 +128,9 @@ export ACCEPT_TRIGGERS="${ACCEPT_TRIGGERS:-1}"
 # container (scripts/lib/accept-s2-documents.sh) — what the parser design's upgrade rehearsal asks
 # of a staging run (docs/attachment-parser-design-2026-12-11.md §11).
 export ACCEPT_ATTACHMENTS="${ACCEPT_ATTACHMENTS:-1}"
+# Likewise the compaction scenario (scripts/lib/accept-s2-compaction.sh), which lowers the provider's
+# compaction line for some minutes: nobody else talks to this host's agents.
+export ACCEPT_COMPACTION="${ACCEPT_COMPACTION:-1}"
 # The target's accept_s2 plants containers for its journey scenarios (scripts/lib/
 # accept-s2-journeys.sh) only with this set: six throwaway ones, some unhealthy or failed on
 # purpose. A target release without those scenarios ignores it.
@@ -396,8 +399,8 @@ accept() {
   # scripts' own contract: no secrets, no reply text), so a partial ok=x/N is diagnosable from the
   # job log; the full per-run log is in the uploaded artifact.
   # A journey's RUN and CHECK lines are printed whatever the outcome: the check's answer beside the
-  # review's score is the result. So are `reask`'s (not_exercised is neither a pass nor a failure) and `next_turn`'s.
-  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn) ' "$log" | head -n 60 | sed 's/^/STEP   /'
+  # review's score is the result. So are `reask`'s (not_exercised is neither a pass nor a failure), `next_turn`'s and `compaction`'s.
+  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn|compaction) ' "$log" | head -n 60 | sed 's/^/STEP   /'
   # accept_s2's real-smoke diagnostics (the dead entry container's state and output, redacted).
   grep '^DIAG ' "$log" | head -n 90 | sed 's/^/STEP   /'
   [ "$rc" -eq 0 ] && [ "$nfail" -eq 0 ]

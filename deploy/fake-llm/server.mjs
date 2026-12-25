@@ -1886,6 +1886,27 @@ function severalChatsScenario(messages) {
   ];
 }
 
+/** Legacy 1193: three long files read one after another, which passes the provider's compaction line
+ *  in the middle of the Turn (scripts/lib/accept-s2-compaction.sh). What it has read is taken from
+ *  the request alone, never from how often it answered: a word of a file that is in no message any
+ *  more, and in no summary, is a file it reads again. A compaction asks for a summary with no tools
+ *  offered; this one's keeps the question's marker, so that what follows is still this scenario, and
+ *  the words. It counts what it is sent, as a provider does — pi compacts by that number. */
+const COMPACTION_MARKER = '依次读完';
+
+function compactionScenario(messages, tools) {
+  const blob = JSON.stringify(messages);
+  const promptTokens = estimateTokens(blob) + estimateTokens(JSON.stringify(tools ?? []));
+  const words = [1, 2, 3].map((n) => extractMarker(blob, `FILE_WORD_${n}`));
+  const known = words.map((w, i) => (w ? `FILE_WORD_${i + 1}=${w} ` : '')).join('');
+  if (!Array.isArray(tools) || tools.length === 0) {
+    return [{ promptTokens, text: `SUMMARY ${COMPACTION_MARKER} ${known}` }];
+  }
+  const next = words.findIndex((w) => w === undefined);
+  if (next === -1) return [{ promptTokens, text: known.trim() }];
+  return [{ promptTokens, tool: { name: 'read', args: { path: `compaction-${next + 1}.txt` } } }];
+}
+
 const SCENARIOS = [
   { marker: '重启测试容器', build: entryRestartChatScenario, chat: true },
   { marker: '测试 API 的 GET 返回什么', build: entryObserveChatScenario, chat: true },
@@ -1901,6 +1922,7 @@ const SCENARIOS = [
   { marker: TICKETS_PROPOSE_MARKER, build: ticketsProposeChatScenario, chat: true },
   { marker: TICKETS_PROGRESS_MARKER, build: ticketsProgressChatScenario, chat: true },
   { marker: SEVERAL_CHATS_MARKER, build: severalChatsScenario, chat: true },
+  { marker: COMPACTION_MARKER, build: compactionScenario, chat: true },
   { marker: 'goal_planning', build: goalPlannerScenario, chat: false },
   { marker: 'goal_review', build: goalReviewerScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=docker_restart', build: dockerRestartScenario, chat: false },
@@ -2055,10 +2077,11 @@ function sendScenarioStep(res, step, stream) {
   const isTool = step.tool !== undefined;
   const argsJson = isTool ? JSON.stringify(step.tool.args ?? {}) : '';
   const text = isTool ? '' : step.text;
+  const promptTokens = step.promptTokens ?? 1;
   const usage = {
-    prompt_tokens: 1,
+    prompt_tokens: promptTokens,
     completion_tokens: estimateTokens(isTool ? argsJson : text),
-    total_tokens: 1 + estimateTokens(isTool ? argsJson : text),
+    total_tokens: promptTokens + estimateTokens(isTool ? argsJson : text),
   };
 
   if (!stream) {

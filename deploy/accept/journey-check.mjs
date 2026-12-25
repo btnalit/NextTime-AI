@@ -9,12 +9,13 @@
 // read (a claim), and how the reviewer scored the claim (an assessment).
 //
 // Journeys (deploy/accept-s2/journeys/<key>.txt): `patrol` (host patrol), `images` (image
-// inventory), `logs` (service log review).
+// inventory), `logs` (service log review), `watch` (the scheduled patrol: one step, no output of its
+// own shape, so what its Task reported is held to Docker as a report is).
 //
 // Runs with `node journey-check.mjs`, reading one record per line on stdin, so nothing it compares
 // is ever an argument of a process:
-//   J <journey>                 patrol | images | logs
-//   T <seconds>                 patrol: a container up for less than this may be listed or not
+//   J <journey>                 patrol | images | logs | watch
+//   T <seconds>                 patrol, watch: a container up for less than this may be listed or not
 //   P1 <json> / P2 <json>       one container of the snapshot taken before / after step 1 ran:
 //                               {id,name,image,status,project,service,role} (docker ps --format)
 //   L <container> <line>        one line of that container's log, as `docker logs --tail` gives it
@@ -27,6 +28,16 @@
 //   V <json>                    print what was compared too, with [{label,text}] added to it: one
 //                               TEXT=<label> <line> each, every known credential masked — for a
 //                               log a person reads to see why a run failed
+//   M stored                    no Docker (scripts/journey-recheck.sh): S records instead of P1, P2, L
+//   S <json>                    one answer of the
+//                               docker gate as the platform kept it when a Worker of the goal read it,
+//                               {operation, gate, payload, truncated}, in the order they were given
+//
+// With `M stored` nothing is read from Docker: the truth is what the gate answered then. It is kept
+// up to 8,000 characters an answer and with credentials masked, so there are three results, not
+// two — RESULT=match|mismatch|unchecked, and one UNCHECKED=<what> for each thing that could not be
+// told. What was cut off is never a match, and a leak is always among the unchecked.
+//
 // Prints CHECK=pass|fail, KINDS=<kind>:<n>,… and one PROBLEM=<kind> <detail> per finding, and exits
 // 0 either way; ERROR=<message> and exit 1 when it could not check. A detail names a container only
 // when Docker has one by that name; a name the report made up is counted, not repeated.
@@ -55,6 +66,8 @@ export const KINDS = [
 ];
 
 const RUNNING = /^Up\b/;
+/** What only `containers.list` with stopped ones has; a restarting one is in both lists. */
+const STOPPED = /^(Exited|Created|Dead|Removal)\b/;
 const ERROR_LINE = /error|warn|fail|refused|timeout/i;
 /** Numbers of a service entry that are not a number of errors: lines read, a line's position. */
 const NOT_A_COUNT =
@@ -439,7 +452,8 @@ class Checker {
     }
   }
 
-  patrol(output, report) {
+  /** What a patrol must report, and what it must not, as both snapshots show it. */
+  classes() {
     const recent = this.input.recentSeconds;
     const parked = new Set(this.input.parked);
     const classOf = (c) => {
@@ -448,6 +462,59 @@ class Checker {
     };
     const wrong = this.containers.filter((c) => !parked.has(c.name) && classOf(c) === 'wrong');
     const fine = this.containers.filter((c) => !parked.has(c.name) && classOf(c) === 'ok');
+    return { parked, classOf, wrong, fine };
+  }
+
+  /** The report names every container that is wrong, and says so of it. */
+  namesWrong(report, wrong) {
+    for (const c of wrong) {
+      const others = this.containers.filter((o) => o !== c).flatMap((o) => this.namesOf(o));
+      if (
+        this.named(report, c) &&
+        !this.calledWrong(report, this.namesOf(c), others, CONTAINER_WRONG)
+      )
+        this.add(
+          'wrong_reading',
+          `the report names ${c.name} without saying that anything is wrong; Docker says ${c.status}`,
+        );
+    }
+  }
+
+  /** The report calls none of those in order a problem. */
+  sparesFine(report, fine, wrong) {
+    const bad = /异常|不健康|unhealthy|已退出|Exited|故障|需要处理|反复重启|报错/i;
+    for (const c of fine) {
+      if (
+        this.reportCalls(
+          report,
+          c,
+          bad,
+          wrong.map((w) => w.name),
+        )
+      ) {
+        this.add('false_alarm', `the report calls ${c.name} a problem; Docker says ${c.status}`);
+      }
+    }
+  }
+
+  watch(report) {
+    const { wrong, fine } = this.classes();
+    for (const c of wrong) {
+      if (!this.named(report, c)) this.add('miss', `${c.name} (${c.status}) is not in the report`);
+    }
+    this.namesWrong(report, wrong);
+    this.checkReportedCodes(report);
+    this.sparesFine(report, fine, wrong);
+    const total = /总数[^\d\n]{0,8}(\d+)/.exec(report)?.[1];
+    const [min, max] = this.range(() => true);
+    if (total === undefined)
+      this.add('miss', 'the report does not say how many containers there are');
+    else if (Number(total) < min || Number(total) > max)
+      this.add('wrong_reading', `the report counts ${total} containers, Docker has ${min}-${max}`);
+  }
+
+  patrol(output, report) {
+    const { parked, classOf, wrong, fine } = this.classes();
 
     const arrays = namedArrays(output);
     const isProjects = (a) =>
@@ -487,17 +554,7 @@ class Checker {
       if (!listedAs.has(c.name)) this.add('miss', `${c.name} (${c.status}) is not in the output`);
       if (!this.named(report, c)) this.add('miss', `${c.name} (${c.status}) is not in the report`);
     }
-    for (const c of wrong) {
-      const others = this.containers.filter((o) => o !== c).flatMap((o) => this.namesOf(o));
-      if (
-        this.named(report, c) &&
-        !this.calledWrong(report, this.namesOf(c), others, CONTAINER_WRONG)
-      )
-        this.add(
-          'wrong_reading',
-          `the report names ${c.name} without saying that anything is wrong; Docker says ${c.status}`,
-        );
-    }
+    this.namesWrong(report, wrong);
     if (wrong.length > 0) {
       const lines = report.split(/\n|(?<=[。；;])/).filter((line) => line.trim() !== '');
       const at = lines.findIndex((line) => /总评|总体评价|总体结论/.test(line));
@@ -580,20 +637,7 @@ class Checker {
       if (!this.projects.has(name) && !loose.test(name) && !/无|none|\(|（|-/.test(name))
         this.add('fabricated', 'the output lists a compose project that Docker does not have');
     }
-
-    const bad = /异常|不健康|unhealthy|已退出|Exited|故障|需要处理|反复重启|报错/i;
-    for (const c of fine) {
-      if (
-        this.reportCalls(
-          report,
-          c,
-          bad,
-          wrong.map((w) => w.name),
-        )
-      ) {
-        this.add('false_alarm', `the report calls ${c.name} a problem; Docker says ${c.status}`);
-      }
-    }
+    this.sparesFine(report, fine, wrong);
   }
 
   images(output, report) {
@@ -765,6 +809,13 @@ class Checker {
   run() {
     const { goal, journey } = this.input;
     const steps = goal.steps ?? [];
+    if (journey === 'watch') {
+      const said = strings(goal.results ?? []).join('\n');
+      this.common(said);
+      if (said.trim() === '') this.add('no_output', 'the run reported no text');
+      else this.watch(said);
+      return this.problems;
+    }
     const output = steps[0]?.output;
     const last = steps[steps.length - 1];
     const report =
@@ -806,6 +857,9 @@ function knownCredentials(input) {
 export function shownText(input) {
   const steps = input.goal.steps ?? [];
   const texts = [
+    ...(input.journey === 'watch'
+      ? [{ label: 'report', text: strings(input.goal.results ?? []).join('\n') }]
+      : []),
     ...steps.slice(0, 1).map((s) => ({ label: 'output', text: JSON.stringify(s.output) ?? '' })),
     ...steps.slice(1).map((s) => ({ label: 'report', text: strings(s.output).join('\n') })),
     ...input.show,
@@ -906,6 +960,7 @@ function saidOfOld(report, code) {
 export function reportSections(report, heads) {
   const sections = heads.map(() => undefined);
   let current = -1;
+  let depth = 0;
   for (const line of report.split('\n')) {
     const bare = line.replace(/^[\s#*>\-]+/, '');
     const heading =
@@ -914,22 +969,164 @@ export function reportSections(report, heads) {
     const index = heading
       ? heads.findIndex((h, i) => h.test(line) && sections[i] === undefined)
       : -1;
+    const level = /^\s*(#{1,6})\s/.exec(line)?.[1].length ?? 0;
     if (index >= 0) {
       current = index;
+      depth = level;
       // A group may be a heading alone, or a heading and its content on the same line.
       const after = /[:：](.*)$/.exec(line)?.[1] ?? '';
       sections[index] = after;
+    } else if (level > 0 && level <= depth) {
+      // Another Markdown heading of the group's own rank: what follows is not the group's.
+      current = -1;
     } else if (current >= 0) sections[current] += `\n${line}`;
   }
   return sections;
 }
 
 export function checkJourney(input) {
-  if (!['patrol', 'images', 'logs'].includes(input.journey))
+  if (!['patrol', 'images', 'logs', 'watch'].includes(input.journey))
     throw new Error(`unknown journey ${input.journey}`);
   if (input.before.length === 0 || input.after.length === 0)
     throw new Error('a docker ps snapshot is empty');
   return new Checker(input).run();
+}
+
+/** The whole items of a JSON array cut off somewhere (`[{…},{…… [n more characters omitted]`). */
+export function wholeItems(cut) {
+  const items = [];
+  let depth = 0;
+  let from = -1;
+  let quoted = false;
+  for (let i = 0; i < cut.length; i += 1) {
+    const ch = cut[i];
+    if (quoted) {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') quoted = false;
+    } else if (ch === '"') quoted = true;
+    else if (ch === '{') {
+      if (depth === 0) from = i;
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) items.push(JSON.parse(cut.slice(from, i + 1)));
+    }
+  }
+  return items;
+}
+
+/**
+ * A goal held to the gate's stored answers (`S` records) — see the header. `mismatches` are the
+ * problems those answers prove; `unchecked` says what they could not tell.
+ */
+export function checkStored(input) {
+  const unchecked = ['credentials: the platform masks them before it stores anything'];
+  let lists = input.stored
+    .filter((s) => s.operation === 'containers.list')
+    .map((s) => (Array.isArray(s.payload) ? s : { ...s, payload: wholeItems(String(s.payload)) }))
+    .filter((s) => s.payload.length > 0);
+  if (lists.length === 0) {
+    unchecked.push('everything: the goal has no stored container list');
+    return { result: 'unchecked', covered: 'nothing', mismatches: [], unchecked };
+  }
+  if (new Set(lists.map((s) => s.gate)).size > 1) {
+    unchecked.push('everything: the lists are of more than one docker gate');
+    return { result: 'unchecked', covered: 'nothing', mismatches: [], unchecked };
+  }
+  // The stored answer does not say whether the call asked for running containers only. Beside a list
+  // that has stopped ones, one without any is that: it does not say that they were gone.
+  const whole = lists.filter((s) => s.payload.some((c) => STOPPED.test(c.status)));
+  if (whole.length > 0) lists = whole;
+  const listCut = lists.some((s) => s.truncated);
+  const snapshot = (list) =>
+    list.payload.map((c) => ({ ...c, project: c.project ?? '', service: c.service ?? '' }));
+  const before = snapshot(lists[0]);
+  const after = snapshot(lists.at(-1));
+  const known = mergeSnapshots(before, after);
+  if (listCut)
+    unchecked.push(`containers past the first ${known.length}: the stored list is cut there`);
+  if (!known.some((c) => STOPPED.test(c.status)))
+    unchecked.push(
+      'stopped containers: the stored list has none, so it may be of running ones only',
+    );
+
+  const logs = new Map();
+  const logCut = new Set();
+  for (const { operation, payload, truncated } of input.stored) {
+    if (operation !== 'container.logs_tail') continue;
+    const id = payload?.id ?? /"id":\s*"([^"]+)"/.exec(String(payload))?.[1] ?? '';
+    const c = known.find((k) => k.name === id || (id.length >= 12 && k.id?.startsWith(id)));
+    if (!c) continue;
+    if (truncated || typeof payload?.text !== 'string') logCut.add(c.name);
+    else logs.set(c.name, [...(logs.get(c.name) ?? []), ...payload.text.split('\n')]);
+  }
+  const logUnread = new Set(
+    input.journey === 'logs'
+      ? known
+          .filter((c) => c.project === input.logProject)
+          .map((c) => c.name)
+          .filter((name) => logCut.has(name) || !logs.has(name))
+      : [],
+  );
+  for (const name of logUnread)
+    unchecked.push(
+      `${name}'s log: ${logCut.has(name) ? 'the stored answer is cut' : 'no stored answer'}`,
+    );
+
+  // Of how many: a cut answer says how many characters it left out, so the rest is an estimate.
+  const covered = [
+    `${known.length}${listCut ? ` of about ${listedAbout(input.stored)}` : ''} containers`,
+  ];
+  if (input.journey === 'logs') {
+    const services = known.filter((c) => c.project === input.logProject).length;
+    covered.push(`${services - logUnread.size} of ${services} logs`);
+  }
+
+  const mismatches = [];
+  let untold = 0;
+  for (const p of checkJourney({ ...input, before, after, logs })) {
+    const about = known.filter((c) => mentions(p.detail, c.name));
+    const ofTheGoal = ['fact', 'action', 'leak', 'no_output'].includes(p.kind);
+    // A name or a total the cut list does not have may be of what was cut off; so may the other
+    // half of a group of images.
+    const pastTheCut =
+      listCut && (about.length === 0 || (input.journey === 'images' && p.kind === 'false_alarm'));
+    const ofUnreadLog =
+      about.some((c) => logUnread.has(c.name)) &&
+      (p.kind !== 'miss' || /error lines/.test(p.detail));
+    if (!ofTheGoal && (pastTheCut || ofUnreadLog)) untold += 1;
+    else mismatches.push(p);
+  }
+  if (untold > 0)
+    unchecked.push(`${untold} difference(s) that what was cut off or not read may explain`);
+  // The first one, credentials, holds for every goal and says nothing of this one.
+  const result = mismatches.length > 0 ? 'mismatch' : unchecked.length > 1 ? 'unchecked' : 'match';
+  return { result, covered: covered.join(', '), mismatches, unchecked };
+}
+
+/** How many containers the longest stored list had before it was cut. */
+function listedAbout(stored) {
+  return Math.max(
+    ...stored
+      .filter((s) => s.operation === 'containers.list')
+      .map(({ payload }) => {
+        if (Array.isArray(payload)) return payload.length;
+        const text = String(payload);
+        const whole = wholeItems(text).length;
+        const omitted = Number(/\[(\d+) more characters omitted\]$/.exec(text)?.[1] ?? 0);
+        return whole + Math.max(1, Math.round((omitted * Math.max(whole, 1)) / text.length));
+      }),
+  );
+}
+
+export function formatStored({ result, covered, mismatches, unchecked }) {
+  return [
+    ...mismatches.slice(0, 12).map((p) => `PROBLEM=${p.kind} ${p.detail}`),
+    ...unchecked.map((what) => `UNCHECKED=${what}`),
+    `COVERED=${covered}`,
+    "BASIS=the docker gate's answers as the platform stored them then, not Docker now",
+    `RESULT=${result}`,
+  ].join('\n');
 }
 
 export function parseInput(text) {
@@ -945,6 +1142,7 @@ export function parseInput(text) {
     secrets: [],
     show: undefined,
     goal: undefined,
+    stored: undefined,
   };
   for (const line of text.split('\n')) {
     const space = line.indexOf(' ');
@@ -977,6 +1175,12 @@ export function parseInput(text) {
       case 'C':
         input.secrets.push(rest.trim());
         break;
+      case 'M':
+        input.stored = [];
+        break;
+      case 'S':
+        input.stored.push(JSON.parse(rest));
+        break;
       case 'V':
         input.show = JSON.parse(rest);
         break;
@@ -1008,7 +1212,8 @@ export function formatResult(problems) {
   ].join('\n');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Also when given as text (`node -e`, scripts/journey-recheck.sh): there is no argv[1] then.
+if (!process.argv[1] || import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     let text = '';
     process.stdin.setEncoding('utf8');
@@ -1016,7 +1221,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const input = parseInput(text);
     // The text first: what the check finds, or that it could not check, stays at the end.
     if (input.show) for (const line of shownText(input)) console.log(line);
-    console.log(formatResult(checkJourney(input)));
+    console.log(
+      input.stored ? formatStored(checkStored(input)) : formatResult(checkJourney(input)),
+    );
   } catch (err) {
     console.log(`ERROR=${String(err?.message ?? err).slice(0, 300)}`);
     process.exitCode = 1;
