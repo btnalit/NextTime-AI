@@ -42,13 +42,17 @@ import {
 type Message = ContextEvent['messages'][number];
 type Answer = Extract<SessionEntry, { type: 'message' }>;
 
-/** What a message is recognized by from one request to the next: pi hands out a copy each time. */
-function identityOf(message: Message): string {
-  return JSON.stringify([
-    message.role,
-    message.timestamp,
-    message.role === 'toolResult' ? message.toolCallId : undefined,
-  ]);
+/** What each message is recognized by from one request to the next: pi hands out a copy each time.
+ *  Messages queued in the same millisecond differ in nothing else, so equal ones are numbered. */
+function identitiesOf(messages: readonly Message[]): string[] {
+  const seen = new Map<string, number>();
+  return messages.map((message) => {
+    const { role, timestamp } = message;
+    const name = JSON.stringify([role, timestamp, role === 'toolResult' ? message.toolCallId : '']);
+    const nth = (seen.get(name) ?? 0) + 1;
+    seen.set(name, nth);
+    return `${name} ${nth}`;
+  });
 }
 
 function isAnswer(entry: SessionEntry): entry is Answer {
@@ -94,11 +98,11 @@ export function installLiveContext(pi: ExtensionAPI, options: LiveStateOptions):
   /** `messages` with every piece where it was first sent. A piece whose message is gone (pi
    *  compacted it away, or the person went back to before it) is gone with it. */
   function withPieces(messages: readonly Message[]): Message[] {
-    const last = new Map(messages.map((message, index) => [identityOf(message), index]));
-    return messages.flatMap((message, index) => {
-      const identity = identityOf(message);
-      return last.get(identity) === index ? [message, ...(sent.get(identity) ?? [])] : [message];
-    });
+    const identities = identitiesOf(messages);
+    return messages.flatMap((message, index) => [
+      message,
+      ...(sent.get(identities[index] ?? '') ?? []),
+    ]);
   }
 
   pi.on('context', async (event, ctx) => {
@@ -111,7 +115,7 @@ export function installLiveContext(pi: ExtensionAPI, options: LiveStateOptions):
     if (state.visibilityKey() === undefined) leaveOutReasoning(ctx, undefined, at);
     if (piece) {
       const message: Message = { role: 'custom', ...piece, timestamp: Date.now() };
-      const identity = identityOf(newest);
+      const identity = identitiesOf(event.messages).at(-1) ?? '';
       sent.set(identity, [...(sent.get(identity) ?? []), message]);
       messages.push(message);
     }

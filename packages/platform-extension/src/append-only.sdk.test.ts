@@ -617,6 +617,33 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
       expect(last()).toContain('fact-42');
     });
 
+    it('never breaks it for messages typed in the same millisecond, each with its own state after it', async () => {
+      await open([LOOK, { text: '1' }, { text: '2' }, { text: '3' }]);
+      let newest = 40;
+      onRead = () => {
+        newest += 1;
+        state = { ...facts(newest), visibilityKey: 'key-1' };
+      };
+      during = [
+        () => {
+          const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+          void session?.steer('typed one');
+          void session?.steer('typed two');
+          clock.mockRestore();
+        },
+      ];
+      await ask('first');
+      await ask('second');
+
+      const typed = entries().flatMap((entry) =>
+        entry.type === 'message' && entry.message.role === 'user' ? [entry.message.timestamp] : [],
+      );
+      expect(typed[1]).toBe(typed[2]);
+      expect(model.requests).toHaveLength(4);
+      expect(breaks()).toEqual([]);
+      expect(refusals()).toBe(0);
+    });
+
     it('breaks it once when pi is started again on the conversation: the context in full, and no refused call', async () => {
       await open([LOOK, { text: '1' }, { text: '2' }, LOOK, { text: '3' }, { text: '4' }]);
       expect(await ask('first')).toBe('1');
