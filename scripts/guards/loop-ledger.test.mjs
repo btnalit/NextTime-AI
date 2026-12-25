@@ -160,13 +160,13 @@ test('foundIn: the last thing in the item cell says the layer and the day; anyth
   const of = (item) => foundIn(parseLegacyTable(table(row(1189, '开放', 'P2', item)))[0]);
   assert.deepEqual(of('保存后不刷新（发现于 主机 2026-12-23）'), { layer: '主机', day: '2026-12-23' });
   assert.deepEqual(of('x（发现于 真实模型 2026-12-23）'), { layer: '真实模型', day: '2026-12-23' });
-  for (const item of ['x', 'x（发现于 主机）', 'x（发现于 上机 2026-12-23）', 'x（发现于 主机 2026-02-30）', 'x（发现于 主机 2026-12-23）之后又改', 'x（发现于 constructor 2026-12-23）']) {
+  for (const item of ['x', 'x（发现于 主机）', 'x（发现于 上机 2026-12-23）', 'x（发现于 主机 2026-02-30）', 'x（发现于 主机 2026-12-23）之后又改', 'x（发现于 staging 2026-12-24，真实模型）', 'x（发现于 constructor 2026-12-23）']) {
     assert.equal(of(item), undefined, item);
   }
 });
 
 test('lintLegacy: rows from foundRequiredFromId on say where they were found, and older ones say it right or not at all', () => {
-  const problems = (id, item, status = '开放') => lintLegacy(parseLegacyTable(table(row(id, status, 'P2', item))), LEGACY);
+  const problems = (id, item, status = '开放') => lintLegacy(parseLegacyTable(table(row(id, status, 'P2', item))), LEGACY, '2026-12-24');
   assert.deepEqual(problems(1188, 'x'), []);
   assert.match(problems(1189, 'x')[0], /^legacy 1189 .*（发现于 <评审 \/ CI \/ staging \/ 真实模型 \/ 主机 \/ 巡检 \/ 使用> YYYY-MM-DD）/);
   assert.equal(problems(1189, 'x', '已关闭（#1）').length, 1); // closed before the next record, and still said
@@ -174,6 +174,9 @@ test('lintLegacy: rows from foundRequiredFromId on say where they were found, an
   // A row filled in afterwards: a layer nobody counts is not a silent zero.
   assert.deepEqual(problems(1180, 'x（发现于 主机 2026-12-23）'), []);
   assert.match(problems(1180, 'x（发现于 上机 2026-12-23）')[0], /^legacy 1180 .*the item cell ends with/);
+  // A day still to come (a wrong year) would leave the row out of the count until then.
+  assert.match(problems(1189, 'x（发现于 评审 2026-12-25）')[0], /^legacy 1189 .*found on 2026-12-25, which is still to come/);
+  assert.match(problems(1180, 'x（发现于 主机 2027-12-23）')[0], /^legacy 1180 .*still to come/);
 });
 
 test('closedLegacyRows: every row of the history, under whatever heading', () => {

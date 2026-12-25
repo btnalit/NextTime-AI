@@ -168,8 +168,8 @@ export function foundIn(row) {
   return Object.hasOwn(FOUND_IN, layer ?? '') && isDay(day) ? { layer, day } : undefined;
 }
 
-/** Rule violations of one row: `[{ id, rule, message }]`. */
-function rowViolations(row, legacy) {
+/** Rule violations of one row: `[{ id, rule, message }]`; `today` is a UTC day. */
+function rowViolations(row, legacy, today) {
   const out = [];
   const add = (rule, message) => out.push({ id: row.id, rule, message });
   if (row.cells.length !== 5) {
@@ -189,14 +189,18 @@ function rowViolations(row, legacy) {
     add('tier', 'an open P3 says its tier: 「开放（阶段内处理…）」 or 「开放（挂起 YYYY-MM-DD：<理由>）」');
   }
   // Older rows need not say it; one that does says it in this form, or the patrol would not count it.
-  if ((row.id >= legacy.foundRequiredFromId || FOUND.test(row.cells[1])) && !foundIn(row)) {
+  const found = foundIn(row);
+  if ((row.id >= legacy.foundRequiredFromId || FOUND.test(row.cells[1])) && !found) {
     add('found', `the item cell ends with where and when it was found: 「（发现于 <${Object.keys(FOUND_IN).join(' / ')}> YYYY-MM-DD）」`);
+  } else if (found?.day > today) {
+    // Counted by its day, it would be in no window until then.
+    add('found', `found on ${found.day}, which is still to come (UTC)`);
   }
   return out;
 }
 
 /** Legacy-table problems as printable lines; `[]` means the table is clean. */
-export function lintLegacy(rows, legacy) {
+export function lintLegacy(rows, legacy, today = new Date().toISOString().slice(0, 10)) {
   if (rows.length === 0) return ['legacy table: no rows found (an empty sample is not a pass)'];
   const problems = [];
   const grandfathered = new Map(Object.entries(legacy.grandfathered ?? {}).map(([k, v]) => [Number(k), v]));
@@ -207,7 +211,7 @@ export function lintLegacy(rows, legacy) {
       problems.push(`legacy ${row.id} (line ${row.line}): ids ascend and are unique; this one follows ${previous}`);
     }
     previous = Math.max(previous, row.id);
-    for (const v of rowViolations(row, legacy)) {
+    for (const v of rowViolations(row, legacy, today)) {
       if (grandfathered.get(v.id) === v.rule) used.add(v.id);
       else problems.push(`legacy ${v.id} (line ${row.line}): ${v.message}`);
     }

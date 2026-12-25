@@ -743,7 +743,9 @@ function assessKept(input, items, add) {
 /**
  * Quality: the P1 and P2 findings of the last `goals.qualityDays` days that came up only after the
  * merge (FOUND_IN), so every check before it had let them through. Rows that do not say where they
- * were found are not counted, and while none does there is no number, which is not 0.
+ * were found are not counted. Only from `foundRequiredFromId` on does every row say it: the first
+ * day of those is where the count starts to be whole, and while there is none there is no number,
+ * which is not 0. An older row filled in afterwards counts, and moves neither.
  */
 function assessEscapes(input, add) {
   const days = input.cfg.goals.qualityDays;
@@ -751,8 +753,9 @@ function assessEscapes(input, add) {
     add('goal-quality', 'no-sample', '协调线程', `质量：读不到遗留表或 ${STATUS_HISTORY}，这次没算`);
     return;
   }
-  const found = [...input.legacy, ...input.legacyClosed].map((row) => ({ level: row.level, ...foundIn(row) })).filter((r) => r.layer);
-  if (found.length === 0) {
+  const found = [...input.legacy, ...input.legacyClosed].map((row) => ({ id: row.id, level: row.level, ...foundIn(row) })).filter((r) => r.layer);
+  const first = found.filter((r) => r.id >= input.cfg.legacy.foundRequiredFromId).map((r) => r.day).sort()[0];
+  if (first === undefined) {
     add('goal-quality', 'no-sample', '协调线程', '质量：遗留行还没有记发现于哪一层，合入之后才发现的有几条算不出');
     return;
   }
@@ -764,14 +767,13 @@ function assessEscapes(input, add) {
     .map((layer) => [layer, last.filter((r) => r.layer === layer).length])
     .filter(([, n]) => n > 0)
     .map(([layer, n]) => `${layer} ${n}`);
-  const first = found.map((r) => r.day).sort()[0];
   const since = Date.parse(`${first}T00:00:00Z`);
   const compared = since > now.from ? `；${first} 起才记发现于哪一层，这 ${days} 天没记满` : since > before.from ? `；前 ${days} 天没记满，不比` : `；前 ${days} 天 ${of(before).length} 条`;
   add(
     'goal-quality',
     'ok',
     '协调线程',
-    `质量：近 ${days} 天登记的遗留里，合入之后才发现的 P1、P2 有 ${last.length} 条${layers.length > 0 ? `（${layers.join('、')}）` : ''}${compared}`,
+    `质量：近 ${days} 天的遗留里，合入之后才发现的 P1、P2 有 ${last.length} 条${layers.length > 0 ? `（${layers.join('、')}）` : ''}${compared}`,
   );
 }
 

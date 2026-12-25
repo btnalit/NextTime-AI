@@ -100,7 +100,7 @@ function quiet(overrides = {}) {
     tags: [tag('v0.62.0'), tag('v0.63.0')],
     sizes: { 'docs/STATUS.md': 400 },
     legacy,
-    legacyClosed: rows('| 890 | x（发现于 主机 2026-10-01） | P2 | lane | 已关闭（#1） |'),
+    legacyClosed: rows('| 1189 | x（发现于 主机 2026-10-01） | P2 | lane | 已关闭（#1） |'),
     legacyWeekAgo: legacy,
     commits: commits(['feat(kernel): a', 'fix(web): b', 'fix(kernel): c', 'docs(status): d']),
     stage: SMALL_STAGE,
@@ -1264,28 +1264,31 @@ test('goal-done: exits met and input rows whose every task is merged, of all tha
 
 test('goal-quality: P1 and P2 found after the merge, by layer, beside the window before', () => {
   const found = (id, level, layer, day, status = '开放') => `| ${id} | x（发现于 ${layer} ${day}） | ${level} | lane | ${status} |`;
-  const history = rows(found(1180, 'P2', '主机', '2026-11-05', '已关闭（#1）'), found(1181, 'P1', '使用', '2026-11-20', '已关闭（#2）'), found(1182, 'P2', '主机', '2026-10-20', '已关闭（#3）'));
+  const history = rows(found(1190, 'P2', '主机', '2026-11-05', '已关闭（#1）'), found(1191, 'P1', '使用', '2026-11-20', '已关闭（#2）'), found(1189, 'P2', '主机', '2026-10-20', '已关闭（#3）'));
   const table = rows(
-    found(1190, 'P2', '主机', '2026-11-25'),
-    found(1191, 'P2', '评审', '2026-11-25'), // stopped before the merge
-    found(1192, 'P3', '主机', '2026-11-25'),
-    found(1193, 'P1', 'staging', '2026-11-26'),
+    found(1192, 'P2', '主机', '2026-11-25'),
+    found(1193, 'P2', '评审', '2026-11-25'), // stopped before the merge
+    found(1194, 'P3', '主机', '2026-11-25'),
+    found(1195, 'P1', 'staging', '2026-11-26'),
     row(1100, '开放', 'P2'), // from before the field
   );
   const line = (over) => find(assess(quiet({ legacy: table, legacyClosed: history, ...over })), 'goal-quality');
   assert.deepEqual([line().level, line().owner], ['ok', '协调线程']);
-  assert.equal(line().message, '质量：近 14 天登记的遗留里，合入之后才发现的 P1、P2 有 3 条（staging 1、主机 1、使用 1）；前 14 天 1 条');
+  assert.equal(line().message, '质量：近 14 天的遗留里，合入之后才发现的 P1、P2 有 3 条（staging 1、主机 1、使用 1）；前 14 天 1 条');
   // The field is younger than a window: the number is of a shorter time, and says so.
-  assert.match(line({ legacyClosed: rows(found(1180, 'P2', '主机', '2026-11-05')) }).message, /有 2 条（staging 1、主机 1）；前 14 天没记满，不比$/);
+  assert.match(line({ legacyClosed: rows(found(1190, 'P2', '主机', '2026-11-05')) }).message, /有 2 条（staging 1、主机 1）；前 14 天没记满，不比$/);
   assert.match(line({ legacyClosed: [] }).message, /；2026-11-25 起才记发现于哪一层，这 14 天没记满$/);
+  // An older row filled in afterwards counts, and does not make the days before the field look whole.
+  assert.match(line({ legacyClosed: rows(found(1180, 'P2', '主机', '2026-10-20'), found(1181, 'P2', '主机', '2026-11-20')) }).message, /有 3 条（staging 1、主机 2）；2026-11-25 起才记发现于哪一层，这 14 天没记满$/);
   // None escaped, on a table that says where its rows were found, is a real 0.
-  assert.match(line({ legacy: rows(found(1191, 'P2', '评审', '2026-11-25')), legacyClosed: [] }).message, /有 0 条；/);
+  assert.match(line({ legacy: rows(found(1193, 'P2', '评审', '2026-11-25')), legacyClosed: [] }).message, /有 0 条；/);
 });
 
 test('goal-quality: rows that do not say where they were found give no number', () => {
   const line = (over) => find(assess(quiet({ legacyClosed: [], ...over })), 'goal-quality');
   assert.equal(line().level, 'no-sample');
   assert.match(line().message, /遗留行还没有记发现于哪一层/);
+  assert.equal(line({ legacyClosed: rows('| 1180 | x（发现于 主机 2026-11-25） | P2 | lane | 已关闭（#1） |') }).level, 'no-sample'); // only one filled in
   assert.equal(line({ legacy: undefined }).level, 'no-sample');
   assert.equal(line({ legacyClosed: undefined }).level, 'no-sample');
   assert.match(line({ legacyClosed: undefined }).message, /读不到/);
