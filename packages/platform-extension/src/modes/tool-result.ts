@@ -37,10 +37,8 @@
  * many items there were or how many the model saw (legacy 967, design §1.2).
  */
 
-import { TOOL_RESULT_NOTE_SEPARATOR } from '@nexttime/shared';
+import { DEFAULT_GATE_TOOL_RESULT_MAX_CHARS, TOOL_RESULT_NOTE_SEPARATOR } from '@nexttime/shared';
 import { gateToolParameters } from '../tool-schema.js';
-
-const DEFAULT_GATE_TOOL_RESULT_MAX_CHARS = 16_000;
 
 /** Reads `NEXTTIME_GATE_TOOL_RESULT_MAX_CHARS` once, at module load (= once per mode's process
  *  start — this package's `NEXTTIME_*` env var convention, `index.ts`'s own `readRequiredEnv`
