@@ -409,5 +409,5 @@ export function DataTable<T>({
       </TableBody>
     </Table>
   );
-  return frame === 'card' ? <div className="table-frame">{tableElement}</div> : tableElement;
+  return <div className={frame === 'card' ? 'table-frame' : 'table-unframed'}>{tableElement}</div>;
 }

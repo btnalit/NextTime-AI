@@ -833,6 +833,12 @@ tr[aria-current="true"] .chip:not(.chip-unknown) {
   background: var(--surface-1);
 }
 
+/* Inside a card already: the pinned cells have a fill, which must not square off its corners. */
+.table-unframed {
+  overflow: hidden;
+  border-radius: 0 0 calc(var(--radius-l) - 1px) calc(var(--radius-l) - 1px);
+}
+
 /* A plain table that becomes cards on a narrow screen: they have outlines of their own. */
 @media (max-width: 768px) {
   .table-frame:has(> .table-scroll > .data-table-cards) {
