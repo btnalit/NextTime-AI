@@ -99,7 +99,8 @@ describe('buildModelsJson', () => {
         },
       },
     }).providers.p?.models[0];
-    expect(plain).toEqual({ id: 'plain' });
+    expect(plain).not.toHaveProperty('input');
+    expect(plain).not.toHaveProperty('inputLimits');
   });
 
   it('never leaks upstream_base_url, api_key_env, or auth into the output', async () => {

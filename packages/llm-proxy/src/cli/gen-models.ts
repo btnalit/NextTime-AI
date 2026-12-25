@@ -1,6 +1,7 @@
 import { ProviderCatalog } from '../catalog.js';
 import { loadProvidersFile } from '../config.js';
 import { buildModelsJsonFromCatalog, serializeModelsJson } from '../gen-models-json.js';
+import { ModelLimitsStore, modelLimitsFile } from '../model-limits.js';
 import { ProviderStore } from '../provider-store.js';
 
 /**
@@ -32,7 +33,8 @@ import { ProviderStore } from '../provider-store.js';
  * `/data/state/providers.json` — mounted into this same service definition, so `docker compose
  * run` sees it) and emits the *merged* catalog, exactly what the running proxy writes after an
  * admin mutation. Before this, `make gen-models` would have silently dropped every provider the
- * administrator added in the console. A missing store file is an empty store.
+ * administrator added in the console. A missing store file is an empty store. The models' limits
+ * (legacy 1193, `model-limits.json` next to it) are read the same way.
  */
 
 async function run(): Promise<void> {
@@ -43,7 +45,17 @@ async function run(): Promise<void> {
   const providersFileContents = await loadProvidersFile(providersFile);
   const store = new ProviderStore(storeFile);
   await store.load();
-  const catalog = new ProviderCatalog(providersFileContents.providers, store);
+  // stdout is the document; anything to say about the file goes to stderr.
+  const modelLimits = new ModelLimitsStore(modelLimitsFile(storeFile), (line) =>
+    console.error(line),
+  );
+  await modelLimits.load();
+  const catalog = new ProviderCatalog(
+    providersFileContents.providers,
+    store,
+    undefined,
+    modelLimits,
+  );
   const modelsJson = buildModelsJsonFromCatalog(catalog, { llmProxyPort });
 
   process.stdout.write(serializeModelsJson(modelsJson));

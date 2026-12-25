@@ -95,8 +95,12 @@ describe('ProviderCatalog', () => {
     const modelsJson = buildModelsJsonFromCatalog(catalog, { llmProxyPort: 8082 });
     expect(Object.keys(modelsJson.providers)).toEqual(['openai', 'acme']);
     expect(modelsJson.providers.acme?.baseUrl).toBe('http://llm-proxy:8082/acme');
-    expect(modelsJson.providers.acme?.models).toEqual([{ id: 'store-model', name: 'Store Model' }]);
-    expect(modelsJson.providers.openai?.models).toEqual([{ id: 'file-model' }]);
+    // The limits are the defaults: what pi took for every model before models.json had them.
+    const limits = { contextWindow: 128_000, maxTokens: 16_384, compactAtTokens: 111_616 };
+    expect(modelsJson.providers.acme?.models).toEqual([
+      { id: 'store-model', name: 'Store Model', ...limits },
+    ]);
+    expect(modelsJson.providers.openai?.models).toEqual([{ id: 'file-model', ...limits }]);
     expect(JSON.stringify(modelsJson)).not.toContain('STORE_KEY');
   });
 

@@ -17,7 +17,9 @@
 #     published Skills (`--skill`) — the last two from `/opt/nexttime/platform`, which
 #     worker-supervisor writes outside the workspace and mounts read-only (host-paths.ts);
 #   - pi's settings (`/opt/nexttime/pi-settings.json`, image content) and models.json (read-only
-#     mount), copied / linked into a fresh agent directory under `/tmp` at every start.
+#     mount), written / linked into a fresh agent directory under `/tmp` at every start. The settings
+#     are the image's plus where each model of models.json compacts a conversation (legacy 1193,
+#     the platform extension's `src/pi-settings.ts`).
 # Everything else is switched off (pi 1.1.0 `dist/cli/args.js`, `dist/core/resource-loader.js`):
 #   --no-context-files            AGENTS.md / CLAUDE.md from the agent dir, cwd and every parent.
 #   --no-extensions               extension discovery, settings/package extensions, and pi's
@@ -170,6 +172,7 @@ PI_SETTINGS_FILE="$ROOT/opt/nexttime/pi-settings.json"
 MODELS_JSON="$ROOT/opt/nexttime/models.json"
 DEFAULT_SYSTEM_PROMPT_FILE="$ROOT/opt/nexttime/default-system-prompt.md"
 EXTENSION_ENTRY="$ROOT/opt/nexttime/platform-extension/dist/index.js"
+WRITE_PI_SETTINGS="$ROOT/opt/nexttime/platform-extension/dist/write-pi-settings.js"
 
 # Admin mode (header): never on the image's default prompt, which is the entry agent's. Checked
 # before anything is written, so a container started without its prompt changes nothing.
@@ -202,7 +205,8 @@ mkdir -p "$SESSION_DIR" "$ROOT/workspace/.local"
 # and `NEXTTIME_PI_MODELS` whenever pi replaces its session (header).
 rm -rf "$AGENT_DIR"
 mkdir -p "$AGENT_DIR"
-cp "$PI_SETTINGS_FILE" "$AGENT_DIR/settings.json"
+"$NODE_BIN" --no-global-search-paths "$WRITE_PI_SETTINGS" \
+	"$PI_SETTINGS_FILE" "$MODELS_JSON" "$AGENT_DIR/settings.json"
 ln -s "$MODELS_JSON" "$AGENT_DIR/models.json"
 export PI_CODING_AGENT_DIR="$AGENT_DIR"
 export NEXTTIME_PI_SETTINGS="$PI_SETTINGS_FILE"

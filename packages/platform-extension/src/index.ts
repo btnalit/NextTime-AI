@@ -60,6 +60,24 @@ export function forwardCorrelationIdToLlmProxy(pi: ExtensionAPI, kernelClient: K
   });
 }
 
+/**
+ * Legacy 1193: one line in the container's log per compaction. A conversation is compacted between
+ * two model calls and nothing else says so there; one that keeps failing is only retried on the
+ * next call, with the whole conversation sent each time. pi's error text is left out: it may quote
+ * the provider's answer.
+ */
+export function logCompactions(pi: ExtensionAPI, mode: string): void {
+  const prefix = `nexttime-${mode} check=compaction`;
+  pi.on('session_compact', (event) => {
+    const before = event.compactionEntry.tokensBefore;
+    console.log(`${prefix} result=ok reason=${event.reason} tokens_before=${before}`);
+  });
+  pi.on('session_compact_failed', (event) => {
+    const result = event.aborted ? 'aborted' : 'fail';
+    console.error(`${prefix} result=${result} reason=${event.reason}`);
+  });
+}
+
 /** pi extension default export (docs/extensions.md "Quick Start"): `pi -e platform-extension`
  * calls this once per session with the live `ExtensionAPI`. */
 export default function platformExtension(pi: ExtensionAPI): void {
@@ -96,6 +114,7 @@ export default function platformExtension(pi: ExtensionAPI): void {
   const workspaceId = readRequiredEnv('WORKSPACE_ID');
   restorePiAgentDirOnSessionShutdown(pi);
   stopOnOtherModelAddress(pi);
+  logCompactions(pi, mode);
 
   if (mode === 'worker') {
     // S2.8's task-mode spawn spec (packages/worker-supervisor) injects TASK_ID/WORKER_RUN_ID

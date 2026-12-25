@@ -419,6 +419,7 @@ docker compose run --rm --no-deps -T kernel node dist/cli/compact-observations.j
 | `${NEXTTIME_DATA}/llm-proxy/providers.json` | `/data/state/providers.json`（rw） | 控制台写入的供应商（`provider-store.ts`，原子写：`.tmp` + rename） | llm-proxy（uid 10001） |
 | `${NEXTTIME_DATA}/llm-proxy/keys.json` | `/data/state/keys.json`（rw，mode 0600） | 控制台写入的供应商密钥（`key-store.ts`，S7-A，按 provider id）——**从不出现在响应 / 日志 / 审计里** | llm-proxy（uid 10001） |
 | `${NEXTTIME_DATA}/llm-proxy/tested-keys.json` | `/data/state/tested-keys.json`（rw，mode 0600） | 每个供应商最近一次测试用的是哪把密钥：那把密钥的 scrypt 摘要（每条一个随机盐）与那次测试的时间，不含密钥本身；随备份进档（见 `backup-restore.md`「归档现在含真实密钥」）（`tested-keys.ts`，遗留 202 / 203）。密钥换了（重启轮换 env / 密钥文件，或测试进行中改了控制台密钥），旧测试结果就不再显示，供应商显示「未测试」。文件缺失或损坏只记一条 warn，测试结果照旧显示，下次测试时重写 | llm-proxy（uid 10001） |
+| `${NEXTTIME_DATA}/llm-proxy/model-limits.json` | `/data/state/model-limits.json`（rw） | 每个供应商的模型上下文长度、单次最多输出、自动压缩线（`model-limits.ts`，遗留 1193）：管理员填写的和供应商返回的分开记，按上游地址记，地址变了就作废；不含密钥，随备份进档。文件缺失或损坏按空处理（全部回到默认值），记一行日志，不影响启动 | llm-proxy（uid 10001） |
 | `${NEXTTIME_DATA}/config/llm-providers.yaml` | `/data/config/llm-providers.yaml`（**ro**） | 操作员的基础配置，不变 | 操作员 |
 | `${NEXTTIME_DATA}/models/models.json` | `/data/models/models.json`（`models/` 目录 rw） | 合并目录（yaml + store，仅启用的），每次变更后原子重写 | llm-proxy 与 `make gen-models` |
 
@@ -430,6 +431,41 @@ docker compose run --rm --no-deps -T kernel node dist/cli/compact-observations.j
 合并规则按名字：store 条目**整体**覆盖同名 yaml 条目（页面来源列显示「覆盖 yaml override」）；yaml 条目永远
 视为启用，「停用」一个 yaml 供应商就是写一条 `enabled:false` 的覆盖；删除覆盖 = 恢复 yaml 条目；纯 yaml
 条目不能在页面删除（409 `provider_from_file`，改 yaml）。`admin` / `healthz` / `internal` 是保留名。
+
+**上下文长度与自动压缩（遗留 1193）**。每个模型有两个数，对话到多长压缩由它们和压缩线决定：
+
+| 量 | 取值顺序 | 默认值 |
+|---|---|---|
+| 上下文长度（含输出） | 管理员填写 → 供应商返回 → 默认 | 128,000 |
+| 单次最多输出 | 管理员填写 → 供应商返回（最多用到 32,768）→ 默认 | 16,384 |
+| 自动压缩线（按供应商设，表单「高级」里） | 管理员填写 → 默认 | 600,000 |
+
+实际压缩的位置 = 压缩线与「上下文长度 − 16,384」里较小的一个（上下文不到 65,536 的，预留按四分之一）。
+
+- **什么时候读**：「测试调用」、表单里获取模型列表、保存供应商或密钥之后还有模型没读到过时。每次是一个
+  `GET <Base URL>/v1/models`，用这个供应商自己的密钥发给它自己的上游，记一条平台审计
+  `platform.llm_provider_models_listed`；读不到或失败都不影响保存和测试，保存最多为它等 5 秒，晚到的结果照样记下。
+- **看在哪里**：列表的状态列显示「N 个上下文未知」；详情抽屉每个模型一行，写明数值、来源和到多少自动压缩。
+- **什么时候生效**：保存或读到新值后 llm-proxy 重写 `models.json`，之后启动的容器用新值，已经在跑的入口容器等下一次重建。
+  容器日志 `nexttime-selfcheck check=compaction_lines result=ok models=<N>` 是带压缩线的模型数；每压缩一次记一行
+  `nexttime-<模式> check=compaction result=ok|fail|aborted reason=<原因> tokens_before=<压缩前长度>`。
+- **从没有这项的版本升级上来**：不做任何事就和以前一样（都按 128,000）。在控制台对每个供应商点一次「测试调用」就读回来；
+  读不到的，在「编辑」里每个模型下方填写。上下文不到 64,000 的模型不适合作入口智能体，表单和详情会说明。
+- **长对话换到上下文更短的模型后一直答不出来**：压缩要把旧内容整个发给新模型，这次请求自己就超长。例如在 1,000,000 的模型上聊到
+  约 500,000，再换到 200,000 的。换回原来的模型就恢复，或者新开对话。长度主要来自工具结果的不受影响，摘要时每条只取前 2,000 个字符。
+- **压缩线不要填得太低**：最小能填 40,000，但摘要本身就可能有一万多，压完还在线上，会几乎每次调用都压缩。没有特别的理由就留空。
+- **回滚到没有这项的版本**：旧 llm-proxy 不读 `model-limits.json`，不用删；要重写的是 `models.json`，否则旧运行时镜像会照文件里的
+  真实长度走，对话会长到「上下文长度 − 16,384」才压缩。旧版本的栈起来之后，在检出目录里：
+
+  ```bash
+  set -a; . ./.env; set +a
+  f="$NEXTTIME_DATA/models/models.json"
+  docker compose run --rm --no-deps -T llm-proxy node dist/cli/gen-models.js </dev/null >"$f.tmp" && chmod 644 "$f.tmp" && mv "$f.tmp" "$f"
+  grep -c compactAtTokens "$f"   # 应为 0
+  ```
+
+  核对是 0 之后，再到运行层页点「现在重建」，把常驻智能体换到旧镜像。顺序不能反：容器用的是它启动那一刻的文件。这里不用
+  `make gen-models`：它先在本机构建 llm-proxy，会顶掉 `pull-images.sh` 验过签的那个镜像，还要出网。
 
 **一次性主机步骤**（新目录；否则页面每次写入 503 `store_unwritable`，或 models.json 重写失败并在列表里以
 `modelsJsonError` 显示）：

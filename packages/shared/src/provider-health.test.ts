@@ -13,7 +13,16 @@ const PROVIDER: ProviderHealthInput = {
   credentialPresent: true,
   credentialInvalid: false,
   upstreamBaseUrl: 'https://api.example.invalid',
-  models: [{ id: 'chat', displayName: null, cost: null, vision: false }],
+  models: [
+    {
+      id: 'chat',
+      displayName: null,
+      cost: null,
+      vision: false,
+      contextWindowTokens: null,
+      outputLimitTokens: null,
+    },
+  ],
   updatedAt: '2026-10-01T00:00:00.000Z',
 };
 
