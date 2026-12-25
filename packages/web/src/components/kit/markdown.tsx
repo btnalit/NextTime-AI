@@ -4,6 +4,7 @@ import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm';
 import { cn } from '../../lib/cn.js';
 import { useT } from '../../lib/i18n.js';
+import { cellForClipboard } from '../../lib/table-copy.js';
 import { CopyTextButton } from './copy-text-button.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table.js';
 
@@ -153,7 +154,7 @@ const cellsOf = (frame: HTMLElement) =>
   [...frame.querySelectorAll('tr')]
     .map((row) =>
       [...row.querySelectorAll('th, td')]
-        .map((cell) => (cell.textContent ?? '').replace(/\s+/g, ' ').trim())
+        .map((cell) => cellForClipboard(cell.textContent ?? ''))
         .join('\t'),
     )
     .join('\n');
@@ -309,6 +310,7 @@ const components: Components = {
 
 interface TreeNode {
   type: string;
+  tagName?: string;
   value?: string;
   properties?: Record<string, unknown>;
   children?: TreeNode[];
@@ -342,6 +344,15 @@ function refuseTooDeep() {
 
 const embeddedPlugins = [() => spellOutUnseen];
 
+/** In a chat only code is spelled out, since it is copied to be run: a bidi override in it makes
+ *  the screen read otherwise than what is copied. Prose keeps its joined emoji. */
+function spellOutUnseenInCode(node: TreeNode): void {
+  if (node.tagName === 'code') spellOutUnseen(node);
+  else for (const child of node.children ?? []) spellOutUnseenInCode(child);
+}
+
+const chatPlugins = [() => spellOutUnseenInCode];
+
 const embeddedComponents: Components = {
   ...components,
   h1: heading(1, true),
@@ -363,7 +374,7 @@ export function Markdown({ content, className, embedded = false, copyable = true
       <ReactMarkdown
         className={cn('markdown-body break-words', className)}
         remarkPlugins={[remarkGfm, refuseTooDeep]}
-        rehypePlugins={embedded ? embeddedPlugins : undefined}
+        rehypePlugins={embedded ? embeddedPlugins : chatPlugins}
         skipHtml={false}
         urlTransform={urlTransform}
         components={embedded ? embeddedComponents : components}

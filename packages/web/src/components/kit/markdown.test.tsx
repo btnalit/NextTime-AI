@@ -69,6 +69,31 @@ describe('kit/Markdown', () => {
     vi.unstubAllGlobals();
   });
 
+  it('copies what the screen shows: an unseen character in code is spelled out, in both', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const { container } = render(
+      <Markdown content={'```sh\nls \u202eab\u202c\n```\n\n👨\u200d💻'} />,
+    );
+    expect(container.querySelector('pre')?.textContent).toBe('ls \\u{202E}ab\\u{202C}\n');
+    expect(container.querySelector('p')?.textContent).toBe('👨\u200d💻');
+    fireEvent.click(screen.getByRole('button', { name: '复制代码' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('ls \\u{202E}ab\\u{202C}'));
+    vi.unstubAllGlobals();
+  });
+
+  it('a cell a spreadsheet would run goes to the clipboard as text', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const head = '| a | b | c | d |\n| --- | --- | --- | --- |';
+    render(<Markdown content={`${head}\n| =A1 | +SUM(A1) | -5% | --force |`} />);
+    fireEvent.click(screen.getByRole('button', { name: '复制表格' }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("a\tb\tc\td\n'=A1\t'+SUM(A1)\t-5%\t--force"),
+    );
+    vi.unstubAllGlobals();
+  });
+
   it('`copyable={false}` leaves the frames without a copy button', () => {
     render(<Markdown content={'```sh\nls\n```'} copyable={false} />);
     expect(screen.queryByRole('button')).toBeNull();
