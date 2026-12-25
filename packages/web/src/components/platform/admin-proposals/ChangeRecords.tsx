@@ -7,6 +7,7 @@ import type {
 } from '@nexttime/shared';
 import { PLATFORM_CHANGE_SEGMENT_STATUS_VALUES } from '@nexttime/shared';
 import { useMemo, useRef, useState } from 'react';
+import { useAnsweredFilter } from '../../../hooks/useAnsweredFilter.js';
 import {
   invalidateCapability,
   useCapability,
@@ -16,18 +17,18 @@ import type { CapabilityCaller } from '../../../lib/clients.js';
 import { describeError } from '../../../lib/errors.js';
 import { formatDateTime, formatRelative } from '../../../lib/format.js';
 import { type Translate, useT } from '../../../lib/i18n.js';
-import { hrefs } from '../../../lib/router.js';
+import { type NavigateOptions, hrefs } from '../../../lib/router.js';
 import { PLATFORM_CHANGE_SEGMENT_TONES, labelText } from '../../../lib/status-tone.js';
 import { Button } from '../../kit/button.js';
 import { Confirm } from '../../kit/confirm.js';
 import { EmptyState } from '../../kit/empty-state.js';
 import { ErrorBanner } from '../../kit/error-banner.js';
+import { FilterBar, FilterSelect } from '../../kit/filter-bar.js';
 import { KeyValue } from '../../kit/key-value.js';
 import { List, ListRow } from '../../kit/list-row.js';
 import { MasterDetail } from '../../kit/master-detail.js';
 import { Notice } from '../../kit/notice.js';
 import { RouteLink } from '../../kit/route-link.js';
-import { Select } from '../../kit/select.js';
 import { SkeletonRows } from '../../kit/skeleton.js';
 import { StatusChip } from '../../kit/status-chip.js';
 import { StillNeeded } from '../../kit/still-needed.js';
@@ -62,7 +63,7 @@ export function ChangeRecordsTab({
 }: {
   readonly http: CapabilityCaller;
   readonly itemId: string | undefined;
-  readonly onSelectItem: (id: string | null) => void;
+  readonly onSelectItem: (id: string | null, options?: NavigateOptions) => void;
 }) {
   const t = useT();
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -72,6 +73,26 @@ export function ChangeRecordsTab({
     filter === 'all' ? {} : { status: filter },
   );
   const rows = records.state.status === 'ready' ? records.state.data.items : [];
+
+  const answered = useAnsweredFilter(filter, records.state);
+
+  const filterBar = (
+    <FilterBar onReset={filter !== 'all' ? () => setFilter('all') : undefined}>
+      <FilterSelect
+        label={t('状态', 'Status')}
+        value={filter}
+        onChange={(value) => setFilter(value as StatusFilter)}
+        data-testid="platform-change-records-filter"
+      >
+        <option value="all">{t('全部', 'All')}</option>
+        {PLATFORM_CHANGE_SEGMENT_STATUS_VALUES.map((status) => (
+          <option key={status} value={status}>
+            {labelText(PLATFORM_CHANGE_SEGMENT_TONES[status], t)}
+          </option>
+        ))}
+      </FilterSelect>
+    </FilterBar>
+  );
 
   const list =
     records.state.status === 'loading' ? (
@@ -99,19 +120,6 @@ export function ChangeRecordsTab({
             </RouteLink>
           </span>
         </Notice>
-        <Select
-          aria-label={t('按状态筛选', 'Filter by status')}
-          value={filter}
-          onChange={(event) => setFilter(event.currentTarget.value as StatusFilter)}
-          data-testid="platform-change-records-filter"
-        >
-          <option value="all">{t('全部', 'All')}</option>
-          {PLATFORM_CHANGE_SEGMENT_STATUS_VALUES.map((status) => (
-            <option key={status} value={status}>
-              {labelText(PLATFORM_CHANGE_SEGMENT_TONES[status], t)}
-            </option>
-          ))}
-        </Select>
         {rows.length === 0 ? (
           <EmptyState
             title={
@@ -204,6 +212,13 @@ export function ChangeRecordsTab({
   return (
     <MasterDetail
       list={list}
+      filters={filterBar}
+      autoSelect={{
+        firstId: rows[0]?.id,
+        selectedId: itemId,
+        select: onSelectItem,
+        filter: { key: filter, answered },
+      }}
       detail={detail}
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}

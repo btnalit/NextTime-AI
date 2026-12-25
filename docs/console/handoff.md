@@ -4,23 +4,18 @@
 
 ## 6. 前后端交接约定
 
-维护者 2026-11-28（美西）定：控制台前端交给前端侧（另一个账户，向同一个仓库提 PR），核心侧只做核心功能与全局统筹；两边以 `docs/console/` 为同步基准。2026-12-03 起两边叫「车道」：核心侧是主线车道，前端侧是控制台车道，控制台车道还分担一部分遗留与周边，范围、认领、席位由谁担任与合并见 `docs/runbooks/dev-loop.md` §2.1，与本节不一致时以那里为准。两边之间的接口就是能力注册表（`packages/shared/src/capabilities.ts`）加契约快照（`docs/contracts/`），交接物是每个后端 PR 附的「控制台需求说明」。
+本节的「前端侧」是做控制台的作者（`docs/state/stage.json` 的车道 B），「核心侧」是其余车道的作者：做内核、共享包与运行时的，也包括改守卫、门脚本和自动测试的。两侧都用仓库所有者的账户提 PR，分的是改哪些文件，不是谁有什么权限；认领、并发、评审与合并对两侧一样，照 `docs/runbooks/dev-loop.md` §2.1、§3。（2026-11-28 到 2026-12-23 前端侧是另一个账户，那一套分工随那个账户停用删去。）两边之间的接口就是能力注册表（`packages/shared/src/capabilities.ts`）加契约快照（`docs/contracts/`），交接物是每个后端 PR 附的「控制台需求说明」。
 
 这一节定的是做法，其中登记表和「待前端适配」的写法现在就能用；6.7 列的几处仓库机制还没改，改之前以本节为准。
-
-> 2026-12-04 起控制台车道暂停（dev-loop §2.1「车道暂停」）：前端侧的分工暂由核心侧担任，6.1 里核心侧「不改 `packages/web`」暂不适用；6.8 的契约先行照旧，只是契约之后的控制台视图由同一侧做，不再登「待适配」等对方接。
 
 ### 6.1 分工
 
 | 范围 | 核心侧 | 前端侧 |
 | --- | --- | --- |
 | `packages/kernel`、`packages/shared`、其他服务包、迁移、契约快照、守卫与门脚本 | 负责 | 不改 |
-| `packages/web/src`、`packages/web/e2e`、截图基线 | 不改；紧急修复除外，改了要在登记表里说明 | 负责 |
+| `packages/web/src`、`packages/web/e2e`、截图基线 | 自己做的能力，控制台视图在同一个 PR 或紧接着的 PR 里做；其余不改 | 负责 |
 | `docs/console/` | 写需求和登记 | 写现状、适配结果、信息架构的变更 |
 | `docs/contracts/capability-matrix.yaml` | 新能力加行，控制台入口写「待前端适配」 | 适配时改成 `required`，填 e2e 状态 |
-| 评审 | 内核、凭证、pi、主机与 CI、文档席位：`pr-gate` 只认仓库所有者账户写的裁定行 | UX 席位（自己起全新上下文的评审代理）；在 PR 正文写出 `review-route` 的结果 |
-| 合并、发版、主机升级 | 合并线程按 `pr-gate` 合；发版和主机由核心侧与维护者负责 | 按 `pr-gate merge` 的 `RESULT ok` 合自己车道的 PR；不碰发版和主机 |
-| `docs/STATUS.md`、`docs/development-tasks.md`、`docs/status-history.md` | 只由合并线程写 | 不改，在 PR 正文写明要记什么 |
 
 ### 6.2 后端 PR 要附的「控制台需求说明」
 
@@ -112,3 +107,30 @@
 
 - **通道是单向的。** `channel: 'human'` 的能力只有人能调；`channel: 'handle'` 的能力人工通道也能调（`packages/kernel/src/application/gateway/authorize.ts`）。判断「后端有没有」，看能力的参数与结果够不够用，不看它的通道。
 - **权威在内核的东西，前端只做提示。** 文件类型、上限数值、表达式的解析与下几次运行时刻、某个对象当前能不能读，都以内核的回答为准，前端不自己再算一遍当结论。
+
+### 6.9 改控制台时，文档跟着改
+
+同一个 PR 里改：
+
+| 改了什么 | 跟着改 |
+| --- | --- |
+| 页面、路由、导航、定位器 | [inventory.md](inventory.md)（第 1、2 节） |
+| 关了或新登了 C-号 | [backlog.md](backlog.md) |
+| 重构批次的进展 | [refactor-plan-2026-11-28.md](refactor-plan-2026-11-28.md) 5.3 |
+| 搬了文件 | `docs/state/review-map.json` 里的路径、e2e 定位器基线、能力矩阵的控制台一栏 |
+| 截图有变化 | 基线只在 CI 上生成（`docs/runbooks/web-console.md`「UX 门槛基线」），下载下来提交；低于阈值的噪声不提交 |
+| e2e 定位器变少 | `scripts/guards/e2e-locators-baseline.json` 跟着降，ux 席位就够；要抬高只降不升的数，见 dev-loop §2.1 |
+
+`docs/STATUS.md`、`docs/development-tasks.md`、`docs/status-history.md` 由合并线程写，要记的写进 PR 正文「合入后由合并线程写入的状态」一节。
+
+### 6.10 栈上的 PR
+
+仓库只许 squash。下一层合入后，main 上多一个提交，它的树就是那个 PR 的 head；上一层的分支里还是原来的提交。
+所以：
+
+- **轮到它合的时候才推进**：`node scripts/stack-advance.mjs <分支>` 先空跑，看清楚再加 `--push`。
+  不要直接 `git merge origin/main`：两层都改过的文件会冲突，手解冲突就是裁定之后的改动。
+- **下层合入之前，不把 main 合进上层**。那样合并提交的第二个父提交不在 main 上，`pr-gate` 认为席位裁定失效。
+- **请评审之前，层与层要连好**：改了下层，就自下而上把下层合进每一层。评审之后，只做推进。
+- **合并顺序**：下层先合，上一层的 PR 会自动改成以 main 为 base，推进、等 CI 绿之后再合。和栈冲突的独立 PR 排在整个栈后面，
+  作者解决冲突后重新请席位。

@@ -1,5 +1,57 @@
 # Changelog
 
+## [0.77.0](https://github.com/btnalit/NextTime-AI/compare/v0.76.0...v0.77.0) (2026-12-25)
+
+
+### Features
+
+* **chat:** queue a person's Turns across their Chats instead of refusing the later ones ([#1910](https://github.com/btnalit/NextTime-AI/issues/1910)) ([9e8e7fd](https://github.com/btnalit/NextTime-AI/commit/9e8e7fd0aadf038da29da0f4cd0d58695c83fc8d))
+* **dev:** a verify skill, so cloud authors check their own change end to end ([#1916](https://github.com/btnalit/NextTime-AI/issues/1916)) ([175538f](https://github.com/btnalit/NextTime-AI/commit/175538fb19da83f49ad758eba55115634ac43d8a))
+* **dev:** a verify skill, so cloud authors check their own change end to end ([#1916](https://github.com/btnalit/NextTime-AI/issues/1916)) ([175538f](https://github.com/btnalit/NextTime-AI/commit/175538fb19da83f49ad758eba55115634ac43d8a))
+* **goal:** let a requester mark an achieved goal as not achieved after all, and stop it counting as a good precedent ([#1932](https://github.com/btnalit/NextTime-AI/issues/1932)) ([a2afbc7](https://github.com/btnalit/NextTime-AI/commit/a2afbc73c83cae7e48e3f02b645569babb0dc186))
+* **goals:** a plan names the text the goal hands its requester (A3-1) ([#1915](https://github.com/btnalit/NextTime-AI/issues/1915)) ([398d3e0](https://github.com/btnalit/NextTime-AI/commit/398d3e07be73bca860e6ae110c0be9a140d223a9))
+* **goals:** a plan names the text the goal hands its requester (A3-1) ([#1915](https://github.com/btnalit/NextTime-AI/issues/1915)) ([398d3e0](https://github.com/btnalit/NextTime-AI/commit/398d3e07be73bca860e6ae110c0be9a140d223a9))
+* **goals:** a refuted goal counts as not achieved in every statistic (RS3-2) ([#1940](https://github.com/btnalit/NextTime-AI/issues/1940)) ([6251747](https://github.com/btnalit/NextTime-AI/commit/6251747a8529fb1759dc2d57df5ecff45cdadc64))
+* **goals:** a refuted goal counts as not achieved in every statistic (RS3-2) ([#1940](https://github.com/btnalit/NextTime-AI/issues/1940)) ([6251747](https://github.com/btnalit/NextTime-AI/commit/6251747a8529fb1759dc2d57df5ecff45cdadc64))
+* **goals:** the requester may say an achieved goal was not (RS3-1) ([#1932](https://github.com/btnalit/NextTime-AI/issues/1932)) ([a2afbc7](https://github.com/btnalit/NextTime-AI/commit/a2afbc73c83cae7e48e3f02b645569babb0dc186))
+* **loop:** a CI failure that leaves its workflow green says where it goes ([#1923](https://github.com/btnalit/NextTime-AI/issues/1923)) ([6677431](https://github.com/btnalit/NextTime-AI/commit/667743135edfbb1ca329ef5524ed79616cba4c06))
+* **loop:** a CI failure that leaves its workflow green says where it goes (legacy 1188) ([#1923](https://github.com/btnalit/NextTime-AI/issues/1923)) ([6677431](https://github.com/btnalit/NextTime-AI/commit/667743135edfbb1ca329ef5524ed79616cba4c06))
+* **loop:** one command prints what a queue item asks its author to read (task-brief) ([#1912](https://github.com/btnalit/NextTime-AI/issues/1912)) ([e727d76](https://github.com/btnalit/NextTime-AI/commit/e727d76a388593af1c998f35f65615834296961c))
+* **loop:** one meaning of lane — the split by account is gone ([#1937](https://github.com/btnalit/NextTime-AI/issues/1937)) ([4a7d6c9](https://github.com/btnalit/NextTime-AI/commit/4a7d6c949edc2d64e36a1f6ab12a6f5c5a3b6a2b))
+* **loop:** one meaning of lane, and only the owner's verdicts count ([#1937](https://github.com/btnalit/NextTime-AI/issues/1937)) ([4a7d6c9](https://github.com/btnalit/NextTime-AI/commit/4a7d6c949edc2d64e36a1f6ab12a6f5c5a3b6a2b))
+* **loop:** the patrol reports one number each for speed, quality and completeness ([#1944](https://github.com/btnalit/NextTime-AI/issues/1944)) ([d705664](https://github.com/btnalit/NextTime-AI/commit/d7056645c7fd0c6d34e55d47a552edf953d169c0))
+* **loop:** where each journey is verified is checked data, and a ux verdict says what it was judged against ([#1929](https://github.com/btnalit/NextTime-AI/issues/1929)) ([d933334](https://github.com/btnalit/NextTime-AI/commit/d933334f54c12b70fd890b67596960a1d4b9a174))
+* **loop:** where each journey is verified is checked data, and a ux verdict says what it was judged against ([#1929](https://github.com/btnalit/NextTime-AI/issues/1929)) ([d933334](https://github.com/btnalit/NextTime-AI/commit/d933334f54c12b70fd890b67596960a1d4b9a174))
+* **models:** read each model's context window from its provider and compact at 600K ([#1927](https://github.com/btnalit/NextTime-AI/issues/1927)) ([07515ba](https://github.com/btnalit/NextTime-AI/commit/07515bafc689e4e24d91aed57f1de88cd5fe2443))
+* **models:** read each model's context window from its provider and compact at 600K ([#1927](https://github.com/btnalit/NextTime-AI/issues/1927)) ([07515ba](https://github.com/btnalit/NextTime-AI/commit/07515bafc689e4e24d91aed57f1de88cd5fe2443))
+* **web:** a chat reads as text, with the agent's work in one line and its tools folded away ([#1935](https://github.com/btnalit/NextTime-AI/issues/1935)) ([5392a2d](https://github.com/btnalit/NextTime-AI/commit/5392a2d24be252c4bfcc7505f0c70d5c3e666ab4))
+* **web:** a chat reads as text, with the agent's work in one line and its tools folded away ([#1935](https://github.com/btnalit/NextTime-AI/issues/1935)) ([5392a2d](https://github.com/btnalit/NextTime-AI/commit/5392a2d24be252c4bfcc7505f0c70d5c3e666ab4))
+* **web:** copy, quote and ask again under a chat's messages ([#1938](https://github.com/btnalit/NextTime-AI/issues/1938)) ([8008b14](https://github.com/btnalit/NextTime-AI/commit/8008b14e79b4113d015a99ed6162db9cd0d8c2dc))
+* **web:** copy, quote and ask again under a chat's messages ([#1938](https://github.com/btnalit/NextTime-AI/issues/1938)) ([8008b14](https://github.com/btnalit/NextTime-AI/commit/8008b14e79b4113d015a99ed6162db9cd0d8c2dc))
+* **web:** read, copy and download the long texts of a step's output ([#1918](https://github.com/btnalit/NextTime-AI/issues/1918)) ([570bf6c](https://github.com/btnalit/NextTime-AI/commit/570bf6c4b9c3b780a4c4a595c7df09f66f27b129))
+* **web:** rebuild the console shell — workspace switcher, foldable drawer, connection bar ([#1921](https://github.com/btnalit/NextTime-AI/issues/1921)) ([b59ca71](https://github.com/btnalit/NextTime-AI/commit/b59ca71b9805f682857736573c9c22baa8103be2))
+* **web:** rebuild the console shell — workspace switcher, foldable drawer, connection bar ([#1921](https://github.com/btnalit/NextTime-AI/issues/1921)) ([b59ca71](https://github.com/btnalit/NextTime-AI/commit/b59ca71b9805f682857736573c9c22baa8103be2))
+* **web:** the goal page opens with the text its plan names as the deliverable ([#1931](https://github.com/btnalit/NextTime-AI/issues/1931)) ([26b1fdd](https://github.com/btnalit/NextTime-AI/commit/26b1fdd446fcf6a747488cebcaed719049242a4c))
+* **web:** the goal page opens with the text its plan names as the deliverable ([#1931](https://github.com/btnalit/NextTime-AI/issues/1931)) ([26b1fdd](https://github.com/btnalit/NextTime-AI/commit/26b1fdd446fcf6a747488cebcaed719049242a4c))
+
+
+### Bug Fixes
+
+* **chat:** a waiting message is checked against the call that sent it, and a Turn begins after the one before it ends ([#1925](https://github.com/btnalit/NextTime-AI/issues/1925)) ([ad67dcf](https://github.com/btnalit/NextTime-AI/commit/ad67dcfbfb8dfda644685d6349f85b78818c55b3))
+* **chat:** a waiting message is checked against the call that sent it, and a Turn begins after the one before it ends ([#1925](https://github.com/btnalit/NextTime-AI/issues/1925)) ([ad67dcf](https://github.com/btnalit/NextTime-AI/commit/ad67dcfbfb8dfda644685d6349f85b78818c55b3))
+* **loop:** a merged slice of a queue item does not finish the item (legacy 1208) ([#1930](https://github.com/btnalit/NextTime-AI/issues/1930)) ([3f6c5b8](https://github.com/btnalit/NextTime-AI/commit/3f6c5b85361e38293dfddbf8734072c00e6ef1ff))
+* **loop:** a merged slice of a queue item is not the whole item ([#1930](https://github.com/btnalit/NextTime-AI/issues/1930)) ([3f6c5b8](https://github.com/btnalit/NextTime-AI/commit/3f6c5b85361e38293dfddbf8734072c00e6ef1ff))
+* **loop:** a verdict line nobody can read holds the merge, and the journeys table guards its own gaps ([#1934](https://github.com/btnalit/NextTime-AI/issues/1934)) ([8a26260](https://github.com/btnalit/NextTime-AI/commit/8a26260b4109c81858f5aa5cabcd1b472c497efa))
+* **loop:** a verdict line nobody can read holds the merge, and the journeys table guards its own gaps (legacy 1211) ([#1934](https://github.com/btnalit/NextTime-AI/issues/1934)) ([8a26260](https://github.com/btnalit/NextTime-AI/commit/8a26260b4109c81858f5aa5cabcd1b472c497efa))
+* **loop:** the gate reads a merge's whole file list when GitHub cuts it ([#1926](https://github.com/btnalit/NextTime-AI/issues/1926)) ([03f1857](https://github.com/btnalit/NextTime-AI/commit/03f18574941a6582863df43641b9859412654dd1))
+* **loop:** the gate reads a merge's whole file list when GitHub cuts it (legacy 1203) ([#1926](https://github.com/btnalit/NextTime-AI/issues/1926)) ([03f1857](https://github.com/btnalit/NextTime-AI/commit/03f18574941a6582863df43641b9859412654dd1))
+* **platform-extension:** interactive mode never changes what was sent either (legacy 1194) ([#1941](https://github.com/btnalit/NextTime-AI/issues/1941)) ([160255f](https://github.com/btnalit/NextTime-AI/commit/160255f692ea707691498f85d2da5d0d7a679667))
+* **platform-extension:** interactive mode never changes what was sent either (legacy 1194) ([#1941](https://github.com/btnalit/NextTime-AI/issues/1941)) ([160255f](https://github.com/btnalit/NextTime-AI/commit/160255f692ea707691498f85d2da5d0d7a679667))
+* **platform-extension:** never change what was already sent to the model (legacy 1191, 1195) ([#1920](https://github.com/btnalit/NextTime-AI/issues/1920)) ([1a87b07](https://github.com/btnalit/NextTime-AI/commit/1a87b07fae22a9a65610c24e3389273687eccf99))
+* **runtime:** a conversation goes on with a model of a much shorter context window ([#1933](https://github.com/btnalit/NextTime-AI/issues/1933)) ([c151cb6](https://github.com/btnalit/NextTime-AI/commit/c151cb648c41492f4e76f84a503b59fd927e6f2c))
+* **runtime:** a conversation goes on with a model of a much shorter context window (legacy 1207) ([#1933](https://github.com/btnalit/NextTime-AI/issues/1933)) ([c151cb6](https://github.com/btnalit/NextTime-AI/commit/c151cb648c41492f4e76f84a503b59fd927e6f2c))
+* **runtime:** only ever add to a conversation already sent to the model (legacy 1191, 1195) ([#1920](https://github.com/btnalit/NextTime-AI/issues/1920)) ([1a87b07](https://github.com/btnalit/NextTime-AI/commit/1a87b07fae22a9a65610c24e3389273687eccf99))
+
 ## [0.76.0](https://github.com/btnalit/NextTime-AI/compare/v0.75.0...v0.76.0) (2026-12-24)
 
 

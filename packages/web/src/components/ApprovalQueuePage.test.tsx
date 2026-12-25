@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminProposalCountProvider } from '../hooks/useAdminProposalCount.js';
 import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../lib/clients.js';
@@ -218,7 +219,10 @@ describe('ApprovalQueuePage state machine', () => {
     await waitFor(() => expect(screen.queryByTestId('approval-row')).toBeNull());
     expect(screen.getByTestId('approvals-empty')).toBeTruthy();
 
+    onSelect.mockClear();
     fireEvent.click(screen.getByRole('tab', { name: /历史/ }));
+    // The request open beside 待处理 goes with its list, without a step in the history.
+    expect(onSelect).toHaveBeenCalledWith(null, { replace: true });
     const historyRow = await screen.findByTestId('approval-history-row');
     expect(within(historyRow).getByTestId('approval-row-status').getAttribute('data-status')).toBe(
       'approved',
@@ -326,7 +330,87 @@ describe('ApprovalQueuePage after a WS reconnect (R-63)', () => {
   });
 });
 
+describe('待处理: the request that opened by itself', () => {
+  it('stays when a push takes it off the list, and when a newer one comes to the top', async () => {
+    const first = row({ id: 'ar-1', requestedAt: '2026-09-03T00:02:00.000Z' });
+    const second = row({ id: 'ar-2', requestedAt: '2026-09-03T00:01:00.000Z' });
+    const newest = row({ id: 'ar-3', requestedAt: '2026-09-03T00:03:00.000Z' });
+    const http = scriptedHttp(
+      [() => Promise.resolve([first, second]), () => Promise.resolve([newest, second])],
+      { get_action: () => Promise.resolve({ ...first, status: 'approved' }) },
+    );
+    const pushes = pushSourceWithUpdated();
+    const onSelect = vi.fn();
+    function Page() {
+      const [selectedId, setSelectedId] = useState<string | undefined>();
+      return (
+        <ApprovalQueuePage
+          http={http}
+          pushes={pushes}
+          selectedId={selectedId}
+          onSelect={(id, options) => {
+            onSelect(id, options);
+            setSelectedId(id ?? undefined);
+          }}
+        />
+      );
+    }
+    render(<Page />);
+    const opened = () =>
+      screen.getByTestId('approval-detail').getAttribute('data-action-request-id');
+    await waitFor(() => expect(opened()).toBe('ar-1'));
+
+    // Someone else decided it: the next request must not take its place under the reader's hand.
+    act(() => pushes.emitUpdated({ id: 'ar-1', status: 'approved' }));
+    await waitFor(() => expect(screen.getAllByTestId('approval-row')).toHaveLength(1));
+    act(() => pushes.resync());
+    await waitFor(() => expect(screen.getAllByTestId('approval-row')).toHaveLength(2));
+    expect(opened()).toBe('ar-1');
+    expect(onSelect.mock.calls).toEqual([['ar-1', { replace: true }]]);
+  });
+});
+
 describe('ApprovalHistoryTab (list_action_requests, S5.5 leftover 21)', () => {
+  it('历史: a new filter opens its own first row in place of the one that opened by itself', async () => {
+    const failed = row({ id: 'ar-1', status: 'failed' });
+    const rejected = row({ id: 'ar-2', status: 'rejected' });
+    let answer = () => {};
+    const http = scriptedHttp([() => Promise.resolve([])], {
+      list_action_requests: (params: unknown) =>
+        (params as { status?: string }).status === 'rejected'
+          ? new Promise((resolve) => {
+              answer = () => resolve({ items: [rejected] });
+            })
+          : Promise.resolve({ items: [failed, rejected] }),
+    });
+    const onSelect = vi.fn();
+    function Page() {
+      const [selectedId, setSelectedId] = useState<string | undefined>();
+      return (
+        <ApprovalQueuePage
+          http={http}
+          pushes={SILENT_PUSH_SOURCE}
+          selectedId={selectedId}
+          onSelect={(id, options) => {
+            onSelect(id, options);
+            setSelectedId(id ?? undefined);
+          }}
+        />
+      );
+    }
+    render(<Page />);
+    fireEvent.click(await screen.findByRole('tab', { name: /历史/ }));
+    await waitFor(() => expect(onSelect.mock.calls).toEqual([['ar-1', { replace: true }]]));
+
+    fireEvent.change(screen.getByLabelText(/状态/), { target: { value: 'rejected' } });
+    // Nothing moves on the rows of the filter before, still on screen as the new ones are read.
+    await waitFor(() => expect(screen.queryByTestId('approval-history-row')).toBeNull());
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    act(() => answer());
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith('ar-2', { replace: true }));
+    expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
   it('loads on first switch to History, shows rows, and re-fetches with the selected status on filter change', async () => {
     const calls: Array<Record<string, unknown> | undefined> = [];
     const http = scriptedHttp([() => Promise.resolve([])], {

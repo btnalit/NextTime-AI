@@ -1,5 +1,5 @@
 import type { PlatformAuditRecordWire, UserWire } from '@nexttime/shared';
-import { type FormEvent, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import {
   ACTING_THROUGH_OPTIONS,
@@ -28,11 +28,12 @@ import { AuditPayloadNotes } from '../audit/AuditPayloadNotes.js';
 import { AuditRefusedChip } from '../audit/AuditRefusedChip.js';
 import { AuditUnchangedChip } from '../audit/AuditUnchangedChip.js';
 import { Combobox } from '../kit/combobox.js';
+import { FilterBar, FilterCheckbox, FilterField, FilterSelect } from '../kit/filter-bar.js';
 import { PageHeader } from '../kit/page-header.js';
 import { Button } from '../ui/Button.js';
 import { EmptyState } from '../ui/EmptyState.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
-import { Field, Input, Select } from '../ui/Field.js';
+import { Input } from '../ui/Field.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 
 export interface PlatformAuditPageProps {
@@ -127,8 +128,7 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
     actorOptions.push({ value: actorUserIdInput, label: actorUserIdInput });
   }
 
-  function handleFilterSubmit(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
+  function applyFilters(): void {
     const next: { action?: string; actorUserId?: string; actingThrough?: string } = {};
     if (actionInput.trim()) next.action = actionInput.trim();
     if (actorUserIdInput.trim()) next.actorUserId = actorUserIdInput.trim();
@@ -152,17 +152,31 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
         )}
       />
 
-      <form
-        className="inline-form row-wrap"
-        onSubmit={handleFilterSubmit}
-        data-testid="platform-audit-filter-form"
+      <FilterBar
+        testId="platform-audit-filter-form"
+        onSubmit={applyFilters}
+        onReset={
+          actionInput !== '' ||
+          actorUserIdInput !== '' ||
+          actingThroughInput !== '' ||
+          Object.keys(applied).length > 0
+            ? () => {
+                setActionInput('');
+                setActorUserIdInput('');
+                setActorQuery('');
+                setActingThroughInput('');
+                setApplied({});
+              }
+            : undefined
+        }
       >
-        <Field id="platform-audit-action" label={t('动作', 'Action')}>
+        <FilterField id="platform-audit-action" label={t('动作', 'Action')}>
           <Input
             id="platform-audit-action"
             value={actionInput}
             onChange={(event) => setActionInput(event.target.value)}
             list="platform-audit-action-options"
+            placeholder={t('整个动作名', 'The whole action name')}
             mono
           />
           <datalist id="platform-audit-action-options" data-testid="platform-audit-action-options">
@@ -170,20 +184,9 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
               <option key={name} value={name} />
             ))}
           </datalist>
-        </Field>
-        {usersUnavailable ? (
-          <Field
-            id="platform-audit-actor"
-            label={t('操作者', 'Actor')}
-            hint={
-              usersRefused
-                ? t(
-                    '无权读取用户目录，请粘贴用户 ID。',
-                    'The user directory is not readable — paste a user id.',
-                  )
-                : undefined
-            }
-          >
+        </FilterField>
+        <FilterField id="platform-audit-actor" label={t('操作者', 'Actor')}>
+          {usersUnavailable ? (
             <Input
               id="platform-audit-actor"
               value={actorUserIdInput}
@@ -192,29 +195,9 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
               mono
               data-testid="platform-audit-actor-input"
             />
-            {usersRefused || users.state.status !== 'error' ? null : (
-              <ErrorBanner
-                error={users.state.error}
-                title={t('无法读取用户目录', 'Could not load the user directory')}
-                onRetry={() => void users.reload()}
-                testId="platform-audit-users-error"
-              />
-            )}
-          </Field>
-        ) : (
-          <Field
-            id="platform-audit-actor"
-            label={t('操作者', 'Actor')}
-            hint={
-              searching && userRows !== undefined && userRows.length === 0 ? (
-                <span data-testid="platform-audit-actor-empty">
-                  {t('没有匹配的用户', 'No matching users')}
-                </span>
-              ) : undefined
-            }
-          >
-            {/* Legacy 153 ①: one searchable field — typing re-asks `list_users{query}`; empty
-             *  (or ×) is 任意. It used to be a search box plus a `<select>`. */}
+          ) : (
+            // Legacy 153 ①: one searchable field — typing re-asks `list_users{query}`; empty
+            // (or ×) is 任意. It used to be a search box plus a `<select>`.
             <Combobox
               id="platform-audit-actor"
               options={actorOptions}
@@ -224,7 +207,7 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
               onInputValueChange={setActorQuery}
               onBlur={() => setActorQuery('')}
               loading={users.state.status === 'loading'}
-              placeholder={t('任意；输入登录名或名称搜索', 'Any — type a login or name to search')}
+              placeholder={t('任意，可搜登录名或名称', 'Any, or search by login or name')}
               emptyText={
                 searching
                   ? t('没有匹配的用户。', 'No matching users.')
@@ -232,47 +215,55 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
               }
               testId="platform-audit-actor-select"
             />
-            {users.state.status === 'error' && searching ? (
-              <ErrorBanner
-                error={users.state.error}
-                title={t('无法搜索用户', 'Could not search users')}
-                onRetry={() => void users.reload()}
-                testId="platform-audit-actor-search-error"
-              />
-            ) : null}
-          </Field>
-        )}
-        {/* The button never wraps away from the last field: alone on a line it had an empty label
-         *  row above it (UX on #1891). */}
-        <div className="inline-form-end">
-          <Field id="platform-audit-acting-through" label={t('经由', 'Through')}>
-            <Select
-              id="platform-audit-acting-through"
-              value={actingThroughInput}
-              onChange={(event) => setActingThroughInput(event.target.value)}
-            >
-              <option value="">{t('任意', 'Any')}</option>
-              {ACTING_THROUGH_OPTIONS.map((value) => (
-                <option key={value} value={value}>
-                  {actingThroughLabel(value, t)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Button type="submit" variant="secondary">
-            {t('应用', 'Apply')}
-          </Button>
-        </div>
-        <label className="checkbox" data-testid="platform-audit-show-reads-toggle">
-          <input
-            type="checkbox"
-            ref={showReadsToggle}
-            checked={showReads}
-            onChange={(event) => setShowReads(event.target.checked)}
-          />
-          {t('显示读操作', 'Show reads')}
-        </label>
-      </form>
+          )}
+        </FilterField>
+        <FilterSelect
+          id="platform-audit-acting-through"
+          label={t('经由', 'Through')}
+          value={actingThroughInput}
+          onChange={setActingThroughInput}
+        >
+          <option value="">{t('任意', 'Any')}</option>
+          {ACTING_THROUGH_OPTIONS.map((value) => (
+            <option key={value} value={value}>
+              {actingThroughLabel(value, t)}
+            </option>
+          ))}
+        </FilterSelect>
+        <Button type="submit" variant="secondary">
+          {t('应用', 'Apply')}
+        </Button>
+        <FilterCheckbox
+          label={t('显示读操作', 'Show reads')}
+          checked={showReads}
+          onChange={setShowReads}
+          inputRef={showReadsToggle}
+          data-testid="platform-audit-show-reads-toggle"
+        />
+      </FilterBar>
+      {usersRefused ? (
+        <p className="field-hint">
+          {t(
+            '无权读取用户目录，请粘贴用户 ID。',
+            'The user directory is not readable — paste a user id.',
+          )}
+        </p>
+      ) : users.state.status === 'error' ? (
+        <ErrorBanner
+          error={users.state.error}
+          title={
+            searching
+              ? t('无法搜索用户', 'Could not search users')
+              : t('无法读取用户目录', 'Could not load the user directory')
+          }
+          onRetry={() => void users.reload()}
+          testId={searching ? 'platform-audit-actor-search-error' : 'platform-audit-users-error'}
+        />
+      ) : searching && userRows !== undefined && userRows.length === 0 ? (
+        <p className="field-hint" data-testid="platform-audit-actor-empty">
+          {t('没有匹配的用户', 'No matching users')}
+        </p>
+      ) : null}
       {applied.actingThrough ? (
         <p className="text-3 text-small" data-testid="platform-audit-acting-through-note">
           {actingThroughFilterNote(applied.actingThrough, t)}

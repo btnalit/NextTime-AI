@@ -473,8 +473,15 @@ export const hrefs = {
   platformResidue: () => '#/platform/residue',
 } as const;
 
-export function navigate(href: string): void {
-  window.location.hash = href;
+export interface NavigateOptions {
+  /** Takes the current entry's place in the history, for a move nobody asked for (a list that opens
+   *  on its first row): going back leaves the page instead of undoing it. */
+  readonly replace?: boolean;
+}
+
+export function navigate(href: string, { replace = false }: NavigateOptions = {}): void {
+  if (replace) window.location.replace(href);
+  else window.location.hash = href;
 }
 
 /** The purpose `hrefs.platformWorkspacesCreate` asks 新建工作区 to open on, else `null`. */

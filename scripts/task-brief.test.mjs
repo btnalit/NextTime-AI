@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseLegacyTable } from './guards/loop-ledger.mjs';
 import { lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
-import { brief, closestIds, designRows, requestEntry } from './task-brief.mjs';
+import { brief, closestIds, designRows, requestEntry, outsideQueue } from './task-brief.mjs';
 
 const STAGE = {
   schema: 1,
@@ -186,9 +186,9 @@ test('a console request: its table rows and its own section, cut when it is long
 test('with GitHub: who claims it, and what merged that the stage does not record yet', () => {
   const merged = [{ number: 1902, title: 'feat(web): colours', body: null, merged_at: '2026-12-23T10:00:00Z' }];
   const open = [{ number: 1950, title: 'feat(goal): refute (RS3)', body: null }];
-  const lines = of('RS3', { github: { open, merged, claims: ['#1950 [主线车道] x — feat(goal): refute (RS3)'] } });
+  const lines = of('RS3', { github: { open, merged, claims: ['#1950 x — feat(goal): refute (RS3)'] } });
   assert.equal(under(lines, '要等的')[1], '- console-7a（车道 B）：已合入（#1902）');
-  assert.deepEqual(under(lines, '现在谁认领着'), ['- #1950 [主线车道] x — feat(goal): refute (RS3)']);
+  assert.deepEqual(under(lines, '现在谁认领着'), ['- #1950 x — feat(goal): refute (RS3)']);
   hasNot(lines, /没查 GitHub/);
   assert.deepEqual(under(of('RS3', { github: { open: [], merged: [], claims: [] } }), '现在谁认领着'), ['- 没有开放的 PR 认领它']);
   hasNot(of('RS3'), /认领着/);
@@ -201,7 +201,7 @@ test('every brief ends with the same three things to read', () => {
   for (const { id } of queueItems(STAGE)) {
     const last = of(id).slice(-3);
     assert.match(last[0], /docs\/STATUS\.md §3/);
-    assert.match(last[1], /dev-loop\.md §2\.2.*§3/);
+    assert.match(last[1], /dev-loop\.md §2\.1.*§2\.2.*§3/);
     assert.match(last[2], /CLAUDE\.md/);
   }
 });
@@ -210,6 +210,19 @@ test('an id in no queue has no brief; the closest ids are named', () => {
   assert.equal(of('RS4'), undefined);
   assert.deepEqual(closestIds('console-8', ['RS3', 'console-7a', 'console-8a', 'console-8b', '遗留 1188'], 3), ['console-8a', 'console-8b', 'console-7a']);
   assert.deepEqual(closestIds('rs4', ['GO19-0', 'RS3', 'RS2'], 2), ['RS3', 'RS2']); // in any case, ties in queue order
+});
+
+test('a legacy row or a console request in no queue prints what is written of it and what to read', () => {
+  const legacy = [{ id: 1201, line: 390, cells: ['1201', '没有测试钉住它', 'P3'] }];
+  const backendRequests = '## 7.5 C-005 附件\n\n正文\n';
+  const outside = (id) => outsideQueue({ id, legacy, backendRequests });
+  const row = outside('遗留 1201');
+  assert.match(row[0], /^遗留 1201 不在 .*是队列以外的工作$/);
+  assert.ok(row.includes('| 1201 | 没有测试钉住它 | P3 |'));
+  assert.ok(row.some((line) => line.includes('node scripts/claims.mjs 1201')));
+  assert.ok(row.some((line) => /dev-loop\.md §2\.1.*§2\.2.*§3/.test(line)));
+  assert.ok(outside('C-005').includes('## 7.5 C-005 附件'));
+  for (const id of ['遗留 9999', 'C-099', 'RS4']) assert.equal(outside(id), undefined, id);
 });
 
 /** Runs the command with a `gh` first on the PATH that leaves a mark and fails. */

@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   budgetRaises,
+  closedLegacyRows,
   compareVersions,
+  foundIn,
   hostConfigNames,
   hostStepTag,
   isReleaseBlocker,
@@ -26,7 +28,7 @@ import {
   splitRow,
 } from './loop-ledger.mjs';
 
-const LEGACY = { tierRequiredFromId: 821, inStageWipCap: 20, weeklyNewP3Soft: 10, parkedExpiryDays: 30, grandfathered: {} };
+const LEGACY = { tierRequiredFromId: 821, foundRequiredFromId: 1189, inStageWipCap: 20, weeklyNewP3Soft: 10, parkedExpiryDays: 30, grandfathered: {} };
 
 const table = (...rows) =>
   ['## 3. 当前波次', '| 1 | not in the table | P3 | x | 开放 |', '## 4. 遗留清单', '', '| # | 项 | 级别 | 归属 | 状态 |', '|---|---|---|---|---|', ...rows, '', '## 5. 更新规则', '| 9 | after the table | P3 | x | 开放 |'].join('\n');
@@ -154,6 +156,34 @@ test('lintLegacy: the tier rule is for open P3 rows from tierRequiredFromId on',
   assert.deepEqual(lintLegacy(rows, LEGACY), []);
 });
 
+test('foundIn: the last thing in the item cell says the layer and the day; anything else says nothing', () => {
+  const of = (item) => foundIn(parseLegacyTable(table(row(1189, '开放', 'P2', item)))[0]);
+  assert.deepEqual(of('保存后不刷新（发现于 主机 2026-12-23）'), { layer: '主机', day: '2026-12-23' });
+  assert.deepEqual(of('x（发现于 真实模型 2026-12-23）'), { layer: '真实模型', day: '2026-12-23' });
+  for (const item of ['x', 'x（发现于 主机）', 'x（发现于 上机 2026-12-23）', 'x（发现于 主机 2026-02-30）', 'x（发现于 主机 2026-12-23）之后又改', 'x（发现于 staging 2026-12-24，真实模型）', 'x（发现于 constructor 2026-12-23）']) {
+    assert.equal(of(item), undefined, item);
+  }
+});
+
+test('lintLegacy: rows from foundRequiredFromId on say where they were found, and older ones say it right or not at all', () => {
+  const problems = (id, item, status = '开放') => lintLegacy(parseLegacyTable(table(row(id, status, 'P2', item))), LEGACY, '2026-12-24');
+  assert.deepEqual(problems(1188, 'x'), []);
+  assert.match(problems(1189, 'x')[0], /^legacy 1189 .*（发现于 <评审 \/ CI \/ staging \/ 真实模型 \/ 主机 \/ 巡检 \/ 使用> YYYY-MM-DD）/);
+  assert.equal(problems(1189, 'x', '已关闭（#1）').length, 1); // closed before the next record, and still said
+  assert.deepEqual(problems(1189, 'x（发现于 评审 2026-12-24）'), []);
+  // A row filled in afterwards: a layer nobody counts is not a silent zero.
+  assert.deepEqual(problems(1180, 'x（发现于 主机 2026-12-23）'), []);
+  assert.match(problems(1180, 'x（发现于 上机 2026-12-23）')[0], /^legacy 1180 .*the item cell ends with/);
+  // A day still to come (a wrong year) would leave the row out of the count until then.
+  assert.match(problems(1189, 'x（发现于 评审 2026-12-25）')[0], /^legacy 1189 .*found on 2026-12-25, which is still to come/);
+  assert.match(problems(1180, 'x（发现于 主机 2027-12-23）')[0], /^legacy 1180 .*still to come/);
+});
+
+test('closedLegacyRows: every row of the history, under whatever heading', () => {
+  const history = ['# 历史', '## 0.74.0 发版后移出', '| # | 项 | 级别 | 归属 | 状态 |', row(7, '已关闭（#1）'), '正文', '## 更早', row(3, '关闭（不做：x）', 'P2')].join('\n');
+  assert.deepEqual(closedLegacyRows(history).map((r) => [r.id, r.level, r.line]), [[7, 'P3', 4], [3, 'P2', 7]]);
+});
+
 test('lintLegacy: a grandfathered row is skipped only for its rule, and the list shrinks', () => {
   const rows = parseLegacyTable(table(row(7, '代码已合入（#1）'), row(8, '开放')));
   const legacy = (grandfathered) => ({ ...LEGACY, grandfathered });
@@ -205,6 +235,7 @@ const CONFIG = {
   host: { version: 'v0.63.0', appliedOn: '2026-11-06' },
   cadence: { hostLagRemindReleases: 3, hostLagRemindDays: 14, recordBatchesPerDayMax: 2, actStreakDays: 3, actStreakExempt: ['host-lag'], stalePrDays: 3, reviewNoteWindowDays: 30 },
   docBudgets: { 'a.md': { ceiling: 100, target: 50 } },
+  goals: { speedDays: 7, qualityDays: 14 },
   release: { hostStepTagFromSection: 222, hostConfigDepFromSection: 241, rollbackFloors: [] },
   legacy: LEGACY,
 };
@@ -232,12 +263,17 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   for (const bad of [undefined, [{ version: '0.75.0', what: 'x' }], [{ version: 'v0.75.0', what: ' ' }], [{ version: 'v0.75.0', what: 'x' }, { version: 'v0.75.0', what: 'y' }]]) {
     assert.match(floors(bad)[0], /rollbackFloors/);
   }
+  assert.match(lintConfig({ ...CONFIG, goals: { speedDays: 0, qualityDays: 14 } })[0], /goals\.speedDays/);
+  assert.match(lintConfig({ ...CONFIG, goals: { speedDays: 7 } })[0], /goals\.qualityDays/);
+  assert.equal(lintConfig({ ...CONFIG, goals: undefined }).length, 2);
+  assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, foundRequiredFromId: undefined } })[0], /foundRequiredFromId/);
   for (const parkedExpiryDays of [undefined, 0, 7.5]) {
     assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, parkedExpiryDays } })[0], /parkedExpiryDays/);
   }
   // The stall alarm's line (dev-loop §7) is optional; given, a positive whole number of hours.
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 24 } }), []);
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 0 } })[0], /stallAlarmIdleHours/);
+  assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, mergeAuditDays: 0 } })[0], /mergeAuditDays/);
   // The patrol's lines (dev-loop §7): the hours and what GitHub is compared against.
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, actStreakDays: 0 } })[0], /actStreakDays/);
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, actStreakExempt: [] } }), []);
@@ -293,16 +329,6 @@ test('lintFreeze: while frozen only a P1 or a listed row may carry the release-b
   assert.match(problems[0], /^legacy 901 .*0\.71\.0 prerequisites/);
   assert.deepEqual(lintFreeze(rows, { ...FREEZE, legacy: [901] }), []);
   assert.match(lintFreeze(rows, { ...FREEZE, legacy: [901, 4242] })[0], /lists 4242, which is not a row/);
-});
-
-test('lintConfig: the console lane is active or paused since a date; no other lane can be paused', () => {
-  const withLanes = (lanes) => lintConfig({ ...CONFIG, lanes });
-  assert.deepEqual(withLanes({ console: { state: 'paused', since: '2026-12-04' } }), []);
-  assert.deepEqual(withLanes({ console: { state: 'active' } }), []);
-  assert.match(withLanes({ console: { state: 'pasued', since: '2026-12-04' } })[0], /lanes\.console/);
-  assert.match(withLanes({ console: { state: 'paused' } })[0], /lanes\.console.*since/);
-  assert.match(withLanes({ console: { state: 'paused', since: '12-04' } })[0], /lanes\.console/);
-  assert.match(withLanes({ main: { state: 'paused', since: '2026-12-04' } })[0], /only lane that can be paused/);
 });
 
 test('lintHostVersion: a tag no newer than the checkout; no tags is a failure only when required', () => {

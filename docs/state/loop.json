@@ -12,7 +12,7 @@
     "actStreakExempt": ["host-lag", "branch-protection", "repo-visibility"],
     "stalePrDays": 3,
     "reviewNoteWindowDays": 30,
-    "laneMergeAuditDays": 7,
+    "mergeAuditDays": 7,
     "stallAlarmIdleHours": 24,
     "unattendedHours": 24
   },
@@ -20,8 +20,9 @@
     "visibility": "public",
     "requiredChecks": ["guards", "quality", "test", "web-e2e"]
   },
-  "lanes": {
-    "console": { "state": "paused", "since": "2026-12-04" }
+  "goals": {
+    "speedDays": 7,
+    "qualityDays": 14
   },
   "docBudgets": {
     "CLAUDE.md": { "ceiling": 8000, "target": 8000 },
@@ -37,17 +38,17 @@
         {
           "id": "RS3-1",
           "what": "事后反证的内核第一片（#1932）：只发这一片，先例已经算负面，达成率却没变；控制台片 RS3-3 不在等的范围里",
-          "mergedIn": null
+          "mergedIn": 1932
         },
         {
           "id": "RS3-2",
           "what": "事后反证的统计，和 RS3-1 同一版发",
-          "mergedIn": null
+          "mergedIn": 1940
         },
         {
           "id": "legacy-1207",
           "what": "长对话换到上下文更短的模型后接着答（#1933），和 #1927 同一版发：线上字段在它里面改了名，发版之后再改就要兼容旧名",
-          "mergedIn": null
+          "mergedIn": 1933
         }
       ],
       "legacy": []
@@ -68,6 +69,7 @@
   },
   "legacy": {
     "tierRequiredFromId": 821,
+    "foundRequiredFromId": 1189,
     "inStageWipCap": 20,
     "weeklyNewP3Soft": 10,
     "parkedExpiryDays": 30,

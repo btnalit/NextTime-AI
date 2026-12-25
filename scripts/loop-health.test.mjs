@@ -15,12 +15,14 @@ import {
   assess,
   claimedDrafts,
   commitMix,
+  gatedMerges,
+  gateStates,
   hasCountedVerdict,
   hostWaitingPastUpgrade,
   legacyCounts,
   legacyFlow,
+  median,
   outsidePulls,
-  ownerSeatsWaiting,
   parkedAges,
   recordBatches,
   redWorkflows,
@@ -55,7 +57,8 @@ const cfg = {
     reviewNoteWindowDays: 30,
   },
   docBudgets: { 'docs/STATUS.md': { ceiling: 1000, target: 500 } },
-  legacy: { tierRequiredFromId: 821, inStageWipCap: 2, weeklyNewP3Soft: 2, parkedExpiryDays: 30, grandfathered: {} },
+  goals: { speedDays: 7, qualityDays: 14 },
+  legacy: { tierRequiredFromId: 821, foundRequiredFromId: 1189, inStageWipCap: 2, weeklyNewP3Soft: 2, parkedExpiryDays: 30, grandfathered: {} },
 };
 const NOW = Date.parse('2026-11-27T06:00:00Z');
 const tag = (name, date = '2026-11-20') => ({ name, date });
@@ -98,6 +101,7 @@ function quiet(overrides = {}) {
     tags: [tag('v0.62.0'), tag('v0.63.0')],
     sizes: { 'docs/STATUS.md': 400 },
     legacy,
+    legacyClosed: rows('| 1189 | x（发现于 主机 2026-10-01） | P2 | lane | 已关闭（#1） |'),
     legacyWeekAgo: legacy,
     commits: commits(['feat(kernel): a', 'fix(web): b', 'fix(kernel): c', 'docs(status): d']),
     stage: SMALL_STAGE,
@@ -212,7 +216,7 @@ test('assess: a quiet week has nothing to act on', () => {
     findings.filter((f) => f.level !== 'ok'),
     [],
   );
-  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 10/);
+  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 12/);
 });
 
 test('assess: host lag acts on the release count or on days with a release waiting', () => {
@@ -434,56 +438,53 @@ test('archivableNotes: released acceptance notes and prompts for an older tag', 
   assert.deepEqual(archivableNotes(names, () => false, undefined), []);
 });
 
-test('ownerSeatsWaiting: a console-lane PR waits for every owner-held seat without an owner pass on this head', () => {
-  const head = 'abcdef1234567890';
-  const v = (seat, association, at = head.slice(0, 8), verdict = 'pass') => ({
-    body: `<!-- review-verdict seat=${seat} head=${at} verdict=${verdict} -->`,
-    association,
-  });
-  const base = { seats: ['credentials', 'host-ci', 'ux'], delegable: ['ux'], covers: (at) => head.startsWith(at) };
-  // Its own lines pass ux only; credentials and host-ci wait for the owner.
-  assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('ux', 'COLLABORATOR'), v('credentials', 'COLLABORATOR')] }), ['credentials', 'host-ci']);
-  // An owner pass on this head clears a seat; one on an older head or a block does not.
-  assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('credentials', 'OWNER'), v('host-ci', 'OWNER', '1111111')] }), ['host-ci']);
-  assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('credentials', 'OWNER', undefined, 'block'), v('host-ci', 'OWNER')] }), ['credentials']);
+test('gatedMerges: merged into main after the workflow reached it, and not a release', () => {
+  const since = Date.parse('2026-11-25T00:00:00Z');
+  const pull = (number, merged_at, over = {}) => ({ number, merged_at, user: { login: 'o' }, head: { ref: 'claude/x' }, base: { ref: 'main' }, ...over });
+  const bot = { user: { login: 'github-actions[bot]' }, head: { ref: 'release-please--branches--main' } };
+  const pulls = [
+    pull(1, '2026-11-24T23:59:59Z'),
+    pull(2, '2026-11-25T00:00:01Z'),
+    pull(3, null),
+    pull(4, '2026-11-25T01:00:00Z', bot),
+    pull(5, '2026-11-25T01:00:00Z', { ...bot, user: { login: 'o' } }), // the branch name alone does not make it a release
+    pull(6, '2026-11-25T01:00:00Z', { base: { ref: 'claude/below' } }), // one of a stack: what it changed reaches main in another
+  ];
+  assert.deepEqual(gatedMerges(pulls, since).map((p) => p.number), [2, 5]);
 });
 
-test('assess: a console-lane PR waiting for owner-held seats is the coordinator\'s to route', () => {
-  const laneWaits = [{ number: 9, title: 'feat(web): x', head: 'abcdef1234567890', seats: ['credentials', 'host-ci'] }];
-  const f = find(assess(quiet({ laneWaits })), 'lane-seat:9');
-  assert.equal(f.level, 'act');
-  assert.match(f.message, /控制台车道的 #9 已转 ready，等主线车道的席位：credentials、host-ci（head abcdef12）/);
-  assert.equal(find(assess(quiet()), 'lane-seat:9'), undefined);
-  assert.equal(find(assess(quiet({ laneWaitsUnread: true })), 'lane-seats').level, 'no-sample');
+test('gateStates: what review-gate said at the merge, and after it', () => {
+  const at = '2026-11-25T10:00:00Z';
+  const status = (state, created_at, context = 'review-gate') => ({ state, created_at, context });
+  const before = status('success', '2026-11-25T09:00:00Z');
+  assert.deepEqual(gateStates([before, status('pending', '2026-11-25T08:00:00Z')], at), { then: 'success', now: 'success' });
+  // Seats that answered after the merge clear the line, and it still says how the pull request went in.
+  assert.deepEqual(gateStates([status('success', '2026-11-25T11:00:00Z'), status('pending', '2026-11-25T08:00:00Z')], at), { then: 'pending', now: 'success' });
+  assert.deepEqual(gateStates([status('failure', '2026-11-25T09:30:00Z'), before], at), { then: 'failure', now: 'failure' });
+  assert.deepEqual(gateStates([status('success', '2026-11-25T09:00:00Z', 'other')], at), { then: undefined, now: undefined });
 });
 
-test('assess: while the console lane is paused its open PRs are one watch line, not one dispatch each', () => {
-  const lanePaused = { since: '2026-12-04', pulls: [{ number: 1659, draft: false }, { number: 1661, draft: true }, { number: 1660, draft: false }] };
-  const f = find(assess(quiet({ lanePaused })), 'lane-paused');
-  assert.equal(f.level, 'watch');
-  assert.match(f.message, /控制台车道暂停（自 2026-12-04），协作者账户还开着 3 个 PR，由主线车道接手：ready #1659 #1660；draft #1661/);
-  assert.match(f.action, /自己找席位/);
-  const onlyDrafts = find(assess(quiet({ lanePaused: { since: '2026-12-04', pulls: [{ number: 1661, draft: true }] } })), 'lane-paused');
-  assert.match(onlyDrafts.message, /ready 无；draft #1661/);
-  const empty = find(assess(quiet({ lanePaused: { since: '2026-12-04', pulls: [] } })), 'lane-paused');
-  assert.equal(empty.level, 'ok');
-  assert.match(empty.message, /协作者账户没有开着的 PR/);
-  assert.equal(find(assess(quiet()), 'lane-paused'), undefined);
-});
+test('assess: a pull request merged without the seats’ verdicts is found afterwards, whoever opened it', () => {
+  const pull = (number, then, now = then) => ({ number, title: 'feat(web): y', head: '1234567890abcdef', then, now });
+  const gate = (...merged) => assess(quiet({ mergeGate: { days: 7, merged } }));
+  const found = gate(pull(11, undefined), pull(12, 'pending'), pull(13, 'success'), pull(14, 'error', 'success'));
+  assert.equal(find(found, 'merged-without-review-gate'), undefined); // no line that all is well beside them
+  const f = find(found, 'merged-without-review-gate:11');
+  assert.deepEqual([f.level, f.owner], ['act', '协调线程']);
+  assert.match(f.message, /#11 合入时席位裁定没有过门（没有 review-gate 状态，合入的 head 12345678）/);
+  assert.match(find(found, 'merged-without-review-gate:12').message, /review-gate 是 pending/);
+  assert.equal(find(found, 'merged-without-review-gate:13'), undefined);
+  assert.equal(find(found, 'merged-without-review-gate:14'), undefined);
 
-test('assess: a console-lane PR merged without an owner-held seat is found afterwards', () => {
-  const laneMerged = { days: 7, audited: 2, missing: [{ number: 11, title: 'feat(web): y', head: '1234567890abcdef', seats: ['credentials'] }] };
-  const f = find(assess(quiet({ laneMerged })), 'lane-merged:11');
-  assert.equal(f.level, 'act');
-  assert.match(f.message, /控制台车道合入的 #11 缺主线车道席位的裁定：credentials（合入的 head 12345678）/);
-  const clean = find(assess(quiet({ laneMerged: { days: 7, audited: 3, missing: [] } })), 'lane-merged');
+  const clean = find(gate(pull(13, 'success')), 'merged-without-review-gate');
   assert.equal(clean.level, 'ok');
-  assert.match(clean.message, /近 7 天控制台车道合入 3 个 PR，都有主线车道席位的裁定/);
-  const none = find(assess(quiet({ laneMerged: { days: 7, audited: 0, missing: [] } })), 'lane-merged');
-  assert.equal(none.level, 'ok');
-  assert.match(none.message, /近 7 天控制台车道没有合入的 PR/);
-  assert.equal(find(assess(quiet()), 'lane-merged'), undefined);
-  assert.equal(find(assess(quiet({ laneMergedUnread: true })), 'lane-merged').level, 'no-sample');
+  assert.match(clean.message, /近 7 天合入 1 个 PR，合入时席位裁定都过了门/);
+  const late = find(gate(pull(13, 'success'), pull(14, 'pending', 'success')), 'merged-without-review-gate');
+  assert.equal(late.level, 'ok');
+  assert.match(late.message, /合入 2 个 PR，1 个合入时席位裁定还没过门、之后补上：#14/);
+  assert.equal(find(gate(), 'merged-without-review-gate').level, 'no-sample'); // nothing merged is not "all passed"
+  assert.equal(find(assess(quiet({ mergeGateUnread: true })), 'merged-without-review-gate').level, 'no-sample');
+  assert.equal(find(assess(quiet()), 'merged-without-review-gate'), undefined);
 });
 
 const open = (number, over = {}) => ({
@@ -566,23 +567,18 @@ test('outsidePulls: other accounts’ open pull requests past the hours; the own
   ]);
 });
 
-test('hasCountedVerdict: what pr-gate would count; a collaborator’s line only for a delegable seat', () => {
+test('hasCountedVerdict: a verdict line the owner wrote, for any seat', () => {
   const line = (seat) => `<!-- review-verdict seat=${seat} head=abcdef12 verdict=block -->`;
-  assert.equal(hasCountedVerdict([{ body: line('docs'), association: 'OWNER' }], ['ux']), true);
-  assert.equal(hasCountedVerdict([{ body: line('ux'), association: 'COLLABORATOR' }], ['ux']), true);
-  assert.equal(hasCountedVerdict([{ body: line('docs'), association: 'COLLABORATOR' }], ['ux']), false);
-  assert.equal(hasCountedVerdict([{ body: '看过了', association: 'OWNER' }], ['ux']), false);
+  assert.equal(hasCountedVerdict([{ body: line('docs'), association: 'OWNER' }]), true);
+  assert.equal(hasCountedVerdict([{ body: line('ux'), association: 'COLLABORATOR' }]), false);
+  assert.equal(hasCountedVerdict([{ body: '看过了', association: 'OWNER' }]), false);
 });
 
-test('assess: an outside pull request with no verdict is the coordinator’s, whatever the lane’s state', () => {
+test('assess: an outside pull request with no verdict is the coordinator’s', () => {
   const outside = [{ number: 1841, association: 'COLLABORATOR', hours: 30 }];
-  const lanePaused = { since: '2026-12-04', pulls: [{ number: 1841, draft: true }] };
-  const f = find(assess(quiet({ outsidePulls: outside, lanePaused })), 'outside:1841');
+  const f = find(assess(quiet({ outsidePulls: outside })), 'outside:1841');
   assert.equal(f.level, 'act');
   assert.match(f.message, /非维护者账户（COLLABORATOR）的 #1841 开了 30 小时，还没有任何评审裁定/);
-  // Already listed as waiting for seats: not listed twice.
-  const laneWaits = [{ number: 1841, title: 't', head: 'abcdef1234567890', seats: ['kernel'] }];
-  assert.equal(find(assess(quiet({ outsidePulls: outside, laneWaits })), 'outside:1841'), undefined);
   assert.equal(find(assess(quiet({ outsidePulls: [] })), 'outside').level, 'ok');
   assert.equal(find(assess(quiet({ outsidePullsUnread: true })), 'outside').level, 'no-sample');
 });
@@ -1213,4 +1209,108 @@ test('saveActs: keeps the other fields, writes only a change, and never over a f
     assert.equal(text(), broken);
   }
   assert.equal(saveActs(path.join(dir, 'none.json'), acts), false);
+});
+
+test('median: the middle one, or the mean of the two in the middle', () => {
+  assert.equal(median([30, 1, 2]), 2);
+  assert.equal(median([4, 1, 3, 2]), 2.5);
+  assert.equal(median([10, 9]), 9.5); // by size, not as text
+});
+
+/** A merged pull request that was open for `minutes`. NOW is 11-27 06:00: the last 7 days start 11-20 06:00, the 7 before them 11-13 06:00. */
+const mergedAt = (number, title, at, minutes = 60) => pull(number, title, { merged_at: at, created_at: new Date(Date.parse(at) - minutes * 60_000).toISOString() });
+const FROM_THE_START = staged((s) => (s.stage.since = '2026-11-01'));
+
+test('goal-speed: queue items merged in the window and how long a code pull request was open, on one line', () => {
+  const merged = [
+    mergedAt(11, 'feat(goal): a (GO19-0)', '2026-11-26T00:00:00Z', 30),
+    mergedAt(12, 'fix(kernel): b（遗留 1175）', '2026-11-20T07:00:00Z', 90),
+    mergedAt(13, 'feat: named by nobody', '2026-11-25T00:00:00Z', 50),
+    mergedAt(14, 'docs(status): record', '2026-11-25T00:00:00Z', 5000), // a record and a release are not code
+    mergedAt(15, 'chore(main): release 0.64.0', '2026-11-25T00:00:00Z', 5000),
+    mergedAt(16, 'chore: tidy (RS3)', '2026-11-20T05:00:00Z', 200), // an hour before the window
+  ];
+  const line = (over) => find(withPulls([], merged, { stage: FROM_THE_START, ...over }), 'goal-speed');
+  assert.deepEqual([line().level, line().owner], ['ok', '协调线程']);
+  assert.equal(line().message, '效率：近 7 天合入 2 个队列项，代码 PR 从开到合入的中位时间 50 分钟（3 个）；前 7 天 1 个，中位 200 分钟（1 个）');
+  // An item is merged with the last of the pull requests that did it.
+  const two = [...merged, mergedAt(17, 'feat: the rest (RS3)', '2026-11-26T00:00:00Z')];
+  assert.match(find(withPulls([], two, { stage: FROM_THE_START }), 'goal-speed').message, /近 7 天合入 3 个队列项.*前 7 天 0 个/);
+  // The stage began inside the window compared with: said, because its 0 is not a slow week.
+  assert.match(line({ stage: staged((s) => (s.stage.since = '2026-11-20')) }).message, /前 7 天 1 个，阶段 2026-11-20 才开始/);
+});
+
+test('goal-speed: what the list does not reach back to is no sample, not 0', () => {
+  const merged = [mergedAt(11, 'feat(goal): a (GO19-0)', '2026-11-26T00:00:00Z')];
+  const line = (over, pulls = merged) => find(withPulls([], pulls, { stage: FROM_THE_START, ...over }), 'goal-speed');
+  const half = line({ mergedPullsReach: Date.parse('2026-11-15T00:00:00Z') });
+  assert.equal(half.level, 'ok');
+  assert.match(half.message, /近 7 天合入 1 个队列项.*；前 7 天无样本：读到的已关闭 PR 只到 2026-11-15$/);
+  assert.equal(line({ mergedPullsReach: Date.parse('2026-11-21T00:00:00Z') }).level, 'no-sample');
+  // Recorded in stage.json and not among those read: merged before what was read, so before the window.
+  const recorded = staged((s) => ((s.stage.since = '2026-11-01'), (s.lanes.T.queue[0].mergedIn = 5)));
+  assert.match(line({ stage: recorded, mergedPullsReach: Date.parse('2026-11-13T00:00:00Z') }).message, /近 7 天合入 1 个队列项.*前 7 天 0 个/);
+  assert.match(line({}, []).message, /合入 0 个队列项，代码 PR 从开到合入的中位时间 没有样本/);
+  assert.equal(line({ mergedPulls: undefined, mergedPullsUnread: true }).level, 'no-sample');
+  assert.equal(find(assess(quiet({ stage: STAGE })), 'goal-speed'), undefined); // not asked for
+});
+
+test('goal-done: exits met and input rows whose every task is merged, of all that was promised', () => {
+  const promised = (stage) =>
+    staged((s) => {
+      s.stage.since = '2026-11-01';
+      s.inputs = [
+        { id: 'one', what: 'a', source: 'x', tasks: ['GO19-0'] },
+        { id: 'both', what: 'b', source: 'x', tasks: ['GO19-0', 'RS3'], declined: '其余不做' },
+        { id: 'none', what: 'c', source: 'x', declined: '不做' },
+      ];
+      stage?.(s);
+    });
+  const line = (merged, over = {}) => find(withPulls([], merged, { stage: promised(), ...over }), 'goal-done');
+  const [first, second] = [mergedAt(11, 'feat(goal): a (GO19-0)', '2026-11-18T00:00:00Z'), mergedAt(12, 'feat: b (RS3)', '2026-11-26T00:00:00Z')];
+  assert.deepEqual([line([first]).level, line([first]).owner], ['ok', '协调线程']);
+  // STAGE has 5 exits, one of them met. A row that is only declined promises nothing.
+  assert.equal(line([first]).message, '完成度：阶段答应的 7 行兑现了 2 行（29%）：出口达成 1 / 5，任务全部合入的输入 1 / 2；近 7 天新兑现输入 0 行');
+  assert.match(line([first, second]).message, /兑现了 3 行（43%）.*输入 2 \/ 2；近 7 天新兑现输入 1 行$/);
+  // How recent is left out where the list does not reach back a window.
+  assert.match(line([first, second], { mergedPullsReach: Date.parse('2026-11-21T00:00:00Z') }).message, /输入 2 \/ 2$/);
+  assert.equal(line([], { mergedPulls: undefined, mergedPullsUnread: true }).level, 'no-sample');
+  assert.equal(line([], { openPulls: undefined, pullsUnread: true }).level, 'no-sample');
+  // Without GitHub only what stage.json records counts, and the line says so.
+  const recorded = find(assess(quiet({ stage: promised((s) => (s.lanes.A.queue[0].mergedIn = 11)) })), 'goal-done');
+  assert.match(recorded.message, /兑现了 2 行.*没有读 GitHub，只按 stage\.json 记下的算$/);
+  const alone = find(assess(quiet()), 'goal-done'); // a stage without inputs
+  assert.match(alone.message, /答应的 1 行兑现了 0 行（0%）：出口达成 0 \/ 1，任务全部合入的输入 0 \/ 0/);
+});
+
+test('goal-quality: P1 and P2 found after the merge, by layer, beside the window before', () => {
+  const found = (id, level, layer, day, status = '开放') => `| ${id} | x（发现于 ${layer} ${day}） | ${level} | lane | ${status} |`;
+  const history = rows(found(1190, 'P2', '主机', '2026-11-05', '已关闭（#1）'), found(1191, 'P1', '使用', '2026-11-20', '已关闭（#2）'), found(1189, 'P2', '主机', '2026-10-20', '已关闭（#3）'));
+  const table = rows(
+    found(1192, 'P2', '主机', '2026-11-25'),
+    found(1193, 'P2', '评审', '2026-11-25'), // stopped before the merge
+    found(1194, 'P3', '主机', '2026-11-25'),
+    found(1195, 'P1', 'staging', '2026-11-26'),
+    row(1100, '开放', 'P2'), // from before the field
+  );
+  const line = (over) => find(assess(quiet({ legacy: table, legacyClosed: history, ...over })), 'goal-quality');
+  assert.deepEqual([line().level, line().owner], ['ok', '协调线程']);
+  assert.equal(line().message, '质量：近 14 天的遗留里，合入之后才发现的 P1、P2 有 3 条（staging 1、主机 1、使用 1）；前 14 天 1 条');
+  // The field is younger than a window: the number is of a shorter time, and says so.
+  assert.match(line({ legacyClosed: rows(found(1190, 'P2', '主机', '2026-11-05')) }).message, /有 2 条（staging 1、主机 1）；前 14 天没记满，不比$/);
+  assert.match(line({ legacyClosed: [] }).message, /；2026-11-25 起才记发现于哪一层，这 14 天没记满$/);
+  // An older row filled in afterwards counts, and does not make the days before the field look whole.
+  assert.match(line({ legacyClosed: rows(found(1180, 'P2', '主机', '2026-10-20'), found(1181, 'P2', '主机', '2026-11-20')) }).message, /有 3 条（staging 1、主机 2）；2026-11-25 起才记发现于哪一层，这 14 天没记满$/);
+  // None escaped, on a table that says where its rows were found, is a real 0.
+  assert.match(line({ legacy: rows(found(1193, 'P2', '评审', '2026-11-25')), legacyClosed: [] }).message, /有 0 条；/);
+});
+
+test('goal-quality: rows that do not say where they were found give no number', () => {
+  const line = (over) => find(assess(quiet({ legacyClosed: [], ...over })), 'goal-quality');
+  assert.equal(line().level, 'no-sample');
+  assert.match(line().message, /遗留行还没有记发现于哪一层/);
+  assert.equal(line({ legacyClosed: rows('| 1180 | x（发现于 主机 2026-11-25） | P2 | lane | 已关闭（#1） |') }).level, 'no-sample'); // only one filled in
+  assert.equal(line({ legacy: undefined }).level, 'no-sample');
+  assert.equal(line({ legacyClosed: undefined }).level, 'no-sample');
+  assert.match(line({ legacyClosed: undefined }).message, /读不到/);
 });

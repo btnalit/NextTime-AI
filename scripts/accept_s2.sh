@@ -55,6 +55,11 @@
 # NOTE line. scripts/staging-rehearsal.sh sets it; on the production host only once the maintainer
 # has agreed on the spot (docs/runbooks/host-accept-s2.md).
 #
+# ACCEPT_COMPACTION=1: a conversation reaches the provider's compaction line in the middle of a Turn
+# (legacy 1193, scripts/lib/accept-s2-compaction.sh), on the fake path and with --real: the line is
+# lowered to 40,000 tokens for some minutes and put back; without it one NOTE line.
+# scripts/staging-rehearsal.sh sets it; not meant for the production host.
+#
 # The image scenario (S11 C-005 AT3, scripts/lib/accept-s2-images.sh) runs first on the fake path,
 # and with --real while the model under test is marked as taking images, each while the platform
 # has attachments and images on. With them off it runs only with ACCEPT_ATTACHMENTS=1, turning them
@@ -181,7 +186,7 @@ fi
 . "$(dirname "$0")/lib/accept-common.sh"
 # S11 GO7a: goal scenarios S1, S2, S4–S16 (S13: the goal planner of GO9a/GO9b; S14: files
 # between a goal's steps, GO14; S15: a quality goal judged by an independent review, GO18;
-# S16: the deliverable a plan declares, A3;
+# S16: the deliverable a plan declares, A3; RS3: an achieved goal its requester refutes afterwards;
 # goal_scenarios_step, after step 9; S12 and S2 only with ACCEPT_DISRUPTIVE=1), the cleanup of
 # every goal they start, of the grants S9 gives bob and of the row locks, held turns and killed
 # service S12, S8 and S2 may leave, and with --real keeping their test ledger out of the published
@@ -213,6 +218,10 @@ fi
 # on, or with ACCEPT_TRIGGERS=1) and its cleanup (trigger_cleanup) — see that file's own header
 # comment.
 . "$(dirname "$0")/lib/accept-s2-triggers.sh"
+
+# Legacy 1193: a conversation compacted in the middle of a Turn (compaction_step, on the fake path and
+# with --real, only with ACCEPT_COMPACTION=1) and its cleanup (compaction_cleanup).
+. "$(dirname "$0")/lib/accept-s2-compaction.sh"
 # S11 C-005 AT3: a picture in a chat message reaches the model beside its prompt, and one for a model
 # that cannot see it is refused at the upload (image_scenario_step, first on the fake path;
 # real_image_step with --real; only while the platform has attachments and images on, or with
@@ -1619,6 +1628,7 @@ cleanup_step() {
   image_cleanup
   doc_cleanup
   trigger_cleanup
+  compaction_cleanup
   admin_agent_pack_cleanup
   admin_agent_tickets_cleanup
   admin_agent_cleanup
@@ -2301,6 +2311,7 @@ real_summary_step() {
   fi
   # A chat after its history broke (accept-s2-real-reask.sh): judged when the model refused anything.
   real_reask_summary || zero=1
+  compaction_summary || zero=1
   # Before judging the counts: a refusal for the workspace budget voids them (legacy 586).
   real_budget_check "real-budget"
   [ "$zero" -eq 0 ] || fail "real-summary" "at least one scenario had zero successful runs (see REAL lines)"
@@ -2334,6 +2345,7 @@ elif [ "$REAL" -eq 1 ]; then
   real_admin_tickets_step
   real_image_step
   real_reask_step
+  compaction_step
   step6_env_and_egress
   real_evidence_step
   step8_mcp_connect
@@ -2356,6 +2368,7 @@ else
   admin_agent_tickets_step
   admin_agent_pack_step
   admin_several_chats_step
+  compaction_step
   trigger_scenario_step
   goal_scenarios_step
   journey_scenarios_step

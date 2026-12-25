@@ -322,8 +322,7 @@ function renderWorkerContext(ctx: WorkerTaskContext): string {
  * The Worker context goes in front of the first user message (the kickoff, which refers to it as
  * "above"), not after the last one. It is computed once per run, so at a fixed position it is part
  * of the prefix every later request repeats, and the provider's prompt cache covers it; appended
- * last, it pushed the cache breakpoint onto content the next request no longer had at that spot
- * (`prompt-cache.ts`).
+ * last, it pushed the cache breakpoint onto content the next request no longer had at that spot.
  */
 export function withWorkerContextFirst<T extends { readonly role: string }>(
   messages: readonly T[],

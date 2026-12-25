@@ -3,7 +3,7 @@
 // `guards` job.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deadPaths, lintMap, pathIsAlive, render, route } from './review-route.mjs';
+import { deadPaths, lintMap, pathIsAlive, pathsOf, pullChanges, render, route } from './review-route.mjs';
 
 const MAP = {
   schema: 1,
@@ -88,12 +88,6 @@ test('route: a label in labelSeats adds its seats; lintMap checks the shape', ()
   assert.match(lintMap({ ...MAP, labelSeats: ['kernel'] })[0], /"labelSeats" must map a label/);
 });
 
-test('lintMap: delegableSeats is optional, and names only known seats', () => {
-  assert.deepEqual(lintMap({ ...MAP, delegableSeats: ['ux'] }), []);
-  assert.match(lintMap({ ...MAP, delegableSeats: ['nobody'] })[0], /"delegableSeats" must be a list of seats/);
-  assert.match(lintMap({ ...MAP, delegableSeats: 'ux' })[0], /"delegableSeats" must be a list of seats/);
-});
-
 test('lintMap: verdictRef is optional; its seats, its start and its plain references are checked', () => {
   const rule = { seats: ['ux'], since: '2026-12-26T00:00:00Z', plain: ['dod'] };
   const lint = (over) => lintMap({ ...MAP, verdictRef: { ...rule, ...over } });
@@ -166,4 +160,20 @@ test('deadPaths: one file leaving a directory glob is not seen (the stated limit
   assert.deepEqual(only(deadPaths(map, before)), []);
   assert.deepEqual(only(deadPaths(map, after)), []);
   assert.equal(route(map, [after[0]]).risk, 'R1');
+});
+
+test('pullChanges: every changed file, over all pages, or an error', () => {
+  const entries = Array.from({ length: 130 }, (_, i) => ({ filename: `docs/${i}.md` }));
+  entries[129].previous_filename = 'packages/kernel/src/a.ts';
+  const github = (total) => (path) => {
+    const page = /^repos\/o\/r\/pulls\/7\/files\?per_page=100&page=(\d+)$/.exec(path)?.[1];
+    if (page) return entries.slice((page - 1) * 100, page * 100);
+    assert.equal(path, 'repos/o/r/pulls/7');
+    return { changed_files: total };
+  };
+  const changes = pullChanges('o/r', 7, github(130));
+  assert.equal(changes.length, 130); // a rename is one file of the count, and two paths
+  assert.deepEqual(pathsOf(changes).slice(-2), ['docs/129.md', 'packages/kernel/src/a.ts']);
+  assert.throws(() => pullChanges('o/r', 7, github(131)), /read 130 changed files, the pull request says 131/);
+  assert.throws(() => pullChanges('o/r', 7, github(undefined)), /says undefined/);
 });

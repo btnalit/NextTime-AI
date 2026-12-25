@@ -21,6 +21,7 @@ import { ConnectSystemLauncher } from '../connect/ConnectSystemLauncher.js';
 import { distinctShortIds, sessionKindLabel } from '../handles/HandlesList.js';
 import { Confirm } from '../kit/confirm.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
+import { FilterBar, FilterSelect } from '../kit/filter-bar.js';
 import { PageHeader } from '../kit/page-header.js';
 import { RedactedNote } from '../kit/redacted-note.js';
 import { Button } from '../ui/Button.js';
@@ -309,33 +310,35 @@ function ConnectorsTab({
           testId="connectors-empty"
         />
       ) : (
-        <div className="table-scroll">
-          <table className="data-table data-table-cards" data-testid="connectors-table">
-            <thead>
-              <tr>
-                <th>{t('名称', 'Name')}</th>
-                <th>{t('种类', 'Kind')}</th>
-                <th>{t('来源', 'Origin')}</th>
-                <th>{t('模式', 'Mode')}</th>
-                <th>{t('实例数', 'Instances')}</th>
-                <th>{t('工作区自接', 'Self-connected')}</th>
-                <th>Operation 数</th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <ConnectorRow
-                  key={row.name}
-                  http={http}
-                  connector={row}
-                  enabledInstanceCount={enabledByConnector.get(row.name) ?? 0}
-                  onChanged={replace}
-                  onShowSelfConnections={() => onShowSelfConnections(row.name)}
-                />
-              ))}
-            </tbody>
-          </table>
+        <div className="table-frame">
+          <div className="table-scroll">
+            <table className="data-table data-table-cards" data-testid="connectors-table">
+              <thead>
+                <tr>
+                  <th>{t('名称', 'Name')}</th>
+                  <th>{t('种类', 'Kind')}</th>
+                  <th>{t('来源', 'Origin')}</th>
+                  <th>{t('模式', 'Mode')}</th>
+                  <th>{t('实例数', 'Instances')}</th>
+                  <th>{t('工作区自接', 'Self-connected')}</th>
+                  <th>Operation 数</th>
+                  <th aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <ConnectorRow
+                    key={row.name}
+                    http={http}
+                    connector={row}
+                    enabledInstanceCount={enabledByConnector.get(row.name) ?? 0}
+                    onChanged={replace}
+                    onShowSelfConnections={() => onShowSelfConnections(row.name)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>
@@ -780,155 +783,159 @@ function GateInstancesTab({
           testId="gate-instances-empty"
         />
       ) : (
-        <div className="table-scroll">
-          <table className="data-table data-table-cards" data-testid="gate-instances-table">
-            <thead>
-              <tr>
-                <th>{t('名称', 'Name')}</th>
-                <th>{t('接入包', 'Connector')}</th>
-                <th>{t('种类', 'Kind')}</th>
-                <th>{t('状态', 'Status')}</th>
-                <th>{t('健康', 'Health')}</th>
-                <th>{t('最近心跳', 'Last seen')}</th>
-                <th>Operation 数</th>
-                <th>{t('启用它的工作区数', 'Enabling workspaces')}</th>
-                <th aria-label="Trust" />
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                // The whole row opens the detail drawer for pointer users; the 详情 Details button
-                // in the last cell is the keyboard path (S6-A0 / C13 — a `<tr>` with only
-                // `onClick`/`onKeyDown` and no focusable child was unreachable by keyboard; same
-                // pattern as `PlatformWorkspacesPage`'s `WorkspaceRow`). `setPanel` is idempotent,
-                // so the button's click bubbling up to the row costs nothing. The row's own key
-                // handler only answers keys aimed at the row itself (never at the button, which
-                // handles Enter/Space natively) — it exists for the lint pairing, not as the path.
-                <tr
-                  key={row.gateId}
-                  className="row-clickable"
-                  data-testid={`gate-instance-row-${row.gateId}`}
-                  onClick={() => setPanel({ kind: 'gate', gateId: row.gateId })}
-                  onKeyDown={(event) => {
-                    if (event.target !== event.currentTarget) return;
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      setPanel({ kind: 'gate', gateId: row.gateId });
-                    }
-                  }}
-                >
-                  <td>
-                    <div className="stack-s" style={{ gap: 0 }}>
-                      <span className="row-wrap">
-                        <span>{row.displayName}</span>
-                        {row.hosted ? (
-                          <span className="tag" data-testid="gate-hosted-badge">
-                            {t('宿主', 'hosted')}
-                          </span>
-                        ) : null}
-                        {/* Legacy K (UX acceptance of #538): a held manifest is visible from the
-                         *  list, and says when calls are already refused because of it. */}
-                        {row.pendingManifest ? (
-                          <span
-                            className="chip chip-s chip-warn"
-                            data-testid="gate-pending-manifest-badge"
-                          >
-                            {row.pendingManifest.refusedOperations.length > 0
-                              ? t(
-                                  '新清单待采用 · 调用被拒',
-                                  'New manifest to adopt · calls refused',
-                                )
-                              : t('新清单待采用', 'New manifest to adopt')}
-                          </span>
-                        ) : null}
-                        {/* Legacy 223: adopted, but some workspaces still publish the old
-                         *  definitions — the gate refuses those calls until they align. */}
-                        {awaitingWorkspaceCount(row) > 0 ? (
-                          <span
-                            className="chip chip-s chip-warn"
-                            data-testid="gate-awaiting-workspaces-badge"
-                          >
-                            {awaitingWorkspacesBadge(awaitingWorkspaceCount(row), t)}
-                          </span>
-                        ) : null}
-                        {/* Legacy 1153: no compose projects set yet — the gate refuses every
-                         *  change until an administrator sets them. */}
-                        {changesBlocked(row) !== null ? (
-                          <span
-                            className="chip chip-s chip-warn"
-                            data-testid="gate-changes-blocked-badge"
-                          >
-                            {changesBlockedBadge(row, t)}
-                          </span>
-                        ) : null}
-                        {hiddenFromWorkspaces(row, connectors) !== null ? (
-                          <span
-                            className="chip chip-s chip-warn"
-                            data-testid="gate-hidden-from-workspaces-badge"
-                          >
-                            {hiddenInstanceBadge(row, t)}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="mono text-3">{row.gateId}</span>
-                    </div>
-                  </td>
-                  <td className="mono" data-label={t('接入包', 'Connector')}>
-                    {row.connector}
-                  </td>
-                  <td data-label={t('种类', 'Kind')}>{transportKindLabel(row.transportKind, t)}</td>
-                  <td data-label={t('状态', 'Status')}>
-                    <StatusChip
-                      machine="gateInstance"
-                      status={deriveGateInstanceStatus(row)}
-                      size="s"
-                      testId="gate-instance-status"
-                    />
-                  </td>
-                  <td data-label={t('健康', 'Health')}>
-                    <StatusChip
-                      machine="gateHealth"
-                      status={row.health}
-                      size="s"
-                      testId="gate-instance-health"
-                    />
-                  </td>
-                  <td data-label={t('最近心跳', 'Last seen')}>
-                    {row.lastSeenAt === null ? (
-                      t('从未', 'Never')
-                    ) : (
-                      <time title={formatDateTime(row.lastSeenAt)}>
-                        {formatRelative(row.lastSeenAt, t)}
-                      </time>
-                    )}
-                  </td>
-                  <td className="mono" data-label="Operation 数">
-                    {row.operationCount}
-                  </td>
-                  <td className="mono" data-label={t('启用它的工作区数', 'Enabling workspaces')}>
-                    {row.enabledWorkspaceCount}
-                  </td>
-                  <td>
-                    {row.trust === 'vetted' ? (
-                      <span className="tag" data-testid="gate-instance-vetted-badge">
-                        vetted
-                      </span>
-                    ) : null}
-                  </td>
-                  <td>
-                    <Button
-                      variant="ghost"
-                      onClick={() => setPanel({ kind: 'gate', gateId: row.gateId })}
-                      data-testid={`gate-instance-open-${row.gateId}`}
-                    >
-                      {t('详情', 'Details')}
-                    </Button>
-                  </td>
+        <div className="table-frame">
+          <div className="table-scroll">
+            <table className="data-table data-table-cards" data-testid="gate-instances-table">
+              <thead>
+                <tr>
+                  <th>{t('名称', 'Name')}</th>
+                  <th>{t('接入包', 'Connector')}</th>
+                  <th>{t('种类', 'Kind')}</th>
+                  <th>{t('状态', 'Status')}</th>
+                  <th>{t('健康', 'Health')}</th>
+                  <th>{t('最近心跳', 'Last seen')}</th>
+                  <th>Operation 数</th>
+                  <th>{t('启用它的工作区数', 'Enabling workspaces')}</th>
+                  <th aria-label="Trust" />
+                  <th aria-label="Actions" />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  // The whole row opens the detail drawer for pointer users; the 详情 Details button
+                  // in the last cell is the keyboard path (S6-A0 / C13 — a `<tr>` with only
+                  // `onClick`/`onKeyDown` and no focusable child was unreachable by keyboard; same
+                  // pattern as `PlatformWorkspacesPage`'s `WorkspaceRow`). `setPanel` is idempotent,
+                  // so the button's click bubbling up to the row costs nothing. The row's own key
+                  // handler only answers keys aimed at the row itself (never at the button, which
+                  // handles Enter/Space natively) — it exists for the lint pairing, not as the path.
+                  <tr
+                    key={row.gateId}
+                    className="row-clickable"
+                    data-testid={`gate-instance-row-${row.gateId}`}
+                    onClick={() => setPanel({ kind: 'gate', gateId: row.gateId })}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return;
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setPanel({ kind: 'gate', gateId: row.gateId });
+                      }
+                    }}
+                  >
+                    <td>
+                      <div className="stack-s" style={{ gap: 0 }}>
+                        <span className="row-wrap">
+                          <span>{row.displayName}</span>
+                          {row.hosted ? (
+                            <span className="tag" data-testid="gate-hosted-badge">
+                              {t('宿主', 'hosted')}
+                            </span>
+                          ) : null}
+                          {/* Legacy K (UX acceptance of #538): a held manifest is visible from the
+                           *  list, and says when calls are already refused because of it. */}
+                          {row.pendingManifest ? (
+                            <span
+                              className="chip chip-s chip-warn"
+                              data-testid="gate-pending-manifest-badge"
+                            >
+                              {row.pendingManifest.refusedOperations.length > 0
+                                ? t(
+                                    '新清单待采用 · 调用被拒',
+                                    'New manifest to adopt · calls refused',
+                                  )
+                                : t('新清单待采用', 'New manifest to adopt')}
+                            </span>
+                          ) : null}
+                          {/* Legacy 223: adopted, but some workspaces still publish the old
+                           *  definitions — the gate refuses those calls until they align. */}
+                          {awaitingWorkspaceCount(row) > 0 ? (
+                            <span
+                              className="chip chip-s chip-warn"
+                              data-testid="gate-awaiting-workspaces-badge"
+                            >
+                              {awaitingWorkspacesBadge(awaitingWorkspaceCount(row), t)}
+                            </span>
+                          ) : null}
+                          {/* Legacy 1153: no compose projects set yet — the gate refuses every
+                           *  change until an administrator sets them. */}
+                          {changesBlocked(row) !== null ? (
+                            <span
+                              className="chip chip-s chip-warn"
+                              data-testid="gate-changes-blocked-badge"
+                            >
+                              {changesBlockedBadge(row, t)}
+                            </span>
+                          ) : null}
+                          {hiddenFromWorkspaces(row, connectors) !== null ? (
+                            <span
+                              className="chip chip-s chip-warn"
+                              data-testid="gate-hidden-from-workspaces-badge"
+                            >
+                              {hiddenInstanceBadge(row, t)}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="mono text-3">{row.gateId}</span>
+                      </div>
+                    </td>
+                    <td className="mono" data-label={t('接入包', 'Connector')}>
+                      {row.connector}
+                    </td>
+                    <td data-label={t('种类', 'Kind')}>
+                      {transportKindLabel(row.transportKind, t)}
+                    </td>
+                    <td data-label={t('状态', 'Status')}>
+                      <StatusChip
+                        machine="gateInstance"
+                        status={deriveGateInstanceStatus(row)}
+                        size="s"
+                        testId="gate-instance-status"
+                      />
+                    </td>
+                    <td data-label={t('健康', 'Health')}>
+                      <StatusChip
+                        machine="gateHealth"
+                        status={row.health}
+                        size="s"
+                        testId="gate-instance-health"
+                      />
+                    </td>
+                    <td data-label={t('最近心跳', 'Last seen')}>
+                      {row.lastSeenAt === null ? (
+                        t('从未', 'Never')
+                      ) : (
+                        <time title={formatDateTime(row.lastSeenAt)}>
+                          {formatRelative(row.lastSeenAt, t)}
+                        </time>
+                      )}
+                    </td>
+                    <td className="mono" data-label="Operation 数">
+                      {row.operationCount}
+                    </td>
+                    <td className="mono" data-label={t('启用它的工作区数', 'Enabling workspaces')}>
+                      {row.enabledWorkspaceCount}
+                    </td>
+                    <td>
+                      {row.trust === 'vetted' ? (
+                        <span className="tag" data-testid="gate-instance-vetted-badge">
+                          vetted
+                        </span>
+                      ) : null}
+                    </td>
+                    <td>
+                      <Button
+                        variant="ghost"
+                        onClick={() => setPanel({ kind: 'gate', gateId: row.gateId })}
+                        data-testid={`gate-instance-open-${row.gateId}`}
+                      >
+                        {t('详情', 'Details')}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -1049,30 +1056,29 @@ function SelfConnectionsTab({
         onApplied={() => void connections.reload()}
         onDecided={() => setDecided((n) => n + 1)}
       />
-      <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-        <Select
-          aria-label={t('按接入包筛选', 'Filter by connector')}
+      <FilterBar onReset={connector !== null ? () => onConnectorChange(null) : undefined}>
+        <FilterSelect
+          label={t('接入包', 'Connector')}
           value={connector ?? ''}
-          onChange={(event) => onConnectorChange(event.target.value || null)}
+          onChange={(value) => onConnectorChange(value || null)}
           data-testid="self-connections-connector-filter"
         >
-          <option value="">{t('全部接入包', 'All connectors')}</option>
+          <option value="">{t('全部', 'All')}</option>
           {connectorOptions.map((name) => (
             <option key={name} value={name}>
               {transportKindLabel(name, t)}
             </option>
           ))}
-        </Select>
+        </FilterSelect>
         <Button
           variant="ghost"
-          size="s"
           icon="refresh"
           onClick={() => void connections.reload()}
           loading={connections.state.status === 'ready' && connections.state.refreshing}
         >
           {t('刷新', 'Refresh')}
         </Button>
-      </div>
+      </FilterBar>
 
       {connections.state.status === 'loading' ? (
         <SkeletonRows
@@ -1109,7 +1115,10 @@ function SelfConnectionsTab({
         // 暂停 / 恢复 in its header, workspace, kind, connection and status under it — instead of a
         // six-column table whose status and action sat off-screen to the right.
         <DataTable
-          columns={selfConnectionColumns(http, replace, onShowInstance, t)}
+          columns={selfConnectionColumns(onShowInstance, t)}
+          rowActions={(connection) => (
+            <SelfConnectionAction http={http} connection={connection} onChanged={replace} />
+          )}
           data={rows}
           getRowId={(row) => `${row.workspaceId}:${row.gatekeeperId}`}
           ariaLabel={t('工作区自己接入的门', 'Self-connected gates')}
@@ -1122,13 +1131,11 @@ function SelfConnectionsTab({
   );
 }
 
-/** The 自己接入的门 table's columns (`kit/data-table`): the system is the card title and 暂停 /
- *  恢复 sits next to it (`primary` / `high`); workspace, kind, connection and status become label /
+/** The 自己接入的门 table's columns (`kit/data-table`): the system is the card title and the
+ *  row's action, 暂停 / 恢复, is at its top right (`SelfConnectionAction`); workspace, kind, connection and status become label /
  *  value pairs at ≤ 768px. Cells that can run long wrap instead of being cut (`whitespace-normal` —
  *  a card's title and values are single-line by default). */
 function selfConnectionColumns(
-  http: CapabilityCaller,
-  onChanged: (updated: SelfConnectionWire) => void,
   onShowInstance: (gateId: string) => void,
   t: Translate,
 ): readonly DataTableColumn<SelfConnectionWire>[] {
@@ -1225,15 +1232,6 @@ function selfConnectionColumns(
             </div>
           ) : null}
         </div>
-      ),
-    },
-    {
-      id: 'actions',
-      header: t('操作', 'Actions'),
-      priority: 'high',
-      hideInCard: true,
-      cell: (connection) => (
-        <SelfConnectionAction http={http} connection={connection} onChanged={onChanged} />
       ),
     },
   ];
@@ -1377,30 +1375,32 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
           testId="external-runtimes-empty"
         />
       ) : (
-        <div className="table-scroll">
-          <table className="data-table data-table-cards" data-testid="external-runtimes-table">
-            <thead>
-              <tr>
-                <th>{t('工作区', 'Workspace')}</th>
-                <th>{t('所属成员', 'Member')}</th>
-                <th>{t('会话', 'Session')}</th>
-                <th>{t('创建时间', 'Created')}</th>
-                <th>{t('过期', 'Expires')}</th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <ExternalRuntimeRow
-                  key={row.sessionId}
-                  http={http}
-                  runtime={row}
-                  shortId={shortIds.get(row.sessionId) ?? row.sessionShortId}
-                  onRevoked={() => removeRow(row.sessionId)}
-                />
-              ))}
-            </tbody>
-          </table>
+        <div className="table-frame">
+          <div className="table-scroll">
+            <table className="data-table data-table-cards" data-testid="external-runtimes-table">
+              <thead>
+                <tr>
+                  <th>{t('工作区', 'Workspace')}</th>
+                  <th>{t('所属成员', 'Member')}</th>
+                  <th>{t('会话', 'Session')}</th>
+                  <th>{t('创建时间', 'Created')}</th>
+                  <th>{t('过期', 'Expires')}</th>
+                  <th aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <ExternalRuntimeRow
+                    key={row.sessionId}
+                    http={http}
+                    runtime={row}
+                    shortId={shortIds.get(row.sessionId) ?? row.sessionShortId}
+                    onRevoked={() => removeRow(row.sessionId)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

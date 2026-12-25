@@ -61,12 +61,12 @@
         "staging": {
           "covered": [
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S15" },
-            { "file": "scripts/lib/accept-s2-goals.sh", "has": "S16" }
+            { "file": "scripts/lib/accept-s2-goals.sh", "has": "S16" },
+            { "file": "scripts/lib/accept-s2-goals.sh", "has": "goal_rs3_refutation" }
           ],
           "gaps": [
-            { "what": "被反证的目标不再是正面先例", "task": "RS3", "gate": true },
             { "what": "开工前已为真的目标暂停等决定", "task": "RS2", "gate": true },
-            { "what": "审批步的目标场景（S16 起）", "task": "GO19a-1", "gate": true }
+            { "what": "审批步的目标场景（S17 起）", "task": "GO19a-2", "gate": true }
           ]
         },
         "real": {
@@ -97,7 +97,7 @@
             { "file": "deploy/accept-s2/journeys/images.txt" },
             { "file": "deploy/accept-s2/journeys/logs.txt" }
           ],
-          "gaps": [{ "what": "三条旅程整条链还没在真实模型上跑过第一轮，通过的门槛没定", "task": "chain-real", "gate": true }]
+          "gaps": [{ "what": "三条旅程整条链在真实模型上还没有整轮通过：第一轮巡检通过，盘点是脚本误判，日志审查停在凭证检查；门槛见 host-accept-real-model.md §10", "task": "chain-real", "gate": true }]
         },
         "host": { "manual": "RS1 首批：维护者发提示词，人工抽查" }
       }
@@ -113,7 +113,10 @@
           ]
         },
         "staging": { "covered": [{ "file": "scripts/lib/accept-s2-triggers.sh", "has": "trigger_scenario_step" }] },
-        "real": { "gaps": [{ "what": "真实模型下「提议、确认、到点、跑完」整条链", "task": "trigger-real", "gate": true }] },
+        "real": {
+          "covered": [{ "file": "deploy/accept-s2/journeys/watch.txt" }],
+          "gaps": [{ "what": "真实模型下「提议、确认、到点、跑完」整条链：场景写好了，还没跑过一轮", "task": "trigger-real", "gate": true }]
+        },
         "host": { "gaps": [{ "what": "主机上还没用过", "accepted": "第二轮开定时监控这条旅程时再上主机（计划 2026-12-23 第 6.4 节）" }] }
       }
     },

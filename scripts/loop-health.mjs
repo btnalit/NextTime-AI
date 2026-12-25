@@ -17,13 +17,13 @@
 // the stage and where its tasks stand, how much of each lane's queue is merged, and what the next
 // host upgrade still waits for. And from docs/state/journeys.json (scripts/guards/journeys.mjs): how
 // many gaps the journeys' verification still has, which are to be closed before the next host
-// upgrade, and each gap whose task is merged while the table still lists it.
+// upgrade, and each gap whose task is merged while the table still lists it. And the loop's three
+// numbers (dev-loop §7): how much of what the stage promised is merged, how many P1 and P2 findings
+// came up only after the merge, and, with --github, how fast the queue's items get merged.
 //
-//   --github          also list open pull requests that went quiet, the console lane's ready pull
-//                     requests still waiting for a seat only the owner holds (dev-loop §2.1; while
-//                     loop.json pauses the lane, only which of its PRs are still open), the
-//                     console lane's merged pull requests that went in without those seats, and
-//                     topic words of optional review suggestions that came up on a second pull
+//   --github          also list open pull requests that went quiet, pull requests that were merged
+//                     without the seats' verdicts (the commit status `review-gate`, dev-loop §3),
+//                     and topic words of optional review suggestions that came up on a second pull
 //                     request without being registered; draft pull requests that claim work and
 //                     have had no commit, and pull requests of other accounts with no verdict, for
 //                     `cadence.unattendedHours`; workflows whose latest run on main is red; the
@@ -58,10 +58,13 @@ import { pathToFileURL } from 'node:url';
 import { claimLine, claimsOf, claimsPart } from './claims.mjs';
 import { JOURNEYS_STATE, checkout, lintJourneys, openGaps, readJourneys } from './guards/journeys.mjs';
 import {
+  FOUND_IN,
   STATUS,
   STATUS_HISTORY,
+  closedLegacyRows,
   compareVersions,
   fileSize,
+  foundIn,
   git,
   isDay,
   isOpenRow,
@@ -76,12 +79,14 @@ import {
 } from './guards/loop-ledger.mjs';
 import { SOFT_FAIL_STATE, readSoftFails } from './guards/soft-fail.mjs';
 import { STAGE_STATE, lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
-import { baseMergeTester, compareCommits, countsFor, latestVerdicts, trustedBodies, verdictCovers } from './pr-gate.mjs';
-import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
+import { counted, isReleasePull, latestVerdicts, trustedBodies } from './pr-gate.mjs';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
 const UNATTENDED_HOURS = 24;
+// The commit status, and the workflow that writes it.
+const REVIEW_GATE = 'review-gate';
 const RED_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure'];
 const GREEN_CONCLUSIONS = ['success', 'neutral'];
 const MEMORY_INDEX_LIMIT = 12 * 1024;
@@ -258,19 +263,20 @@ export function releasesAhead(tags, hostVersion) {
 }
 
 /**
- * The seats a pull request by someone other than the owner lacks from the owner's lane: each seat
- * its route requires that is not in `delegableSeats` and whose latest counted verdict is not a
- * `pass` that `covers(verdictHead)` the head. `comments` are trustedBodies' entries. For an open
- * PR the patrol passes a head-prefix test (pr-gate is the exact check; this only says whom to send
- * the link to); for a merged one, pr-gate's own verdictCovers.
+ * Of closed `pulls`, those that `review-gate` had to pass: merged into main after `since` (one against
+ * another branch gets no status). A release-please pull request passes `pr-gate.mjs release` instead,
+ * and may have had no event that writes the status.
  */
-export function ownerSeatsWaiting({ seats, comments, delegable, covers }) {
-  const verdicts = latestVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable));
-  return seats.filter((seat) => {
-    if (delegable.includes(seat)) return false;
-    const v = verdicts.get(seat);
-    return !(v && v.verdict === 'pass' && covers(v.head));
-  });
+export const gatedMerges = (pulls, since) => pulls.filter((p) => p.merged_at && Date.parse(p.merged_at) > since && p.base.ref === 'main' && !isReleasePull(p));
+
+/**
+ * What the commit status `review-gate` (.github/workflows/review-gate.yml) said on a merged head:
+ * `then` when the pull request was merged, `now` after the verdicts that came later. `statuses` is
+ * GitHub's list, newest first; either is undefined when there was no such status.
+ */
+export function gateStates(statuses, mergedAt) {
+  const mine = statuses.filter((s) => s.context === REVIEW_GATE);
+  return { then: mine.find((s) => Date.parse(s.created_at) <= Date.parse(mergedAt))?.state, now: mine[0]?.state };
 }
 
 /**
@@ -297,6 +303,9 @@ export function stalledClaims(drafts, now, hours) {
     .filter((d) => d.hours >= hours);
 }
 
+/** Whether a pull request is by an account other than the repository owner's, bots aside. */
+const isOutside = (p) => p.author_association !== 'OWNER' && p.user?.type !== 'Bot';
+
 /**
  * Open pull requests of accounts other than the repository owner's (bots aside), opened `hours`
  * or more ago. Drafts and documents count: a pull request that needs no seat still needs someone
@@ -304,15 +313,15 @@ export function stalledClaims(drafts, now, hours) {
  */
 export function outsidePulls(pulls, now, hours) {
   return pulls
-    .filter((p) => p.author_association !== 'OWNER' && p.user?.type !== 'Bot')
+    .filter(isOutside)
     .map((p) => ({ number: p.number, association: p.author_association, hours: hoursBetween(Date.parse(p.created_at), now) }))
     .filter((p) => p.hours >= hours)
     .sort((a, b) => a.number - b.number);
 }
 
 /** Whether any line of `comments` (trustedBodies' entries) is a verdict that pr-gate would count. */
-export function hasCountedVerdict(comments, delegable) {
-  return latestVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable)).size > 0;
+export function hasCountedVerdict(comments) {
+  return latestVerdicts(comments, counted).size > 0;
 }
 
 /**
@@ -657,6 +666,135 @@ function assessJourneys(input, items, add) {
   );
 }
 
+/** `size` days up to `now`, and the same number of days before them: `[{ from, to }, { from, to }]`, ms. */
+const windows = (now, days) => [0, 1].map((back) => ({ from: now - (back + 1) * days * DAY, to: now - back * days * DAY }));
+const within = (time, { from, to }) => time > from && time <= to;
+
+/** The middle value; of an even number of values, the mean of the two in the middle. */
+export function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Efficiency: the queue's items merged in the last `goals.speedDays` days and, on the same line, the
+ * median time from opening a code pull request to merging it, which is where to look when the first
+ * number drops. Both against the days before.
+ */
+function assessSpeed(input, items, add) {
+  const days = input.cfg.goals.speedDays;
+  const [now, before] = windows(input.now, days);
+  // A pull request merged after `reach` is in the list; of earlier ones it says nothing.
+  const reach = input.mergedPullsReach ?? -Infinity;
+  if (reach > now.from) {
+    add('goal-speed', 'no-sample', '协调线程', `效率：读到的已关闭 PR 只到 ${utcDay(reach)}，不够近 ${days} 天，这次没算`);
+    return;
+  }
+  const mergedAt = new Map(input.mergedPulls.map((p) => [p.number, Date.parse(p.merged_at)]));
+  const done = items.filter((i) => i.merged).map((i) => Math.max(...i.mergedBy.map((n) => mergedAt.get(n) ?? -Infinity)));
+  const code = input.mergedPulls.filter((p) => commitType(p.title) !== 'docs' && !/^chore\(main\):/.test(p.title));
+  const of = (window) => {
+    const minutes = code.filter((p) => within(Date.parse(p.merged_at), window)).map((p) => (Date.parse(p.merged_at) - Date.parse(p.created_at)) / MINUTE);
+    return { items: done.filter((t) => within(t, window)).length, pulls: minutes.length, minutes: minutes.length > 0 ? Math.round(median(minutes)) : undefined };
+  };
+  const took = ({ pulls, minutes }) => (pulls > 0 ? `${minutes} 分钟（${pulls} 个）` : '没有样本');
+  const [last, earlier] = [of(now), reach > before.from ? undefined : of(before)];
+  const began = Date.parse(input.stage.stage.since);
+  const partly = began > before.from ? `，阶段 ${input.stage.stage.since} 才开始` : '';
+  add(
+    'goal-speed',
+    'ok',
+    '协调线程',
+    `效率：近 ${days} 天合入 ${last.items} 个队列项，代码 PR 从开到合入的中位时间 ${took(last)}；` +
+      (earlier ? `前 ${days} 天 ${earlier.items} 个${partly}，中位 ${took(earlier)}` : `前 ${days} 天无样本：读到的已关闭 PR 只到 ${utcDay(reach)}`),
+  );
+}
+
+/**
+ * Completeness: of what the stage promised (its exits, and each input row that has tasks), how much
+ * is kept: the exit is met, or every task of the row is merged. What was promised and declined in
+ * the same row counts by its tasks; whether it works on the host is the exits' `state`.
+ */
+function assessKept(input, items, add) {
+  if (input.pullsUnread || input.mergedPullsUnread) {
+    add('goal-done', 'no-sample', '协调线程', '完成度：GitHub 上的 PR 这次没读全，刚合入的可能没算进来，这次没算');
+    return;
+  }
+  const { exits, inputs = [] } = input.stage;
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const rows = inputs.filter((i) => i.tasks);
+  const kept = rows.filter((i) => i.tasks.every((id) => byId.get(id).merged));
+  const met = exits.filter((e) => e.state === 'met');
+  const total = exits.length + rows.length;
+  const now = kept.length + met.length;
+  let recent = '';
+  const days = input.cfg.goals.speedDays;
+  const [last] = windows(input.now, days);
+  if (input.mergedPulls === undefined) recent = '；没有读 GitHub，只按 stage.json 记下的算';
+  else if ((input.mergedPullsReach ?? -Infinity) <= last.from) {
+    const mergedAt = new Map(input.mergedPulls.map((p) => [p.number, Date.parse(p.merged_at)]));
+    const keptAt = (row) => Math.max(...row.tasks.flatMap((id) => byId.get(id).mergedBy).map((n) => mergedAt.get(n) ?? -Infinity));
+    recent = `；近 ${days} 天新兑现输入 ${kept.filter((r) => within(keptAt(r), last)).length} 行`;
+  }
+  add(
+    'goal-done',
+    'ok',
+    '协调线程',
+    `完成度：阶段答应的 ${total} 行兑现了 ${now} 行（${Math.round((100 * now) / total)}%）：出口达成 ${met.length} / ${exits.length}，任务全部合入的输入 ${kept.length} / ${rows.length}${recent}`,
+  );
+}
+
+/**
+ * Quality: the P1 and P2 findings of the last `goals.qualityDays` days that came up only after the
+ * merge (FOUND_IN), so every check before it had let them through. Rows that do not say where they
+ * were found are not counted. Only from `foundRequiredFromId` on does every row say it: the first
+ * day of those is where the count starts to be whole, and while there is none there is no number,
+ * which is not 0. An older row filled in afterwards counts, and moves neither.
+ */
+function assessEscapes(input, add) {
+  const days = input.cfg.goals.qualityDays;
+  if (input.legacy === undefined || input.legacyClosed === undefined) {
+    add('goal-quality', 'no-sample', '协调线程', `质量：读不到遗留表或 ${STATUS_HISTORY}，这次没算`);
+    return;
+  }
+  const found = [...input.legacy, ...input.legacyClosed].map((row) => ({ id: row.id, level: row.level, ...foundIn(row) })).filter((r) => r.layer);
+  const first = found.filter((r) => r.id >= input.cfg.legacy.foundRequiredFromId).map((r) => r.day).sort()[0];
+  if (first === undefined) {
+    add('goal-quality', 'no-sample', '协调线程', '质量：遗留行还没有记发现于哪一层，合入之后才发现的有几条算不出');
+    return;
+  }
+  const [now, before] = windows(input.now, days);
+  const escaped = found.filter((r) => ['P1', 'P2'].includes(r.level) && FOUND_IN[r.layer] === 'after');
+  const of = (window) => escaped.filter((r) => within(Date.parse(`${r.day}T00:00:00Z`), window));
+  const last = of(now);
+  const layers = Object.keys(FOUND_IN)
+    .map((layer) => [layer, last.filter((r) => r.layer === layer).length])
+    .filter(([, n]) => n > 0)
+    .map(([layer, n]) => `${layer} ${n}`);
+  const since = Date.parse(`${first}T00:00:00Z`);
+  const compared = since > now.from ? `；${first} 起才记发现于哪一层，这 ${days} 天没记满` : since > before.from ? `；前 ${days} 天没记满，不比` : `；前 ${days} 天 ${of(before).length} 条`;
+  add(
+    'goal-quality',
+    'ok',
+    '协调线程',
+    `质量：近 ${days} 天的遗留里，合入之后才发现的 P1、P2 有 ${last.length} 条${layers.length > 0 ? `（${layers.join('、')}）` : ''}${compared}`,
+  );
+}
+
+/**
+ * The loop's three numbers (dev-loop §7), reported every day beside a window to compare with. They
+ * only report: no line is drawn yet. `items` is stageProgress, undefined when the stage cannot be used.
+ */
+function assessGoals(input, items, add) {
+  if (items) {
+    if (input.mergedPullsUnread) add('goal-speed', 'no-sample', '协调线程', '效率：读不到近来合入的 PR（GitHub 调用失败），这次没算');
+    else if (input.mergedPulls !== undefined) assessSpeed(input, items, add);
+    assessKept(input, items, add);
+  }
+  assessEscapes(input, add);
+}
+
 /**
  * How many days in a row each finding has needed action (dev-loop §7). `state` is the parsed patrol
  * state file, whose `acts` (`{ "<key>": { since, last } }`) the previous run left; `today` is a UTC
@@ -756,19 +894,16 @@ function assessUnattended(input, add) {
   if (input.claimStalls?.length === 0) add('claims', 'ok', '协调线程', `没有认领了工作又超过 ${hours} 小时没有新提交的 draft PR`);
   if (input.claimStallsUnread) add('claims', 'no-sample', '协调线程', '读不到认领 PR 的 head 提交（GitHub 调用失败），认领后停住的 draft 这次没查');
 
-  // A PR already listed as waiting for seats (console lane) is not listed a second time.
-  const waitingSeat = new Set((input.laneWaits ?? []).map((p) => p.number));
-  const outside = input.outsidePulls?.filter((p) => !waitingSeat.has(p.number));
-  for (const pr of outside ?? []) {
+  for (const pr of input.outsidePulls ?? []) {
     add(
       `outside:${pr.number}`,
       'act',
       '协调线程',
       `非维护者账户（${pr.association}）的 #${pr.number} 开了 ${pr.hours} 小时，还没有任何评审裁定`,
-      '指定接手的线程或席位，在 PR 上给裁定行（R0 文档也给，表示有人看过）；不收就说明原因后关掉。控制台车道暂停只是不往那边派新活',
+      '指定接手的线程或席位，在 PR 上给裁定行（R0 文档也给，表示有人看过）；不收就说明原因后关掉',
     );
   }
-  if (outside?.length === 0) add('outside', 'ok', '协调线程', `没有非维护者账户的 PR 开了 ${hours} 小时还没有裁定`);
+  if (input.outsidePulls?.length === 0) add('outside', 'ok', '协调线程', `没有非维护者账户的 PR 开了 ${hours} 小时还没有裁定`);
   if (input.outsidePullsUnread) add('outside', 'no-sample', '协调线程', '读不到非维护者 PR 的评论（GitHub 调用失败），有没有裁定这次没查');
 
   if (input.patrolState === undefined) return;
@@ -1107,6 +1242,7 @@ export function assess(input) {
   const items = assessStage(input, add);
   // A gap names a task of the stage, so without a usable stage there is nothing to judge it by.
   if (items) assessJourneys(input, items, add);
+  assessGoals(input, items, add);
 
   // 6. Optional readings.
   if (input.memoryIndexSize !== undefined) {
@@ -1129,59 +1265,38 @@ export function assess(input) {
       '问作者线程卡在哪一步；等评审的直接找对应席位',
     );
   }
-  for (const pr of input.laneWaits ?? []) {
-    add(
-      `lane-seat:${pr.number}`,
-      'act',
-      '协调线程',
-      `控制台车道的 #${pr.number} 已转 ready，等主线车道的席位：${pr.seats.join('、')}（head ${pr.head.slice(0, 8)}）：${pr.title}`,
-      '把 PR 链接和 head 发给这些席位的线程（dev-loop §2.1）',
-    );
-  }
   assessUnattended(input, add);
   assessFooting(input, add);
   assessSoftFails(input, add);
-  if (input.laneWaitsUnread) {
-    add('lane-seats', 'no-sample', '协调线程', '读不到控制台车道 PR 的文件或评论（GitHub 调用失败），等主线席位的 PR 这次没查');
-  }
-  if (input.lanePaused !== undefined) {
-    const { since, pulls } = input.lanePaused;
-    const list = (draft) => pulls.filter((p) => p.draft === draft).map((p) => `#${p.number}`).join(' ') || '无';
-    add(
-      'lane-paused',
-      pulls.length > 0 ? 'watch' : 'ok',
-      '协调线程',
-      pulls.length > 0
-        ? `控制台车道暂停（自 ${since}），协作者账户还开着 ${pulls.length} 个 PR，由主线车道接手：ready ${list(false)}；draft ${list(true)}`
-        : `控制台车道暂停（自 ${since}），协作者账户没有开着的 PR`,
-      pulls.length > 0 ? '接手的作者线程自己找席位、按栈的顺序合；巡检不逐个派（dev-loop §2.1 车道暂停）' : '',
-    );
-  }
-  // GitHub does not run pr-gate: a merge without it is found here, afterwards (dev-loop §2.1).
-  if (input.laneMerged !== undefined) {
-    for (const pr of input.laneMerged.missing) {
+  // Whoever merges can still do it past the status, required or not: this is where it shows (dev-loop §3).
+  if (input.mergeGate !== undefined) {
+    const { days, merged } = input.mergeGate;
+    const without = merged.filter((p) => p.now !== 'success');
+    const late = merged.filter((p) => p.then !== 'success' && p.now === 'success');
+    for (const p of without) {
       add(
-        `lane-merged:${pr.number}`,
+        `merged-without-review-gate:${p.number}`,
         'act',
         '协调线程',
-        `控制台车道合入的 #${pr.number} 缺主线车道席位的裁定：${pr.seats.join('、')}（合入的 head ${pr.head.slice(0, 8)}）：${pr.title}`,
-        '请这些席位事后评审合入的 head，在 PR 上给裁定行；有问题按 §4 登记并开修复 PR（dev-loop §2.1）',
+        `#${p.number} 合入时席位裁定没有过门（${p.now === undefined ? `没有 ${REVIEW_GATE} 状态` : `${REVIEW_GATE} 是 ${p.now}`}，合入的 head ${p.head.slice(0, 8)}）：${p.title}`,
+        '缺的席位写在那条状态里：请它们评审合入的 head，在 PR 上给裁定行，状态变成 success 这一条就消失；有问题按 §4 登记并开修复 PR（dev-loop §3）',
       );
     }
-    if (input.laneMerged.missing.length === 0) {
-      const { days, audited } = input.laneMerged;
+    if (merged.length === 0) {
+      add('merged-without-review-gate', 'no-sample', '协调线程', `近 ${days} 天、${REVIEW_GATE} 上线之后没有合入的 PR，合入前过没过席位裁定没有样本`);
+    } else if (without.length === 0) {
       add(
-        'lane-merged',
+        'merged-without-review-gate',
         'ok',
         '协调线程',
-        audited === 0
-          ? `近 ${days} 天控制台车道没有合入的 PR`
-          : `近 ${days} 天控制台车道合入 ${audited} 个 PR，都有主线车道席位的裁定`,
+        late.length === 0
+          ? `近 ${days} 天合入 ${merged.length} 个 PR，合入时席位裁定都过了门`
+          : `近 ${days} 天合入 ${merged.length} 个 PR，${late.length} 个合入时席位裁定还没过门、之后补上：${late.map((p) => `#${p.number}`).join('、')}`,
       );
     }
   }
-  if (input.laneMergedUnread) {
-    add('lane-merged', 'no-sample', '协调线程', '读不到控制台车道合入的 PR（GitHub 调用失败），合入后的裁定这次没查');
+  if (input.mergeGateUnread) {
+    add('merged-without-review-gate', 'no-sample', '协调线程', '读不到合入的 PR 或它们的提交状态（GitHub 调用失败），合入前过没过席位裁定这次没查');
   }
   if (input.pullsUnread) {
     add('pulls', 'no-sample', '协调线程', '读不到开着的 PR（GitHub 调用失败），沉寂的 PR 这次没查');
@@ -1287,8 +1402,7 @@ function collectLoopChecks(input, open, queue) {
       input.claimStalls = stalledClaims(drafts, now, hours);
     });
     read('outsidePullsUnread', (slug) => {
-      const delegable = JSON.parse(readRepoFile(REVIEW_MAP)).delegableSeats ?? [];
-      input.outsidePulls = outsidePulls(open, now, hours).filter((p) => !hasCountedVerdict(verdictComments(slug, p.number), delegable));
+      input.outsidePulls = outsidePulls(open, now, hours).filter((p) => !hasCountedVerdict(verdictComments(slug, p.number)));
     });
   }
   read('legacyAtUpgradeUnread', (slug) => {
@@ -1413,6 +1527,12 @@ function collect(args) {
   } catch {
     legacy = undefined;
   }
+  let legacyClosed;
+  try {
+    legacyClosed = closedLegacyRows(readRepoFile(STATUS_HISTORY));
+  } catch {
+    legacyClosed = undefined;
+  }
   let legacyWeekAgo;
   const baseRev = git(['rev-list', '-1', `--before=${weekAgo}`, 'HEAD'])?.trim();
   const baseStatus = baseRev ? git(['show', `${baseRev}:${STATUS}`]) : undefined;
@@ -1437,6 +1557,7 @@ function collect(args) {
     tags,
     sizes: Object.fromEntries(Object.keys(cfg.docBudgets).map((f) => [f, fileSize(f)])),
     legacy,
+    legacyClosed,
     legacyWeekAgo,
     commits,
   };
@@ -1465,12 +1586,20 @@ function collect(args) {
   }
 
   if (args.includes('--github')) {
-    // About twenty requests in all; one that fails must not take the rest of the report with it.
-    const closedPage = (page) => ghJson(`repos/${repoSlug()}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
-    let closedFirst; // read once for the stage's lines and the lane audit below
+    // About twenty requests, and one for each pull request merged in the last week; one that fails
+    // must not take the rest of the report with it.
+    // Closed pull requests, newest update first; a page is read once for the stage's lines, the
+    // three numbers and the merge audit below.
+    const pages = new Map();
+    const closedPage = (page) => {
+      if (!pages.has(page)) pages.set(page, ghJson(`repos/${repoSlug()}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`));
+      return pages.get(page);
+    };
     try {
-      closedFirst = closedPage(1);
-      input.mergedPulls = closedFirst.filter((p) => p.merged_at);
+      const closed = [...closedPage(1), ...closedPage(2)];
+      input.mergedPulls = closed.filter((p) => p.merged_at);
+      // Merged later than the oldest update that was read, a pull request is in the list.
+      if (closedPage(2).length === 100) input.mergedPullsReach = Date.parse(closed.at(-1).updated_at);
     } catch {
       input.mergedPullsUnread = true;
     }
@@ -1487,101 +1616,29 @@ function collect(args) {
     // Claims on queue items are only known when the stage file is well-formed (assess reports it).
     const stageIsSound = input.stage !== undefined && lintStage(input.stage).length === 0;
     collectLoopChecks(input, open, stageIsSound ? queueItems(input.stage) : []);
-    // While the console lane is paused (loop.json `lanes.console`, dev-loop §2.1) the main lane has
-    // taken over the collaborator's open PRs and their authors route the seats themselves, so the
-    // patrol only counts them instead of sending each one to the seats. Unread pulls are already
-    // the `pulls` no-sample finding.
-    if (cfg.lanes?.console?.state === 'paused') {
-      if (open !== undefined) {
-        input.lanePaused = {
-          since: cfg.lanes.console.since,
-          pulls: open
-            .filter((p) => ['MEMBER', 'COLLABORATOR'].includes(p.author_association))
-            .map((p) => ({ number: p.number, draft: p.draft }))
-            .sort((a, b) => a.number - b.number),
-        };
-      }
-    } else {
-      // The console lane's ready PRs (author not the owner, not a bot): which owner-held seats they
-      // still wait for. Three requests per such PR. The map is the PR's base branch's, read from
-      // GitHub as pr-gate does: a PR that widens delegableSeats does not get to apply it to itself.
-      try {
-        const slug = repoSlug();
-        const maps = new Map();
-        const mapOf = (ref) => {
-          if (!maps.has(ref)) {
-            const file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${encodeURIComponent(ref)}`);
-            maps.set(ref, JSON.parse(Buffer.from(file.content, 'base64').toString('utf8')));
-          }
-          return maps.get(ref);
-        };
-        input.laneWaits = (open ?? [])
-          .filter((p) => !p.draft && ['MEMBER', 'COLLABORATOR'].includes(p.author_association))
-          .map((p) => {
-            const map = mapOf(p.base.ref);
-            const delegable = map.delegableSeats ?? [];
-            const comments = verdictComments(slug, p.number);
-            const seats = ownerSeatsWaiting({
-              seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
-              comments,
-              delegable,
-              covers: (head) => p.head.sha.startsWith(head),
-            });
-            return { number: p.number, title: p.title, head: p.head.sha, seats };
-          })
-          .filter((p) => p.seats.length > 0);
-      } catch {
-        input.laneWaitsUnread = true;
-      }
-    }
-    // The console lane's PRs merged in the last cadence.laneMergeAuditDays days: did every owner-held
-    // seat pass the merged head (or a commit before it that only merges of the base follow)?
+    // Pull requests merged in the last cadence.mergeAuditDays days, and since main has the workflow
+    // that writes the status: before that no head had one.
     try {
       const slug = repoSlug();
-      const days = cfg.cadence.laneMergeAuditDays ?? 7;
-      const since = now - days * DAY;
+      const days = cfg.cadence.mergeAuditDays ?? 7;
+      const added = ghJson(`repos/${slug}/commits?sha=main&path=.github/workflows/${REVIEW_GATE}.yml&per_page=100`).at(-1);
+      const since = Math.max(now - days * DAY, added === undefined ? now : Date.parse(added.commit.committer.date));
       // Newest update first: a PR merged in the window was updated in it, so stop at the first page that reaches past it.
       const closed = [];
       for (let page = 1; ; page++) {
-        const batch = page === 1 && closedFirst ? closedFirst : closedPage(page);
+        const batch = closedPage(page);
         closed.push(...batch);
         if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) break;
       }
-      const merged = closed.filter(
-        (p) => p.merged_at && Date.parse(p.merged_at) >= since && ['MEMBER', 'COLLABORATOR'].includes(p.author_association),
-      );
-      const missing = [];
-      let audited = 0;
-      for (const p of merged) {
-        // The routing map as the base had it when the PR merged: the merge commit's first parent. A PR merged
-        // before there was a map had no seats to wait for.
-        const mergedOn = ghJson(`repos/${slug}/commits/${p.merge_commit_sha}`).parents[0].sha;
-        let file;
-        try {
-          file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${mergedOn}`);
-        } catch (e) {
-          if (/HTTP 404|"status":\s*"404"/.test(`${e.message}${e.stdout ?? ''}`)) continue;
-          throw e;
-        }
-        audited++;
-        const map = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
-        // The PR's commits as GitHub lists them, read past 250 (pr-gate's compareCommits). A list of
-        // pull requests carries no commit count, so the read is held to compare's own.
-        const { commits, total } = compareCommits((path) => ghJson(`repos/${slug}/${path}`), p.base.sha, p.head.sha);
-        const read = commits.length === total;
-        const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref, git);
-        const comments = verdictComments(slug, p.number);
-        const seats = ownerSeatsWaiting({
-          seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
-          comments,
-          delegable: map.delegableSeats ?? [],
-          covers: (head) => read && verdictCovers(head, commits, isBaseMerge),
-        });
-        if (seats.length > 0) missing.push({ number: p.number, title: p.title, head: p.head.sha, seats });
-      }
-      input.laneMerged = { days, audited, missing };
+      const merged = gatedMerges(closed, since).map((p) => ({
+        number: p.number,
+        title: p.title,
+        head: p.head.sha,
+        ...gateStates(ghPages(`repos/${slug}/commits/${p.head.sha}/statuses`), p.merged_at),
+      }));
+      input.mergeGate = { days, merged };
     } catch {
-      input.laneMergedUnread = true;
+      input.mergeGateUnread = true;
     }
     try {
       Object.assign(input, collectTopics(cfg, now));

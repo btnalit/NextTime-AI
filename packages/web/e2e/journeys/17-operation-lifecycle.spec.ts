@@ -4,6 +4,7 @@ import type {
   PreviewGateInstanceEnableResultWire,
 } from '@nexttime/shared';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { openRow } from '../lib/master-detail.js';
 import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
@@ -180,7 +181,7 @@ test.describe('Journey ⑰: 一个 Operation 的去留', () => {
       .click();
     const operations = page.getByRole('list', { name: 'Operations', exact: true });
     const observeRows = operations.getByRole('button', { name: new RegExp(OBSERVE_OP) });
-    await observeRows.filter({ hasText: `v${draftVersion}` }).click({ timeout: 15_000 });
+    await openRow(observeRows.filter({ hasText: `v${draftVersion}` }));
     const detail = page.getByTestId('catalog-detail');
     await detail.getByRole('button', { name: '丢弃', exact: true }).click();
     const discard = page.getByRole('dialog', { name: `丢弃 ${draftLabel}` });
@@ -197,7 +198,7 @@ test.describe('Journey ⑰: 一个 Operation 的去留', () => {
 
     // --- 4. 门的执行类 Operation：已发布，弃用 -------------------------------------------------------
     const executeRow = operations.getByRole('button', { name: new RegExp(EXECUTE_OP) });
-    await executeRow.click({ timeout: 15_000 });
+    await openRow(executeRow);
     await detail.getByRole('button', { name: '弃用', exact: true }).click();
     const deprecate = page.getByRole('dialog', { name: `弃用 ${EXECUTE_OP}` });
     await deprecate.getByRole('button', { name: '弃用', exact: true }).click();

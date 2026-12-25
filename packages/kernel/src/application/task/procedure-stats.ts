@@ -18,7 +18,13 @@ import {
   suggestsReview,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { type SubjectOutcome, outcomeTallyWire, readJudgedStepTasks } from './stats-read.js';
+import { liveRefutationJoinSql } from '../goal/live-refutation.js';
+import {
+  type SubjectOutcome,
+  goalSubjectOutcome,
+  outcomeTallyWire,
+  readJudgedStepTasks,
+} from './stats-read.js';
 
 /**
  * application/task/procedure-stats (S11 W1a E2-2; S10 §5.4, docs/global-roadmap-2026-10-16.md W1a
@@ -30,7 +36,8 @@ import { type SubjectOutcome, outcomeTallyWire, readJudgedStepTasks } from './st
  * The records, and what each one is:
  *   - `plan_revisions` (goal/0009): revision 1 of a goal made from a Procedure version records the
  *     version — written by the kernel as it made the plan, so authoritative.
- *   - `goal_runs` (goal/0001): the goal's status, its outcome and what the outcome rests on.
+ *   - `goal_runs` (goal/0001): the goal's status, its outcome and what the outcome rests on;
+ *     `goal_refutations` (goal/0027): that its requester has said since it was not achieved.
  *   - `tasks`, `worker_runs` (task/0007, task/0009): the goal's Tasks and the environment each
  *     run ran in.
  *   - `step_runs` (goal/0001) and the steps' transition records (`audit_records`, `step_run.*`):
@@ -54,6 +61,8 @@ interface GoalRow {
   readonly created_at: Date;
   readonly confirmed_at: Date | null;
   readonly ended_at: Date | null;
+  /** A refutation of its outcome is in force (RS3). */
+  readonly refuted: boolean;
 }
 
 const IN_PROGRESS: ReadonlySet<GoalRunStatus> = new Set([
@@ -163,10 +172,10 @@ export async function readProcedureOutcomeHints(
   ]);
   for (const goal of goals) {
     const hint = hints.get(`${goal.procedure_id}@${goal.version}`);
-    if (!hint || !goal.outcome || !goal.outcome_basis) continue;
-    if (outcomeBasisTier(goal.outcome_basis) !== 'primary') continue;
+    const subject = outcomeOf(goal);
+    if (!hint || !subject || outcomeBasisTier(subject.basis) !== 'primary') continue;
     hints.set(`${goal.procedure_id}@${goal.version}`, {
-      achieved: hint.achieved + (goal.outcome === 'achieved' ? 1 : 0),
+      achieved: hint.achieved + (subject.outcome === 'achieved' ? 1 : 0),
       total: hint.total + 1,
     });
   }
@@ -181,9 +190,11 @@ async function readGoalsMadeFrom(
 ): Promise<GoalRow[]> {
   const result = await client.query<GoalRow>(
     `select g.id, r.source_procedure_id as procedure_id, r.source_procedure_version as version,
-            g.status, g.outcome, g.outcome_basis, g.created_at, g.confirmed_at, g.ended_at
+            g.status, g.outcome, g.outcome_basis, g.created_at, g.confirmed_at, g.ended_at,
+            refuted.id is not null as refuted
        from plan_revisions r
        join goal_runs g on g.workspace_id = r.workspace_id and g.id = r.goal_run_id
+       ${liveRefutationJoinSql('g', 'refuted')}
       where r.workspace_id = $1 and r.revision = 1
         and r.source_procedure_id = any($2::uuid[])`,
     [workspaceId, procedureIds],
@@ -297,14 +308,16 @@ function usageOf(goals: readonly GoalRow[]): ProcedureUsageWire {
   };
 }
 
+/** A goal's outcome as it counts here ({@link goalSubjectOutcome}); `null` when it has none. */
+function outcomeOf(goal: GoalRow): SubjectOutcome | null {
+  const { outcome, outcome_basis, ended_at, refuted } = goal;
+  if (!outcome || !outcome_basis || !ended_at) return null;
+  return goalSubjectOutcome({ outcome, outcome_basis, ended_at, refuted });
+}
+
 /** Each goal's outcome, once: what it rests on and when the goal ended. */
 function outcomesOf(goals: readonly GoalRow[]): SubjectOutcome[] {
-  const outcomes: SubjectOutcome[] = [];
-  for (const goal of goals) {
-    if (!goal.outcome || !goal.outcome_basis || !goal.ended_at) continue;
-    outcomes.push({ basis: goal.outcome_basis, outcome: goal.outcome, at: goal.ended_at });
-  }
-  return outcomes;
+  return goals.map(outcomeOf).filter((outcome) => outcome !== null);
 }
 
 /** Most recently used first. */
@@ -314,11 +327,11 @@ function byLastUsedDesc(a: ProcedureStatsSegmentWire, b: ProcedureStatsSegmentWi
   return at(b) - at(a);
 }
 
-/** A goal that ended without being achieved: the requester ended it not achieved, cancelled it
- *  after confirming it, or it failed. */
+/** A goal that ended without being achieved: the requester ended it not achieved, refuted its
+ *  outcome since, cancelled it after confirming it, or it failed. */
 function endedUnachieved(goal: GoalRow): boolean {
   return (
-    (goal.status === 'completed' && goal.outcome === 'not_achieved') ||
+    (goal.status === 'completed' && outcomeOf(goal)?.outcome === 'not_achieved') ||
     (goal.status === 'cancelled' && goal.confirmed_at !== null) ||
     goal.status === 'failed'
   );
@@ -339,6 +352,8 @@ const isStepFailureCategory = (value: string | null): value is StepRunFailureCat
  *   - no failed step: the goal's latest acceptance round had a check that failed or could not be
  *     evaluated — `acceptance_check`;
  *   - nothing failed: `requester`.
+ * A refuted goal takes its place by the same order: a refutation says the goal was not achieved,
+ * not what went wrong, so one whose steps and checks all passed is in `requester`.
  * A goal with several failed steps is counted in each of their groups, once per group.
  */
 async function readFailureGroups(

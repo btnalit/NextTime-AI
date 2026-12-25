@@ -1430,6 +1430,16 @@
 - **遗留 1191、1195**（#1920）：状态消息是会话条目（`session-context.ts`），已告知的状态从会话算出；避不开的断开由 `reasoning-cut.ts` 去掉之前的推理重问一次；内核给 `visibilityKey`，读取规则变严时手动加 `VISIBILITY_RULES`。
 - **`task-brief`**（#1912）：给一个队列项，打印作者开工该读的几节。
 - **verify 技能**（#1916）：云端作者推送前自己端到端验收；`scripts/local-stack.mjs` 执行 `e2e.yml` 的步骤起本地栈。
+- **A3-1 交付物声明**（#1915，goal/0026；#1931）：计划与流程能写 `deliverable`，提出、修订、发布流程时对照那一步的输出约定检查；规划器漏写会被退回，改指算大修订（`deliverable_changed`）；迁移补齐原因码名单；staging S16。目标页第一块显示它，可选的字段和内核规则一致。
+- **遗留 1192**（#1925）：每一轮记 `sentInSessionId`，用 API key 发的另记 `sentWithApiKeyId`；`started_at` 与 `endActivity` 写的 `ended_at` 是时钟时间（Turn 由 `endTurn` 和启动时的恢复结束，那两处的 `ended_at` 仍是事务时刻）；`/ws` 每次调用重查时，登录有效而 `web` 会话已吊销就换一个新会话。
+- **遗留 1193**（#1927）：供应商返回的与管理员填的长度分开存在 `model-limits.json`，按上游地址记；不放进 `providers.json`，因为它的结构是严格的，加字段会让旧版 llm-proxy 回滚后起不来。
+- **只读旅程的整条链**（#1896）：进 staging，报告由脚本对着 Docker 核对；真实模型那一半的用量和上机门槛另写进 staging 手册。
+- **控制台外壳与对话页消息区**（#1921、#1935）：工作区切换弹层、窄屏抽屉、断线横条；一轮回复由 `lib/chat-thread` 把消息和工具记录拼成块，正在写的文字不能复制，存好的才能。
+- **闭环整改**（#1923、#1926、#1929、#1930、#1934）：`state/soft-fail.json`、`state/journeys.json` 与各自的守卫；`pr-gate` 在文件清单被截断时用本地合并比对树，看不懂的裁定行拦住合并。
+- **遗留 1207**（#1933）：`compaction-fit` 在压缩前按当前模型的长度截短要总结的旧内容，并在摘要里说明截过。
+- **遗留 1194**（#1941）：`interactive` 的实时状态存在 pi 进程的内存里，按「跟在哪条消息后面」放回；重启后重写整份，并去掉之前的推理内容（`reason=resumed`）。
+- **RS3-1 事后反证**（#1932，goal/0027）：反证是单独一张表 `goal_refutations`，不改结论；所有「这算成功吗」的读取都用 `goal/live-refutation.ts` 的一个片段。
+- **RS3-2**（#1940）：统计只在 `task/stats-read.ts`、`task/procedure-stats.ts` 两处查询里换算（`goalSubjectOutcome`），一步自己有验收检查的仍按那一步算。以后新加读目标结果的代码，先在 `goal-outcome-readers-baseline.json` 归类；要问「这算成功吗」的用 `liveRefutationJoinSql` 或 `readSubjectOutcomes`，RS4 的读模型也一样。
 
 ## 6. 验收矩阵
 

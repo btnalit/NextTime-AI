@@ -29,11 +29,6 @@ export function lintMap(map) {
   const seats = Object.keys(map?.seats ?? {});
   need(seats.length > 0, '"seats" must name at least one seat');
   need(Array.isArray(map?.stewardOnly), '"stewardOnly" must be a list of paths');
-  // Seats a collaborator other than the repository owner may hold (pr-gate.mjs, dev-loop §2.1).
-  need(
-    map?.delegableSeats === undefined || (Array.isArray(map.delegableSeats) && map.delegableSeats.every((s) => seats.includes(s))),
-    '"delegableSeats" must be a list of seats named in "seats"',
-  );
   // A PR label that adds seats whatever the paths (dev-loop §2.1: a ratchet raise is host-ci's).
   need(
     map?.labelSeats === undefined ||
@@ -142,17 +137,26 @@ export function render(map, result) {
 
 export const readMap = () => JSON.parse(readRepoFile(REVIEW_MAP));
 
-/** Changed paths of a pull request, all pages, old and new name of a rename. */
-export function pullFiles(slug, number) {
-  const files = [];
+const ghJson = (path) => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+
+/**
+ * The changes of a pull request, one entry a file as GitHub lists them, all pages. They are all of
+ * them or an error: as many as the pull request says it has, so no route comes from a part of it.
+ */
+export function pullChanges(slug, number, getJson = ghJson) {
+  const changes = [];
   for (let page = 1; ; page++) {
-    const batch = JSON.parse(
-      execFileSync('gh', ['api', `repos/${slug}/pulls/${number}/files?per_page=100&page=${page}`], { encoding: 'utf8' }),
-    );
-    for (const f of batch) files.push(f.filename, ...(f.previous_filename ? [f.previous_filename] : []));
-    if (batch.length < 100) return files;
+    const batch = getJson(`repos/${slug}/pulls/${number}/files?per_page=100&page=${page}`);
+    changes.push(...batch);
+    if (batch.length < 100) break;
   }
+  const { changed_files: total } = getJson(`repos/${slug}/pulls/${number}`);
+  if (changes.length !== total) throw new Error(`#${number}: read ${changes.length} changed files, the pull request says ${total}`);
+  return changes;
 }
+
+/** The paths of `changes` (pullChanges), old and new name of a rename. */
+export const pathsOf = (changes) => changes.flatMap((f) => [f.filename, ...(f.previous_filename ? [f.previous_filename] : [])]);
 
 /**
  * The labels a pull request has or ever had: one taken off after CI ran with it (a ratchet raise
@@ -197,7 +201,7 @@ function main() {
   let labels = [];
   if (args.includes('--files')) files = args.slice(args.indexOf('--files') + 1).filter((a) => !a.startsWith('--'));
   else if (value('--pr')) {
-    files = pullFiles(repoSlug(), value('--pr'));
+    files = pathsOf(pullChanges(repoSlug(), value('--pr')));
     labels = prLabels(repoSlug(), value('--pr'));
   }
   else if (value('--base')) {

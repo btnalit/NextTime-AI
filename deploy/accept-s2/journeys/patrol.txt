@@ -16,7 +16,8 @@
 输出怎么写（两步都照做，写进各自的 outputSchema）：
 - 容器、服务、项目一律用数组列出，名称放在 name 字段的值里，不要拿名称当字段名。
 - 字段名不要含 password、secret、credential、token、authorization、cookie、api key 这类词。
-- 日志原文里凡是像密钥、令牌、口令、Authorization 头的值，换成「<略>」再放进输出，其余原样。
+- 日志原文里凡是像密钥、令牌、口令、Authorization 头的内容，连同它的名字一起（例如整段「Authorization: Bearer 某值」「token=某值」）
+  换成「<略>」再放进输出，其余原样。只换掉值、留着名字，平台仍会当成凭证拦下，第 2 步就开始不了。
 - 所有读数只写进输出和摘要。两步的 factsToAssert 都留空，也不用别的方式写事实；这一条优先于 Worker 自己的提示词和技能里
   「把核实过的写成事实」的默认做法。请把这一条原样写进每一步的输入。
 

@@ -373,11 +373,11 @@ export function Routed({
           http={session.http}
           pushes={session.ws}
           selectedId={route.actionRequestId}
-          onSelect={(id) => navigate(id ? hrefs.approval(id) : hrefs.approvals())}
+          onSelect={(id, options) => navigate(id ? hrefs.approval(id) : hrefs.approvals(), options)}
           // Console redesign batch 3 (D3): 审批中心's tab, from the address.
           section={approvalsTab.tab}
           sectionItemId={approvalsTab.itemId}
-          onSection={(tab, itemId) => navigate(hrefs.approvalsTab(tab, itemId))}
+          onSection={(tab, itemId, options) => navigate(hrefs.approvalsTab(tab, itemId), options)}
           platformAdmin={session.user?.platformRole === 'admin'}
         />
       );
@@ -406,7 +406,7 @@ export function Routed({
           http={session.http}
           pushes={session.ws}
           selectedId={route.taskId}
-          onSelect={(id) => navigate(id ? hrefs.task(id) : hrefs.tasks())}
+          onSelect={(id, options) => navigate(id ? hrefs.task(id) : hrefs.tasks(), options)}
           onOpenApproval={openApproval}
         />
       );
@@ -551,7 +551,7 @@ export function Routed({
             tab={tab}
             onTabChange={(next) => navigate(hrefs.catalog(next))}
             itemId={itemId}
-            onSelectItem={(id) => navigate(hrefs.catalog(tab, id ?? undefined))}
+            onSelectItem={(id, options) => navigate(hrefs.catalog(tab, id ?? undefined), options)}
             platformAdmin={session.user?.platformRole === 'admin'}
           />
         );
@@ -562,7 +562,7 @@ export function Routed({
             tab={tab}
             onTabChange={(next) => navigate(hrefs.catalog(next))}
             itemId={itemId}
-            onSelectItem={(id) => navigate(hrefs.catalog(tab, id ?? undefined))}
+            onSelectItem={(id, options) => navigate(hrefs.catalog(tab, id ?? undefined), options)}
           />
         );
       }
@@ -574,7 +574,9 @@ export function Routed({
           http={session.http}
           tab={route.tab}
           itemId={route.itemId}
-          onNavigate={(tab, id) => navigate(hrefs.evaluation(tab, id ?? undefined))}
+          onNavigate={(tab, id, options) =>
+            navigate(hrefs.evaluation(tab, id ?? undefined), options)
+          }
         />
       );
       break;
@@ -648,7 +650,9 @@ export function Routed({
           http={session.http}
           tab={route.tab}
           itemId={route.itemId}
-          onNavigate={(tab, id) => navigate(hrefs.platformAdminProposals(tab, id ?? undefined))}
+          onNavigate={(tab, id, options) =>
+            navigate(hrefs.platformAdminProposals(tab, id ?? undefined), options)
+          }
         />,
         t,
       );

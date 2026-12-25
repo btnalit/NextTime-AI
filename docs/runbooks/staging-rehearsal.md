@@ -45,7 +45,7 @@ overlay，这不影响它们（它们从不启动 RagFlow 门）。
 
 PR 改到发布路径（`packages/kernel/migrations/**`、`docker-compose.yml`、
 `scripts/{apply-release,pull-images,build-images,host-*,accept_s*,staging-rehearsal}.sh` 及它们调用的
-脚本（`check-backup-freshness`、`check-caddy-log-redaction`、`prune-images`、`delete-workspaces-matching` 等）、`scripts/lib/**`、
+脚本（`check-backup-freshness`、`check-caddy-log-redaction`、`journey-prompt`、`journey-recheck`、`prune-images`、`delete-workspaces-matching` 等）、`scripts/lib/**`、
 compose 构建或挂载的 `deploy/{accept,accept-s2,backup,caddy,fake-llm,update-feed,worker-runtime}/**`、
 本 workflow）时自动跑。这份清单由 `scripts/guards/staging-paths.mjs` 按依赖闭包核对（`pnpm ci:guards`
 与 CI `quality`），漏一个就红。产品代码（`packages/`、`gatekeepers/`、`collectors/`）不触发：它们每个 PR
@@ -99,7 +99,7 @@ sh scripts/staging-rehearsal.sh --disposable-host --from v0.42.0 --to HEAD --wor
 3. 从 **main** Run workflow，勾 `real_model`，`runs` 填 3（冒烟）或 10（每次发版的例行回归，上限 10）。
    再勾 `extended` 会加跑 `accept_s2.sh --extended` 的六个场景（`host-accept-real-model.md` §4），
    花费约三倍，job 超时相应从 180 放宽到 330 分钟。
-   `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程的整条链和一次评审校准，
+   `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程、一条定时监控的整条链和一次评审校准，
    `host-accept-real-model.md` §10）、`both`（两组都跑）。选了后两个，job 超时同样放宽到 330 分钟；`extended` 只加在回归上，
    和 `journeys` 一起选会被 `plan` 拒绝；`to` 早于旅程场景的版本选后两个，也由 `plan` 拒绝。
    job 超时按最坏情况估，不按通常情况（遗留 587）：`runs=10` 时，#899 加的三个场景每次都等到各自的时限，
@@ -145,7 +145,7 @@ llm-proxy 写出 models.json 后，脚本确认这个 provider 和模型都在�
 `accept_s3.sh --real` 不再运行。真实模型场景里没通过的那几次（`ok=x/N` 里缺的部分）各有一行 `RUN scenario=… run=… outcome=fail …`
 转印到 job 日志，只含结果、计数和工具名，不含回复正文；完整日志在上传的 artifact 里。
 
-真实模型阶段跑完打印一行 `STEP real-usage calls=… input_tokens=… output_tokens=… cache_read_tokens=… cache_write_tokens=… cost_usd=…`：取自内核自己的 `llm_usage` 账本，只算真实 provider（不含脚本随后在 fake provider 上跑的部分），不含 provider / 模型名；`cost_usd` 只在 providers yaml 给模型配了 `cost` 时非 0。控制台"测试"直连上游、不经 proxy，不计入这一行，也不受 `token_budget` 约束（两次很小的调用）。下一行 `STEP real-usage-status completed=… error=…` 是这些调用各以什么结果结束：场景只看留下的结果，某一轮因模型调用被上游拒绝而失败时仍可能算 `ok`，所以 `error` 不为 0 就要去 artifact 里看是哪一次（跑到了断开那一步的 `reask` 按设计会留下一次，就是被拒的那次）；它只报数，不影响判定。再下面 `STEP real-usage-cache session=entry|worker_run|admin_agent calls=… input_tokens=… cache_read_tokens=… cache_write_tokens=… cache_read_pct=…` 按会话种类给出未缓存输入、缓存读、缓存写，以及输入 token 里有多少来自前缀缓存（缓存读 ÷ 全部输入，不含没答完的调用），用来看平台有没有改动已经发给模型的历史。紧接着几行 `STEP real-usage-entry turn_call=first|later|unattributed calls=… input_tokens=… cache_read_tokens=… cache_write_tokens=…` 只算入口 agent（`sessions.kind = entry`），按调用在所属 Turn 里的位置拆开：`first` 是每个 Turn 的首次调用（写入上一轮留下的历史、上下文变了时的新快照），`later` 是同一 Turn 的后续调用——实时上下文与历史应从缓存读，`later` 的 `input_tokens` 每次调用只剩新消息与上下文更新的量（遗留 228 / 229）。调用归到它开始时该用户正开着的 `agent_turn`（按调用时刻绑定，不用内核在用量上报时才解析的 `llm_usage.turn_id`，后者可能把上一轮最后几次调用算进下一轮）；没有 Turn 覆盖的调用计入 `unattributed`，看得出拆分覆盖了多少。随后每次入口调用各打一行 `STEP real-usage-entry-call turn=… call=… input_tokens=… cache_read_tokens=… cache_write_tokens=… output_tokens=…`（按调用先后；`turn` 是 Turn 按开始先后的序号，`call` 是它在该 Turn 里的第几次，未归属的两者都是 `-`），后续调用剩下的未缓存输入落在哪次调用上可以直接看出来，不必从合计推断。runner 跑完即销毁，这几行是唯一留下的用量记录。
+真实模型阶段跑完打印一行 `STEP real-usage calls=… input_tokens=… output_tokens=… cache_read_tokens=… cache_write_tokens=… cost_usd=…`：取自内核自己的 `llm_usage` 账本，只算真实 provider（不含脚本随后在 fake provider 上跑的部分），不含 provider / 模型名；`cost_usd` 只在 providers yaml 给模型配了 `cost` 时非 0。控制台"测试"直连上游、不经 proxy，不计入这一行，也不受 `token_budget` 约束（两次很小的调用）。下一行 `STEP real-usage-status completed=… error=…` 是这些调用各以什么结果结束：场景只看留下的结果，某一轮因模型调用被上游拒绝而失败时仍可能算 `ok`，所以 `error` 不为 0 就要去 artifact 里看是哪一次（用会核对历史的模型时按设计有两次：`reask` 和 `admin_tickets` 各一次，都是被拒后重问的那次）；它只报数，不影响判定。再下面 `STEP real-usage-cache session=entry|worker_run|admin_agent calls=… input_tokens=… cache_read_tokens=… cache_write_tokens=… cache_read_pct=…` 按会话种类给出未缓存输入、缓存读、缓存写，以及输入 token 里有多少来自前缀缓存（缓存读 ÷ 全部输入，不含没答完的调用），用来看平台有没有改动已经发给模型的历史。紧接着几行 `STEP real-usage-entry turn_call=first|later|unattributed calls=… input_tokens=… cache_read_tokens=… cache_write_tokens=…` 只算入口 agent（`sessions.kind = entry`），按调用在所属 Turn 里的位置拆开：`first` 是每个 Turn 的首次调用（写入上一轮留下的历史、上下文变了时的新快照），`later` 是同一 Turn 的后续调用——实时上下文与历史应从缓存读，`later` 的 `input_tokens` 每次调用只剩新消息与上下文更新的量（遗留 228 / 229）。调用归到它开始时该用户正开着的 `agent_turn`（按调用时刻绑定，不用内核在用量上报时才解析的 `llm_usage.turn_id`，后者可能把上一轮最后几次调用算进下一轮）；没有 Turn 覆盖的调用计入 `unattributed`，看得出拆分覆盖了多少。随后每次入口调用各打一行 `STEP real-usage-entry-call turn=… call=… input_tokens=… cache_read_tokens=… cache_write_tokens=… output_tokens=…`（按调用先后；`turn` 是 Turn 按开始先后的序号，`call` 是它在该 Turn 里的第几次，未归属的两者都是 `-`），后续调用剩下的未缓存输入落在哪次调用上可以直接看出来，不必从合计推断。runner 跑完即销毁，这几行是唯一留下的用量记录。
 
 secret 缺任何一个时，真实模型部分在 job 摘要里标 **SKIPPED** 并打 warning，不会显示为通过；预演本身
 照常运行、照常判定。
