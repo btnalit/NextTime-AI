@@ -2,6 +2,7 @@ import { deflateSync } from 'node:zlib';
 import type { AttachmentWire, PlatformSettingsWire } from '@nexttime/shared';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN, loginAsAdmin } from '../lib/auth.js';
 import { openNewChat } from '../lib/chat-stand-ins.js';
+import { chatWithTurn } from '../lib/chat-turn.js';
 import { signOut } from '../lib/nav.js';
 import { withRestore } from '../lib/restore.js';
 import { type Locator, type Page, expect, test } from '../lib/test.js';
@@ -271,7 +272,7 @@ test.describe('Journey ㉒: 在对话里给入口智能体看图片', () => {
         await expect(page.getByTestId('composer-files')).toHaveCount(0, { timeout: 15_000 });
         const reply = page.locator('.message-assistant');
         await expect(reply).toHaveCount(1, { timeout: 30_000 });
-        await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
+        await expect(chatWithTurn(page, 'completed')).toBeVisible({
           timeout: 30_000,
         });
         // The fake runtime names each image it was given: this one reached it, whole.

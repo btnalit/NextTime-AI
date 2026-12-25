@@ -17,7 +17,7 @@
 | 步骤 | 预演里怎么做 | 生产主机上对应的是 |
 |---|---|---|
 | gVisor | 与生产主机同样注册 `runsc`（`runtimeArgs: ["--network=host"]`） | 主机 `/etc/docker/daemon.json` |
-| preflight | 目标版本的 `host-preflight.sh`，另查内核 IPv6（docker-socket-proxy 绑 `[::]:2375`） | `host-preflight.md` |
+| preflight | 目标版本的 `host-preflight.sh`；内核没有 IPv6 时另查 `--from` 与 `--to` 两个版本的 docker-socket-proxy 都只绑 IPv4（`DISABLE_IPV6`，遗留 1219） | `host-preflight.md` |
 | 检出 | 本仓库的本地克隆，停在 `--from` tag | `host-checkout.md` |
 | 主机初始化 | `--from` 版本自己的 `host-bootstrap` / `host-env-init` / `host-llm-proxy-init` / `gen-handle-keys` / `derive-internal-tokens` | `README.md` ① |
 | `.env` | `KERNEL_BIND_ADDR=127.0.0.1`、文档网段 `203.0.113.0/24` / `203.0.114.0/24`、`WORKER_RUNTIME`、`COMPOSE_FILE` 加 staging overlay | 主机自己的 `.env` |
@@ -28,6 +28,7 @@
 | 基线 | `--from` 自己的 S3 → S1 → S2 → S4（让待测迁移面对非空表，也证明这台主机本身等价） | 主机上次发版时的验收 |
 | apply | 与 `release.md` §3 同一入口：`git show <to>:scripts/apply-release.sh` 取出**目标版本自己的**副本，在检出根目录跑 `sh <副本> [--pull] <to>`：dump → 检出 → 镜像（tag：先 `sh <副本> --prefetch <to>` 预拉，apply 的拉取随后全部复用、只重新验签，`STEP apply images <n> of <m> reused from the prefetch`；否则源码构建）→ 迁移 → up → 目标版本 S3 → S1 → S2 → S4 → backup / 保留策略。预演脚本 `export ACCEPT_JOURNEYS=1`，目标版本的 S2 因此在 Docker 里埋六个已知状态的容器并跑假模型的旅程场景（`host-accept-s2.md` §2）；`export ACCEPT_DISRUPTIVE=1`，目标版本的 S2 因此也跑会中断服务的目标场景 S12、S2（锁行、杀内核、重启 worker-supervisor）；目标版本带管理员智能体场景时，预演在 `secrets/kernel.env` 里追加 `ADMIN_AGENT_ENABLED=1` 并 `export ACCEPT_REQUIRE_ADMIN_AGENT=1`，S2 用真 pi 在管理员容器里提一份管理员提案，并在同一个试验工作区里走一遍工单旅程（接入测试工单系统、起草并试跑一个 Worker，再经管理员提案带进目标工作区、应用并验证，AA5c），再把应用的那一段导出成能力包、放进 `config/packs/`、在第三个工作区安装并验证（AA5d-4），内核没开就 FAIL。预演还 `export ACCEPT_TRIGGERS=1 ACCEPT_ATTACHMENTS=1`：定时任务、图片与文档场景在平台开关关着时也跑（本次的平台管理员打开、跑完设回）；文档场景先只读地核对 `attachment-parser` 容器（在跑、无网络、默认运行时、限值），再传一个 PDF 让它读、读一次线程数——从主机当前版本升上来跑这一遍，就是附件解析服务设计（`docs/attachment-parser-design-2026-12-11.md` 第 11 节）要的升级演练，不带真实模型 | `release.md` §3；主机上这些场景默认不跑：S12、S2 只在窗口里 victor 当场同意后跑，管理员智能体场景只在维护者打开开关后跑，定时任务、图片、文档场景在平台开关关着时只在维护者当场同意后设对应的 `ACCEPT_*` 才跑（`host-accept-s2.md` §2） |
 | 控制台 file probe | 一次性平台管理员经 caddy 登录 → `issue_llm_admin_token`；假供应商写进 `config/llm-providers.yaml`、假 key 文件放进 `secrets/llm-provider-keys/`，llm-proxy 须列出它（`source: file`、读到 key）且 `gen-models` 输出它，随后恢复原样（零 token） | `README.md` ①、`host-env-init.sh` |
+| 只回滚运行时镜像（目标版本换了 pi、且新旧镜像运行时契约相同时自动跑） | 旧镜像的 tag 写进 `.env` 的 `WORKER_IMAGE_ALLOWLIST`、重建 worker-supervisor → 临时管理员 `set_active_runtime_image` 切到 `:pi-<旧版本>` → 目标版本的 S1 跑在旧镜像上，并从两个入口容器读出它们确实是旧 pi → `rollback_runtime_image` 换回来、`roll_entry_containers` 停掉旧容器（`STEP runtime-rollback …`）。任何一步不对就是 `RESULT failed-at=runtime-rollback`；不满足条件时打印 `STEP runtime-rollback skipped — …` 和原因 | `pi-upgrade.md` §7 |
 | 真实模型（可选） | 走控制台路径加供应商（管理员登录 → `issue_llm_admin_token` → `/api/llm-admin` 建供应商、设 key → llm-proxy 重写 models.json → 控制台"测试"）→ `accept_s2/s3.sh --real` | `host-accept-real-model.md` |
 | 回滚演练（默认开，`--no-rollback-drill` / 输入 `rollback_drill` 关） | 前面全部通过后：① 只回代码——先 `docker compose rm -sf` 目标版本有、`--from` 的 compose 里没有的服务（`STEP rollback-code orphans …`，`scripts/lib/rollback-orphans.sh`；不删的话它们成了 `--from` 项目的孤儿容器，compose 每条命令都在 stderr 打警告，读 stderr 的验收步骤会因此失败，被误报成代码在新 schema 上不通过，遗留 1098），再 `git show <from>:scripts/apply-release.sh` 取 `--from` 自己的副本，先 `--prefetch` 再 `--pull <from>`（`release.md` §5 的回滚就是按 §3 切回上一版），`--from` 的 S3/S1/S2/S4 跑在目标版本的 schema 和验收留下的数据上（不跑会中断服务的场景）；那次验收只读它自己新建的工作区，所以通过之后再让 `--from` 的内核把库里留下的目标逐个读一遍，和存着的计划比字段（`scripts/lib/rollback-goals.sh`）：目标版本写了 `--from` 不认得的计划，就在这里露出来。两样都过记 `STEP rollback-code ok`，行尾写明读了几个目标、计划里有哪些字段；有一样不过记 `STEP rollback-code NOTE …`，**不算失败**，是 `release.md` §6 可逆性在真实数据上的证据（`reversibility-probe.yml` 只在空库上问）。② 再恢复数据库——用 `--from` 的 `restore.sh --target-db nexttime --i-know` 把目标 apply 自己的 pre-upgrade dump 恢复到线上库，再跑 `--from` 的 S1；**失败即 `RESULT rollback-restore-failed`** | `release.md` §5 回滚；`backup-restore.md` 从备份恢复；以前只有主机上手动的 `drill-upgrade.sh` |
 
@@ -174,6 +175,7 @@ secret 缺任何一个时，真实模型部分在 job 摘要里标 **SKIPPED** �
 回滚演练的行以 `STEP rollback-` 开头。`STEP rollback-code NOTE acceptance-failures=…` 只说明 `--from` 的代码回来后验收没过，不等于这一版只回代码不够：
 先看 `STEP rollback-code orphans …` 那一行（目标版本新加的服务删掉没有；WARNING 的原因在 `stack.log`），再读 `STEP rollback-code | …` 里失败的那一行，
 确认是 `--from` 的代码读不了新 schema，才在 `release.md` §6 表里把这一版写成不可逆、回滚要恢复数据库（#1778 曾因孤儿服务的 compose 警告写错，遗留 1098）。
+当时 kernel 和 worker-supervisor 的日志在 `rollback-failed-services.log`，恢复数据库之前存下。
 `STEP rollback-code NOTE unread goals …` 是另一种：`--from` 的验收过了，但它的内核读不全留下的目标。`HTTP 500` 是计划它整个读不了，`answered without <字段>` 是读得了但丢了那个字段；
 两种多半说明 `--from` 早于这一版的回滚底线，500 的原因在 `rollback-unread-kernel.log`（恢复数据库会换掉容器，所以当场存下内核日志）。`ok` 那一行列出的字段里没有这一版新写的那个，说明目标版本的验收没有留下它，`ok` 就没有证明到它。
 `degraded` 是 `apply-release.sh` 的结果原样转出：版本已应用并在运行，但某个不致命的步骤没做完（如
@@ -185,7 +187,7 @@ BACKUP_NOW 失败导致 raw-secret-scrub 跳过、scrub 中途失败），该步
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `FAIL preflight … IPv6 disabled` | 主机内核关了 IPv6，docker-socket-proxy 起不来 | 换主机；GitHub runner 没有这个问题 |
+| `FAIL preflight … IPv6 disabled` | 主机内核关了 IPv6，而提示里的那个版本早于遗留 1219 的修法，它的 docker-socket-proxy 绑 `[::]:2375`，起不来 | 两头都用带修法的版本，或换一台有 IPv6 的主机；GitHub runner 没有这个问题 |
 | `STEP baseline-… RETRY once` | `--from` 版本自己的一项验收第一次没过、重跑一次（只对基线；apply 阶段的验收从不重跑）。已知原因：真实 agent-host 运行时下 kernel 并发处理同一 Turn 的 `message` 与 `turnEnded` 帧，`chat.metadata`（Turn 结束）可能先于助手消息入库推给客户端，`accept_s1` 的 `chat-bob` 读到 1 条历史 | 第一次的日志保留为 `baseline-…-try1.log`；同一项连续两次失败才算基线失败 |
 | `FAIL baseline …` | `--from` 版本在这台主机上就过不了验收——环境与生产不等价，预演结论不可信 | 读 `baseline-*.log`；确认是环境差异后可 `--allow-baseline-failures`，并在结论里写明 |
 | S1 `chat-alice` 失败、入口容器日志 `fetch failed` | `WORKER_RUNTIME=runsc` 而 runsc 用 gVisor 默认网络栈注册：它访问不到 Docker 内嵌 DNS（`127.0.0.11`，gVisor FAQ 列出的限制），入口容器解析不了 `kernel` / `llm-proxy` | 按生产主机的方式注册：`runsc install -- --network=host`（`daemon.json` 里 `runtimes.runsc.runtimeArgs=["--network=host"]`），workflow 已这样装 |

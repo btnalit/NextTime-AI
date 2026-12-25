@@ -82,7 +82,8 @@ kernel → agent-host：
 下表 `message_end` 行"`role` 非 assistant 一律丢弃"处理。升级到 0.99.2 时同样复核（`pi-upgrade.md`
 §2.4）：事件序列与翻译结果逐条不变，只是 `prompt` 的成功响应多了 `data.disposition`，本模块不读。升级到 1.1.0
 （§2.5，开发机与 worker-runtime 镜像内各跑一遍）同样逐条不变，只多了 `agent_settled.aborted` 与
-`tool_execution_end.durationMs`，本模块都不读。
+`tool_execution_end.durationMs`，本模块都不读。升级到 1.11.0（§2.7）事件序列仍逐条不变；多出的 `usage.cost.totalFromProvider`、
+系统消息的 `sections.model`，以及调用工具的助手消息在 `message_start` 时 `content` 为空，本模块都不读。
 
 | pi RPC 事件 | 平台事件 | 备注 |
 |---|---|---|

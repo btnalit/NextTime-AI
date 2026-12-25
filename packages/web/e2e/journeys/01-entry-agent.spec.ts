@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { chatWithTurn } from '../lib/chat-turn.js';
 import { navLink, newChatButton, signOut } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
 import {
@@ -313,12 +314,12 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     // --- 4. 对话: 发一条消息，看入口 agent 的（假）回显回复——证明对话本身是通的 -------------------
     await goToByLabel(page, '对话');
     await newChatButton(page).click();
-    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+    await expect(page.getByTestId('chat-title')).toBeVisible();
     const prompt = `委派给 ${WORKER_TEMPLATE_NAME} 重启测试容器 ${Date.now().toString(36)}`;
     await page.getByPlaceholder('输入消息…').fill(prompt);
     await page.getByRole('button', { name: '发送' }).click();
     await expect(page.getByTestId('ws-status')).toHaveAttribute('data-status', 'connected');
-    await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 15_000,
     });
     // fake runtime 的原样回显——本步骤只证明对话本身是通的，不是委派（下一步才是）。
@@ -336,7 +337,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     const delegatePrompt = `${FAKE_DELEGATE_MARKER} 委派给 ${WORKER_TEMPLATE_NAME} 重启测试容器`;
     await page.getByPlaceholder('输入消息…').fill(delegatePrompt);
     await page.getByRole('button', { name: '发送' }).click();
-    await expect(page.locator('.turn-badge[data-status="completed"]').last()).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 30_000,
     });
 

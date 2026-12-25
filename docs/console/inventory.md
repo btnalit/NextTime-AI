@@ -26,7 +26,7 @@
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
 | 今天 | `#/work/today`（默认落点；审计员落在审计页） | 等你决定（和铃铛同一份，D10）、我的目标的状态条、最近的对话、问一句就开新对话 | 全员；我的目标只给能确认目标的角色，等你决定只数这个角色能处理的 | `get_workspace`、`execution_readiness`、`list_goals`、`list_chats`、`new_chat`、`send_chat_message` |
-| 对话 | `#/work/chats`、`#/work/chats/<id>` | 三栏：对话列表加会话。会话里有内联审批卡、目标卡、工具调用、模型选择；列表页顶部有「执行就绪」条 | 全员 | WebSocket：`subscribe_chat`、`send_chat_message`、`new_chat`、`get_chat_history`；HTTP：`list_chats`、`rename_chat`、`archive_chat`、`stop_agent`、`execution_readiness`、`approve`、`reject` |
+| 对话 | `#/work/chats`、`#/work/chats/<id>` | 三栏：对话列表（按今天、昨天、更早分组）加会话。会话里有内联审批卡、目标卡、工具调用；附件和模型选择在输入区里；没有消息时给三个能点的开头；列表页顶部有「执行就绪」条 | 全员 | WebSocket：`subscribe_chat`、`send_chat_message`、`new_chat`、`get_chat_history`；HTTP：`list_chats`、`rename_chat`、`archive_chat`、`stop_agent`、`execution_readiness`、`approve`、`reject` |
 | 审批中心 | `#/work/approvals`、`#/work/approvals/<id>` | 动作审批队列，列表加详情；历史；「总是允许」 | 审批人 | `list_pending`、`get_action`、`approve`、`reject`、`list_action_requests`、`set_auto_approved_action_kind` |
 | 目标 | `#/work/goals`、`#/work/goals/<id>` | 目标列表；单个目标的计划、步骤（输出里的长文本可以阅读、复制、下载）、验收、预算、修订；确认、暂停、恢复、取消、修订计划 | 全员（成员只看自己的，所有者看全工作区） | `list_goals`、`get_goal`、`get_goal_revision`、`list_goal_unresolved_actions`、`confirm_goal`、`reject_goal`、`pause_goal`、`resume_goal`、`cancel_goal`、`end_goal`、`release_goal_hold`、`revise_goal`、`decide_plan_revision`、`approve_step_trial`、`confirm_goal_acceptance`、`reconcile_goal_action` |
 | 任务与定时 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |
@@ -131,7 +131,7 @@
 
 | 页面 | 功能 spec | 旅程 | 没有被 e2e 走到的写操作 |
 | --- | --- | --- | --- |
-| 对话 | `chat`、`chat-reply`（一轮回复从思考到答完、停下的几种样子、消息上的复制、引用、再问一次、各宽度不溢出，替身数据）、`chat-goal`、`chat-agent-reconnecting`、`chat-model-refused`、`chat-turn-not-started` | ①、④ | `stop_agent`、`mark_turn_outcome` |
+| 对话 | `chat`、`chat-reply`（一轮回复从思考到答完、停下的几种样子、消息上的复制、引用、再问一次、各宽度不溢出，替身数据）、`chat-composer`（空白对话的开头、运行中先写下一条、停止后的焦点、手机宽度的顶栏）、`chat-list-collapse`、`chat-goal`、`chat-agent-reconnecting`、`chat-model-refused`、`chat-turn-not-started` | ①、④ | `stop_agent`、`mark_turn_outcome` |
 | 审批中心 | `approvals`、`approval-failure-reason` | ③ | 无 |
 | 目标 | `goals`、`goal-detail` | ⑪、⑯ | 见 2.1 |
 | 任务与定时 | `tasks` | ① | `cancel_task` |

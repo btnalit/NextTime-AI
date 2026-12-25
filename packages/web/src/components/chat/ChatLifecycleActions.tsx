@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { useNotifyChatChanged } from '../../hooks/useChatUpdates.js';
 import {
   type ChatSummary,
   chatTitle,
@@ -96,7 +97,8 @@ export function ChatLifecycleActions({
 /**
  * `unarchive_chat` with a toast, shared by the list (恢复 on the 已归档 tab) and the header of an
  * archived chat. The toast is pushed *before* `onChanged` so it is on screen even when the splice
- * unmounts the button that started it. Returns the kernel's row through `onChanged`.
+ * unmounts the button that started it. Returns the kernel's row through `onChanged`, and tells the
+ * list beside an open chat (`hooks/useChatUpdates`), where the chat is on the other tab from now on.
  */
 export function useRestoreChat(
   client: CapabilityCaller,
@@ -104,6 +106,7 @@ export function useRestoreChat(
 ): { readonly restore: (chat: ChatSummary) => Promise<void>; readonly restoringId: string | null } {
   const t = useT();
   const toast = useToast();
+  const notifyChatChanged = useNotifyChatChanged();
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const restore = useCallback(
     async (chat: ChatSummary): Promise<void> => {
@@ -116,6 +119,7 @@ export function useRestoreChat(
           key: `chat-restore:${chat.id}`,
         });
         onChanged(restored);
+        notifyChatChanged(restored);
       } catch (err) {
         toast.push({
           tone: 'danger',
@@ -127,7 +131,7 @@ export function useRestoreChat(
         setRestoringId((current) => (current === chat.id ? null : current));
       }
     },
-    [client, onChanged, toast, t],
+    [client, onChanged, notifyChatChanged, toast, t],
   );
   return { restore, restoringId };
 }

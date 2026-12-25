@@ -859,8 +859,9 @@ capabilities:
     e2e: observed
     repeat: idempotent  # nothing left to refresh: no write, no Activity (legacy 689)
   refute_goal:
-    console: "none: 控制台入口（目标详情页的「标为实际没达成」）是 RS3-3，等内核两片合入后做"
+    console: required
     agents: []
+    e2e: observed
     repeat: idempotent  # 原因与理由都相同时回同一条；有一处不同是 409，先撤回再标
   register_source:
     console: "none: 数据接入，由 collector 用服务 Handle 调用，不是人的操作"
@@ -1267,6 +1268,7 @@ capabilities:
     e2e: observed
     repeat: "conflict: gate_address_change_decided"
   withdraw_goal_refutation:
-    console: "none: 控制台入口（目标详情页事后反证记录上的「撤回」）是 RS3-3，等内核两片合入后做"
+    console: required
     agents: []
+    e2e: observed
     repeat: idempotent

@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import type { ChatWire } from '@nexttime/shared';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { TopBarSlotsProvider } from '../shell/top-bar-slots.js';
 import { ChatHeader } from './ChatHeader.js';
 
 afterEach(cleanup);
 
 /**
- * ChatHeader.test.tsx (S8 W1-A3, audit C3): the two-row layout and the overflow menu the row was
- * split out into — `ChatPage.test.tsx`'s "ChatPage header" suite already exercises rename/archive/
+ * ChatHeader.test.tsx (S8 W1-A3, audit C3; one row since batch 13c): the row and its menu — `ChatPage.test.tsx`'s "ChatPage header" suite already exercises rename/archive/
  * restore end to end through the full page; this file isolates `ChatHeader` itself (no WS
  * subscription, no streaming state) to check the layout split and that the overflow menu's items
  * call the same handlers `ChatLifecycleActions` used to (`setRenaming`, `setArchiveTarget`,
@@ -68,10 +68,10 @@ function renderHeader(props: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
           chat={chatRow()}
           lookupFailed={false}
           turnStatus="idle"
-          stopBusy={false}
-          onBack={vi.fn()}
-          onStop={vi.fn()}
+          chatId="chat-1"
           onChatChanged={vi.fn()}
+          fileCount={0}
+          onOpenFiles={vi.fn()}
           {...props}
         />
       </PermissionsProvider>,
@@ -80,17 +80,73 @@ function renderHeader(props: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
 }
 
 describe('ChatHeader', () => {
-  it('renders one row split left (title + status) / right (model pill + menu), and truncates the title', () => {
-    renderHeader();
+  it('is one row: the title and what the chat is doing, then 附件 and the menu', () => {
+    const onOpenFiles = vi.fn();
+    renderHeader({ turnStatus: 'running', fileCount: 3, onOpenFiles });
     const main = document.querySelector('.chat-header-main');
     const side = document.querySelector('.chat-header-side');
-    expect(main).toBeTruthy();
-    expect(side).toBeTruthy();
     expect(main?.contains(screen.getByTestId('chat-title'))).toBe(true);
+    expect(main?.contains(screen.getByText('正在回复'))).toBe(true);
     expect(side?.contains(screen.getByTestId('chat-header-menu'))).toBe(true);
-    expect(side?.contains(screen.getByTestId('chat-model-line'))).toBe(true);
-    // The truncation classes live on the title itself (pages.css `.chat-header-title`).
-    expect(screen.getByTestId('chat-title').className).toContain('chat-header-title');
+    fireEvent.click(screen.getByRole('button', { name: '附件 3' }));
+    expect(onOpenFiles).toHaveBeenCalledOnce();
+  });
+
+  it('says nothing beside the title while nothing runs, and offers no way back unasked', () => {
+    renderHeader();
+    expect(screen.getByTestId('chat-header-status').textContent).toBe('');
+    expect(screen.queryByTestId('chat-files-open')).toBeNull();
+    expect(screen.queryByRole('button', { name: '返回对话列表' })).toBeNull();
+  });
+
+  it('a press on the title renames, and the focus comes back to it', async () => {
+    renderHeader();
+    fireEvent.click(screen.getByRole('button', { name: 'Ops chat' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Ops chat' })),
+    );
+  });
+
+  it('copies the chat id from the menu', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    renderHeader();
+    openOverflowMenu();
+    fireEvent.click(await screen.findByTestId('chat-header-copy-id'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('chat-1'));
+    vi.unstubAllGlobals();
+  });
+
+  it('stands in the top bar where there is one; the rename form gets a row of its own', () => {
+    const title = document.body.appendChild(document.createElement('div'));
+    const end = document.body.appendChild(document.createElement('div'));
+    render(
+      <PermissionsProvider>
+        <TopBarSlotsProvider value={{ title, end }}>
+          <ChatHeader
+            client={fakeCaller()}
+            http={fakeCaller()}
+            chatId="chat-1"
+            chat={chatRow()}
+            lookupFailed={false}
+            turnStatus="running"
+            onBack={vi.fn()}
+            onChatChanged={vi.fn()}
+            fileCount={0}
+            onOpenFiles={vi.fn()}
+          />
+        </TopBarSlotsProvider>
+      </PermissionsProvider>,
+    );
+    expect(document.querySelector('.chat-header')).toBeNull();
+    expect(title.contains(screen.getByTestId('chat-title'))).toBe(true);
+    expect(title.contains(screen.getByRole('button', { name: '返回对话列表' }))).toBe(true);
+    expect(end.contains(screen.getByTestId('chat-header-menu'))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Ops chat' }));
+    expect(document.querySelector('.chat-header')).toBeTruthy();
+    title.remove();
+    end.remove();
   });
 
   it('overflow menu closed by default; opening it offers 改名/归档', async () => {
@@ -156,9 +212,7 @@ describe('ChatHeader — an admin agent chat (S11 AA4c-3)', () => {
 
   it('says it is the admin agent, not the entry agent', () => {
     renderHeader({ chat: chatRow({ agentKind: 'admin_agent' }) });
-    const status = screen.getByTestId('chat-header-status');
     expect(screen.getByTestId('chat-header-admin-agent').textContent).toBe('管理员智能体');
-    expect(status.textContent).not.toContain('入口');
   });
 
   it('links to where its targets are chosen, which every admin agent chat there shares', async () => {
@@ -177,9 +231,8 @@ describe('ChatHeader — an admin agent chat (S11 AA4c-3)', () => {
       }),
     });
     renderHeader({ chat: chatRow({ agentKind: 'admin_agent' }), http });
-    await waitFor(() =>
-      expect(screen.getByTestId('chat-header-status').textContent).toContain('Trial'),
-    );
+    await waitFor(() => expect(http.calls.map((c) => c.name)).toContain('get_workspace'));
+    await act(async () => {});
     openOverflowMenu();
     fireEvent.click(await screen.findByTestId('chat-header-admin-targets'));
     expect(window.location.hash).toBe('#/platform/admin-agent/ws-trial/targets');
@@ -188,7 +241,6 @@ describe('ChatHeader — an admin agent chat (S11 AA4c-3)', () => {
   it('an entry agent chat has no targets item', async () => {
     renderHeader();
     expect(screen.queryByTestId('chat-header-admin-agent')).toBeNull();
-    expect(screen.getByTestId('chat-header-status').textContent).toContain('入口');
     openOverflowMenu();
     await screen.findByTestId('chat-header-rename');
     expect(screen.queryByTestId('chat-header-admin-targets')).toBeNull();

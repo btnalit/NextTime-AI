@@ -1042,17 +1042,17 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
       'The requester ends a goal on their own word: not achieved, or achieved while paused (checks that did not pass are marked overridden).',
   },
   refute_goal: {
-    zh: '标目标实际没达成',
+    zh: '把目标标为没达成',
     en: 'Mark goal as not achieved',
     zhHint:
-      '目标达成之后，请求人标它实际没有达成，写明原因：原来的结果不变，但它不再算作成功的先例。只有请求人本人能标。',
+      '目标达成之后，请求人把它标为没达成，写明原因：原来的结果不变，但它不再算作成功的先例。只有请求人本人能标。',
     enHint:
       'After a goal ended achieved, its requester marks it as not achieved after all, with the reason: the recorded outcome stays, but it no longer counts as a success to learn from. Only the requester may.',
   },
   withdraw_goal_refutation: {
-    zh: '撤回目标「实际没达成」',
+    zh: '撤回目标的「没达成」标记',
     en: 'Withdraw not-achieved mark',
-    zhHint: '请求人撤回自己对目标「实际没达成」的标注；标注留在记录里，目标又算作达成。',
+    zhHint: '请求人撤回自己把目标标为没达成的标记；标记留在记录里，目标又算作达成。',
     enHint:
       'The requester takes back their mark that a goal was not achieved: it stays on record, and the goal counts as achieved again.',
   },
@@ -2584,16 +2584,16 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: 'The goal ended, with its outcome (achieved or not) and the basis for it.',
   },
   'goal_run.refute': {
-    zh: '目标标为实际没达成',
+    zh: '目标标为没达成',
     en: 'Goal marked as not achieved',
-    zhHint: '请求人在目标达成之后，标它实际没有达成；原来的结果不变。',
+    zhHint: '请求人在目标达成之后，把它标为没达成；原来的结果不变。',
     enHint:
       'After the goal ended achieved, its requester marked it as not achieved after all; the recorded outcome stays.',
   },
   'goal_run.withdraw_refutation': {
-    zh: '撤回「实际没达成」',
+    zh: '撤回「没达成」标记',
     en: 'Not-achieved mark withdrawn',
-    zhHint: '请求人撤回了对目标「实际没达成」的标注，目标又算作达成。',
+    zhHint: '请求人撤回了把目标标为没达成的标记，目标又算作达成。',
     enHint:
       'The requester withdrew their mark that the goal was not achieved; it counts as achieved again.',
   },

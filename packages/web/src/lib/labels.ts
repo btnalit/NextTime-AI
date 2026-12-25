@@ -796,8 +796,8 @@ export function procedureFailurePlaceLabel(
       return t('目标验收没有通过', 'The goal’s acceptance checks did not pass');
     case 'requester':
       return t(
-        '请求人结束或取消，没有失败的步骤',
-        'The requester ended or cancelled it; no step failed',
+        '请求人结束、取消或事后标为没达成，没有失败的步骤',
+        'The requester ended it, cancelled it or marked it as not achieved afterwards; no step failed',
       );
   }
 }

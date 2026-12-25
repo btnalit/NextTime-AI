@@ -18,7 +18,7 @@ spawn / stop 原地改写它；root 属主时写入 `EACCES`，S1.5a 起不挡 s
 ## 1. 目的
 
 `worker-runtime` 镜像（`deploy/worker-runtime/Dockerfile`）是入口容器与（后续 S2.8/S2.9）Worker
-容器共用的唯一镜像：`node:24-bookworm-slim` + pi（版本见根目录 `pi.version`，当前 1.1.0；`deploy/worker-runtime/pi/` 的锁文件钉死它的整棵依赖树）+
+容器共用的唯一镜像：`node:24-bookworm-slim` + pi（版本见根目录 `pi.version`，当前 1.11.0；`deploy/worker-runtime/pi/` 的锁文件钉死它的整棵依赖树）+
 `@nexttime/platform-extension` + `git curl python3 pip build-essential ripgrep` + 固定版本的 `fd`（官方静态构建，校验 SHA-256，见 `pi-upgrade.md` 2.2）。`worker-supervisor` 的常驻模式
 （`POST /resident/spawn` 等）按用户拉起该镜像的常驻容器（设计文档 §7.2）。
 
@@ -43,7 +43,7 @@ label 不再是 `dev`，控制台运行层页「pi 运行时」卡片才看得�
 
 ```bash
 docker image inspect nexttime-ai-worker-runtime --format '{{.Id}}'
-docker run --rm nexttime-ai-worker-runtime pi --version   # 期望输出含 pi.version（1.1.0）；这条命令会因缺
+docker run --rm nexttime-ai-worker-runtime pi --version   # 期望输出含 pi.version（1.11.0）；这条命令会因缺
                                                             # NEXTTIME_MODE 等必需 env 而在 entrypoint
                                                             # 里 exec pi 后由 platform-extension 报错退出
                                                             # 非 0——用下面这条只测 pi 本身版本：
@@ -462,7 +462,7 @@ fetch('http://localhost:8081/task/spawn', {
   `chown 10001:10001 "${NEXTTIME_DATA}/config/egress-sources.json"`（或等价的组可写方案）egress
   登记才会真正生效——这条留给 `scripts/host-env-init.sh`（E2，不在本任务所有权范围）或主会话决定
   是否把这个文件也纳入它现有的 chown 列表（`workspaces/ artifacts/ caddy/`）。
-- **`--system-prompt-file` 不存在**：pi 0.84.4 没有这个 flag（0.87.1 到 1.1.0 也没有）；用 `--system-prompt <path>`
+- **`--system-prompt-file` 不存在**：pi 0.84.4 没有这个 flag（0.87.1 到 1.11.0 也没有）；用 `--system-prompt <path>`
   代替——`resource-loader.ts` 的 `resolvePromptInput` 在路径存在时按文件内容读取，效果等价。
 - **`sessions/` 顶层目录已废弃（2026-09-02 决定）**：入口容器的 `--session-dir` 是
   `/workspace/.pi/sessions`（在 `workspaces/<uid>/` 内），一个用户只有一个挂载点（I15）。顶层
@@ -492,7 +492,7 @@ fetch('http://localhost:8081/task/spawn', {
 - **S2.8：skills 挂载目标目录已对照 pi 源码验证，不是派发文字给的兜底猜测**：对照同一参考项目的
   `packages/coding-agent/src/core/skills.ts` `loadSkills`（`join(resolvedAgentDir, 'skills')`），
   `/workspace/.pi/agent/skills/<name>` 就是 pi 0.84.4 的默认全局 skills 目录，非猜测的兜底路径
-  （`config.ts` 默认 agent dir 与 skills 目录在 0.87.1、0.99.2、1.1.0 的 `dist/` 里均未变）。
+  （`config.ts` 默认 agent dir 与 skills 目录在 0.87.1、0.99.2、1.1.0、1.11.0 的 `dist/` 里均未变）。
   **更新（遗留 422）**：不再依赖 pi 的默认目录。Skill 写到工作区之外的
   `${NEXTTIME_DATA}/workspaces/.platform/tasks/<taskId>/skills/<name>/`，只读挂到
   `/opt/nexttime/platform`，entrypoint.sh 以 `--skill /opt/nexttime/platform/skills` 显式加载，`--no-skills`

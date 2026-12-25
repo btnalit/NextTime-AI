@@ -191,6 +191,20 @@ function show(http: CapabilityCaller) {
 }
 
 describe('WorkerDefinitionUsageSection (S11 GO16a)', () => {
+  it('RS3: beside the rate, how many of its outcomes were marked as not achieved afterwards; none says nothing', async () => {
+    const base = stats();
+    const versions = base.versions.map((version) =>
+      version.version === 2
+        ? { ...version, outcomes: { ...version.outcomes, refuted: 2 }, segments: [] }
+        : version,
+    );
+    show(scriptedHttp('builder', () => ({ ...base, versions })));
+    await screen.findByTestId('worker-usage-version-2');
+    expect(
+      screen.getAllByTestId('worker-usage-attainment-refuted').map((said) => said.textContent),
+    ).toEqual(['其中 2 个结果事后标为没达成']);
+  });
+
   it('per version: runs, Task results, the attainment rate with its sample, proxy outcomes apart', async () => {
     const http = scriptedHttp('builder', () => stats());
     show(http);
