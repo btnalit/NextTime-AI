@@ -1015,8 +1015,8 @@ const PLAN_HINT: Readonly<
             'change the checkpoint under “Revise plan…”, or remove it there',
           ];
     return [
-      `检查点「${step}」要由能审批门${zh}动作的人决定，现在没有这样的人：目标走到这里会停下来等人处理。可以请工作区所有者给另一位成员这个权限，或者${changeZh}。`,
-      `Checkpoint “${step}” is for whoever may approve actions on gate ${en}, and nobody may now: the goal would pause there for a person. A workspace owner can give another member that right, or ${changeEn}.`,
+      `检查点「${step}」要由能审批门${zh}动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标走到这里会停下来等人处理。可以请工作区所有者给另一位成员这个权限，或者${changeZh}。`,
+      `Checkpoint “${step}” is for whoever may approve actions on gate ${en} — not the requester, unless the plan says they may too — and there is nobody now: the goal would pause there for a person. A workspace owner can give another member that right, or ${changeEn}.`,
     ];
   },
   approval_outlasts_budget: ({ wait, context }) => [
@@ -2463,8 +2463,8 @@ function pausedNote(
       return {
         tone: 'warn',
         text: t(
-          '需要人决定：验收没通过、动作被拒绝或过期，或核对发现动作没生效。见下面标出的步骤。',
-          'A person must decide: a check did not pass, an action was rejected or expired, or a check found an action did not take effect. See the steps marked below.',
+          '需要人决定：验收没通过、动作被拒绝或过期、检查点没有通过，或核对发现动作没生效。见下面标出的步骤。',
+          'A person must decide: a check did not pass, an action was rejected or expired, a checkpoint did not pass, or a check found an action did not take effect. See the steps marked below.',
         ),
       };
     }

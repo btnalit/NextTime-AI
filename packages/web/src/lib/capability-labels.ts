@@ -1089,9 +1089,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '决定检查点',
     en: 'Decide checkpoint',
     zhHint:
-      '对目标里的一个检查点回答通过或拒绝：通过后后面的步骤才开始；拒绝要写理由，目标停下来交给请求人。它不批准任何动作，后面的动作照样各自审批。',
+      '对目标里的一个检查点回答同意或不同意：同意后，后面的步骤才开始；不同意要写理由，目标停下来交给请求人。它不批准任何动作，后面的动作照样各自审批。',
     enHint:
-      'Answers one checkpoint of a goal: pass, and the steps after it start; reject, with a reason, and the goal stops for its requester. It approves no action — each action after it is still approved on its own.',
+      'Answers one checkpoint of a goal: agree, and the steps after it start; disagree, with a reason, and the goal stops for its requester. It approves no action — each action after it is still approved on its own.',
   },
   approve_step_trial: {
     zh: '批准 Skill 试用',
@@ -2692,8 +2692,8 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '步骤开始一次尝试，派出任务。',
     enHint: 'The step started an attempt and dispatched a task.',
   },
-  // GO19a (`application/goal/step-approvals.ts`): a checkpoint of a goal. The word is 「通过」, not
-  // 「批准」: it approves no action.
+  // GO19a (`application/goal/step-approvals.ts`): a checkpoint of a goal. A person agrees or not,
+  // the checkpoint passes or not; 「批准」 and 「拒绝」 are an action's words.
   'step_approval.create': {
     zh: '检查点开始等人决定',
     en: 'Checkpoint opened',
@@ -2707,10 +2707,10 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: 'A person decided the plan may go on; the steps after the checkpoint can start.',
   },
   'step_approval.reject': {
-    zh: '检查点被拒绝',
-    en: 'Checkpoint rejected',
-    zhHint: '有人决定计划不能照现在这样继续，目标停下来交给请求人。',
-    enHint: 'A person decided the plan may not go on as it is; the goal stops for its requester.',
+    zh: '检查点没有通过',
+    en: 'Checkpoint not passed',
+    zhHint: '有人不同意计划照现在这样继续，目标停下来交给请求人。',
+    enHint: 'A person disagreed with going on as planned; the goal stops for its requester.',
   },
   'step_approval.expire': {
     zh: '检查点过期',

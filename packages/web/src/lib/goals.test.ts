@@ -128,6 +128,27 @@ describe('lib/goals', () => {
     expect(stepHeldLabel(authority, 'fetch', zh)).toBe('没有开始（被拦下）');
   });
 
+  it('GO19a: a checkpoint nobody may decide says who it asks, and that the requester does not count', () => {
+    const asksGate = {
+      code: 'step_approval_no_approver' as const,
+      message: 'm',
+      stepKey: 'go',
+      gatekeeperIds: ['g-1'],
+    };
+    const names = new Map([['g-1', '内网主机']]);
+    // The requester reads this, and may be the one person who approves on that gate.
+    expect(planHintText(asksGate, zh, names)).toBe(
+      '检查点「go」要由能审批门「内网主机」动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标走到这里会停下来等人处理。可以请工作区所有者给另一位成员这个权限，或者驳回，让助手改由请求人决定。',
+    );
+    expect(planHintText(asksGate, en, names, 'revision')).toMatch(
+      /^Checkpoint “go” is for whoever may approve actions on gate “内网主机” — not the requester, unless the plan says they may too — and there is nobody now: the goal would pause there/,
+    );
+    const { gatekeeperIds: _, ...asksRequester } = asksGate;
+    expect(planHintText(asksRequester, zh)).toBe(
+      '检查点「go」要由请求人决定，请求人现在是停用状态：目标走到这里会停下来等人处理。',
+    );
+  });
+
   it('S11 GO13: a contract hint is advice, never a step that would not start; places, not values', () => {
     const unused = {
       code: 'step_output_contract_unused' as const,

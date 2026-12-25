@@ -140,6 +140,10 @@ describe('notificationLine', () => {
     expect(notificationLine(sample('trigger_run_failed'), ZH)).toBe(
       '定时任务这次没能发起：计划没有通过核对',
     );
+    // A checkpoint passes or not; 「拒绝」 is an action's word.
+    expect(notificationLine(sample('step_approval_decided'), ZH)).toBe(
+      '你的目标有一个检查点没有通过：有人不同意继续',
+    );
   });
 
   it('a goal an owner paused says only an owner lifts it', () => {

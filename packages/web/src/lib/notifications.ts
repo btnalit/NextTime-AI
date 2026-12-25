@@ -211,7 +211,8 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
       const reason = pick(TRIGGER_FAILED[notification.data.failure], t);
       return t(`定时任务这次没能发起：${reason}`, `A scheduled run could not start: ${reason}`);
     }
-    // GO19a: a checkpoint of a goal. It lets a plan go on, never an action: 「批准」 is not said here.
+    // GO19a: a checkpoint of a goal. It lets a plan go on, never an action: neither 「批准」 nor 「拒绝」
+    // is said here.
     case 'step_approval_pending':
       return t('有一个检查点等你决定', 'A checkpoint is waiting for your decision');
     case 'step_approval_decided':
@@ -219,7 +220,10 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
         case 'approved':
           return t('你的目标通过了一个检查点', 'Your goal passed a checkpoint');
         case 'rejected':
-          return t('你的目标在一个检查点被拒绝了', 'Your goal was turned down at a checkpoint');
+          return t(
+            '你的目标有一个检查点没有通过：有人不同意继续',
+            'A checkpoint of your goal did not pass: someone disagreed with going on',
+          );
         case 'expired':
           return t(
             '你的目标有一个检查点没人决定，已过期',
