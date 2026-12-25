@@ -3,14 +3,14 @@
 // file's job does not).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LAYERS, checkout, lintJourneys, openGaps } from './journeys.mjs';
+import { LAYERS, checkout, lintJourneys, openGaps, tableChanges } from './journeys.mjs';
 
 const TABLE = {
   schema: 1,
   about: '说明',
   mustPlace: [
     { dir: 'e2e/journeys', suffix: '.spec.ts' },
-    { dir: 'deploy/prompts', suffix: '.txt' }, // no such directory yet: nothing to place
+    { dir: 'deploy/prompts', suffix: '.txt' },
   ],
   journeys: [
     {
@@ -20,7 +20,7 @@ const TABLE = {
         pr: { covered: [{ file: 'e2e/journeys/01-chat.spec.ts' }] },
         staging: { covered: [{ file: 'scripts/accept.sh', has: 'chat_step' }], gaps: [{ what: '三个对话同时发', task: '遗留 1180', gate: true }] },
         real: { gaps: [{ what: '还没跑过真实模型', task: 'chain-real' }] },
-        host: { covered: [{ file: 'docs/accept.md' }] },
+        host: { covered: [{ file: 'docs/accept.md' }, { file: 'deploy/prompts/patrol.txt' }] },
       },
     },
     {
@@ -40,6 +40,7 @@ const FILES = {
   'e2e/journeys/02-look.spec.ts': 'test("look")',
   'scripts/accept.sh': 'chat_step\nother_step\n',
   'docs/accept.md': '# 验收',
+  'deploy/prompts/patrol.txt': '看一遍',
 };
 const REPO = {
   queueIds: ['遗留 1180', 'chain-real'],
@@ -92,7 +93,7 @@ test('a staging scenario that is not in the repository is not one', () => {
 
 test('the table itself: schema, and nothing passes on an empty sample', () => {
   only(broken((t) => (t.schema = 2)), /"schema" must be 1/);
-  only(broken((t) => (t.journeys = []), { ...REPO, listDir: () => [] }), /at least one journey/);
+  only(broken((t) => (t.journeys = []), { ...REPO, listDir: undefined }), /at least one journey/);
   for (const nothing of [undefined, null, [], {}, 'x', { schema: 1, journeys: [null], mustPlace: [] }]) {
     assert.ok(lintJourneys(nothing, REPO).length > 0);
   }
@@ -161,11 +162,54 @@ test('`gate` is true or left out, and only on a gap that a task closes', () => {
   only(broken((t, chat, look) => (look.pr.gaps[0].gate = true)), /gap "对齐没有断言": a "gate" gap is closed before the next host upgrade, so it needs a "task"/);
 });
 
+test('`by` says who took a decision and on which day', () => {
+  const by = '协调线程 2026-12-25';
+  assert.deepEqual(
+    broken((t, chat, look) => {
+      look.real.by = by;
+      look.pr.gaps[0].by = by;
+    }),
+    [],
+  );
+  only(broken((t, chat, look) => (look.real.by = '协调线程')), /journey console-look, real: "by" says who decided it and on which day/);
+  only(broken((t, chat, look) => (look.pr.gaps[0].by = '')), /gap "对齐没有断言": "by" says who decided it/);
+  only(broken((t, chat) => (chat.staging.gaps[0].by = by)), /gap "三个对话同时发": "by" says who decided an "na" or an "accepted", and there is none/);
+  only(broken((t, chat) => (chat.pr.by = by)), /journey chat, pr: "by" says who decided an "na" or an "accepted", and there is none/);
+});
+
+test('against the base: a new decision names who took it, and a gap does not just go', () => {
+  /** What the guard says of TABLE after `change`, held to TABLE; `*` marks what the label lets through. */
+  const changes = (change, was = TABLE) => {
+    const now = structuredClone(TABLE);
+    change(now, now.journeys[0].layers, now.journeys[1].layers);
+    return tableChanges(was, now).map(({ line, allowed }) => `${allowed ? '* ' : ''}${line}`);
+  };
+  const by = '协调线程 2026-12-25';
+  assert.deepEqual(changes(() => {}), []); // the decisions that were there before `by` stay as they are
+  // Closed by what covers it, moved to another task, or put into other words.
+  assert.deepEqual(changes((t, chat) => (chat.real = { covered: [{ file: 'docs/accept.md' }] })), []);
+  assert.deepEqual(changes((t, chat) => Object.assign(chat.staging.gaps[0], { task: 'chain-real', what: '还差两个对话' })), []);
+  // A decision, with and without `by`; an old one with a new reason is a new one.
+  only(changes((t, chat) => (chat.real = { na: '不跑' })), /^journey chat, real: a new "na" is a decision/);
+  only(changes((t, chat) => (chat.real.gaps = [{ what: 'x', accepted: '不补' }])), /^journey chat, real: a new "accepted" \(x\) is a decision/);
+  only(changes((t, chat, look) => (look.staging.na = '另一个理由')), /^journey console-look, staging: a new "na"/);
+  assert.deepEqual(changes((t, chat) => (chat.real = { na: '不跑', by })), []);
+  assert.deepEqual(changes((t, chat) => (chat.staging.gaps = [{ what: 'x', accepted: '不补', by }])), []);
+  only(changes((t) => t.journeys.push({ id: 'new', name: '新', layers: { ...t.journeys[1].layers, pr: { covered: [{ file: 'x' }] }, real: { na: '不跑', by } } })), /^journey new, staging: a new "na"/);
+  // Gone with nothing said: what no review seat would see.
+  assert.deepEqual(changes((t, chat) => delete chat.staging.gaps), [
+    '* journey chat, staging: a gap that a task was to close is gone, and nothing new in "covered" and no decision says why',
+    '* journey chat, staging: the "gate" of a gap is gone, and nothing new in "covered" and no decision says why',
+  ]);
+  only(changes((t, chat) => delete chat.staging.gaps[0].gate), /^\* journey chat, staging: the "gate" of a gap is gone/);
+  assert.deepEqual(changes((t) => t.journeys.shift()), ['* journey chat: dropped from the table']);
+});
+
 test('mustPlace: every file of a listed directory with the suffix is in some journey', () => {
-  const withFile = (name) => ({ ...REPO, listDir: (dir) => (dir === 'e2e/journeys' ? [...REPO.listDir(dir), name] : []) });
+  const withFile = (name) => ({ ...REPO, listDir: (dir) => [...REPO.listDir(dir), ...(dir === 'e2e/journeys' ? [name] : [])] });
   only(broken(() => {}, withFile('24-new.spec.ts')), /mustPlace: e2e\/journeys\/24-new\.spec\.ts is in no journey's "covered"/);
   assert.deepEqual(broken(() => {}, withFile('helpers.ts')), []);
-  // Any journey and any layer places it, and a directory that is not there has nothing to place.
+  // Any journey and any layer places it.
   assert.deepEqual(
     broken((t, chat) => {
       chat.real.covered = chat.pr.covered;
@@ -173,7 +217,11 @@ test('mustPlace: every file of a listed directory with the suffix is in some jou
     }),
     [],
   );
-  only(broken((t) => delete t.mustPlace), /"mustPlace" must be a list/);
+  // Nothing to look at is not a pass: no list, an empty one, a directory that was renamed, a suffix nothing has.
+  only(broken((t) => delete t.mustPlace), /"mustPlace" must be a non-empty list/);
+  only(broken((t) => (t.mustPlace = [])), /"mustPlace" must be a non-empty list/);
+  only(broken((t) => (t.mustPlace[1].dir = 'deploy/old-prompts')), /mustPlace deploy\/old-prompts: no file there ends in \.txt, so it checks nothing/);
+  only(broken((t) => (t.mustPlace[1].suffix = '.md')), /mustPlace deploy\/prompts: no file there ends in \.md/);
   for (const key of ['dir', 'suffix']) only(broken((t) => (t.mustPlace[1][key] = '')), /every "mustPlace" entry needs a "dir" and a "suffix"/);
   only(broken((t) => (t.mustPlace[1].sufix = 'x')), /mustPlace deploy\/prompts: unknown key "sufix"/);
 });

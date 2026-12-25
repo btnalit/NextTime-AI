@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, route } from './review-route.mjs';
-import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, unlessMissing, verdictCovers, filesOf } from './pr-gate.mjs';
+import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers, filesOf } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -127,6 +127,31 @@ test('mergeChecks: a collaborator passes ux on its own PR, never a seat that is 
   // A map without delegableSeats delegates nothing.
   const strict = { ...MAP, delegableSeats: undefined };
   assert.deepEqual(failed(merge({ ...lane, map: strict, files: ['packages/web/src/a.tsx'], comments: [verdict('ux', undefined, 'pass', 'COLLABORATOR')] })), ['reviews']);
+});
+
+test('mergeChecks: a verdict line nobody can read is not passed over', () => {
+  const own = (body) => ({ body, association: 'OWNER' });
+  const reviews = (...comments) => merge({ comments }).find((c) => c.name === 'reviews');
+  // Two refs in one line: the block was dropped and the pass before it went on counting.
+  const block = own(`看过了，这里要改。\n<!-- review-verdict seat=kernel head=${HEAD} verdict=block ref=a.p1,a.p2 -->`);
+  const bad = reviews(verdict('kernel'), block);
+  assert.equal(bad.ok, false);
+  assert.match(bad.detail, /^kernel: its last verdict line cannot be read, so it does not count: review-verdict seat=kernel .*ref=a\.p1,a\.p2/);
+  // A later line of the seat that can be read settles it, in the same comment too.
+  assert.equal(reviews(block, verdict('kernel')).ok, true);
+  assert.equal(reviews(own(`${block.body}\n${line('kernel', HEAD)}`)).ok, true);
+  assert.equal(reviews(own(`${line('kernel', HEAD)}\n${block.body}`)).ok, false);
+  for (const text of ['<!-- review-verdict seat=kernel head=xyz verdict=block -->', '<!-- review-verdict seat=kernel head=aaaaaaa verdict=blocked -->', 'review-verdict seat=kernel verdict=block']) {
+    assert.equal(reviews(verdict('kernel'), own(text)).ok, false, text);
+  }
+  // A seat this pull request does not need, the form quoted without a seat, and a line of somebody who does not speak for the seat.
+  for (const entry of [own('<!-- review-verdict seat=ux 写坏了 -->'), own('写 `review-verdict seat=<席位> head=…`，或 `review-verdict seat=`'), { ...block, association: 'COLLABORATOR' }, verdict('kernal', HEAD, 'block', 'COLLABORATOR')]) {
+    assert.equal(reviews(verdict('kernel'), entry).ok, true, entry.body);
+  }
+  // A seat that does not exist: the line can be read, and it was dropped all the same.
+  assert.match(reviews(verdict('kernel'), verdict('kernal', HEAD, 'block')).detail, /^kernal: a verdict \(block\) for a seat that docs\/state\/review-map\.json does not have/);
+  assert.equal(reviews(verdict('kernel'), own('<!-- review-verdict seat=kernal verdict=block -->')).ok, false);
+  assert.deepEqual([...unreadVerdicts([null, 'no marker', line('kernel', HEAD)])], []);
 });
 
 test('bringsOnly: a merge may change only the files its second parent brought', () => {

@@ -108,7 +108,9 @@ test('a claim says when it is only a part of the item: a slice in the title, or 
   assert.equal(part(RS2, 'feat(goal): the pre-work baseline (RS2)', 'RS2'), false);
   for (const title of ['feat: x (RS2-0-rc)', 'feat: x (RS21-0)', 'feat: x (RS2-next)', 'feat: x (XRS2-0)']) assert.equal(part(RS2, title), false, title);
   assert.equal(part({ id: 'GO19b' }, 'feat: x (GO19b-1)', 'GO19b'), false);
-  // 未完 belongs to the item it follows.
+  // Neither word inside another one, and 未完 belongs to the item it follows.
+  assert.equal(part(RS2, 'feat(goal): x (RS2-1)', 'RS2（不是最后一片）'), true);
+  assert.equal(part(RS2, 'feat(goal): x', 'RS2 / RS3（未完）'), false);
   const line = 'RS3、遗留 1170、1175（一处，未完）、console-7a 未完，pi-1.11.0（做完）';
   const said = (id) => part({ id }, 'feat: x', line);
   assert.deepEqual(['RS3', '遗留 1170', '遗留 1175', 'console-7a', 'pi-1.11.0', 'C-038'].map(said), [false, false, true, true, false, false]);

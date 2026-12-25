@@ -74,7 +74,7 @@ const SMALL_STAGE = {
 /** docs/state/journeys.json as small as it gets: one journey, whose only gap waits for no task. */
 const SMALL_JOURNEYS = {
   schema: 1,
-  mustPlace: [],
+  mustPlace: [{ dir: 'e2e', suffix: '.spec.ts' }],
   journeys: [
     {
       id: 'chat',
@@ -835,6 +835,9 @@ test('stageProgress: a merged pull request that did a part of an item leaves it 
   const first = mergedPull(1915, 'feat(goals): a plan names the text the goal hands its requester (A3-1)');
   assert.deepEqual([progress([], [first], bind).RS2.merged, progress([], [first], bind).RS2.partBy], [false, [1915]]);
   assert.deepEqual(progress([], [first, mergedPull(1950, 'feat(web): show it', { body: '认领：RS2' })], bind).RS2.mergedBy, [1950]);
+  // The claim that `pr` was bound over does not come back when the binding is spent.
+  const early = mergedPull(1890, 'feat(goal): half of it', { body: '认领：RS2', merged_at: '2026-11-25T00:00:00Z' });
+  assert.equal(progress([], [early, first], bind).RS2.merged, false);
   // The exit that waits for it says so, and nobody is asked to record it.
   const findings = withPulls([], [slice]);
   assert.match(find(findings, 'stage-exit:3').message, /RS2 排在车道 A 第 5 项/);
@@ -938,6 +941,10 @@ test('assess: an item a merged pull request did and stage.json does not record i
   assert.equal(f.owner, '合并线程');
   assert.equal(f.message, 'stage.json 还没记：GO19-0 已由 #1893 合入');
   assert.match(f.action, /^下一批记录里填 mergedIn/);
+  const said = find(withPulls([], [mergedPull(1893, 'feat(goal): x', { body: '认领：GO19-0（先做一半）' })]), 'stage-record:GO19-0');
+  assert.equal(said.message, 'stage.json 还没记：GO19-0 已由 #1893 合入，认领写的是「GO19-0（先做一半）」');
+  const plain = find(withPulls([], [mergedPull(1893, 'feat(goal): x', { body: '认领：GO19-0' })]), 'stage-record:GO19-0');
+  assert.equal(plain.message, 'stage.json 还没记：GO19-0 已由 #1893 合入');
   assert.equal(find(findings, 'stage-record:console-align').level, 'act');
   assert.equal(find(findings, 'stage-record'), undefined);
   const recorded = staged((s) => {
@@ -1091,10 +1098,12 @@ test('assess: a journeys table that fails its guard is the merge thread\'s to re
 
 test('assess: the files the table names are looked up in the checkout the patrol reads', () => {
   const files = { 'e2e/chat.spec.ts': '', 'scripts/accept.sh': '' };
-  const repo = { fileText: (file) => files[file], listDir: () => ['chat.spec.ts', 'new.spec.ts'] };
+  const names = ['chat.spec.ts'];
+  const repo = { fileText: (file) => files[file], listDir: () => names };
   assert.equal(find(assess(quiet({ repo })), 'journeys'), undefined);
-  const placed = { ...SMALL_JOURNEYS, mustPlace: [{ dir: 'e2e', suffix: '.spec.ts' }] };
-  assert.match(find(assess(quiet({ repo, journeys: placed })), 'journeys').message, /e2e\/new\.spec\.ts is in no journey's "covered"/);
+  names.push('new.spec.ts');
+  assert.match(find(assess(quiet({ repo })), 'journeys').message, /e2e\/new\.spec\.ts is in no journey's "covered"/);
+  names.pop();
   delete files['scripts/accept.sh'];
   assert.match(find(assess(quiet({ repo })), 'journeys').message, /chat, staging: covered by scripts\/accept\.sh, which is not a file/);
 });

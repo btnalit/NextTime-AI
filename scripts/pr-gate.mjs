@@ -87,6 +87,29 @@ export function bringsOnly(changed, brought) {
 }
 
 /**
+ * The verdict lines nobody can read: `seat → line` for a line that names a seat but is not a VERDICT
+ * (`ref=a,b`, a misspelt word), unless a verdict of that seat came after it. latestVerdicts passes
+ * over such a line, so without this a `block` written wrong leaves the seat's earlier pass standing.
+ * `comments` and `counts` as in latestVerdicts.
+ */
+export function unreadVerdicts(comments, counts = () => true) {
+  const out = new Map();
+  for (const entry of comments) {
+    const body = (typeof entry === 'string' ? entry : entry?.body) ?? '';
+    const read = [...body.matchAll(VERDICT)].map((m) => ({ seat: m[1], from: m.index, to: m.index + m[0].length }));
+    const named = [...body.matchAll(/review-verdict\s+seat=([\w-]+)[^\n]*/g)]
+      .filter((m) => !read.some((r) => r.from <= m.index && m.index < r.to))
+      .map((m) => ({ seat: m[1], from: m.index, line: m[0] }));
+    for (const { seat, line } of [...read, ...named].sort((a, b) => a.from - b.from)) {
+      if (!counts(seat, entry)) continue;
+      if (line === undefined) out.delete(seat);
+      else out.set(seat, line);
+    }
+  }
+  return out;
+}
+
+/**
  * The latest verdict of each seat as `{ head, verdict, ref, at }`, from comments in the order they
  * were posted. An entry is a body or `{ at, body, association }` (trustedBodies); `counts(seat,
  * entry)` drops a line that may not speak for its seat (countsFor). Without it every line counts.
@@ -305,6 +328,13 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
     else if (!verdictCovers(v.head, commits, isBaseMerge)) {
       missing.push(`${seat}: passed ${v.head}, but the head ${pr.head.sha.slice(0, 8)} has later changes`);
     } else missing.push(...refProblems({ seat, verdict: v, rule: map.verdictRef, stage, pr }));
+  }
+  for (const [seat, line] of unreadVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable))) {
+    if (routed.seats.includes(seat) || map.seats[seat] === undefined) missing.push(`${seat}: its last verdict line cannot be read, so it does not count: ${line} (dev-loop §3; one ref, no other words) — write it again`);
+  }
+  // A seat that does not exist speaks for nobody, whether its line can be read or not.
+  for (const [seat, { verdict }] of verdicts) {
+    if (map.seats[seat] === undefined) missing.push(`${seat}: a verdict (${verdict}) for a seat that ${REVIEW_MAP} does not have — correct the comment`);
   }
   if (routed.risk === undefined) missing.push('no changed files');
   checks.push(check('reviews', missing, `${routed.risk}: ${routed.seats.join(', ') || 'no seat required'}`));
