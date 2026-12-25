@@ -217,7 +217,7 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     // --- 5. 管理员提案的这一部分随之已撤销 -------------------------------------------------------
     await goToByLabel(page, '审批中心');
     await proposalsTab.click();
-    await page.getByLabel('按状态筛选').selectOption('all');
+    await page.getByRole('combobox', { name: '状态' }).selectOption('all');
     await page.getByRole('button', { name: new RegExp(title) }).click();
     const rolledBack = page.getByTestId('catalog-proposal-detail');
     await expect(rolledBack.getByTestId('catalog-proposal-status')).toHaveAttribute(

@@ -6,6 +6,7 @@ import {
 import type { ActionRequestFailureKind, ActionRequestStatus } from '@nexttime/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { useAdminProposalCountValue } from '../hooks/useAdminProposalCount.js';
+import { useAnsweredFilter } from '../hooks/useAnsweredFilter.js';
 import { useAskForAccess } from '../hooks/useAskForAccess.js';
 import { useCapabilityList } from '../hooks/useCapability.js';
 import { useDecisionsValue } from '../hooks/useDecisions.js';
@@ -302,6 +303,10 @@ export function ApprovalQueuePage({
               firstId: filter === 'pending' ? rows[0]?.id : history.rows[0]?.id,
               selectedId,
               select: onSelect,
+              filter:
+                filter === 'history'
+                  ? { key: history.filterKey, answered: history.answered }
+                  : { key: 'pending', answered: true },
             }}
             list={
               filter === 'pending' ? (
@@ -608,10 +613,13 @@ function useApprovalHistory(http: CapabilityCaller, enabled: boolean) {
   const list = useCapabilityList<ActionRequestRow>(http, 'list_action_requests', params, {
     enabled,
   });
+  const filterKey = `${status} ${failure}`;
   return {
     status,
     setStatus,
     failure,
+    filterKey,
+    answered: useAnsweredFilter(filterKey, list.state),
     setFailure,
     list,
     rows: list.state.status === 'ready' ? list.state.data.items : [],

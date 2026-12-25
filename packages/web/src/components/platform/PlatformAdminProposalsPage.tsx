@@ -1,6 +1,7 @@
 import type { AdminProposalStatus, AdminProposalSummaryWire } from '@nexttime/shared';
 import { ADMIN_PROPOSAL_STATUS_VALUES } from '@nexttime/shared';
 import { useState } from 'react';
+import { useAnsweredFilter } from '../../hooks/useAnsweredFilter.js';
 import { invalidateCapability, useCapabilityList } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
@@ -12,10 +13,10 @@ import { ADMIN_PROPOSAL_TONES, labelText } from '../../lib/status-tone.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { FilterBar, FilterSelect } from '../kit/filter-bar.js';
 import { List, ListRow } from '../kit/list-row.js';
 import { MasterDetail } from '../kit/master-detail.js';
 import { PageHeader } from '../kit/page-header.js';
-import { Select } from '../kit/select.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { Tabs } from '../kit/tabs.js';
@@ -179,6 +180,29 @@ function ProposalsTab({
   );
   const rows = proposals.state.status === 'ready' ? proposals.state.data.items : [];
 
+  const answered = useAnsweredFilter(filter, proposals.state);
+
+  const filterBar = (
+    <FilterBar onReset={filter !== 'all' ? () => setFilter('all') : undefined}>
+      <FilterSelect
+        label={t('状态', 'Status')}
+        value={filter}
+        onChange={(value) => setFilter(value as StatusFilter)}
+        data-testid="platform-admin-proposals-filter"
+      >
+        <option value="all">{t('全部', 'All')}</option>
+        <option value="platform_pending">
+          {t('平台部分待你决定', 'Platform part awaiting you')}
+        </option>
+        {ADMIN_PROPOSAL_STATUS_VALUES.map((status) => (
+          <option key={status} value={status}>
+            {labelText(ADMIN_PROPOSAL_TONES[status], t)}
+          </option>
+        ))}
+      </FilterSelect>
+    </FilterBar>
+  );
+
   const list =
     proposals.state.status === 'loading' ? (
       <SkeletonRows count={3} label={t('正在加载管理员提案…', 'Loading admin proposals')} />
@@ -191,22 +215,6 @@ function ProposalsTab({
       />
     ) : (
       <div className="stack-s">
-        <Select
-          aria-label={t('按状态筛选', 'Filter by status')}
-          value={filter}
-          onChange={(event) => setFilter(event.currentTarget.value as StatusFilter)}
-          data-testid="platform-admin-proposals-filter"
-        >
-          <option value="all">{t('全部', 'All')}</option>
-          <option value="platform_pending">
-            {t('平台部分待你决定', 'Platform part awaiting you')}
-          </option>
-          {ADMIN_PROPOSAL_STATUS_VALUES.map((status) => (
-            <option key={status} value={status}>
-              {labelText(ADMIN_PROPOSAL_TONES[status], t)}
-            </option>
-          ))}
-        </Select>
         {rows.length === 0 ? (
           <EmptyState
             title={
@@ -303,7 +311,13 @@ function ProposalsTab({
   return (
     <MasterDetail
       list={list}
-      autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
+      filters={filterBar}
+      autoSelect={{
+        firstId: rows[0]?.id,
+        selectedId: itemId,
+        select: onSelectItem,
+        filter: { key: filter, answered },
+      }}
       detail={detail}
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}

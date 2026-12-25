@@ -20,6 +20,7 @@ import {
 } from '@nexttime/shared';
 import { useEffect, useRef, useState } from 'react';
 import { notifyAdminProposalsDecided } from '../../hooks/useAdminProposalCount.js';
+import { useAnsweredFilter } from '../../hooks/useAnsweredFilter.js';
 import {
   invalidateCapability,
   useCapability,
@@ -43,13 +44,13 @@ import { CredentialReview } from '../kit/credential-review.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Field, describedBy } from '../kit/field.js';
+import { FilterBar, FilterSelect } from '../kit/filter-bar.js';
 import { KeyValue } from '../kit/key-value.js';
 import { List, ListRow } from '../kit/list-row.js';
 import { MasterDetail } from '../kit/master-detail.js';
 import { Notice } from '../kit/notice.js';
 import { RedactedNote } from '../kit/redacted-note.js';
 import { RouteLink } from '../kit/route-link.js';
-import { Select } from '../kit/select.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { StillNeeded } from '../kit/still-needed.js';
@@ -348,6 +349,7 @@ export function AdminProposalsTab({
     { enabled: owner === true },
   );
   const rows = segments.state.status === 'ready' ? segments.state.data.items : [];
+  const answered = useAnsweredFilter(filter, segments.state);
   // A segment opened from a link, or one the filter leaves out (just decided): read without it.
   const inRows = itemId !== undefined && rows.some((row) => row.id === itemId);
   const unfiltered = useCapabilityList<ReceivedAdminProposalSegmentWire>(
@@ -395,6 +397,26 @@ export function AdminProposalsTab({
           : undefined) ??
         (held?.id === itemId ? held : undefined));
 
+  const filterBar =
+    owner === true &&
+    !(segments.state.status === 'error' && isForbiddenError(segments.state.error)) ? (
+      <FilterBar onReset={filter !== 'proposed' ? () => setFilter('proposed') : undefined}>
+        <FilterSelect
+          label={t('状态', 'Status')}
+          value={filter}
+          onChange={(value) => setFilter(value as StatusFilter)}
+          data-testid="catalog-proposals-filter"
+        >
+          {ADMIN_PROPOSAL_SEGMENT_STATUS_VALUES.map((status) => (
+            <option key={status} value={status}>
+              {labelText(ADMIN_PROPOSAL_SEGMENT_TONES[status], t)}
+            </option>
+          ))}
+          <option value="all">{t('全部', 'All')}</option>
+        </FilterSelect>
+      </FilterBar>
+    ) : null;
+
   const list =
     owner === null || segments.state.status === 'loading' ? (
       <SkeletonRows count={3} label={t('正在加载管理员提案…', 'Loading admin proposals')} />
@@ -413,19 +435,6 @@ export function AdminProposalsTab({
             'When a platform administrator’s admin agent has tried a change out in a trial workspace, the part of it for this workspace arrives here. What you apply after reviewing it leaves an install record under Install history, which can be rolled back as a whole; reject what is not needed, with your reason.',
           )}
         </p>
-        <Select
-          aria-label={t('按状态筛选', 'Filter by status')}
-          value={filter}
-          onChange={(event) => setFilter(event.currentTarget.value as StatusFilter)}
-          data-testid="catalog-proposals-filter"
-        >
-          {ADMIN_PROPOSAL_SEGMENT_STATUS_VALUES.map((status) => (
-            <option key={status} value={status}>
-              {labelText(ADMIN_PROPOSAL_SEGMENT_TONES[status], t)}
-            </option>
-          ))}
-          <option value="all">{t('全部', 'All')}</option>
-        </Select>
         {rows.length === 0 ? (
           <EmptyState
             title={
@@ -514,7 +523,13 @@ export function AdminProposalsTab({
   return (
     <MasterDetail
       list={list}
-      autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
+      filters={filterBar}
+      autoSelect={{
+        firstId: rows[0]?.id,
+        selectedId: itemId,
+        select: onSelectItem,
+        filter: { key: filter, answered },
+      }}
       detail={detail}
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}

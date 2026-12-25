@@ -272,6 +272,7 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
               variant="ghost"
               size="s"
               onClick={() => setPanel({ kind: 'user', userId: user.id })}
+              aria-label={t(`管理 ${user.displayName}`, `Manage ${user.displayName}`)}
             >
               {t('管理', 'Manage')}
             </Button>

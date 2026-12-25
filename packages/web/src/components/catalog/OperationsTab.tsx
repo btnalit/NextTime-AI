@@ -972,7 +972,7 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
             title={t('没有符合筛选的 Operation', 'No operations match these filters')}
             action={
               <Button variant="secondary" onClick={() => setFilter(ANY_OPERATION)}>
-                {t('清除筛选', 'Clear filters')}
+                {t('重置', 'Reset')}
               </Button>
             }
             testId="catalog-filter-empty"
@@ -1139,9 +1139,12 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
           firstId: shown[0] ? catalogOperationKey(shown[0]) : undefined,
           selectedId: itemId,
           select: onSelectItem,
+          filter: { key: JSON.stringify(filter), answered: true },
         }}
         list={list}
-        detail={nothingToPick(operations.state.status, rows.length, itemId) ? null : detailContent}
+        detail={
+          nothingToPick(operations.state.status, matched.length, itemId) ? null : detailContent
+        }
         open={itemId !== undefined}
         onClose={() => onSelectItem(null)}
         sheetTitle={t('Operation 详情', 'Operation detail')}

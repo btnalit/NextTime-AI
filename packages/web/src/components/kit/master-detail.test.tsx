@@ -462,10 +462,12 @@ describe('kit/MasterDetail: the first row opens by itself on a desktop', () => {
   function Page({
     rows,
     start,
+    filter,
     onSelect,
   }: {
     readonly rows: readonly string[];
     readonly start?: string;
+    readonly filter?: { readonly key: string; readonly answered: boolean };
     readonly onSelect: (id: string | null, options?: { readonly replace?: boolean }) => void;
   }) {
     const [selected, setSelected] = useState<string | undefined>(start);
@@ -479,8 +481,17 @@ describe('kit/MasterDetail: the first row opens by itself on a desktop', () => {
             onSelect(id, options);
             setSelected(id ?? undefined);
           },
+          filter,
         }}
-        list={<div data-testid="the-list">{rows.join(',')}</div>}
+        list={
+          <div data-testid="the-list">
+            {rows.map((row) => (
+              <button key={row} type="button" onClick={() => setSelected(row)}>
+                {`row ${row}`}
+              </button>
+            ))}
+          </div>
+        }
         detail={<button type="button">{selected ?? 'none'}</button>}
         open={selected !== undefined}
         onClose={() => setSelected(undefined)}
@@ -552,5 +563,68 @@ describe('kit/MasterDetail: the first row opens by itself on a desktop', () => {
     cross(true);
     expect(onSelect).toHaveBeenLastCalledWith('a', { replace: true });
     expect(screen.getByTestId('md-detail').textContent).toContain('a');
+  });
+
+  describe('when the reader filters the list', () => {
+    const answered = (key: string) => ({ key, answered: true });
+
+    it('a row that opened by itself gives way to the new first row, or to none', () => {
+      mockMatchMedia(false);
+      const onSelect = vi.fn();
+      const { rerender } = render(
+        <Page rows={['a', 'b']} filter={answered('')} onSelect={onSelect} />,
+      );
+      rerender(<Page rows={['b']} filter={answered('b')} onSelect={onSelect} />);
+      expect(onSelect).toHaveBeenLastCalledWith('b', { replace: true });
+      rerender(<Page rows={[]} filter={answered('z')} onSelect={onSelect} />);
+      expect(onSelect).toHaveBeenLastCalledWith(null, { replace: true });
+      rerender(<Page rows={['a', 'b']} filter={answered('')} onSelect={onSelect} />);
+      expect(onSelect).toHaveBeenLastCalledWith('a', { replace: true });
+    });
+
+    it('waits for the rows that answer the filter', () => {
+      mockMatchMedia(false);
+      const onSelect = vi.fn();
+      const { rerender } = render(
+        <Page rows={['a', 'b']} filter={answered('')} onSelect={onSelect} />,
+      );
+      const reading = { key: 'c', answered: false };
+      rerender(<Page rows={['a', 'b']} filter={reading} onSelect={onSelect} />);
+      rerender(<Page rows={[]} filter={reading} onSelect={onSelect} />);
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      rerender(<Page rows={['c']} filter={answered('c')} onSelect={onSelect} />);
+      expect(onSelect.mock.calls.at(-1)).toEqual(['c', { replace: true }]);
+      expect(onSelect).toHaveBeenCalledTimes(2);
+    });
+
+    it('a push that takes the open row off the list does not put another in its place', () => {
+      mockMatchMedia(false);
+      const onSelect = vi.fn();
+      const { rerender } = render(
+        <Page rows={['a', 'b']} filter={answered('')} onSelect={onSelect} />,
+      );
+      rerender(<Page rows={['b']} filter={{ key: '', answered: false }} onSelect={onSelect} />);
+      rerender(<Page rows={['b']} filter={answered('')} onSelect={onSelect} />);
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('md-detail').textContent).toBe('a');
+    });
+
+    it('a row the reader clicked, or whose detail they used, stays', () => {
+      mockMatchMedia(false);
+      for (const use of [
+        () => fireEvent.click(screen.getByRole('button', { name: 'row a' })),
+        () => fireEvent.pointerDown(screen.getByRole('button', { name: 'a' })),
+      ]) {
+        const onSelect = vi.fn();
+        const { rerender, unmount } = render(
+          <Page rows={['a', 'b']} filter={answered('')} onSelect={onSelect} />,
+        );
+        use();
+        rerender(<Page rows={['b']} filter={answered('b')} onSelect={onSelect} />);
+        expect(onSelect).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('md-detail').textContent).toBe('a');
+        unmount();
+      }
+    });
   });
 });

@@ -412,6 +412,7 @@ export function PlatformWorkspacesPage({
                 variant="ghost"
                 size="s"
                 onClick={() => setPanel({ kind: 'workspace', workspaceId: workspace.id })}
+                aria-label={t(`配置 ${workspace.name}`, `Configure ${workspace.name}`)}
               >
                 {t('配置', 'Configure')}
               </Button>

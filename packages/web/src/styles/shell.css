@@ -623,14 +623,18 @@
   display: inline-flex;
   align-self: flex-start;
   max-width: 100%;
-  overflow: hidden;
+  /* Too many segments for a phone scroll sideways; a label never breaks inside its segment. */
+  overflow-x: auto;
+  scrollbar-width: none;
   border: 1px solid var(--control-border);
   border-radius: var(--radius-m);
   background: var(--surface-1);
 }
 
 .tab {
+  flex-shrink: 0;
   min-height: calc(var(--button-h) - 2px);
+  white-space: nowrap;
   padding: 0 12px;
   border: 0;
   border-left: 1px solid var(--border-strong);

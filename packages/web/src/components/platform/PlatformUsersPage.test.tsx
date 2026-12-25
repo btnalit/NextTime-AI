@@ -178,7 +178,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
 
     const table = await screen.findByTestId('platform-users-table');
-    const manage = within(table).getByRole('button', { name: '管理' });
+    const manage = within(table).getByRole('button', { name: /^管理 / });
     expect(manage.closest('td')?.className).toContain('table-actions-pinned');
     expect(manage.closest('td')).toBe(manage.closest('tr')?.lastElementChild);
     const header = within(table).getByRole('columnheader', { name: '操作' });
@@ -398,7 +398,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
     const drawer = await screen.findByTestId('user-detail');
 
     fireEvent.click(within(drawer).getByRole('button', { name: '停用' }));
@@ -422,7 +422,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
     const drawer = await screen.findByTestId('user-detail');
     fireEvent.change(within(drawer).getByLabelText(/平台角色/), {
       target: { value: 'user' },
@@ -444,7 +444,7 @@ describe('PlatformUsersPage', () => {
       ENV_ADMIN_TITLE,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
     const drawer = await screen.findByTestId('user-detail');
     await within(drawer).findByTestId('user-detail-env-admin');
 
@@ -517,7 +517,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getAllByRole('button', { name: '管理' })[1] as HTMLElement);
+    fireEvent.click(screen.getAllByRole('button', { name: /^管理 / })[1] as HTMLElement);
     const detail = await screen.findByTestId('user-detail');
     fireEvent.click(within(detail).getByRole('button', { name: /管理成员资格/ }));
 
@@ -552,7 +552,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
     const drawer = await screen.findByTestId('user-detail');
     fireEvent.click(within(drawer).getByRole('button', { name: '停用' }));
     fireEvent.click(within(drawer).getByRole('button', { name: '确认停用' }));

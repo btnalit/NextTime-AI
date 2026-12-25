@@ -1569,7 +1569,10 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
     <MasterDetail
       list={list}
       autoSelect={{
-        firstId: allRows[0] ? workerKey(allRows[0]) : undefined,
+        // The reader's drafts come from a second read and stand above the rest: wait for it, or the
+        // row that opens is not the first one.
+        firstId:
+          myDrafts.state.status !== 'loading' && allRows[0] ? workerKey(allRows[0]) : undefined,
         selectedId: itemId,
         select: onSelectItem,
       }}

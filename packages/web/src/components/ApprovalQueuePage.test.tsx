@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminProposalCountProvider } from '../hooks/useAdminProposalCount.js';
 import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../lib/clients.js';
@@ -330,6 +331,46 @@ describe('ApprovalQueuePage after a WS reconnect (R-63)', () => {
 });
 
 describe('ApprovalHistoryTab (list_action_requests, S5.5 leftover 21)', () => {
+  it('历史: a new filter opens its own first row in place of the one that opened by itself', async () => {
+    const failed = row({ id: 'ar-1', status: 'failed' });
+    const rejected = row({ id: 'ar-2', status: 'rejected' });
+    let answer = () => {};
+    const http = scriptedHttp([() => Promise.resolve([])], {
+      list_action_requests: (params: unknown) =>
+        (params as { status?: string }).status === 'rejected'
+          ? new Promise((resolve) => {
+              answer = () => resolve({ items: [rejected] });
+            })
+          : Promise.resolve({ items: [failed, rejected] }),
+    });
+    const onSelect = vi.fn();
+    function Page() {
+      const [selectedId, setSelectedId] = useState<string | undefined>();
+      return (
+        <ApprovalQueuePage
+          http={http}
+          pushes={SILENT_PUSH_SOURCE}
+          selectedId={selectedId}
+          onSelect={(id, options) => {
+            onSelect(id, options);
+            setSelectedId(id ?? undefined);
+          }}
+        />
+      );
+    }
+    render(<Page />);
+    fireEvent.click(await screen.findByRole('tab', { name: /历史/ }));
+    await waitFor(() => expect(onSelect.mock.calls).toEqual([['ar-1', { replace: true }]]));
+
+    fireEvent.change(screen.getByLabelText(/状态/), { target: { value: 'rejected' } });
+    // Nothing moves on the rows of the filter before, still on screen as the new ones are read.
+    await waitFor(() => expect(screen.queryByTestId('approval-history-row')).toBeNull());
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    act(() => answer());
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith('ar-2', { replace: true }));
+    expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
   it('loads on first switch to History, shows rows, and re-fetches with the selected status on filter change', async () => {
     const calls: Array<Record<string, unknown> | undefined> = [];
     const http = scriptedHttp([() => Promise.resolve([])], {

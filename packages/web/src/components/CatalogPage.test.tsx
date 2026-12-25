@@ -2563,6 +2563,46 @@ describe('CatalogPage', () => {
       expect(screen.queryByTestId('workers-my-drafts-section')).toBeNull();
     });
 
+    it('opens the first row of the whole list: it waits for the drafts, which stand above the rest', async () => {
+      const definition = (id: string, status: string) => ({
+        id,
+        version: 1,
+        kind: 'worker',
+        status,
+        definition: { name: id },
+      });
+      let answerDrafts = () => {};
+      const http = scriptedHttp({
+        list_worker_definitions: (params) =>
+          (params as { includeOwnDrafts?: boolean } | undefined)?.includeOwnDrafts
+            ? new Promise((resolve) => {
+                answerDrafts = () => resolve({ items: [definition('wd-2', 'draft')] });
+              })
+            : { items: [definition('wd-1', 'published')] },
+      });
+      const onSelectItem = vi.fn();
+      render(
+        <PermissionsProvider>
+          <ToastProvider>
+            <CatalogPage
+              http={http}
+              tab="workers"
+              onTabChange={vi.fn()}
+              onSelectItem={onSelectItem}
+            />
+          </ToastProvider>
+        </PermissionsProvider>,
+      );
+      await screen.findAllByTestId('catalog-row');
+      expect(onSelectItem).not.toHaveBeenCalled();
+      answerDrafts();
+      await waitFor(() =>
+        expect(onSelectItem.mock.calls).toEqual([
+          [expect.stringContaining('wd-2'), { replace: true }],
+        ]),
+      );
+    });
+
     it('lists only the caller’s own draft rows, never the published ones the same call also returns', async () => {
       const http = scriptedHttp({
         list_worker_definitions: (params) => {
@@ -7014,7 +7054,7 @@ describe('Operations list filters (design review P2-16)', () => {
     expect(screen.queryByTestId('catalog-list')).toBeNull();
     const empty = screen.getByTestId('catalog-filter-empty');
     // The empty state's own way out clears every filter, as the bar's does.
-    fireEvent.click(within(empty).getByRole('button', { name: '清除筛选' }));
+    fireEvent.click(within(empty).getByRole('button', { name: '重置' }));
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(30);
     fireEvent.change(screen.getByRole('combobox', { name: '按系统筛选' }), {
       target: { value: 'gk-2' },

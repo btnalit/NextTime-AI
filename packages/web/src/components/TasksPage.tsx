@@ -228,7 +228,12 @@ export function TasksPage({ http, pushes, selectedId, onSelect, onOpenApproval }
       </FilterBar>
 
       <MasterDetail
-        autoSelect={{ firstId: rows[0]?.id, selectedId, select: onSelect }}
+        autoSelect={{
+          firstId: rows[0]?.id,
+          selectedId,
+          select: onSelect,
+          filter: { key: filter, answered: true },
+        }}
         list={
           <TasksList
             t={t}
