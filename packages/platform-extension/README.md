@@ -42,6 +42,14 @@ the platform) are all implemented.
 In every mode a call the model refuses because its earlier reasoning no longer fits the conversation
 is made once more without that reasoning (`modes/reasoning-cut.ts`).
 
+## Where conversations are compacted
+
+`models.json` says for each model how long a context it takes and where its conversations are
+compacted (`compactAtTokens`, worked out by llm-proxy; legacy 1193). `src/pi-settings.ts` turns that
+into pi's per-model compaction settings: `entrypoint.sh` runs it (`dist/write-pi-settings.js`) before
+pi starts, `pi-agent-dir.ts` again whenever pi replaces its session. Each compaction is one log line,
+`nexttime-<mode> check=compaction result=…`.
+
 ## HTTP convention
 
 `POST /api/cap/<name>` (`capabilityRoute`, `packages/shared/src/http.ts`), JSON body →

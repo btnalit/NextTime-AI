@@ -4,6 +4,7 @@ import type {
   LlmProviderWire,
   PlatformWorkspaceWire,
 } from '@nexttime/shared';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '@nexttime/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import { useResource } from '../../hooks/useResource.js';
@@ -18,6 +19,12 @@ import {
   modelPriceText,
   modelPriceTiersText,
 } from '../../lib/provider-form.js';
+import {
+  contextWindowUnknown,
+  modelLimitsText,
+  shortContextText,
+  tokensText,
+} from '../../lib/provider-limits.js';
 import { providerStatus } from '../../lib/provider-status.js';
 import { hrefs, readNewProviderPreset, readProviderPreset } from '../../lib/router.js';
 import { Confirm } from '../kit/confirm.js';
@@ -44,6 +51,8 @@ import { DefaultModelControl } from './providers/DefaultModelControl.js';
 import { ProviderForm } from './providers/ProviderForm.js';
 import { ProviderSecretForm } from './providers/ProviderSecretForm.js';
 import { ProviderTestResult } from './providers/ProviderTestResult.js';
+
+const DEFAULT_CONTEXT_TEXT = tokensText(DEFAULT_CONTEXT_WINDOW_TOKENS);
 
 /** The statuses the provider's last test decided whose reason the status label does not already
  *  say (`lib/provider-status`): `key_rejected`'s own detail already is "the provider refused the
@@ -185,25 +194,45 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
       cell: (provider) => {
         const lastTest = testResults[provider.id] ?? provider.lastTest;
         const status = providerStatus(provider, lastTest);
+        // Legacy 1193: a model whose context window neither the provider nor an administrator gave
+        // is taken for a short one. Here and not beside the model count: that column scrolls out of
+        // sight. (`modelLimits` is absent from an earlier release's llm-proxy.)
+        const unknown = (provider.modelLimits ?? [])
+          .filter(contextWindowUnknown)
+          .map(({ modelId }) => modelId);
         return (
-          <span
-            className={`chip chip-s chip-${status.tone}`}
-            data-testid="provider-enabled-chip"
-            data-status={status.kind}
-            data-tone={status.tone}
-            title={[
-              t(status.detailZh, status.detailEn),
-              status.adminNextZh ? t(status.adminNextZh, status.adminNextEn ?? '') : null,
-              // Only a status the last test decided gets that test's reason, and in the
-              // viewer's language — "untested" after an edit must not quote an old 401.
-              TEST_DECIDED_STATUSES.has(status.kind)
-                ? explainUpstreamError(lastTest?.error ?? null, t)
-                : null,
-            ]
-              .filter(Boolean)
-              .join(' — ')}
-          >
-            {t(status.zh, status.en)}
+          <span className="row-wrap">
+            <span
+              className={`chip chip-s chip-${status.tone}`}
+              data-testid="provider-enabled-chip"
+              data-status={status.kind}
+              data-tone={status.tone}
+              title={[
+                t(status.detailZh, status.detailEn),
+                status.adminNextZh ? t(status.adminNextZh, status.adminNextEn ?? '') : null,
+                // Only a status the last test decided gets that test's reason, and in the
+                // viewer's language — "untested" after an edit must not quote an old 401.
+                TEST_DECIDED_STATUSES.has(status.kind)
+                  ? explainUpstreamError(lastTest?.error ?? null, t)
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' — ')}
+            >
+              {t(status.zh, status.en)}
+            </span>
+            {unknown.length > 0 ? (
+              <span
+                className="chip chip-s chip-warn"
+                title={t(
+                  `${unknown.join('、')} 的上下文长度未知，先按 ${DEFAULT_CONTEXT_TEXT} token 算，对话会压缩得太早或太晚。点「测试调用」会自动读取；读不到就在「编辑」里每个模型下方填写。`,
+                  `The context length of ${unknown.join(', ')} is unknown and taken as ${DEFAULT_CONTEXT_TEXT} tokens, so conversations are compacted too early or too late. Test reads it from the provider; if that finds nothing, enter it under each model in Edit.`,
+                )}
+                data-testid="provider-models-unknown-context"
+              >
+                {t(`${unknown.length} 个上下文未知`, `${unknown.length} with an unknown context`)}
+              </span>
+            ) : null}
           </span>
         );
       },
@@ -709,6 +738,7 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
                           ? t('没有价格', 'no price')
                           : `${modelPriceText(model.cost, t)}${modelPriceTiersText(model.cost.tiers, t)}`}
                       </span>
+                      <ModelLimitsLine provider={drawerProvider} modelId={model.id} />
                     </li>
                   ))}
                 </ul>
@@ -736,6 +766,27 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
           </DrawerSections>
         ) : null}
       </Drawer>
+    </div>
+  );
+}
+
+/** Legacy 1193: a model's context window, output limit and compaction line under it in the detail
+ *  drawer, each with where it came from. */
+function ModelLimitsLine({
+  provider,
+  modelId,
+}: { readonly provider: LlmProviderWire; readonly modelId: string }) {
+  const t = useT();
+  const limits = provider.modelLimits?.find((entry) => entry.modelId === modelId);
+  if (!limits) return null;
+  const short = shortContextText(limits, t);
+  return (
+    <div
+      className={`text-small ${contextWindowUnknown(limits) ? 'text-warn' : 'text-3'}`}
+      data-testid="provider-detail-model-limits"
+    >
+      {modelLimitsText(limits, t)}
+      {short === null ? null : ` · ${short}`}
     </div>
   );
 }

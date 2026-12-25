@@ -787,8 +787,8 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
   pi.on('message_end', (event) => {
     if (event.message.role === 'assistant') budget.recordCall(event.message.usage);
   });
-  pi.on('session_before_compact', (event) => {
-    budget.compactionStarting(event.preparation);
+  pi.on('session_before_compact', (event, ctx) => {
+    budget.compactionStarting(event.preparation, ctx.model?.maxTokens);
   });
   pi.on('session_compact', (event, ctx) => {
     budget.compactionEnded(event.compactionEntry.usage);

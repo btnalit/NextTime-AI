@@ -25,6 +25,9 @@ const REFUSED: Array<[string, string]> = [
   ['two high surrogates', 'model\ud800\ud800'],
 ];
 
+/** A stored model with no limits set by an administrator (legacy 1193). */
+const NO_LIMITS = { contextWindowTokens: null, outputLimitTokens: null };
+
 describe('LlmProviderModelIdInputWireSchema', () => {
   it('accepts ordinary ids, non-ASCII text and paired surrogates, up to 200 characters', () => {
     for (const ok of [
@@ -101,7 +104,16 @@ describe('LlmProviderModelIdInputWireSchema', () => {
       enabled: true,
       source: 'store',
       overridesFile: false,
-      models: [{ id: 'old\u0000id', displayName: null, cost: null, vision: false }],
+      models: [{ id: 'old\u0000id', displayName: null, cost: null, vision: false, ...NO_LIMITS }],
+      modelLimits: [
+        {
+          modelId: 'old\u0000id',
+          contextWindow: { tokens: 128_000, source: 'default', reportedTokens: null },
+          outputLimit: { tokens: 16_384, source: 'default', reportedTokens: null },
+          compactAtTokens: 111_616,
+        },
+      ],
+      compactAtTokens: null,
       lastTest: null,
       createdAt: null,
       updatedAt: null,
@@ -165,7 +177,7 @@ describe('a model’s vision flag (legacy 1012)', () => {
   });
 
   it('a read always says it', () => {
-    const model = { id: 'm', displayName: null, cost: null };
+    const model = { id: 'm', displayName: null, cost: null, ...NO_LIMITS };
     expect(LlmProviderModelWireSchema.safeParse(model).success).toBe(false);
     expect(LlmProviderModelWireSchema.safeParse({ ...model, vision: false }).success).toBe(true);
     expect(
@@ -195,5 +207,41 @@ describe('a model’s vision flag (legacy 1012)', () => {
         cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('a model’s limits (legacy 1193)', () => {
+  const provider = {
+    id: 'acme',
+    api: 'openai-completions',
+    upstreamBaseUrl: 'https://acme.example.invalid',
+    authHeader: 'authorization',
+  };
+  const accepts = (model: object, rest: object = {}) =>
+    LlmProviderInputWireSchema.safeParse({
+      ...provider,
+      models: [{ id: 'm', displayName: null, cost: null, ...model }],
+      ...rest,
+    }).success;
+
+  it('a write may leave them out, clear them or set them, within what a model can have', () => {
+    expect(accepts({})).toBe(true);
+    expect(accepts(NO_LIMITS, { compactAtTokens: null })).toBe(true);
+    expect(
+      accepts(
+        { contextWindowTokens: 1_000_000, outputLimitTokens: 128_000 },
+        { compactAtTokens: 40_000 },
+      ),
+    ).toBe(true);
+    for (const tokens of [0, -1, 1.5, '200000', 1_000]) {
+      expect(accepts({ contextWindowTokens: tokens }), String(tokens)).toBe(false);
+      expect(accepts({}, { compactAtTokens: tokens }), String(tokens)).toBe(false);
+    }
+  });
+
+  it('a read always says them, `null` when no administrator set one', () => {
+    const model = { id: 'm', displayName: null, cost: null, vision: false };
+    expect(LlmProviderModelWireSchema.safeParse(model).success).toBe(false);
+    expect(LlmProviderModelWireSchema.safeParse({ ...model, ...NO_LIMITS }).success).toBe(true);
   });
 });

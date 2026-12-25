@@ -1,4 +1,12 @@
 import { z } from 'zod';
+import {
+  COMPACT_AT_MAX_TOKENS,
+  COMPACT_AT_MIN_TOKENS,
+  CONTEXT_WINDOW_MAX_TOKENS,
+  CONTEXT_WINDOW_MIN_TOKENS,
+  OUTPUT_LIMIT_MAX_TOKENS,
+  OUTPUT_LIMIT_MIN_TOKENS,
+} from '../model-limits.js';
 
 /**
  * wire/llm-admin: the S6-B provider-management shapes (docs/console-completion-plan.md §5.4 /
@@ -96,6 +104,25 @@ export const LlmProviderModelIdInputWireSchema = z
     'model id must not contain control characters or unpaired surrogates',
   );
 
+/** A model's context window and output limit in tokens (legacy 1193), as an administrator types
+ *  them or a provider's model list reports them. */
+export const LlmModelContextWindowWireSchema = z
+  .number()
+  .int()
+  .min(CONTEXT_WINDOW_MIN_TOKENS)
+  .max(CONTEXT_WINDOW_MAX_TOKENS);
+export const LlmModelOutputLimitWireSchema = z
+  .number()
+  .int()
+  .min(OUTPUT_LIMIT_MIN_TOKENS)
+  .max(OUTPUT_LIMIT_MAX_TOKENS);
+/** Where a conversation with a provider's models is compacted, in tokens (legacy 1193). */
+export const LlmCompactAtWireSchema = z
+  .number()
+  .int()
+  .min(COMPACT_AT_MIN_TOKENS)
+  .max(COMPACT_AT_MAX_TOKENS);
+
 export const LlmProviderModelWireSchema = z
   .object({
     id: z.string().min(1).max(LLM_PROVIDER_MODEL_ID_MAX_CHARS),
@@ -110,6 +137,12 @@ export const LlmProviderModelWireSchema = z
      * model that takes them.
      */
     vision: z.boolean(),
+    /** The administrator's own values (legacy 1193); `null` = not set, so what the provider
+     *  reported or the default applies. What is in effect, and why, is in the provider's
+     *  `modelLimits`: a row written back as it was read never turns a value the provider reported
+     *  into one the administrator set. */
+    contextWindowTokens: LlmModelContextWindowWireSchema.nullable(),
+    outputLimitTokens: LlmModelOutputLimitWireSchema.nullable(),
   })
   .strict();
 export type LlmProviderModelWire = z.infer<typeof LlmProviderModelWireSchema>;
@@ -119,7 +152,40 @@ export type LlmProviderModelWire = z.infer<typeof LlmProviderModelWireSchema>;
 export const LlmProviderModelInputWireSchema = LlmProviderModelWireSchema.extend({
   id: LlmProviderModelIdInputWireSchema,
   vision: z.boolean().optional(),
+  contextWindowTokens: LlmModelContextWindowWireSchema.nullable().optional(),
+  outputLimitTokens: LlmModelOutputLimitWireSchema.nullable().optional(),
 }).strict();
+
+/** Where a limit in effect came from: typed by an administrator, reported by the provider's model
+ *  list, or neither. */
+export const LlmModelLimitSourceWireSchema = z.enum(['administrator', 'provider', 'default']);
+export type LlmModelLimitSourceWire = z.infer<typeof LlmModelLimitSourceWireSchema>;
+
+export const LlmModelLimitWireSchema = z
+  .object({
+    /** The value in effect. */
+    tokens: z.number().int().positive(),
+    source: LlmModelLimitSourceWireSchema,
+    /** What the provider reported, in effect or not; `null` = it did not say, or was not asked. */
+    reportedTokens: z.number().int().positive().nullable(),
+  })
+  .strict();
+export type LlmModelLimitWire = z.infer<typeof LlmModelLimitWireSchema>;
+
+/** One model's limits in effect (legacy 1193), as `models.json` has them. Read-only. */
+export const LlmProviderModelLimitsWireSchema = z
+  .object({
+    modelId: z.string(),
+    contextWindow: LlmModelLimitWireSchema,
+    /** A value the provider reported is in effect only up to a platform cap
+     *  (`READ_OUTPUT_LIMIT_CAP_TOKENS`); `reportedTokens` has it whole. */
+    outputLimit: LlmModelLimitWireSchema,
+    /** Where a conversation is compacted: the provider's `compactAtTokens` or the default, earlier
+     *  when the context window ends first. */
+    compactAtTokens: z.number().int().positive(),
+  })
+  .strict();
+export type LlmProviderModelLimitsWire = z.infer<typeof LlmProviderModelLimitsWireSchema>;
 
 export const LlmProviderTestOutcomeWireSchema = z.enum(['ok', 'error', 'skipped']);
 
@@ -176,6 +242,11 @@ export const LlmProviderWireSchema = z
      *  creates such an override; deleting the override restores the file entry). */
     overridesFile: z.boolean(),
     models: z.array(LlmProviderModelWireSchema),
+    /** One per entry of `models`, in the same order (legacy 1193). */
+    modelLimits: z.array(LlmProviderModelLimitsWireSchema),
+    /** The compaction line an administrator set for this provider's models; `null` = the default
+     *  (`DEFAULT_COMPACT_AT_TOKENS`). */
+    compactAtTokens: LlmCompactAtWireSchema.nullable(),
     lastTest: LlmProviderTestResultWireSchema.nullable(),
     createdAt: z.string().nullable(),
     updatedAt: z.string().nullable(),
@@ -265,6 +336,8 @@ export const LlmProviderInputWireSchema = z
     authScheme: z.literal('Bearer').nullable().optional(),
     apiKeyEnv: LlmProviderApiKeyEnvWireSchema.optional(),
     models: z.array(LlmProviderModelInputWireSchema).min(1).max(200),
+    /** Legacy 1193; absent or `null` = the default line (a full replace, as every other field). */
+    compactAtTokens: LlmCompactAtWireSchema.nullable().optional(),
     enabled: z.boolean().optional(),
   })
   .strict();
@@ -365,6 +438,9 @@ export const LlmProviderDiscoveredModelWireSchema = z
     id: z.string().min(1).max(200),
     /** The upstream's own display name when it reports one (Anthropic's `display_name`). */
     displayName: z.string().max(120).nullable(),
+    /** What the upstream's list says of the model's limits (legacy 1193); `null` = nothing. */
+    contextWindowTokens: LlmModelContextWindowWireSchema.nullable(),
+    outputLimitTokens: LlmModelOutputLimitWireSchema.nullable(),
   })
   .strict();
 export type LlmProviderDiscoveredModelWire = z.infer<typeof LlmProviderDiscoveredModelWireSchema>;
