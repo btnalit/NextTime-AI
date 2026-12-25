@@ -38,7 +38,8 @@ the platform) are all implemented.
   client outside the platform, holding a Handle minted by the human-channel `issue_handle`. No Turn
   correlation (no `report_turn`) and no `WORKSPACE_ID`. The live context follows entry's
   rules but is kept in the pi process, not in the session file, which is on the person's own
-  computer; pi restarted on a session writes it in full once more (`modes/live-context.ts`).
+  computer; pi restarted on a session writes it in full once more. A refused Handle does not
+  count as a failed read: nothing read with it is sent again (`modes/live-context.ts`).
 
 In every mode a call the model refuses because its earlier reasoning no longer fits the conversation
 is made once more without that reasoning (`modes/reasoning-cut.ts`).

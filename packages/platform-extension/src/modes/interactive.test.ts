@@ -116,12 +116,13 @@ describe('registerInteractiveMode', () => {
     expect(fake.tools.has('pause_goal')).toBe(false);
   });
 
-  it('subscribes only to session_start, context, message_end and session_before_compact (live context), and agent_before_settle (reasoning cut) — no input/agent_start/agent_end/agent_settled (no Turn to correlate)', () => {
+  it('subscribes only to session_start, context, message_end, session_before_compact and session_before_tree (live context), and agent_before_settle (reasoning cut) — no input/agent_start/agent_end/agent_settled (no Turn to correlate)', () => {
     expect([...fake.handlers.keys()].sort()).toEqual([
       'agent_before_settle',
       'context',
       'message_end',
       'session_before_compact',
+      'session_before_tree',
       'session_start',
     ]);
   });

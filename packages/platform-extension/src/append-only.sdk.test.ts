@@ -134,7 +134,7 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
   let errorSpy: MockInstance;
 
   /** What the kernel answers now. */
-  let state: Record<string, unknown> | 'unavailable';
+  let state: Record<string, unknown> | 'unavailable' | 'refused';
   let gates: ReturnType<typeof gate>[];
   /** Run one by one as the model's tool calls come in: what changes in the middle of a Turn. */
   let during: (() => void)[];
@@ -161,9 +161,9 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
     const ok = (result: unknown) => ({ ok: true as const, result });
     kernel.setHandler('get_entry_context', () => {
       onRead?.();
-      return state === 'unavailable'
-        ? { ok: false, error: { code: 'internal', message: 'unavailable' } }
-        : ok(state);
+      if (typeof state !== 'string') return ok(state);
+      const code = state === 'refused' ? 'unauthorized' : 'internal';
+      return { ok: false, error: { code, message: state } };
     });
     kernel.setHandler('list_allowed_operations', () => ok({ items: gates }));
     kernel.setHandler('get_object', () => {
@@ -653,6 +653,53 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
       expect(refusals()).toBe(0);
       expect(cuts()).toEqual([{ reason: 'visibility' }]);
       expect(text(model.requests[3])).not.toMatch(/signature-|encrypted-|reasoning \d/);
+    });
+
+    it('breaks it once when the Handle is refused: nothing read with it is sent any more', async () => {
+      await open([LOOK, { text: '1' }, LOOK, { text: '2' }, { text: '3' }]);
+      during = [
+        () => undefined,
+        () => {
+          state = 'refused';
+        },
+      ];
+      expect(await ask('first')).toBe('1');
+      expect(await ask('second')).toBe('2');
+      expect(await ask('third')).toBe('3');
+
+      expect(text(model.requests[2])).toContain('fact-40');
+      for (const request of model.requests.slice(3)) expect(text(request)).not.toMatch(STATE);
+      expect(text(model.requests[3])).not.toMatch(/signature-|encrypted-|reasoning \d/);
+      expect(breaks()).toEqual([4]);
+      expect(refusals()).toBe(0);
+      expect(cuts()).toEqual([{ reason: 'visibility' }]);
+    });
+
+    it('leaves out the reasoning from before pi was started again, the kernel out of reach too', async () => {
+      await open([LOOK, { text: '1' }, { text: '2' }, { text: '3' }]);
+      expect(await ask('first')).toBe('1');
+      await restart();
+      const known = state;
+      state = 'unavailable';
+      expect(await ask('second')).toBe('2');
+      state = known;
+      expect(await ask('third')).toBe('3');
+
+      expect(text(model.requests[2])).not.toMatch(/signature-|encrypted-|reasoning \d/);
+      expect(refusals()).toBe(0);
+      expect(last()).toContain('fact-40');
+    });
+
+    it('the summary of a branch that is left is made without its reasoning', async () => {
+      await open([{ text: '1' }, LOOK, { text: '2' }, { text: '3' }]);
+      expect(await ask('first')).toBe('1');
+      const answered = entries().at(-1)?.id ?? '';
+      expect(await ask('the way not taken')).toBe('2');
+      await session?.navigateTree(answered, { summarize: true });
+      const [summary] = summaries();
+      expect(text(summary)).toContain('the way not taken');
+      expect(text(summary)).not.toMatch(/signature-|encrypted-|reasoning \d/);
+      expect(await ask('third')).toBe('3');
     });
 
     it.each<[string, FakeModelReply[]]>([

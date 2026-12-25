@@ -1,6 +1,21 @@
-import type { ContextEvent, ExtensionAPI, SessionEntry } from '@earendil-works/pi-coding-agent';
-import { cutReasoning, hasReasoning, reasoningCutAfter } from './reasoning-cut.js';
-import { type LiveStateOptions, createLiveState, logPrefix } from './session-context.js';
+import type {
+  ContextEvent,
+  ExtensionAPI,
+  ExtensionContext,
+  SessionEntry,
+} from '@earendil-works/pi-coding-agent';
+import {
+  cutReasoning,
+  hasReasoning,
+  reasoningCutAfter,
+  withoutAnyReasoning,
+} from './reasoning-cut.js';
+import {
+  type LiveStateOptions,
+  type PiecePoint,
+  createLiveState,
+  logPrefix,
+} from './session-context.js';
 
 /**
  * The live context kept in this process (legacy 229, 1191, 1194; interactive mode).
@@ -46,26 +61,34 @@ export function installLiveContext(pi: ExtensionAPI, options: LiveStateOptions):
   /** The answers given in this process, by their time: what the person could read then. */
   const answers = new Map<number, string | undefined>();
 
+  /** Leaves out the reasoning written over a state that is no longer sent. */
+  function leaveOutReasoning(
+    ctx: ExtensionContext,
+    visibilityKey: string | undefined,
+    at: PiecePoint,
+  ): void {
+    const entries = ctx.sessionManager.getBranch();
+    const revoked = entries.findLastIndex(
+      (entry) =>
+        isAnswer(entry) &&
+        hasReasoning(entry.message) &&
+        (!answers.has(entry.message.timestamp) ||
+          answers.get(entry.message.timestamp) !== visibilityKey),
+    );
+    const answer = entries[revoked];
+    if (!answer || !isAnswer(answer) || reasoningCutAfter(entries, revoked)) return;
+    const reason = answers.has(answer.message.timestamp) ? 'visibility' : 'resumed';
+    cutReasoning(pi, reason);
+    console.log(`${logPrefix(options)} result=reset at=${at} reason=${reason}`);
+  }
+
   const state = createLiveState(options, {
     hasEarlier: (ctx) =>
       sent.size > 0 ||
       ctx.sessionManager
         .getBranch()
         .some((entry) => isAnswer(entry) && !answers.has(entry.message.timestamp)),
-    afterRead(ctx, visibilityKey, at) {
-      const entries = ctx.sessionManager.getBranch();
-      const revoked = entries.findLastIndex(
-        (entry) =>
-          isAnswer(entry) &&
-          hasReasoning(entry.message) &&
-          answers.get(entry.message.timestamp) !== visibilityKey,
-      );
-      const answer = entries[revoked];
-      if (!answer || !isAnswer(answer) || reasoningCutAfter(entries, revoked)) return;
-      const reason = answers.has(answer.message.timestamp) ? 'visibility' : 'resumed';
-      cutReasoning(pi, reason);
-      console.log(`${logPrefix(options)} result=reset at=${at} reason=${reason}`);
-    },
+    afterRead: leaveOutReasoning,
   });
 
   /** `messages` with every piece where it was first sent. A piece whose message is gone (pi
@@ -82,11 +105,10 @@ export function installLiveContext(pi: ExtensionAPI, options: LiveStateOptions):
     const newest = event.messages.at(-1);
     if (!newest) return undefined;
     const messages = withPieces(event.messages);
-    const piece = await state.next(
-      messages,
-      ctx,
-      newest.role === 'toolResult' ? 'tool_results' : 'run_start',
-    );
+    const at = newest.role === 'toolResult' ? 'tool_results' : 'run_start';
+    const piece = await state.next(messages, ctx, at);
+    // Not read in this process yet: what an earlier one sent is gone all the same.
+    if (state.visibilityKey() === undefined) leaveOutReasoning(ctx, undefined, at);
     if (piece) {
       const message: Message = { role: 'custom', ...piece, timestamp: Date.now() };
       const identity = identityOf(newest);
@@ -102,4 +124,15 @@ export function installLiveContext(pi: ExtensionAPI, options: LiveStateOptions):
   });
 
   pi.on('session_before_compact', state.beforeCompact);
+
+  // The summary of a branch the person leaves (`/tree`) is made from its entries, the reasoning in
+  // words included, and is sent from then on. Changed in place, as for a compaction.
+  pi.on('session_before_tree', ({ preparation: { entriesToSummarize } }) => {
+    for (const [index, entry] of entriesToSummarize.entries()) {
+      if (!isAnswer(entry)) continue;
+      const [message] = withoutAnyReasoning([entry.message]);
+      if (message?.role === 'assistant') entriesToSummarize[index] = { ...entry, message };
+    }
+    return undefined;
+  });
 }

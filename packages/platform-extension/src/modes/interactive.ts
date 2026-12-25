@@ -221,6 +221,12 @@ export function registerInteractiveMode(pi: ExtensionAPI, options: InteractiveMo
         // context fires before every LLM call; a kernel outage must degrade to "no injected
         // context", never break the turn.
         logKernelError(error, 'get_entry_context');
+        // The Handle is refused, for good: it was revoked, as with every change of the person's
+        // role, or has run out. Nothing may be read with it any more, so nothing that was read
+        // with it is sent again.
+        if (error instanceof KernelError && error.code === 'unauthorized') {
+          return { visibilityKey: 'none' };
+        }
         return undefined;
       }
     },
