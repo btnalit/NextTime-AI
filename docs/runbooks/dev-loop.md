@@ -427,7 +427,6 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 
 请维护者在主机上跑的新旅程，先有对应的 staging 场景再交给他：这条现在由旅程表的守卫查（§2.3，主机一格写了内容而 staging 一格既没有场景也没写不适用就红），
 旅程的提示词文档仍写明场景名和最近一次通过的运行（2026-12-23，维护者：不能全靠手工测试；场景见 `host-accept-real-model.md` §10）。
-（2026-12-23，维护者：不能全靠手工测试；场景见 `host-accept-real-model.md` §10）。
 
 `release.md` §3 的新小节第一行写：
 
