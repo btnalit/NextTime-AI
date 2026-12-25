@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Markdown } from './markdown.js';
 
 afterEach(cleanup);
@@ -39,13 +39,65 @@ describe('kit/Markdown', () => {
     expect(container.querySelectorAll('td')).toHaveLength(2);
   });
 
-  it('renders a fenced code block inside a scrollable <pre>', () => {
-    const content = ['```json', '{"a": 1}', '```'].join('\n');
+  it('renders a fenced code block in a frame that names its language and copies its text', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const content = ['```json', '{"a": 1}', '```', '', '```', 'plain', '```'].join('\n');
     const { container } = render(<Markdown content={content} />);
-    const pre = container.querySelector('pre');
-    expect(pre).toBeTruthy();
-    expect(pre?.className).toContain('overflow-x-auto');
-    expect(pre?.querySelector('code')?.textContent).toContain('{"a": 1}');
+    const [json, plain] = container.querySelectorAll('.md-frame');
+    expect(json?.querySelector('.md-frame-title')?.textContent).toBe('json');
+    expect(plain?.querySelector('.md-frame-title')?.textContent).toBe('代码');
+    expect(json?.querySelector('pre code')?.textContent).toContain('{"a": 1}');
+    const copy = screen.getAllByRole('button', { name: '复制代码' })[0] as HTMLElement;
+    fireEvent.click(copy);
+    await waitFor(() => expect(copy.textContent).toBe('已复制'));
+    expect(writeText).toHaveBeenCalledWith('{"a": 1}');
+    vi.unstubAllGlobals();
+  });
+
+  it('a table past a glance has a head with its rows and copies as cells; a small one has none', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const small = '| a | b |\n| --- | --- |\n| 1 | 2 |';
+    const wide = '| a | b | c | d |\n| --- | --- | --- | --- |\n| 1 | **2** | 3 |  |';
+    const { container } = render(<Markdown content={`${small}\n\nand\n\n${wide}`} />);
+    const frames = container.querySelectorAll('.md-frame[data-kind="table"]');
+    expect(frames[0]?.querySelector('.md-frame-head')).toBeNull();
+    expect(frames[1]?.querySelector('.md-frame-title')?.textContent).toBe('表格 · 1 行');
+    fireEvent.click(screen.getByRole('button', { name: '复制表格' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('a\tb\tc\td\n1\t2\t3\t'));
+    vi.unstubAllGlobals();
+  });
+
+  it('copies what the screen shows: an unseen character in code is spelled out, in both', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const { container } = render(
+      <Markdown content={'```sh\nls \u202eab\u202c\n```\n\n👨\u200d💻'} />,
+    );
+    expect(container.querySelector('pre')?.textContent).toBe('ls \\u{202E}ab\\u{202C}\n');
+    expect(container.querySelector('p')?.textContent).toBe('👨\u200d💻');
+    fireEvent.click(screen.getByRole('button', { name: '复制代码' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('ls \\u{202E}ab\\u{202C}'));
+    vi.unstubAllGlobals();
+  });
+
+  it('a cell a spreadsheet would run goes to the clipboard as text', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const head = '| a | b | c | d |\n| --- | --- | --- | --- |';
+    render(<Markdown content={`${head}\n| =A1 | +SUM(A1) | -5% | --force |`} />);
+    fireEvent.click(screen.getByRole('button', { name: '复制表格' }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("a\tb\tc\td\n'=A1\t'+SUM(A1)\t-5%\t--force"),
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('`copyable={false}` leaves the frames without a copy button', () => {
+    render(<Markdown content={'```sh\nls\n```'} copyable={false} />);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByText('sh')).toBeTruthy();
   });
 
   it('wraps a wide GFM table in a horizontal scroll container so it never pushes the chat column', () => {

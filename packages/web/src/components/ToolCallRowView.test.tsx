@@ -102,6 +102,7 @@ describe('PersistedToolCallRowView', () => {
     const argsText = '{"cmd":"ls"}';
     const { unmount } = render(
       <PersistedToolCallRowView
+        dated
         record={{
           toolCallId: 'c164',
           name: 'bash',
@@ -115,11 +116,12 @@ describe('PersistedToolCallRowView', () => {
       />,
     );
     expect(screen.getByTestId('tool-call-not-finished').textContent).toContain('还没有结束');
-    expect(screen.getByTestId('tool-call-time').textContent).toBe('09:05:07');
+    expect(screen.getByTestId('tool-call-time').textContent).toBe('09-03 09:05:07');
     expect(screen.getByTestId('tool-call-time').title).toMatch(/09:05:07 \(UTC/);
     unmount();
     render(
       <PersistedToolCallRowView
+        dated
         record={{
           toolCallId: 'c164b',
           name: 'bash',
@@ -132,7 +134,7 @@ describe('PersistedToolCallRowView', () => {
         }}
       />,
     );
-    expect(screen.getByTestId('tool-call-time').textContent).toBe('09:05:07 · 用时 12 秒');
+    expect(screen.getByTestId('tool-call-time').textContent).toBe('09-03 09:05:07 · 用时 12 秒');
     // UX P3 on #667: the hover reads both ends to the second.
     expect(screen.getByTestId('tool-call-time').title).toMatch(/09:05:07 – 09:05:19 \(UTC/);
     expect(screen.queryByTestId('tool-call-not-finished')).toBeNull();
@@ -439,7 +441,7 @@ describe('legacy 287: one reading of a gate action', () => {
     expect((screen.getByTestId('tool-call-group') as HTMLDetailsElement).open).toBe(true);
     const chip = screen.getByTestId('tool-call-group-in-doubt');
     expect(chip.textContent).toBe('1 个结果不明·查询中');
-    expect(chip.className).toContain('chip-warn');
+    expect(chip.className).toContain('text-warn');
     expect(screen.queryByTestId('tool-call-group-outcome-unknown')).toBeNull();
   });
 

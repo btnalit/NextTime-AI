@@ -57,6 +57,7 @@ export function SystemStatusLineView({
         data-testid="system-status-line"
         data-variant={line.variant}
       >
+        <Icon name="alert" />
         <span className="system-status-failure text-danger" data-testid="system-status-failure">
           {t('模型调用被平台拒绝', 'Model calls refused')}
         </span>
@@ -74,7 +75,9 @@ export function SystemStatusLineView({
         data-testid="system-status-line"
         data-variant={line.variant}
         data-reason={line.reason ?? undefined}
+        data-tone={reading.tone}
       >
+        <Icon name="alert" />
         <span
           className={`system-status-failure ${reading.tone === 'danger' ? 'text-danger' : 'text-warn'}`}
           data-testid="system-status-failure"
@@ -93,7 +96,9 @@ export function SystemStatusLineView({
         className="system-status-line"
         data-testid="system-status-line"
         data-variant={line.variant}
+        data-tone="warn"
       >
+        <Icon name="alert" />
         <span className="system-status-failure text-warn" data-testid="system-status-failure">
           {t('智能体正在重新连接平台', 'The agent is reconnecting to the platform')}
         </span>
@@ -116,7 +121,9 @@ export function SystemStatusLineView({
         data-testid="system-status-line"
         data-variant={line.variant}
         data-reason={line.reason ?? undefined}
+        data-tone={reading.tone}
       >
+        <Icon name="alert" />
         <span
           className={`system-status-failure ${reading.tone === 'danger' ? 'text-danger' : 'text-warn'}`}
           data-testid="system-status-failure"
