@@ -14,6 +14,8 @@ import {
   checkIG5,
   checkIG6,
   checkIG9,
+  checkIG10,
+  checkIG15,
   checkIG17,
   checkIG18,
   checkIG19,
@@ -214,6 +216,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       readonly attemptCount?: number;
       readonly supersededIn?: number;
       readonly endedAgo?: number;
+      /** GO19a: set by a trigger from the plan entry; here the guards are off. */
+      readonly kind?: 'worker' | 'operation' | 'approval';
     }
 
     async function step(goalRunId: string, key: string, fields: StepFields = {}): Promise<string> {
@@ -221,8 +225,9 @@ describe.runIf(DATABASE_URL !== undefined)(
       const ended = ['succeeded', 'superseded', 'cancelled', 'skipped'].includes(status);
       const rows = await raw<{ id: string }>(
         `insert into step_runs (workspace_id, goal_run_id, step_key, introduced_in_revision,
-           superseded_in_revision, status, waiting_reason, failure_category, attempt_count, ended_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
+           superseded_in_revision, status, waiting_reason, failure_category, attempt_count, ended_at,
+           kind)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
         [
           workspaceId,
           goalRunId,
@@ -230,10 +235,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           fields.introducedIn ?? 1,
           status === 'superseded' ? (fields.supersededIn ?? 2) : null,
           status,
-          status === 'waiting' ? 'approval' : null,
-          status === 'failed' ? 'transient' : null,
+          status === 'waiting' ? (fields.kind === 'approval' ? 'step_approval' : 'approval') : null,
+          status === 'failed' ? (fields.kind === 'approval' ? 'not_approved' : 'transient') : null,
           fields.attemptCount ?? 0,
           ended ? ago(fields.endedAgo ?? 60) : null,
+          fields.kind ?? 'worker',
         ],
       );
       return rows[0]?.id as string;
@@ -2018,6 +2024,219 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
     });
 
+    describe('I-G10, I-G15 (GO19a): a step that asks a person', () => {
+      const CHECKPOINT = { key: 'go', kind: 'approval' };
+
+      async function principal(kind: 'human' | 'service'): Promise<string> {
+        const id = randomUUID();
+        await raw(
+          `insert into principals (workspace_id, id, kind, role, display_name)
+           values ($1, $2, $3, 'operator', 'an approver')`,
+          [workspaceId, id, kind],
+        );
+        return id;
+      }
+
+      /** What attempt 1 of checkpoint `stepRunId` asked, and what became of it. */
+      async function asked(
+        goalRunId: string,
+        stepRunId: string,
+        status: string,
+        fields: {
+          readonly decidedBy?: string;
+          readonly ofRequester?: boolean;
+          readonly rationale?: Record<string, unknown>;
+          readonly decisionGoal?: string | null;
+        } = {},
+      ): Promise<string> {
+        const id = randomUUID();
+        const decided = status === 'approved' || status === 'rejected';
+        const decisionId = decided ? randomUUID() : null;
+        const decidedBy = decided ? (fields.decidedBy ?? ownerId) : null;
+        if (decided) {
+          await raw(
+            `insert into decisions (workspace_id, id, status, activity_id, summary, rationale,
+               decided_by, decided_at, goal_run_id)
+             values ($1, $2, $3, $4, 'a checkpoint', $5::jsonb, $6, now(), $7)`,
+            [
+              workspaceId,
+              decisionId,
+              status,
+              randomUUID(),
+              JSON.stringify(
+                fields.rationale ?? { decision: 'goal_step_approval', stepApprovalId: id },
+              ),
+              decidedBy,
+              fields.decisionGoal === undefined ? goalRunId : fields.decisionGoal,
+            ],
+          );
+        }
+        await raw(
+          `insert into step_approvals (workspace_id, id, goal_run_id, step_run_id, step_attempt,
+             status, prompt, approver_kind, gatekeeper_id, requester_may_decide, requester_id,
+             expires_at, decided_by, decision_id, card_digest, reject_reason, settled_at)
+           values ($1, $2, $3, $4, 1, $5, 'Go on?', $6, $7, $8, $9, now() + interval '1 day',
+             $10, $11, $12, $13, $14)`,
+          [
+            workspaceId,
+            id,
+            goalRunId,
+            stepRunId,
+            status,
+            fields.ofRequester === false ? 'gate' : 'requester',
+            fields.ofRequester === false ? randomUUID() : null,
+            fields.ofRequester !== false,
+            ownerId,
+            decidedBy,
+            decisionId,
+            decided ? 'sha256:card' : null,
+            status === 'rejected' ? 'not today' : null,
+            status === 'pending' ? null : new Date(),
+          ],
+        );
+        return id;
+      }
+
+      async function checkpoint(status: string): Promise<{ goalRunId: string; go: string }> {
+        const goalRunId = await goal();
+        await revision(goalRunId, 1, [CHECKPOINT]);
+        const go = await step(goalRunId, 'go', { kind: 'approval', status, attemptCount: 1 });
+        return { goalRunId, go };
+      }
+
+      it('counts a Task of a step that is not a Worker’s, and a kind that is not the plan’s', async () => {
+        const goalRunId = await goal();
+        await revision(goalRunId, 1, [
+          CHECKPOINT,
+          { key: 'act', kind: 'operation' },
+          'work',
+          { key: 'said', kind: 'approval' },
+        ]);
+        const go = await step(goalRunId, 'go', { kind: 'approval', attemptCount: 1 });
+        const act = await step(goalRunId, 'act', { kind: 'operation' });
+        const work = await step(goalRunId, 'work', { attemptCount: 1 });
+        const said = await step(goalRunId, 'said');
+        const healthy = await task(goalRunId, work, { attempt: 1 });
+        const ofCheckpoint = await task(goalRunId, go, { attempt: 1 });
+        const ofOperation = await task(goalRunId, act, { attempt: null });
+
+        const result = await check((client) => checkIG10(client, ALL));
+        expect(result.invariant).toBe('I-G10');
+        expect(flagged(result, 'task-of-another-kind', ofCheckpoint)).toBe(true);
+        expect(flagged(result, 'task-of-another-kind', ofOperation)).toBe(true);
+        expect(flagged(result, 'kind-not-as-planned', said)).toBe(true);
+        for (const id of [healthy, go, act, work]) expect(mentioned(result, id)).toBe(false);
+      });
+
+      it('counts a checkpoint decided by someone it was not for, or by no person', async () => {
+        const other = await principal('human');
+        const service = await principal('service');
+        const decidedFor = async (fields: Parameters<typeof asked>[3]) => {
+          const { goalRunId, go } = await checkpoint('succeeded');
+          return asked(goalRunId, go, 'approved', fields);
+        };
+        const byRequester = await decidedFor({});
+        const byApprover = await decidedFor({ ofRequester: false, decidedBy: other });
+        const byAnother = await decidedFor({ decidedBy: other });
+        const byItsRequester = await decidedFor({ ofRequester: false });
+        const byService = await decidedFor({ ofRequester: false, decidedBy: service });
+
+        const result = await check((client) => checkIG15(client, ALL));
+        expect(result.invariant).toBe('I-G15');
+        for (const id of [byAnother, byItsRequester, byService]) {
+          expect(flagged(result, 'decided-by-another', id)).toBe(true);
+        }
+        for (const id of [byRequester, byApprover]) expect(mentioned(result, id)).toBe(false);
+      });
+
+      it('counts an answer without the decider’s own Decision of it that names the goal', async () => {
+        const decidedWith = async (fields: Parameters<typeof asked>[3]) => {
+          const { goalRunId, go } = await checkpoint('failed');
+          return asked(goalRunId, go, 'rejected', fields);
+        };
+        const healthy = await decidedWith({});
+        const ofAnother = await decidedWith({
+          rationale: { decision: 'goal_step_approval', stepApprovalId: randomUUID() },
+        });
+        const nameless = await decidedWith({ decisionGoal: null });
+        const result = await check((client) => checkIG15(client, ALL));
+        expect(flagged(result, 'decided-without-decision', ofAnother)).toBe(true);
+        expect(flagged(result, 'decided-without-decision', nameless)).toBe(true);
+        expect(mentioned(result, healthy)).toBe(false);
+      });
+
+      it('counts a step that is not where its request left it, and a request nobody waits for', async () => {
+        const at = async (stepStatus: string, requestStatus: string | null) => {
+          const { goalRunId, go } = await checkpoint(stepStatus);
+          const id = requestStatus ? await asked(goalRunId, go, requestStatus) : null;
+          return { go, id };
+        };
+        const healthy = [
+          await at('waiting', 'pending'),
+          await at('succeeded', 'approved'),
+          await at('failed', 'rejected'),
+          await at('failed', 'expired'),
+          await at('cancelled', 'withdrawn'),
+        ];
+        const broken = [
+          await at('waiting', null),
+          await at('waiting', 'approved'),
+          await at('succeeded', 'expired'),
+          await at('succeeded', null),
+          await at('failed', 'approved'),
+        ];
+        const orphan = await at('cancelled', 'pending');
+
+        const result = await check((client) => checkIG15(client, ALL));
+        for (const { go } of broken) {
+          expect(flagged(result, 'step-not-as-answered', go)).toBe(true);
+        }
+        expect(flagged(result, 'pending-without-wait', orphan.id ?? '')).toBe(true);
+        for (const { go, id } of healthy) {
+          expect(mentioned(result, go)).toBe(false);
+          expect(mentioned(result, id ?? '')).toBe(false);
+        }
+      });
+
+      it.each([
+        ['tasks', 'tasks_goal_step_kind', checkIG10],
+        ['step_runs', 'step_runs_kind', checkIG10],
+        ['step_approvals', 'step_approvals_guard', checkIG15],
+        ['step_runs', 'step_runs_approval_guard', checkIG15],
+        ['step_runs', 'step_runs_withdraw_approval', checkIG15],
+      ] as const)('counts the guard %s.%s disabled', async (table, trigger, run) => {
+        for (const breach of [
+          `alter table ${table} disable trigger ${trigger}`,
+          `alter table ${table} enable replica trigger ${trigger}`,
+        ]) {
+          const result = await checkRolledBack(breach, (client) => run(client, ALL));
+          expect(
+            result.sample.some((line) => line.startsWith(`guards ${table}:${trigger} (`)),
+            breach,
+          ).toBe(true);
+        }
+        const intact = await check((client) => run(client, ALL));
+        expect(intact.sample.some((line) => line.startsWith('guards '))).toBe(false);
+      });
+
+      it('I-G6: tokens spent stop nothing while every Worker step waits behind a checkpoint', async () => {
+        const overspent = async (workStatus: string) => {
+          const goalRunId = await goal({ maxTokens: 100, updatedAgo: 7200 });
+          await revision(goalRunId, 1, ['first', CHECKPOINT, { key: 'then', dependsOn: ['go'] }]);
+          const first = await step(goalRunId, 'first', { status: 'succeeded', attemptCount: 1 });
+          await task(goalRunId, first, { attempt: 1, tokens: 500, endedAgo: 7200 });
+          await step(goalRunId, 'go', { kind: 'approval', status: 'waiting', attemptCount: 1 });
+          await step(goalRunId, 'then', { status: workStatus });
+          return goalRunId;
+        };
+        const waits = await overspent('pending');
+        const works = await overspent('ready');
+        const result = await check((client) => checkIG6(client, ALL, DEFAULT_GOAL_BUDGET_GRACE_MS));
+        expect(mentioned(result, waits)).toBe(false);
+        expect(flagged(result, 'usage', works)).toBe(true);
+      });
+    });
+
     describe('I-G17, I-G18, I-G19 (RS3): the requester’s word that an achieved goal was not', () => {
       async function refutation(
         goalRunId: string,
@@ -2119,14 +2338,34 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     it('runs with every other invariant and is exported as a gauge per invariant', async () => {
       const results = await runInvariantChecks(pool);
-      for (const id of ['I-G1', 'I-G2', 'I-G5', 'I-G6', 'I-G9', 'I-G17', 'I-G18']) {
+      for (const id of [
+        'I-G1',
+        'I-G2',
+        'I-G5',
+        'I-G6',
+        'I-G9',
+        'I-G10',
+        'I-G15',
+        'I-G17',
+        'I-G18',
+      ]) {
         const result = results.find((candidate) => candidate.invariant === id);
         expect(result, id).toBeDefined();
         // This file left breaches of each behind.
         expect(result?.violations, id).toBeGreaterThan(0);
       }
       const metrics = renderInvariantMetricsPrometheus(results, new Date());
-      for (const id of ['I-G1', 'I-G2', 'I-G5', 'I-G6', 'I-G9', 'I-G17', 'I-G18']) {
+      for (const id of [
+        'I-G1',
+        'I-G2',
+        'I-G5',
+        'I-G6',
+        'I-G9',
+        'I-G10',
+        'I-G15',
+        'I-G17',
+        'I-G18',
+      ]) {
         expect(metrics).toMatch(
           new RegExp(`^nexttime_invariant_violations\\{invariant="${id}"\\} [1-9]\\d*$`, 'm'),
         );

@@ -5,6 +5,7 @@ import type {
   GoalRunPauseAuthority,
   GoalRunPauseReason,
   GoalRunStatus,
+  GoalStepKind,
   ObjectiveOutcome,
   PlanRevisionStatus,
   Role,
@@ -118,6 +119,9 @@ export interface StepRunRow {
   readonly stepKey: string;
   readonly introducedInRevision: number;
   readonly supersededInRevision: number | null;
+  /** GO19 (goal/0028): what the step's entry in the revision that introduced it says — the database's
+   *  to set, and never changed. */
+  readonly kind: GoalStepKind;
   readonly status: StepRunStatus;
   readonly waitingReason: StepRunWaitingReason | null;
   readonly failureCategory: StepRunFailureCategory | null;
@@ -274,7 +278,7 @@ export function mapPlanRevisionRow(row: PlanRevisionDbRow): PlanRevisionRow {
 }
 
 export const STEP_RUN_ROW_COLUMNS =
-  'workspace_id, id, goal_run_id, step_key, introduced_in_revision, superseded_in_revision, ' +
+  'workspace_id, id, goal_run_id, step_key, introduced_in_revision, superseded_in_revision, kind, ' +
   'status, waiting_reason, failure_category, attempt_count, continues_task_id, created_at, ' +
   'updated_at, ended_at';
 
@@ -285,6 +289,7 @@ export interface StepRunDbRow {
   step_key: string;
   introduced_in_revision: number;
   superseded_in_revision: number | null;
+  kind: GoalStepKind;
   status: StepRunStatus;
   waiting_reason: StepRunWaitingReason | null;
   failure_category: StepRunFailureCategory | null;
@@ -303,6 +308,7 @@ export function mapStepRunRow(row: StepRunDbRow): StepRunRow {
     stepKey: row.step_key,
     introducedInRevision: row.introduced_in_revision,
     supersededInRevision: row.superseded_in_revision,
+    kind: row.kind,
     status: row.status,
     waitingReason: row.waiting_reason,
     failureCategory: row.failure_category,
