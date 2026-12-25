@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { itemId } from '../claims.mjs';
-import { BRIEF_LIMIT, exitChanges, isItemId, lintStage, needsCycle, queueItems } from './stage-ledger.mjs';
+import { BRIEF_LIMIT, exitChanges, isItemId, leftBriefs, lintStage, needsCycle, queueItems } from './stage-ledger.mjs';
 
 const STAGE = {
   schema: 1,
@@ -183,6 +183,21 @@ test('queueItems: every lane\'s items in order, each with its lane; nothing from
     ['A:GO19-0', 'A:RS3', 'A:RS2', 'B:console-7a', 'B:C-038', 'T:遗留 530'],
   );
   for (const nothing of [undefined, null, {}, { lanes: [] }, { lanes: { A: {} } }]) assert.deepEqual(queueItems(nothing), []);
+});
+
+test('leftBriefs: a page whose item let go of it is deleted with the field', () => {
+  const PAGE = 'docs/briefs/console-7a.md';
+  const named = structuredClone(STAGE);
+  named.lanes.B.queue[0].brief = PAGE;
+  const left = (base, head, files) => leftBriefs(base, head, (rel) => (files.includes(rel) ? '' : undefined));
+  only(left(named, STAGE, [PAGE]), /^no item names docs\/briefs\/console-7a\.md any more, the handover page of "console-7a": delete the file$/);
+  assert.deepEqual(left(named, STAGE, []), []); // both gone
+  assert.deepEqual(left(named, named, [PAGE]), []);
+  const handed = structuredClone(STAGE);
+  handed.lanes.B.queue[1].brief = PAGE; // the next item goes on with it
+  assert.deepEqual(left(named, handed, [PAGE]), []);
+  // The author's pull request brings the page before the merge thread fills the field in.
+  assert.deepEqual(left(STAGE, STAGE, [PAGE]), []);
 });
 
 test('exitChanges: no exit is added, dropped or reworded, in what it is or how it is verified; a new stage is a change too', () => {

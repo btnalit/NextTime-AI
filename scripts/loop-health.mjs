@@ -21,8 +21,8 @@
 // numbers (dev-loop §7): how much of what the stage promised is merged, how many P1 and P2 findings
 // came up only after the merge, and, with --github, how fast the queue's items get merged.
 //
-//   --github          also list open pull requests that went quiet, merged pull requests of other
-//                     accounts that went in without a seat their route requires (dev-loop §2.1),
+//   --github          also list open pull requests that went quiet, pull requests that were merged
+//                     without the seats' verdicts (the commit status `review-gate`, dev-loop §3),
 //                     and topic words of optional review suggestions that came up on a second pull
 //                     request without being registered; draft pull requests that claim work and
 //                     have had no commit, and pull requests of other accounts with no verdict, for
@@ -79,13 +79,14 @@ import {
 } from './guards/loop-ledger.mjs';
 import { SOFT_FAIL_STATE, readSoftFails } from './guards/soft-fail.mjs';
 import { STAGE_STATE, lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
-import { baseMergeTester, compareCommits, counted, latestVerdicts, trustedBodies, verdictCovers } from './pr-gate.mjs';
-import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
+import { counted, isReleasePull, latestVerdicts, trustedBodies } from './pr-gate.mjs';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const UNATTENDED_HOURS = 24;
+// The commit status, and the workflow that writes it.
+const REVIEW_GATE = 'review-gate';
 const RED_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure'];
 const GREEN_CONCLUSIONS = ['success', 'neutral'];
 const MEMORY_INDEX_LIMIT = 12 * 1024;
@@ -262,16 +263,20 @@ export function releasesAhead(tags, hostVersion) {
 }
 
 /**
- * Of `seats`, which a merged pull request's route requires, those that did not pass it: the latest
- * verdict pr-gate would count is not a `pass` that `covers(verdictHead)` the merged head. `comments`
- * are trustedBodies' entries.
+ * Of closed `pulls`, those that `review-gate` had to pass: merged into main after `since` (one against
+ * another branch gets no status). A release-please pull request passes `pr-gate.mjs release` instead,
+ * and may have had no event that writes the status.
  */
-export function seatsMissing({ seats, comments, covers }) {
-  const verdicts = latestVerdicts(comments, counted);
-  return seats.filter((seat) => {
-    const v = verdicts.get(seat);
-    return !(v && v.verdict === 'pass' && covers(v.head));
-  });
+export const gatedMerges = (pulls, since) => pulls.filter((p) => p.merged_at && Date.parse(p.merged_at) > since && p.base.ref === 'main' && !isReleasePull(p));
+
+/**
+ * What the commit status `review-gate` (.github/workflows/review-gate.yml) said on a merged head:
+ * `then` when the pull request was merged, `now` after the verdicts that came later. `statuses` is
+ * GitHub's list, newest first; either is undefined when there was no such status.
+ */
+export function gateStates(statuses, mergedAt) {
+  const mine = statuses.filter((s) => s.context === REVIEW_GATE);
+  return { then: mine.find((s) => Date.parse(s.created_at) <= Date.parse(mergedAt))?.state, now: mine[0]?.state };
 }
 
 /**
@@ -1263,29 +1268,35 @@ export function assess(input) {
   assessUnattended(input, add);
   assessFooting(input, add);
   assessSoftFails(input, add);
-  // GitHub does not run pr-gate: a merge without it is found here, afterwards (dev-loop §2.1).
-  if (input.outsideMerged !== undefined) {
-    const { days, audited, missing } = input.outsideMerged;
-    for (const pr of missing) {
+  // Whoever merges can still do it past the status, required or not: this is where it shows (dev-loop §3).
+  if (input.mergeGate !== undefined) {
+    const { days, merged } = input.mergeGate;
+    const without = merged.filter((p) => p.now !== 'success');
+    const late = merged.filter((p) => p.then !== 'success' && p.now === 'success');
+    for (const p of without) {
       add(
-        `outside-merged:${pr.number}`,
+        `merged-without-review-gate:${p.number}`,
         'act',
         '协调线程',
-        `非维护者账户的 #${pr.number} 合入时缺席位的裁定：${pr.seats.join('、')}（合入的 head ${pr.head.slice(0, 8)}）：${pr.title}`,
-        '请这些席位事后评审合入的 head，在 PR 上给裁定行；有问题按 §4 登记并开修复 PR（dev-loop §2.1）',
+        `#${p.number} 合入时席位裁定没有过门（${p.now === undefined ? `没有 ${REVIEW_GATE} 状态` : `${REVIEW_GATE} 是 ${p.now}`}，合入的 head ${p.head.slice(0, 8)}）：${p.title}`,
+        '缺的席位写在那条状态里：请它们评审合入的 head，在 PR 上给裁定行，状态变成 success 这一条就消失；有问题按 §4 登记并开修复 PR（dev-loop §3）',
       );
     }
-    if (missing.length === 0) {
+    if (merged.length === 0) {
+      add('merged-without-review-gate', 'no-sample', '协调线程', `近 ${days} 天、${REVIEW_GATE} 上线之后没有合入的 PR，合入前过没过席位裁定没有样本`);
+    } else if (without.length === 0) {
       add(
-        'outside-merged',
+        'merged-without-review-gate',
         'ok',
         '协调线程',
-        audited === 0 ? `近 ${days} 天没有合入非维护者账户的 PR` : `近 ${days} 天合入 ${audited} 个非维护者账户的 PR，都有席位的裁定`,
+        late.length === 0
+          ? `近 ${days} 天合入 ${merged.length} 个 PR，合入时席位裁定都过了门`
+          : `近 ${days} 天合入 ${merged.length} 个 PR，${late.length} 个合入时席位裁定还没过门、之后补上：${late.map((p) => `#${p.number}`).join('、')}`,
       );
     }
   }
-  if (input.outsideMergedUnread) {
-    add('outside-merged', 'no-sample', '协调线程', '读不到非维护者账户合入的 PR（GitHub 调用失败），合入后的裁定这次没查');
+  if (input.mergeGateUnread) {
+    add('merged-without-review-gate', 'no-sample', '协调线程', '读不到合入的 PR 或它们的提交状态（GitHub 调用失败），合入前过没过席位裁定这次没查');
   }
   if (input.pullsUnread) {
     add('pulls', 'no-sample', '协调线程', '读不到开着的 PR（GitHub 调用失败），沉寂的 PR 这次没查');
@@ -1575,7 +1586,8 @@ function collect(args) {
   }
 
   if (args.includes('--github')) {
-    // About twenty requests in all; one that fails must not take the rest of the report with it.
+    // About twenty requests, and one for each pull request merged in the last week; one that fails
+    // must not take the rest of the report with it.
     // Closed pull requests, newest update first; a page is read once for the stage's lines, the
     // three numbers and the merge audit below.
     const pages = new Map();
@@ -1604,12 +1616,13 @@ function collect(args) {
     // Claims on queue items are only known when the stage file is well-formed (assess reports it).
     const stageIsSound = input.stage !== undefined && lintStage(input.stage).length === 0;
     collectLoopChecks(input, open, stageIsSound ? queueItems(input.stage) : []);
-    // The PRs of other accounts merged in the last cadence.outsideMergeAuditDays days: did every seat
-    // pass the merged head (or a commit before it that only merges of the base follow)?
+    // Pull requests merged in the last cadence.mergeAuditDays days, and since main has the workflow
+    // that writes the status: before that no head had one.
     try {
       const slug = repoSlug();
-      const days = cfg.cadence.outsideMergeAuditDays ?? 7;
-      const since = now - days * DAY;
+      const days = cfg.cadence.mergeAuditDays ?? 7;
+      const added = ghJson(`repos/${slug}/commits?sha=main&path=.github/workflows/${REVIEW_GATE}.yml&per_page=100`).at(-1);
+      const since = Math.max(now - days * DAY, added === undefined ? now : Date.parse(added.commit.committer.date));
       // Newest update first: a PR merged in the window was updated in it, so stop at the first page that reaches past it.
       const closed = [];
       for (let page = 1; ; page++) {
@@ -1617,37 +1630,15 @@ function collect(args) {
         closed.push(...batch);
         if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) break;
       }
-      const merged = closed.filter((p) => p.merged_at && Date.parse(p.merged_at) >= since && isOutside(p));
-      const missing = [];
-      let audited = 0;
-      for (const p of merged) {
-        // The routing map as the base had it when the PR merged: the merge commit's first parent. A PR merged
-        // before there was a map had no seats to wait for.
-        const mergedOn = ghJson(`repos/${slug}/commits/${p.merge_commit_sha}`).parents[0].sha;
-        let file;
-        try {
-          file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${mergedOn}`);
-        } catch (e) {
-          if (/HTTP 404|"status":\s*"404"/.test(`${e.message}${e.stdout ?? ''}`)) continue;
-          throw e;
-        }
-        audited++;
-        const map = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
-        // The PR's commits as GitHub lists them, read past 250 (pr-gate's compareCommits). A list of
-        // pull requests carries no commit count, so the read is held to compare's own.
-        const { commits, total } = compareCommits((path) => ghJson(`repos/${slug}/${path}`), p.base.sha, p.head.sha);
-        const read = commits.length === total;
-        const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref, git);
-        const seats = seatsMissing({
-          seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
-          comments: verdictComments(slug, p.number),
-          covers: (head) => read && verdictCovers(head, commits, isBaseMerge),
-        });
-        if (seats.length > 0) missing.push({ number: p.number, title: p.title, head: p.head.sha, seats });
-      }
-      input.outsideMerged = { days, audited, missing };
+      const merged = gatedMerges(closed, since).map((p) => ({
+        number: p.number,
+        title: p.title,
+        head: p.head.sha,
+        ...gateStates(ghPages(`repos/${slug}/commits/${p.head.sha}/statuses`), p.merged_at),
+      }));
+      input.mergeGate = { days, merged };
     } catch {
-      input.outsideMergedUnread = true;
+      input.mergeGateUnread = true;
     }
     try {
       Object.assign(input, collectTopics(cfg, now));
