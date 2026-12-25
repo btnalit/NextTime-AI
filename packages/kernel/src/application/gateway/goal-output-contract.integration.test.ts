@@ -660,7 +660,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(hints.map((hint) => hint.unavailableBindings)).toEqual([
         [
           { reason: 'credential_redacted', to: 'note', from: 'scan', path: 'word' },
-          { reason: 'credential_suspected', to: 'secret', from: 'scan', path: 'db.password' },
+          { reason: 'credential_field', to: 'secret', from: 'scan', path: 'db.password' },
           { reason: 'nothing_selected', to: 'zone', from: 'scan', path: 'zone' },
         ],
       ]);

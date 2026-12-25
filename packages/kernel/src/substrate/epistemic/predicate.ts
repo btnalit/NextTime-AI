@@ -155,8 +155,11 @@ const MAX_PROBE_WORK = 262_144;
  *  ({@link workOf}). A plan's author writes the path and the kernel evaluates it in its event loop:
  *  within this, the longest output a Worker reports takes tens of milliseconds. */
 const MAX_PATH_WORK = 256;
+/** And how many of its parts may go over each value it reads ({@link visitsOf}): a path can do much
+ *  on every element of a long list and repeat nothing of it. */
+const MAX_PATH_VISITS = 128;
 const TOO_MUCH_WORK =
-  'repeats too much of what it reads — take fewer fields, and join with a written separator';
+  'does or repeats too much on what it reads — take fewer fields, and join with a written separator';
 
 /** Probing a whole plan's predicates may take (`application/goal/plan.ts` passes one per plan):
  *  a plan carries up to 400 of them, so each one's bound alone would not bound the plan. */
@@ -329,6 +332,63 @@ function workOf(node: PathNode): number {
       return side;
   }
 }
+
+/** The parts of a path that only put others one after another. */
+const JOINING_NODES: ReadonlySet<string> = new Set([
+  'Subexpression',
+  'IndexExpression',
+  'Pipe',
+  'ExpressionReference',
+]);
+/** The parts that go over all of what is put into them, whatever that is made of. */
+const WHOLE_NODES: ReadonlySet<string> = new Set(['Function', 'Comparator', 'Flatten']);
+
+/** `sort_by` works its expression out for both sides of every comparison: about this often for each
+ *  element of the longest list a Worker reports. */
+const SORT_VISITS = 16;
+
+/**
+ * How many parts of a path go over each value it is given, counted from the path alone: what comes
+ * after a stage goes over what that stage makes ({@link workOf}). `a[*].[[@]]` is 5.
+ */
+function visitsOf(node: PathNode): number {
+  if (node.type === 'KeyValuePair') return isPathNode(node.value) ? visitsOf(node.value) : 0;
+  const sum = (nodes: readonly PathNode[], of: (part: PathNode) => number) =>
+    nodes.reduce((total, part) => total + of(part), 0);
+  const children = childNodes(node);
+  const [first, ...rest] = children;
+  if (!first) return JOINING_NODES.has(node.type) ? 0 : 1;
+  switch (node.type) {
+    case 'Subexpression':
+    case 'IndexExpression':
+    case 'Pipe':
+    case 'Projection':
+    case 'ValueProjection':
+    case 'FilterProjection':
+      return (
+        (JOINING_NODES.has(node.type) ? 0 : 1) +
+        visitsOf(first) +
+        workOf(first) * sum(rest, visitsOf)
+      );
+    case 'ExpressionReference':
+      return visitsOf(first);
+    default: {
+      // `map(&[[@]], items)`: the expression is worked out on each element of the other argument.
+      const each = children.filter((child) => child.type === 'ExpressionReference');
+      const whole = children.filter((child) => child.type !== 'ExpressionReference');
+      const made = Math.max(1, sum(whole, workOf));
+      return (
+        (WHOLE_NODES.has(node.type) ? made : 1) +
+        sum(whole, visitsOf) +
+        made * (node.name === 'sort_by' ? SORT_VISITS : 1) * sum(each, visitsOf)
+      );
+    }
+  }
+}
+
+/** Whether evaluating a path takes more than a path may, by what it makes or by what it does. */
+const takesTooMuch = (ast: PathNode): boolean =>
+  workOf(ast) > MAX_PATH_WORK || visitsOf(ast) > MAX_PATH_VISITS;
 
 /**
  * How `node`, evaluated at the root of the result, reads it (the lint's rules 1–2, module
@@ -749,7 +809,7 @@ export function lintPredicate(
       problems.push(`path "${leaf.path}" goes through ${reserved.join(', ')}`);
       continue;
     }
-    if (workOf(ast) > MAX_PATH_WORK) {
+    if (takesTooMuch(ast)) {
       problems.push(`path "${leaf.path}" ${TOO_MUCH_WORK}`);
       continue;
     }
@@ -856,7 +916,7 @@ export function bindingPathProblems(path: string): readonly string[] {
   const reserved = [...fieldNames(ast, new Set())].filter((name) => RESERVED_FIELDS.has(name));
   if (reserved.length > 0) return [`path "${path}" goes through ${reserved.join(', ')}`];
   if (rootRead(ast) === 'none') return [`path "${path}" reads nothing from the output`];
-  if (workOf(ast) > MAX_PATH_WORK) return [`path "${path}" ${TOO_MUCH_WORK}`];
+  if (takesTooMuch(ast)) return [`path "${path}" ${TOO_MUCH_WORK}`];
   return [];
 }
 
@@ -1006,11 +1066,11 @@ export function pathWeighsValues(path: string): boolean {
   return isPathNode(ast) && weighs(ast);
 }
 
-/** {@link workOf} of a path, for a caller that evaluates several (`application/goal/bindings.ts`).
+/** {@link visitsOf} a path, for a caller that evaluates several (`application/goal/bindings.ts`).
  *  `path` compiles. */
-export function pathWork(path: string): number {
+export function pathVisits(path: string): number {
   const ast: unknown = compilePath(path);
-  return isPathNode(ast) ? workOf(ast) : 1;
+  return isPathNode(ast) ? visitsOf(ast) : 1;
 }
 
 /** What `path` selects of `data` — `found: false` when it selects nothing: JMESPath's `null` is
@@ -1025,7 +1085,10 @@ export function selectPath(
   | { readonly found: false; readonly error: string | null } {
   let value: unknown;
   try {
-    if (pathWork(path) > MAX_PATH_WORK) return { found: false, error: `the path ${TOO_MUCH_WORK}` };
+    const ast: unknown = compilePath(path);
+    if (isPathNode(ast) && takesTooMuch(ast)) {
+      return { found: false, error: `the path ${TOO_MUCH_WORK}` };
+    }
     value = jmespath.search(data as never, path);
   } catch (err) {
     return { found: false, error: err instanceof Error ? err.message : String(err) };

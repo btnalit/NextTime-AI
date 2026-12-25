@@ -14,7 +14,7 @@ import {
   redactedPathsIn,
   shownFreeText,
 } from '../../governance/redaction/index.js';
-import { pathWeighsValues, pathWork, selectPath } from '../../substrate/epistemic/index.js';
+import { pathVisits, pathWeighsValues, selectPath } from '../../substrate/epistemic/index.js';
 import { readStepAttemptOutput } from '../task/index.js';
 import type { StepRunRow } from './types.js';
 
@@ -58,8 +58,9 @@ function described(step: WorkerPlanStep, binding: StepBinding, index: number): s
  *  however many do. */
 interface StepOutput {
   readonly output: unknown;
-  /** Its length as JSON. */
-  readonly chars: number;
+  /** What evaluating `path` on it takes, as {@link Judging} counts: by how many values it holds
+   *  and, for a path that goes through text, how long it is — both as a read of it shows it. */
+  readonly takes: (path: string) => number;
   /** What a read of it shows: every value under a field named for a credential masked
    *  (`maskSecretFields`). */
   readonly masked: unknown;
@@ -75,6 +76,13 @@ interface StepOutput {
 function stepOutput(output: unknown): StepOutput {
   const masked = maskSecretFields(output);
   let read = false;
+  let values = 0;
+  const count = (value: unknown): void => {
+    values += 1;
+    if (value !== null && typeof value === 'object') Object.values(value).forEach(count);
+  };
+  count(masked);
+  const chars = JSON.stringify(masked).length;
   /** `value` whose hidden places note that they were read. */
   const watched = (value: unknown, shown: unknown): unknown => {
     if (value === null || typeof value !== 'object') return value;
@@ -97,7 +105,8 @@ function stepOutput(output: unknown): StepOutput {
   let copy: { readonly value: unknown } | null = null;
   return {
     output,
-    chars: JSON.stringify(output).length,
+    takes: (path) =>
+      Math.ceil(pathVisits(path) * (values / 4 + (pathWeighsValues(path) ? chars / 16 : 0))),
     masked,
     weighsSecretField: (path) => {
       if (!pathWeighsValues(path)) return false;
@@ -173,8 +182,9 @@ interface Judging {
   /** The accepted output of a step's current attempt — `null` when it reported none — read once
    *  per step. */
   readonly outputOf: (step: StepRunRow) => Promise<StepOutput | null>;
-  /** In characters checked for credentials. Going over an output once to select from it takes
-   *  about a hundredth of checking it. */
+  /** In characters checked for credentials, or what selecting them takes in as many
+   *  (`StepOutput.takes`). By what a read shows, so that where a read stops judging says nothing of
+   *  a value it hides. */
   chars: number;
 }
 
@@ -219,7 +229,7 @@ async function takeValue(
       `attempt ${from.attemptCount} of step ${binding.from} reported no output — revise the plan or cancel`,
     );
   }
-  judged.chars += Math.ceil((output.chars * pathWork(binding.path)) / 100);
+  judged.chars += output.takes(binding.path);
   const refused = "a step's input does not carry credentials; revise the plan or cancel";
   const fromSecretField = () =>
     none('credential_field', `the value comes from a field named for a credential — ${refused}`);
@@ -231,18 +241,18 @@ async function takeValue(
       `selects nothing of the output of step ${binding.from}${selected.error ? ` (${selected.error})` : ''} — revise the plan or cancel`,
     );
   }
-  // Too long by what a read shows, so that saying so says nothing of a value it hides; longer than
-  // that alone, it holds one.
+  // Too long by what a read shows, so that saying so says nothing of a value it hides.
   const shown = selectPath(output.masked, binding.path);
-  if (shown.found && jsonChars(shown.value, BOUND_VALUE_MAX_CHARS) > BOUND_VALUE_MAX_CHARS) {
+  const shownChars = shown.found ? jsonChars(shown.value, BOUND_VALUE_MAX_CHARS) : 0;
+  judged.chars += Math.min(shownChars, BOUND_VALUE_MAX_CHARS);
+  if (shownChars > BOUND_VALUE_MAX_CHARS) {
     return none(
       'value_too_long',
       `selects more of the output of step ${binding.from} than a step takes (${BOUND_VALUE_MAX_CHARS} characters) — revise the plan or cancel`,
     );
   }
-  const chars = jsonChars(selected.value, BOUND_VALUE_MAX_CHARS);
-  if (chars > BOUND_VALUE_MAX_CHARS) return fromSecretField();
-  judged.chars += chars;
+  // Before what the value itself looks like: what is said of it then says nothing a read hides.
+  if (takesFromSecretField(shown, selected.value)) return fromSecretField();
   // The value where it would sit in the input: under a field named like a secret, the
   // call-argument rule counts what it would not count bare.
   const placed = placeAt({}, binding.to.split('.'), selected.value);
@@ -259,7 +269,6 @@ async function takeValue(
       `the value looks like a credential (${suspected} suspected) — ${refused}`,
     );
   }
-  if (takesFromSecretField(shown, selected.value)) return fromSecretField();
   return { kind: 'value', value: selected.value };
 }
 

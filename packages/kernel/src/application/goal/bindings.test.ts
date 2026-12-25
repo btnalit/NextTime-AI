@@ -203,10 +203,44 @@ describe('a binding and the values a read of the output hides', () => {
     const { hints, notJudged } = await planBindingHints(client, 'ws', checked, runs);
     // In the plan's order, whichever was judged first.
     expect(hints.map((hint) => hint.stepKey)).toEqual(['s4', 's9', 's19']);
-    expect([...notJudged]).toEqual(['s14', 's15', 's16', 's17', 's18']);
+    expect([...notJudged]).toEqual(['s13', 's14', 's15', 's16', 's17', 's18']);
 
     const few = await planBindingHints(client, 'ws', checked.slice(0, 5), runs);
     expect(few.notJudged.size).toBe(0);
+  });
+
+  it('where a read stops says nothing of the length of a value a read hides', async () => {
+    const checked = Array.from({ length: 60 }, (_, i) => ({
+      ...taking(['db.password', 'text', 'length(text)'][i % 3] as string),
+      key: `s${i}`,
+    }));
+    const read = async (password: string) => {
+      outputs.set('sr-scan#1', { db: { password }, text: 'the disk is full '.repeat(1_000) });
+      return planBindingHints(client, 'ws', checked, scanned);
+    };
+    const short = await read('plain-word-1');
+    expect(short.notJudged.size).toBeGreaterThan(0);
+    expect(await read('plain word '.repeat(900))).toEqual(short);
+  });
+
+  it('a value taken with one a read hides is refused for that, whatever the hidden one looks like', async () => {
+    const step = taking('db');
+    const plain = await judged({ db: { host: 'h1', password: 'plain-word-1' } }, step);
+    expect(plain.hints[0]?.unavailableBindings?.[0]?.reason).toBe('credential_field');
+    for (const password of [
+      `sk-ant-${FAKE}`,
+      `sk-ant-${FAKE} sk-ant-${FAKE}x`,
+      'w '.repeat(70_000),
+    ]) {
+      expect(await judged({ db: { host: 'h1', password } }, step)).toEqual(plain);
+    }
+  });
+
+  it('counts what a path does on every value: a read stops there too', async () => {
+    outputs.set('sr-scan#1', { items: Array.from({ length: 5_000 }, () => 1) });
+    const path = `length(items[*].${'['.repeat(60)}@${']'.repeat(60)})`;
+    const checked = Array.from({ length: 10 }, (_, i) => ({ ...taking(path), key: `s${i}` }));
+    expect((await planBindingHints(client, 'ws', checked, scanned)).notJudged.size).toBe(7);
   });
 });
 
