@@ -392,7 +392,7 @@ export function unclaimedPulls(pulls, queue) {
  * (#1904 did RS2-0 of RS2); the item is bound by `pr` to another pull request; or it was merged
  * before the stage began. Being bound by `pr` settles it: once that pull request is merged the item
  * is done, whatever its type and whoever else claims it. Unless it did a part: then the item is
- * open, and no longer bound.
+ * open, and only what was merged after it can finish it — an earlier claim is why it was bound.
  */
 export function stageProgress(stage, openPulls = [], mergedPulls = []) {
   const queue = queueItems(stage);
@@ -410,8 +410,10 @@ export function stageProgress(stage, openPulls = [], mergedPulls = []) {
   return queue.map((item) => {
     const openBy = open(item.id).map((p) => p.number);
     const isPart = (p) => claimsPart(p, item, queue);
-    const bound = item.pr !== undefined && !merged(item.id).some((p) => p.number === item.pr && isPart(p));
-    const claims = merged(item.id).filter((p) => (bound ? p.number === item.pr : Date.parse(p.merged_at) >= began));
+    const spent = merged(item.id).find((p) => p.number === item.pr && isPart(p));
+    const bound = item.pr !== undefined && spent === undefined;
+    const from = spent === undefined ? began : Date.parse(spent.merged_at);
+    const claims = merged(item.id).filter((p) => (bound ? p.number === item.pr : Date.parse(p.merged_at) >= from));
     const isDocs = (p) => !bound && commitType(p.title) === 'docs';
     const goesOn = !bound && openBy.length > 0;
     const did = goesOn ? [] : claims.filter((p) => !isDocs(p) && !isPart(p)).map((p) => p.number);
@@ -586,12 +588,17 @@ function assessStage(input, add) {
     add('stage-record', 'no-sample', '合并线程', '读不到近来合入的 PR（GitHub 调用失败），stage.json 漏没漏记这次没查');
   } else if (input.mergedPulls !== undefined) {
     const unrecorded = items.filter((i) => i.unrecorded);
+    // The claim as it was written: a part said in other words than claimsPart knows is seen here.
+    const claimed = ({ id, mergedBy }) => {
+      const lines = mergedBy.map((n) => claimLine(input.mergedPulls.find((p) => p.number === n) ?? {})).filter((line) => line !== '' && line !== id);
+      return lines.length > 0 ? `，认领写的是「${lines.join('」「')}」` : '';
+    };
     for (const i of unrecorded) {
       add(
         `stage-record:${i.id}`,
         'act',
         '合并线程',
-        `stage.json 还没记：${i.id} 已由 ${pullRefs(i.mergedBy)} 合入`,
+        `stage.json 还没记：${i.id} 已由 ${pullRefs(i.mergedBy)} 合入${claimed(i)}`,
         '下一批记录里填 mergedIn；这个 PR 没有做完它的，在它「认领：」行的这一项后面补「（未完）」，或者把接着做它的 PR 号填进这一项的 pr',
       );
     }

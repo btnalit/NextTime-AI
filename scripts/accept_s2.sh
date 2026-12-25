@@ -233,6 +233,9 @@ fi
 # --real only: the admin agent ticket journey (AA5 plan §5.8) under the real model, once — see that
 # file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-real-admin-agent.sh"
+# --real only: a chat goes on after its history broke (legacy 1191, real_reask_step), once — see
+# that file's own header comment.
+. "$(dirname "$0")/lib/accept-s2-real-reask.sh"
 # The throwaway container the docker gate restarts (S2.12 step 2), in a compose project of its own,
 # and that project on the gate's list (legacy 1153) — see that file's own header comment.
 . "$(dirname "$0")/lib/restart-target.sh"
@@ -2296,6 +2299,8 @@ real_summary_step() {
   else
     echo "REAL scenario=image ok=0/0 turn_tool_calls=0 turn_tool_errors=0 worker_tool_calls=0 worker_tool_errors=0 (not run: not counted for the zero rule)"
   fi
+  # A chat after its history broke (accept-s2-real-reask.sh): judged when the model refused anything.
+  real_reask_summary || zero=1
   # Before judging the counts: a refusal for the workspace budget voids them (legacy 586).
   real_budget_check "real-budget"
   [ "$zero" -eq 0 ] || fail "real-summary" "at least one scenario had zero successful runs (see REAL lines)"
@@ -2328,6 +2333,7 @@ elif [ "$REAL" -eq 1 ]; then
   real_scenarios_step
   real_admin_tickets_step
   real_image_step
+  real_reask_step
   step6_env_and_egress
   real_evidence_step
   step8_mcp_connect
