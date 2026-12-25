@@ -1554,7 +1554,7 @@ function collect(args) {
         // pull requests carries no commit count, so the read is held to compare's own.
         const { commits, total } = compareCommits((path) => ghJson(`repos/${slug}/${path}`), p.base.sha, p.head.sha);
         const read = commits.length === total;
-        const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref);
+        const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref, git);
         const comments = verdictComments(slug, p.number);
         const seats = ownerSeatsWaiting({
           seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,

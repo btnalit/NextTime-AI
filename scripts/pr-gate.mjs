@@ -39,7 +39,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { claimsOf } from './claims.mjs';
-import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, isOpenRow, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
+import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, git, isOpenRow, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
 import { STAGE_STATE, queueItems } from './guards/stage-ledger.mjs';
 import { REVIEW_MAP, prLabels, pullFiles, repoSlug, route } from './review-route.mjs';
 
@@ -76,11 +76,12 @@ export function countsFor(seat, entry, delegable) {
 /**
  * Whether what a merge commit changed is only what its second parent brought in: `changed` are
  * the files that differ between the first parent and the merge, `brought` the files the second
- * parent changed since the two parents diverged. A list at the compare API's cap is not trusted.
+ * parent changed since the two parents diverged. A list nobody has whole (`undefined`, filesOf)
+ * is not trusted.
  * A hand edit inside a file the base also changed (a conflict resolution) is not seen here.
  */
-export function bringsOnly(changed, brought, cap = 300) {
-  if (changed.length >= cap || brought.length >= cap) return false;
+export function bringsOnly(changed, brought) {
+  if (changed === undefined || brought === undefined) return false;
   const from = new Set(brought);
   return changed.every((f) => from.has(f));
 }
@@ -175,6 +176,27 @@ export function gateSourceCheck(drift, baseRef) {
   );
 }
 
+/** The most files GitHub's compare lists, whatever the page (its documented cap). */
+const COMPARE_FILES = 300;
+
+/**
+ * The files of `r`, GitHub's compare of something with `b`, or `undefined` when the list may be cut
+ * and git cannot complete it. Main merged into a branch that waited half a day brought 348 files:
+ * the gate could not tell, and both seats wrote their verdict again on a merge that held nothing of
+ * the author's (#1912, legacy 1203). `runGit(args)` is loop-ledger's `git`, undefined when a command fails.
+ * The span starts at GitHub's own merge base, so a shallow checkout cannot pick another; without
+ * rename detection a renamed file is listed under both names.
+ */
+export function filesOf(r, b, runGit) {
+  const listed = (r.files ?? []).map((f) => f.filename);
+  if (listed.length < COMPARE_FILES) return listed;
+  const from = r.merge_base_commit.sha;
+  const diff = () => runGit(['diff', '--name-only', '--no-renames', '-z', from, b]);
+  // The gate runs from a checkout of main, which need not have the branch's commits.
+  const out = diff() ?? (runGit(['fetch', '--quiet', '--no-tags', 'origin', from, b]) === undefined ? undefined : diff());
+  return out?.split('\0').filter((name) => name !== '');
+}
+
 /**
  * `isBaseMerge` for verdictCovers, given `compare(a, b)` (GitHub's compare of a...b) and the base
  * branch: a commit with two parents whose second is on the base, that changes only what the
@@ -186,9 +208,9 @@ export function gateSourceCheck(drift, baseRef) {
  * upper layer's own files. Not seen, by either half: how a conflict was resolved. A conflicted file
  * is one the branch changed too, so keeping the branch's side of it passes; dev-loop §3 has the
  * seats re-verdict a merge that resolved conflicts. Shared with the patrol's audit of merged PRs
- * (loop-health).
+ * (loop-health). `runGit` completes a list that GitHub cut (filesOf); without it such a merge is not one.
  */
-export function baseMergeTester(compare, baseRef) {
+export function baseMergeTester(compare, baseRef, runGit = () => undefined) {
   // verdictCovers runs once per seat over the same commits, and a stack's merges share their
   // second parents: each compare and each commit's answer is asked for once (legacy 1019).
   const compared = new Map();
@@ -202,11 +224,8 @@ export function baseMergeTester(compare, baseRef) {
     if (c.parents.length !== 2) return false;
     const [mine, theirs] = c.parents;
     if (cached(baseRef, theirs).ahead_by !== 0) return false;
-    const names = (r) => (r.files ?? []).map((f) => f.filename);
-    return (
-      bringsOnly(names(cached(mine, c.sha)), names(cached(mine, theirs))) &&
-      bringsOnly(names(cached(theirs, c.sha)), names(cached(theirs, mine)))
-    );
+    const names = (a, b) => filesOf(cached(a, b), b, runGit);
+    return bringsOnly(names(mine, c.sha), names(mine, theirs)) && bringsOnly(names(theirs, c.sha), names(theirs, mine));
   };
   return (c) => {
     const key = `${c.sha} ${c.parents.join(' ')}`;
@@ -430,7 +449,7 @@ function main() {
       commits: compareCommits((path) => JSON.parse(gh(`repos/${slug}/${path}`)), pr.base.sha, pr.head.sha).commits,
       // Asked only for commits pushed after a verdict. The second parent is on the base branch
       // when the base is not behind it.
-      isBaseMerge: baseMergeTester((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)), pr.base.ref),
+      isBaseMerge: baseMergeTester((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)), pr.base.ref, git),
       // A seat may answer in a comment or in a review body; the latest of either counts.
       comments: trustedBodies([
         ...pages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
