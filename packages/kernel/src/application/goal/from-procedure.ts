@@ -1,4 +1,5 @@
 import {
+  type GoalDeliverable,
   type GoalFromProcedure,
   type OutputSchema,
   PROCEDURE_PARAMS_SOURCE,
@@ -12,6 +13,7 @@ import {
   RedactedTextSubmittedError,
   TextCarriesCredentialsError,
   redactedPathsIn,
+  shownFreeText,
 } from '../../governance/redaction/index.js';
 import {
   bindingPathProblems,
@@ -46,7 +48,8 @@ import {
  *     after another. A binding from another step stays a binding of the plan step; one from
  *     {@link PROCEDURE_PARAMS_SOURCE} is filled in now: its `path` selects a value of the
  *     parameters the goal is proposed with, which is put in the step's input at `to`, so the plan
- *     stored is concrete;
+ *     stored is concrete; its `deliverable` (A3) names the plan's, by the step's key — one step of a
+ *     Procedure at most says it;
  *   - a `verify` step is an acceptance check of the goal: its `check`, which the platform makes, or
  *     — without one — what the requester confirms. A plan has at most one check the requester
  *     confirms, so every such step goes into one (key `verify`), its descriptions numbered;
@@ -85,7 +88,11 @@ type Parameters =
   | { readonly kind: 'lint' };
 
 interface Built {
-  readonly plan: { readonly steps: unknown[]; readonly acceptance?: unknown[] };
+  readonly plan: {
+    readonly steps: unknown[];
+    readonly acceptance?: unknown[];
+    readonly deliverable?: GoalDeliverable;
+  };
   readonly problems: readonly string[];
   /** By plan step key: the Procedure's position of each binding the plan step keeps (those from
    *  other steps), so a plan problem about `bindings[i]` names the binding as the Procedure has it. */
@@ -194,6 +201,7 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
   const steps: unknown[] = [];
   const acceptance: unknown[] = [];
   const confirms: string[] = [];
+  let deliverable: GoalDeliverable | null = null;
   let previous: string | null = null;
   for (const [index, step] of template.steps.entries()) {
     const n = index + 1;
@@ -214,6 +222,14 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
     const key = step.key ?? `step-${n}`;
     steps.push(workerStep(template, step, key, previous, parameters, problems, bindingPositions));
     previous = key;
+    if (step.deliverable === undefined) continue;
+    if (deliverable !== null) {
+      problems.push(
+        `Procedure step ${n} says the goal's deliverable is its own, and so does step "${deliverable.step}" — a goal has one`,
+      );
+      continue;
+    }
+    deliverable = { step: key, field: step.deliverable.field };
   }
   if (steps.length === 0) {
     problems.push("the Procedure has no worker step — a goal's plan runs at least one Worker");
@@ -229,7 +245,11 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
     });
   }
   return {
-    plan: { steps, ...(acceptance.length > 0 ? { acceptance } : {}) },
+    plan: {
+      steps,
+      ...(acceptance.length > 0 ? { acceptance } : {}),
+      ...(deliverable !== null ? { deliverable } : {}),
+    },
     problems,
     bindingPositions,
   };
@@ -280,20 +300,21 @@ export function procedureTemplateProblems(template: PlanContent): readonly strin
   const prefix = 'the plan it makes: ';
   const planProblems: string[] = [];
   try {
+    // As `propose_goal` does: a suspected credential is refused by its place, before the checks
+    // whose words quote the plan.
     refusePlanCredentials(planShape(built.plan));
+    parsePlan(built.plan);
   } catch (err) {
     if (err instanceof TextCarriesCredentialsError || err instanceof RedactedTextSubmittedError) {
       planProblems.push(err.message);
-    } else if (!(err instanceof GoalPlanValidationError)) {
+    } else if (err instanceof GoalPlanValidationError) {
+      // A plan of no valid shape was not looked through for credentials, and a problem may quote it.
+      planProblems.push(
+        ...err.problems.map((problem) => shownFreeText(asProcedureBinding(problem, built))),
+      );
+    } else {
       throw err;
     }
-    // A plan of no valid shape: `parsePlan` says so below.
-  }
-  try {
-    parsePlan(built.plan);
-  } catch (err) {
-    if (!(err instanceof GoalPlanValidationError)) throw err;
-    planProblems.push(...err.problems.map((problem) => asProcedureBinding(problem, built)));
   }
   // The making already said it (the input of a step with bindings that is not an object).
   const said = new Set(built.problems);

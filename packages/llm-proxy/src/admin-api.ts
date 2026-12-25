@@ -29,11 +29,17 @@ import {
   createUpstreamCallLimiter,
 } from './admin-limits.js';
 import { fitAuditDetails, fitModelIds, storableDetails } from './audit-details.js';
-import type { ProviderCatalog, ResolvedProvider } from './catalog.js';
+import { type ProviderCatalog, type ResolvedProvider, isRoutable } from './catalog.js';
 import type { ProviderConfig } from './config.js';
 import { BodyTooLargeError, readBufferedBody, sendJson } from './http-util.js';
 import type { KeyStore } from './key-store.js';
 import { KeyStoreError } from './key-store.js';
+import {
+  type ConfiguredLimits,
+  type ModelLimitsStore,
+  type ProviderLimits,
+  modelLimitsInEffect,
+} from './model-limits.js';
 import { Mutex } from './mutex.js';
 import {
   type ProviderCredentialFacts,
@@ -43,6 +49,7 @@ import {
 import type { ListUpstreamModelsOptions, ListUpstreamModelsResult } from './provider-models.js';
 import type { ProviderStore, StoreProvider, StoreTestResult } from './provider-store.js';
 import { ProviderStoreError } from './provider-store.js';
+import { upstreamKey } from './upstream-key.js';
 
 /**
  * admin-api: the S6-B provider-management endpoints (docs/console-completion-plan.md §5.4 / §6
@@ -115,6 +122,12 @@ import { ProviderStoreError } from './provider-store.js';
  * page what to show, and `make gen-models` (which now merges the store too) is the manual
  * fallback.
  *
+ * Legacy 1193: a provider's own model list may say how long a conversation and an answer may be.
+ * It is read — the same fixed `GET <upstream>/v1/models` as `/model-discovery`, with the key the
+ * provider sends anyway — with every test, and after a save or a new key when a model has a limit
+ * nobody has named yet (`readLimits`). What it says never replaces what the administrator typed
+ * (model-limits.ts), a provider that says nothing is no error, and every read has its audit row.
+ *
  * R-23 (2026-10-02 review): a key only goes to the upstream it was provisioned for. A console key
  * belongs to the upstream it was entered for, so a `PUT` that changes `upstream_base_url` clears
  * it first (the rule gate-host applies to a hosted instance's credentials when its target
@@ -146,6 +159,9 @@ export interface KernelAuditEvent {
 export interface AdminApiOptions {
   readonly catalog: ProviderCatalog;
   readonly store: ProviderStore;
+  /** The models' context windows, output limits and compaction lines (model-limits.ts), the same
+   *  store `catalog` reads. */
+  readonly modelLimits: ModelLimitsStore;
   /** S7-A: the console-written provider secrets (key-store.ts). Consulted first, ahead of
    *  `resolveApiKey`/`apiKeyEnv`, for `credentialPresent`/`credentialSource`, the `/test` route's
    *  real key, and the `/secret` routes themselves. */
@@ -172,12 +188,27 @@ export interface AdminApiOptions {
   readonly listModels?: (
     options: Omit<ListUpstreamModelsOptions, 'timeoutMs' | 'fetchImpl'>,
   ) => Promise<ListUpstreamModelsResult>;
+  /** The longest a save, a new key or a test waits for the provider's model list (`readLimits`),
+   *  milliseconds; an answer that comes later is still recorded. */
+  readonly limitsWaitMs?: number;
   /** Per-administrator bound on the routes that call an upstream (admin-limits.ts). Defaults to
    *  {@link createUpstreamCallLimiter}'s defaults. */
   readonly upstreamCallLimiter?: UpstreamCallLimiter;
   readonly maxRequestBodyBytes: number;
   readonly log?: (line: string) => void;
   readonly now?: () => Date;
+}
+
+const DEFAULT_LIMITS_WAIT_MS = 5_000;
+
+/** Waits for `work`, but no longer than `ms`: it then goes on by itself. */
+async function waitAtMost(work: Promise<void>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const elapsed = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  await Promise.race([work, elapsed]);
+  clearTimeout(timer);
 }
 
 export class AdminApiError extends Error {
@@ -217,6 +248,7 @@ function toWireTest(providerId: string, test: StoreTestResult): LlmProviderTestR
  *  request, so the page reflects the console key store and the container's env as they are now. */
 export function toWireProvider(
   provider: ResolvedProvider,
+  limits: ProviderLimits,
   credentialPresent: boolean,
   credentialSource: LlmProviderCredentialSourceWire,
   credentialInvalid = false,
@@ -241,7 +273,14 @@ export function toWireProvider(
       displayName: model.display_name ?? null,
       cost: model.cost ?? null,
       vision: model.vision === true,
+      contextWindowTokens: limits.set.get(model.id)?.contextWindowTokens ?? null,
+      outputLimitTokens: limits.set.get(model.id)?.outputLimitTokens ?? null,
     })),
+    modelLimits: config.models.map((model) => ({
+      modelId: model.id,
+      ...modelLimitsInEffect(model.id, limits),
+    })),
+    compactAtTokens: limits.compactAtTokens ?? null,
     lastTest: provider.lastTest ? toWireTest(provider.id, provider.lastTest) : null,
     createdAt: provider.createdAt,
     updatedAt: provider.updatedAt,
@@ -281,16 +320,41 @@ export function inputToStoreEntry(
   };
 }
 
-/** R-23: the comparison key for "the same upstream" — WHATWG-normalized (scheme and host
- *  lower-cased, default port dropped) with trailing slashes ignored. Any other difference, a path
- *  included, counts as a different upstream: on a shared gateway host the path can select another
- *  tenant. */
-export function upstreamKey(url: string): string {
-  try {
-    return new URL(url).href.replace(/\/+$/, '');
-  } catch {
-    return url;
-  }
+/** The form's limits, for the models it has: the administrator's side, whole. */
+export function inputToLimits(input: LlmProviderInputWire): ConfiguredLimits {
+  return {
+    ...(typeof input.compactAtTokens === 'number'
+      ? { compactAtTokens: input.compactAtTokens }
+      : {}),
+    set: new Map(
+      input.models.map(({ id, contextWindowTokens, outputLimitTokens }) => [
+        id,
+        {
+          ...(typeof contextWindowTokens === 'number' ? { contextWindowTokens } : {}),
+          ...(typeof outputLimitTokens === 'number' ? { outputLimitTokens } : {}),
+        },
+      ]),
+    ),
+  };
+}
+
+/** `changedFields` for the administrator's limits. */
+function changedLimits(before: ConfiguredLimits, after: ConfiguredLimits): string[] {
+  const values = ({ set }: ConfiguredLimits) =>
+    JSON.stringify(
+      [...set]
+        .map(([id, limit]) => [
+          id,
+          limit.contextWindowTokens ?? null,
+          limit.outputLimitTokens ?? null,
+        ])
+        .filter(([, window, output]) => window !== null || output !== null)
+        .sort(([a], [b]) => (String(a) < String(b) ? -1 : 1)),
+    );
+  return [
+    ...(before.compactAtTokens !== after.compactAtTokens ? ['compact_at_tokens'] : []),
+    ...(values(before) !== values(after) ? ['model_limits'] : []),
+  ];
 }
 
 /** Which top-level fields differ between two store entries — for the audit records (values are
@@ -695,6 +759,7 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
         ? { count: result.models.length }
         : { failed: result.reason, status: result.status }),
     });
+    if (result.ok) await recordLimits(input.id, input.upstreamBaseUrl, result);
     if (!result.ok) {
       const code =
         result.reason === 'upstream_status'
@@ -770,9 +835,133 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
     };
   }
 
+  /** What a model list says of the limits of the models provider `id` has, when it still is that
+   *  provider at that upstream. Changes models.json only when it says something new. */
+  async function recordLimits(
+    id: string,
+    upstreamBaseUrl: string,
+    listed: ListUpstreamModelsResult & { ok: true },
+  ): Promise<void> {
+    const provider = options.catalog.get(id);
+    if (
+      !provider ||
+      upstreamKey(provider.config.upstream_base_url) !== upstreamKey(upstreamBaseUrl)
+    ) {
+      return;
+    }
+    const reported = new Map(
+      provider.config.models.flatMap(({ id: modelId }) => {
+        const limits = listed.limits.get(modelId);
+        return limits ? [[modelId, limits] as const] : [];
+      }),
+    );
+    try {
+      if (await options.modelLimits.report(id, upstreamBaseUrl, reported)) {
+        await rewriteModelsJson();
+      }
+    } catch (err) {
+      log(
+        JSON.stringify({
+          level: 'warn',
+          msg: 'llm-proxy: could not store the model limits the provider reported',
+          providerId: id,
+          error: String(err),
+        }),
+      );
+    }
+  }
+
+  /** Asks the provider's model list for its models' limits, with the key and at the upstream the
+   *  provider uses now. Never fails the request it is part of: a provider that does not answer
+   *  leaves the limits as they are. */
+  async function readLimits(
+    claims: LlmAdminTokenClaims,
+    provider: ResolvedProvider,
+    realKey: string,
+    trigger: 'saved' | 'key_set' | 'tested',
+  ): Promise<void> {
+    const { config, id } = provider;
+    if (!options.listModels) return;
+    const listed = await options.listModels({
+      api: config.api,
+      upstreamBaseUrl: config.upstream_base_url,
+      authHeader: config.auth.header,
+      realKey,
+    });
+    audit(claims, 'provider_models_listed', id, {
+      trigger,
+      upstreamBaseUrl: config.upstream_base_url,
+      ...(listed.ok
+        ? {
+            count: listed.models.length,
+            withLimits: config.models.filter((model) => listed.limits.has(model.id)).length,
+          }
+        : { failed: listed.reason, status: listed.status }),
+    });
+    if (listed.ok) await recordLimits(id, config.upstream_base_url, listed);
+  }
+
+  /** `readLimits` after a change of provider `id` — when a request would be sent to it at all, and
+   *  one of its models has a limit that neither the administrator nor the provider has named. Over
+   *  the caller's limits it is left out; the next test reads them. */
+  async function readMissingLimits(
+    claims: LlmAdminTokenClaims,
+    id: string,
+    trigger: 'saved' | 'key_set',
+  ): Promise<void> {
+    const provider = requireProvider(id);
+    if (!options.listModels || !isRoutable(provider)) return;
+    const limits = options.catalog.limitsOf(provider);
+    const missing = provider.config.models.some((model) => {
+      const { contextWindow, outputLimit } = modelLimitsInEffect(model.id, limits);
+      return contextWindow.source === 'default' || outputLimit.source === 'default';
+    });
+    if (!missing || !currentKey(provider)) return;
+    await waitAtMost(
+      withinUpstreamLimits(claims, 'model-limits', 1, async () => {
+        // Asked again here: this may have waited for its turn, and the provider may have been moved,
+        // switched off, deleted or given another key meanwhile.
+        const current = options.catalog.get(id);
+        const realKey = current && isRoutable(current) ? currentKey(current) : undefined;
+        if (current && realKey) await readLimits(claims, current, realKey, trigger);
+      }).catch((err: unknown) => logUnreadLimits(id, err)),
+      options.limitsWaitMs ?? DEFAULT_LIMITS_WAIT_MS,
+    );
+  }
+
+  function logUnreadLimits(id: string, err: unknown): void {
+    // Already said, by `withinUpstreamLimits`.
+    if (err instanceof AdminApiError) return;
+    log(
+      JSON.stringify({
+        level: 'warn',
+        msg: 'llm-proxy: could not read the model limits from the provider',
+        providerId: id,
+        error: String(err),
+      }),
+    );
+  }
+
+  /** S7-A: same resolution order as proxy.ts and `credentialFacts` — a console key wins over
+   *  `apiKeyEnv`, so what is sent here is exactly the key a real request would use. */
+  function currentKey(provider: ResolvedProvider): string | undefined {
+    return currentProviderKey(
+      provider.id,
+      provider.config.api_key_env,
+      (providerId) => options.keyStore.get(providerId),
+      resolveApiKey,
+    );
+  }
+
   function toWire(provider: ResolvedProvider): LlmProviderWire {
     const facts = credentialFacts(provider);
-    return toWireProvider(provider, facts.present, facts.source, facts.invalid);
+    return toWireProvider(
+      provider,
+      options.catalog.limitsOf(provider),
+      facts.present,
+      facts.source,
+      facts.invalid,
+    );
   }
 
   function listResult(storeWritable: boolean): LlmProviderListWire {
@@ -837,9 +1026,13 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
         // R-23: a console key left under this id (only possible when a DELETE's best-effort clear
         // failed) was entered for a provider that no longer exists, not for this upstream.
         const secretCleared = await clearConsoleKeyForNewUpstream(input.id);
+        await options.modelLimits.configure(
+          input.id,
+          entry.upstream_base_url,
+          inputToLimits(input),
+        );
         await options.store.upsert(input.id, entry, now());
         await rewriteModelsJson();
-        const created = requireProvider(input.id);
         const details = {
           api: entry.api,
           upstreamBaseUrl: entry.upstream_base_url,
@@ -855,7 +1048,8 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
         if (secretCleared) {
           audit(claims, 'provider_secret_cleared', input.id, { reason: 'new_provider' });
         }
-        return { status: 201, body: toWire(created) };
+        await readMissingLimits(claims, input.id, 'saved');
+        return { status: 201, body: toWire(requireProvider(input.id)) };
       }
       throw new AdminApiError(405, 'method_not_allowed', 'method not allowed');
     }
@@ -887,11 +1081,14 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
         const fromUpstream = existing.config.upstream_base_url;
         const upstreamChanged = upstreamKey(fromUpstream) !== upstreamKey(entry.upstream_base_url);
         const secretCleared = upstreamChanged ? await clearConsoleKeyForNewUpstream(id) : false;
+        const limitsBefore = options.catalog.limitsOf(existing);
+        const limits = inputToLimits(parsed.data);
+        await options.modelLimits.configure(id, entry.upstream_base_url, limits);
         await options.store.upsert(id, entry, now());
         await rewriteModelsJson();
         const updated = requireProvider(id);
         audit(claims, 'provider_updated', id, {
-          changed: changedFields(before, entry),
+          changed: [...changedFields(before, entry), ...changedLimits(limitsBefore, limits)].sort(),
           overridesFile: updated.overridesFile,
           enabled: entry.enabled,
           modelsJsonError,
@@ -907,7 +1104,8 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
         if (secretCleared) {
           audit(claims, 'provider_secret_cleared', id, { reason: 'upstream_changed' });
         }
-        return { status: 200, body: toWire(updated) };
+        await readMissingLimits(claims, id, 'saved');
+        return { status: 200, body: toWire(requireProvider(id)) };
       }
       if (method === 'DELETE') {
         await requireWritableStore();
@@ -921,6 +1119,18 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
         }
         const restoredFileEntry = existing.overridesFile;
         await options.store.remove(id);
+        // Best effort like the key below: what stays behind is at most used by a provider that is
+        // created again under this id at this upstream, whose first save replaces it.
+        await options.modelLimits.remove(id).catch((err: unknown) => {
+          log(
+            JSON.stringify({
+              level: 'warn',
+              msg: 'llm-proxy: could not clear the model limits of a deleted provider (best-effort)',
+              providerId: id,
+              error: String(err),
+            }),
+          );
+        });
         await rewriteModelsJson();
         // P2 hotfix (post-v0.16.0 review): a deleted provider's console key used to be left behind
         // in the key store — recreating the same id later would silently reuse it against a
@@ -985,14 +1195,7 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
             `this provider's upstream base URL ${baseProblem} — edit the provider to fix it`,
           );
         }
-        // S7-A: same resolution order as proxy.ts and credentialSource() above — a console key
-        // wins over apiKeyEnv, so the test exercises exactly the key a real request would use.
-        const realKey = currentProviderKey(
-          id,
-          provider.config.api_key_env,
-          (providerId) => options.keyStore.get(providerId),
-          resolveApiKey,
-        );
+        const realKey = currentKey(provider);
         if (!realKey) {
           throw new AdminApiError(
             409,
@@ -1002,9 +1205,14 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
               : 'no key is configured for this provider — set one in the console',
           );
         }
-        const result = await withinUpstreamLimits(claims, 'test', 3, () =>
-          options.runTest(provider.config, model, realKey),
-        );
+        // Three calls for the test at worst, and the model list beside it.
+        let limitsRead: Promise<void> = Promise.resolve();
+        const result = await withinUpstreamLimits(claims, 'test', 4, () => {
+          limitsRead = readLimits(claims, provider, realKey, 'tested').catch((err: unknown) =>
+            logUnreadLimits(id, err),
+          );
+          return options.runTest(provider.config, model, realKey);
+        });
         await options.catalog.recordTest(id, result, realKey).catch((err: unknown) => {
           log(
             JSON.stringify({
@@ -1022,6 +1230,7 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
           toolCall: result.tool_call,
           latencyMs: result.latency_ms,
         });
+        await waitAtMost(limitsRead, options.limitsWaitMs ?? DEFAULT_LIMITS_WAIT_MS);
         return { status: 200, body: toWireTest(id, result) };
       }
 
@@ -1039,9 +1248,9 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
           await options.keyStore.set(id, parsed.data.key);
           await forgetTest(id);
           await refreshProviderHealth();
-          const updated = requireProvider(id);
           audit(claims, 'provider_secret_set', id, {});
-          return { status: 200, body: toWire(updated) };
+          await readMissingLimits(claims, id, 'key_set');
+          return { status: 200, body: toWire(requireProvider(id)) };
         }
         if (method === 'DELETE') {
           await requireWritableKeyStore();

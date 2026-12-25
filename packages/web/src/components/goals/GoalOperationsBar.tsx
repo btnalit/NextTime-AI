@@ -24,6 +24,7 @@ import {
   revisionsSince,
   verificationRoundOnResume,
 } from '../../lib/goal-actions.js';
+import { deliverableName } from '../../lib/goal-deliverable.js';
 import {
   mayDecidePlannerProposal,
   pendingPlannerProposal,
@@ -229,6 +230,14 @@ export function GoalOperationsBar({
               `预算上限：${budget.map((row) => `${row.label} ${row.maxText}`).join('，')}`,
               `Budget: ${budget.map((row) => `${row.label} ${row.maxText}`).join(', ')}`,
             ),
+            ...(goal.planRevision.plan.deliverable
+              ? [
+                  t(
+                    `最后交给你读的：${deliverableName(goal.planRevision.plan.deliverable, t)}`,
+                    `What you get to read: ${deliverableName(goal.planRevision.plan.deliverable, t)}`,
+                  ),
+                ]
+              : []),
             // S11 GO14 (UX P3-2 on #884): one Worker's output handed to another to read.
             ...goal.planRevision.plan.steps
               .filter(isWorkerPlanStep)

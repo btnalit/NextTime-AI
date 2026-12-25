@@ -310,6 +310,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | 门上一个可调用的接口 | `Operation`（接口清单的一行，带 `mode`、`blast_radius`、`auto_approvable` 等） | 接口（Operation） | 治理字段以它为准（I8、I17） |
 | 验收条件的一项 | `AcceptanceCheck`，五种：`observe_predicate`、`observe_absent`、`fact_predicate`、`requester_confirm`、`review` | 验收检查 | 「平台检查」只指前三种（平台自己去观察）。执行者自报不是一种验收（I-G5） |
 | 做完了没有，做对了没有 | 执行状态 `GoalRunStatus`；目标结果 `GoalOutcome`（`achieved` / `not_achieved` / `reported`）与依据 `GoalOutcomeBasis` | 执行状态、目标结果 | 两个分开记。`completed` 不等于达成；`reported` 是只读定时运行的「已汇报」，不判达成 |
+| 目标最后交给请求人读的那份文本 | 计划里的 `deliverable`（`GoalDeliverable`：哪一步、它输出里的哪个字段） | 交付物 | 不是产物（`Artifact`，Worker 存下的文件）。它只说哪份输出是结果，不参与验收：有交付物不等于达成 |
 | 一组变更按授权分段应用 | 变更计划（ChangePlan）的核心：干跑计划 + `ChangeSegment` + `ChangeItem`。代码里没有叫 ChangePlan 的类型或表，这个词只指这套核心 | 变更计划 | 一段只属于一个授权主体。来源目前两种：能力包安装、管理员提案 |
 | 管理员 Agent 交给人的一份提案 | `AdminProposal`、`AdminProposalSegment` | 管理员提案 | 它是变更计划的一种来源，不是另一套应用机制：工作区段被应用时记成一条 ChangeSegment，平台段记在平台自己的段表里（§5.10.5） |
 | 代码改动提议 | 尚无（`ChangeProposal` 只是方案里的名字，W5 的决策门没过） | — | 不要和上两行混用 |
@@ -369,6 +370,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | **StepRun** | Governance | 计划里的一步：依赖、输入绑定、状态、尝试次数、失败分类；每次尝试一个 Task | Task 是一次委派，StepRun 跨 Task 保持身份。重试只在这一层 |
 | **WorkerSpec / 运行配置快照** | Governance | 见 §5.9 | 组合不增权（I-G8） |
 | **AcceptanceCheck** | Epistemic | 验收条件的一项，五种（§5.9）。目标级与步骤级各有 | 判定式由入口或规划器起草，请求人确认后才生效。一个例外：`apply_minor` 许可下，小修订给步骤新增的检查由平台代请求人接受（原有检查不能丢、不能改，I-PL3） |
+| **交付物声明** | Governance | 计划的一项（0..1）：哪一步输出里的哪个字段，是这个目标最后交给请求人读的文本。提出和修订时对照那一步的输出约定检查：顶层字段、只能是文本、必填 | 属于计划，不属于步骤：改它不重做任何一步（I-G2）。平台不按字段名猜，没声明就是没有 |
 | **不存在基线** | Epistemic | `observe_absent` 检查开工前平台先看一眼它在不在（`GoalAbsenceBaselineStatus`） | 没看到过它在，就不能拿「不存在」当达成（I-AB1） |
 | **规划轮 / 规划许可** | Governance | 一步失败而平台不会自己重试，或目标的验收没过时，平台按请求人给的许可起一个规划 Task 提修订。提议轮（`proposal`）：目标已暂停等决定，修订由请求人决定。自主轮（`autonomous`，许可 `apply_minor`）：目标继续跑，小修订由平台代请求人接受，大修订暂停等请求人 | 大小由平台的分类规则定，不听规划器自己说；验收没过只开提议轮（I-PL6） |
 | **独立评审** | Epistemic | `review` 检查：平台运行的评审 Worker 按请求人确认过的评分标准打分，是否通过由内核按分数算 | 依据记 `reviewer_assessed`，不记成平台检查 |
@@ -389,6 +391,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 - `StepRun introduced_in PlanRevision`；`StepRun superseded_in PlanRevision`（0..1）；`StepRun depends_on StepRun`（N:M，无环）。
 - `Task executes StepRun`（N:1，带计划版本与尝试号）；步骤尝试的 `Task ran_with` 运行配置快照（1:1；不是步骤尝试的 Task 没有快照）；`ActionRequest raised_in StepRun`（经 Task）。
 - `AcceptanceCheck belongs_to GoalRun | StepRun`；`AcceptanceCheck confirmed_by` 人；平台执行检查时产生 Observation 作证据。
+- `PlanRevision hands_over` 一步输出约定里的一个字段（0..1，`deliverable`）；流程的 `worker` 步可以声明自己的字段是交付物，一个流程至多一步，生成计划时落到计划上。
 - `PlanRevision generated_from Procedure@version`（0..1，只在第一版，`fromProcedure`）；`Trigger pins Procedure@version`（`procedure` 动作）或 `WorkerDefinition@version`（`prompt` 动作）。
 - `Trigger created_by Principal`（人）；`TriggerRevision revises Trigger`；`TriggerRun of Trigger`，`TriggerRun started GoalRun`（0..1）。
 - `AdminProposal proposed_in` 试验工作区，`proposed_by` 管理员 Agent `on_behalf_of` 人；`AdminProposal contains AdminProposalSegment`；`AdminProposalSegment addressed_to` 工作区或平台，工作区段应用后 `recorded_as ChangeSegment`，平台段应用后记在平台的段表里。
@@ -431,7 +434,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 |---|-------|------|
 | I-PL1 | 规划器不能执行：它的 Handle 是封闭的四项（读自己的 Task、列允许的 Operation、交结果、上报自己这次运行的工具调用），不带任何门；交回的修订在内核校验并有人或平台决定之前不产生任何效果 | Handle 范围（`PLANNER_HANDLE_CAPABILITIES`）；报告 schema 不含动作；容器没有出网 |
 | I-PL2 | 规划器提的修订照样过 I-G3、计划校验与修订次数上限 | 同一条修订路径 |
-| I-PL3 | 修订是大是小由平台的规则判，不听规划器说；大修订只有请求人能接受。算大修订的：目标级验收检查有任何改动；未结束的步骤上已声明的检查被丢掉或改动（挪到新步骤、给步骤新增检查不算）；新增或改动的步骤能执行动作；声明了新的门；准入要人介入；会停掉正在跑的工作；能力判不出来。规划器动不了预算 | 修订分类函数（`goal/revision-class.ts`）；规划器输出里没有预算字段 |
+| I-PL3 | 修订是大是小由平台的规则判，不听规划器说；大修订只有请求人能接受。算大修订的：目标级验收检查有任何改动；未结束的步骤上已声明的检查被丢掉或改动（挪到新步骤、给步骤新增检查不算）；新增或改动的步骤能执行动作；声明了新的门；准入要人介入；会停掉正在跑的工作；能力判不出来；交付物换成了别的步骤或字段（漏写交付物的报告会被退回重写）。规划器动不了预算 | 修订分类函数（`goal/revision-class.ts`）；规划器输出里没有预算字段 |
 | I-PL4 | 一个规划轮属于一次暂停（自主轮属于那一段运行）：人先动了或计划已被修订，这一轮作废，迟到的结果只记录不生效 | 规划轮行绑它的判断点与基线版本；离开时置 `abandoned` |
 | I-PL5 | 平台从不替人解除人下的暂停或锁定 | 恢复与解除锁定的能力只在 human 通道 |
 | I-PL6 | 验收没过之后的规划轮只能是提议轮 | 数据库约束 |
@@ -637,6 +640,13 @@ flowchart TB
 
 **例外，各断一次，之后接上**：工具清单变化（门接入或撤下，工具清单排在请求最前面）、系统提示变化（发版、Skill 变化）、换模型、压缩、图片超过预算（一次腾到五分之三，不是每来一张换一张）、可见范围变化后的重置。断开之前的推理内容，会核对历史的模型会用 400 拒绝；扩展认出这一种拒绝（错误文字里固定的那一句）后去掉之前的推理内容再问一次，会话里留一条 `nexttime-reasoning-cut` 标记，以后每次请求都按同一处去掉，所以前缀只变一次。以明文字段送回推理内容的接口（`openai-completions`）换成一句固定的占位，不删字段：有的供应商规定，带工具的请求里之前的回答缺了这个字段就回 400。同一处标记只重问一次，再失败按原样报错；两次调用都计入用量。不核对历史的模型不触发，请求不变。
 
+**对话到多长压缩（遗留 1193）**：每个模型的上下文长度和单次最多输出，按「管理员填写、供应商返回、默认值（128,000 与 16,384）」的顺序取，两种来源分开存，读取永远不覆盖管理员填的。
+
+- 压缩线默认 600,000 token，可以在供应商上改；实际生效的是它和「上下文长度减预留」里较小的一个，所以窗口小的模型在超出之前就压缩。预留是 16,384，窗口小于 65,536 时按四分之一；压缩后原样保留的最近内容不超过压缩线的三分之一，否则压完还在线上，下一次调用又压一次。
+- llm-proxy 算出来，写进 `models.json` 的 `contextWindow`、`maxTokens`、`compactAtTokens`；容器启动时换算成 pi 的按模型压缩设置（`compaction.modelOverrides`）。`models.json` 里没有压缩线的（旧版本写的）按 pi 的默认值。
+- 供应商返回的单次输出最多用到 32,768，要更多由管理员填写：预算在调用之前检查，一次不封顶的回答就能超过一个 Task 的默认预算。Worker 用同一条压缩线，但默认预算（200,000）通常先到。
+- 换供应商地址之后，对原地址读到的和填写的都作废，因为同一个模型名在别处是另一个模型。
+
 **`interactive` 不在内（遗留 1194）**：它的会话文件在本人机器上，状态不写进去，仍由 `context` 钩子每次拼进请求（一次运行内快照加更新，换一轮时重新放置，缓存断点留在历史上），状态变化时前缀照旧会断。
 
 实现见 `packages/platform-extension/src/modes/session-context.ts` 与 `reasoning-cut.ts`（`interactive`：`live-context.ts` 与 `prompt-cache.ts`）。`append-only.sdk.test.ts` 用真实 pi 在 llm-proxy 支持的三种接口上逐处比对相邻两次请求，假上游会核对历史；pi 漂移检测也跑它。预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
@@ -662,7 +672,7 @@ flowchart TB
 
 ### 7.7 模型策略
 
-不绑定单一厂商。Worker 与入口 agent 侧复用 pi-ai 的 provider 实现；独立的 `llm-proxy` 服务做按 provider 的透传代理：用内核公钥在本地验证 Handle 签名（不逐请求回调内核；agent 容器的请求用绑定在其地址上的 Handle，I19）、注入真实 key、模型白名单（供应商的，再加 Handle 带的工作区允许模型 `mdl`：内核铸 Handle 时写入工作区当时的允许列表，列表外的模型 403 `model_not_allowed`，M1）、入站头白名单且默认剥离供应商侧工具（web 搜索 / 抓取、代码执行、MCP 连接器等由供应商出网的工具，R-30）、SSE 原样、用量与 80% 预算警告上报内核；内核进程不持有任何 provider key。内核自用调用（P3 起）用 OpenAI 兼容子集，同样经 `llm-proxy`。厂商与模型是配置 `${NEXTTIME_DATA}/config/llm-providers.yaml`，同一份配置生成内核路由表与 `models.json`。成本元数据复用 pi-ai 的 `ModelCost`。
+不绑定单一厂商。Worker 与入口 agent 侧复用 pi-ai 的 provider 实现；独立的 `llm-proxy` 服务做按 provider 的透传代理：用内核公钥在本地验证 Handle 签名（不逐请求回调内核；agent 容器的请求用绑定在其地址上的 Handle，I19）、注入真实 key、模型白名单（供应商的，再加 Handle 带的工作区允许模型 `mdl`：内核铸 Handle 时写入工作区当时的允许列表，列表外的模型 403 `model_not_allowed`，M1）、入站头白名单且默认剥离供应商侧工具（web 搜索 / 抓取、代码执行、MCP 连接器等由供应商出网的工具，R-30）、SSE 原样、用量与 80% 预算警告上报内核；内核进程不持有任何 provider key。内核自用调用（P3 起）用 OpenAI 兼容子集，同样经 `llm-proxy`。厂商与模型是配置 `${NEXTTIME_DATA}/config/llm-providers.yaml`，同一份配置生成内核路由表与 `models.json`。每个模型的上下文长度和单次最多输出从供应商的模型列表读取，读不到的由管理员填（遗留 1193，§7.4「对话到多长压缩」）。成本元数据复用 pi-ai 的 `ModelCost`。
 
 ### 7.8 采集器（TS）
 

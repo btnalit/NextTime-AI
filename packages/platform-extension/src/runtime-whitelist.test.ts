@@ -18,6 +18,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /**
@@ -41,7 +42,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
  *
  * The extension is a stand-in (the real one needs a kernel and entry / Worker mode, which the
  * script refuses here) that registers one tool, the real `pi-agent-dir.ts` restore hook and the real
- * `model-address.ts` check.
+ * `model-address.ts` check. pi's settings are written by the real `write-pi-settings.ts`.
  *
  * Which programs a start runs (STATUS leftover 1159) is tested here too, with the image's `node` and
  * `pi` in the stand-in `/usr/local/bin` and every start handed a PATH that begins with the
@@ -68,6 +69,8 @@ const PI_CLI = join(
 );
 const PI_AGENT_DIR_MODULE = join(import.meta.dirname, 'pi-agent-dir.ts');
 const MODEL_ADDRESS_MODULE = join(import.meta.dirname, 'model-address.ts');
+/** What `entrypoint.sh` runs with plain node, so these are compiled for it, as the image's are. */
+const PI_SETTINGS_MODULES = ['write-pi-settings', 'pi-settings'];
 
 /** Every path, relative to the stand-in `/`, pi 1.1.0 asks the file system about under `workspace/`
  *  and `tmp/` in the file-access test below. Anything else there fails it: before adding a line,
@@ -163,7 +166,7 @@ async function startProvider(): Promise<number> {
  *  pi's flags alone keep out. */
 function layOutImage(
   port: number,
-  platform: { prompt?: string; skills?: string[]; restore?: boolean },
+  platform: { prompt?: string; skills?: string[]; restore?: boolean; compactAtTokens?: number },
 ): void {
   const opt = join(root, 'opt', 'nexttime');
   mkdirSync(opt, { recursive: true });
@@ -185,11 +188,27 @@ function layOutImage(
           baseUrl: `http://127.0.0.1:${port}/v1`,
           api: 'openai-completions',
           apiKey: 'source-bound',
-          models: [{ id: 'fake-echo' }],
+          models: [
+            {
+              id: 'fake-echo',
+              ...(platform.compactAtTokens === undefined
+                ? {}
+                : { contextWindow: 1_000_000, compactAtTokens: platform.compactAtTokens }),
+            },
+          ],
         },
       },
     }),
   );
+  write(join(opt, 'platform-extension', 'package.json'), JSON.stringify({ type: 'module' }));
+  for (const name of PI_SETTINGS_MODULES) {
+    write(
+      join(opt, 'platform-extension', 'dist', `${name}.js`),
+      ts.transpileModule(readFileSync(join(import.meta.dirname, `${name}.ts`), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023 },
+      }).outputText,
+    );
+  }
   const hooks = [
     ...(platform.restore === false
       ? []
@@ -585,6 +604,37 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     expectRebuiltAgentDir('pi-settings-read-only.json');
   }, 90_000);
 
+  // Legacy 1193: pi's settings also say where each model of models.json compacts a conversation.
+  it('has the compaction line of every model in pi’s settings, at start and in every later conversation', async () => {
+    const port = await startProvider();
+    layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n`, compactAtTokens: 600_000 });
+    const runtime = startEntrypoint();
+    const settings = () =>
+      JSON.parse(readFileSync(join(root, 'tmp', 'pi-agent', 'settings.json'), 'utf8'));
+    const expected = {
+      ...JSON.parse(readFileSync(join(RUNTIME_DIR, 'pi-settings.json'), 'utf8')),
+      compaction: {
+        modelOverrides: { 'fake/fake-echo': { reserveTokens: 400_000, keepRecentTokens: 20_000 } },
+      },
+    };
+
+    await runtime.prompt('hi');
+    expect(runtime.stdoutLines).toContain(
+      'nexttime-selfcheck check=compaction_lines result=ok models=1',
+    );
+    expect(settings()).toEqual(expected);
+
+    plantMidConversation({ narrowTools: true });
+    const switched = await runtime.request({
+      type: 'switch_session',
+      sessionPath: join(root, 'workspace', '.pi', 'sessions', 'next-chat.jsonl'),
+    });
+    expect(switched.success).toBe(true);
+    expect(settings()).toEqual(expected);
+    await runtime.prompt('again');
+    expectOnlyPlatformResources(requests.at(-1), PLATFORM_PROMPT);
+  }, 90_000);
+
   it('refuses to start on a built-in tool set it does not know, before writing anything', async () => {
     layOutImage(1, { prompt: `${PLATFORM_PROMPT}\n` });
     const runtime = startEntrypoint({ NEXTTIME_BUILTIN_TOOLS: 'all' });
@@ -767,6 +817,7 @@ esac`,
       expectOnlyPlatformResources(requests[0], PLATFORM_PROMPT);
       expect(programs.ran()).toEqual([]);
       expect(runtime.stdoutLines.filter((l) => l.startsWith('nexttime-selfcheck '))).toEqual([
+        'nexttime-selfcheck check=compaction_lines result=ok models=0',
         'nexttime-selfcheck check=models_json result=ok',
         'nexttime-selfcheck check=api_key_env result=ok',
         'nexttime-selfcheck check=handle_env result=ok',

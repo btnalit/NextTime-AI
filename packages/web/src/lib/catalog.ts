@@ -20,6 +20,7 @@ import {
   factCheckDraftProblems,
   factCheckFromDraft,
 } from './fact-check-draft.js';
+import { deliverableFields } from './goal-deliverable.js';
 import type { CapabilityNameRow } from './governance.js';
 import type { Translate } from './i18n.js';
 import {
@@ -390,6 +391,9 @@ export interface ProcedureStepForm {
   readonly bindings: readonly ProcedureBindingForm[];
   /** `null`: no output contract. */
   readonly outputSchema: SchemaDraft | null;
+  /** A3: the field of its output that is the goal's deliverable, `{ field }` — as read until the
+   *  form picks another; absent: the step names none. */
+  readonly deliverable?: unknown;
   // S11 GO5d-2 / legacy 453: a `verify` step's check.
   readonly checkKind: ProcedureCheckKind;
   readonly checkKey: string;
@@ -692,6 +696,7 @@ export function procedureStepFromWire(step: unknown): ProcedureStepForm {
           })
         : [],
       outputSchema: record.outputSchema === undefined ? null : schemaDraftFrom(record.outputSchema),
+      ...(record.deliverable !== undefined ? { deliverable: record.deliverable } : {}),
     };
   }
   if (kind === 'verify') return { ...base, ...checkFormFrom(record.check) };
@@ -708,7 +713,7 @@ function parsedOr(text: string): unknown {
   }
 }
 
-function schemaValue(draft: SchemaDraft): unknown {
+export function schemaValue(draft: SchemaDraft): unknown {
   const schema = schemaFromDraft(draft);
   return schema.ok ? schema.value : schema.text;
 }
@@ -796,6 +801,7 @@ export function procedureStepToWire(step: ProcedureStepForm): Record<string, unk
             }
           : {}),
         ...(step.outputSchema !== null ? { outputSchema: schemaValue(step.outputSchema) } : {}),
+        ...(step.deliverable !== undefined ? { deliverable: step.deliverable } : {}),
         ...(step.maxAttempts !== ''
           ? { maxAttempts: Number.isNaN(attempts) ? step.maxAttempts : attempts }
           : {}),
@@ -815,6 +821,26 @@ export function procedureContentFromForm(form: ProcedureForm): Record<string, un
     steps: form.steps.map(procedureStepToWire),
     ...(form.parameters ? { parameters: schemaValue(form.parameters) } : {}),
   };
+}
+
+/** The fields a step's output contract, as it stands in the form, offers as the deliverable. */
+export function stepDeliverableFields(step: ProcedureStepForm): readonly string[] {
+  const declared = StepOutputSchemaSchema.safeParse(
+    step.outputSchema === null ? undefined : schemaValue(step.outputSchema),
+  );
+  return deliverableFields(declared.success ? declared.data : undefined);
+}
+
+/** A3: the field a step names is no longer one its contract offers (renamed, no longer required) —
+ *  a draft saved like this could only be refused at publish, and a draft cannot be corrected. */
+export function stepDeliverableProblem(step: ProcedureStepForm, t: Translate): string | null {
+  const field = (step.deliverable as { readonly field?: unknown } | undefined)?.field;
+  return typeof field !== 'string' || field === '' || stepDeliverableFields(step).includes(field)
+    ? null
+    : t(
+        '输出约定里没有这个必填的文本字段。',
+        'The output contract declares no such required text field.',
+      );
 }
 
 /** What the form can tell before the schema does: JSON that does not parse, and a field list's
@@ -838,11 +864,24 @@ function formProblems(form: ProcedureForm, t: Translate): Record<string, string>
       problems[`${path}.fields.${row}`] = problem;
     }
   };
+  let delivers: number | null = null;
   for (const [index, step] of form.steps.entries()) {
     const at = `steps.${index}`;
     if (step.kind === 'worker') {
       json(`${at}.input`, step.inputText);
       schema(`${at}.outputSchema`, step.outputSchema);
+      // A3: a goal has one deliverable (the kernel refuses a second at publish).
+      if (step.deliverable !== undefined) {
+        const problem = stepDeliverableProblem(step, t);
+        if (problem !== null) problems[`${at}.deliverable`] = problem;
+        if (delivers === null) delivers = index;
+        else {
+          problems[`${at}.deliverable`] = t(
+            `第 ${delivers + 1} 步已经定了交付物，一个目标只有一份。`,
+            `Step ${delivers + 1} already names the deliverable; a goal has one.`,
+          );
+        }
+      }
     } else if (step.kind === 'verify') {
       if (step.checkKind === 'json') json(`${at}.check`, step.checkJsonText);
       if (step.checkKind === 'observe_predicate') {

@@ -1103,8 +1103,7 @@ export const PlannerRevisionClassSchema = asEnum(PLANNER_REVISION_CLASS_VALUES);
  *   - `approval_step_changed` (GO19): an approval step is added, changed or removed, or a step no
  *     longer waits for one it depended on — who has to say yes is the requester's to change;
  *   - `deliverable_changed` (A3): the plan names another step or field as the goal's deliverable,
- *     or none any more — what the requester gets is theirs to change. This version reads it and
- *     never gives it.
+ *     or none any more — what the requester gets is theirs to change.
  */
 export const PLANNER_REVISION_MAJOR_REASON_VALUES = [
   'goal_acceptance_changed',

@@ -1,5 +1,6 @@
 import { upstreamBaseUrlProblem } from '@nexttime/shared';
 import type { ProviderConfig } from './config.js';
+import { type ModelLimitsStore, NO_PROVIDER_LIMITS, type ProviderLimits } from './model-limits.js';
 import { Mutex } from './mutex.js';
 import type { ProviderStore, StoreProvider, StoreTestResult } from './provider-store.js';
 import { storeProviderToConfig } from './provider-store.js';
@@ -61,6 +62,7 @@ export class ProviderCatalog {
    *  read-only), so they live for this process's lifetime only. */
   private readonly fileTestResults = new Map<string, StoreTestResult>();
   private readonly testedKeys: CatalogTestedKeys | undefined;
+  private readonly modelLimits: ModelLimitsStore | undefined;
   /** One `recordTest` at a time, so a result and the entry naming its key are written as a pair:
    *  two tests finishing together cannot leave one's result beside the other's entry. */
   private readonly testWrites = new Mutex();
@@ -69,10 +71,12 @@ export class ProviderCatalog {
     fileProviders: Readonly<Record<string, ProviderConfig>>,
     store: ProviderStore,
     testedKeys?: CatalogTestedKeys,
+    modelLimits?: ModelLimitsStore,
   ) {
     this.fileProviders = fileProviders;
     this.store = store;
     this.testedKeys = testedKeys;
+    this.modelLimits = modelLimits;
   }
 
   /** Every provider from both sources, merged (store over file), in a stable order: file
@@ -110,6 +114,14 @@ export class ProviderCatalog {
 
   get(id: string): ResolvedProvider | undefined {
     return this.resolve().find((provider) => provider.id === id);
+  }
+
+  /** What is known of the provider's models' limits (legacy 1193). Not part of `resolve()`, which
+   *  runs on every proxied request and needs none of it. */
+  limitsOf(provider: ResolvedProvider): ProviderLimits {
+    return (
+      this.modelLimits?.get(provider.id, provider.config.upstream_base_url) ?? NO_PROVIDER_LIMITS
+    );
   }
 
   /** Whether `id` exists in the operator's yaml (regardless of any override). */

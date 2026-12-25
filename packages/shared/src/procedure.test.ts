@@ -195,6 +195,9 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
     expect(usesPlanTemplateFields({ steps: plain, parameters: { type: 'object' } })).toBe(true);
     expect(usesPlanTemplateFields({ steps: [{ ...worker, key: 'a' }] })).toBe(true);
     expect(usesPlanTemplateFields({ steps: [{ ...worker, input: null }] })).toBe(true);
+    expect(usesPlanTemplateFields({ steps: [{ ...worker, deliverable: { field: 'text' } }] })).toBe(
+      true,
+    );
     expect(usesPlanTemplateFields({ steps: [ProcedureStepSchema.parse(verify)] })).toBe(true);
   });
 
@@ -260,7 +263,7 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
     expect(proposes(step)).toBe(false);
   });
 
-  it("A3: a worker step may say the goal's deliverable is its own, read but not proposed", () => {
+  it("A3: a worker step may say the goal's deliverable is its own, naming the field alone", () => {
     const step = { kind: 'worker', definitionId: DEF, version: 1 };
     const declared = { ...step, deliverable: { field: 'text' } };
     expect(ProcedureStepSchema.parse(declared)).toEqual(declared);
@@ -270,8 +273,8 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
     const proposes = (sent: unknown) =>
       ProposeProcedureContentSchema.safeParse({ name: 'n', description: 'd', steps: [sent] })
         .success;
-    expect(proposes(step)).toBe(true);
-    expect(proposes(declared)).toBe(false);
+    expect(proposes(declared)).toBe(true);
+    expect(proposes({ ...step, deliverable: { step: 'a', field: 'text' } })).toBe(false);
   });
 
   it('propose_goal takes exactly one of plan and fromProcedure', () => {

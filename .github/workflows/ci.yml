@@ -173,6 +173,9 @@ jobs:
       - name: Staging rollback drill lists the services the older release does not define (scripts/lib/rollback-orphans.sh, legacy 1098)
         run: node --test scripts/rollback-orphans.test.mjs
 
+      - name: Staging rollback drill asks the older release's kernel for every goal the target left (scripts/lib/rollback-goals.sh)
+        run: node --test scripts/rollback-goals.test.mjs
+
       - name: Stall alarm judges a quiet main with waiting pull requests and writes only numbers and durations (scripts/stall-alarm.mjs, dev-loop §7)
         run: node --test scripts/stall-alarm.test.mjs
 
@@ -238,6 +241,7 @@ jobs:
           node --test
           scripts/guards/loop-ledger.test.mjs
           scripts/guards/stage-ledger.test.mjs
+          scripts/guards/journeys.test.mjs
           scripts/loop-health.test.mjs
           scripts/review-route.test.mjs
           scripts/pr-gate.test.mjs
@@ -532,9 +536,10 @@ jobs:
       # Against the base (the merge commit's first parent, as the ratchet step in `quality`) a doc
       # budget ceiling in docs/state/loop.json only goes down, and the stage's exit criteria in
       # docs/state/stage.json stay as they are; a reviewed raise or change carries the ratchet-raise
-      # label, read from the API at run time so a re-run sees a label added later. Both guards run
-      # in one step because they take the same base and label; one that fails does not hide the other.
-      - name: Dev-loop ledgers (legacy table rows, doc budgets, host-step lines, recorded host version — scripts/guards/loop-ledger.mjs; stage exits, lanes and queues — scripts/guards/stage-ledger.mjs)
+      # label, read from the API at run time so a re-run sees a label added later. The guards run in
+      # one step because they take the same base and label (journeys.mjs compares nothing with the
+      # base and ignores both); one that fails does not hide the others.
+      - name: Dev-loop ledgers (legacy table rows, doc budgets, host-step lines, recorded host version — scripts/guards/loop-ledger.mjs; stage exits, lanes and queues — scripts/guards/stage-ledger.mjs; where each user journey is verified — scripts/guards/journeys.mjs)
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -554,6 +559,7 @@ jobs:
           failed=0
           node scripts/guards/loop-ledger.mjs --require-tags "$@" || failed=1
           node scripts/guards/stage-ledger.mjs "$@" || failed=1
+          node scripts/guards/journeys.mjs "$@" || failed=1
           exit "$failed"
 
       - name: Review routing map is well-formed (docs/state/review-map.json — scripts/review-route.mjs)

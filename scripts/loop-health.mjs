@@ -4,9 +4,9 @@
 // The coordinator has no clock of its own: it acts when a message wakes it. This script is what a
 // scheduled patrol runs, so that a deviation is found by a deterministic check and comes with the
 // role that owns the next step, instead of being noticed by the maintainer. It reads the checkout
-// (docs/state/loop.json, docs/state/stage.json, docs/STATUS.md §4, git history and tags) and, when
-// asked, GitHub and the project's shared folder. The one thing it writes is `acts` in the patrol's
-// own state file (--patrol-state).
+// (docs/state/loop.json, docs/state/stage.json, docs/state/journeys.json, docs/STATUS.md §4, git
+// history and tags) and, when asked, GitHub and the project's shared folder. The one thing it
+// writes is `acts` in the patrol's own state file (--patrol-state).
 //
 //   node scripts/loop-health.mjs [--json] [--strict] [--now <ISO time>] [--github]
 //                                [--memory-index <file>] [--project-files <dir>]
@@ -15,7 +15,9 @@
 //
 // Always reported from docs/state/stage.json (scripts/guards/stage-ledger.mjs): each open exit of
 // the stage and where its tasks stand, how much of each lane's queue is merged, and what the next
-// host upgrade still waits for.
+// host upgrade still waits for. And from docs/state/journeys.json (scripts/guards/journeys.mjs): how
+// many gaps the journeys' verification still has, which are to be closed before the next host
+// upgrade, and each gap whose task is merged while the table still lists it.
 //
 //   --github          also list open pull requests that went quiet, the console lane's ready pull
 //                     requests still waiting for a seat only the owner holds (dev-loop §2.1; while
@@ -53,7 +55,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { claimLine, claimsOf } from './claims.mjs';
+import { claimLine, claimsOf, claimsPart } from './claims.mjs';
+import { JOURNEYS_STATE, checkout, lintJourneys, openGaps, readJourneys } from './guards/journeys.mjs';
 import {
   STATUS,
   STATUS_HISTORY,
@@ -379,14 +382,17 @@ export function unclaimedPulls(pulls, queue) {
  *   merged     whether it is done
  *   unrecorded whether it is done and stage.json does not say so yet
  *   docsBy     merged pull requests of type docs that claim it
+ *   partBy     merged pull requests that did a part of it (claimsPart)
  *   position   its place among the items of its lane that are not merged, from 1
  *
  * A claim says who works on an item, not that the pull request finishes it, so a merged one that
  * claims an item counts as having done it only when nothing says otherwise: an open pull request
  * still claims the item (#1893 claimed 遗留 1175 for the pull request after it); the merged one is of
- * type docs, a design or a record of the item (#1897 designs RS3); the item is bound by `pr` to
- * another pull request; or it was merged before the stage began. Being bound by `pr` settles it:
- * once that pull request is merged the item is done, whatever its type and whoever else claims it.
+ * type docs, a design or a record of the item (#1897 designs RS3); it did a part of the item
+ * (#1904 did RS2-0 of RS2); the item is bound by `pr` to another pull request; or it was merged
+ * before the stage began. Being bound by `pr` settles it: once that pull request is merged the item
+ * is done, whatever its type and whoever else claims it. Unless it did a part: then the item is
+ * open, and no longer bound.
  */
 export function stageProgress(stage, openPulls = [], mergedPulls = []) {
   const queue = queueItems(stage);
@@ -403,10 +409,12 @@ export function stageProgress(stage, openPulls = [], mergedPulls = []) {
   const left = new Map();
   return queue.map((item) => {
     const openBy = open(item.id).map((p) => p.number);
-    const claims = merged(item.id).filter((p) => (item.pr === undefined ? Date.parse(p.merged_at) >= began : p.number === item.pr));
-    const isDocs = (p) => item.pr === undefined && commitType(p.title) === 'docs';
-    const goesOn = item.pr === undefined && openBy.length > 0;
-    const did = goesOn ? [] : claims.filter((p) => !isDocs(p)).map((p) => p.number);
+    const isPart = (p) => claimsPart(p, item, queue);
+    const bound = item.pr !== undefined && !merged(item.id).some((p) => p.number === item.pr && isPart(p));
+    const claims = merged(item.id).filter((p) => (bound ? p.number === item.pr : Date.parse(p.merged_at) >= began));
+    const isDocs = (p) => !bound && commitType(p.title) === 'docs';
+    const goesOn = !bound && openBy.length > 0;
+    const did = goesOn ? [] : claims.filter((p) => !isDocs(p) && !isPart(p)).map((p) => p.number);
     const mergedBy = item.mergedIn === undefined ? did : [item.mergedIn];
     const done = mergedBy.length > 0;
     if (!done) left.set(item.lane, (left.get(item.lane) ?? 0) + 1);
@@ -417,10 +425,14 @@ export function stageProgress(stage, openPulls = [], mergedPulls = []) {
       merged: done,
       unrecorded: done && item.mergedIn === undefined,
       docsBy: claims.filter(isDocs).map((p) => p.number),
+      partBy: claims.filter((p) => !isDocs(p) && isPart(p)).map((p) => p.number),
       position: done ? undefined : left.get(item.lane),
     };
   });
 }
+
+/** Who does the work of a lane of the stage. */
+const laneAuthor = (lane) => `车道 ${lane} 的作者`;
 
 /** One line per open exit of the stage: whose it is, and where what will bring it about stands. */
 function assessExits(input, items, unsure, add) {
@@ -433,7 +445,7 @@ function assessExits(input, items, unsure, add) {
     return `${i.id} 排在车道 ${i.lane} 第 ${i.position} 项`;
   };
   for (const exit of input.stage.exits.filter((e) => e.state === 'open')) {
-    const owner = Object.hasOwn(input.stage.lanes, exit.owner) ? `车道 ${exit.owner} 的作者` : exit.owner;
+    const owner = Object.hasOwn(input.stage.lanes, exit.owner) ? laneAuthor(exit.owner) : exit.owner;
     const tasks = (exit.tasks ?? []).map((id) => byId.get(id));
     const parts = [];
     let unread = false;
@@ -517,17 +529,18 @@ function assessLanes(input, items, add) {
  * The stage's lines (docs/state/stage.json, dev-loop §7): a commitment is a row that is looked at
  * every day, so one that nobody works on shows without anyone remembering it. What needs the pull
  * requests is only said when they were asked for, and is no-sample when they could not be read.
+ * Returns where the queue items stand (stageProgress), or undefined when the file cannot be used.
  */
 function assessStage(input, add) {
   if (input.stage === undefined && input.stageUnreadable === undefined) {
     add('stage', 'no-sample', '合并线程', `没有 ${STAGE_STATE}，阶段出口和各车道的队列这次没查`);
-    return;
+    return undefined;
   }
   const problems = input.stageUnreadable === undefined ? lintStage(input.stage) : [`${STAGE_STATE}: ${input.stageUnreadable}`];
   if (problems.length > 0) {
     const more = problems.length > 3 ? `；另有 ${problems.length - 3} 处` : '';
     add('stage', 'act', '合并线程', `阶段数据不合格，出口和车道都没法查：${problems.slice(0, 3).join('；')}${more}`, '改到 node scripts/guards/stage-ledger.mjs 通过');
-    return;
+    return undefined;
   }
 
   const items = stageProgress(input.stage, input.openPulls, input.mergedPulls);
@@ -579,14 +592,62 @@ function assessStage(input, add) {
         'act',
         '合并线程',
         `stage.json 还没记：${i.id} 已由 ${pullRefs(i.mergedBy)} 合入`,
-        '下一批记录里填 mergedIn；这个 PR 没有做完它的，把接着做它的 PR 号填进这一项的 pr',
+        '下一批记录里填 mergedIn；这个 PR 没有做完它的，在它「认领：」行的这一项后面补「（未完）」，或者把接着做它的 PR 号填进这一项的 pr',
       );
     }
     if (unrecorded.length === 0) {
-      const docs = items.filter((i) => !i.merged && i.docsBy.length > 0).map((i) => `${i.id}（${pullRefs(i.docsBy)}）`);
-      add('stage-record', 'ok', '合并线程', `合入的 PR 做完的任务都记在 stage.json 里了${docs.length > 0 ? `；只合了文档、不算做完的：${docs.join('、')}` : ''}`);
+      const left = (by) => items.filter((i) => !i.merged && i[by].length > 0).map((i) => `${i.id}（${pullRefs(i[by])}）`);
+      const docs = left('docsBy');
+      const parts = left('partBy');
+      add('stage-record', 'ok', '合并线程', `合入的 PR 做完的任务都记在 stage.json 里了${docs.length > 0 ? `；只合了文档、不算做完的：${docs.join('、')}` : ''}${parts.length > 0 ? `；只做了一部分的：${parts.join('、')}` : ''}`);
     }
   }
+  return items;
+}
+
+/**
+ * The journeys' lines (docs/state/journeys.json, dev-loop §2.3): how many places no automated layer
+ * covers yet, and each one the table still lists although its task is merged — the pull request
+ * that closed it did not say so, or did not close it. `items` is stageProgress of the stage.
+ */
+function assessJourneys(input, items, add) {
+  if (input.journeys === undefined && input.journeysUnreadable === undefined) {
+    add('journey-gaps', 'watch', '协调线程', `没有 ${JOURNEYS_STATE}，用户旅程各在哪层验证过这次没查`);
+    return;
+  }
+  // `repo` looks into the checkout; without it the guard's rules about files are left out.
+  const problems =
+    input.journeysUnreadable === undefined
+      ? lintJourneys(input.journeys, { queueIds: items.map((i) => i.id), ...input.repo })
+      : [`${JOURNEYS_STATE}: ${input.journeysUnreadable}`];
+  if (problems.length > 0) {
+    const more = problems.length > 3 ? `；另有 ${problems.length - 3} 处` : '';
+    add('journeys', 'act', '合并线程', `旅程表不合格，验证还缺哪些没法查：${problems.slice(0, 3).join('；')}${more}`, '改到 node scripts/guards/journeys.mjs 通过');
+    return;
+  }
+
+  const gaps = openGaps(input.journeys);
+  const unsure = Boolean(input.pullsUnread || input.mergedPullsUnread);
+  const byId = new Map(items.map((i) => [i.id, i]));
+  for (const gap of unsure ? [] : gaps) {
+    const item = byId.get(gap.task);
+    if (!item?.merged) continue;
+    add(
+      `journey-gap:${gap.journey}/${gap.layer}:${gap.task}`,
+      'act',
+      laneAuthor(item.lane),
+      `${gap.task} 已由 ${pullRefs(item.mergedBy)} 合入，它要补的缺口还在旅程表里：${gap.name}（${gap.journey}/${gap.layer}），${gap.what}`,
+      `补上了的，由补它的 PR 在 ${JOURNEYS_STATE} 里把这处缺口改成 covered；没补上的，把缺口改写成还差什么、由哪项任务做`,
+    );
+  }
+  const gate = gaps.filter((g) => g.gate).map((g) => `${g.journey}/${g.layer}（${g.task}）`);
+  const named = gate.length > 0 ? `：${gate.slice(0, 3).join('、')}${gate.length > 3 ? `，另有 ${gate.length - 3} 处` : ''}` : '';
+  add(
+    'journey-gaps',
+    unsure ? 'no-sample' : 'ok',
+    '协调线程',
+    `${input.journeys.journeys.length} 条旅程，开着的缺口 ${gaps.length} 处，其中上主机前必须补的 ${gate.length} 处${named}${unsure ? '；GitHub 上的 PR 这次没读全，缺口的任务合没合入没查' : ''}`,
+  );
 }
 
 /**
@@ -1034,8 +1095,11 @@ export function assess(input) {
     );
   }
 
-  // 5. The stage: its exits, its lanes, and whether what is being done was asked for.
-  assessStage(input, add);
+  // 5. The stage: its exits, its lanes, and whether what is being done was asked for; and the
+  // journeys: what no automated layer verifies yet.
+  const items = assessStage(input, add);
+  // A gap names a task of the stage, so without a usable stage there is nothing to judge it by.
+  if (items) assessJourneys(input, items, add);
 
   // 6. Optional readings.
   if (input.memoryIndexSize !== undefined) {
@@ -1374,6 +1438,12 @@ function collect(args) {
   } catch (err) {
     input.stageUnreadable = err.message;
   }
+  try {
+    input.journeys = readJourneys(); // undefined when the checkout has none
+  } catch (err) {
+    input.journeysUnreadable = err.message;
+  }
+  input.repo = checkout;
 
   const memoryIndex = flag(args, '--memory-index');
   if (memoryIndex) input.memoryIndexSize = statSync(memoryIndex).size;
@@ -1492,7 +1562,7 @@ function collect(args) {
         // pull requests carries no commit count, so the read is held to compare's own.
         const { commits, total } = compareCommits((path) => ghJson(`repos/${slug}/${path}`), p.base.sha, p.head.sha);
         const read = commits.length === total;
-        const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref);
+        const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref, git);
         const comments = verdictComments(slug, p.number);
         const seats = ownerSeatsWaiting({
           seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,

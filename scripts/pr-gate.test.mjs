@@ -1,9 +1,12 @@
 // Unit tests for scripts/pr-gate.mjs's checks, on fixtures (the command itself reads GitHub).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { dirname } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { REPO_ROOT } from './guards/loop-ledger.mjs';
+import { REVIEW_MAP, route } from './review-route.mjs';
+import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, unlessMissing, verdictCovers, filesOf } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -57,6 +60,21 @@ test('latestVerdicts: the last line of each seat wins', () => {
     ['kernel', { head: 'bbbbbbb', verdict: 'pass' }],
     ['ux', { head: 'ccccccc', verdict: 'pass' }],
   ]);
+});
+
+test('latestVerdicts: a line may say what it was judged against, and the entry when it was posted', () => {
+  const ref = (token) => `<!-- review-verdict seat=ux head=abcdef1 verdict=pass ref=${token} -->`;
+  const at = '2026-12-27T00:00:00Z';
+  const only = (entry) => latestVerdicts([entry]).get('ux');
+  assert.deepEqual(only(ref('design-round-4')), { head: 'abcdef1', verdict: 'pass', ref: 'design-round-4' });
+  assert.deepEqual(only({ at, body: ref('a_b.1'), association: 'OWNER' }), { head: 'abcdef1', verdict: 'pass', ref: 'a_b.1', at });
+  assert.equal(only('<!-- review-verdict seat=ux head=abcdef1 verdict=pass ref=dod-->').ref, 'dod');
+  // The old format still parses, and says nothing about either.
+  assert.deepEqual(only({ body: line('ux', 'abcdef1') }), { head: 'abcdef1', verdict: 'pass' });
+  // The latest line stands whole: a `ref` is not carried over from the line it replaces.
+  assert.equal(latestVerdicts([ref('dod'), line('ux')]).get('ux').ref, undefined);
+  // main() reads the entries through trustedBodies, which keeps the time.
+  assert.equal(latestVerdicts(trustedBodies([{ at, body: ref('dod'), association: 'OWNER' }])).get('ux').at, at);
 });
 
 test('trustedBodies: only the owner, members and collaborators can write a verdict', () => {
@@ -115,7 +133,9 @@ test('bringsOnly: a merge may change only the files its second parent brought', 
   assert.equal(bringsOnly(['a.ts', 'b.ts'], ['a.ts', 'b.ts', 'c.ts']), true);
   assert.equal(bringsOnly([], ['a.ts']), true);
   assert.equal(bringsOnly(['a.ts', 'mine.ts'], ['a.ts']), false); // an edit slipped into the merge
-  assert.equal(bringsOnly(['a.ts'], ['a.ts'], 1), false); // a list at the API cap is not trusted
+  // A list that nobody has whole is not trusted, on either side.
+  assert.equal(bringsOnly(undefined, ['a.ts']), false);
+  assert.equal(bringsOnly([], undefined), false);
 });
 
 test('verdictCovers: the head itself, or only merges of main after it', () => {
@@ -300,6 +320,126 @@ test('mergeChecks: a label in labelSeats adds its seat, and the owner must give 
   assert.deepEqual(failed(merge({ ...current, comments: [ux] })), ['reviews']);
 });
 
+// The base's stage.json and a map that asks the ux seat what it judged against.
+const STAGE = {
+  inputs: [
+    { id: 'design-round-4', tasks: ['console-7a', 'console-8'] },
+    { id: 'round-1', tasks: ['遗留 530', 'console-8'] },
+    { id: 'declined-1', declined: 'not in this stage' },
+  ],
+  lanes: { B: { queue: ['console-align', 'console-7a', 'console-8', '遗留 530'].map((id) => ({ id })) } },
+};
+const REF_MAP = { ...MAP, verdictRef: { seats: ['ux'], since: '2026-12-26T00:00:00Z', plain: ['dod'] } };
+const AFTER = '2026-12-26T00:00:00Z';
+/** The `reviews` check of a console pull request whose ux seat passed the head, `ref` and `at` given. */
+const uxPassed = ({ ref, at = AFTER, ...over } = {}) => {
+  const body = `<!-- review-verdict seat=ux head=${HEAD} verdict=pass${ref ? ` ref=${ref}` : ''} -->`;
+  const checks = merge({
+    files: ['packages/web/src/a.tsx'],
+    runs: [...GREEN, run('web-e2e')],
+    comments: trustedBodies([{ at, body, association: 'OWNER' }]),
+    map: REF_MAP,
+    stage: STAGE,
+    ...over,
+  });
+  assert.deepEqual(failed(checks).filter((n) => n !== 'reviews'), []);
+  return checks.find((c) => c.name === 'reviews');
+};
+const claiming = (item) => pr({ body: `认领：${item}\n## 合入后由合并线程写入的状态\n- …` });
+
+test('mergeChecks: a pass of a verdictRef seat says what it was judged against', () => {
+  const bare = uxPassed();
+  assert.equal(bare.ok, false);
+  assert.equal(bare.detail, 'ux: the verdict does not say what it was judged against — add ref=<input id> (docs/state/stage.json inputs) or ref=dod (dev-loop §3)');
+  // The checklist will do for a pull request that comes from no input; so will an input's id.
+  assert.equal(uxPassed({ ref: 'dod' }).ok, true);
+  assert.equal(uxPassed({ ref: 'dod', pr: claiming('console-align') }).ok, true);
+  assert.equal(uxPassed({ ref: 'design-round-4' }).ok, true);
+  const unknown = uxPassed({ ref: 'design-round-5' });
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.detail, /^ux: ref=design-round-5 is not an input of .*: use ref=design-round-4 or ref=round-1 or ref=declined-1 or ref=dod$/);
+});
+
+test('mergeChecks: a verdict from before verdictRef.since is not asked; one of an unknown time is', () => {
+  assert.equal(uxPassed({ at: '2026-12-25T23:59:59Z' }).ok, true);
+  assert.equal(uxPassed({ at: '2026-12-25T23:59:59Z', pr: claiming('console-7a') }).ok, true);
+  assert.equal(uxPassed({ at: AFTER }).ok, false);
+  assert.equal(uxPassed({ at: null }).ok, false);
+});
+
+test('mergeChecks: a pull request that claims a task of an input is judged against that input', () => {
+  const claims = { pr: claiming('console-7a') };
+  const checklist = uxPassed({ ...claims, ref: 'dod' });
+  assert.equal(checklist.ok, false);
+  assert.equal(checklist.detail, 'ux: this pull request claims console-7a, which comes from input design-round-4: the verdict must be judged against it (ref=design-round-4)');
+  assert.equal(uxPassed({ ...claims, ref: 'design-round-4' }).ok, true);
+  assert.equal(uxPassed({ ...claims, ref: 'round-1' }).ok, false); // an input, but not this one's
+  assert.match(uxPassed(claims).detail, /does not say what .*; ux: this pull request claims console-7a/);
+  // By its title, by a legacy number, or by the `pr` the queue binds an item to.
+  assert.equal(uxPassed({ ref: 'dod', pr: pr({ title: 'feat(web): console-7a tokens' }) }).ok, false);
+  assert.match(uxPassed({ ref: 'dod', pr: claiming('遗留 530') }).detail, /claims 遗留 530, which comes from input round-1:/);
+  const bound = { ...STAGE, lanes: { B: { queue: [{ id: 'console-7a', pr: 9 }] } } };
+  assert.equal(uxPassed({ ref: 'dod', stage: bound, pr: pr({ number: 9 }) }).ok, false);
+  assert.equal(uxPassed({ ref: 'dod', stage: bound, pr: pr({ number: 10 }) }).ok, true);
+  // An item in two inputs: either one, and the message names both.
+  const both = { pr: claiming('console-8') };
+  assert.equal(uxPassed({ ...both, ref: 'design-round-4' }).ok, true);
+  assert.equal(uxPassed({ ...both, ref: 'round-1' }).ok, true);
+  assert.match(uxPassed({ ...both, ref: 'dod' }).detail, /from input design-round-4 or round-1: .*\(ref=design-round-4 or ref=round-1\)$/);
+});
+
+test('mergeChecks: only a seat of verdictRef is asked, and only when its pass would count', () => {
+  const kernel = trustedBodies([{ at: AFTER, body: line('kernel'), association: 'OWNER' }]);
+  assert.deepEqual(failed(merge({ map: REF_MAP, stage: STAGE, comments: kernel, pr: claiming('console-7a') })), []);
+  // A map without the key asks nobody.
+  assert.equal(uxPassed({ map: MAP, pr: claiming('console-7a') }).ok, true);
+  // A block, a stale pass and a missing verdict say what they said before, and nothing more.
+  const detail = (comments, over) => uxPassed({ comments, ...over }).detail;
+  assert.equal(detail([verdict('ux', undefined, 'block')]), 'ux: block');
+  assert.equal(detail([]), 'ux: no verdict');
+  assert.match(detail([verdict('ux', '1111111')]), /^ux: passed 1111111, but the head abcdef12 has later changes$/);
+});
+
+test('mergeChecks: without a stage.json on the base only the plain references can be checked', () => {
+  const none = { stage: undefined, pr: claiming('console-7a') };
+  assert.equal(uxPassed({ ...none, ref: 'dod' }).ok, true);
+  assert.match(uxPassed(none).detail, /^ux: the verdict does not say what it was judged against/);
+  const named = uxPassed({ ...none, ref: 'design-round-4' });
+  assert.equal(named.ok, false);
+  assert.match(named.detail, /^ux: ref=design-round-4 cannot be looked up: main has no docs\/state\/stage\.json to look inputs up in, so only ref=dod is accepted$/);
+});
+
+test('unlessMissing: a file the base does not have is undefined; any other failure is an error', () => {
+  const failing = (stderr) => () => {
+    throw new Error(`Command failed: gh api repos/o/r/contents/x\n${stderr}`);
+  };
+  assert.equal(unlessMissing(() => '{}'), '{}');
+  assert.equal(unlessMissing(failing('gh: Not Found (HTTP 404)')), undefined);
+  assert.throws(() => unlessMissing(failing('gh: Server Error (HTTP 502)')), /HTTP 502/);
+});
+
+test('GATE_SOURCES: every script the gate loads is compared with the base', () => {
+  const loaded = new Set();
+  const walk = (file) => {
+    if (loaded.has(file)) return;
+    loaded.add(file);
+    for (const m of readFileSync(join(REPO_ROOT, file), 'utf8').matchAll(/^(?:import|\}) .*from '(\.[^']+)';$/gm)) walk(join(dirname(file), m[1]));
+  };
+  walk('scripts/pr-gate.mjs');
+  assert.deepEqual([...GATE_SOURCES].sort(), [...loaded].sort());
+});
+
+// A change to what decides a merge is reviewed as one: scripts/claims.mjs became a gate source
+// while the map still routed it as an ordinary script.
+test('GATE_SOURCES: the real map routes each of them as R3 to the host-ci seat', () => {
+  const map = JSON.parse(readFileSync(join(REPO_ROOT, REVIEW_MAP), 'utf8'));
+  for (const file of GATE_SOURCES) {
+    const routed = route(map, [file]);
+    assert.equal(routed.risk, 'R3', file);
+    assert.ok(routed.seats.includes('host-ci'), file);
+  }
+});
+
 test('baseMergeTester: two parents, the second on the base, and only what it brought', () => {
   // Branch p changed mine.ts; main1 (on main) changed a.ts and b.ts since they diverged.
   const files = (...names) => ({ files: names.map((filename) => ({ filename })) });
@@ -338,10 +478,49 @@ test('baseMergeTester: a stack records the squash of its lower layer with -s our
   };
   const compare = (a, b) => (a === 'main' ? { ahead_by: 0 } : table[`${a}...${b}`]);
   assert.equal(baseMergeTester(compare, 'main')({ sha: 's', parents: ['q', 'sq'] }), true);
-  // A list at the compare API's cap is not trusted, in either direction.
-  const many = files(...Array.from({ length: 300 }, (_, k) => `f${k}.ts`));
+  // A list at the compare API's cap is not trusted, in either direction, when git cannot complete it.
+  const many = { ...files(...Array.from({ length: 300 }, (_, k) => `f${k}.ts`)), merge_base_commit: { sha: 'sq' } };
   const capped = (a, b) => (a === 'sq' && b === 's' ? many : compare(a, b));
   assert.equal(baseMergeTester(capped, 'main')({ sha: 's', parents: ['q', 'sq'] }), false);
+});
+
+test('filesOf: a list at the compare API\'s cap is read from git, or is not known (legacy 1203)', () => {
+  const listed = (n) => ({ merge_base_commit: { sha: 'fork' }, files: Array.from({ length: n }, (_, k) => ({ filename: `f${k}.ts` })) });
+  const never = () => assert.fail('GitHub had the whole list');
+  assert.deepEqual(filesOf(listed(2), 'b', never), ['f0.ts', 'f1.ts']);
+  assert.equal(filesOf(listed(299), 'b', never).length, 299);
+  assert.deepEqual(filesOf({}, 'b', never), []);
+
+  // `answers` by command: what each call of it gives, in turn.
+  const asked = [];
+  const fake = (answers) => (args) => {
+    asked.push(args.join(' '));
+    return answers[args[0]].shift();
+  };
+  const whole = 'f0.ts\0dir/naïve name.ts\0';
+  assert.deepEqual(filesOf(listed(300), 'b', fake({ diff: [whole] })), ['f0.ts', 'dir/naïve name.ts']);
+  assert.deepEqual(asked.splice(0), ['diff --name-only --no-renames -z fork b']); // the span is from GitHub's merge base
+  // The checkout lacks the branch's commits: they are fetched, once.
+  assert.deepEqual(filesOf(listed(300), 'b', fake({ diff: [undefined, whole], fetch: [''] })), ['f0.ts', 'dir/naïve name.ts']);
+  assert.deepEqual(asked.splice(0), ['diff --name-only --no-renames -z fork b', 'fetch --quiet --no-tags origin fork b', 'diff --name-only --no-renames -z fork b']);
+  assert.equal(filesOf(listed(300), 'b', fake({ diff: [undefined], fetch: [undefined] })), undefined);
+  assert.equal(filesOf(listed(300), 'b', fake({ diff: [undefined, undefined], fetch: [''] })), undefined);
+});
+
+test('baseMergeTester: a merge that brings more files than compare lists is still told apart (legacy 1203)', () => {
+  // main1 brought 348 files, as main did to #1912; the branch's own is mine.ts.
+  const brought = Array.from({ length: 348 }, (_, k) => `f${k}.ts`);
+  const r = (...names) => ({ merge_base_commit: { sha: 'fork' }, files: names.slice(0, 300).map((filename) => ({ filename })) });
+  const table = { 'p...m': r(...brought), 'p...main1': r(...brought), 'main1...m': r('mine.ts'), 'main1...p': r('mine.ts') };
+  const compare = (a, b) => (a === 'main' ? { ahead_by: 0 } : table[`${a}...${b}`]);
+  const m = { sha: 'm', parents: ['p', 'main1'] };
+  const gitOf = (inMerge) => (args) => `${(args.at(-1) === 'm' ? inMerge : brought).join('\0')}\0`;
+  assert.equal(baseMergeTester(compare, 'main', gitOf(brought))(m), true);
+  // An edit slipped into the merge, past the 300th file: GitHub's list would not have shown it.
+  assert.equal(baseMergeTester(compare, 'main', gitOf([...brought, 'slipped.ts']))(m), false);
+  // Without git the merge is not vouched for.
+  assert.equal(baseMergeTester(compare, 'main')(m), false);
+  assert.equal(baseMergeTester(compare, 'main', () => undefined)(m), false);
 });
 
 test('compareCommits: reads compare page by page past the 250 commits pulls/<n>/commits stops at', () => {

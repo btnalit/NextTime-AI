@@ -65,6 +65,16 @@ describe('compactionEstimate (a compaction pi reports no usage for)', () => {
     expect(compactionEstimate({ ...split, messagesToSummarize: [] })).toBe(1800);
   });
 
+  it('caps the summary at the model’s own output limit (legacy 1193)', () => {
+    const early = { tokensBefore: 600_000, settings: { reserveTokens: 400_000 } };
+    expect(compactionEstimate(early, 16_384)).toBe(616_384);
+    // A reserve that allows less still counts as before, and so does a model that says nothing.
+    expect(compactionEstimate({ ...early, settings: { reserveTokens: 10_000 } }, 16_384)).toBe(
+      608_000,
+    );
+    expect(compactionEstimate(early)).toBe(920_000);
+  });
+
   it('takes pi’s default reserve when the settings carry none', () => {
     expect(compactionEstimate({ tokensBefore: 0 })).toBe(Math.floor(0.8 * 16_384));
     expect(compactionEstimate(undefined)).toBe(0);

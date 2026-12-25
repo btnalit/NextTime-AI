@@ -162,6 +162,8 @@ fi
 REPO=$(pwd -P)
 # shellcheck source=scripts/lib/rollback-orphans.sh
 . "$REPO/scripts/lib/rollback-orphans.sh" || die "cannot read scripts/lib/rollback-orphans.sh"
+# shellcheck source=scripts/lib/rollback-goals.sh
+. "$REPO/scripts/lib/rollback-goals.sh" || die "cannot read scripts/lib/rollback-goals.sh"
 git rev-parse -q --verify "refs/tags/$FROM" >/dev/null || die "tag $FROM not found in this clone (fetch tags first)"
 if [ -d "$WORK" ] && [ -n "$(ls -A "$WORK" 2>/dev/null)" ]; then
   die "--work $WORK is not empty"
@@ -720,7 +722,9 @@ fi
 #     prefetched first like any apply — then the recovery point. Two answers, kept apart:
 #     a) code only: does --from's acceptance pass on the target's schema, with the data the seed and
 #        the target's suites left? This is release.md §6's reversibility question on real tables
-#        (reversibility-probe.yml asks it on an empty database). Reported, never a gate: a release
+#        (reversibility-probe.yml asks it on an empty database). That acceptance reads only the goals
+#        of its own workspace, so once it passes --from's kernel is asked for every goal the others
+#        left, and one it cannot read whole is a NOTE too. Reported, never a gate: a release
 #        may be irreversible on purpose, and §6 then says the database has to be restored.
 #     b) code + database: restore the target apply's own pre-upgrade dump over the live database
 #        (--from's scripts/restore.sh, --target-db nexttime --i-know) and run --from's S1. A gate:
@@ -778,7 +782,14 @@ if [ "$rollback_drill" -eq 1 ]; then
   rb_on_from=0
   [ "$(git describe --tags --exact-match HEAD 2>/dev/null)" = "$FROM" ] && rb_on_from=1
   case "$rb_result" in
-    ok) rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema (code-only rollback works on this data)" ;;
+    ok)
+      if rb_goals=$(rollback_goals_read "$REPO/scripts/lib/rollback-goals-read.mjs" "$LOGS/stack.log"); then
+        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals"
+      else
+        # Now, not with the logs collected at the end: the restore below starts another container.
+        docker compose logs --no-color --no-log-prefix kernel >"$LOGS/rollback-unread-kernel.log" 2>&1 || true
+        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log"
+      fi ;;
     acceptance-failures=*)
       rb_note="rollback-code NOTE $rb_result — $FROM's acceptance fails after its code is back on $TO_TAG's schema; read the orphans line and the failing step above before writing release.md §6 for this release as irreversible" ;;
     degraded=*)

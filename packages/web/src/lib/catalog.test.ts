@@ -145,6 +145,28 @@ describe('procedure form → propose_procedure{procedure}', () => {
     expect(procedureStepFromWire({ kind: 'bogus' }).kind).toBe('approval');
   });
 
+  it('A3: a worker step’s deliverable goes back as read', () => {
+    const step = {
+      kind: 'worker',
+      definitionId: 'wd',
+      version: 3,
+      outputSchema: {
+        type: 'object',
+        properties: { report: { type: 'string' } },
+        required: ['report'],
+      },
+      deliverable: { field: 'report' },
+    };
+    const form = { name: 'p', description: 'd', steps: [procedureStepFromWire(step)] };
+    expect(procedureContentFromForm(form).steps).toEqual([step]);
+    expect(validateProcedure(form, zhT).ok).toBe(true);
+    // One the schema refuses is said on the step, not dropped.
+    const wrong = { ...step, deliverable: { field: '' } };
+    const refused = validateProcedure({ ...form, steps: [procedureStepFromWire(wrong)] }, zhT);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(Object.keys(refused.errors)).toContain('steps.0.deliverable.field');
+  });
+
   it('a move or a removal keeps the default key of a step something names (legacy 453)', () => {
     const worker = (key: string, patch: Partial<ProcedureStepForm> = {}): ProcedureStepForm => ({
       ...EMPTY_STEP,

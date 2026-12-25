@@ -7,6 +7,7 @@ import {
 import { useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { excerpt, formatDateTime, formatRelative } from '../../lib/format.js';
+import { deliverableChange } from '../../lib/goal-deliverable.js';
 import {
   type PlanDiff,
   citedPrecedentOutcomeText,
@@ -246,6 +247,8 @@ type DiffState =
       readonly diff: PlanDiff;
       /** S11 GO15a: what changed in each step the revision redefined. */
       readonly steps: readonly StepChange[];
+      /** A3: what changed about the goal's deliverable, in words — `null`: nothing. */
+      readonly deliverable: string | null;
     };
 
 function RevisionDiff({
@@ -280,6 +283,7 @@ function RevisionDiff({
         status: 'ready',
         diff: planDiff(before.plan, after.plan),
         steps: planStepDiff(before.plan, after.plan),
+        deliverable: deliverableChange(before.plan, after.plan, t),
       });
     } catch (error) {
       setState({ status: 'error', error });
@@ -298,7 +302,14 @@ function RevisionDiff({
       <summary>{t(`相对第 ${basedOn} 版改了什么`, `What changed since v${basedOn}`)}</summary>
       <div className="disclosure-body">
         {state.status === 'ready' ? (
-          <DiffBody diff={state.diff} steps={state.steps} http={http} gateNames={gateNames} t={t} />
+          <DiffBody
+            diff={state.diff}
+            steps={state.steps}
+            deliverable={state.deliverable}
+            http={http}
+            gateNames={gateNames}
+            t={t}
+          />
         ) : state.status === 'error' ? (
           <ErrorBanner
             error={state.error}
@@ -316,12 +327,14 @@ function RevisionDiff({
 function DiffBody({
   diff,
   steps,
+  deliverable,
   http,
   gateNames,
   t,
 }: {
   readonly diff: PlanDiff;
   readonly steps: readonly StepChange[];
+  readonly deliverable: string | null;
   readonly http: CapabilityCaller;
   readonly gateNames: ReadonlyMap<string, string>;
   readonly t: Translate;
@@ -335,10 +348,10 @@ function DiffBody({
     { key: 'removed', label: t('移除步骤', 'Steps removed'), keys: diff.removed },
     { key: 'changed', label: t('改动的步骤', 'Steps redefined'), keys: diff.changed },
   ].filter((line) => line.keys.length > 0);
-  if (lines.length === 0 && !diff.acceptanceChanged) {
+  if (lines.length === 0 && !diff.acceptanceChanged && deliverable === null) {
     return (
       <span className="text-small text-3">
-        {t('步骤和验收检查都没变。', 'No step or check changed.')}
+        {t('步骤、验收检查和交付物都没变。', 'No step, check or deliverable changed.')}
       </span>
     );
   }
@@ -371,6 +384,7 @@ function DiffBody({
       {diff.acceptanceChanged ? (
         <li>{t('目标的验收检查改了。', 'The goal’s acceptance checks changed.')}</li>
       ) : null}
+      {deliverable !== null ? <li data-diff="deliverable">{deliverable}</li> : null}
     </ul>
   );
 }

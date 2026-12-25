@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { floorsCrossed, migrationsAdded, newSections, renderBrief, runs, sortSections } from './host-upgrade-brief.mjs';
+import { briefExit, floorsCrossed, journeyBrief, migrationsAdded, newSections, renderBrief, runs, sortSections } from './host-upgrade-brief.mjs';
 
 const md = (...sections) => ['## 3. 主机', ...sections.flatMap(([n, ...body]) => [`### 3.${n} title ${n}`, ...body]), '## 4. Hotfix'].join('\n');
 
@@ -81,6 +81,7 @@ const DATA = {
     tagged(225, '无；维护者本人：否；主机配置依赖：GATE_SSH_POLICY_FILE、A_B'),
   ],
   staging: undefined,
+  journeys: { missing: true },
   slug: 'owner/repo',
   warnings: [],
 };
@@ -136,6 +137,120 @@ test('renderBrief: a crossed floor says how far back a rollback may go; none say
   assert.match(crossed, /v0\.65\.0 之后的版本会存下、更早的版本读不了的：甲/);
   assert.doesNotMatch(crossed, /没有越过回滚底线/);
   assert.match(renderBrief(DATA), /没有越过回滚底线，它不挡着退回起点 `v0\.63\.0`/);
+});
+
+const STAGE = {
+  lanes: {
+    C: { name: '平台', queue: [{ id: '遗留 1180', what: '排队' }] },
+    T: { name: '自动测试', queue: [{ id: 'chain-real', what: '真实模型的整条链' }] },
+  },
+};
+const covered = { covered: [{ file: 'a.test.mjs' }] };
+/** docs/state/journeys.json at the target tag. */
+const JOURNEYS = {
+  journeys: [
+    {
+      id: 'chat',
+      name: '对话',
+      layers: {
+        pr: covered,
+        staging: { ...covered, gaps: [{ what: '三个对话同时发', task: '遗留 1180', gate: true }] },
+        real: { gaps: [{ what: '长对话没跑过', task: 'chain-real' }] },
+        host: { covered: [{ file: 'docs/accept.md' }] },
+      },
+    },
+    {
+      id: 'upgrade',
+      name: '升级、回滚',
+      layers: {
+        pr: { ...covered, gaps: [{ what: '没有断言', task: 'chain-real' }] },
+        staging: { ...covered, gaps: [{ what: '长期运行的数据形状', accepted: '靠只读核对清单' }] },
+        real: { na: '不经过模型' },
+        host: { covered: [{ file: 'docs/runbooks/upgrade.md', has: '§3' }], manual: '维护者开窗口' },
+      },
+    },
+    { id: 'look', name: '外观', layers: { pr: covered, staging: { na: 'x' }, real: { na: 'x' }, host: { manual: '对照设计稿看' } } },
+    // Not run on the host: neither ready nor to be withheld.
+    { id: 'schedule', name: '定时任务', layers: { pr: covered, staging: covered, real: covered, host: { gaps: [{ what: '没用过', accepted: '下一轮' }] } } },
+    { id: 'batch', name: '批处理', layers: { pr: covered, staging: covered, real: covered, host: { na: '主机不跑' } } },
+  ],
+};
+
+test('journeyBrief: what blocks the upgrade, what only a person looks at, and what the maintainer can be asked to run', () => {
+  const brief = journeyBrief(JOURNEYS, STAGE);
+  assert.deepEqual(brief.gate.map((g) => [g.journey, g.layer, g.task, g.lane]), [['chat', 'staging', '遗留 1180', 'C']]);
+  // The pull request's and the host's own gaps are not something to look at on the host for.
+  assert.deepEqual(
+    brief.other.map((g) => [g.journey, g.layer, g.task, g.lane, g.accepted]),
+    [
+      ['chat', 'real', 'chain-real', 'T', undefined],
+      ['upgrade', 'staging', undefined, undefined, '靠只读核对清单'],
+    ],
+  );
+  assert.deepEqual(brief.ready, [
+    { journey: 'upgrade', name: '升级、回滚', manual: '维护者开窗口', files: ['docs/runbooks/upgrade.md'] },
+    { journey: 'look', name: '外观', manual: '对照设计稿看', files: [] },
+  ]);
+  // A target without a stage file names the task alone.
+  assert.deepEqual(journeyBrief(JOURNEYS, undefined).gate.map((g) => [g.task, g.lane]), [['遗留 1180', undefined]]);
+});
+
+test('renderBrief: a gap to close before the upgrade leads the brief and withholds its journey', () => {
+  const brief = renderBrief({ ...DATA, warnings: ['只能当演算'], journeys: journeyBrief(JOURNEYS, STAGE) });
+  const [top, section] = [brief.slice(0, brief.indexOf('## 1.')), brief.slice(brief.indexOf('## 5.'), brief.indexOf('## 6.'))];
+  assert.match(top, /> \*\*注意\*\*：只能当演算\n\n> \*\*注意\*\*：v0\.70\.1 上还有 1 处「上主机前必须补」的缺口没补（第 5 节）/);
+  assert.equal(
+    section,
+    [
+      '## 5. 自动验证没覆盖的（docs/state/journeys.json）',
+      '',
+      '- **上主机前必须补，还没补**的 1 处：',
+      '  - 对话，staging：三个对话同时发（遗留 1180，车道 C）',
+      '- 主机上这些没有自动验证兜底，要人看，2 处：',
+      '  - 对话，真实模型：长对话没跑过（chain-real，车道 T）',
+      '  - 升级、回滚，staging：长期运行的数据形状（暂不补：靠只读核对清单）',
+      '- 可以请维护者在主机上跑的旅程，2 条：',
+      '  - 升级、回滚：维护者开窗口；`docs/runbooks/upgrade.md`',
+      '  - 外观：对照设计稿看',
+      '- **先不要交给维护者**，上面必须补的缺口补上再说：',
+      '  - 对话',
+      '',
+      '',
+    ].join('\n'),
+  );
+  assert.match(brief, /## 4\. staging 演练[\s\S]*## 5\. 自动验证没覆盖的[\s\S]*## 6\. 合并线程补充的要点/);
+});
+
+test('renderBrief: with no gap to close there is no warning; a target without the table says so in one line', () => {
+  const closed = structuredClone(JOURNEYS);
+  delete closed.journeys[0].layers.staging.gaps;
+  const brief = renderBrief({ ...DATA, journeys: journeyBrief(closed, STAGE) });
+  assert.doesNotMatch(brief, /\*\*注意\*\*|先不要交给维护者/);
+  assert.match(brief, /没有「上主机前必须补」的缺口。[\s\S]*可以请维护者在主机上跑的旅程，3 条：\n {2}- 对话：`docs\/accept\.md`/);
+  const missing = renderBrief(DATA);
+  assert.match(missing, /## 5\. 自动验证没覆盖的（docs\/state\/journeys\.json）\n\n- v0\.70\.1 上没有 `docs\/state\/journeys\.json`[^\n]*\n\n## 6\./);
+  assert.doesNotMatch(missing, /\*\*注意\*\*/);
+});
+
+test('renderBrief: a journey with several gaps to close is withheld once', () => {
+  const twice = structuredClone(JOURNEYS);
+  twice.journeys[0].layers.real.gaps[0].gate = true;
+  const brief = renderBrief({ ...DATA, journeys: journeyBrief(twice, STAGE) });
+  assert.match(brief, /还没补\*\*的 2 处[\s\S]*先不要交给维护者\*\*，上面必须补的缺口补上再说：\n {2}- 对话\n\n## 6\./);
+});
+
+test('briefExit: a rehearsal that is not green always fails; an open gap to close first does unless forced', () => {
+  const open = journeyBrief(JOURNEYS, STAGE);
+  const missing = { missing: true };
+  const green = { ok: true };
+  assert.equal(briefExit({ journeys: open }, false), 1);
+  assert.equal(briefExit({ staging: green, journeys: open }, false), 1);
+  assert.equal(briefExit({ staging: green, journeys: open }, true), 0);
+  for (const journeys of [missing, { ...open, gate: [] }]) {
+    assert.equal(briefExit({ journeys }, false), 0);
+    assert.equal(briefExit({ staging: green, journeys }, false), 0);
+    for (const force of [false, true]) assert.equal(briefExit({ staging: { ok: false }, journeys }, force), 1);
+  }
 });
 
 // Legacy 960: the host session reads the target's release.md, and the archives its runbook's §1
