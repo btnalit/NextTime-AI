@@ -57,7 +57,9 @@ export const GOAL_PRECEDENT_MAX_WORKER_FILTER = 20;
  *     less. An achieved goal whose checks a person overrode rests on the requester's word, never
  *     on this;
  *   - `negative`: not achieved, or achieved on the requester's word over checks that did not pass
- *     (`overriddenChecks`);
+ *     (`overriddenChecks`), or — whatever it rested on — said not to have been achieved by the
+ *     requester after it ended (RS3 `refuted`: a GoalRefutation in force). The recorded outcome
+ *     stays `achieved` in that case, and the record says it was refuted;
  *   - `unverified`: achieved on the requester's word or a review with no check the platform makes
  *     (nothing overridden) — said, not checked.
  *
@@ -77,7 +79,8 @@ export function goalPrecedentPolarity(
   basis: GoalOutcomeBasis,
   overriddenChecks: number,
   platformChecksPassed: boolean,
+  refuted: boolean,
 ): GoalPrecedentPolarity {
-  if (outcome === 'not_achieved' || overriddenChecks > 0) return 'negative';
+  if (outcome === 'not_achieved' || overriddenChecks > 0 || refuted) return 'negative';
   return basis === 'verified_by_check' || platformChecksPassed ? 'positive' : 'unverified';
 }

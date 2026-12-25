@@ -1116,6 +1116,7 @@ async function main() {
           ],
         },
         overriddenChecks: [],
+        refutation: null,
       });
       const foundWorkers = [
         call('call_fw2', 'find_workers', { need: 'restart' }),

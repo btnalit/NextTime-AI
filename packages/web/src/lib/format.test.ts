@@ -15,6 +15,7 @@ import {
   formatDateTimeSecondsRange,
   formatDuration,
   formatRelative,
+  formatStepsDuration,
   formatTime,
   formatTimeSeconds,
   formatTimeSecondsDated,
@@ -57,6 +58,13 @@ describe('format', () => {
   it('shortId keeps 8 characters', () => {
     expect(shortId('0123456789abcdef')).toBe('01234567');
     expect(shortId('abc')).toBe('abc');
+  });
+
+  it('formatStepsDuration keeps a decimal only under a second', () => {
+    const from = '2026-09-03T12:00:00.000Z';
+    expect(formatStepsDuration(from, '2026-09-03T12:00:00.600Z', ZH)).toBe('0.6 秒');
+    expect(formatStepsDuration(from, '2026-09-03T12:00:06.000Z', ZH)).toBe('6 秒');
+    expect(formatStepsDuration(from, '2026-09-03T12:01:06.000Z', ZH)).toBe('1 分 06 秒');
   });
 
   it('formatDuration renders s / m s / h m', () => {

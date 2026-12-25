@@ -18,6 +18,7 @@ import type { ChatMessage } from '../../lib/ws-client.js';
 import { ActionRequestCard, type ActionRequestCardProps } from '../ActionRequestCard.js';
 import { SystemStatusLineView } from '../SystemStatusLineView.js';
 import { GoalProposalCard } from './GoalProposalCard.js';
+import { UserMessageActions } from './MessageActions.js';
 import { MessageBody } from './MessageBody.js';
 import { MessageReferences } from './MessageReferences.js';
 import { ReplyLead } from './ReplyLead.js';
@@ -59,6 +60,8 @@ export interface ChatMessageRowProps {
   readonly tools?: ReactNode;
   readonly continued?: boolean;
   readonly stopped?: boolean;
+  /** Batch 13b: puts a text into the message box; absent when nothing can be sent here. */
+  readonly onWrite?: (text: string) => void;
 }
 
 /**
@@ -94,6 +97,7 @@ export function ChatMessageRow({
   tools,
   continued = false,
   stopped = false,
+  onWrite,
 }: ChatMessageRowProps) {
   const t = useT();
   if (isPendingCardMessage(message) && message.content) {
@@ -194,13 +198,14 @@ export function ChatMessageRow({
       key={message.sequence}
       className={`message message-${message.role}`}
       data-role={message.role}
+      data-sequence={message.sequence}
     >
       {message.role === 'assistant' ? (
         <>
           {lead}
           {tools}
           <MessageBody messageRole={message.role} text={message.text} />
-          <MessageReferences http={http} text={message.text} />
+          <MessageReferences http={http} text={message.text} turnId={message.turnId} />
         </>
       ) : (
         <>
@@ -210,6 +215,9 @@ export function ChatMessageRow({
             <MessageBody messageRole={message.role} text={message.text} />
           )}
           <div className="message-meta">
+            {message.role === 'user' ? (
+              <UserMessageActions text={message.text} onWrite={onWrite} />
+            ) : null}
             {/* Its side and its fill say whose it is; a screen reader is told. */}
             <span className={message.role === 'user' ? 'visually-hidden' : undefined}>
               {messageRoleLabel(message.role, t, agentKind)}

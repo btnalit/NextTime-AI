@@ -4,6 +4,7 @@ import type { Translate } from './i18n.js';
 import {
   emptyLimit,
   modelLimitsText,
+  overReported,
   readCompactAt,
   readModelLimits,
   tokensOrNull,
@@ -63,5 +64,23 @@ describe('lib/provider-limits', () => {
       { contextWindowTokens: 200_000 },
     );
     expect(emptyLimit('contextWindow', typed, zh).tokens).toBe('200,000');
+  });
+
+  it('a typed number is over the provider’s only when the provider gave one', () => {
+    const over = (typed: number, reported?: number) => {
+      const limits = effectiveModelLimits(
+        { outputLimitTokens: typed },
+        reported === undefined ? {} : { outputLimitTokens: reported },
+      );
+      return overReported('outputLimit', limits);
+    };
+    expect([over(65_536, 32_000), over(32_000, 32_000), over(65_536)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    // The platform's own cap is no such case.
+    const read = effectiveModelLimits({}, { outputLimitTokens: 128_000 });
+    expect(overReported('outputLimit', read)).toBe(false);
   });
 });

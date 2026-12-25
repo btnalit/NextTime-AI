@@ -8,6 +8,7 @@ import {
   tallyOutcomesByBasis,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import { liveRefutationJoinSql } from '../goal/live-refutation.js';
 
 /**
  * application/task/stats-read (S11 W1a E2-1, E2-2, GO16a): what `get_skill_stats`
@@ -16,11 +17,34 @@ import type { PoolClient } from 'pg';
  * sent, which goal step Tasks a step's or goal's verdict judged, and what refused a failed Task.
  */
 
-/** One outcome subject's record: whose judgement (`basis`), what, and when it was given. */
+/** One outcome subject's record: whose judgement (`basis`), what, and when it was given.
+ *  `refuted`: a goal its requester refuted after it ended ({@link goalSubjectOutcome}). */
 export interface SubjectOutcome {
   readonly basis: OutcomeBasis;
   readonly outcome: ObjectiveOutcome;
   readonly at: Date;
+  readonly refuted?: boolean;
+}
+
+/** An ended goal's outcome as its row has it, and whether a refutation of it is in force
+ *  (`liveRefutationJoinSql`). */
+export interface EndedGoalOutcome {
+  readonly outcome: ObjectiveOutcome;
+  readonly outcome_basis: OutcomeBasis;
+  readonly ended_at: Date;
+  readonly refuted: boolean;
+}
+
+/**
+ * A goal as an outcome subject (I-G20): while a refutation is in force it is the requester's word
+ * that the goal was not achieved, whatever it ended on — so a goal only a reviewer had assessed
+ * enters the attainment rate by it. Its time stays the goal's end: when the requester said so does
+ * not make an old goal a recent one.
+ */
+export function goalSubjectOutcome(goal: EndedGoalOutcome): SubjectOutcome {
+  return goal.refuted
+    ? { basis: 'requester', outcome: 'not_achieved', at: goal.ended_at, refuted: true }
+    : { basis: goal.outcome_basis, outcome: goal.outcome, at: goal.ended_at };
 }
 
 /** `tallyOutcomesByBasis`, as sent: `byBasis` an array in `OUTCOME_BASIS_VALUES` order. */
@@ -30,6 +54,7 @@ export function outcomeTallyWire(subjects: Iterable<SubjectOutcome>): OutcomeTal
     primary: tally.primary,
     proxy: tally.proxy,
     byBasis: OUTCOME_BASIS_VALUES.map((basis) => ({ basis, ...tally.byBasis[basis] })),
+    refuted: tally.refuted,
   };
 }
 
@@ -89,7 +114,9 @@ export interface SubjectTaskRow {
  *   - the Task itself: the delegating agent's report;
  *   - a goal step's Task (`step_run_id`, the attempt's and its nested Tasks): the step's
  *     acceptance when the step declares checks — succeeded is achieved, failed
- *     `verification_failed` not achieved, by `verified_by_check` — otherwise the GoalRun's outcome.
+ *     `verification_failed` not achieved, by `verified_by_check` — otherwise the GoalRun's outcome,
+ *     read through its refutation ({@link goalSubjectOutcome}): that one speaks of the goal, not
+ *     of which step was wrong, so it never reaches a step judged by its own checks.
  *     Only the step's current attempt is judged by either (review #493 on #781, N1): an earlier
  *     attempt's Tasks, and a superseded step's, were replaced before the verdict, so a Skill version
  *     that failed one attempt does not take the credit of the version that passed the next.
@@ -164,19 +191,14 @@ export async function readSubjectOutcomes(
 
   const goals = new Map<string, SubjectOutcome>();
   if (goalIds.length > 0) {
-    const result = await client.query<{
-      id: string;
-      outcome: ObjectiveOutcome;
-      outcome_basis: OutcomeBasis;
-      ended_at: Date;
-    }>(
-      `select id, outcome, outcome_basis, ended_at from goal_runs
-        where workspace_id = $1 and id = any($2::uuid[]) and outcome is not null`,
+    const result = await client.query<EndedGoalOutcome & { readonly id: string }>(
+      `select g.id, g.outcome, g.outcome_basis, g.ended_at, refuted.id is not null as refuted
+         from goal_runs g
+         ${liveRefutationJoinSql('g', 'refuted')}
+        where g.workspace_id = $1 and g.id = any($2::uuid[]) and g.outcome is not null`,
       [workspaceId, goalIds],
     );
-    for (const row of result.rows) {
-      goals.set(row.id, { basis: row.outcome_basis, outcome: row.outcome, at: row.ended_at });
-    }
+    for (const row of result.rows) goals.set(row.id, goalSubjectOutcome(row));
   }
 
   const byTask = new Map<string, Map<string, SubjectOutcome>>();

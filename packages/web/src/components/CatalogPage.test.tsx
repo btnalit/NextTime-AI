@@ -5513,6 +5513,7 @@ describe('CatalogPage — Skill usage (S11 W1a E2-1)', () => {
                 { basis: 'reviewer_assessed', achieved: 0, notAchieved: 0 },
                 { basis: 'agent_reported', achieved: 0, notAchieved: 0 },
               ],
+              refuted: 0,
             },
             reviewSuggested: false,
             segments: [],
@@ -5572,6 +5573,7 @@ describe('CatalogPage — Worker usage (S11 GO16a)', () => {
       { basis: 'reviewer_assessed', achieved: 0, notAchieved: 0 },
       { basis: 'agent_reported', achieved: 0, notAchieved: 0 },
     ],
+    refuted: 0,
   };
   const used = {
     runs: 2,
@@ -5699,6 +5701,7 @@ describe('CatalogPage — Procedure usage (S11 W1a E2-2)', () => {
                 { basis: 'reviewer_assessed', achieved: 0, notAchieved: 0 },
                 { basis: 'agent_reported', achieved: 0, notAchieved: 0 },
               ],
+              refuted: 0,
             },
             claims: { turns: 0, achieved: 0, notAchieved: 0, lastClaimedAt: null },
             reviewSuggested: false,

@@ -127,6 +127,8 @@ const PURGE_COUNT_LABELS = {
   goalPlanningRounds: { zh: '规划轮次', en: 'Planning rounds' },
   // S11 GO18 (goal/0019).
   goalReviewAssessments: { zh: '目标评审的打分结果', en: 'Goal review assessments' },
+  // RS3 (goal/0027): records, not goals — one goal may have been marked, taken back and marked again.
+  goalRefutations: { zh: '目标标为没达成的记录', en: 'Records of goals marked as not achieved' },
   chats: { zh: '对话', en: 'Chats' },
   chatMessages: { zh: '消息', en: 'Messages' },
   activities: { zh: '活动', en: 'Activities' },

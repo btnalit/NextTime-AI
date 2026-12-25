@@ -31,8 +31,9 @@ type Message = ContextEvent['messages'][number];
 
 export const REASONING_CUT_TYPE = 'nexttime-reasoning-cut';
 /** `refused`: the model refused the reasoning. `visibility`: the person may read less than when it
- *  was written. */
-export type ReasoningCutReason = 'refused' | 'visibility';
+ *  was written. `resumed`: the state it was written over ended with the process that kept it
+ *  (`live-context.ts`). */
+export type ReasoningCutReason = 'refused' | 'visibility' | 'resumed';
 
 const REFUSED_FOR_REASONING = 'The block is bound to a different conversation';
 
@@ -61,7 +62,7 @@ export function cutReasoning(pi: ExtensionAPI, reason: ReasoningCutReason): void
 
 type Answer = Extract<Message, { role: 'assistant' }>;
 
-function hasReasoning(message: Message): message is Answer {
+export function hasReasoning(message: Message): message is Answer {
   return (
     message.role === 'assistant' &&
     // An old session file can hold an answer without a list of blocks.

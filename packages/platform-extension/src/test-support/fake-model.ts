@@ -14,8 +14,9 @@ import { type IncomingMessage, type Server, type ServerResponse, createServer } 
  * refuses an item that is sent back by its id without the reasoning it came with, and
  * `openai-completions` a request with tools in which an earlier answer has no `reasoning_content`.
  *
- * With `contextWindow` it counts a request's tokens itself, one per four characters, reports them
- * as the call's input and refuses a request that is longer.
+ * With `contextWindow` (one for all models, or by model id) it counts a request's tokens itself, one
+ * per four ASCII characters and one per any other, reports them as the call's input and refuses a
+ * request that is longer.
  */
 
 export type ModelApi = 'anthropic-messages' | 'openai-completions' | 'openai-responses';
@@ -272,6 +273,12 @@ function responsesEvents(reply: Answer, index: number): Json[] {
   return events;
 }
 
+function tokensOf(text: string): number {
+  let ascii = 0;
+  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) < 128) ascii += 1;
+  return Math.ceil(ascii / 4) + (text.length - ascii);
+}
+
 const PATHS: Record<ModelApi, string> = {
   'anthropic-messages': '/v1/messages',
   'openai-completions': '/v1/chat/completions',
@@ -287,7 +294,12 @@ const EVENTS: Record<ModelApi, (reply: Answer, index: number) => Json[]> = {
 export async function startFakeModel(
   api: ModelApi,
   replies: readonly FakeModelReply[],
-  options: { readonly checksHistory?: boolean; readonly contextWindow?: number } = {},
+  options: {
+    readonly checksHistory?: boolean;
+    readonly contextWindow?: number | Readonly<Record<string, number>>;
+    /** Instead of {@link FAKE_SUMMARY}. */
+    readonly summary?: string;
+  } = {},
 ): Promise<FakeModel> {
   const requests: Json[] = [];
   const refused: boolean[] = [];
@@ -334,13 +346,19 @@ export async function startFakeModel(
         sendError(res, 400, 'invalid_request_error', 'reasoning_content must be passed back');
         return;
       }
-      const tokens = Math.ceil(raw.length / 4);
-      if (options.contextWindow !== undefined && tokens > options.contextWindow) {
-        const message = `prompt is too long: ${tokens} tokens > ${options.contextWindow} maximum`;
+      const tokens = tokensOf(raw);
+      const contextWindow =
+        typeof options.contextWindow === 'object'
+          ? options.contextWindow[String(body.model)]
+          : options.contextWindow;
+      if (contextWindow !== undefined && tokens > contextWindow) {
+        const message = `prompt is too long: ${tokens} tokens > ${contextWindow} maximum`;
         sendError(res, 400, 'invalid_request_error', message);
         return;
       }
-      const reply = isSummaryRequest(body) ? { text: FAKE_SUMMARY } : replies[scripted];
+      const reply = isSummaryRequest(body)
+        ? { text: options.summary ?? FAKE_SUMMARY }
+        : replies[scripted];
       if (!isSummaryRequest(body)) scripted += 1;
       answered += 1;
       if (!reply || 'error' in reply) {
@@ -354,8 +372,7 @@ export async function startFakeModel(
         );
       }
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-      const answer =
-        options.contextWindow === undefined ? reply : { ...reply, inputTokens: tokens };
+      const answer = contextWindow === undefined ? reply : { ...reply, inputTokens: tokens };
       for (const event of EVENTS[api](answer, answered)) {
         const name = event.type === undefined ? '' : `event: ${String(event.type)}\n`;
         res.write(`${name}data: ${JSON.stringify(event)}\n\n`);

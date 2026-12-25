@@ -137,7 +137,7 @@ jobs:
       - name: CSS token guard detector unit tests (S6-A0)
         run: node --test scripts/guards/css-tokens.test.mjs
 
-      - name: Claim board unit tests (dev-loop §2.1 lanes)
+      - name: Claim board unit tests (dev-loop §2.1)
         run: node --test scripts/claims.test.mjs
 
       - name: Local stack unit tests (scripts/local-stack.mjs — the e2e.yml steps it borrows are still there; where it refuses to run)
@@ -254,6 +254,12 @@ jobs:
 
       - name: The kernel's waits on another process inside a transaction are registered and counted, and transactions are opened through the helpers (scripts/guards/tx-external-calls.mjs, legacy 1074)
         run: node scripts/guards/tx-external-calls.mjs
+
+      - name: Goal-outcome reader guard unit tests
+        run: node --test scripts/guards/goal-outcome-readers.test.mjs
+
+      - name: Every kernel file that reads a goal's outcome says whether it goes through a refutation (scripts/guards/goal-outcome-readers.mjs, RS3 I-G20)
+        run: node scripts/guards/goal-outcome-readers.mjs
 
       - name: Ratchet guard unit tests
         run: node --test scripts/guards/ratchet-shrinks.test.mjs

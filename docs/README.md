@@ -23,7 +23,7 @@
 | [`graph-ai-middle-platform-design.md`](graph-ai-middle-platform-design.md) | 系统设计、领域模型、三条底线 |
 | [`platform-admin-design.md`](platform-admin-design.md) | 使用面 / 管理面 / 维护面 |
 | [`goal-orchestration-and-admin-agent-plan-2026-10-16.md`](goal-orchestration-and-admin-agent-plan-2026-10-16.md) | S11 方案：目标级执行（GoalRun / PlanRevision / StepRun）与平台管理员 Agent |
-| [`goal-refutation-design-2026-12-23.md`](goal-refutation-design-2026-12-23.md) | RS3 事后反证最小版的方案（未实现）：请求人在目标结束后标「实际没达成」，只增记录、不改原结论，先例与统计读的时候穿过它 |
+| [`goal-refutation-design-2026-12-23.md`](goal-refutation-design-2026-12-23.md) | RS3 事后反证最小版的方案（内核已实现，控制台待做）：请求人在目标结束后标「实际没达成」，只增记录、不改原结论，先例与统计读的时候穿过它 |
 | [`s10-evolution-plan-2026-10-04.md`](s10-evolution-plan-2026-10-04.md) | S10 方案与 11 项决定（可升级运行时、受治理的自进化、能力包 / Pack Contract v1）；剩余工作由全局推进计划排序 |
 | [`admin-agent-packs-design-2026-11-06.md`](admin-agent-packs-design-2026-11-06.md) | S11 AA5g：管理员智能体看见并提议安装能力包 |
 | [`pre-work-baseline-design-2026-12-23.md`](pre-work-baseline-design-2026-12-23.md) | RS2 开工前基线推广的方案（未实现）：验收检查分期望变化与要求保持，平台在第一步之前先看一次，不符就暂停；附一页「读数对照类检查」 |
@@ -33,7 +33,7 @@
 | [`testing.md`](testing.md) | 测试分层与命令 |
 | [`test-coverage-gaps-2026-11-06.md`](test-coverage-gaps-2026-11-06.md) | 测试覆盖缺口清单与"功能—测试同步"机制（按批次实施，进度见 STATUS） |
 | [`howto-connect-claude-code.md`](howto-connect-claude-code.md)、[`howto-connect-pi.md`](howto-connect-pi.md) | 接入 Claude Code / pi |
-| [`console/README.md`](console/README.md)、[`console/inventory.md`](console/inventory.md)、[`console/handoff.md`](console/handoff.md)、[`console/backlog.md`](console/backlog.md)、[`console/refactor-plan-2026-11-28.md`](console/refactor-plan-2026-11-28.md)、[`console/lane.md`](console/lane.md) | 控制台前后端同步的基准：现状清单、前端交接约定、核心侧请求登记表、重构方案、控制台车道的会话清单（前端自 2026-11-28 起由前端侧维护） |
+| [`console/README.md`](console/README.md)、[`console/inventory.md`](console/inventory.md)、[`console/handoff.md`](console/handoff.md)、[`console/backlog.md`](console/backlog.md)、[`console/refactor-plan-2026-11-28.md`](console/refactor-plan-2026-11-28.md) | 控制台前后端同步的基准：现状清单、前端交接约定、核心侧请求登记表、重构方案 |
 | [`console-backend-followup-design-2026-12-03.md`](console-backend-followup-design-2026-12-03.md) | 控制台重构的后端跟进：需求差、对话附件（AT）、定时任务（TR）、其余契约项（CB）与协作规范；任务表在第 7 节（#1685） |
 | [`attachment-parser-design-2026-12-11.md`](attachment-parser-design-2026-12-11.md) | 对话附件第二期（AT4）的默认方案：没有网络的解析服务（第 12 个镜像）、解析库的选择、文档、表格与 PDF 的定位与检查；第 14 节是 AT5、AT6 需要什么 |
 | [`attachment-extraction-design-2026-12-17.md`](attachment-extraction-design-2026-12-17.md) | 对话附件第三期（AT6）的默认方案：抽取运行与抽取候选、平台核对原文位置、本人逐条接受后写成 `extracted` 的 Fact、可见性与冲突；第 19 节是五个分叉与协调线程的决定 |

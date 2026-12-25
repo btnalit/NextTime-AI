@@ -1734,27 +1734,33 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
 
       /** The status, now, of the session a message sent on `client` is recorded as sent in: one
-       *  sent in a revoked session never starts (host-bridge/queued-turn-recheck.integration.test.ts). */
+       *  sent in a revoked session never starts (host-bridge/queued-turn-recheck.integration.test.ts).
+       *  Read once its Turn has ended: one still running when this file closes its pool fails the run. */
       async function sessionOfNextMessage(client: WsRpcClient): Promise<string | undefined> {
         const { id: chatId } = await client.call<{ id: string }>('new_chat', {});
         const { turnId } = await client.call<{ turnId: string }>('send_chat_message', {
           chatId,
           text: 'hello',
         });
-        const { rows } = await withWorkspace(
-          pool,
-          { workspaceId: revWorkspaceId, principalId: randomUUID() },
-          (admin) =>
-            admin.query<{ status: string }>(
-              `select s.status from activities a
-                 join sessions s on s.workspace_id = a.workspace_id
-                                and s.id = (a.metadata ->> 'sentInSessionId')::uuid
-                where a.workspace_id = $1 and a.id = $2`,
-              [revWorkspaceId, turnId],
-            ),
-          { skipRoleSwitch: true },
-        );
-        return rows[0]?.status;
+        const read = () =>
+          withWorkspace(
+            pool,
+            { workspaceId: revWorkspaceId, principalId: randomUUID() },
+            (admin) =>
+              admin.query<{ status: string; ended: boolean }>(
+                `select s.status, a.ended_at is not null as ended from activities a
+                   join sessions s on s.workspace_id = a.workspace_id
+                                  and s.id = (a.metadata ->> 'sentInSessionId')::uuid
+                  where a.workspace_id = $1 and a.id = $2`,
+                [revWorkspaceId, turnId],
+              ),
+            { skipRoleSwitch: true },
+          );
+        return vi.waitFor(async () => {
+          const { rows } = await read();
+          expect(rows[0]?.ended).toBe(true);
+          return rows[0]?.status;
+        }, 5_000);
       }
 
       it('R-13: a self-service password change closes the user’s other console sockets and API-key sockets, never its own', async () => {

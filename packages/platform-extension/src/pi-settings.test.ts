@@ -26,15 +26,15 @@ describe('compactionOverrides', () => {
       modelsJson(model('long', 1_000_000), model('vendor/short', 32_000)),
     );
     expect(overrides).toEqual({
-      'acme/long': { reserveTokens: 400_000, keepRecentTokens: 20_000 },
-      'acme/vendor/short': { reserveTokens: 8_000, keepRecentTokens: 8_000 },
+      'acme/long': { reserveTokens: 400_000 },
+      'acme/vendor/short': { reserveTokens: 8_000 },
     });
   });
 
   it('gives a model with the default context window what pi does on its own', () => {
-    const pi = SettingsManager.inMemory({}).getCompactionSettings();
+    const { reserveTokens } = SettingsManager.inMemory({}).getCompactionSettings();
     expect(compactionOverrides(modelsJson(model('m', DEFAULT_CONTEXT_WINDOW_TOKENS)))).toEqual({
-      'acme/m': { reserveTokens: pi.reserveTokens, keepRecentTokens: pi.keepRecentTokens },
+      'acme/m': { reserveTokens },
     });
   });
 
@@ -48,8 +48,6 @@ describe('compactionOverrides', () => {
       expect(asked.reserveTokens).toBe(
         compactionReserveTokens(contextWindow) + over(contextWindow),
       );
-      // Half of what fits under the line is left for new messages at the least.
-      expect(asked.keepRecentTokens * 2).toBeLessThan(contextWindow - asked.reserveTokens);
     },
   );
 
@@ -97,7 +95,7 @@ describe('writePiSettings', () => {
       defaultTools: ['read'],
       compaction: {
         enabled: true,
-        modelOverrides: { 'acme/m': { reserveTokens: 800_000, keepRecentTokens: 20_000 } },
+        modelOverrides: { 'acme/m': { reserveTokens: 800_000 } },
       },
     });
   });

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai';
@@ -32,6 +32,13 @@ const EXTENSION_PATH = join(import.meta.dirname, 'index.ts');
 const ENV_KEYS = ['NEXTTIME_MODE', 'KERNEL_URL', 'CAPABILITY_HANDLE', 'WORKSPACE_ID'];
 const LOOK: FakeModelReply = { toolUse: { name: 'get_object', input: { objectId: 'obj-1' } } };
 
+const IMAGE_SETTINGS = JSON.parse(
+  readFileSync(
+    join(import.meta.dirname, '../../../deploy/worker-runtime/pi-settings.json'),
+    'utf8',
+  ),
+);
+
 /** The container's compaction settings for a model that takes `contextWindow` tokens. */
 function platformSettings(contextWindow: number, line?: number) {
   const model = {
@@ -40,7 +47,7 @@ function platformSettings(contextWindow: number, line?: number) {
     compactAtTokens: compactAtTokens(contextWindow, line),
   };
   const modelsJson = JSON.stringify({ providers: { fake: { models: [model] } } });
-  return { modelOverrides: compactionOverrides(modelsJson) };
+  return { ...IMAGE_SETTINGS.compaction, modelOverrides: compactionOverrides(modelsJson) };
 }
 
 describe('where a conversation is compacted', () => {
@@ -51,6 +58,8 @@ describe('where a conversation is compacted', () => {
   let savedEnv: Record<string, string | undefined>;
   let logSpy: MockInstance;
   let turn: number;
+  /** The conversation goes on with the model of the shorter context window. */
+  let toShort: () => Promise<void>;
 
   beforeEach(async () => {
     kernel = await startFakeKernel();
@@ -87,38 +96,54 @@ describe('where a conversation is compacted', () => {
   async function open(
     replies: readonly FakeModelReply[],
     contextWindow: number,
-    options: { compaction?: Record<string, unknown>; counts?: boolean } = {},
+    options: {
+      compaction?: Record<string, unknown>;
+      counts?: boolean;
+      /** The other model's: what it takes, and what pi is told it does. */
+      short?: { takes: number; says: number };
+      summary?: string;
+    } = {},
   ): Promise<void> {
-    model = await startFakeModel(
-      'openai-completions',
-      replies,
-      options.counts ? { contextWindow } : {},
-    );
+    const { short, summary } = options;
+    // Not `openai-completions` for a change of model: pi leaves out the first one's reasoning, and
+    // the fake refuses a request without it on that api.
+    const api = short ? 'anthropic-messages' : 'openai-completions';
+    model = await startFakeModel(api, replies, {
+      ...(options.counts
+        ? { contextWindow: { 'fake-model': contextWindow, 'fake-short': short?.takes ?? 0 } }
+        : {}),
+      ...(summary === undefined ? {} : { summary }),
+    });
     const modelRuntime = await ModelRuntime.create({
       credentials: new InMemoryCredentialStore(),
       modelsPath: null,
       refreshOnCreate: false,
     });
-    const baseUrl = `${model.url}/v1`;
+    const baseUrl = short ? model.url : `${model.url}/v1`;
     modelRuntime.registerProvider('fake', {
       baseUrl,
       // Synthetic: the fake endpoint never checks it.
       apiKey: 'synthetic-test-key',
-      api: 'openai-completions',
-      models: [
-        {
-          id: 'fake-model',
-          name: 'Fake model',
-          api: 'openai-completions',
-          reasoning: false,
-          input: ['text'],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow,
-          maxTokens: 1_024,
-          baseUrl,
-        },
-      ],
+      api,
+      models: Object.entries({
+        'fake-model': contextWindow,
+        ...(short ? { 'fake-short': short.says } : {}),
+      }).map(([id, tokens]) => ({
+        id,
+        name: id,
+        api,
+        reasoning: false,
+        input: ['text' as const],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: tokens,
+        maxTokens: 1_024,
+        baseUrl,
+      })),
     });
+    toShort = async () => {
+      const other = modelRuntime.getModel('fake', 'fake-short');
+      if (other) await session?.setModel(other);
+    };
     const settingsManager = SettingsManager.inMemory({
       compaction: options.compaction ?? platformSettings(contextWindow),
       retry: { enabled: false },
@@ -147,11 +172,14 @@ describe('where a conversation is compacted', () => {
   }
 
   /** One Turn; whether it was answered. */
-  async function ask(): Promise<boolean> {
+  async function ask(text = ''): Promise<boolean> {
     turn += 1;
-    await session?.prompt(`<!--nexttime:turn_id=turn-${turn}-->\nquestion ${turn}`);
-    const last = session?.messages.findLast(({ role }) => role === 'assistant');
-    return last?.role === 'assistant' && last.stopReason === 'stop';
+    const lastAnswer = () => session?.messages.findLast(({ role }) => role === 'assistant');
+    const before = lastAnswer();
+    await session?.prompt(`<!--nexttime:turn_id=turn-${turn}-->\nquestion ${turn}${text}`);
+    const last = lastAnswer();
+    // pi takes a refused call out again: the last answer can still be the Turn's before.
+    return last !== before && last?.role === 'assistant' && last.stopReason === 'stop';
   }
 
   /** Per request to the model, in order: a call of the conversation, or a compaction's. */
@@ -192,6 +220,168 @@ describe('where a conversation is compacted', () => {
     expect(await ask()).toBe(true);
     expect(requests()).toMatch(/^\.{3}S+\.{2}$/);
   });
+
+  // A character of these takes a token, and pi counts four of them as one: on its own default it finds
+  // nothing old enough to summarize here, and the conversation ends at "prompt is too long".
+  const HAN = '\u5b57';
+
+  it('compacts a conversation in Chinese as often as it has to, and answers every message', async () => {
+    const answers = Array.from({ length: 42 }, () => ({ text: HAN.repeat(400) }));
+    await open(answers, 64_000, { counts: true });
+    for (const _ of answers) expect(await ask(HAN.repeat(1_000))).toBe(true);
+    expect(requests()).toMatch(/S/);
+    // Not on every message.
+    expect(requests()).toMatch(/\.{8}S+\.{8}/);
+  }, 30_000);
+
+  it('answers a first message that is longer than the context window, from what fits of it', async () => {
+    await open([{ text: 'answer' }, { text: 'answer' }], 128_000, { counts: true });
+    expect(await ask(HAN.repeat(300_000))).toBe(true);
+    expect(requests()).toBe('.S.');
+    expect(JSON.stringify(model.requests[1])).toMatch(/question 1.*characters left out/);
+    expect(await ask()).toBe(true);
+  });
+
+  it.each([
+    { contextWindow: 128_000, before: 60_000, results: [22_000, 50_000] },
+    // Before a request was too long for it, and more than a third of the line.
+    { contextWindow: 64_000, before: 15_000, results: [14_000, 17_000] },
+    { contextWindow: 200_000, before: 100_000, results: [60_000, 65_000] },
+  ])(
+    'the model reads all of a result, though the conversation is compacted before it does: $contextWindow',
+    async ({ contextWindow, before, results }) => {
+      const said = results.map((length, index) => `${HAN.repeat(length)} END OF RESULT ${index}`);
+      const left = [...said];
+      let read = 0;
+      kernel.setHandler('get_object', () => ({
+        ok: true as const,
+        result: { id: 'obj-1', note: left.shift() },
+      }));
+      // The state changes with it: what is said last is not the result.
+      kernel.setHandler('get_entry_context', () => {
+        read += 1;
+        const facts = [{ id: `fact-${read}`, linkType: 'runs_on' }];
+        return {
+          ok: true as const,
+          result: { facts, factCountsByLinkType: [], visibilityKey: 'key-1' },
+        };
+      });
+      await open([{ text: 'answer' }, LOOK, LOOK, { text: 'done' }], contextWindow, {
+        counts: true,
+      });
+      expect(await ask(HAN.repeat(before))).toBe(true);
+      expect(await ask()).toBe(true);
+      expect(requests()).toMatch(/S+\.$/);
+      expect(JSON.stringify(model.requests.at(-1))).toContain(said[1]);
+    },
+    30_000,
+  );
+
+  /** Has the conversation of `texts` with a model of 1,000,000, then goes on with another: one that
+   *  takes `takes` and, by `models.json`, `says`. */
+  async function outgrow(
+    texts: readonly string[],
+    options: {
+      takes?: number;
+      says?: number;
+      summary?: string;
+      answers?: readonly FakeModelReply[];
+    } = {},
+  ): Promise<void> {
+    const { takes = 200_000, says = takes, summary, answers = [{ text: 'answer' }] } = options;
+    const compaction = {
+      ...IMAGE_SETTINGS.compaction,
+      modelOverrides: {
+        ...platformSettings(1_000_000).modelOverrides,
+        'fake/fake-short': platformSettings(says).modelOverrides['fake/fake-model'],
+      },
+    };
+    const replies = [
+      ...texts.flatMap(() => answers),
+      ...Array.from({ length: 8 }, () => ({ text: 'answer' })),
+    ];
+    await open(replies, 1_000_000, {
+      counts: true,
+      short: { takes, says },
+      compaction,
+      ...(summary === undefined ? {} : { summary }),
+    });
+    for (const text of texts) expect(await ask(text)).toBe(true);
+    expect(requests()).toBe('.'.repeat(texts.length * answers.length));
+    await toShort();
+  }
+
+  /** The requests since the change of model. */
+  const since = (before: number) => requests().slice(before);
+
+  const WORDS = 'word '.repeat(100_000);
+  const FOUR = [1, 2, 3, 4];
+
+  it.each([
+    { of: 'text', texts: FOUR.map(() => WORDS) },
+    {
+      of: 'text that takes a token a character',
+      texts: FOUR.map(() => HAN.repeat(100_000)),
+    },
+    { of: 'one message longer than that', texts: ['', WORDS.repeat(4)] },
+    // Less than pi keeps by default comes after it.
+    { of: 'a first message longer than that', texts: [WORDS.repeat(4), '', '', ''] },
+    {
+      // pi cuts what tools answered in a summary's request, not what they were called with.
+      of: 'long arguments of tool calls',
+      texts: FOUR.map(() => ''),
+      answers: [
+        { toolUse: { name: 'get_object', input: { objectId: WORDS } } },
+        { text: 'answer' },
+      ],
+    },
+    // About 20,000 tokens: none of the next Turns compacts again for it.
+    {
+      of: 'text, with a long summary',
+      texts: FOUR.map(() => WORDS),
+      summary: WORDS.slice(-80_000),
+    },
+  ])(
+    'goes on with a model of a shorter context window than it has grown past: $of',
+    async ({ texts, ...options }) => {
+      await outgrow(texts, options);
+      const before = model.requests.length;
+      for (const _ of FOUR) expect(await ask()).toBe(true);
+      expect(since(before)).toBe('S....');
+      const summarized = JSON.stringify(model.requests[before]);
+      expect(summarized).toContain('question 1');
+      const [, next] = model.requests.slice(before);
+      expect(summarized + JSON.stringify(next)).toContain(`question ${texts.length}`);
+      expect(summarized).toMatch(/\d+ characters left out/);
+    },
+    30_000,
+  );
+
+  // `models.json` says 1,000,000 for a model that takes less: only a refusal tells.
+  it.each([
+    // The Turn is answered: the last message goes into the summary instead of after it.
+    { takes: 200_000, texts: ['', 'word '.repeat(160_000)], answered: [true], requested: '.S.' },
+    // The request for the summary is refused too, and pi tries once in a Turn: the next is cut.
+    { takes: 200_000, texts: FOUR.map(() => WORDS), answered: [false, true], requested: '.S.S.' },
+    // Each refusal cuts it further, so it is answered in the end however wrong the number is.
+    {
+      takes: 50_000,
+      texts: FOUR.map(() => WORDS),
+      answered: [false, false, true],
+      requested: '.S.S.S.',
+    },
+  ])(
+    'finds its way with a context window of $takes that models.json says is 1,000,000: $requested',
+    async ({ takes, texts, answered, requested }) => {
+      await outgrow(texts, { takes, says: 1_000_000 });
+      const before = model.requests.length;
+      for (const answer of answered) expect(await ask()).toBe(answer);
+      expect(since(before)).toBe(requested);
+      expect(await ask()).toBe(true);
+      expect(since(before)).toBe(`${requested}.`);
+    },
+    30_000,
+  );
 
   it.each([
     { contextWindow: 1_000_000, line: undefined, at: 600_000 },

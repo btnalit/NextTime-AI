@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// scripts/claims.mjs — who is already working on what (docs/runbooks/dev-loop.md §2.1, lanes).
+// scripts/claims.mjs — who is already working on what (docs/runbooks/dev-loop.md §2.1).
 //
-// Two author lanes share one legacy table, one backlog and the stage's queue. Before starting on a
+// The author threads share one legacy table, one backlog and the stage's queue. Before starting on a
 // legacy item (`遗留 657`, `legacy 994`), a console request (`C-021`) or a task of the stage
 // (`RS3`, `console-7a`: a queue item of docs/state/stage.json), an author checks that no open PR
 // has claimed it; once started, the draft PR is the claim. A PR claims what its title names, plus
@@ -17,7 +17,6 @@
 
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { readLoopState } from './guards/loop-ledger.mjs';
 import { STAGE_STATE, queueItems, readStage } from './guards/stage-ledger.mjs';
 import { repoSlug } from './review-route.mjs';
 
@@ -104,17 +103,9 @@ export function claimBoard(prs, queue = []) {
   return board;
 }
 
-/**
- * The lane of a PR (dev-loop §2.1): the repository owner's account is the main lane. While the
- * console lane is paused (docs/state/loop.json `lanes.console`), the main lane has taken over the
- * collaborator's open PRs, so a claim held by one of them is the main lane's.
- */
-export const lane = (pr, consolePaused = false) =>
-  pr.author_association === 'OWNER' ? '主线车道' : consolePaused ? '控制台车道，暂停中由主线车道接手' : '控制台车道';
-
 /** One printable line for a pull request that holds a claim. */
-export function describe(pr, consolePaused) {
-  return `#${pr.number}${pr.draft ? '（draft）' : ''} [${lane(pr, consolePaused)}] ${pr.head?.ref ?? ''} — ${pr.title}`;
+export function describe(pr) {
+  return `#${pr.number}${pr.draft ? '（draft）' : ''} ${pr.head?.ref ?? ''} — ${pr.title}`;
 }
 
 /** Every open pull request of the repository. */
@@ -144,8 +135,7 @@ function main() {
     process.exit(2);
   }
   const board = claimBoard(openPulls(repoSlug()), queue);
-  const paused = readLoopState().lanes?.console?.state === 'paused';
-  const show = (prs) => prs.map((pr) => describe(pr, paused)).join('; ');
+  const show = (prs) => prs.map((pr) => describe(pr)).join('; ');
   if (ids.length === 0) {
     if (board.size === 0) console.log('no open PR claims anything');
     for (const [item, prs] of [...board].sort(([a], [b]) => a.localeCompare(b, 'zh'))) {

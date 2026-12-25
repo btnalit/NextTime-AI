@@ -238,6 +238,7 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   // The stall alarm's line (dev-loop §7) is optional; given, a positive whole number of hours.
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 24 } }), []);
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 0 } })[0], /stallAlarmIdleHours/);
+  assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, outsideMergeAuditDays: 0 } })[0], /outsideMergeAuditDays/);
   // The patrol's lines (dev-loop §7): the hours and what GitHub is compared against.
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, actStreakDays: 0 } })[0], /actStreakDays/);
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, actStreakExempt: [] } }), []);
@@ -293,16 +294,6 @@ test('lintFreeze: while frozen only a P1 or a listed row may carry the release-b
   assert.match(problems[0], /^legacy 901 .*0\.71\.0 prerequisites/);
   assert.deepEqual(lintFreeze(rows, { ...FREEZE, legacy: [901] }), []);
   assert.match(lintFreeze(rows, { ...FREEZE, legacy: [901, 4242] })[0], /lists 4242, which is not a row/);
-});
-
-test('lintConfig: the console lane is active or paused since a date; no other lane can be paused', () => {
-  const withLanes = (lanes) => lintConfig({ ...CONFIG, lanes });
-  assert.deepEqual(withLanes({ console: { state: 'paused', since: '2026-12-04' } }), []);
-  assert.deepEqual(withLanes({ console: { state: 'active' } }), []);
-  assert.match(withLanes({ console: { state: 'pasued', since: '2026-12-04' } })[0], /lanes\.console/);
-  assert.match(withLanes({ console: { state: 'paused' } })[0], /lanes\.console.*since/);
-  assert.match(withLanes({ console: { state: 'paused', since: '12-04' } })[0], /lanes\.console/);
-  assert.match(withLanes({ main: { state: 'paused', since: '2026-12-04' } })[0], /only lane that can be paused/);
 });
 
 test('lintHostVersion: a tag no newer than the checkout; no tags is a failure only when required', () => {

@@ -14,10 +14,11 @@
 //                                                    for that merged and is not in stage.json yet
 //
 // Without --github it makes no request, reads only the checkout and says that merges were not
-// looked up. Exits 1 when the id is in no lane's queue, naming the closest ids.
+// looked up. A legacy row or a console request that is in no lane's queue prints that row and what
+// work outside the queue has to read; any other id in no queue exits 1, naming the closest ids.
 import { pathToFileURL } from 'node:url';
 import { claimBoard, describe, itemId, openPulls } from './claims.mjs';
-import { STATUS, STATUS_HISTORY, compareVersions, parseLegacyTable, readLoopState, readRepoFile, releaseTags, splitRow } from './guards/loop-ledger.mjs';
+import { STATUS, STATUS_HISTORY, compareVersions, parseLegacyTable, readRepoFile, releaseTags, splitRow } from './guards/loop-ledger.mjs';
 import { STAGE_STATE, queueItems, readStage } from './guards/stage-ledger.mjs';
 import { ghJson, stageProgress } from './loop-health.mjs';
 import { repoSlug } from './review-route.mjs';
@@ -92,6 +93,44 @@ export function closestIds(text, ids, count = 5) {
 }
 
 /**
+ * What was written down for the id itself: its row of the legacy table, or its entry in
+ * docs/console/backend-requests.md. `found` is false when there is none, and `lines` then says where
+ * else to look; a task name of the stage has neither.
+ */
+function recordOf(id, legacy, backendRequests) {
+  const legacyId = /^遗留 (\d+)$/.exec(id)?.[1];
+  if (legacyId !== undefined) {
+    const row = legacy.find((r) => r.id === Number(legacyId));
+    if (row === undefined) return { found: false, lines: ['', `遗留表里没有这一行（${STATUS} §4）：还没登记，或已关闭移到 ${STATUS_HISTORY}`] };
+    return { found: true, lines: ['', `遗留表里的这一行（${STATUS}:${row.line}）`, `| ${row.cells.join(' | ')} |`] };
+  }
+  if (!/^C-\d{3}$/.test(id)) return { found: false, lines: [] };
+  const entry = requestEntry(backendRequests, id);
+  if (entry.length === 0) return { found: false, lines: ['', `${BACKEND_REQUESTS} 里没有这一条，看 docs/console/backlog.md`] };
+  const lines = ['', `控制台提的需求（${BACKEND_REQUESTS}:${entry[0].line}）`, ...entry.slice(0, REQUEST_LINES).map(({ text }) => text)];
+  if (entry.length > REQUEST_LINES) lines.push(`（没印完，接着读第 ${entry[REQUEST_LINES].line} 行起）`);
+  return { found: true, lines };
+}
+
+/**
+ * The lines to print for a legacy row or a console request that is in no lane's queue: the row and
+ * what CLAUDE.md asks of work outside the queue. Undefined when nothing is written down for the id.
+ */
+export function outsideQueue({ id, legacy, backendRequests }) {
+  const { found, lines } = recordOf(id, legacy, backendRequests);
+  if (!found) return undefined;
+  return [
+    `${id} 不在 ${STAGE_STATE} 的任何队列里，是队列以外的工作`,
+    ...lines,
+    '',
+    `要开 PR 的，先跑 node scripts/claims.mjs ${id.replace(/^遗留 /, '')}，再读：`,
+    `- ${STATUS} §3「当前波次」，和这一行点到的 docs/development-tasks.md 小节`,
+    '- docs/runbooks/dev-loop.md §2.2（队列与认领）、§3（交接与评审）',
+    '- CLAUDE.md 全文（底线、红线、合并与权限的边界）',
+  ];
+}
+
+/**
  * The lines to print for the queue item `id`, or undefined when it is in no lane's queue.
  *   stage            docs/state/stage.json
  *   journeys         docs/state/journeys.json, undefined when the checkout has none
@@ -160,20 +199,7 @@ export function brief({ id, stage, journeys, legacy, backendRequests, designText
     if (gaps.length === 0) out.push('- 没有');
   }
 
-  const legacyId = /^遗留 (\d+)$/.exec(id)?.[1];
-  if (legacyId !== undefined) {
-    const row = legacy.find((r) => r.id === Number(legacyId));
-    if (row === undefined) out.push('', `遗留表里没有这一行（${STATUS} §4）：还没登记，或已关闭移到 ${STATUS_HISTORY}`);
-    else out.push('', `遗留表里的这一行（${STATUS}:${row.line}）`, `| ${row.cells.join(' | ')} |`);
-  }
-  if (/^C-\d{3}$/.test(id)) {
-    const entry = requestEntry(backendRequests, id);
-    if (entry.length === 0) out.push('', `${BACKEND_REQUESTS} 里没有这一条，看 docs/console/backlog.md`);
-    else {
-      out.push('', `控制台提的需求（${BACKEND_REQUESTS}:${entry[0].line}）`, ...entry.slice(0, REQUEST_LINES).map(({ text }) => text));
-      if (entry.length > REQUEST_LINES) out.push(`（没印完，接着读第 ${entry[REQUEST_LINES].line} 行起）`);
-    }
-  }
+  out.push(...recordOf(id, legacy, backendRequests).lines);
 
   if (github !== undefined) {
     out.push('', '现在谁认领着');
@@ -204,9 +230,8 @@ function readGitHub(id, stage) {
   const slug = repoSlug();
   const open = openPulls(slug);
   const closed = ghJson(`repos/${slug}/pulls?state=closed&sort=updated&direction=desc&per_page=100`);
-  const paused = readLoopState().lanes?.console?.state === 'paused';
   const claims = claimBoard(open, queueItems(stage)).get(id) ?? [];
-  return { open, merged: closed.filter((p) => p.merged_at), claims: claims.map((pr) => describe(pr, paused)) };
+  return { open, merged: closed.filter((p) => p.merged_at), claims: claims.map((pr) => describe(pr)) };
 }
 
 function main() {
@@ -223,7 +248,13 @@ function main() {
   }
   const queue = queueItems(stage);
   const id = itemId(asked, queue) ?? asked;
+  const records = { legacy: parseLegacyTable(readRepoFile(STATUS)), backendRequests: readRepoFile(BACKEND_REQUESTS) };
   if (!queue.some((item) => item.id === id)) {
+    const lines = outsideQueue({ id, ...records });
+    if (lines !== undefined) {
+      console.log(lines.join('\n'));
+      return;
+    }
     console.error(`${id} 不在 ${STAGE_STATE} 的任何队列里。最接近的：${closestIds(id, queue.map((item) => item.id)).join('、')}`);
     process.exit(1);
   }
@@ -232,8 +263,7 @@ function main() {
     id,
     stage,
     journeys: readJourneys(),
-    legacy: parseLegacyTable(readRepoFile(STATUS)),
-    backendRequests: readRepoFile(BACKEND_REQUESTS),
+    ...records,
     designText: design && readRepoFile(design),
     tags: releaseTags(),
     github: args.includes('--github') ? readGitHub(id, stage) : undefined,

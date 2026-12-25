@@ -163,6 +163,7 @@ import { ServicePrincipalRequiredError } from '../../application/gateway/service
 // GO5c: the proposed-goal cap — imported directly like the domain errors around.
 import {
   GoalPlanValidationError,
+  GoalRefutationNotFoundError,
   GoalRevisionNotFoundError,
   GoalRunForbiddenError,
   GoalRunInputError,
@@ -1243,8 +1244,13 @@ function mapCapabilityErrorByClass(err: unknown, capability: string): ErrorMappi
     return { status: 404, code: 'not_found', message: err.message };
   }
   // S11 GO5a: a GoalRun the caller may not read is not found, exactly like an unknown id
-  // (`application/goal`'s `goalVisibleTo`), and so is a revision it does not have.
-  if (err instanceof GoalRunNotFoundError || err instanceof GoalRevisionNotFoundError) {
+  // (`application/goal`'s `goalVisibleTo`), and so is a revision — RS3: or a refutation — it does
+  // not have.
+  if (
+    err instanceof GoalRunNotFoundError ||
+    err instanceof GoalRevisionNotFoundError ||
+    err instanceof GoalRefutationNotFoundError
+  ) {
     return { status: 404, code: 'not_found', message: err.message };
   }
   // S11 GO5b (application/goal/service.ts): a person's operation on a run they can read but may not

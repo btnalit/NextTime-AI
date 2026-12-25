@@ -17,7 +17,7 @@ export interface ModelLimits {
 export interface EffectiveModelLimits {
   readonly contextWindow: LlmModelLimitWire;
   readonly outputLimit: LlmModelLimitWire;
-  readonly compactAtTokens: number;
+  readonly effectiveCompactAtTokens: number;
 }
 
 function effectiveLimit(
@@ -54,6 +54,6 @@ export function effectiveModelLimits(
       DEFAULT_OUTPUT_LIMIT_TOKENS,
       READ_OUTPUT_LIMIT_CAP_TOKENS,
     ),
-    compactAtTokens: compactAtTokens(contextWindow.tokens, lineTokens),
+    effectiveCompactAtTokens: compactAtTokens(contextWindow.tokens, lineTokens),
   };
 }
