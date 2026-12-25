@@ -50,6 +50,9 @@ const NOTES = ['升级须知', '这一版是什么', '已知问题', '回滚'];
 const HANDOFF = /合入后.*写入的状态/;
 const VERDICT = /<!--\s*review-verdict\s+seat=([\w-]+)\s+head=([0-9a-f]{7,40})\s+verdict=(pass|block)(?:\s+ref=([\w.-]+))?\s*-->/g;
 
+// A fenced block, or a code span, which does not go past a blank line.
+const CODE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[^]*?^[ \t]*\1|(?<!`)(`+)(?!`)(?:(?!\n\s*\n)[^])*?(?<!`)\2(?!`)/gm;
+
 // Who may write a verdict line: GitHub's author_association of the comment or review.
 const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 
@@ -91,20 +94,21 @@ export function bringsOnly(changed, brought) {
  * verdict but is not a VERDICT (`ref=a,b`, a misspelt word, `head` before `seat`), unless a verdict
  * of that seat came after it. latestVerdicts passes over such a line, so without this a `block`
  * written wrong leaves the seat's earlier pass standing. The seat is undefined when the line does
- * not say it. Text outside an HTML comment is talk about verdicts, not one. `comments` and `counts`
- * as in latestVerdicts.
+ * not say it. Text outside an HTML comment, or in a code span or block, is talk about verdicts, not
+ * one. `comments` and `counts` as in latestVerdicts.
  */
 export function unreadVerdicts(comments, counts = () => true) {
   const out = new Map();
   for (const entry of comments) {
     const body = (typeof entry === 'string' ? entry : entry?.body) ?? '';
     const read = new Map([...body.matchAll(VERDICT)].map((m) => [m.index, m[1]]));
+    const code = [...body.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length]);
     // Up to its end, or when it is not closed to the next comment or the end of the body.
     for (const { 0: text, index } of body.matchAll(/<!--\s*review[\s_-]*verdict(?:(?!<!--|-->)[^])*(?:-->)?/gi)) {
       const seat = read.get(index) ?? text.match(/\bseat[\s:=]+["']?([\w-]+)/i)?.[1].toLowerCase();
       if (!counts(seat, entry)) continue;
       if (read.has(index)) out.delete(seat);
-      else out.set(seat, text.replace(/\s+/g, ' ').slice(0, 200));
+      else if (!code.some(([from, to]) => from < index && index < to)) out.set(seat, text.replace(/\s+/g, ' ').slice(0, 200));
     }
   }
   return out;

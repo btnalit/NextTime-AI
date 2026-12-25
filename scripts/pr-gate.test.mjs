@@ -159,6 +159,16 @@ test('mergeChecks: a verdict line nobody can read is not passed over', () => {
   }
   // No seat to hold it to: no later verdict settles it, only the comment itself.
   assert.match(reviews(own('<!-- review-verdict kernel block -->'), verdict('kernel')).detail, /^a verdict line that names no seat: <!-- review-verdict kernel block --> — correct the comment/);
+  // Code quotes the form; it does not reach over a blank line to a line written wrong.
+  const form = '<!-- review-verdict seat=<席位> head=<sha> verdict=pass|block -->';
+  for (const quoted of [`写成 \`${form}\` 这样`, `写成 \`\` ${form} \`\``, `格式：\n\n\`\`\`html\n${form}\n\n${form}\n\`\`\`\n`, `~~~\n${form}\n~~~`]) {
+    assert.equal(reviews(verdict('kernel'), own(quoted)).ok, true, quoted);
+    assert.equal(reviews(verdict('kernel'), own(`${quoted}\n${block.body}`)).ok, false, quoted);
+  }
+  assert.equal(reviews(verdict('kernel'), own(`多一个 \` 号\n\n${block.body}\n\n还有一个 \` 号`)).ok, false);
+  assert.equal(reviews(verdict('kernel'), own(form)).ok, false);
+  // A verdict that can be read counts in code too, as latestVerdicts reads it.
+  assert.equal(reviews(block, own(`\`${line('kernel', HEAD).split('\n')[1]}\``)).ok, true);
   // A seat this pull request does not need, talk about verdicts, a seat's own note, and a line of somebody who does not speak for the seat.
   const talk = ['review-verdict seat=kernel verdict=block', '凡是 `<!--` 开头、含 `review-verdict seat=kernel` 的', '<!-- review-note topic=review-verdict-unread seat=kernel -->'];
   for (const entry of [own('<!-- review-verdict seat=ux 写坏了 -->'), ...talk.map(own), { ...block, association: 'COLLABORATOR' }, verdict('kernal', HEAD, 'block', 'COLLABORATOR')]) {
