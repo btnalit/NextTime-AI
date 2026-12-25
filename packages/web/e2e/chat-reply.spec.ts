@@ -1,7 +1,7 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { type TurnAttributionWire, getCapability } from '@nexttime/shared';
 import { type Page, expect } from '@playwright/test';
-import { OWNER_API_KEY, loginAsOwner } from './lib/auth.js';
+import { OWNER_API_KEY, loginAsOwner, signedInOwner } from './lib/auth.js';
 import {
   type StandInMessage,
   appendToChatHistory,
@@ -74,14 +74,18 @@ function attribution(
   };
 }
 
-/** The chat's Turns as `list_chat_turns` answers them; `set` changes what the next read gets. */
+/** The chat's Turns as `list_chat_turns` answers them, the owner's own; `set` changes what the next
+ *  read gets. */
 async function answerTurns(page: Page, initial: readonly TurnAttributionWire[]) {
   let turns = initial;
   const contract = getCapability('list_chat_turns')?.resultSchema;
   if (!contract) throw new Error('no result contract for list_chat_turns');
-  await page.route('**/api/cap/list_chat_turns', (route) =>
-    route.fulfill({ json: { ok: true, result: contract.parse({ items: turns }) } }),
-  );
+  const owner = await signedInOwner(page);
+  await page.route('**/api/cap/list_chat_turns', async (route) => {
+    const startedBy = await owner.id;
+    const items = turns.map((turn) => ({ ...turn, startedBy }));
+    await route.fulfill({ json: { ok: true, result: contract.parse({ items }) } });
+  });
   return {
     set: (next: readonly TurnAttributionWire[]) => {
       turns = next;
@@ -272,7 +276,62 @@ test.describe('batch 13a: a reply, stage by stage (stand-in pushes)', () => {
       await expect(page.locator('.message-assistant')).toHaveCount(2);
       await expect(page.getByTestId('chat-turn-ended')).toHaveText('智能体回复完了');
       await expectNoOverflow(page);
+      // Neither the pointer nor the keyboard is on an earlier message.
+      await page.mouse.move(0, 0);
+      await page.getByLabel('Message').focus();
+      await page.getByLabel('Message').blur();
       await shot('5-done');
+
+      // --- what can be done with it (batch 13b) --------------------------------------------------
+      const newest = page.locator('.thread-block').last();
+      const acts = newest.getByTestId('reply-actions');
+      await expect(acts).toHaveText(/复制.*引用.*再问一次.*这一轮解决问题了吗？解决了没解决/);
+      if (width === 390) {
+        // One line, each button tall enough for a finger; the two answers are icons with a name.
+        for (const name of ['解决了', '没解决']) {
+          await expect(acts.getByRole('button', { name, exact: true })).toBeVisible();
+        }
+        const boxes = await acts
+          .getByRole('button')
+          .evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON()));
+        expect(boxes).toHaveLength(6);
+        expect(new Set(boxes.map((box) => box.top)).size).toBe(1);
+        for (const box of boxes)
+          expect(Math.min(box.height, box.width + 10)).toBeGreaterThanOrEqual(40);
+      }
+      await acts.getByRole('button', { name: '复制这条回复' }).click();
+      await expect(acts.getByRole('button', { name: '复制这条回复' })).toHaveText('已复制');
+      await shot('5-done-copied');
+      const forms = await page.evaluate(async () => {
+        const [item] = await navigator.clipboard.read();
+        const read = async (type: string) => (await item?.getType(type))?.text();
+        return { text: await read('text/plain'), html: await read('text/html') };
+      });
+      expect(forms.text).toContain('• P95 延迟：4.8 s → 130 ms\n');
+      expect(forms.html).toContain('<li>');
+      await acts.getByRole('button', { name: '更多操作' }).click();
+      await expect(page.getByRole('menuitem')).toHaveText([
+        '复制为 Markdown',
+        '看这一轮的记录',
+        '复制这一轮的编号',
+      ]);
+      await shot('5-done-menu');
+      await page.keyboard.press('Escape');
+      await expect(acts.getByRole('button', { name: '更多操作' })).toBeFocused();
+      // An earlier reply's actions come with the pointer or the keyboard, never by touch alone.
+      const earlier = page.getByTestId('reply-actions').first();
+      const opacity = () => earlier.evaluate((el) => getComputedStyle(el).opacity);
+      await page.mouse.move(0, 0);
+      await expect.poll(opacity).toBe('0');
+      await earlier.getByRole('button', { name: '复制这条回复' }).focus();
+      await expect.poll(opacity).toBe('1');
+      // The selected part is what is quoted.
+      await newest.getByText('重启完成，连接数回到了正常水平。').selectText();
+      await acts.getByRole('button', { name: /^引用这条回复/ }).click();
+      const box = page.getByLabel('Message');
+      await expect(box).toHaveValue('> 重启完成，连接数回到了正常水平。\n\n');
+      await expect(box).toBeFocused();
+      await box.fill('');
 
       await group.getByText('用了 3 个工具 · 14 秒').click();
       await expect(group.getByText('在审计里看这一轮')).toBeVisible();
@@ -395,6 +454,42 @@ test.describe('batch 13a: a reply, stage by stage (stand-in pushes)', () => {
       await expect(live).toBeInViewport();
     });
   }
+
+  for (const { theme, width, height } of SHAPES) {
+    test(`a reply stopped half way, ${theme} at ${width}`, async ({ page }, testInfo) => {
+      await answerTurns(page, [attribution(LIVE, 'interrupted', at(20), at(10))]);
+      await appendToChatHistory(page, (last) => [
+        userMessage(last + 1, at(20), '重启好了吗？现在怎么样', LIVE),
+        replyMessage(last + 2, at(10), LIVE_REPLY.slice(0, 40), LIVE),
+      ]);
+      await openStandIn(page, theme, width, height);
+      await expect(page.getByTestId('turn-stopped')).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('reply-actions').getByRole('button')).toHaveText([
+        '复制',
+        '再问一次',
+      ]);
+      await expectNoOverflow(page);
+      await expectContrast(page);
+      await page.screenshot({ path: testInfo.outputPath(`6-stopped-${theme}-${width}.png`) });
+    });
+  }
+
+  test('asked again, the same message goes out once more and a new Turn answers it', async ({
+    page,
+  }) => {
+    await loginAsOwner(page);
+    await openNewChat(page);
+    const text = `ask again ${Date.now()}`;
+    await page.getByLabel('Message').fill(text);
+    await page.getByLabel('Message').press('Enter');
+    const again = page.getByRole('button', { name: /^再问一次/ });
+    await expect(again).toBeVisible({ timeout: 30_000 });
+    await again.click();
+    await expect(page.locator('.message-user')).toHaveCount(2);
+    await expect(page.locator('.message-user').last()).toContainText(text);
+    await expect(page.locator('.message-assistant')).toHaveCount(2, { timeout: 30_000 });
+    await expect(again).toHaveCount(1);
+  });
 
   for (const width of [1440, 1280, 768, 390] as const) {
     test(`a long line of code, a wide table and a long link stay in the thread at ${width}`, async ({

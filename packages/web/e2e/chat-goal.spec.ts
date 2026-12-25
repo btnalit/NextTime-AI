@@ -95,6 +95,7 @@ function proposedGoal(requester: string) {
     endedAt: null,
     readOnly: false,
     awaitingConfirmation: false,
+    refutation: null,
     planRevision: {
       id: 'rev-1',
       goalRunId: GOAL,
@@ -123,6 +124,7 @@ function proposedGoal(requester: string) {
     planner: null,
     planningRounds: [],
     requesterAgentsPaused: false,
+    refutations: [],
   };
 }
 

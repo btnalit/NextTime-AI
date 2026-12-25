@@ -38,7 +38,9 @@
  * planning rounds the advance opens and settles (`planner.ts`, phase P), the rows and the rule
  * every person's action applies to them (`planning-rounds.ts`) and the requester's decision about
  * what the planner proposed (`decide.ts`); a person's revision and the planner's share their
- * checks (`revise.ts` `checkRevisionCandidate`, `adoptRevision`).
+ * checks (`revise.ts` `checkRevisionCandidate`, `adoptRevision`). RS3 adds the requester's word
+ * after an `achieved` end that it was not (goal/0027, `refutations.ts`): a record beside the
+ * outcome, which the reads that count a goal as a success go through.
  *
  * Boundaries: it lives in `application` because the advancer creates Tasks (`application/task`) and
  * withdraws ActionRequests (`governance/approval`) in the transaction that moves a StepRun.
@@ -307,6 +309,18 @@ export {
   endGoalRun,
   readGoalAcceptance,
 } from './acceptance.js';
+
+export {
+  GoalRefutationNotFoundError,
+  type GoalRefutationResult,
+  type GoalRefutationView,
+  type RefuteGoalRunInput,
+  type WithdrawGoalRefutationInput,
+  readGoalRefutations,
+  readLiveRefutations,
+  refuteGoalRun,
+  withdrawGoalRefutation,
+} from './refutations.js';
 
 export {
   ADVANCED_GOAL_RUN_STATUSES,

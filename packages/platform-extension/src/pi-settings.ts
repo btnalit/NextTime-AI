@@ -8,19 +8,16 @@ import { readFileSync, writeFileSync } from 'node:fs';
  * llm-proxy works that line out (`@nexttime/shared` model-limits.ts) and writes it to `models.json` as
  * `compactAtTokens`, which pi ignores there. pi's own per-model setting is
  * `compaction.modelOverrides["<provider>/<model>"]`: it compacts above `contextWindow` less
- * `reserveTokens`, and keeps the latest `keepRecentTokens` as they are.
+ * `reserveTokens`. What it keeps as it is after the summary is the same for every model, the least
+ * there is, in the image's settings: `compaction-fit.ts` decides that.
  *
  * `entrypoint.sh` runs this through `write-pi-settings.ts` before pi starts, and `pi-agent-dir.ts`
  * runs it again whenever pi replaces its session. Node's own modules only: every container start
  * waits for it, and loading `@nexttime/shared` takes half a second.
  */
 
-/** pi's default `keepRecentTokens`. */
-const KEEP_RECENT_TOKENS = 20_000;
-
 interface CompactionOverride {
   readonly reserveTokens: number;
-  readonly keepRecentTokens: number;
 }
 
 function recordOf(value: unknown): Record<string, unknown> {
@@ -51,11 +48,7 @@ export function compactionOverrides(modelsJson: string): Record<string, Compacti
       if (typeof id !== 'string' || !isTokens(contextWindow) || !isTokens(compactAtTokens))
         continue;
       if (compactAtTokens >= contextWindow) continue;
-      overrides[`${provider}/${id}`] = {
-        reserveTokens: contextWindow - compactAtTokens,
-        // What stays has to leave room under the line, or the next call compacts again.
-        keepRecentTokens: Math.min(KEEP_RECENT_TOKENS, Math.floor(compactAtTokens / 3)),
-      };
+      overrides[`${provider}/${id}`] = { reserveTokens: contextWindow - compactAtTokens };
     }
   }
   return overrides;

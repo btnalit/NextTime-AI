@@ -6,6 +6,7 @@ import {
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { shownFreeText } from '../../governance/redaction/index.js';
+import { liveRefutationJoinSql } from './live-refutation.js';
 
 /**
  * application/goal/cited-precedents (S11 GO17b, F4 A; `@nexttime/shared` `goal-precedents.ts`):
@@ -85,6 +86,8 @@ export interface CitedPrecedentView {
   readonly outcome: ObjectiveOutcome;
   readonly outcomeBasis: GoalOutcomeBasis;
   readonly polarity: GoalPrecedentPolarity;
+  /** RS3: when its requester said it was not achieved after all; `null` while nobody has. */
+  readonly refutedAt: Date | null;
 }
 
 interface CitedRow {
@@ -94,6 +97,7 @@ interface CitedRow {
   outcome_basis: GoalOutcomeBasis;
   overridden: number;
   platform_checks_passed: boolean;
+  refuted_at: Date | null;
 }
 
 /**
@@ -128,10 +132,12 @@ export async function readCitedPrecedents(
     `select g.id, g.statement, g.outcome, g.outcome_basis,
             case when jsonb_typeof(d.rationale -> 'overriddenChecks') = 'array'
                  then jsonb_array_length(d.rationale -> 'overriddenChecks') else 0 end as overridden,
-            ${platformChecksPassedSql('g')} as platform_checks_passed
+            ${platformChecksPassedSql('g')} as platform_checks_passed,
+            refuted.given_at as refuted_at
        from goal_runs g
        left join decisions d
          on g.outcome = 'achieved' and d.workspace_id = g.workspace_id and d.id = g.outcome_decision_id
+       ${liveRefutationJoinSql('g', 'refuted')}
       where g.workspace_id = $1 and g.id = any($2::uuid[])
         and g.status = 'completed' and g.outcome is not null and g.outcome_basis is not null`,
     [workspaceId, wanted],
@@ -149,7 +155,9 @@ export async function readCitedPrecedents(
           row.outcome_basis,
           row.overridden,
           row.platform_checks_passed,
+          row.refuted_at !== null,
         ),
+        refutedAt: row.refuted_at,
       } satisfies CitedPrecedentView,
     ]),
   );

@@ -176,6 +176,8 @@ describe('registerEntryMode', () => {
       'end_goal',
       'confirm_goal_acceptance',
       'reconcile_goal_action',
+      'refute_goal',
+      'withdraw_goal_refutation',
     ]) {
       expect(fake.tools.has(operation)).toBe(false);
     }

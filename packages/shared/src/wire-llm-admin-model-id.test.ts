@@ -110,7 +110,7 @@ describe('LlmProviderModelIdInputWireSchema', () => {
           modelId: 'old\u0000id',
           contextWindow: { tokens: 128_000, source: 'default', reportedTokens: null },
           outputLimit: { tokens: 16_384, source: 'default', reportedTokens: null },
-          compactAtTokens: 111_616,
+          effectiveCompactAtTokens: 111_616,
         },
       ],
       compactAtTokens: null,

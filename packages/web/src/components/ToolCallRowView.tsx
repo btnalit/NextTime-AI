@@ -21,6 +21,7 @@ import {
   formatDateTimeSecondsRange,
   formatDuration,
   formatStepDuration,
+  formatStepsDuration,
   formatTimeSecondsDated,
   prettyJsonVisible,
   shortId,
@@ -639,7 +640,7 @@ export const ToolCallGroupView = memo(function ToolCallGroupView({
           <span>
             {t(`用了 ${count} 个工具`, `Used ${count} tool${count === 1 ? '' : 's'}`)}
             {startedAt && endedAt ? (
-              <span data-volatile=""> · {formatStepDuration(startedAt, endedAt, t)}</span>
+              <span data-volatile=""> · {formatStepsDuration(startedAt, endedAt, t)}</span>
             ) : null}
           </span>
           {failed > 0 ? (

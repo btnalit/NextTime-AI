@@ -8,7 +8,9 @@ import { useWsStatus } from '../hooks/useWsStatus.js';
 import type { AttachmentTransport } from '../lib/attachments.js';
 import {
   type ToolRun,
+  askAgainAt,
   chatThread,
+  repliesByLastPart,
   replyTurn,
   singleToolRunTurns,
   turnOf,
@@ -41,9 +43,10 @@ import { ChatListPane } from './chat/ChatListPane.js';
 import { ChatMessageRow } from './chat/ChatMessageRow.js';
 import { AttachFileButton, DraftFiles } from './chat/ComposerAttachments.js';
 import { LiveTurn, TurnEndAnnouncement } from './chat/LiveTurn.js';
+import { AskAgainButton, ReplyActions } from './chat/MessageActions.js';
 import { ChatModelHealthNotice, type RunningModelHealth } from './chat/ModelSwitcher.js';
 import { ReplyLead } from './chat/ReplyLead.js';
-import { TurnOutcomeControl } from './chat/TurnOutcomeControl.js';
+import { TurnOutcomeControl, TurnProcedure } from './chat/TurnOutcomeControl.js';
 import { TurnStoppedNote } from './chat/TurnStoppedNote.js';
 import { useActionCards } from './chat/useActionCards.js';
 import { useAttachmentDraft } from './chat/useAttachmentDraft.js';
@@ -188,15 +191,8 @@ export function ChatPage({
   }, [wsStatus, sendUncertain]);
 
   const turnAttributions = useTurnAttributions(http, chatId, turn.status);
-  const lastReplyOfTurn = useMemo(() => {
-    const last = new Map<string, number>();
-    for (const message of messages) {
-      if (message.role === 'assistant' && message.turnId) {
-        last.set(message.turnId, message.sequence);
-      }
-    }
-    return new Set(last.values());
-  }, [messages]);
+  const replies = useMemo(() => repliesByLastPart(messages), [messages]);
+  const latestReply = useMemo(() => Math.max(...replies.keys()), [replies]);
 
   // The history as the thread draws it (`lib/chat-thread`): a Turn's tool calls stand inside the
   // reply they led to, and the running Turn's inside its live one. A call is persisted as it ends:
@@ -240,6 +236,20 @@ export function ChatPage({
         endedAt={whole ? attribution.endedAt : null}
       />
     );
+  }
+
+  // Batch 13b. Nothing can be sent into an archived chat, so nothing is put into its box either.
+  const onWrite = chatSummary.archived ? undefined : composer.write;
+  const lastSent = useMemo(() => askAgainAt(blocks), [blocks]);
+  /** The last message once more, at the one place that offers it. */
+  function askAgainFrom(blockKey: string): (() => void) | undefined {
+    if (!caughtUp || lastSent?.blockKey !== blockKey) return undefined;
+    const { message } = lastSent;
+    if (!composer.canAskAgain(message.text)) return undefined;
+    // Its files stay in the chat, and only the agent of who sent them may read them.
+    const ofViewer = turnAttributions.byTurn.get(message.turnId ?? '')?.startedBy === viewerId;
+    if (!ofViewer && (chatFiles.byMessage.get(message.id)?.length ?? 0) > 0) return undefined;
+    return () => composer.askAgain(message.text);
   }
 
   const canAlwaysAllow = can('set_auto_approved_action_kind') !== false;
@@ -357,10 +367,9 @@ export function ChatPage({
                 const attribution = turnId ? turnAttributions.byTurn.get(turnId) : undefined;
                 const stopped = attribution?.status === 'interrupted';
                 const message = block.kind === 'message' ? block.message : null;
-                const ofReply =
-                  message !== null && lastReplyOfTurn.has(message.sequence)
-                    ? attribution
-                    : undefined;
+                const parts = message === null ? undefined : replies.get(message.sequence);
+                const ofReply = parts === undefined ? undefined : attribution;
+                const askAgain = askAgainFrom(block.key);
                 const note =
                   attribution !== undefined &&
                   stopped &&
@@ -377,6 +386,7 @@ export function ChatPage({
                     key={block.key}
                     className="thread-block"
                     data-continued={block.continued || undefined}
+                    data-latest-reply={message?.sequence === latestReply || undefined}
                   >
                     {block.newDay !== null ? (
                       <div className="thread-day" title={formatDateTime(block.newDay)}>
@@ -416,6 +426,7 @@ export function ChatPage({
                         tools={block.tools ? toolGroup(block.tools) : undefined}
                         continued={block.continued}
                         stopped={stopped}
+                        onWrite={onWrite}
                       />
                     )}
                     {attachments !== undefined && message?.role === 'user' ? (
@@ -437,16 +448,32 @@ export function ChatPage({
                     ) : (
                       note
                     )}
-                    {ofReply ? (
-                      <TurnOutcomeControl
-                        http={http}
-                        turn={ofReply}
-                        viewerId={viewerId}
-                        onChanged={turnAttributions.apply}
-                        onError={(title, description) =>
-                          toast.push({ tone: 'danger', title, description })
-                        }
-                      />
+                    {parts !== undefined &&
+                    (turnId === null || turnId !== turn.turnId || !isTurnOpen(turn.status)) ? (
+                      <>
+                        {ofReply ? <TurnProcedure turn={ofReply} /> : null}
+                        <ReplyActions
+                          parts={parts}
+                          turnId={turnId}
+                          stopped={stopped}
+                          onWrite={onWrite}
+                          onAskAgain={askAgain}
+                        >
+                          {ofReply ? (
+                            <TurnOutcomeControl
+                              http={http}
+                              turn={ofReply}
+                              viewerId={viewerId}
+                              onChanged={turnAttributions.apply}
+                              onError={(title, description) =>
+                                toast.push({ tone: 'danger', title, description })
+                              }
+                            />
+                          ) : null}
+                        </ReplyActions>
+                      </>
+                    ) : askAgain ? (
+                      <AskAgainButton onAskAgain={askAgain} />
                     ) : null}
                   </div>
                 );
