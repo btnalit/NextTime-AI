@@ -587,6 +587,10 @@ real_admin_tickets_step() {
   TICKETS_NONCE=$(real_token)
   ok=0
   rat_journey && ok=1
+  # Its tool list changes in the middle of the chat, so a model that checks its history refuses once
+  # here too (legacy 1191). The container is gone before the logs are collected.
+  docker logs "nexttime-admin-$ADMIN_PRINCIPAL_ID" </dev/null 2>&1 | grep 'check=reasoning_cut' |
+    cut -c1-300 | tail -5 | sed 's/^/DIAG admin-reask-log /'
   if [ -n "$RAT_APPROVER_PID" ]; then
     kill "$RAT_APPROVER_PID" 2>/dev/null
     wait "$RAT_APPROVER_PID" 2>/dev/null
