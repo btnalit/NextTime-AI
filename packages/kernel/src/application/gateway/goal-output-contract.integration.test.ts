@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { HandleClaims, Role } from '@nexttime/shared';
+import type { GoalDetailWire, HandleClaims, Role } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -276,6 +276,18 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     const report = async (taskId: string, contract: Record<string, unknown>) =>
       dispatchCapability({ pool }, await workerOf(taskId), 'report_task_result', contract);
+
+    /** Legacy 1216: what `get_goal` tells the requester of the bindings without a value, and the
+     *  steps whose start it checked. */
+    async function bindingHints(goalRunId: string, requesterId: string) {
+      const { planRevision } = (await dispatchCapability({ pool }, human(requesterId), 'get_goal', {
+        goalRunId,
+      })) as GoalDetailWire;
+      return {
+        hints: planRevision.hints.filter((hint) => hint.code === 'step_binding_unavailable'),
+        checked: planRevision.checkedStepKeys,
+      };
+    }
 
     async function refusal(call: Promise<unknown>) {
       let thrown: unknown;
@@ -558,6 +570,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           output: { hosts: ['h1'] },
           detail:
             'step apply: bindings[0] (input.target.zone from step scan, zone): selects nothing of the output of step scan — revise the plan or cancel',
+          reason: 'nothing_selected',
         },
         {
           // A plain word, a credential only where it would sit: under a field named for one.
@@ -566,6 +579,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           detail: expect.stringMatching(
             /^step apply: bindings\[0\] \(input\.password from step scan, word\): the value looks like a credential \(1 suspected\) — a step's input does not carry credentials; revise the plan or cancel$/,
           ),
+          reason: 'credential_suspected',
         },
         {
           // Redacted when the step reported it.
@@ -573,6 +587,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           output: { hosts: ['h1'], word: `sk-ant-${FAKE}` },
           detail:
             "step apply: bindings[0] (input.note from step scan, word): the value was redacted as a suspected credential when step scan reported it — a step's input does not carry credentials; revise the plan or cancel",
+          reason: 'credential_redacted',
         },
         {
           // Legacy 444: a credential the step reported as a key, not a value — redacted then too.
@@ -580,9 +595,10 @@ describe.runIf(DATABASE_URL !== undefined)(
           output: { hosts: ['h1'], meta: { [`Bearer ${FAKE}`]: 1 } },
           detail:
             "step apply: bindings[0] (input.meta from step scan, meta): the value was redacted as a suspected credential when step scan reported it — a step's input does not carry credentials; revise the plan or cancel",
+          reason: 'credential_redacted',
         },
       ];
-      for (const { bindings, output, detail } of cases) {
+      for (const { bindings, output, detail, reason } of cases) {
         const goalRunId = await startGoal(requester, plan(bindings));
         await report((await latest(goalRunId, 'scan')).id, { summary: 'scanned', output });
         await advanceOnce(goalRunId, requester);
@@ -599,7 +615,81 @@ describe.runIf(DATABASE_URL !== undefined)(
           attempt_count: 0,
         });
         expect(await attempts((await stepRun(goalRunId, 'apply')).id)).toEqual([]);
+        // Legacy 1216: the requester reads the same of the paused goal, without the value.
+        const { hints, checked } = await bindingHints(goalRunId, requester);
+        expect(checked).toEqual(['apply']);
+        expect(hints).toEqual([
+          {
+            code: 'step_binding_unavailable',
+            stepKey: 'apply',
+            message: expect.stringContaining('resuming the goal pauses it there again'),
+            unavailableBindings: [{ reason, ...bindings[0] }],
+          },
+        ]);
+        expect(hints[0]?.message).toContain('step apply: bindings[0] (input.');
+        expect(JSON.stringify(hints)).not.toContain('plain-word-1');
+        expect(JSON.stringify(hints)).not.toContain(FAKE);
       }
+    });
+
+    it('legacy 1216: a paused goal names every binding without a value, only once the step it takes from has ended, until a revision takes them out', async () => {
+      const requester = await newPrincipal('member');
+      const apply = { key: 'apply', dependsOn: ['scan'] };
+      const scan = { key: 'scan', outputSchema: OPEN_SCHEMA };
+      const goalRunId = await startGoal(requester, [
+        scan,
+        {
+          ...apply,
+          bindings: [
+            { to: 'note', from: 'scan', path: 'word' },
+            { to: 'host', from: 'scan', path: 'hosts[0]' },
+            { to: 'secret', from: 'scan', path: 'db.password' },
+            { to: 'zone', from: 'scan', path: 'zone' },
+          ],
+        },
+      ]);
+      expect((await bindingHints(goalRunId, requester)).hints).toEqual([]);
+      // Paused before the first step ended: nothing is known of its output yet.
+      await dispatchCapability({ pool }, human(requester), 'pause_goal', { goalRunId });
+      expect(await bindingHints(goalRunId, requester)).toEqual({ hints: [], checked: ['apply'] });
+      await dispatchCapability({ pool }, human(requester), 'resume_goal', { goalRunId });
+
+      await report((await latest(goalRunId, 'scan')).id, {
+        summary: 'scanned',
+        output: { hosts: ['h1'], word: `sk-ant-${FAKE}`, db: { password: 'plain-word-1' } },
+      });
+      await advanceOnce(goalRunId, requester);
+      expect((await goalRow(goalRunId))?.pause_reason).toBe('needs_decision');
+      // The advancer names the first one it meets; the requester gets them all, and not `host`.
+      const { hints } = await bindingHints(goalRunId, requester);
+      expect(hints.map((hint) => hint.unavailableBindings)).toEqual([
+        [
+          { reason: 'credential_redacted', to: 'note', from: 'scan', path: 'word' },
+          { reason: 'credential_suspected', to: 'secret', from: 'scan', path: 'db.password' },
+          { reason: 'nothing_selected', to: 'zone', from: 'scan', path: 'zone' },
+        ],
+      ]);
+      expect(JSON.stringify(hints)).not.toContain('plain-word-1');
+      expect(JSON.stringify(hints)).not.toContain(FAKE);
+
+      // Resumed as it is, it pauses there again and says so again.
+      await dispatchCapability({ pool }, human(requester), 'resume_goal', { goalRunId });
+      expect((await bindingHints(goalRunId, requester)).hints).toEqual([]);
+      await advanceOnce(goalRunId, requester);
+      expect((await bindingHints(goalRunId, requester)).hints).toHaveLength(1);
+
+      await dispatchCapability({ pool }, human(requester), 'revise_goal', {
+        goalRunId,
+        basedOnRevision: 1,
+        plan: {
+          steps: [
+            { worker, ...scan },
+            { worker, ...apply, bindings: [{ to: 'host', from: 'scan', path: 'hosts[0]' }] },
+          ],
+        },
+        reason: 'hand on only what carries no credential',
+      });
+      expect(await bindingHints(goalRunId, requester)).toEqual({ hints: [], checked: ['apply'] });
     });
 
     it('bindings, legacy 192: a value the output holds under a secret-named field is not bound under an ordinary one, however the path reaches it; what is no secret value there is', async () => {
@@ -648,6 +738,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           `step apply: bindings[0] (input.note from step scan, ${path}): the value comes from a field named for a credential — a step's input does not carry credentials; revise the plan or cancel`,
         );
         expect(JSON.stringify(pause), path).not.toContain('plain-word');
+        const { hints } = await bindingHints(goalRunId, requester);
+        expect(hints[0]?.unavailableBindings, path).toEqual([
+          { reason: 'credential_field', to: 'note', from: 'scan', path },
+        ]);
+        expect(JSON.stringify(hints), path).not.toContain('plain-word');
         expect(await attempts((await stepRun(goalRunId, 'apply')).id), path).toEqual([]);
       }
 

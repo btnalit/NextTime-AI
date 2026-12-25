@@ -1,7 +1,18 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type StepBinding, type WorkerPlanStep, maskSecretFields } from '@nexttime/shared';
+import {
+  type BindingUnavailableReason,
+  type PlanHint,
+  type StepBinding,
+  type UnavailableBinding,
+  type WorkerPlanStep,
+  maskSecretFields,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { findSuspectedSecrets, redactedPathsIn } from '../../governance/redaction/index.js';
+import {
+  findSuspectedSecrets,
+  redactedPathsIn,
+  shownFreeText,
+} from '../../governance/redaction/index.js';
 import { selectPath } from '../../substrate/epistemic/index.js';
 import { readStepAttemptOutput } from '../task/index.js';
 import type { StepRunRow } from './types.js';
@@ -24,7 +35,8 @@ import type { StepRunRow } from './types.js';
  * named for a credential (legacy 192, `takesFromSecretField`: where it would sit in the input, only
  * the name it is given there is left to judge by). The advancer then pauses the run for a person
  * (`needs_decision`), naming the binding and never the value: the step's Worker would otherwise
- * start without its input, or carry a credential no plan may.
+ * start without its input, or carry a credential no plan may. Legacy 1216: a read of the paused
+ * run says so to the requester ({@link planBindingHints}).
  */
 
 export type AssembledInput =
@@ -73,6 +85,88 @@ export function placeAt(
   return copy;
 }
 
+/** What one binding gives: the value, or why there is none — `reason` is `null` while the step it
+ *  takes from has not ended with a result yet, which says nothing about the binding. */
+type TakenValue =
+  | { readonly kind: 'value'; readonly value: unknown }
+  | {
+      readonly kind: 'none';
+      readonly reason: BindingUnavailableReason | null;
+      readonly why: string;
+    };
+
+type OutputOf = (step: StepRunRow) => ReturnType<typeof readStepAttemptOutput>;
+
+/** The accepted output of a step's current attempt, read once per step however many bindings take
+ *  from it. */
+function outputsRead(client: PoolClient, workspaceId: string): OutputOf {
+  const read = new Map<string, ReturnType<OutputOf>>();
+  return (step) => {
+    const output =
+      read.get(step.id) ?? readStepAttemptOutput(client, workspaceId, step.id, step.attemptCount);
+    read.set(step.id, output);
+    return output;
+  };
+}
+
+async function takeValue(
+  outputOf: OutputOf,
+  binding: StepBinding,
+  steps: readonly StepRunRow[],
+): Promise<TakenValue> {
+  const none = (reason: BindingUnavailableReason | null, why: string): TakenValue => ({
+    kind: 'none',
+    reason,
+    why,
+  });
+  const from = steps.find((step) => step.stepKey === binding.from && step.status !== 'superseded');
+  if (!from || from.status !== 'succeeded') {
+    const skipped = from?.status === 'skipped';
+    return none(
+      skipped ? 'source_skipped' : null,
+      `step ${binding.from} ${skipped ? 'was skipped' : 'has not succeeded'}, so there is no output to take the value from — revise the plan or cancel`,
+    );
+  }
+  const output = await outputOf(from);
+  if (!output.found) {
+    return none(
+      'no_output',
+      `attempt ${from.attemptCount} of step ${binding.from} reported no output — revise the plan or cancel`,
+    );
+  }
+  const selected = selectPath(output.output, binding.path);
+  if (!selected.found) {
+    return none(
+      'nothing_selected',
+      `selects nothing of the output of step ${binding.from}${selected.error ? ` (${selected.error})` : ''} — revise the plan or cancel`,
+    );
+  }
+  // The value where it would sit in the input: under a field named like a secret, the
+  // call-argument rule counts what it would not count bare.
+  const placed = placeAt({}, binding.to.split('.'), selected.value);
+  const suspected = findSuspectedSecrets(placed, { secretFields: true }).count;
+  const refused = "a step's input does not carry credentials; revise the plan or cancel";
+  if (redactedPathsIn(selected.value).length > 0) {
+    return none(
+      'credential_redacted',
+      `the value was redacted as a suspected credential when step ${binding.from} reported it — ${refused}`,
+    );
+  }
+  if (suspected > 0) {
+    return none(
+      'credential_suspected',
+      `the value looks like a credential (${suspected} suspected) — ${refused}`,
+    );
+  }
+  if (takesFromSecretField(output.output, binding.path, selected.value)) {
+    return none(
+      'credential_field',
+      `the value comes from a field named for a credential — ${refused}`,
+    );
+  }
+  return { kind: 'value', value: selected.value };
+}
+
 /**
  * The input attempt of `entry`'s step starts with — see the module comment. `steps` are the run's
  * StepRuns (superseded ones included); the one a binding takes from is the live StepRun of its key.
@@ -86,49 +180,57 @@ export async function assembleStepInput(
   const bindings = entry.bindings ?? [];
   if (bindings.length === 0) return { kind: 'ready', input: entry.input };
   let input: Record<string, unknown> = isRecord(entry.input) ? entry.input : {};
+  const outputOf = outputsRead(client, workspaceId);
   for (const [index, binding] of bindings.entries()) {
-    const where = described(entry, binding, index);
-    const from = steps.find(
-      (step) => step.stepKey === binding.from && step.status !== 'superseded',
-    );
-    if (!from || from.status !== 'succeeded') {
-      return {
-        kind: 'blocked',
-        detail: `${where}: step ${binding.from} ${from?.status === 'skipped' ? 'was skipped' : 'has not succeeded'}, so there is no output to take the value from — revise the plan or cancel`,
-      };
+    const taken = await takeValue(outputOf, binding, steps);
+    if (taken.kind === 'none') {
+      return { kind: 'blocked', detail: `${described(entry, binding, index)}: ${taken.why}` };
     }
-    const output = await readStepAttemptOutput(client, workspaceId, from.id, from.attemptCount);
-    if (!output.found) {
-      return {
-        kind: 'blocked',
-        detail: `${where}: attempt ${from.attemptCount} of step ${binding.from} reported no output — revise the plan or cancel`,
-      };
-    }
-    const selected = selectPath(output.output, binding.path);
-    if (!selected.found) {
-      return {
-        kind: 'blocked',
-        detail: `${where}: selects nothing of the output of step ${binding.from}${selected.error ? ` (${selected.error})` : ''} — revise the plan or cancel`,
-      };
-    }
-    // The value where it would sit in the input: under a field named like a secret, the
-    // call-argument rule counts what it would not count bare.
-    const placed = placeAt({}, binding.to.split('.'), selected.value);
-    const suspected = findSuspectedSecrets(placed, { secretFields: true }).count;
-    const redacted = redactedPathsIn(selected.value).length > 0;
-    const fromSecretField = takesFromSecretField(output.output, binding.path, selected.value);
-    if (suspected > 0 || redacted || fromSecretField) {
-      const why = redacted
-        ? `was redacted as a suspected credential when step ${binding.from} reported it`
-        : suspected > 0
-          ? `looks like a credential (${suspected} suspected)`
-          : 'comes from a field named for a credential';
-      return {
-        kind: 'blocked',
-        detail: `${where}: the value ${why} — a step's input does not carry credentials; revise the plan or cancel`,
-      };
-    }
-    input = placeAt(input, binding.to.split('.'), selected.value);
+    input = placeAt(input, binding.to.split('.'), taken.value);
   }
   return { kind: 'ready', input };
+}
+
+/**
+ * Legacy 1216: the steps of `checked` whose next attempt {@link assembleStepInput} would stop, one
+ * hint each, naming every binding without a value and why — never the value. The pause itself says
+ * so in the audit log alone, and nothing among the steps shows it: the step stays `ready` and none
+ * has failed. Worked out on every read, by the check the attempt itself makes, so a revision that
+ * takes the binding out clears it. `steps`: the StepRuns the run keeps under the revision read —
+ * a binding whose earlier step is not among them, or has not ended yet, is not judged.
+ */
+export async function planBindingHints(
+  client: PoolClient,
+  workspaceId: string,
+  checked: readonly WorkerPlanStep[],
+  steps: readonly StepRunRow[],
+): Promise<readonly PlanHint[]> {
+  const hints: PlanHint[] = [];
+  const outputOf = outputsRead(client, workspaceId);
+  for (const entry of checked) {
+    const unavailable: UnavailableBinding[] = [];
+    const details: string[] = [];
+    for (const [index, binding] of (entry.bindings ?? []).entries()) {
+      const taken = await takeValue(outputOf, binding, steps);
+      if (taken.kind === 'value' || taken.reason === null) continue;
+      const { to, from, path } = binding;
+      unavailable.push({
+        reason: taken.reason,
+        to: shownFreeText(to),
+        from,
+        path: shownFreeText(path),
+      });
+      details.push(`${described(entry, binding, index)}: ${taken.why}`);
+    }
+    if (unavailable.length === 0) continue;
+    hints.push({
+      code: 'step_binding_unavailable',
+      message: shownFreeText(
+        `${details.join('. ')} — the step does not start, and resuming the goal pauses it there again`,
+      ),
+      stepKey: entry.key,
+      unavailableBindings: unavailable,
+    });
+  }
+  return hints;
 }

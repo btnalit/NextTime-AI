@@ -36,6 +36,7 @@ import type {
   StepRunFailureCategory,
   StepRunWaitingReason,
   StepRunWire,
+  UnavailableBinding,
   UnresolvedGoalActionWire,
   WorkerPlanStep,
   WorkerSpec,
@@ -866,7 +867,44 @@ interface PlanHintArgs {
    *  many there are. */
   readonly inputPlaces: readonly (readonly [string, string])[];
   readonly inputProblemCount: number;
+  /** Legacy 1216: the values a `step_binding_unavailable` step cannot take, and why. */
+  readonly unavailableBindings: readonly UnavailableBinding[];
 }
+
+/** Legacy 1216: the reasons a value is held back by the credential review — it was found, and is
+ *  not handed on; for the others there is no value. */
+const CREDENTIAL_REASONS: ReadonlySet<UnavailableBinding['reason']> = new Set([
+  'credential_redacted',
+  'credential_suspected',
+  'credential_field',
+]);
+
+/** Legacy 1216: whether the credential review holds back any value of a `step_binding_unavailable`
+ *  hint. */
+function holdsCredential(hint: Pick<PlanHint, 'unavailableBindings'>): boolean {
+  return (hint.unavailableBindings ?? []).some(({ reason }) => CREDENTIAL_REASONS.has(reason));
+}
+
+/** Why one value cannot be taken, after 「步骤 x 输出的 y」 — never what the value is. */
+const BINDING_UNAVAILABLE: Readonly<
+  Record<UnavailableBinding['reason'], readonly [string, string]>
+> = {
+  source_skipped: ['那一步被跳过了，没有输出', 'that step was skipped and has no output'],
+  no_output: ['那一步没有交回输出', 'that step handed back no output'],
+  nothing_selected: ['输出里没有这一项', 'its output has nothing there'],
+  credential_redacted: [
+    '里面有疑似密钥的内容，交回时已经遮住',
+    'it holds a suspected credential, masked when that step reported it',
+  ],
+  credential_suspected: ['取到的内容疑似密钥', 'what is there looks like a credential'],
+  credential_field: [
+    '取到的内容来自名字像密钥的字段',
+    'what is there comes from a field named for a credential',
+  ],
+};
+
+/** The values listed in a `step_binding_unavailable` hint, at most. */
+const UNAVAILABLE_BINDINGS_SHOWN = 3;
 
 /** S11 GO8a: how the plan changes when what a step's WorkerSpec names cannot be used — a proposal
  *  is turned down for another; a revision is revised again under 「修订计划…」, where — S11 GO15b —
@@ -1036,6 +1074,34 @@ const PLAN_HINT: Readonly<
       `Step “${step}”: its input does not match its Worker’s input contract (${inputProblemCount} ${inputProblemCount === 1 ? 'place' : 'places'}: ${en}${more ? ', and more' : ''}) — the Worker may not do what the step asks. This is only a note; the step starts as planned. ${context === 'proposal' ? 'Turn the plan down so the assistant fixes the input or picks another Worker.' : 'Under “Revise plan…”, fix the input to the contract or pick another Worker.'}`,
     ];
   },
+  // Legacy 1216: what an earlier step handed back cannot go into this step's input. That output does
+  // not change and the editor keeps a step's bindings as they are, so the ways on are to replace the
+  // step or to end the goal.
+  step_binding_unavailable: ({ step, unavailableBindings, consequence }) => {
+    const shown = unavailableBindings.slice(0, UNAVAILABLE_BINDINGS_SHOWN);
+    const rest = unavailableBindings.length - shown.length;
+    const zh = shown.map(
+      ({ from, path, reason }) =>
+        `步骤「${from}」输出的「${path}」（${BINDING_UNAVAILABLE[reason][0]}）`,
+    );
+    const en = shown.map(
+      ({ from, path, reason }) =>
+        `“${path}” of step “${from}”’s output (${BINDING_UNAVAILABLE[reason][1]})`,
+    );
+    const credential = holdsCredential({ unavailableBindings: [...unavailableBindings] });
+    const sources = [
+      ...new Set(
+        unavailableBindings
+          .filter(({ reason }) => CREDENTIAL_REASONS.has(reason))
+          .map(({ from }) => from),
+      ),
+    ];
+    const [sourcesZh, sourcesEn] = namesIn(sources);
+    return [
+      `步骤「${step}」的输入取不到${zh.join('、')}${rest > 0 ? `，另有 ${rest} 项` : ''}：${credential ? '平台不把疑似密钥的内容交给下一步，' : ''}${consequence[0]}只按「继续」还会停在同一处。可以结束这个目标，在对话里让助手重新提一个${credential ? `，说明步骤${sourcesZh}交回的结果里不要带密钥` : ''}；也可以在「修订计划…」里移除这一步，换一个不取${unavailableBindings.length > 1 ? '这些内容' : '这项内容'}的新步骤。`,
+      `Step “${step}” cannot take into its input ${en.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}${credential ? '; the platform hands no suspected credential on' : ''} — ${consequence[1]} Resuming alone pauses it there again. End this goal and ask the assistant in a chat for a new one${credential ? `, with no credential in what step ${sourcesEn} hands back` : ''}; or remove the step under “Revise plan…” and add one that does not take ${unavailableBindings.length > 1 ? 'these values' : 'this value'}.`,
+    ];
+  },
 };
 
 /** S11 GO13: an input problem's place below the step's input, as the hint names it — a field by
@@ -1121,6 +1187,7 @@ export function planHintText(
     trial: hint.trial !== undefined,
     inputPlaces: inputPlacesOf(hint.inputProblems ?? []),
     inputProblemCount: hint.inputProblemCount ?? hint.inputProblems?.length ?? 0,
+    unavailableBindings: hint.unavailableBindings ?? [],
   });
   return t(zh, en);
 }
@@ -1230,6 +1297,10 @@ export function stepHintChipLabel(hint: PlanHint, t: Translate): string | null {
       return t('未用输出约定', 'Output contract unused');
     case 'step_input_mismatch':
       return t('输入与约定不符', 'Input off contract');
+    case 'step_binding_unavailable':
+      return holdsCredential(hint)
+        ? t('输入里有疑似密钥', 'Suspected credential in input')
+        : t('取不到输入', 'Input not available');
     default:
       return null;
   }
@@ -2537,7 +2608,18 @@ const ADMISSION_PAUSE_HINTS: ReadonlySet<PlanHint['code']> = new Set([
   'step_definition_excluded',
   'step_worker_unavailable',
   'step_skill_version_unavailable',
+  'step_binding_unavailable',
 ]);
+
+/** Legacy 1216: the step a resumed run would pause at again because a value it takes from an earlier
+ *  step cannot go into its input — the run paused for a person, no step failed. `null` otherwise. */
+export function bindingPauseStep(
+  goal: Partial<Pick<GoalDetailWire, 'status' | 'pauseReason' | 'steps' | 'planRevision'>>,
+): string | null {
+  if (goal.status !== 'paused' || goal.pauseReason !== 'needs_decision') return null;
+  if (goal.steps?.some((step) => step.status === 'failed')) return null;
+  return stepKeysOf(pauseHints(goal, new Set(['step_binding_unavailable'])))[0] ?? null;
+}
 
 /** Why a step did not go on, as a pause note lists several reasons of one step (UX on #853 P3-2):
  *  the step's chip (zh) and a clause (en). */
@@ -2551,6 +2633,10 @@ const ADMISSION_REASON: Readonly<Partial<Record<PlanHint['code'], readonly [stri
   step_skill_version_unavailable: [
     '上次用的 Skill 版本不可用',
     'a Skill version its last attempt used is gone',
+  ],
+  step_binding_unavailable: [
+    '取不到要用的输入',
+    'a value it takes from an earlier step cannot be had',
   ],
 };
 
@@ -2673,8 +2759,8 @@ export function stepFilesPauseStep(
  * step skipped or not succeeded left no files, which the steps say; once every source succeeded,
  * what the platform found (the files gone, or not this goal's) is only in the audit log, and the
  * next move is the same either way: revise the plan to run that step again, or end the goal. A step
- * that also takes values from earlier steps (`bindings`) may have stopped on those instead, and the
- * text says so. `null` when no such step is ready.
+ * that stopped on a value it takes from an earlier step (`bindings`) has a hint of its own, said
+ * before this (legacy 1216). `null` when no such step is ready.
  */
 function stepFilesPauseText(
   goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
@@ -2716,15 +2802,10 @@ function stepFilesPauseText(
       );
     }
     const [zh, en] = namesIn(filesFrom);
-    return entry.bindings && entry.bindings.length > 0
-      ? t(
-          `需要人决定：步骤「${step}」开始不了：它从前面步骤取的值，或步骤${zh}留下的文件，现在拿不到。修订计划：加一步重新生成，让「${step}」改从那一步取值、读那一步的文件；或者结束目标。`,
-          `A person must decide: step “${step}” cannot start: the values it takes from earlier steps, or the files left by ${by(filesFrom, en)}, cannot be had now. Revise the plan: add a step that makes them again and have “${step}” take its values and read its files from that one; or end the goal.`,
-        )
-      : t(
-          `需要人决定：步骤「${step}」要读步骤${zh}留下的文件，平台现在交不出去（文件不在了，或不能确认属于这个目标）。${way}`,
-          `A person must decide: step “${step}” reads the files left by ${by(filesFrom, en)}, and the platform cannot hand them on now (they are gone, or not known to be this goal’s). ${way}`,
-        );
+    return t(
+      `需要人决定：步骤「${step}」要读步骤${zh}留下的文件，平台现在交不出去（文件不在了，或不能确认属于这个目标）。${way}`,
+      `A person must decide: step “${step}” reads the files left by ${by(filesFrom, en)}, and the platform cannot hand them on now (they are gone, or not known to be this goal’s). ${way}`,
+    );
   }
   return null;
 }
@@ -2819,6 +2900,19 @@ function admissionPauseText(
         `需要人决定：步骤「${step}」给 Worker 设定的模型「${hint.model ?? ''}」不在这个工作区允许的模型里，这一步${held.zh}。见下面「步骤」里的说明。`,
         `A person must decide: step “${step}” sets its Worker’s model to “${hint.model ?? ''}”, which this workspace does not allow, so the step ${heldEn}. See the note under Steps.`,
       );
+    case 'step_binding_unavailable': {
+      const sources = [...new Set((hint.unavailableBindings ?? []).map(({ from }) => from))];
+      const [sourcesZh, sourcesEn] = namesIn(sources);
+      return holdsCredential(hint)
+        ? t(
+            `需要人决定：步骤「${step}」${held.zh}。它要取步骤${sourcesZh}交回的结果，里面有疑似密钥的内容，平台不把这样的内容交给下一步。只按「继续」还会停在这里；可以怎么做，见下面「步骤」里的说明。`,
+            `A person must decide: step “${step}” ${heldEn}. It takes what step ${sourcesEn} handed back, which holds a suspected credential, and the platform hands none on. Resuming alone pauses it here again; see the note under Steps for what you can do.`,
+          )
+        : t(
+            `需要人决定：步骤「${step}」${held.zh}。它要取步骤${sourcesZh}交回的结果，但要的内容取不到。只按「继续」还会停在这里；可以怎么做，见下面「步骤」里的说明。`,
+            `A person must decide: step “${step}” ${heldEn}. It takes what step ${sourcesEn} handed back, and what it needs is not there. Resuming alone pauses it here again; see the note under Steps for what you can do.`,
+          );
+    }
     default:
       return t(
         `需要人决定：${whoZh}的智能体设置排除了步骤「${step}」的 Worker，这一步${held.zh}。见下面「步骤」里的说明。`,

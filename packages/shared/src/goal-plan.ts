@@ -602,6 +602,11 @@ export type StepTrialDraftInfo = z.infer<typeof StepTrialDraftInfoSchema>;
  *       - `step_input_mismatch` — a step with no `bindings` whose `input` does not match the
  *         Worker's `inputSchema`; `inputProblems` names the places (`input.…`, never the values).
  *     Read from the step's pinned WorkerDefinition version, which does not change.
+ *   - legacy 1216, `step_binding_unavailable` (the kernel's `planBindingHints`) — a value the step
+ *     takes from an earlier step's output (`bindings`) cannot be put in its input, now that the
+ *     earlier step has ended: `unavailableBindings` names each such binding and why, never the
+ *     value. Refused until the plan is revised: that output does not change, so resuming alone
+ *     pauses there again. Only on a run whose earlier step has ended, so never on a proposed one.
  *   Where they appear: every hint but `requester_confirm_only`, `review_only`,
  *   `review_and_confirm` and `review_input_unseen` is on the proposal of a run still proposed and — S11 GO8a — on the current revision of a paused run, for
  *   its steps that have not started an attempt, so a pause can say which step would not start and
@@ -625,9 +630,36 @@ export const PLAN_HINT_CODE_VALUES = [
   'step_skill_version_unavailable',
   'step_output_contract_unused',
   'step_input_mismatch',
+  'step_binding_unavailable',
 ] as const;
 export type PlanHintCode = (typeof PLAN_HINT_CODE_VALUES)[number];
 export const PlanHintCodeSchema = z.enum(PLAN_HINT_CODE_VALUES);
+
+/** Legacy 1216: why a step's binding has no value to put in its input. The last three are the
+ *  credential review's: the value was redacted as a suspected credential when the earlier step
+ *  reported it, looks like one where it would sit in the input, or comes from a field named for
+ *  one. */
+export const BINDING_UNAVAILABLE_REASON_VALUES = [
+  'source_skipped',
+  'no_output',
+  'nothing_selected',
+  'credential_redacted',
+  'credential_suspected',
+  'credential_field',
+] as const;
+export type BindingUnavailableReason = (typeof BINDING_UNAVAILABLE_REASON_VALUES)[number];
+
+/** A step's binding as the plan has it, and why there is no value for it — never the value. `to`
+ *  and `path` are text, not held to a plan's pattern: a read masks them as it does the plan's. */
+export const UnavailableBindingSchema = z
+  .object({
+    reason: z.enum(BINDING_UNAVAILABLE_REASON_VALUES),
+    to: z.string(),
+    from: StepKeySchema,
+    path: z.string(),
+  })
+  .strict();
+export type UnavailableBinding = z.infer<typeof UnavailableBindingSchema>;
 
 export const PlanHintSchema = z
   .object({
@@ -654,6 +686,8 @@ export const PlanHintSchema = z
     /** S11 GO13: with `inputProblems`, how many places there are in all — exact when more than the
      *  {@link MAX_OUTPUT_PROBLEMS} listed. */
     inputProblemCount: z.number().int().positive().optional(),
+    /** Legacy 1216: on `step_binding_unavailable`, each binding of the step without a value. */
+    unavailableBindings: z.array(UnavailableBindingSchema).min(1).max(MAX_STEP_BINDINGS).optional(),
     /** S11 GO8b: on `step_skill_draft`, what one trial of the step would run and a person approves
      *  — the step's WorkerSpec digest and the draft versions it would mount. */
     trial: z
@@ -704,6 +738,7 @@ export const PLAN_HINT_ADMISSION = {
   step_skill_version_unavailable: 'refused',
   step_output_contract_unused: 'note',
   step_input_mismatch: 'note',
+  step_binding_unavailable: 'refused',
 } as const satisfies Record<PlanHintCode, PlanHintAdmission>;
 
 /** S11 GO15a: what a read of a revision found about one step's start, from its hints — `run` when
