@@ -1548,7 +1548,13 @@ describe('PlatformModelsPage', () => {
     const proxy = scriptedProxy({
       'GET /providers': () => ({
         status: 200,
-        body: listWire([provider()], { storeWritable: false, modelsJsonError: 'EACCES' }),
+        body: listWire(
+          [
+            provider(),
+            provider({ id: 'acme', displayName: 'Acme', source: 'store', enabled: false }),
+          ],
+          { storeWritable: false, modelsJsonError: 'EACCES' },
+        ),
       }),
     });
     renderPage(http, proxy.fetchImpl);
@@ -1558,11 +1564,17 @@ describe('PlatformModelsPage', () => {
     );
     expect(screen.getByTestId('providers-models-json-error').textContent).toContain('EACCES');
     expect((screen.getByTestId('provider-create') as HTMLButtonElement).disabled).toBe(true);
-    const menu = openRowMenu(table, 'provider-actions');
-    for (const id of ['provider-edit', 'provider-disable']) {
-      const item = within(menu).getByTestId(id);
-      expect(item.getAttribute('aria-disabled')).toBe('true');
-      expect(item.textContent).toContain('不可写');
+    for (const [row, writes] of [
+      ['provider-row-openai', ['provider-edit', 'provider-disable']],
+      ['provider-row-acme', ['provider-edit', 'provider-enable', 'provider-delete']],
+    ] as const) {
+      const menu = openRowMenu(within(table).getByTestId(row), 'provider-actions');
+      for (const id of writes) {
+        const item = within(menu).getByTestId(id);
+        expect(item.getAttribute('aria-disabled')).toBe('true');
+        expect(item.textContent).toContain('不可写');
+      }
+      fireEvent.keyDown(menu, { key: 'Escape' });
     }
   });
 

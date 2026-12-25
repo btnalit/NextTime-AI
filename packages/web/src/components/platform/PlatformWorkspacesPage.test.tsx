@@ -514,6 +514,21 @@ describe('PlatformWorkspacesPage', () => {
     expect(onOpenWorkspaceConfig).toHaveBeenCalledWith('ws-1');
   });
 
+  it('the default workspace offers no purge, even when the kernel calls it purgeable', async () => {
+    renderPage(
+      scriptedHttp(
+        baseHandlers([
+          workspace({ purgeable: true }),
+          workspace({ id: 'ws-2', name: 'Beta', isDefault: false, purgeable: true }),
+        ]),
+      ),
+    );
+    const row = await screen.findByTestId('workspace-row-ws-1');
+    expect(within(row).queryByTestId('workspace-actions')).toBeNull();
+    const other = screen.getByTestId('workspace-row-ws-2');
+    expect(within(other).getByTestId('workspace-actions')).toBeTruthy();
+  });
+
   it('A1: the filter controls re-query list_workspaces; residue-only reads everything and narrows client-side', async () => {
     const now = Date.now();
     const live = workspace({ id: 'ws-1', name: 'Acme', isDefault: false });
