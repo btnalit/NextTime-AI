@@ -138,7 +138,12 @@
             { "file": "scripts/lib/accept-s2-admin-agent-pack.sh" }
           ]
         },
-        "real": { "covered": [{ "file": "scripts/lib/accept-s2-real-admin-agent.sh", "has": "real_admin_tickets_step" }] },
+        "real": {
+          "covered": [
+            { "file": "scripts/lib/accept-s2-real-admin-agent.sh", "has": "real_admin_tickets_step" },
+            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_admin_goal_run" }
+          ]
+        },
         "host": { "manual": "维护者打开开关后自己用（2026-12-23 用过一次）" }
       }
     },
