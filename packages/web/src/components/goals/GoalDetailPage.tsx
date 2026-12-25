@@ -45,6 +45,7 @@ import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { ActionChip } from './ActionChip.js';
 import { GoalAcceptanceSection } from './GoalAcceptanceSection.js';
+import { GoalDeliverableSection } from './GoalDeliverableSection.js';
 import {
   type GoalMark,
   type GoalOperationOutcome,
@@ -71,7 +72,8 @@ export interface GoalDetailPageProps {
  * components/goals/GoalDetailPage (S11 GO6, read-only part): one goal (`get_goal`) on its own page
  * — what it is doing or waiting on, who asked for it, what it spent of its budget, its steps,
  * its acceptance, the actions still waiting for a person (`list_goal_unresolved_actions`), what a
- * cancel left behind, and its plan revisions — and what the reader may do to it now
+ * cancel left behind, and its plan revisions, headed by the text it hands its requester when its
+ * plan names one (`GoalDeliverableSection`) — and what the reader may do to it now
  * (`GoalOperationsBar`, GO5b; for a proposal, the confirm card: the plan, checks and budget below
  * with 确认并开始 / 驳回) and about each action to check (`GoalReconcileControls`), and — S11
  * GO9a — what the goal planner is doing and the revision it proposed (`GoalPlannerSection`). Revising the
@@ -362,6 +364,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
           overview, next to the page's other decisions; with nothing to act on, below it. */}
       {plannerFirst ? planner : null}
 
+      <GoalDeliverableSection goal={goal} />
       <DashboardCard title={t('概览', 'Overview')} data-testid="goal-overview">
         <KeyValue items={overviewItems(goal, http, t)} />
       </DashboardCard>

@@ -1,5 +1,6 @@
 import type { GoalDetailWire, GoalOutcome, GoalRunStatus } from '@nexttime/shared';
 import { excerpt, formatTime } from '../../lib/format.js';
+import { deliverableName } from '../../lib/goal-deliverable.js';
 import { goalBudgetRows, goalMilestoneText } from '../../lib/goals.js';
 import { useT } from '../../lib/i18n.js';
 import type { LatestGoalStatus } from '../../lib/system-status.js';
@@ -146,6 +147,7 @@ function GoalProposalSummary({ goal }: { readonly goal: GoalDetailWire }) {
   const t = useT();
   const steps = goal.planRevision.plan.steps.length;
   const checks = goal.planRevision.plan.acceptance?.length ?? 0;
+  const deliverable = goal.planRevision.plan.deliverable;
   const limits = goalBudgetRows(goal, t)
     .map((row) => `${row.label} ≤ ${row.maxText}`)
     .join(t('，', ', '));
@@ -157,6 +159,15 @@ function GoalProposalSummary({ goal }: { readonly goal: GoalDetailWire }) {
         ? t('没有验收检查', 'no acceptance check')
         : t(`${checks} 条验收检查`, checks === 1 ? '1 check' : `${checks} checks`)}
       {' · '}
+      {deliverable ? (
+        <>
+          {t(
+            `交付物：${deliverableName(deliverable, t)}`,
+            `deliverable: ${deliverableName(deliverable, t)}`,
+          )}
+          {' · '}
+        </>
+      ) : null}
       {t(`预算：${limits}`, `Budget: ${limits}`)}
     </p>
   );

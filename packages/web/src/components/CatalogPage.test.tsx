@@ -3093,6 +3093,9 @@ describe('CatalogPage', () => {
     expect(problems.getAttribute('role')).toBe('alert');
     await waitFor(() => expect(document.activeElement).toBe(problems));
     expect(problems.textContent).toMatch(/生成不了目标的计划，所以没有发布/);
+    // The way out is one this page has: this family has no version in use to edit.
+    expect(problems.textContent).toMatch(/请「另存为新的流程」/);
+    expect(within(detail).getByTestId('catalog-save-as-new')).toBeTruthy();
     expect(
       within(problems)
         .getAllByRole('listitem')

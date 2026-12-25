@@ -14,6 +14,7 @@ import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { workerContractOf } from '../../lib/catalog.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { deliverableChange } from '../../lib/goal-deliverable.js';
 import {
   type CheckDraft,
   DEFAULT_ATTEMPTS,
@@ -81,6 +82,7 @@ import { Select } from '../kit/select.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { Textarea } from '../kit/textarea.js';
 import { ActionChip } from './ActionChip.js';
+import { DeliverableField } from './DeliverableField.js';
 import {
   type GoalOperationOutcome,
   goalOperationErrors,
@@ -224,7 +226,12 @@ export function GoalPlanEditor({
     setRefused((current) => {
       const left = new Map(
         [...current].filter(
-          ([key]) => key !== 'plan' && key !== scope && !key.startsWith(`${scope}:`),
+          // The plan as a whole, and which text of it is the deliverable, hang on any of its parts.
+          ([key]) =>
+            key !== 'plan' &&
+            key !== 'deliverable' &&
+            key !== scope &&
+            !key.startsWith(`${scope}:`),
         ),
       );
       return left.size === current.size ? current : left;
@@ -269,6 +276,7 @@ export function GoalPlanEditor({
     diff.removed.length === 0 &&
     diff.changed.length === 0 &&
     !diff.acceptanceChanged &&
+    !diff.deliverableChanged &&
     budget === null;
   const blocking = problems.size + refused.size;
   const edited = !unchanged || draft.reason.trim() !== '';
@@ -462,6 +470,17 @@ export function GoalPlanEditor({
             }
           />
         ) : null}
+
+        <DeliverableField
+          draft={draft}
+          error={errorOf('deliverable')}
+          onChange={(deliverable) =>
+            change('deliverable', ({ deliverable: _was, ...current }) => ({
+              ...current,
+              ...(deliverable ? { deliverable } : {}),
+            }))
+          }
+        />
 
         <section className="stack-s" aria-label={t('验收', 'Acceptance')} ref={checksRef}>
           <span className="section-title">{t('验收检查', 'Acceptance checks')}</span>
@@ -807,6 +826,8 @@ function impactLines(
     );
   }
   if (diff.acceptanceChanged) lines.push(t('验收检查有改动', 'The acceptance checks change'));
+  const deliverable = deliverableChange(goal.planRevision.plan, plan, t);
+  if (deliverable !== null) lines.push(deliverable);
   // S11 GO13 (UX on #880): what the revision does with its Workers' contracts, and the two hints
   // the revised plan will carry — said here, before it is sent.
   // Legacy 571: only the steps still to start — a kept step that ended never starts again.
@@ -1763,6 +1784,7 @@ function draftEdited(draft: PlanDraft, goal: GoalDetailWire): boolean {
     diff.removed.length > 0 ||
     diff.changed.length > 0 ||
     diff.acceptanceChanged ||
+    diff.deliverableChanged ||
     budgetOf(draft, goal.budget) !== null
   );
 }

@@ -1892,10 +1892,12 @@ export interface PlanDiff {
   readonly removed: readonly string[];
   readonly changed: readonly string[];
   readonly acceptanceChanged: boolean;
+  /** A3: the plan names another deliverable, or one where it named none, or none any more. */
+  readonly deliverableChanged: boolean;
 }
 
 /** What a revision changed against the one it was based on: steps added, removed or redefined
- *  (by key), and whether the goal's acceptance checks changed. */
+ *  (by key), and whether the goal's acceptance checks or its deliverable changed. */
 export function planDiff(before: GoalPlan, after: GoalPlan): PlanDiff {
   const beforeSteps = new Map(before.steps.map((step) => [step.key, stableJson(step)]));
   const afterSteps = new Map(after.steps.map((step) => [step.key, stableJson(step)]));
@@ -1909,6 +1911,8 @@ export function planDiff(before: GoalPlan, after: GoalPlan): PlanDiff {
     removed,
     changed,
     acceptanceChanged: stableJson(before.acceptance ?? []) !== stableJson(after.acceptance ?? []),
+    deliverableChanged:
+      stableJson(before.deliverable ?? null) !== stableJson(after.deliverable ?? null),
   };
 }
 

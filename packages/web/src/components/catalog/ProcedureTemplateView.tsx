@@ -1,4 +1,9 @@
-import type { ProcedureBinding, ProcedureStep, StepAcceptanceCheck } from '@nexttime/shared';
+import {
+  type ProcedureBinding,
+  type ProcedureStep,
+  type StepAcceptanceCheck,
+  visibleText,
+} from '@nexttime/shared';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { actionKindTagText, prettyJsonVisible } from '../../lib/format.js';
 import { factCheckObjectIds, planCheckSentence } from '../../lib/goals.js';
@@ -228,6 +233,14 @@ function StepBody({
           })}
           {step.maxAttempts !== undefined ? (
             <li>{t(`最多尝试 ${step.maxAttempts} 次`, `At most ${step.maxAttempts} attempts`)}</li>
+          ) : null}
+          {step.deliverable !== undefined ? (
+            <li data-testid="procedure-template-deliverable">
+              {t(
+                `它输出里的 ${visibleText(step.deliverable.field)} 是目标的交付物`,
+                `${visibleText(step.deliverable.field)} of its output is the goal’s deliverable`,
+              )}
+            </li>
           ) : null}
         </ul>
       ) : null}

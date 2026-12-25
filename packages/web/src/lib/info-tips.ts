@@ -62,6 +62,11 @@ export const INFO_TIPS = {
     zh: 'Token、步骤尝试或用时任一项用完，目标就自动暂停。',
     en: 'When the tokens, step attempts or time run out, the goal pauses by itself.',
   },
+  goalDeliverable: {
+    topic: { zh: '交付物', en: 'Deliverable' },
+    zh: '计划里写明的、目标最后交给你读的那份结果。有了它不等于目标达成，达成要看验收。',
+    en: 'The result the plan says this goal hands you to read. Having it does not mean the goal is achieved; acceptance decides that.',
+  },
   goalAcceptance: {
     topic: { zh: '验收', en: 'Acceptance' },
     zh: '每项验收检查都通过，目标才算达成；有的检查要发起人亲自确认。',

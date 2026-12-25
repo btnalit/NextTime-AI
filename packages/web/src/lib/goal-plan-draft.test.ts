@@ -62,6 +62,7 @@ describe('lib/goal-plan-draft', () => {
       removed: [],
       changed: [],
       acceptanceChanged: false,
+      deliverableChanged: false,
     });
     expect(budgetOf(draft, detail.budget)).toBeNull();
     expect(draftProblems(draft, detail, zh).size).toBe(0);
@@ -245,6 +246,14 @@ describe('lib/goal-plan-draft', () => {
       field: 'text',
     });
     expect(planOf(withStep(draft, 'report', { removed: true }))).not.toHaveProperty('deliverable');
+    // The kernel's word on it lands on its own field, though it names a step.
+    expect(
+      fieldOfProblem(
+        'deliverable: step "report" declares no outputSchema — the deliverable',
+        draft,
+      ),
+    ).toBe('deliverable');
+    expect(fieldOfRefusal('plan.deliverable.field', draft)).toBe('deliverable');
     // A plan that names none is sent without one.
     expect(planOf(draftFromDetail(paused()))).not.toHaveProperty('deliverable');
   });

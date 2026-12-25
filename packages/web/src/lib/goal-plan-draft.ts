@@ -29,6 +29,7 @@ import {
 } from '@nexttime/shared';
 import { workerContractOf } from './catalog.js';
 import { createUidCounter } from './client-uids.js';
+import { deliverableFields } from './goal-deliverable.js';
 import { goalBudgetRows, planDiff, skillRefShown } from './goals.js';
 import type { SkillRow } from './governance.js';
 import type { Translate } from './i18n.js';
@@ -84,6 +85,7 @@ export type FieldKey =
   | `check:${string}:criterion:${string}`
   | `check:${string}`
   | `budget:${keyof GoalBudget}`
+  | 'deliverable'
   | 'reason'
   | 'plan';
 
@@ -260,8 +262,8 @@ export interface BudgetDraft {
 export interface PlanDraft {
   readonly steps: readonly StepDraft[];
   readonly acceptance: readonly CheckDraft[];
-  /** A3: the plan's deliverable as read — the step by its `uid`, so it follows a new key. Not edited
-   *  here; it goes with its step when that one is removed. Absent: the plan names none. */
+  /** A3: the plan's deliverable — the step by its `uid`, so it follows a new key. It goes with its
+   *  step when that one is removed. Absent: the plan names none. */
   readonly deliverable?: { readonly uid: string; readonly field: string };
   readonly budget: BudgetDraft;
   readonly reason: string;
@@ -637,6 +639,11 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((item) => b.includes(item));
 }
 
+/** The output contract a step of the draft would have: the one this revision adopts, else its own. */
+export function draftOutputSchema(step: StepDraft): OutputSchema | undefined {
+  return step.adoptedOutputSchema ?? step.original?.outputSchema;
+}
+
 /** The plan the draft stands for — `null` while an input is not JSON or a WorkerSpec's token cap
  *  is not a whole number (`draftProblems` says where). */
 export function planOf(draft: PlanDraft): ProposedGoalPlan | null {
@@ -788,6 +795,20 @@ export function draftProblems(
   for (const step of kept) keys.set(step.key, (keys.get(step.key) ?? 0) + 1);
   if (kept.length === 0) {
     problems.set('plan', t('计划至少要有一个步骤。', 'A plan needs at least one step.'));
+  }
+  const delivers = kept.find((step) => step.uid === draft.deliverable?.uid);
+  if (
+    draft.deliverable &&
+    delivers &&
+    !deliverableFields(draftOutputSchema(delivers)).includes(draft.deliverable.field)
+  ) {
+    problems.set(
+      'deliverable',
+      t(
+        '这个步骤的输出约定里没有这个必填的文本字段了，换一个，或选「不声明」。',
+        'This step’s output contract no longer declares that required text field: pick another, or None.',
+      ),
+    );
   }
   const runs = liveRuns(detail);
   for (const step of kept) {
@@ -1277,6 +1298,7 @@ export function fieldOfRefusal(field: string, draft: PlanDraft): FieldKey {
     if (spec !== null) return `step:${sent.uid}:spec.${spec}`;
     return `step:${sent.uid}`;
   }
+  if (/^(?:plan\.)?deliverable\b/.test(field)) return 'deliverable';
   const check = /^(?:plan\.)?acceptance(?:\.|\[)(\d+)\]?(?:\.(.*))?$/.exec(field);
   if (check) {
     const sent = draft.acceptance.filter((item) => !item.removed)[Number(check[1])];
@@ -1338,6 +1360,8 @@ export function fieldOfProblem(problem: string, draft: PlanDraft): FieldKey {
     const found = sent.find((item) => item.key === check[2]) ?? sent[Number(check[1])];
     return found ? reviewProblemField(found, problem.slice(check[0].length)) : 'plan';
   }
+  // A3: `deliverable: …` names a step too, but is about which text is the goal's deliverable.
+  if (problem.startsWith('deliverable: ')) return 'deliverable';
   const named = /step "([^"]+)"/.exec(problem);
   if (named) {
     const step = draft.steps.find((item) => !item.removed && item.key === named[1]);
