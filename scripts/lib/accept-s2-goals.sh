@@ -1017,6 +1017,21 @@ goal_step_task() {
   psql_ws "select t.id from tasks t join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$1' and s.step_key = '$2' and t.step_attempt = $3"
 }
 
+# goal_step_attempts <goalRunId> <stepKey>: how many attempts of the step started. The last is the
+# accepted one of a step that succeeded: the platform tries a step again when its container failed
+# to start (legacy 1222).
+goal_step_attempts() {
+  psql_ws "select attempt_count from step_runs where workspace_id = '$WORKSPACE_ID' and goal_run_id = '$1' and step_key = '$2' and superseded_in_revision is null"
+}
+
+# goal_step_retried <goalRunId>: one line for each attempt a later one replaced — the step, the
+# attempt, its Task's failure reason, and what worker-supervisor said when its container did not
+# start (the audit record's reason and message, on one line, cut short). Nothing when every step's
+# first attempt was its last.
+goal_step_retried() {
+  psql_ws "select s.step_key || ' attempt ' || t.step_attempt || ': ' || coalesce(t.failure_reason, t.status) || coalesce(' — ' || (select string_agg(coalesce(r.payload->>'reason', '?') || ': ' || left(regexp_replace(coalesce(r.payload->>'message', ''), '\\s+', ' ', 'g'), 300), '; ' order by r.created_at) from audit_records r join worker_runs w on w.workspace_id = r.workspace_id and w.id = r.resource_id where r.workspace_id = t.workspace_id and w.task_id = t.id and r.action = 'worker_run.spawn_failed'), '') from tasks t join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$1' and t.step_attempt < s.attempt_count and s.superseded_in_revision is null order by s.step_key, t.step_attempt"
+}
+
 # goal_task_status <taskId>: the Task's status.
 goal_task_status() {
   psql_ws "select status from tasks where workspace_id = '$WORKSPACE_ID' and id = '$1'"
@@ -1544,9 +1559,21 @@ goal_s14_handoff() {
   goal_wait "$S14_GOAL_ID" 360 "$GOAL_END_EXPR" 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' \
     || goal_fail "s14-handoff" "$S14_GOAL_ID" "goal $S14_GOAL_ID did not settle within 360s (last '$GOAL_WAIT_VALUE')"
   [ "$GOAL_WAIT_VALUE" = "completed,achieved,verified_by_check," ] || goal_fail "s14-handoff" "$S14_GOAL_ID" "goal $S14_GOAL_ID ended '$GOAL_WAIT_VALUE', expected completed,achieved,verified_by_check"
-  task_a=$(goal_step_task "$S14_GOAL_ID" a 1)
-  task_b=$(goal_step_task "$S14_GOAL_ID" b 1)
-  [ -n "$task_a" ] && [ -n "$task_b" ] || goal_fail "s14-handoff" "$S14_GOAL_ID" "no Task for the first attempt of a ('$task_a') or b ('$task_b')"
+  tries_a=$(goal_step_attempts "$S14_GOAL_ID" a)
+  tries_b=$(goal_step_attempts "$S14_GOAL_ID" b)
+  task_a=$(goal_step_task "$S14_GOAL_ID" a "${tries_a:-0}")
+  task_b=$(goal_step_task "$S14_GOAL_ID" b "${tries_b:-0}")
+  [ -n "$task_a" ] && [ -n "$task_b" ] || goal_fail "s14-handoff" "$S14_GOAL_ID" "no Task for the accepted attempt of a ('$task_a', attempt '$tries_a') or b ('$task_b', attempt '$tries_b')"
+  # A container that did not start is not this scenario's subject: the platform tries again, and the
+  # NOTE keeps why (legacy 1222). Any other first failure is — a Worker that crashed or ran out of
+  # time is retried too, and a handoff directory mounted wrong can look like that.
+  if [ "$tries_a,$tries_b" != 1,1 ]; then
+    retried=$(goal_step_retried "$S14_GOAL_ID")
+    [ -n "$retried" ] || goal_fail "s14-handoff" "$S14_GOAL_ID" "a step was tried again (attempts: a $tries_a, b $tries_b) and no earlier attempt has a Task to say why"
+    printf '%s\n' "$retried" | sed "s/^/NOTE s14-handoff retried: /"
+    retried_other=$(printf '%s\n' "$retried" | grep -vE '^[ab] attempt [0-9]+: spawn_failed( |$)')
+    [ -z "$retried_other" ] || goal_fail "s14-handoff" "$S14_GOAL_ID" "an attempt failed after its container started, expected spawn_failed alone to be tried again: $(printf '%s' "$retried_other" | tr '\n' ' ')"
+  fi
   summary=$(psql_ws "select coalesce(result->>'summary', '(none)') from tasks where workspace_id = '$WORKSPACE_ID' and id = '$task_b'")
   case "$summary" in
     *"HANDOFF_READ=[$token]"*) : ;;
@@ -1557,12 +1584,12 @@ goal_s14_handoff() {
     *"HANDOFF_WRITE_EXIT="[1-9]*) : ;;
     *) goal_fail "s14-handoff" "$S14_GOAL_ID" "b's Task $task_b reported '$summary', expected the exit code of its write beside the file" ;;
   esac
-  pass "s14-handoff" "goal $S14_GOAL_ID completed: b read the token a left in its handoff directory, and could not write there"
+  pass "s14-handoff" "goal $S14_GOAL_ID completed: b read the token a left in its handoff directory, and could not write there (attempts: a $tries_a, b $tries_b)"
 
   queued=$(psql_ws "select coalesce(payload->'upstreamFiles'->0->>'stepKey', '') || ':' || coalesce(payload->'upstreamFiles'->0->>'taskId', '') || ':' || coalesce(jsonb_array_length(payload->'upstreamFiles'), 0) from audit_records where workspace_id = '$WORKSPACE_ID' and resource_id = '$task_b' and action = 'task.queue'")
   [ "$queued" = "a:$task_a:1" ] || goal_fail "s14-handoff-audit" "$S14_GOAL_ID" "b's task.queue audit names upstream files '$queued', expected a's Task $task_a alone"
-  started=$(psql_ws "select coalesce(string_agg(r.payload->>'filesFrom', ';'), '') from audit_records r join step_runs s on s.workspace_id = r.workspace_id and s.id = r.resource_id where r.workspace_id = '$WORKSPACE_ID' and s.goal_run_id = '$S14_GOAL_ID' and s.step_key = 'b' and r.action = 'step_run.start'")
-  [ "$started" = '["a"]' ] || goal_fail "s14-handoff-audit" "$S14_GOAL_ID" "b's step_run.start audit reads filesFrom '$started', expected [\"a\"] once"
+  started=$(psql_ws "select count(*) || ':' || coalesce(string_agg(distinct coalesce(r.payload->>'filesFrom', '(none)'), ';'), '') from audit_records r join step_runs s on s.workspace_id = r.workspace_id and s.id = r.resource_id where r.workspace_id = '$WORKSPACE_ID' and s.goal_run_id = '$S14_GOAL_ID' and s.step_key = 'b' and r.action = 'step_run.start'")
+  [ "$started" = "$tries_b:[\"a\"]" ] || goal_fail "s14-handoff-audit" "$S14_GOAL_ID" "b's step_run.start audit reads filesFrom '$started', expected $tries_b:[\"a\"], once per attempt"
   pass "s14-handoff-audit" "b's Task was queued naming a's Task $task_a as its upstream files, and b's attempt started with filesFrom [a]"
 
   own=$(goal_supervisor_keep "$task_a" "$S14_GOAL_ID")
