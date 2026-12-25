@@ -285,13 +285,35 @@ function childNodes(node: PathNode): readonly PathNode[] {
  *  repeat it as often as it has elements. */
 const writtenWork = (text: string): number => Math.floor(text.length / 8);
 
+/** The functions that take an expression (`&name`), and which argument it is. */
+const EXPRESSION_ARGUMENTS: Readonly<Record<string, number>> = {
+  map: 0,
+  sort_by: 1,
+  max_by: 1,
+  min_by: 1,
+};
+
+/** The expression a function of {@link EXPRESSION_ARGUMENTS} is given where it takes one, written
+ *  there — `null` for any other node, or when something else stands there. */
+function expressionArgument(node: PathNode): PathNode | null {
+  if (node.type !== 'Function' || node.name === undefined) return null;
+  if (!Object.hasOwn(EXPRESSION_ARGUMENTS, node.name)) return null;
+  const argument = childNodes(node)[EXPRESSION_ARGUMENTS[node.name] as number];
+  return argument?.type === 'ExpressionReference' ? argument : null;
+}
+
 /**
  * An upper bound, from the path alone, on how many times over evaluating it goes through — or
  * repeats in what it makes — the value it is given: one stage after another multiplies, parts side
  * by side add. `[@, @]` is 2, and after itself 4.
  */
 function workOf(node: PathNode): number {
-  const parts = childNodes(node).map(workOf);
+  const children = childNodes(node);
+  const expression = expressionArgument(node);
+  // Each part once: a check that went over a nested part twice would itself double at every level.
+  const parts = children.map((child) =>
+    workOf(child === expression ? (childNodes(child)[0] ?? child) : child),
+  );
   const side = Math.max(
     1,
     parts.reduce((sum, part) => sum + part, 0),
@@ -311,19 +333,25 @@ function workOf(node: PathNode): number {
       const [list = 1, each = 1, condition = 1] = parts;
       return list * (each + condition);
     }
+    // One handed on as a value can be applied to itself: nothing in the path bounds that.
+    case 'ExpressionReference':
+      return Number.POSITIVE_INFINITY;
     case 'Function': {
-      const [first, second] = childNodes(node);
-      const each = childNodes(node).filter((child) => child.type === 'ExpressionReference');
-      // `map(&{a: @}, items)`: the expression is evaluated on each element of the other argument.
-      if (each.length > 0) {
-        const of = each.reduce((sum, expression) => sum + workOf(expression), 0);
-        return Math.max(1, side - of) * (1 + of);
+      const [first, second] = children;
+      if (node.name !== undefined && Object.hasOwn(EXPRESSION_ARGUMENTS, node.name)) {
+        // Taken from the data, or from another function, it could be any expression.
+        if (expression === null) return Number.POSITIVE_INFINITY;
+        const at = children.indexOf(expression);
+        const of = parts[at] as number;
+        const over = parts.reduce((sum, part, i) => (i === at ? sum : sum + part), 0);
+        // `map(&{a: @}, items)`: the expression is evaluated on each element of the other argument.
+        return Math.max(1, over) * (1 + of);
       }
       // A text within a text is escaped again, which doubles it.
       if (node.name === 'to_string') return 2 * side;
       // One value from the data between, or looked for in, another: the sizes multiply.
       if (node.name === 'join' && first?.type !== 'Literal') return Number.POSITIVE_INFINITY;
-      if (node.name === 'contains' && second?.type !== 'Literal') {
+      if ((node.name === 'contains' || node.name === 'starts_with') && second?.type !== 'Literal') {
         return parts.reduce((product, part) => product * part, MAX_PATH_WORK / 4);
       }
       return side;
@@ -386,9 +414,10 @@ function visitsOf(node: PathNode): number {
   }
 }
 
-/** Whether evaluating a path takes more than a path may, by what it makes or by what it does. */
+/** Whether evaluating a path takes more than a path may, by what it makes or by what it does — an
+ *  estimate that is no number included. */
 const takesTooMuch = (ast: PathNode): boolean =>
-  workOf(ast) > MAX_PATH_WORK || visitsOf(ast) > MAX_PATH_VISITS;
+  !(workOf(ast) <= MAX_PATH_WORK && visitsOf(ast) <= MAX_PATH_VISITS);
 
 /**
  * How `node`, evaluated at the root of the result, reads it (the lint's rules 1–2, module
@@ -1066,11 +1095,13 @@ export function pathWeighsValues(path: string): boolean {
   return isPathNode(ast) && weighs(ast);
 }
 
-/** {@link visitsOf} a path, for a caller that evaluates several (`application/goal/bindings.ts`).
- *  `path` compiles. */
+/** {@link visitsOf} a path, for a caller that evaluates several (`application/goal/bindings.ts`):
+ *  0 when it takes more than a path may, since {@link selectPath} does not evaluate it. `path`
+ *  compiles. */
 export function pathVisits(path: string): number {
   const ast: unknown = compilePath(path);
-  return isPathNode(ast) ? visitsOf(ast) : 1;
+  if (!isPathNode(ast)) return 1;
+  return takesTooMuch(ast) ? 0 : visitsOf(ast);
 }
 
 /** What `path` selects of `data` — `found: false` when it selects nothing: JMESPath's `null` is

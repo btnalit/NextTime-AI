@@ -585,9 +585,45 @@ describe('binding paths (S11 GO5d-1)', () => {
       ['sort([a, b])', 5],
       ['map(&[[@]], [a, b])', 11],
       ['sort_by(a, &b)', 18],
+      // What an expression makes, it makes for each element of the other argument.
+      ['map(&[@, @], [a, b, c]) | [@]', 34],
     ] as const) {
       expect(pathVisits(path), path).toBe(visits);
     }
+  });
+
+  it('refuses an expression handed on as a value, or taken from the data: it could be applied to itself', () => {
+    for (const path of [
+      '[&([1] && map([0], [[[0], [1][1:]], [[0], [1][1:]]])), hosts] | map([0], [@])',
+      'map(not_null(&name), items)',
+      'sort_by(items, key)',
+      '[to_string(&name), name]',
+      // Within an expression that is itself in its place.
+      'map(&map(key, @), items)',
+      'map(&join(name, @), items)',
+    ]) {
+      const [refused] = bindingPathProblems(path);
+      expect(refused, path).toContain('does or repeats too much on what it reads');
+      expect(lintPredicate({ path, op: 'eq', value: 'x' }), path).toEqual([refused]);
+      expect(pathVisits(path), path).toBe(0);
+    }
+    for (const path of ['map(&name, items)', 'max_by(items, &size).name', 'min_by(items, &size)']) {
+      expect(bindingPathProblems(path), path).toEqual([]);
+    }
+  });
+
+  it('refuses one text looked for at the start of a longer one', () => {
+    const path = `starts_with(join('', [${Array(5).fill('a').join(', ')}]), b)`;
+    expect(bindingPathProblems(path)[0]).toContain('does or repeats too much on what it reads');
+    for (const plain of ["starts_with(name, 'web')", 'starts_with(name, prefix)']) {
+      expect(bindingPathProblems(plain), plain).toEqual([]);
+    }
+  });
+
+  it('weighs a nested expression once: the check does not double at each level', () => {
+    let path = '@';
+    for (let level = 0; level < 60; level += 1) path = `map(&${path}, @)`;
+    expect(bindingPathProblems(path)).toEqual([]);
   });
 
   it('pathWeighsValues: a filter, a comparison or a function weighs; a plain selection does not', () => {

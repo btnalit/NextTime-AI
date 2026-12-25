@@ -105,8 +105,11 @@ function stepOutput(output: unknown): StepOutput {
   let copy: { readonly value: unknown } | null = null;
   return {
     output,
-    takes: (path) =>
-      Math.ceil(pathVisits(path) * (values / 4 + (pathWeighsValues(path) ? chars / 16 : 0))),
+    takes: (path) => {
+      // `reverse` takes a text apart; what else reads one goes over it far faster.
+      const text = pathWeighsValues(path) ? chars / (path.includes('reverse') ? 16 : 128) : 0;
+      return Math.ceil(pathVisits(path) * (values / 4 + text));
+    },
     masked,
     weighsSecretField: (path) => {
       if (!pathWeighsValues(path)) return false;

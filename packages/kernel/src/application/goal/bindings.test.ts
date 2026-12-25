@@ -211,7 +211,7 @@ describe('a binding and the values a read of the output hides', () => {
 
   it('where a read stops says nothing of the length of a value a read hides', async () => {
     const checked = Array.from({ length: 60 }, (_, i) => ({
-      ...taking(['db.password', 'text', 'length(text)'][i % 3] as string),
+      ...taking(['db.password', 'text', 'length(reverse(text))'][i % 3] as string),
       key: `s${i}`,
     }));
     const read = async (password: string) => {
@@ -236,11 +236,73 @@ describe('a binding and the values a read of the output hides', () => {
     }
   });
 
+  it('what a read leaves unjudged the attempt still checks: no step starts on part of its input', async () => {
+    outputs.set('sr-scan#1', {
+      hosts: Array.from({ length: 2_000 }, (_, i) => `host-${i}`),
+      db: { password: 'plain-word-1' },
+    });
+    const many = Array.from({ length: 15 }, (_, i) => ({
+      to: `field${i}`,
+      from: 'scan',
+      path: 'hosts',
+    }));
+    const step = applyStep(...many, { to: 'note', from: 'scan', path: 'db.password' });
+    expect([...(await planBindingHints(client, 'ws', [step], scanned)).notJudged]).toEqual([
+      'apply',
+    ]);
+    expect(await assembled(step)).toEqual({
+      kind: 'blocked',
+      detail: expect.stringContaining('bindings[15]'),
+    });
+
+    // One binding without a value is enough to say so, though the read left the others.
+    const { hints, notJudged } = await planBindingHints(
+      client,
+      'ws',
+      [applyStep({ to: 'zone', from: 'scan', path: 'zone' }, ...many)],
+      scanned,
+    );
+    expect(hints).toHaveLength(1);
+    expect(notJudged.size).toBe(0);
+  });
+
+  it('a path past the bound in a plan stored before it takes nothing from the read', async () => {
+    outputs.set('sr-scan#1', { name: 'web' });
+    const checked = [
+      applyStep({ to: 'note', from: 'scan', path: 'name | join(@, [@]) | [@, @]' }),
+      { ...applyStep({ to: 'note', from: 'scan', path: 'name' }), key: 'after' },
+    ];
+    const { hints, notJudged } = await planBindingHints(client, 'ws', checked, scanned);
+    expect(hints.map((hint) => hint.stepKey)).toEqual(['apply']);
+    expect(notJudged.size).toBe(0);
+  });
+
+  it('a read judges the filters of an ordinary plan', async () => {
+    const items = Array.from({ length: 250 }, (_, i) => ({
+      name: `host-${i}`,
+      state: i % 2 === 0 ? 'up' : 'down',
+      note: 'the disk is full '.repeat(5),
+    }));
+    outputs.set('sr-scan#1', { items });
+    const paths = Array.from({ length: 4 }, (_, i) => ({ to: `field${i}`, from: 'scan' }));
+    const checked = Array.from({ length: 10 }, (_, i) => ({
+      ...applyStep(...paths.map((to) => ({ ...to, path: "items[?state=='up'].name" }))),
+      key: `s${i}`,
+    }));
+    expect((await planBindingHints(client, 'ws', checked, scanned)).notJudged.size).toBe(0);
+  });
+
   it('counts what a path does on every value: a read stops there too', async () => {
     outputs.set('sr-scan#1', { items: Array.from({ length: 5_000 }, () => 1) });
-    const path = `length(items[*].${'['.repeat(60)}@${']'.repeat(60)})`;
-    const checked = Array.from({ length: 10 }, (_, i) => ({ ...taking(path), key: `s${i}` }));
-    expect((await planBindingHints(client, 'ws', checked, scanned)).notJudged.size).toBe(7);
+    const steps = (path: string) =>
+      Array.from({ length: 10 }, (_, i) => ({ ...taking(path), key: `s${i}` }));
+    const nested = steps(`length(items[*].${'['.repeat(60)}@${']'.repeat(60)})`);
+    expect((await planBindingHints(client, 'ws', nested, scanned)).notJudged.size).toBe(6);
+
+    outputs.set('sr-scan#1', { text: 'the disk is full '.repeat(1_800) });
+    const reversed = steps(`length(${'reverse('.repeat(20)}text${')'.repeat(20)})`);
+    const { notJudged } = await planBindingHints(client, 'ws', reversed, scanned);
+    expect(notJudged.size).toBeGreaterThan(0);
   });
 });
 
