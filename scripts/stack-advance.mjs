@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // scripts/stack-advance.mjs — bring a stacked PR's branch up to main after the PRs below it were
-// squash-merged (docs/console/lane.md, 「栈上的 PR」).
+// squash-merged (docs/console/handoff.md 6.10).
 //
 // The repository merges by squash only. When the bottom PR of a stack is merged, main gets one new
 // commit whose tree is that PR's head, while the next branch up still carries the PR's original

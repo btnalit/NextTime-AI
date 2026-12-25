@@ -13,9 +13,6 @@
     "docs/development-tasks.md",
     "docs/status-history.md"
   ],
-  "delegableSeats": [
-    "ux"
-  ],
   "labelSeats": {
     "ratchet-raise": [
       "host-ci"

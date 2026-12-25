@@ -88,12 +88,6 @@ test('route: a label in labelSeats adds its seats; lintMap checks the shape', ()
   assert.match(lintMap({ ...MAP, labelSeats: ['kernel'] })[0], /"labelSeats" must map a label/);
 });
 
-test('lintMap: delegableSeats is optional, and names only known seats', () => {
-  assert.deepEqual(lintMap({ ...MAP, delegableSeats: ['ux'] }), []);
-  assert.match(lintMap({ ...MAP, delegableSeats: ['nobody'] })[0], /"delegableSeats" must be a list of seats/);
-  assert.match(lintMap({ ...MAP, delegableSeats: 'ux' })[0], /"delegableSeats" must be a list of seats/);
-});
-
 test('lintMap: verdictRef is optional; its seats, its start and its plain references are checked', () => {
   const rule = { seats: ['ux'], since: '2026-12-26T00:00:00Z', plain: ['dod'] };
   const lint = (over) => lintMap({ ...MAP, verdictRef: { ...rule, ...over } });
