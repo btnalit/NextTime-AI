@@ -255,6 +255,12 @@ jobs:
       - name: The kernel's waits on another process inside a transaction are registered and counted, and transactions are opened through the helpers (scripts/guards/tx-external-calls.mjs, legacy 1074)
         run: node scripts/guards/tx-external-calls.mjs
 
+      - name: Goal-outcome reader guard unit tests
+        run: node --test scripts/guards/goal-outcome-readers.test.mjs
+
+      - name: Every kernel file that reads a goal's outcome says whether it goes through a refutation (scripts/guards/goal-outcome-readers.mjs, RS3 I-G20)
+        run: node scripts/guards/goal-outcome-readers.mjs
+
       - name: Ratchet guard unit tests
         run: node --test scripts/guards/ratchet-shrinks.test.mjs
 

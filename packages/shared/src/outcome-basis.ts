@@ -14,6 +14,10 @@ import type { ObjectiveOutcomeBasis } from './wire/attribution.js';
  *   - `proxy` — the delegating agent's own report (`agent_reported`) and, from W4, an independent
  *     reviewer's assessment (`reviewer_assessed`). Shown next to the rate as a proxy indicator,
  *     never added into it.
+ *
+ * A goal its requester refuted after it ended (RS3, `goal_refutations`) is passed in as the
+ * requester's `not_achieved`, marked `refuted`: it counts there whatever the goal ended on, and
+ * the tally says how many of its outcomes came that way.
  */
 export type OutcomeBasis = ObjectiveOutcomeBasis | GoalOutcomeBasis;
 
@@ -52,6 +56,9 @@ export interface OutcomeTallyByBasis {
   /** The proxy indicator: `agent_reported` and `reviewer_assessed`, never mixed into `primary`. */
   readonly proxy: OutcomeTierTally;
   readonly byBasis: Readonly<Record<OutcomeBasis, OutcomeCount>>;
+  /** How many of the counted outcomes are a refutation in force (RS3) — each already in
+   *  `primary.notAchieved`, never on top of it. */
+  readonly refuted: number;
 }
 
 function tierTally(counts: readonly OutcomeCount[]): OutcomeTierTally {
@@ -66,14 +73,21 @@ function tierTally(counts: readonly OutcomeCount[]): OutcomeTierTally {
 }
 
 /** Tallies objective outcomes by basis and tier. An unknown outcome (no record) is not passed in
- *  and counts nowhere; it is not a `not_achieved`. */
+ *  and counts nowhere; it is not a `not_achieved`. `refuted` marks an outcome that is a goal's
+ *  refutation in force, given as the requester's `not_achieved`. */
 export function tallyOutcomesByBasis(
-  outcomes: Iterable<{ readonly basis: OutcomeBasis; readonly outcome: ObjectiveOutcome }>,
+  outcomes: Iterable<{
+    readonly basis: OutcomeBasis;
+    readonly outcome: ObjectiveOutcome;
+    readonly refuted?: boolean;
+  }>,
 ): OutcomeTallyByBasis {
   const byBasis = Object.fromEntries(
     OUTCOME_BASIS_VALUES.map((basis) => [basis, { achieved: 0, notAchieved: 0 }]),
   ) as Record<OutcomeBasis, { achieved: number; notAchieved: number }>;
-  for (const { basis, outcome } of outcomes) {
+  let refuted = 0;
+  for (const { basis, outcome, refuted: isRefuted } of outcomes) {
+    if (isRefuted) refuted += 1;
     const count = byBasis[basis];
     if (outcome === 'achieved') count.achieved += 1;
     else count.notAchieved += 1;
@@ -82,5 +96,10 @@ export function tallyOutcomesByBasis(
     OUTCOME_BASIS_VALUES.filter((basis) => OUTCOME_BASIS_TIER[basis] === tier).map(
       (basis) => byBasis[basis],
     );
-  return { primary: tierTally(inTier('primary')), proxy: tierTally(inTier('proxy')), byBasis };
+  return {
+    primary: tierTally(inTier('primary')),
+    proxy: tierTally(inTier('proxy')),
+    byBasis,
+    refuted,
+  };
 }

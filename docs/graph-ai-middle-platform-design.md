@@ -332,7 +332,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
 | I-G10–I-G16 | 目标里的操作步与审批步（方案，未实现） | `procedure-steps-in-goals-design-2026-12-22.md` |
-| I-G17–I-G20 | 事后反证（I-G20 目前只到先例，统计一半还没实现） | `goal-refutation-design-2026-12-23.md` §3.2；本文 §5.10.4 有摘要 |
+| I-G17–I-G20 | 事后反证 | `goal-refutation-design-2026-12-23.md` §3.2；本文 §5.10.4 有摘要 |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
 | I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
@@ -432,7 +432,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | 三样：`request_action` 入口锁住 StepRun 检查；取消或修订步骤的同一事务里把它未开始的请求改成 `withdrawn`；数据库不许已撤回的请求再动。执行那一侧不另查 |
 | I-AB1 | 「不存在」检查只能在比基线更晚的观察上通过，且基线看到过它在 | 数据库触发器加 I-G5 检查器 |
 
-事后反证（出处：`goal-refutation-design-2026-12-23.md` §3.2）：反证不改结论，只能指向记成达成的目标（I-G17）；只由请求人本人经人工通道给出和撤回（I-G18）；只增，给出后不可改不可删，只能撤回一次，同一目标同时至多一条未撤回的（I-G19）——这三条由 `goal_refutations_guard` 触发器与部分唯一索引守，巡检各有一条计数；凡是把目标结果当「做成了」来用的读取都穿过未撤回的反证（I-G20）。**现状**：先例的三处读取已经穿过，达成率一侧的统计还没有。
+事后反证（出处：`goal-refutation-design-2026-12-23.md` §3.2）：反证不改结论，只能指向记成达成的目标（I-G17）；只由请求人本人经人工通道给出和撤回（I-G18）；只增，给出后不可改不可删，只能撤回一次，同一目标同时至多一条未撤回的（I-G19）——这三条由 `goal_refutations_guard` 触发器与部分唯一索引守，巡检各有一条计数；凡是把目标结果当「做成了」来用的读取都穿过未撤回的反证（I-G20）：先例读成负面，达成率、`find_workers` 与 `find_procedures` 的提示、组合候选按请求人的「没达成」计，用量统计另给 `refuted` 个数；读目标结果的内核文件都登记在 `scripts/guards/goal-outcome-readers-baseline.json`，由守卫核对。
 
 目标规划器（I-PL1–I-PL7）：
 

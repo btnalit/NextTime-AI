@@ -1,0 +1,74 @@
+{
+  "packages/kernel/src/application/gateway/goal-handlers.ts": {
+    "reads": "as_recorded",
+    "why": "The wire shape of a goal and its result: the outcome as it ended, the refutation in a field beside it."
+  },
+  "packages/kernel/src/application/goal/acceptance.ts": {
+    "reads": "as_recorded",
+    "why": "The write path of the requester's word: what the goal ended on, and a repeat of the same call."
+  },
+  "packages/kernel/src/application/goal/cited-precedents.ts": {
+    "reads": "through_refutation",
+    "why": "The polarity of a precedent a revision cites, computed on every read."
+  },
+  "packages/kernel/src/application/goal/moves.ts": {
+    "reads": "as_recorded",
+    "why": "The transition that writes the outcome, and its audit record."
+  },
+  "packages/kernel/src/application/goal/precedents.ts": {
+    "reads": "through_refutation",
+    "why": "The polarity of the precedents a plan is written from, and of the entry agent's recent ones."
+  },
+  "packages/kernel/src/application/goal/refutations.ts": {
+    "reads": "as_recorded",
+    "why": "The refutation's own write path: only a goal that ended achieved is refuted."
+  },
+  "packages/kernel/src/application/goal/types.ts": {
+    "reads": "as_recorded",
+    "why": "The goal row as an object; whoever judges by it is listed here itself."
+  },
+  "packages/kernel/src/application/linkage/content.ts": {
+    "reads": "as_recorded",
+    "why": "The chat message of a goal that ended: a record of how it ended, whenever it is written."
+  },
+  "packages/kernel/src/application/linkage/goal-consumer.ts": {
+    "reads": "as_recorded",
+    "why": "The milestone of a goal's end: a record of that moment, never rewritten."
+  },
+  "packages/kernel/src/application/task/combination-candidates.ts": {
+    "reads": "through_refutation",
+    "why": "Whether a combination kept working, from readSubjectOutcomes."
+  },
+  "packages/kernel/src/application/task/procedure-stats.ts": {
+    "reads": "through_refutation",
+    "why": "A Procedure version's attainment, failure groups and find_procedures' hint."
+  },
+  "packages/kernel/src/application/task/skill-stats.ts": {
+    "reads": "through_refutation",
+    "why": "A Skill version's attainment, from readSubjectOutcomes."
+  },
+  "packages/kernel/src/application/task/stats-read.ts": {
+    "reads": "through_refutation",
+    "why": "readSubjectOutcomes: the one read of outcomes the per-Task statistics share."
+  },
+  "packages/kernel/src/application/task/worker-definition-stats.ts": {
+    "reads": "through_refutation",
+    "why": "A Worker definition version's attainment, from readSubjectOutcomes."
+  },
+  "packages/kernel/src/application/task/worker-discovery.ts": {
+    "reads": "through_refutation",
+    "why": "find_workers' outcome hint, from readSubjectOutcomes."
+  },
+  "packages/kernel/src/application/trigger/fire.ts": {
+    "reads": "as_recorded",
+    "why": "The outcome here is the scheduled run's own (started, skipped, failed), not the goal's."
+  },
+  "packages/kernel/src/application/trigger/views.ts": {
+    "reads": "as_recorded",
+    "why": "The outcome here is the scheduled run's own (started, skipped, failed), not the goal's."
+  },
+  "packages/kernel/src/substrate/audit/goal-invariant-checks.ts": {
+    "reads": "as_recorded",
+    "why": "The patrol checks how an outcome came to be recorded (I-G5) and what may be refuted (I-G17)."
+  }
+}
