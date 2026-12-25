@@ -229,21 +229,12 @@ describe.runIf(DATABASE_URL !== undefined)(
       return { goalRunId, stepRunId: stepRun?.id as string };
     }
 
-    /** A refutation of a goal's outcome (RS3), given long after the goal ended; withdrawn when
-     *  `withdrawn`. */
-    async function refutation(goalRunId: string, withdrawn = false): Promise<void> {
+    /** A refutation in force of a goal's outcome (RS3), given long after the goal ended. */
+    async function refutation(goalRunId: string): Promise<void> {
       await raw(
-        `insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by,
-           given_at, withdrawn_by, withdrawn_at)
-         values ($1, $2, 'wrong_at_completion', 'it was not', $3, $4, $5, $6)`,
-        [
-          workspaceId,
-          goalRunId,
-          ownerId,
-          at('23:00'),
-          withdrawn ? ownerId : null,
-          withdrawn ? at('23:30') : null,
-        ],
+        `insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by, given_at)
+         values ($1, $2, 'wrong_at_completion', 'it was not', $3, $4)`,
+        [workspaceId, goalRunId, ownerId, at('23:00')],
       );
     }
 
