@@ -130,6 +130,7 @@ import {
 // S11 GO5a: the `goal` reads' not-found errors, imported directly like the domain errors around.
 import {
   GoalPlanValidationError,
+  GoalRefutationNotFoundError,
   GoalRevisionNotFoundError,
   GoalRunForbiddenError,
   GoalRunInputError,
@@ -919,7 +920,11 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
     return { code: WS_ERROR_CODES.NOT_FOUND, message: err.message };
   }
   // S11 GO5a — same mapping as interfaces/http/capability-route.ts.
-  if (err instanceof GoalRunNotFoundError || err instanceof GoalRevisionNotFoundError) {
+  if (
+    err instanceof GoalRunNotFoundError ||
+    err instanceof GoalRevisionNotFoundError ||
+    err instanceof GoalRefutationNotFoundError
+  ) {
     return { code: WS_ERROR_CODES.NOT_FOUND, message: err.message };
   }
   // S11 GO5b — same mapping as interfaces/http/capability-route.ts.

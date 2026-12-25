@@ -83,6 +83,7 @@ function run(overrides: Record<string, unknown> = {}) {
     endedAt: null,
     readOnly: false,
     awaitingConfirmation: false,
+    refutation: null,
     ...overrides,
   };
 }
@@ -178,6 +179,7 @@ function revision(n: 1 | 2) {
               outcome: 'achieved',
               outcomeBasis: 'verified_by_check',
               polarity: 'positive',
+              refutedAt: null,
             },
           ]
         : [],
@@ -310,6 +312,7 @@ const DETAIL = {
   planner: null,
   planningRounds: [],
   requesterAgentsPaused: false,
+  refutations: [],
 };
 
 const UNRESOLVED = [

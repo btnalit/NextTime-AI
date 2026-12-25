@@ -1417,7 +1417,7 @@ describe('admin API — model limits (legacy 1193)', () => {
           contextWindow: { tokens: 1_000_000, source: 'provider', reportedTokens: 1_000_000 },
           // One answer is at most 32,768 unless the administrator says otherwise.
           outputLimit: { tokens: 32_768, source: 'provider', reportedTokens: 128_000 },
-          compactAtTokens: 600_000,
+          effectiveCompactAtTokens: 600_000,
         },
       ],
       compactAtTokens: null,
@@ -1508,7 +1508,7 @@ describe('admin API — model limits (legacy 1193)', () => {
         {
           contextWindow: { tokens: 200_000, source: 'administrator', reportedTokens: 1_000_000 },
           outputLimit: { tokens: 64_000, source: 'administrator', reportedTokens: 128_000 },
-          compactAtTokens: 150_000,
+          effectiveCompactAtTokens: 150_000,
         },
       ],
       compactAtTokens: 150_000,
@@ -1536,7 +1536,7 @@ describe('admin API — model limits (legacy 1193)', () => {
           {
             contextWindow: { tokens: 128_000, source: 'default', reportedTokens: null },
             outputLimit: { tokens: 16_384, source: 'default', reportedTokens: null },
-            compactAtTokens: 111_616,
+            effectiveCompactAtTokens: 111_616,
           },
         ],
       });

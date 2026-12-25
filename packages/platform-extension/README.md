@@ -50,6 +50,16 @@ into pi's per-model compaction settings: `entrypoint.sh` runs it (`dist/write-pi
 pi starts, `pi-agent-dir.ts` again whenever pi replaces its session. Each compaction is one log line,
 `nexttime-<mode> check=compaction result=…`.
 
+pi sends what it compacts to the model as one request, however long. When that would not fit — the
+conversation went on with a model of a much shorter context window, or `models.json` says more than
+the model takes — `src/compaction-fit.ts` cuts it first and says so in the text (log line
+`check=compaction_fit`). What fits is left as it is.
+
+The same file decides what stays as it is after the summary. The image's settings have pi keep the
+least there is (`keepRecentTokens: 1`), because pi counts four characters a token, a quarter of what
+Chinese takes. `keepRecent` puts back, by the provider's own count, what the model has not answered
+yet whenever it fits, and what came before that up to a third of the compaction line.
+
 ## HTTP convention
 
 `POST /api/cap/<name>` (`capabilityRoute`, `packages/shared/src/http.ts`), JSON body →

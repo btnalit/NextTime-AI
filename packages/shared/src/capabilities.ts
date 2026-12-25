@@ -34,6 +34,7 @@ import {
   ActionRequestFailureKindSchema,
   ActionRequestReconciliationSchema,
   ActionRequestStatusSchema,
+  GoalRefutationCauseSchema,
   GoalRunStatusSchema,
   ObjectiveOutcomeSchema,
   TurnStatusSchema,
@@ -5346,6 +5347,7 @@ export const GOAL_LIST_MAX_LIMIT = 200;
 
 const goalRunId = z.guid();
 const goalNote = z.string().max(MAX_GOAL_NOTE_CHARS).optional();
+const goalRefutationReason = z.string().max(MAX_GOAL_NOTE_CHARS).regex(/\S/, 'must not be blank');
 const GOAL_OPERATION_REFUSALS =
   ' Who cannot read the run gets 404 not_found (like get_goal); who can but may not do this, 403 forbidden.';
 const GOAL_NOTE_RULE = `note (at most ${MAX_GOAL_NOTE_CHARS} characters) is kept with the Decision as written — refused when it carries a suspected credential (400 credentials_in_text).`;
@@ -5629,6 +5631,37 @@ const goalCapabilities = [
       }),
     resultSchema: wire.ReconcileGoalActionResultWireSchema,
     description: `Settle an action of a GoalRun whose outcome is unknown: record what was found — verdict effect_seen (it took effect: counts as executed) or effect_absent (no effect) — the requester or the workspace owner, as a person, whatever became of the run; and/or decide to run it again (reexecute: true) — the requester alone, after or with effect_absent, while the run can still run and the step is still in the plan; the new request is approved like any other. Each is recorded once: the same again changes nothing, a different finding is 409 illegal_transition. The run is set due and stays paused until the requester resumes it. ${GOAL_NOTE_RULE} An action not of this run is 404 not_found.${GOAL_OPERATION_REFUSALS}`,
+  },
+  // RS3 (docs/goal-refutation-design-2026-12-23.md, I-G17–I-G19): the requester's word, once their
+  // goal ended achieved, that it was not — a record beside the outcome, never a change to it. Only
+  // a person says it (`actsForPerson`: a service Principal's API key is refused too).
+  {
+    name: 'refute_goal',
+    group: 'goal',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z
+      .object({
+        goalRunId,
+        cause: GoalRefutationCauseSchema,
+        reason: goalRefutationReason,
+      })
+      .strict(),
+    resultSchema: wire.GoalRefutationResultWireSchema,
+    description: `Record that a GoalRun which ended achieved was not achieved after all — the requester alone, at any time after it ended. The outcome, its basis and its Decision stay as recorded; the refutation stands beside them (get_goal), and as an earlier goal the run then reads as a negative precedent. cause: wrong_at_completion (it was not achieved when it completed), surfaced_later (it was then; what came later undid it) or not_by_this_run (the result holds, but was not this run’s doing). reason is required (at most ${MAX_GOAL_NOTE_CHARS} characters) and kept as written — refused when it carries a suspected credential (400 credentials_in_text); neither can be changed afterwards. Only a completed run with outcome achieved (409 illegal_transition otherwise). Refuted already: the same cause and reason again changes nothing (changed: false); another one is 409 illegal_transition — withdraw the first.${GOAL_OPERATION_REFUSALS}`,
+  },
+  {
+    name: 'withdraw_goal_refutation',
+    group: 'goal',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z.object({ goalRunId, refutationId: z.guid(), note: goalNote }).strict(),
+    resultSchema: wire.GoalRefutationResultWireSchema,
+    description: `Take back a refutation of a GoalRun’s outcome — the requester alone: from then on the run counts as achieved again wherever earlier goals are read. The refutation stays in the run’s history with who withdrew it, when and note (optional, at most ${MAX_GOAL_NOTE_CHARS} characters, kept as written — refused when it carries a suspected credential, 400 credentials_in_text); the run may be refuted again, as a new record. A refutation not of this run is 404 not_found. Already withdrawn: changes nothing (changed: false).${GOAL_OPERATION_REFUSALS}`,
   },
   // S11 GO8b (plan §3.1, I-G8): a person approves one trial of a step whose WorkerSpec names draft
   // Skills — the decision that lets a draft run in a Worker before it is published, so made only by
@@ -6836,6 +6869,9 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'confirm_goal_acceptance',
   'end_goal',
   'reconcile_goal_action',
+  // RS3: the requester says an achieved goal was not after all, or takes that back.
+  'refute_goal',
+  'withdraw_goal_refutation',
   // S11 GO8b: a person who could publish the drafts approves a step's trial of them.
   'approve_step_trial',
   // S11 P1-B: a workspace's ChangePlan records and their rollback — the owner's configuration
