@@ -14,6 +14,7 @@
 | [`runbooks/README.md`](runbooks/README.md) | 部署、验收、演练、发版、排障手册的入口；发版与主机跟随 tag 见 [`runbooks/release.md`](runbooks/release.md) §3 |
 | [`status-history.md`](status-history.md) | 已完成阶段与波次的历史记录、STATUS 精简时移出的原文 |
 | [`runbooks/dev-loop.md`](runbooks/dev-loop.md)、[`state/loop.json`](state/loop.json)、[`state/review-map.json`](state/review-map.json) | 开发闭环：角色、交接、遗留分档、记录与归档节奏、巡检；提醒线与体积上限、评审路由由脚本读这两个 JSON |
+| [`briefs/`](briefs/) | 队列里一项的一页交接（`state/stage.json` 的 `brief`），交出的线程写，规则见 [`runbooks/dev-loop.md`](runbooks/dev-loop.md) §2.2 |
 | [`host-upgrades/README.md`](host-upgrades/README.md) | 主机升级报告的约定与历次报告 |
 
 ## 2. 现行设计与规范
@@ -23,7 +24,7 @@
 | [`graph-ai-middle-platform-design.md`](graph-ai-middle-platform-design.md) | 系统设计、领域模型、三条底线 |
 | [`platform-admin-design.md`](platform-admin-design.md) | 使用面 / 管理面 / 维护面 |
 | [`goal-orchestration-and-admin-agent-plan-2026-10-16.md`](goal-orchestration-and-admin-agent-plan-2026-10-16.md) | S11 方案：目标级执行（GoalRun / PlanRevision / StepRun）与平台管理员 Agent |
-| [`goal-refutation-design-2026-12-23.md`](goal-refutation-design-2026-12-23.md) | RS3 事后反证最小版的方案（记录、两个能力与先例已实现，统计与控制台待做）：请求人在目标结束后标「实际没达成」，只增记录、不改原结论，先例与统计读的时候穿过它 |
+| [`goal-refutation-design-2026-12-23.md`](goal-refutation-design-2026-12-23.md) | RS3 事后反证最小版的方案（内核已实现，控制台待做）：请求人在目标结束后标「实际没达成」，只增记录、不改原结论，先例与统计读的时候穿过它 |
 | [`s10-evolution-plan-2026-10-04.md`](s10-evolution-plan-2026-10-04.md) | S10 方案与 11 项决定（可升级运行时、受治理的自进化、能力包 / Pack Contract v1）；剩余工作由全局推进计划排序 |
 | [`admin-agent-packs-design-2026-11-06.md`](admin-agent-packs-design-2026-11-06.md) | S11 AA5g：管理员智能体看见并提议安装能力包 |
 | [`pre-work-baseline-design-2026-12-23.md`](pre-work-baseline-design-2026-12-23.md) | RS2 开工前基线推广的方案（未实现）：验收检查分期望变化与要求保持，平台在第一步之前先看一次，不符就暂停；附一页「读数对照类检查」 |

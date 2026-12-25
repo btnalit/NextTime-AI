@@ -16,8 +16,10 @@
 //   lanes          queue items have an id that scripts/claims.mjs can find in a pull request title
 //                  or claim line, unique over all lanes; what they wait for (`needs`, `needsTag`)
 //                  exists, and nothing waits for itself in a circle. A handover page an item names
-//                  (`brief`) is a file of the repository of at most BRIEF_LIMIT characters; the
-//                  design it names (`design`) is a file of the repository.
+//                  (`brief`) is a file of the repository of at most BRIEF_LIMIT characters, and
+//                  is gone once the item is merged: the field, and against a base the file as
+//                  well; the design it names (`design`) is a file of
+//                  the repository.
 //   frozen exits   against a base (`--base <ref>`), no exit is added or dropped, and neither what
 //                  an exit is (`what`) nor how it is verified (`verify`) is reworded: a stage does
 //                  not get to change what it is measured by. Who owns an exit and which tasks bring
@@ -133,7 +135,9 @@ export function lintStage(stage, { fileText } = {}) {
     for (const key of ['pr', 'mergedIn']) {
       need(item[key] === undefined || isPullNumber(item[key]), `${where}: "${key}" must be a pull request number when given`);
     }
-    if (item.brief !== undefined) lintFile(where, 'brief', item.brief, BRIEF_LIMIT);
+    // The page is for the thread that takes the item over; after the merge it only drifts from the code.
+    if (item.brief !== undefined && item.mergedIn !== undefined) need(false, `${where}: is merged, so delete its handover page and drop "brief"`);
+    else if (item.brief !== undefined) lintFile(where, 'brief', item.brief, BRIEF_LIMIT);
     if (item.design !== undefined) lintFile(where, 'design', item.design);
   }
   const cycle = needsCycle(items);
@@ -208,6 +212,18 @@ export function exitChanges(base, head) {
   ];
 }
 
+/**
+ * Handover pages (`brief`) that an item of the base's stage names, none of the head's does, and that
+ * are still files (`fileText`): the field was dropped and the page forgotten. A page that no item
+ * names yet is the author's, waiting for the merge thread to fill the field in.
+ */
+export function leftBriefs(base, head, fileText) {
+  const named = new Set(queueItems(head).map((i) => i.brief));
+  return queueItems(base)
+    .filter((i) => typeof i.brief === 'string' && !named.has(i.brief) && fileText(i.brief) !== undefined)
+    .map((i) => `no item names ${i.brief} any more, the handover page of ${JSON.stringify(i.id)}: delete the file`);
+}
+
 /** The parsed stage file, or undefined when the checkout has none. Throws when it is not JSON. */
 export function readStage() {
   let text;
@@ -254,7 +270,9 @@ function main() {
     } else {
       // Not on the base yet (the PR that adds the file): nothing to compare with.
       const baseText = git(['show', `${base}:${STAGE_STATE}`]);
-      for (const change of baseText === undefined ? [] : exitChanges(JSON.parse(baseText), stage)) {
+      const baseStage = baseText === undefined ? undefined : JSON.parse(baseText);
+      if (baseStage) problems.push(...leftBriefs(baseStage, stage, fileText));
+      for (const change of baseStage === undefined ? [] : exitChanges(baseStage, stage)) {
         const line = `${STAGE_STATE}: ${change}`;
         if (args.includes('--allow-raise')) console.log(`stage-ledger: ${line} (allowed: ratchet-raise label)`);
         else problems.push(`${line} — what a stage is measured by is frozen; a reviewed change, or the move to the next stage, carries the ratchet-raise label`);

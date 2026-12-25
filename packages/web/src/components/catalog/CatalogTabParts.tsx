@@ -9,6 +9,7 @@ import {
   provenNotProposer,
 } from '../../lib/publish-authority.js';
 import type { WorkspaceRole } from '../../lib/role.js';
+import type { NavigateOptions } from '../../lib/router.js';
 import { labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
@@ -31,14 +32,15 @@ export const NEW_ITEM_ID = 'new';
  *  followed to the version now in effect) and took the focused control with it — Publish once
  *  published, a closed detail's own buttons. Focus goes to the open detail's title, or to this
  *  section's tab when no detail is open, never to <body>. `key` is the open item and the rows
- *  listed, each with its status and version. */
+ *  listed, each with its status and version. A detail that opens over none, as the first one does
+ *  by itself (`MasterDetail`'s `autoSelect`), took nothing away and gets no focus. */
 export function useCatalogTabFocusFallback(key: string | null): void {
-  useFocusWhenKeyLost(
-    key,
-    () =>
-      document.querySelector<HTMLElement>(
-        '[data-testid="catalog-detail"] .catalog-detail-title[tabindex="-1"]',
-      ) ?? catalogSectionTab(),
+  useFocusWhenKeyLost(key, (before) =>
+    openItemOf(before) === '' && openItemOf(key ?? '') !== ''
+      ? null
+      : (document.querySelector<HTMLElement>(
+          '[data-testid="catalog-detail"] .catalog-detail-title[tabindex="-1"]',
+        ) ?? catalogSectionTab()),
   );
 }
 
@@ -89,10 +91,13 @@ export function listedKey<R extends { readonly status?: string; readonly version
   );
 }
 
+/** The open item a `listedKey` starts with, `''` for none. */
+const openItemOf = (key: string): string => key.split('|', 1)[0] ?? '';
+
 export interface CatalogTabProps {
   readonly http: CapabilityCaller;
   readonly itemId: string | undefined;
-  readonly onSelectItem: (itemId: string | null) => void;
+  readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
 }
 
 export function DegradedList({

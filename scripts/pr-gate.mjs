@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 // scripts/pr-gate.mjs — the steward's pre-merge checks as one command (docs/runbooks/dev-loop.md
-// §3 and docs/runbooks/release.md §1 item 4). It only reads; merging stays the steward's own step.
+// §3 and docs/runbooks/release.md §1 item 4). Merging stays the steward's own step: this only reads,
+// but for the one commit status that --status asks for.
 //
-//   node scripts/pr-gate.mjs merge <PR> [--steward]
+//   node scripts/pr-gate.mjs merge <PR> [--steward] [--only <check>[,<check>…]] [--status <context>]
 //       open and ready · required checks green on the head · not behind main · every review
 //       seat the paths require (scripts/review-route.mjs) has passed this head · the hot docs
-//       are only touched by the steward (--steward) · the body says what to record
+//       are only touched by the steward (--steward) · the body says what to record.
+//       --only reads and reports the named checks alone. --status writes the result on the head as
+//       a commit status of that name (statusOf) and exits 0 once it is written, or when the pull
+//       request is not against the default branch and gets none:
+//       .github/workflows/review-gate.yml does it for the seats' verdicts, on every push and verdict
 //   node scripts/pr-gate.mjs release <PR> [--skip-audit]
 //       a release-please PR · required checks green · not behind main · the hand-written notes
 //       are in the body · no open legacy row marked 「发版前必须关闭」 · every dependency tree that
@@ -21,7 +26,8 @@
 // (docs/runbooks/dev-loop.md §2.1). All the seats post as the owner, so a verdict is bookkeeping
 // against a missed review, not authentication. The latest counted line of a seat counts. It covers
 // the head while every later commit of the pull request only merges the base branch in
-// (isBaseMerge); any other push needs a new verdict.
+// (isBaseMerge); any other push needs a new verdict. So does such a merge when the base changed,
+// beside the pull request, a file the seat answers for at risk R3 (changedOnBothSides).
 //
 // `ref` says what the verdict was judged against: the id of an input in docs/state/stage.json (a
 // design draft, a round of findings), or one of the map's `verdictRef.plain` (`dod`: the usability
@@ -39,7 +45,7 @@ import { pathToFileURL } from 'node:url';
 import { claimsOf } from './claims.mjs';
 import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, git, isOpenRow, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
 import { STAGE_STATE, queueItems } from './guards/stage-ledger.mjs';
-import { REVIEW_MAP, prLabels, pullFiles, repoSlug, route } from './review-route.mjs';
+import { REVIEW_MAP, pathsOf, prLabels, pullChanges, repoSlug, route } from './review-route.mjs';
 
 // `redaction`: the redaction acceptance against the last release (ci.yml, redaction-boundary
 // design §7), same `changes` condition as `test`, so a docs-only change skips both.
@@ -157,6 +163,73 @@ export function verdictCovers(verdictHead, commits, isBaseMerge) {
   return at >= 0 && commits.slice(at + 1).every((c) => isBaseMerge(c));
 }
 
+const CI = '.github/workflows/ci.yml';
+const TEST_FILE = 'scripts/[\\w./-]+\\.test\\.mjs';
+// A line that registers one more check: a step's name, a command that only runs test files or a
+// guard, one more test file for such a command, or the blank line between two steps.
+const ONE_MORE_CHECK = new RegExp(`^\\s*(?:- name: \\S.*|run: node --test(?: ${TEST_FILE})+|${TEST_FILE}|run: node scripts/guards/[\\w-]+\\.mjs)?$`);
+// A step's name replaced by another, the rest of the step untouched: no job reads it.
+const RENAMED_STEP = /^-( *)- name: \S.*\n\+\1- name: \S.*$/gm;
+
+/**
+ * Whether `patch`, one side's change to ci.yml, only adds such lines, renames steps or edits
+ * comments. Two changes like that cannot weaken each other. Anything else can, and leaves the
+ * checks green: one side puts a condition on a job, the other adds a step to it that is meant to
+ * run every time.
+ */
+export function onlyAddsChecks(patch) {
+  if (patch === undefined) return false; // GitHub leaves out a patch that is too long
+  return patch
+    .replace(RENAMED_STEP, '')
+    .split('\n')
+    .filter((l) => /^[-+]/.test(l))
+    .every((l) => /^.\s*#/.test(l) || (l.startsWith('+') && ONE_MORE_CHECK.test(l.slice(1))));
+}
+
+/**
+ * The files that `seat` answers for at risk R3 and that both sides changed: the pull request
+ * (`files`) and the base, merged in after the seat's verdict on `verdictHead`. Each of the two
+ * changes was reviewed, the file they make together was not: one may add a check and the other a
+ * way around it, and the text still merges cleanly. `baseSide(commit)` says what a merge brought.
+ * One `{ files, from, to }` per merge that has any. Only R3, and only the same file (dev-loop §3):
+ * a seat's whole area would have asked for half of the merges to be looked at again. Every new script
+ * test adds a line to ci.yml, so there two changes that only add checks (onlyAddsChecks) are not
+ * asked about: `ownPatch(file)` is the pull request's change to a file, as GitHub's patch text.
+ */
+export function changedOnBothSides({ seat, verdictHead, commits, files, map, baseSide, ownPatch }) {
+  const later = commits.slice(commits.findIndex((c) => c.sha.startsWith(verdictHead)) + 1);
+  return later.flatMap((c) => {
+    const { files: theirs, from, to, patch } = baseSide(c);
+    const both = theirs.filter((f) => files.includes(f) && !(f === CI && onlyAddsChecks(patch(f)) && onlyAddsChecks(ownPatch(f))));
+    const mine = route(map, both).groups.filter((g) => g.risk === 'R3' && g.seats.includes(seat)).flatMap((g) => g.files);
+    return mine.length > 0 ? [{ files: mine, from, to }] : [];
+  });
+}
+
+/**
+ * What the merge commit `c` brought in: the files its second parent changed since the two parents
+ * diverged (filesOf), that span, and `patch(file)`, the text of one file's change.
+ */
+export function baseSide(compare, { parents: [mine, theirs] }, runGit) {
+  const r = compare(mine, theirs);
+  return {
+    files: filesOf(r, theirs, runGit),
+    from: r.merge_base_commit.sha,
+    to: theirs,
+    patch: (file) => r.files?.find((f) => f.filename === file)?.patch,
+  };
+}
+
+/** `compare(a, b)`, asked for once per pair: every seat goes over the same commits (legacy 1019). */
+export function once(compare) {
+  const compared = new Map();
+  return (a, b) => {
+    const key = `${a}...${b}`;
+    if (!compared.has(key)) compared.set(key, compare(a, b));
+    return compared.get(key);
+  };
+}
+
 /**
  * A pull request's own commits, oldest first, as `[{ sha, parents }]`, from GitHub's compare of
  * `base...head` read page by page (`getJson(path)` reads `repos/<slug>/<path>`), with the count
@@ -187,8 +260,8 @@ export const GATE_SOURCES = [
 
 /**
  * Whether the running gate is the base branch's: `drift` lists the GATE_SOURCES whose local copy
- * differs from the base's. GitHub does not run this gate, so whoever merges runs it — from a
- * checkout of the latest base, not from the pull request's branch (dev-loop §3).
+ * differs from the base's. GitHub runs only its verdicts (review-gate.yml), so whoever merges runs
+ * the rest — from a checkout of the latest base, not from the pull request's branch (dev-loop §3).
  */
 export function gateSourceCheck(drift, baseRef) {
   return check(
@@ -235,12 +308,7 @@ export function filesOf(r, b, runGit) {
 export function baseMergeTester(compare, baseRef, runGit = () => undefined) {
   // verdictCovers runs once per seat over the same commits, and a stack's merges share their
   // second parents: each compare and each commit's answer is asked for once (legacy 1019).
-  const compared = new Map();
-  const cached = (a, b) => {
-    const key = `${a}...${b}`;
-    if (!compared.has(key)) compared.set(key, compare(a, b));
-    return compared.get(key);
-  };
+  const cached = once(compare);
   const answers = new Map();
   const test = (c) => {
     if (c.parents.length !== 2) return false;
@@ -256,7 +324,7 @@ export function baseMergeTester(compare, baseRef, runGit = () => undefined) {
   };
 }
 
-const check = (name, problems, pass) => ({ name, ok: problems.length === 0, detail: problems.length === 0 ? pass : problems.join('; ') });
+const check = (name, problems, pass) => ({ name, ok: problems.length === 0, problems, detail: problems.length === 0 ? pass : problems.join('; ') });
 
 function commonChecks(pr, runs, behindBy, required, mustSucceed) {
   return [
@@ -300,11 +368,12 @@ export function refProblems({ seat, verdict: { ref, at }, rule, stage, pr }) {
 }
 
 /**
- * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, comments, map, stage,
- * steward, labels }. `labels` are the labels the PR has or ever had (prLabels); without it, its
- * current ones. `stage` is the base's docs/state/stage.json, undefined when it has none.
+ * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, baseSide, ownPatch,
+ * comments, map, stage, steward, labels }. `labels` are the labels the PR has or ever had
+ * (prLabels); without it, its current ones. `stage` is the base's docs/state/stage.json, undefined
+ * when it has none.
  */
-export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, comments, map, stage, steward, labels }) {
+export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, ownPatch, comments, map, stage, steward, labels }) {
   const routed = route(map, files, labels ?? (pr.labels ?? []).map((l) => l.name));
   const needsUx = routed.seats.includes('ux');
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
@@ -313,19 +382,26 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
   const verdicts = latestVerdicts(comments, counted);
   const uncounted = latestVerdicts(comments);
   const missing = [];
+  const waiting = []; // those of `missing` whose seat has not answered: nothing is wrong yet (statusOf)
   // Every verdict is checked against the commits after it; one the gate did not read is never
   // passed by default.
   const unread = typeof pr.commits === 'number' && commits.length !== pr.commits;
   for (const seat of routed.seats) {
     const v = verdicts.get(seat);
-    if (!v && uncounted.has(seat)) {
-      missing.push(`${seat}: no verdict by the repository owner — a line somebody else wrote does not count (dev-loop §2.1)`);
-    } else if (!v) missing.push(`${seat}: no verdict`);
-    else if (v.verdict !== 'pass') missing.push(`${seat}: ${v.verdict}`);
+    if (!v) {
+      const line = uncounted.has(seat) ? 'no verdict by the repository owner — a line somebody else wrote does not count (dev-loop §2.1)' : 'no verdict';
+      waiting.push(`${seat}: ${line}`);
+      missing.push(`${seat}: ${line}`);
+    } else if (v.verdict !== 'pass') missing.push(`${seat}: ${v.verdict}`);
     else if (unread) missing.push(`${seat}: the gate read ${commits.length} of the pull request's ${pr.commits} commits, so it cannot check what came after ${v.head}`);
     else if (!verdictCovers(v.head, commits, isBaseMerge)) {
       missing.push(`${seat}: passed ${v.head}, but the head ${pr.head.sha.slice(0, 8)} has later changes`);
-    } else missing.push(...refProblems({ seat, verdict: v, rule: map.verdictRef, stage, pr }));
+    } else {
+      for (const both of changedOnBothSides({ seat, verdictHead: v.head, commits, files, map, baseSide, ownPatch })) {
+        missing.push(`${seat}: ${pr.base.ref} changed ${both.files.join(', ')} after your pass (commits ${both.from.slice(0, 8)}..${both.to.slice(0, 8)}) — look at the merged file and give a verdict on ${pr.head.sha.slice(0, 8)}`);
+      }
+      missing.push(...refProblems({ seat, verdict: v, rule: map.verdictRef, stage, pr }));
+    }
   }
   for (const [seat, line] of unreadVerdicts(comments, counted)) {
     if (seat === undefined) missing.push(`a verdict line that names no seat: ${line} — correct the comment`);
@@ -336,7 +412,7 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
     if (map.seats[seat] === undefined) missing.push(`${seat}: a verdict (${verdict}) for a seat that ${REVIEW_MAP} does not have — correct the comment`);
   }
   if (routed.risk === undefined) missing.push('no changed files');
-  checks.push(check('reviews', missing, `${routed.risk}: ${routed.seats.join(', ') || 'no seat required'}`));
+  checks.push({ ...check('reviews', missing, `${routed.risk}: ${routed.seats.join(', ') || 'no seat required'}`), waiting });
 
   const stewardProblems = [];
   if (routed.stewardOnly.length > 0 && !steward) stewardProblems.push(`touches ${routed.stewardOnly.join(', ')} — only the steward's record PR does (--steward)`);
@@ -421,6 +497,57 @@ export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, mer
   return checks;
 }
 
+/** Of `checks`, the ones named; a name that is none of them throws, so a typo cannot pass by checking nothing. */
+export function only(checks, names) {
+  const unknown = names.filter((name) => !checks.some((c) => c.name === name));
+  if (unknown.length > 0) throw new Error(`--only: no check is named ${unknown.join(', ')}`);
+  return checks.filter((c) => names.includes(c.name));
+}
+
+/**
+ * Whether a pull request of `files` is one of the steward's records: a workflow has nobody to say
+ * --steward. The patrol and the stall alarm know a record commit by the same title; one that changes
+ * anything but docs/ and CLAUDE.md, where a decision may belong too (#1945), is not a record whatever
+ * its title says. Only the hot documents are waived: the seats its files need are asked all the same.
+ */
+export const isRecordPull = (pr, files) => /^docs\(status\)!?:/.test(pr.title) && files.every((f) => f.startsWith('docs/') || f === 'CLAUDE.md');
+
+/** Whether release-please opened a pull request: nobody else writes as this bot. */
+export const isReleasePull = (pr) => pr.user?.login === 'github-actions[bot]' && pr.head.ref.startsWith('release-please--');
+
+// What release-please writes (release-please-config.json); a commit of anybody else's on its branch needs its seats.
+const RELEASE_FILES = ['.release-please-manifest.json', 'CHANGELOG.md', 'package.json'];
+
+const VERSION_LINE = /^[+-]\s*"version": "\d+\.\d+\.\d+",?$/;
+const changesOnlyVersion = (patch) => patch !== undefined && patch.split('\n').every((line) => !/^[+-]/.test(line) || VERSION_LINE.test(line));
+
+/** Whether pull request `pr` of `changes` only ships a version: no seat is asked, `pr-gate.mjs release` checks it. */
+export const isVersionOnly = (pr, changes) =>
+  isReleasePull(pr) &&
+  changes.length > 0 &&
+  pathsOf(changes).every((f) => RELEASE_FILES.includes(f)) &&
+  changes.every((c) => c.filename !== 'package.json' || changesOnlyVersion(c.patch));
+
+/** GitHub refuses a commit status whose description is longer. */
+const DESCRIPTION_MAX = 140;
+const cut = (text, max) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+
+/**
+ * The commit status that says how `checks` stand, as `{ state, description }`: `pending` for a draft
+ * and while all that is missing is a seat's answer, `failure` for anything wrong (a `block`, a pass
+ * that later changes left behind). Neither lets a merge through once the status is required. Every
+ * problem keeps a share of the description, so each seat that has not passed is named however long
+ * the first one's reason is; the whole text is in the run's log.
+ */
+export function statusOf(pr, checks) {
+  if (pr.draft) return { state: 'pending', description: 'draft' };
+  const problems = checks.flatMap((c) => c.problems);
+  if (problems.length === 0) return { state: 'success', description: cut(checks.map((c) => c.detail).join('; '), DESCRIPTION_MAX) };
+  const share = Math.floor((DESCRIPTION_MAX + 2) / problems.length) - 2;
+  const state = checks.every((c) => c.problems.length === (c.waiting ?? []).length) ? 'pending' : 'failure';
+  return { state, description: cut(problems.map((p) => cut(p, Math.max(share, 12))).join('; '), DESCRIPTION_MAX) };
+}
+
 export function render(checks) {
   const failed = checks.filter((c) => !c.ok).map((c) => c.name);
   return [
@@ -452,33 +579,36 @@ function pages(path) {
   }
 }
 
-function main() {
-  const [mode, number, ...flags] = process.argv.slice(2);
-  if (!['merge', 'release'].includes(mode) || !/^\d+$/.test(number ?? '')) {
-    console.error('usage: pr-gate.mjs merge <PR> [--steward] | pr-gate.mjs release <PR> [--skip-audit]');
-    process.exit(2);
-  }
-  const slug = repoSlug();
-  const pr = JSON.parse(gh(`repos/${slug}/pulls/${number}`));
-  const runs = pages(`repos/${slug}/commits/${pr.head.sha}/check-runs`);
-  const behindBy = JSON.parse(gh(`repos/${slug}/compare/${pr.base.ref}...${pr.head.sha}`)).behind_by;
+/** The checks of `mode` on pull request `pr`, read from GitHub: all of them, or the ones in `names`. */
+function judge({ mode, slug, pr, flags, names }) {
+  const { number } = pr;
+  // What only a check that nobody asked for needs is not read: the review-gate workflow's token
+  // cannot read check runs.
+  const wants = (name) => names === undefined || names.includes(name);
+  const runs = wants('checks') ? pages(`repos/${slug}/commits/${pr.head.sha}/check-runs`) : [];
+  const behindBy = wants('up-to-date') ? JSON.parse(gh(`repos/${slug}/compare/${pr.base.ref}...${pr.head.sha}`)).behind_by : 0;
 
   const fromBase = (file) => gh(`repos/${slug}/contents/${file}?ref=${pr.base.ref}`, 'application/vnd.github.raw');
 
   let checks;
   if (mode === 'merge') {
+    const compare = once((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)));
     const stageText = unlessMissing(() => fromBase(STAGE_STATE));
+    const changes = pullChanges(slug, number);
+    const files = pathsOf(changes);
     checks = mergeChecks({
       pr,
       runs,
       behindBy,
-      files: pullFiles(slug, number),
+      files,
       // Against `base.sha`, the base GitHub counts the PR's commits from (`pr.commits`), not the
       // branch's tip: the two lists then agree commit for commit, and a behind PR fails up-to-date.
       commits: compareCommits((path) => JSON.parse(gh(`repos/${slug}/${path}`)), pr.base.sha, pr.head.sha).commits,
       // Asked only for commits pushed after a verdict. The second parent is on the base branch
       // when the base is not behind it.
-      isBaseMerge: baseMergeTester((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)), pr.base.ref, git),
+      isBaseMerge: baseMergeTester(compare, pr.base.ref, git),
+      baseSide: (c) => baseSide(compare, c, git),
+      ownPatch: (file) => changes.find((f) => f.filename === file)?.patch,
       // A seat may answer in a comment or in a review body; the latest of either counts.
       comments: trustedBodies([
         ...pages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
@@ -489,7 +619,7 @@ function main() {
       map: JSON.parse(fromBase(REVIEW_MAP)),
       // The base's inputs, for the same reason: a PR cannot add the input its verdict names.
       stage: stageText === undefined ? undefined : JSON.parse(stageText),
-      steward: flags.includes('--steward'),
+      steward: flags.includes('--steward') || (flags.includes('--status') && isRecordPull(pr, files)),
       // A label ever put on the PR counts, so taking ratchet-raise off after CI cannot drop host-ci.
       labels: prLabels(slug, number),
     });
@@ -514,11 +644,59 @@ function main() {
       merged,
     });
   }
-  // A source the base does not have yet is one that differs from it.
-  const drift = GATE_SOURCES.filter((f) => readRepoFile(f) !== unlessMissing(() => fromBase(f)));
-  checks.unshift(gateSourceCheck(drift, pr.base.ref));
-  console.log(render(checks));
-  if (checks.some((c) => !c.ok)) process.exit(1);
+  if (wants('gate-source')) {
+    // A source the base does not have yet is one that differs from it.
+    const drift = GATE_SOURCES.filter((f) => readRepoFile(f) !== unlessMissing(() => fromBase(f)));
+    checks.unshift(gateSourceCheck(drift, pr.base.ref));
+  }
+  return names === undefined ? checks : only(checks, names);
+}
+
+/** The commit status of pull request `pr`; `read()` gives the checks it is made of. What cannot be read has not passed. */
+function readStatus(slug, pr, read) {
+  try {
+    if (isReleasePull(pr) && isVersionOnly(pr, pullChanges(slug, pr.number))) {
+      return { state: 'success', description: 'release PR: no seat required, pr-gate release decides' };
+    }
+    const checks = pr.draft ? [] : read();
+    if (checks.length > 0) console.log(render(checks));
+    return statusOf(pr, checks);
+  } catch (err) {
+    console.error(err);
+    return { state: 'error', description: 'the pull request could not be read: see the run, and run it again' };
+  }
+}
+
+function main() {
+  const [mode, number, ...flags] = process.argv.slice(2);
+  const value = (name) => (flags.includes(name) ? flags[flags.indexOf(name) + 1] ?? '' : undefined);
+  const names = value('--only')?.split(',');
+  const context = value('--status');
+  if (!['merge', 'release'].includes(mode) || !/^\d+$/.test(number ?? '') || context === '' || (context !== undefined && mode !== 'merge')) {
+    console.error('usage: pr-gate.mjs merge <PR> [--steward] [--only <check,…>] [--status <context>] | pr-gate.mjs release <PR> [--skip-audit]');
+    process.exit(2);
+  }
+  const slug = repoSlug();
+  const pr = JSON.parse(gh(`repos/${slug}/pulls/${number}`));
+  const read = () => judge({ mode, slug, pr, flags, names });
+  if (context === undefined) {
+    const checks = read();
+    console.log(render(checks));
+    if (checks.some((c) => !c.ok)) process.exit(1);
+    return;
+  }
+  // A status belongs to the commit, not to the pull request: one opened from the same head against
+  // another branch has other files and another map, and would write over this one's.
+  if (pr.base.ref !== pr.base.repo.default_branch) {
+    console.log(`no ${context}: #${number} is against ${pr.base.ref}, not ${pr.base.repo.default_branch}`);
+    return;
+  }
+  const { state, description } = readStatus(slug, pr, read);
+  const run = process.env.GITHUB_RUN_ID && `${process.env.GITHUB_SERVER_URL}/${slug}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+  // On the head that was judged: one pushed since has its own run.
+  const fields = Object.entries({ state, context, description, ...(run && { target_url: run }) }).flatMap(([k, v]) => ['-f', `${k}=${v}`]);
+  execFileSync('gh', ['api', '-X', 'POST', `repos/${slug}/statuses/${pr.head.sha}`, '--silent', ...fields], { encoding: 'utf8' });
+  console.log(`STATUS ${context} ${state} on ${pr.head.sha.slice(0, 8)} — ${description}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

@@ -107,7 +107,14 @@
 //   session-cuts <path>
 //     (legacy 1191) What an entry agent's session JSONL (mounted the same way) says about a model
 //     that checks the history it is sent: SIGNED_THINKING=, REFUSED=, CUTS=, CUT_REASONS=,
-//     ANSWERED_AFTER_CUT=. Counts only, no text. See cmdSessionCuts.
+//     ANSWERED_AFTER_CUT=. And (legacy 1193) of its compactions: COMPACTIONS=,
+//     ANSWERED_AFTER_COMPACTION=. Counts only, no text. See cmdSessionCuts.
+//   provider-line <token> <providerId> <tokens|null|file|show>
+//     (legacy 1193) A platform administrator's console credential sets where conversations with a
+//     provider's models are compacted, the rest of its row sent back as read; `file` instead takes
+//     the stored row away from a provider llm-providers.yaml has, and is refused for one it does not
+//     have, which that would delete; `show` changes nothing. Prints HTTP_STATUS=, LINE= (what it
+//     is now), LINE_WAS=. The short-lived llm-admin token stays in this process.
 //
 // Console credential (S11 AA4d): wherever a subcommand takes a <token>, it may instead be
 // `console:<workspaceId>:<session>` — a console session from `login` (`<session>` is the cookie
@@ -137,6 +144,7 @@ import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
 const KERNEL_HTTP = process.env.KERNEL_HTTP || 'http://kernel:8080';
+const LLM_PROXY_HTTP = process.env.LLM_PROXY_HTTP || 'http://llm-proxy:8082';
 const WS_URL = process.env.WS_URL || 'ws://kernel:8080/ws';
 const GATE_TOKEN_FILE = process.env.GATE_TOKEN_FILE || '/run/secrets/gate_token';
 const GATE_HOST_HTTP = process.env.GATE_HOST_HTTP || 'http://gate-host:8083';
@@ -858,6 +866,8 @@ const REASONING_CUT = 'nexttime-reasoning-cut';
  *                       name there, so a count above 0 does not mean the model checks its history
  *   REFUSED             assistant messages that ended in that refusal
  *   CUTS, CUT_REASONS   the marks, and the `data.reason` of each
+ *   COMPACTIONS         pi's own `compaction` entries (legacy 1193)
+ *   ANSWERED_AFTER_COMPACTION  1 when an assistant message that is no error follows the last of them
  *   ANSWERED_AFTER_CUT  1 when an assistant message after the last mark ended without an error
  */
 async function cmdSessionCuts(args) {
@@ -868,6 +878,8 @@ async function cmdSessionCuts(args) {
   let signed = 0;
   let refused = 0;
   let answered = 0;
+  let compactions = 0;
+  let answeredAfterCompaction = 0;
   const reasons = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
@@ -882,8 +894,14 @@ async function cmdSessionCuts(args) {
       answered = 0;
       continue;
     }
+    if (entry?.type === 'compaction') {
+      compactions += 1;
+      answeredAfterCompaction = 0;
+      continue;
+    }
     const message = entry?.type === 'message' ? entry.message : undefined;
     if (message?.role !== 'assistant') continue;
+    if (compactions > 0 && message.stopReason !== 'error') answeredAfterCompaction = 1;
     for (const block of Array.isArray(message.content) ? message.content : []) {
       if (block?.type === 'thinking' && block.thinkingSignature) signed += 1;
     }
@@ -900,7 +918,73 @@ async function cmdSessionCuts(args) {
     CUTS: reasons.length,
     CUT_REASONS: reasons.join(','),
     ANSWERED_AFTER_CUT: answered,
+    COMPACTIONS: compactions,
+    ANSWERED_AFTER_COMPACTION: answeredAfterCompaction,
   });
+}
+
+/** A provider's row as the admin API answers it, as the row its PUT takes (a full replace). */
+function providerInput(row, compactAtTokens) {
+  const { id, displayName, api, upstreamBaseUrl, authHeader, authScheme, apiKeyEnv } = row;
+  return {
+    id,
+    ...(displayName ? { displayName } : {}),
+    api,
+    upstreamBaseUrl,
+    authHeader,
+    authScheme,
+    ...(apiKeyEnv ? { apiKeyEnv } : {}),
+    models: row.models,
+    compactAtTokens,
+    enabled: row.enabled,
+  };
+}
+
+async function cmdProviderLine(args) {
+  const [token, providerId, tokens] = args;
+  if (!consoleCredential(token) || !providerId || !/^(file|null|show|\d+)$/.test(tokens ?? '')) {
+    throw new Error(
+      'provider-line: needs a console credential, <providerId>, <tokens|null|file|show>',
+    );
+  }
+  const minted = await capCall(token, 'issue_llm_admin_token', {});
+  const bearer = minted.body?.result?.token;
+  if (!bearer) throw new Error(`issue_llm_admin_token answered ${minted.status}`);
+  const url = `${LLM_PROXY_HTTP}/admin/providers/${encodeURIComponent(providerId)}`;
+  const ask = async (method, body) => {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        authorization: `Bearer ${bearer}`,
+        'x-requested-with': CSRF_HEADER_VALUE,
+        'content-type': 'application/json',
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const row = await res.json().catch(() => ({}));
+    // The code only: the answer may name the provider, which a real-model run keeps out of its log.
+    if (res.status !== 200) throw new Error(`${method} answered ${res.status} ${row?.error?.code}`);
+    return row;
+  };
+  const before = await ask('GET');
+  let after = before;
+  if (tokens === 'file') {
+    if (before.source !== 'file') {
+      if (!before.overridesFile)
+        throw new Error('llm-providers.yaml does not have it: not deleted');
+      await ask('DELETE');
+      after = await ask('GET');
+    }
+  } else if (tokens !== 'show') {
+    after = await ask('PUT', providerInput(before, tokens === 'null' ? null : Number(tokens)));
+  }
+  // A provider of llm-providers.yaml: the PUT put a stored row over it, which deleting takes away
+  // again. Not with a console key, which the delete would clear: that one keeps the stored row.
+  const line = (row) =>
+    row.source === 'file' && row.credentialSource !== 'console'
+      ? 'file'
+      : (row.compactAtTokens ?? 'null');
+  print({ HTTP_STATUS: 200, LINE: line(after), LINE_WAS: line(before) });
 }
 
 async function cmdSendOnly(args) {
@@ -1027,10 +1111,18 @@ async function cmdGateHostCredential(args) {
   const issued = await capCall(token, 'issue_gate_host_token', { gateId });
   const minted = issued.body?.result;
   console.log(`TOKEN_STATUS=${issued.status}`);
-  console.log(`CREDENTIAL_MODE=${typeof minted?.credentialMode === 'string' ? minted.credentialMode : ''}`);
-  if (issued.status !== 200 || typeof minted?.token !== 'string' || typeof minted?.url !== 'string') {
+  console.log(
+    `CREDENTIAL_MODE=${typeof minted?.credentialMode === 'string' ? minted.credentialMode : ''}`,
+  );
+  if (
+    issued.status !== 200 ||
+    typeof minted?.token !== 'string' ||
+    typeof minted?.url !== 'string'
+  ) {
     console.log('POST_STATUS=');
-    console.log(`POST_ERROR=${typeof issued.body?.error?.code === 'string' ? issued.body.error.code : ''}`);
+    console.log(
+      `POST_ERROR=${typeof issued.body?.error?.code === 'string' ? issued.body.error.code : ''}`,
+    );
     return;
   }
   const path = minted.url.startsWith(`${GATE_HOST_CADDY_PREFIX}/`)
@@ -1060,6 +1152,7 @@ const COMMANDS = {
   'gate-host-credential': cmdGateHostCredential,
   'transcript-stats': cmdTranscriptStats,
   'session-cuts': cmdSessionCuts,
+  'provider-line': cmdProviderLine,
   'wait-task': cmdWaitTask,
   login: cmdLogin,
   logout: cmdLogout,

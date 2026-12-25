@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import { useT } from '../../lib/i18n.js';
 import {
   BLAST_RADIUS_TONES,
@@ -8,8 +7,7 @@ import {
   labelText,
 } from '../../lib/status-tone.js';
 import { Button } from '../kit/button.js';
-import { Icon } from '../kit/icon.js';
-import { Select } from '../kit/select.js';
+import { FilterBar, FilterSearch, FilterSelect } from '../kit/filter-bar.js';
 
 /**
  * components/catalog/OperationFilters (console redesign batch 4b, design review P2-16): a workspace
@@ -111,7 +109,6 @@ export function OperationFilterBar({
   matched,
 }: OperationFilterBarProps) {
   const t = useT();
-  const searchId = useId();
   const gates = presentValues(rows, (row) => row.gatekeeperId, []);
   const modes = presentValues(rows, (row) => row.mode, Object.keys(OPERATION_MODE_TONES));
   const impacts = presentValues(rows, (row) => row.blastRadius, Object.keys(BLAST_RADIUS_TONES));
@@ -126,100 +123,90 @@ export function OperationFilterBar({
     .sort((a, b) => a.label.localeCompare(b.label));
 
   return (
-    <div className="list-filters" data-testid="operation-filters">
-      <label className="list-filters-search" htmlFor={searchId}>
-        <Icon name="search" size="s" className="list-filters-search-icon" />
-        <span className="visually-hidden">{t('搜索 Operation', 'Search operations')}</span>
-        <input
-          id={searchId}
-          type="search"
-          className="input list-filters-search-input"
-          value={value.query}
-          onChange={(event) => set({ query: event.target.value })}
-          placeholder={t('搜索名称或描述…', 'Search name or description…')}
-          data-testid="operation-filter-search"
-        />
-      </label>
+    <FilterBar
+      testId="operation-filters"
+      onReset={isFiltering(value) ? () => onChange(ANY_OPERATION) : undefined}
+      resetTestId="operation-filter-clear"
+      count={
+        <span data-testid="operation-filter-count">
+          {isFiltering(value)
+            ? t(`${matched} / ${rows.length} 条`, `${matched} of ${rows.length}`)
+            : t(`共 ${rows.length} 条`, `${rows.length} in all`)}
+        </span>
+      }
+    >
+      <FilterSearch
+        label={t('搜索 Operation', 'Search operations')}
+        value={value.query}
+        onChange={(query) => set({ query })}
+        placeholder={t('搜索名称或描述…', 'Search name or description…')}
+        data-testid="operation-filter-search"
+      />
       {gateOptions.length > 1 ? (
-        <Select
+        <FilterSelect
+          label={t('系统', 'System')}
           aria-label={t('按系统筛选', 'Filter by system')}
-          className="list-filters-select"
           value={value.gatekeeperId}
-          onChange={(event) => set({ gatekeeperId: event.target.value })}
+          onChange={(next) => set({ gatekeeperId: next })}
           data-testid="operation-filter-gate"
         >
-          <option value="">{t('全部系统', 'All systems')}</option>
+          <option value="">{t('全部', 'All')}</option>
           {gateOptions.map((gate) => (
             <option key={gate.id} value={gate.id}>
               {gate.label}
             </option>
           ))}
-        </Select>
+        </FilterSelect>
       ) : null}
       {modes.length > 1 ? (
-        <Select
+        <FilterSelect
+          label={t('模式', 'Mode')}
           aria-label={t('按模式筛选', 'Filter by mode')}
-          className="list-filters-select"
           value={value.mode}
-          onChange={(event) => set({ mode: event.target.value })}
+          onChange={(next) => set({ mode: next })}
           data-testid="operation-filter-mode"
         >
-          <option value="">{t('全部模式', 'Any mode')}</option>
+          <option value="">{t('全部', 'All')}</option>
           {modes.map((mode) => (
             <option key={mode} value={mode}>
               {tonedLabel(OPERATION_MODE_TONES, mode)}
             </option>
           ))}
-        </Select>
+        </FilterSelect>
       ) : null}
       {impacts.length > 1 ? (
-        <Select
+        <FilterSelect
+          label={t('影响级别', 'Impact')}
           aria-label={t('按影响级别筛选', 'Filter by impact')}
-          className="list-filters-select"
           value={value.blastRadius}
-          onChange={(event) => set({ blastRadius: event.target.value })}
+          onChange={(next) => set({ blastRadius: next })}
           data-testid="operation-filter-impact"
         >
-          <option value="">{t('全部影响级别', 'Any impact')}</option>
+          <option value="">{t('全部', 'All')}</option>
           {impacts.map((impact) => (
             <option key={impact} value={impact}>
               {tonedLabel(BLAST_RADIUS_TONES, impact)}
             </option>
           ))}
-        </Select>
+        </FilterSelect>
       ) : null}
       {statuses.length > 1 ? (
-        <Select
+        <FilterSelect
+          label={t('状态', 'Status')}
           aria-label={t('按状态筛选', 'Filter by status')}
-          className="list-filters-select"
           value={value.status}
-          onChange={(event) => set({ status: event.target.value })}
+          onChange={(next) => set({ status: next })}
           data-testid="operation-filter-status"
         >
-          <option value="">{t('全部状态', 'Any status')}</option>
+          <option value="">{t('全部', 'All')}</option>
           {statuses.map((status) => (
             <option key={status} value={status}>
               {tonedLabel(PUBLISHABLE_TONES, status)}
             </option>
           ))}
-        </Select>
+        </FilterSelect>
       ) : null}
-      <span className="list-filters-count" aria-live="polite" data-testid="operation-filter-count">
-        {isFiltering(value)
-          ? t(`${matched} / ${rows.length} 条`, `${matched} of ${rows.length}`)
-          : t(`共 ${rows.length} 条`, `${rows.length} in all`)}
-      </span>
-      {isFiltering(value) ? (
-        <Button
-          variant="ghost"
-          size="s"
-          onClick={() => onChange(ANY_OPERATION)}
-          data-testid="operation-filter-clear"
-        >
-          {t('清除筛选', 'Clear filters')}
-        </Button>
-      ) : null}
-    </div>
+    </FilterBar>
   );
 }
 

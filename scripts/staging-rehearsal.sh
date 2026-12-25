@@ -131,6 +131,9 @@ export ACCEPT_TRIGGERS="${ACCEPT_TRIGGERS:-1}"
 # container (scripts/lib/accept-s2-documents.sh) — what the parser design's upgrade rehearsal asks
 # of a staging run (docs/attachment-parser-design-2026-12-11.md §11).
 export ACCEPT_ATTACHMENTS="${ACCEPT_ATTACHMENTS:-1}"
+# Likewise the compaction scenario (scripts/lib/accept-s2-compaction.sh), which lowers the provider's
+# compaction line for some minutes: nobody else talks to this host's agents.
+export ACCEPT_COMPACTION="${ACCEPT_COMPACTION:-1}"
 # The target's accept_s2 plants containers for its journey scenarios (scripts/lib/
 # accept-s2-journeys.sh) only with this set: six throwaway ones, some unhealthy or failed on
 # purpose. A target release without those scenarios ignores it.
@@ -399,8 +402,8 @@ accept() {
   # scripts' own contract: no secrets, no reply text), so a partial ok=x/N is diagnosable from the
   # job log; the full per-run log is in the uploaded artifact.
   # A journey's RUN and CHECK lines are printed whatever the outcome: the check's answer beside the
-  # review's score is the result. So are `reask`'s (not_exercised is neither a pass nor a failure) and `next_turn`'s.
-  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn) ' "$log" | head -n 60 | sed 's/^/STEP   /'
+  # review's score is the result. So are `reask`'s (not_exercised is neither a pass nor a failure), `next_turn`'s and `compaction`'s.
+  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn|compaction) ' "$log" | head -n 60 | sed 's/^/STEP   /'
   # accept_s2's real-smoke diagnostics (the dead entry container's state and output, redacted).
   grep '^DIAG ' "$log" | head -n 90 | sed 's/^/STEP   /'
   [ "$rc" -eq 0 ] && [ "$nfail" -eq 0 ]
@@ -719,8 +722,8 @@ EOF
   printf '%s\n' "$usage" | awk -F'|' '{ printf "STEP real-usage calls=%s input_tokens=%s output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cost_usd=%s\n", $1, $2, $3, $4, $5, $6 }'
   # How those calls ended. A scenario is judged by what it left behind, so one can read `ok` with a
   # Turn that failed because the provider turned a call down (run 51620866483: docker_restart ok,
-  # turn=failed). Reported, not a gate: a run whose `reask` scenario got as far as
-  # its break has one error by design, the call that was turned down before the platform asked again.
+  # turn=failed). Reported, not a gate: with a model that checks its history a run has two errors by
+  # design, the calls turned down in `reask` and in `admin_tickets` before the platform asked again.
   psql_q "select coalesce(string_agg(status || '=' || n, ' ' order by status), 'none') from (
     select status, count(*) as n from llm_usage
     where started_at >= '$real_since' and provider <> 'fake' group by status) c" |

@@ -270,6 +270,7 @@ function UsageBody({
         <details className="text-small" data-testid={`${testId}-table`}>
           <summary>{t('每天的数字', 'Figures per day')}</summary>
           <DataTable
+            frame="none"
             ariaLabel={t('每天的模型用量', 'Model usage per day')}
             data={[...data.days].reverse()}
             getRowId={(day) => day.date}
@@ -421,6 +422,7 @@ function Ranking({
   return (
     <>
       <DataTable
+        frame="none"
         ariaLabel={t('用量去向', 'Where the usage went')}
         data={rankedGroups(data.groups, metric)}
         getRowId={usageGroupKey}

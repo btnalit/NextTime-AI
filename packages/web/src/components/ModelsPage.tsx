@@ -140,8 +140,6 @@ function quotaValue(row: QuotaListEntryWire, t: Translate): string {
 function quotaColumns(
   t: Translate,
   options: {
-    readonly canManage: boolean;
-    readonly onEdit: (row: QuotaListEntryWire) => void;
     readonly http: CapabilityCaller;
   },
 ): readonly DataTableColumn<QuotaListEntryWire>[] {
@@ -199,25 +197,6 @@ function quotaColumns(
           '—'
         ),
     },
-    ...(options.canManage
-      ? [
-          {
-            id: 'actions',
-            header: t('操作', 'Actions'),
-            priority: 'high' as const,
-            cell: (row: QuotaListEntryWire) => (
-              <Button
-                variant="secondary"
-                size="s"
-                onClick={() => options.onEdit(row)}
-                data-testid={`quota-edit-${row.key}`}
-              >
-                {t('编辑', 'Edit')}
-              </Button>
-            ),
-          },
-        ]
-      : []),
   ];
 }
 
@@ -228,8 +207,6 @@ function quotaColumns(
 function policyColumns(
   t: Translate,
   options: {
-    readonly canManage: boolean;
-    readonly onEdit: (row: PolicyWire) => void;
     readonly gateNames: ReadonlyMap<string, string>;
     readonly http: CapabilityCaller;
   },
@@ -343,29 +320,6 @@ function policyColumns(
         <time title={formatDateTime(policy.updatedAt)}>{formatRelative(policy.updatedAt, t)}</time>
       ),
     },
-    ...(options.canManage
-      ? [
-          {
-            id: 'actions',
-            header: t('操作', 'Actions'),
-            priority: 'high' as const,
-            cell: (policy: PolicyWire) => (
-              <Button
-                variant={isSuspended(policy) && !isOrphaned(policy) ? 'primary' : 'secondary'}
-                size="s"
-                onClick={() => options.onEdit(policy)}
-                data-testid={`policy-edit-${policy.id}`}
-              >
-                {isOrphaned(policy)
-                  ? t('停用', 'Turn off')
-                  : isSuspended(policy)
-                    ? t('重新确认', 'Reconfirm')
-                    : t('编辑', 'Edit')}
-              </Button>
-            ),
-          },
-        ]
-      : []),
   ];
 }
 
@@ -718,7 +672,22 @@ export function ModelsPage({ http }: ModelsPageProps) {
                 models={models.state.status === 'ready' ? models.state.data.items : []}
               />
               <DataTable
-                columns={quotaColumns(t, { canManage: canSetQuota, onEdit: setQuotaEditor, http })}
+                columns={quotaColumns(t, { http })}
+                rowActions={
+                  canSetQuota
+                    ? (row) => (
+                        <Button
+                          variant="ghost"
+                          size="s"
+                          onClick={() => setQuotaEditor(row)}
+                          data-testid={`quota-edit-${row.key}`}
+                        >
+                          {t('编辑', 'Edit')}
+                        </Button>
+                      )
+                    : undefined
+                }
+                frame="none"
                 data={quotas.state.data.items}
                 getRowId={(row) => row.key}
                 ariaLabel="Quotas"
@@ -799,12 +768,26 @@ export function ModelsPage({ http }: ModelsPageProps) {
                 canReconfirm={canSetPolicy}
               />
               <DataTable
-                columns={policyColumns(t, {
-                  canManage: canSetPolicy,
-                  onEdit: (row) => setPolicyEditor({ kind: 'edit', row }),
-                  gateNames: gatekeepers.names,
-                  http,
-                })}
+                columns={policyColumns(t, { gateNames: gatekeepers.names, http })}
+                rowActions={
+                  canSetPolicy
+                    ? (policy) => (
+                        <Button
+                          variant={isSuspended(policy) && !isOrphaned(policy) ? 'primary' : 'ghost'}
+                          size="s"
+                          onClick={() => setPolicyEditor({ kind: 'edit', row: policy })}
+                          data-testid={`policy-edit-${policy.id}`}
+                        >
+                          {isOrphaned(policy)
+                            ? t('停用', 'Turn off')
+                            : isSuspended(policy)
+                              ? t('重新确认', 'Reconfirm')
+                              : t('编辑', 'Edit')}
+                        </Button>
+                      )
+                    : undefined
+                }
+                frame="none"
                 data={policies.state.data.items}
                 getRowId={(policy) => policy.id}
                 ariaLabel="Policies"

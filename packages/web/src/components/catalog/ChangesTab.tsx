@@ -25,7 +25,7 @@ import { formatDateTime, formatRelative, shortId, zhJoin } from '../../lib/forma
 import { type Translate, useT } from '../../lib/i18n.js';
 import { operationFieldLabel, principalShownName } from '../../lib/labels.js';
 import { ontologyLinkEndsText } from '../../lib/ontology-link-ends.js';
-import { hrefs } from '../../lib/router.js';
+import { type NavigateOptions, hrefs } from '../../lib/router.js';
 import { BLAST_RADIUS_TONES, labelText } from '../../lib/status-tone.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
@@ -47,7 +47,7 @@ export interface ChangesTabProps {
   readonly http: CapabilityCaller;
   /** The selected install record's id (`#/govern/catalog/changes/<id>`). */
   readonly itemId: string | undefined;
-  readonly onSelectItem: (itemId: string | null) => void;
+  readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
 }
 
 /** 「能力包 ops-assets v2」 — what an install record installed: a pack (S11 P1-C: a module is a
@@ -508,6 +508,7 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
   return (
     <MasterDetail
       list={list}
+      autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
       detail={detail}
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}

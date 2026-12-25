@@ -45,6 +45,17 @@ describe('tallyOutcomesByBasis', () => {
     });
   });
 
+  it('says how many outcomes are a refutation, counted where the requester’s not achieved is (RS3)', () => {
+    const tally = tallyOutcomesByBasis([
+      { basis: 'verified_by_check', outcome: 'achieved', refuted: false },
+      { basis: 'requester', outcome: 'not_achieved' },
+      { basis: 'requester', outcome: 'not_achieved', refuted: true },
+    ]);
+    expect(tally.refuted).toBe(1);
+    expect(tally.primary).toMatchObject({ achieved: 1, notAchieved: 2, total: 3 });
+    expect(tallyOutcomesByBasis([]).refuted).toBe(0);
+  });
+
   it('has no rate for a tier with no outcome, rather than 0', () => {
     const onlyProxy = tallyOutcomesByBasis([{ basis: 'agent_reported', outcome: 'achieved' }]);
     expect(onlyProxy.primary).toEqual({ achieved: 0, notAchieved: 0, total: 0, attainment: null });

@@ -1,12 +1,13 @@
 // Unit tests for scripts/pr-gate.mjs's checks, on fixtures (the command itself reads GitHub).
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, route } from './review-route.mjs';
-import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, counted, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers, filesOf } from './pr-gate.mjs';
+import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, baseSide, bringsOnly, checkProblems, compareCommits, counted, filesOf, freezeProblems, gateSourceCheck, isRecordPull, isVersionOnly, latestVerdicts, mergeChecks, once, only, onlyAddsChecks, releaseChecks, render, statusOf, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -46,6 +47,7 @@ const merge = (over = {}) =>
     files: ['packages/kernel/src/a.ts'],
     commits: [{ sha: HEAD, parents: ['p0'] }],
     isBaseMerge: (c) => c.parents.length === 2 && c.parents[1].startsWith('main'),
+    baseSide: ({ parents: [, to] }) => ({ files: ['docs/of-main.md'], from: 'fork', to }),
     comments: [verdict('kernel')],
     map: MAP,
     steward: false,
@@ -488,6 +490,128 @@ test('GATE_SOURCES: the real map routes each of them as R3 to the host-ci seat',
   }
 });
 
+test('mergeChecks: a seat looks again at an R3 file of its own that main changed under its pass', () => {
+  // p1 is the work, m2 and HEAD merge main in; what main had changed by then is `brought`.
+  const HANDLERS = 'packages/kernel/src/redaction/handlers.ts'; // R3, credentials and kernel
+  const commits = [
+    { sha: 'aaaaaaa1', parents: ['p0'] },
+    { sha: 'bbbbbbb2', parents: ['aaaaaaa1', 'main1'] },
+    { sha: HEAD, parents: ['bbbbbbb2', 'main2'] },
+  ];
+  const reviews = ({ files = [HANDLERS], brought = {}, credentials = 'aaaaaaa', kernel = 'aaaaaaa' } = {}) =>
+    merge({
+      files,
+      commits,
+      baseSide: ({ parents: [, to] }) => ({ files: brought[to] ?? [], from: `fork-of-${to}`, to }),
+      comments: [verdict('credentials', credentials), verdict('kernel', kernel)],
+    }).find((c) => c.name === 'reviews');
+
+  const red = reviews({ brought: { main2: [HANDLERS, 'docs/x.md'] } });
+  assert.equal(red.ok, false);
+  assert.equal(
+    red.detail,
+    ['kernel', 'credentials'].map((seat) => `${seat}: main changed ${HANDLERS} after your pass (commits fork-of-..main2) — look at the merged file and give a verdict on ${HEAD.slice(0, 8)}`).join('; '),
+  );
+  // Each merge after the pass counts, not the last one only.
+  assert.match(reviews({ brought: { main1: [HANDLERS] } }).detail, /\.\.main1\)/);
+  // A seat that gave its verdict again on the merged head is not asked a second time; the other one is.
+  const again = reviews({ brought: { main2: [HANDLERS] }, credentials: HEAD.slice(0, 8) }).detail;
+  assert.doesNotMatch(again, /credentials/);
+  assert.match(again, /^kernel: main changed/);
+  // The merge came before the pass: the seat saw the merged file.
+  assert.equal(reviews({ brought: { main1: [HANDLERS] }, credentials: 'bbbbbbb', kernel: 'bbbbbbb' }).ok, true);
+  // Another file, though of the same seat and at R3.
+  assert.equal(reviews({ brought: { main2: ['packages/kernel/src/redaction/other.ts'] } }).ok, true);
+  // The same file, at R1: CI answers for how the two changes go together.
+  const plain = 'packages/kernel/src/a.ts';
+  assert.equal(reviews({ files: [HANDLERS, plain], brought: { main2: [plain] } }).ok, true);
+});
+
+test('mergeChecks: a file both sides changed is asked only of the seats its own R3 rule names', () => {
+  const web = 'packages/web/src/a.tsx';
+  const file = 'packages/kernel/src/redaction/a.ts';
+  const merged = merge({
+    runs: [...GREEN, run('web-e2e')],
+    files: [web, file],
+    commits: [{ sha: 'aaaaaaa1', parents: ['p0'] }, { sha: HEAD, parents: ['aaaaaaa1', 'main1'] }],
+    baseSide: () => ({ files: [web, file], from: 'f0', to: 'main1' }),
+    comments: ['credentials', 'kernel', 'ux'].map((seat) => verdict(seat, 'aaaaaaa')),
+  });
+  const { detail } = merged.find((c) => c.name === 'reviews');
+  assert.doesNotMatch(detail, /ux/);
+  assert.equal(detail.split('; ').length, 2);
+});
+
+// One side's change to ci.yml, as GitHub's patch text.
+const patchOf = (...lines) => ['@@ -120,6 +120,9 @@ jobs:', '         run: node --test scripts/other.test.mjs', ...lines].join('\n');
+const ADDS_TEST = patchOf('+      - name: Staging log scrub unit tests (scripts/scrub-logs.mjs)', '+        run: node --test scripts/scrub-logs.test.mjs', '+');
+const ADDS_CONDITION = patchOf("+    if: github.event_name == 'push'");
+
+test('onlyAddsChecks: a registered check, a new name for a step or a comment; anything else on a line is not', () => {
+  assert.equal(onlyAddsChecks(ADDS_TEST), true);
+  assert.equal(onlyAddsChecks(patchOf('+        run: node --test scripts/a.test.mjs scripts/guards/b.test.mjs')), true);
+  assert.equal(onlyAddsChecks(patchOf('+          scripts/guards/soft-fail.test.mjs')), true);
+  assert.equal(onlyAddsChecks(patchOf('+      - name: A guard', '+        run: node scripts/guards/soft-fail.mjs')), true);
+  assert.equal(onlyAddsChecks(patchOf('-      # the old reason', '+      # the new reason')), true);
+  assert.equal(onlyAddsChecks(patchOf('-      - name: Claim board (§2.1 lanes)', '+      - name: Claim board (§2.1)')), true); // #1940 and #1937
+  // Another step in its place, or a name that moved to another list, is not a new name.
+  assert.equal(onlyAddsChecks(patchOf('-      - name: A', '-        run: node --test scripts/a.test.mjs', '+      - name: B', '+        run: node --test scripts/b.test.mjs')), false);
+  assert.equal(onlyAddsChecks(patchOf('-          - name: A', '+      - name: B')), false);
+  for (const line of [
+    ADDS_CONDITION,
+    '-        run: node --test scripts/a.test.mjs',
+    '-      - name: A guard',
+    '+        run: node --test scripts/a.test.mjs || true',
+    '+        run: node scripts/guards/a.mjs --skip',
+    '+        run: node scripts/release-channel.mjs',
+    '+        continue-on-error: true',
+    '+    needs: changes',
+    '+      contents: write',
+    '+      - uses: actions/checkout@v7',
+    '-',
+  ]) {
+    assert.equal(onlyAddsChecks(`${ADDS_TEST}\n${line}`), false, line);
+  }
+  assert.equal(onlyAddsChecks(undefined), false); // a patch GitHub left out was not read
+});
+
+test('mergeChecks: ci.yml changed on both sides is looked at again unless both only add checks', () => {
+  const detail = (own, theirs, file = '.github/workflows/ci.yml') =>
+    merge({
+      files: [file],
+      map: { ...MAP, rules: [{ name: 'ci', risk: 'R3', seats: ['kernel'], paths: ['.github/workflows/**'] }] },
+      commits: [{ sha: 'aaaaaaa1', parents: ['p0'] }, { sha: HEAD, parents: ['aaaaaaa1', 'main1'] }],
+      baseSide: () => ({ files: [file], from: 'f0', to: 'main1', patch: () => theirs }),
+      ownPatch: () => own,
+      comments: [verdict('kernel', 'aaaaaaa')],
+    }).find((c) => c.name === 'reviews').detail;
+  assert.equal(detail(ADDS_TEST, ADDS_TEST), 'R3: kernel');
+  // A condition on the job, and a step added to it as if it ran every time: green, and weaker.
+  assert.match(detail(ADDS_TEST, ADDS_CONDITION), /^kernel: main changed \.github\/workflows\/ci\.yml/);
+  assert.match(detail(ADDS_CONDITION, ADDS_TEST), /^kernel: main changed/);
+  // Only ci.yml collects such lines from everybody.
+  assert.match(detail(ADDS_TEST, ADDS_TEST, '.github/workflows/staging.yml'), /^kernel: main changed \.github\/workflows\/staging\.yml/);
+});
+
+test('baseSide: what the second parent changed since the two parents diverged; once asks for a pair once', () => {
+  const asked = [];
+  const compare = once((a, b) => {
+    asked.push(`${a}...${b}`);
+    return { merge_base_commit: { sha: 'fork' }, files: [{ filename: 'a.ts', patch: '+a' }, { filename: 'b.ts' }] };
+  });
+  const c = { sha: 'm', parents: ['mine', 'theirs'] };
+  const { patch, ...side } = baseSide(compare, c);
+  assert.deepEqual(side, { files: ['a.ts', 'b.ts'], from: 'fork', to: 'theirs' });
+  assert.deepEqual(['a.ts', 'b.ts', 'c.ts'].map(patch), ['+a', undefined, undefined]);
+  baseSide(compare, c);
+  compare('theirs', 'mine');
+  assert.deepEqual(asked, ['mine...theirs', 'theirs...mine']);
+  // A file past the 300th that compare lists is one of them (legacy 1203).
+  const cut = () => ({ merge_base_commit: { sha: 'fork' }, files: Array.from({ length: 300 }, (_, k) => ({ filename: `f${k}.ts` })) });
+  const past = baseSide(cut, c, (args) => (args.slice(-2).join(' ') === 'fork theirs' ? 'f0.ts\0past.ts\0' : undefined));
+  assert.deepEqual(past.files, ['f0.ts', 'past.ts']);
+});
+
 test('baseMergeTester: two parents, the second on the base, and only what it brought', () => {
   // Branch p changed mine.ts; main1 (on main) changed a.ts and b.ts since they diverged.
   const files = (...names) => ({ files: names.map((filename) => ({ filename })) });
@@ -626,4 +750,165 @@ test('baseMergeTester: asks for each compare once, and answers a commit once, ac
   table['main1...q'] = files('b.ts');
   assert.equal(isBaseMerge({ sha: 'n', parents: ['q', 'main1'] }), true);
   assert.deepEqual(asked.slice(5), ['q...n', 'q...main1', 'main1...n', 'main1...q']);
+});
+
+test('only: the named checks, and a name that is none of them is an error', () => {
+  const checks = merge({ runs: [], comments: [] });
+  assert.deepEqual(only(checks, ['reviews', 'steward-only']).map((c) => c.name), ['reviews', 'steward-only']);
+  assert.throws(() => only(checks, ['reviews', 'steward']), /no check is named steward/);
+  assert.throws(() => only(checks, ['']), /no check is named/); // `--only` with nothing after it is not "all passed"
+});
+
+const REVIEWS = ['reviews', 'steward-only'];
+const status = (over = {}) => statusOf(over.pr ?? pr(), only(merge(over), REVIEWS));
+
+test('statusOf: success only when every seat passed, or none is needed', () => {
+  assert.deepEqual(status(), { state: 'success', description: 'R1: kernel; hot docs untouched' });
+  assert.deepEqual(status({ files: ['docs/a.md'], comments: [] }), { state: 'success', description: 'R0: no seat required; hot docs untouched' });
+  // Red CI and a branch behind main are not this status's business.
+  assert.equal(status({ runs: [], behindBy: 3 }).state, 'success');
+});
+
+test('statusOf: pending while a seat has not answered, failure when an answer does not let it through', () => {
+  const both = { files: ['packages/kernel/src/redaction/a.ts'] };
+  assert.deepEqual(status({ comments: [] }), { state: 'pending', description: 'kernel: no verdict' });
+  assert.equal(status({ comments: [verdict('kernel', undefined, undefined, 'COLLABORATOR')] }).state, 'pending');
+  assert.deepEqual(status({ ...both, comments: [verdict('kernel')] }), { state: 'pending', description: 'credentials: no verdict' });
+  assert.deepEqual(status({ ...both, comments: [verdict('kernel', undefined, 'block')] }), { state: 'failure', description: 'kernel: block; credentials: no verdict' });
+  assert.match(status({ comments: [verdict('kernel', '1111111')] }).description, /^kernel: passed 1111111, but the head abcdef12 has later changes$/);
+  assert.equal(status({ comments: [verdict('kernel', '1111111')] }).state, 'failure');
+  // A line that cannot be read is an answer that does not count, not a seat that has not answered.
+  assert.equal(status({ comments: [{ body: '<!-- review-verdict seat=kernel head=abcdef12 verdict=ok -->', association: 'OWNER' }] }).state, 'failure');
+  assert.equal(status({ files: ['docs/STATUS.md'] }).state, 'failure');
+  assert.deepEqual(status({ pr: pr({ draft: true }) }), { state: 'pending', description: 'draft' });
+});
+
+test('statusOf: every seat that has not passed is named within the 140 characters GitHub takes', () => {
+  const long = (seat) => `${seat}: ${'why '.repeat(60)}`;
+  const { description } = statusOf(pr(), [{ name: 'reviews', ok: false, problems: ['host-ci', 'docs', 'ux'].map(long), detail: '' }]);
+  assert.ok(description.length <= 140, String(description.length));
+  for (const seat of ['host-ci', 'docs', 'ux']) assert.ok(description.includes(`${seat}: why`), description);
+  const many = statusOf(pr(), [{ name: 'reviews', ok: false, problems: Array.from({ length: 40 }, () => long('kernel')), detail: '' }]);
+  assert.equal(many.description.length, 140);
+});
+
+test('isRecordPull: the steward’s title, and nothing but docs/ and CLAUDE.md', () => {
+  const titled = (title, ...files) => isRecordPull({ title }, files);
+  assert.equal(titled('docs(status): record v0.76.0', 'docs/STATUS.md', 'docs/state/stage.json'), true);
+  assert.equal(titled('docs(status): the merges, and a decision', 'docs/STATUS.md', 'CLAUDE.md'), true); // #1945
+  assert.equal(titled('docs: record the merges', 'docs/STATUS.md'), false);
+  assert.equal(titled('docs(status): x', 'docs/STATUS.md', 'packages/web/CLAUDE.md'), false);
+  assert.equal(titled('docs(status): and a feature', 'docs/STATUS.md', 'packages/kernel/src/a.ts'), false);
+});
+
+test('isVersionOnly: release-please’s own pull request, as long as it only ships a version', () => {
+  const release = { user: { login: 'github-actions[bot]' }, head: { ref: 'release-please--branches--main' } };
+  const version = '@@ -1,6 +1,6 @@\n {\n   "name": "nexttime-ai",\n-  "version": "0.76.0",\n+  "version": "0.77.0",\n   "private": true,';
+  const files = [{ filename: 'CHANGELOG.md' }, { filename: 'package.json', patch: version }];
+  assert.equal(isVersionOnly(release, files), true);
+  assert.equal(isVersionOnly(release, [...files, { filename: 'scripts/pr-gate.mjs' }]), false);
+  assert.equal(isVersionOnly(release, [{ filename: 'CHANGELOG.md', previous_filename: 'scripts/pr-gate.mjs' }]), false);
+  assert.equal(isVersionOnly(release, []), false);
+  assert.equal(isVersionOnly({ ...release, user: { login: 'somebody' } }, files), false); // a fork can take the branch name
+  // Anything else in package.json is not a version, and neither is a change GitHub does not show.
+  assert.equal(isVersionOnly(release, [{ filename: 'package.json', patch: `${version}\n+  "scripts": { "test": "true" },` }]), false);
+  assert.equal(isVersionOnly(release, [{ filename: 'package.json' }]), false);
+});
+
+/**
+ * Runs `pr-gate.mjs merge 7 --only reviews,steward-only --status review-gate` with a `gh` that answers from
+ * `answers` (endpoint without its query, to JSON or raw text) and fails on anything else. Returns
+ * the exit code, what it posted, and every endpoint it read.
+ */
+function writeStatus(answers) {
+  const dir = mkdtempSync(join(tmpdir(), 'pr-gate-'));
+  try {
+    writeFileSync(join(dir, 'answers.json'), JSON.stringify(answers));
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/usr/bin/env node
+const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+const endpoint = args.find((a) => a.startsWith('repos/'));
+if (args.includes('POST')) {
+  const fields = args.filter((_, i) => args[i - 1] === '-f').map((f) => [f.slice(0, f.indexOf('=')), f.slice(f.indexOf('=') + 1)]);
+  writeFileSync(${JSON.stringify(join(dir, 'posted.json'))}, JSON.stringify({ endpoint, ...Object.fromEntries(fields) }));
+  process.exit(0);
+}
+appendFileSync(${JSON.stringify(join(dir, 'read.txt'))}, endpoint + '\\n');
+const answer = JSON.parse(readFileSync(${JSON.stringify(join(dir, 'answers.json'))}, 'utf8'))[endpoint.split('?')[0]];
+if (answer === undefined) { console.error('gh: Server Error (HTTP 502)'); process.exit(1); }
+process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer));
+`,
+      { mode: 0o755 },
+    );
+    const { status: code, stderr } = spawnSync('node', [join(REPO_ROOT, 'scripts/pr-gate.mjs'), 'merge', '7', '--only', 'reviews,steward-only', '--status', 'review-gate'], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://github.com', GITHUB_RUN_ID: '9' },
+    });
+    const posted = existsSync(join(dir, 'posted.json')) ? JSON.parse(readFileSync(join(dir, 'posted.json'), 'utf8')) : undefined;
+    return { code, stderr, posted, read: existsSync(join(dir, 'read.txt')) ? readFileSync(join(dir, 'read.txt'), 'utf8').split('\n') : [] };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const PULL = pr({ number: 7, commits: 1, changed_files: 1, base: { ref: 'main', sha: 'ba5e', repo: { default_branch: 'main' } }, user: { login: 'o' } });
+const comment = (body, association = 'OWNER') => ({ created_at: '2026-12-26T00:00:00Z', body, author_association: association });
+const ANSWERS = {
+  'repos/o/r/pulls/7': PULL,
+  'repos/o/r/pulls/7/files': [{ filename: 'packages/kernel/src/a.ts' }],
+  'repos/o/r/pulls/7/reviews': [],
+  [`repos/o/r/compare/ba5e...${HEAD}`]: { total_commits: 1, commits: [{ sha: HEAD, parents: [{ sha: 'ba5e' }] }] },
+  'repos/o/r/issues/7/comments': [comment(line('kernel'))],
+  'repos/o/r/issues/7/events': [],
+  'repos/o/r/issues/7/labels': [],
+  [`repos/o/r/contents/${REVIEW_MAP}`]: JSON.stringify(MAP),
+  'repos/o/r/contents/docs/state/stage.json': '{"inputs":[],"lanes":[]}',
+};
+
+test('--status: writes what the seats said on the head it judged, without reading check runs', () => {
+  const { code, posted, read, stderr } = writeStatus(ANSWERS);
+  assert.equal(code, 0, stderr);
+  assert.deepEqual(posted, {
+    endpoint: `repos/o/r/statuses/${HEAD}`,
+    state: 'success',
+    context: 'review-gate',
+    description: 'R1: kernel; hot docs untouched',
+    target_url: 'https://github.com/o/r/actions/runs/9',
+  });
+  // Its token may not read them, and its own run is one of them.
+  assert.deepEqual(read.filter((endpoint) => endpoint.includes('check-runs')), []);
+  assert.equal(writeStatus({ ...ANSWERS, 'repos/o/r/issues/7/comments': [] }).posted.state, 'pending');
+});
+
+test('--status: what cannot be read is an error, never a pass', () => {
+  for (const endpoint of ['repos/o/r/issues/7/comments', 'repos/o/r/pulls/7/files', `repos/o/r/contents/${REVIEW_MAP}`]) {
+    const { [endpoint]: gone, ...rest } = ANSWERS;
+    const { code, posted } = writeStatus(rest);
+    assert.equal(posted?.state, 'error', endpoint);
+    assert.equal(code, 0, endpoint); // the status says it; a red job would stay on the head after the next one is green
+  }
+  // Nor is a pull request judged by some of its files.
+  const files = [{ filename: 'docs/a.md' }];
+  const part = (total) => writeStatus({ ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, changed_files: total }, 'repos/o/r/pulls/7/files': files }).posted;
+  assert.deepEqual([part(1).state, part(2).state], ['success', 'error']);
+  // Without the pull request there is no head to write on: the run itself is red.
+  const { code, posted } = writeStatus({});
+  assert.deepEqual([code === 0, posted], [false, undefined]);
+});
+
+test('--status: a draft waits, a record and a release pass without a seat', () => {
+  const as = (over, files) => writeStatus({ ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, changed_files: files.length, ...over }, 'repos/o/r/issues/7/comments': [], 'repos/o/r/pulls/7/files': files.map((filename) => ({ filename })) }).posted;
+  assert.deepEqual([as({ draft: true }, ['docs/a.md'])].map((p) => [p.state, p.description]), [['pending', 'draft']]);
+  assert.equal(as({ title: 'docs(status): record v0.76.0' }, ['docs/STATUS.md']).state, 'success');
+  assert.equal(as({ title: 'docs(status): record v0.76.0' }, ['docs/STATUS.md', 'packages/kernel/src/a.ts']).state, 'failure');
+  assert.equal(as({ title: 'docs: record v0.76.0' }, ['docs/STATUS.md']).state, 'failure');
+  const release = { user: { login: 'github-actions[bot]' }, head: { sha: HEAD, ref: 'release-please--branches--main' } };
+  assert.match(as(release, ['CHANGELOG.md']).description, /^release PR/);
+  assert.equal(as(release, ['CHANGELOG.md', 'packages/kernel/src/a.ts']).state, 'pending');
+});
+
+test('--status: a pull request against another branch writes none, not even on the same head', () => {
+  const { code, posted, stderr } = writeStatus({ ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, base: { ...PULL.base, ref: 'claude/below' } } });
+  assert.deepEqual([code, posted], [0, undefined], stderr);
 });

@@ -12,7 +12,7 @@ import {
   type Role,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
@@ -395,6 +395,48 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await stored(other)).toHaveLength(1);
       });
 
+      it('is stamped when it was recorded: a request that waited for another comes after it', async () => {
+        const goalRunId = await goal();
+        /** `work` started while another request holds the goal; when that one let go of it. */
+        const waited = async (work: () => Promise<GoalRefutationResultWire>) => {
+          let pending: Promise<GoalRefutationResultWire> | undefined;
+          const letGo = await withWorkspace(
+            pool,
+            { workspaceId, principalId: ownerId },
+            async (client) => {
+              const [holder] = (
+                await client.query<{ pid: number }>(
+                  `select pg_backend_pid() as pid from goal_runs
+                    where workspace_id = $1 and id = $2 for update`,
+                  [workspaceId, goalRunId],
+                )
+              ).rows;
+              pending = work();
+              await vi.waitFor(async () => {
+                const blocked = await pool.query(
+                  'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+                  [holder?.pid],
+                );
+                expect(blocked.rows).toHaveLength(1);
+              });
+              const [clock] = (
+                await client.query<{ at: Date }>('select clock_timestamp() as at, pg_sleep(0.01)')
+              ).rows;
+              return clock?.at as Date;
+            },
+            { skipRoleSwitch: true },
+          );
+          return { letGo, ...((await pending) as GoalRefutationResultWire) };
+        };
+
+        const given = await waited(() => refute(goalRunId, 'the site was still down'));
+        expect(new Date(given.refutation.givenAt).getTime()).toBeGreaterThan(given.letGo.getTime());
+        const taken = await waited(() => withdraw(goalRunId, given.refutation.id));
+        expect(new Date(taken.refutation.withdrawnAt as string).getTime()).toBeGreaterThan(
+          taken.letGo.getTime(),
+        );
+      });
+
       it('only a goal that ended achieved', async () => {
         for (const fixture of [
           { outcome: 'not_achieved' },
@@ -628,6 +670,15 @@ describe.runIf(DATABASE_URL !== undefined)(
         await expect(insert(await goal({ requester: serviceId }), serviceId)).rejects.toThrow(
           /person of the workspace \(I-G18\)/,
         );
+        const formerId = randomUUID();
+        await raw(
+          `insert into principals (workspace_id, id, kind, role, display_name, disabled_at)
+           values ($1, $2, 'human', 'member', 'former member', now())`,
+          [workspaceId, formerId],
+        );
+        await expect(insert(await goal({ requester: formerId }), formerId)).rejects.toThrow(
+          /person of the workspace \(I-G18\)/,
+        );
         await expect(
           guarded(
             `insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by,
@@ -655,6 +706,13 @@ describe.runIf(DATABASE_URL !== undefined)(
           "given_at = now() - interval '1 day'",
         ]) {
           await expect(update(set), set).rejects.toThrow(/never changes \(I-G19\)/);
+        }
+        // Nor whose word it is, nor the goal it speaks of.
+        for (const [set, id] of [
+          ['given_by = $3', bobId],
+          ['goal_run_id = $3', await goal()],
+        ] as const) {
+          await expect(update(set, [id]), set).rejects.toThrow(/never changes \(I-G19\)/);
         }
         await expect(update('withdrawn_by = $3, withdrawn_at = now()', [ownerId])).rejects.toThrow(
           /whoever gave it \(I-G18\)/,

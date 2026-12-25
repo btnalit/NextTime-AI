@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
+import { openRow } from './lib/master-detail.js';
 import { signOut } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
@@ -110,14 +111,14 @@ async function openQueueRow(page: import('@playwright/test').Page, marker: strin
   // shows plain text, not chips). `data-testid="approval-drawer"` is the detail pane on a wide
   // viewport (≥1180px, this suite's default) or the sheet's content on a narrower one — either
   // way it opens on selection.
-  return openRow(page, queueRowByMarker(page, marker));
+  return openApproval(page, queueRowByMarker(page, marker));
 }
 
-async function openRow(
+async function openApproval(
   page: import('@playwright/test').Page,
   row: ReturnType<typeof queueRowByMarker>,
 ) {
-  await row.click();
+  await openRow(row);
   const drawer = page.getByTestId('approval-drawer');
   await expect(drawer).toBeVisible();
   return drawer;
@@ -244,7 +245,7 @@ test.describe('S2.10 acceptance: holder isolation (G4) — B cannot see or act o
     //     queue only through the user's own Refresh/reload, exactly what a real operator does. ---
     await page.reload();
     await expect(queueRowByGate(page, isolationGate)).toBeVisible({ timeout: 15_000 });
-    const drawerForB = await openRow(page, queueRowByGate(page, isolationGate));
+    const drawerForB = await openApproval(page, queueRowByGate(page, isolationGate));
     await drawerForB.getByRole('button', { name: '批准' }).click();
     await expect(queueRowByGate(page, isolationGate)).toHaveCount(0, { timeout: 15_000 });
     await page.keyboard.press('Escape');
@@ -297,7 +298,7 @@ test.describe('legacy 317: 「总是允许」 is offered on a request made under
     await page.goto('/#/work/approvals');
     const row = queueRowByGate(page, seeded.gatekeeperId);
     await expect(row).toBeVisible({ timeout: 15_000 });
-    const drawer = await openRow(page, row);
+    const drawer = await openApproval(page, row);
     const option = drawer.getByTestId('approval-always-allow-option');
     await expect(option).toBeVisible();
     await expect(option).toContainText('v1');
@@ -370,7 +371,7 @@ test.describe('batch 0: rejecting a request in the approval queue', () => {
     await page.goto('/#/work/approvals');
     const row = queueRowByGate(page, seeded.gatekeeperId);
     await expect(row).toBeVisible({ timeout: 15_000 });
-    const drawer = await openRow(page, row);
+    const drawer = await openApproval(page, row);
 
     // --- every Reject goes through the confirm (`ApprovalDetail`), carrying the reason typed ---
     await drawer.getByRole('textbox', { name: '理由' }).fill('e2e：批次零的拒绝演练');

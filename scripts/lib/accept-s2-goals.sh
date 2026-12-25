@@ -1,11 +1,11 @@
 # scripts/lib/accept-s2-goals.sh — S11 GO7a: goal scenarios S1, S2 and S4 to S12 of
 # docs/goal-orchestration-and-admin-agent-plan-2026-10-16.md §7.2, S13 — the goal planner of
 # GO9a/GO9b (legacy 549) — S14 — files between a goal's steps (GO14) — S15 — a quality goal
-# judged by an independent review (GO18) — and S16 — the deliverable a plan declares (A3) — run by
-# scripts/accept_s2.sh in its fake-provider path after step 9 (which covers proposing from chat,
-# confirming, the platform's acceptance and S3's idempotent propose/confirm). Sourced by
-# accept_s2.sh right after accept-common.sh; POSIX sh, same conventions (pass/fail, cap, parse_kv,
-# no temp file, no jq).
+# judged by an independent review (GO18) — S16 — the deliverable a plan declares (A3) — and RS3 —
+# an achieved goal its requester refutes afterwards — run by scripts/accept_s2.sh in its
+# fake-provider path after step 9 (which covers proposing from chat, confirming, the platform's
+# acceptance and S3's idempotent propose/confirm). Sourced by accept_s2.sh right after
+# accept-common.sh; POSIX sh, same conventions (pass/fail, cap, parse_kv, no temp file, no jq).
 #
 # Everything here runs on what accept_s2.sh already set up: alice (owner) and bob (member, holding
 # no gate until S9 grants some) with their API keys, the ops-runner Worker (fake model), the http
@@ -45,8 +45,9 @@
 # (GOAL_RECONCILE_CHECK_MAX_ATTEMPTS / _MAX_DURATION_MS) with backoff, by default 5 attempts within
 # about 7.5 minutes, before it pauses the run — while S1, S11, S13, S14, S15, S16, S5, S4, S7, S9,
 # S10, S12 and S8 run one after the other (S12 only with ACCEPT_DISRUPTIVE=1); S6 and the reverse
-# S4 are finished next, and S2 (also only with ACCEPT_DISRUPTIVE=1) runs last, alone: the
-# kernel's restarts would drop a background goal's checks and every connection to the kernel. No
+# S4 are finished next, then RS3 (it needs the goal S6 ended as not achieved), and S2 (also only
+# with ACCEPT_DISRUPTIVE=1) runs last, alone: the kernel's restarts would drop a background goal's
+# checks and every connection to the kernel. No
 # two scenarios have a step's Worker running at the same time, and no two have a write at the http
 # gate at the same time (S7 reads the gate's queue); only S6's goal planner, once its check gives
 # up, may run beside another scenario's step — it observes nothing and has no gate. S15's goal
@@ -1694,6 +1695,100 @@ goal_s16_deliverable() {
   pass "s16-deliverable" "goal $S16_GOAL_ID completed: its plan names step report's field report as the deliverable, and get_goal gives the text there"
 }
 
+# --- RS3: the requester says afterwards that an achieved goal was not ---------------------------
+#
+# docs/goal-refutation-design-2026-12-23.md §8. A Procedure of the scenario's own, so its counts are
+# this one goal's: alice publishes it, makes a goal from it and the platform's check completes the
+# goal as achieved. Then she refutes it (`refute_goal`), withdraws that and refutes it again:
+#   - what the goal ended on never changes — status, outcome, basis, Decision, end — and the
+#     refutation stands beside it;
+#   - every read that asks "did this work" goes through the refutation in force: the goal's
+#     precedent is negative, the Procedure's attainment and find_procedures' hint count it as not
+#     achieved; withdrawn, all of them are back as they were;
+#   - a goal that did not end achieved (S6's) cannot be refuted.
+# The second refutation is left in force: the rollback drill then has a refuted goal to read.
+RS3_ENDED_EXPR="[d.result.status, d.result.outcome, d.result.outcomeBasis, d.result.outcomeDecisionId || '-', d.result.endedAt].join(',')"
+RS3_REFUTATIONS_EXPR="[(d.result.refutation || {}).cause || 'none', d.result.refutations.map((r) => r.cause + (r.withdrawnAt ? ':withdrawn' : '')).join('+') || 'none'].join('|')"
+
+# goal_rs3_change <name> <capability> <params> <expected changed>: one refute_goal or
+# withdraw_goal_refutation as alice; leaves the refutation's id in RS3_REFUTATION_ID.
+goal_rs3_change() {
+  out=$(cap "$ALICE_KEY" "$2" "$3" "[d.result.changed, d.result.refutation.id].join(',')")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || goal_fail "$1" "$RS3_GOAL_ID" "$2 HTTP $status: $(parse_kv "$out" BODY)"
+  answered=$(parse_kv "$out" EXTRACTED)
+  RS3_REFUTATION_ID=${answered#*,}
+  [ "${answered%%,*}" = "$4" ] || goal_fail "$1" "$RS3_GOAL_ID" "$2 answered changed '${answered%%,*}', expected $4"
+}
+
+# goal_rs3_reads <name> <polarity,cause> <achieved,not achieved,refuted> <hint achieved/total>:
+# the goal's precedent, the Procedure's counts and find_procedures' hint, each as expected.
+goal_rs3_reads() {
+  out=$(cap "$ALICE_KEY" find_goal_precedents "{\"procedureId\":\"$RS3_PROCEDURE_ID\"}" "d.result.items.map((p) => [p.goalRunId === '$RS3_GOAL_ID', p.polarity, (p.refutation || {}).cause || 'none'].join(',')).join(';')")
+  [ "$(parse_kv "$out" EXTRACTED)" = "true,$2" ] || goal_fail "$1" "$RS3_GOAL_ID" "find_goal_precedents by the Procedure reads '$(parse_kv "$out" EXTRACTED)', expected this goal alone as '$2': $(parse_kv "$out" BODY)"
+  out=$(cap "$ALICE_KEY" get_procedure_stats "{\"procedureId\":\"$RS3_PROCEDURE_ID\"}" "(() => { const o = d.result.versions[0].outcomes; return [o.primary.achieved, o.primary.notAchieved, o.refuted].join(','); })()")
+  [ "$(parse_kv "$out" EXTRACTED)" = "$3" ] || goal_fail "$1" "$RS3_GOAL_ID" "get_procedure_stats counts achieved,notAchieved,refuted as '$(parse_kv "$out" EXTRACTED)', expected '$3': $(parse_kv "$out" BODY)"
+  out=$(cap "$ALICE_KEY" find_procedures "{\"need\":\"$RS3_NONCE\"}" "(() => { const p = d.result.items.find((x) => x.procedureId === '$RS3_PROCEDURE_ID'); return p ? p.outcomes.achieved + '/' + p.outcomes.total : 'not found'; })()")
+  [ "$(parse_kv "$out" EXTRACTED)" = "$4" ] || goal_fail "$1" "$RS3_GOAL_ID" "find_procedures' hint reads '$(parse_kv "$out" EXTRACTED)', expected '$4': $(parse_kv "$out" BODY)"
+}
+
+goal_rs3_refutation() {
+  n=$(real_token)
+  RS3_NONCE=$n
+  RS3_PROCEDURE_NAME="accept-s2-refuted-$n"
+  check=$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')
+  out=$(cap "$ALICE_KEY" propose_procedure "{\"procedure\":{\"name\":\"$RS3_PROCEDURE_NAME\",\"description\":\"accept_s2 RS3 $n: one ops-runner step reports; the platform reads the test stock API.\",\"steps\":[{\"kind\":\"worker\",\"definitionId\":\"$OPS_RUNNER_ID\",\"version\":$OPS_RUNNER_VERSION,\"key\":\"report\",\"input\":\"ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n\"},{\"kind\":\"verify\",\"description\":\"the test stock API shows NXT\",\"check\":$check}]}}" "[d.result.id, d.result.draftDigest].join(',')")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || fail "rs3-achieved" "propose_procedure HTTP $status: $(parse_kv "$out" BODY)"
+  proposed=$(parse_kv "$out" EXTRACTED)
+  RS3_PROCEDURE_ID=${proposed%%,*}
+  out=$(cap "$ALICE_KEY" publish_procedure "{\"procedureId\":\"$RS3_PROCEDURE_ID\",\"version\":1,\"draftDigest\":\"${proposed#*,}\"}" "d.result.status")
+  [ "$(parse_kv "$out" EXTRACTED)" = "published" ] || fail "rs3-achieved" "publish_procedure HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_propose_confirm rs3 "{\"statement\":\"accept_s2 RS3 $n: a goal its requester refutes after it ended.\",\"fromProcedure\":{\"procedureId\":\"$RS3_PROCEDURE_ID\",\"version\":1},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-rs3-$n\"}"
+  RS3_GOAL_ID=$GOAL_RUN_ID
+  goal_wait "$RS3_GOAL_ID" 240 "$GOAL_END_EXPR" 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "rs3-achieved" "$RS3_GOAL_ID" "goal $RS3_GOAL_ID did not settle within 240s (last '$GOAL_WAIT_VALUE')"
+  [ "$GOAL_WAIT_VALUE" = "completed,achieved,verified_by_check," ] || goal_fail "rs3-achieved" "$RS3_GOAL_ID" "goal $RS3_GOAL_ID ended '$GOAL_WAIT_VALUE', expected completed,achieved,verified_by_check"
+  ended=$(goal_get "$RS3_GOAL_ID" "$RS3_ENDED_EXPR")
+  goal_rs3_reads "rs3-achieved" "positive,none" "1,0,0" "1/1"
+  pass "rs3-achieved" "goal $RS3_GOAL_ID, made from Procedure $RS3_PROCEDURE_NAME, completed on the platform's check: a positive precedent, 1 of 1 achieved"
+
+  out=$(cap "$ALICE_KEY" refute_goal "{\"goalRunId\":\"$S6_GOAL_ID\",\"cause\":\"wrong_at_completion\",\"reason\":\"accept_s2 RS3\"}" "")
+  refutations=$(goal_get "$S6_GOAL_ID" "$RS3_REFUTATIONS_EXPR")
+  [ "$(parse_kv "$out" HTTP_STATUS)|$refutations" = "409|none|none" ] \
+    || goal_fail "rs3-only-achieved" "$S6_GOAL_ID" "refuting a goal that ended not achieved answered HTTP $(parse_kv "$out" HTTP_STATUS) and its refutations read '$refutations', expected 409 and none: $(parse_kv "$out" BODY)"
+  pass "rs3-only-achieved" "goal $S6_GOAL_ID, which ended not achieved, cannot be refuted (409), and nothing was written"
+
+  refute="{\"goalRunId\":\"$RS3_GOAL_ID\",\"cause\":\"wrong_at_completion\",\"reason\":\"accept_s2 RS3 $n: looked again, it was not so\"}"
+  goal_rs3_change "rs3-refuted" refute_goal "$refute" true
+  first=$RS3_REFUTATION_ID
+  goal_rs3_change "rs3-refuted" refute_goal "$refute" false
+  [ "$RS3_REFUTATION_ID" = "$first" ] || goal_fail "rs3-refuted" "$RS3_GOAL_ID" "the same call again answered refutation $RS3_REFUTATION_ID, expected $first"
+  now=$(goal_get "$RS3_GOAL_ID" "$RS3_ENDED_EXPR")
+  [ "$now" = "$ended" ] || goal_fail "rs3-refuted" "$RS3_GOAL_ID" "refuted, the goal reads '$now', expected what it ended on: '$ended'"
+  refutations=$(goal_get "$RS3_GOAL_ID" "$RS3_REFUTATIONS_EXPR")
+  [ "$refutations" = "wrong_at_completion|wrong_at_completion" ] || goal_fail "rs3-refuted" "$RS3_GOAL_ID" "the goal's refutations read '$refutations', expected one in force"
+  goal_rs3_reads "rs3-refuted" "negative,wrong_at_completion" "0,1,1" "0/1"
+  pass "rs3-refuted" "alice refuted goal $RS3_GOAL_ID (the same call again changed nothing): it still reads as it ended, its precedent is negative and the Procedure counts 0 of 1 achieved, 1 refuted"
+
+  records=$(psql_ws "select count(*) || ',' || coalesce(bool_and(a.actor_principal_id = g.on_behalf_of and a.acting_through = 'person' and not a.payload ? 'sessionKind'), false) from audit_records a join goal_runs g on g.workspace_id = a.workspace_id and g.id = a.resource_id where a.workspace_id = '$WORKSPACE_ID' and a.resource_type = 'goal_run' and a.resource_id = '$RS3_GOAL_ID' and a.action = 'goal_run.refute'")
+  [ "$records" = "1,true" ] || goal_fail "rs3-audited" "$RS3_GOAL_ID" "the goal's goal_run.refute records read '$records', expected one, by its requester as a person, in no agent session"
+  pass "rs3-audited" "one goal_run.refute record of goal $RS3_GOAL_ID, by alice herself"
+
+  goal_rs3_change "rs3-withdrawn" withdraw_goal_refutation "{\"goalRunId\":\"$RS3_GOAL_ID\",\"refutationId\":\"$first\",\"note\":\"accept_s2 RS3 $n: looked at the wrong one\"}" true
+  refutations=$(goal_get "$RS3_GOAL_ID" "$RS3_REFUTATIONS_EXPR")
+  [ "$refutations" = "none|wrong_at_completion:withdrawn" ] || goal_fail "rs3-withdrawn" "$RS3_GOAL_ID" "the goal's refutations read '$refutations', expected none in force and the withdrawn one kept"
+  goal_rs3_reads "rs3-withdrawn" "positive,none" "1,0,0" "1/1"
+  pass "rs3-withdrawn" "alice withdrew it: the goal is a positive precedent and counts as achieved again, and the withdrawn refutation is still on the goal"
+
+  goal_rs3_change "rs3-refuted-again" refute_goal "{\"goalRunId\":\"$RS3_GOAL_ID\",\"cause\":\"surfaced_later\",\"reason\":\"accept_s2 RS3 $n: it broke again\"}" true
+  [ "$RS3_REFUTATION_ID" != "$first" ] || goal_fail "rs3-refuted-again" "$RS3_GOAL_ID" "refuting again answered the withdrawn refutation $first, expected a new one"
+  refutations=$(goal_get "$RS3_GOAL_ID" "$RS3_REFUTATIONS_EXPR")
+  [ "$refutations" = "surfaced_later|wrong_at_completion:withdrawn+surfaced_later" ] || goal_fail "rs3-refuted-again" "$RS3_GOAL_ID" "the goal's refutations read '$refutations', expected the withdrawn one and a new one in force"
+  goal_rs3_reads "rs3-refuted-again" "negative,surfaced_later" "0,1,1" "0/1"
+  pass "rs3-refuted-again" "refuted again as a record of its own, and left in force"
+}
+
 # goal_scenarios_step: the scenarios, in the order the header explains; S12 and S2 only with
 # ACCEPT_DISRUPTIVE=1.
 goal_scenarios_step() {
@@ -1717,6 +1812,7 @@ goal_scenarios_step() {
   goal_s8_let_finish
   goal_s6_finish
   goal_s4_unseen_finish
+  goal_rs3_refutation
   goal_planner_model null
   pass "goals-planner-model-reset" "alice's AgentProfile model back to the workspace's"
   if [ "$ACCEPT_DISRUPTIVE" = 1 ]; then

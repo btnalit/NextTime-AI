@@ -22,11 +22,12 @@ export function useFocusWhenLost<T extends HTMLElement>(outcome: unknown): RefOb
  * Deprecate once deprecated, a closed detail's own buttons): when `key` changes — not on mount —
  * and focus is nowhere, it moves to what `find` returns. Focus the person moved elsewhere is left
  * where it is. A `null` key is a state still settling (a list reloading): it is skipped, so the
- * change is judged once what replaces the control has rendered.
+ * change is judged once what replaces the control has rendered. `find` gets the key before the
+ * change: it returns nothing for a change that took no control away.
  */
 export function useFocusWhenKeyLost(
   key: string | null,
-  find: () => HTMLElement | null | undefined,
+  find: (before: string) => HTMLElement | null | undefined,
 ): void {
   const last = useRef(key);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new `key` moves focus.
@@ -37,9 +38,10 @@ export function useFocusWhenKeyLost(
       return;
     }
     if (last.current === key) return;
+    const before = last.current;
     last.current = key;
     const active = document.activeElement;
     if (active !== null && active !== document.body) return;
-    find()?.focus();
+    find(before)?.focus();
   }, [key]);
 }

@@ -248,12 +248,19 @@ jobs:
           scripts/host-upgrade-brief.test.mjs
           scripts/stack-advance.test.mjs
           scripts/guards/soft-fail.test.mjs
+          scripts/guards/base-code-only.test.mjs
 
       - name: Transaction-wait guard unit tests
         run: node --test scripts/guards/tx-external-calls.test.mjs
 
       - name: The kernel's waits on another process inside a transaction are registered and counted, and transactions are opened through the helpers (scripts/guards/tx-external-calls.mjs, legacy 1074)
         run: node scripts/guards/tx-external-calls.mjs
+
+      - name: Goal-outcome reader guard unit tests
+        run: node --test scripts/guards/goal-outcome-readers.test.mjs
+
+      - name: Every kernel file that reads a goal's outcome says whether it goes through a refutation (scripts/guards/goal-outcome-readers.mjs, RS3 I-G20)
+        run: node scripts/guards/goal-outcome-readers.mjs
 
       - name: Ratchet guard unit tests
         run: node --test scripts/guards/ratchet-shrinks.test.mjs
@@ -567,6 +574,9 @@ jobs:
 
       - name: CI steps whose failure leaves the workflow green say where it goes (docs/state/soft-fail.json — scripts/guards/soft-fail.mjs)
         run: node scripts/guards/soft-fail.mjs
+
+      - name: Workflows that run with the repository's token for a pull request never fetch its code (scripts/guards/base-code-only.mjs)
+        run: node scripts/guards/base-code-only.mjs
 
       - name: The design document's type names and invariant numbers match the code (scripts/guards/domain-terms.mjs, design §5.9)
         run: node scripts/guards/domain-terms.mjs

@@ -12,13 +12,17 @@
     "actStreakExempt": ["host-lag", "branch-protection", "repo-visibility"],
     "stalePrDays": 3,
     "reviewNoteWindowDays": 30,
-    "outsideMergeAuditDays": 7,
+    "mergeAuditDays": 7,
     "stallAlarmIdleHours": 24,
     "unattendedHours": 24
   },
   "repository": {
     "visibility": "public",
     "requiredChecks": ["guards", "quality", "test", "web-e2e"]
+  },
+  "goals": {
+    "speedDays": 7,
+    "qualityDays": 14
   },
   "docBudgets": {
     "CLAUDE.md": { "ceiling": 8000, "target": 8000 },
@@ -39,7 +43,7 @@
         {
           "id": "RS3-2",
           "what": "事后反证的统计，和 RS3-1 同一版发",
-          "mergedIn": null
+          "mergedIn": 1940
         },
         {
           "id": "legacy-1207",
@@ -65,6 +69,7 @@
   },
   "legacy": {
     "tierRequiredFromId": 821,
+    "foundRequiredFromId": 1189,
     "inStageWipCap": 20,
     "weeklyNewP3Soft": 10,
     "parkedExpiryDays": 30,

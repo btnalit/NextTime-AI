@@ -790,6 +790,7 @@ export function ProceduresTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   return (
     <MasterDetail
       list={list}
+      autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
       detail={
         !showEditor && nothingToPick(procedures.state.status, rows.length, itemId)
           ? null

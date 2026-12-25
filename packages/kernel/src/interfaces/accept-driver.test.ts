@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { inflateSync } from 'node:zlib';
+import { LlmProviderInputWireSchema, type LlmProviderWire } from '@nexttime/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket as WsWebSocket } from 'ws';
 
@@ -49,6 +50,37 @@ interface RecordedAuthRequest {
 /** A console session cookie the fake kernel issues for {@link GOOD_PASSWORD}. */
 const SESSION_PAIR = 'nexttime_console_session=sess-123';
 const GOOD_PASSWORD = 'pw-good';
+
+/** Legacy 1207: a provider as llm-proxy's admin API answers it. */
+const PROVIDER_ROW: LlmProviderWire = {
+  id: 'p1',
+  displayName: 'Provider one',
+  api: 'openai-completions',
+  upstreamBaseUrl: 'https://llm.example/v1',
+  authHeader: 'authorization',
+  authScheme: 'Bearer',
+  apiKeyEnv: 'P1_API_KEY',
+  source: 'store',
+  credentialPresent: true,
+  credentialSource: 'env',
+  enabled: true,
+  overridesFile: false,
+  models: [
+    {
+      id: 'm1',
+      displayName: null,
+      cost: null,
+      vision: false,
+      contextWindowTokens: null,
+      outputLimitTokens: null,
+    },
+  ],
+  modelLimits: [],
+  compactAtTokens: null,
+  lastTest: null,
+  createdAt: null,
+  updatedAt: null,
+};
 
 interface RecordedMcpRequest {
   accept?: string;
@@ -171,6 +203,9 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
   const newChatParams: unknown[] = [];
   const authRequests: RecordedAuthRequest[] = [];
   const uploads: RecordedUpload[] = [];
+  const providerPuts: { authorization?: string; csrf?: string; body: unknown }[] = [];
+  let providerDeletes = 0;
+  let providerRow = PROVIDER_ROW;
   const sendChatParams: Record<string, unknown>[] = [];
   let listTasksCallCount = 0;
   let listTasksMode: 'progress' | 'always-running' = 'progress';
@@ -265,6 +300,10 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
             sendJson(res, 200, { ok: true, result: { id: 'ar1', status: 'approved' } });
             return;
           }
+          if (name === 'issue_llm_admin_token') {
+            sendJson(res, 200, { ok: true, result: { token: 'llm-admin-token' } });
+            return;
+          }
           if (name === 'list_pending') {
             sendJson(res, 200, { ok: true, result: { items: [] } });
             return;
@@ -331,6 +370,24 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
             `${SESSION_PAIR}; Path=/; HttpOnly; Secure; SameSite=Strict`,
           ]);
           sendJson(res, 200, { ok: true, result: { user: { id: 'u1' } } });
+          return;
+        }
+
+        if (url.pathname === '/admin/providers/p1') {
+          if (req.method === 'PUT') {
+            providerPuts.push({
+              authorization: req.headers.authorization,
+              csrf: req.headers['x-requested-with'] as string | undefined,
+              body: JSON.parse(bodyText),
+            });
+            sendJson(res, 200, { ...providerRow, source: 'store', ...JSON.parse(bodyText) });
+            return;
+          }
+          if (req.method === 'DELETE') {
+            providerDeletes += 1;
+            providerRow = { ...providerRow, source: 'file', overridesFile: false };
+          }
+          sendJson(res, 200, providerRow);
           return;
         }
 
@@ -997,6 +1054,67 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     ]);
   });
 
+  it('provider-line: reads the provider, puts its whole row back with the new line, prints both lines (legacy 1207)', async () => {
+    const run = (tokens: string, provider = 'p1') =>
+      runDriver(
+        ['provider-line', 'env:NT_ACCEPT_TOKEN', provider, tokens],
+        env({ NT_ACCEPT_TOKEN: `console:-:${SESSION_PAIR}`, LLM_PROXY_HTTP: baseUrl }),
+      );
+    const set = await run('40000');
+    expect(set.code).toBe(0);
+    expect(Object.fromEntries(set.kv)).toMatchObject({
+      HTTP_STATUS: '200',
+      LINE: '40000',
+      LINE_WAS: 'null',
+    });
+    const {
+      source: _s,
+      credentialSource: _c,
+      credentialPresent: _p,
+      overridesFile: _o,
+      modelLimits: _m,
+      createdAt: _a,
+      updatedAt: _u,
+      lastTest: _t,
+      ...stored
+    } = PROVIDER_ROW;
+    expect(providerPuts).toEqual([
+      {
+        authorization: 'Bearer llm-admin-token',
+        csrf: 'nexttime',
+        body: { ...stored, compactAtTokens: 40000 },
+      },
+    ]);
+    expect(LlmProviderInputWireSchema.safeParse(providerPuts[0]?.body).success).toBe(true);
+
+    const back = await run('null');
+    expect(back.kv.get('LINE')).toBe('null');
+    expect(providerPuts[1]?.body).toEqual({ ...stored, compactAtTokens: null });
+
+    // A provider of the operator's file gets a stored row over it: `file` takes that away again.
+    // With a console key it does not, because the delete would clear the key.
+    providerRow = { ...PROVIDER_ROW, source: 'file' };
+    expect((await run('40000')).kv.get('LINE_WAS')).toBe('file');
+    expect(providerDeletes).toBe(0);
+    expect((await run('file')).kv.get('LINE')).toBe('file');
+    expect(providerDeletes).toBe(0);
+    providerRow = { ...PROVIDER_ROW, overridesFile: true };
+    expect((await run('file')).kv.get('LINE')).toBe('file');
+    expect(providerDeletes).toBe(1);
+    // One the file does not have would be gone.
+    providerRow = PROVIDER_ROW;
+    expect((await run('file')).kv.get('LINE')).toBeUndefined();
+    expect(providerDeletes).toBe(1);
+    const puts = providerPuts.length;
+    expect((await run('show')).kv.get('LINE')).toBe('null');
+    expect(providerPuts).toHaveLength(puts);
+    providerRow = { ...PROVIDER_ROW, source: 'file', credentialSource: 'console' };
+    expect((await run('40000')).kv.get('LINE_WAS')).toBe('null');
+
+    const missing = await run('40000', 'p2');
+    expect(missing.kv.get('LINE')).toBeUndefined();
+  });
+
   it('cap: a console credential without a workspace (`-`) sends the session cookie alone — the platform plane', async () => {
     const before = capRequests.length;
     const { code } = await runDriver(
@@ -1381,6 +1499,17 @@ describe('deploy/accept/driver.mjs session-cuts (against fixture pi session JSON
     const kv = await cuts([assistant({ content: [thought('sig')] }), refusal, cut, refusal]);
     expect(kv.get('REFUSED')).toBe('2');
     expect(kv.get('ANSWERED_AFTER_CUT')).toBe('0');
+  });
+
+  it('a compaction, then an answer; a refusal after it is none (legacy 1193)', async () => {
+    const compaction = { type: 'compaction', summary: 's', tokensBefore: 41000 };
+    const done = assistant({ content: [{ type: 'text', text: 'done' }] });
+    const answered = await cuts([done, compaction, done]);
+    expect(answered.get('COMPACTIONS')).toBe('1');
+    expect(answered.get('ANSWERED_AFTER_COMPACTION')).toBe('1');
+    const again = await cuts([compaction, done, compaction, refusal]);
+    expect(again.get('COMPACTIONS')).toBe('2');
+    expect(again.get('ANSWERED_AFTER_COMPACTION')).toBe('0');
   });
 
   it('unsigned reasoning, other errors and other custom entries are not counted', async () => {

@@ -273,9 +273,14 @@ test.describe('Journey ⑧: 非所有者角色走一遍', () => {
         await page.goto(`/${href}`);
         // Legacy 669 put a chat's link on the audit page an auditor follows; an open chat's one h1
         // is its own title (legacy 668: the list pane beside it is an h2).
-        await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible({
-          timeout: 15_000,
-        });
+        // A gate's link opens its drawer over the page, which hides the page's h1 from the tree: the
+        // capability catalogue shows one now that its first row opens by itself.
+        await expect(
+          page
+            .getByRole('heading', { level: 1 })
+            .or(page.getByRole('dialog').getByRole('heading', { level: 2 }))
+            .first(),
+        ).toBeVisible({ timeout: 15_000 });
         await settled();
         expect(
           await localRefusals.take(),

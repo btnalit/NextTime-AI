@@ -10,8 +10,8 @@ import { OutcomeTallyWireSchema } from './skill-stats.js';
  * wire/procedure-stats (S11 W1a E2-2; S10 §5.4, docs/global-roadmap-2026-10-16.md W1a E2): how a
  * Procedure family's versions have done — `get_procedure_stats`, and the hint `find_procedures`
  * carries. A projection read when asked (no table of its own), never a new truth: every number
- * traces to `plan_revisions`, `goal_runs`, `step_runs`, `goal_acceptance_checks`, `tasks`,
- * `worker_runs`, `turn_procedure_claims` and `turn_outcomes`.
+ * traces to `plan_revisions`, `goal_runs`, `goal_refutations`, `step_runs`,
+ * `goal_acceptance_checks`, `tasks`, `worker_runs`, `turn_procedure_claims` and `turn_outcomes`.
  *
  * Numbers only, as `get_skill_stats` (coordinator decision 2026-10-29, E2 fork 7 = a): no goal,
  * Turn or Task id and no free text.
@@ -20,7 +20,9 @@ import { OutcomeTallyWireSchema } from './skill-stats.js';
  *   - a goal made from it (`propose_goal`'s `fromProcedure`, plan revision 1's
  *     `source_procedure_*`) — recorded by the platform. Usage counts these goals by their status;
  *     the attainment rate counts their outcomes, each goal once, through `tallyOutcomesByBasis`
- *     (`primary`: `requester`, `verified_by_check`; `proxy`: `reviewer_assessed`).
+ *     (`primary`: `requester`, `verified_by_check`; `proxy`: `reviewer_assessed`). A goal its
+ *     requester refuted after it ended (`refute_goal`) counts as the requester's not achieved while
+ *     the refutation stands, in the rate, the failure groups and the hint alike.
  *   - a Turn whose entry agent said it followed it (`record_procedure_followed`) — the agent's own
  *     claim, so the requester's outcomes of those Turns are shown beside the rate (`claims`), never
  *     in it, and never suggest a review.
@@ -95,8 +97,9 @@ export const ProcedureVersionStatsWireSchema = z
   .strict();
 export type ProcedureVersionStatsWire = z.infer<typeof ProcedureVersionStatsWireSchema>;
 
-/** Goals of one version that ended without being achieved, grouped by where they went wrong
- *  (`ProcedureFailurePlace`) × the step × its failure category (S10 §5.4 "确定性失败分组").
+/** Goals of one version that ended without being achieved, or were refuted since, grouped by where
+ *  they went wrong (`ProcedureFailurePlace`) × the step × its failure category (S10 §5.4
+ *  "确定性失败分组").
  *  `stepKey`: set exactly when `place` is `procedure_step`; `category`: set exactly when `place`
  *  is a step's. */
 export const ProcedureFailureGroupWireSchema = z

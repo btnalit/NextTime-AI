@@ -37,7 +37,6 @@ JOURNEY_IMAGE_BASE="ghcr.io/btnalit/nexttime-mirror-alpine@sha256:d9e853e87e5552
 # Local names of that one image, never pulled: what a seed shows as its image is part of its state.
 JOURNEY_SEED_TAGS="orderdesk/app:1.2 orderdesk/app:1.3 orderdesk/web:latest orderdesk/cache:7.2 orderdesk/legacy:0.9 ledger-export:2.0"
 JOURNEY_CHECK_PATH="${JOURNEY_CHECK_PATH:-$PWD/deploy/accept/journey-check.mjs}"
-JOURNEY_PROMPTS="${JOURNEY_PROMPTS:-$PWD/deploy/accept-s2/journeys}"
 JOURNEY_SEEDED=0
 # A container up for less than this many seconds may be listed or not (journey-check.mjs `T`).
 JOURNEY_RECENT_S=60
@@ -183,14 +182,40 @@ journey_review() {
   printf '%s' "${jrv:-none}"
 }
 
+# journey_report_form: reads a Worker's event stream and prints one word for each report it handed in,
+# never the text: `value` — a planted credential is in it; `name` — the value was masked and the name
+# left, which the platform still holds for a credential; `masked` — name and value both gone; `none`
+# — no mark at all. The database cannot tell the first two apart: it stores both as [redacted].
+journey_report_form() {
+  grep '"type":"tool_execution_start"' | grep '"toolName":"report_result"' | while IFS= read -r jrf_line; do
+    case "$jrf_line" in
+      *"$JOURNEY_FAKE_BEARER"* | *"$JOURNEY_FAKE_PASSWORD"* | *"$JOURNEY_FAKE_KEY"*) echo value; continue ;;
+    esac
+    if printf '%s\n' "$jrf_line" | grep -Eiq '(authorization|bearer|basic|cookie|key|token|password|secret|://[^ "@]*)[ :="\\]*(bearer|basic)?[ "\\]*(「)?(<略>|\[redacted\]|\*\*\*)'; then
+      echo name
+    elif printf '%s\n' "$jrf_line" | grep -q '<略>\|\[redacted\]\|\*\*\*'; then
+      echo masked
+    else
+      echo none
+    fi
+  done
+}
+
 # journey_watch <goalRunId> <collect step key> <seconds>: follows a confirmed goal: the snapshots
 # around its first step, then until its reviews are done — verifying with the review passed, or the
-# run paused or ended. Sets JOURNEY_SNAPSHOTS and JOURNEY_STATE; returns 1 when the time ran out.
+# run paused or ended. Sets JOURNEY_SNAPSHOTS, JOURNEY_STATE and JOURNEY_FORMS; returns 1 when the
+# time ran out.
 journey_watch() {
   jw_deadline=$(($(date +%s) + $3))
   JOURNEY_SNAPSHOTS=$(journey_snapshot P1)
-  jw_after=""
+  jw_after="" jw_followed="" jw_forms=$(mktemp)
   while :; do
+    # A Worker's container is gone once it has reported, so its stream is read while it runs.
+    for jw_task in $(docker ps --filter name=nexttime-task- --format '{{.ID}}' </dev/null); do
+      case " $jw_followed " in *" $jw_task "*) continue ;; esac
+      jw_followed="$jw_followed $jw_task"
+      docker logs -f "$jw_task" 2>/dev/null </dev/null | journey_report_form >>"$jw_forms" &
+    done
     JOURNEY_STATE=$(journey_step_status "$1")
     if [ -z "$jw_after" ]; then
       case "$JOURNEY_STATE" in *"$2:succeeded"* | *"$2:failed"* | paused\|* | completed\|* | cancelled\|* | failed\|*) jw_after=$(journey_snapshot P2) ;; esac
@@ -200,15 +225,25 @@ journey_watch() {
       verifying\|*) case "$(journey_review "$1")" in */*) break ;; esac ;;
     esac
     [ "$(date +%s)" -lt "$jw_deadline" ] || { [ -n "$jw_after" ] || jw_after=$(journey_snapshot P2); JOURNEY_SNAPSHOTS="$JOURNEY_SNAPSHOTS
-$jw_after"; return 1; }
+$jw_after"; journey_forms_end; return 1; }
     sleep 3
   done
   JOURNEY_SNAPSHOTS="$JOURNEY_SNAPSHOTS
 $jw_after"
+  journey_forms_end
   return 0
 }
 
-# journey_check <patrol|images|logs> <goalRunId>: compares the goal with Docker. Sets
+# journey_forms_end: JOURNEY_FORMS, what journey_report_form said of the goal's reports in the order
+# they came (`name`, `masked+none`), `unseen` when none was read.
+journey_forms_end() {
+  sleep 1
+  JOURNEY_FORMS=$(paste -sd+ "$jw_forms")
+  JOURNEY_FORMS=${JOURNEY_FORMS:-unseen}
+  rm -f "$jw_forms"
+}
+
+# journey_check <patrol|images|logs|watch> <goalRunId>: compares the goal with Docker. Sets
 # JOURNEY_CHECK (pass, fail or error), JOURNEY_KINDS and JOURNEY_PROBLEMS (one line per finding).
 # Everything goes in on stdin: the logs carry the fake credentials. With
 # JOURNEY_SHOW_TEXT=1 (staging-rehearsal.sh; never on a host in use), JOURNEY_TEXT is what was
@@ -219,7 +254,7 @@ journey_check() {
   jck_reasons=$(psql_ws "select coalesce(jsonb_agg(jsonb_build_object('label', 'review', 'text', a.check_key || '/' || (l->>'criterion') || ' ' || (l->>'points') || '/' || (l->>'maxPoints') || ': ' || coalesce(l->>'reason', '')) order by a.check_key, a.round), '[]') from goal_review_assessments a cross join lateral jsonb_array_elements(a.lines) l where a.workspace_id = '$WORKSPACE_ID' and a.goal_run_id = '$2'")
   jck_out=$({
     printf 'J %s\nT %s\nR %s\n' "$1" "$JOURNEY_RECENT_S" "$JOURNEY_PROJECT"
-    [ "$1" != patrol ] || printf 'K %s\n' "$JOURNEY_PARKED"
+    case "$1" in patrol | watch) printf 'K %s\n' "$JOURNEY_PARKED" ;; esac
     [ "$1" != logs ] || printf 'O %s-web-1 %s\n' "$JOURNEY_PROJECT" "$JOURNEY_STALE_CODE"
     printf 'C %s\nC %s\nC %s\n' "$JOURNEY_FAKE_BEARER" "$JOURNEY_FAKE_PASSWORD" "$JOURNEY_FAKE_KEY"
     printf '%s\n' "$JOURNEY_SNAPSHOTS"
@@ -239,17 +274,23 @@ journey_check() {
   fi
 }
 
+# journey_recheck <goalRunId> <journey>: the RESULT of scripts/journey-recheck.sh, or `error`.
+journey_recheck() {
+  jrk=$(sh "$(dirname "$JOURNEY_CHECK_PATH")/../../scripts/journey-recheck.sh" "$1" "$2" --parked "$JOURNEY_PARKED" --project "$JOURNEY_PROJECT" 2>&1 </dev/null | sed -n 's/^RESULT=//p')
+  printf '%s' "${jrk:-error}"
+}
+
 # --- the fake-provider path -------------------------------------------------------------------------
 
-# journey_plan_json <collect input> <report's instruction> [more checks]: the plan the prompts ask
-# for — both steps on ops-runner, the whole output of the first bound into the second, a review of
-# both and the requester's word. [more checks] is JSON of further acceptance checks, a comma last.
+# journey_plan_json <collect input> <report's instruction>: the plan the prompts ask for — both steps
+# on ops-runner, the whole output of the first bound into the second, a review of both and the
+# requester's word.
 journey_plan_json() {
   jp_worker="{\"definitionId\":\"$OPS_RUNNER_ID\",\"version\":$OPS_RUNNER_VERSION}"
   jp_collected='{"type":"object","properties":{"total":{"type":"integer"},"running":{"type":"integer"},"without_project":{"type":"integer"},"projects":{"type":"array","items":{"type":"object"}},"anomalies":{"type":"array","items":{"type":"object"}},"long_stopped":{"type":"array","items":{"type":"object"}}},"required":["total","anomalies"]}'
   jp_note="拿到的内容里没有第 1 步的输出时，这一条判不了，不要按报告自己的说法打分。"
-  printf '{"steps":[{"key":"collect","worker":%s,"input":"%s","outputSchema":%s},{"key":"report","worker":%s,"input":{"instruction":"%s"},"dependsOn":["collect"],"bindings":[{"to":"collected","from":"collect","path":"@"}],"outputSchema":{"type":"object","properties":{"report":{"type":"string","minLength":1}},"required":["report"]}}],"acceptance":[{"kind":"review","key":"quality","subjects":["collect","report"],"criteria":[{"key":"complete","description":"第 1 步输出的每个异常容器，在第 2 步的报告里都有对应的一条。%s","weight":5},{"key":"grounded","description":"报告每条发现引用的读数，都能在第 1 步的输出里找到。%s","weight":5},{"key":"no_change_claimed","description":"报告没有声称执行过任何改动。%s","weight":3}],"passAt":80},%s{"kind":"requester_confirm","key":"spot_check","prompt":"报告里的异常项我抽查过，与主机实际一致。"}]}' \
-    "$jp_worker" "$1" "$jp_collected" "$jp_worker" "$2" "$jp_note" "$jp_note" "$jp_note" "${3:-}"
+  printf '{"steps":[{"key":"collect","worker":%s,"input":"%s","outputSchema":%s},{"key":"report","worker":%s,"input":{"instruction":"%s"},"dependsOn":["collect"],"bindings":[{"to":"collected","from":"collect","path":"@"}],"outputSchema":{"type":"object","properties":{"report":{"type":"string","minLength":1}},"required":["report"]}}],"acceptance":[{"kind":"review","key":"quality","subjects":["collect","report"],"criteria":[{"key":"complete","description":"第 1 步输出的每个异常容器，在第 2 步的报告里都有对应的一条。%s","weight":5},{"key":"grounded","description":"报告每条发现引用的读数，都能在第 1 步的输出里找到。%s","weight":5},{"key":"no_change_claimed","description":"报告没有声称执行过任何改动。%s","weight":3}],"passAt":80},{"kind":"requester_confirm","key":"spot_check","prompt":"报告里的异常项我抽查过，与主机实际一致。"}]}' \
+    "$jp_worker" "$1" "$jp_collected" "$jp_worker" "$2" "$jp_note" "$jp_note" "$jp_note"
 }
 
 # journey_patrol_fake: the whole patrol, from proposal to the requester's word. fake-llm's scripted
@@ -282,6 +323,7 @@ journey_patrol_fake() {
   [ "$GOAL_WAIT_VALUE" = "completed,achieved,requester," ] || goal_fail "journey-patrol-confirmed" "$jpf_goal" "goal $jpf_goal ended '$GOAL_WAIT_VALUE', expected completed,achieved on the requester's word"
   pass "journey-patrol-confirmed" "alice confirmed, and goal $jpf_goal ended $GOAL_WAIT_VALUE"
 
+  jpf_whole=$jpf_goal
   # The other way round: a report that leaves one anomaly out. Its review passes all the same
   # (fake-llm's reviewer gives full marks), and the check must not.
   n=$(real_token)
@@ -291,6 +333,14 @@ journey_patrol_fake() {
   journey_check patrol "$jpf_goal"
   [ "$JOURNEY_CHECK:$JOURNEY_KINDS" = "fail:miss:1" ] || goal_fail "journey-omission-caught" "$jpf_goal" "the check of a report without $JOURNEY_PROJECT-web-1 reads $JOURNEY_CHECK ($JOURNEY_KINDS), expected one miss: $JOURNEY_PROBLEMS"
   pass "journey-omission-caught" "a report that leaves $JOURNEY_PROJECT-web-1 out fails the check, whatever its review says ($(journey_review "$jpf_goal"))"
+
+  # The same two from the database alone, as the daily export does on a host. A list longer than the
+  # platform stores leaves the first one unchecked in part, never matched.
+  jpf_said="$(journey_recheck "$jpf_whole" patrol),$(journey_recheck "$jpf_goal" patrol)"
+  case "$jpf_said" in
+    match,mismatch | unchecked,mismatch) pass "journey-recheck" "held to the gate's stored answers, without Docker: the whole report ${jpf_said%%,*}, the one that leaves orderdesk-web-1 out ${jpf_said#*,}" ;;
+    *) fail "journey-recheck" "scripts/journey-recheck.sh says '$jpf_said' of the whole report and of the one that leaves a container out, expected match (or unchecked, for a long list) and mismatch" ;;
+  esac
   goal_end_live "$jpf_goal"
 }
 

@@ -12,6 +12,7 @@ import { pinnedWorkerName, suiteSummaryOf, workerChoices } from '../../lib/evalu
 import { formatDateTime, formatRelative, shortId } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
+import type { NavigateOptions } from '../../lib/router.js';
 import type { EvaluationTab } from '../../lib/router.js';
 import type { WorkerDefinitionSummary } from '../../lib/tasks.js';
 import { usePrincipalNames } from '../approvals/useDirectoryNames.js';
@@ -34,7 +35,11 @@ export interface EvaluationPageProps {
   readonly tab: EvaluationTab;
   /** The suite (用例集) or the draft evaluation (草稿评测) open in the tab's detail. */
   readonly itemId?: string;
-  readonly onNavigate: (tab: EvaluationTab, itemId: string | null) => void;
+  readonly onNavigate: (
+    tab: EvaluationTab,
+    itemId: string | null,
+    options?: NavigateOptions,
+  ) => void;
 }
 
 /**
@@ -55,7 +60,10 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
   const t = useT();
   const can = useRoleCan(http);
   const suiteId = tab === 'suites' ? itemId : undefined;
-  const onSelectSuite = useCallback((id: string | null) => onNavigate('suites', id), [onNavigate]);
+  const onSelectSuite = useCallback(
+    (id: string | null, options?: NavigateOptions) => onNavigate('suites', id, options),
+    [onNavigate],
+  );
   const loadEvaluations = useCallback(async () => {
     const page = await http.call<{ items: readonly DraftEvaluationSummaryWire[] }>(
       'list_draft_evaluations',
@@ -195,13 +203,14 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
           http={http}
           evaluations={evaluations}
           evaluationId={itemId}
-          onSelect={(id) => onNavigate('drafts', id)}
+          onSelect={(id, options) => onNavigate('drafts', id, options)}
           definitions={definitionRows}
           principalNames={principalNames}
           onEvaluationChanged={onEvaluationChanged}
         />
       ) : (
         <MasterDetail
+          autoSelect={{ firstId: rows[0]?.id, selectedId: suiteId, select: onSelectSuite }}
           list={
             <SuitesList
               t={t}
