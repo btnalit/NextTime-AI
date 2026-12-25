@@ -21,8 +21,9 @@ import { MAX_DECLARED_TOKEN_BUDGET } from './worker-definition.js';
  * pages, GO6). What each field means and the checks a plan passes beyond its shape (dependencies
  * acyclic, every reference published, predicates linted, no credentials) are the kernel's
  * `application/goal/plan.ts` — its module comment is the reference. A step is one of three kinds
- * (GO19, `GOAL_STEP_KIND_VALUES`); so far only `worker` steps are written and run. Unknown fields are refused
- * rather than ignored: a field the platform does not act on must not look like it is in force.
+ * (GO19, `GOAL_STEP_KIND_VALUES`): so far `worker` and `approval` steps are run, and only `worker`
+ * steps are taken in a new plan. Unknown fields are refused rather than ignored: a field the platform
+ * does not act on must not look like it is in force.
  */
 
 export const STEP_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -383,7 +384,7 @@ export function planStepKind(step: Pick<PlanStep, 'kind'>): GoalStepKind {
   return step.kind ?? 'worker';
 }
 
-/** Whether a Worker runs `step` — the one kind the advancer starts so far (GO19). */
+/** Whether a Worker runs `step`: the one kind that has Tasks (GO19, I-G10). */
 export function isWorkerPlanStep(step: PlanStep): step is WorkerPlanStep {
   return planStepKind(step) === 'worker';
 }
@@ -493,8 +494,8 @@ const ProposedAcceptanceCheckSchema = z.discriminatedUnion('kind', [
 ]);
 
 /**
- * GO19: the plan `propose_goal` and `revise_goal` take — of the kinds of step this version runs,
- * so `worker` steps only, and with no `kind` to say; nor (RS2) a check's `intent`.
+ * GO19: the plan `propose_goal` and `revise_goal` take — `worker` steps only so far, and with no
+ * `kind` to say; nor (RS2) a check's `intent`.
  * {@link GoalPlanSchema} is what a stored plan is read with: it knows them, so a goal a later version
  * made still reads here, while nothing written here holds what an earlier version could not read.
  */

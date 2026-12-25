@@ -477,7 +477,7 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 **PlanRevision**：`proposed → accepted | rejected`，不可变；接受者记 `person` 或 `platform`（后者只在 `apply_minor` 许可下的小修订）。
 
-**StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`。GO19 另加等待原因 `step_approval` 与失败分类 `not_approved`：词表里有，还没有写它们的代码。
+**StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`、`step_approval`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`、`not_approved`。`step_approval` 与 `not_approved` 只属于审批步（GO19a，见下面的 StepApproval）；`not_approved` 不自动重试，只有请求人点名重做才再问一次。
 
 **StepApproval**（GO19a，审批步的一次询问，表 `step_approvals`）：`pending → approved | rejected | expired | withdrawn`，四个都是终态，再问一次是新的一行、步骤新的一次尝试。它只让计划往下走，不批准任何动作。推进器开始审批步时建它并让步骤 `waiting(step_approval)`；有权的人用 `decide_step_approval` 回答，带上他读到的那张卡片的摘要，卡片变了就不生效；被拒时步骤 `failed(not_approved)`，运行中的目标同一事务暂停。到期只由推进器转移，步骤随之 `failed(not_approved)`；步骤被取消或被修订移除时同一事务撤回。请求人只收到三种结束的通知（`NotifiedStepApprovalStatus`：批准、拒绝、过期），撤回是自己取消或修订的结果，不再通知。
 
@@ -501,7 +501,7 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 | 项 | 现状 | 出处 |
 |----|------|------|
-| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7；方案 `procedure-steps-in-goals-design-2026-12-22.md`（分叉已定，2026-12-23 起分批实现；存着的这两种步骤读得了，还不执行） |
+| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7；方案 `procedure-steps-in-goals-design-2026-12-22.md`（分叉已定，2026-12-23 起分批实现；存着的这两种步骤读得了，审批步已由内核执行、提出它的入口还没开，操作步还不执行） |
 | 事件触发的 Trigger、入站事件 | 只有到点触发 | 同上 |
 | 系统强制「多步必须走目标」 | 只是入口提示词里的规则；先出读数（AN5） | 同上 |
 | GoalRun、Trigger 投影进图 | 没有；它们在 `goal` 模块的表里（§4） | 同上 |

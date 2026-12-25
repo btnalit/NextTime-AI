@@ -551,6 +551,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         await call('revise_goal', revision);
         expect(await stepRow(goalRunId)).toMatchObject({ status: 'superseded' });
         expect(await request(goalRunId)).toMatchObject({ status: 'withdrawn' });
+        expect(await audits(goalRunId, 'step_approval.withdraw')).toMatchObject([
+          { payload: { resultingStatus: 'withdrawn', reason: 'step_superseded' } },
+        ]);
       });
 
       it('asks nobody when nobody may decide: the run pauses and no attempt is spent', async () => {
@@ -634,6 +637,44 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         expect(await lastPause(goalRunId)).toBe('steps: 1 of 1 attempts started');
       });
+
+      it('asks no more questions than the step budget has attempts left (I-G6)', async () => {
+        const goalRunId = await start([ask(), ask({ key: 'also' })], { maxSteps: 1 });
+        expect(await advance(goalRunId)).toEqual({
+          status: 'paused',
+          pause_reason: 'budget_exhausted',
+        });
+        expect(await lastPause(goalRunId)).toBe('steps: 1 of 1 attempts started');
+        expect(await requests(goalRunId)).toHaveLength(1);
+        const steps = [await stepRow(goalRunId), await stepRow(goalRunId, 'also')];
+        expect(steps.map((step) => [step.status, step.attempt_count]).sort()).toEqual([
+          ['ready', 0],
+          ['waiting', 1],
+        ]);
+      });
+
+      it('asks before it stops the work beside the question when the tokens are spent (I-G6)', async () => {
+        const goalRunId = await start([
+          work('fetch'),
+          ask({ dependsOn: ['fetch'] }),
+          work('beside', { dependsOn: ['fetch'] }),
+        ]);
+        await advance(goalRunId);
+        await raw(
+          `update tasks set status = 'completed', completed_at = now(), tokens_used = 100000, tokens_counted = 100000
+            where workspace_id = $1 and goal_run_id = $2`,
+          [workspaceId, goalRunId],
+        );
+        await setStep(goalRunId, 'fetch', DONE);
+        expect(await advance(goalRunId)).toEqual({
+          status: 'paused',
+          pause_reason: 'budget_exhausted',
+        });
+        expect(await lastPause(goalRunId)).toBe('tokens: 100000 of 100000');
+        expect(await request(goalRunId)).toMatchObject({ status: 'pending' });
+        expect(await stepRow(goalRunId, 'beside')).toMatchObject({ status: 'ready' });
+        expect(await taskCount(goalRunId)).toBe(1);
+      });
     });
 
     /** Whether the reconcile scan sets a run due that was to look again a day from now. */
@@ -662,6 +703,17 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await dueAfterScan(goalRunId)).toBe(true);
       },
     );
+
+    it('the reconcile scan looks at the attempt that waits, not at one that ran out before it', async () => {
+      const goalRunId = await start([ask()]);
+      await advance(goalRunId);
+      await runOut(goalRunId);
+      await advance(goalRunId);
+      await call('resume_goal', { goalRunId, retrySteps: ['go'] });
+      await advance(goalRunId);
+      expect((await requests(goalRunId)).map((row) => row.status)).toEqual(['expired', 'pending']);
+      expect(await dueAfterScan(goalRunId)).toBe(false);
+    });
 
     it('a request settled without its step moving is a broken row: the run pauses for a person, once', async () => {
       const goalRunId = await start([ask()]);
