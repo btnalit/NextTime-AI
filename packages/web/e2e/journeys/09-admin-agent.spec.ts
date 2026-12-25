@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { chatWithTurn } from '../lib/chat-turn.js';
 import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
@@ -139,15 +140,25 @@ test.describe('Journey ⑨: 管理员智能体提一份管理员提案', () => {
     await expect(card.getByTestId('admin-agent-no-targets')).toBeVisible();
     await openAdminChat(page, trialName);
     await expect(page.getByTestId('chat-admin-agent-no-targets')).toBeVisible({ timeout: 15_000 });
+    // 遗留 1184：它做不了的事，空白对话里说明白，并指到能做的地方。
+    const elsewhere = page.getByTestId('chat-admin-agent-elsewhere');
+    await expect(elsewhere).toContainText('不能提目标，不能建定时任务');
+    await elsewhere.getByRole('button', { name: '去别的工作区' }).click();
+    await expect(page.getByRole('dialog')).toContainText(targetName.slice(0, 6), {
+      timeout: 15_000,
+    });
+    await page.keyboard.press('Escape');
 
     // --- 3. 错：没选目标就让它提议 ------------------------------------------------------------
     await sendInChat(page, `${FAKE_ADMIN_PROPOSE_MARKER} 提一份管理员提案`);
-    await expect(page.locator('.turn-badge[data-status="failed"]')).toBeVisible({
+    await expect(chatWithTurn(page, 'failed')).toBeVisible({
       timeout: 30_000,
     });
     await expect(page.locator('.message-assistant .message-text').last()).toContainText(
       'no proposal targets chosen',
     );
+    // 遗留 1184：对话开始之后，输入框下面仍然说这些事该去哪里说。
+    await expect(page.getByText('请到工作区的对话里说')).toBeVisible();
 
     // --- 4. 从提示去选目标工作区，回到同一个管理员对话，再让它提议 -------------------------------
     await page.getByTestId('chat-admin-agent-choose-targets').click();
@@ -178,7 +189,7 @@ test.describe('Journey ⑨: 管理员智能体提一份管理员提案', () => {
     );
     await expect(page.getByTestId('chat-admin-agent-no-targets')).toHaveCount(0);
     await sendInChat(page, `${FAKE_ADMIN_PROPOSE_MARKER} 提一份管理员提案`);
-    await expect(page.locator('.turn-badge[data-status="completed"]').last()).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 30_000,
     });
     const reply = page.locator('.message-assistant .message-text').last();

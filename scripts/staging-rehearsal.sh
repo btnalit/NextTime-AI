@@ -9,7 +9,7 @@
 #
 # Runs as root, from the root of a full clone of this repository (history + tags), on a host that
 # is thrown away afterwards. .github/workflows/staging.yml is the caller of record (a GitHub-hosted
-# runner: real Docker, IPv6, open egress); it installs gVisor first so host-preflight.sh passes.
+# runner: real Docker, open egress); it installs gVisor first so host-preflight.sh passes.
 #
 # Usage:
 #   sh scripts/staging-rehearsal.sh --disposable-host --from vA.B.C --to <tag|commit-ish> --work <dir>
@@ -253,9 +253,15 @@ else
 fi
 echo "STEP start from=$FROM to=$TO_TAG ($(git rev-parse --short "$TO_TAG^{commit}")) images-to=${pull_flag:-build} seed=$seed rollback-drill=$rollback_drill work=$WORK"
 
-# 1. preflight — this (target) version's host-preflight.sh; plus IPv6, which the docker socket
-#    proxies need (they bind [::]:2375) and host-preflight.sh does not check.
-[ -d /proc/sys/net/ipv6 ] || fail preflight "the host kernel has IPv6 disabled; docker-socket-proxy binds [::]:2375 and cannot start"
+# 1. preflight — this (target) version's host-preflight.sh. On a kernel without IPv6 also: do both
+#    releases' docker socket proxies start there? One whose docker-compose.yml does not set
+#    DISABLE_IPV6 binds [::]:2375 and exits (legacy 1219).
+if [ ! -d /proc/sys/net/ipv6 ]; then
+  for v in "$FROM" "$TO_TAG"; do
+    git show "$v:docker-compose.yml" | grep -q 'DISABLE_IPV6: "1"' ||
+      fail preflight "the host kernel has IPv6 disabled and $v's docker-socket-proxy binds [::]:2375, so it cannot start here — rehearse between releases that set DISABLE_IPV6, or on a host with IPv6"
+  done
+fi
 NEXTTIME_DATA="$D" sh scripts/host-preflight.sh >"$LOGS/preflight.log" 2>&1 </dev/null
 pf_rc=$?
 sed 's/^/STEP preflight /' "$LOGS/preflight.log" | grep -E 'FAIL|WARN|WORKER_RUNTIME|SUMMARY'

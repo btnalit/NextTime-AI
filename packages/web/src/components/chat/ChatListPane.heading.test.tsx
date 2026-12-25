@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { LangProvider } from '../../lib/i18n.js';
@@ -36,5 +36,29 @@ describe('ChatListPane heading (legacy 668)', () => {
     renderPane('chat-1');
     expect(screen.getByRole('heading', { name: '对话' }).tagName).toBe('H2');
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  });
+});
+
+describe('ChatListPane beside an open chat (batch 13c)', () => {
+  it('reads the list again when the open chat has something new, and not otherwise', async () => {
+    const call = vi.fn(async () => ({ items: [] }));
+    const listClient: CapabilityCaller = { call: call as CapabilityCaller['call'] };
+    const pane = (revision: string) => (
+      <LangProvider>
+        <ChatListPane
+          client={listClient}
+          selectedChatId="chat-1"
+          selectedChatRevision={revision}
+          onSelectChat={() => undefined}
+          initialHash="#/work/chats"
+        />
+      </LangProvider>
+    );
+    const { rerender } = render(pane('idle'));
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    rerender(pane('idle'));
+    expect(call).toHaveBeenCalledTimes(1);
+    rerender(pane('running'));
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
   });
 });

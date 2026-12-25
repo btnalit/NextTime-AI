@@ -171,7 +171,7 @@ export function AskAgainButton({ onAskAgain }: { readonly onAskAgain: () => void
     <Button
       variant="secondary"
       size="s"
-      className="self-start"
+      className="ask-again self-start"
       onClick={onAskAgain}
       data-testid="ask-again"
     >

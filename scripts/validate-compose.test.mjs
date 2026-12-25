@@ -1,7 +1,8 @@
 // Tests for scripts/validate-compose.mjs's attachment-parser check (C-005 AT4,
-// docs/attachment-parser-design-2026-12-11.md §10.1, I-AP1): each change below is one the check
-// exists to refuse, made to a copy of the checkout's docker-compose.yml; the controls are changes
-// it must let through. The runtime-image allowlist check at the end is the same file's.
+// docs/attachment-parser-design-2026-12-11.md §10.1, I-AP1) and, at the end, its checks that the
+// docker socket proxies start on a host without IPv6 and that worker-supervisor is given the
+// runtime-image allowlist: each change below is one a check exists to refuse, made to a copy of the
+// checkout's docker-compose.yml; the controls are changes it must let through.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ const PREFIX = 'attachment parser (AT4, I-AP1): ';
 const PASSED = `${PREFIX}no network`;
 
 let copies = 0;
-/** The check's own lines for a compose file with this text. */
+/** One check's own lines (the attachment parser's by default) for a compose file with this text. */
 function checked(text, prefix = PREFIX) {
   copies += 1;
   const file = path.join(dir, `compose-${copies}.yml`);
@@ -326,6 +327,53 @@ for (const [what, change] of [...ownBlock, ...otherServices, ...aliases]) {
     );
   });
 }
+
+const NO_IPV6 = 'host without IPv6 (legacy 1219): ';
+const PROXIES = [
+  'docker-socket-proxy',
+  'docker-socket-proxy-images',
+  'docker-socket-proxy-gate',
+  'docker-socket-proxy-collector',
+];
+
+test('host without IPv6: the checkout passes, with all four proxies counted', () => {
+  assert.deepEqual(checked(original, NO_IPV6), [
+    `${NO_IPV6}4 docker socket proxies bind IPv4 only`,
+  ]);
+});
+
+for (const name of PROXIES) {
+  test(`host without IPv6: refused when ${name} would bind, or be asked on, IPv6`, () => {
+    const setting = '        DISABLE_IPV6: "1",\n';
+    const unset = inService(original, name, setting, '');
+    assert.deepEqual(checked(unset, NO_IPV6), [`${NO_IPV6}${name} does not set DISABLE_IPV6: "1"`]);
+    const bound = inService(
+      original,
+      name,
+      setting,
+      `${setting}        BIND_CONFIG: "[::]:2375 v4v6",\n`,
+    );
+    assert.deepEqual(checked(bound, NO_IPV6), [
+      `${NO_IPV6}${name} sets BIND_CONFIG, which overrides DISABLE_IPV6`,
+    ]);
+    const asked = inService(original, name, 'http://127.0.0.1:2375', 'http://localhost:2375');
+    assert.deepEqual(checked(asked, NO_IPV6), [
+      `${NO_IPV6}${name}'s healthcheck does not ask http://127.0.0.1:2375/_ping`,
+    ]);
+  });
+}
+
+test('host without IPv6: refused when a proxy network enables IPv6', () => {
+  const network = '\n  dockerapi: { internal: true }\n';
+  assert.equal(original.split(network).length, 2);
+  const changed = original.replace(
+    network,
+    '\n  dockerapi: { internal: true, enable_ipv6: true }\n',
+  );
+  assert.deepEqual(checked(changed, NO_IPV6), [
+    `${NO_IPV6}docker-socket-proxy's network dockerapi enables IPv6`,
+  ]);
+});
 
 const IMAGES = 'runtime images: ';
 const ALLOWLIST = '        WORKER_IMAGE_ALLOWLIST: "${WORKER_IMAGE_ALLOWLIST:-}",\n';

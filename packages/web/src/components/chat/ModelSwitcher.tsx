@@ -18,6 +18,7 @@ import { errorToast, isForbiddenError } from '../../lib/errors.js';
 import type { ModelRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { type ProviderStatus, describeProviderHealth } from '../../lib/provider-status.js';
+import { Icon } from '../kit/icon.js';
 import { ModelHealthTag, ModelOption, modelHealth } from '../kit/model-health.js';
 import { Notice } from '../kit/notice.js';
 import { Select } from '../kit/select.js';
@@ -62,23 +63,19 @@ function modelLabel(id: string, models: readonly ModelRow[]): string {
 }
 
 /**
- * components/chat/ModelSwitcher (S6-A W2, console-completion-plan §5.1 "模式与模型显示" / "在授予
- * 范围内切换模型", §4 "Provider"): the header line "模式：入口 agent · 模型：<provider/model> ·
- * 来源：工作区默认 / 我的覆盖". Mode is a session kind, displayed and never switched (§4). The
- * model is a `<select>` over the workspace AgentPolicy's `allowedModels` (the platform catalog
+ * components/chat/ModelSwitcher (S6-A W2; batch 13c moved it from the header into the message box,
+ * docs/console/chat-design-2026-12-24.md §10.5): which model answers the next message. The model is a
+ * native `<select>` over the workspace AgentPolicy's `allowedModels` (the platform catalog
  * `list_models`, narrowed the way `AgentProfileForm` narrows it — an empty allow-list means
- * unrestricted, `narrowByPolicyAllowList`); choosing one is `set_agent_profile{model}` (or
- * `null` for 工作区默认, S3.13), which takes effect on the next Turn — the toast says so. A
- * current override no longer in the allow-list is listed, flagged, and still switchable away
- * from. Disabled while a Turn runs, and once `set_agent_profile` has been refused (a member
- * whose policy has `memberCanEditProfile: false` — `usePermissions`).
+ * unrestricted, `narrowByPolicyAllowList`); choosing one is `set_agent_profile{model}` (or `null`
+ * for 工作区默认, S3.13), which takes effect on the next Turn — the toast says so. A current override
+ * no longer in the allow-list is listed, flagged, and still switchable away from. Disabled while a
+ * Turn runs, and once `set_agent_profile` has been refused (a member whose policy has
+ * `memberCanEditProfile: false` — `usePermissions`).
  *
- * Console redesign P3-2 (V3 "对话", V8 "原生 select"): renders as the artboard's compact model
- * pill — a "模型" label beside a `kit/select` — instead of the old "模式：入口 agent · 模型：… · 来源
- * Source：…" full-width line; "模式：入口 agent" moved to `ChatHeader`'s own status line (this
- * component is now purely about the model), and "来源" no longer glues its English translation
- * into the same literal (`t('来源：', 'Source: ')`, not the old bare "来源 Source：" — V8's own
- * finding). `data-testid="chat-model-line"` stays on this pill (existing tests key off it).
+ * What is seen is the short name of the choice (「工作区默认」, or the model); the select itself lies
+ * over it, unseen, so its options can say more than fits there: which model the default is, whether
+ * it takes images, how its provider does.
  */
 export function ModelSwitcher({
   http,
@@ -217,45 +214,49 @@ export function ModelSwitcher({
       data-testid="chat-model-line"
       data-source={override === null ? 'workspace_default' : 'override'}
     >
-      <span className="chat-model-pill-label text-3 text-small" aria-hidden>
-        {t('模型', 'Model')}
-      </span>
-      <Select
-        aria-label={t(
-          '切换模型（工作区允许的范围）',
-          'Switch model (within the workspace allow-list)',
-        )}
-        value={override ?? WORKSPACE_DEFAULT}
-        onChange={(event) => void choose(event.target.value)}
-        disabled={disabled}
-        // The box is cut with an ellipsis where the header is short; the full name is here.
-        title={disabledReason ?? modelLabel(current.effective.model, models)}
-        aria-describedby={disabledReason ? `${selectId}-why` : undefined}
-        data-testid="chat-model-select"
-      >
-        <option value={WORKSPACE_DEFAULT}>
-          {t('工作区默认', 'Workspace default')}
-          {policyData?.defaultModel ? ` · ${modelLabel(policyData.defaultModel, models)}` : ''}
-          {/* C-005 AT3: as the models below say it, whether the default takes images. */}
-          {policyData?.defaultModel &&
-          models.find((m) => m.id === policyData.defaultModel)?.vision === true
-            ? ` · ${t('能看图', 'takes images')}`
-            : ''}
-        </option>
-        {allowed.map((m) => (
-          <ModelOption
-            key={m.id}
-            model={m}
-            label={modelLabel(m.id, models)}
-            selected={m.id === override}
-          />
-        ))}
-        {overrideOutsideAllowList && override !== null ? (
-          <option value={override} data-testid="chat-model-outside">
-            {modelLabel(override, models)} {t('· 不在允许范围', 'not in the allow-list')}
+      <span className="chat-model-choice" data-disabled={disabled || undefined}>
+        <Icon name="cpu" size="s" />
+        <span className="chat-model-name" aria-hidden="true">
+          {override === null ? t('工作区默认', 'Workspace default') : modelLabel(override, models)}
+        </span>
+        <Icon name="chevron-down" size="s" className="chat-model-chevron" />
+        <Select
+          aria-label={t(
+            '切换模型（工作区允许的范围）',
+            'Switch model (within the workspace allow-list)',
+          )}
+          value={override ?? WORKSPACE_DEFAULT}
+          onChange={(event) => void choose(event.target.value)}
+          disabled={disabled}
+          // The name is cut with an ellipsis where the box is narrow; the whole of it is here.
+          title={disabledReason ?? modelLabel(current.effective.model, models)}
+          aria-describedby={disabledReason ? `${selectId}-why` : undefined}
+          data-testid="chat-model-select"
+        >
+          <option value={WORKSPACE_DEFAULT}>
+            {t('工作区默认', 'Workspace default')}
+            {policyData?.defaultModel ? ` · ${modelLabel(policyData.defaultModel, models)}` : ''}
+            {/* C-005 AT3: as the models below say it, whether the default takes images. */}
+            {policyData?.defaultModel &&
+            models.find((m) => m.id === policyData.defaultModel)?.vision === true
+              ? ` · ${t('能看图', 'takes images')}`
+              : ''}
           </option>
-        ) : null}
-      </Select>
+          {allowed.map((m) => (
+            <ModelOption
+              key={m.id}
+              model={m}
+              label={modelLabel(m.id, models)}
+              selected={m.id === override}
+            />
+          ))}
+          {overrideOutsideAllowList && override !== null ? (
+            <option value={override} data-testid="chat-model-outside">
+              {modelLabel(override, models)} {t('· 不在允许范围', 'not in the allow-list')}
+            </option>
+          ) : null}
+        </Select>
+      </span>
       {overrideOutsideAllowList ? (
         <span className="chip chip-s chip-warn" data-testid="chat-model-flag">
           {t('不在允许范围', 'Not in the allow-list')}
@@ -265,10 +266,6 @@ export function ModelSwitcher({
        *  for the workspace default — an override's option already carries the status (#530 P2:
        *  never twice); the reason and next step are ChatModelHealthNotice's, above the composer. */}
       {override === null ? <ModelHealthTag model={runningRow} testId="chat-model-health" /> : null}
-      <span className="chat-model-source text-3 text-small" data-testid="chat-model-source">
-        {t('来源：', 'Source: ')}
-        {override === null ? t('工作区默认', 'Workspace default') : t('我的覆盖', 'My override')}
-      </span>
       {disabledReason ? (
         <span id={`${selectId}-why`} className="visually-hidden">
           {disabledReason}
@@ -299,13 +296,13 @@ export function ChatModelHealthNotice({
     running.source === 'override'
       ? fails
         ? t(
-            '这个模型现在调不通，发送会失败：在上方「模型」里换一个模型，或选「工作区默认」。',
-            'This model fails right now and sending will fail: pick another model above, or choose Workspace default.',
+            '这个模型现在调不通，发送会失败：在输入框左下角换一个模型，或选「工作区默认」。',
+            'This model fails right now and sending will fail: pick another model in the message box, or choose Workspace default.',
           )
         : running.anyWorking
           ? t(
-              '发送可能失败；要稳妥，在上方「模型」里换一个状态为可用的模型。',
-              'Sending may fail; to be safe, pick a working model above.',
+              '发送可能失败；要稳妥，在输入框左下角换一个状态为可用的模型。',
+              'Sending may fail; to be safe, pick a working model in the message box.',
             )
           : t(
               '发送可能失败；现在没有哪个模型确认可用，请平台管理员检查供应商状态。',

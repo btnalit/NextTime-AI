@@ -750,3 +750,37 @@ if (!feed) {
     );
   }
 }
+
+// Legacy 1219: a host's kernel may have no IPv6 (`ipv6.disable=1`). The docker-socket-proxy image
+// binds `[::]:2375` unless DISABLE_IPV6 is set, and there it exits at start: nothing that waits for
+// it comes up. BIND_CONFIG would win over DISABLE_IPV6 in the image's entrypoint, so it stays unset.
+// A proxy then answers on IPv4 only, so its networks stay IPv4 and its healthcheck asks the IPv4
+// address (`localhost` can also name ::1).
+{
+  const problems = [];
+  const proxies = Object.entries(doc.services ?? {}).filter(([, service]) =>
+    /docker-socket-proxy(?:[:@]|$)/.test(String(service?.image)),
+  );
+  if (proxies.length === 0) problems.push('no service runs the docker-socket-proxy image');
+  for (const [name, service] of proxies) {
+    const env = Array.isArray(service.environment)
+      ? Object.fromEntries(service.environment.map((line) => String(line).split(/=(.*)/s, 2)))
+      : (service.environment ?? {});
+    if (env.DISABLE_IPV6 !== '1') problems.push(`${name} does not set DISABLE_IPV6: "1"`);
+    if ('BIND_CONFIG' in env)
+      problems.push(`${name} sets BIND_CONFIG, which overrides DISABLE_IPV6`);
+    if (![service.healthcheck?.test].flat().includes('http://127.0.0.1:2375/_ping'))
+      problems.push(`${name}'s healthcheck does not ask http://127.0.0.1:2375/_ping`);
+    for (const network of [service.networks ?? []].flat())
+      if (doc.networks?.[network]?.enable_ipv6)
+        problems.push(`${name}'s network ${network} enables IPv6`);
+  }
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`host without IPv6 (legacy 1219): ${problem}`);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `host without IPv6 (legacy 1219): ${proxies.length} docker socket proxies bind IPv4 only`,
+    );
+  }
+}

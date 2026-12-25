@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useChatChangeListener } from '../../hooks/useChatUpdates.js';
+import { byData, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import { useResource } from '../../hooks/useResource.js';
 import { type ChatSummary, chatTitle, isArchived, spliceChat } from '../../lib/chat-lifecycle.js';
+import {
+  chatDayLabel,
+  chatListInstant,
+  chatListTime,
+  groupChatsByDay,
+} from '../../lib/chat-list.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
@@ -9,6 +16,7 @@ import { readOpenAdminAgentChat } from '../../lib/router.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { FilterSearch } from '../kit/filter-bar.js';
 import { Icon } from '../kit/icon.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { Tabs } from '../kit/tabs.js';
@@ -27,6 +35,9 @@ export interface ChatListPaneProps {
    *  rendered alongside an open conversation (console redesign P3-2, V3): the same pane is shared
    *  by `ChatListPage` (no chat open, `selectedChatId` omitted) and `ChatPage` (a chat open). */
   readonly selectedChatId?: string | null;
+  /** What the open chat's own page knows of it (its Turn's state, its title): the list is read
+   *  again when this changes. */
+  readonly selectedChatRevision?: string;
   readonly onSelectChat: (chatId: string) => void;
   /** S11 AA4c-3: a platform administrator in a trial workspace — the pane offers 新管理员对话, and
    *  `#/work/chats?open=admin_agent` (the 管理员智能体 page's 打开管理员对话) opens their latest
@@ -54,24 +65,18 @@ export const CHAT_LIST_PANE_ID = 'chat-list-pane';
 /** How often the list is read again while one of its Chats is being answered or waits. */
 const OPEN_TURN_REFRESH_MS = 5_000;
 
-const SEARCH_ICON_PATH = 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35';
-
 /**
- * components/chat/ChatListPane (console redesign P3-2, V3 "对话"): the ~300px list column the
- * artboard (`Chat.dc.html`) keeps on screen next to the conversation on both the chat-list route
- * and an open-chat route — the fix for V3's "没有对话列表栏（列表与会话是两个页面，来回跳）". Owns its
- * own `list_chats` load, the 进行中/已归档 split (`kit/tabs`), a client-side title search, and the
- * rename/archive/restore lifecycle a row offers — the same capability calls `ChatListPage` used to
- * own directly, now shared by whichever page renders this pane. A new file under `components/chat/`
- * — never imports `components/ui/*` (S8 risk ①): rows are hand-rolled (not `ui/DataList`/`DataRow`)
- * so the title cell can stay pure text (`.data-row-title`, kept for `ChatListPage.test.tsx`'s own
- * `rowTitles()` helper) while a relative time sits beside it and a status line sits below it —
- * `ui/DataRow`'s two-slot (title/meta) shape cannot express "time on the title's own line" without
- * polluting that text node.
+ * components/chat/ChatListPane (console redesign P3-2; rows and groups of batch 13c,
+ * docs/console/chat-design-2026-12-24.md §10.4): the list column beside the conversation, on both
+ * the chats route and an open chat's. Owns its own `list_chats` load, the 进行中/已归档 split, a
+ * client-side title search, and the rename/archive/restore a row offers. The chats stand under the
+ * day they were last active (`lib/chat-list`); a row is one line — title and time — with a second
+ * one only where there is something to say about the chat now.
  */
 export function ChatListPane({
   client,
   selectedChatId,
+  selectedChatRevision,
   onSelectChat,
   adminAgent = false,
   onCollapse,
@@ -79,6 +84,7 @@ export function ChatListPane({
 }: ChatListPaneProps) {
   const t = useT();
   const ListTitle = selectedChatId ? 'h2' : 'h1';
+  const groupId = useId();
   const load = useCallback(
     () =>
       client
@@ -93,6 +99,9 @@ export function ChatListPane({
   const [createError, setCreateError] = useState<unknown | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ChatSummary | null>(null);
+  const paneRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
 
   const all = chats.state.status === 'ready' ? chats.state.data : undefined;
   const split = useMemo(() => {
@@ -101,27 +110,35 @@ export function ChatListPane({
     for (const chat of all ?? []) (isArchived(chat) ? archived : active).push(chat);
     return { active, archived };
   }, [all]);
-  // A Turn's start and end reach only the Chat's own page, so 「运行中」 and 「排队中」 are read again
+  // A Turn's start and end reach only the Chat's own page, so 「正在回复」 and 「排队中」 are read again
   // until no Chat here has either. A read that fails leaves the list as it is.
   const hasOpenTurn = split.active.some((chat) => chat.hasRunningTurn || chat.hasQueuedTurn);
   const { mutate } = chats;
+  const latestRead = useRef(0);
+  const readAgain = useCallback((): void => {
+    latestRead.current += 1;
+    const read = latestRead.current;
+    load().then(
+      (list) => {
+        if (read === latestRead.current) mutate(() => list);
+      },
+      () => {},
+    );
+  }, [load, mutate]);
   useEffect(() => {
     if (!hasOpenTurn) return;
-    let current = true;
     const timer = setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      load().then(
-        (list) => {
-          if (current) mutate(() => list);
-        },
-        () => {},
-      );
+      if (document.visibilityState === 'visible') readAgain();
     }, OPEN_TURN_REFRESH_MS);
-    return () => {
-      current = false;
-      clearInterval(timer);
-    };
-  }, [hasOpenTurn, load, mutate]);
+    return () => clearInterval(timer);
+  }, [hasOpenTurn, readAgain]);
+  // The open Chat's page hears at once that a Turn began or ended there, or that it got its title.
+  const readRevision = useRef(selectedChatRevision);
+  useEffect(() => {
+    if (readRevision.current === selectedChatRevision) return;
+    readRevision.current = selectedChatRevision;
+    readAgain();
+  }, [selectedChatRevision, readAgain]);
   const byFilter = filter === 'active' ? split.active : split.archived;
   const query = search.trim().toLowerCase();
   const visible = useMemo(
@@ -163,23 +180,58 @@ export function ChatListPane({
 
   const onChanged = useCallback(
     (chat: ChatSummary): void => {
+      // A read begun before this change would put the row back as it was.
+      latestRead.current += 1;
       chats.mutate((list) => spliceChat(list, chat));
       setRenamingId((current) => (current === chat.id ? null : current));
     },
     [chats.mutate],
   );
+  // The rename form takes itself off the screen: focus goes back to the button that opened it.
+  function endRename(chat: ChatSummary): void {
+    setRenamingId(null);
+    focusAfterRender(() =>
+      byData(listRef.current, '[data-chat-id]', 'chatId', chat.id)?.querySelector<HTMLElement>(
+        '[data-testid="chat-row-rename"]',
+      ),
+    );
+  }
   // 遗留 57: an archive Undo toast fired from elsewhere reaches every currently-mounted listener —
   // see `hooks/useChatUpdates.tsx`'s own doc comment.
   useChatChangeListener(onChanged);
-  const { restore, restoringId } = useRestoreChat(client, onChanged);
+  // Archiving or restoring takes the row off this tab, and the focus on its button with it: to the
+  // next row, or the one before where it was the last, or the tab once none is left.
+  function onRowLeaves(chat: ChatSummary): void {
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-chat-id]') ?? [])];
+    const at = rows.findIndex((row) => row.dataset.chatId === chat.id);
+    const active = document.activeElement;
+    if (at !== -1 && (active === document.body || rows[at]?.contains(active))) {
+      const near = (rows[at + 1] ?? rows[at - 1])?.dataset.chatId;
+      focusAfterRender(() =>
+        near === undefined
+          ? paneRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+          : byData(listRef.current, '[data-chat-id]', 'chatId', near),
+      );
+    }
+    onChanged(chat);
+  }
+  const { restore, restoringId } = useRestoreChat(client, onRowLeaves);
 
   return (
-    <aside className="chat-list-pane" id={CHAT_LIST_PANE_ID} data-testid="chat-list-pane">
+    <aside
+      ref={paneRef}
+      className="chat-list-pane"
+      id={CHAT_LIST_PANE_ID}
+      aria-labelledby={`${groupId}-title`}
+      data-testid="chat-list-pane"
+    >
       <header className="chat-list-pane-header">
         <div className="chat-list-pane-title-row">
           {/* Legacy 668: beside an open chat the page's one h1 is that chat's title
               (`ChatHeader`); the list is a section of it. */}
-          <ListTitle className="chat-list-pane-title">{t('对话', 'Chats')}</ListTitle>
+          <ListTitle className="chat-list-pane-title" id={`${groupId}-title`}>
+            {t('对话', 'Chats')}
+          </ListTitle>
           {onCollapse !== undefined ? (
             <TooltipProvider>
               <Tooltip>
@@ -217,30 +269,12 @@ export function ChatListPane({
             {t('新管理员对话', 'New admin agent chat')}
           </Button>
         ) : null}
-        <label className="chat-list-search">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            className="chat-list-search-icon"
-          >
-            <path d={SEARCH_ICON_PATH} />
-          </svg>
-          <span className="visually-hidden">{t('搜索对话', 'Search chats')}</span>
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={t('搜索对话…', 'Search chats…')}
-            className="chat-list-search-input"
-          />
-        </label>
+        <FilterSearch
+          label={t('搜索对话', 'Search chats')}
+          placeholder={t('搜索对话', 'Search chats')}
+          value={search}
+          onChange={setSearch}
+        />
         <Tabs<ChatListFilter>
           ariaLabel="Filter chats"
           value={filter}
@@ -281,7 +315,13 @@ export function ChatListPane({
             testId="chats-error"
           />
         ) : visible.length === 0 ? (
-          filter === 'active' ? (
+          query !== '' && byFilter.length > 0 ? (
+            <EmptyState
+              title={t('没有匹配的对话', 'No chat matches')}
+              body={t('换个词，或清空搜索。', 'Try another word, or clear the search.')}
+              testId="chats-no-match"
+            />
+          ) : filter === 'active' ? (
             <EmptyState
               title={t('还没有对话', 'No chats yet')}
               body={t(
@@ -305,132 +345,151 @@ export function ChatListPane({
             {chats.state.refreshError ? (
               <ErrorBanner error={chats.state.refreshError} onRetry={() => void chats.reload()} />
             ) : null}
-            <ul className="chat-rows" aria-label="Chats" data-testid="chats-list">
-              {visible.map((chat) => {
-                const archived = isArchived(chat);
-                const selected = chat.id === selectedChatId;
-                const timeValue = archived ? chat.archivedAt : chat.lastActivityAt;
-                return (
-                  <li
-                    key={chat.id}
-                    className={`chat-row-item${selected ? ' chat-row-item-selected' : ''}`}
-                    data-testid="chat-row"
-                    aria-current={selected ? 'true' : undefined}
-                    // Same interactive-<li> pattern `components/ui/DataList.tsx`'s `DataRow` uses
-                    // (there via a ternary that happens to dodge biome's static check; every row
-                    // here is unconditionally selectable, so there is no ternary to write).
-                    // biome-ignore lint/a11y/noNoninteractiveTabindex: a selectable list row
-                    tabIndex={0}
-                    onClick={(event) => {
-                      if (
-                        (event.target as HTMLElement).closest('button, a, input, select, textarea')
-                      ) {
-                        return;
-                      }
-                      onSelectChat(chat.id);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.target !== event.currentTarget) return;
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        onSelectChat(chat.id);
-                      }
-                    }}
-                  >
-                    {renamingId === chat.id ? (
-                      <ChatRenameForm
-                        client={client}
-                        chat={chat}
-                        onSaved={onChanged}
-                        onCancel={() => setRenamingId(null)}
-                      />
-                    ) : (
-                      <>
-                        <div className="chat-row-line1">
-                          <span
-                            className={`data-row-title chat-row-title-text${chat.title === null ? ' text-3' : ''}`}
-                            title={chatTitle(chat, t)}
-                          >
-                            {chatTitle(chat, t)}
-                          </span>
-                          <time
-                            className="chat-row-time text-3"
-                            title={formatDateTime(timeValue)}
-                            data-testid={archived ? 'chat-archived-at' : 'chat-last-activity-at'}
-                          >
-                            {formatRelative(timeValue, t)}
-                          </time>
-                          <div className="chat-row-actions">
-                            <ChatLifecycleActions
+            <div className="chat-groups" ref={listRef} data-testid="chats-list">
+              {groupChatsByDay(visible).map((group) => (
+                <section key={group.day} className="chat-group">
+                  <p className="chat-group-name" id={`${groupId}-${group.day}`}>
+                    {chatDayLabel(group.day, t)}
+                  </p>
+                  <ul className="chat-rows" aria-labelledby={`${groupId}-${group.day}`}>
+                    {group.chats.map((chat) => {
+                      const archived = isArchived(chat);
+                      const selected = chat.id === selectedChatId;
+                      const timeValue = chatListInstant(chat);
+                      return (
+                        <li
+                          key={chat.id}
+                          className={`chat-row-item${selected ? ' chat-row-item-selected' : ''}`}
+                          data-testid="chat-row"
+                          data-chat-id={chat.id}
+                          aria-current={selected ? 'true' : undefined}
+                          // Same interactive-<li> pattern `components/ui/DataList.tsx`'s `DataRow` uses
+                          // (there via a ternary that happens to dodge biome's static check; every row
+                          // here is unconditionally selectable, so there is no ternary to write).
+                          // biome-ignore lint/a11y/noNoninteractiveTabindex: a selectable list row
+                          tabIndex={0}
+                          onClick={(event) => {
+                            if (
+                              (event.target as HTMLElement).closest(
+                                'button, a, input, select, textarea',
+                              )
+                            ) {
+                              return;
+                            }
+                            onSelectChat(chat.id);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.target !== event.currentTarget) return;
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              onSelectChat(chat.id);
+                            }
+                          }}
+                        >
+                          {renamingId === chat.id ? (
+                            <ChatRenameForm
+                              client={client}
                               chat={chat}
-                              onRename={() => setRenamingId(chat.id)}
-                              onArchive={() => setArchiveTarget(chat)}
-                              onRestore={() => void restore(chat)}
-                              restoring={restoringId === chat.id}
-                              testIdPrefix="chat-row"
-                              iconOnly
+                              onSaved={(updated) => {
+                                onChanged(updated);
+                                endRename(updated);
+                              }}
+                              onCancel={() => endRename(chat)}
                             />
-                          </div>
-                        </div>
-                        {archived ||
-                        chat.hasRunningTurn ||
-                        chat.hasQueuedTurn ||
-                        chat.agentKind === 'admin_agent' ? (
-                          <div className="chat-row-line2 text-3">
-                            {archived ? (
-                              <span className="row-wrap">
+                          ) : (
+                            <>
+                              <div className="chat-row-line1">
                                 <span
-                                  className="chip chip-s chip-neutral"
-                                  data-testid="chat-archived-chip"
+                                  className={`data-row-title chat-row-title-text${chat.title === null ? ' text-3' : ''}`}
+                                  title={chatTitle(chat, t)}
                                 >
-                                  {t('已归档', 'Archived')}
+                                  {chatTitle(chat, t)}
                                 </span>
-                                <span>
-                                  {t('· 创建于', 'created')}{' '}
-                                  <time title={formatDateTime(chat.createdAt)}>
-                                    {formatRelative(chat.createdAt, t)}
-                                  </time>
-                                </span>
-                              </span>
-                            ) : chat.hasRunningTurn ? (
-                              <span
-                                className="chip chip-s chip-info chip-live"
-                                data-testid="chat-running-chip"
-                              >
-                                {t('运行中', 'Running')}
-                              </span>
-                            ) : chat.hasQueuedTurn ? (
-                              <span
-                                className="chip chip-s chip-neutral"
-                                data-testid="chat-queued-chip"
-                                title={t(
-                                  '智能体正在处理另一个对话，答完后自动开始',
-                                  'The agent is on another chat; this one starts by itself after it',
-                                )}
-                              >
-                                {t('排队中', 'Waiting')}
-                              </span>
-                            ) : null}
-                            {chat.agentKind === 'admin_agent' ? (
-                              <span
-                                className="chip chip-s chip-warn"
-                                data-testid="chat-admin-agent-chip"
-                                title={t(
-                                  '和你的管理员智能体的对话，只有你自己看得到',
-                                  'A chat with your admin agent; only you can see it',
-                                )}
-                              >
-                                {t('管理员智能体', 'Admin agent')}
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                                <time
+                                  className="chat-row-time text-3"
+                                  title={formatDateTime(timeValue)}
+                                  data-testid={
+                                    archived ? 'chat-archived-at' : 'chat-last-activity-at'
+                                  }
+                                >
+                                  {chatListTime(timeValue, group.day, t)}
+                                </time>
+                                <div className="chat-row-actions">
+                                  <ChatLifecycleActions
+                                    chat={chat}
+                                    onRename={() => setRenamingId(chat.id)}
+                                    onArchive={() => setArchiveTarget(chat)}
+                                    onRestore={() => void restore(chat)}
+                                    restoring={restoringId === chat.id}
+                                    testIdPrefix="chat-row"
+                                    iconOnly
+                                  />
+                                </div>
+                              </div>
+                              {archived ||
+                              chat.hasRunningTurn ||
+                              chat.hasQueuedTurn ||
+                              chat.agentKind === 'admin_agent' ? (
+                                <div className="chat-row-line2 text-3">
+                                  {archived ? (
+                                    <span className="row-wrap">
+                                      <span
+                                        className="chip chip-s chip-neutral"
+                                        data-testid="chat-archived-chip"
+                                      >
+                                        {t('已归档', 'Archived')}
+                                      </span>
+                                      <span>
+                                        {t('· 创建于', 'created')}{' '}
+                                        <time title={formatDateTime(chat.createdAt)}>
+                                          {formatRelative(chat.createdAt, t)}
+                                        </time>
+                                      </span>
+                                    </span>
+                                  ) : chat.hasRunningTurn ? (
+                                    <span
+                                      className="chat-row-state chat-row-state-running"
+                                      data-testid="chat-running-chip"
+                                    >
+                                      <span className="breathing-dot" aria-hidden="true" />
+                                      {t('正在回复', 'Replying')}
+                                    </span>
+                                  ) : chat.hasQueuedTurn ? (
+                                    <span
+                                      className="chat-row-state"
+                                      data-testid="chat-queued-chip"
+                                      title={t(
+                                        '智能体正在处理另一个对话，答完后自动开始',
+                                        'The agent is on another chat; this one starts by itself after it',
+                                      )}
+                                    >
+                                      <Icon name="clock" size="s" />
+                                      {t('排队中', 'Waiting')}
+                                    </span>
+                                  ) : null}
+                                  {chat.agentKind === 'admin_agent' ? (
+                                    <span
+                                      className="chip chip-s chip-warn"
+                                      data-testid="chat-admin-agent-chip"
+                                      title={t(
+                                        '和你的管理员智能体的对话，只有你自己看得到',
+                                        'A chat with your admin agent; only you can see it',
+                                      )}
+                                    >
+                                      {t('管理员智能体', 'Admin agent')}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
+            </div>
           </>
         )}
       </div>
@@ -438,7 +497,7 @@ export function ChatListPane({
       <ChatArchiveConfirm
         client={client}
         chat={archiveTarget}
-        onChanged={onChanged}
+        onChanged={onRowLeaves}
         onClose={() => setArchiveTarget(null)}
       />
     </aside>

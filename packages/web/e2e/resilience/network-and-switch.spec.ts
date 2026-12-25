@@ -72,7 +72,7 @@ async function openNewChat(page: Page): Promise<void> {
   await clickNav(page, '对话');
   await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
   await newChatButton(page).click();
-  await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+  await expect(page.getByTestId('chat-title')).toBeVisible();
 }
 
 async function sendAndSeeReply(page: Page, prompt: string): Promise<void> {

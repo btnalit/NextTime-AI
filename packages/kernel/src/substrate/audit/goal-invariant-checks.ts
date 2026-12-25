@@ -4,12 +4,13 @@ import type { PoolClient } from 'pg';
 /**
  * substrate/audit/goal-invariant-checks (S11 GO1; docs/goal-orchestration-and-admin-agent-plan-
  * 2026-10-16.md §3.3): the scheduled checks for the goal-execution invariants I-G1, I-G2, I-G5,
- * I-G6 and I-G9 — and, since RS3 (docs/goal-refutation-design-2026-12-23.md §3.2), I-G17, I-G18
- * and I-G19 — run by `invariant-checks.ts`'s `runInvariantChecks` with the rest and exported as
+ * I-G6 and I-G9 — since GO19a (docs/procedure-steps-in-goals-design-2026-12-22.md §6) I-G10 and
+ * I-G15, and since RS3 (docs/goal-refutation-design-2026-12-23.md §3.2) I-G17, I-G18 and I-G19 —
+ * run by `invariant-checks.ts`'s `runInvariantChecks` with the rest and exported as
  * the same `nexttime_invariant_violations{invariant="I-G…"}` gauges. Same posture as that module
  * (read its doc comment): read-only, cross-workspace, plain SQL against the tables that hold the
  * facts (`goal_runs`, `plan_revisions`, `step_runs`, `goal_acceptance_checks`,
- * `goal_refutations` — application/goal;
+ * `step_approvals`, `goal_refutations` — application/goal;
  * `tasks`, `worker_runs` — application/task; `action_requests` — governance/approval;
  * `observations`, `decisions` — core), never an import of those modules — a monitor that trusted
  * the write path would miss exactly what it is here to catch.
@@ -26,8 +27,10 @@ import type { PoolClient } from 'pg';
  * | I-G1 one Task per attempt | `tasks_step_attempt_uidx` missing or not a valid unique index; a `worker` StepRun whose attempt Tasks do not number exactly 1..`attempt_count` (GO19: a step of another kind has none, design §5); a StepRun with more than one unfinished attempt Task at once (attempts are sequential, one layer of retry); an attempt Task with more than one WorkerRun (S11 GO2: the advancer's Tasks have no Task-internal retry, so a second run means a retry layer under the StepRun's) |
  * | I-G2 only current-plan steps advance | a guard trigger of `goal_runs` / `plan_revisions` / `step_runs` (goal/0001) or `tasks_goal_step_immutable` (task/0007) missing or not enabled; an unfinished StepRun (`pending` … `failed`, not superseded) whose definition is not in its GoalRun's current plan unchanged — dropped or redefined without being superseded; a finished one whose key the current plan redefines; a key of the current plan with no live StepRun while the GoalRun runs; an attempt Task started under a revision outside its StepRun's live window or under a revision never accepted; an accepted revision off the chain that `based_on_revision` walks back from the current one (newer than it, or skipped by it — I-G3); a revision on that chain that is not accepted |
  * | I-G5 an outcome rests on verification or the requester's word — the goal's, and a step's success on its own checks (GO4b) | `goal_runs_status_guard` (goal/0005), `goal_acceptance_checks_guard`, `step_runs_acceptance_guard` or `step_acceptance_checks_guard` (goal/0006), `goal_absence_baselines_guard`, `goal_acceptance_checks_seen_before` or `step_acceptance_checks_seen_before` (goal/0012), `action_requests_reconciliation_seen_before` (governance/0029), `goal_review_assessments_guard` (goal/0019) or `tasks_review_guard` (task/0014) missing or not enabled; a GoalRun completed by check (`verified_by_check`) other than `achieved` (a CHECK keeps a person's Decision off it), or whose latest acceptance round has a check not `passed`, a check on a plan other than the current one, no check the platform made (an observation, or a Fact of the graph — GO4c), a review (GO18 F7) — or no round at all; a GoalRun completed on a review (`reviewer_assessed`, GO18) other than `achieved`, with a person's Decision, or whose latest round has a check not `passed`, one off the current plan, no review or a requester's confirmation — or no round at all; or (either basis) whose latest round has a check not as the plan in force declares it, or lacks one it declares (goal/0007, review #493 on GO4c); a GoalRun completed on the requester's word whose outcome Decision is not the requester's own, approved, naming the run and that outcome; a `passed` acceptance check with no evidence — an observation without an Observation of that check that satisfied its predicate, an absence check without one in which the gate confirmed the thing is not there or without an earlier baseline of its call that saw the thing (I-AB1, S11 「门确认不存在」 B-c), a fact check whose Fact is not the Link it names (GO4c), a confirmation without the requester's own Decision for that check, a review without its assessment passing it (GO18); a succeeded StepRun whose plan entry declares acceptance checks with no round of them, or whose latest round has a check not `passed` for its current attempt, lacks one it declares, or has one not as its plan entry declares it; a `passed` step acceptance check without its evidence, as for the goal's; the platform's `effect_seen` on a reconciled action resting on a "not there" answer without the request's own absence reconcile check under a confirmed version, or without an earlier baseline of its call that saw the thing before the action was raised (I-AB1, S11 「门确认不存在」 reconcile) |
- * | I-G6 budget | a `running` GoalRun past its wall-clock budget by more than the grace period; or over its token, step or revision budget with no Task of it still running and nothing finished for the grace period — the advancer checks budgets between steps, so a Task that overshoots mid-run is not counted until it ends; or (S11 GO10) running with more autonomous planning rounds that ran a planner than `GOAL_PLANNER_NO_PROGRESS_LIMIT` since the later of its confirmation, its latest resume (`goal_run.resume`) and its latest step that succeeded — the breaker pauses it `no_progress` before another opens |
+ * | I-G6 budget | a `running` GoalRun past its wall-clock budget by more than the grace period; or over its token, step or revision budget with no Task of it still running and nothing finished for the grace period — the advancer checks budgets between steps, so a Task that overshoots mid-run is not counted until it ends, and a run whose Worker steps all wait behind a person's decision has nothing for its tokens to stop (GO19a); or (S11 GO10) running with more autonomous planning rounds that ran a planner than `GOAL_PLANNER_NO_PROGRESS_LIMIT` since the later of its confirmation, its latest resume (`goal_run.resume`) and its latest step that succeeded — the breaker pauses it `no_progress` before another opens |
  * | I-G9 only live steps act | `action_requests_status_guard` (governance/0021, the `withdrawn` guard) or `action_requests_step_run_immutable` (governance/0022) missing or not enabled; a request of a cancelled StepRun, or of a cancelling / cancelled GoalRun, or of a superseded StepRun that the superseding revision did not release (`plan_revisions.removals`, goal/0004), still awaiting a decision or approved and queued (it is withdrawn in the transaction that cancels or revises); a request of a cancelled StepRun, or of a superseded one not released, that started executing after the step ended; a request created after its StepRun was superseded or cancelled; a request whose StepRun is not the one its Worker's Task runs for, or that records a StepRun with no Worker's Task behind it — unless that is an `operation` step, whose requests are the platform's (GO19) |
+ * | I-G10 only a Worker's step has Tasks | `tasks_goal_step_kind` (task/0023) or `step_runs_kind` (goal/0028) missing or not enabled; a Task that names an `operation` or `approval` step; a StepRun whose `kind` is not what its plan entry says |
+ * | I-G15 a person decides a checkpoint, and only that moves it | `step_approvals_guard`, `step_runs_approval_guard` or `step_runs_withdraw_approval` (goal/0028) missing or not enabled; an approved or rejected StepApproval decided by another than a person of the workspace, by the requester when the plan does not let them or by another when it asks the requester, or without that person's own Decision of it that names the goal; an approval step that waits without a pending request of its attempt, or a pending request whose step does not wait on it; an approval step that succeeded without an approved request of its attempt, or failed without a rejected or expired one |
  * | I-G17 a refutation is of an achieved goal | a row of `goal_refutations` whose GoalRun is not `completed` as `achieved` — a refutation never changes the run, and a completed run never changes |
  * | I-G18 only the requester refutes, and takes it back | a refutation whose giver is not its GoalRun's requester or not a person of the workspace, or withdrawn by another than its giver |
  * | I-G19 refutations are only added | `goal_refutations_guard` (goal/0027) missing or not enabled; `goal_refutations_live_uidx` missing or not a valid unique index — what keeps one in force per goal, and what a reader's join to it relies on not to multiply rows; a GoalRun with more than one in force |
@@ -875,7 +878,14 @@ export async function checkIG6(
                        g.budget_max_steps, g.budget_max_revisions,
                        -- What the run's calls counted, as the budget is judged (legacy 967 stage 2).
                        coalesce(sum(t.tokens_counted), 0) as tokens,
-                       count(t.id) filter (where t.step_attempt is not null) as steps,
+                       -- Every attempt of every step, an approval step's too (GO19a).
+                       (select coalesce(sum(s.attempt_count), 0) from step_runs s
+                         where s.workspace_id = g.workspace_id and s.goal_run_id = g.id) as steps,
+                       exists (select 1 from step_runs s
+                                where s.workspace_id = g.workspace_id and s.goal_run_id = g.id
+                                  and s.kind <> 'approval'
+                                  and s.status in ('ready', 'running', 'waiting', 'failed')
+                       ) as tokens_stop_a_step,
                        count(t.id) filter (
                          where t.status in ('created', 'queued', 'running', 'waiting_approval')
                        ) as unfinished,
@@ -893,7 +903,7 @@ export async function checkIG6(
                        || ', steps ' || steps || '/' || budget_max_steps
                        || ', revisions ' || revisions || '/' || budget_max_revisions as detail
                 from usage
-               where (tokens > budget_max_tokens
+               where ((tokens > budget_max_tokens and tokens_stop_a_step)
                       or steps > budget_max_steps
                       or revisions > budget_max_revisions)
                  and unfinished = 0
@@ -1019,6 +1029,119 @@ export async function checkIG9(
                where t.goal_run_id is not null
                  and ar.step_run_id is null
                order by ar.requested_at desc, ar.id desc`,
+      },
+    ],
+    sampleLimit,
+  );
+}
+
+// -------------------------------------------------------------------------------------------
+// I-G10, I-G15 — GO19a: a step that asks a person.
+// -------------------------------------------------------------------------------------------
+
+export async function checkIG10(
+  client: PoolClient,
+  sampleLimit: number,
+): Promise<GoalInvariantCheckResult> {
+  return runConditions(
+    client,
+    'I-G10',
+    [
+      triggersEnabled('guards', [
+        ['tasks', 'tasks_goal_step_kind'],
+        ['step_runs', 'step_runs_kind'],
+      ]),
+      {
+        label: 'task-of-another-kind',
+        sql: `select t.workspace_id, t.id,
+                     'task of step ' || s.step_key || ', kind ' || s.kind as detail
+                from step_runs s
+                join tasks t on t.workspace_id = s.workspace_id and t.step_run_id = s.id
+               where s.kind <> 'worker'
+               order by t.created_at desc, t.id desc`,
+      },
+      {
+        label: 'kind-not-as-planned',
+        sql: `select s.workspace_id, s.id,
+                     'step ' || s.step_key || ' is ' || s.kind || ', its plan entry says '
+                       || ${stepKind('s')} as detail
+                from step_runs s
+               where s.kind <> ${stepKind('s')}
+               order by s.updated_at desc, s.id desc`,
+      },
+    ],
+    sampleLimit,
+  );
+}
+
+export async function checkIG15(
+  client: PoolClient,
+  sampleLimit: number,
+): Promise<GoalInvariantCheckResult> {
+  return runConditions(
+    client,
+    'I-G15',
+    [
+      triggersEnabled('guards', [
+        ['step_approvals', 'step_approvals_guard'],
+        ['step_runs', 'step_runs_approval_guard'],
+        ['step_runs', 'step_runs_withdraw_approval'],
+      ]),
+      {
+        label: 'decided-by-another',
+        sql: `select a.workspace_id, a.id,
+                     a.status || ' by ' || a.decided_by || ' (' || p.kind || '), asked of '
+                       || a.approver_kind || ', requester ' || a.requester_id as detail
+                from step_approvals a
+                join principals p on p.workspace_id = a.workspace_id and p.id = a.decided_by
+               where a.status in ('approved', 'rejected')
+                 and (p.kind <> 'human'
+                      or (a.approver_kind = 'requester' and a.decided_by <> a.requester_id)
+                      or (not a.requester_may_decide and a.decided_by = a.requester_id))
+               order by a.settled_at desc, a.id desc`,
+      },
+      {
+        label: 'decided-without-decision',
+        sql: `select a.workspace_id, a.id,
+                     a.status || ' by ' || a.decided_by || ', decision ' || a.decision_id as detail
+                from step_approvals a
+               where a.status in ('approved', 'rejected')
+                 and not exists (
+                   select 1 from decisions d
+                    where d.workspace_id = a.workspace_id and d.id = a.decision_id
+                      and d.decided_by = a.decided_by and d.goal_run_id = a.goal_run_id
+                      and d.rationale ->> 'decision' = 'goal_step_approval'
+                      and d.rationale ->> 'stepApprovalId' = a.id::text)
+               order by a.settled_at desc, a.id desc`,
+      },
+      {
+        label: 'step-not-as-answered',
+        sql: `select s.workspace_id, s.id,
+                     'step ' || s.step_key || ' is ' || s.status || ', attempt ' || s.attempt_count
+                       || ' was ' || coalesce(a.status, 'never asked') as detail
+                from step_runs s
+                left join step_approvals a
+                  on a.workspace_id = s.workspace_id and a.step_run_id = s.id
+                 and a.step_attempt = s.attempt_count
+               where s.kind = 'approval'
+                 and case s.status
+                       when 'waiting' then a.status is distinct from 'pending'
+                       when 'succeeded' then a.status is distinct from 'approved'
+                       when 'failed' then coalesce(a.status, 'none') not in ('rejected', 'expired')
+                       else false
+                     end
+               order by s.updated_at desc, s.id desc`,
+      },
+      {
+        label: 'pending-without-wait',
+        sql: `select a.workspace_id, a.id,
+                     'asked for attempt ' || a.step_attempt || ', step is ' || s.status
+                       || ' at attempt ' || s.attempt_count as detail
+                from step_approvals a
+                join step_runs s on s.workspace_id = a.workspace_id and s.id = a.step_run_id
+               where a.status = 'pending'
+                 and (s.status <> 'waiting' or s.attempt_count <> a.step_attempt)
+               order by a.created_at desc, a.id desc`,
       },
     ],
     sampleLimit,

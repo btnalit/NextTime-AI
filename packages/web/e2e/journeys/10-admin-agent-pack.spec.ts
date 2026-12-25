@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { chatWithTurn } from '../lib/chat-turn.js';
 import { openRow } from '../lib/master-detail.js';
 import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
@@ -135,7 +136,7 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
       .getByPlaceholder('输入消息…')
       .fill(`${FAKE_ADMIN_PROPOSE_PACK_MARKER} 建议装一个能力包`);
     await page.getByRole('button', { name: '发送' }).click();
-    await expect(page.locator('.turn-badge[data-status="completed"]').last()).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 30_000,
     });
     const reply = page.locator('.message-assistant .message-text').last();

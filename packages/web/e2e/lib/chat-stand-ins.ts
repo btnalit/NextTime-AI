@@ -186,5 +186,5 @@ export async function appendToChatHistory(
 export async function openNewChat(page: Page): Promise<void> {
   await page.goto('/#/work/chats');
   await newChatButton(page).click();
-  await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+  await expect(page.getByTestId('chat-title')).toBeVisible();
 }
