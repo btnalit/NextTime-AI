@@ -15,12 +15,13 @@
 # `dist/core/resource-loader.js`, `dist/config.js`, `dist/core/extensions/loader.js`,
 # `dist/core/tools/index.js`, `dist/core/sdk.js`) plus a real `pi --mode rpc -e <extension>` run
 # against deploy/fake-llm (docs/runbooks/pi-upgrade.md §2), and again the same way for the 0.99.2
-# upgrade (§2.4), and for 1.1.0 (§2.5, real runs on Linux + node 24 inside this image). Every
-# bullet below still holds on 1.1.0. 0.87.1's only CLI change was that
+# upgrade (§2.4), for 1.1.0 (§2.5, real runs on Linux + node 24 inside this image) and for 1.11.0
+# (§2.7). Every bullet below still holds on 1.11.0. 0.87.1's only CLI change was that
 # `--mode` rejects a missing/invalid value instead of silently ignoring it (`rpc` is valid); 0.99's
 # are a new `pi mcp` subcommand and `-e builtin:<name>` / `-ne` now also covering pi's new built-in
 # extensions (codemode, tool-search, mcp) — none of which this image relies on; 1.0.x–1.1.0 only
-# added `--no-mcp`, `*` patterns and `+name`/`-name` entries for `--tools`, none of which it uses:
+# added `--no-mcp`, `*` patterns and `+name`/`-name` entries for `--tools`, and 1.2.0–1.11.0
+# `--agent-dir` (the flag form of `PI_CODING_AGENT_DIR`), none of which it uses:
 #   - packages/coding-agent/docs/containerization.md "Plain Docker" recipe is the base for the
 #     runtime stage below: `node:24-bookworm-slim`, apt `bash ca-certificates git ripgrep`,
 #     `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`. This Dockerfile adds
@@ -150,8 +151,8 @@ RUN set -eu; \
     rm -rf /tmp/fd.tar.gz "/tmp/${fd_name}"
 
 # Pinned exact version (docs/development-tasks.md §0.3 "pi 锁 @earendil-works/pi-coding-
-# agent@<pi.version>", currently 1.1.0). --ignore-scripts matches pi's own containerization.md
-# recipe (header above; unchanged through 1.1.0 — none of pi's dependencies needs an install
+# agent@<pi.version>", currently 1.11.0). --ignore-scripts matches pi's own containerization.md
+# recipe (header above; unchanged through 1.11.0 — none of pi's dependencies needs an install
 # script).
 #
 # The whole dependency tree is pinned, not just pi: up to 0.99.2 pi published an
@@ -227,8 +228,8 @@ WORKDIR /workspace
 USER nexttime
 ENV NODE_ENV=production
 ENV HOME=/workspace
-# pi (0.84.4; unchanged in 0.87.1, 0.99.2 and 1.1.0, whose `dist/main.js` still skips the RPC-mode catalog
-# refresh under it) performs "startup network operations" of its own — a release check
+# pi (0.84.4; unchanged through 1.11.0, whose `dist/main.js` still skips the RPC-mode catalog refresh
+# under it) performs "startup network operations" of its own — a release check
 # (dist/utils/version-check.js → https://pi.dev/api/latest-version) and a remote model-catalog
 # refresh (DEFAULT_CATALOG_BASE_URL = https://pi.dev, written to <agentDir>/models-store.json) —
 # observed on the host as unexplained `pi.dev` entries in Turns' activities.metadata.egress.

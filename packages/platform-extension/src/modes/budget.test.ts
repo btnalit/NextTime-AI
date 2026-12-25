@@ -42,16 +42,18 @@ describe('chargedTokens (what the kernel counts against a Task’s budget for on
 });
 
 describe('compactionEstimate (a compaction pi reports no usage for)', () => {
-  it('is the context before compaction plus the summary call’s output cap', () => {
-    expect(
-      compactionEstimate({
-        tokensBefore: 150_000,
-        isSplitTurn: false,
-        messagesToSummarize: [{}],
-        turnPrefixMessages: [],
-        settings: { enabled: true, reserveTokens: 10_000, keepRecentTokens: 20_000 },
-      }),
-    ).toBe(158_000);
+  it('is the context before compaction plus the longest answer the model may give', () => {
+    const preparation = {
+      tokensBefore: 150_000,
+      isSplitTurn: false,
+      messagesToSummarize: [{}],
+      turnPrefixMessages: [],
+      settings: { enabled: true, reserveTokens: 400_000, keepRecentTokens: 20_000 },
+    };
+    expect(compactionEstimate(preparation, 32_768)).toBe(182_768);
+    // pi's own default for a model that says nothing.
+    expect(compactionEstimate(preparation)).toBe(166_384);
+    expect(compactionEstimate(undefined, 32_768)).toBe(0);
   });
 
   it('counts two calls for a split turn that also summarizes history, one when only the turn prefix is', () => {
@@ -59,25 +61,9 @@ describe('compactionEstimate (a compaction pi reports no usage for)', () => {
       tokensBefore: 1000,
       isSplitTurn: true,
       turnPrefixMessages: [{}],
-      settings: { reserveTokens: 1000 },
     };
-    expect(compactionEstimate({ ...split, messagesToSummarize: [{}] })).toBe(2 * 1800);
-    expect(compactionEstimate({ ...split, messagesToSummarize: [] })).toBe(1800);
-  });
-
-  it('caps the summary at the model’s own output limit (legacy 1193)', () => {
-    const early = { tokensBefore: 600_000, settings: { reserveTokens: 400_000 } };
-    expect(compactionEstimate(early, 16_384)).toBe(616_384);
-    // A reserve that allows less still counts as before, and so does a model that says nothing.
-    expect(compactionEstimate({ ...early, settings: { reserveTokens: 10_000 } }, 16_384)).toBe(
-      608_000,
-    );
-    expect(compactionEstimate(early)).toBe(920_000);
-  });
-
-  it('takes pi’s default reserve when the settings carry none', () => {
-    expect(compactionEstimate({ tokensBefore: 0 })).toBe(Math.floor(0.8 * 16_384));
-    expect(compactionEstimate(undefined)).toBe(0);
+    expect(compactionEstimate({ ...split, messagesToSummarize: [{}] }, 800)).toBe(2 * 1800);
+    expect(compactionEstimate({ ...split, messagesToSummarize: [] }, 800)).toBe(1800);
   });
 });
 
@@ -157,25 +143,25 @@ describe('BudgetTracker', () => {
   });
 
   it('counts a compaction by its usage when pi has it, by the estimate when it has none or fails', () => {
-    const preparation = { tokensBefore: 5000, settings: { reserveTokens: 1000 } };
+    const preparation = { tokensBefore: 5000 };
     const withUsage = new BudgetTracker();
     withUsage.start({ tokenBudget: 1_000_000, tokensUsed: 0 });
-    withUsage.compactionStarting(preparation);
+    withUsage.compactionStarting(preparation, 800);
     withUsage.compactionEnded(usage(4000, 300));
     expect(withUsage.charged).toBe(4300);
 
     const without = new BudgetTracker();
     without.start({ tokenBudget: 1_000_000, tokensUsed: 0 });
-    without.compactionStarting(preparation);
+    without.compactionStarting(preparation, 800);
     without.compactionEnded(undefined);
     expect(without.charged).toBe(5800);
-    without.compactionStarting(preparation);
+    without.compactionStarting(preparation, 800);
     without.compactionEnded(usage(0, 0));
     expect(without.charged).toBe(11_600);
 
     const failed = new BudgetTracker();
     failed.start({ tokenBudget: 1_000_000, tokensUsed: 0 });
-    failed.compactionStarting(preparation);
+    failed.compactionStarting(preparation, 800);
     failed.compactionFailed();
     expect(failed.charged).toBe(5800);
     // A failure pi reports with no compaction started (nothing to compact) adds nothing.
@@ -191,7 +177,7 @@ describe('BudgetTracker', () => {
       tokensCounted: 0,
       cacheReadPermille: 100,
     });
-    tracker.compactionStarting({ tokensBefore: 50_000, settings: { reserveTokens: 1000 } });
+    tracker.compactionStarting({ tokensBefore: 50_000 }, 800);
     // The summarizing call re-reads the whole context: 400 + 300 new, 40,000 re-read at one tenth.
     tracker.compactionEnded(usage(400, 300, 40_000));
     expect(tracker.charged).toBe(4700);
@@ -201,7 +187,7 @@ describe('BudgetTracker', () => {
     const tracker = new BudgetTracker();
     tracker.start({ tokenBudget: 100_000, tokensUsed: 0 });
     tracker.recordCall(usage(1000, 0));
-    tracker.compactionStarting({ tokensBefore: 50_000, settings: { reserveTokens: 1000 } });
+    tracker.compactionStarting({ tokensBefore: 50_000 }, 800);
     tracker.compactionEnded(undefined);
     // 100,000 − 51,800 = 48,200 left; three calls of 1000 fit.
     expect(tracker.shouldHint()).toBe(false);

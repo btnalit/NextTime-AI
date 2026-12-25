@@ -252,15 +252,10 @@ function cutTo(
   return { text: [...opening, note, ...short.slice(from)].join('\n\n'), leftOut };
 }
 
-/** Status 413, in the forms pi's adapters give an error. */
-const STATUS_413 = /^(?:[\w -]+ API error \(413\)|413\b)/;
-
-/** Whether a compaction failed because its request was too long: by the status that says so, or by
- *  pi's own reading of the text. Both read the provider's error from its start, before which pi has
- *  put what failed. */
+/** Whether a compaction failed because its request was too long, by pi's own reading of an error. It
+ *  reads a status from the start of the provider's text, before which pi has put what failed. */
 function isTooLong(errorMessage: string): boolean {
   const message = errorMessage.replace(/^(?:[A-Z][\w -]* failed: )+/, '');
-  if (STATUS_413.test(message)) return true;
   return isContextOverflow({ stopReason: 'error', errorMessage: message } as AssistantMessage);
 }
 

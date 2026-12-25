@@ -47,9 +47,8 @@ export const BUDGET_HINT_TEXT =
   'already have, list what is still to do in unfinished, and put in findings the values the rest ' +
   'of the work will need: whoever continues it reads only your report.';
 
-/** pi's default compaction `reserveTokens` (`DEFAULT_COMPACTION_SETTINGS`, pi 1.1.0); the summary
- *  call's output is capped at 80% of it, and at the model's own limit. */
-const DEFAULT_RESERVE_TOKENS = 16_384;
+/** pi's `maxTokens` for a model whose `models.json` entry gives none (pi 1.11.0 `docs/models-configuration.md`). */
+const DEFAULT_MAX_TOKENS = 16_384;
 
 /** The weight that counts a cache re-read in full: a kernel before legacy 967 stage 2. */
 const FULL_WEIGHT = 1000;
@@ -108,15 +107,14 @@ export function refreshTokens(usage: unknown, cacheReadPermille: number): number
   );
 }
 
-/** The charge assumed for a compaction pi gives no usage for (`CompactionPreparation`). `maxTokens` is
- *  the model's, which caps the summary too: with a compaction line far below the context window the
- *  reserve alone would allow a summary of several hundred thousand tokens (legacy 1193). */
+/** The charge assumed for a compaction pi gives no usage for (`CompactionPreparation`): the context
+ *  it summarizes, and a summary as long as the model may answer (`maxTokens`; pi 1.4.0 — before, the
+ *  compaction reserve capped it). */
 export function compactionEstimate(preparation: unknown, maxTokens?: unknown): number {
   const fields = recordOf(preparation);
   if (!fields) return 0;
   const before = count(fields.tokensBefore);
-  const reserve = count(recordOf(fields.settings)?.reserveTokens) || DEFAULT_RESERVE_TOKENS;
-  const summary = Math.min(Math.floor(0.8 * reserve), count(maxTokens) || Number.POSITIVE_INFINITY);
+  const summary = count(maxTokens) || DEFAULT_MAX_TOKENS;
   const lengthOf = (value: unknown) => (Array.isArray(value) ? value.length : 0);
   // A split turn summarizes the history and the turn's prefix in two calls (pi's `compact`).
   const calls =

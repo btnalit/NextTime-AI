@@ -1373,10 +1373,7 @@ describe('registerWorkerMode', () => {
     });
 
     function compacted(willRetry: boolean): Promise<void> {
-      handler('session_before_compact')(
-        { preparation: { tokensBefore: 150_000, settings: { reserveTokens: 16_384 } } },
-        fakeCtx(),
-      );
+      handler('session_before_compact')({ preparation: { tokensBefore: 150_000 } }, fakeCtx());
       return handler('session_compact')(
         { compactionEntry: { summary: 's' }, willRetry },
         session.ctx(),
@@ -1391,7 +1388,7 @@ describe('registerWorkerMode', () => {
       expect(await call(10_000, 500)).toEqual([]);
       session.compact();
       await compacted(false);
-      // 10,500 + 150,000 + 13,107 = 173,607: 26,393 left, under 3 × 10,500.
+      // 10,500 + 150,000 + 16,384 = 176,884: 23,116 left, under 3 × 10,500.
       expect(vi.mocked(fake.api.sendMessage).mock.calls).toEqual([
         [NOTICE, { deliverAs: 'steer' }],
       ]);
