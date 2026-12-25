@@ -26,7 +26,12 @@ export interface RefuteConfirmProps {
  * achieved (`refute_goal`): the cause picked, never typed; the reason required. What was written
  * stays when the kernel refuses it — a suspected credential, or a mark made meanwhile.
  */
-export function RefuteConfirm({ onRefute, errorOverrides, ...control }: RefuteConfirmProps) {
+export function RefuteConfirm({
+  onRefute,
+  errorOverrides,
+  onOpenChange,
+  ...control
+}: RefuteConfirmProps) {
   const t = useT();
   const causeName = useId();
   const reasonId = useId();
@@ -51,6 +56,14 @@ export function RefuteConfirm({ onRefute, errorOverrides, ...control }: RefuteCo
     <Confirm
       tier="medium"
       {...control}
+      onOpenChange={(next) => {
+        // It stays mounted while closed: what the requester chose to discard must not come back.
+        if (!next) {
+          setCause(null);
+          setReason('');
+        }
+        onOpenChange(next);
+      }}
       title={t('把这个目标标为没达成', 'Mark this goal as not achieved')}
       description={t(
         '原来的结论不会改，这条记录会让这个目标不再算作成功的先例。',
@@ -58,8 +71,8 @@ export function RefuteConfirm({ onRefute, errorOverrides, ...control }: RefuteCo
       )}
       impact={[
         t(
-          '用到的流程、Skill 和 Worker 的达成率会把它算作没达成',
-          'The attainment of the Procedure, Skills and Workers it used counts it as not achieved',
+          '达成率里按目标结果算的部分，会把它算作没达成；自己有验收检查的步骤仍按检查算',
+          'Attainment that follows the goal’s outcome counts it as not achieved; a step with acceptance checks of its own still goes by those',
         ),
         t(
           '标了以后不能改原因和理由，只能撤回再重新标',

@@ -628,6 +628,13 @@ describe('goal operations on the goal page (S11 GO6)', () => {
       outcome: 'not_achieved',
       note: 'password=hunter2',
     });
+    // Discarded, it is gone when the dialog is opened again.
+    fireEvent.click(within(confirm).getByRole('button', { name: '取消' }));
+    fireEvent.click(await screen.findByRole('button', { name: /放弃/ }));
+    await waitFor(() => expect(screen.queryByTestId('goal-op-end-confirm')).toBeNull());
+    fireEvent.click(await screen.findByTestId('goal-op-end'));
+    const again = await screen.findByTestId('goal-op-end-confirm');
+    expect((within(again).getByTestId('goal-op-note') as HTMLTextAreaElement).value).toBe('');
   });
 
   it('records that an action had no effect and runs it again, in one call', async () => {
@@ -668,10 +675,23 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     );
     renderPage(http);
     fireEvent.click(await screen.findByTestId('goal-reconcile-record'));
+    const first = await screen.findByTestId('goal-reconcile-record-confirm');
+    fireEvent.click(within(first).getByLabelText('没有生效'));
+    fireEvent.click(within(first).getByTestId('goal-reconcile-reexecute'));
+    fireEvent.change(within(first).getByTestId('goal-op-note'), { target: { value: '写到一半' } });
+    fireEvent.click(within(first).getByRole('button', { name: '取消' }));
+    fireEvent.click(await screen.findByRole('button', { name: /放弃/ }));
+    await waitFor(() => expect(screen.queryByTestId('goal-reconcile-record-confirm')).toBeNull());
+    // Discarded, nothing of it is there when the dialog is opened again: no finding, no re-run.
+    fireEvent.click(await screen.findByTestId('goal-reconcile-record'));
     const confirm = await screen.findByTestId('goal-reconcile-record-confirm');
     const button = within(confirm).getByTestId('confirm-button') as HTMLButtonElement;
     expect(button.disabled).toBe(true);
+    expect((within(confirm).getByTestId('goal-op-note') as HTMLTextAreaElement).value).toBe('');
     fireEvent.click(within(confirm).getByLabelText('没有生效'));
+    expect(
+      (within(confirm).getByTestId('goal-reconcile-reexecute') as HTMLInputElement).checked,
+    ).toBe(false);
     fireEvent.click(within(confirm).getByTestId('goal-reconcile-reexecute'));
     fireEvent.click(button);
     await waitFor(() =>

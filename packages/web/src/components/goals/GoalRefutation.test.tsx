@@ -231,6 +231,9 @@ describe('marking an achieved goal as not achieved (RS3)', () => {
       },
     });
     const button = await screen.findByRole('button', { name: '撤回标记' });
+    // Marked, withdrawn, marked again: the mark in force is not among the withdrawn ones.
+    expect(screen.getAllByTestId('goal-refutation-withdrawn-item')).toHaveLength(1);
+    expect(screen.getByText('已撤回的 1 条')).toBeTruthy();
     button.focus();
     fireEvent.click(button);
     const dialog = await screen.findByRole('dialog', { name: '撤回「没达成」标记' });
@@ -254,11 +257,47 @@ describe('marking an achieved goal as not achieved (RS3)', () => {
     await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^已撤回/));
   });
 
-  it('characters hidden in a reason are shown, not acted on', async () => {
-    const live = mark({ reason: 'ok\u202Egnp' });
-    page(achieved({ refutation: live, refutations: [live] }), OWNER);
-    expect((await screen.findByTestId('goal-refutation-reason')).textContent).not.toContain(
-      '\u202E',
+  it('every text of a mark is shown as text: hidden characters named, a masked value explained', async () => {
+    const text = 'ok\u202Egnp <b>x</b> [redacted]';
+    const live = mark({ reason: text });
+    const taken = mark({ ...WITHDRAWN, reason: text, withdrawalNote: text });
+    page(achieved({ refutation: live, refutations: [taken, live] }), OWNER);
+    const section = await screen.findByTestId('goal-refutation');
+    // The reason in force, the withdrawn one and the note on withdrawing.
+    expect(section.textContent?.split('ok\\u{202E}gnp <b>x</b> [redacted]')).toHaveLength(4);
+    expect(section.textContent).not.toContain('\u202E');
+    expect(within(section).getAllByText(/^\[redacted\] 处的内容/)).toHaveLength(3);
+  });
+
+  it('words the requester discards are gone when the dialog is opened again', async () => {
+    page(achieved(), ALICE);
+    const dialog = await openDialog();
+    fill(dialog, '写到一半');
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    fireEvent.click(await screen.findByRole('button', { name: /放弃/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const again = await openDialog();
+    expect(within(again).getByRole<HTMLTextAreaElement>('textbox', { name: '理由' }).value).toBe(
+      '',
     );
+    expect(within(again).getByTestId('goal-refute-missing').textContent).toBe(
+      '还差：选择原因、填写理由',
+    );
+    cleanup();
+
+    const live = mark();
+    page(achieved({ refutation: live, refutations: [live] }), ALICE);
+    const openWithdraw = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: '撤回标记' }));
+      return screen.findByRole('dialog', { name: '撤回「没达成」标记' });
+    };
+    const noteOf = (dialog: HTMLElement) =>
+      within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: '备注' });
+    const withdraw = await openWithdraw();
+    fireEvent.change(noteOf(withdraw), { target: { value: '写到一半' } });
+    fireEvent.click(within(withdraw).getByRole('button', { name: '取消' }));
+    fireEvent.click(await screen.findByRole('button', { name: /放弃/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(noteOf(await openWithdraw()).value).toBe('');
   });
 });

@@ -741,9 +741,11 @@ interface OpenControl {
   readonly anchor: ReactNode;
 }
 
-/** The optional note a decision keeps, and its field. */
+/** The optional note a decision keeps, and its field. A dialog stays mounted while closed, so it
+ *  calls `clear` as it closes: a note the person chose to discard must not come back. */
 export function useNote(): {
   readonly value: string;
+  readonly clear: () => void;
   readonly params: { note?: string };
   readonly field: ReactNode;
   readonly tooLong: boolean;
@@ -755,6 +757,7 @@ export function useNote(): {
   const tooLong = trimmed.length > MAX_GOAL_NOTE_CHARS;
   return {
     value,
+    clear: () => setValue(''),
     params: trimmed === '' ? {} : { note: trimmed },
     tooLong,
     field: (
@@ -808,6 +811,10 @@ function NoteConfirm({
     <Confirm
       tier="medium"
       {...control}
+      onOpenChange={(next) => {
+        if (!next) note.clear();
+        control.onOpenChange(next);
+      }}
       title={title}
       description={description}
       impact={impact}
@@ -1076,6 +1083,10 @@ function EndConfirm({
     <Confirm
       tier="medium"
       {...control}
+      onOpenChange={(next) => {
+        if (!next) note.clear();
+        control.onOpenChange(next);
+      }}
       title={t('按你的判定结束目标', 'End the goal on your word')}
       impact={[
         t(

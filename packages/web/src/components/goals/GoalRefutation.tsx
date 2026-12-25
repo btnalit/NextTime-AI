@@ -191,7 +191,10 @@ function WithdrawConfirm({
       <Confirm
         tier="medium"
         open={open}
-        onOpenChange={onOpenChange}
+        onOpenChange={(next) => {
+          if (!next) note.clear();
+          onOpenChange(next);
+        }}
         testId="goal-refutation-withdraw-confirm"
         errorOverrides={errorOverrides}
         anchor={
@@ -207,8 +210,8 @@ function WithdrawConfirm({
         title={t('撤回「没达成」标记', 'Withdraw the not-achieved mark')}
         impact={[
           t(
-            '目标又算作达成，先例和达成率都按达成算',
-            'The goal counts as achieved again, as an earlier example and in attainment',
+            '目标又算作达成，先例和达成率回到标之前的算法',
+            'The goal counts as achieved again; as an earlier example and in attainment it is read as before the mark',
           ),
           t(
             '这条标记留在记录里，写明是你撤回的；以后还可以再标',
