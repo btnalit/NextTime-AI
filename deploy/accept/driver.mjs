@@ -109,11 +109,12 @@
 //     that checks the history it is sent: SIGNED_THINKING=, REFUSED=, CUTS=, CUT_REASONS=,
 //     ANSWERED_AFTER_CUT=. And (legacy 1193) of its compactions: COMPACTIONS=,
 //     ANSWERED_AFTER_COMPACTION=. Counts only, no text. See cmdSessionCuts.
-//   provider-line <token> <providerId> <tokens|null|file>
+//   provider-line <token> <providerId> <tokens|null|file|show>
 //     (legacy 1193) A platform administrator's console credential sets where conversations with a
 //     provider's models are compacted, the rest of its row sent back as read; `file` instead takes
-//     the stored row away from a provider llm-providers.yaml has. Prints HTTP_STATUS=,
-//     LINE= (what it is now), LINE_WAS=. The short-lived llm-admin token stays in this process.
+//     the stored row away from a provider llm-providers.yaml has, and is refused for one it does not
+//     have, which that would delete; `show` changes nothing. Prints HTTP_STATUS=, LINE= (what it
+//     is now), LINE_WAS=. The short-lived llm-admin token stays in this process.
 //
 // Console credential (S11 AA4d): wherever a subcommand takes a <token>, it may instead be
 // `console:<workspaceId>:<session>` — a console session from `login` (`<session>` is the cookie
@@ -941,8 +942,10 @@ function providerInput(row, compactAtTokens) {
 
 async function cmdProviderLine(args) {
   const [token, providerId, tokens] = args;
-  if (!consoleCredential(token) || !providerId || !/^(file|null|\d+)$/.test(tokens ?? '')) {
-    throw new Error('provider-line: needs a console credential, <providerId>, <tokens|null|file>');
+  if (!consoleCredential(token) || !providerId || !/^(file|null|show|\d+)$/.test(tokens ?? '')) {
+    throw new Error(
+      'provider-line: needs a console credential, <providerId>, <tokens|null|file|show>',
+    );
   }
   const minted = await capCall(token, 'issue_llm_admin_token', {});
   const bearer = minted.body?.result?.token;
@@ -964,11 +967,15 @@ async function cmdProviderLine(args) {
     return row;
   };
   const before = await ask('GET');
-  let after;
+  let after = before;
   if (tokens === 'file') {
-    await ask('DELETE');
-    after = await ask('GET');
-  } else {
+    if (before.source !== 'file') {
+      if (!before.overridesFile)
+        throw new Error('llm-providers.yaml does not have it: not deleted');
+      await ask('DELETE');
+      after = await ask('GET');
+    }
+  } else if (tokens !== 'show') {
     after = await ask('PUT', providerInput(before, tokens === 'null' ? null : Number(tokens)));
   }
   // A provider of llm-providers.yaml: the PUT put a stored row over it, which deleting takes away

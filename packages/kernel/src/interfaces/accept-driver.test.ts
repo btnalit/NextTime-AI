@@ -383,7 +383,10 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
             sendJson(res, 200, { ...providerRow, source: 'store', ...JSON.parse(bodyText) });
             return;
           }
-          if (req.method === 'DELETE') providerDeletes += 1;
+          if (req.method === 'DELETE') {
+            providerDeletes += 1;
+            providerRow = { ...providerRow, source: 'file', overridesFile: false };
+          }
           sendJson(res, 200, providerRow);
           return;
         }
@@ -1094,7 +1097,17 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     expect((await run('40000')).kv.get('LINE_WAS')).toBe('file');
     expect(providerDeletes).toBe(0);
     expect((await run('file')).kv.get('LINE')).toBe('file');
+    expect(providerDeletes).toBe(0);
+    providerRow = { ...PROVIDER_ROW, overridesFile: true };
+    expect((await run('file')).kv.get('LINE')).toBe('file');
     expect(providerDeletes).toBe(1);
+    // One the file does not have would be gone.
+    providerRow = PROVIDER_ROW;
+    expect((await run('file')).kv.get('LINE')).toBeUndefined();
+    expect(providerDeletes).toBe(1);
+    const puts = providerPuts.length;
+    expect((await run('show')).kv.get('LINE')).toBe('null');
+    expect(providerPuts).toHaveLength(puts);
     providerRow = { ...PROVIDER_ROW, source: 'file', credentialSource: 'console' };
     expect((await run('40000')).kv.get('LINE_WAS')).toBe('null');
 

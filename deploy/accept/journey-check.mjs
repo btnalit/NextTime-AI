@@ -31,7 +31,7 @@
 //   M stored                    no Docker (scripts/journey-recheck.sh): S records instead of P1, P2, L
 //   S <json>                    one answer of the
 //                               docker gate as the platform kept it when a Worker of the goal read it,
-//                               {operation, payload, truncated}, in the order they were given
+//                               {operation, gate, payload, truncated}, in the order they were given
 //
 // With `M stored` nothing is read from Docker: the truth is what the gate answered then. It is kept
 // up to 8,000 characters an answer and with credentials masked, so there are three results, not
@@ -66,6 +66,8 @@ export const KINDS = [
 ];
 
 const RUNNING = /^Up\b/;
+/** What only `containers.list` with stopped ones has; a restarting one is in both lists. */
+const STOPPED = /^(Exited|Created|Dead|Removal)\b/;
 const ERROR_LINE = /error|warn|fail|refused|timeout/i;
 /** Numbers of a service entry that are not a number of errors: lines read, a line's position. */
 const NOT_A_COUNT =
@@ -1019,7 +1021,7 @@ export function wholeItems(cut) {
  */
 export function checkStored(input) {
   const unchecked = ['credentials: the platform masks them before it stores anything'];
-  const lists = input.stored
+  let lists = input.stored
     .filter((s) => s.operation === 'containers.list')
     .map((s) => (Array.isArray(s.payload) ? s : { ...s, payload: wholeItems(String(s.payload)) }))
     .filter((s) => s.payload.length > 0);
@@ -1027,6 +1029,14 @@ export function checkStored(input) {
     unchecked.push('everything: the goal has no stored container list');
     return { result: 'unchecked', covered: 'nothing', mismatches: [], unchecked };
   }
+  if (new Set(lists.map((s) => s.gate)).size > 1) {
+    unchecked.push('everything: the lists are of more than one docker gate');
+    return { result: 'unchecked', covered: 'nothing', mismatches: [], unchecked };
+  }
+  // The stored answer does not say whether the call asked for running containers only. Beside a list
+  // that has stopped ones, one without any is that: it does not say that they were gone.
+  const whole = lists.filter((s) => s.payload.some((c) => STOPPED.test(c.status)));
+  if (whole.length > 0) lists = whole;
   const listCut = lists.some((s) => s.truncated);
   const snapshot = (list) =>
     list.payload.map((c) => ({ ...c, project: c.project ?? '', service: c.service ?? '' }));
@@ -1035,7 +1045,7 @@ export function checkStored(input) {
   const known = mergeSnapshots(before, after);
   if (listCut)
     unchecked.push(`containers past the first ${known.length}: the stored list is cut there`);
-  if (!known.some((c) => !RUNNING.test(c.status)))
+  if (!known.some((c) => STOPPED.test(c.status)))
     unchecked.push(
       'stopped containers: the stored list has none, so it may be of running ones only',
     );

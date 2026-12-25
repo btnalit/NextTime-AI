@@ -67,8 +67,11 @@ case "$found" in
 "*) echo "more than one goal starts with $goal: give more of its id" >&2; exit 1 ;;
 esac
 WORKSPACE_ID=${found%% *} goal=${found#* }
-answers=$(psql_ws "select 'S ' || jsonb_build_object('operation', a.metadata->>'operation', 'payload', o.content->'payload', 'truncated', coalesce(o.content->'truncated', 'false'))::text
+# Only the answers the accepted output was written from: each step's current attempt, as the kernel's own
+# statistics count it (readJudgedStepTasks) — an earlier attempt read the host at another time.
+answers=$(psql_ws "select 'S ' || jsonb_build_object('operation', a.metadata->>'operation', 'gate', a.metadata->>'gatekeeperId', 'payload', o.content->'payload', 'truncated', coalesce(o.content->'truncated', 'false'))::text
   from tasks t
+  join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id and s.status <> 'superseded' and t.step_attempt = s.attempt_count
   join activities a on a.workspace_id = t.workspace_id and a.kind = 'worker_gate_call' and a.metadata->>'taskId' = t.id::text
   join observations o on o.workspace_id = a.workspace_id and o.activity_id = a.id
   where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$goal' and o.content->>'status' = 'ok'

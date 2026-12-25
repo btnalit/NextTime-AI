@@ -783,6 +783,34 @@ test('stored answers: what a cut list does not show is unchecked, never a match'
   assert.equal(checkStored(stored('patrol', PATROL, PATROL_REPORT, []).case).result, 'unchecked');
 });
 
+test('stored answers: a list of running containers, or of another gate, hides no miss', () => {
+  const missing = clone(PATROL);
+  const left = missing.anomalies.find((a) => /^Exited/.test(a.status));
+  missing.anomalies = missing.anomalies.filter((a) => a !== left);
+  const report = PATROL_REPORT.replaceAll(left.name, 'x');
+  const { list } = stored('patrol', PATROL, PATROL_REPORT);
+  const answer = (payload, gate = 'a') => ({
+    operation: 'containers.list',
+    gate,
+    payload,
+    truncated: false,
+  });
+  const running = answer(list.filter((c) => /^Up/.test(c.status)));
+  for (const answers of [
+    [answer(list), running],
+    [running, answer(list)],
+  ])
+    assert.equal(checkStored(stored('patrol', missing, report, answers).case).result, 'mismatch');
+  // Running ones only, one of them restarting: what is stopped is still not known.
+  const looping = { ...list[0], name: 'shop-loop-1', status: 'Restarting (1) 5 seconds ago' };
+  const partial = checkStored(
+    stored('patrol', missing, report, [answer([...running.payload, looping])]).case,
+  );
+  assert.ok(partial.unchecked.some((u) => u.startsWith('stopped containers')));
+  const two = [answer(list), answer(list.slice(0, 1), 'b')];
+  assert.equal(checkStored(stored('patrol', missing, report, two).case).result, 'unchecked');
+});
+
 test('stored answers: a log nobody stored, or stored cut, leaves its errors unchecked', () => {
   const { case: whole } = stored('logs', LOG_OUTPUT, LOG_REPORT);
   assert.equal(checkStored(whole).result, 'match');

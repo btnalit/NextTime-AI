@@ -51,7 +51,6 @@ compaction_set_line() {
     COMPACTION_ERROR="provider-line: HTTP $(parse_kv "$cl_out" HTTP_STATUS) line='$(parse_kv "$cl_out" LINE)' $(parse_kv "$cl_out" ERROR)"
     return 1
   fi
-  COMPACTION_LAST=$(parse_kv "$cl_out" LINE_WAS)
 }
 
 # The three files, in bob's own directory (/workspace of his container); the first line of each is
@@ -106,12 +105,13 @@ compaction_step() {
     chown 10001 "$NEXTTIME_DATA/accept" "$NEXTTIME_DATA/accept/models" "$NEXTTIME_DATA/accept/models/models.json" ||
       fail "compaction-line" "could not give llm-proxy (uid 10001) the fake provider's store under ${NEXTTIME_DATA}/accept"
   fi
-  # Marked before the call: a line that was set but not reported is put back all the same.
+  # Read and marked before the call: a line that was set but not reported is put back all the same.
+  cs_out=$(run_driver provider-line "$(admin_cred)" "$cs_provider" show)
+  COMPACTION_WAS=$(parse_kv "$cs_out" LINE)
+  [ -n "$COMPACTION_WAS" ] || fail "compaction-line" "could not read the provider's line: $(parse_kv "$cs_out" ERROR)"
   COMPACTION_PROVIDER=$cs_provider
-  COMPACTION_WAS=null
   # The provider's name is not in the message: with --real it is not for the log.
   compaction_set_line "$cs_provider" "$COMPACTION_LINE" || fail "compaction-line" "$COMPACTION_ERROR"
-  COMPACTION_WAS=$COMPACTION_LAST
   pass "compaction-line" "the provider's conversations are compacted at $COMPACTION_LINE tokens (was: $COMPACTION_WAS)"
 
   compaction_files || fail "compaction-files" "could not write three files into bob's own directory"
