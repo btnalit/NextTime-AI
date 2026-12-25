@@ -17,6 +17,9 @@ import {
   type GoalOperationResultWire,
   type GoalPlan,
   type GoalPlannerMode,
+  type GoalRefutationCause,
+  type GoalRefutationResultWire,
+  type GoalRefutationWire,
   type GoalReviewWire,
   type GoalRunStatus,
   type GoalRunWire,
@@ -44,6 +47,8 @@ import {
   type GoalAcceptanceRoundView,
   type GoalAcceptanceView,
   type GoalControlActor,
+  type GoalRefutationResult,
+  type GoalRefutationView,
   type GoalReviewView,
   type GoalRunBudget,
   type GoalRunDetail,
@@ -74,10 +79,12 @@ import {
   readGoalRunDetail,
   readPlanRevisionVisibleTo,
   reconcileGoalAction,
+  refuteGoalRun,
   rejectGoalRun,
   releaseGoalRunHold,
   resumeGoalRun,
   reviseGoalRun,
+  withdrawGoalRefutation,
 } from '../../application/goal/index.js';
 import { reportedAsRead } from '../../application/task/index.js';
 import { shownFreeText, shownFreeTextIn } from '../../governance/redaction/index.js';
@@ -112,6 +119,10 @@ import { readModelCatalogIds } from './models-catalog-handler.js';
  * S11 GO8b: `approve_step_trial` — a person's approval of one trial of a step's draft Skills
  * (`application/goal/trial-approvals.ts`); a person only, never a service Principal (the registry's
  * `actsForPerson`, this handler, and goal/0013's guard each refuse one).
+ *
+ * RS3: `refute_goal` and `withdraw_goal_refutation` — the requester's word on a goal that ended
+ * achieved, and taking it back (`application/goal/refutations.ts`); a person only, likewise
+ * (goal/0027's guard).
  */
 
 /** The caller as a goal viewer: the human channel's resolved Principal — every run when it is the
@@ -195,6 +206,22 @@ function toWireGoalRun(summary: GoalRunSummary): GoalRunWire {
     readOnly: goal.readOnly,
     // Legacy 1065: the run waits for its requester's word alone.
     awaitingConfirmation: summary.awaitingConfirmation,
+    // RS3: `outcome` above stays as recorded; what the requester said of it since stands here.
+    refutation: summary.refutation ? toWireRefutation(summary.refutation) : null,
+  };
+}
+
+/** Its free text comes masked from `application/goal/refutations.ts`. */
+function toWireRefutation(view: GoalRefutationView): GoalRefutationWire {
+  return {
+    id: view.id,
+    cause: view.cause,
+    reason: view.reason,
+    givenBy: view.givenBy,
+    givenAt: view.givenAt.toISOString(),
+    withdrawnBy: view.withdrawnBy,
+    withdrawnAt: iso(view.withdrawnAt),
+    withdrawalNote: view.withdrawalNote,
   };
 }
 
@@ -249,6 +276,7 @@ function toWirePlanRevisionSummary(
       outcome: precedent.outcome,
       outcomeBasis: precedent.outcomeBasis,
       polarity: precedent.polarity,
+      refutedAt: iso(precedent.refutedAt),
     })),
   };
 }
@@ -473,6 +501,7 @@ function toWireGoalDetail(detail: GoalRunDetail): GoalDetailWire {
     planner: detail.planner,
     planningRounds: detail.planningRounds.map(toWirePlanningRound),
     requesterAgentsPaused: detail.requesterAgentsPaused,
+    refutations: detail.refutations.map(toWireRefutation),
   };
 }
 
@@ -991,6 +1020,56 @@ export const endGoalHandler: CapabilityHandler = async (client, workspaceId, par
     skippedStepRunIds: [...ended.skippedStepRunIds],
   };
   return { result, ...onRun(goalRunId) };
+};
+
+function toRefutationResult(
+  goalRunId: string,
+  outcome: GoalRefutationResult,
+): GoalRefutationResultWire {
+  return {
+    goalRunId,
+    status: outcome.status,
+    changed: outcome.changed,
+    refutation: toWireRefutation(outcome.refutation),
+  };
+}
+
+export const refuteGoalHandler: CapabilityHandler = async (client, workspaceId, params, ctx) => {
+  const { goalRunId, cause, reason } = params as {
+    goalRunId: string;
+    cause: GoalRefutationCause;
+    reason: string;
+  };
+  const actor = await actorOnVisibleRun(client, workspaceId, 'refute_goal', ctx, goalRunId);
+  const refuted = await refuteGoalRun(client, workspaceId, { goalRunId, actor, cause, reason });
+  return { result: toRefutationResult(goalRunId, refuted), ...onRun(goalRunId) };
+};
+
+export const withdrawGoalRefutationHandler: CapabilityHandler = async (
+  client,
+  workspaceId,
+  params,
+  ctx,
+) => {
+  const { goalRunId, refutationId, note } = params as {
+    goalRunId: string;
+    refutationId: string;
+    note?: string;
+  };
+  const actor = await actorOnVisibleRun(
+    client,
+    workspaceId,
+    'withdraw_goal_refutation',
+    ctx,
+    goalRunId,
+  );
+  const withdrawn = await withdrawGoalRefutation(client, workspaceId, {
+    goalRunId,
+    actor,
+    refutationId,
+    ...(note !== undefined ? { note } : {}),
+  });
+  return { result: toRefutationResult(goalRunId, withdrawn), ...onRun(goalRunId) };
 };
 
 export const reconcileGoalActionHandler: CapabilityHandler = async (

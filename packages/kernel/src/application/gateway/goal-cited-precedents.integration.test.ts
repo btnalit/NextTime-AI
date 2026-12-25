@@ -283,6 +283,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           outcome: 'achieved',
           outcomeBasis: 'verified_by_check',
           polarity: 'positive',
+          refutedAt: null,
         },
       ];
       const revision = PlanRevisionWireSchema.parse(

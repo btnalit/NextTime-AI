@@ -4,10 +4,12 @@ import type { PoolClient } from 'pg';
 /**
  * substrate/audit/goal-invariant-checks (S11 GO1; docs/goal-orchestration-and-admin-agent-plan-
  * 2026-10-16.md §3.3): the scheduled checks for the goal-execution invariants I-G1, I-G2, I-G5,
- * I-G6 and I-G9, run by `invariant-checks.ts`'s `runInvariantChecks` with the rest and exported as
+ * I-G6 and I-G9 — and, since RS3 (docs/goal-refutation-design-2026-12-23.md §3.2), I-G17, I-G18
+ * and I-G19 — run by `invariant-checks.ts`'s `runInvariantChecks` with the rest and exported as
  * the same `nexttime_invariant_violations{invariant="I-G…"}` gauges. Same posture as that module
  * (read its doc comment): read-only, cross-workspace, plain SQL against the tables that hold the
- * facts (`goal_runs`, `plan_revisions`, `step_runs`, `goal_acceptance_checks` — application/goal;
+ * facts (`goal_runs`, `plan_revisions`, `step_runs`, `goal_acceptance_checks`,
+ * `goal_refutations` — application/goal;
  * `tasks`, `worker_runs` — application/task; `action_requests` — governance/approval;
  * `observations`, `decisions` — core), never an import of those modules — a monitor that trusted
  * the write path would miss exactly what it is here to catch.
@@ -26,6 +28,9 @@ import type { PoolClient } from 'pg';
  * | I-G5 an outcome rests on verification or the requester's word — the goal's, and a step's success on its own checks (GO4b) | `goal_runs_status_guard` (goal/0005), `goal_acceptance_checks_guard`, `step_runs_acceptance_guard` or `step_acceptance_checks_guard` (goal/0006), `goal_absence_baselines_guard`, `goal_acceptance_checks_seen_before` or `step_acceptance_checks_seen_before` (goal/0012), `action_requests_reconciliation_seen_before` (governance/0029), `goal_review_assessments_guard` (goal/0019) or `tasks_review_guard` (task/0014) missing or not enabled; a GoalRun completed by check (`verified_by_check`) other than `achieved` (a CHECK keeps a person's Decision off it), or whose latest acceptance round has a check not `passed`, a check on a plan other than the current one, no check the platform made (an observation, or a Fact of the graph — GO4c), a review (GO18 F7) — or no round at all; a GoalRun completed on a review (`reviewer_assessed`, GO18) other than `achieved`, with a person's Decision, or whose latest round has a check not `passed`, one off the current plan, no review or a requester's confirmation — or no round at all; or (either basis) whose latest round has a check not as the plan in force declares it, or lacks one it declares (goal/0007, review #493 on GO4c); a GoalRun completed on the requester's word whose outcome Decision is not the requester's own, approved, naming the run and that outcome; a `passed` acceptance check with no evidence — an observation without an Observation of that check that satisfied its predicate, an absence check without one in which the gate confirmed the thing is not there or without an earlier baseline of its call that saw the thing (I-AB1, S11 「门确认不存在」 B-c), a fact check whose Fact is not the Link it names (GO4c), a confirmation without the requester's own Decision for that check, a review without its assessment passing it (GO18); a succeeded StepRun whose plan entry declares acceptance checks with no round of them, or whose latest round has a check not `passed` for its current attempt, lacks one it declares, or has one not as its plan entry declares it; a `passed` step acceptance check without its evidence, as for the goal's; the platform's `effect_seen` on a reconciled action resting on a "not there" answer without the request's own absence reconcile check under a confirmed version, or without an earlier baseline of its call that saw the thing before the action was raised (I-AB1, S11 「门确认不存在」 reconcile) |
  * | I-G6 budget | a `running` GoalRun past its wall-clock budget by more than the grace period; or over its token, step or revision budget with no Task of it still running and nothing finished for the grace period — the advancer checks budgets between steps, so a Task that overshoots mid-run is not counted until it ends; or (S11 GO10) running with more autonomous planning rounds that ran a planner than `GOAL_PLANNER_NO_PROGRESS_LIMIT` since the later of its confirmation, its latest resume (`goal_run.resume`) and its latest step that succeeded — the breaker pauses it `no_progress` before another opens |
  * | I-G9 only live steps act | `action_requests_status_guard` (governance/0021, the `withdrawn` guard) or `action_requests_step_run_immutable` (governance/0022) missing or not enabled; a request of a cancelled StepRun, or of a cancelling / cancelled GoalRun, or of a superseded StepRun that the superseding revision did not release (`plan_revisions.removals`, goal/0004), still awaiting a decision or approved and queued (it is withdrawn in the transaction that cancels or revises); a request of a cancelled StepRun, or of a superseded one not released, that started executing after the step ended; a request created after its StepRun was superseded or cancelled; a request whose StepRun is not the one its Worker's Task runs for, or that records a StepRun with no Worker's Task behind it — unless that is an `operation` step, whose requests are the platform's (GO19) |
+ * | I-G17 a refutation is of an achieved goal | a row of `goal_refutations` whose GoalRun is not `completed` as `achieved` — a refutation never changes the run, and a completed run never changes |
+ * | I-G18 only the requester refutes, and takes it back | a refutation whose giver is not its GoalRun's requester or not a person of the workspace, or withdrawn by another than its giver |
+ * | I-G19 refutations are only added | `goal_refutations_guard` (goal/0027) missing or not enabled; `goal_refutations_live_uidx` missing or not a valid unique index — what keeps one in force per goal, and what a reader's join to it relies on not to multiply rows; a GoalRun with more than one in force |
  *
  * A request a person released when a revision let its step finish ("让它跑完", §4.8) is listed on
  * that revision (`removals -> <stepKey> -> release`): it legitimately stays pending and may run
@@ -1014,6 +1019,100 @@ export async function checkIG9(
                where t.goal_run_id is not null
                  and ar.step_run_id is null
                order by ar.requested_at desc, ar.id desc`,
+      },
+    ],
+    sampleLimit,
+  );
+}
+
+// -------------------------------------------------------------------------------------------
+// I-G17, I-G18, I-G19 — RS3: the requester's word that an achieved goal was not after all.
+// -------------------------------------------------------------------------------------------
+
+export async function checkIG17(
+  client: PoolClient,
+  sampleLimit: number,
+): Promise<GoalInvariantCheckResult> {
+  return runConditions(
+    client,
+    'I-G17',
+    [
+      {
+        label: 'not-achieved',
+        sql: `select r.workspace_id, r.id,
+                     'refutes goal ' || g.id || ', ' || g.status || ' '
+                       || coalesce(g.outcome, 'without an outcome') as detail
+                from goal_refutations r
+                join goal_runs g on g.workspace_id = r.workspace_id and g.id = r.goal_run_id
+               where g.status <> 'completed' or g.outcome is distinct from 'achieved'
+               order by r.given_at desc, r.id desc`,
+      },
+    ],
+    sampleLimit,
+  );
+}
+
+export async function checkIG18(
+  client: PoolClient,
+  sampleLimit: number,
+): Promise<GoalInvariantCheckResult> {
+  return runConditions(
+    client,
+    'I-G18',
+    [
+      {
+        label: 'not-the-requester',
+        sql: `select r.workspace_id, r.id,
+                     'given by ' || r.given_by || ' (' || p.kind || '), requester of goal ' || g.id
+                       || ' is ' || g.on_behalf_of as detail
+                from goal_refutations r
+                join goal_runs g on g.workspace_id = r.workspace_id and g.id = r.goal_run_id
+                join principals p on p.workspace_id = r.workspace_id and p.id = r.given_by
+               where r.given_by <> g.on_behalf_of or p.kind <> 'human'
+               order by r.given_at desc, r.id desc`,
+      },
+      {
+        label: 'withdrawn-by-another',
+        sql: `select r.workspace_id, r.id,
+                     'given by ' || r.given_by || ', withdrawn by ' || r.withdrawn_by as detail
+                from goal_refutations r
+               where r.withdrawn_by is not null and r.withdrawn_by <> r.given_by
+               order by r.withdrawn_at desc, r.id desc`,
+      },
+    ],
+    sampleLimit,
+  );
+}
+
+export async function checkIG19(
+  client: PoolClient,
+  sampleLimit: number,
+): Promise<GoalInvariantCheckResult> {
+  return runConditions(
+    client,
+    'I-G19',
+    [
+      triggersEnabled('guard', [['goal_refutations', 'goal_refutations_guard']]),
+      {
+        label: 'index',
+        sql: `select 'goal_refutations' as workspace_id, 'goal_refutations_live_uidx' as id,
+                     'missing or not a valid unique index' as detail
+              where not exists (
+                select 1 from pg_index i
+                  join pg_class c on c.oid = i.indexrelid
+                 where c.relname = 'goal_refutations_live_uidx'
+                   and i.indisunique and i.indisvalid
+              )`,
+      },
+      {
+        label: 'several-in-force',
+        sql: `select r.workspace_id, r.goal_run_id as id,
+                     count(*) || ' refutations in force' as detail
+                from goal_refutations r
+               where r.withdrawn_at is null
+               group by r.workspace_id, r.goal_run_id
+              having count(*) > 1
+               order by r.workspace_id, r.goal_run_id`,
       },
     ],
     sampleLimit,
