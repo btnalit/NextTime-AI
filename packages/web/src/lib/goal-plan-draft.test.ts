@@ -214,6 +214,41 @@ describe('lib/goal-plan-draft', () => {
     expect(planOf(draft)?.steps[2]?.dependsOn).toEqual(['b', 'a']);
   });
 
+  it('A3: the deliverable goes back as read, follows its step’s new key, and goes with a removed step', () => {
+    const report = {
+      key: 'report',
+      worker: { definitionId: WORKER_ID, version: 1 },
+      outputSchema: {
+        type: 'object',
+        properties: { text: { type: 'string' } },
+        required: ['text'],
+      } as const,
+    };
+    const deliverable = { step: 'report', field: 'text' };
+    const detail = paused({
+      planRevision: {
+        ...goalDetail().planRevision,
+        plan: {
+          steps: [{ key: 'gather', worker: { definitionId: WORKER_ID, version: 1 } }, report],
+          deliverable,
+        },
+      },
+      steps: [],
+    });
+    const draft = draftFromDetail(detail);
+    expect(planOf(draft)).toEqual(detail.planRevision.plan);
+    expect(planOf(withStep(draft, 'gather', { maxAttempts: '4' }))?.deliverable).toEqual(
+      deliverable,
+    );
+    expect(planOf(withStep(draft, 'report', { key: 'write' }))?.deliverable).toEqual({
+      step: 'write',
+      field: 'text',
+    });
+    expect(planOf(withStep(draft, 'report', { removed: true }))).not.toHaveProperty('deliverable');
+    // A plan that names none is sent without one.
+    expect(planOf(draftFromDetail(paused()))).not.toHaveProperty('deliverable');
+  });
+
   it('flags on its field what the kernel would refuse, a masked text among them', () => {
     const detail = paused({
       usage: {

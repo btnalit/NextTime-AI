@@ -689,6 +689,72 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    describe('A3: the deliverable a plan names', () => {
+      const named = (field: string, of = 'b') => {
+        const plan = planOf(['a', 'b']);
+        plan.steps[1] = {
+          ...plan.steps[1],
+          outputSchema: {
+            type: 'object',
+            properties: { report: { type: 'string' }, hosts: { type: 'array' } },
+            required: ['report', 'hosts'],
+          },
+        };
+        return { ...plan, deliverable: { step: of, field } };
+      };
+
+      it('is read back on the card and the goal; a revision sent as read keeps it, one without it takes it out', async () => {
+        const deliverable = { step: 'b', field: 'report' };
+        const { goalRunId } = await propose(
+          entryAgent(requesterId),
+          proposalOf('a report to read', named('report')),
+        );
+        const requester = human(requesterId, 'member');
+        expect((await readProposal(requester, goalRunId)).plan.deliverable).toEqual(deliverable);
+        await call(requester, 'confirm_goal', { goalRunId, revision: 1 });
+        await call(requester, 'pause_goal', { goalRunId });
+
+        const planInForce = async () =>
+          GoalDetailWireSchema.parse(await call(requester, 'get_goal', { goalRunId })).planRevision
+            .plan;
+        const revise = (basedOnRevision: number, plan: unknown) =>
+          call(requester, 'revise_goal', { goalRunId, basedOnRevision, plan });
+        const read = await planInForce();
+        expect(read.deliverable).toEqual(deliverable);
+        // Naming it, or not, is no part of a step: neither revision replaces one.
+        expect(await revise(1, read)).toMatchObject({ supersededStepRunIds: [] });
+        expect(await planInForce()).toEqual(read);
+        const { deliverable: _named, ...without } = read;
+        expect(await revise(2, without)).toMatchObject({ supersededStepRunIds: [] });
+        expect(await planInForce()).toEqual(without);
+      });
+
+      it('is a text its step has to report, or the proposal is refused naming the deliverable', async () => {
+        for (const [plan, problem] of [
+          [named('summary'), 'declares no property "summary"'],
+          [named('hosts'), 'is not declared as text'],
+          [named('report', 'a'), 'step "a" declares no outputSchema'],
+        ] as const) {
+          expect(
+            await refusal(
+              dispatchCapability(
+                { pool },
+                entryAgent(requesterId),
+                'propose_goal',
+                proposalOf('a report to read', plan),
+              ),
+            ),
+          ).toMatchObject({
+            status: 400,
+            code: 'invalid_params',
+            details: {
+              problems: [expect.stringMatching(new RegExp(`^deliverable: .*${problem}`))],
+            },
+          });
+        }
+      });
+    });
+
     describe('revise_goal: a value left as the read showed it is the value itself', () => {
       it('keeps what is stored for every value left as read — beside a changed one too — checks what was written, and never lets one entry take another’s original', async () => {
         const created = await as(requesterId, (client) =>

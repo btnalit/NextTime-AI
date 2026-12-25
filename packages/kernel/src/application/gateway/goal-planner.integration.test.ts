@@ -1699,6 +1699,83 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await goalRow(goalRunId)).current_revision).toBe(1);
     });
 
+    describe('A3: the plan’s deliverable', () => {
+      const outputSchema = {
+        type: 'object',
+        properties: { text: { type: 'string' } },
+        required: ['text'],
+      };
+      const deliverable = { step: 'renew', field: 'text' };
+
+      /** A run of one step whose text is the deliverable, that step just failed, planned for. */
+      async function planned() {
+        const requester = await newPrincipal('member');
+        const goalRunId = await startGoal(requester, 'apply_minor', {
+          steps: [{ key: 'renew', worker, input: { step: 'renew' }, maxAttempts: 1, outputSchema }],
+          deliverable,
+        });
+        await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
+        await advanceOnce(goalRunId, requester);
+        const round = await onlyRound(goalRunId);
+        const goal = await getGoal(goalRunId, requester);
+        expect(goal.planRevision.plan.deliverable).toEqual(deliverable);
+        return { requester, goalRunId, goal, task: (await plannerTask(round.id)).id };
+      }
+      const propose = (task: string, plan: Record<string, unknown>) =>
+        report(task, { decision: 'revise', plan, reason: 'The other Worker writes it.' });
+
+      it('kept, a minor revision is applied with it; left out, the report is refused naming it', async () => {
+        const { requester, goalRunId, goal, task } = await planned();
+        const plan = changeStep(goal, 'renew', (entry) => ({ ...entry, worker: otherWorker }));
+        const { deliverable: _kept, ...without } = plan;
+        const refused = await refusal(propose(task, without));
+        expect(refused).toMatchObject({ status: 400, code: 'invalid_params' });
+        expect(JSON.stringify(refused.details)).toContain('output.plan.deliverable');
+
+        await propose(task, plan);
+        await advanceOnce(goalRunId, requester);
+        expect(await onlyRound(goalRunId)).toMatchObject({
+          status: 'applied',
+          revision_class: 'minor',
+          class_reasons: [],
+        });
+        const { planRevision } = await getGoal(goalRunId, requester);
+        expect(planRevision).toMatchObject({ revision: 2, plan: { deliverable } });
+      });
+
+      it('of another step, it is the requester’s to decide', async () => {
+        const { requester, goalRunId, goal, task } = await planned();
+        const moved = { step: 'renew-2', field: 'text' };
+        await propose(task, {
+          ...changeStep(goal, 'renew', (entry) => ({ ...entry, key: 'renew-2' })),
+          deliverable: moved,
+        });
+        await advanceOnce(goalRunId, requester);
+        const reasons = [{ code: 'deliverable_changed', stepKey: 'renew-2' }];
+        expect(await onlyRound(goalRunId)).toMatchObject({
+          status: 'proposed',
+          revision_class: 'major',
+          class_reasons: reasons,
+        });
+        expect(await goalRow(goalRunId)).toMatchObject({
+          status: 'paused',
+          pause_reason: 'needs_decision',
+          current_revision: 1,
+        });
+        const paused = await getGoal(goalRunId, requester);
+        expect(paused.planRevision.plan.deliverable).toEqual(deliverable);
+        expect(paused.planningRounds).toMatchObject([{ classReasons: reasons }]);
+
+        await call(human(requester), 'decide_plan_revision', {
+          goalRunId,
+          revision: 2,
+          decision: 'accept',
+        });
+        const { planRevision } = await getGoal(goalRunId, requester);
+        expect(planRevision).toMatchObject({ revision: 2, plan: { deliverable: moved } });
+      });
+    });
+
     it('GO19: a planner that says a Worker step’s kind changes nothing by it, and the revision is stored without it', async () => {
       const requester = await newPrincipal('member');
       const [renew, notify] = planOf([{ key: 'renew' }, { key: 'notify' }]).steps;

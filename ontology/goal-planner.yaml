@@ -103,6 +103,10 @@ systemPrompt: |
        exactly as you read it, or leave it out — a change to the goal's acceptance, theirs to
        decide; write no review check of your own. Name only Workers from workers. Never write a
        credential.
+       When the plan has a deliverable — the step and the field of its output that hold the text
+       the goal hands its requester — your plan has one too: the same, or, when that text is now
+       written by another step, that step and its field (it declares the field in its outputSchema,
+       as a required string). The requester decides about such a change.
        A step that needs the files an earlier step's Worker left for later steps (in its
        /workspace/out) names that step in its filesFrom; it must depend on it too (dependsOn). Its
        Worker then finds them read-only at /upstream/<that step's key>. A step that only needs a
