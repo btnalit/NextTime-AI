@@ -110,12 +110,38 @@ describe('expandProcedure (S11 GO5d-2)', () => {
     expect(() => parsePlan(plan)).not.toThrow();
   });
 
-  it('A3: names no deliverable for a worker step that says it is its own', () => {
-    const steps = [worker({ key: 'report', deliverable: { field: 'text' } })];
-    expect(expandProcedure(template(steps), undefined)).toEqual({
-      steps: [{ key: 'report', worker: { definitionId: DEF, version: 1 } }],
+  describe("A3: the worker step whose field is the goal's deliverable", () => {
+    const TEXT = { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] };
+    const writes = (extra: Record<string, unknown> = {}) =>
+      worker({ outputSchema: TEXT, deliverable: { field: 'text' }, ...extra });
+
+    it("becomes the plan's, by the key the step gets", () => {
+      for (const [steps, key] of [
+        [[worker(), writes()], 'step-2'],
+        [[writes({ key: 'report' }), worker()], 'report'],
+      ] as const) {
+        const plan = expandProcedure(template(steps), undefined);
+        expect(plan).toMatchObject({ deliverable: { step: key, field: 'text' } });
+        expect(parsePlan(plan).steps.every((step) => !('deliverable' in step))).toBe(true);
+        expect(procedureTemplateProblems(template(steps))).toEqual([]);
+        expect(procedureMakesGoal(template(steps))).toBe(true);
+      }
     });
-    expect(procedureTemplateProblems(template(steps))).toEqual([]);
+
+    it('is one at most, and a field its step declares', () => {
+      const two = template([writes({ key: 'a' }), writes({ key: 'b' })]);
+      const said = 'Procedure step 2 says the goal\'s deliverable is its own, and so does step "a"';
+      expect(() => expandProcedure(two, undefined)).toThrow(said);
+      expect(procedureMakesGoal(two)).toBe(false);
+      expect(procedureTemplateProblems(two)).toEqual([expect.stringContaining(said)]);
+      expect(
+        procedureTemplateProblems(template([writes({ deliverable: { field: 'summary' } })])),
+      ).toEqual([
+        expect.stringContaining(
+          'the plan it makes: deliverable: the outputSchema of step "step-1" declares no property "summary"',
+        ),
+      ]);
+    });
   });
 
   it('fills the $params bindings in from the parameters, so the plan is concrete', () => {
@@ -368,6 +394,19 @@ describe('procedureTemplateProblems (S11 GO5d-2)', () => {
       'the plan it makes: step "step-2": depends on "missing", which is not in the plan',
       'the plan it makes: step "step-3": bindings[0]: takes from step "fetch", which this step does not depend on — add it to dependsOn',
     ]);
+  });
+
+  it('never writes out a suspected credential, whatever else is wrong with the plan', () => {
+    const token = `Bearer ${FAKE}`;
+    const schema = { type: 'object', properties: { text: { type: 'string' } } };
+    for (const step of [
+      worker({ outputSchema: schema, deliverable: { field: token } }),
+      worker({ outputSchema: { ...schema, required: [token] } }),
+    ]) {
+      const problems = procedureTemplateProblems(template([step]));
+      expect(problems).toHaveLength(1);
+      expect(problems.join()).not.toContain(FAKE);
+    }
   });
 
   it('refuses a template whose plan would carry a credential or a [redacted] mark', () => {

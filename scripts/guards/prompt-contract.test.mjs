@@ -420,6 +420,7 @@ test('checkProposeGoalWords', async (t) => {
               },
             },
           },
+          deliverable: { type: 'object', properties: { step: {}, field: {} } },
           acceptance: {
             type: 'array',
             items: {

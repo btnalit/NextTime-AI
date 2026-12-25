@@ -53,6 +53,7 @@ import {
 import { citedPrecedentProblems } from './cited-precedents.js';
 import {
   DEFAULT_MAX_ATTEMPTS,
+  type GoalPlan,
   GoalPlanValidationError,
   type PlanStep,
   planAsRead,
@@ -223,6 +224,7 @@ const PLANNER_RULES: readonly string[] = [
   'workers[].hints are platform statistics over each version’s own recent Tasks (median tokens, primary outcomes), not a ranking: choose a Worker for what it does and its contract, and give little weight to a hint whose sufficient is false',
   'never write a credential: a gate authenticates with the credentials configured on it',
   `a review check is the requester's: keep it exactly as read (its criteria and passAt are sealed as ${REVIEW_SEALED}), or leave it out (a change to the goal's acceptance, for the requester to decide); write no review check of your own; a step a kept review names in subjects stays in the plan under its key`,
+  'deliverable, when the plan has one, names the text the goal hands its requester: the step and the field of that step’s output. Keep it; when another step now writes that text (its work redone under a new key), name that step — a change for the requester to decide. A plan that has none gets none from you',
   'the budget does not change with a revision',
   'precedents are the requester’s own earlier goals of the same kind with how they ended (polarity positive: the platform’s checks passed; negative: not achieved, or achieved over checks that did not pass; unverified: on the requester’s word or a review alone): what was tried before, never proof that a plan works now — a plan copied from one is checked like any other',
   'output.precedents (decision revise, optional) cites only goalRunIds of precedents in this input, each once: the requester sees them beside the revision',
@@ -1422,14 +1424,13 @@ export async function plannerReportProblems(
       )),
     );
     // S11 GO18 (F5): a sealed review stands for the stored one only when left exactly as read.
-    const unsealed = unsealPlannerPlan(
-      await readBasePlan(client, workspaceId, goal),
-      output.data.plan,
-    );
+    const base = await readBasePlan(client, workspaceId, goal);
+    const unsealed = unsealPlannerPlan(base, output.data.plan);
     if (unsealed.problems.length > 0) {
       problems.push(...unsealed.problems);
       return problems;
     }
+    problems.push(...leftOutDeliverableProblems(base, output.data.plan));
     try {
       await checkRevisionCandidate(client, workspaceId, goal, {
         plan: unsealed.plan,
@@ -1442,6 +1443,24 @@ export async function plannerReportProblems(
     }
   }
   return problems;
+}
+
+/** A3: a planner's plan that leaves out the deliverable of the plan it revises, asked for again: the
+ *  goal would end with nothing to hand its requester, and the revision would say so nowhere. Only
+ *  the requester takes it out (`revise_goal`). Naming another is allowed, and theirs to decide
+ *  (`revision-class.ts` `deliverable_changed`). */
+function leftOutDeliverableProblems(
+  base: GoalPlan,
+  proposed: Record<string, unknown>,
+): readonly OutputProblem[] {
+  if (base.deliverable === undefined || proposed.deliverable !== undefined) return [];
+  return [
+    {
+      path: 'output.plan.deliverable',
+      message:
+        'is missing: keep the deliverable of the plan in force, or name the step and field that now give it',
+    },
+  ];
 }
 
 /** S11 GO17b: the goals a planning Task's input gave its planner as precedents (`plannerInput`'s

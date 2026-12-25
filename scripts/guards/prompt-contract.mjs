@@ -247,6 +247,8 @@ export const PROPOSE_GOAL_SCHEMA_WORDS = new Set([
   'dependsOn',
   'bindings',
   'outputSchema',
+  // A3: which step and field hold the text the goal hands its requester.
+  'deliverable',
   'observe_predicate',
   'observe_absent',
   'fact_predicate',

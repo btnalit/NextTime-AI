@@ -233,11 +233,13 @@ describe("a plan's deliverable (A3)", () => {
   };
   const deliverable = { step: 'report', field: 'text' };
 
-  it('reads which step and field a stored plan hands its requester', () => {
+  it.each([
+    ['stored', GoalPlanSchema],
+    ['being written', ProposedGoalPlanSchema],
+  ])('a plan %s names the step and field it hands its requester, or none', (_name, schema) => {
     const plan = { steps: [work], deliverable };
-    expect(GoalPlanSchema.parse(plan)).toEqual(plan);
-    const reads = (said: unknown) =>
-      GoalPlanSchema.safeParse({ steps: [work], deliverable: said }).success;
+    expect(schema.parse(plan)).toEqual(plan);
+    const reads = (said: unknown) => schema.safeParse({ steps: [work], deliverable: said }).success;
     expect(reads(undefined)).toBe(true);
     for (const said of [
       'report',
@@ -249,10 +251,5 @@ describe("a plan's deliverable (A3)", () => {
     ]) {
       expect(reads(said)).toBe(false);
     }
-  });
-
-  it('a plan being written names none: an earlier version reads it', () => {
-    expect(ProposedGoalPlanSchema.safeParse({ steps: [work] }).success).toBe(true);
-    expect(ProposedGoalPlanSchema.safeParse({ steps: [work], deliverable }).success).toBe(false);
   });
 });
