@@ -589,6 +589,9 @@ describe('parsePlan — acceptance checks (S11 GO4a)', () => {
       'collect',
       'files',
     ]);
+    expect(
+      unseen([review('one', ['collect', 'report']), review('two', ['files', 'report'])]),
+    ).toEqual(['collect', 'files']);
     expect(unseen([observe('up'), review('r', ['collect', 'report'])])).toEqual(['files']);
     expect(unseen([review('r', ['collect', 'files', 'report'])])).toEqual([]);
     expect(unseen([review('r', ['collect'])])).toEqual([]);

@@ -3,6 +3,7 @@ import {
   GOAL_RUN_CHANGE_VALUES,
   type GoalDetailWire,
   type GoalPlan,
+  type GoalRunStatus,
   type OutputSchema,
   type StepAttemptWire,
   type StepRunWire,
@@ -27,6 +28,7 @@ import {
   factCheckSentence,
   goalBudgetRows,
   goalFirstAttemptAt,
+  goalHintStage,
   goalMilestoneText,
   goalPauseReasonLabel,
   goalStateNote,
@@ -39,6 +41,7 @@ import {
   planCheckSentence,
   planDiff,
   planHintKey,
+  planHintLines,
   planHintText,
   plannerRoundsRow,
   predicateSentence,
@@ -1901,14 +1904,40 @@ describe('lib/goals', () => {
     expect(withParams).not.toMatch(/not-a-real-value/);
   });
 
-  it('legacy 1182: a step the review cannot see is named, with what to do about it; it stays with acceptance', () => {
-    const hint = { code: 'review_input_unseen' as const, stepKey: 'collect', message: 'm' };
-    expect(planHintText(hint, zh)).toMatch(
-      /^评审看不到步骤「collect」的产出：.*驳回重提.*修订计划。$/,
+  it('legacy 1182: the steps the review cannot see are one line, with what can be done about it where the goal stands', () => {
+    const hint = (stepKey: string) => ({
+      code: 'review_input_unseen' as const,
+      stepKey,
+      message: 'm',
+    });
+    const confirm = { code: 'review_and_confirm' as const, message: 'm' };
+    const lines = (keys: string[], status: GoalRunStatus, t = zh) =>
+      planHintLines([confirm, ...keys.map(hint)], t, new Map(), goalHintStage(status)).map(
+        (line) => line.text,
+      );
+    const fact = '评审看不到步骤「collect」的产出，判断不了它评的步骤有没有漏掉或写错其中的内容。';
+    expect(lines(['collect'], 'proposed')).toEqual([
+      planHintText(confirm, zh),
+      `${fact}要评这一点，可以驳回，让助手把「collect」也选进评审。`,
+    ]);
+    expect(lines(['collect'], 'paused')[1]).toBe(
+      `${fact}要评这一点，在「修订计划…」的「评审哪些步骤的产出」里勾上「collect」。`,
     );
-    expect(planHintText(hint, en)).toMatch(/^The review cannot see what step “collect” produced/);
-    expect(isStepAuthorityHint(hint)).toBe(false);
-    expect(isStepContractHint(hint)).toBe(false);
+    expect(lines(['collect'], 'running')[1]).toBe(
+      `${fact}要评这一点，先暂停目标，再在「修订计划…」的「评审哪些步骤的产出」里勾上「collect」。`,
+    );
+    for (const ended of ['completed', 'cancelled', 'failed'] as const) {
+      expect(lines(['collect'], ended)[1]).toBe(fact);
+    }
+    expect(lines(['a', 'b', 'c'], 'proposed')).toEqual([
+      planHintText(confirm, zh),
+      '评审看不到步骤「a」、「b」、「c」的产出，判断不了它评的步骤有没有漏掉或写错其中的内容。要评这一点，可以驳回，让助手把这几步也选进评审。',
+    ]);
+    expect(lines(['a', 'b'], 'cancelled', en)[1]).toBe(
+      'The review cannot see what steps “a”, “b” produced, so it cannot tell whether the steps it scores left out or got wrong any of it.',
+    );
+    expect(isStepAuthorityHint(hint('collect'))).toBe(false);
+    expect(isStepContractHint(hint('collect'))).toBe(false);
   });
 
   it('S11 GO18 (UX acceptance of #1102): a plan reviewed and then confirmed says both decide; the review row does not repeat its label', () => {

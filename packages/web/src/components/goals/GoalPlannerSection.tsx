@@ -49,6 +49,7 @@ import {
   isStepContractHint,
   planCheckSentence,
   planDiff,
+  planHintLines,
   planHintText,
   reconcileCheckSentence,
   stepFailureText,
@@ -975,9 +976,9 @@ function ProposalChanges({
           />
         ) : null;
       })}
-      {plan.hints.map((hint) => (
-        <Notice key={`${hint.code}:${hint.stepKey ?? ''}`} tone="warn" testId="goal-planner-hint">
-          {planHintText(hint, t, gateNames, 'revision')}
+      {planHintLines(plan.hints, t, gateNames, 'paused').map((line) => (
+        <Notice key={line.key} tone="warn" testId="goal-planner-hint">
+          {line.text}
         </Notice>
       ))}
     </div>
