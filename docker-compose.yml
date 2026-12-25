@@ -293,8 +293,16 @@ services:
     # (`docker inspect --format '{{index .RepoDigests 0}}'`, 2026-09-08); re-pin the same way when
     # bumping the tag. Image runs haproxy as root by default but needs no capability for :2375.
     image: ghcr.io/btnalit/nexttime-mirror-docker-socket-proxy@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    # DISABLE_IPV6 (all four proxies): the image binds `[::]:2375 v4v6` by default, and haproxy exits
+    # at start on a kernel without IPv6 (`ipv6.disable=1`), so nothing that waits for a proxy starts
+    # either. "1" makes its entrypoint bind `:2375`, IPv4 only. Every network a proxy is on is IPv4,
+    # so on a host with IPv6 its consumers reach it as before. The healthcheck asks 127.0.0.1, not
+    # `localhost`, which can also name ::1. Set here and not per host, because an override file is
+    # lost whenever a script names its own `-f` files (scripts/lib/accept-common.sh).
+    # scripts/validate-compose.mjs checks all four.
     environment:
       {
+        DISABLE_IPV6: "1",
         CONTAINERS: "1",
         POST: "1",
         NETWORKS: "1",
@@ -339,7 +347,7 @@ services:
       # this healthcheck shows `unhealthy` on the target host, swap it for whatever's actually
       # present (`nc -z localhost 2375`, or drop the healthcheck and keep the plain `depends_on`
       # ordering below) — see this PR's own host verification steps.
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:2375/_ping"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -585,6 +593,7 @@ services:
     image: ghcr.io/btnalit/nexttime-mirror-docker-socket-proxy@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
     environment:
       {
+        DISABLE_IPV6: "1",
         IMAGES: "1",
         PING: "1",
         VERSION: "1",
@@ -622,7 +631,7 @@ services:
     healthcheck:
       # Same UNVERIFIED-on-a-real-host caveat as the other three proxy instances (no Docker
       # locally to confirm `wget` exists in this image's userland).
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:2375/_ping"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -694,6 +703,7 @@ services:
     image: ghcr.io/btnalit/nexttime-mirror-docker-socket-proxy@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
     environment:
       {
+        DISABLE_IPV6: "1",
         CONTAINERS: "1",
         POST: "1",
         ALLOW_RESTARTS: "1",
@@ -732,7 +742,7 @@ services:
       # Same UNVERIFIED-on-a-real-host caveat as `docker-socket-proxy` above (no Docker locally to
       # confirm `wget` exists in this image's userland) — see this PR's own host verification
       # steps; swap for `nc -z localhost 2375` if this shows `unhealthy` on the target host.
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:2375/_ping"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -941,6 +951,7 @@ services:
     image: ghcr.io/btnalit/nexttime-mirror-docker-socket-proxy@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
     environment:
       {
+        DISABLE_IPV6: "1",
         CONTAINERS: "1",
         IMAGES: "1",
         NETWORKS: "1",
@@ -978,7 +989,7 @@ services:
     healthcheck:
       # Same UNVERIFIED-on-a-real-host caveat as the other two proxy instances (no Docker locally
       # to confirm `wget` exists in this image's userland).
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:2375/_ping"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
       interval: 10s
       timeout: 5s
       retries: 5
