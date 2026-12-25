@@ -9,6 +9,7 @@ import type {
   WorkerDefinitionWire,
 } from '@nexttime/shared';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { openRow } from '../lib/master-detail.js';
 import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
@@ -262,9 +263,7 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
 
     // --- 2. 打开它，弃用 ------------------------------------------------------------------------
     const procedures = page.getByRole('list', { name: 'Procedures', exact: true });
-    await procedures
-      .getByRole('button', { name: new RegExp(PUBLISHED_PROCEDURE) })
-      .click({ timeout: 15_000 });
+    await openRow(procedures.getByRole('button', { name: new RegExp(PUBLISHED_PROCEDURE) }));
     const detail = page.getByTestId('catalog-detail');
     await detail.getByRole('button', { name: '弃用', exact: true }).click();
     const deprecateProcedure = page.getByRole('dialog', { name: `弃用 ${PUBLISHED_PROCEDURE}` });
@@ -288,9 +287,7 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
     await expect(second).toBeHidden();
     expect(await listedProcedure(page, DISCARDED_PROCEDURE)).toMatchObject({ status: 'draft' });
 
-    await procedures
-      .getByRole('button', { name: new RegExp(DISCARDED_PROCEDURE) })
-      .click({ timeout: 15_000 });
+    await openRow(procedures.getByRole('button', { name: new RegExp(DISCARDED_PROCEDURE) }));
     await detail.getByRole('button', { name: '丢弃', exact: true }).click();
     const discard = page.getByRole('dialog', { name: `丢弃 ${DISCARDED_PROCEDURE}` });
     await discard.getByRole('textbox', { name: '丢弃原因', exact: true }).fill(DISCARD_REASON);
@@ -306,9 +303,7 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
     // --- 4. Skill：构建者的草稿——所有者能拒绝，不能丢弃；写上原因，拒绝 ---------------------------
     await openSection(page, 'Skill');
     const skills = page.getByRole('list', { name: 'Skills', exact: true });
-    await skills
-      .getByRole('button', { name: new RegExp(BUILDER_DRAFT) })
-      .click({ timeout: 15_000 });
+    await openRow(skills.getByRole('button', { name: new RegExp(BUILDER_DRAFT) }));
     await expect(detail.getByRole('button', { name: '拒绝', exact: true })).toBeVisible();
     await expect(detail.getByRole('button', { name: '丢弃', exact: true })).toHaveCount(0);
     await detail.getByRole('button', { name: '拒绝', exact: true }).click();
@@ -335,7 +330,7 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
     });
 
     // --- 5. 已发布的 Skill，弃用 ------------------------------------------------------------------
-    await skills.getByRole('button', { name: new RegExp(SKILL) }).click({ timeout: 15_000 });
+    await openRow(skills.getByRole('button', { name: new RegExp(SKILL) }));
     await detail.getByRole('button', { name: '弃用', exact: true }).click();
     const deprecateSkill = page.getByRole('dialog', { name: `弃用 ${SKILL}` });
     await deprecateSkill.getByRole('button', { name: '弃用', exact: true }).click();
@@ -351,7 +346,7 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
     // --- 6. Worker：已发布的定义，弃用 -----------------------------------------------------------
     await openSection(page, 'Worker');
     const workers = page.getByRole('list', { name: 'Worker definitions', exact: true });
-    await workers.getByRole('button', { name: new RegExp(WORKER) }).click({ timeout: 15_000 });
+    await openRow(workers.getByRole('button', { name: new RegExp(WORKER) }));
     await detail.getByRole('button', { name: '弃用', exact: true }).click();
     const deprecateWorker = page.getByRole('dialog', { name: `弃用 ${WORKER}` });
     await deprecateWorker.getByRole('button', { name: '弃用', exact: true }).click();
@@ -370,7 +365,7 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
     const operations = page.getByRole('list', { name: 'Operations', exact: true });
     const operationRow = operations.getByRole('button', { name: new RegExp(OBSERVE_OP) });
     await expect(operationRow).toContainText('未填写描述', { timeout: 15_000 });
-    await operationRow.click();
+    await openRow(operationRow);
     await detail.getByRole('button', { name: '编辑描述', exact: true }).click();
     const editDescription = page.getByRole('dialog', { name: '编辑描述' });
     await editDescription

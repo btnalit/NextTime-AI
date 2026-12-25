@@ -7,6 +7,7 @@ import type { WireMembership } from '../../lib/auth-api.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { pickComboboxOption } from '../kit/combobox.test-helpers.js';
+import { pickRowAction } from '../kit/row-menu.test-helpers.js';
 import { ToastProvider } from '../ui/Toast.js';
 import { PlatformWorkspacesPage } from './PlatformWorkspacesPage.js';
 
@@ -513,6 +514,21 @@ describe('PlatformWorkspacesPage', () => {
     expect(onOpenWorkspaceConfig).toHaveBeenCalledWith('ws-1');
   });
 
+  it('the default workspace offers no purge, even when the kernel calls it purgeable', async () => {
+    renderPage(
+      scriptedHttp(
+        baseHandlers([
+          workspace({ purgeable: true }),
+          workspace({ id: 'ws-2', name: 'Beta', isDefault: false, purgeable: true }),
+        ]),
+      ),
+    );
+    const row = await screen.findByTestId('workspace-row-ws-1');
+    expect(within(row).queryByTestId('workspace-actions')).toBeNull();
+    const other = screen.getByTestId('workspace-row-ws-2');
+    expect(within(other).getByTestId('workspace-actions')).toBeTruthy();
+  });
+
   it('A1: the filter controls re-query list_workspaces; residue-only reads everything and narrows client-side', async () => {
     const now = Date.now();
     const live = workspace({ id: 'ws-1', name: 'Acme', isDefault: false });
@@ -840,7 +856,7 @@ describe('PlatformWorkspacesPage', () => {
     const row = await screen.findByTestId('workspace-row-ws-2');
 
     // The row's own purge button opens the purge drawer, not the detail drawer.
-    fireEvent.click(within(row).getByTestId('workspace-purge'));
+    pickRowAction(row, 'workspace-actions', 'workspace-purge');
     const drawer = await screen.findByTestId('purge-workspace-drawer');
     expect(screen.queryByTestId('workspace-detail')).toBeNull();
 
@@ -994,7 +1010,7 @@ describe('PlatformWorkspacesPage', () => {
     });
     renderPage(http);
     const row = await screen.findByTestId('workspace-row-ws-2');
-    fireEvent.click(within(row).getByTestId('workspace-purge'));
+    pickRowAction(row, 'workspace-actions', 'workspace-purge');
     const drawer = await screen.findByTestId('purge-workspace-drawer');
     const error = await within(drawer).findByTestId('purge-preview-error');
     expect(error.textContent).toContain('停用未满 7 天');

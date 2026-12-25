@@ -328,8 +328,12 @@ describe('草稿评测 (S10 E3-2b)', () => {
     expect(row.textContent).toContain('restart drills v3');
     expect(row.textContent).toContain('由确认对比给出');
     expect(within(row).getByTestId('draft-eval-row-outcome').textContent).toContain('优于基线');
+    // The wide layout opens the first one by itself, without a step in the history.
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenLastCalledWith('drafts', 'e-1', { replace: true }),
+    );
     fireEvent.click(row);
-    expect(onNavigate).toHaveBeenCalledWith('drafts', 'e-1');
+    expect(onNavigate).toHaveBeenLastCalledWith('drafts', 'e-1', undefined);
     // The tab switch goes back to the suites without an item.
     fireEvent.click(screen.getByTestId('eval-tab-suites'));
     expect(onNavigate).toHaveBeenCalledWith('suites', null);

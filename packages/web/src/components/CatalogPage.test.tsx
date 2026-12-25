@@ -2563,6 +2563,46 @@ describe('CatalogPage', () => {
       expect(screen.queryByTestId('workers-my-drafts-section')).toBeNull();
     });
 
+    it('opens the first row of the whole list: it waits for the drafts, which stand above the rest', async () => {
+      const definition = (id: string, status: string) => ({
+        id,
+        version: 1,
+        kind: 'worker',
+        status,
+        definition: { name: id },
+      });
+      let answerDrafts = () => {};
+      const http = scriptedHttp({
+        list_worker_definitions: (params) =>
+          (params as { includeOwnDrafts?: boolean } | undefined)?.includeOwnDrafts
+            ? new Promise((resolve) => {
+                answerDrafts = () => resolve({ items: [definition('wd-2', 'draft')] });
+              })
+            : { items: [definition('wd-1', 'published')] },
+      });
+      const onSelectItem = vi.fn();
+      render(
+        <PermissionsProvider>
+          <ToastProvider>
+            <CatalogPage
+              http={http}
+              tab="workers"
+              onTabChange={vi.fn()}
+              onSelectItem={onSelectItem}
+            />
+          </ToastProvider>
+        </PermissionsProvider>,
+      );
+      await screen.findAllByTestId('catalog-row');
+      expect(onSelectItem).not.toHaveBeenCalled();
+      answerDrafts();
+      await waitFor(() =>
+        expect(onSelectItem.mock.calls).toEqual([
+          [expect.stringContaining('wd-2'), { replace: true }],
+        ]),
+      );
+    });
+
     it('lists only the caller’s own draft rows, never the published ones the same call also returns', async () => {
       const http = scriptedHttp({
         list_worker_definitions: (params) => {
@@ -3193,7 +3233,7 @@ describe('CatalogPage master-detail (console redesign P3-5)', () => {
     expect(onSelectItem).toHaveBeenCalledWith('sk-1');
   });
 
-  it('wide layout, nothing selected: the detail pane names the object instead of a blank pane (V9)', async () => {
+  it('the first row opening by itself leaves focus where it was, on the page', async () => {
     const http = scriptedHttp({
       list_skills: () => ({
         items: [
@@ -3202,15 +3242,31 @@ describe('CatalogPage master-detail (console redesign P3-5)', () => {
       }),
     });
     renderPage(http, 'skills');
-    await screen.findByTestId('catalog-row');
-    const detail = screen.getByTestId('catalog-detail');
-    // A regex, not a plain `toContain` string: `i18n-pairs.mjs`'s detector (b) pattern-matches any
-    // quoted "<中文><space><English word>" literal, including a test assertion that merely quotes
-    // a fragment of already-`t()`-split UI copy — `/…/ ` sidesteps that scanner entirely (it only
-    // scans quoted string literals) without weakening what this assertion actually checks.
-    expect(within(detail).getByTestId('catalog-detail-empty').textContent).toMatch(
-      /选择左侧一个 Skill/,
+    const detail = await screen.findByTestId('catalog-detail');
+    expect(await within(detail).findByText('restart-web')).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('wide layout, nothing selected: the first row opens by itself, taking the place of the empty address', async () => {
+    const http = scriptedHttp({
+      list_skills: () => ({
+        items: [
+          { id: 'sk-1', version: 1, status: 'published', name: 'restart-web', description: 'd' },
+          { id: 'sk-2', version: 1, status: 'published', name: 'drain-node', description: 'd' },
+        ],
+      }),
+    });
+    const onSelectItem = vi.fn();
+    render(
+      <PermissionsProvider>
+        <ToastProvider>
+          <CatalogPage http={http} tab="skills" onTabChange={vi.fn()} onSelectItem={onSelectItem} />
+        </ToastProvider>
+      </PermissionsProvider>,
     );
+    await screen.findAllByTestId('catalog-row');
+    await waitFor(() => expect(onSelectItem).toHaveBeenCalledWith('sk-1', { replace: true }));
+    expect(onSelectItem).toHaveBeenCalledTimes(1);
   });
 
   it('empty Skill list collapses to a single pane (no detail pane) and names the object (V9)', async () => {
@@ -6986,7 +7042,7 @@ describe('Operations list filters (design review P2-16)', () => {
       within(gate)
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(['全部系统', 'billing', 'prod-docker']);
+    ).toEqual(['全部', 'billing', 'prod-docker']);
     fireEvent.change(gate, { target: { value: 'gk-2' } });
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(15);
     fireEvent.change(screen.getByRole('combobox', { name: '按模式筛选' }), {
@@ -7001,7 +7057,7 @@ describe('Operations list filters (design review P2-16)', () => {
     expect(screen.queryByTestId('catalog-list')).toBeNull();
     const empty = screen.getByTestId('catalog-filter-empty');
     // The empty state's own way out clears every filter, as the bar's does.
-    fireEvent.click(within(empty).getByRole('button', { name: '清除筛选' }));
+    fireEvent.click(within(empty).getByRole('button', { name: '重置' }));
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(30);
     fireEvent.change(screen.getByRole('combobox', { name: '按系统筛选' }), {
       target: { value: 'gk-2' },
@@ -7047,7 +7103,7 @@ describe('Operations list filters (design review P2-16)', () => {
           .getAllByRole('option')
           .map((option) => option.textContent),
       ).toEqual([
-        '全部系统',
+        '全部',
         `billing · ${shortId('gk-2')}`,
         `billing · ${shortId('gk-3')}`,
         shortId('f3c1a2b4-0000-4000-8000-00000000abcd'),

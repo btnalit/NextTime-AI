@@ -125,18 +125,28 @@ data UI.
 - **Buttons:** one brand primary per page (flat `--primary`, hover and press steps);
   secondary = `--surface-1` fill + `--control-border`; ghost = text-2, `--surface-3` on hover; danger =
   `--danger-soft` → solid `--danger` on hover; destructive solid stays disabled until the confirm is
-  satisfied (typed target for irreversible). Height 36 (28 for in-row / toast); focus ring 2px
+  satisfied (typed target for irreversible). Height `--button-h`: 30, 36 below 960px (28 for in-row /
+  toast); focus ring 2px
   `--accent`. Three or more secondary actions → overflow menu.
 - **Navigation:** a `--surface-2` column; items 32px, 14/500, `--text-2` with `--text-3` icons, hover
   `--surface-3`; the active item is `--surface-4` with a `--text` label and icon. Counts are bare numbers
   in `--accent`; on the icon rail and the bell, a `--primary` pill.
-- **Segmented tabs:** recessed track; the selected segment is a white chip with an `--accent` label.
+- **Segmented tabs:** one `--control-border` outline as wide as its segments, a line between them; the
+  selected segment is a `--surface-4` fill with a `--text` label.
 - **Cards / lists:** `--surface-1`, 1px `--border`, radius 14; list rows 10×16 with
   hairline dividers, hover `--surface-2`, selected `--accent-soft`; header row with title left, actions
   right.
 - **Inputs / selects:** `kit/select` / `kit/textarea` — 1px `--control-border`, radius 8, focus ring;
-  width fits content (selects ≤ 360px), never a full-width native control.
-- **Chips:** radius 6, semantic `-soft` background + semantic text; always paired with a label, never
+  height `--input-h` (32, 36 below 960px); width fits content (selects ≤ 360px), never a full-width
+  native control.
+- **Filters:** one row above the list (`kit/filter-bar`): search box with its icon, selects that read
+  「状态：全部」, checkboxes, 「重置」 only while a filter is set. They apply as they change; 「应用」 stays
+  only where a half-typed value would ask a wrong question (平台审计) or the address is written (图谱).
+- **Tables:** `kit/data-table`, in a card of its own (`frame="none"` inside another card); cells 9×10,
+  header 12px `--text-3`. A row's actions are `rowActions`, pinned at its end: one is a text button, two
+  or more a 「⋯」 menu (`kit/row-menu`), where an unavailable one says why. Never a column of actions
+  (`src/table-actions.guard.test.ts`). Several values in a cell: the first and 「+N」.
+- **Chips:** height `--tag-h` (22), radius 6, semantic `-soft` background + semantic text; always paired with a label, never
   colour alone.
 - **Ids:** name + type + truncated mono id + copy button (`RefChip`); a bare id only when no name
   resolves, greyed.
@@ -150,7 +160,8 @@ data UI.
 Left navigation in its own column (single-line items, grouped 使用 / 治理 / 平台, workspace card on
 top, connection + user at the bottom, neutral fill for the current section); page header = breadcrumb +
 24px title + one-line description + one primary action; content in white cards over the page background. Chat is three panes (nav / chat list / conversation). Approvals, tasks and the catalog are
-master-detail (`kit/master-detail`).
+master-detail (`kit/master-detail`): filters above both panes; on a desktop the first row opens by itself
+(replacing the address, focus untouched), on a phone nothing opens until it is asked for.
 
 ## Anti-patterns (do not ship)
 

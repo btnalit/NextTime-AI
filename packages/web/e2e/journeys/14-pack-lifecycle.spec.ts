@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { PackWire } from '@nexttime/shared';
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { openRow } from '../lib/master-detail.js';
 import { signOut as signOutFromMenu } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
@@ -201,7 +202,7 @@ test.describe('Journey ⑭: 能力包的一生：导出、放进部署、审阅�
 
     // --- 平台部分在平台面应用（工作区部分要等它） ------------------------------------------------
     await goToByLabel(page, '管理员提案');
-    await page.getByRole('button', { name: new RegExp(title) }).click();
+    await openRow(page.getByRole('button', { name: new RegExp(title) }));
     const detail = page.getByTestId('platform-admin-proposal-detail');
     const review = detail.getByTestId('platform-segment-review');
     await expect(review.getByTestId('platform-segment-items')).toBeVisible({ timeout: 15_000 });
@@ -226,7 +227,7 @@ test.describe('Journey ⑭: 能力包的一生：导出、放进部署、审阅�
       .getByRole('tablist', { name: '审批中心' })
       .getByRole('tab', { name: /^管理员提案/ })
       .click();
-    await page.getByRole('button', { name: new RegExp(title) }).click();
+    await openRow(page.getByRole('button', { name: new RegExp(title) }));
     const part = page.getByTestId('catalog-proposal-detail');
     const items = part.getByTestId('catalog-proposal-items');
     await expect(items).toContainText(skillName, { timeout: 15_000 });

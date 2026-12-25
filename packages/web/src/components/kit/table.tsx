@@ -18,7 +18,7 @@ export const Table = forwardRef<HTMLTableElement, HTMLAttributes<HTMLTableElemen
   ref,
 ) {
   return (
-    <div className="w-full overflow-x-auto">
+    <div className="relative w-full overflow-x-auto">
       <table ref={ref} className={cn('w-full border-collapse text-13', className)} {...rest} />
     </div>
   );
@@ -28,7 +28,7 @@ export const TableHeader = forwardRef<
   HTMLTableSectionElement,
   HTMLAttributes<HTMLTableSectionElement>
 >(function TableHeader({ className, ...rest }, ref) {
-  return <thead ref={ref} className={cn('border-b border-border-strong', className)} {...rest} />;
+  return <thead ref={ref} className={cn('border-b border-border', className)} {...rest} />;
 });
 
 export const TableBody = forwardRef<
@@ -68,7 +68,7 @@ export const TableHead = forwardRef<HTMLTableCellElement, ThHTMLAttributes<HTMLT
     return (
       <th
         ref={ref}
-        className={cn('px-3 py-2 text-left text-12 font-medium text-text-3', className)}
+        className={cn('px-2.5 py-(--cell-y) text-left text-12 font-medium text-text-3', className)}
         {...rest}
       />
     );
@@ -77,7 +77,7 @@ export const TableHead = forwardRef<HTMLTableCellElement, ThHTMLAttributes<HTMLT
 
 export const TableCell = forwardRef<HTMLTableCellElement, TdHTMLAttributes<HTMLTableCellElement>>(
   function TableCell({ className, ...rest }, ref) {
-    return <td ref={ref} className={cn('px-3 py-2 text-text', className)} {...rest} />;
+    return <td ref={ref} className={cn('px-2.5 py-(--cell-y) text-text', className)} {...rest} />;
   },
 );
 

@@ -15,8 +15,10 @@ import { breadcrumbFor } from '../../lib/nav.js';
 import { isResidueWorkspace, readResiduePreset } from '../../lib/platform-workspaces.js';
 import { hrefs, navigate, readCreateWorkspacePreset } from '../../lib/router.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
+import { FilterBar, FilterCheckbox, FilterSelect } from '../kit/filter-bar.js';
+import { FirstOfMany } from '../kit/first-of-many.js';
 import { PageHeader } from '../kit/page-header.js';
-import { Select } from '../kit/select.js';
+import { RowMenu } from '../kit/row-menu.js';
 import { Button } from '../ui/Button.js';
 import { Drawer } from '../ui/Drawer.js';
 import { EmptyState } from '../ui/EmptyState.js';
@@ -89,6 +91,15 @@ const RESIDUE_FILTERS: Filters = {
   includeExpired: true,
   residueOnly: true,
 };
+
+function sameFilters(a: Filters, b: Filters): boolean {
+  return (
+    a.status === b.status &&
+    a.purpose === b.purpose &&
+    a.includeExpired === b.includeExpired &&
+    a.residueOnly === b.residueOnly
+  );
+}
 
 /** The `list_workspaces` params for a filter state — the default view is exactly
  *  `{status:'active', includeExpired:false}` (the registry's own description of it). */
@@ -296,53 +307,46 @@ export function PlatformWorkspacesPage({
         }
       />
 
-      <form
-        className="inline-form row-wrap"
-        onSubmit={(event) => event.preventDefault()}
-        data-testid="platform-workspaces-filter-form"
+      <FilterBar
+        testId="platform-workspaces-filter-form"
+        onReset={
+          sameFilters(filters, DEFAULT_FILTERS) ? undefined : () => setFilters(DEFAULT_FILTERS)
+        }
       >
-        <Select
+        <FilterSelect
           id="platform-workspaces-status"
           label={t('状态', 'Status')}
           value={filters.status}
-          onChange={(event) => patchFilters({ status: event.target.value as StatusFilter })}
+          onChange={(value) => patchFilters({ status: value as StatusFilter })}
         >
           <option value="active">{t('活跃', 'Active')}</option>
           <option value="disabled">{t('已停用', 'Disabled')}</option>
           <option value="all">{t('全部', 'All')}</option>
-        </Select>
-        <Select
+        </FilterSelect>
+        <FilterSelect
           id="platform-workspaces-purpose"
           label={t('用途', 'Purpose')}
           value={filters.purpose}
-          onChange={(event) => patchFilters({ purpose: event.target.value as PurposeFilter })}
+          onChange={(value) => patchFilters({ purpose: value as PurposeFilter })}
         >
           <option value="all">{t('全部', 'All')}</option>
           <option value="standard">{t('常规', 'standard')}</option>
           <option value="ephemeral">{t('临时', 'ephemeral')}</option>
           <option value="admin_trial">{t('试验', 'trial')}</option>
-        </Select>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={filters.includeExpired}
-            onChange={(event) => patchFilters({ includeExpired: event.target.checked })}
-            data-testid="platform-workspaces-include-expired"
-          />
-          <span>{t('含已到期的临时工作区', 'Include expired ephemeral')}</span>
-        </label>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={filters.residueOnly}
-            onChange={(event) =>
-              setFilters(event.target.checked ? RESIDUE_FILTERS : DEFAULT_FILTERS)
-            }
-            data-testid="platform-workspaces-residue-only"
-          />
-          <span>{t('只看验收残留（已停用或已到期）', 'Residue only (disabled or expired)')}</span>
-        </label>
-      </form>
+        </FilterSelect>
+        <FilterCheckbox
+          label={t('含已到期的临时工作区', 'Include expired ephemeral')}
+          checked={filters.includeExpired}
+          onChange={(checked) => patchFilters({ includeExpired: checked })}
+          data-testid="platform-workspaces-include-expired"
+        />
+        <FilterCheckbox
+          label={t('只看验收残留（已停用或已到期）', 'Residue only (disabled or expired)')}
+          checked={filters.residueOnly}
+          onChange={(checked) => setFilters(checked ? RESIDUE_FILTERS : DEFAULT_FILTERS)}
+          data-testid="platform-workspaces-residue-only"
+        />
+      </FilterBar>
 
       {models.state.status === 'error' ? (
         <ErrorBanner
@@ -382,18 +386,44 @@ export function PlatformWorkspacesPage({
         />
       ) : (
         <DataTable
-          columns={workspaceColumns(
-            (workspaceId) => setPanel({ kind: 'workspace', workspaceId }),
-            (workspaceId) => setPanel({ kind: 'purge', workspaceId }),
-            t,
-            narrow,
-          )}
+          columns={workspaceColumns(t, narrow)}
+          rowActions={(workspace) =>
+            workspace.purgeable && !workspace.isDefault ? (
+              <RowMenu
+                rowName={workspace.name}
+                testId="workspace-actions"
+                items={[
+                  {
+                    id: 'configure',
+                    label: t('配置', 'Configure'),
+                    onSelect: () => setPanel({ kind: 'workspace', workspaceId: workspace.id }),
+                  },
+                  {
+                    id: 'purge',
+                    label: t('清除', 'Purge'),
+                    danger: true,
+                    onSelect: () => setPanel({ kind: 'purge', workspaceId: workspace.id }),
+                    testId: 'workspace-purge',
+                  },
+                ]}
+              />
+            ) : (
+              <Button
+                variant="ghost"
+                size="s"
+                onClick={() => setPanel({ kind: 'workspace', workspaceId: workspace.id })}
+                aria-label={t(`配置 ${workspace.name}`, `Configure ${workspace.name}`)}
+              >
+                {t('配置', 'Configure')}
+              </Button>
+            )
+          }
           data={rows}
           getRowId={(row) => row.id}
           ariaLabel="Workspaces"
           // S8 W4-C (ui-audit PW3 "1280 表格溢出，'配置 Configure' 被截"): eight columns squeezed
           // the actions column at 1280 — `layout="sticky"` (same fix as the users table / the
-          // providers table) pins name/status/actions and scrolls purpose/lifecycle/models/owners
+          // providers table) pins name/status and the row's actions, and scrolls purpose/lifecycle/models/owners
           // underneath instead.
           layout="sticky"
           testId="platform-workspaces-table"
@@ -478,8 +508,6 @@ export function PlatformWorkspacesPage({
  * idempotent with onOpen for Configure, stop it for Purge" split collapses into one shared rule.
  */
 function workspaceColumns(
-  onOpen: (workspaceId: string) => void,
-  onPurge: (workspaceId: string) => void,
   t: Translate,
   narrow: boolean,
 ): readonly DataTableColumn<PlatformWorkspaceWire>[] {
@@ -528,40 +556,6 @@ function workspaceColumns(
       ),
     },
     {
-      id: 'actions',
-      header: t('操作', 'Actions'),
-      headerClassName: 'text-right',
-      priority: 'high',
-      hideInCard: true,
-      // Sticky layout (PW3): the pinned column's fixed width has to fit two buttons
-      // (清除/Purge + 配置/Configure) side by side, wider than the 140px `high` default.
-      width: 200,
-      cell: (workspace) => {
-        const canPurge = workspace.purgeable && !workspace.isDefault;
-        return (
-          // Pushed out by the last button's own padding, so 配置 ends where the header 操作 does.
-          <div
-            className="row"
-            style={{ justifyContent: 'flex-end', marginRight: 'calc(-1 * var(--space-2))' }}
-          >
-            {canPurge ? (
-              <Button
-                variant="danger"
-                size="s"
-                onClick={() => onPurge(workspace.id)}
-                data-testid="workspace-purge"
-              >
-                {t('清除', 'Purge')}
-              </Button>
-            ) : null}
-            <Button variant="ghost" size="s" onClick={() => onOpen(workspace.id)}>
-              {t('配置', 'Configure')}
-            </Button>
-          </div>
-        );
-      },
-    },
-    {
       id: 'purpose',
       header: t('用途', 'Purpose'),
       cell: (workspace) => (
@@ -605,23 +599,20 @@ function workspaceColumns(
       id: 'owners',
       header: t('所有者', 'Owners'),
       cell: (workspace) => (
-        <div className="row-wrap">
-          {workspace.owners.length === 0 ? (
-            <span className="text-3">—</span>
-          ) : (
-            workspace.owners.map((owner) => (
-              <span
-                key={owner.userId}
-                className="chip chip-s chip-info"
-                title={owner.displayName}
-                data-testid="workspace-owner-chip"
-                data-volatile=""
-              >
-                {owner.login}
-              </span>
-            ))
+        <FirstOfMany
+          items={workspace.owners}
+          text={(owner) => owner.login}
+          render={(owner) => (
+            <span
+              className="chip chip-s chip-info max-w-full"
+              title={owner.displayName}
+              data-testid="workspace-owner-chip"
+              data-volatile=""
+            >
+              <span className="truncate">{owner.login}</span>
+            </span>
           )}
-        </div>
+        />
       ),
     },
   ];

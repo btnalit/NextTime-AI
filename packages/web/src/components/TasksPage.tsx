@@ -6,6 +6,7 @@ import { excerpt, formatDateTime, formatDuration, formatRelative, shortId } from
 import { type Translate, useT } from '../lib/i18n.js';
 import { taskFailureReasonText } from '../lib/labels.js';
 import { breadcrumbFor } from '../lib/nav.js';
+import type { NavigateOptions } from '../lib/router.js';
 import { chainHeads, segmentNumber } from '../lib/task-chain.js';
 import {
   type TaskSummary,
@@ -23,6 +24,7 @@ import { AdminAgentActingMark } from './audit/AdminAgentActingChip.js';
 import { Button } from './kit/button.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
+import { FilterBar } from './kit/filter-bar.js';
 import { List, ListRow } from './kit/list-row.js';
 import { MasterDetail, nothingToPick } from './kit/master-detail.js';
 import { PageHeader } from './kit/page-header.js';
@@ -39,7 +41,7 @@ export interface TasksPageProps {
   readonly http: CapabilityCaller;
   readonly pushes: PushSource;
   readonly selectedId?: string;
-  readonly onSelect: (taskId: string | null) => void;
+  readonly onSelect: (taskId: string | null, options?: NavigateOptions) => void;
   readonly onOpenApproval?: (actionRequestId: string) => void;
 }
 
@@ -212,7 +214,7 @@ export function TasksPage({ http, pushes, selectedId, onSelect, onOpenApproval }
       />
       <TasksTabs value="tasks" />
 
-      <div className="page-toolbar">
+      <FilterBar>
         <Tabs<Filter>
           ariaLabel="Filter tasks"
           value={filter}
@@ -223,9 +225,15 @@ export function TasksPage({ http, pushes, selectedId, onSelect, onOpenApproval }
             { value: 'done', label: t('已结束', 'Finished'), count: listed.length - activeCount },
           ]}
         />
-      </div>
+      </FilterBar>
 
       <MasterDetail
+        autoSelect={{
+          firstId: rows[0]?.id,
+          selectedId,
+          select: onSelect,
+          filter: { key: filter, answered: true },
+        }}
         list={
           <TasksList
             t={t}
@@ -321,7 +329,7 @@ interface TasksListProps {
   readonly definitionRows: readonly WorkerDefinitionSummary[] | undefined;
   readonly principalNames: ReadonlyMap<string, string>;
   readonly selectedId: string | undefined;
-  readonly onSelect: (taskId: string | null) => void;
+  readonly onSelect: (taskId: string | null, options?: NavigateOptions) => void;
 }
 
 function TasksList({

@@ -668,12 +668,14 @@ function WorkerDetailView({
 
       {gateGaps !== null ? <WorkerGateGapsNotice http={http} gaps={gateGaps} /> : null}
 
-      <div className="stack-s">
-        <span className="section-title">{t('定义', 'Definition')}</span>
-        <pre className="code-block" data-testid="worker-detail-definition">
+      {/* The raw text, for whoever decides on a draft open at once: the rest of this page says what
+          it means. */}
+      <details className="disclosure" open={row.status === 'draft'}>
+        <summary>{t('定义原文', 'Definition as written')}</summary>
+        <pre className="code-block disclosure-body" data-testid="worker-detail-definition">
           {prettyJsonVisible(row.definition)}
         </pre>
-      </div>
+      </details>
 
       {/* S11 GO16a (legacy 569): the family's statistics — a Worker's published or deprecated
           version (a draft never runs), builders and up only (the section decides). An entry
@@ -1566,6 +1568,14 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   return (
     <MasterDetail
       list={list}
+      autoSelect={{
+        // The reader's drafts come from a second read and stand above the rest: wait for it, or the
+        // row that opens is not the first one.
+        firstId:
+          myDrafts.state.status !== 'loading' && allRows[0] ? workerKey(allRows[0]) : undefined,
+        selectedId: itemId,
+        select: onSelectItem,
+      }}
       detail={allRows.length === 0 && itemId === undefined ? null : detailContent}
       open={itemId !== undefined}
       onClose={closeEditor}

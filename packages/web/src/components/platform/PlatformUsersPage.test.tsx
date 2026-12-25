@@ -170,7 +170,7 @@ describe('PlatformUsersPage', () => {
     });
   });
 
-  it('the pinned 管理 column is as wide as its button, so the last column fits a 1120px page', async () => {
+  it('管理 is the row’s own action, pinned at its end under a header only a screen reader hears', async () => {
     const http = scriptedHttp({
       list_users: () => ({ items: [user()] }),
       get_platform_settings: () => settings(),
@@ -178,9 +178,11 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
 
     const table = await screen.findByTestId('platform-users-table');
-    const manage = within(table).getByRole('button', { name: '管理' });
-    // Not the 140px `high` default: at that width 创建 was cut off at the table's right edge.
-    expect(manage.closest('td')?.style.width).toBe('88px');
+    const manage = within(table).getByRole('button', { name: /^管理 / });
+    expect(manage.closest('td')?.className).toContain('table-actions-pinned');
+    expect(manage.closest('td')).toBe(manage.closest('tr')?.lastElementChild);
+    const header = within(table).getByRole('columnheader', { name: '操作' });
+    expect(header.querySelector('.visually-hidden')).not.toBeNull();
   });
 
   it('legacy 596: a membership of a trial workspace reads 「（试验）」 in the 工作区 column', async () => {
@@ -215,14 +217,14 @@ describe('PlatformUsersPage', () => {
     });
     renderPage(http);
     const table = await screen.findByTestId('platform-users-table');
-    const chips = within(table).getAllByTestId('platform-user-workspace-chip');
-    expect(chips.map((chip) => chip.textContent)).toEqual([
-      'Acme@成员',
+    const chip = within(table).getByTestId('platform-user-workspace-chip');
+    expect(chip.textContent).toBe('Acme@成员');
+    expect(within(table).getByTestId('platform-user-workspace-more').title).toBe(
       'UX914 试验区（试验）@所有者',
-    ]);
+    );
   });
 
-  it('a row shows three workspaces and says how many more, naming them on hover', async () => {
+  it('a row shows its first workspace and 「+N」, which names the rest', async () => {
     const http = scriptedHttp({
       list_users: () => ({
         items: [
@@ -243,10 +245,12 @@ describe('PlatformUsersPage', () => {
     });
     renderPage(http);
     const table = await screen.findByTestId('platform-users-table');
-    expect(within(table).getAllByTestId('platform-user-workspace-chip')).toHaveLength(3);
+    expect(within(table).getAllByTestId('platform-user-workspace-chip')).toHaveLength(1);
     const more = within(table).getByTestId('platform-user-workspace-more');
-    expect(more.textContent).toBe('另 2 个');
-    expect(more.getAttribute('title')).toBe('D@成员\nE@成员（已移出）');
+    expect(more.querySelector('[aria-hidden]')?.textContent).toBe('+4');
+    expect(more.querySelector('.visually-hidden')?.textContent).toBe(
+      '另有 B@成员、C@成员、D@成员、E@成员（已移出）',
+    );
   });
 
   it('A6: the residual toggle re-queries without hideResidual', async () => {
@@ -292,8 +296,10 @@ describe('PlatformUsersPage', () => {
       ).toBe(true),
     );
 
-    fireEvent.change(screen.getByLabelText(/搜索/), { target: { value: ' ali ' } });
-    fireEvent.click(screen.getByRole('button', { name: '应用' }));
+    // No 应用 to press: the search asks by itself once typing pauses, and not for each letter.
+    const search = screen.getByRole('searchbox');
+    for (const value of ['a', 'al', ' ali ']) fireEvent.change(search, { target: { value } });
+    expect(screen.queryByRole('button', { name: '应用' })).toBeNull();
     await waitFor(() =>
       expect(
         http.calls.some(
@@ -301,6 +307,23 @@ describe('PlatformUsersPage', () => {
             call.name === 'list_users' && (call.params as Record<string, unknown>).query === 'ali',
         ),
       ).toBe(true),
+    );
+    const queries = http.calls.map(
+      (call) => (call.params as { query?: string } | undefined)?.query,
+    );
+    expect(queries).not.toContain('a');
+    expect(queries).not.toContain('al');
+
+    // 重置 shows once a filter differs from the page's own default, and puts all of them back.
+    fireEvent.click(screen.getByRole('button', { name: '重置' }));
+    expect((search as HTMLInputElement).value).toBe('');
+    expect(document.activeElement).toBe(search);
+    expect(screen.queryByRole('button', { name: '重置' })).toBeNull();
+    await waitFor(() =>
+      expect(http.calls.filter((call) => call.name === 'list_users').at(-1)?.params).toEqual({
+        limit: 50,
+        hideResidual: true,
+      }),
     );
   });
 
@@ -375,7 +398,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
     const drawer = await screen.findByTestId('user-detail');
 
     fireEvent.click(within(drawer).getByRole('button', { name: '停用' }));
@@ -399,7 +422,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
     const drawer = await screen.findByTestId('user-detail');
     fireEvent.change(within(drawer).getByLabelText(/平台角色/), {
       target: { value: 'user' },
@@ -421,7 +444,7 @@ describe('PlatformUsersPage', () => {
       ENV_ADMIN_TITLE,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
     const drawer = await screen.findByTestId('user-detail');
     await within(drawer).findByTestId('user-detail-env-admin');
 
@@ -494,7 +517,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getAllByRole('button', { name: '管理' })[1] as HTMLElement);
+    fireEvent.click(screen.getAllByRole('button', { name: /^管理 / })[1] as HTMLElement);
     const detail = await screen.findByTestId('user-detail');
     fireEvent.click(within(detail).getByRole('button', { name: /管理成员资格/ }));
 
@@ -529,7 +552,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
     const drawer = await screen.findByTestId('user-detail');
     fireEvent.click(within(drawer).getByRole('button', { name: '停用' }));
     fireEvent.click(within(drawer).getByRole('button', { name: '确认停用' }));

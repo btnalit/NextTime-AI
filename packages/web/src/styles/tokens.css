@@ -182,6 +182,13 @@
   --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono",
     "Noto Sans Mono", monospace;
 
+  /* Control heights of the round-4 design: a button (and a segmented control) 30, an input or select
+   * 32, a tag 22, 9 above and below a table cell's text. Below 960px, the touch layout, buttons and
+   * inputs are 36 (the end of this file). */
+  --button-h: 30px;
+  --input-h: 32px;
+  --tag-h: 22px;
+  --cell-y: 9px;
   --sidebar-w: 232px;
   --rail-w: 56px;
   --content-max: 1120px;
@@ -357,4 +364,11 @@
   --shadow-1: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
   --ring: 0 0 0 2px var(--accent);
   --overlay: rgba(0, 0, 0, 0.6);
+}
+
+@media (max-width: 960px) {
+  :root {
+    --button-h: 36px;
+    --input-h: 36px;
+  }
 }
