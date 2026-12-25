@@ -81,6 +81,35 @@ describe('procedureTemplateProblemText (UX acceptance of #722, P2-1)', () => {
       "the Procedure has no worker step — a goal's plan runs at least one Worker",
       /^这个流程没有 Worker 步骤：目标的计划至少要运行一个 Worker$/,
     ],
+    // A3: the deliverable (UX acceptance of #1915).
+    [
+      `Procedure step 3 says the goal's deliverable is its own, and so does step "write" — a goal has one`,
+      /^第 3 步和步骤 write 都选了交付物：一个目标只有一个交付物$/,
+    ],
+    [
+      'the plan it makes: deliverable: step "write" declares no outputSchema — the deliverable is a field of a declared output',
+      /^交付物：步骤 write 没有声明输出约定，交付物要是它声明过的一个输出字段$/,
+    ],
+    [
+      'the plan it makes: deliverable: the outputSchema of step "write" declares no property "report" at its top level',
+      /^交付物：步骤 write 的输出约定最外层没有字段 report$/,
+    ],
+    [
+      'the plan it makes: deliverable: "report" of step "write" is not declared as text — the deliverable is a text a person reads (type string)',
+      /^交付物：步骤 write 的字段 report 不是文本，交付物要是给人读的一段文本$/,
+    ],
+    [
+      'the plan it makes: deliverable: the outputSchema of step "write" does not require "report" — list it in required, so that the step cannot end without it',
+      /^交付物：步骤 write 的字段 report 不是必填，要设成必填，这一步才不会漏交$/,
+    ],
+    [
+      'the plan it makes: deliverable: every read hides what a field named "token" holds — give the field another name',
+      /^交付物：字段名 token 像是密钥，它的内容在哪里读都会被遮住，请换个字段名$/,
+    ],
+    [
+      'the plan it makes: deliverable: the name "re\\u{200D}port" holds a character nobody sees — give the field a name without it',
+      /^交付物：字段名 re\\u\{200D\}port 里有看不见的字符，请换个字段名$/,
+    ],
   ];
 
   it.each(cases)('%s', (problem, expected) => {
