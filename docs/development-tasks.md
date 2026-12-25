@@ -1439,6 +1439,7 @@
 - **遗留 1207**（#1933）：`compaction-fit` 在压缩前按当前模型的长度截短要总结的旧内容，并在摘要里说明截过。
 - **遗留 1194**（#1941）：`interactive` 的实时状态存在 pi 进程的内存里，按「跟在哪条消息后面」放回；重启后重写整份，并去掉之前的推理内容（`reason=resumed`）。
 - **RS3-1 事后反证**（#1932，goal/0027）：反证是单独一张表 `goal_refutations`，不改结论；所有「这算成功吗」的读取都用 `goal/live-refutation.ts` 的一个片段。
+- **RS3-2**（#1940）：统计只在 `task/stats-read.ts`、`task/procedure-stats.ts` 两处查询里换算（`goalSubjectOutcome`），一步自己有验收检查的仍按那一步算。以后新加读目标结果的代码，先在 `goal-outcome-readers-baseline.json` 归类；要问「这算成功吗」的用 `liveRefutationJoinSql` 或 `readSubjectOutcomes`，RS4 的读模型也一样。
 
 ## 6. 验收矩阵
 
