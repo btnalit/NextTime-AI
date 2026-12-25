@@ -1,5 +1,6 @@
 {
   "defaultTools": ["read", "bash", "edit", "write", "grep", "find", "ls"],
   "defaultProjectTrust": "never",
-  "compaction": { "keepRecentTokens": 1 }
+  "compaction": { "keepRecentTokens": 1 },
+  "cacheWarming": "off"
 }

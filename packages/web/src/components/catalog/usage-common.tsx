@@ -1,9 +1,4 @@
-import type {
-  OutcomeTallyWire,
-  OutcomeTierTallyWire,
-  SkillUsageWire,
-  WorkerDefinitionUsageWire,
-} from '@nexttime/shared';
+import type { OutcomeTallyWire, SkillUsageWire, WorkerDefinitionUsageWire } from '@nexttime/shared';
 import { formatRelative, shortDigest } from '../../lib/format.js';
 import type { Translate } from '../../lib/i18n.js';
 import type { KeyValueItem } from '../kit/key-value.js';
@@ -17,22 +12,34 @@ function percent(rate: number): string {
   return `${Math.round(rate * 100)}%`;
 }
 
-/** The attainment rate with its sample — 「33%（1 / 3）」 — or that there is no outcome yet. */
+/** The attainment rate with its sample — 「33%（1 / 3）」 — or that there is no outcome yet. RS3:
+ *  beside it, how many of those outcomes are goals their requester marked as not achieved after
+ *  they ended; nothing when there are none. */
 export function AttainmentValue({
-  primary,
+  outcomes: { primary, refuted },
   t,
   testId,
 }: {
-  readonly primary: OutcomeTierTallyWire;
+  readonly outcomes: Pick<OutcomeTallyWire, 'primary' | 'refuted'>;
   readonly t: Translate;
   readonly testId: string;
 }) {
   return primary.attainment !== null ? (
-    <span data-testid={testId}>
-      {t(
-        `${percent(primary.attainment)}（${primary.achieved} / ${primary.total}）`,
-        `${percent(primary.attainment)} (${primary.achieved} of ${primary.total})`,
-      )}
+    <span className="row-wrap">
+      <span data-testid={testId}>
+        {t(
+          `${percent(primary.attainment)}（${primary.achieved} / ${primary.total}）`,
+          `${percent(primary.attainment)} (${primary.achieved} of ${primary.total})`,
+        )}
+      </span>
+      {refuted > 0 ? (
+        <span className="text-3 text-small" data-testid={`${testId}-refuted`}>
+          {t(
+            `其中 ${refuted} 个结果事后标为没达成`,
+            `${refuted} of these ${refuted === 1 ? 'was' : 'were'} marked as not achieved afterwards`,
+          )}
+        </span>
+      ) : null}
     </span>
   ) : (
     <span className="text-3">{t('还没有结果', 'No outcomes yet')}</span>
@@ -143,7 +150,7 @@ export function runNumbers(
     {
       key: 'attainment',
       label: t('达成率', 'Attainment'),
-      value: <AttainmentValue primary={primary} t={t} testId={`${testIdPrefix}-attainment`} />,
+      value: <AttainmentValue outcomes={outcomes} t={t} testId={`${testIdPrefix}-attainment`} />,
     },
   ];
   if (proxy.total > 0) {

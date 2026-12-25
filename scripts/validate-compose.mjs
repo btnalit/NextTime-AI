@@ -687,6 +687,25 @@ if (!feed) {
   }
 }
 
+// The runbooks have the operator allow an older runtime image in `.env` before an administrator
+// puts it back (docs/runbooks/pi-upgrade.md §7, operations.md §13); the variable has to reach
+// worker-supervisor, or every such image is refused (409 image_not_allowed).
+{
+  const env = doc.services?.['worker-supervisor']?.environment ?? {};
+  const passed = '${WORKER_IMAGE_ALLOWLIST:-}';
+  const ok = Array.isArray(env)
+    ? env.includes(`WORKER_IMAGE_ALLOWLIST=${passed}`)
+    : env.WORKER_IMAGE_ALLOWLIST === passed;
+  if (ok) {
+    console.log('runtime images: worker-supervisor reads WORKER_IMAGE_ALLOWLIST from .env');
+  } else {
+    console.error(
+      `runtime images: worker-supervisor must pass WORKER_IMAGE_ALLOWLIST: "${passed}" — without it an older runtime image can never be put back (docs/runbooks/pi-upgrade.md §7)`,
+    );
+    process.exitCode = 1;
+  }
+}
+
 // legacy 1071: Docker's default json-file driver never rotates unless the host's daemon config says
 // so, and that is outside this repository. Every service takes the one `x-logging` anchor (a size
 // and a file-count cap), and worker-supervisor sets the same two caps on the entry, admin and
@@ -728,6 +747,40 @@ if (!feed) {
     const [maxSize, maxFile] = JSON.parse(anchorCaps);
     console.log(
       `log rotation (legacy 1071): every service and every worker-supervisor container capped at ${maxSize} × ${maxFile}`,
+    );
+  }
+}
+
+// Legacy 1219: a host's kernel may have no IPv6 (`ipv6.disable=1`). The docker-socket-proxy image
+// binds `[::]:2375` unless DISABLE_IPV6 is set, and there it exits at start: nothing that waits for
+// it comes up. BIND_CONFIG would win over DISABLE_IPV6 in the image's entrypoint, so it stays unset.
+// A proxy then answers on IPv4 only, so its networks stay IPv4 and its healthcheck asks the IPv4
+// address (`localhost` can also name ::1).
+{
+  const problems = [];
+  const proxies = Object.entries(doc.services ?? {}).filter(([, service]) =>
+    /docker-socket-proxy(?:[:@]|$)/.test(String(service?.image)),
+  );
+  if (proxies.length === 0) problems.push('no service runs the docker-socket-proxy image');
+  for (const [name, service] of proxies) {
+    const env = Array.isArray(service.environment)
+      ? Object.fromEntries(service.environment.map((line) => String(line).split(/=(.*)/s, 2)))
+      : (service.environment ?? {});
+    if (env.DISABLE_IPV6 !== '1') problems.push(`${name} does not set DISABLE_IPV6: "1"`);
+    if ('BIND_CONFIG' in env)
+      problems.push(`${name} sets BIND_CONFIG, which overrides DISABLE_IPV6`);
+    if (![service.healthcheck?.test].flat().includes('http://127.0.0.1:2375/_ping'))
+      problems.push(`${name}'s healthcheck does not ask http://127.0.0.1:2375/_ping`);
+    for (const network of [service.networks ?? []].flat())
+      if (doc.networks?.[network]?.enable_ipv6)
+        problems.push(`${name}'s network ${network} enables IPv6`);
+  }
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`host without IPv6 (legacy 1219): ${problem}`);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `host without IPv6 (legacy 1219): ${proxies.length} docker socket proxies bind IPv4 only`,
     );
   }
 }

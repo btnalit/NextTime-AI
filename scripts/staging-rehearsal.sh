@@ -9,7 +9,7 @@
 #
 # Runs as root, from the root of a full clone of this repository (history + tags), on a host that
 # is thrown away afterwards. .github/workflows/staging.yml is the caller of record (a GitHub-hosted
-# runner: real Docker, IPv6, open egress); it installs gVisor first so host-preflight.sh passes.
+# runner: real Docker, open egress); it installs gVisor first so host-preflight.sh passes.
 #
 # Usage:
 #   sh scripts/staging-rehearsal.sh --disposable-host --from vA.B.C --to <tag|commit-ish> --work <dir>
@@ -61,6 +61,9 @@
 #                       --real-scope journeys runs accept_s2.sh --journeys instead of those two
 #                       suites — the read-only journeys followed to the requester's word
 #                       (scripts/lib/accept-s2-real-journeys.sh); both runs all three.
+#
+# A target that ships another pi than --from also gets its runtime image alone taken back to the
+# old pi, S1 run on it, and forward again (step 11b, docs/runbooks/pi-upgrade.md §7) — no flag.
 #
 # Output follows apply-release.sh: one "STEP <name> …" line per step, "FAIL <name>" on a stop, and
 # a last line "RESULT ok" or "RESULT failed-at=<step>" / "RESULT acceptance-failures=<n>" /
@@ -250,9 +253,15 @@ else
 fi
 echo "STEP start from=$FROM to=$TO_TAG ($(git rev-parse --short "$TO_TAG^{commit}")) images-to=${pull_flag:-build} seed=$seed rollback-drill=$rollback_drill work=$WORK"
 
-# 1. preflight — this (target) version's host-preflight.sh; plus IPv6, which the docker socket
-#    proxies need (they bind [::]:2375) and host-preflight.sh does not check.
-[ -d /proc/sys/net/ipv6 ] || fail preflight "the host kernel has IPv6 disabled; docker-socket-proxy binds [::]:2375 and cannot start"
+# 1. preflight — this (target) version's host-preflight.sh. On a kernel without IPv6 also: do both
+#    releases' docker socket proxies start there? One whose docker-compose.yml does not set
+#    DISABLE_IPV6 binds [::]:2375 and exits (legacy 1219).
+if [ ! -d /proc/sys/net/ipv6 ]; then
+  for v in "$FROM" "$TO_TAG"; do
+    git show "$v:docker-compose.yml" | grep -q 'DISABLE_IPV6: "1"' ||
+      fail preflight "the host kernel has IPv6 disabled and $v's docker-socket-proxy binds [::]:2375, so it cannot start here — rehearse between releases that set DISABLE_IPV6, or on a host with IPv6"
+  done
+fi
 NEXTTIME_DATA="$D" sh scripts/host-preflight.sh >"$LOGS/preflight.log" 2>&1 </dev/null
 pf_rc=$?
 sed 's/^/STEP preflight /' "$LOGS/preflight.log" | grep -E 'FAIL|WARN|WORKER_RUNTIME|SUMMARY'
@@ -533,6 +542,81 @@ cp -p "$ADMIN_DIR/llm-providers.yaml.orig" "$D/config/llm-providers.yaml" && rm 
 [ "$code" = 200 ] && [ "$probe_seen" -ge 1 ] && [ "$probe_gen" -ge 1 ] ||
   fail file-probe "llm-proxy did not load the yaml provider with its key file (mode/group of secrets/llm-provider-keys? details in stack.log)"
 docker compose up -d --no-build --force-recreate --wait llm-proxy </dev/null >>"$LOGS/stack.log" 2>&1 || fail file-probe "llm-proxy recreate"
+# 11b. the runtime image alone back to the pi the --from release shipped, and forward again, the
+# way docs/runbooks/pi-upgrade.md §7 has an administrator do it: the old image's tag into
+# WORKER_IMAGE_ALLOWLIST, then the console's own capabilities. A gate, and only for a target that
+# changes pi while both images speak the same runtime contract (worker-supervisor refuses any
+# other; there step 14's whole-release rollback is the only way back).
+runtime_label() { docker image inspect --format "{{index .Config.Labels \"ai.nexttime.$2\"}}" "$1" 2>/dev/null; }
+# $1 capability, $2 JSON body: the console session, without the llm-admin token of the calls above.
+platform_cap() { ADMIN_AUTH=; printf '%s' "$2" | console_call POST "/api/cap/$1" -; }
+cap_error() { sed -n 's/.*"code":"\([^"]*\)".*/\1/p' "$ADMIN_DIR/out"; }
+# worker-supervisor has no healthcheck, so `up --wait` returns before it listens (76 ms before, once).
+supervisor_answers() {
+  tries=0
+  until docker compose exec -T worker-supervisor node -e "fetch('http://127.0.0.1:8081/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" </dev/null >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || fail runtime-rollback "worker-supervisor did not answer /healthz after its recreate"
+    sleep 1
+  done
+}
+# Sets $active_runtime to "<image> (<where the choice comes from>)".
+read_active_runtime() {
+  code=$(platform_cap runtime_inventory '{}')
+  active_runtime=$(sed -n 's/.*"activeImage":"\([^"]*\)","activeImageSource":"\([^"]*\)".*/\1 (\2)/p' "$ADMIN_DIR/out")
+  [ "$code" = 200 ] && [ -n "$active_runtime" ] || fail runtime-rollback "runtime_inventory HTTP $code $(cap_error)"
+}
+from_pi=$(git show "$FROM:pi.version" 2>/dev/null | tr -d ' \r\n')
+to_pi=$(git show "$TO_TAG:pi.version" 2>/dev/null | tr -d ' \r\n')
+old_runtime="nexttime-ai-worker-runtime:pi-$from_pi"
+old_contract=$(runtime_label "$old_runtime" runtime-contract)
+new_contract=$(runtime_label nexttime-ai-worker-runtime runtime-contract)
+if [ "$from_pi" = "$to_pi" ]; then
+  step "runtime-rollback skipped — $FROM and $TO_TAG both ship pi $to_pi"
+elif [ -n "$old_contract" ] && [ "$old_contract" != "$new_contract" ]; then
+  step "runtime-rollback skipped — pi $from_pi's image has runtime contract $old_contract, $TO_TAG needs $new_contract: only the whole release goes back"
+else
+  # Image retention (scripts/prune-images.sh, run by the apply) must have left the old image here.
+  [ "$(runtime_label "$old_runtime" pi-version)" = "$from_pi" ] ||
+    fail runtime-rollback "$old_runtime is not on this host after the apply"
+  read_active_runtime
+  runtime_before=$active_runtime
+  printf 'WORKER_IMAGE_ALLOWLIST=%s\n' "$old_runtime" >>.env
+  docker compose up -d --no-build --no-deps --wait worker-supervisor </dev/null >>"$LOGS/stack.log" 2>&1 ||
+    fail runtime-rollback "worker-supervisor recreate"
+  supervisor_answers
+  code=$(platform_cap set_active_runtime_image "{\"image\":\"$old_runtime\"}")
+  [ "$code" = 200 ] || fail runtime-rollback "set_active_runtime_image HTTP $code $(cap_error)"
+  step "runtime-rollback start pi $to_pi -> $from_pi, runtime image only: $runtime_before -> $old_runtime"
+  # --keep leaves alice's and bob's entry containers up: which image they run is read off them.
+  accept "runtime-rollback-pi-$from_pi-s1" scripts/accept_s1.sh --keep ||
+    fail runtime-rollback "$TO_TAG's S1 on the pi $from_pi image — see $LOGS/runtime-rollback-pi-$from_pi-s1.log"
+  # S1 put the production services back by recreating them, this one included.
+  supervisor_answers
+  entries=$(sed -n -e 's/^PASS bootstrap-workspace .* alice=\([^ ]*\) .*/nexttime-entry-\1/p' \
+    -e 's/^PASS bootstrap-bob bob=\([^ ]*\) .*/nexttime-entry-\1/p' "$LOGS/runtime-rollback-pi-$from_pi-s1.log")
+  n_entries=0
+  for c in $entries; do
+    ran=$(docker inspect --format '{{.State.Running}} {{index .Config.Labels "ai.nexttime.pi-version"}}' "$c" 2>/dev/null)
+    [ "$ran" = "true $from_pi" ] || fail runtime-rollback "an entry container reports '$ran', not a running pi $from_pi"
+    n_entries=$((n_entries + 1))
+  done
+  [ "$n_entries" -eq 2 ] || fail runtime-rollback "found $n_entries of S1's 2 entry containers"
+  # Forward again: the setting to its previous value, and the idle entry containers stopped so
+  # that their next Turn starts on it.
+  code=$(platform_cap rollback_runtime_image '{}')
+  [ "$code" = 200 ] || fail runtime-rollback "rollback_runtime_image HTTP $code $(cap_error)"
+  read_active_runtime
+  [ "$active_runtime" = "$runtime_before" ] ||
+    fail runtime-rollback "the active image is '$active_runtime' after the way back, was '$runtime_before'"
+  code=$(platform_cap roll_entry_containers '{}')
+  [ "$code" = 200 ] || fail runtime-rollback "roll_entry_containers HTTP $code $(cap_error)"
+  for c in $entries; do
+    [ "$(docker inspect --format '{{.State.Running}}' "$c" 2>/dev/null)" != true ] ||
+      fail runtime-rollback "an entry container still runs pi $from_pi after roll_entry_containers"
+  done
+  step "runtime-rollback ok $n_entries entry containers ran pi $from_pi, then were stopped; active again: $active_runtime"
+fi
 admin_logout() {
   # Revokes the temporary admin's user_sessions row (best effort). What remains is an admin row
   # nobody can log in as: its password existed only in this shell.

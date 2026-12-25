@@ -56,6 +56,33 @@ describe('lib/goal-actions', () => {
     expect(stopped).toEqual(expect.arrayContaining(['resume', 'cancel']));
   });
 
+  it('RS3: an achieved goal: its requester alone marks it as not achieved, and takes the mark back', () => {
+    const achieved = { status: 'completed', outcome: 'achieved' } as const;
+    const done = goalDetail(achieved);
+    expect(ops(done, ALICE)).toEqual(['refute']);
+    expect(ops(done, OWNER)).toEqual([]);
+    expect(ops(done, BOB)).toEqual([]);
+    const refutation = {
+      id: 'ref-1',
+      cause: 'surfaced_later',
+      reason: '第二天又过期了',
+      givenBy: 'p-alice',
+      givenAt: '2026-10-21T00:00:00.000Z',
+      withdrawnBy: null,
+      withdrawnAt: null,
+      withdrawalNote: null,
+    } as const;
+    const marked = goalDetail({ ...achieved, refutation, refutations: [refutation] });
+    expect(goalOperations(marked, ALICE, zh)).toEqual({
+      withdrawRefutation: { disabledReason: null, refutationId: 'ref-1' },
+    });
+    expect(ops(marked, OWNER)).toEqual([]);
+    // Only an achieved goal is marked.
+    expect(ops(goalDetail({ status: 'completed', outcome: 'not_achieved' }), ALICE)).toEqual([]);
+    expect(ops(goalDetail({ status: 'completed', outcome: 'reported' }), ALICE)).toEqual([]);
+    expect(ops(goalDetail({ status: 'cancelled' }), ALICE)).toEqual([]);
+  });
+
   it('a running goal: the requester pauses or cancels it; an owner’s pause on it is a hold', () => {
     const running = goalDetail();
     expect(ops(running, ALICE)).toEqual(['cancel', 'pause']);

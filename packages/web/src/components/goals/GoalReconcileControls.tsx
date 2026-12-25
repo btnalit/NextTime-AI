@@ -101,7 +101,15 @@ function RecordFinding(props: DialogProps & { readonly canReexecute: boolean }) 
     <Confirm
       tier="medium"
       open={props.open}
-      onOpenChange={props.onOpenChange}
+      onOpenChange={(next) => {
+        // It stays mounted while closed: what the person chose to discard must not come back.
+        if (!next) {
+          setVerdict(null);
+          setReexecute(false);
+          note.clear();
+        }
+        props.onOpenChange(next);
+      }}
       anchor={
         <Button
           variant="secondary"
@@ -186,7 +194,10 @@ function Reexecute(props: DialogProps) {
     <Confirm
       tier="medium"
       open={props.open}
-      onOpenChange={props.onOpenChange}
+      onOpenChange={(next) => {
+        if (!next) note.clear();
+        props.onOpenChange(next);
+      }}
       anchor={
         <Button
           variant="secondary"
