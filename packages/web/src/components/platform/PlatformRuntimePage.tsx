@@ -308,10 +308,10 @@ function RuntimeBody({
       id: 'tags',
       header: t('标签', 'Tags'),
       priority: 'primary',
-      cellClassName: 'mono text-small',
+      cellClassName: 'text-small',
       cell: (image) => (
-        <>
-          {image.tags.join(', ') || '—'}
+        <div className="whitespace-normal break-words">
+          <span className="mono">{image.tags.join(', ') || '—'}</span>
           {image.runtimeCompatible === false ? (
             <>
               {' '}
@@ -320,7 +320,23 @@ function RuntimeBody({
               </span>
             </>
           ) : null}
-        </>
+          {image.id === data.activeImageInfo?.id ? (
+            <>
+              {' '}
+              <span className="chip chip-ok" data-testid="runtime-image-active-chip">
+                {t('当前', 'Active')}
+              </span>
+            </>
+          ) : image.runtimeCompatible === false ? (
+            <div className="text-3 text-small" data-testid="runtime-image-incompatible-hint">
+              {t(INCOMPATIBLE_IMAGE_REASON.zh, INCOMPATIBLE_IMAGE_REASON.en)}
+            </div>
+          ) : !image.allowed ? (
+            <div className="text-3 text-small" data-testid="runtime-image-not-allowed-hint">
+              {t('未在 WORKER_IMAGE_ALLOWLIST 中', 'Not in WORKER_IMAGE_ALLOWLIST')}
+            </div>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -353,76 +369,54 @@ function RuntimeBody({
     {
       id: 'created',
       header: t('创建', 'Created'),
-      cellClassName: 'text-small',
+      cellClassName: 'text-small whitespace-nowrap',
       cell: (image) => (
         <time title={formatDateTime(image.createdAt)}>{formatRelative(image.createdAt, t)}</time>
       ),
     },
-    {
-      id: 'actions',
-      header: t('操作', 'Actions'),
-      priority: 'high',
-      hideInCard: true,
-      cell: (image) => {
-        const active = image.id === data.activeImageInfo?.id;
-        const incompatible = image.runtimeCompatible === false;
-        if (active) {
-          return (
-            <span className="chip chip-ok" data-testid="runtime-image-active-chip">
-              {t('当前', 'Active')}
-            </span>
-          );
-        }
-        return (
-          <>
-            <Confirm
-              tier="medium"
-              open={activatingImageId === image.id}
-              onOpenChange={(open) => setActivatingImageId(open ? image.id : null)}
-              anchor={
-                <Button
-                  variant="ghost"
-                  size="s"
-                  onClick={() => setActivatingImageId(image.id)}
-                  disabled={!image.allowed || incompatible}
-                  title={
-                    incompatible
-                      ? t(INCOMPATIBLE_IMAGE_REASON.zh, INCOMPATIBLE_IMAGE_REASON.en)
-                      : image.allowed
-                        ? undefined
-                        : t('未在 WORKER_IMAGE_ALLOWLIST 中 ·', 'Not in WORKER_IMAGE_ALLOWLIST')
-                  }
-                  data-testid="runtime-image-activate"
-                >
-                  {t('设为活动', 'Set active')}
-                </Button>
-              }
-              title={t('设为活动镜像', 'Set active image')}
-              description={t(
-                '已运行的入口容器不会立刻重启——它们在各自下一轮对话开始时按规格漂移自然换成新镜像，进行中的对话不受影响。',
-                'Running entry containers are not restarted now — each picks up the new image only at the start of its own next turn (spec-drift rebuild); an in-flight turn is unaffected.',
-              )}
-              // Shows exactly what will be sent (review follow-up, PR #233) — `activatableRef` may
-              // differ from `tags[0]` for a multi-tag image where only a later tag is allowlisted.
-              target={image.activatableRef ?? image.tags[0] ?? image.id}
-              confirmLabel={t('设为活动', 'Set active')}
-              onConfirm={() => onActivate(image)}
-              testId="runtime-activate-confirm"
-            />
-            {incompatible ? (
-              <div className="text-3 text-small" data-testid="runtime-image-incompatible-hint">
-                {t(INCOMPATIBLE_IMAGE_REASON.zh, INCOMPATIBLE_IMAGE_REASON.en)}
-              </div>
-            ) : !image.allowed ? (
-              <div className="text-3 text-small" data-testid="runtime-image-not-allowed-hint">
-                {t('未在 WORKER_IMAGE_ALLOWLIST 中 ·', 'Not in WORKER_IMAGE_ALLOWLIST')}
-              </div>
-            ) : null}
-          </>
-        );
-      },
-    },
   ];
+
+  // The active image has nothing to do to it; any other can be made active.
+  const imageActions = (image: RuntimeImageWire) => {
+    if (image.id === data.activeImageInfo?.id) return null;
+    const incompatible = image.runtimeCompatible === false;
+    return (
+      <Confirm
+        tier="medium"
+        open={activatingImageId === image.id}
+        onOpenChange={(open) => setActivatingImageId(open ? image.id : null)}
+        anchor={
+          <Button
+            variant="ghost"
+            size="s"
+            onClick={() => setActivatingImageId(image.id)}
+            disabled={!image.allowed || incompatible}
+            title={
+              incompatible
+                ? t(INCOMPATIBLE_IMAGE_REASON.zh, INCOMPATIBLE_IMAGE_REASON.en)
+                : image.allowed
+                  ? undefined
+                  : t('未在 WORKER_IMAGE_ALLOWLIST 中', 'Not in WORKER_IMAGE_ALLOWLIST')
+            }
+            data-testid="runtime-image-activate"
+          >
+            {t('设为活动', 'Set active')}
+          </Button>
+        }
+        title={t('设为活动镜像', 'Set active image')}
+        description={t(
+          '已运行的入口容器不会立刻重启——它们在各自下一轮对话开始时按规格漂移自然换成新镜像，进行中的对话不受影响。',
+          'Running entry containers are not restarted now — each picks up the new image only at the start of its own next turn (spec-drift rebuild); an in-flight turn is unaffected.',
+        )}
+        // Shows exactly what will be sent (review follow-up, PR #233) — `activatableRef` may
+        // differ from `tags[0]` for a multi-tag image where only a later tag is allowlisted.
+        target={image.activatableRef ?? image.tags[0] ?? image.id}
+        confirmLabel={t('设为活动', 'Set active')}
+        onConfirm={() => onActivate(image)}
+        testId="runtime-activate-confirm"
+      />
+    );
+  };
 
   const residentColumns: readonly DataTableColumn<ResidentContainerWire>[] = [
     {
@@ -682,6 +676,8 @@ function RuntimeBody({
         ) : (
           <DataTable
             columns={imageColumns}
+            rowActions={imageActions}
+            frame="none"
             data={data.images}
             getRowId={(image) => image.id}
             ariaLabel="Runtime images"
@@ -789,6 +785,7 @@ function RuntimeBody({
         ) : (
           <DataTable
             columns={residentColumns}
+            frame="none"
             data={data.residentContainers}
             getRowId={(resident) => resident.containerId}
             ariaLabel="Resident containers"

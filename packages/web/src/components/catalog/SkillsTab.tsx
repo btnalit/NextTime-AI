@@ -808,6 +808,7 @@ export function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   return (
     <MasterDetail
       list={list}
+      autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
       detail={
         !showEditor && nothingToPick(skills.state.status, rows.length, itemId)
           ? null

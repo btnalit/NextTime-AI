@@ -33,6 +33,7 @@ import { DrawerSection, DrawerSections } from '../kit/drawer-section.js';
 import { InlineError } from '../kit/inline-error.js';
 import { ModelHealthTag } from '../kit/model-health.js';
 import { PageHeader } from '../kit/page-header.js';
+import { RowMenu } from '../kit/row-menu.js';
 import { DashboardCard } from '../kit/section.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import { Button } from '../ui/Button.js';
@@ -165,6 +166,170 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
       ? (providers.find((row) => row.id === drawer.provider.id) ?? drawer.provider)
       : undefined;
 
+  const providerActions = (provider: LlmProviderWire) => {
+    const locked = meta?.storeWritable === false;
+    // An unset credential does not stop a test: it says what the test will find.
+    const testNote = !provider.enabled
+      ? t('先启用它', 'Enable it first')
+      : provider.credentialPresent
+        ? undefined
+        : provider.apiKeyEnv
+          ? t(
+              `${provider.apiKeyEnv} 未配置，测试会被拒绝`,
+              `${provider.apiKeyEnv} not set, the test will be refused`,
+            )
+          : t(
+              '没有配置任何凭证，测试会被拒绝',
+              'no credential configured, the test will be refused',
+            );
+    const menu = (
+      <RowMenu
+        rowName={provider.displayName}
+        busy={testing === provider.id}
+        testId="provider-actions"
+        items={[
+          {
+            id: 'details',
+            label: t('详情', 'Details'),
+            onSelect: () => setDrawer({ kind: 'detail', provider }),
+            testId: 'provider-open',
+          },
+          {
+            id: 'test',
+            label: t('测试调用', 'Test'),
+            onSelect: () => void runTest(provider),
+            disabled: testing !== null || !provider.enabled,
+            note: testNote,
+            testId: 'provider-test',
+          },
+          {
+            id: 'edit',
+            label: t('编辑', 'Edit'),
+            onSelect: () => setDrawer({ kind: 'edit', provider }),
+            disabled: locked,
+            note: readOnlyTitle,
+            testId: 'provider-edit',
+          },
+          provider.enabled
+            ? {
+                id: 'disable',
+                label: t('停用', 'Disable'),
+                onSelect: () => setConfirm({ kind: 'disable', provider }),
+                disabled: locked,
+                note: readOnlyTitle,
+                testId: 'provider-disable',
+              }
+            : {
+                id: 'enable',
+                label: t('启用', 'Enable'),
+                onSelect: () => setConfirm({ kind: 'enable', provider }),
+                disabled: locked,
+                note: readOnlyTitle,
+                testId: 'provider-enable',
+              },
+          ...(provider.source === 'store'
+            ? [
+                {
+                  id: 'delete',
+                  label: provider.overridesFile
+                    ? t('删除覆盖', 'Drop override')
+                    : t('删除', 'Delete'),
+                  onSelect: () => setConfirm({ kind: 'delete', provider }),
+                  disabled: locked,
+                  note: readOnlyTitle,
+                  danger: true,
+                  testId: 'provider-delete',
+                },
+              ]
+            : []),
+        ]}
+      />
+    );
+    return (
+      <>
+        {provider.enabled ? (
+          <Confirm
+            tier="medium"
+            open={confirm.kind === 'disable' && confirm.provider.id === provider.id}
+            onOpenChange={(open) =>
+              setConfirm(open ? { kind: 'disable', provider } : { kind: 'none' })
+            }
+            anchor={menu}
+            title={t('停用供应商', 'Disable provider')}
+            description={t(
+              '模型代理会立即停止转发它，它的模型从模型目录里消失；用到这些模型的对话会失败，直到重新启用。',
+              'The proxy 404s it at once and it leaves models.json; chats on its models fail until re-enabled.',
+            )}
+            target={provider.displayName}
+            impact={[
+              t(
+                `${provider.models.length} 个模型不再可用`,
+                `${provider.models.length} model(s) become unavailable`,
+              ),
+              provider.source === 'file'
+                ? t(
+                    '在代理存储里建一条覆盖记录，yaml 不改',
+                    'creates an override; the yaml is untouched',
+                  )
+                : t('保留记录，可随时启用', 'the record is kept and can be re-enabled'),
+            ]}
+            confirmLabel={t('停用', 'Disable')}
+            danger
+            onConfirm={() => setEnabled(provider, false)}
+            testId="provider-disable-confirm"
+          />
+        ) : (
+          <Confirm
+            tier="medium"
+            open={confirm.kind === 'enable' && confirm.provider.id === provider.id}
+            onOpenChange={(open) =>
+              setConfirm(open ? { kind: 'enable', provider } : { kind: 'none' })
+            }
+            anchor={menu}
+            title={t('启用供应商', 'Enable provider')}
+            target={provider.displayName}
+            confirmLabel={t('启用', 'Enable')}
+            onConfirm={() => setEnabled(provider, true)}
+            testId="provider-enable-confirm"
+          />
+        )}
+        {provider.source === 'store' ? (
+          <Confirm
+            tier="irreversible"
+            open={confirm.kind === 'delete' && confirm.provider.id === provider.id}
+            onOpenChange={(open) =>
+              setConfirm(open ? { kind: 'delete', provider } : { kind: 'none' })
+            }
+            title={
+              provider.overridesFile
+                ? t('删除覆盖记录', 'Drop override')
+                : t('删除供应商', 'Delete provider')
+            }
+            description={
+              provider.overridesFile
+                ? t(
+                    '恢复为主机 llm-providers.yaml 里的同名条目。',
+                    'The host yaml entry becomes visible again.',
+                  )
+                : t(
+                    '从模型代理里删除这个供应商，它的模型也从模型目录里移除；工作区里对这些模型的勾选会失效。',
+                    'Removes the record from the proxy store and rewrites models.json; workspace selections of its models stop working.',
+                  )
+            }
+            target={provider.id}
+            impact={[
+              t(`${provider.models.length} 个模型`, `${provider.models.length} model(s)`),
+              t('写入平台审计', 'recorded in the platform audit'),
+            ]}
+            confirmLabel={t('删除', 'Delete')}
+            onConfirm={() => remove(provider)}
+            testId="provider-delete-confirm"
+          />
+        ) : null}
+      </>
+    );
+  };
+
   // S8 W1-A4 (audit S3: "1440 下供应商表也溢出" — too many columns to ever fit one screen, even
   // wide). `layout="sticky"`: 供应商/状态/操作 pin left at every width; the rest scrolls
   // horizontally underneath. Defined inline (not a top-level `xColumns(...)` factory like the
@@ -182,6 +347,11 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
           <span data-testid="provider-name">{provider.displayName}</span>
           {provider.displayName !== provider.id ? (
             <div className="mono text-3 text-small">{provider.id}</div>
+          ) : null}
+          {rowError && rowError.id === provider.id ? (
+            <div className="whitespace-normal">
+              <InlineError error={rowError.error} testId="provider-row-error" />
+            </div>
           ) : null}
         </>
       ),
@@ -236,176 +406,6 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
           </span>
         );
       },
-    },
-    {
-      id: 'actions',
-      header: t('操作', 'Actions'),
-      priority: 'high',
-      hideInCard: true,
-      width: 340,
-      cell: (provider) => (
-        <>
-          <div className="row">
-            <Button
-              variant="ghost"
-              size="s"
-              onClick={() => setDrawer({ kind: 'detail', provider })}
-              data-testid="provider-open"
-            >
-              {t('详情', 'Details')}
-            </Button>
-            <Button
-              variant="secondary"
-              size="s"
-              onClick={() => void runTest(provider)}
-              loading={testing === provider.id}
-              disabled={testing !== null || !provider.enabled}
-              title={
-                provider.credentialPresent
-                  ? undefined
-                  : provider.apiKeyEnv
-                    ? t(
-                        `${provider.apiKeyEnv} 未配置 — 测试会被拒绝`,
-                        `${provider.apiKeyEnv} not set, the test will be refused`,
-                      )
-                    : t(
-                        '没有配置任何凭证 — 测试会被拒绝',
-                        'no credential configured, the test will be refused',
-                      )
-              }
-              data-testid="provider-test"
-            >
-              {t('测试调用', 'Test')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="s"
-              onClick={() => setDrawer({ kind: 'edit', provider })}
-              disabled={meta?.storeWritable === false}
-              title={readOnlyTitle}
-              data-testid="provider-edit"
-            >
-              {t('编辑', 'Edit')}
-            </Button>
-            {provider.enabled ? (
-              <Confirm
-                tier="medium"
-                open={confirm.kind === 'disable' && confirm.provider.id === provider.id}
-                onOpenChange={(open) =>
-                  setConfirm(open ? { kind: 'disable', provider } : { kind: 'none' })
-                }
-                anchor={
-                  <Button
-                    variant="ghost"
-                    size="s"
-                    onClick={() => setConfirm({ kind: 'disable', provider })}
-                    disabled={meta?.storeWritable === false}
-                    title={readOnlyTitle}
-                    data-testid="provider-disable"
-                  >
-                    {t('停用', 'Disable')}
-                  </Button>
-                }
-                title={t('停用供应商', 'Disable provider')}
-                description={t(
-                  '模型代理会立即停止转发它，它的模型从模型目录里消失；用到这些模型的对话会失败，直到重新启用。',
-                  'The proxy 404s it at once and it leaves models.json; chats on its models fail until re-enabled.',
-                )}
-                target={provider.displayName}
-                impact={[
-                  t(
-                    `${provider.models.length} 个模型不再可用`,
-                    `${provider.models.length} model(s) become unavailable`,
-                  ),
-                  provider.source === 'file'
-                    ? t(
-                        '在代理存储里建一条覆盖记录，yaml 不改',
-                        'creates an override; the yaml is untouched',
-                      )
-                    : t('保留记录，可随时启用', 'the record is kept and can be re-enabled'),
-                ]}
-                confirmLabel={t('停用', 'Disable')}
-                danger
-                onConfirm={() => setEnabled(provider, false)}
-                testId="provider-disable-confirm"
-              />
-            ) : (
-              <Confirm
-                tier="medium"
-                open={confirm.kind === 'enable' && confirm.provider.id === provider.id}
-                onOpenChange={(open) =>
-                  setConfirm(open ? { kind: 'enable', provider } : { kind: 'none' })
-                }
-                anchor={
-                  <Button
-                    variant="ghost"
-                    size="s"
-                    onClick={() => setConfirm({ kind: 'enable', provider })}
-                    disabled={meta?.storeWritable === false}
-                    title={readOnlyTitle}
-                    data-testid="provider-enable"
-                  >
-                    {t('启用', 'Enable')}
-                  </Button>
-                }
-                title={t('启用供应商', 'Enable provider')}
-                target={provider.displayName}
-                confirmLabel={t('启用', 'Enable')}
-                onConfirm={() => setEnabled(provider, true)}
-                testId="provider-enable-confirm"
-              />
-            )}
-            {provider.source === 'store' ? (
-              <Confirm
-                tier="irreversible"
-                open={confirm.kind === 'delete' && confirm.provider.id === provider.id}
-                onOpenChange={(open) =>
-                  setConfirm(open ? { kind: 'delete', provider } : { kind: 'none' })
-                }
-                anchor={
-                  <Button
-                    variant="ghost"
-                    size="s"
-                    onClick={() => setConfirm({ kind: 'delete', provider })}
-                    disabled={meta?.storeWritable === false}
-                    title={readOnlyTitle}
-                    data-testid="provider-delete"
-                  >
-                    {provider.overridesFile ? t('删除覆盖', 'Drop override') : t('删除', 'Delete')}
-                  </Button>
-                }
-                title={
-                  provider.overridesFile
-                    ? t('删除覆盖记录', 'Drop override')
-                    : t('删除供应商', 'Delete provider')
-                }
-                description={
-                  provider.overridesFile
-                    ? t(
-                        '恢复为主机 llm-providers.yaml 里的同名条目。',
-                        'The host yaml entry becomes visible again.',
-                      )
-                    : t(
-                        '从模型代理里删除这个供应商，它的模型也从模型目录里移除；工作区里对这些模型的勾选会失效。',
-                        'Removes the record from the proxy store and rewrites models.json; workspace selections of its models stop working.',
-                      )
-                }
-                target={provider.id}
-                impact={[
-                  t(`${provider.models.length} 个模型`, `${provider.models.length} model(s)`),
-                  t('写入平台审计', 'recorded in the platform audit'),
-                ]}
-                confirmLabel={t('删除', 'Delete')}
-                onConfirm={() => remove(provider)}
-                testId="provider-delete-confirm"
-              />
-            ) : null}
-          </div>
-          {rowError && rowError.id === provider.id ? (
-            <InlineError error={rowError.error} testId="provider-row-error" />
-          ) : null}
-        </>
-      ),
     },
     {
       id: 'api',
@@ -598,6 +598,7 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
         ) : (
           <DataTable
             columns={providerColumns}
+            rowActions={providerActions}
             data={providers}
             getRowId={(provider) => provider.id}
             ariaLabel="Providers"
@@ -1023,6 +1024,7 @@ function WorkspaceModelMatrix({
           getRowId={(workspace) => workspace.id}
           ariaLabel={t('工作区 × 模型矩阵', 'Workspace × model matrix')}
           layout="sticky"
+          frame="none"
           testId="workspace-model-matrix-table"
           rowTestId={(workspace) => `workspace-model-matrix-row-${workspace.id}`}
         />

@@ -1,6 +1,7 @@
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
+import type { NavigateOptions } from '../../lib/router.js';
 import type { PackTab } from '../../lib/router.js';
 import { PageHeader } from '../kit/page-header.js';
 import { Tabs } from '../kit/tabs.js';
@@ -13,7 +14,7 @@ export interface PacksPageProps {
   readonly onTabChange: (tab: PackTab) => void;
   /** 可安装: a pack's name. 安装历史: an install record's id. */
   readonly itemId?: string;
-  readonly onSelectItem: (itemId: string | null) => void;
+  readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
   /** `session.user?.platformRole === 'admin'` (可安装's link to 平台 · 集成). */
   readonly platformAdmin?: boolean;
 }

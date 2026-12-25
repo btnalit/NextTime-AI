@@ -1,4 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
+import { openRow } from './lib/master-detail.js';
 import { clickNav, navLink, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
@@ -183,12 +184,14 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     // `signInAsAdmin` relies on no longer applies once B exists).
     // Batch 4b: 能力包 is its own nav item; it opens on 可安装.
     await clickNav(page, '能力包');
-    const catalogRow = page.getByTestId('catalog-pack-row-ops-assets');
+    const catalogRow = page
+      .getByRole('list', { name: '能力包', exact: true })
+      .getByRole('button', { name: /^ops-assets/ });
     await expect(catalogRow).toBeVisible({ timeout: 15_000 });
     // S8 W1-A10: the status chip is bilingual (t(zh, en)); default zh-CN renders one language.
     await expect(catalogRow).toContainText('未安装');
 
-    await catalogRow.click();
+    await openRow(catalogRow);
     const packDetail = page.getByTestId('catalog-pack-detail');
     await expect(packDetail).toBeVisible({ timeout: 15_000 });
     await packDetail.getByTestId('catalog-pack-install-trigger').click();
@@ -225,7 +228,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     // --- S11 P1-B: the install left an install record; roll it back from 安装历史 ----------
     // Same client-side navigation as above: the govern sidebar stays while workspace B is in scope.
     await clickNav(page, '能力包');
-    await page.getByTestId('catalog-pack-row-ops-assets').click();
+    await openRow(catalogRow);
     const provenanceLink = page.getByTestId('catalog-pack-provenance-link-ops-assets');
     await expect(provenanceLink).toBeVisible({ timeout: 15_000 });
     await provenanceLink.click();
@@ -248,7 +251,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     await expect(page.getByTestId('catalog-change-rolled-back')).toBeVisible();
 
     await page.getByRole('tab', { name: '可安装' }).click();
-    await expect(page.getByTestId('catalog-pack-row-ops-assets')).toContainText('未安装', {
+    await expect(catalogRow).toContainText('未安装', {
       timeout: 15_000,
     });
   });
