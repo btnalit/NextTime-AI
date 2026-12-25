@@ -59,9 +59,11 @@
           ]
         },
         "staging": {
-          "covered": [{ "file": "scripts/lib/accept-s2-goals.sh", "has": "S15" }],
+          "covered": [
+            { "file": "scripts/lib/accept-s2-goals.sh", "has": "S15" },
+            { "file": "scripts/lib/accept-s2-goals.sh", "has": "S16" }
+          ],
           "gaps": [
-            { "what": "交付物声明：目标页顶部显示计划写明的交付物", "task": "goal-deliverable", "gate": true },
             { "what": "被反证的目标不再是正面先例", "task": "RS3", "gate": true },
             { "what": "开工前已为真的目标暂停等决定", "task": "RS2", "gate": true },
             { "what": "审批步的目标场景（S16 起）", "task": "GO19a-1", "gate": true }
