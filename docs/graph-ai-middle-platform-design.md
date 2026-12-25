@@ -657,9 +657,9 @@ flowchart TB
 - 放不下时先截短（遗留 1207）：压缩是把旧内容作为一次请求发给当前模型，这次请求也不能超过它的上下文。对话换到上下文短得多的模型，或者 `models.json` 里的长度比真实的大时会超过，pi 不管这件事，之后每一轮都答不出来。所以扩展在压缩前检查（`compaction-fit.ts`）：放得下的一字不改；放不下的先去掉长消息的中间，再略去最早的几条（第一条说明对话在谈什么，前面没有摘要时留着），并在内容里写明略去了多少。请求仍被模型以超长拒绝时，下一次按上一次的六成截。会话文件里的原文不动。
 - 压缩后原样保留哪些也由扩展定（同一个文件的 `keepRecent`）。pi 按四个字符一个 token 数，中文实际是它的约四倍：要么留得太多、窗口放不下，要么认为没有旧内容可压缩，对话就停在超长上。所以镜像里的设置让 pi 只留最后一条（`keepRecentTokens: 1`），扩展再按供应商的实际计数往回加：模型还没回答的部分（本人的消息，或工具调用连同结果）只要窗口放得下就整段保留，因为摘要里只有它的一部分；更早的内容加上它，不超过压缩线的三分之一和整段对话的一半，按 pi 的数法也不超过 20,000 token，否则压完离线太近，很快又要压一次。挑选在 `session-context.ts` 去掉实时状态之前，截短在它之后，所以进摘要的内容都经过那一步。
 
-**`interactive` 不在内（遗留 1194）**：它的会话文件在本人机器上，状态不写进去，仍由 `context` 钩子每次拼进请求（一次运行内快照加更新，换一轮时重新放置，缓存断点留在历史上），状态变化时前缀照旧会断。
+**`interactive` 同一套规则，换个地方存（遗留 1194）**：它的会话文件在本人的机器上，离开工作区以后平台够不着，所以状态不写进去，只存在 pi 进程的内存里：每一条记住自己跟在哪条消息后面，以后每次请求都放回原处，所以前缀同样只往后加。进程没了它们就没了：重启 pi 后接着原来的会话、或切到另一个会话时，状态重写一份整份，重启之前的推理内容去掉，前缀断一次。凭据被拒绝不算读不到：按可见范围变了处理，之前的状态和推理内容都不再发。用 `/tree` 离开一个分支并生成摘要时，摘要的输入不带推理内容。会话文件里只多一条 `nexttime-reasoning-cut` 标记，不含状态。
 
-实现见 `packages/platform-extension/src/modes/session-context.ts` 与 `reasoning-cut.ts`（`interactive`：`live-context.ts` 与 `prompt-cache.ts`）。`append-only.sdk.test.ts` 用真实 pi 在 llm-proxy 支持的三种接口上逐处比对相邻两次请求，假上游会核对历史；pi 漂移检测也跑它。预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
+实现见 `packages/platform-extension/src/modes/session-context.ts` 与 `reasoning-cut.ts`（`interactive`：`live-context.ts`）。`append-only.sdk.test.ts` 用真实 pi 在 llm-proxy 支持的三种接口上逐处比对相邻两次请求，假上游会核对历史；pi 漂移检测也跑它。预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
 
 ### 7.5 Gatekeeper：通用传输种类 + 接口清单
 

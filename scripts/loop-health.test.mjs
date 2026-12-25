@@ -20,7 +20,6 @@ import {
   legacyCounts,
   legacyFlow,
   outsidePulls,
-  ownerSeatsWaiting,
   parkedAges,
   recordBatches,
   redWorkflows,
@@ -31,6 +30,7 @@ import {
   repeatedTopics,
   reviewNoteTopics,
   saveActs,
+  seatsMissing,
   softJobRun,
   softJobsFailed,
   stageProgress,
@@ -434,56 +434,33 @@ test('archivableNotes: released acceptance notes and prompts for an older tag', 
   assert.deepEqual(archivableNotes(names, () => false, undefined), []);
 });
 
-test('ownerSeatsWaiting: a console-lane PR waits for every owner-held seat without an owner pass on this head', () => {
+test('seatsMissing: every seat without an owner pass that covers the merged head', () => {
   const head = 'abcdef1234567890';
   const v = (seat, association, at = head.slice(0, 8), verdict = 'pass') => ({
     body: `<!-- review-verdict seat=${seat} head=${at} verdict=${verdict} -->`,
     association,
   });
-  const base = { seats: ['credentials', 'host-ci', 'ux'], delegable: ['ux'], covers: (at) => head.startsWith(at) };
-  // Its own lines pass ux only; credentials and host-ci wait for the owner.
-  assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('ux', 'COLLABORATOR'), v('credentials', 'COLLABORATOR')] }), ['credentials', 'host-ci']);
-  // An owner pass on this head clears a seat; one on an older head or a block does not.
-  assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('credentials', 'OWNER'), v('host-ci', 'OWNER', '1111111')] }), ['host-ci']);
-  assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('credentials', 'OWNER', undefined, 'block'), v('host-ci', 'OWNER')] }), ['credentials']);
+  const missing = (...comments) => seatsMissing({ seats: ['credentials', 'ux'], comments, covers: (at) => head.startsWith(at) });
+  assert.deepEqual(missing(v('credentials', 'OWNER'), v('ux', 'OWNER')), []);
+  assert.deepEqual(missing(v('credentials', 'OWNER'), v('ux', 'COLLABORATOR')), ['ux']);
+  assert.deepEqual(missing(v('credentials', 'OWNER', '1111111'), v('ux', 'OWNER')), ['credentials']);
+  assert.deepEqual(missing(v('credentials', 'OWNER', undefined, 'block'), v('ux', 'OWNER')), ['credentials']);
+  assert.deepEqual(missing(), ['credentials', 'ux']);
 });
 
-test('assess: a console-lane PR waiting for owner-held seats is the coordinator\'s to route', () => {
-  const laneWaits = [{ number: 9, title: 'feat(web): x', head: 'abcdef1234567890', seats: ['credentials', 'host-ci'] }];
-  const f = find(assess(quiet({ laneWaits })), 'lane-seat:9');
-  assert.equal(f.level, 'act');
-  assert.match(f.message, /控制台车道的 #9 已转 ready，等主线车道的席位：credentials、host-ci（head abcdef12）/);
-  assert.equal(find(assess(quiet()), 'lane-seat:9'), undefined);
-  assert.equal(find(assess(quiet({ laneWaitsUnread: true })), 'lane-seats').level, 'no-sample');
-});
-
-test('assess: while the console lane is paused its open PRs are one watch line, not one dispatch each', () => {
-  const lanePaused = { since: '2026-12-04', pulls: [{ number: 1659, draft: false }, { number: 1661, draft: true }, { number: 1660, draft: false }] };
-  const f = find(assess(quiet({ lanePaused })), 'lane-paused');
-  assert.equal(f.level, 'watch');
-  assert.match(f.message, /控制台车道暂停（自 2026-12-04），协作者账户还开着 3 个 PR，由主线车道接手：ready #1659 #1660；draft #1661/);
-  assert.match(f.action, /自己找席位/);
-  const onlyDrafts = find(assess(quiet({ lanePaused: { since: '2026-12-04', pulls: [{ number: 1661, draft: true }] } })), 'lane-paused');
-  assert.match(onlyDrafts.message, /ready 无；draft #1661/);
-  const empty = find(assess(quiet({ lanePaused: { since: '2026-12-04', pulls: [] } })), 'lane-paused');
-  assert.equal(empty.level, 'ok');
-  assert.match(empty.message, /协作者账户没有开着的 PR/);
-  assert.equal(find(assess(quiet()), 'lane-paused'), undefined);
-});
-
-test('assess: a console-lane PR merged without an owner-held seat is found afterwards', () => {
-  const laneMerged = { days: 7, audited: 2, missing: [{ number: 11, title: 'feat(web): y', head: '1234567890abcdef', seats: ['credentials'] }] };
-  const f = find(assess(quiet({ laneMerged })), 'lane-merged:11');
-  assert.equal(f.level, 'act');
-  assert.match(f.message, /控制台车道合入的 #11 缺主线车道席位的裁定：credentials（合入的 head 12345678）/);
-  const clean = find(assess(quiet({ laneMerged: { days: 7, audited: 3, missing: [] } })), 'lane-merged');
+test('assess: an outside pull request merged without a seat is found afterwards', () => {
+  const merged = (missing, audited = 3) => ({ outsideMerged: { days: 7, audited, missing } });
+  const found = assess(quiet(merged([{ number: 11, title: 'feat(web): y', head: '1234567890abcdef', seats: ['credentials', 'ux'] }])));
+  assert.equal(find(found, 'outside-merged'), undefined); // no line that all is well beside it
+  const f = find(found, 'outside-merged:11');
+  assert.deepEqual([f.level, f.owner], ['act', '协调线程']);
+  assert.match(f.message, /非维护者账户的 #11 合入时缺席位的裁定：credentials、ux（合入的 head 12345678）/);
+  const clean = find(assess(quiet(merged([]))), 'outside-merged');
   assert.equal(clean.level, 'ok');
-  assert.match(clean.message, /近 7 天控制台车道合入 3 个 PR，都有主线车道席位的裁定/);
-  const none = find(assess(quiet({ laneMerged: { days: 7, audited: 0, missing: [] } })), 'lane-merged');
-  assert.equal(none.level, 'ok');
-  assert.match(none.message, /近 7 天控制台车道没有合入的 PR/);
-  assert.equal(find(assess(quiet()), 'lane-merged'), undefined);
-  assert.equal(find(assess(quiet({ laneMergedUnread: true })), 'lane-merged').level, 'no-sample');
+  assert.match(clean.message, /近 7 天合入 3 个非维护者账户的 PR，都有席位的裁定/);
+  assert.match(find(assess(quiet(merged([], 0))), 'outside-merged').message, /近 7 天没有合入非维护者账户的 PR/);
+  assert.equal(find(assess(quiet()), 'outside-merged'), undefined);
+  assert.equal(find(assess(quiet({ outsideMergedUnread: true })), 'outside-merged').level, 'no-sample');
 });
 
 const open = (number, over = {}) => ({
@@ -566,23 +543,18 @@ test('outsidePulls: other accounts’ open pull requests past the hours; the own
   ]);
 });
 
-test('hasCountedVerdict: what pr-gate would count; a collaborator’s line only for a delegable seat', () => {
+test('hasCountedVerdict: a verdict line the owner wrote, for any seat', () => {
   const line = (seat) => `<!-- review-verdict seat=${seat} head=abcdef12 verdict=block -->`;
-  assert.equal(hasCountedVerdict([{ body: line('docs'), association: 'OWNER' }], ['ux']), true);
-  assert.equal(hasCountedVerdict([{ body: line('ux'), association: 'COLLABORATOR' }], ['ux']), true);
-  assert.equal(hasCountedVerdict([{ body: line('docs'), association: 'COLLABORATOR' }], ['ux']), false);
-  assert.equal(hasCountedVerdict([{ body: '看过了', association: 'OWNER' }], ['ux']), false);
+  assert.equal(hasCountedVerdict([{ body: line('docs'), association: 'OWNER' }]), true);
+  assert.equal(hasCountedVerdict([{ body: line('ux'), association: 'COLLABORATOR' }]), false);
+  assert.equal(hasCountedVerdict([{ body: '看过了', association: 'OWNER' }]), false);
 });
 
-test('assess: an outside pull request with no verdict is the coordinator’s, whatever the lane’s state', () => {
+test('assess: an outside pull request with no verdict is the coordinator’s', () => {
   const outside = [{ number: 1841, association: 'COLLABORATOR', hours: 30 }];
-  const lanePaused = { since: '2026-12-04', pulls: [{ number: 1841, draft: true }] };
-  const f = find(assess(quiet({ outsidePulls: outside, lanePaused })), 'outside:1841');
+  const f = find(assess(quiet({ outsidePulls: outside })), 'outside:1841');
   assert.equal(f.level, 'act');
   assert.match(f.message, /非维护者账户（COLLABORATOR）的 #1841 开了 30 小时，还没有任何评审裁定/);
-  // Already listed as waiting for seats: not listed twice.
-  const laneWaits = [{ number: 1841, title: 't', head: 'abcdef1234567890', seats: ['kernel'] }];
-  assert.equal(find(assess(quiet({ outsidePulls: outside, laneWaits })), 'outside:1841'), undefined);
   assert.equal(find(assess(quiet({ outsidePulls: [] })), 'outside').level, 'ok');
   assert.equal(find(assess(quiet({ outsidePullsUnread: true })), 'outside').level, 'no-sample');
 });
