@@ -70,10 +70,12 @@
           ]
         },
         "real": {
-          "covered": [{ "file": "scripts/accept_s2.sh", "has": "real_goal_run" }],
+          "covered": [
+            { "file": "scripts/accept_s2.sh", "has": "real_goal_run" },
+            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_journey_run" }
+          ],
           "gaps": [
-            { "what": "只到提出，随后被脚本拒掉：没有整条链，没有拿标准答案核对", "task": "chain-real", "gate": true },
-            { "what": "评审校准：报告故意漏一项，评审必须扣分或给不出结论", "task": "遗留 1182", "gate": true }
+            { "what": "评审校准：报告故意漏一项，评审必须判不过或给不出结论。第二轮（staging 51799281695）扣了分，但 42/52 仍过 80% 的线；过线改成 90%，还没重跑", "task": "chain-real", "gate": true }
           ]
         },
         "host": { "manual": "RS1：维护者提真实目标，人工抽查报告" }
@@ -96,8 +98,7 @@
             { "file": "deploy/accept-s2/journeys/patrol.txt" },
             { "file": "deploy/accept-s2/journeys/images.txt" },
             { "file": "deploy/accept-s2/journeys/logs.txt" }
-          ],
-          "gaps": [{ "what": "三条旅程整条链在真实模型上还没有整轮通过：第一轮巡检通过，盘点是脚本误判，日志审查停在凭证检查；门槛见 host-accept-real-model.md §10", "task": "chain-real", "gate": true }]
+          ]
         },
         "host": { "manual": "RS1 首批：维护者发提示词，人工抽查" }
       }
@@ -114,8 +115,7 @@
         },
         "staging": { "covered": [{ "file": "scripts/lib/accept-s2-triggers.sh", "has": "trigger_scenario_step" }] },
         "real": {
-          "covered": [{ "file": "deploy/accept-s2/journeys/watch.txt" }],
-          "gaps": [{ "what": "真实模型下「提议、确认、到点、跑完」整条链：场景写好了，还没跑过一轮", "task": "trigger-real", "gate": true }]
+          "covered": [{ "file": "deploy/accept-s2/journeys/watch.txt" }]
         },
         "host": { "gaps": [{ "what": "主机上还没用过", "accepted": "第二轮开定时监控这条旅程时再上主机（计划 2026-12-23 第 6.4 节）" }] }
       }
