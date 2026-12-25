@@ -542,6 +542,15 @@ runtime_label() { docker image inspect --format "{{index .Config.Labels \"ai.nex
 # $1 capability, $2 JSON body: the console session, without the llm-admin token of the calls above.
 platform_cap() { ADMIN_AUTH=; printf '%s' "$2" | console_call POST "/api/cap/$1" -; }
 cap_error() { sed -n 's/.*"code":"\([^"]*\)".*/\1/p' "$ADMIN_DIR/out"; }
+# worker-supervisor has no healthcheck, so `up --wait` returns before it listens (76 ms before, once).
+supervisor_answers() {
+  tries=0
+  until docker compose exec -T worker-supervisor node -e "fetch('http://127.0.0.1:8081/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" </dev/null >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || fail runtime-rollback "worker-supervisor did not answer /healthz after its recreate"
+    sleep 1
+  done
+}
 # Sets $active_runtime to "<image> (<where the choice comes from>)".
 read_active_runtime() {
   code=$(platform_cap runtime_inventory '{}')
@@ -566,12 +575,15 @@ else
   printf 'WORKER_IMAGE_ALLOWLIST=%s\n' "$old_runtime" >>.env
   docker compose up -d --no-build --no-deps --wait worker-supervisor </dev/null >>"$LOGS/stack.log" 2>&1 ||
     fail runtime-rollback "worker-supervisor recreate"
+  supervisor_answers
   code=$(platform_cap set_active_runtime_image "{\"image\":\"$old_runtime\"}")
   [ "$code" = 200 ] || fail runtime-rollback "set_active_runtime_image HTTP $code $(cap_error)"
   step "runtime-rollback start pi $to_pi -> $from_pi, runtime image only: $runtime_before -> $old_runtime"
   # --keep leaves alice's and bob's entry containers up: which image they run is read off them.
   accept "runtime-rollback-pi-$from_pi-s1" scripts/accept_s1.sh --keep ||
     fail runtime-rollback "$TO_TAG's S1 on the pi $from_pi image — see $LOGS/runtime-rollback-pi-$from_pi-s1.log"
+  # S1 put the production services back by recreating them, this one included.
+  supervisor_answers
   entries=$(sed -n -e 's/^PASS bootstrap-workspace .* alice=\([^ ]*\) .*/nexttime-entry-\1/p' \
     -e 's/^PASS bootstrap-bob bob=\([^ ]*\) .*/nexttime-entry-\1/p' "$LOGS/runtime-rollback-pi-$from_pi-s1.log")
   n_entries=0
