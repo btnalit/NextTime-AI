@@ -91,6 +91,18 @@ const SAMPLES: readonly NotificationWire[] = [
     subject: { type: 'task', id: 'task-2' },
     data: { reason: 'no_progress', requester: true },
   },
+  {
+    ...base,
+    kind: 'step_approval_pending',
+    subject: { type: 'step_approval', id: 'cp-1' },
+    data: {},
+  },
+  {
+    ...base,
+    kind: 'step_approval_decided',
+    subject: { type: 'step_approval', id: 'cp-2' },
+    data: { status: 'rejected' },
+  },
 ].map((sample) => NotificationWireSchema.parse(sample));
 
 function sample<K extends NotificationWire['kind']>(
@@ -248,6 +260,7 @@ describe('notificationKindsAbout: what each filter of the notifications page ask
       '任务',
       '目标',
       '动作请求',
+      '检查点',
       '定时任务',
       '工作区',
     ]);
@@ -255,6 +268,7 @@ describe('notificationKindsAbout: what each filter of the notifications page ask
       'Tasks',
       'Goals',
       'Action requests',
+      'Checkpoints',
       'Scheduled tasks',
       'Workspace',
     ]);

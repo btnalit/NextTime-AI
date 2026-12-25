@@ -134,6 +134,9 @@ const HUMAN_ONLY_NAMES = [
   'approve_step_trial',
   'refute_goal',
   'withdraw_goal_refutation',
+  'list_step_approvals',
+  'get_step_approval',
+  'decide_step_approval',
 ];
 
 describe('CAPABILITY_REGISTRY', () => {

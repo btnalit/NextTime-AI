@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type Capability,
+  type GoalPlan,
   type Operation,
   type Role,
   type WorkerSpec,
@@ -578,7 +579,15 @@ async function goalRun(
     confirm = false,
     pause = false,
     pausedBy,
-  }: { requester?: string; confirm?: boolean; pause?: boolean; pausedBy?: ResolvedCaller } = {},
+    steps,
+  }: {
+    requester?: string;
+    confirm?: boolean;
+    pause?: boolean;
+    pausedBy?: ResolvedCaller;
+    /** Instead of its one Worker step. */
+    steps?: GoalPlan['steps'];
+  } = {},
 ): Promise<string> {
   const { workspaceId } = ctx.seed;
   GOAL_WORKSPACES.add(workspaceId);
@@ -589,7 +598,7 @@ async function goalRun(
       proposedBy: requester,
       statement: 'Restart web-1 and say when it answers again.',
       plan: {
-        steps: [
+        steps: steps ?? [
           { key: 'a', worker: { definitionId: worker.id, version: 1 }, input: { step: 'a' } },
         ],
       },
@@ -686,6 +695,23 @@ async function verifyingGoalRun(ctx: RecipeContext): Promise<string> {
   const status = await goalRunStatus(ctx, goalRunId);
   if (status !== 'verifying') throw new Error(`the run is ${status}, not verifying`);
   return goalRunId;
+}
+
+/** What a run of the owner's, one approval step long, waits on (decide_step_approval). */
+async function waitingCheckpoint(ctx: RecipeContext): Promise<string> {
+  const goalRunId = await goalRun(ctx, {
+    confirm: true,
+    steps: [
+      { key: 'go', kind: 'approval', prompt: 'Restart it now?', approver: { kind: 'requester' } },
+    ],
+  });
+  await advanceOnce(ctx, goalRunId);
+  const asked = await ctx.pool.query<{ id: string }>(
+    'select id from step_approvals where workspace_id = $1 and goal_run_id = $2',
+    [ctx.seed.workspaceId, goalRunId],
+  );
+  if (!asked.rows[0]) throw new Error('the advance asked nothing');
+  return asked.rows[0].id;
 }
 
 /** Legacy 682: a run its requester confirmed, which the advance then completed — `achieved` on
@@ -2218,6 +2244,26 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
         return { goalRunId, refutationId: refuted.refutation.id, note: 'monitoring lagged' };
       },
       entity: (result) => (result as { refutation?: { id?: string } }).refutation?.id,
+    },
+  },
+  decide_step_approval: {
+    // The same person's same answer again finds it given (`changed: false`): no second Decision.
+    'a checkpoint of their own goal, passed': {
+      first: expect.objectContaining({ changed: true }),
+      second: expect.objectContaining({ changed: false }),
+      setUp: async (ctx) => {
+        const stepApprovalId = await waitingCheckpoint(ctx);
+        const card = (await dispatchCapability(
+          { pool: ctx.pool },
+          ctx.caller,
+          'get_step_approval',
+          {
+            stepApprovalId,
+          },
+        )) as { cardDigest: string };
+        return { stepApprovalId, decision: 'approve', cardDigest: card.cardDigest };
+      },
+      entity: (result) => (result as { stepApproval?: { id?: string } }).stepApproval?.id,
     },
   },
   decide_plan_revision: {
@@ -3815,6 +3861,7 @@ const RECIPES_ONLY: ReadonlySet<string> = new Set([
   'reconcile_goal_action',
   'refute_goal',
   'withdraw_goal_refutation',
+  'decide_step_approval',
   'propose_goal',
   // C-006 TR2: a Trigger needs a published Procedure and the platform switch on.
   'create_trigger',

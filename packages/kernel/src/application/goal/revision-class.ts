@@ -18,6 +18,7 @@ import {
   resolveStepAuthority,
 } from '../task/index.js';
 import { getWorkerDefinition } from '../worker/index.js';
+import { approvalStepChanges } from './approval-step-changes.js';
 import { stepActionEffect } from './disposition.js';
 import { planAuthorityHints } from './precheck.js';
 import { listStepRuns } from './reads.js';
@@ -61,10 +62,12 @@ import type { GoalRunRow } from './types.js';
  *   - `deliverable_changed` (A3): the plan's `deliverable` names another step or field, or is new —
  *     what the goal hands its requester is theirs to change (a report that leaves one out is asked
  *     for it, `planner.ts`). Named with the step it is now of.
- * GO19: a revision that takes out or replaces an approval step of the plan in force is major too
- * (`approval_step_changed`: who has to say yes is the requester's to change), and one that does so
- * to an operation step is an `execution_step`. This version writes neither kind, so a planner's
- * revision of a goal a later version made can only take them out, and never does so on its own.
+ *   - `approval_step_changed` (GO19a): it adds, changes or takes out an approval step, or a step that
+ *     waited for one no longer does (`approval-step-changes.ts`) — who has to say yes, and before
+ *     what, is the requester's to change.
+ * GO19: a revision that takes out or replaces an operation step of the plan in force is an
+ * `execution_step`. This version writes none, so a planner's revision of a goal a later version made
+ * can only take one out, and never does so on its own.
  * Otherwise `minor`: a different Worker, input, order or retry limit for work that only reads,
  * thinks and reports, on checks that still hold — or different files read (`filesFrom`, S11 GO14
  * F4: they only ever come from steps of the same goal run that have ended, so reading them widens
@@ -184,7 +187,6 @@ export function classifyPlannerRevision(
     const proposed = proposedByKey.get(step.key);
     const touched = proposed === undefined || changed.has(step.key);
     if (!touched) continue;
-    if (step.kind === 'approval') add('approval_step_changed', step.key);
     if (step.kind === 'operation') add('execution_step', step.key);
     if (running.get(step.key)?.liveWork === true) add('stops_live_work', step.key);
     if (ended(step.key)) continue;
@@ -193,8 +195,13 @@ export function classifyPlannerRevision(
     }
   }
 
+  for (const keys of Object.values(approvalStepChanges(base, candidate, ended))) {
+    for (const key of keys) add('approval_step_changed', key);
+  }
+
   for (const step of candidate.steps) {
-    if (!changed.has(step.key)) continue;
+    // An approval step can do nothing: what matters of it is above.
+    if (!changed.has(step.key) || step.kind === 'approval') continue;
     if (isWorkerPlanStep(step) && (step.nested === true || (step.reconcile ?? []).length > 0)) {
       add('execution_step', step.key);
     }

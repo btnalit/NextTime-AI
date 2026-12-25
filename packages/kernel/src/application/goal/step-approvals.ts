@@ -11,21 +11,24 @@ import type { PoolClient } from 'pg';
 import { computeActionRequestHolders } from '../../governance/approval/index.js';
 import { GATEKEEPER_GRANT_CAPABILITY } from '../../governance/capability/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { enqueue } from '../../substrate/outbox/index.js';
 import type { GoalRunRow, StepRunRow } from './types.js';
 
 /**
  * application/goal/step-approvals (GO19a-1, docs/procedure-steps-in-goals-design-2026-12-22.md §7.3,
  * §7.4, §8.3): the StepApproval an approval step — a checkpoint — waits on. One per attempt of the
  * step: what is asked, whom, until when. The advancer makes it as the step starts
- * ({@link openStepApproval}) and expires it ({@link expireStepApproval}); a person decides it; a step
- * that a revision or a cancel ends first withdraws it ({@link withdrawStepApproval}, `moves.ts`). The
- * step moves with it in the same transaction, and the database holds the two together (goal/0028).
+ * ({@link openStepApproval}) and expires it ({@link expireStepApproval}); a person decides it
+ * ({@link recordStepApprovalAnswer}, `step-approval-decisions.ts`); a step that a revision or a cancel
+ * ends first withdraws it ({@link withdrawStepApproval}, `moves.ts`). The step moves with it in the
+ * same transaction, and the database holds the two together (goal/0028).
  *
  * It is a checkpoint of the plan, not a control: it approves no action (I-G14) — nothing here reads
  * or writes an ActionRequest — and is no evidence of the goal's outcome (I-G16).
  *
  * Every write is the caller's under the GoalRun's and the StepRun's locks, and leaves an audit
- * record `step_approval.<what>`. The prompt and the reason stay out of it: the row has them.
+ * record `step_approval.<what>` and a `StepApprovalUpdated` event. The prompt and the reason stay out
+ * of both: the row has them.
  */
 
 export interface StepApprovalRow {
@@ -48,12 +51,12 @@ export interface StepApprovalRow {
   readonly settledAt: Date | null;
 }
 
-const COLUMNS =
+export const STEP_APPROVAL_ROW_COLUMNS =
   'workspace_id, id, goal_run_id, step_run_id, step_attempt, status, prompt, approver_kind, ' +
   'gatekeeper_id, requester_may_decide, requester_id, created_at, expires_at, decided_by, ' +
   'decision_id, reject_reason, settled_at';
 
-interface StepApprovalDbRow {
+export interface StepApprovalDbRow {
   workspace_id: string;
   id: string;
   goal_run_id: string;
@@ -73,7 +76,7 @@ interface StepApprovalDbRow {
   settled_at: Date | null;
 }
 
-function toRow(row: StepApprovalDbRow): StepApprovalRow {
+export function mapStepApprovalRow(row: StepApprovalDbRow): StepApprovalRow {
   return {
     workspaceId: row.workspace_id,
     id: row.id,
@@ -141,12 +144,26 @@ export async function readStepApproval(
   attempt: number,
 ): Promise<StepApprovalRow | null> {
   const result = await client.query<StepApprovalDbRow>(
-    `select ${COLUMNS} from step_approvals
+    `select ${STEP_APPROVAL_ROW_COLUMNS} from step_approvals
       where workspace_id = $1 and step_run_id = $2 and step_attempt = $3`,
     [workspaceId, stepRunId, attempt],
   );
   const row = result.rows[0];
-  return row ? toRow(row) : null;
+  return row ? mapStepApprovalRow(row) : null;
+}
+
+/** The request `id`, as the caller's row-level security lets them read it (goal/0028), or `null`. */
+export async function getStepApproval(
+  client: PoolClient,
+  workspaceId: string,
+  id: string,
+): Promise<StepApprovalRow | null> {
+  const result = await client.query<StepApprovalDbRow>(
+    `select ${STEP_APPROVAL_ROW_COLUMNS} from step_approvals where workspace_id = $1 and id = $2`,
+    [workspaceId, id],
+  );
+  const row = result.rows[0];
+  return row ? mapStepApprovalRow(row) : null;
 }
 
 /** Asks what the plan entry `entry` of `step` asks, for the attempt `step` has just started. Its
@@ -164,7 +181,7 @@ export async function openStepApproval(
        requester_may_decide, requester_id, created_at, expires_at)
      select $1, $2, $3, $4, $5, $6, $7, $8, $9, clock.at, clock.at + make_interval(secs => $10)
        from (select date_trunc('milliseconds', clock_timestamp()) as at) clock
-     returning ${COLUMNS}`,
+     returning ${STEP_APPROVAL_ROW_COLUMNS}`,
     [
       goal.workspaceId,
       goal.id,
@@ -180,7 +197,7 @@ export async function openStepApproval(
   );
   const row = result.rows[0];
   if (!row) throw new Error('openStepApproval: INSERT ... RETURNING produced no row');
-  const approval = toRow(row);
+  const approval = mapStepApprovalRow(row);
   await recordStepApproval(client, approval, 'create', goal.onBehalfOf, {
     by: 'advancer',
     stepKey: step.stepKey,
@@ -211,6 +228,49 @@ export async function withdrawStepApproval(
   if (approval?.status !== 'pending') return null;
   await settleUndecided(client, approval, 'withdraw', actor.principalId, { by: actor.by, reason });
   return approval.id;
+}
+
+/** `decidedBy` answers `approval` on the word of the Decision `decisionId`, having read the card
+ *  `cardDigest` is of. The step moves with it (the caller's move). */
+export async function recordStepApprovalAnswer(
+  client: PoolClient,
+  approval: StepApprovalRow,
+  answer: {
+    readonly event: Extract<StepApprovalEvent, 'approve' | 'reject'>;
+    readonly decidedBy: string;
+    readonly decisionId: string;
+    readonly cardDigest: string;
+    /** Given exactly to reject. */
+    readonly rejectReason: string | null;
+  },
+): Promise<StepApprovalRow> {
+  const to = transition(STEP_APPROVAL_TRANSITIONS, approval.status, answer.event);
+  const result = await client.query<StepApprovalDbRow>(
+    `update step_approvals
+        set status = $3, settled_at = clock_timestamp(), decided_by = $5, decision_id = $6,
+            card_digest = $7, reject_reason = $8
+      where workspace_id = $1 and id = $2 and status = $4
+      returning ${STEP_APPROVAL_ROW_COLUMNS}`,
+    [
+      approval.workspaceId,
+      approval.id,
+      to,
+      approval.status,
+      answer.decidedBy,
+      answer.decisionId,
+      answer.cardDigest,
+      answer.rejectReason,
+    ],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error(`step approval ${approval.id} is no longer ${approval.status}`);
+  const settled = mapStepApprovalRow(row);
+  await recordStepApproval(client, settled, answer.event, answer.decidedBy, {
+    by: 'person',
+    decisionId: answer.decisionId,
+    cardDigest: answer.cardDigest,
+  });
+  return settled;
 }
 
 async function settleUndecided(
@@ -252,5 +312,13 @@ async function recordStepApproval(
       attempt: approval.stepAttempt,
       ...extra,
     },
+  });
+  await enqueue(client, {
+    type: 'StepApprovalUpdated',
+    workspaceId: approval.workspaceId,
+    goalRunId: approval.goalRunId,
+    stepRunId: approval.stepRunId,
+    stepApprovalId: approval.id,
+    status: approval.status,
   });
 }

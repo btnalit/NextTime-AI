@@ -1071,6 +1071,28 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       'The goal’s requester accepts or rejects a revision the goal planner proposed for the paused goal, and may resume it on accepting. Only the requester decides.',
   },
+  list_step_approvals: {
+    zh: '查看检查点',
+    en: 'List checkpoints',
+    zhHint: '列出等你决定的检查点、你的目标里的检查点，或者你决定过的检查点。',
+    enHint:
+      'Lists the checkpoints waiting for your decision, those of your own goals, or those you decided.',
+  },
+  get_step_approval: {
+    zh: '查看检查点详情',
+    en: 'View checkpoint',
+    zhHint: '看一个检查点问什么、谁写的、属于谁的目标、问谁、等到什么时候，以及上一次的结果。',
+    enHint:
+      'Shows what one checkpoint asks, who wrote it, whose goal it is, whom it asks and until when, and what came of asking before.',
+  },
+  decide_step_approval: {
+    zh: '决定检查点',
+    en: 'Decide checkpoint',
+    zhHint:
+      '对目标里的一个检查点回答通过或拒绝：通过后后面的步骤才开始；拒绝要写理由，目标停下来交给请求人。它不批准任何动作，后面的动作照样各自审批。',
+    enHint:
+      'Answers one checkpoint of a goal: pass, and the steps after it start; reject, with a reason, and the goal stops for its requester. It approves no action — each action after it is still approved on its own.',
+  },
   approve_step_trial: {
     zh: '批准 Skill 试用',
     en: 'Approve draft Skill trial',
@@ -2669,6 +2691,39 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     en: 'Goal step started',
     zhHint: '步骤开始一次尝试，派出任务。',
     enHint: 'The step started an attempt and dispatched a task.',
+  },
+  // GO19a (`application/goal/step-approvals.ts`): a checkpoint of a goal. The word is 「通过」, not
+  // 「批准」: it approves no action.
+  'step_approval.create': {
+    zh: '检查点开始等人决定',
+    en: 'Checkpoint opened',
+    zhHint: '目标走到一个检查点，停在那里等人决定。',
+    enHint: 'A goal reached a checkpoint and waits there for a person to decide.',
+  },
+  'step_approval.approve': {
+    zh: '检查点已通过',
+    en: 'Checkpoint passed',
+    zhHint: '有人决定计划可以继续，检查点后面的步骤可以开始。',
+    enHint: 'A person decided the plan may go on; the steps after the checkpoint can start.',
+  },
+  'step_approval.reject': {
+    zh: '检查点被拒绝',
+    en: 'Checkpoint rejected',
+    zhHint: '有人决定计划不能照现在这样继续，目标停下来交给请求人。',
+    enHint: 'A person decided the plan may not go on as it is; the goal stops for its requester.',
+  },
+  'step_approval.expire': {
+    zh: '检查点过期',
+    en: 'Checkpoint expired',
+    zhHint: '到时间没有人决定。过期从不算通过。',
+    enHint: 'Nobody decided in time. Running out of time never counts as a pass.',
+  },
+  'step_approval.withdraw': {
+    zh: '检查点撤回',
+    en: 'Checkpoint withdrawn',
+    zhHint: '检查点所在的步骤不再等了（目标取消、结束，或计划修订掉了这一步），不用再决定。',
+    enHint:
+      'Its step no longer waits (the goal was cancelled or ended, or a revision dropped the step), so there is nothing left to decide.',
   },
   'step_run.wait': {
     zh: '目标步骤在等待',

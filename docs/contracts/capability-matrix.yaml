@@ -192,6 +192,10 @@ capabilities:
   decision_impact:
     console: required
     agents: []
+  decide_step_approval:
+    console: "none: 控制台入口（等你决定的检查点卡片、目标页里的检查点）是 GO19a-2；它合入之前没有目标能带检查点"
+    agents: []
+    repeat: idempotent  # 同一个人给同一个回答（连同理由）时 changed: false；换了回答或换了人是 409
   delete_gate_instance:
     console: required
     agents: []
@@ -378,6 +382,9 @@ capabilities:
     agents: []
   get_skill_stats:
     console: required
+    agents: []
+  get_step_approval:
+    console: "none: 控制台入口（等你决定的检查点卡片、目标页里的检查点）是 GO19a-2；它合入之前没有目标能带检查点"
     agents: []
   get_task:
     console: required
@@ -590,6 +597,9 @@ capabilities:
   list_skills:
     console: required
     agents: [admin]
+  list_step_approvals:
+    console: "none: 控制台入口（等你决定的检查点卡片、目标页里的检查点）是 GO19a-2；它合入之前没有目标能带检查点"
+    agents: []
   list_tasks:
     console: required
     agents: []

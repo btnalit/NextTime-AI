@@ -5,6 +5,7 @@ import {
   type ConfirmGoalAcceptanceResultWire,
   type ConfirmGoalResultWire,
   type DecidePlanRevisionResultWire,
+  type DecideStepApprovalResultWire,
   type EndGoalResultWire,
   GOAL_LIST_DEFAULT_LIMIT,
   GOAL_LIST_MAX_LIMIT,
@@ -34,6 +35,10 @@ import {
   type ReconcileGoalActionResultWire,
   type ResumeGoalResultWire,
   type ReviseGoalResultWire,
+  type StepApprovalDecision,
+  type StepApprovalDetailWire,
+  type StepApprovalView,
+  type StepApprovalWire,
   type StepRemoval,
   type StepRunWire,
   type StepTrialApprovalWire,
@@ -59,6 +64,8 @@ import {
   type PlanRevisionView,
   type PlanSourceView,
   type PlanningRoundRow,
+  type StepApprovalPerson,
+  type StepApprovalReadView,
   type StepTrialApprovalView,
   type UnresolvedGoalAction,
   approveStepTrial,
@@ -67,13 +74,16 @@ import {
   confirmGoalRun,
   createGoalRun,
   decidePlanRevision,
+  decideStepApproval,
   endGoalRun,
   findGoalPrecedents,
   getGoalRun,
   getGoalRunVisibleTo,
+  getStepApprovalCard,
   goalOutcome,
   listGoalRunUnresolvedActionsVisibleTo,
   listGoalRunsVisibleTo,
+  listStepApprovals,
   maxProposedGoalsPerRequester,
   pauseGoalRun,
   readGoalRunDetail,
@@ -123,6 +133,11 @@ import { readModelCatalogIds } from './models-catalog-handler.js';
  * RS3: `refute_goal` and `withdraw_goal_refutation` — the requester's word on a goal that ended
  * achieved, and taking it back (`application/goal/refutations.ts`); a person only, likewise
  * (goal/0027's guard).
+ *
+ * GO19a: `list_step_approvals`, `get_step_approval` and `decide_step_approval` — the checkpoints of
+ * goals (`application/goal/step-approval-views.ts`, `step-approval-decisions.ts`); a person only,
+ * likewise (goal/0028's guard). Whoever may decide one need not be able to read its goal, so none of
+ * them asks `actorOnVisibleRun`: who may read a checkpoint is that module's.
  */
 
 /** The caller as a goal viewer: the human channel's resolved Principal — every run when it is the
@@ -308,6 +323,9 @@ export function toWirePlanHint(hint: PlanHint): PlanHint {
     ...(hint.inputProblems !== undefined
       ? { inputProblems: hint.inputProblems.map((problem) => ({ ...problem })) }
       : {}),
+    ...(hint.inputProblemCount !== undefined ? { inputProblemCount: hint.inputProblemCount } : {}),
+    // GO19a: how long a plan's checkpoints may wait in all.
+    ...(hint.waitSeconds !== undefined ? { waitSeconds: hint.waitSeconds } : {}),
     // S11 GO8b: what one trial of the step mounts — what `approve_step_trial` approves.
     ...(hint.trial !== undefined
       ? {
@@ -363,6 +381,31 @@ function toWireStepRun(view: GoalRunStepView): StepRunWire {
       reconciliation: action.reconciliation,
     })),
     output: stepOutput(view),
+    ...(view.approval ? { approval: toWireStepApproval(view.approval) } : {}),
+  };
+}
+
+/** GO19a: its free text comes masked from `application/goal/step-approval-views.ts`. */
+function toWireStepApproval(view: StepApprovalReadView): StepApprovalWire {
+  return {
+    id: view.id,
+    status: view.status,
+    goalRunId: view.goalRunId,
+    statement: view.statement,
+    statementTruncated: view.statementTruncated,
+    stepKey: view.stepKey,
+    attempt: view.attempt,
+    prompt: view.prompt,
+    promptAuthor: view.promptAuthor,
+    requester: view.requester,
+    approver: view.approver,
+    mayDecide: view.mayDecide,
+    createdAt: view.createdAt.toISOString(),
+    expiresAt: view.expiresAt.toISOString(),
+    settledAt: iso(view.settledAt),
+    decidedBy: view.decidedBy,
+    decisionId: view.decisionId,
+    rejectReason: view.rejectReason,
   };
 }
 
@@ -580,6 +623,9 @@ export const getGoalHandler: CapabilityHandler = async (client, workspaceId, par
   const detail = await readGoalRunDetail(client, workspaceId, viewer, goalRunId, {
     checkAccounts: servesPerson(ctx),
     modelCatalog: hintModelCatalog,
+    ...(ctx?.principal?.kind === 'human'
+      ? { person: { principalId: ctx.principal.id, role: ctx.principal.role } }
+      : {}),
   });
   return { result: toWireGoalDetail(detail), resourceType: 'goal_run', resourceId: goalRunId };
 };
@@ -1162,4 +1208,91 @@ export const approveStepTrialHandler: CapabilityHandler = async (
     approvalId: approved.approvalId,
   };
   return { result, ...onRun(input.goalRunId) };
+};
+
+/** GO19a: the person a checkpoint is read or decided by. */
+function stepApprovalPerson(
+  capability: string,
+  ctx: CapabilityHandlerContext | undefined,
+): StepApprovalPerson {
+  if (ctx?.channel !== 'human' || ctx.principal?.kind !== 'human') {
+    // The registry makes these human-channel and `actsForPerson`; reaching here without a person is
+    // a wiring bug, not a caller to serve.
+    throw new Error(`${capability}: no person in context (a checkpoint is a person's to decide)`);
+  }
+  return { principalId: ctx.principal.id, role: ctx.principal.role };
+}
+
+const onStepApproval = (id: string) => ({ resourceType: 'step_approval', resourceId: id });
+
+export const listStepApprovalsHandler: CapabilityHandler = async (
+  client,
+  workspaceId,
+  params,
+  ctx,
+) => {
+  const { view, limit, cursor } = params as {
+    view?: StepApprovalView;
+    limit?: number;
+    cursor?: string;
+  };
+  const person = stepApprovalPerson('list_step_approvals', ctx);
+  const page = await listStepApprovals(client, workspaceId, person, {
+    view: view ?? 'to_decide',
+    limit,
+    cursor,
+  });
+  return {
+    result: {
+      items: page.items.map(toWireStepApproval),
+      ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+      ...(page.truncated ? { truncated: true } : {}),
+    },
+  };
+};
+
+export const getStepApprovalHandler: CapabilityHandler = async (
+  client,
+  workspaceId,
+  params,
+  ctx,
+) => {
+  const { stepApprovalId } = params as { stepApprovalId: string };
+  const person = stepApprovalPerson('get_step_approval', ctx);
+  const card = await getStepApprovalCard(client, workspaceId, person, stepApprovalId);
+  const result: StepApprovalDetailWire = {
+    ...toWireStepApproval(card),
+    previous: card.previous ? { ...card.previous, settledAt: iso(card.previous.settledAt) } : null,
+    upstream: card.upstream ? [...card.upstream] : null,
+    deciderCount: card.deciderCount,
+    cardDigest: card.cardDigest,
+  };
+  return { result, ...onStepApproval(stepApprovalId) };
+};
+
+export const decideStepApprovalHandler: CapabilityHandler = async (
+  client,
+  workspaceId,
+  params,
+  ctx,
+) => {
+  const { stepApprovalId, decision, cardDigest, reason } = params as {
+    stepApprovalId: string;
+    decision: StepApprovalDecision;
+    cardDigest: string;
+    reason?: string;
+  };
+  const { principalId } = stepApprovalPerson('decide_step_approval', ctx);
+  const decided = await decideStepApproval(client, workspaceId, {
+    stepApprovalId,
+    actorPrincipalId: principalId,
+    decision,
+    cardDigest,
+    ...(reason !== undefined ? { reason } : {}),
+  });
+  const result: DecideStepApprovalResultWire = {
+    stepApproval: toWireStepApproval(decided.stepApproval),
+    changed: decided.changed,
+  };
+  return { result, ...onStepApproval(stepApprovalId) };
 };
