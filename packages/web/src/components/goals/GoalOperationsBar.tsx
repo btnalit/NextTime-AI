@@ -229,6 +229,11 @@ export function GoalOperationsBar({
         <Confirm
           tier="medium"
           {...openProps('confirm')}
+          onOpenChange={(next) => {
+            // A choice the requester discarded is not the one the next opening starts from.
+            if (!next) setPlanner('propose');
+            setOpen(next ? 'confirm' : null);
+          }}
           anchor={anchor}
           title={t('确认这个目标', 'Confirm this goal')}
           description={t(
@@ -1030,6 +1035,10 @@ function ResumeConfirm({
     <Confirm
       tier="medium"
       {...control}
+      onOpenChange={(next) => {
+        if (!next) setRetry(new Set());
+        control.onOpenChange(next);
+      }}
       title={t('继续这个目标', 'Resume this goal')}
       description={t(
         '目标马上继续推进，以你的授权花费预算、发起动作；继续前会再检查一遍预算和计划。',
@@ -1084,7 +1093,10 @@ function EndConfirm({
       tier="medium"
       {...control}
       onOpenChange={(next) => {
-        if (!next) note.clear();
+        if (!next) {
+          setOutcome('not_achieved');
+          note.clear();
+        }
         control.onOpenChange(next);
       }}
       title={t('按你的判定结束目标', 'End the goal on your word')}

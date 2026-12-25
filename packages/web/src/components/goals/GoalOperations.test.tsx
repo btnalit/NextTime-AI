@@ -60,6 +60,13 @@ function renderPage(http: CapabilityCaller) {
   );
 }
 
+/** 取消, then 放弃 at the question it asks once something was changed. */
+async function discard(testId: string) {
+  fireEvent.click(within(screen.getByTestId(testId)).getByRole('button', { name: '取消' }));
+  fireEvent.click(await screen.findByRole('button', { name: /放弃/ }));
+  await waitFor(() => expect(screen.queryByTestId(testId)).toBeNull());
+}
+
 const reads = (http: { calls: { name: string }[] }) =>
   http.calls.filter((call) => call.name === 'get_goal').length;
 
@@ -89,6 +96,11 @@ describe('goal operations on the goal page (S11 GO6)', () => {
       ),
     );
     renderPage(http);
+    fireEvent.click(await screen.findByTestId('goal-op-confirm'));
+    const first = await screen.findByTestId('goal-op-confirm-confirm');
+    // Leave given to the planner and then discarded is not there when the card is opened again.
+    fireEvent.click(within(first).getByRole('radio', { name: /小修订由平台替我采用/ }));
+    await discard('goal-op-confirm-confirm');
     fireEvent.click(await screen.findByTestId('goal-op-confirm'));
     const confirm = await screen.findByTestId('goal-op-confirm-confirm');
     const impact = within(confirm).getByTestId('confirm-impact').textContent;
@@ -525,6 +537,11 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     );
     renderPage(http);
     fireEvent.click(await screen.findByTestId('goal-op-resume'));
+    const first = await screen.findByTestId('goal-op-resume-confirm');
+    // A step ticked and discarded is not ticked when the dialog is opened again.
+    fireEvent.click(within(first).getAllByRole('checkbox')[0] as HTMLElement);
+    await discard('goal-op-resume-confirm');
+    fireEvent.click(await screen.findByTestId('goal-op-resume'));
     const confirm = await screen.findByTestId('goal-op-resume-confirm');
     const retry = within(confirm).getByTestId('goal-op-resume-retry');
     fireEvent.click(within(retry).getByLabelText('apply'));
@@ -628,13 +645,18 @@ describe('goal operations on the goal page (S11 GO6)', () => {
       outcome: 'not_achieved',
       note: 'password=hunter2',
     });
-    // Discarded, it is gone when the dialog is opened again.
-    fireEvent.click(within(confirm).getByRole('button', { name: '取消' }));
-    fireEvent.click(await screen.findByRole('button', { name: /放弃/ }));
-    await waitFor(() => expect(screen.queryByTestId('goal-op-end-confirm')).toBeNull());
+    // Discarded, it is gone when the dialog is opened again, and so is the outcome picked.
+    fireEvent.change(within(confirm).getByTestId('goal-op-end-outcome'), {
+      target: { value: 'achieved' },
+    });
+    expect(confirm.textContent).toMatch(/请求人判定通过|验收检查都已通过/);
+    await discard('goal-op-end-confirm');
     fireEvent.click(await screen.findByTestId('goal-op-end'));
     const again = await screen.findByTestId('goal-op-end-confirm');
     expect((within(again).getByTestId('goal-op-note') as HTMLTextAreaElement).value).toBe('');
+    expect((within(again).getByTestId('goal-op-end-outcome') as HTMLSelectElement).value).toBe(
+      'not_achieved',
+    );
   });
 
   it('records that an action had no effect and runs it again, in one call', async () => {
@@ -679,9 +701,7 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     fireEvent.click(within(first).getByLabelText('没有生效'));
     fireEvent.click(within(first).getByTestId('goal-reconcile-reexecute'));
     fireEvent.change(within(first).getByTestId('goal-op-note'), { target: { value: '写到一半' } });
-    fireEvent.click(within(first).getByRole('button', { name: '取消' }));
-    fireEvent.click(await screen.findByRole('button', { name: /放弃/ }));
-    await waitFor(() => expect(screen.queryByTestId('goal-reconcile-record-confirm')).toBeNull());
+    await discard('goal-reconcile-record-confirm');
     // Discarded, nothing of it is there when the dialog is opened again: no finding, no re-run.
     fireEvent.click(await screen.findByTestId('goal-reconcile-record'));
     const confirm = await screen.findByTestId('goal-reconcile-record-confirm');
