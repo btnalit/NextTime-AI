@@ -485,6 +485,36 @@ export function factSelectorProblems(fact: FactCheck): readonly string[] {
 /** The hints a valid plan carries — for the confirmation card (GO6), recorded with the revision's
  *  validation (`PlanHint`, `@nexttime/shared`). */
 export function planHints(plan: GoalPlan): readonly PlanHint[] {
+  return [...decidedByHints(plan), ...reviewInputHints(plan)];
+}
+
+/** Legacy 1182: the steps whose output or files a reviewed step works from and that review does not
+ *  name — its reviewer reads what its subjects produced and nothing else (`review.ts`
+ *  `reviewerInput`), so a report scored alone is scored on its own word. In the plan's order. */
+function reviewInputHints(plan: GoalPlan): readonly PlanHint[] {
+  const unseen = new Set<string>();
+  for (const check of plan.acceptance ?? []) {
+    if (check.kind !== 'review') continue;
+    for (const step of plan.steps) {
+      if (!check.subjects.includes(step.key)) continue;
+      const sources = [
+        ...('bindings' in step ? (step.bindings ?? []).map((binding) => binding.from) : []),
+        ...('filesFrom' in step ? (step.filesFrom ?? []) : []),
+      ];
+      for (const source of sources) if (!check.subjects.includes(source)) unseen.add(source);
+    }
+  }
+  return plan.steps
+    .filter((step) => unseen.has(step.key))
+    .map((step) => ({
+      code: 'review_input_unseen',
+      stepKey: step.key,
+      message: `a review scores a step that works from what step "${step.key}" produced, but does not name "${step.key}" in its subjects: its reviewer cannot see it, so it cannot tell what the scored step left out or got wrong — add "${step.key}" to the subjects when a criterion compares the two`,
+    }));
+}
+
+/** Who decides, when no check the platform makes does. */
+function decidedByHints(plan: GoalPlan): readonly PlanHint[] {
   const acceptance = plan.acceptance ?? [];
   if (acceptance.some((check) => isPlatformAcceptanceCheck(check.kind))) return [];
   // S11 GO18 (independent review N4: a hint, no confirmation added): reviews and
