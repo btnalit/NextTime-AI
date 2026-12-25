@@ -661,6 +661,22 @@ describe.runIf(DATABASE_URL !== undefined)(
       },
     );
 
+    it('a request settled without its step moving is a broken row: the run pauses for a person, once', async () => {
+      const goalRunId = await start([ask()]);
+      await advance(goalRunId);
+      await raw(
+        `update step_approvals set status = 'withdrawn', settled_at = now()
+          where workspace_id = $1 and goal_run_id = $2`,
+        [workspaceId, goalRunId],
+      );
+      expect(await dueAfterScan(goalRunId)).toBe(true);
+      expect(await advance(goalRunId)).toEqual(PAUSED);
+      expect(await lastPause(goalRunId)).toBe(
+        'step go: is waiting and its request is withdrawn (I-G15)',
+      );
+      expect(await dueAfterScan(goalRunId)).toBe(false);
+    });
+
     it('the patrol finds nothing wrong with a goal that waits, was answered, and ran out of time', async () => {
       const waiting = await start([ask({ approver: gate() })]);
       await advance(waiting);

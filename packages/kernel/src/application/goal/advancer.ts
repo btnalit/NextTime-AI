@@ -245,9 +245,9 @@ export async function recordAdvanceFailure(
  *       pending — to settle — or whose reviewer Task still runs after the check stopped waiting on
  *       it (the run left `verifying`) — to terminate.
  *   (j) while running or paused (GO19a): a step waiting on a person's decision whose time ran out —
- *       a running run has a timer for it, a paused one has none — or that was decided without the
- *       step moving. The advance expires it; the scan only sets the run due. One still waiting in
- *       time is not counted, or every scan would advance it.
+ *       a running run has a timer for it, a paused one has none — or, while running, one settled
+ *       without its step moving, which the advance pauses at. The advance expires it; the scan only
+ *       sets the run due. One still waiting in time is not counted, or every scan would advance it.
  * Returns how many runs it set due. A `waiting(reconcile)` step is not counted: its GoalRun is
  * paused for a person, whose finding sets the run due in its own transaction (`reconcile.ts`,
  * GO3c) — or, while the platform's check of it is pending, keeps running, and the check's
@@ -355,7 +355,9 @@ export async function markReconcileDue(
                               and a.step_attempt = s.attempt_count
                             where s.workspace_id = c.workspace_id and s.goal_run_id = c.id
                               and s.status = 'waiting' and s.waiting_reason = 'step_approval'
-                              and (a.status <> 'pending' or a.expires_at <= now())))
+                              and case a.status
+                                    when 'pending' then a.expires_at <= now()
+                                    else c.status = 'running' end))
                    )
                    for no key update skip locked)`,
       [
