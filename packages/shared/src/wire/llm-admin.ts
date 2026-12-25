@@ -182,7 +182,7 @@ export const LlmProviderModelLimitsWireSchema = z
     outputLimit: LlmModelLimitWireSchema,
     /** Where a conversation is compacted: the provider's `compactAtTokens` or the default, earlier
      *  when the context window ends first. */
-    compactAtTokens: z.number().int().positive(),
+    effectiveCompactAtTokens: z.number().int().positive(),
   })
   .strict();
 export type LlmProviderModelLimitsWire = z.infer<typeof LlmProviderModelLimitsWireSchema>;

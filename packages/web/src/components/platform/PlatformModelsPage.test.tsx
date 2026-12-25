@@ -740,19 +740,19 @@ describe('PlatformModelsPage', () => {
             modelId: 'acme-long',
             contextWindow: { tokens: 1_000_000, source: 'provider', reportedTokens: 1_000_000 },
             outputLimit: { tokens: 32_768, source: 'provider', reportedTokens: 128_000 },
-            compactAtTokens: 600_000,
+            effectiveCompactAtTokens: 600_000,
           },
           {
             modelId: 'acme-unknown',
             contextWindow: { tokens: 128_000, source: 'default', reportedTokens: null },
             outputLimit: assumedOutput,
-            compactAtTokens: 111_616,
+            effectiveCompactAtTokens: 111_616,
           },
           {
             modelId: 'acme-short',
             contextWindow: { tokens: 32_000, source: 'administrator', reportedTokens: null },
             outputLimit: assumedOutput,
-            compactAtTokens: 24_000,
+            effectiveCompactAtTokens: 24_000,
           },
         ],
       }),
@@ -786,7 +786,11 @@ describe('PlatformModelsPage', () => {
         .getAllByTestId('provider-model-limits-summary')
         .map((summary) => summary.dataset.state);
     expect(summaries()).toEqual(['known', 'attention', 'known']);
-    expect(within(edit).getAllByTestId('provider-model-short-context')).toHaveLength(1);
+    // In the box of the model it is about.
+    const boxes = within(edit).getAllByTestId('provider-model-limits');
+    expect(
+      boxes.map((box) => within(box).queryByTestId('provider-model-short-context') !== null),
+    ).toEqual([false, false, true]);
     const windows = within(edit).getAllByTestId(
       'provider-model-contextWindow',
     ) as HTMLInputElement[];
@@ -800,7 +804,21 @@ describe('PlatformModelsPage', () => {
       '供应商返回 128,000，留空时平台最多用 32,768；要更多就填在这里。',
     );
 
+    // More than the provider says: said under the field and in the line, and still saved.
+    const note = within(edit).getAllByTestId('provider-model-contextWindow-note')[0];
+    fireEvent.change(windows[0] as HTMLElement, { target: { value: '2M' } });
+    expect(note?.textContent).toBe(
+      '供应商返回 1,000,000，这里填得更大：对话长过 1,000,000 后可能被拒绝。',
+    );
+    expect(note?.dataset.state).toBe('attention');
+    expect(summaries()[0]).toBe('attention');
     const submit = within(edit).getByTestId('provider-submit') as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+    fireEvent.change(windows[0] as HTMLElement, { target: { value: '1M' } });
+    expect(note?.dataset.state).toBeUndefined();
+    expect(summaries()[0]).toBe('known');
+    fireEvent.change(windows[0] as HTMLElement, { target: { value: '' } });
+
     fireEvent.change(windows[1] as HTMLElement, { target: { value: '一百万' } });
     expect(summaries()[1]).toBe('invalid');
     expect(submit.disabled).toBe(true);
@@ -833,7 +851,7 @@ describe('PlatformModelsPage', () => {
       modelId: 'gpt-large',
       contextWindow: { tokens, source, reportedTokens: source === 'provider' ? tokens : null },
       outputLimit: { tokens: 16_384, source: 'default' as const, reportedTokens: null },
-      compactAtTokens: Math.min(600_000, tokens - 16_384),
+      effectiveCompactAtTokens: Math.min(600_000, tokens - 16_384),
     });
     let items = [provider({ modelLimits: [limits('default', 128_000)] })];
     const proxy = scriptedProxy({

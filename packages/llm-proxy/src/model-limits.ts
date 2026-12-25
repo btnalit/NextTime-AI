@@ -68,6 +68,24 @@ const ModelLimitsFileSchema = z
   .strict();
 type ModelLimitsFile = z.infer<typeof ModelLimitsFileSchema>;
 
+const NUMBER_FIELDS: readonly unknown[] = [
+  ...Object.keys(LimitsSchema.shape).filter((field) => field !== 'id'),
+  'compact_at_tokens',
+];
+
+/** Takes the numbers `issues` are about out of `json`, the parsed file, and says which they were. */
+function takeOutNumbers(json: unknown, issues: readonly z.core.$ZodIssue[]): string[] {
+  return issues.flatMap(({ path }) => {
+    const field = path.at(-1);
+    if (field === undefined || !NUMBER_FIELDS.includes(field)) return [];
+    let holder = json as Record<PropertyKey, unknown>;
+    for (const key of path.slice(0, -1)) holder = holder[key] as Record<PropertyKey, unknown>;
+    delete holder[field];
+    const [, provider, list] = path;
+    return [[provider, list === field ? [] : [list, holder.id], field].flat().join(' ')];
+  });
+}
+
 /** Where the file goes: next to the provider store, in the same read-write state directory. */
 export function modelLimitsFile(providerStoreFile: string): string {
   return join(dirname(providerStoreFile), MODEL_LIMITS_FILE_NAME);
@@ -161,7 +179,12 @@ export class ModelLimitsStore {
       this.warnUnread('invalid_json');
       return;
     }
-    const parsed = ModelLimitsFileSchema.safeParse(json);
+    let parsed = ModelLimitsFileSchema.safeParse(json);
+    if (!parsed.success) {
+      const numbers = takeOutNumbers(json, parsed.error.issues);
+      if (numbers.length > 0) this.warnNumbers(numbers);
+      parsed = ModelLimitsFileSchema.safeParse(json);
+    }
     if (!parsed.success) {
       this.warnUnread('invalid_shape');
       return;
@@ -257,6 +280,19 @@ export class ModelLimitsStore {
       );
     }
     this.state = next;
+  }
+
+  /** Their range can have been another one when they were written. The rest of the file, other
+   *  providers' limits included, still holds. */
+  private warnNumbers(numbers: readonly string[]): void {
+    this.log(
+      JSON.stringify({
+        level: 'warn',
+        msg: 'llm-proxy: model-limits.json has numbers out of the range this version takes — they read as not set',
+        file: this.filePath,
+        numbers,
+      }),
+    );
   }
 
   /** `reason` is an errno code or a fixed word. */
