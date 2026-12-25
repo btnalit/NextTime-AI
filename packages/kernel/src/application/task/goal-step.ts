@@ -251,7 +251,9 @@ export async function listTaskWorkerRunTree(
 /** A GoalRun's usage: tokens are the sum of its Tasks' `tokens_used` (nested child Tasks
  *  included), what they used in full and what is shown; `tokensCounted` the sum of their
  *  `tokens_counted`, what I-G6 and every budget judgment count (legacy 967 stage 2: a cache
- *  re-read at one tenth); steps the attempts the advancer started (Tasks with a `step_attempt`).
+ *  re-read at one tenth); steps the attempts the advancer started, of every StepRun, superseded
+ *  ones included (`attempt_count`) — a Worker step's is one Task each (I-G1), an approval step's a
+ *  question to a person, which has none (GO19a).
  *  S11 GO10: `plannerTokens`, the part of `tokens` its goal planner's Tasks used (`purpose =
  *  'planning'`); `plannerRounds`, its planner rounds — the planning rounds that started a planning
  *  Task, whatever they came to: the count `maxRevisions` caps, apart from its revisions. */
@@ -280,7 +282,7 @@ export async function readGoalRunUsage(
 }
 
 /** {@link readGoalRunUsage} of several GoalRuns in one query (S11 GO5a: a page of `list_goals`). A
- *  run with no Task yet is absent from the map. */
+ *  run with no Task and no step yet is absent from the map. */
 export async function readGoalRunsUsage(
   client: PoolClient,
   workspaceId: string,
@@ -295,15 +297,28 @@ export async function readGoalRunsUsage(
     planner_tokens: string;
     planner_rounds: string;
   }>(
-    `select goal_run_id,
-            coalesce(sum(tokens_used), 0)::bigint as tokens,
-            coalesce(sum(tokens_counted), 0)::bigint as tokens_counted,
-            count(*) filter (where step_attempt is not null)::bigint as steps,
-            coalesce(sum(tokens_used) filter (where purpose = 'planning'), 0)::bigint as planner_tokens,
-            count(distinct planning_round_id) filter (where purpose = 'planning')::bigint as planner_rounds
-       from tasks
-      where workspace_id = $1 and goal_run_id = any($2::uuid[])
-      group by goal_run_id`,
+    `with used as (
+       select goal_run_id,
+              sum(tokens_used) as tokens,
+              sum(tokens_counted) as tokens_counted,
+              sum(tokens_used) filter (where purpose = 'planning') as planner_tokens,
+              count(distinct planning_round_id) filter (where purpose = 'planning') as planner_rounds
+         from tasks
+        where workspace_id = $1 and goal_run_id = any($2::uuid[])
+        group by goal_run_id
+     ), started as (
+       select goal_run_id, sum(attempt_count) as steps
+         from step_runs
+        where workspace_id = $1 and goal_run_id = any($2::uuid[])
+        group by goal_run_id
+     )
+     select goal_run_id,
+            coalesce(used.tokens, 0)::bigint as tokens,
+            coalesce(used.tokens_counted, 0)::bigint as tokens_counted,
+            coalesce(started.steps, 0)::bigint as steps,
+            coalesce(used.planner_tokens, 0)::bigint as planner_tokens,
+            coalesce(used.planner_rounds, 0)::bigint as planner_rounds
+       from used full join started using (goal_run_id)`,
     [workspaceId, [...goalRunIds]],
   );
   return new Map(

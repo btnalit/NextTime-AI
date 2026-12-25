@@ -19,6 +19,7 @@ import {
   supersedePendingAcceptanceChecks,
   supersedePendingStepAcceptanceChecks,
 } from './acceptance-checks.js';
+import { withdrawStepApproval } from './step-approvals.js';
 import { recordGoalRunTransition, recordStepRunTransition } from './transition-log.js';
 import {
   STEP_RUN_ROW_COLUMNS,
@@ -70,7 +71,8 @@ export interface StepMove {
 
 /** Moves `step` along `event`; throws when the row is no longer in the status it was read in. A
  *  move of a step waiting on its acceptance supersedes its round's pending checks in the same
- *  transaction (S11 GO4b: a round ends when the step stops waiting on it). */
+ *  transaction (S11 GO4b: a round ends when the step stops waiting on it); one of a step waiting on
+ *  a person's decision that ends it without one withdraws the request first (GO19a-1, goal/0028). */
 export async function moveStepRun(
   client: PoolClient,
   actor: GoalMoveActor,
@@ -87,6 +89,12 @@ export async function moveStepRun(
       `step run ${step.id}: a continue, and only a continue, names the Task it continues`,
     );
   }
+  const withdrawnApproval =
+    step.status === 'waiting' &&
+    step.waitingReason === 'step_approval' &&
+    (to === 'cancelled' || to === 'superseded')
+      ? await withdrawStepApproval(client, step, actor, `step_${to}`)
+      : null;
   const result = await client.query<StepRunDbRow>(
     `update step_runs
         set status = $3, waiting_reason = $4, failure_category = $5,
@@ -134,6 +142,7 @@ export async function moveStepRun(
       ...(to === 'superseded' ? { supersededInRevision: move.supersededInRevision } : {}),
       ...(event === 'continue' ? { continuesTaskId: move.continuesTaskId } : {}),
       ...(supersededChecks > 0 ? { supersededAcceptanceChecks: supersededChecks } : {}),
+      ...(withdrawnApproval !== null ? { withdrawnStepApprovalId: withdrawnApproval } : {}),
       ...move.audit,
     },
   });

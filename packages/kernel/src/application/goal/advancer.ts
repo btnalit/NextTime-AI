@@ -224,7 +224,8 @@ export async function recordAdvanceFailure(
  *       still running;
  *   (c) while running or cancelling: no `next_tick_at` at all (an advance of such a run always
  *       leaves one — the wall-clock or cancel deadline at the latest);
- *   (d) while running: Tokens used by its Tasks at or past its token budget (usage has no event of
+ *   (d) while running, with a Worker step to stop (GO19a: one waiting for a person uses none):
+ *       Tokens used by its Tasks at or past its token budget (usage has no event of
  *       its own; each Task's budget is capped by the goal's headroom, but the model call that
  *       crosses a Task's budget lands before the usage hook fails the Task);
  *   (e) a step a revision superseded without letting it finish (`plan_revisions.removals`) that
@@ -243,9 +244,10 @@ export async function recordAdvanceFailure(
  *   (i) a review check (S11 GO18, `review.ts`) whose reviewer Task ended while the check is still
  *       pending — to settle — or whose reviewer Task still runs after the check stopped waiting on
  *       it (the run left `verifying`) — to terminate.
- *   (j) while running: a step waiting on a step approval (GO19), which only a later version asks for
- *       and decides — the advance pauses the run for a person now rather than when that version's
- *       timer falls due, up to seven days later.
+ *   (j) while running or paused (GO19a): a step waiting on a person's decision whose time ran out —
+ *       a running run has a timer for it, a paused one has none — or that was decided without the
+ *       step moving. The advance expires it; the scan only sets the run due. One still waiting in
+ *       time is not counted, or every scan would advance it.
  * Returns how many runs it set due. A `waiting(reconcile)` step is not counted: its GoalRun is
  * paused for a person, whose finding sets the run due in its own transaction (`reconcile.ts`,
  * GO3c) — or, while the platform's check of it is pending, keeps running, and the check's
@@ -323,7 +325,12 @@ export async function markReconcileDue(
                      or (c.status = 'running'
                          and (select coalesce(sum(t.tokens_counted), 0) from tasks t
                                where t.workspace_id = c.workspace_id and t.goal_run_id = c.id)
-                             >= c.budget_max_tokens)
+                             >= c.budget_max_tokens
+                         and exists (
+                           select 1 from step_runs s
+                            where s.workspace_id = c.workspace_id and s.goal_run_id = c.id
+                              and s.kind <> 'approval'
+                              and s.status in ('ready', 'running', 'waiting', 'failed')))
                      or exists (
                        select 1 from goal_planning_rounds pr
                          join tasks t
@@ -340,11 +347,15 @@ export async function markReconcileDue(
                           and ac.kind = 'review'
                           and (ac.status = 'pending')
                               = (t.status in ('completed', 'failed', 'cancelled')))
-                     or (c.status = 'running'
+                     or (c.status in ('running', 'paused')
                          and exists (
                            select 1 from step_runs s
+                             join step_approvals a
+                               on a.workspace_id = s.workspace_id and a.step_run_id = s.id
+                              and a.step_attempt = s.attempt_count
                             where s.workspace_id = c.workspace_id and s.goal_run_id = c.id
-                              and s.status = 'waiting' and s.waiting_reason = 'step_approval'))
+                              and s.status = 'waiting' and s.waiting_reason = 'step_approval'
+                              and (a.status <> 'pending' or a.expires_at <= now())))
                    )
                    for no key update skip locked)`,
       [
