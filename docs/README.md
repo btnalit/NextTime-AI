@@ -23,7 +23,7 @@
 | [`graph-ai-middle-platform-design.md`](graph-ai-middle-platform-design.md) | 系统设计、领域模型、三条底线 |
 | [`platform-admin-design.md`](platform-admin-design.md) | 使用面 / 管理面 / 维护面 |
 | [`goal-orchestration-and-admin-agent-plan-2026-10-16.md`](goal-orchestration-and-admin-agent-plan-2026-10-16.md) | S11 方案：目标级执行（GoalRun / PlanRevision / StepRun）与平台管理员 Agent |
-| [`goal-refutation-design-2026-12-23.md`](goal-refutation-design-2026-12-23.md) | RS3 事后反证最小版的方案（记录、两个能力与先例已实现，统计与控制台待做）：请求人在目标结束后标「实际没达成」，只增记录、不改原结论，先例与统计读的时候穿过它 |
+| [`goal-refutation-design-2026-12-23.md`](goal-refutation-design-2026-12-23.md) | RS3 事后反证最小版的方案（内核已实现，控制台待做）：请求人在目标结束后标「实际没达成」，只增记录、不改原结论，先例与统计读的时候穿过它 |
 | [`s10-evolution-plan-2026-10-04.md`](s10-evolution-plan-2026-10-04.md) | S10 方案与 11 项决定（可升级运行时、受治理的自进化、能力包 / Pack Contract v1）；剩余工作由全局推进计划排序 |
 | [`admin-agent-packs-design-2026-11-06.md`](admin-agent-packs-design-2026-11-06.md) | S11 AA5g：管理员智能体看见并提议安装能力包 |
 | [`pre-work-baseline-design-2026-12-23.md`](pre-work-baseline-design-2026-12-23.md) | RS2 开工前基线推广的方案（未实现）：验收检查分期望变化与要求保持，平台在第一步之前先看一次，不符就暂停；附一页「读数对照类检查」 |

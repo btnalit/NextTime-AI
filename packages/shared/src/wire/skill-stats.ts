@@ -27,7 +27,8 @@ import { ObjectiveOutcomeBasisSchema } from './attribution.js';
  *     step. Tallied by
  *     `tallyOutcomesByBasis`: `primary` is the attainment rate, `proxy` is shown beside it, never
  *     added. A Turn's or a goal's outcome is joint: "the Turn it ran in was judged achieved", not
- *     "this Skill achieved it".
+ *     "this Skill achieved it". A goal its requester refuted after it ended (`refute_goal`) counts
+ *     as the requester's not achieved while the refutation stands; `refuted` says how many do.
  *   - Segments: by the run's environment fingerprint (`environmentDigest`); `null` is the segment
  *     of runs whose environment is unknown, never merged into another. 「建议复核」 is a segment's:
  *     its latest `reviewStreak` primary outcomes all not achieved — never compared across segments.
@@ -56,12 +57,15 @@ export const OutcomeTierTallyWireSchema = z
 export type OutcomeTierTallyWire = z.infer<typeof OutcomeTierTallyWireSchema>;
 
 /** `tallyOutcomesByBasis`'s result as sent; `byBasis` has one entry per `OUTCOME_BASIS_VALUES`
- *  value, in that order (an array, so a basis name is a value, never a field name). */
+ *  value, in that order (an array, so a basis name is a value, never a field name). `refuted`: how
+ *  many of these outcomes are a goal's refutation in force (RS3), each already counted in
+ *  `primary.notAchieved`. */
 export const OutcomeTallyWireSchema = z
   .object({
     primary: OutcomeTierTallyWireSchema,
     proxy: OutcomeTierTallyWireSchema,
     byBasis: z.array(OutcomeBasisCountWireSchema),
+    refuted: count,
   })
   .strict();
 export type OutcomeTallyWire = z.infer<typeof OutcomeTallyWireSchema>;

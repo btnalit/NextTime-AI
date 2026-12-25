@@ -229,6 +229,15 @@ describe.runIf(DATABASE_URL !== undefined)(
       return { goalRunId, stepRunId: stepRun?.id as string };
     }
 
+    /** A refutation in force of a goal's outcome (RS3), given long after the goal ended. */
+    async function refutation(goalRunId: string): Promise<void> {
+      await raw(
+        `insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by, given_at)
+         values ($1, $2, 'wrong_at_completion', 'it was not', $3, $4)`,
+        [workspaceId, goalRunId, ownerId, at('23:00')],
+      );
+    }
+
     async function actionRequest(input: {
       readonly runId: string;
       readonly status: string;
@@ -750,6 +759,45 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(v1?.reviewSuggested).toBe(true);
       // The version's own rate mixes no environment's streak: 1 of 6 primary outcomes achieved.
       expect(v1?.outcomes.primary).toMatchObject({ achieved: 1, notAchieved: 5, total: 6 });
+    });
+
+    it('counts a goal its requester refuted as their not achieved, once, and says how many (RS3, I-G20)', async () => {
+      const skillId = await skillFamily(['published']);
+      const refuted = await goalStep({
+        goalStatus: 'completed',
+        goalOutcome: { outcome: 'achieved', basis: 'reviewer_assessed' },
+        endedAt: at('09:00'),
+        acceptance: false,
+        stepStatus: 'succeeded',
+      });
+      // Two Tasks of the goal, one outcome subject.
+      const taskId = await task({ status: 'completed', goal: refuted });
+      const parentRunId = await run({
+        taskId,
+        startedAt: at('08:00'),
+        environment: ENV_A,
+        loaded: [[skillId, 1]],
+      });
+      const nested = await task({ status: 'completed', goal: refuted, stepAttempt: null });
+      await run({
+        taskId: nested,
+        startedAt: at('08:30'),
+        environment: ENV_A,
+        loaded: [[skillId, 1]],
+        parentRunId,
+      });
+      const outcomes = async () => (await stats(skillId))?.versions[0]?.outcomes;
+      expect(await outcomes()).toMatchObject({
+        primary: { total: 0, attainment: null },
+        proxy: { achieved: 1, total: 1 },
+        refuted: 0,
+      });
+      await refutation(refuted.goalRunId);
+      expect(await outcomes()).toMatchObject({
+        primary: { achieved: 0, notAchieved: 1, total: 1, attainment: 0 },
+        proxy: { total: 0 },
+        refuted: 1,
+      });
     });
   },
 );

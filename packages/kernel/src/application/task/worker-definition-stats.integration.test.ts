@@ -6,8 +6,10 @@ import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { judgeCombinations } from './combination-candidates.js';
 import { workerSpecDigest } from './step-attempt.js';
 import { type CanReadGoal, readWorkerDefinitionStats } from './worker-definition-stats.js';
+import { readWorkerHints } from './worker-discovery.js';
 
 /**
  * application/task/worker-definition-stats.integration.test: DB-gated (real Postgres; auto-skip
@@ -254,6 +256,24 @@ describe.runIf(DATABASE_URL !== undefined)(
         [workspaceId, id, outcome, ownerId, givenAt],
       );
       return id;
+    }
+
+    /** A refutation of a goal's outcome (RS3), given long after the goal ended; withdrawn when
+     *  `withdrawn`. */
+    async function refutation(goalRunId: string, withdrawn = false): Promise<void> {
+      await raw(
+        `insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by,
+           given_at, withdrawn_by, withdrawn_at)
+         values ($1, $2, 'wrong_at_completion', 'it was not', $3, $4, $5, $6)`,
+        [
+          workspaceId,
+          goalRunId,
+          ownerId,
+          at('23:00'),
+          withdrawn ? ownerId : null,
+          withdrawn ? at('23:30') : null,
+        ],
+      );
     }
 
     async function rejectedRequest(runId: string, requestedAt: Date): Promise<void> {
@@ -646,6 +666,79 @@ describe.runIf(DATABASE_URL !== undefined)(
         [digest, ['model'], true],
       ]);
       expect(version?.reviewSuggested).toBe(true);
+    });
+
+    it('counts a refuted goal as its requester’s not achieved in the statistics, the hint and a combination’s evidence, and leaves a step judged by its own checks alone (RS3, I-G20)', async () => {
+      const definitionId = await family([{ status: 'published', name: 'refuted' }]);
+      const digest = workerSpecDigest(SPEC_B) as string;
+      const goals: string[] = [];
+      for (const [index, acceptance] of [false, false, false, true].entries()) {
+        const time = at(`1${index}:00`);
+        const step = await goalStep({
+          spec: SPEC_B,
+          acceptance,
+          stepStatus: 'succeeded',
+          stepEndedAt: time,
+          goalOutcome: { outcome: 'achieved', basis: 'verified_by_check' },
+          endedAt: time,
+        });
+        goals.push(step.goalRunId);
+        const id = await task({
+          definitionId,
+          version: 1,
+          status: 'completed',
+          attempt: { step, specDigest: digest },
+        });
+        await raw('update tasks set completed_at = $3 where workspace_id = $1 and id = $2', [
+          workspaceId,
+          id,
+          time,
+        ]);
+        await run({ taskId: id, startedAt: time, environment: ENV_A });
+      }
+      const read = async () => {
+        const [version] = (await stats(definitionId))?.versions ?? [];
+        return withWorkspace(pool, { workspaceId, principalId: ownerId }, async (client) => {
+          const hints = await readWorkerHints(
+            client,
+            workspaceId,
+            [{ definitionId, version: 1 }],
+            at('23:59'),
+          );
+          const [combination] = await judgeCombinations(
+            client,
+            workspaceId,
+            definitionId,
+            [{ version: 1, kind: 'worker', status: 'published' }],
+            at('23:59'),
+          );
+          return {
+            version: version?.outcomes,
+            combination: version?.combinations[0]?.outcomes,
+            hint: [...hints.values()][0]?.outcomes,
+            evidence: combination?.evidence,
+          };
+        });
+      };
+      const all = { achieved: 4, notAchieved: 0, total: 4, attainment: 1 };
+      expect(await read()).toMatchObject({
+        version: { primary: all, refuted: 0 },
+        combination: { primary: all, refuted: 0 },
+        hint: { achieved: 4, total: 4 },
+        evidence: { achieved: 4, notAchieved: 0, goals: 4, rate: 1 },
+      });
+
+      // The first goal's step takes the goal's outcome; the last one's has checks of its own.
+      await refutation(goals[0] as string);
+      await refutation(goals[1] as string, true);
+      await refutation(goals[3] as string);
+      const one = { achieved: 3, notAchieved: 1, total: 4, attainment: 3 / 4 };
+      expect(await read()).toMatchObject({
+        version: { primary: one, refuted: 1 },
+        combination: { primary: one, refuted: 1 },
+        hint: { achieved: 3, total: 4 },
+        evidence: { achieved: 3, notAchieved: 1, goals: 3, rate: 3 / 4 },
+      });
     });
 
     it('gives a WorkerSpec’s digest only to a caller who can read a goal it ran in; any other gets a label numbered in the response, the same across versions and failure groups', async () => {

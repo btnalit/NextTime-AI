@@ -260,6 +260,24 @@ describe.runIf(DATABASE_URL !== undefined)(
       }
     }
 
+    /** A refutation of a goal's outcome (RS3), given long after the goal ended; withdrawn when
+     *  `withdrawn`. */
+    async function refutation(goalRunId: string, withdrawn = false): Promise<void> {
+      await raw(
+        `insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by,
+           given_at, withdrawn_by, withdrawn_at)
+         values ($1, $2, 'wrong_at_completion', 'it was not', $3, $4, $5, $6)`,
+        [
+          workspaceId,
+          goalRunId,
+          ownerId,
+          at('23:00'),
+          withdrawn ? ownerId : null,
+          withdrawn ? at('23:30') : null,
+        ],
+      );
+    }
+
     beforeAll(async () => {
       pool = createPool();
       await runMigrations(pool, MIGRATIONS_DIR);
@@ -744,6 +762,86 @@ describe.runIf(DATABASE_URL !== undefined)(
           total: version.outcomes.primary.total,
         });
       }
+    });
+
+    it('counts a goal its requester refuted as their not achieved, at the goal’s own end, whatever it ended on; a withdrawn refutation counts for nothing (RS3, I-G20)', async () => {
+      const procedureId = await procedureFamily(['published']);
+      const ended = async (basis: string, hhmm: string) => {
+        const goalRunId = await goal({
+          from: [procedureId, 1],
+          status: 'completed',
+          outcome: { outcome: 'achieved', basis },
+          createdAt: at(hhmm),
+          endedAt: at(hhmm),
+        });
+        const stepRunId = await step({ goalRunId, key: 's1', status: 'succeeded' });
+        await ranTask({ goalRunId, stepRunId, attempt: 1, runs: [[at(hhmm), ENV_A]] });
+        return goalRunId;
+      };
+      const byCheck = await ended('verified_by_check', '09:00');
+      await acceptanceCheck(byCheck, 1, 'passed');
+      // The requester called it achieved over a check that had failed.
+      const overridden = await ended('requester', '10:00');
+      await acceptanceCheck(overridden, 1, 'failed');
+      const reviewed = await ended('reviewer_assessed', '11:00');
+      await ended('verified_by_check', '12:00');
+
+      const read = async () => {
+        const result = await stats(procedureId);
+        const hints = await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+          readProcedureOutcomeHints(client, workspaceId, [{ procedureId, version: 1 }]),
+        );
+        return { result, version: result?.versions[0], hint: hints.get(`${procedureId}@1`) };
+      };
+      const before = await read();
+      expect(before.version?.outcomes).toMatchObject({
+        primary: { achieved: 3, notAchieved: 0, total: 3, attainment: 1 },
+        proxy: { achieved: 1, total: 1 },
+        refuted: 0,
+      });
+      expect(before.hint).toEqual({ achieved: 3, total: 3 });
+      expect(before.result?.failureGroups).toEqual([]);
+
+      // Withdrawn ones — two on one goal — change nothing, nor count the goal twice.
+      await refutation(byCheck, true);
+      await refutation(byCheck, true);
+      expect(await read()).toEqual(before);
+
+      await refutation(byCheck);
+      await refutation(overridden);
+      await refutation(reviewed);
+      const after = await read();
+      // The reviewed goal was not in the rate; the requester's word puts it there: 3 becomes 4.
+      expect(after.version?.outcomes).toEqual({
+        primary: { achieved: 1, notAchieved: 3, total: 4, attainment: 1 / 4 },
+        proxy: { achieved: 0, notAchieved: 0, total: 0, attainment: null },
+        byBasis: [
+          { basis: 'verified_by_check', achieved: 1, notAchieved: 0 },
+          { basis: 'requester', achieved: 0, notAchieved: 3 },
+          { basis: 'reviewer_assessed', achieved: 0, notAchieved: 0 },
+          { basis: 'agent_reported', achieved: 0, notAchieved: 0 },
+        ],
+        refuted: 3,
+      });
+      expect(after.version?.segments[0]?.outcomes.refuted).toBe(3);
+      expect(after.hint).toEqual({ achieved: 1, total: 4 });
+      // Three refutations given after the last goal ended, which was achieved: by when the goals
+      // ended the latest three are not all missed.
+      expect(after.version?.reviewSuggested).toBe(false);
+      // How the goals ended is as it was.
+      expect(after.version?.usage).toEqual(before.version?.usage);
+      const group = (place: string, goals: number, hhmm: string) => ({
+        procedureVersion: 1,
+        place,
+        stepKey: null,
+        category: null,
+        goals,
+        lastEndedAt: at(hhmm).toISOString(),
+      });
+      expect(after.result?.failureGroups).toEqual([
+        group('requester', 2, '11:00'),
+        group('acceptance_check', 1, '10:00'),
+      ]);
     });
   },
 );
