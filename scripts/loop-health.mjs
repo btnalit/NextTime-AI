@@ -263,10 +263,11 @@ export function releasesAhead(tags, hostVersion) {
 }
 
 /**
- * Of closed `pulls`, those that `review-gate` had to pass: merged after `since`. A release-please pull
- * request passes `pr-gate.mjs release` instead, and may have had no event that writes the status.
+ * Of closed `pulls`, those that `review-gate` had to pass: merged into main after `since` (one against
+ * another branch gets no status). A release-please pull request passes `pr-gate.mjs release` instead,
+ * and may have had no event that writes the status.
  */
-export const gatedMerges = (pulls, since) => pulls.filter((p) => p.merged_at && Date.parse(p.merged_at) > since && !isReleasePull(p));
+export const gatedMerges = (pulls, since) => pulls.filter((p) => p.merged_at && Date.parse(p.merged_at) > since && p.base.ref === 'main' && !isReleasePull(p));
 
 /**
  * What the commit status `review-gate` (.github/workflows/review-gate.yml) said on a merged head:

@@ -160,7 +160,9 @@
 事后也看不出来。`.github/workflows/review-gate.yml` 在 PR 的 head 上写状态 `review-gate`，内容就是 `pr-gate` 的 `reviews` 和 `steward-only` 两项：
 
 - `success`：要的席位都通过了，或者不要席位；`pending`：draft，或者有席位还没给裁定；`failure`：`block`、通过之后又有新提交、裁定行读不懂、
-  不该改的热文档；`error`：没读到评论或 PR，读不到不算通过，在那次运行上点重跑。描述里写缺哪个席位，全文在运行日志。
+  不该改的热文档；`error`：没读到评论，或者 PR 的文件没有读全，读不到不算通过，在那次运行上点重跑。连 PR 本身都读不到时没有地方写，那次运行是红的，同样重跑。
+  描述里写缺哪个席位，全文在运行日志。
+- 只给对 main 开的 PR 写：状态跟着提交走，不跟着 PR 走。叠在别的分支上的 PR，改成对 main 之后才有。
 - 席位评论之后它自己重算，不用推提交。写在 review 总评里的裁定算数，但不触发重算，等下一次推送或裁定评论，所以裁定写在普通评论里。
 - 工作流没有人替它带 `--steward`：标题以 `docs(status)` 开头、只改 `docs/` 和 `CLAUDE.md` 的 PR 算合并线程的记录 PR，可以改热文档，要的席位照样要；记录 PR 的标题照这样写。
   release-please 开的、只改版本文件的 PR 不要席位，由 `pr-gate release` 检查。
@@ -285,7 +287,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 队列项的一页交接（`brief`）是仓库里的文件、不超过 6,000 字；合入的项不再带它，去掉字段的 PR 也删掉了文件（§2.2） | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | PR 每次推送、转 ready、改标题正文或标签，和每条裁定之后，席位的裁定与热文档两项算成 head 上的状态 `review-gate`（§3） | `scripts/pr-gate.mjs merge --only reviews,steward-only --status review-gate` | GitHub Actions `.github/workflows/review-gate.yml`，跑 main 上的脚本；还不是必过检查 |
 | 近 `cadence.mergeAuditDays` 天合入的 PR，合入时 `review-gate` 是不是 `success` | `scripts/loop-health.mjs --github`（`merged-without-review-gate`） | 协调线程的定时巡检 |
-| 由 `pull_request_target`、`issue_comment` 触发的工作流带仓库的 token 跑，只检出 main，不取 PR 的代码 | `scripts/guards/base-code-only.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| 由 `pull_request_target`、`issue_comment`、`workflow_run` 触发的工作流带仓库的 token 跑，只检出 main，不取 PR 的代码 | `scripts/guards/base-code-only.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 内核事务开着时不等没登记的外部调用；登记写明 A、B 档，两档的数与基线一致、只降不升；只在允许的文件里手开事务（规则见 `docs/kernel-transactions.md`） | `packages/kernel/src/substrate/tx-external-call`（测试里抛错、生产里警告）、`scripts/guards/tx-external-calls.mjs`、`ratchet-shrinks.mjs` | 内核测试、CI `quality`、`pnpm ci:guards` |
 | 内核里读目标结果的文件都登记了是「穿过反证」还是「只显示原结论」；登记成穿过反证的确实用了那个连接片段或带着它的读取（一个已登记的文件里再加一处读取，或新文件只从目标对象上取 `.outcome`、不碰 `outcomeBasis`、不调 `goalOutcome`、也不写 SQL 的，都查不出，靠评审） | `scripts/guards/goal-outcome-readers.mjs` 与它的基线 | CI `quality`、`pnpm ci:guards` |
 | 带过 `ratchet-raise` 标签的 PR 另要 `labelSeats` 列的席位 | `scripts/pr-gate.mjs merge`、`review-route.mjs --pr` | 合并前 |

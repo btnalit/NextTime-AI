@@ -438,9 +438,9 @@ test('archivableNotes: released acceptance notes and prompts for an older tag', 
   assert.deepEqual(archivableNotes(names, () => false, undefined), []);
 });
 
-test('gatedMerges: merged after the workflow reached main, and not a release', () => {
+test('gatedMerges: merged into main after the workflow reached it, and not a release', () => {
   const since = Date.parse('2026-11-25T00:00:00Z');
-  const pull = (number, merged_at, over = {}) => ({ number, merged_at, user: { login: 'o' }, head: { ref: 'claude/x' }, ...over });
+  const pull = (number, merged_at, over = {}) => ({ number, merged_at, user: { login: 'o' }, head: { ref: 'claude/x' }, base: { ref: 'main' }, ...over });
   const bot = { user: { login: 'github-actions[bot]' }, head: { ref: 'release-please--branches--main' } };
   const pulls = [
     pull(1, '2026-11-24T23:59:59Z'),
@@ -448,6 +448,7 @@ test('gatedMerges: merged after the workflow reached main, and not a release', (
     pull(3, null),
     pull(4, '2026-11-25T01:00:00Z', bot),
     pull(5, '2026-11-25T01:00:00Z', { ...bot, user: { login: 'o' } }), // the branch name alone does not make it a release
+    pull(6, '2026-11-25T01:00:00Z', { base: { ref: 'claude/below' } }), // one of a stack: what it changed reaches main in another
   ];
   assert.deepEqual(gatedMerges(pulls, since).map((p) => p.number), [2, 5]);
 });

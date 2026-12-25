@@ -60,4 +60,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
-        run: node scripts/pr-gate.mjs merge "$PR" --only reviews,steward-only --status review-gate
+        # It fails when nothing was written (GitHub did not give the pull request, or refused the status):
+        # the head would keep what an earlier run said.
+        run: |
+          for wait in 10 30 0; do
+            node scripts/pr-gate.mjs merge "$PR" --only reviews,steward-only --status review-gate && exit 0
+            sleep "$wait"
+          done
+          exit 1

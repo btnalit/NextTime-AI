@@ -803,11 +803,16 @@ test('isRecordPull: the steward’s title, and nothing but docs/ and CLAUDE.md',
 
 test('isVersionOnly: release-please’s own pull request, as long as it only ships a version', () => {
   const release = { user: { login: 'github-actions[bot]' }, head: { ref: 'release-please--branches--main' } };
-  const files = ['CHANGELOG.md', 'package.json'];
+  const version = '@@ -1,6 +1,6 @@\n {\n   "name": "nexttime-ai",\n-  "version": "0.76.0",\n+  "version": "0.77.0",\n   "private": true,';
+  const files = [{ filename: 'CHANGELOG.md' }, { filename: 'package.json', patch: version }];
   assert.equal(isVersionOnly(release, files), true);
-  assert.equal(isVersionOnly(release, [...files, 'scripts/pr-gate.mjs']), false);
+  assert.equal(isVersionOnly(release, [...files, { filename: 'scripts/pr-gate.mjs' }]), false);
+  assert.equal(isVersionOnly(release, [{ filename: 'CHANGELOG.md', previous_filename: 'scripts/pr-gate.mjs' }]), false);
   assert.equal(isVersionOnly(release, []), false);
   assert.equal(isVersionOnly({ ...release, user: { login: 'somebody' } }, files), false); // a fork can take the branch name
+  // Anything else in package.json is not a version, and neither is a change GitHub does not show.
+  assert.equal(isVersionOnly(release, [{ filename: 'package.json', patch: `${version}\n+  "scripts": { "test": "true" },` }]), false);
+  assert.equal(isVersionOnly(release, [{ filename: 'package.json' }]), false);
 });
 
 /**
@@ -847,7 +852,7 @@ process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer
     rmSync(dir, { recursive: true, force: true });
   }
 }
-const PULL = pr({ number: 7, commits: 1, base: { ref: 'main', sha: 'ba5e' }, user: { login: 'o' } });
+const PULL = pr({ number: 7, commits: 1, changed_files: 1, base: { ref: 'main', sha: 'ba5e', repo: { default_branch: 'main' } }, user: { login: 'o' } });
 const comment = (body, association = 'OWNER') => ({ created_at: '2026-12-26T00:00:00Z', body, author_association: association });
 const ANSWERS = {
   'repos/o/r/pulls/7': PULL,
@@ -883,13 +888,17 @@ test('--status: what cannot be read is an error, never a pass', () => {
     assert.equal(posted?.state, 'error', endpoint);
     assert.equal(code, 0, endpoint); // the status says it; a red job would stay on the head after the next one is green
   }
+  // Nor is a pull request judged by some of its files.
+  const files = [{ filename: 'docs/a.md' }];
+  const part = (total) => writeStatus({ ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, changed_files: total }, 'repos/o/r/pulls/7/files': files }).posted;
+  assert.deepEqual([part(1).state, part(2).state], ['success', 'error']);
   // Without the pull request there is no head to write on: the run itself is red.
   const { code, posted } = writeStatus({});
   assert.deepEqual([code === 0, posted], [false, undefined]);
 });
 
 test('--status: a draft waits, a record and a release pass without a seat', () => {
-  const as = (over, files) => writeStatus({ ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, ...over }, 'repos/o/r/issues/7/comments': [], 'repos/o/r/pulls/7/files': files.map((filename) => ({ filename })) }).posted;
+  const as = (over, files) => writeStatus({ ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, changed_files: files.length, ...over }, 'repos/o/r/issues/7/comments': [], 'repos/o/r/pulls/7/files': files.map((filename) => ({ filename })) }).posted;
   assert.deepEqual([as({ draft: true }, ['docs/a.md'])].map((p) => [p.state, p.description]), [['pending', 'draft']]);
   assert.equal(as({ title: 'docs(status): record v0.76.0' }, ['docs/STATUS.md']).state, 'success');
   assert.equal(as({ title: 'docs(status): record v0.76.0' }, ['docs/STATUS.md', 'packages/kernel/src/a.ts']).state, 'failure');
@@ -897,4 +906,9 @@ test('--status: a draft waits, a record and a release pass without a seat', () =
   const release = { user: { login: 'github-actions[bot]' }, head: { sha: HEAD, ref: 'release-please--branches--main' } };
   assert.match(as(release, ['CHANGELOG.md']).description, /^release PR/);
   assert.equal(as(release, ['CHANGELOG.md', 'packages/kernel/src/a.ts']).state, 'pending');
+});
+
+test('--status: a pull request against another branch writes none, not even on the same head', () => {
+  const { code, posted, stderr } = writeStatus({ ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, base: { ...PULL.base, ref: 'claude/below' } } });
+  assert.deepEqual([code, posted], [0, undefined], stderr);
 });

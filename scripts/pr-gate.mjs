@@ -8,7 +8,8 @@
 //       seat the paths require (scripts/review-route.mjs) has passed this head · the hot docs
 //       are only touched by the steward (--steward) · the body says what to record.
 //       --only reads and reports the named checks alone. --status writes the result on the head as
-//       a commit status of that name (statusOf) and exits 0 once it is written:
+//       a commit status of that name (statusOf) and exits 0 once it is written, or when the pull
+//       request is not against the default branch and gets none:
 //       .github/workflows/review-gate.yml does it for the seats' verdicts, on every push and verdict
 //   node scripts/pr-gate.mjs release <PR> [--skip-audit]
 //       a release-please PR · required checks green · not behind main · the hand-written notes
@@ -44,7 +45,7 @@ import { pathToFileURL } from 'node:url';
 import { claimsOf } from './claims.mjs';
 import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, git, isOpenRow, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
 import { STAGE_STATE, queueItems } from './guards/stage-ledger.mjs';
-import { REVIEW_MAP, prLabels, pullFiles, repoSlug, route } from './review-route.mjs';
+import { REVIEW_MAP, pathsOf, prLabels, pullChanges, repoSlug, route } from './review-route.mjs';
 
 // `redaction`: the redaction acceptance against the last release (ci.yml, redaction-boundary
 // design §7), same `changes` condition as `test`, so a docs-only change skips both.
@@ -517,8 +518,15 @@ export const isReleasePull = (pr) => pr.user?.login === 'github-actions[bot]' &&
 // What release-please writes (release-please-config.json); a commit of anybody else's on its branch needs its seats.
 const RELEASE_FILES = ['.release-please-manifest.json', 'CHANGELOG.md', 'package.json'];
 
-/** Whether pull request `pr` of `files` only ships a version: no seat is asked, `pr-gate.mjs release` checks it. */
-export const isVersionOnly = (pr, files) => isReleasePull(pr) && files.length > 0 && files.every((f) => RELEASE_FILES.includes(f));
+const VERSION_LINE = /^[+-]\s*"version": "\d+\.\d+\.\d+",?$/;
+const changesOnlyVersion = (patch) => patch !== undefined && patch.split('\n').every((line) => !/^[+-]/.test(line) || VERSION_LINE.test(line));
+
+/** Whether pull request `pr` of `changes` only ships a version: no seat is asked, `pr-gate.mjs release` checks it. */
+export const isVersionOnly = (pr, changes) =>
+  isReleasePull(pr) &&
+  changes.length > 0 &&
+  pathsOf(changes).every((f) => RELEASE_FILES.includes(f)) &&
+  changes.every((c) => c.filename !== 'package.json' || changesOnlyVersion(c.patch));
 
 /** GitHub refuses a commit status whose description is longer. */
 const DESCRIPTION_MAX = 140;
@@ -586,7 +594,8 @@ function judge({ mode, slug, pr, flags, names }) {
   if (mode === 'merge') {
     const compare = once((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)));
     const stageText = unlessMissing(() => fromBase(STAGE_STATE));
-    const files = pullFiles(slug, number);
+    const changes = pullChanges(slug, number);
+    const files = pathsOf(changes);
     checks = mergeChecks({
       pr,
       runs,
@@ -599,7 +608,7 @@ function judge({ mode, slug, pr, flags, names }) {
       // when the base is not behind it.
       isBaseMerge: baseMergeTester(compare, pr.base.ref, git),
       baseSide: (c) => baseSide(compare, c, git),
-      ownPatch: (file) => pages(`repos/${slug}/pulls/${number}/files`).find((f) => f.filename === file)?.patch,
+      ownPatch: (file) => changes.find((f) => f.filename === file)?.patch,
       // A seat may answer in a comment or in a review body; the latest of either counts.
       comments: trustedBodies([
         ...pages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
@@ -646,7 +655,7 @@ function judge({ mode, slug, pr, flags, names }) {
 /** The commit status of pull request `pr`; `read()` gives the checks it is made of. What cannot be read has not passed. */
 function readStatus(slug, pr, read) {
   try {
-    if (isReleasePull(pr) && isVersionOnly(pr, pullFiles(slug, pr.number))) {
+    if (isReleasePull(pr) && isVersionOnly(pr, pullChanges(slug, pr.number))) {
       return { state: 'success', description: 'release PR: no seat required, pr-gate release decides' };
     }
     const checks = pr.draft ? [] : read();
@@ -674,6 +683,12 @@ function main() {
     const checks = read();
     console.log(render(checks));
     if (checks.some((c) => !c.ok)) process.exit(1);
+    return;
+  }
+  // A status belongs to the commit, not to the pull request: one opened from the same head against
+  // another branch has other files and another map, and would write over this one's.
+  if (pr.base.ref !== pr.base.repo.default_branch) {
+    console.log(`no ${context}: #${number} is against ${pr.base.ref}, not ${pr.base.repo.default_branch}`);
     return;
   }
   const { state, description } = readStatus(slug, pr, read);
