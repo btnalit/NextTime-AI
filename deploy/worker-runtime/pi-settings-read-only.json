@@ -1,4 +1,5 @@
 {
   "defaultTools": ["read", "grep", "find", "ls"],
-  "defaultProjectTrust": "never"
+  "defaultProjectTrust": "never",
+  "compaction": { "keepRecentTokens": 1 }
 }

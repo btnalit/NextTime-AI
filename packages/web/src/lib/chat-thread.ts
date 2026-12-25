@@ -171,3 +171,44 @@ export function unstoredText(
   }
   return rest.trim() === '' ? '' : rest;
 }
+
+/** Everything a Turn's reply is stored as, in order, by the sequence of its last part — where what
+ *  can be done with the reply stands. A reply that names no Turn stands for itself. */
+export function repliesByLastPart(
+  messages: readonly ChatMessage[],
+): ReadonlyMap<number, readonly ChatMessage[]> {
+  const byTurn = new Map<string, ChatMessage[]>();
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    const key = message.turnId ?? `message-${message.sequence}`;
+    const parts = byTurn.get(key);
+    if (parts) parts.push(message);
+    else byTurn.set(key, [message]);
+  }
+  return new Map(
+    [...byTurn.values()].map((parts) => [parts.at(-1)?.sequence ?? 0, parts] as const),
+  );
+}
+
+/** The last thing a person sent, and the block where asking it again is offered. */
+export interface AskAgain {
+  readonly message: ChatMessage;
+  readonly blockKey: string;
+}
+
+/** Only of the last Turn, once it has ended: at why it has no reply, else at its reply, else at
+ *  whatever it left. `null` when it left nothing to stand at, or the last message names no Turn. */
+export function askAgainAt(blocks: readonly ThreadBlock[]): AskAgain | null {
+  const latestFirst = [...blocks].reverse();
+  const sent = latestFirst.find(
+    (block) => block.kind === 'message' && block.message.role === 'user',
+  );
+  if (sent?.kind !== 'message' || !sent.message.turnId) return null;
+  const { message } = sent;
+  const ofTurn = latestFirst.filter((block) => turnOf(block) === message.turnId);
+  const at =
+    ofTurn.find((block) => block.kind === 'message' && isReplyFailure(block.message)) ??
+    ofTurn.find((block) => block.kind === 'message' && block.message.role === 'assistant') ??
+    ofTurn.find((block) => block.endsTurn);
+  return at === undefined ? null : { message, blockKey: at.key };
+}

@@ -367,8 +367,8 @@ export function lintConfig(cfg) {
     need(isCount(cadence[key]) && cadence[key] > 0, `"cadence.${key}" must be a positive integer`);
   }
   need(
-    cadence.laneMergeAuditDays === undefined || (isCount(cadence.laneMergeAuditDays) && cadence.laneMergeAuditDays > 0),
-    '"cadence.laneMergeAuditDays" must be a positive integer when given',
+    cadence.outsideMergeAuditDays === undefined || (isCount(cadence.outsideMergeAuditDays) && cadence.outsideMergeAuditDays > 0),
+    '"cadence.outsideMergeAuditDays" must be a positive integer when given',
   );
   need(
     cadence.stallAlarmIdleHours === undefined || (isCount(cadence.stallAlarmIdleHours) && cadence.stallAlarmIdleHours > 0),
@@ -425,17 +425,6 @@ export function lintConfig(cfg) {
     extra === undefined || (Array.isArray(extra) && extra.every((n) => typeof n === 'string' && CONFIG_VAR.test(n))),
     '"release.hostConfigNames" must be a list of upper-case variable names with an underscore',
   );
-  // The console lane (dev-loop §2.1) is active or paused; a paused one says since when. The patrol
-  // and the claim board read it, so a typo must fail here instead of silently meaning "active".
-  for (const [name, lane] of Object.entries(cfg?.lanes ?? {})) {
-    need(name === 'console', `"lanes.${name}": the only lane that can be paused is "console"`);
-    need(
-      ['active', 'paused'].includes(lane?.state) &&
-        (lane.state === 'active' ||
-          (/^\d{4}-\d{2}-\d{2}$/.test(lane.since ?? '') && !Number.isNaN(Date.parse(lane.since)))),
-      `"lanes.${name}" needs "state" active or paused, and a paused lane a "since" YYYY-MM-DD date`,
-    );
-  }
   for (const [id, rule] of Object.entries(legacy.grandfathered ?? {})) {
     need(
       /^\d+$/.test(id) && ['cells', 'level', 'state', 'tier'].includes(rule),

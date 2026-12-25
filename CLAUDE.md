@@ -32,7 +32,7 @@
 
 - 角色、交接、遗留分档、记录节奏、巡检与上主机的流程在 `docs/runbooks/dev-loop.md`；提醒线与上限在
   `docs/state/loop.json`。必须每次都发生的事由脚本和 CI 检查，不靠会话记住：
-  - 开工前：`node scripts/claims.mjs <遗留号或 C-号>`，已有开放 PR 认领的不重复做；车道分工与席位由谁担任在 dev-loop §2.1；
+  - 开工前：`node scripts/claims.mjs <遗留号或 C-号>`，已有开放 PR 认领的不重复做；并发怎么定、谁的裁定算数在 dev-loop §2.1；
   - 推送前：按 verify 技能把改动真的跑起来，自己验收到通过（`.claude/skills/verify/SKILL.md`；控制台、内核的做法在
     `packages/web`、`packages/kernel` 下的同名技能）；
   - 开 PR 后：`node scripts/review-route.mjs --base origin/main` 算出风险级与评审席位，直接找这些席位；
@@ -64,6 +64,7 @@
   门只拦 high 及以上，moderate 看两份审计的完整输出手工判断）；常规依赖升级
   不交给 bot，按收敛方案的波次手动做（2026-09-25 决定，Renovate 已移除）。
 - 主机应用与验收：按 `docs/runbooks/` 执行，报告进 `docs/host-upgrades/`（主机别名、地址、路径写成占位符，
-  账号与工作区写角色名、不写 id 或 id 前缀；密钥类、模型供应商与花费只记 `docs/private/`，维护者 2026-11-27 定，
+  账号与工作区写角色名、不写 id 或 id 前缀；密钥类、模型供应商与主机上的实际花费只记 `docs/private/`，维护者 2026-11-27 定；
+  测试与 staging 运行的花费金额可以公开，维护者 2026-12-24 定；
   约定见 `docs/host-upgrades/README.md`），不改主机上项目目录之外
   的任何东西，不触碰主机上其他既有服务。

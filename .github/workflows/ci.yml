@@ -137,7 +137,7 @@ jobs:
       - name: CSS token guard detector unit tests (S6-A0)
         run: node --test scripts/guards/css-tokens.test.mjs
 
-      - name: Claim board unit tests (dev-loop §2.1 lanes)
+      - name: Claim board unit tests (dev-loop §2.1)
         run: node --test scripts/claims.test.mjs
 
       - name: Local stack unit tests (scripts/local-stack.mjs — the e2e.yml steps it borrows are still there; where it refuses to run)

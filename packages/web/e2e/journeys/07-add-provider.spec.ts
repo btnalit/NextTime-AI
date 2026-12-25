@@ -83,7 +83,7 @@ function providerRow(input: RowInput) {
         reportedTokens: null,
       },
       outputLimit: { tokens: 16_384, source: 'default', reportedTokens: null },
-      compactAtTokens: 111_616,
+      effectiveCompactAtTokens: 111_616,
     })),
     compactAtTokens: null,
     lastTest: null,

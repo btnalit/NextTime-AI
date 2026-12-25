@@ -36,8 +36,10 @@ the platform) are all implemented.
   tool) before exiting.
 - **interactive** (`modes/interactive.ts`): the same tool set as `entry` for a pi / Claude-Code-like
   client outside the platform, holding a Handle minted by the human-channel `issue_handle`. No Turn
-  correlation (no `report_turn`) and no `WORKSPACE_ID`. The live context goes into each request
-  through pi's `context` event and never into the session file (`modes/live-context.ts`).
+  correlation (no `report_turn`) and no `WORKSPACE_ID`. The live context follows entry's
+  rules but is kept in the pi process, not in the session file, which is on the person's own
+  computer; pi restarted on a session writes it in full once more. A refused Handle does not
+  count as a failed read: nothing read with it is sent again (`modes/live-context.ts`).
 
 In every mode a call the model refuses because its earlier reasoning no longer fits the conversation
 is made once more without that reasoning (`modes/reasoning-cut.ts`).
@@ -49,6 +51,16 @@ compacted (`compactAtTokens`, worked out by llm-proxy; legacy 1193). `src/pi-set
 into pi's per-model compaction settings: `entrypoint.sh` runs it (`dist/write-pi-settings.js`) before
 pi starts, `pi-agent-dir.ts` again whenever pi replaces its session. Each compaction is one log line,
 `nexttime-<mode> check=compaction result=…`.
+
+pi sends what it compacts to the model as one request, however long. When that would not fit — the
+conversation went on with a model of a much shorter context window, or `models.json` says more than
+the model takes — `src/compaction-fit.ts` cuts it first and says so in the text (log line
+`check=compaction_fit`). What fits is left as it is.
+
+The same file decides what stays as it is after the summary. The image's settings have pi keep the
+least there is (`keepRecentTokens: 1`), because pi counts four characters a token, a quarter of what
+Chinese takes. `keepRecent` puts back, by the provider's own count, what the model has not answered
+yet whenever it fits, and what came before that up to a third of the compaction line.
 
 ## HTTP convention
 

@@ -611,12 +611,9 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     const runtime = startEntrypoint();
     const settings = () =>
       JSON.parse(readFileSync(join(root, 'tmp', 'pi-agent', 'settings.json'), 'utf8'));
-    const expected = {
-      ...JSON.parse(readFileSync(join(RUNTIME_DIR, 'pi-settings.json'), 'utf8')),
-      compaction: {
-        modelOverrides: { 'fake/fake-echo': { reserveTokens: 400_000, keepRecentTokens: 20_000 } },
-      },
-    };
+    const image = JSON.parse(readFileSync(join(RUNTIME_DIR, 'pi-settings.json'), 'utf8'));
+    const modelOverrides = { 'fake/fake-echo': { reserveTokens: 400_000 } };
+    const expected = { ...image, compaction: { ...image.compaction, modelOverrides } };
 
     await runtime.prompt('hi');
     expect(runtime.stdoutLines).toContain(

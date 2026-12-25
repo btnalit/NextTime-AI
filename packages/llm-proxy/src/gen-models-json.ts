@@ -160,7 +160,7 @@ export function buildModelsJsonFromEntries(
       apiKey: `$${capabilityHandleEnvVar}`,
       api: provider.api,
       models: provider.models.map((model) => {
-        const { contextWindow, outputLimit, compactAtTokens } = modelLimitsInEffect(
+        const { contextWindow, outputLimit, effectiveCompactAtTokens } = modelLimitsInEffect(
           model.id,
           limits,
         );
@@ -176,7 +176,7 @@ export function buildModelsJsonFromEntries(
             : {}),
           contextWindow: contextWindow.tokens,
           maxTokens: outputLimit.tokens,
-          compactAtTokens,
+          compactAtTokens: effectiveCompactAtTokens,
         };
       }),
     };

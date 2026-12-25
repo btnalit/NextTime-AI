@@ -4,8 +4,6 @@ import {
   CONTEXT_WINDOW_MAX_TOKENS,
   CONTEXT_WINDOW_MIN_TOKENS,
   DEFAULT_COMPACT_AT_TOKENS,
-  DEFAULT_CONTEXT_WINDOW_TOKENS,
-  DEFAULT_OUTPUT_LIMIT_TOKENS,
   ENTRY_CONTEXT_WINDOW_MIN_TOKENS,
   type EffectiveModelLimits,
   type LlmModelLimitWire,
@@ -15,7 +13,7 @@ import {
   type ModelLimits,
   OUTPUT_LIMIT_MAX_TOKENS,
   OUTPUT_LIMIT_MIN_TOKENS,
-  READ_OUTPUT_LIMIT_CAP_TOKENS,
+  effectiveModelLimits,
 } from '@nexttime/shared';
 import type { Translate } from './i18n.js';
 
@@ -144,10 +142,12 @@ function sourceText(limit: LlmModelLimitWire, t: Translate): string {
 
 /** A model's limits in one line, each with where it came from. */
 export function modelLimitsText(limits: EffectiveModelLimits, t: Translate): string {
-  const { contextWindow, outputLimit, compactAtTokens } = limits;
-  const [window, output, line] = [contextWindow.tokens, outputLimit.tokens, compactAtTokens].map(
-    tokensText,
-  );
+  const { contextWindow, outputLimit, effectiveCompactAtTokens } = limits;
+  const [window, output, line] = [
+    contextWindow.tokens,
+    outputLimit.tokens,
+    effectiveCompactAtTokens,
+  ].map(tokensText);
   const [windowSource, outputSource] = [contextWindow, outputLimit].map((limit) =>
     sourceText(limit, t),
   );
@@ -171,10 +171,29 @@ export function shortContextText(limits: EffectiveModelLimits, t: Translate): st
   );
 }
 
-const DEFAULT_LIMIT: Readonly<Record<ModelLimitField, number>> = {
-  contextWindow: DEFAULT_CONTEXT_WINDOW_TOKENS,
-  outputLimit: DEFAULT_OUTPUT_LIMIT_TOKENS,
-};
+/** Whether the administrator's number is more than the provider says there is. */
+export function overReported(field: ModelLimitField, limits: EffectiveModelLimits): boolean {
+  const { tokens, source, reportedTokens } = limits[field];
+  return source === 'administrator' && reportedTokens !== null && tokens > reportedTokens;
+}
+
+/** What to say under a field whose number is more than the provider's. */
+export function overReportedText(
+  field: ModelLimitField,
+  limits: EffectiveModelLimits,
+  t: Translate,
+): string {
+  const reported = tokensText(limits[field].reportedTokens ?? 0);
+  return field === 'contextWindow'
+    ? t(
+        `供应商返回 ${reported}，这里填得更大：对话长过 ${reported} 后可能被拒绝。`,
+        `The provider says ${reported}, less than this: a conversation longer than ${reported} may be refused.`,
+      )
+    : t(
+        `供应商返回 ${reported}，这里填得更大：调用可能被拒绝。`,
+        `The provider says ${reported}, less than this: calls may be refused.`,
+      );
+}
 
 /** What applies while the field is empty, and why: the field's placeholder and the line under it. */
 export function emptyLimit(
@@ -183,8 +202,13 @@ export function emptyLimit(
   t: Translate,
 ): { readonly tokens: string; readonly hint: string } {
   const { reportedTokens } = limits[field];
+  const ofProvider =
+    reportedTokens === null
+      ? {}
+      : { contextWindowTokens: reportedTokens, outputLimitTokens: reportedTokens };
+  const unset = effectiveModelLimits({}, ofProvider)[field];
+  const tokens = tokensText(unset.tokens);
   if (reportedTokens === null) {
-    const tokens = tokensText(DEFAULT_LIMIT[field]);
     return {
       tokens,
       hint: t(
@@ -193,9 +217,8 @@ export function emptyLimit(
       ),
     };
   }
-  const reported = tokensText(reportedTokens);
-  if (field === 'outputLimit' && reportedTokens > READ_OUTPUT_LIMIT_CAP_TOKENS) {
-    const tokens = tokensText(READ_OUTPUT_LIMIT_CAP_TOKENS);
+  if (unset.tokens < reportedTokens) {
+    const reported = tokensText(reportedTokens);
     return {
       tokens,
       hint: t(
@@ -205,11 +228,8 @@ export function emptyLimit(
     };
   }
   return {
-    tokens: reported,
-    hint: t(
-      `供应商返回 ${reported}，留空就用它。`,
-      `The provider says ${reported}; empty uses that.`,
-    ),
+    tokens,
+    hint: t(`供应商返回 ${tokens}，留空就用它。`, `The provider says ${tokens}; empty uses that.`),
   };
 }
 
