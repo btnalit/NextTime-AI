@@ -14,6 +14,7 @@
           "covered": [
             { "file": "packages/web/e2e/journeys/01-entry-agent.spec.ts" },
             { "file": "packages/web/e2e/chat.spec.ts" },
+            { "file": "packages/web/e2e/chat-composer.spec.ts" },
             { "file": "packages/web/e2e/journeys/24-several-chats.spec.ts" }
           ]
         },
@@ -123,11 +124,16 @@
       "layers": {
         "pr": {
           "covered": [
-            { "file": "packages/web/e2e/journeys/09-admin-agent.spec.ts" },
+            { "file": "packages/web/e2e/journeys/09-admin-agent.spec.ts", "has": "chat-admin-agent-elsewhere" },
             { "file": "packages/web/e2e/journeys/10-admin-agent-pack.spec.ts" },
             { "file": "packages/web/e2e/journeys/14-pack-lifecycle.spec.ts" }
           ],
-          "gaps": [{ "what": "收到它做不了的请求时怎么回、页面怎么指路（遗留 1184）", "task": "console-13c" }]
+          "gaps": [
+            {
+              "what": "收到它做不了的请求时，它自己怎么回",
+              "accepted": "页面在空白对话里和输入框下面写明它做不了什么、去哪里说（遗留 1184，旅程 09 断言）；回答的措辞由模型决定，假模型测不出"
+            }
+          ]
         },
         "staging": {
           "covered": [

@@ -1,5 +1,5 @@
 import { ROLE_VALUES, type Role } from '@nexttime/shared';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AdminProposalCountProvider,
   useAdminProposalCount,
@@ -24,6 +24,7 @@ import { useToast } from '../kit/toast.js';
 import { ConnectionBar, useConnectionDown } from './ConnectionBar.js';
 import { MobileTopBar, NavDrawer, Sidebar, scopedWorkspacePurpose } from './Sidebar.js';
 import { ShellActionsProvider } from './shell-actions.js';
+import { TopBarSlotsProvider } from './top-bar-slots.js';
 import { useKernelVersion } from './useKernelVersion.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
 import { useShellCommands } from './useShellCommands.js';
@@ -130,6 +131,13 @@ export function AppShell({
   const rail = !isNarrow && (forcedRail || collapsed);
   const canToggleSidebar = !isNarrow && !forcedRail;
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Batch 13c: an open chat's title and menu stand in the ≤960px top bar.
+  const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null);
+  const [endSlot, setEndSlot] = useState<HTMLElement | null>(null);
+  const topBarSlots = useMemo(
+    () => (titleSlot !== null && endSlot !== null ? { title: titleSlot, end: endSlot } : null),
+    [titleSlot, endSlot],
+  );
   // Closes the drawer on navigation (kit/sheet's own doc comment on `NavDrawer`) when `active`
   // changes; a click on the current section's own link changes nothing here, so `NavDrawer` also
   // closes itself on any nav link click.
@@ -239,6 +247,8 @@ export function AppShell({
                 onOpenMenu={() => setDrawerOpen(true)}
                 inWorkspace={surfaceOf(active) === 'workspace'}
                 onPlatform={isAdmin && surfaceOf(active) === 'platform'}
+                titleSlotRef={setTitleSlot}
+                endSlotRef={setEndSlot}
               />
             ) : (
               <Sidebar
@@ -250,7 +260,7 @@ export function AppShell({
             <main className="main">
               <ConnectionBar status={wsStatus} down={disconnected} />
               <AdminProposalCountProvider value={adminProposalCount}>
-                {children}
+                <TopBarSlotsProvider value={topBarSlots}>{children}</TopBarSlotsProvider>
               </AdminProposalCountProvider>
             </main>
           </div>

@@ -301,7 +301,7 @@ describe('ModelSwitcher', () => {
       '工作区策略不允许成员修改自己的模型',
     );
     // The override never changed: the profile is what the kernel last returned.
-    expect(screen.getByTestId('chat-model-source').textContent).toContain('工作区默认');
+    expect(screen.getByTestId('chat-model-line').dataset.source).toBe('workspace_default');
   });
 
   it('renders the mode line without a control when the profile read fails', async () => {

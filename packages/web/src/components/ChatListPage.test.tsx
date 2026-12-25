@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatUpdatesProvider } from '../hooks/useChatUpdates.js';
 import type { CapabilityCaller } from '../lib/clients.js';
+import { formatTime } from '../lib/format.js';
 import { ChatListPage } from './ChatListPage.js';
 import { ToastProvider } from './ui/Toast.js';
 
@@ -167,7 +168,7 @@ describe('ChatListPage activity subtitle (S8 W4, audit C1)', () => {
   it('shows lastActivityAt, not the stale createdAt, for an active row', async () => {
     // Relative offsets from the real clock (not fixed calendar dates) so the assertion is not
     // coupled to what year the suite happens to run in — `createdAt` is months stale,
-    // `lastActivityAt` is five minutes ago (`formatRelative`'s own minute bucket).
+    // `lastActivityAt` is five minutes ago: under 今天 (or 昨天, just past midnight), its clock.
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
     const client = scriptedClient({
       list_chats: () => ({
@@ -185,7 +186,7 @@ describe('ChatListPage activity subtitle (S8 W4, audit C1)', () => {
     await screen.findByTestId('chats-list');
     const row = screen.getByTestId('chat-row');
     const activity = within(row).getByTestId('chat-last-activity-at');
-    expect(activity.textContent).toBe('5 分钟前');
+    expect(activity.textContent).toBe(formatTime(fiveMinutesAgo));
     expect(within(row).queryByTestId('chat-running-chip')).toBeNull();
   });
 
@@ -198,7 +199,34 @@ describe('ChatListPage activity subtitle (S8 W4, audit C1)', () => {
     renderList(client);
     await screen.findByTestId('chats-list');
     const row = screen.getByTestId('chat-row');
-    expect(within(row).getByTestId('chat-running-chip').textContent).toBe('运行中');
+    expect(within(row).getByTestId('chat-running-chip').textContent).toBe('正在回复');
+  });
+
+  it('batch 13c: groups the chats by day', async () => {
+    const client = scriptedClient({
+      list_chats: () => ({
+        items: [
+          chat({ id: 'c-old', title: 'Old', lastActivityAt: '2020-01-01T00:00:00.000Z' }),
+          chat({ id: 'c-now', title: 'Now', lastActivityAt: new Date().toISOString() }),
+        ],
+      }),
+    });
+    renderList(client);
+    await screen.findByTestId('chats-list');
+    expect(within(screen.getByRole('list', { name: '今天' })).getByText('Now')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: '更早' })).getByText('Old')).toBeTruthy();
+    expect(screen.queryByText('昨天')).toBeNull();
+  });
+
+  it('batch 13c: a search that finds nothing says so, not that there are no chats', async () => {
+    const client = scriptedClient({
+      list_chats: () => ({ items: [chat({ id: 'c-1', title: 'Ops chat' })] }),
+    });
+    renderList(client);
+    await screen.findByTestId('chats-list');
+    fireEvent.change(screen.getByLabelText('搜索对话'), { target: { value: 'nothing' } });
+    expect(screen.getByTestId('chats-no-match')).toBeTruthy();
+    expect(screen.queryByTestId('chats-empty')).toBeNull();
   });
 
   it('shows a waiting chip when the Chat’s message waits for the agent (legacy 1180)', async () => {

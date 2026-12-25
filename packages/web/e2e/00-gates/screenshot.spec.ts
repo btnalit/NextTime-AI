@@ -1,4 +1,5 @@
 import { OWNER_API_KEY, loginAsOwner, signedInOwner } from '../lib/auth.js';
+import { chatWithTurn } from '../lib/chat-turn.js';
 import {
   MASKED_WIDTH_STYLE_PATH,
   MASK_SELECTORS,
@@ -76,10 +77,10 @@ test.describe('S8 W1-B screenshot gate', () => {
     await clickNav(page, '对话');
 
     await newChatButton(page).click();
-    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+    await expect(page.getByTestId('chat-title')).toBeVisible();
     await page.getByPlaceholder('输入消息…').fill(CHAT_FIXTURE_PROMPT);
     await page.getByRole('button', { name: '发送' }).click();
-    await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
+    await expect(chatWithTurn(page, 'completed')).toBeVisible({
       timeout: 15_000,
     });
     // S8 W1-A2: the assistant bubble renders through a lazy-loaded chunk
@@ -109,7 +110,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     // (`journeys/03-approve-action.spec.ts` no longer depends on "most recently created Chat" at
     // all — it reads ApprovalQueuePage's own 历史 History tab instead, see that file's own doc
     // comment for why — but `approvals.spec.ts` still does, so the archiving stays.)
-    await page.getByRole('button', { name: '返回对话列表' }).click();
+    await clickNav(page, '对话');
     const row = page.getByTestId('chat-row').filter({ hasText: CHAT_FIXTURE_PROMPT.slice(0, 20) });
     await expect(row).toBeVisible({ timeout: 15_000 });
     await row.getByTestId('chat-row-archive').click();

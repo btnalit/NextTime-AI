@@ -36,15 +36,14 @@ import { goalRunIdsIn, latestGoalStatuses } from '../lib/system-status.js';
 import { persistedToolCallIds } from '../lib/tool-call-record.js';
 import type { WsClient } from '../lib/ws-client.js';
 import { ToolCallGroupView } from './ToolCallRowView.js';
-import { AdminAgentTargetsHint } from './chat/AdminAgentTargetsHint.js';
 import { ChatFilesSheet, MessageFiles, TurnReadFiles } from './chat/ChatAttachmentViews.js';
 import { ChatHeader } from './chat/ChatHeader.js';
 import { ChatListPane } from './chat/ChatListPane.js';
 import { ChatMessageRow } from './chat/ChatMessageRow.js';
-import { AttachFileButton, DraftFiles } from './chat/ComposerAttachments.js';
+import { Composer } from './chat/Composer.js';
+import { EmptyChat } from './chat/EmptyChat.js';
 import { LiveTurn, TurnEndAnnouncement } from './chat/LiveTurn.js';
 import { AskAgainButton, ReplyActions } from './chat/MessageActions.js';
-import { ChatModelHealthNotice, type RunningModelHealth } from './chat/ModelSwitcher.js';
 import { ReplyLead } from './chat/ReplyLead.js';
 import { TurnOutcomeControl, TurnProcedure } from './chat/TurnOutcomeControl.js';
 import { TurnStoppedNote } from './chat/TurnStoppedNote.js';
@@ -59,12 +58,9 @@ import { useComposer } from './chat/useComposer.js';
 import { useTurnAttributions } from './chat/useTurnAttributions.js';
 import { Icon } from './kit/icon.js';
 import { RouteLink } from './kit/route-link.js';
-import { Textarea } from './kit/textarea.js';
 import { Button } from './ui/Button.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
 import { FollowPill } from './ui/FollowPill.js';
-import { Kbd } from './ui/Kbd.js';
-import { Notice } from './ui/Notice.js';
 import { useToast } from './ui/Toast.js';
 
 /** At or below this width one pane shows at a time (`styles/pages.css`): nothing to fold away. */
@@ -96,12 +92,11 @@ export interface ChatPageProps {
  * this page's own state and effects moved out to `components/chat/*` hooks (console redesign P1) —
  * `useChatSummary` (the chat row, restore), `useChatMessages` (the `WsClient.subscribeChat` feed),
  * `useAutoFollow` (W3 scroll-follow), `useActionCards` (inline approval-card decisions), and
- * `useComposer` (the message box) — each documents its own slice; this file wires them together and
- * owns the JSX. Still imports `components/ui/*` for `ErrorBanner`/`Notice`/`Button`/`FollowPill`/
- * `Kbd`/`Toast` (no kit equivalent exists yet for `FollowPill`, and `useToast` is the app-root
- * toast provider, out of scope to migrate here) — `scripts/guards/legacy-ui-importers.json` keeps
- * this file listed for that reason; the composer's own textarea now goes through `kit/textarea`
- * and the header's model select through `kit/select` (console redesign P3-2).
+ * `useComposer` (what the message box, `chat/Composer`, holds and sends) — each documents its own
+ * slice; this file wires them together and owns the thread. Still imports `components/ui/*` for
+ * `ErrorBanner`/`Button`/`FollowPill`/`Toast` (no kit equivalent exists yet for `FollowPill`, and
+ * `useToast` is the app-root toast provider, out of scope to migrate here) —
+ * `scripts/guards/legacy-ui-importers.json` keeps this file listed for that reason.
  *
  * Console redesign P3-2 (V3 "对话"): renders `chat/ChatListPane` beside the conversation — the
  * three-pane layout `docs/console-visual-p3-spec-2026-09-26.md` calls for — instead of the list
@@ -110,12 +105,12 @@ export interface ChatPageProps {
  *
  * The list folds away from the conversation (its own button) and back (the header's), as the
  * sidebar does, and the choice is kept in this browser. Only here: on the chats route the list is
- * the page, so 返回对话列表 always shows it.
+ * the page, so 返回对话列表 (offered wherever the list is not beside the chat) always shows it.
  *
  * S6-A (console-completion-plan §5.1): the chat's own row (`chat` — title, `archivedAt`) comes
  * from `list_chats{includeArchived: true}` and is kept current by `chat.metadata` /
  * pushes and by the header's own rename / archive / restore results (`useChatSummary`). An
- * archived chat is read-only *here*: the composer is disabled with a 恢复 Restore note. The kernel
+ * archived chat is read-only *here*: 恢复 stands where the message box was. The kernel
  * does not refuse `send_chat_message` on an archived chat (`sendChatMessage` only checks access),
  * so this is a client-side rule — restoring is one click away.
  */
@@ -254,8 +249,6 @@ export function ChatPage({
 
   const canAlwaysAllow = can('set_auto_approved_action_kind') !== false;
   const canDecide = can('approve') !== false && can('reject') !== false;
-  // #530 必修 3: the model the next Turn runs, when its provider is not known to work.
-  const [runningModel, setRunningModel] = useState<RunningModelHealth | null>(null);
   const singlePane = useMediaQuery(SINGLE_PANE_QUERY);
   const [listCollapsed, setListCollapsed] = useState(loadChatListCollapsed);
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -273,8 +266,6 @@ export function ChatPage({
   const listFolded = listCollapsed && !singlePane;
   const { chat, archived } = chatSummary;
   const agentKind = chat?.agentKind ?? 'entry';
-  // A person puts files only into their own entry chats (the kernel's upload route).
-  const canAttach = attachments !== undefined && agentKind !== 'admin_agent' && !archived;
 
   return (
     <div className="chat-page" data-testid="chat-page">
@@ -295,32 +286,15 @@ export function ChatPage({
           <ChatHeader
             client={client}
             http={http}
+            chatId={chatId}
             chat={chat}
             lookupFailed={chatSummary.chatLookupFailed}
             turnStatus={turn.status}
-            stopBusy={composer.busy}
-            onBack={onBack}
+            {...(singlePane || listFolded ? { onBack } : {})}
             {...(listFolded ? { onExpandList: () => collapseList(false) } : {})}
-            onStop={stop}
             onChatChanged={chatSummary.onChatChanged}
-            toolCallCount={turn.toolCalls.length}
-            onRunningModel={setRunningModel}
-            // C-005 AT3: whether an image can be uploaded follows the model the next Turn runs
-            // (`model_no_vision`): a switch saved here reads the limits again.
-            {...(attachments !== undefined ? { onModelChosen: chatFiles.reloadLimits } : {})}
-            files={
-              attachments !== undefined && chatFiles.list.length > 0 ? (
-                <Button
-                  variant="ghost"
-                  size="s"
-                  icon="paperclip"
-                  onClick={() => setFilesOpen(true)}
-                  data-testid="chat-files-open"
-                >
-                  {t(`附件 ${chatFiles.list.length}`, `Files ${chatFiles.list.length}`)}
-                </Button>
-              ) : undefined
-            }
+            fileCount={attachments !== undefined ? chatFiles.list.length : 0}
+            onOpenFiles={() => setFilesOpen(true)}
           />
           {attachments !== undefined ? (
             <ChatFilesSheet
@@ -339,7 +313,12 @@ export function ChatPage({
           ) : null}
 
           <div className="chat-scroll" ref={follow.scrollRef} onScroll={follow.onScroll}>
-            <div className="chat-thread" data-testid="chat-thread" ref={follow.threadRef}>
+            <div
+              className="chat-thread"
+              data-testid="chat-thread"
+              data-turn-status={turn.status}
+              ref={follow.threadRef}
+            >
               {subscribeError !== null ? (
                 <ErrorBanner
                   error={subscribeError}
@@ -347,20 +326,10 @@ export function ChatPage({
                 />
               ) : null}
               {!caughtUp && subscribeError === null ? (
-                <p className="chat-empty">{t('正在加载历史…', 'Loading history…')}</p>
+                <p className="chat-loading">{t('正在加载历史…', 'Loading history…')}</p>
               ) : null}
               {caughtUp && messages.length === 0 && !isTurnOpen(turn.status) ? (
-                <p className="chat-empty" data-testid="chat-empty">
-                  {agentKind === 'admin_agent'
-                    ? t(
-                        '还没有消息。问管理员智能体点什么——它在这个试验工作区里申请接入系统、试跑 Worker、试做改动，再向你选的目标工作区提出管理员提案。连接要由你录入凭证来完成；Worker 要做的动作照常走审批，要人批准的会等你。这两样都会出现在这个对话里。',
-                        'No messages yet. Ask the admin agent something — in this trial workspace it asks to connect systems, tries Workers out and tries changes, then proposes them to the target workspaces you chose as an admin proposal. You complete each connection by entering its credential; what a Worker wants to do goes through approval as usual, and anything that needs a person waits for you. Both show up in this chat.',
-                      )
-                    : t(
-                        '还没有消息。问入口 agent 点什么——它可以观察系统、提出动作并委派给 Worker。',
-                        'No messages yet. Ask the entry agent something — it can observe systems, propose actions and delegate to Workers.',
-                      )}
-                </p>
+                <EmptyChat http={http} agentKind={agentKind} onWrite={onWrite} />
               ) : null}
               {blocks.map((block) => {
                 const turnId = turnOf(block);
@@ -529,217 +498,111 @@ export function ChatPage({
             ) : null}
           </div>
 
-          <div className="composer-wrap">
-            <ChatModelHealthNotice running={runningModel} />
-            <form className="composer" onSubmit={composer.handleSubmit}>
-              {/* S11 AA4e (UX P3-3 on #947): inside the composer, so it lines up with the input. */}
-              {agentKind === 'admin_agent' && !archived ? (
-                <AdminAgentTargetsHint http={http} />
-              ) : null}
-              {archived && chat ? (
-                <Notice tone="info" testId="chat-archived-notice">
-                  <span className="row-wrap">
-                    <span>
-                      {t('已归档：这个对话是只读的。', 'Archived — this chat is read-only.')}
-                    </span>
-                    <Button
-                      variant="secondary"
-                      size="s"
-                      onClick={() => void chatSummary.restore(chat)}
-                      loading={chatSummary.restoringId === chat.id}
-                      data-testid="chat-composer-restore"
-                    >
-                      {t('恢复', 'Restore')}
-                    </Button>
-                  </span>
-                </Notice>
-              ) : null}
-              {/* Legacy 334: U+0000 in what the person typed is named as the message, not the
+          <Composer
+            http={http}
+            composer={composer}
+            turnStatus={turn.status}
+            onStop={stop}
+            agentKind={agentKind}
+            archivedChat={archived ? chat : null}
+            restoring={chat !== null && chatSummary.restoringId === chat.id}
+            onRestore={(archivedChat) => void chatSummary.restore(archivedChat)}
+            {...(attachments !== undefined ? { attachments } : {})}
+            chatFiles={chatFiles}
+            fileDraft={fileDraft}
+          >
+            {/* Legacy 334: U+0000 in what the person typed is named as the message, not the
                   wire param `text`, and without the note about an agent's call. S10 E3-1c: so is
                   the evaluation seal's refusal, which here only ever stops the message; E3-2c: and
                   its pause of the person's own agents. */}
-              {sendError !== null ? (
-                <ErrorBanner
-                  error={sendError}
-                  tone={composer.sendUncertain ? 'warn' : 'danger'}
-                  title={
-                    composer.sendUncertain
-                      ? t('不确定消息发出没有', 'Not sure the message went out')
-                      : undefined
-                  }
-                  overrides={{
-                    ...(composer.sendUncertain
-                      ? {
-                          timeout: composerUncertainSendStep(t, composer.resendable),
-                          connection_closed: composerUncertainSendStep(t, composer.resendable),
-                        }
-                      : {}),
-                    // Legacy 849: what the draft still holds, else what the refusal named.
-                    unstorable_text: composerUnstorableTextStep(
-                      t,
-                      composer.hasUnstorableChar,
-                      composer.unstorableCharacter ??
-                        unstorableCharacterOf(describeError(sendError).message) ??
-                        'nul',
-                    ),
-                    evaluation_content_withheld: composerEvaluationContentStep(t),
-                    evaluation_probe_hold: composerProbeHoldStep(t),
-                  }}
-                  action={
-                    // Legacy 673: the same text again, under the same key — safe to press.
-                    composer.resendable ? (
-                      <Button
-                        variant="secondary"
-                        size="s"
-                        disabled={wsStatus !== 'connected' || composer.busy}
-                        title={
-                          wsStatus !== 'connected'
-                            ? t('等连接恢复后再发', 'Wait for the connection to come back')
-                            : undefined
-                        }
-                        onClick={composer.resend}
-                      >
-                        {t('再发一次', 'Send again')}
-                      </Button>
-                    ) : // Legacy 335: the character is in the draft, so the page can take it out.
-                    describeError(sendError).code === 'unstorable_text' &&
-                      composer.hasUnstorableChar ? (
-                      <Button
-                        variant="secondary"
-                        size="s"
-                        data-testid="composer-remove-unstorable"
-                        onClick={() => {
-                          const nul = composer.unstorableCharacter === 'nul';
-                          const removed = composer.removeUnstorableChars();
-                          toast.push({
-                            tone: 'ok',
-                            title: nul
-                              ? t(
-                                  `已移除 ${removed} 个看不见的字符`,
-                                  `Removed ${removed} invisible character${removed === 1 ? '' : 's'}`,
-                                )
-                              : t(
-                                  `已移除 ${removed} 个存不了的字符`,
-                                  `Removed ${removed} character${removed === 1 ? '' : 's'} that could not be stored`,
-                                ),
-                            description: t(
-                              '消息还没有发出，检查一遍后再发送。',
-                              'The message has not been sent; check it, then send it.',
-                            ),
-                          });
-                        }}
-                      >
-                        {composerRemoveUnstorableLabel(t, composer.unstorableCharacter ?? 'nul')}
-                      </Button>
-                    ) : describeError(sendError).code === 'evaluation_probe_hold' &&
-                      can('list_eval_seal_holds') === true ? (
-                      // #838 UX P3: whoever can see the pauses goes straight to them.
-                      <RouteLink
-                        href={hrefs.evaluation()}
-                        className="link-inline"
-                        testId="composer-probe-hold-open"
-                      >
-                        {t('去「治理 → 评测」查看暂停', 'See the pause under Govern → Evaluation')}
-                      </RouteLink>
-                    ) : undefined
-                  }
-                />
-              ) : null}
-              <DraftFiles
-                draft={fileDraft}
-                textEmpty={composer.composerText.trim() === ''}
-                transport={attachments}
+            {sendError !== null ? (
+              <ErrorBanner
+                error={sendError}
+                tone={composer.sendUncertain ? 'warn' : 'danger'}
+                title={
+                  composer.sendUncertain
+                    ? t('不确定消息发出没有', 'Not sure the message went out')
+                    : undefined
+                }
+                overrides={{
+                  ...(composer.sendUncertain
+                    ? {
+                        timeout: composerUncertainSendStep(t, composer.resendable),
+                        connection_closed: composerUncertainSendStep(t, composer.resendable),
+                      }
+                    : {}),
+                  // Legacy 849: what the draft still holds, else what the refusal named.
+                  unstorable_text: composerUnstorableTextStep(
+                    t,
+                    composer.hasUnstorableChar,
+                    composer.unstorableCharacter ??
+                      unstorableCharacterOf(describeError(sendError).message) ??
+                      'nul',
+                  ),
+                  evaluation_content_withheld: composerEvaluationContentStep(t),
+                  evaluation_probe_hold: composerProbeHoldStep(t),
+                }}
+                action={
+                  // Legacy 673: the same text again, under the same key — safe to press.
+                  composer.resendable ? (
+                    <Button
+                      variant="secondary"
+                      size="s"
+                      disabled={wsStatus !== 'connected' || composer.busy}
+                      title={
+                        wsStatus !== 'connected'
+                          ? t('等连接恢复后再发', 'Wait for the connection to come back')
+                          : undefined
+                      }
+                      onClick={composer.resend}
+                    >
+                      {t('再发一次', 'Send again')}
+                    </Button>
+                  ) : // Legacy 335: the character is in the draft, so the page can take it out.
+                  describeError(sendError).code === 'unstorable_text' &&
+                    composer.hasUnstorableChar ? (
+                    <Button
+                      variant="secondary"
+                      size="s"
+                      data-testid="composer-remove-unstorable"
+                      onClick={() => {
+                        const nul = composer.unstorableCharacter === 'nul';
+                        const removed = composer.removeUnstorableChars();
+                        toast.push({
+                          tone: 'ok',
+                          title: nul
+                            ? t(
+                                `已移除 ${removed} 个看不见的字符`,
+                                `Removed ${removed} invisible character${removed === 1 ? '' : 's'}`,
+                              )
+                            : t(
+                                `已移除 ${removed} 个存不了的字符`,
+                                `Removed ${removed} character${removed === 1 ? '' : 's'} that could not be stored`,
+                              ),
+                          description: t(
+                            '消息还没有发出，检查一遍后再发送。',
+                            'The message has not been sent; check it, then send it.',
+                          ),
+                        });
+                      }}
+                    >
+                      {composerRemoveUnstorableLabel(t, composer.unstorableCharacter ?? 'nul')}
+                    </Button>
+                  ) : describeError(sendError).code === 'evaluation_probe_hold' &&
+                    can('list_eval_seal_holds') === true ? (
+                    // #838 UX P3: whoever can see the pauses goes straight to them.
+                    <RouteLink
+                      href={hrefs.evaluation()}
+                      className="link-inline"
+                      testId="composer-probe-hold-open"
+                    >
+                      {t('去「治理 → 评测」查看暂停', 'See the pause under Govern → Evaluation')}
+                    </RouteLink>
+                  ) : undefined
+                }
               />
-              <div
-                className="composer-box"
-                onDragOver={(event) => {
-                  if (canAttach && event.dataTransfer.types.includes('Files')) {
-                    event.preventDefault();
-                  }
-                }}
-                onDrop={(event) => {
-                  if (!canAttach || event.dataTransfer.files.length === 0) return;
-                  event.preventDefault();
-                  if (!composer.composerDisabled) {
-                    fileDraft.add(Array.from(event.dataTransfer.files));
-                  }
-                }}
-              >
-                {canAttach ? (
-                  <AttachFileButton
-                    limits={chatFiles.limits}
-                    limitsFailed={chatFiles.loadError !== null && chatFiles.limits === null}
-                    disabled={composer.composerDisabled}
-                    onPick={fileDraft.add}
-                  />
-                ) : null}
-                <Textarea
-                  ref={composer.textareaRef}
-                  value={composer.composerText}
-                  onChange={(event) => composer.setComposerText(event.target.value)}
-                  onKeyDown={composer.handleComposerKeyDown}
-                  placeholder={
-                    archived
-                      ? t('已归档', 'Archived')
-                      : turn.status === 'queued'
-                        ? t('这条消息在排队…', 'Your message is waiting…')
-                        : composer.composerDisabled
-                          ? t('等待本轮结束…', 'Waiting for the current turn to finish…')
-                          : t('输入消息…', 'Message…')
-                  }
-                  disabled={composer.composerDisabled}
-                  aria-label="Message"
-                />
-                {/* ux-lint-allow-disabled: the composer is empty, the banner above it says why it is
-                    closed, or the line above the box says a file is still being checked. */}
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="s"
-                  icon="send"
-                  iconOnly
-                  aria-label={t('发送', 'Send')}
-                  title={
-                    fileDraft.waiting
-                      ? t('等文件检查完再发送', 'Wait until the files are checked')
-                      : undefined
-                  }
-                  disabled={
-                    composer.composerDisabled ||
-                    composer.composerText.trim().length === 0 ||
-                    fileDraft.waiting
-                  }
-                  loading={composer.busy && !isTurnOpen(turn.status)}
-                />
-              </div>
-              <div className="composer-hint">
-                <span>
-                  <Kbd>Enter</Kbd> {t('发送', 'Send')} · <Kbd>Shift</Kbd> + <Kbd>Enter</Kbd>{' '}
-                  {t('换行', 'New line')}
-                </span>
-                <span>
-                  {t(
-                    '执行类动作都会先经你审批',
-                    'Actions that execute something always wait for your approval',
-                  )}
-                </span>
-                <span className="mono" title={chatId} data-volatile="">
-                  {chatId.slice(0, 8)}
-                </span>
-                {turn.status === 'running' ? (
-                  <Button
-                    variant="secondary"
-                    size="s"
-                    className="composer-stop"
-                    onClick={stop}
-                    disabled={composer.busy}
-                  >
-                    {t('停止本轮', 'Stop this turn')}
-                  </Button>
-                ) : null}
-              </div>
-            </form>
-          </div>
+            ) : null}
+          </Composer>
         </div>
       </div>
     </div>

@@ -49,7 +49,7 @@ test('a page script that fails to load once: the page reloads by itself and open
   });
 
   await newChatButton(page).click();
-  await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+  await expect(page.getByTestId('chat-title')).toBeVisible();
   await expect(page.getByTestId('route-load-error')).toHaveCount(0);
   expect(aborted).toBe(1);
   expect(loads).toBe(1);
@@ -65,7 +65,7 @@ test('the chat’s Markdown failing to load with a draft in the composer: no rel
   await loginWithApiKey(page, API_KEY as string);
   await clickNav(page, '对话');
   await newChatButton(page).click();
-  await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
+  await expect(page.getByTestId('chat-title')).toBeVisible();
 
   // Held until the draft is typed, then failed: the draft is in the composer when it fails.
   let draftTyped: () => void = () => {};

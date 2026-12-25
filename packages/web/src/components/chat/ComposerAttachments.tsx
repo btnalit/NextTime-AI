@@ -11,6 +11,7 @@ import {
   unavailableReasonText,
   uploadsUnavailableReason,
 } from '../../lib/attachments.js';
+import { cn } from '../../lib/cn.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { Button } from '../kit/button.js';
 import { Icon } from '../kit/icon.js';
@@ -83,7 +84,7 @@ export function AttachFileButton({
       <Button
         variant="ghost"
         size="s"
-        className={blocked ? 'composer-attach-unavailable' : undefined}
+        className={cn('composer-attach', blocked && 'composer-attach-unavailable')}
         aria-label={t('附加文件', 'Attach files')}
         title={reason ?? t('附加文件', 'Attach files')}
         disabled={disabled || reading}
@@ -188,7 +189,11 @@ function DraftFileChip({
         {formatFileSize(view.sizeBytes)}
         {view.contents !== null ? ` · ${view.contents}` : ''}
       </span>
-      <span className={`chip chip-s chip-${view.tone}`} data-testid="composer-file-status">
+      {/* Ready is what a file shown here is expected to be: said, not shown. */}
+      <span
+        className={view.tone === 'ok' ? 'visually-hidden' : `chip chip-s chip-${view.tone}`}
+        data-testid="composer-file-status"
+      >
         {view.statusText}
       </span>
       <Button
@@ -196,9 +201,10 @@ function DraftFileChip({
         size="s"
         onClick={onLeaveOut}
         aria-label={t(`不带上 ${view.filename}`, `Leave out ${view.filename}`)}
+        title={t('不带上', 'Leave out')}
         data-testid="composer-file-leave-out"
       >
-        {t('不带上', 'Leave out')}
+        <Icon name="close" size="s" />
       </Button>
       {view.why !== null ? (
         <p className="composer-file-why" data-testid="composer-file-why">
