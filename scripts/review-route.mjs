@@ -29,11 +29,6 @@ export function lintMap(map) {
   const seats = Object.keys(map?.seats ?? {});
   need(seats.length > 0, '"seats" must name at least one seat');
   need(Array.isArray(map?.stewardOnly), '"stewardOnly" must be a list of paths');
-  // Seats a collaborator other than the repository owner may hold (pr-gate.mjs, dev-loop §2.1).
-  need(
-    map?.delegableSeats === undefined || (Array.isArray(map.delegableSeats) && map.delegableSeats.every((s) => seats.includes(s))),
-    '"delegableSeats" must be a list of seats named in "seats"',
-  );
   // A PR label that adds seats whatever the paths (dev-loop §2.1: a ratchet raise is host-ci's).
   need(
     map?.labelSeats === undefined ||
