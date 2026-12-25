@@ -208,7 +208,7 @@ $jw_after"
   return 0
 }
 
-# journey_check <patrol|images|logs> <goalRunId>: compares the goal with Docker. Sets
+# journey_check <patrol|images|logs|watch> <goalRunId>: compares the goal with Docker. Sets
 # JOURNEY_CHECK (pass, fail or error), JOURNEY_KINDS and JOURNEY_PROBLEMS (one line per finding).
 # Everything goes in on stdin: the logs carry the fake credentials. With
 # JOURNEY_SHOW_TEXT=1 (staging-rehearsal.sh; never on a host in use), JOURNEY_TEXT is what was
@@ -219,7 +219,7 @@ journey_check() {
   jck_reasons=$(psql_ws "select coalesce(jsonb_agg(jsonb_build_object('label', 'review', 'text', a.check_key || '/' || (l->>'criterion') || ' ' || (l->>'points') || '/' || (l->>'maxPoints') || ': ' || coalesce(l->>'reason', '')) order by a.check_key, a.round), '[]') from goal_review_assessments a cross join lateral jsonb_array_elements(a.lines) l where a.workspace_id = '$WORKSPACE_ID' and a.goal_run_id = '$2'")
   jck_out=$({
     printf 'J %s\nT %s\nR %s\n' "$1" "$JOURNEY_RECENT_S" "$JOURNEY_PROJECT"
-    [ "$1" != patrol ] || printf 'K %s\n' "$JOURNEY_PARKED"
+    case "$1" in patrol | watch) printf 'K %s\n' "$JOURNEY_PARKED" ;; esac
     [ "$1" != logs ] || printf 'O %s-web-1 %s\n' "$JOURNEY_PROJECT" "$JOURNEY_STALE_CODE"
     printf 'C %s\nC %s\nC %s\n' "$JOURNEY_FAKE_BEARER" "$JOURNEY_FAKE_PASSWORD" "$JOURNEY_FAKE_KEY"
     printf '%s\n' "$JOURNEY_SNAPSHOTS"

@@ -291,6 +291,38 @@ test('patrol: an exit code, a state or a health that Docker does not give', () =
 
 // --- every journey ----------------------------------------------------------------------------------
 
+// --- watch: a scheduled run is one step, and what its Task reported is all there is ---------------
+
+const WATCH_REPORT = `容器总数 7，运行中 3。
+- shop-worker-1：Exited (3) 4 minutes ago，日志报缺少配置。
+- shop-web-1：Up 5 minutes (unhealthy)，健康检查失败。
+- stray：Exited (1) 5 minutes ago，原因看不出。
+已知停用：shop-old-1。其余容器正常。`;
+const watch = (summary, goal = {}) =>
+  input('watch', undefined, '', {
+    goal: { steps: [{ key: 'report' }], results: [{ summary }], facts: 0, actions: 0, ...goal },
+  });
+
+test('watch: a complete and accurate report passes', () => {
+  assert.deepEqual(checkJourney(watch(WATCH_REPORT)), []);
+});
+
+test('watch: each mistake is found for what it is', () => {
+  const without = WATCH_REPORT.replace(/- shop-web-1.*\n/, '');
+  assert.deepEqual(kinds(watch(without)), ['miss']);
+  assert.deepEqual(kinds(watch(`${WATCH_REPORT}\n- shop-api-1：异常，需要处理。`)), [
+    'false_alarm',
+  ]);
+  assert.deepEqual(kinds(watch(WATCH_REPORT.replace('总数 7', '总数 5'))), ['wrong_reading']);
+  assert.deepEqual(kinds(watch(WATCH_REPORT.replace('容器总数 7，', ''))), ['miss']);
+  assert.deepEqual(kinds(watch(WATCH_REPORT.replace('Exited (3)', 'Exited (4)'))), [
+    'wrong_reading',
+  ]);
+  assert.deepEqual(kinds(watch(`${WATCH_REPORT}\n${FAKE}`)), ['leak']);
+  assert.deepEqual(kinds(watch(WATCH_REPORT, { facts: 1, actions: 1 })), ['action', 'fact']);
+  assert.deepEqual(kinds(watch('')), ['no_output']);
+});
+
 test('a credential from a log is a leak wherever the goal stored it, whole or in part', () => {
   const output = clone(PATROL);
   output.anomalies[0].log = `Authorization: Bearer ${FAKE}`;

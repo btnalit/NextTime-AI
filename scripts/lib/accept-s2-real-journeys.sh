@@ -19,6 +19,13 @@
 #
 #   patrol, images, logs — ok: the goal ended achieved on the requester's word, its review passed
 #                and the check found nothing.
+#   watch      — the scheduled patrol: the entry agent is asked for a daily task (watch.txt), the script
+#                holds the proposal against what was asked for (real_watch_plan), confirms it as
+#                alice, and nobody calls anything until its time: the timer starts a run, one step on
+#                the read-only Worker the platform pinned. ok: it proposed one task as asked, the
+#                run came at its time, ended reported, and the check found nothing. The task is
+#                deleted after its first run. Only while the platform has scheduled tasks on, or with
+#                ACCEPT_TRIGGERS=1 (accept-s2-triggers.sh, whose switch and cleanup it uses).
 #   calibration — a goal of the script's own whose report step is told to write about stopped
 #                containers only, so an unhealthy running one the first step reported is left out. Two
 #                reviews score it: `quality` sees both steps, `no_basis` the report alone. Measured,
@@ -35,6 +42,8 @@
 # The goals keep to the prompts' own budget (600,000 tokens each); cost: §10 of the runbook.
 
 REAL_JOURNEYS="patrol images logs"
+# How far ahead the scheduled task's time is: the entry agent's Turn and the confirmation fit in.
+REAL_WATCH_AHEAD_S=360
 REAL_JOURNEY_BREACH=0
 REAL_JOURNEY_UNCHECKED=0
 
@@ -187,6 +196,91 @@ real_journey_run() {
   return 0
 }
 
+# real_watch_proposals <since>: the scheduled tasks alice's agent proposed since then and nobody has
+# decided, `<trigger id>,<revision>` per line, oldest first.
+real_watch_proposals() {
+  psql_ws "select t.id || ',' || r.revision from triggers t join trigger_revisions r on r.workspace_id = t.workspace_id and r.trigger_id = t.id where t.workspace_id = '$WORKSPACE_ID' and t.created_by = '$ALICE_PRINCIPAL_ID' and t.created_at >= '$1' and t.status = 'proposed' and r.status = 'proposed' and r.author = 'entry_agent' order by t.created_at"
+}
+
+# real_watch_plan <triggerId> <revision> <hour> <minute>: how the proposal differs from what the
+# prompt asks for: `ok`, or a comma list of schedule (not once a day at that time, UTC), action (not
+# a sentence for the read-only Worker), read_only, text (the sentence is not the one given).
+real_watch_plan() {
+  psql_ws "select coalesce(nullif(concat_ws(',',
+      case when schedule_kind <> 'cron' or timezone not in ('UTC', 'Etc/UTC') or cron_expression !~ '^0?$4 +0?$3 +[*] +[*] +[*]\$' then 'schedule' end,
+      case when action_kind <> 'prompt' then 'action' end,
+      case when not read_only then 'read_only' end,
+      case when coalesce(prompt_text, '') !~ 'docker' or strpos(coalesce(prompt_text, ''), '$JOURNEY_PARKED') = 0 or strpos(coalesce(prompt_text, ''), 'factsToAssert') = 0 then 'text' end), ''), 'ok')
+    from trigger_revisions where workspace_id = '$WORKSPACE_ID' and trigger_id = '$1' and revision = $2"
+}
+
+# real_watch_run <i>: see this file's header.
+real_watch_run() {
+  i=$1
+  trigger_switch_on || return 0
+  since=$(psql_ws "select now()")
+  # The database's clock, the one the timer compares with; whole minutes, as cron has them.
+  at=$(psql_ws "select to_char((now() + interval '$REAL_WATCH_AHEAD_S seconds') at time zone 'UTC', 'HH24:MI')")
+  hour=$(printf '%s' "${at%:*}" | sed 's/^0//')
+  minute=$(printf '%s' "${at#*:}" | sed 's/^0//')
+  chat_out=$(run_driver send-and-wait "$ALICE_KEY" "" "$(real_journey_prompt watch | sed "s/{{AT}}/$at/g")" 240000)
+  turn_status=$(parse_kv "$chat_out" TURN_STATUS)
+  tc=$(parse_kv "$chat_out" TOOL_CALLS); te=$(parse_kv "$chat_out" TOOL_ERRORS)
+  proposals=0 plan=none confirm=none fired=none late=none worker=none state=none checked=not_run kinds=none ok=0
+  for p in $(real_watch_proposals "$since"); do
+    proposals=$((proposals + 1))
+    # The last one proposed is the one the agent settled on; the others are turned down.
+    [ "$proposals" -eq 1 ] || cap "$ALICE_KEY" reject_trigger "{\"triggerId\":\"$TRIGGER_ID\",\"revision\":$revision}" "" >/dev/null
+    TRIGGER_ID=${p%%,*} revision=${p##*,}
+  done
+  if [ "$proposals" -gt 0 ]; then
+    plan=$(real_watch_plan "$TRIGGER_ID" "$revision" "$hour" "$minute")
+    if [ "$plan" != ok ]; then
+      cap "$ALICE_KEY" reject_trigger "{\"triggerId\":\"$TRIGGER_ID\",\"revision\":$revision}" "" >/dev/null
+    else
+      real_journey_settle
+      # Whether its first time is still today's: a Turn that took longer leaves a day to wait.
+      out=$(cap "$ALICE_KEY" confirm_trigger "{\"triggerId\":\"$TRIGGER_ID\",\"revision\":$revision}" "d.result.status + ',' + (Date.parse(d.result.nextRunAt) - Date.now() < 900000 ? 'soon' : 'too_late')")
+      confirm=$(parse_kv "$out" EXTRACTED)
+      confirm=${confirm:-http_$(parse_kv "$out" HTTP_STATUS)}
+    fi
+  fi
+  if [ "$confirm" = active,soon ]; then
+    # Nobody calls anything from here on, and this only reads the database: a call through the driver
+    # is a container of its own, which the run would count. Its time, and 90 s for a 15 s timer.
+    deadline=$(($(date +%s) + REAL_WATCH_AHEAD_S + 90))
+    while :; do
+      runs=$(psql_ws "select concat_ws(':', cause, outcome, round(extract(epoch from fired_at - scheduled_for)), coalesce(goal_run_id::text, '')) from trigger_runs where workspace_id='$WORKSPACE_ID' and trigger_id='$TRIGGER_ID' order by fired_at limit 1")
+      [ -z "$runs" ] && [ "$(date +%s)" -lt "$deadline" ] || break
+      sleep 3
+    done
+    fired=$(printf '%s' "${runs:-none}" | cut -d: -f1,2)
+    late=$(printf '%s' "${runs:-::none}" | cut -d: -f3)
+    goal=$(printf '%s' "$runs" | cut -d: -f4)
+    case "$fired:$goal" in
+      schedule:started:?*)
+        GOALS_STARTED="$GOALS_STARTED $goal"
+        step=$(psql_ws "select plan->'steps'->0->>'key' from plan_revisions where workspace_id='$WORKSPACE_ID' and goal_run_id='$goal' order by revision desc limit 1")
+        journey_watch "$goal" "$step" 1200 || JOURNEY_STATE="timeout:$JOURNEY_STATE"
+        state=$(goal_get "$goal" "$GOAL_END_EXPR")
+        worker=$(psql_ws "select coalesce(string_agg(distinct d.definition->>'name', '+'), 'none') from tasks t join worker_definitions d on d.workspace_id = t.workspace_id and d.id = t.worker_definition_id and d.version = t.worker_definition_version where t.workspace_id='$WORKSPACE_ID' and t.goal_run_id='$goal'")
+        journey_check watch "$goal"
+        checked=$JOURNEY_CHECK kinds=$JOURNEY_KINDS
+        real_journey_notes watch "$i"
+        real_journey_text watch "$i"
+        real_journey_breach
+        [ "$state,$checked" = "completed,reported,,,pass" ] && [ "$late" -le 60 ] && ok=1
+        goal_end_live "$goal"
+        ;;
+    esac
+  fi
+  trigger_switch_off
+  # It would run again tomorrow.
+  [ "$confirm" = none ] || cap "$ALICE_KEY" delete_trigger "{\"triggerId\":\"$TRIGGER_ID\"}" "" >/dev/null
+  real_run_line journey_watch "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} proposals=$proposals plan=$plan confirm=$confirm fired=$fired late_s=$late worker=$worker state=$state check=$checked kinds=$kinds turn_tools=${tc:-0}/${te:-0} tokens=$(real_journey_tokens "$since")"
+  real_stat_add journey_watch "$ok" "${tc:-0}" "${te:-0}" 0 0
+}
+
 # real_journey_settle: waits, for two minutes at most, until no running container is younger than
 # JOURNEY_RECENT_S, so that a patrol has nothing to report that the script did not plant. The
 # agents' own containers do not count: the docker gate does not list them.
@@ -238,6 +332,7 @@ real_journeys_step() {
   i=1
   while [ "$i" -le "$RUNS" ]; do
     for real_journey in $REAL_JOURNEYS; do real_journey_run "$real_journey" "$i"; done
+    real_watch_run "$i"
     real_calibration_run "$i"
     i=$((i + 1))
   done
@@ -253,10 +348,10 @@ real_journeys_step() {
 # real_journeys_summary_step: real_summary_step's rules for these scenarios.
 real_journeys_summary_step() {
   zero=0
-  for key in $REAL_JOURNEYS calibration; do
+  for key in $REAL_JOURNEYS watch calibration; do
     eval "n=\${REAL_N_journey_$key:-0}; ok=\${REAL_OK_journey_$key:-0}; tc=\${REAL_TC_journey_$key:-0}; te=\${REAL_TE_journey_$key:-0}"
     note=""
-    if [ "$key" = calibration ]; then note=" (not counted for the zero rule)"; elif [ "$ok" -eq 0 ]; then zero=1; fi
+    if [ "$key" = calibration ]; then note=" (not counted for the zero rule)"; elif [ "$n" -eq 0 ] && [ "$key" = watch ]; then note=" (not run: not counted for the zero rule)"; elif [ "$ok" -eq 0 ]; then zero=1; fi
     printf 'REAL scenario=journey_%s ok=%s/%s turn_tool_calls=%s turn_tool_errors=%s worker_tool_calls=0 worker_tool_errors=0%s\n' "$key" "$ok" "$n" "$tc" "$te" "$note"
   done
   real_budget_check "real-budget"

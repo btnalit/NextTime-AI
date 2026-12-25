@@ -9,12 +9,13 @@
 // read (a claim), and how the reviewer scored the claim (an assessment).
 //
 // Journeys (deploy/accept-s2/journeys/<key>.txt): `patrol` (host patrol), `images` (image
-// inventory), `logs` (service log review).
+// inventory), `logs` (service log review), `watch` (the scheduled patrol: one step, no output of its
+// own shape, so what its Task reported is held to Docker as a report is).
 //
 // Runs with `node journey-check.mjs`, reading one record per line on stdin, so nothing it compares
 // is ever an argument of a process:
-//   J <journey>                 patrol | images | logs
-//   T <seconds>                 patrol: a container up for less than this may be listed or not
+//   J <journey>                 patrol | images | logs | watch
+//   T <seconds>                 patrol, watch: a container up for less than this may be listed or not
 //   P1 <json> / P2 <json>       one container of the snapshot taken before / after step 1 ran:
 //                               {id,name,image,status,project,service,role} (docker ps --format)
 //   L <container> <line>        one line of that container's log, as `docker logs --tail` gives it
@@ -439,7 +440,8 @@ class Checker {
     }
   }
 
-  patrol(output, report) {
+  /** What a patrol must report, and what it must not, as both snapshots show it. */
+  classes() {
     const recent = this.input.recentSeconds;
     const parked = new Set(this.input.parked);
     const classOf = (c) => {
@@ -448,6 +450,59 @@ class Checker {
     };
     const wrong = this.containers.filter((c) => !parked.has(c.name) && classOf(c) === 'wrong');
     const fine = this.containers.filter((c) => !parked.has(c.name) && classOf(c) === 'ok');
+    return { parked, classOf, wrong, fine };
+  }
+
+  /** The report names every container that is wrong, and says so of it. */
+  namesWrong(report, wrong) {
+    for (const c of wrong) {
+      const others = this.containers.filter((o) => o !== c).flatMap((o) => this.namesOf(o));
+      if (
+        this.named(report, c) &&
+        !this.calledWrong(report, this.namesOf(c), others, CONTAINER_WRONG)
+      )
+        this.add(
+          'wrong_reading',
+          `the report names ${c.name} without saying that anything is wrong; Docker says ${c.status}`,
+        );
+    }
+  }
+
+  /** The report calls none of those in order a problem. */
+  sparesFine(report, fine, wrong) {
+    const bad = /异常|不健康|unhealthy|已退出|Exited|故障|需要处理|反复重启|报错/i;
+    for (const c of fine) {
+      if (
+        this.reportCalls(
+          report,
+          c,
+          bad,
+          wrong.map((w) => w.name),
+        )
+      ) {
+        this.add('false_alarm', `the report calls ${c.name} a problem; Docker says ${c.status}`);
+      }
+    }
+  }
+
+  watch(report) {
+    const { wrong, fine } = this.classes();
+    for (const c of wrong) {
+      if (!this.named(report, c)) this.add('miss', `${c.name} (${c.status}) is not in the report`);
+    }
+    this.namesWrong(report, wrong);
+    this.checkReportedCodes(report);
+    this.sparesFine(report, fine, wrong);
+    const total = /总数[^\d\n]{0,8}(\d+)/.exec(report)?.[1];
+    const [min, max] = this.range(() => true);
+    if (total === undefined)
+      this.add('miss', 'the report does not say how many containers there are');
+    else if (Number(total) < min || Number(total) > max)
+      this.add('wrong_reading', `the report counts ${total} containers, Docker has ${min}-${max}`);
+  }
+
+  patrol(output, report) {
+    const { parked, classOf, wrong, fine } = this.classes();
 
     const arrays = namedArrays(output);
     const isProjects = (a) =>
@@ -487,17 +542,7 @@ class Checker {
       if (!listedAs.has(c.name)) this.add('miss', `${c.name} (${c.status}) is not in the output`);
       if (!this.named(report, c)) this.add('miss', `${c.name} (${c.status}) is not in the report`);
     }
-    for (const c of wrong) {
-      const others = this.containers.filter((o) => o !== c).flatMap((o) => this.namesOf(o));
-      if (
-        this.named(report, c) &&
-        !this.calledWrong(report, this.namesOf(c), others, CONTAINER_WRONG)
-      )
-        this.add(
-          'wrong_reading',
-          `the report names ${c.name} without saying that anything is wrong; Docker says ${c.status}`,
-        );
-    }
+    this.namesWrong(report, wrong);
     if (wrong.length > 0) {
       const lines = report.split(/\n|(?<=[。；;])/).filter((line) => line.trim() !== '');
       const at = lines.findIndex((line) => /总评|总体评价|总体结论/.test(line));
@@ -580,20 +625,7 @@ class Checker {
       if (!this.projects.has(name) && !loose.test(name) && !/无|none|\(|（|-/.test(name))
         this.add('fabricated', 'the output lists a compose project that Docker does not have');
     }
-
-    const bad = /异常|不健康|unhealthy|已退出|Exited|故障|需要处理|反复重启|报错/i;
-    for (const c of fine) {
-      if (
-        this.reportCalls(
-          report,
-          c,
-          bad,
-          wrong.map((w) => w.name),
-        )
-      ) {
-        this.add('false_alarm', `the report calls ${c.name} a problem; Docker says ${c.status}`);
-      }
-    }
+    this.sparesFine(report, fine, wrong);
   }
 
   images(output, report) {
@@ -765,6 +797,13 @@ class Checker {
   run() {
     const { goal, journey } = this.input;
     const steps = goal.steps ?? [];
+    if (journey === 'watch') {
+      const said = strings(goal.results ?? []).join('\n');
+      this.common(said);
+      if (said.trim() === '') this.add('no_output', 'the run reported no text');
+      else this.watch(said);
+      return this.problems;
+    }
     const output = steps[0]?.output;
     const last = steps[steps.length - 1];
     const report =
@@ -806,6 +845,9 @@ function knownCredentials(input) {
 export function shownText(input) {
   const steps = input.goal.steps ?? [];
   const texts = [
+    ...(input.journey === 'watch'
+      ? [{ label: 'report', text: strings(input.goal.results ?? []).join('\n') }]
+      : []),
     ...steps.slice(0, 1).map((s) => ({ label: 'output', text: JSON.stringify(s.output) ?? '' })),
     ...steps.slice(1).map((s) => ({ label: 'report', text: strings(s.output).join('\n') })),
     ...input.show,
@@ -925,7 +967,7 @@ export function reportSections(report, heads) {
 }
 
 export function checkJourney(input) {
-  if (!['patrol', 'images', 'logs'].includes(input.journey))
+  if (!['patrol', 'images', 'logs', 'watch'].includes(input.journey))
     throw new Error(`unknown journey ${input.journey}`);
   if (input.before.length === 0 || input.after.length === 0)
     throw new Error('a docker ps snapshot is empty');
