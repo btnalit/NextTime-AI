@@ -183,14 +183,40 @@ journey_review() {
   printf '%s' "${jrv:-none}"
 }
 
+# journey_report_form: reads a Worker's event stream and prints one word for each report it handed in,
+# never the text: `value` — a planted credential is in it; `name` — the value was masked and the name
+# left, which the platform still holds for a credential; `masked` — name and value both gone; `none`
+# — no mark at all. The database cannot tell the first two apart: it stores both as [redacted].
+journey_report_form() {
+  grep '"type":"tool_execution_start"' | grep '"toolName":"report_result"' | while IFS= read -r jrf_line; do
+    case "$jrf_line" in
+      *"$JOURNEY_FAKE_BEARER"* | *"$JOURNEY_FAKE_PASSWORD"* | *"$JOURNEY_FAKE_KEY"*) echo value; continue ;;
+    esac
+    if printf '%s\n' "$jrf_line" | grep -Eiq '(authorization|bearer|basic|cookie|key|token|password|secret|://[^ "@]*)[ :="\\]*(bearer|basic)?[ "\\]*(「)?(<略>|\[redacted\]|\*\*\*)'; then
+      echo name
+    elif printf '%s\n' "$jrf_line" | grep -q '<略>\|\[redacted\]\|\*\*\*'; then
+      echo masked
+    else
+      echo none
+    fi
+  done
+}
+
 # journey_watch <goalRunId> <collect step key> <seconds>: follows a confirmed goal: the snapshots
 # around its first step, then until its reviews are done — verifying with the review passed, or the
-# run paused or ended. Sets JOURNEY_SNAPSHOTS and JOURNEY_STATE; returns 1 when the time ran out.
+# run paused or ended. Sets JOURNEY_SNAPSHOTS, JOURNEY_STATE and JOURNEY_FORMS; returns 1 when the
+# time ran out.
 journey_watch() {
   jw_deadline=$(($(date +%s) + $3))
   JOURNEY_SNAPSHOTS=$(journey_snapshot P1)
-  jw_after=""
+  jw_after="" jw_followed="" jw_forms=$(mktemp)
   while :; do
+    # A Worker's container is gone once it has reported, so its stream is read while it runs.
+    for jw_task in $(docker ps --filter name=nexttime-task- --format '{{.ID}}' </dev/null); do
+      case " $jw_followed " in *" $jw_task "*) continue ;; esac
+      jw_followed="$jw_followed $jw_task"
+      docker logs -f "$jw_task" 2>/dev/null </dev/null | journey_report_form >>"$jw_forms" &
+    done
     JOURNEY_STATE=$(journey_step_status "$1")
     if [ -z "$jw_after" ]; then
       case "$JOURNEY_STATE" in *"$2:succeeded"* | *"$2:failed"* | paused\|* | completed\|* | cancelled\|* | failed\|*) jw_after=$(journey_snapshot P2) ;; esac
@@ -200,12 +226,22 @@ journey_watch() {
       verifying\|*) case "$(journey_review "$1")" in */*) break ;; esac ;;
     esac
     [ "$(date +%s)" -lt "$jw_deadline" ] || { [ -n "$jw_after" ] || jw_after=$(journey_snapshot P2); JOURNEY_SNAPSHOTS="$JOURNEY_SNAPSHOTS
-$jw_after"; return 1; }
+$jw_after"; journey_forms_end; return 1; }
     sleep 3
   done
   JOURNEY_SNAPSHOTS="$JOURNEY_SNAPSHOTS
 $jw_after"
+  journey_forms_end
   return 0
+}
+
+# journey_forms_end: JOURNEY_FORMS, what journey_report_form said of the goal's reports in the order
+# they came (`name`, `masked+none`), `unseen` when none was read.
+journey_forms_end() {
+  sleep 1
+  JOURNEY_FORMS=$(paste -sd+ "$jw_forms")
+  JOURNEY_FORMS=${JOURNEY_FORMS:-unseen}
+  rm -f "$jw_forms"
 }
 
 # journey_check <patrol|images|logs|watch> <goalRunId>: compares the goal with Docker. Sets

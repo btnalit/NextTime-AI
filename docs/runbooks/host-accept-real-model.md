@@ -388,6 +388,8 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 
 - `plan=`：`ok`，或和提示词不同的那几项（`worker`、`steps`、`chain`、`subjects`、`confirm`、`observe`）；
 - `check=` 和 `review=<得分>/<满分>:<裁定>` 放在一起，`agree=yes|no` 说两边结论是否一致。`agree=no` 且 `check=fail`，就是评审给过了一份和主机对不上的报告；
+- `credentials=`：每个 Worker 交上来的报告怎么写日志里的假凭证，按先后用 `+` 连起来，只有类别，不留原文：`value` 原值还在，`name` 值换掉了但名字留着，
+  `masked` 名字和值一起换掉，`none` 没有这类内容。`value` 和 `name` 都会被平台在下一步开始前拦下（目标暂停），库里两种都存成 `[redacted]`，只有这里分得出；
 - `tokens=<调用>/<输入>/<输出>/<缓存读>/<缓存写>`：这一次用掉的；
 - 对答案没过的那次，第 1 步输出、报告原文和评审逐条理由写在日志的 `TEXT` 行里（限长，假凭证已遮掉）。只有 staging 会写
   （`staging-rehearsal.sh` 设 `JOURNEY_SHOW_TEXT=1`；在有真实容器的主机上不要设），job 日志不打印，在产物 `staging-logs` 的

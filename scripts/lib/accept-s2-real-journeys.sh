@@ -142,7 +142,7 @@ real_journey_run() {
   turn_id=$(parse_kv "$chat_out" TURN_ID)
   turn_status=$(parse_kv "$chat_out" TURN_STATUS)
   tc=$(parse_kv "$chat_out" TOOL_CALLS); te=$(parse_kv "$chat_out" TOOL_ERRORS)
-  goal="" goals=0 plan=none state=none review=none checked=not_run kinds=none outcome=none agree=na ok=0
+  goal="" goals=0 plan=none state=none review=none checked=not_run kinds=none outcome=none agree=na forms=unseen ok=0
   calls="0,0"
   if [ -n "$turn_id" ]; then
     calls=$(real_propose_goal_calls "$turn_id")
@@ -165,7 +165,7 @@ real_journey_run() {
       out=$(cap "$ALICE_KEY" confirm_goal "{\"goalRunId\":\"$goal\",\"revision\":$revision}" "d.result.status")
       if [ "$(parse_kv "$out" EXTRACTED)" = running ]; then
         journey_watch "$goal" "$first" 1800 || JOURNEY_STATE="timeout:$JOURNEY_STATE"
-        state=$JOURNEY_STATE
+        state=$JOURNEY_STATE forms=$JOURNEY_FORMS
         review=$(journey_review "$goal")
         journey_check "$journey" "$goal"
         checked=$JOURNEY_CHECK kinds=$JOURNEY_KINDS
@@ -194,7 +194,7 @@ real_journey_run() {
       fi
     fi
   fi
-  real_run_line "journey_$journey" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} goals=$goals propose_goal_calls=${calls%%,*} failed=${calls#*,} plan=$plan state=$state check=$checked kinds=$kinds review=$review agree=$agree outcome=$outcome turn_tools=${tc:-0}/${te:-0} tokens=$(real_journey_tokens "$since")"
+  real_run_line "journey_$journey" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} goals=$goals propose_goal_calls=${calls%%,*} failed=${calls#*,} plan=$plan state=$state check=$checked kinds=$kinds review=$review agree=$agree credentials=$forms outcome=$outcome turn_tools=${tc:-0}/${te:-0} tokens=$(real_journey_tokens "$since")"
   real_stat_add "journey_$journey" "$ok" "${tc:-0}" "${te:-0}" 0 0
   return 0
 }

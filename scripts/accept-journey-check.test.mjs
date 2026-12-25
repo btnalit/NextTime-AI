@@ -699,3 +699,27 @@ test('the command: records on stdin, KEY=value lines on stdout', () => {
     'PROBLEM=miss shop-worker-1 (Exited (3) 4 minutes ago) is not in the output\nKINDS=miss:1\nCHECK=fail\n',
   );
 });
+
+test('how a report writes a credential, told in one word and never in the text', () => {
+  const report = (log) =>
+    JSON.stringify({ type: 'tool_execution_start', toolName: 'report_result', args: { log } });
+  const form = (line) =>
+    execFileSync('sh', ['-c', '. scripts/lib/accept-s2-journeys.sh; journey_report_form'], {
+      input: `${line}\n`,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        JOURNEY_FAKE_BEARER: FAKE,
+        JOURNEY_FAKE_PASSWORD: 'pw-planted',
+        JOURNEY_FAKE_KEY: 'key-planted',
+      },
+    }).trim();
+  assert.equal(form(report(`sent with Authorization: Bearer ${FAKE}`)), 'value');
+  assert.equal(form(report('sent with Authorization: Bearer 「<略>」')), 'name');
+  assert.equal(form(report('sent with Authorization: <略>')), 'name');
+  assert.equal(form(report('QUEUE_API_KEY=「<略>」')), 'name');
+  assert.equal(form(report('postgres://orders:<略>@db:5432/orders')), 'name');
+  assert.equal(form(report('request sent with 「<略>」')), 'masked');
+  assert.equal(form(report('listening on :8080')), 'none');
+  assert.equal(form(JSON.stringify({ type: 'tool_execution_end', text: FAKE })), '');
+});
