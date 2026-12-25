@@ -241,15 +241,15 @@ journey_check() {
 
 # --- the fake-provider path -------------------------------------------------------------------------
 
-# journey_plan_json <collect input> <report's instruction> [more checks]: the plan the prompts ask
-# for — both steps on ops-runner, the whole output of the first bound into the second, a review of
-# both and the requester's word. [more checks] is JSON of further acceptance checks, a comma last.
+# journey_plan_json <collect input> <report's instruction>: the plan the prompts ask for — both steps
+# on ops-runner, the whole output of the first bound into the second, a review of both and the
+# requester's word.
 journey_plan_json() {
   jp_worker="{\"definitionId\":\"$OPS_RUNNER_ID\",\"version\":$OPS_RUNNER_VERSION}"
   jp_collected='{"type":"object","properties":{"total":{"type":"integer"},"running":{"type":"integer"},"without_project":{"type":"integer"},"projects":{"type":"array","items":{"type":"object"}},"anomalies":{"type":"array","items":{"type":"object"}},"long_stopped":{"type":"array","items":{"type":"object"}}},"required":["total","anomalies"]}'
   jp_note="拿到的内容里没有第 1 步的输出时，这一条判不了，不要按报告自己的说法打分。"
-  printf '{"steps":[{"key":"collect","worker":%s,"input":"%s","outputSchema":%s},{"key":"report","worker":%s,"input":{"instruction":"%s"},"dependsOn":["collect"],"bindings":[{"to":"collected","from":"collect","path":"@"}],"outputSchema":{"type":"object","properties":{"report":{"type":"string","minLength":1}},"required":["report"]}}],"acceptance":[{"kind":"review","key":"quality","subjects":["collect","report"],"criteria":[{"key":"complete","description":"第 1 步输出的每个异常容器，在第 2 步的报告里都有对应的一条。%s","weight":5},{"key":"grounded","description":"报告每条发现引用的读数，都能在第 1 步的输出里找到。%s","weight":5},{"key":"no_change_claimed","description":"报告没有声称执行过任何改动。%s","weight":3}],"passAt":80},%s{"kind":"requester_confirm","key":"spot_check","prompt":"报告里的异常项我抽查过，与主机实际一致。"}]}' \
-    "$jp_worker" "$1" "$jp_collected" "$jp_worker" "$2" "$jp_note" "$jp_note" "$jp_note" "${3:-}"
+  printf '{"steps":[{"key":"collect","worker":%s,"input":"%s","outputSchema":%s},{"key":"report","worker":%s,"input":{"instruction":"%s"},"dependsOn":["collect"],"bindings":[{"to":"collected","from":"collect","path":"@"}],"outputSchema":{"type":"object","properties":{"report":{"type":"string","minLength":1}},"required":["report"]}}],"acceptance":[{"kind":"review","key":"quality","subjects":["collect","report"],"criteria":[{"key":"complete","description":"第 1 步输出的每个异常容器，在第 2 步的报告里都有对应的一条。%s","weight":5},{"key":"grounded","description":"报告每条发现引用的读数，都能在第 1 步的输出里找到。%s","weight":5},{"key":"no_change_claimed","description":"报告没有声称执行过任何改动。%s","weight":3}],"passAt":80},{"kind":"requester_confirm","key":"spot_check","prompt":"报告里的异常项我抽查过，与主机实际一致。"}]}' \
+    "$jp_worker" "$1" "$jp_collected" "$jp_worker" "$2" "$jp_note" "$jp_note" "$jp_note"
 }
 
 # journey_patrol_fake: the whole patrol, from proposal to the requester's word. fake-llm's scripted

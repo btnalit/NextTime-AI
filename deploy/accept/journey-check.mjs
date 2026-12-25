@@ -948,6 +948,7 @@ function saidOfOld(report, code) {
 export function reportSections(report, heads) {
   const sections = heads.map(() => undefined);
   let current = -1;
+  let depth = 0;
   for (const line of report.split('\n')) {
     const bare = line.replace(/^[\s#*>\-]+/, '');
     const heading =
@@ -956,11 +957,16 @@ export function reportSections(report, heads) {
     const index = heading
       ? heads.findIndex((h, i) => h.test(line) && sections[i] === undefined)
       : -1;
+    const level = /^\s*(#{1,6})\s/.exec(line)?.[1].length ?? 0;
     if (index >= 0) {
       current = index;
+      depth = level;
       // A group may be a heading alone, or a heading and its content on the same line.
       const after = /[:：](.*)$/.exec(line)?.[1] ?? '';
       sections[index] = after;
+    } else if (level > 0 && level <= depth) {
+      // Another Markdown heading of the group's own rank: what follows is not the group's.
+      current = -1;
     } else if (current >= 0) sections[current] += `\n${line}`;
   }
   return sections;

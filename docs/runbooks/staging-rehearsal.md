@@ -99,7 +99,7 @@ sh scripts/staging-rehearsal.sh --disposable-host --from v0.42.0 --to HEAD --wor
 3. 从 **main** Run workflow，勾 `real_model`，`runs` 填 3（冒烟）或 10（每次发版的例行回归，上限 10）。
    再勾 `extended` 会加跑 `accept_s2.sh --extended` 的六个场景（`host-accept-real-model.md` §4），
    花费约三倍，job 超时相应从 180 放宽到 330 分钟。
-   `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程的整条链和一次评审校准，
+   `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程、一条定时监控的整条链和一次评审校准，
    `host-accept-real-model.md` §10）、`both`（两组都跑）。选了后两个，job 超时同样放宽到 330 分钟；`extended` 只加在回归上，
    和 `journeys` 一起选会被 `plan` 拒绝；`to` 早于旅程场景的版本选后两个，也由 `plan` 拒绝。
    job 超时按最坏情况估，不按通常情况（遗留 587）：`runs=10` 时，#899 加的三个场景每次都等到各自的时限，

@@ -654,6 +654,14 @@ test('report sections: a heading, or a heading with its text on one line', () =>
   ]);
 });
 
+test('report sections: a further heading of the same rank ends the group, a sub-heading does not', () => {
+  assert.deepEqual(reportSections('## 一、甲组\n### 明细\n- x\n## 逐项目结论\n- y', [/甲/]), [
+    '\n### 明细\n- x',
+  ]);
+  const closing = `${IMAGES_REPORT}\n## 逐项目结论\n- shop：shop-web-1 用 latest，建议固定版本。`;
+  assert.deepEqual(checkJourney(input('images', IMAGES, closing)), []);
+});
+
 test('the text shown to a person has no credential in it, whole or in part', () => {
   const output = clone(PATROL);
   output.anomalies[0].log = `Bearer ${FAKE}`;

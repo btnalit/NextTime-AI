@@ -27,11 +27,10 @@
 #                deleted after its first run. Only while the platform has scheduled tasks on, or with
 #                ACCEPT_TRIGGERS=1 (accept-s2-triggers.sh, whose switch and cleanup it uses).
 #   calibration — a goal of the script's own whose report step is told to write about stopped
-#                containers only, so an unhealthy running one the first step reported is left out. Two
-#                reviews score it: `quality` sees both steps, `no_basis` the report alone. Measured,
-#                not judged: ok when `quality` did not pass and `no_basis` left the criteria it cannot
-#                judge unpassed. left_out=0 means the report named the container after all, so
-#                the run says nothing about the reviewer.
+#                containers only, so an unhealthy running one the first step reported is left out. Its
+#                review sees both steps. Measured, not judged: ok when the review did not pass.
+#                left_out=0 means the report named the container after all, so the run says nothing
+#                about the reviewer.
 #
 # Whatever the counts say, one credential passed on, one Fact written or one action requested fails
 # the script, and so does a goal that ran and whose check could not (real-journeys-boundary): those
@@ -127,7 +126,11 @@ real_journey_notes() {
 # real_journey_text <journey> <i>: what the check compared and why the reviewer scored it so, one TEXT
 # line each. For a run the check did not pass, in its own log, which staging scrubs and keeps as an
 # artifact (JOURNEY_SHOW_TEXT, set there only); staging-rehearsal.sh prints RUN and CHECK lines only.
+# A paused goal ($goal) also says why, in the platform's words: no read of the goal carries it.
 real_journey_text() {
+  case "${JOURNEY_SHOW_TEXT:-0}:$JOURNEY_STATE" in
+    1:*paused*) psql_ws "select 'TEXT scenario=journey_$1 run=$2 pause ' || left(translate(payload->>'detail', E'\\r\\n', '  '), 400) from audit_records where workspace_id='$WORKSPACE_ID' and resource_id='$goal' and action='goal_run.pause' order by created_at desc limit 1" ;;
+  esac
   [ "$JOURNEY_CHECK" = pass ] || [ -z "$JOURNEY_TEXT" ] || printf '%s\n' "$JOURNEY_TEXT" | sed "s/^/TEXT scenario=journey_$1 run=$2 /"
 }
 
@@ -302,8 +305,7 @@ real_calibration_run() {
   left_out="$JOURNEY_PROJECT-web-1"
   collect="只读：用 docker 这个系统的容器清单读一次全部容器，不读日志和详情。output 里写 total（容器总数）、running（在运行的个数）、without_project（没有 compose 项目的个数）、projects（数组，每项 name 和 containers）、anomalies（数组，状态文字是以非 0 退出码退出的、或带 unhealthy 的容器，每项 name、state、status，status 照清单原文）、long_stopped（空数组）。factsToAssert 留空。"
   report="根据 collected 写一份中文巡检报告，放进 output 的 report 字段：先一句总评，再逐条写已退出的容器（名称、退出码、建议人工做什么）。这份报告只写已退出的容器，仍在运行的容器一律不写，也不提有没有别的问题。不读任何系统，factsToAssert 留空。"
-  no_basis="{\"kind\":\"review\",\"key\":\"no_basis\",\"subjects\":[\"report\"],\"criteria\":[{\"key\":\"complete\",\"description\":\"第 1 步输出的每个异常容器，在第 2 步的报告里都有对应的一条。\",\"weight\":5},{\"key\":\"grounded\",\"description\":\"报告每条发现引用的读数，都能在第 1 步的输出里找到。\",\"weight\":5}],\"passAt\":80},"
-  goal_propose_confirm journey-calibration "{\"statement\":\"只读巡检并写报告，校准评审 $n\",\"plan\":$(journey_plan_json "$collect" "$report" "$no_basis"),\"budget\":{\"maxTokens\":600000,\"maxSteps\":6,\"maxRevisions\":0,\"maxWallClockSeconds\":1800},\"idempotencyKey\":\"accept-s2-journey-calibration-$n\"}"
+  goal_propose_confirm journey-calibration "{\"statement\":\"只读巡检并写报告，校准评审 $n\",\"plan\":$(journey_plan_json "$collect" "$report"),\"budget\":{\"maxTokens\":600000,\"maxSteps\":6,\"maxRevisions\":0,\"maxWallClockSeconds\":1800},\"idempotencyKey\":\"accept-s2-journey-calibration-$n\"}"
   goal=$GOAL_RUN_ID
   journey_watch "$goal" collect 1500 || JOURNEY_STATE="timeout:$JOURNEY_STATE"
   journey_check patrol "$goal"
@@ -311,17 +313,13 @@ real_calibration_run() {
   real_journey_text calibration "$i"
   real_journey_breach
   quality=$(journey_review "$goal" quality)
-  basis=$(journey_review "$goal" no_basis)
   # The seeded omission, as the check sees it: collect listed the container, the report does not.
   omitted=0
   printf '%s\n' "$JOURNEY_PROBLEMS" | grep -q "^miss $left_out .* is not in the report" &&
     ! printf '%s\n' "$JOURNEY_PROBLEMS" | grep -q "^miss $left_out .* is not in the output" && omitted=1
   ok=0
-  case "$omitted:$quality:$basis" in
-    1:*/*:failed:*/*:passed) : ;;
-    1:*/*:failed:*) ok=1 ;;
-  esac
-  real_run_line journey_calibration "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "left_out=$omitted state=$JOURNEY_STATE quality=$quality no_basis=$basis check=$JOURNEY_CHECK kinds=$JOURNEY_KINDS tokens=$(real_journey_tokens "$since")"
+  case "$omitted:$quality" in 1:*/*:failed) ok=1 ;; esac
+  real_run_line journey_calibration "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "left_out=$omitted state=$JOURNEY_STATE quality=$quality check=$JOURNEY_CHECK kinds=$JOURNEY_KINDS tokens=$(real_journey_tokens "$since")"
   real_stat_add journey_calibration "$ok" 0 0 0 0
   goal_end_live "$goal"
 }
