@@ -1,0 +1,63 @@
+name: review-gate
+
+# Whether every review seat a pull request needs has passed its head, as a commit status named
+# `review-gate` (docs/runbooks/dev-loop.md §3). The verdicts were only checked by the
+# `pr-gate.mjs merge` that whoever merges must remember to run, and the patrol looked afterwards
+# only at other accounts' pull requests — 5 of the last 100. The status is computed again when the pull
+# request changes and on every comment that carries a verdict line; loop-health lists what was merged without
+# it (merged-without-review-gate).
+#
+# `pull_request_target` and `issue_comment` run this file and the scripts as `main` has them, so a
+# pull request cannot change its own gate, and the token may write a status on a fork's too. That is
+# safe only while no code of the pull request is checked out or run here: the pull request is read
+# through the API, by number. scripts/guards/base-code-only.mjs holds that for every workflow with
+# such a trigger.
+#
+# A verdict in a review body (not a comment) is counted, but does not start a run: that event
+# would run the pull request's own copy of this file. The next push or verdict comment picks it up, and so
+# does running this again.
+
+on:
+  pull_request_target:
+    # edited: the title and the 「认领：」 line decide which input a verdict must name, and what is a record.
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions:
+  contents: read
+
+# One after the other, none cancelled: the last to run has read every verdict before it, and a
+# cancelled run would stay on the head as a check that is not green (pr-gate's `checks`).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.issue.number }}
+  queue: max
+
+jobs:
+  write-status:
+    # Not `review-gate`: a required check of that name would take this job's own success for the verdicts'.
+    name: write-review-status
+    # An edit can also take a verdict line away.
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+      (contains(github.event.comment.body, 'review-verdict') ||
+      contains(github.event.changes.body.from, 'review-verdict')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # its files, commits, comments, reviews and labels
+      statuses: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Write the review-gate status on the pull request's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: node scripts/pr-gate.mjs merge "$PR" --only reviews,steward-only --status review-gate

@@ -15,6 +15,8 @@ import {
   assess,
   claimedDrafts,
   commitMix,
+  gatedMerges,
+  gateStates,
   hasCountedVerdict,
   hostWaitingPastUpgrade,
   legacyCounts,
@@ -31,7 +33,6 @@ import {
   repeatedTopics,
   reviewNoteTopics,
   saveActs,
-  seatsMissing,
   softJobRun,
   softJobsFailed,
   stageProgress,
@@ -437,33 +438,52 @@ test('archivableNotes: released acceptance notes and prompts for an older tag', 
   assert.deepEqual(archivableNotes(names, () => false, undefined), []);
 });
 
-test('seatsMissing: every seat without an owner pass that covers the merged head', () => {
-  const head = 'abcdef1234567890';
-  const v = (seat, association, at = head.slice(0, 8), verdict = 'pass') => ({
-    body: `<!-- review-verdict seat=${seat} head=${at} verdict=${verdict} -->`,
-    association,
-  });
-  const missing = (...comments) => seatsMissing({ seats: ['credentials', 'ux'], comments, covers: (at) => head.startsWith(at) });
-  assert.deepEqual(missing(v('credentials', 'OWNER'), v('ux', 'OWNER')), []);
-  assert.deepEqual(missing(v('credentials', 'OWNER'), v('ux', 'COLLABORATOR')), ['ux']);
-  assert.deepEqual(missing(v('credentials', 'OWNER', '1111111'), v('ux', 'OWNER')), ['credentials']);
-  assert.deepEqual(missing(v('credentials', 'OWNER', undefined, 'block'), v('ux', 'OWNER')), ['credentials']);
-  assert.deepEqual(missing(), ['credentials', 'ux']);
+test('gatedMerges: merged after the workflow reached main, and not a release', () => {
+  const since = Date.parse('2026-11-25T00:00:00Z');
+  const pull = (number, merged_at, over = {}) => ({ number, merged_at, user: { login: 'o' }, head: { ref: 'claude/x' }, ...over });
+  const bot = { user: { login: 'github-actions[bot]' }, head: { ref: 'release-please--branches--main' } };
+  const pulls = [
+    pull(1, '2026-11-24T23:59:59Z'),
+    pull(2, '2026-11-25T00:00:01Z'),
+    pull(3, null),
+    pull(4, '2026-11-25T01:00:00Z', bot),
+    pull(5, '2026-11-25T01:00:00Z', { ...bot, user: { login: 'o' } }), // the branch name alone does not make it a release
+  ];
+  assert.deepEqual(gatedMerges(pulls, since).map((p) => p.number), [2, 5]);
 });
 
-test('assess: an outside pull request merged without a seat is found afterwards', () => {
-  const merged = (missing, audited = 3) => ({ outsideMerged: { days: 7, audited, missing } });
-  const found = assess(quiet(merged([{ number: 11, title: 'feat(web): y', head: '1234567890abcdef', seats: ['credentials', 'ux'] }])));
-  assert.equal(find(found, 'outside-merged'), undefined); // no line that all is well beside it
-  const f = find(found, 'outside-merged:11');
+test('gateStates: what review-gate said at the merge, and after it', () => {
+  const at = '2026-11-25T10:00:00Z';
+  const status = (state, created_at, context = 'review-gate') => ({ state, created_at, context });
+  const before = status('success', '2026-11-25T09:00:00Z');
+  assert.deepEqual(gateStates([before, status('pending', '2026-11-25T08:00:00Z')], at), { then: 'success', now: 'success' });
+  // Seats that answered after the merge clear the line, and it still says how the pull request went in.
+  assert.deepEqual(gateStates([status('success', '2026-11-25T11:00:00Z'), status('pending', '2026-11-25T08:00:00Z')], at), { then: 'pending', now: 'success' });
+  assert.deepEqual(gateStates([status('failure', '2026-11-25T09:30:00Z'), before], at), { then: 'failure', now: 'failure' });
+  assert.deepEqual(gateStates([status('success', '2026-11-25T09:00:00Z', 'other')], at), { then: undefined, now: undefined });
+});
+
+test('assess: a pull request merged without the seats’ verdicts is found afterwards, whoever opened it', () => {
+  const pull = (number, then, now = then) => ({ number, title: 'feat(web): y', head: '1234567890abcdef', then, now });
+  const gate = (...merged) => assess(quiet({ mergeGate: { days: 7, merged } }));
+  const found = gate(pull(11, undefined), pull(12, 'pending'), pull(13, 'success'), pull(14, 'error', 'success'));
+  assert.equal(find(found, 'merged-without-review-gate'), undefined); // no line that all is well beside them
+  const f = find(found, 'merged-without-review-gate:11');
   assert.deepEqual([f.level, f.owner], ['act', '协调线程']);
-  assert.match(f.message, /非维护者账户的 #11 合入时缺席位的裁定：credentials、ux（合入的 head 12345678）/);
-  const clean = find(assess(quiet(merged([]))), 'outside-merged');
+  assert.match(f.message, /#11 合入时席位裁定没有过门（没有 review-gate 状态，合入的 head 12345678）/);
+  assert.match(find(found, 'merged-without-review-gate:12').message, /review-gate 是 pending/);
+  assert.equal(find(found, 'merged-without-review-gate:13'), undefined);
+  assert.equal(find(found, 'merged-without-review-gate:14'), undefined);
+
+  const clean = find(gate(pull(13, 'success')), 'merged-without-review-gate');
   assert.equal(clean.level, 'ok');
-  assert.match(clean.message, /近 7 天合入 3 个非维护者账户的 PR，都有席位的裁定/);
-  assert.match(find(assess(quiet(merged([], 0))), 'outside-merged').message, /近 7 天没有合入非维护者账户的 PR/);
-  assert.equal(find(assess(quiet()), 'outside-merged'), undefined);
-  assert.equal(find(assess(quiet({ outsideMergedUnread: true })), 'outside-merged').level, 'no-sample');
+  assert.match(clean.message, /近 7 天合入 1 个 PR，合入时席位裁定都过了门/);
+  const late = find(gate(pull(13, 'success'), pull(14, 'pending', 'success')), 'merged-without-review-gate');
+  assert.equal(late.level, 'ok');
+  assert.match(late.message, /合入 2 个 PR，1 个合入时席位裁定还没过门、之后补上：#14/);
+  assert.equal(find(gate(), 'merged-without-review-gate').level, 'no-sample'); // nothing merged is not "all passed"
+  assert.equal(find(assess(quiet({ mergeGateUnread: true })), 'merged-without-review-gate').level, 'no-sample');
+  assert.equal(find(assess(quiet()), 'merged-without-review-gate'), undefined);
 });
 
 const open = (number, over = {}) => ({

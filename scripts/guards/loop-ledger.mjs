@@ -391,8 +391,8 @@ export function lintConfig(cfg) {
     need(isCount(cadence[key]) && cadence[key] > 0, `"cadence.${key}" must be a positive integer`);
   }
   need(
-    cadence.outsideMergeAuditDays === undefined || (isCount(cadence.outsideMergeAuditDays) && cadence.outsideMergeAuditDays > 0),
-    '"cadence.outsideMergeAuditDays" must be a positive integer when given',
+    cadence.mergeAuditDays === undefined || (isCount(cadence.mergeAuditDays) && cadence.mergeAuditDays > 0),
+    '"cadence.mergeAuditDays" must be a positive integer when given',
   );
   need(
     cadence.stallAlarmIdleHours === undefined || (isCount(cadence.stallAlarmIdleHours) && cadence.stallAlarmIdleHours > 0),
