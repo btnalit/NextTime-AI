@@ -927,10 +927,12 @@
   display: none;
 }
 
+/* The button's own width and height are utilities, which win over this sheet; the minimums do not
+ * compete with them. */
 .mobile-topbar .chat-header-button {
   flex-shrink: 0;
-  width: 40px;
-  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
 }
 
 .mobile-topbar .chat-header-button svg {

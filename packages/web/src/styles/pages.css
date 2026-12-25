@@ -190,8 +190,9 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 9px 10px;
+  padding: 7px 10px;
   border-radius: var(--radius-m);
+  line-height: 1.35;
   cursor: pointer;
 }
 
@@ -285,7 +286,13 @@
   }
 }
 
+/* A finger needs the taller row. */
 @media (hover: none) {
+  .chat-row-item {
+    padding-block: 9px;
+    line-height: 1.6;
+  }
+
   .chat-row-actions {
     margin: -10px -10px -10px 0;
   }
@@ -362,6 +369,13 @@
 
 .chat-header-main .chat-header-title {
   margin-left: -6px;
+}
+
+/* A title can be 200 characters long, or one word. */
+.chat-header-title-tip {
+  max-width: min(420px, calc(100vw - 16px));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .chat-header-rename:hover {
@@ -1228,6 +1242,21 @@
   margin: 0;
 }
 
+/* Fewer than three keep a third's width each instead of stretching over the row. */
+@media (min-width: 641px) {
+  .chat-openings:has(> :only-child) {
+    width: 100%;
+    max-width: 248px;
+    margin-inline: auto;
+  }
+
+  .chat-openings:has(> :nth-child(2):last-child) {
+    width: 100%;
+    max-width: 504px;
+    margin-inline: auto;
+  }
+}
+
 @media (max-width: 640px) {
   .chat-openings {
     grid-template-columns: 1fr;
@@ -1456,7 +1485,8 @@
     display: none;
   }
 
-  .composer-note:not(:has(button)) {
+  /* What an admin agent cannot do is said on a phone too (legacy 1184). */
+  .composer-note:not(.composer-note-elsewhere) {
     display: none;
   }
 }

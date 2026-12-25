@@ -66,7 +66,7 @@ test('on a phone the title and the menu are in the top bar, and the box is one r
   const bar = page.locator('.mobile-topbar');
   await expect(bar.getByTestId('chat-title')).toHaveText('新对话');
   await expect(page.locator('.chat-header')).toHaveCount(0);
-  for (const name of ['附加文件', '发送']) {
+  for (const name of ['附加文件', '发送', '返回对话列表', '更多操作']) {
     const button = page.getByRole('button', { name });
     const size = await button.boundingBox();
     expect(size?.height).toBeGreaterThanOrEqual(40);
@@ -83,4 +83,32 @@ test('on a phone the title and the menu are in the top bar, and the box is one r
   await bar.getByRole('button', { name: '返回对话列表' }).click();
   await expect(page.getByRole('searchbox', { name: '搜索对话' })).toBeVisible();
   await expect(bar.getByTestId('chat-title')).toHaveCount(0);
+});
+
+test('archived with no messages, a chat asks nothing; 恢复 and 归档 hand the focus on', async ({
+  page,
+}) => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_API_KEY');
+  await page.goto('/');
+  await reachLoginForm(page);
+  await loginWithApiKey(page, OWNER_API_KEY as string);
+  await openNewChat(page);
+  const row = page.locator('[data-testid="chat-row"][aria-current="true"]');
+  await expect(row).toBeVisible();
+  const other = await row.getAttribute('data-chat-id');
+  await openNewChat(page);
+  await expect(page.getByTestId('chat-empty')).toContainText('今天要处理什么？');
+
+  await page.getByRole('main').getByRole('button', { name: '更多操作' }).click();
+  await page.getByRole('menuitem', { name: '归档' }).click();
+  await expect(page.getByTestId('chat-empty')).toHaveText('这个对话里没有消息。');
+  const restore = page.getByTestId('chat-archived-notice').getByRole('button', { name: '恢复' });
+  await restore.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Message')).toBeFocused();
+
+  await row.getByRole('button', { name: '归档' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveCount(0);
+  await expect(page.locator(`[data-chat-id="${other}"]`)).toBeFocused();
 });

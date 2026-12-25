@@ -66,10 +66,12 @@ describe('EmptyChat', () => {
     expect(screen.queryByText('有哪些事在等我批')).toBeNull();
   });
 
-  it('offers nothing to write where nothing can be sent', async () => {
+  it('asks and offers nothing where nothing can be sent', () => {
     renderEmpty({ onWrite: undefined });
-    await screen.findByRole('link', { name: /有哪些事在等我批/ });
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByTestId('chat-empty').textContent).toBe('这个对话里没有消息。');
+    cleanup();
+    renderEmpty({ onWrite: undefined, agentKind: 'admin_agent' });
+    expect(screen.getByTestId('chat-empty').textContent).toBe('这个对话里没有消息。');
   });
 
   it('legacy 1184: an admin agent says what it cannot do, and leads to where it can be asked for', () => {

@@ -277,6 +277,43 @@ describe('ChatListPage activity subtitle (S8 W4, audit C1)', () => {
 });
 
 describe('ChatListPage archive / restore (W1, kit/confirm low + undo)', () => {
+  it('hands the focus on when the row it was on leaves the tab', async () => {
+    const client = scriptedClient({
+      list_chats: () => ({ items: FIXTURE }),
+      archive_chat: (params) => {
+        const { chatId } = params as { chatId: string };
+        return chat({
+          ...FIXTURE.find((c) => c.id === chatId),
+          archivedAt: '2026-09-05T00:00:00.000Z',
+        });
+      },
+      unarchive_chat: (params) => {
+        const { chatId } = params as { chatId: string };
+        return chat({ ...FIXTURE.find((c) => c.id === chatId), archivedAt: null });
+      },
+    });
+    renderList(client);
+    const press = (row: HTMLElement, action: string) => {
+      const button = within(row).getByRole('button', { name: action });
+      button.focus();
+      fireEvent.click(button);
+    };
+    await screen.findByText('Ops chat');
+    const [first, second] = screen.getAllByTestId('chat-row') as [HTMLElement, HTMLElement];
+    press(first, '归档');
+    await waitFor(() => expect(document.activeElement).toBe(second));
+    // None left: the tab.
+    press(second, '归档');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('chats-tab-active')),
+    );
+    // Restoring takes a row off the other tab. The last one there: the one before it.
+    fireEvent.click(screen.getByTestId('chats-tab-archived'));
+    const [, before, last] = screen.getAllByTestId('chat-row') as HTMLElement[];
+    press(last as HTMLElement, '恢复');
+    await waitFor(() => expect(document.activeElement).toBe(before));
+  });
+
   it('archives on one click, splices the row out of 活跃, and undo from the toast restores it', async () => {
     const client = scriptedClient({
       list_chats: () => ({ items: FIXTURE }),

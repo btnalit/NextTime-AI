@@ -11,7 +11,8 @@ import { useShellActions } from '../shell/shell-actions.js';
 export interface EmptyChatProps {
   readonly http: CapabilityCaller;
   readonly agentKind: 'entry' | 'admin_agent';
-  /** Puts a text into the message box — absent where nothing can be sent (an archived chat). */
+  /** Puts a text into the message box — absent where nothing can be sent (an archived chat): then
+   *  only that there are no messages is said. */
   readonly onWrite?: (text: string) => void;
 }
 
@@ -41,6 +42,16 @@ export function EmptyChat({ http, agentKind, onWrite }: EmptyChatProps) {
   const canOpen = useCanOpen();
   const { newChat, creatingChat, canSwitchWorkspace, openPalette } = useShellActions();
   const adminAgent = agentKind === 'admin_agent';
+
+  if (onWrite === undefined) {
+    return (
+      <section className="chat-empty" data-testid="chat-empty">
+        <p className="chat-empty-text">
+          {t('这个对话里没有消息。', 'There are no messages in this chat.')}
+        </p>
+      </section>
+    );
+  }
 
   const openings: Opening[] = [];
   if (adminAgent) {
@@ -106,8 +117,6 @@ export function EmptyChat({ http, agentKind, onWrite }: EmptyChatProps) {
       });
     }
   }
-  const offered = openings.filter((opening) => opening.href !== undefined || onWrite !== undefined);
-
   return (
     <section className="chat-empty" data-testid="chat-empty">
       <h2 className="chat-empty-title">
@@ -126,38 +135,36 @@ export function EmptyChat({ http, agentKind, onWrite }: EmptyChatProps) {
               'It can look at the connected systems, propose actions and hand them to Workers. Anything it would execute goes through approval; what needs a person waits for you.',
             )}
       </p>
-      {offered.length > 0 ? (
-        <ul className="chat-openings" aria-label={t('可以这样开头', 'Ways to start')}>
-          {offered.map((opening) => {
-            const face = (
-              <>
-                <Icon name={opening.icon} className="chat-opening-icon" />
-                <span className="chat-opening-words">
-                  <span className="chat-opening-title">{opening.title}</span>
-                  <span className="chat-opening-detail">{opening.detail}</span>
-                </span>
-              </>
-            );
-            return (
-              <li key={opening.title}>
-                {opening.href !== undefined ? (
-                  <RouteLink href={opening.href} className="chat-opening">
-                    {face}
-                  </RouteLink>
-                ) : (
-                  <button
-                    type="button"
-                    className="chat-opening"
-                    onClick={() => onWrite?.(opening.text ?? '')}
-                  >
-                    {face}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+      <ul className="chat-openings" aria-label={t('可以这样开头', 'Ways to start')}>
+        {openings.map((opening) => {
+          const face = (
+            <>
+              <Icon name={opening.icon} className="chat-opening-icon" />
+              <span className="chat-opening-words">
+                <span className="chat-opening-title">{opening.title}</span>
+                <span className="chat-opening-detail">{opening.detail}</span>
+              </span>
+            </>
+          );
+          return (
+            <li key={opening.title}>
+              {opening.href !== undefined ? (
+                <RouteLink href={opening.href} className="chat-opening">
+                  {face}
+                </RouteLink>
+              ) : (
+                <button
+                  type="button"
+                  className="chat-opening"
+                  onClick={() => onWrite(opening.text ?? '')}
+                >
+                  {face}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
       {adminAgent ? (
         <div className="chat-empty-elsewhere" data-testid="chat-admin-agent-elsewhere">
           <p>

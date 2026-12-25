@@ -1547,6 +1547,20 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
     expect(screen.getByTestId('chat-header-archive')).toBeTruthy();
   });
 
+  it('恢复 at the message box hands the focus to the box', async () => {
+    const archivedRow = chatRow({ archivedAt: '2026-09-04T00:00:00.000Z' });
+    const fake = fakeClient(
+      { unarchive_chat: () => ({ ...archivedRow, archivedAt: null }) },
+      archivedRow,
+    );
+    renderChat(fake.client, scriptedHttp({}));
+    const restore = await screen.findByTestId('chat-composer-restore');
+    restore.focus();
+    fireEvent.click(restore);
+    const box = await screen.findByLabelText('Message');
+    await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
   it('归档', async () => {
     const fake = fakeClient({
       archive_chat: () => chatRow({ archivedAt: '2026-09-04T00:00:00.000Z' }),

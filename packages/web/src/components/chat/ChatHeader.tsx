@@ -139,7 +139,7 @@ export function ChatHeader({
               {title}
             </button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">
+          <TooltipContent side="bottom" className="chat-header-title-tip">
             {t(`${title}（点一下改名）`, `${title} (press to rename)`)}
           </TooltipContent>
         </Tooltip>

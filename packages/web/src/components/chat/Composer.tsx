@@ -81,6 +81,19 @@ export function Composer({
     textareaRef.current?.focus({ preventScroll: true });
   }, [running, textareaRef]);
 
+  // 恢复 goes away with the restore it asked for: focus goes to the box that takes its place, on the
+  // same terms.
+  const restorePressed = useRef(false);
+  const isArchived = archivedChat !== null;
+  useEffect(() => {
+    if (!restorePressed.current || restoring) return;
+    restorePressed.current = false;
+    if (isArchived || window.matchMedia?.('(hover: none)').matches) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    textareaRef.current?.focus({ preventScroll: true });
+  }, [isArchived, restoring, textareaRef]);
+
   if (archivedChat !== null) {
     return (
       <div className="composer-wrap">
@@ -89,11 +102,16 @@ export function Composer({
           <div className="composer-archived" data-testid="chat-archived-notice">
             <Icon name="box" size="s" />
             <span>{t('这个对话已归档，只能看。', 'This chat is archived and read-only.')}</span>
-            {/* ux-lint-allow-disabled: the restore it asked for is on its way. */}
+            {/* ux-lint-allow-disabled: the restore it asked for is on its way. Only said to be
+                disabled, since `disabled` itself would drop the focus on it. */}
             <Button
               size="s"
-              onClick={() => onRestore(archivedChat)}
-              disabled={restoring}
+              onClick={() => {
+                if (restoring) return;
+                restorePressed.current = true;
+                onRestore(archivedChat);
+              }}
+              aria-disabled={restoring || undefined}
               aria-busy={restoring || undefined}
               data-testid="chat-composer-restore"
             >
@@ -207,7 +225,7 @@ export function Composer({
             )}
           </div>
         </div>
-        <p className="composer-note">
+        <p className={`composer-note${adminAgent ? ' composer-note-elsewhere' : ''}`}>
           {adminAgent ? (
             // Legacy 1184: said for as long as the chat goes on, not only while it is empty.
             <>

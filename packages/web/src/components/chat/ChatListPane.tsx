@@ -99,6 +99,7 @@ export function ChatListPane({
   const [createError, setCreateError] = useState<unknown | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ChatSummary | null>(null);
+  const paneRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const focusAfterRender = useFocusAfterRender();
 
@@ -198,10 +199,27 @@ export function ChatListPane({
   // 遗留 57: an archive Undo toast fired from elsewhere reaches every currently-mounted listener —
   // see `hooks/useChatUpdates.tsx`'s own doc comment.
   useChatChangeListener(onChanged);
-  const { restore, restoringId } = useRestoreChat(client, onChanged);
+  // Archiving or restoring takes the row off this tab, and the focus on its button with it: to the
+  // next row, or the one before where it was the last, or the tab once none is left.
+  function onRowLeaves(chat: ChatSummary): void {
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-chat-id]') ?? [])];
+    const at = rows.findIndex((row) => row.dataset.chatId === chat.id);
+    const active = document.activeElement;
+    if (at !== -1 && (active === document.body || rows[at]?.contains(active))) {
+      const near = (rows[at + 1] ?? rows[at - 1])?.dataset.chatId;
+      focusAfterRender(() =>
+        near === undefined
+          ? paneRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+          : byData(listRef.current, '[data-chat-id]', 'chatId', near),
+      );
+    }
+    onChanged(chat);
+  }
+  const { restore, restoringId } = useRestoreChat(client, onRowLeaves);
 
   return (
     <aside
+      ref={paneRef}
       className="chat-list-pane"
       id={CHAT_LIST_PANE_ID}
       aria-labelledby={`${groupId}-title`}
@@ -479,7 +497,7 @@ export function ChatListPane({
       <ChatArchiveConfirm
         client={client}
         chat={archiveTarget}
-        onChanged={onChanged}
+        onChanged={onRowLeaves}
         onClose={() => setArchiveTarget(null)}
       />
     </aside>
