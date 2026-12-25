@@ -1926,7 +1926,7 @@ describe('lib/goals', () => {
     expect(lines(['collect'], 'running')[1]).toBe(
       `${fact}要评这一点，先暂停目标，再在「修订计划…」的「评审哪些步骤的产出」里勾上「collect」。`,
     );
-    for (const ended of ['completed', 'cancelled', 'failed'] as const) {
+    for (const ended of ['completed', 'cancelling', 'cancelled', 'failed'] as const) {
       expect(lines(['collect'], ended)[1]).toBe(fact);
     }
     expect(lines(['a', 'b', 'c'], 'proposed')).toEqual([

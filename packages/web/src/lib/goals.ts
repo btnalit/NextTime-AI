@@ -806,7 +806,7 @@ export type GoalHintStage = 'proposed' | 'running' | 'paused' | 'ended';
 
 export function goalHintStage(status: GoalRunStatus): GoalHintStage {
   if (status === 'proposed' || status === 'paused') return status;
-  return isTerminalGoalStatus(status) ? 'ended' : 'running';
+  return status === 'cancelling' || isTerminalGoalStatus(status) ? 'ended' : 'running';
 }
 
 /** Legacy 1182: the steps a review cannot see — one sentence for all of them — and what to do
