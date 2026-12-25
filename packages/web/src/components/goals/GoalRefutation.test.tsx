@@ -163,8 +163,13 @@ describe('marking an achieved goal as not achieved (RS3)', () => {
     });
     const dialog = await openDialog();
     fill(dialog, 'password=hunter2');
+    // jsdom has no scrollIntoView: the refusal takes room, and the reason must not end up under it.
+    const reasonField = within(dialog).getByRole('textbox', { name: '理由' }).closest('.field');
+    const scrolled = vi.fn();
+    Object.assign(reasonField?.parentElement ?? {}, { scrollIntoView: scrolled });
     fireEvent.click(submitOf(dialog));
     await waitFor(() => expect(dialog.textContent).toMatch(/理由里有像凭据的写法/));
+    await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
     expect(dialog.textContent).not.toMatch(/清空备注/);
     expect(within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: '理由' }).value).toBe(
       'password=hunter2',

@@ -3,8 +3,8 @@ import {
   type GoalRefutationCause,
   MAX_GOAL_NOTE_CHARS,
 } from '@nexttime/shared';
-import { type ReactNode, useId, useState } from 'react';
-import type { ErrorOverrides } from '../../lib/errors.js';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ErrorOverrides, describeError } from '../../lib/errors.js';
 import { refutationCauseText } from '../../lib/goals.js';
 import { useT } from '../../lib/i18n.js';
 import { Confirm } from '../kit/confirm.js';
@@ -32,6 +32,13 @@ export function RefuteConfirm({ onRefute, errorOverrides, ...control }: RefuteCo
   const reasonId = useId();
   const [cause, setCause] = useState<GoalRefutationCause | null>(null);
   const [reason, setReason] = useState('');
+  // The refusal takes room from the dialog's scrolling body: on a phone the reason it is about
+  // would be out of sight.
+  const [reasonRefused, setReasonRefused] = useState(0);
+  const reasonField = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (reasonRefused > 0) reasonField.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [reasonRefused]);
   const trimmed = reason.trim();
   const over = trimmed.length - MAX_GOAL_NOTE_CHARS;
   const tooLong = over > 0;
@@ -73,11 +80,22 @@ export function RefuteConfirm({ onRefute, errorOverrides, ...control }: RefuteCo
         ),
       }}
       onConfirm={async () => {
-        if (cause !== null) await onRefute(cause, trimmed);
+        if (cause === null) return;
+        try {
+          await onRefute(cause, trimmed);
+        } catch (error) {
+          if (describeError(error).code === 'credentials_in_text') setReasonRefused((n) => n + 1);
+          throw error;
+        }
       }}
     >
       <fieldset className="stack-s" data-testid="goal-refute-cause">
-        <legend className="text-small">{t('原因（必选）', 'Cause (required)')}</legend>
+        <legend className="field-label">
+          {t('原因', 'Cause')}
+          <span className="field-required" aria-hidden>
+            *
+          </span>
+        </legend>
         {GOAL_REFUTATION_CAUSE_VALUES.map((value) => {
           const text = refutationCauseText(value, t);
           return (
@@ -85,6 +103,7 @@ export function RefuteConfirm({ onRefute, errorOverrides, ...control }: RefuteCo
               <input
                 type="radio"
                 name={causeName}
+                required
                 value={value}
                 checked={cause === value}
                 onChange={() => setCause(value)}
@@ -97,29 +116,31 @@ export function RefuteConfirm({ onRefute, errorOverrides, ...control }: RefuteCo
           );
         })}
       </fieldset>
-      <Field
-        id={reasonId}
-        label={t('理由', 'Reason')}
-        required
-        hint={t(
-          `哪里没达成、怎么发现的，最多 ${MAX_GOAL_NOTE_CHARS} 字。不要写凭据的值。`,
-          `What was not achieved and how you found out, at most ${MAX_GOAL_NOTE_CHARS} characters. Never a credential’s value.`,
-        )}
-        error={tooLong ? t(`超出 ${over} 字`, `${over} characters too long`) : undefined}
-      >
-        <Textarea
+      <div ref={reasonField}>
+        <Field
           id={reasonId}
-          aria-label={t('理由', 'Reason')}
-          aria-required
-          aria-describedby={describedBy(reasonId, true, tooLong)}
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          minRows={3}
-          maxRows={6}
-          invalid={tooLong}
-          data-testid="goal-refute-reason"
-        />
-      </Field>
+          label={t('理由', 'Reason')}
+          required
+          hint={t(
+            `哪里没达成、怎么发现的，最多 ${MAX_GOAL_NOTE_CHARS} 字。不要写凭据的值。`,
+            `What was not achieved and how you found out, at most ${MAX_GOAL_NOTE_CHARS} characters. Never a credential’s value.`,
+          )}
+          error={tooLong ? t(`超出 ${over} 字`, `${over} characters too long`) : undefined}
+        >
+          <Textarea
+            id={reasonId}
+            aria-label={t('理由', 'Reason')}
+            aria-required
+            aria-describedby={describedBy(reasonId, true, tooLong)}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            minRows={3}
+            maxRows={6}
+            invalid={tooLong}
+            data-testid="goal-refute-reason"
+          />
+        </Field>
+      </div>
       <StillNeeded items={missing} testId="goal-refute-missing" />
     </Confirm>
   );

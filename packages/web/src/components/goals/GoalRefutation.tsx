@@ -14,6 +14,7 @@ import { refutationCauseText } from '../../lib/goals.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
+import { Icon } from '../kit/icon.js';
 import { KeyValue } from '../kit/key-value.js';
 import { RedactedNote } from '../kit/redacted-note.js';
 import { RefChip } from '../kit/ref-chip.js';
@@ -75,47 +76,50 @@ export function GoalRefutationSection({ goal, viewer, http, onDone }: GoalRefuta
           ? t('事后标为没达成', 'Marked as not achieved afterwards')
           : t('撤回过的「没达成」标记', 'Withdrawn not-achieved marks')
       }
+      actions={
+        withdraw && can('withdraw_goal_refutation') !== false ? (
+          <WithdrawConfirm
+            open={open}
+            onOpenChange={setOpen}
+            errorOverrides={goalOperationErrors(t)}
+            onWithdraw={(note) =>
+              run(
+                http.call<GoalRefutationResultWire>('withdraw_goal_refutation', {
+                  goalRunId: goal.id,
+                  refutationId: withdraw.refutationId,
+                  ...note,
+                }),
+                () =>
+                  t(
+                    '已撤回「没达成」标记，目标又算作达成。撤回的记录留在这一页。',
+                    'Mark withdrawn: the goal counts as achieved again. The withdrawn mark stays on this page.',
+                  ),
+                undefined,
+                { takesFocus: true },
+              )
+            }
+          />
+        ) : undefined
+      }
       data-testid="goal-refutation"
     >
       <div className="stack">
         {live !== null ? (
-          <>
-            <KeyValue items={liveItems(live, http, t)} testId="goal-refutation-live" />
-            {withdraw && can('withdraw_goal_refutation') !== false ? (
-              <WithdrawConfirm
-                open={open}
-                onOpenChange={setOpen}
-                errorOverrides={goalOperationErrors(t)}
-                onWithdraw={(note) =>
-                  run(
-                    http.call<GoalRefutationResultWire>('withdraw_goal_refutation', {
-                      goalRunId: goal.id,
-                      refutationId: withdraw.refutationId,
-                      ...note,
-                    }),
-                    () =>
-                      t(
-                        '已撤回「没达成」标记，目标又算作达成。撤回的记录留在这一页。',
-                        'Mark withdrawn: the goal counts as achieved again. The withdrawn mark stays on this page.',
-                      ),
-                    undefined,
-                    { takesFocus: true },
-                  )
-                }
-              />
-            ) : null}
-          </>
+          <KeyValue items={liveItems(live, http, t)} testId="goal-refutation-live" />
         ) : null}
         {withdrawn.length > 0 ? (
           <details className="disclosure" data-testid="goal-refutation-withdrawn">
             <summary>
+              <Icon name="chevron-right" size="s" className="icon-chevron" />
               {t(`已撤回的 ${withdrawn.length} 条`, `Withdrawn (${withdrawn.length})`)}
             </summary>
-            <ul className="disclosure-body stack">
-              {withdrawn.map((item) => (
-                <WithdrawnRefutation key={item.id} item={item} />
-              ))}
-            </ul>
+            <div className="disclosure-body">
+              <ul className="stack">
+                {withdrawn.map((item) => (
+                  <WithdrawnRefutation key={item.id} item={item} />
+                ))}
+              </ul>
+            </div>
           </details>
         ) : null}
       </div>
