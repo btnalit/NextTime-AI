@@ -54,6 +54,7 @@ function tally(
       { basis: 'reviewer_assessed', achieved: 0, notAchieved: 0 },
       { basis: 'agent_reported', achieved: proxy[0], notAchieved: proxy[1] },
     ],
+    refuted: 0,
   };
 }
 

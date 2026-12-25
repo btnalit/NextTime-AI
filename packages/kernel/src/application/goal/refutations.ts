@@ -127,9 +127,11 @@ export async function refuteGoalRun(
     return { status: goal.status, changed: false, refutation: refutationView(existing) };
   }
 
+  // The clock's time, not the transaction's start (`now()`): this one may have waited for the run
+  // while an earlier refutation was given or withdrawn, and a goal's history reads by it.
   const inserted = await client.query<RefutationRow>(
-    `insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by)
-     values ($1, $2, $3, $4, $5)
+    `insert into goal_refutations (workspace_id, goal_run_id, cause, reason, given_by, given_at)
+     values ($1, $2, $3, $4, $5, clock_timestamp())
      returning ${REFUTATION_COLUMNS}`,
     [workspaceId, goal.id, input.cause, reason, input.actor.principalId],
   );
@@ -185,7 +187,7 @@ export async function withdrawGoalRefutation(
   const note = normalizeNote(input.note);
   const updated = await client.query<RefutationRow>(
     `update goal_refutations
-        set withdrawn_by = $4, withdrawn_at = now(), withdrawal_note = $5
+        set withdrawn_by = $4, withdrawn_at = clock_timestamp(), withdrawal_note = $5
       where workspace_id = $1 and goal_run_id = $2 and id = $3
       returning ${REFUTATION_COLUMNS}`,
     [workspaceId, goal.id, existing.id, input.actor.principalId, note ?? null],
