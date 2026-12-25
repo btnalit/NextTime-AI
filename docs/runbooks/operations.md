@@ -460,9 +460,9 @@ docker compose run --rm --no-deps -T kernel node dist/cli/compact-observations.j
   其余照用。在控制台重新填写，或点一次「测试调用」读回来。
 - **一轮里反复压缩**：对话里一轮最多自动压缩 20 次，之后这一轮不再压缩。压缩线比模型的上下文低很多时，模型能看到更多内容，还可能答完；
   上下文短的模型用默认压缩线，上面只剩约 16K，这一轮很快会因为太长而失败。再发一条照常压缩、照常回答。日志
-  `nexttime-<模式> check=compaction_fit result=no_more most=20` 每轮最多一行，它后面的 `check=compaction result=aborted` 是平台停的，
-  不是人停的。看到它，多半是压缩线填得太低、工具一次返回得太多，或者模型的上下文太短、放不下这件事：换上下文更长的模型，或把事情拆成几轮。
-  Worker 不受这个上限：它的整个任务就是一轮，由任务的 token 预算管。
+  `nexttime-<模式> check=compaction_fit result=no_more most=20` 每轮最多一行；之后每次调用模型前还有一行
+  `check=compaction result=aborted reason=threshold`，那是平台停的，不是人停的。看到它，多半是压缩线填得太低、工具一次返回得太多，
+  或者模型的上下文太短、放不下这件事：换上下文更长的模型，或把事情拆成几轮。Worker 不受这个上限：它的整个任务就是一轮，由任务的 token 预算管。
 - **压缩线不要填得太低**：最小能填 40,000，但摘要本身就可能有一万多，压完还在线上，会几乎每次调用都压缩。没有特别的理由就留空。
 - **回滚到没有这项的版本**：旧 llm-proxy 不读 `model-limits.json`，不用删；要重写的是 `models.json`，否则旧运行时镜像会照文件里的
   真实长度走，对话会长到「上下文长度 − 16,384」才压缩。旧版本的栈起来之后，在检出目录里：

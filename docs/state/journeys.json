@@ -90,9 +90,9 @@
         "staging": {
           "covered": [
             { "file": "scripts/lib/accept-s2-journeys.sh", "has": "journey-patrol" },
-            { "file": "scripts/lib/accept-s2-journeys.sh", "has": "journey-credential" }
-          ],
-          "gaps": [{ "what": "docker 门按时间段读日志：只返回时间段内的行，每行带时间", "task": "遗留 1187", "gate": true }]
+            { "file": "scripts/lib/accept-s2-journeys.sh", "has": "journey-credential" },
+            { "file": "scripts/lib/accept-s2-journeys.sh", "has": "journey-log-window" }
+          ]
         },
         "real": {
           "covered": [

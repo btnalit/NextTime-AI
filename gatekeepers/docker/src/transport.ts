@@ -167,6 +167,33 @@ function optionalString(params: Record<string, unknown>, key: string): string | 
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+const SINCE_AGO = /^(\d+)([smhd])$/;
+const SINCE_UNIT_MS = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+
+/**
+ * `container.logs_tail`'s `since` (legacy 1187) as an instant: how long ago (`30m`, for a step
+ * planned once and run every day), or a time with its zone. One that is no time, or that lies after
+ * `now`, is refused: Docker would answer it with no line at all, which reads as a quiet service.
+ */
+function sinceInstant(
+  params: Record<string, unknown>,
+  now: Date,
+  operationName: string,
+): Date | undefined {
+  const since = optionalString(params, 'since');
+  if (since === undefined) return undefined;
+  const ago = SINCE_AGO.exec(since);
+  const at = ago
+    ? Math.max(0, now.getTime() - Number(ago[1]) * SINCE_UNIT_MS[ago[2] as 's' | 'm' | 'h' | 'd'])
+    : Date.parse(since);
+  if (Number.isNaN(at) || at > now.getTime()) {
+    throw new OperationRefusedError(
+      `docker gate: operation "${operationName}" refused — "since" ${Number.isNaN(at) ? 'is not a time' : 'is later than now'} (it is ${now.toISOString()} here): give how long ago (30m, 24h, 7d) or a time with its zone (2026-01-31T08:00:00Z)`,
+    );
+  }
+  return new Date(at);
+}
+
 function assertCliBinding(operation: Operation): void {
   if (operation.binding.kind !== 'cli') {
     throw new BindingKindMismatchError(operation.name, 'cli', operation.binding.kind);
@@ -349,9 +376,20 @@ async function invokeOperation(
     case 'container.logs_tail': {
       const id = requireContainerRef(params, operation.name);
       const tail = optionalNumber(params, 'tail', 200);
+      const readAt = new Date();
+      const since = sinceInstant(params, readAt, operation.name);
       const target = await resolveServedContainer(client, operation.name, id);
-      const text = await client.logsTail(target.id, tail);
-      return { data: { id, tail, text } };
+      const { text, lines } = await client.logsTail(target.id, tail, since);
+      return {
+        data: {
+          id,
+          tail,
+          ...(since !== undefined ? { since: since.toISOString() } : {}),
+          readAt: readAt.toISOString(),
+          lines,
+          text,
+        },
+      };
     }
     case 'container.restart': {
       const id = requireContainerRef(params, operation.name);
@@ -405,6 +443,7 @@ async function simulateOperation(
     case 'container.inspect':
     case 'container.logs_tail': {
       const id = requireContainerRef(params, operation.name);
+      sinceInstant(params, new Date(), operation.name);
       await resolveServedContainer(client, operation.name, id);
       return {
         description: `would ${operation.mode} "${operation.name}" via docker`,

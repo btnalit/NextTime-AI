@@ -367,6 +367,7 @@ real_admin_goal_run() {
 }
 
 real_journeys_step() {
+  journey_docker_gate_current
   journey_seed_up
   goal_planner_model "\"$REAL_MODEL\""
   i=1
