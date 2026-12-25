@@ -25,6 +25,7 @@ import {
   shortId,
 } from '../../lib/format.js';
 import type { GoalViewer } from '../../lib/goal-actions.js';
+import { deliverableChange } from '../../lib/goal-deliverable.js';
 import {
   adoptedRoundInForce,
   currentPlanningConclusion,
@@ -589,6 +590,7 @@ function PlannerProposal({
           diff,
           planStepDiff(goal.planRevision.plan, proposed.state.data.plan),
           acceptanceDiff(goal.planRevision.plan, proposed.state.data.plan),
+          deliverableChange(goal.planRevision.plan, proposed.state.data.plan, t),
           goal,
           gateNames,
           t,
@@ -799,6 +801,7 @@ function diffImpact(
   diff: PlanDiff,
   steps: readonly StepChange[],
   acceptance: AcceptanceDiff,
+  deliverable: string | null,
   goal: GoalDetailWire,
   gateNames: ReadonlyMap<string, string>,
   t: Translate,
@@ -833,6 +836,7 @@ function diffImpact(
     );
   }
   if (diff.acceptanceChanged) lines.push(...acceptanceLines(acceptance, gateNames, t));
+  if (deliverable !== null) lines.push(deliverable);
   return lines;
 }
 
@@ -882,6 +886,7 @@ function ProposalChanges({
 }) {
   const steps = new Map(plan.plan.steps.map((step) => [step.key, step]));
   const stepChanges = planStepDiff(before, plan.plan);
+  const deliverable = deliverableChange(before, plan.plan, t);
   const rows: { key: string; label: string; keys: readonly string[] }[] = [
     { key: 'added', label: t('新增步骤', 'Steps added'), keys: diff.added },
     { key: 'removed', label: t('去掉步骤', 'Steps removed'), keys: diff.removed },
@@ -889,11 +894,11 @@ function ProposalChanges({
   ].filter((row) => row.keys.length > 0);
   return (
     <div className="stack-s text-small" data-testid="goal-planner-changes">
-      {rows.length === 0 && !diff.acceptanceChanged ? (
+      {rows.length === 0 && !diff.acceptanceChanged && deliverable === null ? (
         <span className="text-3">
           {t(
-            '和在用的计划相比，步骤和验收检查都没变。',
-            'No step or check differs from the plan in force.',
+            '和在用的计划相比，步骤、验收检查和交付物都没变。',
+            'No step, check or deliverable differs from the plan in force.',
           )}
         </span>
       ) : (
@@ -951,6 +956,7 @@ function ProposalChanges({
               </ul>
             </li>
           ) : null}
+          {deliverable !== null ? <li data-diff="deliverable">{deliverable}</li> : null}
         </ul>
       )}
       {/* UX P2-3 on #864: what the platform would run for each step added or redefined — the

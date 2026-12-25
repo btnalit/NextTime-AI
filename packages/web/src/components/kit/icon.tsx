@@ -68,6 +68,8 @@ export type IconName =
   | 'sidebar'
   // C-005: 附加文件 (the message box's file button) and a chat's files.
   | 'paperclip'
+  // Batch 13a: the tools a reply used.
+  | 'wrench'
   // The round-4 shell: 今天, 图谱, 审计 in the sidebar.
   | 'sun'
   | 'nodes'
@@ -130,6 +132,8 @@ const PATHS: Readonly<Record<IconName, string>> = {
   external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   // Batch 6 (D8): a window with its left panel — the sidebar collapse toggle.
   sidebar: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM10 4v16',
+  wrench:
+    'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z',
   paperclip:
     'M20.5 11.5 12 20a5.5 5.5 0 0 1-7.8-7.8L13 3.5a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6L15 6.7',
 };

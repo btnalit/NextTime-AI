@@ -1,5 +1,10 @@
-import { type AvailableGateInstanceWire, visibleText } from '@nexttime/shared';
-import { memo } from 'react';
+import {
+  type AvailableGateInstanceWire,
+  type ToolCallOutcome,
+  visibleText,
+} from '@nexttime/shared';
+import { type ReactNode, memo } from 'react';
+import { useCanOpen } from '../hooks/useCanOpen.js';
 import { useCapability, useCapabilityList } from '../hooks/useCapability.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import {
@@ -15,21 +20,23 @@ import { carriesGateReason, definitionMismatchStep, gateReasonNextStep } from '.
 import {
   formatDateTimeSecondsRange,
   formatDuration,
-  formatTimeSeconds,
+  formatStepDuration,
   formatTimeSecondsDated,
   prettyJsonVisible,
   shortId,
 } from '../lib/format.js';
-import { type Translate, sentenceGap, useT } from '../lib/i18n.js';
+import { auditHrefForNode } from '../lib/graph-route.js';
+import { sentenceGap, useT } from '../lib/i18n.js';
 import { transportKindLabel } from '../lib/labels.js';
 import { hrefs } from '../lib/router.js';
 import type { ToolCallRow } from '../lib/streaming-reducer.js';
 import { type MadeResource, madeResourceOf } from '../lib/tool-call-made.js';
 import { type ToolCallRecord, previewDisplayText } from '../lib/tool-call-record.js';
+import { toolLabel, toolTarget } from '../lib/tool-labels.js';
 import { useGatekeeperDirectory } from './approvals/useDirectoryNames.js';
+import { Icon } from './kit/icon.js';
 import { Notice } from './kit/notice.js';
 import { RouteLink } from './kit/route-link.js';
-import { Icon } from './ui/Icon.js';
 
 /** The `gatekeeperId` a gate call's arguments name — an object, or its JSON text (a persisted
  *  preview; one cut short does not parse and names none). */
@@ -222,9 +229,110 @@ function WaitingNote({ outcome }: { readonly outcome: ActionOutcome | null }) {
   );
 }
 
+/** A live row says `ok` where a persisted one says `done`; both are machine-read (tests, e2e). */
+type StepState = 'running' | 'ok' | ToolCallOutcome;
+
+/** One step's line: its state, what it did, what about, and — with `aside` — when or how long. The
+ *  state is a shape and a word for a screen reader; a call that finished with something left to
+ *  know about its action (it waits, its outcome is unknown) keeps the chip that says so. */
+function StepSummary({
+  name,
+  args,
+  state,
+  action,
+  aside,
+  showName = false,
+}: {
+  readonly name: string | null;
+  readonly args: unknown;
+  readonly state: StepState;
+  readonly action: ActionOutcome | null;
+  readonly aside?: ReactNode;
+  /** The tool's own name beside its label, where a reader looks for it (the audit page). */
+  readonly showName?: boolean;
+}) {
+  const t = useT();
+  const label = name === null ? null : toolLabel(name, t);
+  const target = toolTarget(args);
+  const chip = action
+    ? actionOutcomeChip(action, t)
+    : state === 'not_finished'
+      ? { className: 'chip-warn', label: t('未完成', 'not finished') }
+      : null;
+  const word =
+    state === 'running'
+      ? t('运行中', 'running')
+      : state === 'failed'
+        ? t('失败', 'failed')
+        : t('完成', 'done');
+  const tone =
+    state === 'running'
+      ? 'running'
+      : state === 'failed'
+        ? 'danger'
+        : chip?.className === 'chip-danger'
+          ? 'danger'
+          : chip?.className === 'chip-warn'
+            ? 'warn'
+            : 'ok';
+  return (
+    <summary>
+      <span className="tool-call-state" data-tone={tone}>
+        {state === 'running' ? (
+          <span className="breathing-dot" aria-hidden />
+        ) : (
+          <Icon name={state === 'failed' ? 'close' : tone === 'ok' ? 'check' : 'alert'} size="s" />
+        )}
+        {chip === null ? (
+          <span className="visually-hidden" data-tool-outcome={state}>
+            {word}
+          </span>
+        ) : null}
+      </span>
+      {name === null ? (
+        <span className="tool-call-label">{t('（未知工具）', '(unknown tool)')}</span>
+      ) : label === null ? (
+        <span className="tool-call-name">{visibleText(name)}</span>
+      ) : (
+        <span className="tool-call-label">
+          {state === 'running' ? t(`正在${label}`, label) : label}
+        </span>
+      )}
+      {showName && name !== null && label !== null ? (
+        <span className="tool-call-name tool-call-target">{visibleText(name)}</span>
+      ) : target !== null ? (
+        <span className="tool-call-target" title={target}>
+          {target}
+        </span>
+      ) : null}
+      {chip ? (
+        <span
+          className={`chip chip-s ${chip.className}`}
+          data-tool-outcome={state}
+          data-action-outcome={action?.kind}
+        >
+          {chip.label}
+        </span>
+      ) : null}
+      {aside}
+    </summary>
+  );
+}
+
+/** The tool's own name, first thing in a step's detail — its line shows the label. */
+function ToolName({ name }: { readonly name: string | null }) {
+  const t = useT();
+  if (name === null || toolLabel(name, t) === null) return null;
+  return (
+    <span className="text-3 text-small">
+      {t('工具', 'Tool')} <span className="mono">{visibleText(name)}</span>
+    </span>
+  );
+}
+
 /** components/ToolCallRowView: one `toolCallStarted`/`toolCallEnded` pair (S1.8 deliverable 1:
- *  "tool-call rows from toolCallStarted/Ended") as a collapsed disclosure — name and state on the
- *  summary line, arguments and result inside. */
+ *  "tool-call rows from toolCallStarted/Ended") as one step of the reply's timeline — what it did and
+ *  its state on the line, arguments and result inside; a failed one opens by itself. */
 export function ToolCallRowView({
   row,
   http,
@@ -246,35 +354,20 @@ export function ToolCallRowView({
     row.status === 'ended' && !failed && row.result !== undefined
       ? outcomeOfLiveResult(row.result)
       : null;
-  const actionChip = action ? actionOutcomeChip(action, t) : null;
   const made = row.status === 'ended' && !failed ? madeResourceOf(row.name, row.result) : null;
-  const chipClass = running
-    ? 'chip-info chip-live'
-    : failed
-      ? 'chip-danger'
-      : (actionChip?.className ?? 'chip-neutral');
-  // B4 bilingual; `data-tool-outcome` stays the machine-readable hook.
-  const chipLabel = running
-    ? t('运行中', 'running')
-    : failed
-      ? t('失败', 'failed')
-      : (actionChip?.label ?? t('完成', 'done'));
   return (
     <details
       className={`tool-call-row tool-call-row-${row.status}${failed ? ' tool-call-row-failed' : ''}`}
+      open={failed}
     >
-      <summary>
-        <Icon name="chevron-right" size="s" className="icon-chevron" />
-        <span className="tool-call-name">{visibleText(row.name)}</span>
-        <span
-          className={`chip chip-s ${chipClass}`}
-          data-tool-outcome={running ? 'running' : failed ? 'failed' : 'ok'}
-          data-action-outcome={action?.kind}
-        >
-          {chipLabel}
-        </span>
-      </summary>
+      <StepSummary
+        name={row.name}
+        args={row.args}
+        state={running ? 'running' : failed ? 'failed' : 'ok'}
+        action={action}
+      />
       <div className="tool-call-detail">
+        <ToolName name={row.name} />
         {row.args !== undefined ? (
           <>
             <span className="section-title">{t('参数', 'Arguments')}</span>
@@ -295,7 +388,9 @@ export function ToolCallRowView({
             ) : null}
             <WaitingNote outcome={action} />
             {made !== null ? <MadeResourceLink made={made} /> : null}
-            <pre className="code-block">{resultText}</pre>
+            <pre className="code-block" data-failed={failed || undefined}>
+              {resultText}
+            </pre>
           </>
         ) : null}
         {row.args === undefined && (row.status !== 'ended' || row.result === undefined) ? (
@@ -368,17 +463,6 @@ function MadeResourceLink({ made }: { readonly made: MadeResource }) {
   }
 }
 
-function outcomeChip(record: ToolCallRecord, t: Translate): { className: string; label: string } {
-  switch (record.outcome) {
-    case 'failed':
-      return { className: 'chip-danger', label: t('失败', 'failed') };
-    case 'not_finished':
-      return { className: 'chip-warn', label: t('未完成', 'not finished') };
-    default:
-      return { className: 'chip-neutral', label: t('完成', 'done') };
-  }
-}
-
 /** One persisted tool call (`lib/tool-call-record`) — the same disclosure as a live row, plus what
  *  the kernel did to the preview (cut, values hidden) and when the call started and ended. */
 export function PersistedToolCallRowView({
@@ -395,44 +479,46 @@ export function PersistedToolCallRowView({
   const t = useT();
   const action = actionOutcomeOfRecord(record);
   const made = madeResourceOfRecord(record);
-  const chip = action ? actionOutcomeChip(action, t) : outcomeChip(record, t);
-  const name = record.name != null ? visibleText(record.name) : t('（未知工具）', '(unknown tool)');
   return (
     <details
       className={`tool-call-row tool-call-row-${record.outcome}`}
       data-testid="tool-call-record"
       data-tool-call-id={record.toolCallId}
+      // Where the reply is read; the audit page and a Task's page list many Turns' calls.
+      open={!dated && record.outcome === 'failed'}
     >
-      <summary>
-        <Icon name="chevron-right" size="s" className="icon-chevron" />
-        <span className="tool-call-name">{name}</span>
-        <span
-          className={`chip chip-s ${chip.className}`}
-          data-tool-outcome={record.outcome}
-          data-action-outcome={action?.kind}
-        >
-          {chip.label}
-        </span>
-        {record.startedAt ? (
-          // Legacy 164 ③: most calls start and end within one minute — the start to the second and
-          // how long it took, the full instants in the tooltip.
-          <span
-            className="text-3 text-small"
-            data-volatile=""
-            data-testid="tool-call-time"
-            title={formatDateTimeSecondsRange(record.startedAt, record.endedAt)}
-          >
-            {dated ? formatTimeSecondsDated(record.startedAt) : formatTimeSeconds(record.startedAt)}
-            {record.endedAt
-              ? t(
-                  ` · 用时 ${formatDuration(record.startedAt, record.endedAt, t)}`,
-                  ` · took ${formatDuration(record.startedAt, record.endedAt, t)}`,
-                )
-              : ''}
-          </span>
-        ) : null}
-      </summary>
+      <StepSummary
+        name={record.name}
+        args={record.args?.truncated ? undefined : record.args?.text}
+        state={record.outcome}
+        action={action}
+        showName={dated}
+        aside={
+          record.startedAt && (dated || record.endedAt) ? (
+            // Legacy 164 ③: most calls start and end within one minute — how long it took (and,
+            // read long after, when it started, to the second); the full instants in the tooltip.
+            <span
+              className="tool-call-time"
+              data-volatile=""
+              data-testid="tool-call-time"
+              title={formatDateTimeSecondsRange(record.startedAt, record.endedAt)}
+            >
+              {dated ? formatTimeSecondsDated(record.startedAt) : null}
+              {dated && record.endedAt
+                ? t(
+                    ` · 用时 ${formatDuration(record.startedAt, record.endedAt, t)}`,
+                    ` · took ${formatDuration(record.startedAt, record.endedAt, t)}`,
+                  )
+                : null}
+              {!dated && record.endedAt
+                ? formatStepDuration(record.startedAt, record.endedAt, t)
+                : null}
+            </span>
+          ) : undefined
+        }
+      />
       <div className="tool-call-detail">
+        <ToolName name={record.name} />
         {record.args ? (
           <>
             <span className="section-title">{t('参数', 'Arguments')}</span>
@@ -461,7 +547,9 @@ export function PersistedToolCallRowView({
             ) : null}
             <WaitingNote outcome={action} />
             {made !== null ? <MadeResourceLink made={made} /> : null}
-            <pre className="code-block">{previewDisplayText(record.result)}</pre>
+            <pre className="code-block" data-failed={record.outcome === 'failed' || undefined}>
+              {previewDisplayText(record.result)}
+            </pre>
             {record.result.truncated ? (
               <span className="text-3 text-small">
                 {t(
@@ -498,20 +586,33 @@ export function PersistedToolCallRowView({
   );
 }
 
-/** A Turn's persisted tool calls, folded into one disclosure above its reply — collapsed unless a
- *  call failed or did not finish, which is the case a reader opens it for. Memoized: ChatPage
- *  re-renders on every streamed delta, and `records` (from `threadItems`, memoized on
- *  `messages`) keeps its identity meanwhile, so the history's previews are not re-formatted per
- *  delta. */
+/** A Turn's tool calls, folded into one line above its reply — collapsed unless a call failed or
+ *  did not finish, which is the case a reader opens it for. Memoized: ChatPage re-renders on every
+ *  streamed delta, and `records` (from `chatThread`, memoized on `messages`) keeps its identity
+ *  meanwhile, so the history's previews are not re-formatted per delta. */
 export const ToolCallGroupView = memo(function ToolCallGroupView({
   records,
+  rows = NO_ROWS,
   http,
+  turnId = null,
+  startedAt,
+  endedAt,
 }: {
   readonly records: readonly ToolCallRecord[];
+  /** Calls of a Turn that is still running whose records have not arrived. */
+  readonly rows?: readonly ToolCallRow[];
   readonly http?: CapabilityCaller;
+  /** The Turn they belong to, for the link to its record. */
+  readonly turnId?: string | null;
+  /** When the Turn started and ended, when all its calls are in this one group. */
+  readonly startedAt?: string | null;
+  readonly endedAt?: string | null;
 }) {
   const t = useT();
-  const failed = records.filter((r) => r.outcome === 'failed').length;
+  const count = records.length + rows.length;
+  const failed =
+    records.filter((r) => r.outcome === 'failed').length +
+    rows.filter((r) => r.isError === true).length;
   const unfinished = records.filter((r) => r.outcome === 'not_finished').length;
   // Legacy 287: an action whose outcome is unknown came back from a call that finished, but it is
   // the case a reader most needs to see — counted and opened like a failure; one the platform is
@@ -534,43 +635,41 @@ export const ToolCallGroupView = memo(function ToolCallGroupView({
         data-testid="tool-call-group"
       >
         <summary>
-          <Icon name="chevron-right" size="s" className="icon-chevron" />
-          <span>{t(`调用了 ${records.length} 个工具`, `${records.length} tool call(s)`)}</span>
+          <Icon name="wrench" size="s" />
+          <span>
+            {t(`用了 ${count} 个工具`, `Used ${count} tool${count === 1 ? '' : 's'}`)}
+            {startedAt && endedAt ? (
+              <span data-volatile=""> · {formatStepDuration(startedAt, endedAt, t)}</span>
+            ) : null}
+          </span>
           {failed > 0 ? (
-            <span className="chip chip-s chip-danger">
+            <span className="tool-call-count text-danger">
               {t(`${failed} 个失败`, `${failed} failed`)}
             </span>
           ) : null}
           {unfinished > 0 ? (
-            <span className="chip chip-s chip-warn">
+            <span className="tool-call-count text-warn">
               {t(`${unfinished} 个未完成`, `${unfinished} not finished`)}
             </span>
           ) : null}
           {outcomeUnknown > 0 ? (
-            <span className="chip chip-s chip-danger" data-testid="tool-call-group-outcome-unknown">
+            <span
+              className="tool-call-count text-danger"
+              data-testid="tool-call-group-outcome-unknown"
+            >
               {t(`${outcomeUnknown} 个结果不明`, `${outcomeUnknown} outcome unknown`)}
             </span>
           ) : null}
           {inDoubt > 0 ? (
-            <span className="chip chip-s chip-warn" data-testid="tool-call-group-in-doubt">
+            <span className="tool-call-count text-warn" data-testid="tool-call-group-in-doubt">
               {t(`${inDoubt} 个结果不明·查询中`, `${inDoubt} outcome unknown · asking`)}
             </span>
           ) : null}
+          <Icon name="chevron-right" size="s" className="icon-chevron" />
         </summary>
-        <div className="tool-calls">
-          <span className="text-3 text-small">
-            {t(
-              'agent 自己报告的调用，参数和结果已脱敏、截断。能力调用的权威记录在',
-              'Reported by the agent; arguments and results are redacted and shortened. The authoritative record of capability calls is the',
-            )}
-            {sentenceGap(t)}
-            <RouteLink href={hrefs.audit()}>{t('审计', 'audit log')}</RouteLink>
-            {t('。', '.')}
-          </span>
-          {records.map((record) => (
-            <PersistedToolCallRowView key={record.toolCallId} record={record} http={http} />
-          ))}
-        </div>
+        <ToolTimeline records={records} rows={rows} http={http}>
+          <TimelineFoot turnId={turnId} />
+        </ToolTimeline>
       </details>
       {followUps.map((made) =>
         made.kind === 'task' ? (
@@ -639,3 +738,54 @@ export const ToolCallGroupView = memo(function ToolCallGroupView({
     </>
   );
 });
+
+const NO_ROWS: readonly ToolCallRow[] = [];
+
+/** A Turn's calls one under the other, in the order they were made. */
+export function ToolTimeline({
+  records,
+  rows,
+  http,
+  children,
+}: {
+  readonly records: readonly ToolCallRecord[];
+  readonly rows: readonly ToolCallRow[];
+  readonly http?: CapabilityCaller;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <div className="tool-calls tool-timeline">
+      {records.map((record) => (
+        <PersistedToolCallRowView key={record.toolCallId} record={record} http={http} />
+      ))}
+      {rows.map((row) => (
+        <ToolCallRowView key={row.toolCallId} row={row} http={http} />
+      ))}
+      {children}
+    </div>
+  );
+}
+
+/** Whose account this is, and where the authoritative one is: the Turn's own record in the audit
+ *  trail, or the audit page for one that names no Turn (or for who cannot open it). */
+function TimelineFoot({ turnId }: { readonly turnId: string | null }) {
+  const t = useT();
+  const canOpen = useCanOpen();
+  return (
+    <span className="tool-timeline-foot">
+      {t(
+        '智能体自己报告的，参数和结果已脱敏、截断。点一行看参数和结果 · ',
+        'Reported by the agent; arguments and results are redacted and shortened. Click a line for them · ',
+      )}
+      {turnId !== null && canOpen(auditHrefForNode(turnId)) !== false ? (
+        <RouteLink href={auditHrefForNode(turnId)} className="link-inline">
+          {t('在审计里看这一轮', 'See this turn in the audit')}
+        </RouteLink>
+      ) : (
+        <RouteLink href={hrefs.audit()} className="link-inline">
+          {t('去审计看权威记录', 'The authoritative record is in the audit')}
+        </RouteLink>
+      )}
+    </span>
+  );
+}

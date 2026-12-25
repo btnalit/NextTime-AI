@@ -82,8 +82,15 @@ function procedureTemplateProblemsOf(err: unknown): readonly string[] | null {
 
 /** UX acceptance of #722 (P2-1): why publishing this draft was refused — the plan it makes does not
  *  pass — next to Publish, where the person is, focused when it appears; each problem as
- *  `lib/procedure-template` words it. The fix is a new draft (a draft's content never changes). */
-function PublishTemplateProblems({ problems }: { readonly problems: readonly string[] }) {
+ *  `lib/procedure-template` words it. The fix is a new draft (a draft's content never changes):
+ *  from the family's version in use, or, when it has none, a copy — the ways out this page has. */
+function PublishTemplateProblems({
+  problems,
+  inUseVersion,
+}: {
+  readonly problems: readonly string[];
+  readonly inUseVersion: number | undefined;
+}) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus again on each new refusal.
@@ -105,10 +112,15 @@ function PublishTemplateProblems({ problems }: { readonly problems: readonly str
         )}
       </strong>
       <span>
-        {t(
-          '请「编辑为新草稿」，在 JSON 视图里改下面这些位置，再发布新的草稿：',
-          'Use “Edit as new draft”, fix these places in the JSON view, then publish the new draft:',
-        )}
+        {inUseVersion !== undefined
+          ? t(
+              `请丢弃这份草稿，再在已发布的 v${inUseVersion} 上用「编辑（新版本草稿）」，改好下面这些位置后发布：`,
+              `Discard this draft, then use “Edit as new draft version” on published v${inUseVersion}, fix these places and publish it:`,
+            )
+          : t(
+              '请「另存为新的流程」，改好下面这些位置后发布，再丢弃这份草稿：',
+              'Use “Save as a new Procedure”, fix these places and publish it, then discard this draft:',
+            )}
       </span>
       <ul className="stack-s">
         {problems.map((problem) => (
@@ -288,7 +300,7 @@ function ProcedureDetailView({
         />
       ) : null}
       {publishProblems && row.status === 'draft' ? (
-        <PublishTemplateProblems problems={publishProblems} />
+        <PublishTemplateProblems problems={publishProblems} inUseVersion={inUseVersion} />
       ) : null}
       {publishStepReference && row.status === 'draft' ? (
         <PublishStepReferenceProblem

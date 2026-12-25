@@ -507,7 +507,7 @@ describe('W3: auto-follow keeps following during a stream', () => {
     fireEvent.scroll(geometry.el);
     const pill = await screen.findByTestId('follow-pill');
     expect(pill.getAttribute('data-count')).toBe('0');
-    expect(pill.textContent).toContain('跟随最新输出');
+    expect(pill.textContent).toContain('回到最新');
 
     // Two persisted messages land while scrolled away — counted, not scrolled to.
     act(() => {
@@ -1605,10 +1605,91 @@ describe('ChatPage per-Turn outcome (S10 E1)', () => {
     const control = await screen.findByTestId('turn-outcome');
     expect(screen.getAllByTestId('turn-outcome')).toHaveLength(1);
     // Rendered right after the Turn's last reply, not after its first.
-    const thread = screen.getByTestId('chat-thread');
-    const nodes = Array.from(thread.children);
+    const nodes = Array.from(document.querySelectorAll('.message-assistant'));
     const lastReply = nodes.find((node) => node.textContent?.includes('root cause: disk full'));
     expect(lastReply?.nextElementSibling).toBe(control);
+  });
+});
+
+describe('ChatPage: a reply while it is made, and one that was stopped (batch 13a)', () => {
+  const turnRow = (status: string, startedAt: string | null) => ({
+    id: 'turn-1',
+    chatId: 'chat-1',
+    startedBy: 'p-1',
+    status,
+    startedAt,
+    endedAt: '2026-10-08T00:00:09.000Z',
+    procedure: null,
+    outcome: null,
+    usedAttachments: [],
+  });
+
+  async function startTurn(rows: { items: unknown[] }) {
+    const fake = fakeClient();
+    renderChat(fake.client, scriptedHttp({ list_chat_turns: () => rows }));
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => fake.caughtUp());
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'go' } });
+    fireEvent.keyDown(screen.getByLabelText('Message'), { key: 'Enter' });
+    await screen.findByText('正在思考…');
+    act(() => fake.deliver({ ...persisted(1, 'user', 'go'), turnId: 'turn-1' }));
+    return fake;
+  }
+
+  it('thinks until the first text, never shows stored text twice, and says once that it is done', async () => {
+    const fake = await startTurn({ items: [] });
+    act(() => fake.stream('turn-1', { streamKind: 'textDelta', delta: 'Let me look.' }));
+    expect(screen.queryByText('正在思考…')).toBeNull();
+
+    // The first stretch of text is stored; the live text goes on over the whole Turn.
+    act(() => fake.deliver({ ...persisted(2, 'assistant', 'Let me look.'), turnId: 'turn-1' }));
+    expect(document.querySelector('.message-streaming')).toBeNull();
+    act(() => fake.stream('turn-1', { streamKind: 'textDelta', delta: 'It is the disk.' }));
+    const live = document.querySelector('.message-streaming');
+    expect(live?.querySelector('.message-text')?.textContent).toBe('It is the disk.');
+    // One reply: its lead is over the stored part only.
+    expect(live?.querySelector('.message-meta-lead')).toBeNull();
+
+    expect(screen.getByTestId('chat-turn-ended').textContent).toBe('');
+    act(() => {
+      fake.deliver({ ...persisted(3, 'assistant', 'It is the disk.'), turnId: 'turn-1' });
+      handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'completed' });
+    });
+    expect(screen.getByTestId('chat-turn-ended').textContent).toBe('智能体回复完了');
+  });
+
+  it('says who stopped the Turn only where this page did', async () => {
+    const rows = { items: [] as unknown[] };
+    const fake = await startTurn(rows);
+    fireEvent.click(screen.getByRole('button', { name: '停止本轮' }));
+    await waitFor(() => expect(fake.client.stopAgent).toHaveBeenCalled());
+    rows.items = [turnRow('interrupted', '2026-10-08T00:00:01.000Z')];
+    act(() => {
+      fake.deliver({ ...persisted(2, 'assistant', 'It is the'), turnId: 'turn-1' });
+      handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'interrupted' });
+    });
+    expect((await screen.findByTestId('turn-stopped')).textContent).toBe(
+      '你停止了这一轮，上面是已经写出的部分。',
+    );
+    expect(document.querySelector('.message-assistant .message-meta-lead')?.textContent).toContain(
+      '已停止',
+    );
+  });
+
+  it('legacy 1199: after a reload, a message taken out of the queue says so', async () => {
+    const fake = fakeClient();
+    renderChat(
+      fake.client,
+      scriptedHttp({ list_chat_turns: () => ({ items: [turnRow('interrupted', null)] }) }),
+    );
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver({ ...persisted(1, 'user', 'go'), turnId: 'turn-1' });
+      fake.caughtUp();
+    });
+    expect((await screen.findByTestId('turn-stopped')).textContent).toContain(
+      '这条消息在排队时取消了，智能体没有处理它',
+    );
   });
 });
 
@@ -1664,13 +1745,15 @@ describe('ChatPage persisted tool calls', () => {
 
     const group = await screen.findByTestId('tool-call-group');
     expect(screen.getAllByTestId('tool-call-group')).toHaveLength(1);
-    expect(group.textContent).toContain('调用了 2 个工具');
+    expect(group.textContent).toContain('用了 2 个工具');
     // A turn split by text renders several groups — none claims to be the whole turn.
     expect(group.textContent).not.toContain('本轮');
     expect(group.textContent).toContain('1 个失败');
     expect((group as HTMLDetailsElement).open).toBe(true);
     // Reported by the agent; the audit log is the authoritative record.
-    expect(within(group).getByRole('link').getAttribute('href')).toBe('#/govern/audit');
+    expect(within(group).getByRole('link').getAttribute('href')).toBe(
+      '#/govern/audit?nodeId=turn-1',
+    );
     const rows = within(group).getAllByTestId('tool-call-record');
     expect(rows.map((row) => row.querySelector('[data-tool-outcome]')?.textContent)).toEqual([
       '完成',
@@ -1682,9 +1765,9 @@ describe('ChatPage persisted tool calls', () => {
     expect(within(rows[1] as HTMLElement).getByTestId('tool-call-redacted').textContent).toContain(
       '2',
     );
-    // The group sits right above the reply, and no bare "工具" bubble is left.
+    // The group sits inside the reply, right above its text, and no bare "工具" bubble is left.
     const reply = Array.from(document.querySelectorAll('.message-assistant')).at(-1);
-    expect(group.nextElementSibling).toBe(reply);
+    expect(group.nextElementSibling).toBe(reply?.querySelector('.message-text'));
     expect(document.querySelector('.message-tool')).toBeNull();
   });
 
@@ -1715,11 +1798,23 @@ describe('ChatPage persisted tool calls', () => {
 
     act(() => fake.deliver(toolRecord(2, 'call-1')));
     const live = document.querySelectorAll('.message-streaming .tool-call-row');
-    expect(live).toHaveLength(1);
-    expect(live[0]?.textContent).toContain('search');
+    expect(live).toHaveLength(2);
+    expect(live[0]?.getAttribute('data-tool-call-id')).toBe('call-1');
+    expect(live[1]?.textContent).toContain('正在搜索对象');
     expect(screen.getAllByTestId('tool-call-record')).toHaveLength(1);
-    // Nothing failed: the group stays folded.
-    expect((screen.getByTestId('tool-call-group') as HTMLDetailsElement).open).toBe(false);
+    // One is still running: a timeline, not folded into a line yet.
+    expect(screen.queryByTestId('tool-call-group')).toBeNull();
+
+    act(() => {
+      fake.stream('turn-1', { streamKind: 'toolCallEnded', toolCallId: 'call-2', result: {} });
+      fake.deliver(toolRecord(3, 'call-2', { name: 'search' }));
+      fake.stream('turn-1', { streamKind: 'textDelta', delta: 'Nothing' });
+    });
+    // It writes: the calls are one folded line, still inside the live reply.
+    const group = screen.getByTestId('tool-call-group') as HTMLDetailsElement;
+    expect(group.closest('.message-streaming')).toBeTruthy();
+    expect(group.querySelector('summary')?.textContent).toBe('用了 2 个工具');
+    expect(group.open).toBe(false);
   });
 
   it('a malformed tool record falls back to an ordinary row instead of disappearing', async () => {
@@ -1747,7 +1842,7 @@ describe('live output paused by the stream scrubber (#520, legacy 162)', () => {
         paused: true,
       }),
     );
-    expect(screen.getByTestId('chat-stream-paused').textContent).toContain('实时输出已暂停');
+    expect(screen.getByTestId('chat-stream-paused').textContent).toContain('这一段先不显示');
     act(() => fake.stream('turn-1', { streamKind: 'textDelta', delta: ' and done.' }));
     expect(screen.queryByTestId('chat-stream-paused')).toBeNull();
   });
@@ -2053,7 +2148,7 @@ describe('ChatPage in an admin agent chat (S11 AA4c-3, UX P2-1 on #943)', () => 
     act(() => fake.stream('turn-1', { streamKind: 'textDelta', delta: '正在看' }));
     const streaming = document.querySelector('.message-streaming .message-meta-lead');
     expect(streaming?.textContent).toContain('管理员智能体');
-    expect(streaming?.textContent).toContain('正在输出');
+    expect(streaming?.textContent).toContain('正在回复');
   });
 
   it('legacy 515 (review #493 of #1498): a Turn the evaluation seal kept from starting names the places an admin agent reads — never My Agent', async () => {

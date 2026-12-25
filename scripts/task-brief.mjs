@@ -115,6 +115,7 @@ export function brief({ id, stage, journeys, legacy, backendRequests, designText
     `${id}：${item.what}`,
     `车道 ${item.lane}（${stage.lanes[item.lane].name}）；${standing}；${item.host ? '下一次上主机要带' : '不随下一次上主机'}`,
   ];
+  if (!item.merged && item.partBy.length > 0) out.push(`已经合入了它的一部分，先看做到哪：${refs(item.partBy)}`);
   if (item.plan !== undefined && stage.stage.plan !== undefined) out.push(`为什么这样排：${stage.stage.plan} 里的 ${item.plan} 那一行`);
   if (item.brief !== undefined) out.push(`一页交接，先读它：${item.brief}`);
 

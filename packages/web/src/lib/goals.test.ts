@@ -1261,12 +1261,14 @@ describe('lib/goals', () => {
       removed: ['a'],
       changed: ['b'],
       acceptanceChanged: true,
+      deliverableChanged: false,
     });
     expect(planDiff(before, before)).toEqual({
       added: [],
       removed: [],
       changed: [],
       acceptanceChanged: false,
+      deliverableChanged: false,
     });
   });
 
