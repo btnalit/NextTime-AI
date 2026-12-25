@@ -14,15 +14,15 @@ const OPTIONS = [
 ];
 
 describe('kit/Tabs', () => {
-  it('renders a tablist with the selected tab aria-selected and raised (surface chip)', () => {
+  it('renders a tablist with the selected tab aria-selected and filled neutral (segmented control)', () => {
     render(<Tabs ariaLabel="对话过滤" value="pending" options={OPTIONS} onChange={vi.fn()} />);
     expect(screen.getByRole('tablist', { name: '对话过滤' })).toBeTruthy();
     const pending = screen.getByTestId('tab-pending');
     const all = screen.getByTestId('tab-all');
     expect(pending.getAttribute('aria-selected')).toBe('true');
-    expect(pending.className).toContain('bg-surface-1');
+    expect(pending.className).toContain('bg-surface-4');
     expect(all.getAttribute('aria-selected')).toBe('false');
-    expect(all.className).not.toContain('bg-surface-1');
+    expect(all.className).not.toContain('bg-surface-4');
   });
 
   it('variant="page": the sections of a page are an underlined row, not a segmented chip', () => {
@@ -40,7 +40,7 @@ describe('kit/Tabs', () => {
     expect(list.className).not.toContain('bg-surface-3');
     const pending = screen.getByTestId('tab-pending');
     expect(pending.className).toContain('border-accent');
-    expect(pending.className).not.toContain('bg-surface-1');
+    expect(pending.className).not.toContain('bg-surface-4');
     expect(screen.getByTestId('tab-all').className).toContain('border-transparent');
     // The count reads as a small badge beside the label.
     expect(screen.getByTestId('tab-all').querySelector('.rounded-full')?.textContent).toBe('12');

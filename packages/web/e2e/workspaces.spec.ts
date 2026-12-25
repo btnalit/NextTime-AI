@@ -339,7 +339,8 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     });
     await expect(row.getByTestId('workspace-disabled-at')).toContainText('天后可清除');
     // Just disabled: inside the 7-day retention, no purge entry anywhere (S6-A A1).
-    await expect(row.getByTestId('workspace-purge')).toHaveCount(0);
+    // Its row keeps the one text button: the 「⋯」 menu that holds the purge is not there either.
+    await expect(row.getByTestId('workspace-actions')).toHaveCount(0);
     await expect(drawer.getByTestId('workspace-purge-retention')).toBeVisible();
 
     // Back to `active` before this test ends — the same toggle, now labelled 启用 Enable. A CI
@@ -449,8 +450,9 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     // Purge is offered only on rows the kernel flags `purgeable` (disabled ≥ 7 days, or an
     // expired ephemeral workspace) and never on the default workspace — a CI stack that has just
     // created W2 has none, so the flow is exercised only when such a row exists.
-    const purgeButtons = page.getByTestId('workspace-purge');
-    if ((await purgeButtons.count()) === 0) {
+    // Those rows, and only those, have a 「⋯」 menu.
+    const rowMenus = page.getByTestId('workspace-actions');
+    if ((await rowMenus.count()) === 0) {
       await expect(page.getByTestId('platform-workspaces-empty')).toBeVisible();
       await signOut(page);
       return;
@@ -458,11 +460,12 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     const target = page
       .getByTestId('platform-workspaces-table')
       .locator('tbody tr')
-      .filter({ has: purgeButtons.first() });
+      .filter({ has: rowMenus.first() });
     const targetName = ((await target.locator('td').first().textContent()) ?? '').trim();
     expect(targetName.length).toBeGreaterThan(0);
 
-    await purgeButtons.first().click();
+    await target.getByRole('button', { name: /的操作$|^Actions for / }).click();
+    await page.getByRole('menuitem', { name: /^(清除|Purge)/ }).click();
     const preview = page.getByTestId('purge-workspace-drawer');
     await expect(preview).toBeVisible();
     // Step 1: the dry run — nothing deleted; counts and reason on screen.

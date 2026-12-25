@@ -34,7 +34,7 @@ import {
   ontologyLinkEndsText,
   packsOutsideRequires,
 } from '../../lib/ontology-link-ends.js';
-import { hrefs } from '../../lib/router.js';
+import { type NavigateOptions, hrefs } from '../../lib/router.js';
 import { PACK_REQUIREMENT_TONES, labelText } from '../../lib/status-tone.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
@@ -57,7 +57,7 @@ export interface PacksTabProps {
   readonly http: CapabilityCaller;
   /** The selected pack's name (`#/govern/catalog/packs/<name>`). */
   readonly itemId: string | undefined;
-  readonly onSelectItem: (itemId: string | null) => void;
+  readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
   /** `session.user?.platformRole === 'admin'`: a system the platform has not set up links to
    *  平台 · 集成. */
   readonly platformAdmin?: boolean;
@@ -326,6 +326,7 @@ export function PacksTab({ http, itemId, onSelectItem, platformAdmin = false }: 
   return (
     <MasterDetail
       list={list}
+      autoSelect={{ firstId: rows[0]?.name, selectedId: itemId, select: onSelectItem }}
       detail={detail}
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}

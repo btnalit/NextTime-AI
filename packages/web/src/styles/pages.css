@@ -1531,7 +1531,7 @@
 .data-table th,
 .data-table td {
   text-align: left;
-  padding: 6px 8px;
+  padding: var(--cell-y) 10px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -1653,6 +1653,12 @@
   margin-top: calc(var(--fs-13) * var(--lh-body) + 6px);
 }
 
+/* A button is a little shorter than an input: half the difference centres it on one. */
+.inline-form > button,
+.inline-form-end > button {
+  margin-top: calc(var(--fs-13) * var(--lh-body) + 6px + (var(--input-h) - var(--button-h)) / 2);
+}
+
 /* A bar's last field and its button, which wrap together: they take a line's width as one field. */
 .inline-form-end {
   display: flex;
@@ -1670,18 +1676,10 @@
   flex-shrink: 0;
 }
 
-/* 图谱's search sits in a narrow pane beside the object, where its button always wraps to a line of
- * its own: no input beside it to sit level with. */
-@media (min-width: 961px) {
-  .graph-search .inline-form > :not(.field) {
-    margin-top: 0;
-  }
-}
-
 /* As tall as an input, its box and text centred in that height. */
 .inline-form > .checkbox {
   align-items: center;
-  min-height: 36px;
+  min-height: var(--input-h);
 }
 
 .inline-form > .checkbox input {
@@ -2205,15 +2203,8 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   color: var(--text);
 }
 
-/* §5.9 principle 6: a select sizes to its content, never the full card width. */
-.select.approvals-status-select {
-  width: auto;
-  max-width: 200px;
-}
-
 /* ---- Members forms (console redesign P3-4 part B) ----------------------------------------------
- * A shared select-width utility (the `.ap-model-select`/`.approvals-status-select` pattern above,
- * generalised): every `kit/select` inside a Members drawer form (role picker, service-principal
+ * A shared select-width utility (the `.ap-model-select` pattern above, generalised): every `kit/select` inside a Members drawer form (role picker, service-principal
  * picker) sizes to its content instead of filling the drawer's width (§5.9 principle 6). */
 .select-fit {
   width: auto;
@@ -3169,51 +3160,7 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   color: var(--text);
 }
 
-/* ── List filters (console redesign batch 4b, design review P2-16) ──────────────────────────────
- * The bar above a long catalog list: a search box, a select per dimension the rows actually vary
- * on, the count, and 清除筛选 once anything narrows it. It wraps in a narrow list pane; the count
- * keeps to the right edge of whichever line it lands on. */
-.list-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
-
-.list-filters-search {
-  position: relative;
-  flex: 1 1 220px;
-  min-width: 0;
-  max-width: 360px;
-}
-
-.list-filters-search-icon {
-  position: absolute;
-  top: 50%;
-  left: 10px;
-  transform: translateY(-50%);
-  color: var(--text-3);
-  pointer-events: none;
-}
-
-.list-filters-search-input {
-  padding-left: 32px;
-}
-
-.list-filters-select {
-  width: auto;
-  max-width: 200px;
-}
-
-.list-filters-count {
-  margin-left: auto;
-  color: var(--text-3);
-  font-size: var(--fs-12);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
+/* ── Show more (under a long catalog list) ── */
 .list-show-more {
   display: flex;
   flex-wrap: wrap;

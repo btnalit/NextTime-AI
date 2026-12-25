@@ -1,3 +1,4 @@
+import { openRow } from '../lib/master-detail.js';
 import { expect, test } from '../lib/test.js';
 import { OWNER_API_KEY, asOwner, goToByLabel } from './helpers.js';
 
@@ -63,9 +64,12 @@ async function runJourney(page: import('@playwright/test').Page, scope: string):
   // `DataRow`'s meta-line `RefChip` copy button this comment used to warn about is gone; the row
   // shows plain text).
   await goToByLabel(page, '审批中心');
-  const row = page.getByTestId('approval-row').filter({ hasText: scope }).first();
+  const row = page
+    .getByRole('list', { name: 'Approval requests', exact: true })
+    .getByRole('button', { name: new RegExp(scope) })
+    .first();
   await expect(row).toBeVisible({ timeout: 15_000 });
-  await row.press('Enter');
+  await openRow(row, { key: true });
   const drawer = page.getByTestId('approval-drawer');
   await expect(drawer).toBeVisible();
   await expect(drawer.getByRole('button', { name: '批准' })).toBeVisible();

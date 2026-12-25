@@ -21,6 +21,9 @@ test('a goal outcome is recognised in SQL, off a goal object and through goalOut
   assert.equal(line('const sql = `select id, outcome\n  from goal_runs`;'), 1);
   assert.equal(line("const sql = 'select g.outcome from goal_runs g';"), 1);
   assert.equal(line('\nconst sql = `select outcome from ${"goal_runs"} g`;'), 2);
+  // The basis alone is enough: the table may be named elsewhere.
+  assert.equal(line('const sql = `select g.outcome_basis from ${table} g`;'), 1);
+  assert.equal(line("const columns = 'g.id, g.outcome_basis';"), 1);
   assert.equal(line('\n\nif (goal.outcomeBasis === "requester") stop();'), 3);
   assert.equal(line('const { outcome_basis } = row;'), 1);
   assert.equal(line('const label = goalOutcome(run);'), 1);

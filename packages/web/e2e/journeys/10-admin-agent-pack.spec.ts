@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { openRow } from '../lib/master-detail.js';
 import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
@@ -157,7 +158,7 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
       .getByRole('tab', { name: /^管理员提案/ });
     await proposalsTab.click();
     await expect(proposalsTab).toHaveAttribute('aria-selected', 'true');
-    await page.getByRole('button', { name: new RegExp(title) }).click();
+    await openRow(page.getByRole('button', { name: new RegExp(title) }));
     const segmentDetail = page.getByTestId('catalog-proposal-detail');
     await expect(segmentDetail.getByTestId('catalog-proposal-title')).toHaveText(title, {
       timeout: 15_000,
@@ -217,8 +218,8 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     // --- 5. 管理员提案的这一部分随之已撤销 -------------------------------------------------------
     await goToByLabel(page, '审批中心');
     await proposalsTab.click();
-    await page.getByLabel('按状态筛选').selectOption('all');
-    await page.getByRole('button', { name: new RegExp(title) }).click();
+    await page.getByRole('combobox', { name: '状态' }).selectOption('all');
+    await openRow(page.getByRole('button', { name: new RegExp(title) }));
     const rolledBack = page.getByTestId('catalog-proposal-detail');
     await expect(rolledBack.getByTestId('catalog-proposal-status')).toHaveAttribute(
       'data-status',
@@ -234,7 +235,7 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     await asAdmin(page);
     await page.setViewportSize({ width: 768, height: 900 });
     await goToByLabel(page, '管理员提案');
-    await page.getByRole('button', { name: new RegExp(title) }).click();
+    await openRow(page.getByRole('button', { name: new RegExp(title) }));
     const detail = page.getByTestId('platform-admin-proposal-detail');
     await expect(detail.getByTestId('platform-admin-proposal-title')).toHaveText(title, {
       timeout: 15_000,

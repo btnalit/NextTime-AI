@@ -16,8 +16,9 @@
 //   lanes          queue items have an id that scripts/claims.mjs can find in a pull request title
 //                  or claim line, unique over all lanes; what they wait for (`needs`, `needsTag`)
 //                  exists, and nothing waits for itself in a circle. A handover page an item names
-//                  (`brief`) is a file of the repository of at most BRIEF_LIMIT characters; the
-//                  design it names (`design`) is a file of the repository.
+//                  (`brief`) is a file of the repository of at most BRIEF_LIMIT characters, and
+//                  is gone once the item is merged; the design it names (`design`) is a file of
+//                  the repository.
 //   frozen exits   against a base (`--base <ref>`), no exit is added or dropped, and neither what
 //                  an exit is (`what`) nor how it is verified (`verify`) is reworded: a stage does
 //                  not get to change what it is measured by. Who owns an exit and which tasks bring
@@ -133,7 +134,9 @@ export function lintStage(stage, { fileText } = {}) {
     for (const key of ['pr', 'mergedIn']) {
       need(item[key] === undefined || isPullNumber(item[key]), `${where}: "${key}" must be a pull request number when given`);
     }
-    if (item.brief !== undefined) lintFile(where, 'brief', item.brief, BRIEF_LIMIT);
+    // The page is for the thread that takes the item over; after the merge it only drifts from the code.
+    if (item.brief !== undefined && item.mergedIn !== undefined) need(false, `${where}: is merged, so delete its handover page and drop "brief"`);
+    else if (item.brief !== undefined) lintFile(where, 'brief', item.brief, BRIEF_LIMIT);
     if (item.design !== undefined) lintFile(where, 'design', item.design);
   }
   const cycle = needsCycle(items);

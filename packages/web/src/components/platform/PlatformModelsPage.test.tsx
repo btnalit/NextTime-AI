@@ -8,6 +8,7 @@ import type {
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { openRowMenu, pickRowAction } from '../kit/row-menu.test-helpers.js';
 import { PlatformModelsPage } from './PlatformModelsPage.js';
 
 afterEach(cleanup);
@@ -252,14 +253,21 @@ describe('PlatformModelsPage', () => {
     expect(within(openai).getByTestId('provider-enabled-chip').dataset.status).toBe('untested');
     expect(within(openai).getByTestId('provider-credential').dataset.status).toBe('present');
     expect(within(openai).getByTestId('provider-source').textContent).toBe('yaml');
-    expect(within(openai).queryByTestId('provider-delete')).toBeNull(); // file rows are not deletable
+    const openaiMenu = openRowMenu(openai, 'provider-actions');
+    expect(within(openaiMenu).queryByTestId('provider-delete')).toBeNull(); // file rows are not deletable
+    fireEvent.keyDown(openaiMenu, { key: 'Escape' });
 
     const acme = within(table).getByTestId('provider-row-acme');
     expect(within(acme).getByTestId('provider-enabled-chip').dataset.status).toBe('disabled');
     expect(within(acme).getByTestId('provider-credential').textContent).toContain('ACME_KEY');
     expect(within(acme).getByTestId('provider-credential').dataset.status).toBe('missing');
     expect(within(acme).getByTestId('provider-last-test-chip').dataset.status).toBe('degraded');
-    expect(within(acme).getByTestId('provider-delete')).toBeDefined();
+    const acmeMenu = openRowMenu(acme, 'provider-actions');
+    expect(within(acmeMenu).getByTestId('provider-delete')).toBeDefined();
+    // Disabled rather than missing, with the reason in the menu itself.
+    const acmeTest = within(acmeMenu).getByTestId('provider-test');
+    expect(acmeTest.getAttribute('aria-disabled')).toBe('true');
+    expect(acmeTest.textContent).toContain('先启用它');
 
     expect(http.mints()).toBe(1);
     expect(proxy.calls[0]?.headers).toMatchObject({
@@ -443,13 +451,13 @@ describe('PlatformModelsPage', () => {
     renderPage(http, proxy.fetchImpl);
     const table = await screen.findByTestId('providers-table');
 
-    fireEvent.click(within(table).getByTestId('provider-open'));
+    pickRowAction(table, 'provider-actions', 'provider-open');
     const details = await screen.findByTestId('provider-detail-models');
     expect(within(details).getAllByTestId('provider-detail-model-vision')).toHaveLength(1);
     expect(within(details).getAllByRole('listitem')[0]?.textContent).toContain('能看图');
     expect(within(details).getAllByRole('listitem')[1]?.textContent).not.toContain('能看图');
 
-    fireEvent.click(within(table).getByTestId('provider-edit'));
+    pickRowAction(table, 'provider-actions', 'provider-edit');
     const edit = await screen.findByTestId('provider-edit-drawer');
     const vision = within(edit).getAllByTestId('provider-model-vision') as HTMLInputElement[];
     expect(vision.map((box) => box.checked)).toEqual([true, false]);
@@ -586,7 +594,7 @@ describe('PlatformModelsPage', () => {
     const table = await screen.findByTestId('providers-table');
 
     // The provider drawer reads each model's price, or that it has none.
-    fireEvent.click(within(table).getByTestId('provider-open'));
+    pickRowAction(table, 'provider-actions', 'provider-open');
     const details = await screen.findByTestId('provider-detail-models');
     const shown = within(details).getAllByTestId('provider-detail-model-price');
     // Legacy 1138: a price with volume tiers says so where it is read.
@@ -597,7 +605,7 @@ describe('PlatformModelsPage', () => {
     ]);
     expect(shown[2]?.className).toBe('text-warn');
 
-    fireEvent.click(within(table).getByTestId('provider-edit'));
+    pickRowAction(table, 'provider-actions', 'provider-edit');
     const edit = await screen.findByTestId('provider-edit-drawer');
     const prices = within(edit).getAllByTestId('provider-model-price');
     expect(prices).toHaveLength(3);
@@ -688,7 +696,7 @@ describe('PlatformModelsPage', () => {
     renderPage(http, proxy.fetchImpl);
     const table = await screen.findByTestId('providers-table');
 
-    fireEvent.click(within(table).getByTestId('provider-edit'));
+    pickRowAction(table, 'provider-actions', 'provider-edit');
     const edit = await screen.findByTestId('provider-edit-drawer');
     fireEvent.click(within(edit).getByTestId('provider-discover'));
     await within(edit).findByTestId('provider-model-picker');
@@ -767,7 +775,7 @@ describe('PlatformModelsPage', () => {
     expect(unknown.textContent).toBe('1 个上下文未知');
     expect(unknown.title).toContain('acme-unknown');
 
-    fireEvent.click(within(table).getByTestId('provider-open'));
+    pickRowAction(table, 'provider-actions', 'provider-open');
     const details = await screen.findByTestId('provider-detail-models');
     const lines = within(details).getAllByTestId('provider-detail-model-limits');
     expect(lines.map((line) => line.textContent)).toEqual([
@@ -779,7 +787,7 @@ describe('PlatformModelsPage', () => {
     ]);
     expect(lines.map((line) => line.className.includes('text-warn'))).toEqual([false, true, false]);
 
-    fireEvent.click(within(table).getByTestId('provider-edit'));
+    pickRowAction(table, 'provider-actions', 'provider-edit');
     const edit = await screen.findByTestId('provider-edit-drawer');
     const summaries = () =>
       within(edit)
@@ -876,12 +884,12 @@ describe('PlatformModelsPage', () => {
     const table = await screen.findByTestId('providers-table');
     expect(within(table).getByTestId('provider-models-unknown-context')).toBeDefined();
 
-    fireEvent.click(within(table).getByTestId('provider-test'));
+    pickRowAction(table, 'provider-actions', 'provider-test');
     await waitFor(() =>
       expect(within(table).queryByTestId('provider-models-unknown-context')).toBeNull(),
     );
 
-    fireEvent.click(within(table).getByTestId('provider-edit'));
+    pickRowAction(table, 'provider-actions', 'provider-edit');
     const edit = await screen.findByTestId('provider-edit-drawer');
     const state = () => within(edit).getByTestId('provider-model-limits-summary').dataset.state;
     expect(state()).toBe('known');
@@ -1336,8 +1344,10 @@ describe('PlatformModelsPage', () => {
     renderPage(http, proxy.fetchImpl);
     const table = await screen.findByTestId('providers-table');
 
-    fireEvent.click(
-      within(within(table).getByTestId('provider-row-openai')).getByTestId('provider-test'),
+    pickRowAction(
+      within(table).getByTestId('provider-row-openai'),
+      'provider-actions',
+      'provider-test',
     );
     await waitFor(() =>
       expect(
@@ -1349,8 +1359,10 @@ describe('PlatformModelsPage', () => {
     expect(proxy.calls.find((c) => c.path === '/providers/openai/test')?.body).toEqual({});
 
     // The detail drawer shows the two round trips separately.
-    fireEvent.click(
-      within(within(table).getByTestId('provider-row-openai')).getByTestId('provider-open'),
+    pickRowAction(
+      within(table).getByTestId('provider-row-openai'),
+      'provider-actions',
+      'provider-open',
     );
     const detail = await screen.findByTestId('provider-detail-test');
     expect(within(detail).getByTestId('provider-test-completion').dataset.status).toBe('ok');
@@ -1361,8 +1373,10 @@ describe('PlatformModelsPage', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('provider-detail-drawer')).toBeNull());
 
-    fireEvent.click(
-      within(within(table).getByTestId('provider-row-acme')).getByTestId('provider-test'),
+    pickRowAction(
+      within(table).getByTestId('provider-row-acme'),
+      'provider-actions',
+      'provider-test',
     );
     const rowError = await screen.findByTestId('provider-row-error');
     expect(rowError.textContent).toContain('secrets/llm-proxy.env');
@@ -1389,7 +1403,7 @@ describe('PlatformModelsPage', () => {
     renderPage(http, proxy.fetchImpl);
     const table = await screen.findByTestId('providers-table');
 
-    fireEvent.click(within(table).getByTestId('provider-disable'));
+    pickRowAction(table, 'provider-actions', 'provider-disable');
     const confirm = await screen.findByTestId('provider-disable-confirm');
     expect(within(confirm).getByTestId('confirm-target').textContent).toBe('Acme');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
@@ -1399,7 +1413,7 @@ describe('PlatformModelsPage', () => {
     const put = proxy.calls.find((c) => c.method === 'PUT');
     expect(put?.body).toMatchObject({ id: 'acme', enabled: false, apiKeyEnv: 'OPENAI_API_KEY' });
 
-    fireEvent.click(within(table).getByTestId('provider-delete'));
+    pickRowAction(table, 'provider-actions', 'provider-delete');
     const del = await screen.findByTestId('provider-delete-confirm');
     const button = within(del).getByTestId('confirm-button') as HTMLButtonElement;
     expect(button.disabled).toBe(true);
@@ -1446,14 +1460,14 @@ describe('PlatformModelsPage', () => {
     renderPage(http, proxy.fetchImpl);
     const table = await screen.findByTestId('providers-table');
 
-    fireEvent.click(within(table).getByTestId('provider-disable'));
+    pickRowAction(table, 'provider-actions', 'provider-disable');
     fireEvent.click(
       within(await screen.findByTestId('provider-disable-confirm')).getByTestId('confirm-button'),
     );
     await waitFor(() =>
       expect(within(table).getByTestId('provider-enabled-chip').dataset.status).toBe('disabled'),
     );
-    fireEvent.click(within(table).getByTestId('provider-enable'));
+    pickRowAction(table, 'provider-actions', 'provider-enable');
     fireEvent.click(
       within(await screen.findByTestId('provider-enable-confirm')).getByTestId('confirm-button'),
     );
@@ -1488,7 +1502,7 @@ describe('PlatformModelsPage', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     const before = catalogReads();
 
-    fireEvent.click(within(table).getByTestId('provider-disable'));
+    pickRowAction(table, 'provider-actions', 'provider-disable');
     fireEvent.click(
       within(await screen.findByTestId('provider-disable-confirm')).getByTestId('confirm-button'),
     );
@@ -1534,17 +1548,34 @@ describe('PlatformModelsPage', () => {
     const proxy = scriptedProxy({
       'GET /providers': () => ({
         status: 200,
-        body: listWire([provider()], { storeWritable: false, modelsJsonError: 'EACCES' }),
+        body: listWire(
+          [
+            provider(),
+            provider({ id: 'acme', displayName: 'Acme', source: 'store', enabled: false }),
+          ],
+          { storeWritable: false, modelsJsonError: 'EACCES' },
+        ),
       }),
     });
     renderPage(http, proxy.fetchImpl);
-    await screen.findByTestId('providers-table');
+    const table = await screen.findByTestId('providers-table');
     expect(screen.getByTestId('providers-store-unwritable').textContent).toContain(
       'host-llm-proxy-init.sh',
     );
     expect(screen.getByTestId('providers-models-json-error').textContent).toContain('EACCES');
     expect((screen.getByTestId('provider-create') as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId('provider-edit') as HTMLButtonElement).disabled).toBe(true);
+    for (const [row, writes] of [
+      ['provider-row-openai', ['provider-edit', 'provider-disable']],
+      ['provider-row-acme', ['provider-edit', 'provider-enable', 'provider-delete']],
+    ] as const) {
+      const menu = openRowMenu(within(table).getByTestId(row), 'provider-actions');
+      for (const id of writes) {
+        const item = within(menu).getByTestId(id);
+        expect(item.getAttribute('aria-disabled')).toBe('true');
+        expect(item.textContent).toContain('不可写');
+      }
+      fireEvent.keyDown(menu, { key: 'Escape' });
+    }
   });
 
   it('renders the proxy error with the mapped copy when the list itself fails', async () => {
@@ -1755,7 +1786,7 @@ describe('PlatformModelsPage — a key no header can carry (review of #521)', ()
     expect(status.dataset.status).toBe('key_invalid');
     expect(status.textContent).toBe('密钥无效');
 
-    fireEvent.click(within(row).getByTestId('provider-open'));
+    pickRowAction(row, 'provider-actions', 'provider-open');
     const drawer = await screen.findByTestId('provider-detail-drawer');
     expect(within(drawer).getByTestId('provider-credential-invalid').textContent).toContain(
       '请在下方重新填写',

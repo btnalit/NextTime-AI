@@ -14,6 +14,7 @@
 | [`runbooks/README.md`](runbooks/README.md) | 部署、验收、演练、发版、排障手册的入口；发版与主机跟随 tag 见 [`runbooks/release.md`](runbooks/release.md) §3 |
 | [`status-history.md`](status-history.md) | 已完成阶段与波次的历史记录、STATUS 精简时移出的原文 |
 | [`runbooks/dev-loop.md`](runbooks/dev-loop.md)、[`state/loop.json`](state/loop.json)、[`state/review-map.json`](state/review-map.json) | 开发闭环：角色、交接、遗留分档、记录与归档节奏、巡检；提醒线与体积上限、评审路由由脚本读这两个 JSON |
+| [`briefs/`](briefs/) | 队列里一项的一页交接（`state/stage.json` 的 `brief`），交出的线程写，规则见 [`runbooks/dev-loop.md`](runbooks/dev-loop.md) §2.2 |
 | [`host-upgrades/README.md`](host-upgrades/README.md) | 主机升级报告的约定与历次报告 |
 
 ## 2. 现行设计与规范
