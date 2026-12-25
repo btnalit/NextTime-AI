@@ -867,6 +867,11 @@ const PLAN_HINT: Readonly<
     '这个计划没有平台能做的验收检查：评审打分过线、再由请求人确认，目标才算达成。',
     'No check the platform makes: the goal is achieved only when its reviews pass and the requester then confirms it.',
   ],
+  // Legacy 1182: the reviewer is given what its subjects produced, nothing they were given.
+  review_input_unseen: ({ step }) => [
+    `评审看不到步骤「${step}」的产出：它评的步骤用到了这份产出，但评审的步骤里没有「${step}」，所以判断不了有没有漏掉或写错其中的内容。要评这一点，得把「${step}」也选进评审的步骤：还没确认的可以驳回重提，已经确认的可以修订计划。`,
+    `The review cannot see what step “${step}” produced: a step it scores works from it, but “${step}” is not among the steps it reviews, so it cannot tell what was left out or got wrong. To have that judged, “${step}” has to be reviewed too: turn a proposal down and ask again, or revise the plan of a confirmed goal.`,
+  ],
   requester_cannot_start_workers: () => [
     '请求人现在不能启动 Worker（角色不允许，或已被停用）：这个计划的步骤都不会开始，目标会在第一步就停下等人处理。可以请工作区所有者在「成员」查看请求人的角色和状态。',
     'The requester cannot start Workers now (their role, or they are disabled): no step of this plan would start, and the goal would pause at its first step for a person. A workspace owner can check the requester’s role and status in Members.',
@@ -1132,8 +1137,8 @@ export function isStepContractHint(hint: PlanHint): boolean {
 }
 
 /** Whether a plan hint is about the requester's authority over a step (S11 GO5c) — the steps card
- *  shows those; `requester_confirm_only`, `review_only` and `review_and_confirm` (S11 GO18), about
- *  how the goal is verified, stay with acceptance; a contract hint (S11 GO13) is advice the steps
+ *  shows those; `requester_confirm_only`, `review_only`, `review_and_confirm` (S11 GO18) and
+ *  `review_input_unseen` (legacy 1182), about how the goal is verified, stay with acceptance; a contract hint (S11 GO13) is advice the steps
  *  card shows apart. */
 export function isStepAuthorityHint(hint: PlanHint): boolean {
   return PLAN_HINT_ADMISSION[hint.code] !== 'plan' && !isStepContractHint(hint);

@@ -1901,6 +1901,16 @@ describe('lib/goals', () => {
     expect(withParams).not.toMatch(/not-a-real-value/);
   });
 
+  it('legacy 1182: a step the review cannot see is named, with what to do about it; it stays with acceptance', () => {
+    const hint = { code: 'review_input_unseen' as const, stepKey: 'collect', message: 'm' };
+    expect(planHintText(hint, zh)).toMatch(
+      /^评审看不到步骤「collect」的产出：.*驳回重提.*修订计划。$/,
+    );
+    expect(planHintText(hint, en)).toMatch(/^The review cannot see what step “collect” produced/);
+    expect(isStepAuthorityHint(hint)).toBe(false);
+    expect(isStepContractHint(hint)).toBe(false);
+  });
+
   it('S11 GO18 (UX acceptance of #1102): a plan reviewed and then confirmed says both decide; the review row does not repeat its label', () => {
     const both = planHintText({ code: 'review_and_confirm', message: 'm' }, zh);
     expect(both).toBe(

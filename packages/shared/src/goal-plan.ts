@@ -548,6 +548,10 @@ export type StepTrialDraftInfo = z.infer<typeof StepTrialDraftInfoSchema>;
  *     reviews besides the requester's confirmation: the goal is achieved only when its reviews
  *     pass and the requester then confirms it (a review below its line fails the goal, whatever
  *     the requester would say);
+ *   - legacy 1182, `review_input_unseen` (the kernel's `planHints`) — a step a review scores works
+ *     from the output or the files of `stepKey`, which that review does not name as a subject: its
+ *     reviewer is not given what `stepKey` produced, so it cannot tell what the scored step left
+ *     out or got wrong. One hint for each such step, whatever other checks the plan has;
  *   - S11 GO5c, the confirmation card's check of the requester's authority (the kernel's
  *     `planAuthorityHints`, worked out when it is read, for a proposed run — authority changes):
  *     what would stop a step's first attempt from starting, the goal then pausing for a person
@@ -598,8 +602,8 @@ export type StepTrialDraftInfo = z.infer<typeof StepTrialDraftInfoSchema>;
  *       - `step_input_mismatch` — a step with no `bindings` whose `input` does not match the
  *         Worker's `inputSchema`; `inputProblems` names the places (`input.…`, never the values).
  *     Read from the step's pinned WorkerDefinition version, which does not change.
- *   Where they appear: every hint but `requester_confirm_only`, `review_only` and
- *   `review_and_confirm` is on the proposal of a run still proposed and — S11 GO8a — on the current revision of a paused run, for
+ *   Where they appear: every hint but `requester_confirm_only`, `review_only`,
+ *   `review_and_confirm` and `review_input_unseen` is on the proposal of a run still proposed and — S11 GO8a — on the current revision of a paused run, for
  *   its steps that have not started an attempt, so a pause can say which step would not start and
  *   why.
  */
@@ -607,6 +611,7 @@ export const PLAN_HINT_CODE_VALUES = [
   'requester_confirm_only',
   'review_only',
   'review_and_confirm',
+  'review_input_unseen',
   'requester_cannot_start_workers',
   'step_gate_not_held',
   'step_capability_not_held',
@@ -628,7 +633,7 @@ export const PlanHintSchema = z
   .object({
     code: PlanHintCodeSchema,
     message: z.string(),
-    /** The step the hint is about (the `step_*` codes). */
+    /** The step the hint is about (the `step_*` codes, `review_input_unseen`). */
     stepKey: StepKeySchema.optional(),
     /** The gates a `step_gate_not_held` step declares and the requester cannot act on; for
      *  `step_account_not_connected`, those on which the requester has not connected an account. */
@@ -679,12 +684,13 @@ export type PlanHintAdmission = 'refused' | 'needs_approval' | 'note' | 'plan';
  *   - `note` — the step starts as the plan says: advice about its Worker's contract, or what
  *     happens once it runs (a gate refuses calls for want of the requester's account);
  *   - `plan` — about the plan, not a step's start (`requester_confirm_only`, `review_only`,
- *     `review_and_confirm`).
+ *     `review_and_confirm`, `review_input_unseen`).
  */
 export const PLAN_HINT_ADMISSION = {
   requester_confirm_only: 'plan',
   review_only: 'plan',
   review_and_confirm: 'plan',
+  review_input_unseen: 'plan',
   requester_cannot_start_workers: 'refused',
   step_gate_not_held: 'refused',
   step_capability_not_held: 'refused',

@@ -560,6 +560,41 @@ describe('parsePlan — acceptance checks (S11 GO4a)', () => {
     expect(planHints(parsePlan({ steps: [step('a')], acceptance: [observe('up')] }))).toEqual([]);
   });
 
+  it('a review that leaves out a step its subject works from says which, whatever else the plan checks (legacy 1182)', () => {
+    const outputSchema = { type: 'object', properties: { rows: { type: 'array' } } };
+    const steps = [
+      step('collect', { outputSchema }),
+      step('files'),
+      step('unused'),
+      step('report', {
+        dependsOn: ['collect', 'files', 'unused'],
+        bindings: [{ to: 'rows', from: 'collect', path: 'rows' }],
+        filesFrom: ['files'],
+      }),
+    ];
+    const review = (key: string, subjects: string[]) => ({
+      kind: 'review' as const,
+      key,
+      subjects,
+      criteria: [{ key: 'complete', description: 'nothing collected is left out', weight: 1 }],
+      passAt: 60,
+    });
+    const unseen = (acceptance: unknown[]) =>
+      planHints(parsePlan({ steps, acceptance }))
+        .filter((hint) => hint.code === 'review_input_unseen')
+        .map((hint) => hint.stepKey);
+    expect(unseen([review('r', ['report'])])).toEqual(['collect', 'files']);
+    // What another review sees, this one does not.
+    expect(unseen([review('r', ['report']), review('all', ['collect', 'files'])])).toEqual([
+      'collect',
+      'files',
+    ]);
+    expect(unseen([observe('up'), review('r', ['collect', 'report'])])).toEqual(['files']);
+    expect(unseen([review('r', ['collect', 'files', 'report'])])).toEqual([]);
+    expect(unseen([review('r', ['collect'])])).toEqual([]);
+    expect(unseen([confirm('ok')])).toEqual([]);
+  });
+
   it('a round checks the plan’s acceptance — or, without any, asks the requester to confirm the statement; an unreadable plan gives none', () => {
     expect(roundAcceptance({ steps: [step('a')] }, 'ship the report')).toEqual([
       { kind: 'requester_confirm', key: IMPLICIT_CONFIRM_KEY, prompt: 'ship the report' },
