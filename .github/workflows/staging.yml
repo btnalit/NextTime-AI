@@ -50,6 +50,8 @@ on:
       - scripts/derive-internal-tokens.sh
       - scripts/check-backup-freshness.sh
       - scripts/check-caddy-log-redaction.sh
+      - scripts/journey-prompt.sh
+      - scripts/journey-recheck.sh
       - scripts/prune-images.sh
       - scripts/delete-workspaces-matching.sh
       - scripts/accept_s*.sh

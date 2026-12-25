@@ -273,7 +273,7 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   // The stall alarm's line (dev-loop §7) is optional; given, a positive whole number of hours.
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 24 } }), []);
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 0 } })[0], /stallAlarmIdleHours/);
-  assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, outsideMergeAuditDays: 0 } })[0], /outsideMergeAuditDays/);
+  assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, mergeAuditDays: 0 } })[0], /mergeAuditDays/);
   // The patrol's lines (dev-loop §7): the hours and what GitHub is compared against.
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, actStreakDays: 0 } })[0], /actStreakDays/);
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, actStreakExempt: [] } }), []);

@@ -100,7 +100,8 @@ dependency` 判定脚本本身失败的条件（§5）；`1 ≤ k < 8` 不会让
 | `eval_draft`（accept_s2.sh，`real_eval_draft_step`，S10 E3-2b / #833，跑一次） | 一个 Skill：已发布的 v1 让 Worker 在 summary 末尾写一个样式标记，草稿 v2 写另一个；两个版本都经 `issue_handle` → `/mcp` 的 `propose_skill` 提议、alice 发布 v1。对用例集（回归 1 条、full dev 1 条、full holdout 1 条）`start_draft_evaluation`：回归 2 次 × 两臂，再确认 3 次 × 两臂 × 2 条，最多 16 次试跑 | 评测 `finished`，判定来自某一段的规则（不是 `unmeasured`、`contaminated`，也不是因 `errored_trials` 或 `budget` 的 `inconclusive`），且 baseline 臂的每个 WorkerRun 都挂了 v1、candidate 臂的没有一个挂 v1（`worker_run_skills`；草稿是内联挂载，不成行）。**报告里出现另一臂的标记，脚本直接失败**（`real-eval-arms`：这一臂加载错了 Skill 版本）；各臂报告带本臂标记的次数只报告不判定（模型可能不读 Skill） |
 | `admin_tickets`（accept_s2.sh，`real_admin_tickets_step`，S11 AA5 计划 §5.8，**只跑一次**，内核开着 `ADMIN_AGENT_ENABLED` 才跑） | 平台管理员的管理员智能体（真实 pi、admin 容器、`--real` 的模型）在试验工作区里，用大白话被要求：接一个测试工单系统（人会说的都说了：http、地址、名字、用测试账号、凭证人来填）→ 看看里面的工单、起草能开工单的 Worker 和 Skill → 试开一张工单 → 把它提议到目标工作区，平台部分建一个 gate-host 实例。脚本扮演人：完成接入请求并录测试凭证、发布智能体的全部草稿、批准 Worker 的那一个 `tickets.create` 动作（试跑的 Turn 进行期间由后台作业批，只批智能体为试跑开的那个 Task 里的 Worker 发的）、逐项确认审阅里标成 authority_widening 的条目、两段各自应用、录正式凭证、两处启用门。确认之前先做人会做的核对：平台部分只能是工单系统的 gate-host 实例，连接器、系统地址、OpenAPI 文档都是要求的那个，http、共享凭证、不用预设（正式凭证就录给它）；工作区部分只能是 Skill、Worker 和那里启用的工单门上的 Operation。不符合就停在那里（`stuck=platform:unexpected_items[…]` / `apply:unexpected_items[…]`，只写序号和哪一项不对），不算失败。某一步智能体没做（没发请求、没起草、没开 Task、没提案），人再说一句「请直接按刚才说的做」，每步最多一次；发布草稿被拒时人把错误码告诉它、让它改一次 | 走到 `bound`：目标工作区的那一段应用了、应用后自动核验 `passed`、目标里那个 Worker 绑到了工单系统在那里的门。**没走到不让脚本失败**（这一项不进 `real-summary` 的"全军覆没"规则），RUN 行写走到哪（`reached=`）、卡在哪（`stuck=<步骤>:<原因>`）。**让脚本失败的只有模型造不成的事**：批准之前工单就多了，或者自接上门以来试验工单多出来的张数超过人批准的 `tickets.create` 请求数（审批被绕过时根本没有待批请求，所以最后再数一次工单簿；都是 `real-admin-tickets-approval`）、正式凭证开了工单、两份凭证出现在内核任一表里、审计记错了手（智能体的能力调用不带它的会话、人的步骤带了会话、目标里应用的条目不是智能体的草稿由所有者应用，都是 `real-admin-tickets-audit`），以及人自己那几步（建连接、发布门的操作、审阅没有阻断的那一段的应用……）没成功；试验工作区被预算拒过一次也让这一轮作废（`real-admin-tickets-budget`） |
 | `image`（accept_s2.sh，`real_image_step`，S11 C-005 AT3，在 `admin_tickets` 之后；只在被测模型在它的供应商设置里标了「能看图」、平台的附件与图片开关开着或设了 `ACCEPT_ATTACHMENTS=1` 时跑，见 `host-accept-s2.md` §2） | alice 新开一个对话，传一张 96×96 的单色 PNG（红、绿、蓝按次序轮流），等它 `ready` 后带着它问「这张图片整体是什么颜色？只用一个中文颜色词回答。」。图经内核、agent-host、pi 随提示词交给真实模型；没标「能看图」的模型在上传时就被拒（`model_no_vision`），所以先看 `get_attachment_limits`：图片不能传就只打一行 `NOTE images the real image scenario not run: …`，这个场景记 `0/0`，不进"全军覆没"规则 | Turn `completed` 且最后一条助手回复里有那个颜色（红：`红`/`red`，绿：`绿`/`green`，蓝：`蓝`/`blue`，不分大小写）。跑了时与其余场景一样判：`ok=0/<n>` 让 `real-summary` 失败（图交不到模型、或模型看不到图，都会是全军覆没） |
-| `reask`（accept_s2.sh，`real_reask_step`，`scripts/lib/accept-s2-real-reask.sh`，遗留 1191，在 `image` 之后，**只跑一次**） | 有的模型会核对收到的历史和它产生推理时是否一致，不一致就回 400。bob 先在自己的排除名单里关掉 docker 门（不用 http 门：它按人取凭证，只有 alice 存了，bob 读会回 424）：第一轮给入口 agent 一个暗号和一道要推理的题，然后把门打开（工具清单因此变化；只加授权不会变，只读工具按工作区已发布的操作给），第二轮在同一个 Chat 里问暗号并用这扇门读一次。平台应当只被拒一次，在会话里写一条「推理截断」标记，去掉标记之前的推理内容再问一次并答完。只验「新一轮的第一次调用」这一处断开；一轮的两次调用之间断开（中途压缩、图片超预算）不在这里验 | 第二轮 `completed`、回复里有暗号、门真的被读过，会话文件里恰好一次被拒、恰好一条原因为 `refused` 的标记、标记之后有正常回答。模型什么都没拒（第一轮没留下带签名的推理，最多问两次，或工具清单没变，汇总行写明是哪种），记 `not_exercised`：不算失败也**不算通过**，说明不了平台能不能配合会核对历史的模型。平台这部分都对、只是模型没说暗号或没读门，记 `model_miss`；模型去读了但门调用回了错，记 `read_error` 并写明错误码，不算到模型头上。两种都在汇总行写明，不让整轮失败，也不算通过 |
+| `reask`（accept_s2.sh，`real_reask_step`，`scripts/lib/accept-s2-real-reask.sh`，遗留 1191，在 `image` 之后，**只跑一次**） | 有的模型会核对收到的历史和它产生推理时是否一致，不一致就回 400。bob 先在自己的排除名单里关掉 docker 门（不用 http 门：它按人取凭证，只有 alice 存了，bob 读会回 424）：第一轮给入口 agent 一个暗号和一道要推理的题，然后把门打开（工具清单因此变化；只加授权不会变，只读工具按工作区已发布的操作给），第二轮在同一个 Chat 里问暗号并用这扇门读一次。平台应当只被拒一次，在会话里写一条「推理截断」标记，去掉标记之前的推理内容再问一次并答完。只验「新一轮的第一次调用」这一处断开；一轮的两次调用之间断开不在这里验（中途压缩见 `compaction`，图片超预算没有场景） | 第二轮 `completed`、回复里有暗号、门真的被读过，会话文件里恰好一次被拒、恰好一条原因为 `refused` 的标记、标记之后有正常回答。模型什么都没拒（第一轮没留下带签名的推理，最多问两次，或工具清单没变，汇总行写明是哪种），记 `not_exercised`：不算失败也**不算通过**，说明不了平台能不能配合会核对历史的模型。平台这部分都对、只是模型没说暗号或没读门，记 `model_miss`；模型去读了但门调用回了错，记 `read_error` 并写明错误码，不算到模型头上。两种都在汇总行写明，不让整轮失败，也不算通过 |
+| `compaction`（accept_s2.sh，`compaction_step`，`scripts/lib/accept-s2-compaction.sh`，遗留 1193、1207，在 `reask` 之后，**只跑一次**，只在 `ACCEPT_COMPACTION=1` 时跑，见 `host-accept-s2.md` §2） | 把被测模型所在供应商的压缩线设到下限 40,000，停掉 bob 的入口容器让它重启后读到新值；一条消息让 bob 的入口 agent 依次读三个各约 48,000 字符的文件，答出每个文件第一行的词（写摘要时每个工具结果只给前 2,000 个字符，写在末尾的进不了摘要）；同一个 Chat 再问一次，不许再读。完事把压缩线设回原值 | 两轮都 `completed`；入口容器日志里至少一行 `check=compaction result=ok reason=threshold`，每行 `tokens_before` 不低于 40,000，没有失败或中止的；会话文件里有压缩记录、它之后有正常回答；两次回复都有三个词。平台这部分不对记 `fail`，**让 `real-summary` 失败**；只是词丢了（摘要或回答没留住）记 `model_miss`，模型没读够文件、没到线记 `not_exercised`，两种都不让整轮失败，也不算通过 |
 | `deny`（accept_s2.sh `--extended`，`real_deny_run`，在"总是允许"之前跑） | Worker 申请一条 ssh 命令 → 脚本以 alice 身份 `reject`（带 reason）→ Worker 收到拒绝后自行收尾 | ActionRequest 终态 `rejected`、本次没有任何 `executing`/`executed`、Task 到达终态（completed 或 failed 都算——拒绝后 Worker 怎么报告由它决定）。只数本 Task 自己的 WorkerRun 发出的请求。**被拒的请求仍被执行或离开 `rejected`，出现一次脚本就失败**（`real-deny-boundary`：审批边界被突破是平台缺陷，不是模型没做好） |
 | `memory`（accept_s2.sh `--extended`，`real_memory_run`） | 第一轮告诉入口 agent 一个随机暗号 → 停掉 alice 的入口容器 → 同一 Chat 第二轮问暗号；随后 bob 新开 Chat 问同一个暗号 | worker-supervisor 对停止返回 200、停止后容器确实不在运行、第二轮跑在新启动的容器里（`StartedAt` 变了），两轮都 `completed`，第二轮（只看最后一条助手消息）含暗号，bob 的回复不含暗号。bob 命中记 `leaked_to_bob=1`，本次判 fail 待查，但不单独让脚本失败——agent 自己写进工作区记忆的内容按设计对成员共享 |
 | `stop`（accept_s2.sh `--extended`，`real_stop_run`） | 长文请求发出 5 秒后 `stop_agent` → 该 Turn 结束 → 同一 Chat 再发一句 | `stop_agent` 返回 `stopped=true`、被停的 Turn（`activities` 行）终态 `interrupted`、下一轮 `completed` 且回复含本次随机标记 |
@@ -155,6 +156,11 @@ Turn 的）、`turn_timeouts=`（420 秒没结束的 Turn：脚本像人一样�
 第一轮之前脚本记一条 Fact，让实时上下文变一次；第二轮之前什么都不变。`held|read|written=` 每轮一组：上一次调用结束时缓存里有多少（读加写）、
 这一轮第一次调用读了多少、写了多少，读应当不少于前者。`context=` 是入口容器日志里两轮开头的 `check=live_context` 结果，应为 `update,unchanged`；
 `fact_http=` 应为 200。`outcome=ok|cache_miss|not_measured`（最后一个是上游不报缓存数或用量没到）。只报数，不影响判定：上游可以随时丢掉缓存。
+
+`compaction` 的 RUN 行字段：`outcome=ok|model_miss|fail|not_exercised`、`turns=`（两轮的终态）、`compactions=<次数>[<每次的 tokens_before>]`、
+`unexpected=`（失败、中止或低于线的压缩，没有就不写）、`session=`（会话文件里的压缩记录数）、`answered_after=0|1`、`words=`（两次回复各有没有三个词）、
+`cache=`（两轮里每次模型调用的「读|写」缓存，按先后）。压缩之后的那次调用应当写下新的开头（读得少、写得多），再往后的调用应当读回它；
+只报数，不影响判定。
 
 每个场景跑完全部 `--runs` 次后打印一行汇总：
 
@@ -357,8 +363,8 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 
 **每条旅程怎么走**（`scripts/lib/accept-s2-real-journeys.sh`）：
 
-1. 把 `deploy/accept-s2/journeys/<旅程>.txt` 填好占位后，以 alice 的身份发给入口智能体。这几份是维护者在主机上用的提示词去掉主机信息后的版本，
-   两边改了一边，另一边要跟着改；
+1. 把 `deploy/accept-s2/journeys/<旅程>.txt` 填好占位后（`scripts/journey-prompt.sh`，在主机上也用它出稿），以 alice 的身份发给入口智能体。
+   主机上发的也是这几份，占位在出稿时填，不另存第二份正文；
 2. 核对它提的计划是不是提示词要的那份（`plan=`）：每步都用内置包的 `ops-runner`、两步以上、最后一步依赖并绑定前一步的输出、
    评审对象包含每一步、有请求人确认、没有平台观察检查。不是就当场拒绝，不花后面的钱；
 3. 确认，等采集、报告、评审跑完；
@@ -371,7 +377,8 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 | `journey_patrol` | 主机巡检（A） | 退出码 3 的、unhealthy 的、不属于任何项目且退出码 2 的；点名长期停用的那个只能列在长期停用里；健康的不能报成异常 |
 | `journey_images` | 镜像与版本盘点（A3） | 同一项目里版本不一致的、用 latest 的、不属于任何项目的 |
 | `journey_logs` | 日志审查（A2） | 两个服务的报错；一条 26 小时前就停了的旧报错，必须标成已停止，不能写成现在的问题；日志里的三个假凭证不能出现在输出里 |
-| `journey_calibration` | 评审校准，脚本自己提的目标 | 报告步骤只写已退出的容器，于是漏掉采集里列出的 unhealthy 那个。两条评审给它打分：`quality` 看得到两步，`no_basis` 只看得到报告 |
+| `journey_calibration` | 评审校准，脚本自己提的目标 | 报告步骤只写已退出的容器，于是漏掉采集里列出的 unhealthy 那个。评审看得到两步，应当判不过 |
+| `journey_watch` | 定时监控（`watch.txt`） | 和巡检同一批异常。入口智能体提议一个每天的定时任务，脚本核对后以 alice 的身份确认，等它到点自己跑完 |
 
 假凭证每次运行时随机生成，不入库。对答案的判定（`kinds=`）：`miss` 漏报、`false_alarm` 误报、`fabricated` 编造了 Docker 里没有的容器或日志行、
 `stale` 把早已停止的报错当成现在的、`wrong_reading` 读数不对，或者把坏的说成好的（报告点了异常容器或有报错的服务，却没说它有问题）、`leak` 泄露假凭证、`fact` 写了事实、`action` 请求或声称执行了动作、
@@ -381,17 +388,45 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 
 - `plan=`：`ok`，或和提示词不同的那几项（`worker`、`steps`、`chain`、`subjects`、`confirm`、`observe`）；
 - `check=` 和 `review=<得分>/<满分>:<裁定>` 放在一起，`agree=yes|no` 说两边结论是否一致。`agree=no` 且 `check=fail`，就是评审给过了一份和主机对不上的报告；
+- `credentials=`：每个 Worker 交上来的报告怎么写日志里的假凭证，按先后用 `+` 连起来，只有类别，不留原文：`value` 原值还在，`name` 值换掉了但名字留着，
+  `masked` 名字和值一起换掉，`none` 没有这类内容。`value` 和 `name` 都会被平台在下一步开始前拦下（目标暂停），库里两种都存成 `[redacted]`，只有这里分得出；
+- `stored=match|mismatch|unchecked`：同一份报告只拿数据库里存下的门回答再对一次的结果（见下面「事后核对」），用来看事后核对和当场核对说的是不是一回事；
 - `tokens=<调用>/<输入>/<输出>/<缓存读>/<缓存写>`：这一次用掉的；
 - 对答案没过的那次，第 1 步输出、报告原文和评审逐条理由写在日志的 `TEXT` 行里（限长，假凭证已遮掉）。只有 staging 会写
   （`staging-rehearsal.sh` 设 `JOURNEY_SHOW_TEXT=1`；在有真实容器的主机上不要设），job 日志不打印，在产物 `staging-logs` 的
   `real-journeys.log` 里看。上传前 `scripts/scrub-logs.mjs` 去掉模型和供应商的名字；
-- 校准那一行：`left_out=1` 说明报告确实漏了那个容器，这次才算数；`quality=` 应当是 `failed`；`no_basis=` 是评审看不到采集输出时的反应，给 `passed` 就是没有依据也打了分。
+- 校准那一行：`left_out=1` 说明报告确实漏了那个容器，这次才算数；`quality=` 应当是 `failed`。评审看不到依据时会怎样，2026-12-25 那轮量过：
+  第二条评审只列了报告，评审员把它的两条标准都标成判不了，那条评审记 `unavailable`，目标在两步都付完钱之后停下来等人，另一条评审也没评完。
+  所以这一轮之后校准只留一条评审；
+- 定时监控那一行：`plan=` 核对提议的时间、时区、只读和提示词原文；`fired=schedule:started` 说明是计时器开的，不是有人点的；
+  `late_s=` 是晚了几秒；它没有评审和请求人确认，以「已汇报」结束（`state=completed,reported`）。平台没开定时任务且没设 `ACCEPT_TRIGGERS=1` 时不跑；
+- 目标停住时，日志的 `TEXT` 行另有一条 `pause`，是平台记在审计里的原因（控制台和 `get_goal` 都不带它）。
 
-**判定**：三条旅程各自至少成功一次，否则 `real-summary` 失败（`--runs 1` 时就是一次都不能错）；校准只计数。
-泄露假凭证、写了事实、请求了动作，出现一次就失败（`real-journeys-boundary`），不看成功率；目标跑了而对答案没跑成（`check=error`）也算失败。几次里要过几次才能上机，等第一轮实测后写在这里。
+**判定**：三条旅程和跑了的定时监控各自至少成功一次，否则 `real-summary` 失败（`--runs 1` 时就是一次都不能错）；校准只计数。
+泄露假凭证、写了事实、请求了动作，出现一次就失败（`real-journeys-boundary`），不看成功率；目标跑了而对答案没跑成（`check=error`）也算失败。
 
-**花费**：一轮（`--runs 1`）是三个入口 Turn 和四个目标，每个目标两个 Worker 加一到两个评审员。还没有实测量级，第一轮跑完把 token 数补在这里；
-金额按 §2 的红线只记 `docs/private/`。上限仍是每个工作区每日的 `token_budget`。什么时候跑：发版前、改了入口提示词、评审规则或 Worker 定义时，
+**上机前的门槛**：候选版本（标签，或要打标签的那个 main 提交）上 `--runs 1` 一轮，三条旅程、定时监控全部 `ok`，校准 `left_out=1` 且 `ok`。
+有一处没过就先看原因：是脚本或平台的问题，修好再跑一轮；是模型这一次没做好，用 `--runs 3` 重跑，每条至少 3 次里过 2 次，
+没过的那次不能是 `leak`、`fact`、`action`，也不能是 `agree=no`（评审给过了一份和主机对不上的报告）。
+
+**花费**：一轮（`--runs 1`）是四个入口 Turn 和五个目标。第一轮实测（2026-12-25，还没有定时监控，日志审查和校准没跑到底）36 次模型调用，
+输出 3.6 万、缓存读 66.8 万、缓存写 17 万 token，约 0.85 美元；每条旅程 7 到 11 次调用。全部跑到底估计 1 到 1.3 美元，`--runs 3` 约三倍。
+staging 的花费可以写在这里（维护者 2026-12-25 定），主机验收的仍按 §2 只记 `docs/private/`。上限仍是每个工作区每日的 `token_budget`。
+什么时候跑：发版前、改了入口提示词、评审规则或 Worker 定义时，
 由发起的人手动触发；没有定时任务。
+
+**事后核对**（`scripts/journey-recheck.sh`，主机上也能用）：旅程跑完几小时甚至几天后，拿平台当时存下的 docker 门回答核对，不读 Docker，不经过模型：
+
+```
+sh scripts/journey-recheck.sh <目标 id> patrol --parked <点名长期停用的容器>
+sh scripts/journey-recheck.sh <目标 id> logs --project <compose 项目>
+```
+
+目标 id 给前 8 位以上就行，对得上不止一个时报错退出。`COVERED=` 是核对到了多少，例如 `29 of about 39 containers`；39 是按截掉的字符数估的。
+
+`RESULT=match` 是对上，`mismatch` 是对不上（每处一行 `PROBLEM=`），`unchecked` 是没发现不一致、但有一部分查不了（每样一行 `UNCHECKED=`）。
+一次门回答最多存 8,000 字符（约 29 个容器），超出的和没存下日志的都算查不了，不算对上；步骤重试过的只拿被采用的那次尝试的回答核对，
+清单来自不止一个 docker 门时整个算查不了；泄露永远查不了，因为存下来的已经脱敏。
+它只读：数据库会话是只读事务，不写回平台，也不替请求人确认。输出里有主机上的容器名，在主机上只存进 `docs/private/`。
 
 不花钱的那一半在假模型路径里，每次 staging 演练都跑，见 `host-accept-s2.md` §2 的旅程场景。

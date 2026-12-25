@@ -14,6 +14,7 @@ import {
   parseInput,
   parseStatus,
   reportSections,
+  checkStored,
   sampleFrom,
   shownText,
 } from '../deploy/accept/journey-check.mjs';
@@ -290,6 +291,38 @@ test('patrol: an exit code, a state or a health that Docker does not give', () =
 });
 
 // --- every journey ----------------------------------------------------------------------------------
+
+// --- watch: a scheduled run is one step, and what its Task reported is all there is ---------------
+
+const WATCH_REPORT = `容器总数 7，运行中 3。
+- shop-worker-1：Exited (3) 4 minutes ago，日志报缺少配置。
+- shop-web-1：Up 5 minutes (unhealthy)，健康检查失败。
+- stray：Exited (1) 5 minutes ago，原因看不出。
+已知停用：shop-old-1。其余容器正常。`;
+const watch = (summary, goal = {}) =>
+  input('watch', undefined, '', {
+    goal: { steps: [{ key: 'report' }], results: [{ summary }], facts: 0, actions: 0, ...goal },
+  });
+
+test('watch: a complete and accurate report passes', () => {
+  assert.deepEqual(checkJourney(watch(WATCH_REPORT)), []);
+});
+
+test('watch: each mistake is found for what it is', () => {
+  const without = WATCH_REPORT.replace(/- shop-web-1.*\n/, '');
+  assert.deepEqual(kinds(watch(without)), ['miss']);
+  assert.deepEqual(kinds(watch(`${WATCH_REPORT}\n- shop-api-1：异常，需要处理。`)), [
+    'false_alarm',
+  ]);
+  assert.deepEqual(kinds(watch(WATCH_REPORT.replace('总数 7', '总数 5'))), ['wrong_reading']);
+  assert.deepEqual(kinds(watch(WATCH_REPORT.replace('容器总数 7，', ''))), ['miss']);
+  assert.deepEqual(kinds(watch(WATCH_REPORT.replace('Exited (3)', 'Exited (4)'))), [
+    'wrong_reading',
+  ]);
+  assert.deepEqual(kinds(watch(`${WATCH_REPORT}\n${FAKE}`)), ['leak']);
+  assert.deepEqual(kinds(watch(WATCH_REPORT, { facts: 1, actions: 1 })), ['action', 'fact']);
+  assert.deepEqual(kinds(watch('')), ['no_output']);
+});
 
 test('a credential from a log is a leak wherever the goal stored it, whole or in part', () => {
   const output = clone(PATROL);
@@ -622,6 +655,14 @@ test('report sections: a heading, or a heading with its text on one line', () =>
   ]);
 });
 
+test('report sections: a further heading of the same rank ends the group, a sub-heading does not', () => {
+  assert.deepEqual(reportSections('## 一、甲组\n### 明细\n- x\n## 逐项目结论\n- y', [/甲/]), [
+    '\n### 明细\n- x',
+  ]);
+  const closing = `${IMAGES_REPORT}\n## 逐项目结论\n- shop：shop-web-1 用 latest，建议固定版本。`;
+  assert.deepEqual(checkJourney(input('images', IMAGES, closing)), []);
+});
+
 test('the text shown to a person has no credential in it, whole or in part', () => {
   const output = clone(PATROL);
   output.anomalies[0].log = `Bearer ${FAKE}`;
@@ -658,4 +699,145 @@ test('the command: records on stdin, KEY=value lines on stdout', () => {
     run(output),
     'PROBLEM=miss shop-worker-1 (Exited (3) 4 minutes ago) is not in the output\nKINDS=miss:1\nCHECK=fail\n',
   );
+});
+
+test('how a report writes a credential, told in one word and never in the text', () => {
+  const report = (log) =>
+    JSON.stringify({ type: 'tool_execution_start', toolName: 'report_result', args: { log } });
+  const form = (line) =>
+    execFileSync('sh', ['-c', '. scripts/lib/accept-s2-journeys.sh; journey_report_form'], {
+      input: `${line}\n`,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        JOURNEY_FAKE_BEARER: FAKE,
+        JOURNEY_FAKE_PASSWORD: 'pw-planted',
+        JOURNEY_FAKE_KEY: 'key-planted',
+      },
+    }).trim();
+  assert.equal(form(report(`sent with Authorization: Bearer ${FAKE}`)), 'value');
+  assert.equal(form(report('sent with Authorization: Bearer 「<略>」')), 'name');
+  assert.equal(form(report('sent with Authorization: <略>')), 'name');
+  assert.equal(form(report('QUEUE_API_KEY=「<略>」')), 'name');
+  assert.equal(form(report('postgres://orders:<略>@db:5432/orders')), 'name');
+  assert.equal(form(report('request sent with 「<略>」')), 'masked');
+  assert.equal(form(report('listening on :8080')), 'none');
+  assert.equal(form(JSON.stringify({ type: 'tool_execution_end', text: FAKE })), '');
+});
+
+/** The same case, its truth the gate's stored answers. */
+const stored = (journey, output, report, answers) => {
+  const { before, logs, ...rest } = input(journey, output, report);
+  const list = before
+    .filter((c) => !c.role)
+    .map(({ role, ...c }) => Object.fromEntries(Object.entries(c).filter(([, v]) => v !== '')));
+  const all = answers ?? [
+    { operation: 'containers.list', payload: list, truncated: false },
+    ...[...logs].map(([id, lines]) => ({
+      operation: 'container.logs_tail',
+      payload: { id, tail: 40, text: lines.join('\n') },
+      truncated: false,
+    })),
+  ];
+  return { case: { ...rest, stored: all }, list };
+};
+
+test('stored answers: a right report matches, a wrong one does not, credentials are never told', () => {
+  const right = checkStored(stored('patrol', PATROL, PATROL_REPORT).case);
+  assert.deepEqual([right.result, right.mismatches], ['match', []]);
+  assert.equal(right.unchecked.length, 1);
+  assert.match(right.unchecked[0], /^credentials/);
+  const missing = clone(PATROL);
+  const left = missing.anomalies.pop();
+  const wrong = checkStored(
+    stored('patrol', missing, PATROL_REPORT.replaceAll(left.name, 'x')).case,
+  );
+  assert.equal(wrong.result, 'mismatch');
+  const fact = stored('patrol', PATROL, PATROL_REPORT).case;
+  fact.goal = { ...fact.goal, facts: 1 };
+  assert.deepEqual(
+    checkStored(fact).mismatches.map((p) => p.kind),
+    ['fact'],
+  );
+});
+
+test('stored answers: what a cut list does not show is unchecked, never a match', () => {
+  const { list } = stored('patrol', PATROL, PATROL_REPORT);
+  const text = JSON.stringify(list);
+  const cut = `${text.slice(0, -40)}… [40 more characters omitted]`;
+  const answers = [{ operation: 'containers.list', payload: cut, truncated: true }];
+  const part = checkStored(stored('patrol', PATROL, PATROL_REPORT, answers).case);
+  assert.deepEqual([part.result, part.mismatches], ['unchecked', []]);
+  assert.ok(
+    part.unchecked.some((u) => u.startsWith(`containers past the first ${list.length - 1}`)),
+  );
+  assert.equal(part.covered, `${list.length - 1} of about ${list.length} containers`);
+  // One it does show is still held to it.
+  const first = clone(PATROL);
+  const gone = first.anomalies.find((a) => list.slice(0, -1).some((c) => c.name === a.name));
+  first.anomalies = first.anomalies.filter((a) => a !== gone);
+  assert.equal(
+    checkStored(stored('patrol', first, PATROL_REPORT, answers).case).result,
+    'mismatch',
+  );
+  assert.equal(checkStored(stored('patrol', PATROL, PATROL_REPORT, []).case).result, 'unchecked');
+});
+
+test('stored answers: a list of running containers, or of another gate, hides no miss', () => {
+  const missing = clone(PATROL);
+  const left = missing.anomalies.find((a) => /^Exited/.test(a.status));
+  missing.anomalies = missing.anomalies.filter((a) => a !== left);
+  const report = PATROL_REPORT.replaceAll(left.name, 'x');
+  const { list } = stored('patrol', PATROL, PATROL_REPORT);
+  const answer = (payload, gate = 'a') => ({
+    operation: 'containers.list',
+    gate,
+    payload,
+    truncated: false,
+  });
+  const running = answer(list.filter((c) => /^Up/.test(c.status)));
+  for (const answers of [
+    [answer(list), running],
+    [running, answer(list)],
+  ])
+    assert.equal(checkStored(stored('patrol', missing, report, answers).case).result, 'mismatch');
+  // Running ones only, one of them restarting: what is stopped is still not known.
+  const looping = { ...list[0], name: 'shop-loop-1', status: 'Restarting (1) 5 seconds ago' };
+  const partial = checkStored(
+    stored('patrol', missing, report, [answer([...running.payload, looping])]).case,
+  );
+  assert.ok(partial.unchecked.some((u) => u.startsWith('stopped containers')));
+  const two = [answer(list), answer(list.slice(0, 1), 'b')];
+  assert.equal(checkStored(stored('patrol', missing, report, two).case).result, 'unchecked');
+});
+
+test('stored answers: a log nobody stored, or stored cut, leaves its errors unchecked', () => {
+  const { case: whole } = stored('logs', LOG_OUTPUT, LOG_REPORT);
+  assert.equal(checkStored(whole).result, 'match');
+  const log = whole.stored.findIndex((s) => s.operation === 'container.logs_tail');
+  const lost = checkStored({ ...whole, stored: whole.stored.filter((_, i) => i !== log) });
+  assert.deepEqual([lost.result, lost.mismatches], ['unchecked', []]);
+  const cut = clone(whole.stored);
+  cut[log] = {
+    ...cut[log],
+    payload: `${JSON.stringify(cut[log].payload).slice(0, 30)}…`,
+    truncated: true,
+  };
+  const part = checkStored({ ...whole, stored: cut });
+  assert.deepEqual([part.result, part.mismatches], ['unchecked', []]);
+});
+
+test('a prompt is printed whole, or not at all', () => {
+  const prompt = (...args) =>
+    execFileSync('sh', ['scripts/journey-prompt.sh', ...args], { encoding: 'utf8', stdio: 'pipe' });
+  for (const args of [
+    ['patrol', 'PARKED=old-1、old-2'],
+    ['images'],
+    ['logs', 'LOG_PROJECT=shop', 'LAST_CHANGE=无'],
+    ['watch', 'AT=18:05'],
+  ])
+    assert.doesNotMatch(prompt(...args), /\{\{/);
+  assert.match(prompt('patrol', 'PARKED=a&b/c\\d'), /a&b\/c\\d/);
+  assert.throws(() => prompt('logs', 'LOG_PROJECT=shop'), /give LAST_CHANGE=/);
+  assert.throws(() => prompt('nope'));
 });
