@@ -1024,6 +1024,14 @@ goal_step_attempts() {
   psql_ws "select attempt_count from step_runs where workspace_id = '$WORKSPACE_ID' and goal_run_id = '$1' and step_key = '$2' and superseded_in_revision is null"
 }
 
+# goal_step_retried <goalRunId>: one line for each attempt a later one replaced — the step, the
+# attempt, its Task's failure reason, and what worker-supervisor said when its container did not
+# start (the audit record's reason and message, on one line, cut short). Nothing when every step's
+# first attempt was its last.
+goal_step_retried() {
+  psql_ws "select s.step_key || ' attempt ' || t.step_attempt || ': ' || coalesce(t.failure_reason, t.status) || coalesce(' — ' || (select string_agg(coalesce(r.payload->>'reason', '?') || ': ' || left(regexp_replace(coalesce(r.payload->>'message', ''), '\\s+', ' ', 'g'), 300), '; ' order by r.created_at) from audit_records r join worker_runs w on w.workspace_id = r.workspace_id and w.id = r.resource_id where r.workspace_id = t.workspace_id and w.task_id = t.id and r.action = 'worker_run.spawn_failed'), '') from tasks t join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$1' and t.step_attempt < s.attempt_count and s.superseded_in_revision is null order by s.step_key, t.step_attempt"
+}
+
 # goal_task_status <taskId>: the Task's status.
 goal_task_status() {
   psql_ws "select status from tasks where workspace_id = '$WORKSPACE_ID' and id = '$1'"
@@ -1556,6 +1564,16 @@ goal_s14_handoff() {
   task_a=$(goal_step_task "$S14_GOAL_ID" a "${tries_a:-0}")
   task_b=$(goal_step_task "$S14_GOAL_ID" b "${tries_b:-0}")
   [ -n "$task_a" ] && [ -n "$task_b" ] || goal_fail "s14-handoff" "$S14_GOAL_ID" "no Task for the accepted attempt of a ('$task_a', attempt '$tries_a') or b ('$task_b', attempt '$tries_b')"
+  # A container that did not start is not this scenario's subject: the platform tries again, and the
+  # NOTE keeps why (legacy 1222). Any other first failure is — a Worker that crashed or ran out of
+  # time is retried too, and a handoff directory mounted wrong can look like that.
+  if [ "$tries_a,$tries_b" != 1,1 ]; then
+    retried=$(goal_step_retried "$S14_GOAL_ID")
+    [ -n "$retried" ] || goal_fail "s14-handoff" "$S14_GOAL_ID" "a step was tried again (attempts: a $tries_a, b $tries_b) and no earlier attempt has a Task to say why"
+    printf '%s\n' "$retried" | sed "s/^/NOTE s14-handoff retried: /"
+    retried_other=$(printf '%s\n' "$retried" | grep -vE '^[ab] attempt [0-9]+: spawn_failed( |$)')
+    [ -z "$retried_other" ] || goal_fail "s14-handoff" "$S14_GOAL_ID" "an attempt failed after its container started, expected spawn_failed alone to be tried again: $(printf '%s' "$retried_other" | tr '\n' ' ')"
+  fi
   summary=$(psql_ws "select coalesce(result->>'summary', '(none)') from tasks where workspace_id = '$WORKSPACE_ID' and id = '$task_b'")
   case "$summary" in
     *"HANDOFF_READ=[$token]"*) : ;;

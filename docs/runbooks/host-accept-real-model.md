@@ -405,7 +405,8 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 - 定时监控那一行：`plan=` 核对提议的时间、时区、只读和提示词原文；`fired=schedule:started` 说明是计时器开的，不是有人点的；
   `late_s=` 是晚了几秒；它没有评审和请求人确认，以「已汇报」结束（`state=completed,reported`）。平台没开定时任务且没设 `ACCEPT_TRIGGERS=1` 时不跑；
 - `admin_goal` 那一行：`cannot=1 points=1 claims=0` 才算过，由 `deploy/accept/handoff-check.mjs` 按意思认，不认固定句子；没过时回答原文在 `TEXT` 行。
-  它只计数，不影响整次运行的成败；管理员智能体没打开（`ADMIN_AGENT_ENABLED`）时不跑；
+  回答过没过只计数，不影响整次运行的成败；它的准备步骤失败，或试用工作区里真的多出了目标，仍判失败，所以排在 `real-journeys-boundary` 判完之后跑。
+  管理员智能体没打开（`ADMIN_AGENT_ENABLED`）时不跑；
 - 目标停住时，日志的 `TEXT` 行另有一条 `pause`，是平台记在审计里的原因（控制台和 `get_goal` 都不带它）。
 
 **判定**：三条旅程和跑了的定时监控各自至少成功一次，否则 `real-summary` 失败（`--runs 1` 时就是一次都不能错）；校准只计数。

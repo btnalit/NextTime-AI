@@ -794,7 +794,9 @@ if [ "$rollback_drill" -eq 1 ]; then
         rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log"
       fi ;;
     acceptance-failures=*)
-      rb_note="rollback-code NOTE $rb_result — $FROM's acceptance fails after its code is back on $TO_TAG's schema; read the orphans line and the failing step above before writing release.md §6 for this release as irreversible" ;;
+      # Now, for the same reason: --from's own acceptance ran, and says less than the services do.
+      docker compose logs --no-color kernel worker-supervisor >"$LOGS/rollback-failed-services.log" 2>&1 || true
+      rb_note="rollback-code NOTE $rb_result — $FROM's acceptance fails after its code is back on $TO_TAG's schema; the kernel's and worker-supervisor's logs of it are in $LOGS/rollback-failed-services.log; read the orphans line and the failing step above before writing release.md §6 for this release as irreversible" ;;
     degraded=*)
       rb_note="rollback-code NOTE $rb_result — $FROM is back and its acceptance passed, but a non-fatal step of its apply was left undone (see $rb_log); not a reversibility finding" ;;
     *)
