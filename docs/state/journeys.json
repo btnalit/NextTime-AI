@@ -1,0 +1,255 @@
+{
+  "schema": 1,
+  "about": "用户旅程在四层验证里各到了哪：规则见 docs/runbooks/dev-loop.md §2.3，守卫是 scripts/guards/journeys.mjs。pr = 每个 PR；staging = staging 演练（假模型）；real = 真实模型；host = 主机。",
+  "mustPlace": [
+    { "dir": "packages/web/e2e/journeys", "suffix": ".spec.ts" },
+    { "dir": "deploy/accept-s2/journeys", "suffix": ".txt" }
+  ],
+  "journeys": [
+    {
+      "id": "chat",
+      "name": "登录、对话、回答",
+      "layers": {
+        "pr": {
+          "covered": [
+            { "file": "packages/web/e2e/journeys/01-entry-agent.spec.ts" },
+            { "file": "packages/web/e2e/chat.spec.ts" },
+            { "file": "packages/web/e2e/journeys/24-several-chats.spec.ts" }
+          ]
+        },
+        "staging": {
+          "covered": [
+            { "file": "scripts/accept_s1.sh" },
+            { "file": "scripts/lib/accept-s2-several-chats.sh", "has": "several_chats_step" }
+          ]
+        },
+        "real": {
+          "covered": [
+            { "file": "scripts/accept_s3.sh", "has": "real_chat_dependency_step" },
+            { "file": "scripts/accept_s2.sh", "has": "real_concurrent_run" }
+          ]
+        },
+        "host": { "covered": [{ "file": "docs/runbooks/accept-s1.md" }] }
+      }
+    },
+    {
+      "id": "delegate-approve",
+      "name": "对话里委派、门动作、审批、执行、写回",
+      "layers": {
+        "pr": { "covered": [{ "file": "packages/web/e2e/journeys/03-approve-action.spec.ts" }] },
+        "staging": { "covered": [{ "file": "scripts/accept_s2.sh" }] },
+        "real": {
+          "covered": [
+            { "file": "scripts/accept_s2.sh", "has": "real_docker_restart_run" },
+            { "file": "scripts/accept_s2.sh", "has": "real_api_observe_run" },
+            { "file": "scripts/accept_s2.sh", "has": "real_ssh_run" }
+          ]
+        },
+        "host": { "covered": [{ "file": "docs/runbooks/host-accept-s2.md" }] }
+      }
+    },
+    {
+      "id": "goal",
+      "name": "目标：提出、确认、多步执行、评审、验收、达成",
+      "layers": {
+        "pr": {
+          "covered": [
+            { "file": "packages/web/e2e/journeys/11-goal-hold.spec.ts" },
+            { "file": "packages/web/e2e/goal-detail.spec.ts" }
+          ]
+        },
+        "staging": {
+          "covered": [{ "file": "scripts/lib/accept-s2-goals.sh", "has": "S15" }],
+          "gaps": [
+            { "what": "交付物声明：目标页顶部显示计划写明的交付物", "task": "goal-deliverable", "gate": true },
+            { "what": "被反证的目标不再是正面先例", "task": "RS3", "gate": true },
+            { "what": "开工前已为真的目标暂停等决定", "task": "RS2", "gate": true },
+            { "what": "审批步的目标场景（S16 起）", "task": "GO19a-1", "gate": true }
+          ]
+        },
+        "real": {
+          "covered": [{ "file": "scripts/accept_s2.sh", "has": "real_goal_run" }],
+          "gaps": [
+            { "what": "只到提出，随后被脚本拒掉：没有整条链，没有拿标准答案核对", "task": "chain-real", "gate": true },
+            { "what": "评审校准：报告故意漏一项，评审必须扣分或给不出结论", "task": "遗留 1182", "gate": true }
+          ]
+        },
+        "host": { "manual": "RS1：维护者提真实目标，人工抽查报告" }
+      }
+    },
+    {
+      "id": "readonly-ops",
+      "name": "只读巡检、镜像盘点、日志审查（RS1 首批三条）",
+      "layers": {
+        "pr": { "covered": [{ "file": "scripts/accept-journey-check.test.mjs" }] },
+        "staging": {
+          "covered": [
+            { "file": "scripts/lib/accept-s2-journeys.sh", "has": "journey-patrol" },
+            { "file": "scripts/lib/accept-s2-journeys.sh", "has": "journey-credential" }
+          ],
+          "gaps": [{ "what": "docker 门按时间段读日志：只返回时间段内的行，每行带时间", "task": "遗留 1187", "gate": true }]
+        },
+        "real": {
+          "covered": [
+            { "file": "deploy/accept-s2/journeys/patrol.txt" },
+            { "file": "deploy/accept-s2/journeys/images.txt" },
+            { "file": "deploy/accept-s2/journeys/logs.txt" }
+          ],
+          "gaps": [{ "what": "三条旅程整条链还没在真实模型上跑过第一轮，通过的门槛没定", "task": "chain-real", "gate": true }]
+        },
+        "host": { "manual": "RS1 首批：维护者发提示词，人工抽查" }
+      }
+    },
+    {
+      "id": "scheduled-task",
+      "name": "定时任务",
+      "layers": {
+        "pr": {
+          "covered": [
+            { "file": "packages/web/e2e/journeys/19-scheduled-task.spec.ts" },
+            { "file": "packages/web/e2e/journeys/20-trigger-proposal.spec.ts" }
+          ]
+        },
+        "staging": { "covered": [{ "file": "scripts/lib/accept-s2-triggers.sh", "has": "trigger_scenario_step" }] },
+        "real": { "gaps": [{ "what": "真实模型下「提议、确认、到点、跑完」整条链", "task": "trigger-real", "gate": true }] },
+        "host": { "gaps": [{ "what": "主机上还没用过", "accepted": "第二轮开定时监控这条旅程时再上主机（计划 2026-12-23 第 6.4 节）" }] }
+      }
+    },
+    {
+      "id": "admin-agent",
+      "name": "管理员智能体接入系统、能力包",
+      "layers": {
+        "pr": {
+          "covered": [
+            { "file": "packages/web/e2e/journeys/09-admin-agent.spec.ts" },
+            { "file": "packages/web/e2e/journeys/10-admin-agent-pack.spec.ts" },
+            { "file": "packages/web/e2e/journeys/14-pack-lifecycle.spec.ts" }
+          ],
+          "gaps": [{ "what": "收到它做不了的请求时怎么回、页面怎么指路（遗留 1184）", "task": "console-13c" }]
+        },
+        "staging": {
+          "covered": [
+            { "file": "scripts/lib/accept-s2-admin-agent-tickets.sh" },
+            { "file": "scripts/lib/accept-s2-admin-agent-pack.sh" }
+          ]
+        },
+        "real": { "covered": [{ "file": "scripts/lib/accept-s2-real-admin-agent.sh", "has": "real_admin_tickets_step" }] },
+        "host": { "manual": "维护者打开开关后自己用（2026-12-23 用过一次）" }
+      }
+    },
+    {
+      "id": "connect-system",
+      "name": "接入一个系统（SSH、命令行、自己运行的门）",
+      "layers": {
+        "pr": {
+          "covered": [
+            { "file": "packages/web/e2e/journeys/02-connect-system.spec.ts" },
+            { "file": "packages/web/e2e/journeys/13-self-connection.spec.ts" }
+          ]
+        },
+        "staging": {
+          "covered": [{ "file": "scripts/drill-add-gatekeeper.sh" }, { "file": "scripts/accept_s4.sh" }],
+          "gaps": [{ "what": "照向导自己给的清单接入一个假的 SSH 系统，第一次只读调用必须成功", "task": "遗留 1185", "gate": true }]
+        },
+        "real": { "na": "接入由人照向导做，不经过模型" },
+        "host": { "manual": "维护者照向导接入自己的系统（2026-12-23 网络设备没接上）" }
+      }
+    },
+    {
+      "id": "attachments",
+      "name": "对话附件（文件、图片、文档）",
+      "layers": {
+        "pr": {
+          "covered": [
+            { "file": "packages/web/e2e/journeys/21-chat-files.spec.ts" },
+            { "file": "packages/web/e2e/journeys/22-chat-images.spec.ts" },
+            { "file": "packages/web/e2e/journeys/23-chat-documents.spec.ts" }
+          ]
+        },
+        "staging": { "covered": [{ "file": "scripts/lib/accept-s2-documents.sh" }, { "file": "scripts/lib/accept-s2-images.sh" }] },
+        "real": {
+          "covered": [{ "file": "scripts/accept_s2.sh", "has": "real_image_step" }],
+          "gaps": [{ "what": "文档附件在真实模型下的预演（AT3）还没跑", "task": "at3-real" }]
+        },
+        "host": { "gaps": [{ "what": "主机上没跑过", "accepted": "由 staging 代替（计划 2026-12-23 第 4.1 节）" }] }
+      }
+    },
+    {
+      "id": "upgrade-rollback",
+      "name": "升级、回滚、恢复",
+      "layers": {
+        "pr": { "covered": [{ "file": ".github/workflows/reversibility-probe.yml" }] },
+        "staging": {
+          "covered": [
+            { "file": "scripts/staging-rehearsal.sh", "has": "rollback-code" },
+            { "file": "scripts/staging-rehearsal.sh", "has": "rollback-restore" }
+          ],
+          "gaps": [
+            { "what": "只把运行时镜像回滚到 pi 1.1.0", "task": "pi-1.11.0", "gate": true },
+            { "what": "长期运行才有的数据形状 staging 没有", "accepted": "不为它造种子数据，靠主机只读核对清单（计划 2026-12-23 第 4.1 节）" }
+          ]
+        },
+        "real": { "covered": [{ "file": "docs/runbooks/host-accept-real-model.md", "has": "每次发版后的例行回归" }] },
+        "host": { "covered": [{ "file": "docs/runbooks/host-upgrade-session.md" }] }
+      }
+    },
+    {
+      "id": "console-look",
+      "name": "控制台外观与布局",
+      "layers": {
+        "pr": {
+          "covered": [
+            { "file": "packages/web/e2e/00-gates/screenshot.spec.ts" },
+            { "file": "packages/web/src/styles/tokens-contrast.test.ts" },
+            { "file": "packages/web/src/narrow-tables.guard.test.ts" },
+            { "file": "packages/web/e2e/00-gates/content.spec.ts", "has": "expectControlsAligned" },
+            { "file": "packages/web/src/table-headers.guard.test.ts" },
+            { "file": "packages/web/e2e/00-gates/content.spec.ts", "has": "flat colour: page, primary button, active navigation item" }
+          ],
+          "gaps": [{ "what": "表格操作列守卫", "task": "console-8" }]
+        },
+        "staging": { "na": "外观不随部署变，web-e2e 已对真实内核跑" },
+        "real": { "na": "不经过模型" },
+        "host": { "manual": "维护者对照自己的设计稿看" }
+      }
+    },
+    {
+      "id": "pi-runtime",
+      "name": "pi 运行时升级",
+      "layers": {
+        "pr": {
+          "covered": [
+            { "file": "packages/platform-extension/src/runtime-whitelist.test.ts" },
+            { "file": "docs/state/soft-fail.json", "has": "pi-drift.yml" }
+          ]
+        },
+        "staging": { "covered": [{ "file": "scripts/staging-rehearsal.sh", "has": "worker-runtime" }] },
+        "real": { "gaps": [{ "what": "现有的发版回归在 pi 1.11.0 上跑一轮", "task": "pi-1.11.0", "gate": true }] },
+        "host": { "gaps": [{ "what": "pi 1.11.0 的主机一侧随下一个上机版本", "task": "pi-1.11.0" }] }
+      }
+    },
+    {
+      "id": "console-admin",
+      "name": "工作区与平台的管理：成员、供应商、能力目录、追溯、清理",
+      "layers": {
+        "pr": {
+          "covered": [
+            { "file": "packages/web/e2e/journeys/04-trace-explain.spec.ts" },
+            { "file": "packages/web/e2e/journeys/05-cleanup-residue.spec.ts" },
+            { "file": "packages/web/e2e/journeys/06-add-member.spec.ts" },
+            { "file": "packages/web/e2e/journeys/07-add-provider.spec.ts" },
+            { "file": "packages/web/e2e/journeys/08-least-privilege.spec.ts" },
+            { "file": "packages/web/e2e/journeys/12-operation-revision.spec.ts" },
+            { "file": "packages/web/e2e/journeys/15-catalog-lifecycle.spec.ts" },
+            { "file": "packages/web/e2e/journeys/16-keep-combination.spec.ts" },
+            { "file": "packages/web/e2e/journeys/17-operation-lifecycle.spec.ts" },
+            { "file": "packages/web/e2e/journeys/18-members-lifecycle.spec.ts" }
+          ]
+        },
+        "staging": { "na": "只在控制台与内核之间，web-e2e 的每个写操作都由真实内核答复" },
+        "real": { "na": "不经过模型" },
+        "host": { "manual": "维护者日常使用" }
+      }
+    }
+  ]
+}

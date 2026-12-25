@@ -94,6 +94,27 @@ test('lintMap: delegableSeats is optional, and names only known seats', () => {
   assert.match(lintMap({ ...MAP, delegableSeats: 'ux' })[0], /"delegableSeats" must be a list of seats/);
 });
 
+test('lintMap: verdictRef is optional; its seats, its start and its plain references are checked', () => {
+  const rule = { seats: ['ux'], since: '2026-12-26T00:00:00Z', plain: ['dod'] };
+  const lint = (over) => lintMap({ ...MAP, verdictRef: { ...rule, ...over } });
+  assert.deepEqual(lint({}), []);
+  assert.deepEqual(lint({ since: '2026-12-26T08:00:00.000+08:00', plain: ['dod', 'a_b-1.2'] }), []);
+  for (const seats of [['nobody'], 'ux', undefined]) {
+    assert.equal(lint({ seats }).length, 1);
+    assert.match(lint({ seats })[0], /"verdictRef\.seats" must be a list of seats/);
+  }
+  // A day alone, a time without its zone, a day or an hour that does not exist.
+  for (const since of ['2026-12-26', '2026-12-26T00:00:00', '2026-02-30T00:00:00Z', '2026-12-26T25:00:00Z', 20261226, undefined]) {
+    assert.equal(lint({ since }).length, 1, String(since));
+    assert.match(lint({ since })[0], /"verdictRef\.since" must be an ISO timestamp/);
+  }
+  for (const plain of [['two words'], [''], [1], 'dod', undefined]) {
+    assert.equal(lint({ plain }).length, 1);
+    assert.match(lint({ plain })[0], /"verdictRef\.plain" must be a list of tokens/);
+  }
+  assert.equal(lintMap({ ...MAP, verdictRef: null }).length, 3);
+});
+
 test('pathIsAlive: a source file keeps a path alive; a lone test does only for a directory glob', () => {
   assert.equal(pathIsAlive('packages/web/src/components/AccountPage*', ['packages/web/src/components/AccountPage.tsx', 'packages/web/src/components/AccountPage.test.tsx']), true);
   // The component moved and its test stayed behind: the line names nothing that ships.
