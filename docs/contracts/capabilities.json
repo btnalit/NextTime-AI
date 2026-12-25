@@ -40156,12 +40156,17 @@
                           "attainment"
                         ],
                         "type": "object"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
                       }
                     },
                     "required": [
                       "primary",
                       "proxy",
-                      "byBasis"
+                      "byBasis",
+                      "refuted"
                     ],
                     "type": "object"
                   },
@@ -40290,12 +40295,17 @@
                                 "attainment"
                               ],
                               "type": "object"
+                            },
+                            "refuted": {
+                              "minimum": 0,
+                              "type": "integer"
                             }
                           },
                           "required": [
                             "primary",
                             "proxy",
-                            "byBasis"
+                            "byBasis",
+                            "refuted"
                           ],
                           "type": "object"
                         },
@@ -42423,12 +42433,17 @@
                           "attainment"
                         ],
                         "type": "object"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
                       }
                     },
                     "required": [
                       "primary",
                       "proxy",
-                      "byBasis"
+                      "byBasis",
+                      "refuted"
                     ],
                     "type": "object"
                   },
@@ -42550,12 +42565,17 @@
                                 "attainment"
                               ],
                               "type": "object"
+                            },
+                            "refuted": {
+                              "minimum": 0,
+                              "type": "integer"
                             }
                           },
                           "required": [
                             "primary",
                             "proxy",
-                            "byBasis"
+                            "byBasis",
+                            "refuted"
                           ],
                           "type": "object"
                         },
@@ -45475,12 +45495,17 @@
                                 "attainment"
                               ],
                               "type": "object"
+                            },
+                            "refuted": {
+                              "minimum": 0,
+                              "type": "integer"
                             }
                           },
                           "required": [
                             "primary",
                             "proxy",
-                            "byBasis"
+                            "byBasis",
+                            "refuted"
                           ],
                           "type": "object"
                         },
@@ -45671,12 +45696,17 @@
                           "attainment"
                         ],
                         "type": "object"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
                       }
                     },
                     "required": [
                       "primary",
                       "proxy",
-                      "byBasis"
+                      "byBasis",
+                      "refuted"
                     ],
                     "type": "object"
                   },
@@ -45798,12 +45828,17 @@
                                 "attainment"
                               ],
                               "type": "object"
+                            },
+                            "refuted": {
+                              "minimum": 0,
+                              "type": "integer"
                             }
                           },
                           "required": [
                             "primary",
                             "proxy",
-                            "byBasis"
+                            "byBasis",
+                            "refuted"
                           ],
                           "type": "object"
                         },

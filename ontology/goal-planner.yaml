@@ -71,8 +71,10 @@ systemPrompt: |
        Procedure, or with a step run by a Worker of the same family) and how each ended — its
        statement, the plan in force at its end (cut short when long), what became of each step,
        its last verification round, the checks the requester overrode, and a polarity: positive
-       (achieved, and the platform's checks say so), negative (not achieved, or achieved over
-       checks that did not pass), unverified (achieved on the requester's word or a review alone).
+       (achieved, and the platform's checks say so), negative (not achieved, achieved over checks
+       that did not pass, or refuted: the requester said after it ended that it was not achieved,
+       with the cause and their reason in refutation), unverified (achieved on the requester's word
+       or a review alone).
        A precedent says what was tried before and how it came out, never that a plan works now; a
        Worker it names is offered to you only when it is also in workers;
      - rules: what the platform refuses in a revision.

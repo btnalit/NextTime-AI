@@ -332,7 +332,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
 | I-G10–I-G16 | 目标里的操作步与审批步（方案，未实现） | `procedure-steps-in-goals-design-2026-12-22.md` |
-| I-G17–I-G20 | 事后反证（I-G20 目前只到先例，统计一半还没实现） | `goal-refutation-design-2026-12-23.md` §3.2；本文 §5.10.4 有摘要 |
+| I-G17–I-G20 | 事后反证 | `goal-refutation-design-2026-12-23.md` §3.2；本文 §5.10.4 有摘要 |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
 | I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
@@ -432,7 +432,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | 三样：`request_action` 入口锁住 StepRun 检查；取消或修订步骤的同一事务里把它未开始的请求改成 `withdrawn`；数据库不许已撤回的请求再动。执行那一侧不另查 |
 | I-AB1 | 「不存在」检查只能在比基线更晚的观察上通过，且基线看到过它在 | 数据库触发器加 I-G5 检查器 |
 
-事后反证（出处：`goal-refutation-design-2026-12-23.md` §3.2）：反证不改结论，只能指向记成达成的目标（I-G17）；只由请求人本人经人工通道给出和撤回（I-G18）；只增，给出后不可改不可删，只能撤回一次，同一目标同时至多一条未撤回的（I-G19）——这三条由 `goal_refutations_guard` 触发器与部分唯一索引守，巡检各有一条计数；凡是把目标结果当「做成了」来用的读取都穿过未撤回的反证（I-G20）。**现状**：先例的三处读取已经穿过，达成率一侧的统计还没有。
+事后反证（出处：`goal-refutation-design-2026-12-23.md` §3.2）：反证不改结论，只能指向记成达成的目标（I-G17）；只由请求人本人经人工通道给出和撤回（I-G18）；只增，给出后不可改不可删，只能撤回一次，同一目标同时至多一条未撤回的（I-G19）——这三条由 `goal_refutations_guard` 触发器与部分唯一索引守，巡检各有一条计数；凡是把目标结果当「做成了」来用的读取都穿过未撤回的反证（I-G20）：先例读成负面，达成率、`find_workers` 与 `find_procedures` 的提示、组合候选按请求人的「没达成」计，用量统计另给 `refuted` 个数；读目标结果的内核文件都登记在 `scripts/guards/goal-outcome-readers-baseline.json`，由守卫核对。
 
 目标规划器（I-PL1–I-PL7）：
 
@@ -657,9 +657,9 @@ flowchart TB
 - 放不下时先截短（遗留 1207）：压缩是把旧内容作为一次请求发给当前模型，这次请求也不能超过它的上下文。对话换到上下文短得多的模型，或者 `models.json` 里的长度比真实的大时会超过，pi 不管这件事，之后每一轮都答不出来。所以扩展在压缩前检查（`compaction-fit.ts`）：放得下的一字不改；放不下的先去掉长消息的中间，再略去最早的几条（第一条说明对话在谈什么，前面没有摘要时留着），并在内容里写明略去了多少。请求仍被模型以超长拒绝时，下一次按上一次的六成截。会话文件里的原文不动。
 - 压缩后原样保留哪些也由扩展定（同一个文件的 `keepRecent`）。pi 按四个字符一个 token 数，中文实际是它的约四倍：要么留得太多、窗口放不下，要么认为没有旧内容可压缩，对话就停在超长上。所以镜像里的设置让 pi 只留最后一条（`keepRecentTokens: 1`），扩展再按供应商的实际计数往回加：模型还没回答的部分（本人的消息，或工具调用连同结果）只要窗口放得下就整段保留，因为摘要里只有它的一部分；更早的内容加上它，不超过压缩线的三分之一和整段对话的一半，按 pi 的数法也不超过 20,000 token，否则压完离线太近，很快又要压一次。挑选在 `session-context.ts` 去掉实时状态之前，截短在它之后，所以进摘要的内容都经过那一步。
 
-**`interactive` 不在内（遗留 1194）**：它的会话文件在本人机器上，状态不写进去，仍由 `context` 钩子每次拼进请求（一次运行内快照加更新，换一轮时重新放置，缓存断点留在历史上），状态变化时前缀照旧会断。
+**`interactive` 同一套规则，换个地方存（遗留 1194）**：它的会话文件在本人的机器上，离开工作区以后平台够不着，所以状态不写进去，只存在 pi 进程的内存里：每一条记住自己跟在哪条消息后面，以后每次请求都放回原处，所以前缀同样只往后加。进程没了它们就没了：重启 pi 后接着原来的会话、或切到另一个会话时，状态重写一份整份，重启之前的推理内容去掉，前缀断一次。凭据被拒绝不算读不到：按可见范围变了处理，之前的状态和推理内容都不再发。用 `/tree` 离开一个分支并生成摘要时，摘要的输入不带推理内容。会话文件里只多一条 `nexttime-reasoning-cut` 标记，不含状态。
 
-实现见 `packages/platform-extension/src/modes/session-context.ts` 与 `reasoning-cut.ts`（`interactive`：`live-context.ts` 与 `prompt-cache.ts`）。`append-only.sdk.test.ts` 用真实 pi 在 llm-proxy 支持的三种接口上逐处比对相邻两次请求，假上游会核对历史；pi 漂移检测也跑它。预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
+实现见 `packages/platform-extension/src/modes/session-context.ts` 与 `reasoning-cut.ts`（`interactive`：`live-context.ts`）。`append-only.sdk.test.ts` 用真实 pi 在 llm-proxy 支持的三种接口上逐处比对相邻两次请求，假上游会核对历史；pi 漂移检测也跑它。预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
 
 ### 7.5 Gatekeeper：通用传输种类 + 接口清单
 

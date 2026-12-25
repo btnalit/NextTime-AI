@@ -226,7 +226,7 @@ const PLANNER_RULES: readonly string[] = [
   `a review check is the requester's: keep it exactly as read (its criteria and passAt are sealed as ${REVIEW_SEALED}), or leave it out (a change to the goal's acceptance, for the requester to decide); write no review check of your own; a step a kept review names in subjects stays in the plan under its key`,
   'deliverable, when the plan has one, names the text the goal hands its requester: the step and the field of that step’s output. Keep it; when another step now writes that text (its work redone under a new key), name that step — a change for the requester to decide. A plan that has none gets none from you',
   'the budget does not change with a revision',
-  'precedents are the requester’s own earlier goals of the same kind with how they ended (polarity positive: the platform’s checks passed; negative: not achieved, or achieved over checks that did not pass; unverified: on the requester’s word or a review alone): what was tried before, never proof that a plan works now — a plan copied from one is checked like any other',
+  'precedents are the requester’s own earlier goals of the same kind with how they ended (polarity positive: the platform’s checks passed; negative: not achieved, achieved over checks that did not pass, or refuted — the requester said after it ended that it was not achieved, refutation says why; unverified: on the requester’s word or a review alone): what was tried before, never proof that a plan works now — a plan copied from one is checked like any other',
   'output.precedents (decision revise, optional) cites only goalRunIds of precedents in this input, each once: the requester sees them beside the revision',
 ];
 
