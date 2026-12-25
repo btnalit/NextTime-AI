@@ -1383,8 +1383,9 @@ describe('deploy/accept/driver.mjs session-cuts (against fixture pi session JSON
     expect(kv.get('ANSWERED_AFTER_CUT')).toBe('0');
   });
 
-  it('unsigned reasoning and other errors are not counted', async () => {
+  it('unsigned reasoning, other errors and other custom entries are not counted', async () => {
     const kv = await cuts([
+      { ...cut, customType: 'something-else' },
       assistant({ content: [thought()] }),
       assistant({ stopReason: 'error', errorMessage: '400 max_tokens is too large' }),
       assistant({ stopReason: 'error', errorMessage: '529 overloaded' }),

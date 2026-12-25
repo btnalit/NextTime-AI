@@ -22,6 +22,13 @@
 # not_exercised: the first Turn left no signed reasoning (asked twice at most), or the model answered
 # without refusing anything. Neither says the platform works with a model that checks, so the REAL
 # line then reads 0/0 and names why; it does not fail the run, and it is not a pass.
+#
+# Then the same Chat goes on for two more Turns with nothing switched (real_next_turn): what a
+# provider's cache holds of a conversation is only read back when the next request repeats it from
+# its beginning, so each Turn's first call should read all the call before it read and wrote. A Fact
+# is recorded before the first of the two, so that its context changed; nothing changes before the
+# second. Every other scenario starts a Chat of its own and says nothing about this. Reported
+# (RUN scenario=next_turn), never judged: a provider may drop a cache, or not count one.
 
 REASK_WHY="not run"
 REASK_MODEL_MISS=0
@@ -84,12 +91,6 @@ real_reask_step() {
     run_driver send-and-wait "$BOB_KEY" "$rk_chat" "再算一道，同样仔细推理：1000 以内恰好有 8 个正因数的正整数有几个？只回复答案。" 240000 >/dev/null
     reask_session "$rk_chat"
   fi
-  if [ -n "$RK_SIGNED" ] && [ "$RK_SIGNED" -eq 0 ]; then
-    REASK_WHY="the model left no signed reasoning"
-    real_run_line reask 1 not_exercised "turns=$rk_t1,none signed=0"
-    reask_exclude '[]'
-    return 0
-  fi
   rk_signed=${RK_SIGNED:-unread}
 
   rk_tools1=$(reask_gate_tools)
@@ -116,11 +117,55 @@ real_reask_step() {
     model_miss) real_stat_add reask 0 "${rk_tc:-0}" "${rk_te:-0}" 0 0; REASK_MODEL_MISS=1 ;;
     not_exercised)
       REASK_WHY="the model refused nothing"
+      [ "$rk_signed" != 0 ] || REASK_WHY="the model left no signed reasoning"
       [ "$rk_tools1" != "$rk_tools2" ] || REASK_WHY="the tool list did not change"
       ;;
     *) real_stat_add reask 0 "${rk_tc:-0}" "${rk_te:-0}" 0 0 ;;
   esac
+  [ "$rk_t2" != completed ] || real_next_turn
   return 0
+}
+
+# bob's entry calls that were answered, for real_next_turn's queries.
+next_turn_calls() {
+  printf '%s' "select u.started_at, coalesce(u.cache_read_tokens,0) as r, coalesce(u.cache_write_tokens,0) as w from llm_usage u join sessions s on s.workspace_id=u.workspace_id and s.id=u.session_id where u.workspace_id='$WORKSPACE_ID' and s.principal_id='$BOB_PRINCIPAL_ID' and s.kind='entry' and u.status in ('completed','client_closed')"
+}
+
+# One more Turn of $rk_chat. Sets NT_AT (the database's time before it), NT_STATUS and NT_CONTEXT
+# (what the entry agent's own log says of its live context when the Turn began).
+next_turn_send() {
+  NT_AT=$(psql_ws "select clock_timestamp()")
+  NT_STATUS=$(parse_kv "$(run_driver send-and-wait "$BOB_KEY" "$rk_chat" "$1" 240000)" TURN_STATUS)
+  NT_CONTEXT=$(docker logs "nexttime-entry-$BOB_PRINCIPAL_ID" </dev/null 2>&1 |
+    sed -n 's/.*check=live_context result=\([a-z]*\) at=run_start.*/\1/p' | tail -1)
+}
+
+# What the cache held after the last call before $1 (read + written), and what the first call from
+# $1 on read and wrote: `held|read|written`, empty until that call's usage has arrived.
+next_turn_cache() {
+  psql_ws "with calls as ($(next_turn_calls)) select p.r + p.w, f.r, f.w from (select * from calls where started_at < '$1' order by started_at desc limit 1) p, (select * from calls where started_at >= '$1' order by started_at limit 1) f"
+}
+
+real_next_turn() {
+  nt_from=$(psql_ws "select id from objects where workspace_id='$WORKSPACE_ID' and object_type='Gatekeeper' order by created_at limit 1")
+  nt_to=$(psql_ws "select id from objects where workspace_id='$WORKSPACE_ID' and object_type='ConnectedSystem' order by created_at limit 1")
+  nt_out=$(cap "$ALICE_KEY" assert_fact "{\"sourceObjectId\":\"$nt_from\",\"targetObjectId\":\"$nt_to\",\"linkType\":\"observed\",\"properties\":{\"accept_s2\":\"next_turn\"}}" "")
+  nt_fact=$(parse_kv "$nt_out" HTTP_STATUS)
+  next_turn_send "只回复这段对话最开始让你记住的暗号，不要用工具。"
+  nt_at1=$NT_AT; nt_s1=$NT_STATUS; nt_c1=$NT_CONTEXT
+  next_turn_send "再回复一次同一个暗号，不要用工具。"
+  nt_at2=$NT_AT
+  # llm-proxy reports usage in batches.
+  nt_n=0
+  while nt_2=$(next_turn_cache "$nt_at2"); [ -z "$nt_2" ] && [ "$nt_n" -lt 20 ]; do
+    nt_n=$((nt_n + 1)); sleep 3
+  done
+  nt_1=$(next_turn_cache "$nt_at1")
+  nt_outcome=$(printf '%s\n%s\n' "$nt_1" "$nt_2" | awk -F'|' '
+    NF < 3 || $1 == 0 { missing = 1; next }
+    $2 < $1 { miss = 1 }
+    END { print (missing ? "not_measured" : miss ? "cache_miss" : "ok") }')
+  real_run_line next_turn 1 "$nt_outcome" "turns=${nt_s1:-none},${NT_STATUS:-none} fact_http=${nt_fact:-none} context=${nt_c1:-none},${NT_CONTEXT:-none} held|read|written=${nt_1:-none},${nt_2:-none}"
 }
 
 # The scenario's REAL line; returns 1 when it ran and did not succeed.

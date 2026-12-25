@@ -394,8 +394,8 @@ accept() {
   # scripts' own contract: no secrets, no reply text), so a partial ok=x/N is diagnosable from the
   # job log; the full per-run log is in the uploaded artifact.
   # A journey's RUN and CHECK lines are printed whatever the outcome: the check's answer beside the
-  # review's score is the result. So is `reask`'s: not_exercised is neither a pass nor a failure.
-  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=reask ' "$log" | head -n 60 | sed 's/^/STEP   /'
+  # review's score is the result. So are `reask`'s (not_exercised is neither a pass nor a failure) and `next_turn`'s.
+  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn) ' "$log" | head -n 60 | sed 's/^/STEP   /'
   # accept_s2's real-smoke diagnostics (the dead entry container's state and output, redacted).
   grep '^DIAG ' "$log" | head -n 90 | sed 's/^/STEP   /'
   [ "$rc" -eq 0 ] && [ "$nfail" -eq 0 ]
