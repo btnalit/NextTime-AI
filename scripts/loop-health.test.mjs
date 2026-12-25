@@ -19,6 +19,7 @@ import {
   hostWaitingPastUpgrade,
   legacyCounts,
   legacyFlow,
+  median,
   outsidePulls,
   parkedAges,
   recordBatches,
@@ -55,7 +56,8 @@ const cfg = {
     reviewNoteWindowDays: 30,
   },
   docBudgets: { 'docs/STATUS.md': { ceiling: 1000, target: 500 } },
-  legacy: { tierRequiredFromId: 821, inStageWipCap: 2, weeklyNewP3Soft: 2, parkedExpiryDays: 30, grandfathered: {} },
+  goals: { speedDays: 7, qualityDays: 14 },
+  legacy: { tierRequiredFromId: 821, foundRequiredFromId: 1189, inStageWipCap: 2, weeklyNewP3Soft: 2, parkedExpiryDays: 30, grandfathered: {} },
 };
 const NOW = Date.parse('2026-11-27T06:00:00Z');
 const tag = (name, date = '2026-11-20') => ({ name, date });
@@ -98,6 +100,7 @@ function quiet(overrides = {}) {
     tags: [tag('v0.62.0'), tag('v0.63.0')],
     sizes: { 'docs/STATUS.md': 400 },
     legacy,
+    legacyClosed: rows('| 1189 | x（发现于 主机 2026-10-01） | P2 | lane | 已关闭（#1） |'),
     legacyWeekAgo: legacy,
     commits: commits(['feat(kernel): a', 'fix(web): b', 'fix(kernel): c', 'docs(status): d']),
     stage: SMALL_STAGE,
@@ -212,7 +215,7 @@ test('assess: a quiet week has nothing to act on', () => {
     findings.filter((f) => f.level !== 'ok'),
     [],
   );
-  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 10/);
+  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 12/);
 });
 
 test('assess: host lag acts on the release count or on days with a release waiting', () => {
@@ -1185,4 +1188,108 @@ test('saveActs: keeps the other fields, writes only a change, and never over a f
     assert.equal(text(), broken);
   }
   assert.equal(saveActs(path.join(dir, 'none.json'), acts), false);
+});
+
+test('median: the middle one, or the mean of the two in the middle', () => {
+  assert.equal(median([30, 1, 2]), 2);
+  assert.equal(median([4, 1, 3, 2]), 2.5);
+  assert.equal(median([10, 9]), 9.5); // by size, not as text
+});
+
+/** A merged pull request that was open for `minutes`. NOW is 11-27 06:00: the last 7 days start 11-20 06:00, the 7 before them 11-13 06:00. */
+const mergedAt = (number, title, at, minutes = 60) => pull(number, title, { merged_at: at, created_at: new Date(Date.parse(at) - minutes * 60_000).toISOString() });
+const FROM_THE_START = staged((s) => (s.stage.since = '2026-11-01'));
+
+test('goal-speed: queue items merged in the window and how long a code pull request was open, on one line', () => {
+  const merged = [
+    mergedAt(11, 'feat(goal): a (GO19-0)', '2026-11-26T00:00:00Z', 30),
+    mergedAt(12, 'fix(kernel): b（遗留 1175）', '2026-11-20T07:00:00Z', 90),
+    mergedAt(13, 'feat: named by nobody', '2026-11-25T00:00:00Z', 50),
+    mergedAt(14, 'docs(status): record', '2026-11-25T00:00:00Z', 5000), // a record and a release are not code
+    mergedAt(15, 'chore(main): release 0.64.0', '2026-11-25T00:00:00Z', 5000),
+    mergedAt(16, 'chore: tidy (RS3)', '2026-11-20T05:00:00Z', 200), // an hour before the window
+  ];
+  const line = (over) => find(withPulls([], merged, { stage: FROM_THE_START, ...over }), 'goal-speed');
+  assert.deepEqual([line().level, line().owner], ['ok', '协调线程']);
+  assert.equal(line().message, '效率：近 7 天合入 2 个队列项，代码 PR 从开到合入的中位时间 50 分钟（3 个）；前 7 天 1 个，中位 200 分钟（1 个）');
+  // An item is merged with the last of the pull requests that did it.
+  const two = [...merged, mergedAt(17, 'feat: the rest (RS3)', '2026-11-26T00:00:00Z')];
+  assert.match(find(withPulls([], two, { stage: FROM_THE_START }), 'goal-speed').message, /近 7 天合入 3 个队列项.*前 7 天 0 个/);
+  // The stage began inside the window compared with: said, because its 0 is not a slow week.
+  assert.match(line({ stage: staged((s) => (s.stage.since = '2026-11-20')) }).message, /前 7 天 1 个，阶段 2026-11-20 才开始/);
+});
+
+test('goal-speed: what the list does not reach back to is no sample, not 0', () => {
+  const merged = [mergedAt(11, 'feat(goal): a (GO19-0)', '2026-11-26T00:00:00Z')];
+  const line = (over, pulls = merged) => find(withPulls([], pulls, { stage: FROM_THE_START, ...over }), 'goal-speed');
+  const half = line({ mergedPullsReach: Date.parse('2026-11-15T00:00:00Z') });
+  assert.equal(half.level, 'ok');
+  assert.match(half.message, /近 7 天合入 1 个队列项.*；前 7 天无样本：读到的已关闭 PR 只到 2026-11-15$/);
+  assert.equal(line({ mergedPullsReach: Date.parse('2026-11-21T00:00:00Z') }).level, 'no-sample');
+  // Recorded in stage.json and not among those read: merged before what was read, so before the window.
+  const recorded = staged((s) => ((s.stage.since = '2026-11-01'), (s.lanes.T.queue[0].mergedIn = 5)));
+  assert.match(line({ stage: recorded, mergedPullsReach: Date.parse('2026-11-13T00:00:00Z') }).message, /近 7 天合入 1 个队列项.*前 7 天 0 个/);
+  assert.match(line({}, []).message, /合入 0 个队列项，代码 PR 从开到合入的中位时间 没有样本/);
+  assert.equal(line({ mergedPulls: undefined, mergedPullsUnread: true }).level, 'no-sample');
+  assert.equal(find(assess(quiet({ stage: STAGE })), 'goal-speed'), undefined); // not asked for
+});
+
+test('goal-done: exits met and input rows whose every task is merged, of all that was promised', () => {
+  const promised = (stage) =>
+    staged((s) => {
+      s.stage.since = '2026-11-01';
+      s.inputs = [
+        { id: 'one', what: 'a', source: 'x', tasks: ['GO19-0'] },
+        { id: 'both', what: 'b', source: 'x', tasks: ['GO19-0', 'RS3'], declined: '其余不做' },
+        { id: 'none', what: 'c', source: 'x', declined: '不做' },
+      ];
+      stage?.(s);
+    });
+  const line = (merged, over = {}) => find(withPulls([], merged, { stage: promised(), ...over }), 'goal-done');
+  const [first, second] = [mergedAt(11, 'feat(goal): a (GO19-0)', '2026-11-18T00:00:00Z'), mergedAt(12, 'feat: b (RS3)', '2026-11-26T00:00:00Z')];
+  assert.deepEqual([line([first]).level, line([first]).owner], ['ok', '协调线程']);
+  // STAGE has 5 exits, one of them met. A row that is only declined promises nothing.
+  assert.equal(line([first]).message, '完成度：阶段答应的 7 行兑现了 2 行（29%）：出口达成 1 / 5，任务全部合入的输入 1 / 2；近 7 天新兑现输入 0 行');
+  assert.match(line([first, second]).message, /兑现了 3 行（43%）.*输入 2 \/ 2；近 7 天新兑现输入 1 行$/);
+  // How recent is left out where the list does not reach back a window.
+  assert.match(line([first, second], { mergedPullsReach: Date.parse('2026-11-21T00:00:00Z') }).message, /输入 2 \/ 2$/);
+  assert.equal(line([], { mergedPulls: undefined, mergedPullsUnread: true }).level, 'no-sample');
+  assert.equal(line([], { openPulls: undefined, pullsUnread: true }).level, 'no-sample');
+  // Without GitHub only what stage.json records counts, and the line says so.
+  const recorded = find(assess(quiet({ stage: promised((s) => (s.lanes.A.queue[0].mergedIn = 11)) })), 'goal-done');
+  assert.match(recorded.message, /兑现了 2 行.*没有读 GitHub，只按 stage\.json 记下的算$/);
+  const alone = find(assess(quiet()), 'goal-done'); // a stage without inputs
+  assert.match(alone.message, /答应的 1 行兑现了 0 行（0%）：出口达成 0 \/ 1，任务全部合入的输入 0 \/ 0/);
+});
+
+test('goal-quality: P1 and P2 found after the merge, by layer, beside the window before', () => {
+  const found = (id, level, layer, day, status = '开放') => `| ${id} | x（发现于 ${layer} ${day}） | ${level} | lane | ${status} |`;
+  const history = rows(found(1190, 'P2', '主机', '2026-11-05', '已关闭（#1）'), found(1191, 'P1', '使用', '2026-11-20', '已关闭（#2）'), found(1189, 'P2', '主机', '2026-10-20', '已关闭（#3）'));
+  const table = rows(
+    found(1192, 'P2', '主机', '2026-11-25'),
+    found(1193, 'P2', '评审', '2026-11-25'), // stopped before the merge
+    found(1194, 'P3', '主机', '2026-11-25'),
+    found(1195, 'P1', 'staging', '2026-11-26'),
+    row(1100, '开放', 'P2'), // from before the field
+  );
+  const line = (over) => find(assess(quiet({ legacy: table, legacyClosed: history, ...over })), 'goal-quality');
+  assert.deepEqual([line().level, line().owner], ['ok', '协调线程']);
+  assert.equal(line().message, '质量：近 14 天的遗留里，合入之后才发现的 P1、P2 有 3 条（staging 1、主机 1、使用 1）；前 14 天 1 条');
+  // The field is younger than a window: the number is of a shorter time, and says so.
+  assert.match(line({ legacyClosed: rows(found(1190, 'P2', '主机', '2026-11-05')) }).message, /有 2 条（staging 1、主机 1）；前 14 天没记满，不比$/);
+  assert.match(line({ legacyClosed: [] }).message, /；2026-11-25 起才记发现于哪一层，这 14 天没记满$/);
+  // An older row filled in afterwards counts, and does not make the days before the field look whole.
+  assert.match(line({ legacyClosed: rows(found(1180, 'P2', '主机', '2026-10-20'), found(1181, 'P2', '主机', '2026-11-20')) }).message, /有 3 条（staging 1、主机 2）；2026-11-25 起才记发现于哪一层，这 14 天没记满$/);
+  // None escaped, on a table that says where its rows were found, is a real 0.
+  assert.match(line({ legacy: rows(found(1193, 'P2', '评审', '2026-11-25')), legacyClosed: [] }).message, /有 0 条；/);
+});
+
+test('goal-quality: rows that do not say where they were found give no number', () => {
+  const line = (over) => find(assess(quiet({ legacyClosed: [], ...over })), 'goal-quality');
+  assert.equal(line().level, 'no-sample');
+  assert.match(line().message, /遗留行还没有记发现于哪一层/);
+  assert.equal(line({ legacyClosed: rows('| 1180 | x（发现于 主机 2026-11-25） | P2 | lane | 已关闭（#1） |') }).level, 'no-sample'); // only one filled in
+  assert.equal(line({ legacy: undefined }).level, 'no-sample');
+  assert.equal(line({ legacyClosed: undefined }).level, 'no-sample');
+  assert.match(line({ legacyClosed: undefined }).message, /读不到/);
 });
