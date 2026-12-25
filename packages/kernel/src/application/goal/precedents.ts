@@ -15,8 +15,10 @@ import { shownFreeText } from '../../governance/redaction/index.js';
 import { listAcceptanceChecks } from './acceptance-checks.js';
 import { readOverriddenChecks } from './acceptance.js';
 import { platformChecksPassedSql } from './cited-precedents.js';
+import { liveRefutationJoinSql } from './live-refutation.js';
 import { isPlatformAcceptanceCheck, planAsRead } from './plan.js';
 import { getGoalRun, getPlanRevision, listStepRuns } from './reads.js';
+import { readLiveRefutations } from './refutations.js';
 
 /**
  * application/goal/precedents (S11 GO17; `@nexttime/shared` `goal-precedents.ts` has the rules):
@@ -162,6 +164,7 @@ async function precedentRecord(
     lastChecks.length > 0 &&
     lastChecks.every((check) => check.status === 'passed') &&
     lastChecks.some((check) => isPlatformAcceptanceCheck(check.kind));
+  const refutation = (await readLiveRefutations(client, workspaceId, [goal.id])).get(goal.id);
   const source = first.sourceProcedure;
   return {
     goalRunId: goal.id,
@@ -171,6 +174,7 @@ async function precedentRecord(
       goal.outcomeBasis,
       overriddenChecks.length,
       platformChecksPassed,
+      refutation !== undefined,
     ),
     statement: shownFreeText(goal.statement),
     outcome: goal.outcome,
@@ -204,6 +208,13 @@ async function precedentRecord(
               })),
           },
     overriddenChecks: overriddenChecks.map((check) => ({ ...check })),
+    refutation: refutation
+      ? {
+          cause: refutation.cause,
+          reason: refutation.reason,
+          givenAt: refutation.givenAt.toISOString(),
+        }
+      : null,
   };
 }
 
@@ -217,6 +228,7 @@ interface RecentRow {
   source_procedure_version: number | null;
   overridden: number;
   platform_checks_passed: boolean;
+  refuted_at: Date | null;
 }
 
 /**
@@ -237,12 +249,14 @@ export async function readRecentGoalPrecedents(
             first.source_procedure_id, first.source_procedure_version,
             case when jsonb_typeof(d.rationale -> 'overriddenChecks') = 'array'
                  then jsonb_array_length(d.rationale -> 'overriddenChecks') else 0 end as overridden,
-            ${platformChecksPassedSql('g')} as platform_checks_passed
+            ${platformChecksPassedSql('g')} as platform_checks_passed,
+            refuted.given_at as refuted_at
        from goal_runs g
        join plan_revisions first
          on first.workspace_id = g.workspace_id and first.goal_run_id = g.id and first.revision = 1
        left join decisions d
          on g.outcome = 'achieved' and d.workspace_id = g.workspace_id and d.id = g.outcome_decision_id
+       ${liveRefutationJoinSql('g', 'refuted')}
       where g.workspace_id = $1 and g.on_behalf_of = $2
         and g.status = 'completed' and g.outcome is not null and g.outcome_basis is not null
         and g.ended_at is not null and g.ended_at >= $3
@@ -260,8 +274,10 @@ export async function readRecentGoalPrecedents(
       row.outcome_basis,
       row.overridden,
       row.platform_checks_passed,
+      row.refuted_at !== null,
     ),
     endedAt: row.ended_at.toISOString(),
+    refutedAt: row.refuted_at?.toISOString() ?? null,
     fromProcedure:
       row.source_procedure_id !== null && row.source_procedure_version !== null
         ? { procedureId: row.source_procedure_id, version: row.source_procedure_version }

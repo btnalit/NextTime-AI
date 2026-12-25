@@ -61,6 +61,11 @@ import {
 import { planAuthorityHints } from './precheck.js';
 import { getGoalRun, getPlanRevision, listPlanRevisions, listStepRuns } from './reads.js';
 import { type UnresolvedGoalAction, listGoalRunUnresolvedActions } from './reconcile.js';
+import {
+  type GoalRefutationView,
+  readGoalRefutations,
+  readLiveRefutations,
+} from './refutations.js';
 import { runPlanHints } from './reported.js';
 import { ENDED_STEP_STATUSES } from './revise.js';
 import { GoalRunNotFoundError } from './service.js';
@@ -165,9 +170,12 @@ export interface GoalRunSummary {
   /** Legacy 1065: it waits for its requester's word alone (`acceptance-checks.ts`
    *  `awaitsRequesterConfirmation` on its current round); `false` unless `verifying`. */
   readonly awaitingConfirmation: boolean;
+  /** RS3: the requester's word in force that this achieved goal was not (`refutations.ts`) —
+   *  beside the outcome, which reads as it was recorded. */
+  readonly refutation: GoalRefutationView | null;
 }
 
-/** {@link GoalRunSummary} of each of `goals`, in their order — three queries, whatever their
+/** {@link GoalRunSummary} of each of `goals`, in their order — four queries, whatever their
  *  number (one more when a Trigger started one of them, and one more when one is verifying). */
 export async function summarizeGoalRuns(
   client: PoolClient,
@@ -204,6 +212,7 @@ export async function summarizeGoalRuns(
     goals.flatMap((goal) => (goal.fromTrigger ? [{ key: goal.id, ...goal.fromTrigger }] : [])),
   );
   const awaiting = await readGoalRunsAwaitingConfirmation(client, workspaceId, goals);
+  const refutations = await readLiveRefutations(client, workspaceId, ids);
   return goals.map((goal) => ({
     goal,
     usage: {
@@ -218,6 +227,7 @@ export async function summarizeGoalRuns(
     stepCounts: counts.get(goal.id) ?? emptyStepCounts(),
     fromTrigger: origins.get(goal.id) ?? null,
     awaitingConfirmation: awaiting.has(goal.id),
+    refutation: refutations.get(goal.id) ?? null,
   }));
 }
 
@@ -892,6 +902,8 @@ export interface GoalRunDetail extends GoalRunSummary {
    *  once. Never tells an agent anything: while it is `true`, every call of an agent acting for the
    *  requester — the only principal a Handle reads runs of — is refused (`assertNoSealHold`). */
   readonly requesterAgentsPaused: boolean;
+  /** RS3: every refutation of the run's outcome, oldest first, withdrawn ones included. */
+  readonly refutations: readonly GoalRefutationView[];
 }
 
 /** `get_goal`: everything the goal page shows of a run `viewer` may read. */
@@ -979,6 +991,7 @@ export async function readGoalRunDetail(
     planner: await readGoalPlannerMode(client, workspaceId, goalRunId),
     planningRounds: await listPlanningRounds(client, workspaceId, goalRunId),
     requesterAgentsPaused: await hasActiveSealHold(client, workspaceId, goal.onBehalfOf),
+    refutations: await readGoalRefutations(client, workspaceId, goalRunId),
   };
 }
 

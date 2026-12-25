@@ -801,6 +801,25 @@ export type GoalOutcomeBasis = (typeof GOAL_OUTCOME_BASIS_VALUES)[number];
 export const GoalOutcomeBasisSchema = asEnum(GOAL_OUTCOME_BASIS_VALUES);
 
 /**
+ * RS3 (docs/goal-refutation-design-2026-12-23.md; `goal_refutations`, goal/0027): why the requester
+ * says, after a GoalRun ended `achieved`, that it was not (a GoalRefutation) —
+ *   - `wrong_at_completion`: the result was already wrong when the goal completed;
+ *   - `surfaced_later`: it was right then, and a problem came up afterwards;
+ *   - `not_by_this_run`: the result is right, but not this goal's doing (someone fixed it by hand
+ *     meanwhile, or it already held before the goal started).
+ * What a refuted goal counts as is the same for all three; the cause travels with the record. Not
+ * a goal outcome, and not the `refuted` of a Skill draft's evaluation (the failure the draft aims
+ * at is not shown fixed).
+ */
+export const GOAL_REFUTATION_CAUSE_VALUES = [
+  'wrong_at_completion',
+  'surfaced_later',
+  'not_by_this_run',
+] as const;
+export type GoalRefutationCause = (typeof GOAL_REFUTATION_CAUSE_VALUES)[number];
+export const GoalRefutationCauseSchema = asEnum(GOAL_REFUTATION_CAUSE_VALUES);
+
+/**
  * S11 GO4a (plan §4.6, I-G5; `goal_acceptance_checks`, goal/0005): the kinds of a goal's acceptance
  * check — what the platform verifies, or the requester confirms, before a GoalRun is achieved:
  *   - `observe_predicate` (平台观察): an observe-class Operation, its params and a predicate over its

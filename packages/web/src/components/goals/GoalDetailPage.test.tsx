@@ -1216,6 +1216,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
         outcome: 'achieved' as const,
         outcomeBasis: 'verified_by_check' as const,
         polarity: 'positive' as const,
+        refutedAt: null,
       },
       {
         goalRunId: 'goal-failed',
@@ -1223,6 +1224,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
         outcome: 'not_achieved' as const,
         outcomeBasis: 'requester' as const,
         polarity: 'negative' as const,
+        refutedAt: null,
       },
     ];
     const detail = goalDetail({

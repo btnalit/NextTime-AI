@@ -2138,27 +2138,53 @@ describe('citedPrecedentOutcomeText (S11 GO17b)', () => {
   it('says how each kind of precedent ended, by its polarity', () => {
     const cases = [
       [
-        { outcome: 'achieved', outcomeBasis: 'verified_by_check', polarity: 'positive' },
+        {
+          outcome: 'achieved',
+          outcomeBasis: 'verified_by_check',
+          polarity: 'positive',
+          refutedAt: null,
+        },
         '达成，平台检查通过',
         'achieved, the platform’s checks passed',
       ],
+      // RS3: its requester said since that it was not achieved — not "over checks that failed".
       [
-        { outcome: 'achieved', outcomeBasis: 'requester', polarity: 'negative' },
+        {
+          outcome: 'achieved',
+          outcomeBasis: 'verified_by_check',
+          polarity: 'negative',
+          refutedAt: '2026-12-25T00:00:00.000Z',
+        },
+        '达成，事后被标为没达成',
+        'achieved, later marked as not achieved',
+      ],
+      [
+        { outcome: 'achieved', outcomeBasis: 'requester', polarity: 'negative', refutedAt: null },
         '达成，但覆盖了没通过的检查',
         'achieved over checks that did not pass',
       ],
       [
-        { outcome: 'not_achieved', outcomeBasis: 'verified_by_check', polarity: 'negative' },
+        {
+          outcome: 'not_achieved',
+          outcomeBasis: 'verified_by_check',
+          polarity: 'negative',
+          refutedAt: null,
+        },
         '未达成',
         'not achieved',
       ],
       [
-        { outcome: 'achieved', outcomeBasis: 'requester', polarity: 'unverified' },
+        { outcome: 'achieved', outcomeBasis: 'requester', polarity: 'unverified', refutedAt: null },
         '达成，只有请求人确认',
         'achieved on the requester’s word',
       ],
       [
-        { outcome: 'achieved', outcomeBasis: 'reviewer_assessed', polarity: 'unverified' },
+        {
+          outcome: 'achieved',
+          outcomeBasis: 'reviewer_assessed',
+          polarity: 'unverified',
+          refutedAt: null,
+        },
         '达成，依据独立评审',
         'achieved on a review',
       ],
