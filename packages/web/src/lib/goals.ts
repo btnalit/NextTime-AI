@@ -892,6 +892,7 @@ const BINDING_UNAVAILABLE: Readonly<
   source_skipped: ['那一步被跳过了，没有输出', 'that step was skipped and has no output'],
   no_output: ['那一步没有交回输出', 'that step handed back no output'],
   nothing_selected: ['输出里没有这一项', 'its output has nothing there'],
+  value_too_long: ['取到的内容太长', 'what is there is too long to hand on'],
   credential_redacted: [
     '里面有疑似密钥的内容，交回时已经遮住',
     'it holds a suspected credential, masked when that step reported it',

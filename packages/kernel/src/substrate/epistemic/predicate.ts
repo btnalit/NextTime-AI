@@ -70,7 +70,8 @@ import jmespath from 'jmespath';
  * The lint runs in the kernel's event loop, so its probing is bounded: at most
  * {@link MAX_PROBED_PLACES} places, at most {@link MAX_PROBE_WORK} of work per predicate and
  * {@link PREDICATE_LINT_PLAN_WORK} per plan, past which a predicate is refused rather than
- * half-checked; and a probe at a place re-judges only the leaves that read under its root field
+ * half-checked; a path that repeats what it reads without end is refused before it is evaluated
+ * at all ({@link MAX_PATH_WORK}); and a probe at a place re-judges only the leaves that read under its root field
  * ({@link placeProber}).
  */
 
@@ -149,6 +150,13 @@ export const PREDICATE_FIELD_PROBE_VALUES: readonly unknown[] = Object.freeze([
  *  share {@link PredicateLintBudget}. */
 const MAX_PROBED_PLACES = 64;
 const MAX_PROBE_WORK = 262_144;
+
+/** How many times over a path may go through what it reads, or repeat it in what it makes
+ *  ({@link workOf}). A plan's author writes the path and the kernel evaluates it in its event loop:
+ *  within this, the longest output a Worker reports takes tens of milliseconds. */
+const MAX_PATH_WORK = 256;
+const TOO_MUCH_WORK =
+  'repeats too much of what it reads — take fewer fields, and join with a written separator';
 
 /** Probing a whole plan's predicates may take (`application/goal/plan.ts` passes one per plan):
  *  a plan carries up to 400 of them, so each one's bound alone would not bound the plan. */
@@ -268,6 +276,58 @@ function isPathNode(value: unknown): value is PathNode {
 
 function childNodes(node: PathNode): readonly PathNode[] {
   return (node.children ?? []).filter(isPathNode);
+}
+
+/** The share of {@link workOf} of text the path itself writes into what it makes: a list may
+ *  repeat it as often as it has elements. */
+const writtenWork = (text: string): number => Math.floor(text.length / 8);
+
+/**
+ * An upper bound, from the path alone, on how many times over evaluating it goes through — or
+ * repeats in what it makes — the value it is given: one stage after another multiplies, parts side
+ * by side add. `[@, @]` is 2, and after itself 4.
+ */
+function workOf(node: PathNode): number {
+  const parts = childNodes(node).map(workOf);
+  const side = Math.max(
+    1,
+    parts.reduce((sum, part) => sum + part, 0),
+  );
+  switch (node.type) {
+    case 'Literal':
+      return 1 + writtenWork(JSON.stringify(node.value));
+    case 'KeyValuePair':
+      return writtenWork(node.name ?? '') + (isPathNode(node.value) ? workOf(node.value) : 1);
+    case 'Subexpression':
+    case 'IndexExpression':
+    case 'Pipe':
+    case 'Projection':
+    case 'ValueProjection':
+      return parts.reduce((product, part) => product * part, 1);
+    case 'FilterProjection': {
+      const [list = 1, each = 1, condition = 1] = parts;
+      return list * (each + condition);
+    }
+    case 'Function': {
+      const [first, second] = childNodes(node);
+      const each = childNodes(node).filter((child) => child.type === 'ExpressionReference');
+      // `map(&{a: @}, items)`: the expression is evaluated on each element of the other argument.
+      if (each.length > 0) {
+        const of = each.reduce((sum, expression) => sum + workOf(expression), 0);
+        return Math.max(1, side - of) * (1 + of);
+      }
+      // A text within a text is escaped again, which doubles it.
+      if (node.name === 'to_string') return 2 * side;
+      // One value from the data between, or looked for in, another: the sizes multiply.
+      if (node.name === 'join' && first?.type !== 'Literal') return Number.POSITIVE_INFINITY;
+      if (node.name === 'contains' && second?.type !== 'Literal') {
+        return parts.reduce((product, part) => product * part, MAX_PATH_WORK / 4);
+      }
+      return side;
+    }
+    default:
+      return side;
+  }
 }
 
 /**
@@ -689,6 +749,10 @@ export function lintPredicate(
       problems.push(`path "${leaf.path}" goes through ${reserved.join(', ')}`);
       continue;
     }
+    if (workOf(ast) > MAX_PATH_WORK) {
+      problems.push(`path "${leaf.path}" ${TOO_MUCH_WORK}`);
+      continue;
+    }
     for (const name of names) read.add(name);
     if (leaf.op !== 'exists' || !isFieldChain(ast)) onlyFieldExists = false;
     switch (rootRead(ast)) {
@@ -776,7 +840,8 @@ export function lintPredicate(
  * predicate's path, held to the lint's first rule only: it compiles, goes through no `__proto__` /
  * `constructor` / `prototype`, and reads something of the output (not literals only). Anchoring and
  * probes are rules for a proof; a binding proves nothing — it hands a value on, and the whole
- * output (`@`) is a fair thing to hand on. `[]` when there is no problem.
+ * output (`@`) is a fair thing to hand on. The work it takes is bounded as a predicate path's is
+ * ({@link MAX_PATH_WORK}). `[]` when there is no problem.
  */
 export function bindingPathProblems(path: string): readonly string[] {
   let ast: unknown;
@@ -791,6 +856,7 @@ export function bindingPathProblems(path: string): readonly string[] {
   const reserved = [...fieldNames(ast, new Set())].filter((name) => RESERVED_FIELDS.has(name));
   if (reserved.length > 0) return [`path "${path}" goes through ${reserved.join(', ')}`];
   if (rootRead(ast) === 'none') return [`path "${path}" reads nothing from the output`];
+  if (workOf(ast) > MAX_PATH_WORK) return [`path "${path}" ${TOO_MUCH_WORK}`];
   return [];
 }
 
@@ -919,9 +985,38 @@ export function bindingSchemaProblems(
   return [];
 }
 
+/** The nodes of a path that weigh a value rather than hand it on. */
+const WEIGHING_NODES: ReadonlySet<string> = new Set([
+  'FilterProjection',
+  'Comparator',
+  'NotExpression',
+  'AndExpression',
+  'OrExpression',
+  'Function',
+]);
+
+/** Whether a path weighs what it reads — a filter, a comparison, a function — so that what it
+ *  selects can say something of a value it does not hold. `path` compiles. */
+export function pathWeighsValues(path: string): boolean {
+  const weighs = (node: PathNode): boolean => {
+    if (node.type === 'KeyValuePair') return isPathNode(node.value) && weighs(node.value);
+    return WEIGHING_NODES.has(node.type) || childNodes(node).some(weighs);
+  };
+  const ast: unknown = compilePath(path);
+  return isPathNode(ast) && weighs(ast);
+}
+
+/** {@link workOf} of a path, for a caller that evaluates several (`application/goal/bindings.ts`).
+ *  `path` compiles. */
+export function pathWork(path: string): number {
+  const ast: unknown = compilePath(path);
+  return isPathNode(ast) ? workOf(ast) : 1;
+}
+
 /** What `path` selects of `data` — `found: false` when it selects nothing: JMESPath's `null` is
  *  "nothing there", so a `null` in the output reads as no value — or the error a path failing on
- *  this data raised (a function given the wrong type). */
+ *  this data raised (a function given the wrong type). A path that takes too much work
+ *  ({@link bindingPathProblems}) is not evaluated: a plan stored before that rule may hold one. */
 export function selectPath(
   data: unknown,
   path: string,
@@ -930,6 +1025,7 @@ export function selectPath(
   | { readonly found: false; readonly error: string | null } {
   let value: unknown;
   try {
+    if (pathWork(path) > MAX_PATH_WORK) return { found: false, error: `the path ${TOO_MUCH_WORK}` };
     value = jmespath.search(data as never, path);
   } catch (err) {
     return { found: false, error: err instanceof Error ? err.message : String(err) };

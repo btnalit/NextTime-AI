@@ -699,6 +699,7 @@ async function planRevisionView(
     const last = await readStepAttemptTask(client, workspaceId, step.id, step.attemptCount);
     if (last?.runConfig) previousAttempts.set(key, last.runConfig);
   }
+  const bindings = await planBindingHints(client, workspaceId, checked, kept);
   return {
     revision,
     plan: planAsRead(plan),
@@ -710,7 +711,7 @@ async function planRevisionView(
         ? await planContractHints(client, workspaceId, { ...plan, steps: checked })
         : []),
       // Legacy 1216: and what they take from an earlier step that has ended (`bindings.ts`).
-      ...(await planBindingHints(client, workspaceId, checked, kept)),
+      ...bindings.hints,
       ...(checked.length > 0
         ? await externalCallInTransaction(
             'B',
@@ -740,7 +741,8 @@ async function planRevisionView(
           )
         : []),
     ],
-    checkedStepKeys: checked.map((step) => step.key),
+    // Not one whose bindings this read left unjudged (`bindings.ts`): it would read as admitted.
+    checkedStepKeys: checked.map((step) => step.key).filter((key) => !bindings.notJudged.has(key)),
     source: await planSourceOf(client, workspaceId, revision),
   };
 }

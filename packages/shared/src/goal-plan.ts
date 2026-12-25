@@ -643,6 +643,7 @@ export const BINDING_UNAVAILABLE_REASON_VALUES = [
   'source_skipped',
   'no_output',
   'nothing_selected',
+  'value_too_long',
   'credential_redacted',
   'credential_suspected',
   'credential_field',

@@ -9,6 +9,8 @@ import {
   documentPathProblems,
   evaluatePredicate,
   lintPredicate,
+  pathWeighsValues,
+  pathWork,
   predicateRefusalProbes,
   selectPath,
 } from './predicate.js';
@@ -511,6 +513,71 @@ describe('binding paths (S11 GO5d-1)', () => {
     ]);
     expect(bindingPathProblems('a[')[0]).toMatch(/^path "a\[" is not a JMESPath expression/);
     expect(bindingPathProblems('$.hosts[0]')[0]).toMatch(/is not a JMESPath expression/);
+  });
+
+  it('a path that repeats a part again and again is refused, and not evaluated', () => {
+    for (const path of [
+      `@${' | [@, @]'.repeat(40)}`,
+      `name${" | join('', [@, @])".repeat(20)}`,
+      `items[*]${'.[@, @]'.repeat(20)}`,
+    ]) {
+      expect(bindingPathProblems(path), path).toEqual([
+        `path "${path}" repeats too much of what it reads — take fewer fields, and join with a written separator`,
+      ]);
+      expect(selectPath({ name: 'web', items: [1] }, path), path).toEqual({
+        found: false,
+        error: expect.stringContaining('repeats too much of what it reads'),
+      });
+    }
+    const wide = `items[*].{${Array.from({ length: 30 }, (_, i) => `f${i}: f${i}`).join(', ')}}`;
+    expect(bindingPathProblems(wide)).toEqual([]);
+  });
+
+  it('refuses what grows without a place the lint sees: a constant, a nested text, one text by another', () => {
+    for (const path of [
+      `status == name${' | [@, @]'.repeat(12)}`,
+      `name${' | to_string([@])'.repeat(12)}`,
+      `items[*].['${'x'.repeat(300)}']${' | [@, @]'.repeat(4)}`,
+      'join(name, items)',
+      `[${Array(5).fill('contains(name, note)').join(', ')}]`,
+    ]) {
+      const [refused] = bindingPathProblems(path);
+      expect(refused, path).toContain('repeats too much of what it reads');
+      // A predicate's path is held to the same rule.
+      expect(lintPredicate({ path, op: 'eq', value: 'x' }), path).toEqual([refused]);
+    }
+    for (const path of [
+      "users[?state=='up' && role=='admin'].{name: name, role: role, tags: join(', ', tags)} | [0]",
+      'items[*].{id: id, hosts: hosts[*].{name: name, address: address, zone: zone}}',
+      'to_string({hosts: hosts, count: length(hosts)})',
+      'contains(names, name)',
+    ]) {
+      expect(bindingPathProblems(path), path).toEqual([]);
+    }
+  });
+
+  it('pathWork: stages multiply, parts side by side add', () => {
+    for (const [path, work] of [
+      ['a.b[0].c', 1],
+      ['a[*].b', 1],
+      ['[a, b, c]', 3],
+      ['[a, b] | [@, @, @]', 6],
+      ['a[?b == c].[d, e, f]', 5],
+      ['map(&[@, @], a)', 3],
+      ['to_string([a, b])', 4],
+      ['length(a)', 1],
+    ] as const) {
+      expect(pathWork(path), path).toBe(work);
+    }
+  });
+
+  it('pathWeighsValues: a filter, a comparison or a function weighs; a plain selection does not', () => {
+    for (const path of ['a.b[0]', 'a[*].b', '*.host', '[a, b] | [0]', '{x: a}', 'a[]', '@']) {
+      expect(pathWeighsValues(path), path).toBe(false);
+    }
+    for (const path of ['a[?b]', "a == 'x'", '!a', 'a && b', 'a || b', 'length(a)', '{x: a > b}']) {
+      expect(pathWeighsValues(path), path).toBe(true);
+    }
   });
 
   it('bindingSchemaProblems follows a plain path only as far as the schema says', () => {

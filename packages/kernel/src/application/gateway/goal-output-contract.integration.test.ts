@@ -692,6 +692,32 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await bindingHints(goalRunId, requester)).toEqual({ hints: [], checked: ['apply'] });
     });
 
+    it('legacy 1216: a read of a paused goal judges so many bindings; a step it left does not read as checked', async () => {
+      const requester = await newPrincipal('member');
+      const steps = Array.from({ length: 20 }, (_, i) => `s${i}`);
+      const goalRunId = await startGoal(requester, [
+        { key: 'scan', outputSchema: OPEN_SCHEMA },
+        ...steps.map((key) => ({
+          key,
+          dependsOn: ['scan'],
+          bindings: [
+            { to: 'hosts', from: 'scan', path: 'hosts' },
+            { to: 'zone', from: 'scan', path: 'zone' },
+          ],
+        })),
+      ]);
+      await report((await latest(goalRunId, 'scan')).id, {
+        summary: 'scanned',
+        output: { hosts: Array.from({ length: 2_000 }, (_, i) => `host-${i}`) },
+      });
+      await advanceOnce(goalRunId, requester);
+      expect((await goalRow(goalRunId))?.pause_reason).toBe('needs_decision');
+      const { hints, checked } = await bindingHints(goalRunId, requester);
+      expect(checked.length).toBeGreaterThan(5);
+      expect(checked.length).toBeLessThan(steps.length);
+      expect(hints.map((hint) => hint.stepKey)).toEqual(checked);
+    });
+
     it('bindings, legacy 192: a value the output holds under a secret-named field is not bound under an ordinary one, however the path reaches it; what is no secret value there is', async () => {
       const requester = await newPrincipal('member');
       const plan = (bindings: readonly Record<string, unknown>[]) => [
