@@ -110,7 +110,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     // (`journeys/03-approve-action.spec.ts` no longer depends on "most recently created Chat" at
     // all — it reads ApprovalQueuePage's own 历史 History tab instead, see that file's own doc
     // comment for why — but `approvals.spec.ts` still does, so the archiving stays.)
-    await clickNav(page, '对话');
+    await page.getByRole('button', { name: '返回对话列表' }).click();
     const row = page.getByTestId('chat-row').filter({ hasText: CHAT_FIXTURE_PROMPT.slice(0, 20) });
     await expect(row).toBeVisible({ timeout: 15_000 });
     await row.getByTestId('chat-row-archive').click();
