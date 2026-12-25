@@ -97,7 +97,8 @@
           "covered": [
             { "file": "deploy/accept-s2/journeys/patrol.txt" },
             { "file": "deploy/accept-s2/journeys/images.txt" },
-            { "file": "deploy/accept-s2/journeys/logs.txt" }
+            { "file": "deploy/accept-s2/journeys/logs.txt" },
+            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_journey_run" }
           ]
         },
         "host": { "manual": "RS1 首批：维护者发提示词，人工抽查" }
@@ -115,7 +116,10 @@
         },
         "staging": { "covered": [{ "file": "scripts/lib/accept-s2-triggers.sh", "has": "trigger_scenario_step" }] },
         "real": {
-          "covered": [{ "file": "deploy/accept-s2/journeys/watch.txt" }]
+          "covered": [
+            { "file": "deploy/accept-s2/journeys/watch.txt" },
+            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_watch_run" }
+          ]
         },
         "host": { "gaps": [{ "what": "主机上还没用过", "accepted": "第二轮开定时监控这条旅程时再上主机（计划 2026-12-23 第 6.4 节）" }] }
       }
