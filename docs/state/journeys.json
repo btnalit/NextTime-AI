@@ -74,10 +74,8 @@
         "real": {
           "covered": [
             { "file": "scripts/accept_s2.sh", "has": "real_goal_run" },
-            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_journey_run" }
-          ],
-          "gaps": [
-            { "what": "评审校准：报告故意漏一项，评审必须判不过或给不出结论。第二轮（staging 51799281695）扣了分，但 42/52 仍过 80% 的线；过线改成 90%，还没重跑", "task": "chain-real", "gate": true }
+            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_journey_run" },
+            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_calibration_run" }
           ]
         },
         "host": { "manual": "RS1：维护者提真实目标，人工抽查报告" }
@@ -136,7 +134,7 @@
             { "file": "packages/web/e2e/journeys/10-admin-agent-pack.spec.ts" },
             { "file": "packages/web/e2e/journeys/14-pack-lifecycle.spec.ts" }
           ],
-          "gaps": [{ "what": "收到它做不了的请求时，它自己怎么回（页面指路已由旅程 09 断言，遗留 1184）", "task": "chain-real" }]
+          "gaps": [{ "what": "收到它做不了的请求时，它自己怎么回（页面指路已由旅程 09 断言，遗留 1184）", "accepted": "假模型答不出它会怎么回，由真实模型那一层的 admin_goal 看着；第三轮（staging 51858949082）说明做不了并指到入口智能体", "by": "协调线程 2026-12-25" }]
         },
         "staging": {
           "covered": [
