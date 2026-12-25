@@ -1099,8 +1099,8 @@ const PLAN_HINT: Readonly<
     ];
     const [sourcesZh, sourcesEn] = namesIn(sources);
     return [
-      `步骤「${step}」的输入取不到${zh.join('、')}${rest > 0 ? `，另有 ${rest} 项` : ''}：${credential ? '平台不把疑似密钥的内容交给下一步，' : ''}${consequence[0]}只按「继续」还会停在同一处。可以结束这个目标，在对话里让助手重新提一个${credential ? `，说明步骤${sourcesZh}交回的结果里不要带密钥` : ''}；也可以在「修订计划…」里移除这一步，换一个不取${unavailableBindings.length > 1 ? '这些内容' : '这项内容'}的新步骤。`,
-      `Step “${step}” cannot take into its input ${en.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}${credential ? '; the platform hands no suspected credential on' : ''} — ${consequence[1]} Resuming alone pauses it there again. End this goal and ask the assistant in a chat for a new one${credential ? `, with no credential in what step ${sourcesEn} hands back` : ''}; or remove the step under “Revise plan…” and add one that does not take ${unavailableBindings.length > 1 ? 'these values' : 'this value'}.`,
+      `步骤「${step}」的输入取不到${zh.join('、')}${rest > 0 ? `，另有 ${rest} 项` : ''}：${credential ? '平台不把疑似密钥的内容交给下一步，' : ''}${consequence[0]}只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让助手重新提一个${credential ? `，说明步骤${sourcesZh}交回的结果里不要带密钥` : ''}；也可以在「修订计划…」里移除这一步，换一个不取${unavailableBindings.length > 1 ? '这些内容' : '这项内容'}的新步骤。`,
+      `Step “${step}” cannot take into its input ${en.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}${credential ? '; the platform hands no suspected credential on' : ''} — ${consequence[1]} Resuming alone pauses it there again, and so does changing the step’s own input. End this goal and ask the assistant in a chat for a new one${credential ? `, with no credential in what step ${sourcesEn} hands back` : ''}; or remove the step under “Revise plan…” and add one that does not take ${unavailableBindings.length > 1 ? 'these values' : 'this value'}.`,
     ];
   },
 };
@@ -2499,7 +2499,7 @@ function pausedNote(
         goal.acceptance?.rounds
           .at(-1)
           ?.checks.some((check) => check.status === 'failed' || check.status === 'unavailable') &&
-        !goal.steps?.some((step) => step.status === 'failed')
+        !aStepFailed(goal)
       ) {
         return {
           tone: 'warn',
@@ -2511,7 +2511,7 @@ function pausedNote(
       }
       // S11 GO8a: a step that would not start as the plan has it — what its WorkerSpec names cannot
       // be used, or the requester's agent settings exclude its Worker — while no step failed.
-      if (!goal.steps?.some((step) => step.status === 'failed')) {
+      if (!aStepFailed(goal)) {
         const admission = admissionPauseText(
           goal,
           pauseHints(goal, ADMISSION_PAUSE_HINTS),
@@ -2533,22 +2533,15 @@ function pausedNote(
         }
       }
       // GO19: the run stopped at a step this version does not run.
-      const unsupported = !goal.steps?.some((step) => step.status === 'failed')
-        ? unsupportedStepPauseText(goal, t)
-        : null;
+      const unsupported = !aStepFailed(goal) ? unsupportedStepPauseText(goal, t) : null;
       if (unsupported) return { tone: 'warn', text: unsupported };
       // S11 GO14: a step the advancer tried to start reads earlier steps' files it cannot be
       // handed — say which, rather than the general sentence below, which marks nothing.
-      const files = !goal.steps?.some((step) => step.status === 'failed')
-        ? stepFilesPauseText(goal, t)
-        : null;
+      const files = !aStepFailed(goal) ? stepFilesPauseText(goal, t) : null;
       if (files) return { tone: 'warn', text: files };
       // Legacy 579: no step of the plan in force failed — e.g. a revision replaced the one that
       // did — so the general sentence below would point at steps marked below, and none is.
-      if (
-        goal.steps !== undefined &&
-        !goal.steps.some((step) => step.status === 'failed' && !step.supersededInRevision)
-      ) {
+      if (goal.steps !== undefined && !aStepFailed(goal)) {
         const revision = goal.planRevision?.revision ?? goal.currentRevision;
         return {
           tone: 'warn',
@@ -2618,7 +2611,7 @@ export function bindingPauseStep(
   goal: Partial<Pick<GoalDetailWire, 'status' | 'pauseReason' | 'steps' | 'planRevision'>>,
 ): string | null {
   if (goal.status !== 'paused' || goal.pauseReason !== 'needs_decision') return null;
-  if (goal.steps?.some((step) => step.status === 'failed')) return null;
+  if (aStepFailed(goal)) return null;
   return stepKeysOf(pauseHints(goal, new Set(['step_binding_unavailable'])))[0] ?? null;
 }
 
@@ -2693,12 +2686,15 @@ export function stepHeldLabel(
   const run = (goal.steps ?? []).find(
     (step) => step.stepKey === stepKey && step.supersededInRevision === null,
   );
-  if (run?.status !== 'ready') return null;
+  if (run === undefined) return null;
   // UX P2 on #1486: the evaluation seal pausing the requester's agents holds back every start.
   const held =
-    (goal.pauseReason === 'needs_decision' && goal.requesterAgentsPaused === true) ||
+    (run.status === 'ready' &&
+      goal.pauseReason === 'needs_decision' &&
+      goal.requesterAgentsPaused === true) ||
     (goal.planRevision?.hints ?? []).some(
-      (hint) => hint.stepKey === stepKey && isStepAuthorityHint(hint),
+      (hint) =>
+        hint.stepKey === stepKey && isStepAuthorityHint(hint) && holdsBackNow(goal, hint, stepKey),
     );
   if (!held) return null;
   return run.attemptCount > 0
@@ -2750,7 +2746,7 @@ export function stepFilesPauseStep(
   goal: Partial<Pick<GoalDetailWire, 'status' | 'pauseReason' | 'steps' | 'planRevision'>>,
 ): string | null {
   if (goal.status !== 'paused' || goal.pauseReason !== 'needs_decision') return null;
-  if (goal.steps?.some((step) => step.status === 'failed')) return null;
+  if (aStepFailed(goal)) return null;
   return stepFilesReaderEntry(goal)?.key ?? null;
 }
 
@@ -2811,20 +2807,51 @@ function stepFilesPauseText(
   return null;
 }
 
+/** Whether a step of the plan in force failed — not one a revision replaced since, which keeps its
+ *  status and has nothing left to decide (legacy 579). */
+function aStepFailed(goal: Partial<Pick<GoalDetailWire, 'steps'>>): boolean {
+  return (goal.steps ?? []).some((step) => step.status === 'failed' && !step.supersededInRevision);
+}
+
 /** The hints of `codes` that say why the run paused: of the steps the advancer tried to start —
  *  `ready`, in the revision in force — or about the requester as a whole. A step still pending
- *  waits for others first: its hint is in the steps card, not the reason for this pause. */
+ *  waits for others first: its hint is in the steps card, not the reason for this pause — but for a
+ *  value it cannot take, once nothing is left to wait for ({@link waitsForNothing}). */
 function pauseHints(
   goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
   codes: ReadonlySet<PlanHint['code']>,
 ): readonly PlanHint[] {
-  const ready = new Set(
-    (goal.steps ?? [])
-      .filter((step) => step.status === 'ready' && step.supersededInRevision === null)
-      .map((step) => step.stepKey),
-  );
   return (goal.planRevision?.hints ?? []).filter(
-    (hint) => codes.has(hint.code) && (hint.stepKey === undefined ? true : ready.has(hint.stepKey)),
+    (hint) =>
+      codes.has(hint.code) &&
+      (hint.stepKey === undefined || holdsBackNow(goal, hint, hint.stepKey)),
+  );
+}
+
+/** Whether `hint` is what holds its step back now: the advancer tried to start the step (`ready`).
+ *  For a value it cannot take also while it is still `pending` with every step before it done —
+ *  succeeded or skipped, what lets the advancer move it on. A revision's new step is read like that
+ *  right after it, and the page does not read the goal again when the step moves (UX on #1962). */
+function holdsBackNow(
+  goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
+  hint: PlanHint,
+  stepKey: string,
+): boolean {
+  const live = new Map(
+    (goal.steps ?? [])
+      .filter((step) => step.supersededInRevision === null)
+      .map((step) => [step.stepKey, step.status] as const),
+  );
+  const status = live.get(stepKey);
+  if (status === 'ready') return true;
+  if (status !== 'pending' || hint.code !== 'step_binding_unavailable') return false;
+  const entry = goal.planRevision?.plan.steps.find((step) => step.key === stepKey);
+  return (
+    entry !== undefined &&
+    (entry.dependsOn ?? []).every((key) => {
+      const before = live.get(key);
+      return before === 'succeeded' || before === 'skipped';
+    })
   );
 }
 

@@ -581,10 +581,10 @@ describe('lib/goals', () => {
       'A person must decide: step “report” did not start. It takes what step “collect” handed back, which holds a suspected credential, and the platform hands none on. Resuming alone pauses it here again; see the note under Steps for what you can do.',
     );
     expect(planHintText(redacted, zh, new Map(), 'revision')).toBe(
-      '步骤「report」的输入取不到步骤「collect」输出的「items」（里面有疑似密钥的内容，交回时已经遮住）：平台不把疑似密钥的内容交给下一步，这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处。可以结束这个目标，在对话里让助手重新提一个，说明步骤「collect」交回的结果里不要带密钥；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
+      '步骤「report」的输入取不到步骤「collect」输出的「items」（里面有疑似密钥的内容，交回时已经遮住）：平台不把疑似密钥的内容交给下一步，这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让助手重新提一个，说明步骤「collect」交回的结果里不要带密钥；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
     );
     expect(planHintText(redacted, en, new Map(), 'revision')).toBe(
-      'Step “report” cannot take into its input “items” of step “collect”’s output (it holds a suspected credential, masked when that step reported it); the platform hands no suspected credential on — the step would not start, and the goal would pause there for a person. Resuming alone pauses it there again. End this goal and ask the assistant in a chat for a new one, with no credential in what step “collect” hands back; or remove the step under “Revise plan…” and add one that does not take this value.',
+      'Step “report” cannot take into its input “items” of step “collect”’s output (it holds a suspected credential, masked when that step reported it); the platform hands no suspected credential on — the step would not start, and the goal would pause there for a person. Resuming alone pauses it there again, and so does changing the step’s own input. End this goal and ask the assistant in a chat for a new one, with no credential in what step “collect” hands back; or remove the step under “Revise plan…” and add one that does not take this value.',
     );
     expect(stepHintChipLabel(redacted, zh)).toBe('输入里有疑似密钥');
     expect(isStepAuthorityHint(redacted)).toBe(true);
@@ -597,7 +597,7 @@ describe('lib/goals', () => {
       '需要人决定：步骤「report」没有开始。它要取步骤「collect」交回的结果，但要的内容取不到。只按「继续」还会停在这里；可以怎么做，见下面「步骤」里的说明。',
     );
     expect(planHintText(missing, zh, new Map(), 'revision')).toBe(
-      '步骤「report」的输入取不到步骤「collect」输出的「items」（输出里没有这一项）：这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处。可以结束这个目标，在对话里让助手重新提一个；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
+      '步骤「report」的输入取不到步骤「collect」输出的「items」（输出里没有这一项）：这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让助手重新提一个；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
     );
     expect(stepHintChipLabel(missing, zh)).toBe('取不到输入');
 
@@ -619,8 +619,48 @@ describe('lib/goals', () => {
     expect(many).toContain('说明步骤「scan」、「collect」交回的结果里不要带密钥');
     expect(many).toContain('换一个不取这些内容的新步骤');
 
+    // UX on #1962: right after a revision the step it put in is still `pending`, and the page does
+    // not read the goal again when it turns `ready` — with its earlier steps done it is the one.
+    const revised = (source: StepRunWire['status']) => {
+      const detail = paused(redacted, { status: 'pending' });
+      const plan = {
+        steps: [
+          { key: 'collect', worker: { definitionId: 'w', version: 1 }, input: {} },
+          { key: 'report', worker: { definitionId: 'w', version: 1 }, dependsOn: ['collect'] },
+        ],
+      };
+      return {
+        ...detail,
+        steps: detail.steps.map((step) =>
+          step.stepKey === 'collect' ? { ...step, status: source } : step,
+        ),
+        planRevision: { ...detail.planRevision, revision: 2, plan },
+      };
+    };
+    expect(goalStateNote(revised('succeeded'), undefined, budget, zh)?.text).toContain(
+      '步骤「report」没有开始。它要取步骤「collect」交回的结果',
+    );
+    expect(bindingPauseStep(revised('succeeded'))).toBe('report');
+    expect(bindingPauseStep(revised('skipped'))).toBe('report');
+    expect(stepHeldLabel(revised('succeeded'), 'report', zh)).toBe('没有开始（被拦下）');
+
+    // The step the revision replaced had failed: nothing is left to decide about that one.
+    const replaced = revised('succeeded');
+    const replacing = {
+      ...replaced,
+      steps: [
+        ...replaced.steps,
+        stepRun({ id: 'sr-old', stepKey: 'report', status: 'failed', supersededInRevision: 2 }),
+      ],
+    };
+    expect(bindingPauseStep(replacing)).toBe('report');
+    expect(goalStateNote(replacing, undefined, budget, zh)?.text).toContain(
+      '步骤「report」没有开始',
+    );
+
     // A step not up yet, or a run paused for a failed step, is not what this pause is about.
-    expect(bindingPauseStep(paused(redacted, { status: 'pending' }))).toBeNull();
+    expect(bindingPauseStep(revised('running'))).toBeNull();
+    expect(stepHeldLabel(revised('running'), 'report', zh)).toBeNull();
     const failed = paused(redacted);
     expect(
       bindingPauseStep({

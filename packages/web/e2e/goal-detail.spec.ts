@@ -811,6 +811,7 @@ test.describe('GO19: a goal with steps this version does not run (stand-in reads
 
 // Legacy 1216: the step a run paused at takes a value of an earlier step's output that holds a
 // suspected credential.
+const LONG_PATH = 'config.certificate_rotation.previous_fingerprint_sha256';
 const PLAN_BOUND = {
   steps: [
     PLAN_V1.steps[0],
@@ -819,6 +820,7 @@ const PLAN_BOUND = {
       bindings: [
         { to: 'hosts', from: 'fetch', path: 'hosts' },
         { to: 'notes', from: 'fetch', path: 'config.notes' },
+        { to: 'previous', from: 'fetch', path: LONG_PATH },
       ],
     },
   ],
@@ -853,6 +855,12 @@ test.describe('Legacy 1216: a goal paused at a step whose input holds a suspecte
                       to: 'notes',
                       from: 'fetch',
                       path: 'config.notes',
+                    },
+                    {
+                      reason: 'credential_redacted',
+                      to: 'previous',
+                      from: 'fetch',
+                      path: LONG_PATH,
                     },
                   ],
                 },
@@ -889,6 +897,12 @@ test.describe('Legacy 1216: a goal paused at a step whose input holds a suspecte
         '取不到步骤「fetch」输出的「config.notes」',
       );
       await expect(page.getByTestId('goal-step').nth(1)).toContainText('输入里有疑似密钥');
+      // UX on #1962: the note stands apart from the first step, and a long path wraps.
+      const [note, first] = await Promise.all([
+        page.getByTestId('goal-step-hint').boundingBox(),
+        page.getByTestId('goal-step').first().boundingBox(),
+      ]);
+      expect((first?.y ?? 0) - ((note?.y ?? 0) + (note?.height ?? 0))).toBeGreaterThanOrEqual(8);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );

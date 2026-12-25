@@ -318,8 +318,8 @@ export function GoalPlanEditor({
         }),
         (result) =>
           t(
-            `计划已改为第 ${result.revision} 版。目标仍然暂停：要接着执行，按「继续」。`,
-            `The plan is now v${result.revision}. The goal is still paused: resume it to go on.`,
+            `计划已改为第 ${result.revision} 版。目标仍然暂停，接下来怎么做见上面的说明。`,
+            `The plan is now v${result.revision}. The goal is still paused; the note above says what to do next.`,
           ),
         // S11 GO5c: a step still to start that the requester's authority would not start pauses
         // the run when it gets there. This result says so for every such step; a read of a run
