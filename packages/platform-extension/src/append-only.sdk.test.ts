@@ -496,6 +496,25 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
       },
     );
 
+    // `compaction-fit.ts` picks what is kept before the state is taken out, and cuts after it.
+    it('what the person may read became less, and a compaction too long for the model: no state from before in it', async () => {
+      const replies = ['0', '1', '2'].map((said) => ({ text: said }));
+      await open([...replies, { text: '3', inputTokens: NEARLY_FULL }, { text: '4' }]);
+      session?.setAutoCompactionEnabled(false);
+      for (let index = 0; index < 4; index += 1) {
+        state = { ...facts(40 + index), visibilityKey: 'key-1' };
+        await ask(`question ${index} ${'word '.repeat(100_000)}`);
+      }
+      state = { tasks: [{ taskId: 't-1', status: 'running' }], visibilityKey: 'key-2' };
+      await restart();
+      expect(await ask('last')).toBe('4');
+      const [summary] = summaries().map(text);
+      expect(summary).toContain('question 3');
+      expect(summary).toMatch(/\d+ characters left out/);
+      expect(summary).not.toMatch(/fact-\d|entry context|reasoning [1-4]\b/);
+      expect(last()).not.toMatch(/fact-\d|reasoning [1-4]\b/);
+    });
+
     it('a kernel that gives no key: every new process is taken for a change', async () => {
       state = facts(40);
       await open([{ text: '1' }, { text: '2' }, { text: '3' }]);

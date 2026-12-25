@@ -131,7 +131,7 @@
 
 | 页面 | 功能 spec | 旅程 | 没有被 e2e 走到的写操作 |
 | --- | --- | --- | --- |
-| 对话 | `chat`、`chat-goal`、`chat-agent-reconnecting`、`chat-model-refused`、`chat-turn-not-started` | ①、④ | `stop_agent`、`mark_turn_outcome` |
+| 对话 | `chat`、`chat-reply`（一轮回复从思考到答完、停下的几种样子、消息上的复制、引用、再问一次、各宽度不溢出，替身数据）、`chat-goal`、`chat-agent-reconnecting`、`chat-model-refused`、`chat-turn-not-started` | ①、④ | `stop_agent`、`mark_turn_outcome` |
 | 审批中心 | `approvals`、`approval-failure-reason` | ③ | 无 |
 | 目标 | `goals`、`goal-detail` | ⑪、⑯ | 见 2.1 |
 | 任务与定时 | `tasks` | ① | `cancel_task` |

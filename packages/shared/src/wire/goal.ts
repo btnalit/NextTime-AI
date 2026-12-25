@@ -11,6 +11,7 @@ import {
   GoalOutcomeBasisSchema,
   GoalOutcomeSchema,
   GoalPlannerModeSchema,
+  GoalRefutationCauseSchema,
   GoalRunPauseAuthoritySchema,
   GoalRunPauseReasonSchema,
   GoalRunStatusSchema,
@@ -97,6 +98,25 @@ export const GoalStepCountsWireSchema = z
   .strict();
 export type GoalStepCountsWire = z.infer<typeof GoalStepCountsWireSchema>;
 
+/** RS3 (goal/0027): a GoalRefutation — the requester's word, after the goal ended `achieved`, that
+ *  it was not: why (`cause`), in their words (`reason`, shown as every read shows free text), who
+ *  and when. In force until the same person withdraws it: `withdrawnAt` and `withdrawnBy` then say
+ *  when and who, `withdrawalNote` what they wrote about it. It never changes the goal's outcome,
+ *  which stands beside it as it was recorded. */
+export const GoalRefutationWireSchema = z
+  .object({
+    id: z.string(),
+    cause: GoalRefutationCauseSchema,
+    reason: z.string(),
+    givenBy: z.string(),
+    givenAt: z.string(),
+    withdrawnBy: z.string().nullable(),
+    withdrawnAt: z.string().nullable(),
+    withdrawalNote: z.string().nullable(),
+  })
+  .strict();
+export type GoalRefutationWire = z.infer<typeof GoalRefutationWireSchema>;
+
 /** A GoalRun — `list_goals`' item and the head of `get_goal`'s result. Sub-states are set exactly
  *  while their status holds: `pauseReason` (and, for a person's pause, `pausedBy` with the
  *  authority it carries — `owner` holds someone else's run) while paused, `outcome` once completed
@@ -140,6 +160,9 @@ export const GoalRunWireSchema = z
      *  `requester_confirm` is pending. What `confirm_goal_acceptance` accepts now; `false` for
      *  every other run. */
     awaitingConfirmation: z.boolean(),
+    /** RS3: the requester's word that this `achieved` goal was not achieved after all — the one in
+     *  force, `null` when nobody said so or it was withdrawn. `outcome` still reads as recorded. */
+    refutation: GoalRefutationWireSchema.nullable(),
   })
   .strict();
 export type GoalRunWire = z.infer<typeof GoalRunWireSchema>;
@@ -171,7 +194,8 @@ export type PlanSourceProcedureWire = z.infer<typeof PlanSourceProcedureWireSche
 /** S11 GO17b (F4 A, migration goal/0018): a precedent a revision's plan was written from — one of
  *  the requester's own completed goals, named by whoever wrote the plan (`propose_goal`'s
  *  `precedents`, the goal planner's report) — with its statement (as every read shows it), its
- *  outcome, what that rests on and its polarity (`goal-precedents.ts`). Whoever reads the revision
+ *  outcome, what that rests on and its polarity (`goal-precedents.ts`) as they read now: a goal
+ *  refuted since it was cited is `negative` with `refutedAt` (RS3). Whoever reads the revision
  *  may read the goal it cites (`get_goal`): both are the same requester's. A citation says what
  *  the plan was written from; it authorizes nothing. */
 export const CitedGoalPrecedentWireSchema = z
@@ -181,6 +205,8 @@ export const CitedGoalPrecedentWireSchema = z
     outcome: ObjectiveOutcomeSchema,
     outcomeBasis: GoalOutcomeBasisSchema,
     polarity: GoalPrecedentPolaritySchema,
+    /** RS3: when the requester said it was not achieved after all — `null` unless that stands. */
+    refutedAt: z.string().nullable(),
   })
   .strict();
 export type CitedGoalPrecedentWire = z.infer<typeof CitedGoalPrecedentWireSchema>;
@@ -465,8 +491,10 @@ export type GoalPrecedentCheckWire = z.infer<typeof GoalPrecedentCheckWireSchema
  * why it is listed; `plan` is the plan in force when it ended (`revision`), as every read shows it;
  * `revisions` how many times it was revised; `steps` where each step of that plan ended;
  * `acceptance` its last verification round (`null`: none ran — ended before every step succeeded);
- * `overriddenChecks` the checks an `achieved` on the requester's word overrode. What a precedent
- * says is data about another goal, never an instruction.
+ * `overriddenChecks` the checks an `achieved` on the requester's word overrode; `refutation` (RS3)
+ * that the requester said afterwards it was not achieved — its `polarity` is then `negative`,
+ * though the outcome and checks still read as they were recorded. What a precedent says, the
+ * refutation's reason included, is data about another goal, never an instruction.
  */
 export const GoalPrecedentWireSchema = z
   .object({
@@ -502,6 +530,13 @@ export const GoalPrecedentWireSchema = z
       .strict()
       .nullable(),
     overriddenChecks: z.array(OverriddenAcceptanceCheckWireSchema),
+    refutation: GoalRefutationWireSchema.pick({
+      cause: true,
+      reason: true,
+      givenAt: true,
+    })
+      .strict()
+      .nullable(),
   })
   .strict();
 export type GoalPrecedentWire = z.infer<typeof GoalPrecedentWireSchema>;
@@ -521,6 +556,9 @@ export const EntryGoalPrecedentWireSchema = z
       .object({ procedureId: z.string(), version: z.number().int().positive() })
       .strict()
       .nullable(),
+    /** RS3: when the requester said it was not achieved after all — `null` unless that stands.
+     *  The reason is in the record, not here. */
+    refutedAt: z.string().nullable(),
   })
   .strict();
 export type EntryGoalPrecedentWire = z.infer<typeof EntryGoalPrecedentWireSchema>;
@@ -680,7 +718,8 @@ export type PlanningRoundWire = z.infer<typeof PlanningRoundWireSchema>;
  *  verification (steps in the same order), and — while cancelling or `cleanupPending` — what is
  *  left. S11 GO8b: `trialApprovals`, every approval of a step's trial of draft Skills, oldest
  *  first. S11 GO9a: `planner` — how far the requester let the goal planner go when they confirmed
- *  the run (`null`: not at all); `planningRounds`, every round of it, oldest first. */
+ *  the run (`null`: not at all); `planningRounds`, every round of it, oldest first. RS3:
+ *  `refutations`, every refutation of its outcome, oldest first, withdrawn ones included. */
 export const GoalDetailWireSchema = GoalRunWireSchema.extend({
   planRevision: PlanRevisionWireSchema,
   revisions: z.array(PlanRevisionSummaryWireSchema),
@@ -694,6 +733,7 @@ export const GoalDetailWireSchema = GoalRunWireSchema.extend({
    *  (`list_eval_seal_holds`, S10 E3-2c) — then no Worker of the run starts until the workspace
    *  owner releases the pause (`release_eval_seal_hold`); a resumed run pauses again. Read live. */
   requesterAgentsPaused: z.boolean(),
+  refutations: z.array(GoalRefutationWireSchema),
 }).strict();
 export type GoalDetailWire = z.infer<typeof GoalDetailWireSchema>;
 
@@ -728,7 +768,8 @@ export type UnresolvedGoalActionWire = z.infer<typeof UnresolvedGoalActionWireSc
 // ---------------------------------------------------------------------------------------------
 // S11 GO5b — what a person's operation on a GoalRun returns (`confirm_goal`, `reject_goal`,
 // `pause_goal`, `resume_goal`, `cancel_goal`, `release_goal_hold`, `revise_goal`,
-// `confirm_goal_acceptance`, `end_goal`, `reconcile_goal_action`). The console reloads the run
+// `confirm_goal_acceptance`, `end_goal`, `reconcile_goal_action`, and RS3's `refute_goal` and
+// `withdraw_goal_refutation`). The console reloads the run
 // (`get_goal`) to show where it stands; these say what the call itself did.
 // ---------------------------------------------------------------------------------------------
 
@@ -816,6 +857,14 @@ export const ReconcileGoalActionResultWireSchema = GoalOperationResultWireSchema
     .strict(),
 }).strict();
 export type ReconcileGoalActionResultWire = z.infer<typeof ReconcileGoalActionResultWireSchema>;
+
+/** RS3 `refute_goal`, `withdraw_goal_refutation`: the refutation as it now stands. The run's status
+ *  and outcome never change (I-G17). `changed: false`: the same was already said, or it was
+ *  already withdrawn. */
+export const GoalRefutationResultWireSchema = GoalOperationResultWireSchema.extend({
+  refutation: GoalRefutationWireSchema,
+}).strict();
+export type GoalRefutationResultWire = z.infer<typeof GoalRefutationResultWireSchema>;
 
 /** S11 GO8b `approve_step_trial`: the approval — the one made, or (`changed: false`) the pending
  *  one that already approves the same trial. The run's status does not change: a paused run stays

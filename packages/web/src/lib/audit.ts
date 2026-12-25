@@ -218,6 +218,9 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'goal_run.verify',
   'goal_run.ask_confirmation',
   'goal_run.complete',
+  // RS3: the requester's word that an achieved goal was not, and taking it back (`refutations.ts`).
+  'goal_run.refute',
+  'goal_run.withdraw_refutation',
   'goal_run.report',
   'goal_run.fail',
   'goal_run.cancel',

@@ -9,17 +9,20 @@ export interface FollowPillProps {
 }
 
 /**
- * components/ui/FollowPill (S6-A0, §5.9 — the visible half of the W3 fix): the floating
- * "跟随最新输出 · N 条新消息" pill a chat shows while the reader has scrolled away from the live
- * end. Clicking re-follows the latest output. `count` 0 renders the bare "跟随最新输出" form —
- * the pill itself is the affordance, the number is the urgency.
+ * components/ui/FollowPill (S6-A0, §5.9 — the visible half of the W3 fix): the small floating
+ * 「回到最新」 a chat shows while the reader has scrolled away from the live end, with how many
+ * messages came since. Clicking goes there and follows the output again.
  */
 export function FollowPill({ count, onClick, testId }: FollowPillProps) {
   const t = useT();
+  const shown = count > 99 ? '99+' : String(count);
   const label =
     count > 0
-      ? `跟随最新输出 · ${count > 99 ? '99+' : count} 条新消息`
-      : t('跟随最新输出', 'Follow latest');
+      ? t(
+          `回到最新 · ${shown} 条新消息`,
+          `Back to latest · ${shown} new message${count === 1 ? '' : 's'}`,
+        )
+      : t('回到最新', 'Back to latest');
   return (
     <button
       type="button"
@@ -27,11 +30,6 @@ export function FollowPill({ count, onClick, testId }: FollowPillProps) {
       onClick={onClick}
       data-testid={testId}
       data-count={count}
-      aria-label={
-        count > 0
-          ? `Follow latest output — ${count} new message${count === 1 ? '' : 's'}`
-          : 'Follow latest output'
-      }
     >
       <Icon name="arrow-down" size="s" />
       <span className="follow-pill-label">{label}</span>

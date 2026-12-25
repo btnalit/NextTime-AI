@@ -20239,6 +20239,38 @@
                 ],
                 "type": "string"
               },
+              "refutation": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cause": {
+                        "enum": [
+                          "wrong_at_completion",
+                          "surfaced_later",
+                          "not_by_this_run"
+                        ],
+                        "type": "string"
+                      },
+                      "givenAt": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "cause",
+                      "reason",
+                      "givenAt"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "revision": {
                 "exclusiveMinimum": 0,
                 "type": "integer"
@@ -20320,7 +20352,8 @@
               "plan",
               "steps",
               "acceptance",
-              "overriddenChecks"
+              "overriddenChecks",
+              "refutation"
             ],
             "type": "object"
           },
@@ -27340,6 +27373,12 @@
                 ],
                 "type": "string"
               },
+              "refutedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "statement": {
                 "type": "string"
               }
@@ -27351,7 +27390,8 @@
               "outcomeBasis",
               "polarity",
               "endedAt",
-              "fromProcedure"
+              "fromProcedure",
+              "refutedAt"
             ],
             "type": "object"
           },
@@ -32778,6 +32818,12 @@
                     ],
                     "type": "string"
                   },
+                  "refutedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "statement": {
                     "type": "string"
                   }
@@ -32787,7 +32833,8 @@
                   "statement",
                   "outcome",
                   "outcomeBasis",
-                  "polarity"
+                  "polarity",
+                  "refutedAt"
                 ],
                 "type": "object"
               },
@@ -35376,6 +35423,124 @@
         "readOnly": {
           "type": "boolean"
         },
+        "refutation": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "cause": {
+                  "enum": [
+                    "wrong_at_completion",
+                    "surfaced_later",
+                    "not_by_this_run"
+                  ],
+                  "type": "string"
+                },
+                "givenAt": {
+                  "type": "string"
+                },
+                "givenBy": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "withdrawalNote": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "withdrawnAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "withdrawnBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "cause",
+                "reason",
+                "givenBy",
+                "givenAt",
+                "withdrawnBy",
+                "withdrawnAt",
+                "withdrawalNote"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refutations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "enum": [
+                  "wrong_at_completion",
+                  "surfaced_later",
+                  "not_by_this_run"
+                ],
+                "type": "string"
+              },
+              "givenAt": {
+                "type": "string"
+              },
+              "givenBy": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "withdrawalNote": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "withdrawnAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "withdrawnBy": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "cause",
+              "reason",
+              "givenBy",
+              "givenAt",
+              "withdrawnBy",
+              "withdrawnAt",
+              "withdrawalNote"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "requesterAgentsPaused": {
           "type": "boolean"
         },
@@ -35438,6 +35603,12 @@
                       ],
                       "type": "string"
                     },
+                    "refutedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "statement": {
                       "type": "string"
                     }
@@ -35447,7 +35618,8 @@
                     "statement",
                     "outcome",
                     "outcomeBasis",
-                    "polarity"
+                    "polarity",
+                    "refutedAt"
                   ],
                   "type": "object"
                 },
@@ -36178,6 +36350,7 @@
         "endedAt",
         "readOnly",
         "awaitingConfirmation",
+        "refutation",
         "planRevision",
         "revisions",
         "steps",
@@ -36186,7 +36359,8 @@
         "trialApprovals",
         "planner",
         "planningRounds",
-        "requesterAgentsPaused"
+        "requesterAgentsPaused",
+        "refutations"
       ],
       "type": "object"
     },
@@ -36282,6 +36456,12 @@
                 ],
                 "type": "string"
               },
+              "refutedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "statement": {
                 "type": "string"
               }
@@ -36291,7 +36471,8 @@
               "statement",
               "outcome",
               "outcomeBasis",
-              "polarity"
+              "polarity",
+              "refutedAt"
             ],
             "type": "object"
           },
@@ -54017,6 +54198,67 @@
               "readOnly": {
                 "type": "boolean"
               },
+              "refutation": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cause": {
+                        "enum": [
+                          "wrong_at_completion",
+                          "surfaced_later",
+                          "not_by_this_run"
+                        ],
+                        "type": "string"
+                      },
+                      "givenAt": {
+                        "type": "string"
+                      },
+                      "givenBy": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "withdrawalNote": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "withdrawnAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "withdrawnBy": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "cause",
+                      "reason",
+                      "givenBy",
+                      "givenAt",
+                      "withdrawnBy",
+                      "withdrawnAt",
+                      "withdrawalNote"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "statement": {
                 "type": "string"
               },
@@ -54156,7 +54398,8 @@
               "confirmedAt",
               "endedAt",
               "readOnly",
-              "awaitingConfirmation"
+              "awaitingConfirmation",
+              "refutation"
             ],
             "type": "object"
           },
@@ -82713,6 +82956,130 @@
     "sideEffects": true
   },
   {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "goal",
+    "minRole": "member",
+    "mode": "execute",
+    "name": "refute_goal",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "cause": {
+          "enum": [
+            "wrong_at_completion",
+            "surfaced_later",
+            "not_by_this_run"
+          ],
+          "type": "string"
+        },
+        "goalRunId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 2000,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "goalRunId",
+        "cause",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "goalRunId": {
+          "type": "string"
+        },
+        "refutation": {
+          "additionalProperties": false,
+          "properties": {
+            "cause": {
+              "enum": [
+                "wrong_at_completion",
+                "surfaced_later",
+                "not_by_this_run"
+              ],
+              "type": "string"
+            },
+            "givenAt": {
+              "type": "string"
+            },
+            "givenBy": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "withdrawalNote": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "withdrawnAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "withdrawnBy": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "cause",
+            "reason",
+            "givenBy",
+            "givenAt",
+            "withdrawnBy",
+            "withdrawnAt",
+            "withdrawalNote"
+          ],
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "running",
+            "paused",
+            "verifying",
+            "completed",
+            "cancelling",
+            "cancelled",
+            "failed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "goalRunId",
+        "status",
+        "changed",
+        "refutation"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
     "channel": "handle",
     "group": "ingest",
     "mode": "write",
@@ -103993,6 +104360,124 @@
         "expiresAt",
         "decidedAt",
         "rejectionReason"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "goal",
+    "minRole": "member",
+    "mode": "execute",
+    "name": "withdraw_goal_refutation",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "goalRunId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "note": {
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "refutationId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "goalRunId",
+        "refutationId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "goalRunId": {
+          "type": "string"
+        },
+        "refutation": {
+          "additionalProperties": false,
+          "properties": {
+            "cause": {
+              "enum": [
+                "wrong_at_completion",
+                "surfaced_later",
+                "not_by_this_run"
+              ],
+              "type": "string"
+            },
+            "givenAt": {
+              "type": "string"
+            },
+            "givenBy": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "withdrawalNote": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "withdrawnAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "withdrawnBy": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "cause",
+            "reason",
+            "givenBy",
+            "givenAt",
+            "withdrawnBy",
+            "withdrawnAt",
+            "withdrawalNote"
+          ],
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "running",
+            "paused",
+            "verifying",
+            "completed",
+            "cancelling",
+            "cancelled",
+            "failed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "goalRunId",
+        "status",
+        "changed",
+        "refutation"
       ],
       "type": "object"
     },

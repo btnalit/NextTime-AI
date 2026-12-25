@@ -1,5 +1,5 @@
 import type { ChatAgentKind } from '@nexttime/shared';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import {
   type ActionRequestRowLike,
@@ -8,6 +8,7 @@ import {
   isPendingCardMessage,
 } from '../../lib/action-card.js';
 import { messageRoleLabel } from '../../lib/chat-messages.js';
+import { isReplyFailure } from '../../lib/chat-thread.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { formatDateTime, formatTime } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
@@ -17,9 +18,12 @@ import type { ChatMessage } from '../../lib/ws-client.js';
 import { ActionRequestCard, type ActionRequestCardProps } from '../ActionRequestCard.js';
 import { SystemStatusLineView } from '../SystemStatusLineView.js';
 import { GoalProposalCard } from './GoalProposalCard.js';
+import { UserMessageActions } from './MessageActions.js';
 import { MessageBody } from './MessageBody.js';
 import { MessageReferences } from './MessageReferences.js';
+import { ReplyLead } from './ReplyLead.js';
 import { TriggerProposalCard } from './TriggerProposalCard.js';
+import { UserMessageText } from './UserMessageText.js';
 import { type ChatGoalRead, chatGoalLabel } from './useChatGoals.js';
 
 export interface ChatMessageRowProps {
@@ -50,6 +54,14 @@ export interface ChatMessageRowProps {
   readonly onOpenGoal: (goalRunId: string) => void;
   /** S11 AA4c-3: whose replies these are — an admin chat's come from the admin agent. */
   readonly agentKind?: ChatAgentKind;
+  /** Batch 13a — for the agent's reply, or the notice why there is none: the tool calls that came
+   *  before it, whether the block above is the same reply (no second lead), and whether its Turn
+   *  was stopped. */
+  readonly tools?: ReactNode;
+  readonly continued?: boolean;
+  readonly stopped?: boolean;
+  /** Batch 13b: puts a text into the message box; absent when nothing can be sent here. */
+  readonly onWrite?: (text: string) => void;
 }
 
 /**
@@ -82,6 +94,10 @@ export function ChatMessageRow({
   goals,
   onOpenGoal,
   agentKind,
+  tools,
+  continued = false,
+  stopped = false,
+  onWrite,
 }: ChatMessageRowProps) {
   const t = useT();
   if (isPendingCardMessage(message) && message.content) {
@@ -133,6 +149,23 @@ export function ChatMessageRow({
       />
     );
   }
+  const lead = continued ? null : (
+    <ReplyLead
+      agentKind={agentKind}
+      state={stopped ? 'stopped' : undefined}
+      at={message.createdAt}
+    />
+  );
+  if (statusLine && isReplyFailure(message)) {
+    // Why there is no reply, where the reply would stand.
+    return (
+      <div className="message message-notice">
+        {lead}
+        {tools}
+        <SystemStatusLineView agentKind={agentKind} line={statusLine} />
+      </div>
+    );
+  }
   if (statusLine) {
     const goalRunId =
       statusLine.variant === 'goal_update'
@@ -165,28 +198,34 @@ export function ChatMessageRow({
       key={message.sequence}
       className={`message message-${message.role}`}
       data-role={message.role}
+      data-sequence={message.sequence}
     >
       {message.role === 'assistant' ? (
-        // Console redesign P3-2 (V3): the assistant's own avatar + "入口 agent · time" row leads
-        // (管理员智能体 in an admin chat)
-        // the body (the artboard's `Chat.dc.html`), instead of trailing it — every other role
-        // keeps the trailing meta line below.
-        <div className="message-meta message-meta-lead">
-          <span className="message-avatar" aria-hidden="true">
-            A
-          </span>
-          <span>{messageRoleLabel(message.role, t, agentKind)}</span>
-          <time title={formatDateTime(message.createdAt)}>{formatTime(message.createdAt)}</time>
-        </div>
-      ) : null}
-      <MessageBody messageRole={message.role} text={message.text} />
-      {message.role === 'assistant' ? <MessageReferences http={http} text={message.text} /> : null}
-      {message.role !== 'assistant' ? (
-        <div className="message-meta">
-          <span>{messageRoleLabel(message.role, t, agentKind)}</span>
-          <time title={formatDateTime(message.createdAt)}>{formatTime(message.createdAt)}</time>
-        </div>
-      ) : null}
+        <>
+          {lead}
+          {tools}
+          <MessageBody messageRole={message.role} text={message.text} />
+          <MessageReferences http={http} text={message.text} turnId={message.turnId} />
+        </>
+      ) : (
+        <>
+          {message.role === 'user' ? (
+            <UserMessageText text={message.text} />
+          ) : (
+            <MessageBody messageRole={message.role} text={message.text} />
+          )}
+          <div className="message-meta">
+            {message.role === 'user' ? (
+              <UserMessageActions text={message.text} onWrite={onWrite} />
+            ) : null}
+            {/* Its side and its fill say whose it is; a screen reader is told. */}
+            <span className={message.role === 'user' ? 'visually-hidden' : undefined}>
+              {messageRoleLabel(message.role, t, agentKind)}
+            </span>
+            <time title={formatDateTime(message.createdAt)}>{formatTime(message.createdAt)}</time>
+          </div>
+        </>
+      )}
     </div>
   );
 }

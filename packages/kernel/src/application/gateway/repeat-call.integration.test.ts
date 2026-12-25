@@ -2190,6 +2190,36 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
       }),
     },
   },
+  refute_goal: {
+    // The same cause and reason again finds the refutation in force (`changed: false`).
+    'a run completed as achieved': {
+      first: expect.objectContaining({ status: 'completed', changed: true }),
+      second: expect.objectContaining({ status: 'completed', changed: false }),
+      setUp: async (ctx) => ({
+        goalRunId: await goalRunCompletedByConfirmation(ctx),
+        cause: 'wrong_at_completion',
+        reason: 'the site was still down',
+      }),
+      entity: (result) => (result as { refutation?: { id?: string } }).refutation?.id,
+    },
+  },
+  withdraw_goal_refutation: {
+    // Already withdrawn: nothing more is stamped.
+    'the refutation in force of a completed run': {
+      first: expect.objectContaining({ changed: true }),
+      second: expect.objectContaining({ changed: false }),
+      setUp: async (ctx) => {
+        const goalRunId = await goalRunCompletedByConfirmation(ctx);
+        const refuted = (await dispatchCapability({ pool: ctx.pool }, ctx.caller, 'refute_goal', {
+          goalRunId,
+          cause: 'surfaced_later',
+          reason: 'it failed the day after',
+        })) as { refutation: { id: string } };
+        return { goalRunId, refutationId: refuted.refutation.id, note: 'monitoring lagged' };
+      },
+      entity: (result) => (result as { refutation?: { id?: string } }).refutation?.id,
+    },
+  },
   decide_plan_revision: {
     // The same decision again changes nothing (`changed: false`) and writes nothing but its own
     // audit row.
@@ -3783,6 +3813,8 @@ const RECIPES_ONLY: ReadonlySet<string> = new Set([
   'confirm_goal_acceptance',
   'revise_goal',
   'reconcile_goal_action',
+  'refute_goal',
+  'withdraw_goal_refutation',
   'propose_goal',
   // C-006 TR2: a Trigger needs a published Procedure and the platform switch on.
   'create_trigger',

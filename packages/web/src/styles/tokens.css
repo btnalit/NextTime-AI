@@ -186,7 +186,7 @@
   --rail-w: 56px;
   --content-max: 1120px;
   --gutter: var(--space-5);
-  --thread-max: 820px;
+  --thread-max: 808px; /* 760px of text and a gutter on each side */
   --drawer-w: 480px;
 
   /* Motion: 150–200ms ease-out for hover / press / open; base.css drops it under

@@ -104,27 +104,34 @@ export interface OverriddenAcceptanceCheck {
 }
 
 /** The note as kept — in the outcome Decision's rationale, as written: trimmed, a blank one absent;
- *  refused when too long or when it carries a suspected credential (S11 GO5b). */
-function normalizeNote(note: string | undefined): string | undefined {
+ *  refused when too long or when it carries a suspected credential (S11 GO5b). `field`: the param
+ *  it was given in — a refutation's `reason` is held to the same rules (`refutations.ts`). */
+export function normalizeNote(
+  note: string | undefined,
+  field: 'note' | 'reason' = 'note',
+): string | undefined {
   const trimmed = note?.trim();
   if (!trimmed) return undefined;
   if ([...trimmed].length > GOAL_OUTCOME_NOTE_MAX) {
-    throw new GoalRunInputError(`a note is at most ${GOAL_OUTCOME_NOTE_MAX} characters`);
+    throw new GoalRunInputError(`a ${field} is at most ${GOAL_OUTCOME_NOTE_MAX} characters`);
   }
-  refuseCredentialText('note', trimmed);
+  refuseCredentialText(field, trimmed);
   return trimmed;
 }
 
-async function lockRequesterRun(
+/** The run, locked, for its requester alone. It does not judge who may read the run: a capability
+ *  first refuses one its caller cannot see as not found. */
+export async function lockRequesterRun(
   client: PoolClient,
   workspaceId: string,
   goalRunId: string,
   actor: GoalControlActor,
+  refusal = 'only the requester gives a goal run its outcome',
 ): Promise<GoalRunRow> {
   const goal = await lockGoalRun(client, workspaceId, goalRunId);
   if (!goal) throw new GoalRunNotFoundError(goalRunId);
   if (goal.onBehalfOf !== actor.principalId) {
-    throw new GoalRunForbiddenError('only the requester gives a goal run its outcome');
+    throw new GoalRunForbiddenError(refusal);
   }
   return goal;
 }
