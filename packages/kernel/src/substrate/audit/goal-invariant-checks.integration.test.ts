@@ -2047,6 +2047,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           readonly ofRequester?: boolean;
           readonly rationale?: Record<string, unknown>;
           readonly decisionGoal?: string | null;
+          readonly decisionBy?: string;
         } = {},
       ): Promise<string> {
         const id = randomUUID();
@@ -2066,7 +2067,7 @@ describe.runIf(DATABASE_URL !== undefined)(
               JSON.stringify(
                 fields.rationale ?? { decision: 'goal_step_approval', stepApprovalId: id },
               ),
-              decidedBy,
+              fields.decisionBy ?? decidedBy,
               fields.decisionGoal === undefined ? goalRunId : fields.decisionGoal,
             ],
           );
@@ -2159,9 +2160,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           rationale: { decision: 'goal_step_approval', stepApprovalId: randomUUID() },
         });
         const nameless = await decidedWith({ decisionGoal: null });
+        const bySomeoneElse = await decidedWith({ decisionBy: await principal('human') });
         const result = await check((client) => checkIG15(client, ALL));
         expect(flagged(result, 'decided-without-decision', ofAnother)).toBe(true);
         expect(flagged(result, 'decided-without-decision', nameless)).toBe(true);
+        expect(flagged(result, 'decided-without-decision', bySomeoneElse)).toBe(true);
         expect(mentioned(result, healthy)).toBe(false);
       });
 
@@ -2234,6 +2237,16 @@ describe.runIf(DATABASE_URL !== undefined)(
         const result = await check((client) => checkIG6(client, ALL, DEFAULT_GOAL_BUDGET_GRACE_MS));
         expect(mentioned(result, waits)).toBe(false);
         expect(flagged(result, 'usage', works)).toBe(true);
+      });
+
+      it('I-G6: a question asked past the step budget is counted, with no Task to show for it', async () => {
+        const goalRunId = await goal({ maxSteps: 1, updatedAgo: 7200 });
+        await revision(goalRunId, 1, [CHECKPOINT, { ...CHECKPOINT, key: 'also' }]);
+        for (const key of ['go', 'also']) {
+          await step(goalRunId, key, { kind: 'approval', status: 'waiting', attemptCount: 1 });
+        }
+        const result = await check((client) => checkIG6(client, ALL, DEFAULT_GOAL_BUDGET_GRACE_MS));
+        expect(flagged(result, 'usage', goalRunId)).toBe(true);
       });
     });
 

@@ -4,6 +4,7 @@ import {
   LlmRefusalScopeSchema,
   type NotificationKind,
   NotifiedActionRequestDecisionSchema,
+  NotifiedStepApprovalStatusSchema,
   ObjectiveOutcomeSchema,
   TaskFailureCategorySchema,
   TaskNoProgressReasonSchema,
@@ -29,7 +30,7 @@ const notificationBase = {
   createdAt: z.string(),
   /** `null` while unread; when the recipient marked it read (`mark_notifications_read`) — or,
    *  for one asking them to decide something (`action_request_pending`,
-   *  `goal_awaiting_confirmation`), when the platform found it no longer waits for them (legacy
+   *  `goal_awaiting_confirmation`, `step_approval_pending`), when the platform found it no longer waits for them (legacy
    *  1036). */
   readAt: z.string().nullable(),
 };
@@ -166,6 +167,28 @@ export const TaskNoProgressNotificationWireSchema = z
   })
   .strict();
 
+// GO19a: a checkpoint of a goal. The reader opens the StepApproval (`get_step_approval`): whoever
+// decides one need not be able to read its goal, so the goal is not named here. What it asks and
+// what was said are not carried (I-NT3).
+
+export const StepApprovalPendingNotificationWireSchema = z
+  .object({
+    ...notificationBase,
+    kind: z.literal('step_approval_pending'),
+    subject: subject('step_approval'),
+    data: z.object({}).strict(),
+  })
+  .strict();
+
+export const StepApprovalDecidedNotificationWireSchema = z
+  .object({
+    ...notificationBase,
+    kind: z.literal('step_approval_decided'),
+    subject: subject('step_approval'),
+    data: z.object({ status: NotifiedStepApprovalStatusSchema }).strict(),
+  })
+  .strict();
+
 export const NotificationWireSchema = z.discriminatedUnion('kind', [
   ActionRequestPendingNotificationWireSchema,
   ActionRequestDecidedNotificationWireSchema,
@@ -179,6 +202,8 @@ export const NotificationWireSchema = z.discriminatedUnion('kind', [
   TriggerRunFailedNotificationWireSchema,
   GoalAwaitingConfirmationNotificationWireSchema,
   TaskNoProgressNotificationWireSchema,
+  StepApprovalPendingNotificationWireSchema,
+  StepApprovalDecidedNotificationWireSchema,
 ]);
 export type NotificationWire = z.infer<typeof NotificationWireSchema>;
 
@@ -201,6 +226,8 @@ export const NOTIFICATION_DATA_SCHEMAS = {
   trigger_run_failed: TriggerRunFailedNotificationWireSchema.shape.data,
   goal_awaiting_confirmation: GoalAwaitingConfirmationNotificationWireSchema.shape.data,
   task_no_progress: TaskNoProgressNotificationWireSchema.shape.data,
+  step_approval_pending: StepApprovalPendingNotificationWireSchema.shape.data,
+  step_approval_decided: StepApprovalDecidedNotificationWireSchema.shape.data,
 } as const satisfies Record<NotificationKind, z.ZodObject>;
 
 /** The `data` of each kind, for the producers (`application/linkage`) to type what they write. */

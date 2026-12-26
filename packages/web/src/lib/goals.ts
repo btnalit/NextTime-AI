@@ -905,6 +905,8 @@ interface PlanHintArgs {
    *  many there are. */
   readonly inputPlaces: readonly (readonly [string, string])[];
   readonly inputProblemCount: number;
+  /** GO19a: how long an `approval_outlasts_budget` plan's checkpoints may wait in all. */
+  readonly wait: readonly [string, string];
 }
 
 /** S11 GO8a: how the plan changes when what a step's WorkerSpec names cannot be used — a proposal
@@ -1075,6 +1077,34 @@ const PLAN_HINT: Readonly<
       `Step “${step}”: its input does not match its Worker’s input contract (${inputProblemCount} ${inputProblemCount === 1 ? 'place' : 'places'}: ${en}${more ? ', and more' : ''}) — the Worker may not do what the step asks. This is only a note; the step starts as planned. ${context === 'proposal' ? 'Turn the plan down so the assistant fixes the input or picks another Worker.' : 'Under “Revise plan…”, fix the input to the contract or pick another Worker.'}`,
     ];
   },
+  // GO19a: what a checkpoint would run into.
+  step_approval_no_approver: ({ step, gates, context }) => {
+    if (gates.length === 0) {
+      return [
+        `检查点「${step}」要由请求人决定，请求人现在是停用状态：目标走到这里会停下来等人处理。`,
+        `Checkpoint “${step}” is the requester’s to decide, and they are disabled now: the goal would pause there for a person.`,
+      ];
+    }
+    const [zh, en] = namesIn(gates);
+    const [changeZh, changeEn] =
+      context === 'proposal'
+        ? [
+            '驳回，让助手改由请求人决定',
+            'turn the plan down so the assistant asks the requester instead',
+          ]
+        : [
+            '在「修订计划…」里改这个检查点，或者移除它',
+            'change the checkpoint under “Revise plan…”, or remove it there',
+          ];
+    return [
+      `检查点「${step}」要由能审批门${zh}动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标走到这里会停下来等人处理。可以请工作区所有者给另一位成员这个权限，或者${changeZh}。`,
+      `Checkpoint “${step}” is for whoever may approve actions on gate ${en} — not the requester, unless the plan says they may too — and there is nobody now: the goal would pause there for a person. A workspace owner can give another member that right, or ${changeEn}.`,
+    ];
+  },
+  approval_outlasts_budget: ({ wait, context }) => [
+    `计划里的检查点一个接一个最多可能等 ${wait[0]}，比目标的用时上限长。等人决定的时间也算用时，所以目标可能在大家决定之前就用完时间停下来。${context === 'proposal' ? '可以驳回，让助手把用时上限放宽，或者缩短检查点的等待时间。' : '可以在「修订计划…」里放宽用时上限，或者缩短检查点的等待时间。'}`,
+    `Its checkpoints may wait up to ${wait[1]} one after another, longer than the goal’s wall-clock limit. Waiting for a decision counts as time, so the goal may run out of it before everyone has decided. ${context === 'proposal' ? 'Turn the plan down so the assistant allows more time or shorter waits.' : 'Under “Revise plan…”, allow more time or shorter waits.'}`,
+  ],
 };
 
 /** S11 GO13: an input problem's place below the step's input, as the hint names it — a field by
@@ -1160,6 +1190,7 @@ export function planHintText(
     trial: hint.trial !== undefined,
     inputPlaces: inputPlacesOf(hint.inputProblems ?? []),
     inputProblemCount: hint.inputProblemCount ?? hint.inputProblems?.length ?? 0,
+    wait: [durationText(hint.waitSeconds ?? 0, inZh), durationText(hint.waitSeconds ?? 0, inEn)],
   });
   return t(zh, en);
 }
@@ -1269,6 +1300,8 @@ export function stepHintChipLabel(hint: PlanHint, t: Translate): string | null {
       return t('未用输出约定', 'Output contract unused');
     case 'step_input_mismatch':
       return t('输入与约定不符', 'Input off contract');
+    case 'step_approval_no_approver':
+      return t('没有人能决定', 'Nobody can decide');
     default:
       return null;
   }
@@ -2534,8 +2567,8 @@ function pausedNote(
       return {
         tone: 'warn',
         text: t(
-          '需要人决定：验收没通过、动作被拒绝或过期，或核对发现动作没生效。见下面标出的步骤。',
-          'A person must decide: a check did not pass, an action was rejected or expired, or a check found an action did not take effect. See the steps marked below.',
+          '需要人决定：验收没通过、动作被拒绝或过期、检查点没有通过，或核对发现动作没生效。见下面标出的步骤。',
+          'A person must decide: a check did not pass, an action was rejected or expired, a checkpoint did not pass, or a check found an action did not take effect. See the steps marked below.',
         ),
       };
     }

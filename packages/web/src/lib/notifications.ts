@@ -33,6 +33,7 @@ export const NOTIFICATION_SUBJECT_FILTERS: readonly NotificationSubjectKind[] = 
   'task',
   'goal_run',
   'action_request',
+  'step_approval',
   'trigger',
   'workspace',
 ];
@@ -58,6 +59,8 @@ export function notificationSubjectFilterLabel(
       return t('目标', 'Goals');
     case 'action_request':
       return t('动作请求', 'Action requests');
+    case 'step_approval':
+      return t('检查点', 'Checkpoints');
     case 'trigger':
       return t('定时任务', 'Scheduled tasks');
     case 'workspace':
@@ -208,6 +211,26 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
       const reason = pick(TRIGGER_FAILED[notification.data.failure], t);
       return t(`定时任务这次没能发起：${reason}`, `A scheduled run could not start: ${reason}`);
     }
+    // GO19a: a checkpoint of a goal. It lets a plan go on, never an action: neither 「批准」 nor 「拒绝」
+    // is said here.
+    case 'step_approval_pending':
+      return t('有一个检查点等你决定', 'A checkpoint is waiting for your decision');
+    case 'step_approval_decided':
+      switch (notification.data.status) {
+        case 'approved':
+          return t('你的目标通过了一个检查点', 'Your goal passed a checkpoint');
+        case 'rejected':
+          return t(
+            '你的目标有一个检查点没有通过：有人不同意继续',
+            'A checkpoint of your goal did not pass: someone disagreed with going on',
+          );
+        case 'expired':
+          return t(
+            '你的目标有一个检查点没人决定，已过期',
+            'A checkpoint of your goal expired undecided',
+          );
+      }
+      break;
   }
   return t('有一条新通知', 'A new notification');
 }
@@ -225,6 +248,8 @@ export function notificationSubjectLabel(
   switch (notification.subject.type) {
     case 'action_request':
       return t('动作请求', 'Action request');
+    case 'step_approval':
+      return t('检查点', 'Checkpoint');
     case 'task':
       return t('任务', 'Task');
     case 'goal_run':
@@ -255,6 +280,9 @@ function subjectHref(notification: NotificationWire): string | null {
   switch (notification.subject.type) {
     case 'action_request':
       return hrefs.approval(notification.subject.id);
+    // GO19a-2 gives a checkpoint its page; until then no goal can have one.
+    case 'step_approval':
+      return null;
     case 'task':
       return hrefs.task(notification.subject.id);
     case 'goal_run':

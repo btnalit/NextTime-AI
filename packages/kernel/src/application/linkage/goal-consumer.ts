@@ -40,9 +40,10 @@ import { insertPendingContextItem } from './store.js';
  * CB7 (C-007): three of the changes are also a notification for the requester (`notifications.ts`),
  * written in the same transaction and pushed once it commits — the goal completed, failed, or was
  * paused (`goalNotification`). Not when the requester's own act made the change (I-NT5): their own
- * pause or hold, or a completion on their own word (`outcomeBasis: requester`, a paused run they
- * ended). The other changes are the requester's own (confirm, reject, resume, cancel, revise) or
- * the platform's steps on the way (verify, cleanup).
+ * pause or hold, their own no to a checkpoint (GO19a, `event.actorPrincipalId`), or a completion on
+ * their own word (`outcomeBasis: requester`, a paused run they ended). The other changes are the
+ * requester's own (confirm, reject, resume, cancel, revise) or the platform's steps on the way
+ * (verify, cleanup).
  *
  * Legacy 1065 + 1036: a fourth is a decision only the requester makes — `ask_confirmation`, the
  * advancer telling them, once per stay in `verifying`, that the run waits for their word alone
@@ -104,8 +105,10 @@ function goalNotification(
   }
   if (change === 'pause' || change === 'hold') {
     if (goal.status !== 'paused' || goal.pauseReason === null) return null;
-    // `pausedBy` null: the advancer paused it (budget, no progress, a decision it needs).
-    if (goal.pausedBy === goal.onBehalfOf) return null;
+    // `pausedBy` null: the platform paused it (budget, no progress, a decision it needs).
+    if (goal.pausedBy === goal.onBehalfOf || event.actorPrincipalId === goal.onBehalfOf) {
+      return null;
+    }
     return {
       ...base,
       kind: 'goal_paused',

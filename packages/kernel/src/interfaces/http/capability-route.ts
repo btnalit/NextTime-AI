@@ -170,6 +170,8 @@ import {
   GoalRunNotFoundError,
   GoalRunStateError,
   ProposedGoalLimitError,
+  StepApprovalChangedError,
+  StepApprovalNotFoundError,
   StepTrialChangedError,
 } from '../../application/goal/index.js';
 import {
@@ -1249,7 +1251,9 @@ function mapCapabilityErrorByClass(err: unknown, capability: string): ErrorMappi
   if (
     err instanceof GoalRunNotFoundError ||
     err instanceof GoalRevisionNotFoundError ||
-    err instanceof GoalRefutationNotFoundError
+    err instanceof GoalRefutationNotFoundError ||
+    // GO19a: so is a checkpoint, which has readers of its own (`step-approval-views.ts`).
+    err instanceof StepApprovalNotFoundError
   ) {
     return { status: 404, code: 'not_found', message: err.message };
   }
@@ -1266,6 +1270,10 @@ function mapCapabilityErrorByClass(err: unknown, capability: string): ErrorMappi
   // S11 GO8b: `approve_step_trial` named a trial that is not the step's now — its WorkerSpec, or a
   // draft it mounts (discarded, proposed again, published since); nothing was approved.
   if (err instanceof StepTrialChangedError) {
+    return { status: 409, code: err.code, message: err.message };
+  }
+  // GO19a: `decide_step_approval` named a card that reads otherwise by now; nothing was decided.
+  if (err instanceof StepApprovalChangedError) {
     return { status: 409, code: err.code, message: err.message };
   }
   // S11 GO5c: the requester already has as many goals waiting to be confirmed as one may —
