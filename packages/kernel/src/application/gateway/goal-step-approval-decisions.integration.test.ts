@@ -1333,6 +1333,55 @@ describe.runIf(DATABASE_URL !== undefined)(
         ).toMatchObject(outlasts(8 * HOUR));
       });
 
+      it('counts one a proposal changes while it waits as asked afresh, as accepting it does', async () => {
+        const HOUR = 3600;
+        const { goalRunId } = await propose([ask({ timeoutSeconds: 8 * HOUR })], {
+          maxWallClockSeconds: 24 * HOUR,
+        });
+        await call('confirm_goal', { goalRunId, revision: 1 }, human(requesterId));
+        await advance(goalRunId);
+        await raw(
+          `update step_approvals set created_at = now() - interval '7 hours',
+                  expires_at = now() + interval '1 hour' where workspace_id = $1 and goal_run_id = $2`,
+          [workspaceId, goalRunId],
+        );
+        const ran = (minutes: number) =>
+          raw(
+            `update goal_runs set confirmed_at = now() - make_interval(mins => $3)
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, goalRunId, minutes],
+          );
+        const read = async () => checkpointHints((await detail(goalRunId)).planRevision?.hints);
+        const proposal = async (steps: readonly object[]) => {
+          await raw(
+            `insert into plan_revisions (workspace_id, goal_run_id, revision, based_on_revision, plan, proposed_by)
+             values ($1, $2, 2, 1, $3::jsonb, $4)
+             on conflict (workspace_id, goal_run_id, revision) do update set plan = excluded.plan`,
+            [workspaceId, goalRunId, JSON.stringify({ steps }), ownerId],
+          );
+          const revision = await call<GoalDetailWire['planRevision']>(
+            'get_goal_revision',
+            { goalRunId, revision: 2 },
+            human(requesterId),
+          );
+          return checkpointHints(revision?.hints);
+        };
+
+        await ran(23 * 60 + 30);
+        expect(await read()).toEqual([]); // running: nothing is hinted
+        await call('pause_goal', { goalRunId }, human(requesterId));
+        expect(await read()).toMatchObject([
+          { message: expect.stringMatching(/the goal has 1[78]\d\d left of its 86400:/) },
+        ]);
+        // Four hours left, and `go` waits for one more: kept, it is in time.
+        await ran(20 * 60);
+        expect(await read()).toEqual([]);
+        expect(await proposal([ask({ timeoutSeconds: 8 * HOUR }), work('more')])).toEqual([]);
+        expect(
+          await proposal([ask({ timeoutSeconds: 8 * HOUR, prompt: 'And now?' })]),
+        ).toMatchObject([{ code: 'approval_outlasts_budget', waitSeconds: 8 * HOUR }]);
+      });
+
       it('counts what waits in this goal alone, on its own too, and nothing once all have answered', async () => {
         const HOUR = 3600;
         /** A paused goal whose only step, `go`, may wait for `left` more hours; it has two left. */

@@ -773,6 +773,7 @@ async function planRevisionView(
               requesterId: goal.onBehalfOf,
               maxWallClockSeconds: goal.budget.maxWallClockSeconds,
               goalRunId: goal.id,
+              keptKeys: new Set(kept.map((step) => step.stepKey)),
             },
             plan,
             checkedKeys,

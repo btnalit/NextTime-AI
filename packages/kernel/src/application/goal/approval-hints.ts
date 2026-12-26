@@ -61,6 +61,9 @@ export async function planApprovalHints(
     readonly requesterId: string;
     readonly maxWallClockSeconds: number;
     readonly goalRunId?: string;
+    /** The keys that keep their StepRun, when `plan` is not in force yet: a question that waits
+     *  under any other key is asked afresh once it is. */
+    readonly keptKeys?: ReadonlySet<string>;
   },
   plan: GoalPlan,
   toAsk: ReadonlySet<string>,
@@ -90,7 +93,8 @@ export async function planApprovalHints(
     goal.goalRunId === undefined
       ? { usedSeconds: 0, waiting: undefined }
       : await readTimes(client, workspaceId, goal.goalRunId);
-  const waitSeconds = longestApprovalWait(plan.steps, toAsk, waiting);
+  const kept = new Map([...(waiting ?? [])].filter(([key]) => goal.keptKeys?.has(key) ?? true));
+  const waitSeconds = longestApprovalWait(plan.steps, toAsk, kept);
   const leftSeconds = Math.max(0, goal.maxWallClockSeconds - usedSeconds);
   if (waitSeconds > leftSeconds) {
     hints.push({
