@@ -157,8 +157,9 @@ export function packagedGateDeployment(options: {
           `[ -e "$S/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C ${service} -f "$S/id_ed25519"`,
           // Read once: a person has compared it with the target, and the gate reads this file at
           // every call. Run again, whatever answers now must not take its place.
-          `[ -s "$S/known_hosts" ] || ssh-keyscan -p "$PORT" "$HOST" >"$S/known_hosts"`,
-          `[ -s "$S/known_hosts" ] || echo "no host key from $HOST"`,
+          // OpenSSH 9.8+ also writes the target's version there, as a comment: not a host key.
+          `grep -qs '^[^#]' "$S/known_hosts" || ssh-keyscan -p "$PORT" "$HOST" >"$S/known_hosts"`,
+          `grep -qs '^[^#]' "$S/known_hosts" || echo "no host key from $HOST"`,
           `ssh-keygen -lf "$S/known_hosts"`,
           `cat "$S/id_ed25519.pub"`,
         ]
