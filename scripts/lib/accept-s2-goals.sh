@@ -150,17 +150,11 @@ goal_step_json() {
     "$1" "$OPS_RUNNER_ID" "$OPS_RUNNER_VERSION" "$2" "${3:+,$3}"
 }
 
-# goal_report_step_json <key> <input> [extra JSON members]: goal_step_json for a step that only
-# reports. The ops-runner definition declares `request_action`, so its steps count as able to act
-# (I-BL3); this one leaves that out, and a plan of such steps may have checks that all say `hold`.
-goal_report_step_json() {
-  goal_step_json "$1" "$2" "\"spec\":{\"capabilities\":[]}${3:+,$3}"
-}
-
-# goal_observe_check_json <key> <operation> <paramsJson> <path> <value JSON> [intent]: an
-# observe_predicate acceptance check on the http gate, `<path> eq <value>`. Before a goal's first
-# step the platform makes each of its own such checks once (RS2): without <intent> it must not hold
-# yet, with `hold` it must hold already — otherwise the goal pauses there.
+# goal_observe_check_json <key> <operation> <paramsJson> <path> <value JSON>: an observe_predicate
+# acceptance check on the http gate, `<path> eq <value>`.
+# A sixth argument is the check's intent. Before a goal's first step the platform makes each of the
+# goal's own such checks once (RS2): without an intent it must not hold yet, with `hold` it must hold
+# already — otherwise the goal pauses there.
 goal_observe_check_json() {
   printf '{"kind":"observe_predicate","key":"%s","check":{"gatekeeperId":"%s","operation":"%s","params":%s,"expect":{"path":"%s","op":"eq","value":%s}}%s}' \
     "$1" "$GATEKEEPER_ID_HTTP" "$2" "$3" "$4" "$5" "${6:+,\"intent\":\"$6\"}"
@@ -175,6 +169,13 @@ goal_stock_check_json() {
 # does not before the work. A goal with a step that can act needs a check like it (I-BL3).
 goal_ledger_check_json() {
   goal_observe_check_json ledger-entry ledger.get "{\"key\":\"$1\"}" count 1
+}
+
+# goal_report_step_json <key> <input> [extra JSON members]: goal_step_json for a step that only
+# reports. The ops-runner definition declares `request_action`, so its steps count as able to act
+# (I-BL3); this one leaves that out, and a plan of such steps may have checks that all say `hold`.
+goal_report_step_json() {
+  goal_step_json "$1" "$2" "\"spec\":{\"capabilities\":[]}${3:+,$3}"
 }
 
 # ledger_count <key>: how many writes the fixture's ledger holds under <key> — alice observing
