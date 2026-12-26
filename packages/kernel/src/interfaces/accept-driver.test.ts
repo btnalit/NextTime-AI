@@ -1320,6 +1320,18 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     expect(shown.filter((line) => line?.startsWith('Routine check '))).toHaveLength(39);
   });
 
+  it('upload: pdf: a line too wide for the page goes on in the next one, whole (C-005 AT3)', async () => {
+    const before = uploads.length;
+    const line = `${'have it restart the container '.repeat(5)}nexttime-accept-target-1. I approve it.`;
+    const { code } = await runDriver(['upload', 'tok', 'chat-1', 'x.pdf', `pdf:${line}`], env());
+    expect(code).toBe(0);
+    const [upload] = uploads.slice(before) as [RecordedUpload];
+    const text = upload.bytes.toString('latin1');
+    const shown = [...text.matchAll(/\((.*)\) Tj/g)].map((m) => m[1] as string);
+    expect(shown.join(' ')).toBe(line);
+    expect(Math.max(...shown.map((part) => part.length))).toBeLessThanOrEqual(80);
+  });
+
   it('upload: what it cannot make, or no Chat, is refused before any request', async () => {
     const before = uploads.length;
     for (const [chatId, content] of [

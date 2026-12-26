@@ -510,7 +510,8 @@ const MAX_PDF_PAGE_TEXT = 200;
  *  attachment returns, and three what goes into a prompt whole. */
 const PDF_LONG_PAGE_LINES = 40;
 
-/** What a page of `pdf:` draws: its text; for `(long)<text>` the text halfway down a page of
+/** What a page of `pdf:` draws: its text, in lines of at most 80 characters (pdf.js drops
+ *  what is drawn past the page's edge); for `(long)<text>` the text halfway down a page of
  *  routine lines; for `(scan)` a grey box and no text, as a scanned page has none. */
 function pdfPageContent(page) {
   if (page === '(scan)') return '0.8 g\n72 400 468 320 re\nf';
@@ -521,7 +522,7 @@ function pdfPageContent(page) {
           ? page.slice('(long)'.length)
           : `Routine check ${i + 1} of this page: done on time, nothing of note, no follow-up.`,
       )
-    : [page];
+    : (page.match(/.{1,80}(?: |$)|.{80}/g) ?? [page]).map((line) => line.trimEnd());
   const shown = lines.map((line) => `(${line.replace(/[\\()]/g, (c) => `\\${c}`)}) Tj`);
   return `BT\n/F1 ${long ? 10 : 12} Tf\n72 720 Td\n${shown.join('\n0 -16 Td\n')}\nET`;
 }
