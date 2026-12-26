@@ -1,6 +1,6 @@
 import { GOAL_STEP_STATEMENT_MAX_CHARS } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
-import { statementLine } from './views.js';
+import { statementLine } from './statement-line.js';
 
 /**
  * application/goal/statement-line (legacy 1052, #1755 credentials-seat note): the one line of a

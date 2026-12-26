@@ -3,7 +3,7 @@ import { PLATFORM_EVENT_NAMES, PlatformEventNameSchema, PlatformEventSchema } fr
 import type { PlatformEvent } from './events.js';
 
 describe('PLATFORM_EVENT_NAMES', () => {
-  it('lists the canonical domain events from design doc §7.10 (S2.7 adds WorkerRunUpdated, S2.13 adds ConnectionRequested, S11 GO2 adds GoalRunUpdated and StepRunUpdated, legacy 701 adds GatekeeperAddressChanged, C-006 TR3 adds TriggerUpdated, legacy 967 stage 3 adds TaskHandoffReported and TaskNotContinued)', () => {
+  it('lists the canonical domain events from design doc §7.10 (S2.7 adds WorkerRunUpdated, S2.13 adds ConnectionRequested, S11 GO2 adds GoalRunUpdated and StepRunUpdated, legacy 701 adds GatekeeperAddressChanged, C-006 TR3 adds TriggerUpdated, legacy 967 stage 3 adds TaskHandoffReported and TaskNotContinued, GO19a adds StepApprovalUpdated)', () => {
     expect(PLATFORM_EVENT_NAMES).toEqual([
       'TurnStarted',
       'TurnCompleted',
@@ -22,6 +22,7 @@ describe('PLATFORM_EVENT_NAMES', () => {
       'TriggerUpdated',
       'TaskHandoffReported',
       'TaskNotContinued',
+      'StepApprovalUpdated',
     ]);
   });
 
@@ -95,6 +96,14 @@ const SAMPLE_EVENTS: PlatformEvent[] = [
   { type: 'BudgetWarning', workspaceId: 'ws1', scope: 'task', taskId: 'task1', percent: 80 },
   { type: 'TaskHandoffReported', workspaceId: 'ws1', taskId: 'task1' },
   { type: 'TaskNotContinued', workspaceId: 'ws1', taskId: 'task1', reason: 'no_progress' },
+  {
+    type: 'StepApprovalUpdated',
+    workspaceId: 'ws1',
+    goalRunId: 'g1',
+    stepRunId: 's1',
+    stepApprovalId: 'sa1',
+    status: 'pending',
+  },
   { type: 'GoalRunUpdated', workspaceId: 'ws1', goalRunId: 'g1', status: 'running' },
   {
     type: 'StepRunUpdated',
@@ -293,9 +302,9 @@ describe('PlatformEventSchema', () => {
     }
   });
 
-  it('covers all twenty-eight variants (17 domain + 11 chat/ws)', () => {
+  it('covers all twenty-nine variants (18 domain + 11 chat/ws)', () => {
     const seenTypes = new Set(SAMPLE_EVENTS.map((e) => e.type));
-    expect(seenTypes.size).toBe(28);
+    expect(seenTypes.size).toBe(29);
   });
 
   it('legacy 967 stage 3 (W3-3c): TaskNotContinued names one of the reasons the kernel gives', () => {

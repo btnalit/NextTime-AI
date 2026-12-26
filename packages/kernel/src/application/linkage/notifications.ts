@@ -164,13 +164,13 @@ export function publishNotifications(rows: readonly (NotificationRow | null)[]):
  *  not find it unread there once nothing waits. */
 export type DecisionNotificationKind = Extract<
   NotificationKind,
-  'action_request_pending' | 'goal_awaiting_confirmation'
+  'action_request_pending' | 'goal_awaiting_confirmation' | 'step_approval_pending'
 >;
 
 /**
  * Legacy 1036: marks `recipientId`'s unread notifications of `kind` about `subjectId` read, now —
  * the producer's call once the subject no longer waits for them (an action request decided or
- * expired, a goal no longer waiting for its requester's word). Idempotent: one already read keeps
+ * expired, a goal no longer waiting for its requester's word, a checkpoint settled). Idempotent: one already read keeps
  * its first `read_at` (only unread rows are taken; linkage 0004's trigger refuses re-marking), so a
  * redelivered event marks nothing. Returns the ids it marked, for {@link publishNotificationsRead}.
  *

@@ -3930,6 +3930,65 @@ describe('CatalogPage — credential confirmation on Publish', () => {
       },
     );
 
+  it.each([
+    { tab: 'skills', one: 'skill', id: 'skillId' },
+    { tab: 'procedures', one: 'procedure', id: 'procedureId' },
+  ] as const)(
+    '$tab: the credential question follows the draft’s digest, as an Operation’s does',
+    async ({ tab, one, id }) => {
+      let current = { digest: 'sha256:first', description: 'FIRST' };
+      const row = () => ({
+        id: 'fam-9',
+        version: 2,
+        status: 'draft',
+        name: 'rotate',
+        description: current.description,
+        draftDigest: current.digest,
+      });
+      const publish = `publish_${one}`;
+      const http = scriptedHttp({
+        [`list_${tab}`]: () => ({ items: [row()] }),
+        [`get_${one}`]: () => ({ ...row(), markdown: '# body', steps: [] }),
+        [publish]: (params) => {
+          const sent = params as { draftDigest?: string; credentialsReviewed?: boolean };
+          if (sent.draftDigest !== current.digest) {
+            return Promise.reject(
+              new HttpError('capability_error', 'draft changed', 'draft_changed'),
+            );
+          }
+          if (sent.credentialsReviewed !== true) return Promise.reject(refusal(one, 1));
+          return { id: 'fam-9', version: 2, status: 'published' };
+        },
+      });
+      renderPage(http, tab);
+      const detail = await selectRow(await screen.findByTestId('catalog-row'));
+      const press = () =>
+        fireEvent.click(
+          within(screen.getByTestId(`${one}-detail`)).getByRole('button', { name: /^发布$/ }),
+        );
+      expect(detail.textContent).toContain('FIRST');
+      press();
+      fireEvent.click(await screen.findByTestId('credential-review-confirm'));
+
+      // The digest changes: the list reloads, and the question starts afresh.
+      current = { digest: 'sha256:second', description: 'SECOND' };
+      press();
+      await waitFor(() =>
+        expect(screen.getByTestId(`${one}-detail`).textContent).toContain('SECOND'),
+      );
+      expect(screen.queryByTestId('credential-review')).toBeNull();
+      press();
+      const asked = (await screen.findByTestId('credential-review-confirm')) as HTMLInputElement;
+      expect(asked.checked).toBe(false);
+      expect(http.calls.filter((call) => call.name === publish).at(-1)?.params).toEqual(
+        expect.not.objectContaining({ credentialsReviewed: true }),
+      );
+      expect(http.calls.find((call) => call.name === publish)?.params).toMatchObject({
+        [id]: 'fam-9',
+      });
+    },
+  );
+
   it('Operations: the refusal opens the question, Publish waits for the tick, the retry carries it', async () => {
     const seen: unknown[] = [];
     const http = scriptedHttp({
