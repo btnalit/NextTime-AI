@@ -59,11 +59,16 @@ export function useOperationPublishReview(
   return usePublishCredentialReview(operationDraftKey(itemId, selected));
 }
 
-/** The credential question of the Skills / Procedures tab, for the version selected. */
+/** The credential question of the Skills / Procedures tab, for the draft selected — keyed by its
+ *  digest too, as an Operation's is. */
 export function useDefinitionPublishReview(
-  selected: { readonly id: string; readonly version: number } | undefined,
+  selected:
+    | { readonly id: string; readonly version: number; readonly draftDigest?: string }
+    | undefined,
 ): PublishCredentialReview {
-  return usePublishCredentialReview(definitionVersionKey(selected));
+  return usePublishCredentialReview(
+    selected ? `${definitionVersionKey(selected)}@${selected.draftDigest ?? ''}` : null,
+  );
 }
 
 /** The credential question of the Workers tab — `itemId` is the row's `id@version` (`workerKey`),
