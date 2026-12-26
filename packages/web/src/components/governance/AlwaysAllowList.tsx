@@ -2,7 +2,7 @@ import type { PolicyWire } from '@nexttime/shared';
 import { useEffect, useRef, useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { actionKindTagText, formatDateTime, formatRelative, shortId } from '../../lib/format.js';
+import { actionKindTagText, shortId } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
 import { type GatekeeperDirectory, nameOf } from '../approvals/useDirectoryNames.js';

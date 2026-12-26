@@ -5,7 +5,7 @@ import { useCapabilityList } from '../../hooks/useCapability.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { isForbiddenError } from '../../lib/errors.js';
-import { actionKindTagText, formatDateTime, formatRelative, shortId } from '../../lib/format.js';
+import { actionKindTagText, shortId } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { infoTip } from '../../lib/info-tips.js';
 import { sameNameIds, withSameNameId } from '../../lib/same-name.js';

@@ -11,7 +11,7 @@ import { formatFileSize } from '../../lib/attachments.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { isForbiddenError } from '../../lib/errors.js';
 import { formatUsd } from '../../lib/eval-runs.js';
-import { formatDateTime, formatRelative } from '../../lib/format.js';
+import { formatDateTime } from '../../lib/format.js';
 import { type ModelRow, unpricedModelIds } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { QUOTA_KEY_INFO, type QuotaKey } from '../../lib/quotas.js';
