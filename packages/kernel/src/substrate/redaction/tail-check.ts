@@ -105,6 +105,12 @@ const HEAD_EXPORT_BLANKS = 7;
 const HEAD_DASH = 8;
 const HEAD_DASH_BLANKS = 9;
 const HEAD_OTHER = 10;
+/** The time a gate puts at the start of each line of a log it reads (legacy 1187):
+ *  `2026-01-31T08:00:00Z` and a blank. The line the program wrote starts after it, so its first
+ *  pair is still the line's first. From `HEAD_TIME` on, a head is how many of the time's characters
+ *  came (`0` a digit). */
+const LINE_TIME = '0000-00-00T00:00:00Z ';
+const HEAD_TIME = 11;
 const EXPORT = 'export';
 
 /** What a line left at a point, for reading on from there as the whole line reads. */
@@ -122,13 +128,20 @@ export interface TailState {
 export const LINE_START: TailState = { quotes: 0, slashes: 0, head: HEAD_BLANKS };
 
 const isBlank = (char: string | undefined): boolean => char === ' ' || char === '\t';
+const isDigit = (char: string): boolean => char >= '0' && char <= '9';
 
 function headAfter(head: number, char: string): number {
   if (head === HEAD_OTHER) return HEAD_OTHER;
   if (head === HEAD_BLANKS) {
     if (isBlank(char)) return HEAD_BLANKS;
     if (char === 'e') return 1;
-    return char === '-' ? HEAD_DASH : HEAD_OTHER;
+    if (char === '-') return HEAD_DASH;
+    return isDigit(char) ? HEAD_TIME : HEAD_OTHER;
+  }
+  if (head >= HEAD_TIME) {
+    const due = LINE_TIME.charAt(head - HEAD_TIME + 1);
+    if (due === '0' ? !isDigit(char) : char !== due) return HEAD_OTHER;
+    return head - HEAD_TIME + 2 === LINE_TIME.length ? HEAD_BLANKS : head + 1;
   }
   if (head < EXPORT.length) return char === EXPORT.charAt(head) ? head + 1 : HEAD_OTHER;
   if (head === EXPORT.length || head === HEAD_EXPORT_BLANKS) {

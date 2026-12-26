@@ -890,6 +890,7 @@ real_budget_check() { pass "$1"; }
 real_watch_run() { echo WATCH; }
 real_calibration_run() { echo CALIBRATION; }
 real_admin_goal_run() { echo ADMIN; }
+journey_docker_gate_current() { :; }
 journey_seed_up() { JOURNEY_FAKE_BEARER=a JOURNEY_FAKE_PASSWORD=b JOURNEY_FAKE_KEY=c; }
 goal_planner_model() { :; }
 goal_end_live() { :; }

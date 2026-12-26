@@ -51,15 +51,22 @@ export interface ListContainersOptions {
   readonly project?: string;
 }
 
+export interface TimedLog {
+  readonly text: string;
+  /** How many lines `text` holds, as Docker counts them for `tail`: one for every 16 KiB of a
+   *  longer line. As many as were asked for means older ones may have been left out. */
+  readonly lines: number;
+}
+
 export interface DockerClient {
   listContainers(options?: ListContainersOptions): Promise<ContainerSummary[]>;
   /** Throws if no container with this id/name exists (dockerode's own 404, not swallowed — a
    *  gate observe/simulate call for an unknown container should surface as an error, not a
    *  silently empty result). */
   inspectContainer(id: string): Promise<ContainerSummary>;
-  /** Returns de-multiplexed stdout+stderr text (Docker's log stream frames each line with an
-   *  8-byte header — see `demuxDockerLogBuffer` below). */
-  logsTail(id: string, tail: number): Promise<string>;
+  /** The last `tail` lines of stdout and stderr, those from `since` on when it is given, each
+   *  starting with the time Docker received it (`timedLogText` below). */
+  logsTail(id: string, tail: number, since?: Date): Promise<TimedLog>;
   restart(id: string, timeoutSeconds: number): Promise<void>;
   start(id: string): Promise<void>;
   /** No-op if already stopped. */
@@ -102,11 +109,11 @@ function summaryFromInspect(inspect: Docker.ContainerInspectInfo): ContainerSumm
  * Docker's `container.logs()` response for a non-TTY container multiplexes stdout/stderr as a
  * sequence of frames: 1-byte stream type (0=stdin, 1=stdout, 2=stderr), 3 reserved zero bytes, a
  * 4-byte big-endian payload length, then that many payload bytes. A `Tty: true` container's logs
- * are not framed at all — this returns the raw text unchanged whenever the buffer does not start
- * with a recognizable frame header, rather than misparsing it.
+ * are not framed at all — this returns the raw text whenever the buffer does not start
+ * with a recognizable frame header, line by line, rather than misparsing it.
  */
-export function demuxDockerLogBuffer(buf: Buffer): string {
-  if (buf.length < 8 || !isFrameHeader(buf, 0)) return buf.toString('utf8');
+function logFrames(buf: Buffer): string[] {
+  if (buf.length < 8 || !isFrameHeader(buf, 0)) return buf.toString('utf8').split(/(?<=\n)/);
   const chunks: string[] = [];
   let offset = 0;
   while (offset + 8 <= buf.length && isFrameHeader(buf, offset)) {
@@ -117,8 +124,48 @@ export function demuxDockerLogBuffer(buf: Buffer): string {
     chunks.push(buf.subarray(start, end).toString('utf8'));
     offset = end;
   }
-  return chunks.join('');
+  return chunks;
 }
+
+/** What `timestamps: true` puts before each message: RFC 3339 with nanoseconds, and a space. */
+const LOG_TIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.\d+(Z|[+-]\d{2}:\d{2}) /;
+
+/**
+ * The text of a log read with `timestamps: true` (legacy 1187): every line starts with the time
+ * Docker received it, in UTC to the second — ten characters a line less in an answer the Worker
+ * sees at most 16,000 characters of, and the one form the kernel reads as a line's time
+ * (`LINE_TIME`, `substrate/redaction/tail-check.ts`). Docker splits a line longer than 16 KiB into
+ * messages that carry one and the same time: they are one line here, its time at its start alone.
+ * A message the container ended without a line break (a prompt, a crash) is ended here, so the next
+ * one starts a line.
+ */
+export function timedLogText(buf: Buffer): TimedLog {
+  const text: string[] = [];
+  let lines = 0;
+  let last = '';
+  let open = false;
+  for (const frame of logFrames(buf)) {
+    if (frame === '') continue;
+    const at = LOG_TIME.exec(frame);
+    const time = at?.[0] ?? '';
+    // Without frames, the pieces of a long line follow one another with the time still between them.
+    const pieces = time === '' ? [frame] : frame.slice(time.length).split(time);
+    const message = pieces.join('');
+    if (open && time !== '' && time === last) {
+      text.push(message);
+    } else {
+      if (open) text.push('\n');
+      text.push(at ? `${utcSecond(`${at[1]}${at[2]}`)} ${message}` : message);
+    }
+    lines += pieces.length;
+    last = time;
+    open = !message.endsWith('\n');
+  }
+  return { text: text.join(''), lines };
+}
+
+/** `2026-01-31T16:00:00+08:00` as `2026-01-31T08:00:00Z`. */
+const utcSecond = (time: string): string => `${new Date(time).toISOString().slice(0, 19)}Z`;
 
 function isFrameHeader(buf: Buffer, offset: number): boolean {
   const streamType = buf[offset];
@@ -194,13 +241,17 @@ export function createDockerClient(options: CreateDockerClientOptions): DockerCl
       return summaryFromInspect(inspect);
     },
 
-    async logsTail(id: string, tail: number): Promise<string> {
-      const raw = await docker
-        .getContainer(id)
-        .logs({ stdout: true, stderr: true, tail, follow: false, timestamps: false });
-      return demuxDockerLogBuffer(
-        Buffer.isBuffer(raw) ? raw : Buffer.from(raw as unknown as string),
-      );
+    async logsTail(id: string, tail: number, since?: Date): Promise<TimedLog> {
+      const raw = await docker.getContainer(id).logs({
+        stdout: true,
+        stderr: true,
+        tail,
+        // Seconds since the epoch, with a fraction: the Engine takes no other form.
+        ...(since !== undefined ? { since: (since.getTime() / 1000).toFixed(3) } : {}),
+        follow: false,
+        timestamps: true,
+      });
+      return timedLogText(Buffer.isBuffer(raw) ? raw : Buffer.from(raw as unknown as string));
     },
 
     async restart(id: string, timeoutSeconds: number): Promise<void> {
