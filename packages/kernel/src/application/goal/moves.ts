@@ -247,6 +247,7 @@ export async function moveGoalRun(
     change: event,
     goalRunId: goal.id,
     resultingStatus: to,
+    ...(to === 'paused' && actor.by === 'person' ? { pausedByAct: actor.principalId } : {}),
     extraAuditPayload: {
       by: actor.by,
       ...(to === 'paused' && move.pausedBy ? { pausedByAuthority: move.pausedBy.authority } : {}),

@@ -25,6 +25,8 @@ import {
   PlatformLlmUsageGroupBySchema,
   RejectableDraftKindSchema,
   RoleSchema,
+  StepApprovalDecisionSchema,
+  StepApprovalViewSchema,
   TriggerRunOutcomeSchema,
   TriggerStatusSchema,
   WorkerDefinitionKindSchema,
@@ -5663,6 +5665,60 @@ const goalCapabilities = [
     resultSchema: wire.GoalRefutationResultWireSchema,
     description: `Take back a refutation of a GoalRun’s outcome — the requester alone: from then on the run counts as achieved again wherever earlier goals are read. The refutation stays in the run’s history with who withdrew it, when and note (optional, at most ${MAX_GOAL_NOTE_CHARS} characters, kept as written — refused when it carries a suspected credential, 400 credentials_in_text); the run may be refuted again, as a new record. A refutation not of this run is 404 not_found. Already withdrawn: changes nothing (changed: false).${GOAL_OPERATION_REFUSALS}`,
   },
+  // GO19a (docs/procedure-steps-in-goals-design-2026-12-22.md §8.3, §8.4, §13): the checkpoints of
+  // goals — an approval step waiting for a person. Human channel, `actsForPerson` and
+  // HUMAN_ONLY_CAPABILITY_NAMES: a person decides one, never an agent or a service (I-G15). Lowest
+  // role `member`: a member decides the checkpoints of their own goals; who may answer for a gate is
+  // the approval of actions' own rule, role included, applied by the kernel.
+  {
+    name: 'list_step_approvals',
+    group: 'goal',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z
+      .object({
+        view: StepApprovalViewSchema.optional(),
+        limit: z.number().int().positive().optional(),
+        cursor: z.string().optional(),
+      })
+      .strict(),
+    resultSchema: listEnvelope(wire.StepApprovalWireSchema),
+    description:
+      'List checkpoints of goals (StepApprovals: an approval step asking a person whether the plan may go on), newest first. view: to_decide (the default) — waiting, and yours to decide now; requested — of your own goals, whatever became of them; decided — the ones you decided. Keyset-paginated (limit, default 50, at most 200; cursor → nextCursor).',
+  },
+  {
+    name: 'get_step_approval',
+    group: 'goal',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z.object({ stepApprovalId: z.guid() }).strict(),
+    resultSchema: wire.StepApprovalDetailWireSchema,
+    description:
+      'Read one checkpoint of a goal as the card a person decides by: what it asks and who wrote it, a line of the goal’s statement, who requested the goal, whom it asks and until when, what came of asking before (previous), how many people may decide it now (deciderCount) and cardDigest, which decide_step_approval takes back. The output of the steps it waited for (upstream) is only for who can read the goal — its requester and the workspace owner — and null for anyone else. Visible to them, to whoever may decide it now and to whoever decided it; for anyone else it is not found (404 not_found), exactly like an unknown id.',
+  },
+  {
+    name: 'decide_step_approval',
+    group: 'goal',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z
+      .object({
+        stepApprovalId: z.guid(),
+        decision: StepApprovalDecisionSchema,
+        /** `get_step_approval`'s, as read. */
+        cardDigest: z.string().min(1).max(200),
+        reason: goalNote,
+      })
+      .strict(),
+    resultSchema: wire.DecideStepApprovalResultWireSchema,
+    description: `Decide a checkpoint of a goal: approve lets the steps after it start, reject stops the goal there for its requester. It approves no action: an action behind it is still approved on its own. Who may: the goal’s requester, or for a gate’s checkpoint whoever may approve actions on that gate — its requester only when the plan says so, an owner too (403 forbidden otherwise); who cannot read it gets 404 not_found. reason (at most ${MAX_GOAL_NOTE_CHARS} characters) is required to reject (400 invalid_params) and is kept with the Decision as written — refused when it carries a suspected credential (400 credentials_in_text). cardDigest is the card’s as you read it: when it reads otherwise by now, 409 card_changed and nothing is decided — read it again. 409 illegal_transition once it no longer waits: decided, out of time, or withdrawn with its step. The same answer again from the same person changes nothing (changed: false). A goal paused meanwhile keeps the answer and starts nothing until it is resumed.`,
+  },
   // S11 GO8b (plan §3.1, I-G8): a person approves one trial of a step whose WorkerSpec names draft
   // Skills — the decision that lets a draft run in a Worker before it is published, so made only by
   // a person who could publish it (`actsForPerson`: a service Principal's API key is refused too;
@@ -6872,6 +6928,10 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   // RS3: the requester says an achieved goal was not after all, or takes that back.
   'refute_goal',
   'withdraw_goal_refutation',
+  // GO19a: a person decides a goal's checkpoint, on the card they read (I-G15).
+  'list_step_approvals',
+  'get_step_approval',
+  'decide_step_approval',
   // S11 GO8b: a person who could publish the drafts approves a step's trial of them.
   'approve_step_trial',
   // S11 P1-B: a workspace's ChangePlan records and their rollback — the owner's configuration

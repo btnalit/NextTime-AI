@@ -50,6 +50,7 @@ import {
   ObservationAbsenceCheckSchema,
   ObservationCheckSchema,
 } from '../predicate.js';
+import { StepApprovalWireSchema } from './step-approval.js';
 import { FromTriggerWireSchema } from './trigger.js';
 
 /**
@@ -322,6 +323,9 @@ export const StepRunWireSchema = z
      *  what the steps bound to it read once it has succeeded. `null` = none (no accepted result
      *  yet, or none reported). */
     output: z.record(z.string(), z.unknown()).nullable(),
+    /** GO19a: what the step's current attempt asks a person, and what came of it — present only on
+     *  an approval step that has asked. */
+    approval: StepApprovalWireSchema.optional(),
   })
   .strict();
 export type StepRunWire = z.infer<typeof StepRunWireSchema>;

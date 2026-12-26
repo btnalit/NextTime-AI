@@ -21,8 +21,9 @@ import { MAX_DECLARED_TOKEN_BUDGET } from './worker-definition.js';
  * pages, GO6). What each field means and the checks a plan passes beyond its shape (dependencies
  * acyclic, every reference published, predicates linted, no credentials) are the kernel's
  * `application/goal/plan.ts` — its module comment is the reference. A step is one of three kinds
- * (GO19, `GOAL_STEP_KIND_VALUES`); so far only `worker` steps are written and run. Unknown fields are refused
- * rather than ignored: a field the platform does not act on must not look like it is in force.
+ * (GO19, `GOAL_STEP_KIND_VALUES`): so far `worker` and `approval` steps are run, and only `worker`
+ * steps are taken in a new plan. Unknown fields are refused rather than ignored: a field the platform
+ * does not act on must not look like it is in force.
  */
 
 export const STEP_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -383,7 +384,7 @@ export function planStepKind(step: Pick<PlanStep, 'kind'>): GoalStepKind {
   return step.kind ?? 'worker';
 }
 
-/** Whether a Worker runs `step` — the one kind the advancer starts so far (GO19). */
+/** Whether a Worker runs `step`: the one kind that has Tasks (GO19, I-G10). */
 export function isWorkerPlanStep(step: PlanStep): step is WorkerPlanStep {
   return planStepKind(step) === 'worker';
 }
@@ -493,8 +494,8 @@ const ProposedAcceptanceCheckSchema = z.discriminatedUnion('kind', [
 ]);
 
 /**
- * GO19: the plan `propose_goal` and `revise_goal` take — of the kinds of step this version runs,
- * so `worker` steps only, and with no `kind` to say; nor (RS2) a check's `intent`.
+ * GO19: the plan `propose_goal` and `revise_goal` take — `worker` steps only so far, and with no
+ * `kind` to say; nor (RS2) a check's `intent`.
  * {@link GoalPlanSchema} is what a stored plan is read with: it knows them, so a goal a later version
  * made still reads here, while nothing written here holds what an earlier version could not read.
  */
@@ -602,6 +603,12 @@ export type StepTrialDraftInfo = z.infer<typeof StepTrialDraftInfoSchema>;
  *       - `step_input_mismatch` — a step with no `bindings` whose `input` does not match the
  *         Worker's `inputSchema`; `inputProblems` names the places (`input.…`, never the values).
  *     Read from the step's pinned WorkerDefinition version, which does not change.
+ *   - GO19a, what an approval step would run into (the kernel's `approval-hints.ts`, worked out on
+ *     every read like the others):
+ *       - `step_approval_no_approver` — nobody may decide it now (`gatekeeperIds`: the gate whose
+ *         approvers it asks): the goal would pause when it gets there;
+ *       - `approval_outlasts_budget` — the approval steps still to ask, one after another, may wait
+ *         longer in all (`waitSeconds`) than the goal's `maxWallClockSeconds`; no `stepKey`.
  *   Where they appear: every hint but `requester_confirm_only`, `review_only`,
  *   `review_and_confirm` and `review_input_unseen` is on the proposal of a run still proposed and — S11 GO8a — on the current revision of a paused run, for
  *   its steps that have not started an attempt, so a pause can say which step would not start and
@@ -625,6 +632,8 @@ export const PLAN_HINT_CODE_VALUES = [
   'step_skill_version_unavailable',
   'step_output_contract_unused',
   'step_input_mismatch',
+  'step_approval_no_approver',
+  'approval_outlasts_budget',
 ] as const;
 export type PlanHintCode = (typeof PLAN_HINT_CODE_VALUES)[number];
 export const PlanHintCodeSchema = z.enum(PLAN_HINT_CODE_VALUES);
@@ -636,7 +645,8 @@ export const PlanHintSchema = z
     /** The step the hint is about (the `step_*` codes, `review_input_unseen`). */
     stepKey: StepKeySchema.optional(),
     /** The gates a `step_gate_not_held` step declares and the requester cannot act on; for
-     *  `step_account_not_connected`, those on which the requester has not connected an account. */
+     *  `step_account_not_connected`, those on which the requester has not connected an account; for
+     *  `step_approval_no_approver`, the gate whose approvers it asks. */
     gatekeeperIds: z.array(z.guid()).optional(),
     /** The execute-class capabilities a `step_capability_not_held` step declares and the
      *  requester does not hold. */
@@ -654,6 +664,9 @@ export const PlanHintSchema = z
     /** S11 GO13: with `inputProblems`, how many places there are in all — exact when more than the
      *  {@link MAX_OUTPUT_PROBLEMS} listed. */
     inputProblemCount: z.number().int().positive().optional(),
+    /** GO19a: on `approval_outlasts_budget`, how long the approval steps may wait in all — a
+     *  wall-clock budget under it is what the hint is about. */
+    waitSeconds: z.number().int().positive().optional(),
     /** S11 GO8b: on `step_skill_draft`, what one trial of the step would run and a person approves
      *  — the step's WorkerSpec digest and the draft versions it would mount. */
     trial: z
@@ -684,7 +697,7 @@ export type PlanHintAdmission = 'refused' | 'needs_approval' | 'note' | 'plan';
  *   - `note` — the step starts as the plan says: advice about its Worker's contract, or what
  *     happens once it runs (a gate refuses calls for want of the requester's account);
  *   - `plan` — about the plan, not a step's start (`requester_confirm_only`, `review_only`,
- *     `review_and_confirm`, `review_input_unseen`).
+ *     `review_and_confirm`, `review_input_unseen`, `approval_outlasts_budget`).
  */
 export const PLAN_HINT_ADMISSION = {
   requester_confirm_only: 'plan',
@@ -704,6 +717,8 @@ export const PLAN_HINT_ADMISSION = {
   step_skill_version_unavailable: 'refused',
   step_output_contract_unused: 'note',
   step_input_mismatch: 'note',
+  step_approval_no_approver: 'refused',
+  approval_outlasts_budget: 'plan',
 } as const satisfies Record<PlanHintCode, PlanHintAdmission>;
 
 /** S11 GO15a: what a read of a revision found about one step's start, from its hints — `run` when

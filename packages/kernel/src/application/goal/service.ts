@@ -8,6 +8,7 @@ import {
 import type { PoolClient } from 'pg';
 import { refuseCredentialText, refuseRedactedText } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { planApprovalHints } from './approval-hints.js';
 import { citedPrecedentProblems } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
 import { type PlanSource, planFromProcedure, refuseProcedureParameters } from './from-procedure.js';
@@ -266,9 +267,15 @@ async function replayProposal(
   run: { readonly goalRunId: string; readonly requesterId: string; readonly status: GoalRunStatus },
   checkAccounts: boolean,
 ): Promise<CreatedGoalRun> {
-  const revision = await client.query<{ id: string; plan: unknown }>(
-    `select id, plan from plan_revisions
-      where workspace_id = $1 and goal_run_id = $2 and revision = 1`,
+  const revision = await client.query<{
+    id: string;
+    plan: unknown;
+    max_wall_clock_seconds: number;
+  }>(
+    `select pr.id, pr.plan, g.budget_max_wall_clock_seconds as max_wall_clock_seconds
+       from plan_revisions pr
+       join goal_runs g on g.workspace_id = pr.workspace_id and g.id = pr.goal_run_id
+      where pr.workspace_id = $1 and pr.goal_run_id = $2 and pr.revision = 1`,
     [workspaceId, run.goalRunId],
   );
   const stored = revision.rows[0];
@@ -279,6 +286,16 @@ async function replayProposal(
   }
   const contract =
     run.status === 'proposed' ? await planContractHints(client, workspaceId, parsed.data) : [];
+  const approvals =
+    run.status === 'proposed'
+      ? await planApprovalHints(
+          client,
+          workspaceId,
+          { requesterId: run.requesterId, maxWallClockSeconds: stored.max_wall_clock_seconds },
+          parsed.data,
+          new Set(parsed.data.steps.map((step) => step.key)),
+        )
+      : [];
   // Legacy 1074 (site 16): the gates are asked by the caller, once the per-requester proposal
   // lock is released with the commit (`accountHints`).
   const authority =
@@ -291,7 +308,7 @@ async function replayProposal(
     goalRunId: run.goalRunId,
     planRevisionId: stored.id,
     plan: parsed.data,
-    hints: [...planHints(parsed.data), ...contract, ...(authority?.hints ?? [])],
+    hints: [...planHints(parsed.data), ...contract, ...approvals, ...(authority?.hints ?? [])],
     accountHints: authority?.accountHints ?? null,
     status: run.status,
     changed: false,
@@ -461,6 +478,16 @@ async function insertGoalRun(
     },
   });
   const contract = await planContractHints(client, workspaceId, plan);
+  const approvals = await planApprovalHints(
+    client,
+    workspaceId,
+    {
+      requesterId: input.requesterId,
+      maxWallClockSeconds: input.budget.maxWallClockSeconds,
+    },
+    plan,
+    new Set(plan.steps.map((step) => step.key)),
+  );
   // Legacy 1074 (site 16): the gates are asked by the caller, once the per-requester proposal
   // lock is released with the commit (`accountHints`).
   const authority = await checkPlanAuthority(client, workspaceId, input.requesterId, plan, {
@@ -470,7 +497,7 @@ async function insertGoalRun(
     goalRunId,
     planRevisionId,
     plan,
-    hints: [...hints, ...contract, ...authority.hints],
+    hints: [...hints, ...contract, ...approvals, ...authority.hints],
     accountHints: authority.accountHints,
     status: 'proposed',
     changed: true,

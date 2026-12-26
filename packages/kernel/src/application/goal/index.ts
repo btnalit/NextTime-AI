@@ -396,6 +396,29 @@ export type {
 export { goalOutcome } from './types.js';
 
 export {
+  type StepApprovalCardView,
+  StepApprovalNotFoundError,
+  type StepApprovalPerson,
+  type StepApprovalReadView,
+  type StepApprovalsPage,
+  getStepApprovalCard,
+  listStepApprovals,
+} from './step-approval-views.js';
+
+export {
+  type DecideStepApprovalInput,
+  type DecideStepApprovalResult,
+  StepApprovalChangedError,
+  decideStepApproval,
+} from './step-approval-decisions.js';
+
+export {
+  type StepApprovalRow,
+  getStepApproval,
+  listStepApprovalDeciders,
+} from './step-approvals.js';
+
+export {
   REVIEWER_INPUT_KIND,
   REVIEW_SEALED,
   type ReviewAssessmentView,

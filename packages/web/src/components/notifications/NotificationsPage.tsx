@@ -115,8 +115,8 @@ export function NotificationsPage({ http, pushes }: NotificationsPageProps) {
         'News that concerns you: tasks, goals, approvals and budgets. Only you see it.',
       )}
       more={t(
-        '与你有关的事：你的任务失败、目标结束或暂停、动作请求有了结果或等你审批、定时任务被跳过或暂停，以及工作区的预算提醒。只有你看得到自己的通知。',
-        'What concerns you: your task failed, your goal ended or paused, an action request was decided or awaits your approval, your scheduled task was skipped or paused, or the workspace neared its budget. Only you see your notifications.',
+        '与你有关的事：你的任务失败、目标结束或暂停、动作请求有了结果或等你审批、目标的检查点有了结果或等你决定、定时任务被跳过或暂停，以及工作区的预算提醒。只有你看得到自己的通知。',
+        'What concerns you: your task failed, your goal ended or paused, an action request was decided or awaits your approval, a goal’s checkpoint was decided or awaits your decision, your scheduled task was skipped or paused, or the workspace neared its budget. Only you see your notifications.',
       )}
       actions={actions}
     />
@@ -131,8 +131,8 @@ export function NotificationsPage({ http, pushes }: NotificationsPageProps) {
         <EmptyState
           title={t('你的角色不收通知', 'Your role receives no notifications')}
           body={t(
-            '通知发给成员及以上的角色：他们的任务、目标、动作请求和定时任务有了变化时会收到。',
-            'Notifications go to members and above: they get one when their task, goal, action request or scheduled task changes.',
+            '通知发给成员及以上的角色：他们的任务、目标、检查点、动作请求和定时任务有了变化时会收到。',
+            'Notifications go to members and above: they get one when their task, goal, checkpoint, action request or scheduled task changes.',
           )}
           testId="notifications-page-no-role"
         />
