@@ -28,6 +28,8 @@ function decisions(over: Partial<Decisions> = {}): Decisions {
     counts: { approvals: items.length, goals: 0, total: items.length },
     actionCount: items.length,
     ready: true,
+    incomplete: false,
+    refresh: vi.fn(),
     applies: true,
     ...over,
   };
@@ -141,6 +143,17 @@ describe('DecisionsBell', () => {
     expect(within(openBell()).getByTestId('decisions-empty').textContent).toMatch(
       /现在没有等你决定的事/,
     );
+  });
+
+  it('legacy 1232: when part could not be read it never says nothing waits, and offers to try again', () => {
+    const value = decisions({ incomplete: true });
+    renderBell(value);
+    fireEvent.click(screen.getByTestId('decisions-bell'));
+    expect(screen.queryByTestId('decisions-empty')).toBeNull();
+    const note = screen.getByTestId('decisions-incomplete');
+    expect(note.textContent).toContain('没读到');
+    fireEvent.click(within(note).getByRole('button', { name: '重试' }));
+    expect(value.refresh).toHaveBeenCalledTimes(1);
   });
 
   it('a row the reader cannot open stays as text', () => {

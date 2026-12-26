@@ -37,8 +37,13 @@ export interface Decisions {
   /** Action requests pending this person's approval — 审批中心's badge until the approvals center
    *  takes in the other two kinds (batch 3); `null` for a role that does not read the queue. */
   readonly actionCount: number | null;
-  /** `false` until every read this person makes has answered once. */
+  /** `false` until every read this person makes has answered or failed once. */
   readonly ready: boolean;
+  /** Part of it could not be read (legacy 1232): `items` and the counts may leave something out,
+   *  so nothing may say that nothing waits. */
+  readonly incomplete: boolean;
+  /** Asks every read again. */
+  readonly refresh: () => void;
   /** Whether this person can decide anything at all here — the bell and 今天's list are not
    *  shown to one who cannot (D9). */
   readonly applies: boolean;
@@ -116,14 +121,22 @@ export function useDecisions(
     [http, can],
   );
 
-  const [pending, refreshPending] = useRefreshingRead(readsQueue, readPending, 'list_pending');
-  const [requests, refreshRequests] = useRefreshingRead(
+  const [pending, refreshPending, , pendingFailed] = useRefreshingRead(
+    readsQueue,
+    readPending,
+    'list_pending',
+  );
+  const [requests, refreshRequests, , requestsFailed] = useRefreshingRead(
     readsRequests,
     readRequests,
     'list_connection_requests',
   );
-  const [goals, refreshGoals] = useRefreshingRead(readsGoals, readGoals, 'list_goals');
-  const [checkpoints, refreshCheckpoints] = useRefreshingRead(
+  const [goals, refreshGoals, , goalsFailed] = useRefreshingRead(
+    readsGoals,
+    readGoals,
+    'list_goals',
+  );
+  const [checkpoints, refreshCheckpoints, , checkpointsFailed] = useRefreshingRead(
     readsCheckpoints,
     readCheckpoints,
     'list_step_approvals',
@@ -137,13 +150,14 @@ export function useDecisions(
   });
   refreshers.current = { refreshPending, refreshRequests, refreshGoals, refreshCheckpoints };
 
+  const all = useCallback(() => {
+    refreshers.current.refreshPending();
+    refreshers.current.refreshRequests();
+    refreshers.current.refreshGoals();
+    refreshers.current.refreshCheckpoints();
+  }, []);
+
   useEffect(() => {
-    const all = () => {
-      refreshers.current.refreshPending();
-      refreshers.current.refreshRequests();
-      refreshers.current.refreshGoals();
-      refreshers.current.refreshCheckpoints();
-    };
     const onVisible = () => {
       if (document.visibilityState === 'visible') all();
     };
@@ -169,7 +183,7 @@ export function useDecisions(
       window.removeEventListener('hashchange', all);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [pushes]);
+  }, [pushes, all]);
 
   return useMemo(() => {
     // The kernel gives an owner the whole queue, the requests made on their own behalf included;
@@ -183,15 +197,17 @@ export function useDecisions(
       ...goalDecisions(goals?.items ?? [], t, canOpen),
     ]);
     const ready =
-      (!readsQueue || pending !== null) &&
-      (!readsRequests || requests !== null) &&
-      (!readsGoals || goals !== null) &&
-      (!readsCheckpoints || checkpoints !== null);
+      (!readsQueue || pending !== null || pendingFailed) &&
+      (!readsRequests || requests !== null || requestsFailed) &&
+      (!readsGoals || goals !== null || goalsFailed) &&
+      (!readsCheckpoints || checkpoints !== null || checkpointsFailed);
     return {
       items,
       counts: decisionCounts(items, adminProposalCount, canOpen(hrefs.approvals()) !== false),
       actionCount: readsQueue && pending !== null ? decidable.length : null,
       ready,
+      incomplete: pendingFailed || requestsFailed || goalsFailed || checkpointsFailed,
+      refresh: all,
       applies:
         readsQueue ||
         readsRequests ||
@@ -204,6 +220,11 @@ export function useDecisions(
     requests,
     goals,
     checkpoints,
+    pendingFailed,
+    requestsFailed,
+    goalsFailed,
+    checkpointsFailed,
+    all,
     adminProposalCount,
     readsQueue,
     readsRequests,
@@ -220,6 +241,8 @@ const EMPTY: Decisions = {
   counts: { approvals: 0, goals: 0, total: 0 },
   actionCount: null,
   ready: false,
+  incomplete: false,
+  refresh: () => {},
   applies: false,
 };
 

@@ -5,6 +5,7 @@ import { useNotificationsValue } from '../../hooks/useNotifications.js';
 import { useT } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
 import { DecisionList } from '../decisions/DecisionList.js';
+import { DecisionsIncomplete } from '../decisions/DecisionsIncomplete.js';
 import { Icon } from '../kit/icon.js';
 import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.js';
 import { Tabs } from '../kit/tabs.js';
@@ -141,7 +142,7 @@ interface PaneProps {
 function DecisionsPane({ title, onOpen }: PaneProps) {
   const t = useT();
   const canOpen = useCanOpen();
-  const { items, counts, actionCount, ready } = useDecisionsValue();
+  const { items, counts, actionCount, ready, incomplete } = useDecisionsValue();
   const total = counts.total;
   const shown = items.slice(0, BELL_ROWS);
   const more = items.length - shown.length;
@@ -158,7 +159,7 @@ function DecisionsPane({ title, onOpen }: PaneProps) {
       </div>
       {!ready ? (
         <p className="decisions-popover-note">{t('正在读取…', 'Loading…')}</p>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && incomplete ? null : items.length === 0 ? (
         <div className="decisions-empty" data-testid="decisions-empty">
           <span className="decisions-empty-mark" aria-hidden="true">
             <Icon name="check" size="s" />
@@ -176,6 +177,7 @@ function DecisionsPane({ title, onOpen }: PaneProps) {
       ) : (
         <DecisionList items={shown} label={title} onOpen={onOpen} testId="decisions-list" />
       )}
+      {ready && incomplete ? <DecisionsIncomplete testId="decisions-incomplete" /> : null}
       {more > 0 && canOpen(todayHref) !== false ? (
         <a href={todayHref} className="decisions-more" onClick={onOpen}>
           {t(`还有 ${more} 件，在「今天」看全部`, `${more} more — see them all on Today`)}
