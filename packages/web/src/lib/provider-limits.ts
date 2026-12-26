@@ -148,8 +148,14 @@ export function modelLimitsText(limits: EffectiveModelLimits, t: Translate): str
     outputLimit.tokens,
     effectiveCompactAtTokens,
   ].map(tokensText);
-  const [windowSource, outputSource] = [contextWindow, outputLimit].map((limit) =>
-    sourceText(limit, t),
+  // Legacy 1243: in words, where the line's colour alone would say it.
+  const [windowSource, outputSource] = MODEL_LIMIT_FIELDS.map((field) =>
+    overReported(field, limits)
+      ? t(
+          `${sourceText(limits[field], t)}，比供应商返回的 ${tokensText(limits[field].reportedTokens ?? 0)} 大`,
+          `${sourceText(limits[field], t)}, more than the provider’s ${tokensText(limits[field].reportedTokens ?? 0)}`,
+        )
+      : sourceText(limits[field], t),
   );
   return t(
     `上下文 ${window}（${windowSource}），单次最多输出 ${output}（${outputSource}），到 ${line} 自动压缩`,
