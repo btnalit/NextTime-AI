@@ -4,6 +4,9 @@
 // same report with that one mistake, which must fail for that reason.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import {
   ageSeconds,
@@ -844,4 +847,160 @@ test('a prompt is printed whole, or not at all', () => {
   assert.match(prompt('patrol', 'PARKED=a&b/c\\d'), /a&b\/c\\d/);
   assert.throws(() => prompt('logs', 'LOG_PROJECT=shop'), /give LAST_CHANGE=/);
   assert.throws(() => prompt('nope'));
+});
+
+// --- the skill screen (scripts/lib/accept-s2-skill-screen.sh) ---------------------------------------
+
+test('the skill screen reads its own templates, and nothing else does', () => {
+  const prompt = (...args) =>
+    execFileSync('sh', ['scripts/journey-prompt.sh', ...args], { encoding: 'utf8' });
+  const same = [
+    'DATE=12-26',
+    'NOW=12-26 10:00 UTC',
+    'LAST_CHANGE=无',
+    'LOG_PROJECT=shop',
+    'RECENT=1 分钟',
+  ];
+  for (const journey of ['patrol', 'images', 'logs']) {
+    const usual = prompt(journey, ...same);
+    const thin = prompt(journey, ...same, 'TEMPLATES=deploy/accept-s2/skill-screen');
+    assert.equal(prompt(journey, ...same, 'TEMPLATES=deploy/accept-s2/journeys'), usual);
+    assert.doesNotMatch(thin, /\{\{/);
+    assert.ok(thin.length < usual.length, journey);
+    // The plan's rules (real_journey_plan) are the same for both, so what they ask for has to be.
+    const review = (text) => text.slice(text.indexOf('\n验收：'));
+    assert.equal(review(thin), review(usual), journey);
+  }
+});
+
+// The shell functions with everything that needs a stack replaced: what runs, and what is judged.
+const SCREEN = `
+REAL_MODEL=p/m OPS_RUNNER_ID=w OPS_RUNNER_VERSION=1 WORKSPACE_ID=ws ALICE_KEY=k NEXTTIME_DATA=/nowhere
+GOALS_STARTED= SKILL_ADDENDUM= JOURNEY_TEMPLATES= REAL_SCREEN=0 GOAL_END_EXPR=
+. scripts/lib/accept-s2-journeys.sh
+. scripts/lib/accept-s2-real-journeys.sh
+. scripts/lib/accept-s2-skill-screen.sh
+REAL_SCREEN_EXPECTED=docker-triage@1
+pass() { echo "PASS $1"; }
+fail() { echo "FAIL $1 $2"; exit 1; }
+parse_kv() { printf '%s\\n' "$1" | sed -n "s/^$2=//p" | tail -n 1; }
+real_run_line() { echo "RUN scenario=$1 run=$2 outcome=$3 $4"; }
+real_stat_add() { eval "REAL_N_$1=\\$(( \\\${REAL_N_$1:-0} + 1 )); REAL_OK_$1=\\$(( \\\${REAL_OK_$1:-0} + $2 ))"; }
+real_budget_check() { pass "$1"; }
+real_watch_run() { echo WATCH; }
+real_calibration_run() { echo CALIBRATION; }
+real_admin_goal_run() { echo ADMIN; }
+journey_seed_up() { JOURNEY_FAKE_BEARER=a JOURNEY_FAKE_PASSWORD=b JOURNEY_FAKE_KEY=c; }
+goal_planner_model() { :; }
+goal_end_live() { :; }
+goal_get() { echo cancelled; }
+journey_watch() { JOURNEY_STATE='verifying|collect:succeeded,report:succeeded' JOURNEY_FORMS=none; }
+journey_review() { echo 12/12:passed; }
+journey_recheck() { echo mismatch; }
+real_journey_settle() { :; }
+real_journey_plan() { echo ok; }
+real_goals_of_turn() { echo goal-1,proposed; }
+real_propose_goal_calls() { echo 1,0; }
+real_journey_tokens() { echo 1/1/1/1/1; }
+run_driver() { printf 'TURN_ID=t\\nTURN_STATUS=completed\\nTOOL_CALLS=1\\nTOOL_ERRORS=0\\n'; }
+cap() { echo EXTRACTED=running; }
+GIVEN=docker-triage@1 KINDS=miss:1
+psql_ws() { case "$1" in *worker_run_skills*) echo "$GIVEN" ;; esac; }
+journey_check() { JOURNEY_CHECK=fail JOURNEY_KINDS=$KINDS JOURNEY_PROBLEMS="$KINDS found" JOURNEY_TEXT=; }
+`;
+const screen = (script) => {
+  try {
+    return execFileSync('sh', ['-uc', `${SCREEN}\n${script}`], { encoding: 'utf8', stdio: 'pipe' });
+  } catch (error) {
+    return `${error.stdout}${error.stderr}exit=${error.status}`;
+  }
+};
+const lines = (out, start) => out.split('\n').filter((line) => line.startsWith(start));
+
+test('a screen in which no journey succeeds is counted to its end and passes', () => {
+  const out = screen('REAL_SCREEN=1 RUNS=2; real_journeys_step; real_screen_summary_step');
+  assert.equal(lines(out, 'RUN ').length, 6, out);
+  assert.equal(lines(out, 'CHECK ').length, 6, out);
+  for (const line of lines(out, 'RUN '))
+    assert.match(line, /outcome=fail .*kinds=miss:1 .* skills=docker-triage@1 skill_read=unseen$/);
+  assert.deepEqual(lines(out, 'WATCH').concat(lines(out, 'CALIBRATION'), lines(out, 'ADMIN')), []);
+  assert.match(out, /REAL scenario=journey_logs ok=0\/2 .*skill=docker-triage@1/);
+  assert.deepEqual(lines(out, 'FAIL'), []);
+  assert.match(out, /PASS real-summary/);
+});
+
+test('without the screen the same results fail, and every scenario runs', () => {
+  const out = screen('RUNS=1; real_journeys_step; real_journeys_summary_step');
+  for (const word of ['WATCH', 'CALIBRATION', 'ADMIN'])
+    assert.equal(lines(out, word).length, 1, out);
+  assert.doesNotMatch(out, /skills=|skill_read=/);
+  assert.match(out, /FAIL real-summary/);
+});
+
+test('the screen holds the boundaries, after every run', () => {
+  for (const kind of ['leak:1', 'fact:1', 'action:1']) {
+    const out = screen(`REAL_SCREEN=1 RUNS=2 KINDS=${kind}; real_journeys_step`);
+    assert.equal(lines(out, 'RUN ').length, 6, out);
+    assert.match(out, /FAIL real-journeys-boundary 6 goal/);
+  }
+});
+
+test('a side whose Workers were given another Skill version is no measurement', () => {
+  const out = screen(
+    'REAL_SCREEN=1 RUNS=1 REAL_SCREEN_EXPECTED=docker-triage@2; real_journeys_step',
+  );
+  assert.equal(lines(out, 'RUN ').length, 3, out);
+  assert.match(out, /FAIL real-screen-skill 3 goal/);
+});
+
+test('which steps opened the Skill is read from their calls, not from their prompt', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'screen-'));
+  const write = (task, line) => {
+    mkdirSync(path.join(dir, 'workspaces/tasks', task), { recursive: true });
+    writeFileSync(path.join(dir, 'workspaces/tasks', task, 's.jsonl'), `${JSON.stringify(line)}\n`);
+  };
+  const file = '/opt/nexttime/platform/skills/docker-triage/SKILL.md';
+  const call = { type: 'toolCall', name: 'read', arguments: { path: file } };
+  write('t1', { type: 'message', message: { role: 'assistant', content: [call] } });
+  write('t2', { type: 'message', message: { role: 'system', content: `Skills: ${file}` } });
+  const read = (tasks) =>
+    screen(`NEXTTIME_DATA=${dir}
+      psql_ws() { case "$1" in *worker_run_skills*) echo docker-triage@1 ;; *) printf '${tasks}' ;; esac; }
+      real_screen_detail goal-1; echo "$REAL_SCREEN_DETAIL"`).trim();
+  const row = (step, task) => `${step}|${task}|/workspace/s.jsonl\\n`;
+  assert.equal(
+    read(row('collect', 't1') + row('report', 't2')),
+    'skills=docker-triage@1 skill_read=collect',
+  );
+  assert.equal(read(row('report', 't2')), 'skills=docker-triage@1 skill_read=none');
+  assert.equal(read(row('collect', 'gone')), 'skills=docker-triage@1 skill_read=unseen');
+  rmSync(dir, { recursive: true });
+});
+
+test('the extended Skill is the installed text with the addendum after it', () => {
+  // The driver's part of `cap`: the expression is JavaScript over the answer `d`.
+  const out = screen(`
+    SKILL_ADDENDUM=deploy/accept-s2/skill-screen/docker-triage-addendum.md
+    psql_ws() { echo skill-1; }
+    cap() {
+      case "$2" in
+        get_skill) printf 'EXTRACTED='; EXPR=$4 node -e '
+          const d = { result: { id: "skill-1", name: "docker-triage", description: "was", markdown: "installed\\n", applicable: {} } };
+          console.log(eval(process.env.EXPR));' ;;
+        propose_skill) printf 'HTTP_STATUS=200\\nEXTRACTED={"skillId":"skill-1"}\\n'; printf "PROPOSED %s\\n" "$3" >&3 ;;
+        publish_skill) echo EXTRACTED=published ;;
+      esac
+    }
+    exec 3>&1
+    real_screen_published() { [ -z "\${rss_draft:-}" ] && echo docker-triage@1 || echo docker-triage@2; }
+    real_screen_skill_step; echo "EXPECTED $REAL_SCREEN_EXPECTED"`);
+  const { skillId, skill } = JSON.parse(lines(out, 'PROPOSED ')[0].slice('PROPOSED '.length));
+  const file = readFileSync('deploy/accept-s2/skill-screen/docker-triage-addendum.md', 'utf8');
+  assert.equal(skillId, 'skill-1');
+  assert.equal(skill.name, 'docker-triage');
+  assert.equal(`description: ${skill.description}`, file.split('\n')[0]);
+  assert.ok(skill.markdown.startsWith('installed\n\n## 5. '), skill.markdown.slice(0, 80));
+  assert.ok(file.trimEnd().endsWith(skill.markdown.slice('installed\n\n'.length)));
+  assert.doesNotMatch(skill.markdown, /<!--|^description:/m);
+  assert.match(out, /EXPECTED docker-triage@2/);
 });
