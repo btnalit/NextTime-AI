@@ -5624,7 +5624,7 @@ describe('CatalogPage — Skill usage (S11 W1a E2-1)', () => {
             status: 'published',
             usage: {
               runs: 4,
-              text: { read: 3, notRead: 1, unknown: 0 },
+              text: { inPrompt: 0, read: 3, notRead: 1, unknown: 0 },
               tasks: { completed: 3, failed: 1, cancelled: 0, inProgress: 0 },
               lastUsedAt: new Date().toISOString(),
             },

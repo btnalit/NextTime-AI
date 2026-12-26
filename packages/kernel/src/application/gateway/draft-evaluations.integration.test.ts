@@ -55,6 +55,7 @@ import {
 } from '../eval/index.js';
 import { getOrCreateEvaluationPrincipal } from '../eval/principal.js';
 import { purgeWorkspace } from '../platform/index.js';
+import { SKILL_PROMPT_MAX_CHARS } from '../task/index.js';
 import { configureTaskRuntime, resetTaskRuntimeForTests } from '../task/runtime.js';
 import {
   DraftEvaluatingError,
@@ -357,10 +358,11 @@ describe.runIf(DATABASE_URL !== undefined)(
     async function suiteWith(
       name: string,
       cases: ReadonlyArray<ReturnType<typeof restartCase>>,
+      definitionId = workerDefinitionId,
     ): Promise<EvalSuiteWire> {
       const created = await call<EvalSuiteWire>(person('builder'), 'create_eval_suite', {
         name,
-        workerDefinitionId,
+        workerDefinitionId: definitionId,
         workerDefinitionVersion: 1,
       });
       let current = await call<EvalSuiteWire>(person('builder'), 'add_eval_fixture_gate', {
@@ -666,6 +668,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(helperFile.includes('Ask before you restart anything.')).toBe(
           trial.arm === 'candidate',
         );
+        // Legacy 1238: and its Worker has that text, the draft's too, in its system prompt.
+        expect(spawn.systemPrompt).toContain(helperFile.trimEnd());
         const loaded = await asOwnerRole((client) =>
           client.query<{ skill_id: string; skill_version: number }>(
             `select skill_id, skill_version from worker_run_skills
@@ -1064,6 +1068,78 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     // S10 E3-2c (legacy 514): the evaluation seal's pause of the evaluation Principal.
+    it('starts nothing when the text of the draft, or of what it is compared to, would not reach the Worker (legacy 1238)', async () => {
+      const evaluations = await count(
+        'select 1 from eval_draft_evaluations where workspace_id = $1',
+      );
+      const long = (chars: number) => `# Long\n\n${'x'.repeat(chars)}`;
+      const refusal = async (
+        target: { id: string; version: number; digest: string },
+        on: EvalSuiteWire,
+      ) =>
+        rejection(
+          call(person('builder'), 'start_draft_evaluation', {
+            skillId: target.id,
+            version: target.version,
+            draftDigest: target.digest,
+            suiteId: on.id,
+            suiteVersion: on.version,
+          }),
+        );
+
+      // The published version is too long by itself.
+      const published = await skill(
+        'owner',
+        { name: 'long-helper', description: 'Long.', markdown: long(SKILL_PROMPT_MAX_CHARS) },
+        { publish: true },
+      );
+      const shorter = await skill(
+        'builder',
+        { name: 'long-helper', description: 'Long.', markdown: '# Short\n\nOnce.' },
+        { skillId: published.id },
+      );
+      const baseline = await refusal(shorter, suite);
+      expect(baseline).toBeInstanceOf(EvalSuiteStateError);
+      expect((baseline as Error).message).toContain('the published version it is compared to');
+
+      // The draft fits by itself, not beside what else the suite's WorkerDefinition loads.
+      const beside = await skill(
+        'owner',
+        { name: 'long-notes', description: 'Notes.', markdown: long(SKILL_PROMPT_MAX_CHARS - 500) },
+        { publish: true },
+      );
+      const definition = await asApp((client) =>
+        proposeWorkerDefinition(client, workspaceId, people.owner, {
+          origin: 'human',
+          kind: 'worker',
+          definition: { systemPrompt: 'You restart hosts.', skills: [beside.id] },
+        }),
+      );
+      await asApp((client) =>
+        publishWorkerDefinition(client, workspaceId, people.owner, {
+          definitionId: definition.id,
+          version: definition.version,
+        }),
+      );
+      const crowded = await suiteWith(
+        'Crowded',
+        [restartCase(REGRESSION_INPUT, 'Restart web-1', 'regression')],
+        definition.id,
+      );
+      const wordy = await skill('builder', {
+        name: 'wordy-helper',
+        description: 'Wordy.',
+        markdown: long(1_000),
+      });
+      const candidate = await refusal(wordy, crowded);
+      expect(candidate).toBeInstanceOf(EvalSuiteStateError);
+      expect((candidate as Error).message).toMatch(/^the draft is too long/);
+
+      expect(await count('select 1 from eval_draft_evaluations where workspace_id = $1')).toBe(
+        evaluations,
+      );
+    });
+
     it('while the evaluation Principal is paused its queued trials wait and no evaluation starts; the owner’s release starts them', async () => {
       const started = await start();
       const confirming = await drive(started.id, allPass, (e) => e.stage === 'confirm');

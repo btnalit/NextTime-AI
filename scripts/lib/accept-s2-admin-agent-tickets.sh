@@ -303,6 +303,12 @@ admin_agent_tickets_step() {
   [ "$task_status" = "completed" ] || fail "admin-agent-tickets-approve" "Task $TICKETS_TASK_ID ended '${task_status:-not within 180s}', not completed — docker compose logs worker-supervisor"
   pass "admin-agent-tickets-approve" "the person approved the Worker's tickets.create ($ar_id): $ar_status, Task $TICKETS_TASK_ID completed"
 
+  # Legacy 1238: what the Worker's model was shown, as fake-llm read it from the request — the text of
+  # both Skills the definition names, to its last line, in the order it names them.
+  skill_text=$(psql_ws "select string_agg(f.value, '|' order by f.n) from tasks t, jsonb_array_elements_text(t.result->'findings') with ordinality f(value, n) where t.workspace_id = '$ADMIN_TRIAL_ID' and t.id = '$TICKETS_TASK_ID' and f.value like 'skill in the prompt: %'")
+  [ "$skill_text" = "skill in the prompt: accept-tickets-triage-$TICKETS_NONCE: 2. If one already covers the problem, report it instead of opening another.|skill in the prompt: accept-tickets-open-$TICKETS_NONCE: 3. Opening a ticket waits for a person to approve it." ] || fail "admin-agent-tickets-skill-text" "the system prompt the Worker's model got does not hold the text of the two Skills its definition names; it held: '$skill_text'"
+  pass "admin-agent-tickets-skill-text" "the system prompt the Worker's model got held the whole text of both Skills its definition names, in that order"
+
   # Exactly one more ticket, opened with the trial credential.
   tickets_book "accept-ticket-$TICKETS_NONCE"
   after=${ADMIN_VALUE%%|*}

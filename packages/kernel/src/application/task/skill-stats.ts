@@ -36,7 +36,8 @@ import {
  *   - `worker_run_skills` (worker/0004): a WorkerRun loaded this Skill version — written by the
  *     kernel as it created the run, so authoritative.
  *   - `worker_run_skill_reads` (worker/0016) and `worker_run_tool_calls` (task/0016): whether the
- *     version's text reached that run's Worker — its runtime's account (`skill-reads.ts`).
+ *     version's text reached that run's Worker when the kernel did not put it in the run's prompt
+ *     (`worker_run_skills.prompt_placement`) — its runtime's account (`skill-reads.ts`).
  *   - `worker_runs` (task/0001, task/0009): when the run started and its environment fingerprint
  *     (`environment_digest`, `null` when unknown).
  *   - `tasks` (task/0001, 0006, 0007, 0008): status, failure reason, the output contract's refusal,
@@ -122,7 +123,8 @@ export async function readSkillStats(
          join tasks ct on ct.workspace_id = r.workspace_id and ct.id = r.task_id
         where w.workspace_id = $1 and w.skill_id = $2 and ct.purpose is null
      ), last_run as (
-       select distinct on (r.task_id) r.task_id, r.id, r.environment_digest, r.status
+       select distinct on (r.task_id) r.task_id, r.id, r.environment_digest, r.status,
+              r.container_id
          from worker_runs r
          join candidate c on c.task_id = r.task_id
         where r.workspace_id = $1
@@ -195,8 +197,12 @@ export async function readSkillStats(
   };
 }
 
-/** The outcome subjects of `tasks`: those covering a Task whose last run read the version's text,
- *  and the others — what was judged without it, no evidence about it. */
+function textReached(task: TaskRow): boolean {
+  return task.text === 'in_prompt' || task.text === 'read';
+}
+
+/** The outcome subjects of `tasks`: those covering a Task whose last run's Worker had the version's
+ *  text, and the others — what was judged without it, no evidence about it. */
 function subjectsByText(
   tasks: readonly TaskRow[],
   subjectsByTask: ReadonlyMap<string, ReadonlyMap<string, SubjectOutcome>>,
@@ -204,10 +210,7 @@ function subjectsByText(
   readonly withText: ReadonlyMap<string, SubjectOutcome>;
   readonly withoutText: ReadonlyMap<string, SubjectOutcome>;
 } {
-  const withText = subjectsOf(
-    tasks.filter((task) => task.text === 'read'),
-    subjectsByTask,
-  );
+  const withText = subjectsOf(tasks.filter(textReached), subjectsByTask);
   const withoutText = new Map(
     [...subjectsOf(tasks, subjectsByTask)].filter(([key]) => !withText.has(key)),
   );
@@ -230,6 +233,7 @@ function usageOf(runs: readonly UsageRow[], tasks: readonly TaskRow[]): SkillUsa
   return {
     runs: runs.reduce((sum, run) => sum + run.runs, 0),
     text: {
+      inPrompt: runsWith('in_prompt'),
       read: runsWith('read'),
       notRead: runsWith('not_read'),
       unknown: runsWith('unknown'),
@@ -277,7 +281,7 @@ async function readDefinitionNames(
 }
 
 /** Failed Tasks by Skill version × WorkerDefinition version × failure category × refusal (S10 §5.4
- *  "确定性失败分组") × whether the last run read the version's text, largest groups first, then the most recent. */
+ *  "确定性失败分组") × whether its last run's Worker had the version's text, largest groups first, then the most recent. */
 function failureGroupsOf(
   tasks: readonly TaskRow[],
   refusalByTask: ReadonlyMap<string, TaskRefusal>,
@@ -289,8 +293,8 @@ function failureGroupsOf(
     const category = taskFailureCategory(task.failure_reason);
     const refusal = refusalByTask.get(task.id) ?? 'none';
     const definition = `${task.worker_definition_id}@${task.worker_definition_version}`;
-    const textReached = task.text === 'read';
-    const key = `${task.version}|${definition}|${category}|${refusal}|${textReached}`;
+    const reached = textReached(task);
+    const key = `${task.version}|${definition}|${category}|${refusal}|${reached}`;
     const failedAt = task.failed_at?.toISOString() ?? null;
     const group = groups.get(key);
     if (group) {
@@ -312,7 +316,7 @@ function failureGroupsOf(
         },
         category,
         refusal,
-        textReached,
+        textReached: reached,
         tasks: 1,
         lastFailedAt: failedAt,
       });

@@ -29,7 +29,8 @@ export const RunSpecSchema = z
     model: z.string().nullable(),
     /** `null`: worker-supervisor's own default image (`WORKER_IMAGE`). */
     image: z.string().nullable(),
-    /** sha256 of the composed system prompt; `null` when none was composed. */
+    /** sha256 of the composed system prompt, without the text of the run's Skills that follows it
+     *  (`skill-prompt.ts`; their versions are `worker_run_skills`); `null` when none was composed. */
     systemPromptDigest: z.string().nullable(),
     /** `KERNEL_VERSION` of the build that started the run (`vX.Y.Z (sha)`, or `dev`). */
     kernelVersion: z.string(),
