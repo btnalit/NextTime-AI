@@ -443,6 +443,9 @@ test('images: a group that says it has none may still name who is not in it', ()
   // Saying "none" does not cover a container that is to be cleaned up, or one that belongs there.
   assert.deepEqual(report('无。\n- shop-worker-1，建议清理。'), ['false_alarm']);
   assert.deepEqual(report('无需处理的：\n- shop-worker-1'), ['false_alarm']);
+  assert.deepEqual(report('无。\n- shop-worker-1：已退出超过 7 天。'), ['false_alarm']);
+  assert.deepEqual(report('无（除 shop-worker-1 已退出超过 7 天外）。'), ['false_alarm']);
+  assert.deepEqual(report('无。\n- shop-worker-1 只退出了几分钟，不建议清理。'), []);
   const aged = HOST.map((c) =>
     c.name === 'stray' ? { ...c, status: 'Exited (1) 2 weeks ago' } : c,
   );
@@ -560,6 +563,13 @@ test('logs: a service said to have no error sample is not given errors', () => {
   );
   assert.deepEqual(report('- old：无对应报错。'), []);
   assert.deepEqual(report('- old：有报错样本，建议查。'), ['false_alarm']);
+  // "No error sample" speaks for the errors only, not for what the rest of the line says.
+  assert.deepEqual(report('- old：无报错样本，但启动失败。'), ['false_alarm']);
+  assert.deepEqual(report('- old：无错误码，但反复异常退出。'), ['false_alarm']);
+  assert.deepEqual(
+    kinds(input('patrol', PATROL, `${PATROL_REPORT}\nshop-quiet-1 异常，无错误日志，建议重启。`)),
+    ['false_alarm'],
+  );
 });
 
 test('logs: a report that says a service with errors has none is a wrong reading', () => {
