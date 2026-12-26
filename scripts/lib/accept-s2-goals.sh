@@ -148,6 +148,13 @@ goal_step_json() {
     "$1" "$OPS_RUNNER_ID" "$OPS_RUNNER_VERSION" "$2" "${3:+,$3}"
 }
 
+# goal_checkpoint_decide <api key> <step approval id> <approve|reject> [reason]: answers what a
+# checkpoint asks, by the card as read; the answer's blob is left in `out`.
+goal_checkpoint_decide() {
+  gcd_card=$(parse_kv "$(cap "$1" get_step_approval "{\"stepApprovalId\":\"$2\"}" "d.result.cardDigest")" EXTRACTED)
+  out=$(cap "$1" decide_step_approval "{\"stepApprovalId\":\"$2\",\"decision\":\"$3\",\"cardDigest\":\"$gcd_card\"${4:+,\"reason\":\"$4\"}}" "[d.result.changed, d.result.stepApproval.status].join(',')")
+}
+
 # goal_observe_check_json <key> <operation> <paramsJson> <path> <value JSON>: an observe_predicate
 # acceptance check on the http gate, `<path> eq <value>`.
 goal_observe_check_json() {
@@ -1766,11 +1773,9 @@ goal_s17_reaches() {
   S17_APPROVAL_ID=$(goal_get "$2" "d.result.steps.find((x) => x.stepKey === 'ready').approval.id")
 }
 
-# goal_s17_decide <api key> <decision> [reason]: answers S17_APPROVAL_ID by the card as read; the
-# answer's blob is left in `out`.
+# goal_s17_decide <api key> <decision> [reason]: answers S17_APPROVAL_ID.
 goal_s17_decide() {
-  card=$(parse_kv "$(cap "$1" get_step_approval "{\"stepApprovalId\":\"$S17_APPROVAL_ID\"}" "d.result.cardDigest")" EXTRACTED)
-  out=$(cap "$1" decide_step_approval "{\"stepApprovalId\":\"$S17_APPROVAL_ID\",\"decision\":\"$2\",\"cardDigest\":\"$card\"${3:+,\"reason\":\"$3\"}}" "[d.result.changed, d.result.stepApproval.status].join(',')")
+  goal_checkpoint_decide "$1" "$S17_APPROVAL_ID" "$2" "${3:-}"
 }
 
 goal_s17_checkpoint() {

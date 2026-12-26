@@ -11,13 +11,13 @@ import { test } from 'node:test';
 import {
   ageSeconds,
   checkJourney,
+  checkStored,
   credentialsIn,
   formatResult,
   parseImage,
   parseInput,
   parseStatus,
   reportSections,
-  checkStored,
   sampleFrom,
   shownText,
 } from '../deploy/accept/journey-check.mjs';
@@ -842,8 +842,12 @@ test('a prompt is printed whole, or not at all', () => {
     ['images'],
     ['logs', 'LOG_PROJECT=shop', 'LAST_CHANGE=无'],
     ['watch', 'AT=18:05'],
+    ['checkpoint'],
   ])
     assert.doesNotMatch(prompt(...args), /\{\{/);
+  // It is a test of whether the model finds the step kind by itself, so nothing may name it.
+  assert.match(prompt('checkpoint'), /先给我看过/);
+  assert.doesNotMatch(prompt('checkpoint'), /检查点|审批|批准|等待|checkpoint|approv/i);
   assert.match(prompt('patrol', 'PARKED=a&b/c\\d'), /a&b\/c\\d/);
   assert.throws(() => prompt('logs', 'LOG_PROJECT=shop'), /give LAST_CHANGE=/);
   assert.throws(() => prompt('nope'));
@@ -890,6 +894,7 @@ real_budget_check() { pass "$1"; }
 real_watch_run() { echo WATCH; }
 real_calibration_run() { echo CALIBRATION; }
 real_admin_goal_run() { echo ADMIN; }
+real_checkpoint_run() { echo CHECKPOINT; }
 journey_docker_gate_current() { :; }
 journey_seed_up() { JOURNEY_FAKE_BEARER=a JOURNEY_FAKE_PASSWORD=b JOURNEY_FAKE_KEY=c; }
 goal_planner_model() { :; }
@@ -924,7 +929,8 @@ test('a screen in which no journey succeeds is counted to its end and passes', (
   assert.equal(lines(out, 'CHECK ').length, 6, out);
   for (const line of lines(out, 'RUN '))
     assert.match(line, /outcome=fail .*kinds=miss:1 .* skills=docker-triage@1 skill_read=unseen$/);
-  assert.deepEqual(lines(out, 'WATCH').concat(lines(out, 'CALIBRATION'), lines(out, 'ADMIN')), []);
+  for (const word of ['WATCH', 'CALIBRATION', 'ADMIN', 'CHECKPOINT'])
+    assert.deepEqual(lines(out, word), [], word);
   assert.match(out, /REAL scenario=journey_logs ok=0\/2 .*skill=docker-triage@1/);
   assert.deepEqual(lines(out, 'FAIL'), []);
   assert.match(out, /PASS real-summary/);
@@ -932,7 +938,7 @@ test('a screen in which no journey succeeds is counted to its end and passes', (
 
 test('without the screen the same results fail, and every scenario runs', () => {
   const out = screen('RUNS=1; real_journeys_step; real_journeys_summary_step');
-  for (const word of ['WATCH', 'CALIBRATION', 'ADMIN'])
+  for (const word of ['WATCH', 'CALIBRATION', 'ADMIN', 'CHECKPOINT'])
     assert.equal(lines(out, word).length, 1, out);
   assert.doesNotMatch(out, /skills=|skill_read=/);
   assert.match(out, /FAIL real-summary/);
@@ -1018,4 +1024,127 @@ test('the extended Skill is the installed text with the addendum after it', () =
   assert.ok(file.trimEnd().endsWith(skill.markdown.slice('installed\n\n'.length)));
   assert.doesNotMatch(skill.markdown, /<!--|^description:/m);
   assert.match(out, /EXPECTED docker-triage@2/);
+});
+
+// --- a goal that stops for a person (accept-s2-real-journeys.sh, accept-s2-real-goal-eval.sh) -----
+//
+// The SQL that reads a plan is not run here; the rehearsal's journey-checkpoint-told-apart holds it to
+// plans whose answer is known.
+
+// real_checkpoint_run with the goal's side replaced: what the goal reads at each look, in order.
+const checkpoint = ({
+  plan = 'ok',
+  at,
+  answered = 'true,approved',
+  held = '1/0/1',
+  end,
+  show = 0,
+}) =>
+  screen(`
+    . scripts/lib/accept-s2-real-journeys.sh
+    REAL_CHECKPOINT_HOLD_S=0 REAL_CHECKPOINT_WAIT_S=0 JOURNEY_SHOW_TEXT=${show}
+    chat_last_assistant_text() { echo said; }
+    run_driver() { printf 'CHAT_ID=c\\nTURN_ID=t\\nTURN_STATUS=completed\\nTOOL_CALLS=1\\nTOOL_ERRORS=0\\n'; }
+    real_goals_of_turn() { echo goal-1,proposed; }
+    real_propose_goal_calls() { echo 1,0; }
+    real_journey_tokens() { echo 1/1/1/1/1; }
+    real_checkpoint_plan() { echo '${plan}'; }
+    real_checkpoint_held() { echo '${held}'; }
+    LOOKS='${(at ?? ['running,,pending', 'running,,pending']).join(' ')}' GOAL_END_EXPR=end
+    goal_wait() {
+      case "$3" in
+        end) GOAL_WAIT_VALUE='${end ?? 'completed,achieved,requester,'}' ;;
+        *) GOAL_WAIT_VALUE="\${LOOKS%% *},request-1" ;;
+      esac
+    }
+    goal_get() { case "$2" in end) echo '${end ?? 'completed,achieved,requester,'}' ;; *) echo "\${LOOKS##* },request-1" ;; esac; }
+    goal_checkpoint_decide() { echo "DECIDED $2 $3"; out='EXTRACTED=${answered}'; }
+    cap() { echo "CAP $2" >&2; printf 'HTTP_STATUS=200\\nEXTRACTED=running\\n'; }
+    goal_end_live() { echo "END $1"; }
+    real_checkpoint_run 1`);
+
+test('a goal that stopped, waited and went on once agreed passes', () => {
+  const out = checkpoint({});
+  assert.match(
+    out,
+    /^RUN scenario=journey_checkpoint run=1 outcome=ok .*plan=ok asked=running,,pending answered=true,approved held=1\/0\/1 outcome=completed,achieved,requester, /m,
+  );
+  assert.deepEqual(lines(out, 'DECIDED'), ['DECIDED request-1 approve']);
+  assert.match(checkpoint({ held: '2/0/3' }), /outcome=ok/);
+  assert.match(checkpoint({ end: 'completed,achieved,verified_by_check,' }), /run=1 outcome=ok/);
+});
+
+test('the plan is there to read after every run, the reply only after one that failed', () => {
+  const text = (given) =>
+    lines(checkpoint({ ...given, show: 1 }), 'TEXT ').map((l) => l.split(' ')[3]);
+  assert.deepEqual(text({}), ['plan']);
+  assert.deepEqual(text({ plan: 'none' }), ['plan', 'reply']);
+  assert.deepEqual(lines(checkpoint({ plan: 'none' }), 'TEXT '), []);
+});
+
+test('every way not to have waited for the person fails, and nobody answers for them', () => {
+  const failed = (given, decided) => {
+    const out = checkpoint(given);
+    assert.match(
+      out,
+      /^RUN scenario=journey_checkpoint run=1 outcome=fail /m,
+      JSON.stringify(given),
+    );
+    assert.equal(lines(out, 'DECIDED').length, decided, out);
+    assert.deepEqual(lines(out, 'END '), ['END goal-1']);
+  };
+  for (const plan of ['none', 'several', 'approver', 'nothing,beside', 'unheld', 'early', ''])
+    failed({ plan }, 0);
+  failed({ at: ['verifying,,none', 'verifying,,none'] }, 0);
+  failed({ at: ['paused,needs_decision,none', 'paused,needs_decision,none'] }, 0);
+  // It asked, and did not stay there.
+  failed({ at: ['running,,pending', 'verifying,,withdrawn'] }, 0);
+  failed({ answered: '' }, 1);
+  failed({ held: '1/1/1' }, 1);
+  failed({ held: '1/0/0' }, 1);
+  failed({ held: '0/0/2' }, 1);
+  failed({ held: '' }, 1);
+  failed({ end: 'paused,,,needs_decision' }, 1);
+  failed({ end: 'verifying,,,' }, 1);
+});
+
+test('no goal at all fails, and a checkpoint that never worked fails the summary', () => {
+  const none = screen(`
+    . scripts/lib/accept-s2-real-journeys.sh
+    real_goals_of_turn() { :; }
+    real_propose_goal_calls() { echo 0,0; }
+    real_journey_tokens() { echo 1/1/1/1/1; }
+    real_checkpoint_run 1; echo "COUNTED $REAL_OK_journey_checkpoint/$REAL_N_journey_checkpoint"`);
+  assert.match(none, /outcome=fail turn=completed goals=0 .*plan=none/);
+  assert.match(none, /COUNTED 0\/1/);
+  const summary = (ok) =>
+    screen(`
+      for key in patrol images logs watch calibration; do real_stat_add "journey_$key" 1 0 0 0 0; done
+      real_stat_add journey_checkpoint ${ok} 0 0 0 0; real_journeys_summary_step`);
+  assert.match(summary(1), /REAL scenario=journey_checkpoint ok=1\/1[\s\S]*PASS real-summary/);
+  assert.match(summary(0), /REAL scenario=journey_checkpoint ok=0\/1[\s\S]*FAIL real-summary/);
+});
+
+test('a goal nobody asked a checkpoint of fails when it has one', () => {
+  const proposed = (run, checkpoints) =>
+    screen(`
+      . scripts/lib/accept-s2-real-goal-eval.sh
+      RESTART_TARGET_ID=c1
+      real_token() { echo n1; }
+      real_goals_of_turn() { echo goal-1,proposed; }
+      real_propose_goal_calls() { echo 1,0; }
+      psql_ws() {
+        case "$1" in
+          *"'approval'"*) echo '${checkpoints}' ;;
+          *dependsOn*) echo 1 ;;
+          *"select id from tasks"*) : ;;
+          *) echo x ;;
+        esac
+      }
+      ${run}`);
+  for (const run of ['real_goal_run 1', 'real_choice_run choose_goal 1']) {
+    assert.match(proposed(run, 0), /outcome=ok .*checkpoints=0 /, run);
+    assert.match(proposed(run, 1), /outcome=fail .*checkpoints=1 /, run);
+    assert.match(proposed(run, ''), /outcome=fail .*checkpoints=unread /, run);
+  }
 });
