@@ -12,7 +12,8 @@ function syntheticJwt(): string {
   ].join('.');
 }
 
-const KEPT_CHARS = 8_000;
+/** What a Worker is shown of one result (legacy 1218) — `platform-extension`'s `tool-result.ts`. */
+const KEPT_CHARS = 16_000;
 const fullCopy = (payload: unknown): unknown =>
   redactSuspectedSecrets(payload, { secretFields: true }).value;
 
@@ -26,6 +27,32 @@ describe('keptGatePayload (legacy 237)', () => {
     const kept = keptGatePayload(payload);
     expect(kept).toEqual({ value: fullCopy(payload), truncated: false });
     expect(kept.value).toMatchObject({ database: { password: '[redacted]' } });
+  });
+
+  it('a result the Worker is shown whole is kept whole (legacy 1218)', () => {
+    // An inventory of 39 containers, over 10,000 characters: cut to its first 8,000 until then,
+    // about ten of them gone from the record of what the Worker had read in full.
+    const containers = Array.from({ length: 39 }, (_, index) => ({
+      name: `service-${index}`,
+      image: `registry.example/team/service-${index}:1.${index}.0`,
+      state: index % 13 === 0 ? 'exited' : 'running',
+      health: 'healthy',
+      restartPolicy: 'unless-stopped',
+      mounts: [`/srv/data/service-${index}:/data`, `/srv/config/service-${index}:/config:ro`],
+      labels: { 'com.example.project': 'inventory', 'com.example.service': `service-${index}` },
+    }));
+    const size = JSON.stringify({ containers }).length;
+    expect(size).toBeGreaterThan(10_000);
+    expect(size).toBeLessThan(KEPT_CHARS);
+    expect(keptGatePayload({ containers })).toEqual({ value: { containers }, truncated: false });
+
+    // Up to the whole length a Worker is shown, and one character past it.
+    const upTo = (length: number) => ({ log: 'x'.repeat(length - '{"log":""}'.length) });
+    expect(keptGatePayload(upTo(KEPT_CHARS))).toEqual({
+      value: upTo(KEPT_CHARS),
+      truncated: false,
+    });
+    expect(keptGatePayload(upTo(KEPT_CHARS + 1)).truncated).toBe(true);
   });
 
   it('cuts a large result to what is kept, matching the whole copy up to the cut', () => {
@@ -75,7 +102,7 @@ describe('keptGatePayload (legacy 237)', () => {
   });
 
   it('only the start of a result is read: a start that redaction shortened below the cut is kept as it is, marked truncated', () => {
-    const tokens = Array.from({ length: 400 }, () => syntheticJwt());
+    const tokens = Array.from({ length: 800 }, () => syntheticJwt());
     const payload = { notes: tokens.map((token) => `Authorization: Bearer ${token}`) };
     const kept = keptGatePayload(payload);
 
@@ -97,7 +124,7 @@ describe('keptGatePayload (legacy 237)', () => {
 
   it('a copy that ends where reading stopped keeps no start of the secret it stopped in (legacy 819)', () => {
     // JWTs replaced by `[redacted]` shorten the copy below the cut, so the copy ends where reading
-    // stopped (12 096 characters in) — inside the password.
+    // stopped (20 096 characters in) — inside the password.
     const read = KEPT_CHARS + 4_096;
     const tokens = Array.from({ length: 80 }, () => syntheticJwt()).join(' ');
     const password = 'password: "qz7 correct horse battery staple" done';
@@ -143,13 +170,15 @@ describe('keptGatePayload — a field that is JSON text (legacy 1011)', () => {
 describe('gatePayloadKeptRaw — what the scrub counts (legacy 817)', () => {
   /** No value pattern knows it: only the field it sits under gives it away. */
   const PLAIN = 'hunter2-plain-word';
+  /** The cut of a row that old (legacy 1218 raised it to `KEPT_CHARS`). */
+  const KEPT_THEN = 8_000;
   /** A row as one written before legacy 237 stored it: the gate's result as it came. */
   const storedBefore = (payload: unknown): Record<string, unknown> => {
     const serialized = JSON.stringify(payload);
-    return serialized.length <= KEPT_CHARS
+    return serialized.length <= KEPT_THEN
       ? { payload, truncated: false }
       : {
-          payload: `${serialized.slice(0, KEPT_CHARS)}… [${serialized.length - KEPT_CHARS} more characters omitted]`,
+          payload: `${serialized.slice(0, KEPT_THEN)}… [${serialized.length - KEPT_THEN} more characters omitted]`,
           truncated: true,
         };
   };
@@ -197,7 +226,7 @@ describe('gatePayloadKeptRaw — what the scrub counts (legacy 817)', () => {
     const head = JSON.stringify({ rows: rows(1), pad: '' }).length;
     const cutInside = storedBefore({
       rows: rows(1),
-      pad: 'x'.repeat(KEPT_CHARS - head - 30),
+      pad: 'x'.repeat(KEPT_THEN - head - 30),
       secrets: { value: `${PLAIN}-${'y'.repeat(200)}` },
     });
     expect(cutInside.truncated).toBe(true);
@@ -223,7 +252,7 @@ describe('gatePayloadKeptRaw — what the scrub counts (legacy 817)', () => {
   });
 
   it('a result stored cut inside its last string reads that string decoded too', () => {
-    const payload = { rows: rows(1), log: `start\nPGPASSWORD=${PLAIN}\n${'x'.repeat(10_000)}` };
+    const payload = { rows: rows(1), log: `start\nPGPASSWORD=${PLAIN}\n${'x'.repeat(20_000)}` };
     const before = storedBefore(payload);
     expect(before.truncated).toBe(true);
     expect(before.payload).toMatch(/"log":"start\\nPGPASSWORD=hunter2-plain-word\\nx+… \[/);
@@ -231,7 +260,7 @@ describe('gatePayloadKeptRaw — what the scrub counts (legacy 817)', () => {
     const { payloadRedacted: _, ...unmarked } = storedNow(payload);
     expect(gatePayloadKeptRaw(unmarked)).toBe(false);
     // A quoted value the kept copy hid: read as written, its `\\"[redacted]\\"` would change.
-    const quoted = { rows: rows(1), log: `export API_TOKEN="${PLAIN}"\n${'x'.repeat(10_000)}` };
+    const quoted = { rows: rows(1), log: `export API_TOKEN="${PLAIN}"\n${'x'.repeat(20_000)}` };
     const { payloadRedacted: __, ...kept } = storedNow(quoted);
     expect(kept.payload).toContain('API_TOKEN=\\"[redacted]\\"');
     expect(gatePayloadKeptRaw(kept)).toBe(false);
