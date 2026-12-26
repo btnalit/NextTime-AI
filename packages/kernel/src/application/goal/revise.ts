@@ -551,7 +551,11 @@ export async function adoptRevision(
   const approvals = await planApprovalHints(
     client,
     workspaceId,
-    { requesterId: goal.onBehalfOf, maxWallClockSeconds: budget.maxWallClockSeconds },
+    {
+      requesterId: goal.onBehalfOf,
+      maxWallClockSeconds: budget.maxWallClockSeconds,
+      goalRunId: goal.id,
+    },
     plan,
     new Set(toStart.steps.map((step) => step.key)),
   );

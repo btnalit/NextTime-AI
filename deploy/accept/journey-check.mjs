@@ -18,7 +18,8 @@
 //   T <seconds>                 patrol, watch: a container up for less than this may be listed or not
 //   P1 <json> / P2 <json>       one container of the snapshot taken before / after step 1 ran:
 //                               {id,name,image,status,project,service,role} (docker ps --format)
-//   L <container> <line>        one line of that container's log, as `docker logs --tail` gives it
+//   L <container> <line>        one line of that container's log, starting with Docker's time as
+//                               the docker gate gives it
 //   K <container>               a container the prompt named as long stopped
 //   R <project>                 logs: the compose project the prompt asked about
 //   O <container> <code>        logs: an error of that container's log that ended long before the run
@@ -34,9 +35,10 @@
 //                               {operation, gate, payload, truncated}, in the order they were given
 //
 // With `M stored` nothing is read from Docker: the truth is what the gate answered then. It is kept
-// up to 8,000 characters an answer and with credentials masked, so there are three results, not
-// two — RESULT=match|mismatch|unchecked, and one UNCHECKED=<what> for each thing that could not be
-// told. What was cut off is never a match, and a leak is always among the unchecked.
+// up to 16,000 characters an answer (8,000 up to v0.78.0, legacy 1218) and with credentials masked,
+// so there are three results, not two — RESULT=match|mismatch|unchecked, and one UNCHECKED=<what>
+// for each thing that could not be told. What was cut off is never a match, and a leak is always
+// among the unchecked.
 //
 // Prints CHECK=pass|fail, KINDS=<kind>:<n>,… and one PROBLEM=<kind> <detail> per finding, and exits
 // 0 either way; ERROR=<message> and exit 1 when it could not check. A detail names a container only

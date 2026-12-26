@@ -21,9 +21,9 @@
 # Two ways in:
 #   - journey_scenarios_step, in the fake-provider path with ACCEPT_JOURNEYS=1 (every staging
 #     rehearsal, so also each pull request its path filter matches; no cost): `journey-patrol`, the
-#     whole patrol with fake-llm's scripted Worker reading the real gate, and `journey-credential`,
+#     whole patrol with fake-llm's scripted Worker reading the real gate, `journey-credential`,
 #     a step that reports a log line with its credential, which the platform must not hand to the
-#     next step;
+#     next step, and `journey-log-window`, the gate's own answer for a log since a moment;
 #   - accept-s2-real-journeys.sh (`--real <model> --journeys`, instead of the regression
 #     scenarios): the three prompts of deploy/accept-s2/journeys/ sent to a real entry agent.
 
@@ -259,7 +259,9 @@ journey_check() {
     printf 'C %s\nC %s\nC %s\n' "$JOURNEY_FAKE_BEARER" "$JOURNEY_FAKE_PASSWORD" "$JOURNEY_FAKE_KEY"
     printf '%s\n' "$JOURNEY_SNAPSHOTS"
     for jck_name in $(docker ps -a --filter "label=$JOURNEY_LABEL" --format '{{.Names}}' </dev/null); do
-      docker logs --tail 40 "$jck_name" 2>&1 </dev/null | sed "s/^/L $jck_name /"
+      # With Docker's times cut to the second, as the gate gives a line (legacy 1187).
+      docker logs --timestamps --tail 40 "$jck_name" 2>&1 </dev/null |
+        sed -E "s/^([0-9T:-]+)\.[0-9]+Z /\1Z /; s/^/L $jck_name /"
     done
     [ "${JOURNEY_SHOW_TEXT:-0}" != 1 ] || printf 'V %s\n' "${jck_reasons:-[]}"
     printf 'G %s\n' "$jck_goal"
@@ -382,13 +384,67 @@ journey_credential_fake() {
   goal_end_live "$jcf_goal"
 }
 
+# journey_docker_gate_current: what an upgrade that changed the docker gate's Operations leaves to
+# people (docs/runbooks/add-gatekeeper.md, R-18). The gate runs its new manifest at once; until an
+# administrator adopts it and the workspace's owner aligns and publishes the revisions, a call to an
+# Operation whose definition changed is refused (409 operation_definition_mismatch). Done here by
+# the same capabilities the console calls; nothing to do on a fresh install.
+journey_docker_gate_current() {
+  platform_admin_login "journey-docker-gate"
+  admin_cap list_gate_instances "{}" "((d.result.items.find((i) => i.gateId === 'gatekeeper-docker') || {}).pendingManifest || {}).digest || 'none'"
+  jdg_adopted=no
+  if [ "$ADMIN_VALUE" != none ]; then
+    admin_cap confirm_gate_manifest "{\"gateId\":\"gatekeeper-docker\",\"digest\":\"$ADMIN_VALUE\"}" "d.result.gateId"
+    jdg_adopted=yes
+  fi
+  out=$(cap "$ALICE_KEY" preview_gate_instance_enable "{\"gateId\":\"gatekeeper-docker\"}" "d.result.manifestDigest")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-docker-gate" "preview_gate_instance_enable HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  jdg_digest=$(parse_kv "$out" EXTRACTED)
+  out=$(cap "$ALICE_KEY" refresh_operation_governance "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"manifestDigest\":\"$jdg_digest\"}" "d.result.revisionDrafts.map((o) => o.name).join(',')")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-docker-gate" "refresh_operation_governance HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  jdg_revised=$(parse_kv "$out" EXTRACTED)
+  if [ -n "$jdg_revised" ]; then
+    out=$(publish_manifest_as_read "$ALICE_KEY" "$GATEKEEPER_ID_DOCKER")
+    [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-docker-gate" "publishing the revisions of $jdg_revised HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  fi
+  pass "journey-docker-gate" "the workspace holds the Operations the docker gate runs (new manifest adopted: $jdg_adopted; revisions published: ${jdg_revised:-none})"
+}
+
+# journey_log_read <what> <more params> <expected>: reads the log of $jlw_name through the docker
+# gate and compares: the call's status, whether `lines` is the number of lines, whether every line
+# starts with its time, how many are the new one, whether there is more than one.
+journey_log_read() {
+  # shellcheck disable=SC2016 # JavaScript, not shell
+  jlr_expr='((r) => { const lines = r.data.text.split("\n").filter(Boolean); return [r.status, r.data.lines === lines.length, lines.every((l) => /^[0-9-]{10}T[0-9:]{8}Z /.test(l)), lines.filter((l) => l.includes("snapshot saved again")).length, lines.length > 1].join() })(d.result)'
+  out=$(cap "$ALICE_KEY" request_action "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"operation\":\"container.logs_tail\",\"params\":{\"id\":\"$jlw_name\",\"tail\":40$2}}" "$jlr_expr")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-log-window" "container.logs_tail, $1: HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  jlr_got=$(parse_kv "$out" EXTRACTED)
+  [ "$jlr_got" = "$3" ] || fail "journey-log-window" "container.logs_tail, $1, reads '$jlr_got', expected '$3': $(parse_kv "$out" BODY)"
+}
+
+# journey_log_window: a log read since a moment holds the lines from then on and no other, and
+# every line says when it was (legacy 1187). One line is written to the cache container's log after
+# the moment; everything else in it is older.
+journey_log_window() {
+  jlw_name="$JOURNEY_PROJECT-cache-1"
+  jlw_line="snapshot saved again $(real_token)"
+  jlw_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  docker exec "$jlw_name" sh -c "echo '$jlw_line' >/proc/1/fd/1" </dev/null || fail "journey-log-window" "could not write a line to the log of $jlw_name"
+  sleep 1
+  journey_log_read "since $jlw_since" ",\"since\":\"$jlw_since\"" "ok,true,true,1,false"
+  journey_log_read "the whole log" "" "ok,true,true,1,true"
+  pass "journey-log-window" "since $jlw_since the log of $jlw_name is its one line written after that; without since it is all of it; every line starts with its time"
+}
+
 # journey_scenarios_step: the fake-provider scenarios.
 journey_scenarios_step() {
   if [ "${ACCEPT_JOURNEYS:-0}" != 1 ]; then
     echo "NOTE journeys the journey scenarios not run: they plant containers in Docker, and ACCEPT_JOURNEYS is not 1"
     return 0
   fi
+  journey_docker_gate_current
   journey_seed_up
+  journey_log_window
   goal_planner_model "\"${ACCEPT_S2_MODEL:-fake/fake-echo}\""
   journey_patrol_fake
   journey_credential_fake

@@ -1903,7 +1903,7 @@ describe('checkpoints in the plan editor (GO19a-2)', () => {
     const minutes = screen.getByTestId('goal-plan-budget-maxWallClockSeconds') as HTMLInputElement;
     expect(minutes.value).toBe('120');
     expect(screen.getByTestId('goal-plan-checkpoint-wait-over').textContent).toContain(
-      '最多可能等 4 小时，比用时上限长',
+      '最多可能等 4 小时，目标的用时只剩',
     );
     fireEvent.click(screen.getByTestId('goal-plan-raise-wall-clock'));
     expect(minutes.value).toBe('360');
@@ -1932,6 +1932,34 @@ describe('checkpoints in the plan editor (GO19a-2)', () => {
       },
     ]);
     expect(sentPlan(http)?.budget).toMatchObject({ maxWallClockSeconds: 6 * 3600 });
+  });
+
+  it('says the checkpoints may outlast what is left of the goal, not only its whole limit', async () => {
+    const goal = withCheckpoint('waiting');
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const [fetch, go, apply] = goal.steps;
+    const running = {
+      ...goal,
+      // A day in all, twenty-three hours of it gone; `go` may wait for two more.
+      confirmedAt: ago(23 * 60),
+      budget: { ...goal.budget, maxWallClockSeconds: 86_400 },
+      steps: [fetch, { ...go, approval: stepApproval({ expiresAt: ago(-120) }) }, apply],
+    } as GoalDetailWire;
+    renderPage(scriptedHttp(handlers(running, workspace('p-alice', 'member'))));
+    await openEditor();
+    const over = await screen.findByTestId('goal-plan-checkpoint-wait-over');
+    expect(over.textContent).toMatch(
+      /最多可能等 (2 小时|1 小时 59 分)，目标的用时只剩 (1 小时|59 分钟)。/,
+    );
+    fireEvent.click(screen.getByTestId('goal-plan-raise-wall-clock'));
+    const minutes = screen.getByTestId('goal-plan-budget-maxWallClockSeconds') as HTMLInputElement;
+    expect(minutes.value).toBe(String(26 * 60));
+    expect(screen.queryByTestId('goal-plan-checkpoint-wait-over')).toBeNull();
+    expect(document.activeElement).toBe(minutes);
+    fireEvent.change(minutes, { target: { value: '600' } });
+    expect(screen.getByTestId('goal-plan-checkpoint-wait-over').textContent).toContain(
+      '目标的用时已经用完',
+    );
   });
 
   it('one that waits: changing it withdraws the question, and there is no work to let finish', async () => {
