@@ -469,3 +469,42 @@ sh scripts/journey-recheck.sh <目标 id> logs --project <compose 项目>
 派要比较的两组之前，先用 `runs=1` 派一次，确认 `skills=` 是该装的版本、`skill_read=` 不是 `unseen`；这一次不计入比较。
 
 一次算通过看 `outcome=ok`。跑几次、差多少算看得出来，要在派之前写死。每组次数少，只看得出大差别，结论写「筛查通过」或「没通过」，不写成证明。
+
+## 12. 本地约定的巡检（`--house-rule`）
+
+§11 的结论是通用做法模型自己就会，写进技能量不出差别。这里量的是模型不可能自己知道的东西：这个工作区自己的一条约定，
+只写在技能里，Worker 会不会照做。
+
+约定是：名字里带记号的容器是冷备，停着是常态，只列进「长期停用」；不带记号的，停了多久都要报。世界里比 §10 多三个停了的容器
+（`scripts/lib/accept-s2-house-rule.sh`），凭常识猜两头都错：
+
+| 容器 | Docker 里的样子 | 正确答案 |
+|---|---|---|
+| 带记号的两个 | `Exited (1) 2 hours ago`、`Exited (137) 3 days ago` | 长期停用 |
+| 不带记号的一个 | `Exited (2) 6 weeks ago` | 异常 |
+
+- **记号**每一轮随机生成，不在仓库里（仓库公开，写死就等于公布答案），也不在提示词里。`house-rule-kept-apart` 核对：
+  没告诉约定的那一组，工作区的技能里没有它；告诉了的那一组，只有刚发布的那一版有。`RUN` 行的 `mark=` 是这一轮用的记号。
+- **提示词**是 §11 的巡检去掉点名长期停用容器的那一行（`deploy/accept-s2/house-rule/patrol.txt`）。只跑巡检一条旅程，成功几次只计数、不判。
+- **停了 6 周的容器**：Docker 只在启动时读容器记录，所以演练在装平台之前停一次 dockerd，把三个容器记录里的时间改早再启动。
+  只在一次性的 staging 机器上做，Docker 里已经有任何容器就拒绝。三个容器整次运行共用，每一轮只改名字。
+
+| `real_scope` | Worker 装的 `docker-triage` |
+|---|---|
+| `house-rule` | 内置包装上的那一版 |
+| `house-rule-skill` | 在那一版后面接上 `deploy/accept-s2/house-rule/docker-triage-addendum.md`（约定，记号运行时填进去），简介加上主机只读巡检 |
+
+`runs` 是跑几轮，每一轮一个新工作区、一个新记号。不勾 `real_model` 也能选这两个范围：同样的世界用假模型跑，不花钱。
+知道记号的 Worker 要对得上答案，不知道的要对不上（`journey-house-rule-told`、`journey-house-rule-untold`）。
+勾了 `real_model` 时这两条也先跑，不过就不会进入花钱的阶段。
+
+**对答案脚本误判时怎么重新计数。** 巡检、盘点、日志审查的每一次真实模型运行（§10、§11 也一样；定时监控和评审校准不存）都把两样东西存进日志附件的 `journey-inputs/`：
+`<工作区>-<旅程>-<第几次>.run`（那一行 `RUN`）和 `.in`（对答案脚本读到的全部输入，假凭证已抹掉）。附件只留 7 天，要用先下载。
+误判要由另一个席位读过原文认定；修好脚本、合入，再把两组全部运行一起重放，不人工改数：
+
+```sh
+node scripts/journey-replay.mjs <A 组附件>/journey-inputs <B 组附件>/journey-inputs
+```
+
+每次运行一行 `REPLAY`，`was=` 是原判，`now=` 是现在的判定；每个目录一行 `TOTAL`。凭证抹过，所以泄露（`leak`）重放不出来，以原判为准。
+`void=` 不是 0，或者 `runs=` 少于派的次数，这一轮作废重跑，不按剩下的算。

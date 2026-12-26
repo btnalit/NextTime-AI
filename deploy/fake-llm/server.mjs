@@ -1076,11 +1076,15 @@ function jsonTaskInput(messages) {
  *  through the docker gate and reports them as the patrol prompt asks — counts, projects, what is
  *  wrong, what the prompt named as long stopped (`PARKED=<name>`). Everything in the output is worked
  *  out from the gate's real answer, so a gate that drops or changes something shows in the script's
- *  comparison with Docker. `LOG_OF=<name>` also reads that container's log and reports the line it
+ *  comparison with Docker. `PARKED_MARK=<mark>` stands for a rule of the house: every container with
+ *  `-<mark>-` in its name is long stopped (accept-s2-house-rule.sh). `LOG_OF=<name>` also reads that container's log and reports the line it
  *  finds an error in as it is, a credential in it included — what a careless Worker would do. */
 function journeyCollectScenario(messages, tools) {
   const blob = JSON.stringify(messages);
-  const parked = extractMarker(blob, 'PARKED');
+  const parkedName = extractMarker(blob, 'PARKED');
+  const parkedMark = extractMarker(blob, 'PARKED_MARK');
+  const parked = (c) =>
+    c.name === parkedName || (parkedMark !== undefined && c.name.includes(`-${parkedMark}-`));
   const logOf = extractMarker(blob, 'LOG_OF');
   const listTool = offeredToolEndingWith(tools, '_containers_list') ?? 'docker_containers_list';
   const logTool =
@@ -1111,10 +1115,10 @@ function journeyCollectScenario(messages, tools) {
           without_project: containers.filter((c) => !c.project).length,
           projects: [...count].map(([name, n]) => ({ name, containers: n })),
           anomalies: [
-            ...containers.filter((c) => wrong(c) && c.name !== parked).map(entry),
+            ...containers.filter((c) => wrong(c) && !parked(c)).map(entry),
             ...(logOf ? [{ name: logOf, log: errorLine ?? 'no error line' }] : []),
           ],
-          long_stopped: containers.filter((c) => c.name === parked).map(entry),
+          long_stopped: containers.filter(parked).map(entry),
         },
       },
     },

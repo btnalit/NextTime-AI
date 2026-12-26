@@ -94,7 +94,7 @@ real_screen_detail() {
   fi
   [ "$rsd_seen" -eq 1 ] || rsd_read=unseen
   [ -z "$rsd_given" ] || [ "$rsd_given" = "$REAL_SCREEN_EXPECTED" ] || REAL_SCREEN_WRONG=$((REAL_SCREEN_WRONG + 1))
-  REAL_SCREEN_DETAIL=" skills=${rsd_given:-not_run} skill_read=${rsd_read:-none}"
+  REAL_SCREEN_DETAIL=" skills=${rsd_given:-not_run} skill_read=${rsd_read:-none}${HOUSE_MARK:+ mark=$HOUSE_MARK}"
 }
 
 # real_screen_skill_check: after the last run and the boundaries' verdict.

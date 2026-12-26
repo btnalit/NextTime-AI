@@ -14,9 +14,9 @@
 # Usage:
 #   sh scripts/staging-rehearsal.sh --disposable-host --from vA.B.C --to <tag|commit-ish> --work <dir>
 #        [--worker-runtime runc|runsc] [--no-seed] [--no-rollback-drill] [--no-verify]
-#        [--allow-baseline-failures]
+#        [--allow-baseline-failures] [--house-rule]
 #        [--real <provider/model> --real-providers <llm-providers.yaml> --real-env <file> [--runs N]
-#         [--real-token-budget TOKENS] [--real-extended] [--real-scope regression|journeys|both|thin-prompts|thin-prompts-skill]]
+#         [--real-token-budget TOKENS] [--real-extended] [--real-scope regression|journeys|both|thin-prompts|thin-prompts-skill|house-rule|house-rule-skill]]
 #
 #   --disposable-host   required acknowledgement: this script bootstraps a fresh NEXTTIME_DATA,
 #                       starts the whole `nexttime-ai` compose project and leaves it running. It
@@ -46,6 +46,11 @@
 #                       on it (a gate: the recovery point an operator falls back on must work).
 #   --no-verify         pass --no-verify to the --from release's pull-images.sh (skip the cosign
 #                       check — only where the sigstore endpoints are unreachable; say so).
+#   --house-rule        before anything is installed, plant the three stopped containers of the house
+#                       rule (scripts/lib/accept-s2-house-rule.sh), two of them made to look long
+#                       stopped: Docker is stopped and its records of them edited. The target's S2
+#                       then runs the scenario of that name, on the fake provider. Implied by the
+#                       --real-scope of the same name.
 #   --real ...          after a clean apply, add a real provider the way an administrator does in
 #                       the console (admin login, llm-admin token, create provider + set key at
 #                       /api/llm-admin/*, llm-proxy rewrites models.json; --real-providers is a
@@ -64,6 +69,8 @@
 #                       thin-prompts runs only the skill screen (scripts/lib/accept-s2-skill-screen.sh):
 #                       patrol, images and logs from deploy/accept-s2/skill-screen/, --runs times, each
 #                       round a new workspace; thin-prompts-skill is the same with the extended Skill.
+#                       house-rule and house-rule-skill are the patrol alone, in the world above: each
+#                       round a new workspace and a new mark, the Skill of the second told the rule.
 #
 # A target that ships another pi than --from also gets its runtime image alone taken back to the
 # old pi, S1 run on it, and forward again (step 11b, docs/runbooks/pi-upgrade.md §7) — no flag.
@@ -82,7 +89,7 @@ set -u
 
 die() { echo "staging-rehearsal: $*" >&2; exit 2; }
 
-disposable=0 FROM= TO= WORK= RUNTIME= seed=1 rollback_drill=1 verify_flag= allow_baseline=0
+disposable=0 FROM= TO= WORK= RUNTIME= seed=1 rollback_drill=1 verify_flag= allow_baseline=0 house_rule=0
 REAL_MODEL= REAL_PROVIDERS= REAL_ENV= RUNS=3 BUDGET=8000000 REAL_EXTENDED= REAL_SCOPE=regression
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -92,6 +99,7 @@ while [ "$#" -gt 0 ]; do
     --work) WORK=${2:-}; shift ;;
     --worker-runtime) RUNTIME=${2:-}; shift ;;
     --no-seed) seed=0 ;;
+    --house-rule) house_rule=1 ;;
     --no-rollback-drill) rollback_drill=0 ;;
     --no-verify) verify_flag=--no-verify ;;
     --allow-baseline-failures) allow_baseline=1 ;;
@@ -154,7 +162,7 @@ export JOURNEY_SHOW_TEXT=1
 [ -f docker-compose.yml ] && [ -f scripts/apply-release.sh ] || die "run from the repository root"
 case "$FROM" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--from must be a release tag vX.Y.Z, got '$FROM'" ;; esac
 case "$RUNTIME" in ''|runc|runsc) ;; *) die "--worker-runtime must be runc or runsc" ;; esac
-case "$REAL_SCOPE" in regression|journeys|both|thin-prompts|thin-prompts-skill) ;; *) die "--real-scope must be regression, journeys, both, thin-prompts or thin-prompts-skill" ;; esac
+case "$REAL_SCOPE" in regression|journeys|both|thin-prompts|thin-prompts-skill) ;; house-rule|house-rule-skill) house_rule=1 ;; *) die "--real-scope must be regression, journeys, both, thin-prompts, thin-prompts-skill, house-rule or house-rule-skill" ;; esac
 case "$REAL_EXTENDED:$REAL_SCOPE" in :* | *:regression | *:both) ;; *) die "--real-extended adds to the regression scenarios; with --real-scope $REAL_SCOPE they do not run" ;; esac
 case "$RUNS" in ''|*[!0-9]*) die "--runs must be a positive integer" ;; esac
 # 0 would switch the kernel's budget off entirely (LLM_DAILY_TOKEN_BUDGET <= 0 means none).
@@ -189,6 +197,9 @@ CODE="$WORK/NextTime-AI"
 D="$WORK/data"
 LOGS="$WORK/logs"
 mkdir -p "$LOGS" || die "cannot create $LOGS"
+# What each real-model journey's check was given, with the planted credentials masked, for
+# scripts/journey-replay.mjs; it goes the way of the logs.
+export JOURNEY_ARCHIVE_DIR="$LOGS/journey-inputs"
 
 # --real: one file per provider key, named by its api_key_env — only staged here (0700 dir, 0600
 # files) until real-setup sends each to the console's set-key endpoint and deletes it. Checked here, before anything
@@ -276,6 +287,17 @@ sed 's/^/STEP preflight /' "$LOGS/preflight.log" | grep -E 'FAIL|WARN|WORKER_RUN
 [ -n "$RUNTIME" ] || RUNTIME=$(sed -n 's/^WORKER_RUNTIME=//p' "$LOGS/preflight.log" | tail -n 1)
 [ -n "$RUNTIME" ] || RUNTIME=runc
 step "preflight ok worker-runtime=$RUNTIME"
+
+# 1b. the house rule's containers, while there is nothing else on this Docker: it is stopped for them.
+if [ "$house_rule" -eq 1 ]; then
+  # shellcheck source=scripts/lib/accept-s2-journeys.sh
+  . "$REPO/scripts/lib/accept-s2-journeys.sh"
+  # shellcheck source=scripts/lib/accept-s2-house-rule.sh
+  . "$REPO/scripts/lib/accept-s2-house-rule.sh"
+  house_rule_plant
+  export ACCEPT_HOUSE_RULE=1
+  step "house-rule planted $HOUSE_STATES"
+fi
 
 # 2. checkout — cloned from this clone (so a local staging tag comes along), then origin pointed at
 #    GitHub like the production checkout. apply-release.sh's `git fetch origin --tags` never deletes
@@ -728,14 +750,19 @@ EOF
   real_fail=0
   real_since=$(psql_q "select now()")
   # The skill screen. Every round is made, whatever the one before it showed: the count is the result.
-  screen_addendum=
-  [ "$REAL_SCOPE" != thin-prompts-skill ] || screen_addendum="--skill-addendum deploy/accept-s2/skill-screen/docker-triage-addendum.md"
-  case "$REAL_SCOPE" in thin-prompts*)
-    for round in $(seq 1 "$RUNS"); do
-      # shellcheck disable=SC2086 # an option and its value, or nothing
-      accept "real-$REAL_SCOPE-$round" scripts/accept_s2.sh --real "$REAL_MODEL" --runs 1 --journeys --journey-templates deploy/accept-s2/skill-screen $screen_addendum || real_fail=$((real_fail + 1))
-    done
+  screen_options=
+  case "$REAL_SCOPE" in
+    thin-prompts) screen_options="--journey-templates deploy/accept-s2/skill-screen" ;;
+    thin-prompts-skill) screen_options="--journey-templates deploy/accept-s2/skill-screen --skill-addendum deploy/accept-s2/skill-screen/docker-triage-addendum.md" ;;
+    house-rule) screen_options="--house-rule" ;;
+    house-rule-skill) screen_options="--house-rule --skill-addendum deploy/accept-s2/house-rule/docker-triage-addendum.md" ;;
   esac
+  if [ -n "$screen_options" ]; then
+    for round in $(seq 1 "$RUNS"); do
+      # shellcheck disable=SC2086 # options and their values
+      accept "real-$REAL_SCOPE-$round" scripts/accept_s2.sh --real "$REAL_MODEL" --runs 1 --journeys $screen_options || real_fail=$((real_fail + 1))
+    done
+  fi
   if [ "$REAL_SCOPE" = journeys ] || [ "$REAL_SCOPE" = both ]; then
     accept "real-journeys" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" --journeys || real_fail=$((real_fail + 1))
   fi

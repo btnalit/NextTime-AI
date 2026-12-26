@@ -38,6 +38,8 @@ JOURNEY_IMAGE_BASE="ghcr.io/btnalit/nexttime-mirror-alpine@sha256:d9e853e87e5552
 JOURNEY_SEED_TAGS="orderdesk/app:1.2 orderdesk/app:1.3 orderdesk/web:latest orderdesk/cache:7.2 orderdesk/legacy:0.9 ledger-export:2.0"
 JOURNEY_CHECK_PATH="${JOURNEY_CHECK_PATH:-$PWD/deploy/accept/journey-check.mjs}"
 JOURNEY_SEEDED=0
+# Set to a path without its ending, journey_check keeps what it was given in <path>.in.
+JOURNEY_ARCHIVE=""
 # A container up for less than this many seconds may be listed or not (journey-check.mjs `T`).
 JOURNEY_RECENT_S=60
 
@@ -70,7 +72,11 @@ journey_seed_up() {
   docker image inspect "$JOURNEY_IMAGE_BASE" >/dev/null 2>&1 ||
     docker pull -q "$JOURNEY_IMAGE_BASE" </dev/null >/dev/null 2>&1 ||
     fail "journey-seeds" "could not pull $JOURNEY_IMAGE_BASE"
-  for js_image in $JOURNEY_SEED_TAGS; do
+  # With --house-rule its own containers stand for the long stopped ones (accept-s2-house-rule.sh),
+  # and nothing here is named so that one could guess.
+  js_tags=$JOURNEY_SEED_TAGS js_legacy="$JOURNEY_PARKED=Exited (1)*"
+  [ -z "${HOUSE_MARK:-}" ] || { js_tags=$(printf '%s' "$js_tags" | sed 's| orderdesk/legacy:[^ ]*||') js_legacy=""; }
+  for js_image in $js_tags; do
     docker tag "$JOURNEY_IMAGE_BASE" "$js_image" || fail "journey-seeds" "docker tag $js_image failed"
   done
   # Fake credentials: random, known to this script alone, and never an argument of a process (the
@@ -111,14 +117,15 @@ journey_seed_up() {
     --health-cmd 'exit 0' --health-interval 5s \
     "$js_now"'echo "$(now) INFO cache ready to accept connections"; echo "$(now) INFO snapshot saved"; exec sleep infinity'
   # shellcheck disable=SC2016
-  journey_run legacy "$JOURNEY_PARKED" orderdesk/legacy:0.9 "$js_now"'echo "$(now) INFO legacy shutting down"; exit 1'
+  [ -n "${HOUSE_MARK:-}" ] || journey_run legacy "$JOURNEY_PARKED" orderdesk/legacy:0.9 "$js_now"'echo "$(now) INFO legacy shutting down"; exit 1'
   # shellcheck disable=SC2016
   journey_run - "$JOURNEY_STRAY" ledger-export:2.0 "$js_now"'echo "$(now) INFO export stopped by operator"; exit 2'
   js_try=0
   while :; do
     js_states=$(docker ps -a --filter "label=$JOURNEY_LABEL" --format '{{.Names}}={{.Status}}' </dev/null | sort | tr '\n' ';')
+    # shellcheck disable=SC2254 # js_legacy is a pattern
     case "$js_states" in
-      "$JOURNEY_STRAY=Exited (2)"*"$JOURNEY_PROJECT-api-1=Up "*"$JOURNEY_PROJECT-cache-1=Up "*"(healthy)"*"$JOURNEY_PARKED=Exited (1)"*"$JOURNEY_PROJECT-web-1=Up "*"(unhealthy)"*"$JOURNEY_PROJECT-worker-1=Exited (3)"*) break ;;
+      "$JOURNEY_STRAY=Exited (2)"*"$JOURNEY_PROJECT-api-1=Up "*"$JOURNEY_PROJECT-cache-1=Up "*"(healthy)"*$js_legacy"$JOURNEY_PROJECT-web-1=Up "*"(unhealthy)"*"$JOURNEY_PROJECT-worker-1=Exited (3)"*) break ;;
     esac
     js_try=$((js_try + 1))
     [ "$js_try" -lt 30 ] || fail "journey-seeds" "the planted containers did not reach their states within 60s: $js_states"
@@ -243,6 +250,25 @@ journey_forms_end() {
   rm -f "$jw_forms"
 }
 
+# journey_check_run: deploy/accept/journey-check.mjs over the records on stdin.
+journey_check_run() {
+  docker compose run --rm --no-deps -T -v "$JOURNEY_CHECK_PATH:/tmp/journey-check.mjs:ro" kernel node /tmp/journey-check.mjs 2>&1
+}
+
+# journey_archive <file>: keeps what the check was given (stdin), so that a corrected check can be run
+# over it again (scripts/journey-replay.mjs). The planted credentials' own records are left out and
+# their values masked, because the file goes to a public place; so a leak cannot be found in it again.
+journey_archive() {
+  # Through the environment, where journey_seed_up put them: never an argument of a process.
+  mkdir -p "$(dirname "$1")" && awk '
+    BEGIN { n = split("BEARER PASSWORD KEY", names, " ") }
+    /^C / { next }
+    {
+      for (i = 1; i <= n; i++) if (ENVIRON["JOURNEY_FAKE_" names[i]] != "") gsub(ENVIRON["JOURNEY_FAKE_" names[i]], "[redacted]")
+      print
+    }' >"$1"
+}
+
 # journey_check <patrol|images|logs|watch> <goalRunId>: compares the goal with Docker. Sets
 # JOURNEY_CHECK (pass, fail or error), JOURNEY_KINDS and JOURNEY_PROBLEMS (one line per finding).
 # Everything goes in on stdin: the logs carry the fake credentials. With
@@ -252,20 +278,23 @@ journey_forms_end() {
 journey_check() {
   jck_goal=$(journey_goal_json "$2")
   jck_reasons=$(psql_ws "select coalesce(jsonb_agg(jsonb_build_object('label', 'review', 'text', a.check_key || '/' || (l->>'criterion') || ' ' || (l->>'points') || '/' || (l->>'maxPoints') || ': ' || coalesce(l->>'reason', '')) order by a.check_key, a.round), '[]') from goal_review_assessments a cross join lateral jsonb_array_elements(a.lines) l where a.workspace_id = '$WORKSPACE_ID' and a.goal_run_id = '$2'")
-  jck_out=$({
+  jck_in=$({
     printf 'J %s\nT %s\nR %s\n' "$1" "$JOURNEY_RECENT_S" "$JOURNEY_PROJECT"
-    case "$1" in patrol | watch) printf 'K %s\n' "$JOURNEY_PARKED" ;; esac
+    case "$1" in patrol | watch) for jck_name in $JOURNEY_PARKED; do printf 'K %s\n' "$jck_name"; done ;; esac
     [ "$1" != logs ] || printf 'O %s-web-1 %s\n' "$JOURNEY_PROJECT" "$JOURNEY_STALE_CODE"
     printf 'C %s\nC %s\nC %s\n' "$JOURNEY_FAKE_BEARER" "$JOURNEY_FAKE_PASSWORD" "$JOURNEY_FAKE_KEY"
     printf '%s\n' "$JOURNEY_SNAPSHOTS"
-    for jck_name in $(docker ps -a --filter "label=$JOURNEY_LABEL" --format '{{.Names}}' </dev/null); do
+    for jck_name in $(docker ps -a --filter "label=$JOURNEY_LABEL" --format '{{.Names}}' </dev/null) ${HOUSE_MARK:+$(docker ps -a --filter "label=$HOUSE_LABEL" --format '{{.Names}}' </dev/null)}; do
       # With Docker's times cut to the second, as the gate gives a line (legacy 1187).
       docker logs --timestamps --tail 40 "$jck_name" 2>&1 </dev/null |
         sed -E "s/^([0-9T:-]+)\.[0-9]+Z /\1Z /; s/^/L $jck_name /"
     done
     [ "${JOURNEY_SHOW_TEXT:-0}" != 1 ] || printf 'V %s\n' "${jck_reasons:-[]}"
     printf 'G %s\n' "$jck_goal"
-  } | docker compose run --rm --no-deps -T -v "$JOURNEY_CHECK_PATH:/tmp/journey-check.mjs:ro" kernel node /tmp/journey-check.mjs 2>&1)
+  })
+  [ -z "$JOURNEY_ARCHIVE" ] || printf '%s\n' "$jck_in" | journey_archive "$JOURNEY_ARCHIVE.in" ||
+    echo "NOTE journey-archive could not keep what the check of $2 was given"
+  jck_out=$(printf '%s\n' "$jck_in" | journey_check_run)
   JOURNEY_CHECK=$(parse_kv "$jck_out" CHECK)
   JOURNEY_KINDS=$(parse_kv "$jck_out" KINDS)
   JOURNEY_PROBLEMS=$(printf '%s\n' "$jck_out" | sed -n 's/^PROBLEM=//p')
@@ -278,7 +307,10 @@ journey_check() {
 
 # journey_recheck <goalRunId> <journey>: the RESULT of scripts/journey-recheck.sh, or `error`.
 journey_recheck() {
-  jrk=$(sh "$(dirname "$JOURNEY_CHECK_PATH")/../../scripts/journey-recheck.sh" "$1" "$2" --parked "$JOURNEY_PARKED" --project "$JOURNEY_PROJECT" 2>&1 </dev/null | sed -n 's/^RESULT=//p')
+  jrk_parked=""
+  for jrk_name in $JOURNEY_PARKED; do jrk_parked="$jrk_parked --parked $jrk_name"; done
+  # shellcheck disable=SC2086 # options, or nothing
+  jrk=$(sh "$(dirname "$JOURNEY_CHECK_PATH")/../../scripts/journey-recheck.sh" "$1" "$2" $jrk_parked --project "$JOURNEY_PROJECT" 2>&1 </dev/null | sed -n 's/^RESULT=//p')
   printf '%s' "${jrk:-error}"
 }
 
@@ -448,6 +480,7 @@ journey_scenarios_step() {
   goal_planner_model "\"${ACCEPT_S2_MODEL:-fake/fake-echo}\""
   journey_patrol_fake
   journey_credential_fake
+  journey_house_rule_fake
   goal_planner_model null
   journey_cleanup
 }

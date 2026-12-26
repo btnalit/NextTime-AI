@@ -126,7 +126,7 @@ jobs:
         run: node --test scripts/accept-real-budget.test.mjs
 
       - name: Journey answer check unit tests (deploy/accept/journey-check.mjs)
-        run: node --test scripts/accept-journey-check.test.mjs scripts/accept-handoff-check.test.mjs
+        run: node --test scripts/accept-journey-check.test.mjs scripts/accept-house-rule.test.mjs scripts/accept-handoff-check.test.mjs
 
       - name: Staging log scrub unit tests (scripts/scrub-logs.mjs)
         run: node --test scripts/scrub-logs.test.mjs
