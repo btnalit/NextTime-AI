@@ -78,9 +78,10 @@ async function stepReaches(page: Page, key: string, status: StepRunWire['status'
 
 async function openGoal(page: Page): Promise<void> {
   await goToByLabel(page, '目标');
+  // A table when the page is wide, a list of cards at 390.
   await page
-    .getByRole('list', { name: 'Goals' })
-    .getByRole('button', { name: new RegExp(RUN) })
+    .getByRole('main')
+    .getByRole('link', { name: new RegExp(RUN) })
     .click({ timeout: 15_000 });
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(RUN) })).toBeVisible({
     timeout: 15_000,
