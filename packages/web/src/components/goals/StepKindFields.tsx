@@ -61,7 +61,7 @@ function OperationFields({
         )}
       </span>
       {bindings ? (
-        <ul className="stack-s text-small text-3">
+        <ul className="stack-s wrap-anywhere text-small text-3">
           {bindings.map((binding, index) => (
             <li key={`${binding.from}-${binding.path}-${index}`}>{bindingSentence(binding, t)}</li>
           ))}

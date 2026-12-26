@@ -1649,6 +1649,26 @@ describe('parsePlan — output schemas and input bindings (S11 GO5d-1)', () => {
     ]);
   });
 
+  it('refuses a step whose bindings together do too much, each of them allowed', () => {
+    const plan = (bindings: number) => ({
+      steps: [
+        scan,
+        step('apply', {
+          dependsOn: ['scan'],
+          bindings: Array.from({ length: bindings }, (_, i) => ({
+            to: `f${i}`,
+            from: 'scan',
+            path: `hosts[*].{${Array.from({ length: 40 }, (_, j) => `f${j}: @`).join(', ')}}`,
+          })),
+        }),
+      ],
+    });
+    expect(() => parsePlan(plan(5))).not.toThrow();
+    expect(problemsOf(plan(6))).toEqual([
+      'step "apply": its bindings together do too much on what they read — take fewer values, or simpler paths',
+    ]);
+  });
+
   it('refuses bindings that put their values at the same field or inside each other, or over a written value', () => {
     expect(
       problemsOf({

@@ -1,8 +1,20 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type StepBinding, type WorkerPlanStep, maskSecretFields } from '@nexttime/shared';
+import {
+  type BindingUnavailableReason,
+  OUTPUT_MAX_CHARS,
+  type PlanHint,
+  type StepBinding,
+  type UnavailableBinding,
+  type WorkerPlanStep,
+  maskSecretFields,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { findSuspectedSecrets, redactedPathsIn } from '../../governance/redaction/index.js';
-import { selectPath } from '../../substrate/epistemic/index.js';
+import {
+  findSuspectedSecrets,
+  redactedPathsIn,
+  shownFreeText,
+} from '../../governance/redaction/index.js';
+import { pathVisits, pathWeighsValues, selectPath } from '../../substrate/epistemic/index.js';
 import { readStepAttemptOutput } from '../task/index.js';
 import type { StepRunRow } from './types.js';
 
@@ -22,9 +34,11 @@ import type { StepRunRow } from './types.js';
  * rule a written input is held to when the plan is accepted, `refusePlanCredentials`; a value
  * redacted when its step reported it included), and a value that comes from a field of the output
  * named for a credential (legacy 192, `takesFromSecretField`: where it would sit in the input, only
- * the name it is given there is left to judge by). The advancer then pauses the run for a person
- * (`needs_decision`), naming the binding and never the value: the step's Worker would otherwise
- * start without its input, or carry a credential no plan may.
+ * the name it is given there is left to judge by) or says something of one (`weighsSecretField`).
+ * The advancer then pauses the run for a person (`needs_decision`), naming the binding and never
+ * the value: the step's Worker would otherwise start without its input, or carry a credential no
+ * plan may. Legacy 1216: a read of the paused run says so to the requester
+ * ({@link planBindingHints}).
  */
 
 export type AssembledInput =
@@ -40,16 +54,99 @@ function described(step: WorkerPlanStep, binding: StepBinding, index: number): s
   return `step ${step.key}: bindings[${index}] (input.${binding.to} from step ${binding.from}, ${binding.path})`;
 }
 
+/** A step's accepted output as the bindings that take from it are judged — made once per step,
+ *  however many do. */
+interface StepOutput {
+  readonly output: unknown;
+  /** What evaluating `path` on it takes, as {@link Judging} counts: by how many values it holds
+   *  and, for a path that goes through text, how long it is — both as a read of it shows it. */
+  readonly takes: (path: string) => number;
+  /** What a read of it shows: every value under a field named for a credential masked
+   *  (`maskSecretFields`). */
+  readonly masked: unknown;
+  /**
+   * Whether `path` weighs a value a read hides — a filter, a comparison or a function reads it —
+   * without handing it on: what it selects then says something of that value, which
+   * {@link takesFromSecretField} cannot see. Asked before what the path selects, so the answer is
+   * the same whatever the value is.
+   */
+  readonly weighsSecretField: (path: string) => boolean;
+}
+
+function stepOutput(output: unknown): StepOutput {
+  const masked = maskSecretFields(output);
+  let read = false;
+  let values = 0;
+  const count = (value: unknown): void => {
+    values += 1;
+    if (value !== null && typeof value === 'object') Object.values(value).forEach(count);
+  };
+  count(masked);
+  const chars = JSON.stringify(masked).length;
+  /** `value` whose hidden places note that they were read. */
+  const watched = (value: unknown, shown: unknown): unknown => {
+    if (value === null || typeof value !== 'object') return value;
+    const copy: object = Array.isArray(value) ? new Array(value.length) : {};
+    for (const [key, inner] of Object.entries(value)) {
+      const shownInner = (shown as Record<string, unknown>)[key];
+      const nested = watched(inner, shownInner);
+      const hidden = nested === inner && inner !== shownInner;
+      Object.defineProperty(copy, key, {
+        enumerable: true,
+        configurable: true,
+        get: () => {
+          if (hidden) read = true;
+          return nested;
+        },
+      });
+    }
+    return copy;
+  };
+  let copy: { readonly value: unknown } | null = null;
+  return {
+    output,
+    takes: (path) => {
+      // `reverse` takes a text apart; what else reads one goes over it far faster.
+      const text = pathWeighsValues(path) ? chars / (path.includes('reverse') ? 16 : 128) : 0;
+      return Math.ceil(pathVisits(path) * (values / 4 + text));
+    },
+    masked,
+    weighsSecretField: (path) => {
+      if (!pathWeighsValues(path)) return false;
+      copy ??= { value: watched(output, masked) };
+      read = false;
+      selectPath(copy.value, path);
+      return read;
+    },
+  };
+}
+
 /**
- * Whether what `path` selects of `output` comes from a field named for a credential (legacy 192):
- * the same path over a copy with every such field masked (`maskSecretFields`, what a read of the
- * output hides) selects something else. Judged by the value and not by the names in the path, so a
- * path that names no field on its way (`values(db)`, `db.*`) is judged alike, and one that only
- * passes near one (`users[?hasPassword].name`) is not refused.
+ * Whether what a path selects of an output comes from a field named for a credential (legacy 192):
+ * the same path over what a read of the output shows (`shown`) selects something else. Judged by
+ * the value and not by the names in the path, so a path that names no field on its way
+ * (`values(db)`, `db.*`) is judged alike, and one that only passes near one
+ * (`users[?state=='up'].name`) is not refused.
  */
-function takesFromSecretField(output: unknown, path: string, selected: unknown): boolean {
-  const masked = selectPath(maskSecretFields(output), path);
-  return !masked.found || !isDeepStrictEqual(masked.value, selected);
+function takesFromSecretField(shown: ReturnType<typeof selectPath>, selected: unknown): boolean {
+  return !shown.found || !isDeepStrictEqual(shown.value, selected);
+}
+
+/** The longest value a binding hands on, as JSON: a path may repeat a part of the output, not
+ *  without end. */
+const BOUND_VALUE_MAX_CHARS = 4 * OUTPUT_MAX_CHARS;
+
+/** The length of `value` as JSON, counted until it is past `max`: the parts a path repeats are one
+ *  value until something writes them out. */
+function jsonChars(value: unknown, max: number): number {
+  if (value === null || typeof value !== 'object') return (JSON.stringify(value) ?? '').length;
+  let chars = 2;
+  for (const [key, inner] of Object.entries(value)) {
+    if (chars > max) break;
+    chars += Array.isArray(value) ? 1 : JSON.stringify(key).length + 2;
+    chars += jsonChars(inner, max - chars);
+  }
+  return chars;
 }
 
 /** `target` with `value` at the dotted `to`, the objects on the way made (or copied) as needed.
@@ -73,6 +170,111 @@ export function placeAt(
   return copy;
 }
 
+/** What one binding gives: the value, or why there is none — `reason` is `null` while the step it
+ *  takes from has not ended with a result yet, which says nothing about the binding. */
+type TakenValue =
+  | { readonly kind: 'value'; readonly value: unknown }
+  | {
+      readonly kind: 'none';
+      readonly reason: BindingUnavailableReason | null;
+      readonly why: string;
+    };
+
+/** The outputs the bindings judged together take from, and how much judging them took so far. */
+interface Judging {
+  /** The accepted output of a step's current attempt — `null` when it reported none — read once
+   *  per step. */
+  readonly outputOf: (step: StepRunRow) => Promise<StepOutput | null>;
+  /** In characters checked for credentials, or what selecting them takes in as many
+   *  (`StepOutput.takes`). By what a read shows, so that where a read stops judging says nothing of
+   *  a value it hides. */
+  chars: number;
+}
+
+function judging(client: PoolClient, workspaceId: string): Judging {
+  const read = new Map<string, Promise<StepOutput | null>>();
+  return {
+    chars: 0,
+    outputOf: (step) => {
+      const output =
+        read.get(step.id) ??
+        readStepAttemptOutput(client, workspaceId, step.id, step.attemptCount).then((found) =>
+          found.found ? stepOutput(found.output) : null,
+        );
+      read.set(step.id, output);
+      return output;
+    },
+  };
+}
+
+async function takeValue(
+  judged: Judging,
+  binding: StepBinding,
+  steps: readonly StepRunRow[],
+): Promise<TakenValue> {
+  const none = (reason: BindingUnavailableReason | null, why: string): TakenValue => ({
+    kind: 'none',
+    reason,
+    why,
+  });
+  const from = steps.find((step) => step.stepKey === binding.from && step.status !== 'superseded');
+  if (!from || from.status !== 'succeeded') {
+    const skipped = from?.status === 'skipped';
+    return none(
+      skipped ? 'source_skipped' : null,
+      `step ${binding.from} ${skipped ? 'was skipped' : 'has not succeeded'}, so there is no output to take the value from — revise the plan or cancel`,
+    );
+  }
+  const output = await judged.outputOf(from);
+  if (output === null) {
+    return none(
+      'no_output',
+      `attempt ${from.attemptCount} of step ${binding.from} reported no output — revise the plan or cancel`,
+    );
+  }
+  judged.chars += output.takes(binding.path);
+  const refused = "a step's input does not carry credentials; revise the plan or cancel";
+  const fromSecretField = () =>
+    none('credential_field', `the value comes from a field named for a credential — ${refused}`);
+  if (output.weighsSecretField(binding.path)) return fromSecretField();
+  const selected = selectPath(output.output, binding.path);
+  if (!selected.found) {
+    return none(
+      'nothing_selected',
+      `selects nothing of the output of step ${binding.from}${selected.error ? ` (${selected.error})` : ''} — revise the plan or cancel`,
+    );
+  }
+  // Too long by what a read shows, so that saying so says nothing of a value it hides.
+  const shown = selectPath(output.masked, binding.path);
+  const shownChars = shown.found ? jsonChars(shown.value, BOUND_VALUE_MAX_CHARS) : 0;
+  judged.chars += Math.min(shownChars, BOUND_VALUE_MAX_CHARS);
+  if (shownChars > BOUND_VALUE_MAX_CHARS) {
+    return none(
+      'value_too_long',
+      `selects more of the output of step ${binding.from} than a step takes (${BOUND_VALUE_MAX_CHARS} characters) — revise the plan or cancel`,
+    );
+  }
+  // Before what the value itself looks like: what is said of it then says nothing a read hides.
+  if (takesFromSecretField(shown, selected.value)) return fromSecretField();
+  // The value where it would sit in the input: under a field named like a secret, the
+  // call-argument rule counts what it would not count bare.
+  const placed = placeAt({}, binding.to.split('.'), selected.value);
+  const suspected = findSuspectedSecrets(placed, { secretFields: true }).count;
+  if (redactedPathsIn(selected.value).length > 0) {
+    return none(
+      'credential_redacted',
+      `the value was redacted as a suspected credential when step ${binding.from} reported it — ${refused}`,
+    );
+  }
+  if (suspected > 0) {
+    return none(
+      'credential_suspected',
+      `the value looks like a credential (${suspected} suspected) — ${refused}`,
+    );
+  }
+  return { kind: 'value', value: selected.value };
+}
+
 /**
  * The input attempt of `entry`'s step starts with — see the module comment. `steps` are the run's
  * StepRuns (superseded ones included); the one a binding takes from is the live StepRun of its key.
@@ -86,49 +288,79 @@ export async function assembleStepInput(
   const bindings = entry.bindings ?? [];
   if (bindings.length === 0) return { kind: 'ready', input: entry.input };
   let input: Record<string, unknown> = isRecord(entry.input) ? entry.input : {};
+  const judged = judging(client, workspaceId);
   for (const [index, binding] of bindings.entries()) {
-    const where = described(entry, binding, index);
-    const from = steps.find(
-      (step) => step.stepKey === binding.from && step.status !== 'superseded',
-    );
-    if (!from || from.status !== 'succeeded') {
-      return {
-        kind: 'blocked',
-        detail: `${where}: step ${binding.from} ${from?.status === 'skipped' ? 'was skipped' : 'has not succeeded'}, so there is no output to take the value from — revise the plan or cancel`,
-      };
+    const taken = await takeValue(judged, binding, steps);
+    if (taken.kind === 'none') {
+      return { kind: 'blocked', detail: `${described(entry, binding, index)}: ${taken.why}` };
     }
-    const output = await readStepAttemptOutput(client, workspaceId, from.id, from.attemptCount);
-    if (!output.found) {
-      return {
-        kind: 'blocked',
-        detail: `${where}: attempt ${from.attemptCount} of step ${binding.from} reported no output — revise the plan or cancel`,
-      };
-    }
-    const selected = selectPath(output.output, binding.path);
-    if (!selected.found) {
-      return {
-        kind: 'blocked',
-        detail: `${where}: selects nothing of the output of step ${binding.from}${selected.error ? ` (${selected.error})` : ''} — revise the plan or cancel`,
-      };
-    }
-    // The value where it would sit in the input: under a field named like a secret, the
-    // call-argument rule counts what it would not count bare.
-    const placed = placeAt({}, binding.to.split('.'), selected.value);
-    const suspected = findSuspectedSecrets(placed, { secretFields: true }).count;
-    const redacted = redactedPathsIn(selected.value).length > 0;
-    const fromSecretField = takesFromSecretField(output.output, binding.path, selected.value);
-    if (suspected > 0 || redacted || fromSecretField) {
-      const why = redacted
-        ? `was redacted as a suspected credential when step ${binding.from} reported it`
-        : suspected > 0
-          ? `looks like a credential (${suspected} suspected)`
-          : 'comes from a field named for a credential';
-      return {
-        kind: 'blocked',
-        detail: `${where}: the value ${why} — a step's input does not carry credentials; revise the plan or cancel`,
-      };
-    }
-    input = placeAt(input, binding.to.split('.'), selected.value);
+    input = placeAt(input, binding.to.split('.'), taken.value);
   }
   return { kind: 'ready', input };
+}
+
+/** How much one read judges, as {@link Judging} counts it (about 0.2 s of the kernel's event loop):
+ *  a plan may hold 800 bindings, and a paused goal's page reads them all again each time. */
+const READ_JUDGED_MAX_CHARS = 8 * OUTPUT_MAX_CHARS;
+
+/**
+ * Legacy 1216: the steps of `checked` whose next attempt {@link assembleStepInput} would stop, one
+ * hint each, naming every binding without a value and why — never the value. The pause itself says
+ * so in the audit log alone, and nothing among the steps shows it: the step stays `ready` and none
+ * has failed. Worked out on every read, by the check the attempt itself makes, so a revision that
+ * takes the binding out clears it. `steps`: the StepRuns the run keeps under the revision read —
+ * a binding whose earlier step is not among them, or has not ended yet, is not judged.
+ *
+ * Past {@link READ_JUDGED_MAX_CHARS} the steps left are `notJudged`: this read does not say whether
+ * they would start, and the attempt checks them as ever. The steps the run tried to start go
+ * first: they are what a pause is about.
+ */
+export async function planBindingHints(
+  client: PoolClient,
+  workspaceId: string,
+  checked: readonly WorkerPlanStep[],
+  steps: readonly StepRunRow[],
+): Promise<{ readonly hints: readonly PlanHint[]; readonly notJudged: ReadonlySet<string> }> {
+  const hints = new Map<string, PlanHint>();
+  const notJudged = new Set<string>();
+  const judged = judging(client, workspaceId);
+  const ready = new Set(
+    steps.filter((step) => step.status === 'ready').map((step) => step.stepKey),
+  );
+  const bound = checked.filter((entry) => (entry.bindings ?? []).length > 0);
+  for (const entry of [
+    ...bound.filter((step) => ready.has(step.key)),
+    ...bound.filter((step) => !ready.has(step.key)),
+  ]) {
+    const unavailable: UnavailableBinding[] = [];
+    const details: string[] = [];
+    for (const [index, binding] of (entry.bindings ?? []).entries()) {
+      if (judged.chars > READ_JUDGED_MAX_CHARS) {
+        notJudged.add(entry.key);
+        break;
+      }
+      const taken = await takeValue(judged, binding, steps);
+      if (taken.kind === 'value' || taken.reason === null) continue;
+      const { to, from, path } = binding;
+      unavailable.push({
+        reason: taken.reason,
+        to: shownFreeText(to),
+        from,
+        path: shownFreeText(path),
+      });
+      details.push(`${described(entry, binding, index)}: ${taken.why}`);
+    }
+    if (unavailable.length === 0) continue;
+    // One is enough to say the step does not start.
+    notJudged.delete(entry.key);
+    hints.set(entry.key, {
+      code: 'step_binding_unavailable',
+      message: shownFreeText(
+        `${details.join('. ')} — the step does not start, and resuming the goal pauses it there again`,
+      ),
+      stepKey: entry.key,
+      unavailableBindings: unavailable,
+    });
+  }
+  return { hints: checked.flatMap((entry) => hints.get(entry.key) ?? []), notJudged };
 }

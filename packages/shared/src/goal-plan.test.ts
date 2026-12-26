@@ -55,6 +55,7 @@ describe('PLAN_HINT_ADMISSION (S11 GO15a)', () => {
       'step_worker_unavailable',
       'step_skill_version_unavailable',
       'step_approval_no_approver',
+      'step_binding_unavailable',
     ]);
   });
 });

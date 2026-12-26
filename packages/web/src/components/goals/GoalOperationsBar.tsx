@@ -33,6 +33,7 @@ import {
   runningPlanningRound,
 } from '../../lib/goal-planner.js';
 import {
+  bindingPauseStep,
   confirmCheckOrigin,
   confirmRefusedText,
   filesFromSentence,
@@ -1005,6 +1006,7 @@ function ResumeConfirm({
   // UX P2-1 on #872: after the goal's verification did not pass, what resuming does.
   const verification = verificationRoundOnResume(goal);
   const filesStep = stepFilesPauseStep(goal);
+  const bindingStep = bindingPauseStep(goal);
   const dropped = [
     ...(verification !== null
       ? [
@@ -1015,8 +1017,17 @@ function ResumeConfirm({
         ]
       : []),
     ...plannerWorkDropped(goal, t),
+    // Legacy 1216: nor does it change what an earlier step handed back.
+    ...(bindingStep !== null
+      ? [
+          t(
+            `步骤「${bindingStep}」要用的输入仍然取不到，目标会在这一步再次暂停`,
+            `What step “${bindingStep}” takes into its input still cannot be had, so the goal pauses at that step again`,
+          ),
+        ]
+      : []),
     // S11 GO14 (UX P3-3 on #884): resuming does not make the files there.
-    ...(filesStep !== null
+    ...(filesStep !== null && filesStep !== bindingStep
       ? [
           t(
             `步骤「${filesStep}」要读的文件仍然交不出去时，会在这一步再次暂停；要换一份文件，用「修订计划…」`,

@@ -129,80 +129,82 @@ export function GoalStepsSection({
   }
   return (
     <DashboardCard title={t('步骤', 'Steps')} data-testid="goal-steps">
-      {authorityHints.length > 0 ? (
-        <div className="stack-s">
-          {authorityHints.map((hint) => (
-            <Notice key={planHintKey(hint)} tone="warn" testId="goal-step-hint">
-              {planHintText(
-                hint,
-                t,
-                gateNames,
-                hintContext,
-                hint.stepKey !== undefined && retried.has(hint.stepKey),
+      <div className="stack-s">
+        {authorityHints.length > 0 ? (
+          <div className="stack-s wrap-anywhere">
+            {authorityHints.map((hint) => (
+              <Notice key={planHintKey(hint)} tone="warn" testId="goal-step-hint">
+                {planHintText(
+                  hint,
+                  t,
+                  gateNames,
+                  hintContext,
+                  hint.stepKey !== undefined && retried.has(hint.stepKey),
+                )}
+                {/* Legacy 513: where the requester connects their own account. */}
+                {hint.code === 'step_account_not_connected' ? (
+                  <>
+                    {' '}
+                    <a href={hrefs.systems()} data-testid="goal-step-hint-connect">
+                      {t('去「系统与授权」', 'Open Systems & access')}
+                    </a>
+                  </>
+                ) : null}
+                {/* S11 GO8b: one trial of the step, approved by someone who may publish its drafts. */}
+                {(() => {
+                  const trial = hintTrial(hint);
+                  return trial && hint.stepKey !== undefined && viewer && onDone ? (
+                    <div className="row-wrap" style={{ marginTop: 'var(--space-2, 8px)' }}>
+                      <StepTrialApproval
+                        goal={detail}
+                        stepKey={hint.stepKey}
+                        trial={trial}
+                        viewer={viewer}
+                        http={http}
+                        onDone={onDone}
+                      />
+                    </div>
+                  ) : null;
+                })()}
+              </Notice>
+            ))}
+          </div>
+        ) : null}
+        {contractHints.length > 0 ? (
+          <div className="stack-s wrap-anywhere">
+            {contractHints.map((hint) => (
+              <Notice key={planHintKey(hint)} tone="info" testId="goal-step-contract-hint">
+                {planHintText(hint, t, gateNames, hintContext)}
+              </Notice>
+            ))}
+          </div>
+        ) : null}
+        <ol className="stack-s goal-steps">
+          {current.map((view) => (
+            <StepItem
+              key={view.key}
+              view={view}
+              acceptance={view.run ? acceptanceByRun.get(view.run.id) : undefined}
+              hints={hintsByStep.get(view.key) ?? []}
+              trials={stepTrialApprovals(detail, view.key, view.run ?? null)}
+              admission={stepAdmissionView(
+                detail.planRevision,
+                view.key,
+                view.run ?? null,
+                stepTrialApprovals(detail, view.key, view.run ?? null),
               )}
-              {/* Legacy 513: where the requester connects their own account. */}
-              {hint.code === 'step_account_not_connected' ? (
-                <>
-                  {' '}
-                  <a href={hrefs.systems()} data-testid="goal-step-hint-connect">
-                    {t('去「系统与授权」', 'Open Systems & access')}
-                  </a>
-                </>
-              ) : null}
-              {/* S11 GO8b: one trial of the step, approved by someone who may publish its drafts. */}
-              {(() => {
-                const trial = hintTrial(hint);
-                return trial && hint.stepKey !== undefined && viewer && onDone ? (
-                  <div className="row-wrap" style={{ marginTop: 'var(--space-2, 8px)' }}>
-                    <StepTrialApproval
-                      goal={detail}
-                      stepKey={hint.stepKey}
-                      trial={trial}
-                      viewer={viewer}
-                      http={http}
-                      onDone={onDone}
-                    />
-                  </div>
-                ) : null;
-              })()}
-            </Notice>
+              http={http}
+              gateNames={gateNames}
+              objectNames={objectNames}
+              absenceOperations={absenceOperations}
+              detail={detail}
+              viewer={viewer}
+              onDone={onDone}
+              t={t}
+            />
           ))}
-        </div>
-      ) : null}
-      {contractHints.length > 0 ? (
-        <div className="stack-s">
-          {contractHints.map((hint) => (
-            <Notice key={planHintKey(hint)} tone="info" testId="goal-step-contract-hint">
-              {planHintText(hint, t, gateNames, hintContext)}
-            </Notice>
-          ))}
-        </div>
-      ) : null}
-      <ol className="stack-s goal-steps">
-        {current.map((view) => (
-          <StepItem
-            key={view.key}
-            view={view}
-            acceptance={view.run ? acceptanceByRun.get(view.run.id) : undefined}
-            hints={hintsByStep.get(view.key) ?? []}
-            trials={stepTrialApprovals(detail, view.key, view.run ?? null)}
-            admission={stepAdmissionView(
-              detail.planRevision,
-              view.key,
-              view.run ?? null,
-              stepTrialApprovals(detail, view.key, view.run ?? null),
-            )}
-            http={http}
-            gateNames={gateNames}
-            objectNames={objectNames}
-            absenceOperations={absenceOperations}
-            detail={detail}
-            viewer={viewer}
-            onDone={onDone}
-            t={t}
-          />
-        ))}
-      </ol>
+        </ol>
+      </div>
       {superseded.length > 0 ? (
         <details className="disclosure" data-testid="goal-steps-superseded">
           <summary>
@@ -483,7 +485,7 @@ function StepItem({
       ) : null}
 
       {workerStep?.bindings ? (
-        <ul className="stack-s" data-testid="goal-step-bindings">
+        <ul className="stack-s wrap-anywhere" data-testid="goal-step-bindings">
           {workerStep.bindings.map((binding, index) => (
             <li
               key={`${binding.to}-${index}`}

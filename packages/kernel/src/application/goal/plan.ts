@@ -66,6 +66,7 @@ import {
   bindingPathProblems,
   bindingSchemaProblems,
   lintPredicate,
+  pathVisits,
   predicateLiterals,
 } from '../../substrate/epistemic/index.js';
 import { type GraphReadViewer, operationDraftHiddenSql } from '../../substrate/graph/index.js';
@@ -583,6 +584,10 @@ export function roundAcceptance(
   return [{ kind: 'requester_confirm', key: IMPLICIT_CONFIRM_KEY, prompt: statement }];
 }
 
+/** What the paths of a step's bindings may do together ({@link pathVisits}): two that each do as
+ *  much as one may. */
+const MAX_STEP_PATH_VISITS = 256;
+
 /**
  * S11 GO5d-1 (plan §4.5): a step's input bindings. Each takes from another step of the plan
  * (checked first, legacy 455), one it depends on (so that step has succeeded when an attempt
@@ -592,7 +597,8 @@ export function roundAcceptance(
  * (`bindingSchemaProblems`: a field it closes off, a field of what is not an object, a position in
  * what is not a list). Where they put values: the input is an object, no two bindings put theirs at
  * the same field or one inside the other, and none where the written input already has a value —
- * one of them would silently win.
+ * one of them would silently win. Together their paths do no more than
+ * {@link MAX_STEP_PATH_VISITS}: they are evaluated one after another when an attempt starts.
  */
 function bindingProblems(
   step: WorkerPlanStep,
@@ -651,6 +657,14 @@ function bindingProblems(
       );
     }
   });
+  const visits = bindings
+    .filter((binding) => bindingPathProblems(binding.path).length === 0)
+    .reduce((sum, binding) => sum + pathVisits(binding.path), 0);
+  if (visits > MAX_STEP_PATH_VISITS) {
+    problems.push(
+      `step "${step.key}": its bindings together do too much on what they read — take fewer values, or simpler paths`,
+    );
+  }
   return problems;
 }
 

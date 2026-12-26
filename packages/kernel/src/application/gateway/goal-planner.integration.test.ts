@@ -10,6 +10,7 @@ import {
   type Operation,
   type OutputSchema,
   PLANNER_OUTPUT_SCHEMA,
+  type PlanHint,
   PlanRevisionWireSchema,
   type Role,
   stepAdmissionOf,
@@ -3570,6 +3571,78 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(proposal.status).toBe('proposed');
       // `prep` succeeded and is kept as it stands; `side` is changed but ended: neither is checked.
       expect(proposal.checkedStepKeys).toEqual(['renew']);
+    });
+
+    it('legacy 1216: a proposal says which binding of a step it keeps or adds has no value, from the output of the earlier steps it keeps — one it changes reports anew', async () => {
+      const requester = await newPrincipal('member');
+      const schema = { type: 'object', properties: { word: { type: 'string' } } };
+      const from = (key: string) => ({ to: 'password', from: key, path: 'word' });
+      const refused = (key: string) => [
+        { reason: 'credential_suspected', to: 'password', from: key, path: 'word' },
+      ];
+      const goalRunId = await startGoal(requester, 'propose', {
+        steps: [
+          { key: 'prep', worker, maxAttempts: 1, outputSchema: schema },
+          { key: 'side', worker, maxAttempts: 1, outputSchema: schema },
+          { key: 'renew', worker, maxAttempts: 1, dependsOn: ['prep'] },
+          { key: 'use-prep', worker, dependsOn: ['prep', 'renew'], bindings: [from('prep')] },
+          { key: 'use-side', worker, dependsOn: ['side', 'renew'], bindings: [from('side')] },
+        ],
+      });
+      const reportWord = async (key: string) => {
+        const attempt = await lastAttempt((await liveStep(goalRunId, key)).id);
+        await report(attempt.id, { word: 'plain-word-1' });
+        await advanceOnce(goalRunId, requester);
+      };
+      await reportWord('prep');
+      const failed = await liveStep(goalRunId, 'renew');
+      await loseTask((await lastAttempt(failed.id)).id, requester);
+      await advanceOnce(goalRunId, requester);
+      const [round] = await rounds(goalRunId);
+      if (!round) throw new Error('no round');
+      const before = await getGoal(goalRunId, requester);
+      const [prep, side, renew, usePrep, useSide] = before.planRevision.plan.steps as Record<
+        string,
+        unknown
+      >[];
+      await report((await plannerTask(round.id)).id, {
+        decision: 'revise',
+        plan: {
+          ...before.planRevision.plan,
+          steps: [
+            prep,
+            { ...side, input: { again: true } },
+            { ...renew, input: { again: true } },
+            usePrep,
+            useSide,
+            { ...usePrep, key: 'use-more', bindings: [from('prep')] },
+          ],
+        },
+        reason: 'Renew again, and run side on its new input.',
+      });
+      await advanceOnce(goalRunId, requester);
+      // Then `side` ends too: the revision in force would hand on what it reported.
+      await reportWord('side');
+
+      const unavailable = (hints: readonly PlanHint[]) =>
+        hints
+          .filter((hint) => hint.code === 'step_binding_unavailable')
+          .map((hint) => [hint.stepKey, hint.unavailableBindings]);
+      const now = await getGoal(goalRunId, requester);
+      expect(unavailable(now.planRevision.hints)).toEqual([
+        ['use-prep', refused('prep')],
+        ['use-side', refused('side')],
+      ]);
+      const proposal = PlanRevisionWireSchema.parse(
+        await call(human(requester), 'get_goal_revision', { goalRunId, revision: 2 }),
+      );
+      expect(proposal.status).toBe('proposed');
+      expect(unavailable(proposal.hints)).toEqual([
+        ['use-prep', refused('prep')],
+        ['use-more', refused('prep')],
+      ]);
+      expect(stepAdmissionOf(proposal.hints, 'use-more').verdict).toBe('refused');
+      expect(JSON.stringify([now.planRevision, proposal])).not.toContain('plain-word-1');
     });
 
     // Last in the file: its large Workers are retired at its end, so no other test reads them.
