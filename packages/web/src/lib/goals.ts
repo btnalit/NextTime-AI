@@ -993,9 +993,24 @@ const PLAN_HINT: Readonly<
   acceptance_change_without_execution: ({ checks, context }) => {
     const [zh, en] = namesIn(checks);
     const one = checks.length === 1;
+    // One that holds already is enough to stop the goal. A plan in force may have steps behind it,
+    // so nothing is said there of the time before the work.
+    const holds = one
+      ? ['已经成立的话', 'if it holds already']
+      : ['有一条已经成立的话', 'if any of them holds already'];
+    const [whatZh, whatEn] =
+      context === 'proposal'
+        ? [
+            `平台会在开工前先看一次，${holds[0]}，目标在第一步之前就停下。只是要确认现状的话，可以驳回，让助手把${one ? '它' : '它们'}写成「要求保持」。`,
+            `the platform looks before the work, and the goal stops before its first step ${holds[1]}. If the goal only confirms how things are, turn the plan down so the assistant has ${one ? 'it' : 'them'} say “must stay so”.`,
+          ]
+        : [
+            `平台会先看一次，${holds[0]}，目标会停下来，等请求人决定。`,
+            `the platform looks first, and the goal stops for the requester to decide ${holds[1]}.`,
+          ];
     return [
-      `这个计划的步骤都不能动手，验收检查${zh}却期望目标带来变化：平台会在开工前先看一次，已经成立的话，目标在第一步之前就停下。${context === 'proposal' ? `只是要确认现状的话，可以驳回，让助手把${one ? '它' : '它们'}写成「要求保持」。` : ''}`,
-      `No step of this plan can act, yet acceptance ${one ? 'check' : 'checks'} ${en} ${one ? 'expects' : 'expect'} the goal to change something: the platform looks before the work, and the goal stops before its first step if ${one ? 'it holds' : 'they hold'} already.${context === 'proposal' ? ` If the goal only confirms how things are, turn the plan down so the assistant has ${one ? 'it' : 'them'} say “must stay so”.` : ''}`,
+      `这个计划的步骤都不能动手，验收检查${zh}却期望目标带来变化：${whatZh}`,
+      `No step of this plan can act, yet acceptance ${one ? 'check' : 'checks'} ${en} ${one ? 'expects' : 'expect'} the goal to change something: ${whatEn}`,
     ];
   },
   // Legacy 1182: the reviewer is given what its subjects produced, nothing they were given.
