@@ -69,7 +69,8 @@ export const SessionKindSchema = asEnum(SESSION_KIND_VALUES);
  *   - `service_handle`: an external runtime's service Handle (session kind `service`);
  *   - `member_handle`: a Handle a member issued to their own client (`issue_handle`, session kind
  *     `mcp_session`) — a client acting for the person, not the person by hand;
- *   - `system`: the kernel's own background work (the scheduled loops), with no caller;
+ *   - `system`: the kernel's own work, with no caller answerable for it: the scheduled loops, and
+ *     locking an account after wrong passwords (legacy 1248);
  *   - `trigger` (C-006, TR1 contract): a person's scheduled task (Trigger) starting a run for them
  *     — the act of the platform's scheduler, answerable to the Trigger's creator (I-T9). No
  *     session: the row's payload names the Trigger and the TriggerRun (`fromTrigger`), and a read

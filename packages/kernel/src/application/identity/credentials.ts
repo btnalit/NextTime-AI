@@ -239,7 +239,7 @@ export type ChangeOwnPasswordOutcome =
  * transaction as the change and the revocation, as the administrator's reset is recorded
  * (`reset_user_password`, audited by its dispatch). Attributed to the user; it records what the
  * change revoked, in counts, and never a password. A wrong current password writes none (the
- * login lockout counts it).
+ * login lockout counts it, and a lock it ends in has its own row: `user.login_locked`).
  */
 export async function changeOwnPassword(
   pool: PoolLike,
@@ -248,7 +248,7 @@ export async function changeOwnPassword(
   await withAdminClient(pool, (client) => assertPlatformPasswordPolicy(client, input.newPassword));
   const user = await findUserById(pool, input.userId);
   if (!user) throw new IdentityError('user_not_found', 'user not found');
-  const check = await checkPassword(pool, user.login, input.currentPassword);
+  const check = await checkPassword(pool, user.login, input.currentPassword, 'password_change');
   if (!check.ok) {
     return { ok: false, reason: check.reason === 'locked' ? 'locked' : 'bad_credentials' };
   }

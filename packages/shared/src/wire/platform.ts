@@ -208,9 +208,10 @@ export const PlatformAuditRecordWireSchema = z
     action: z.string(),
     /** null for a platform row the operator CLI wrote with no resolvable administrator (遗留 54:
      *  `purge-workspace` / `purge-expired-workspaces` with neither `--actor` nor
-     *  `NEXTTIME_PLATFORM_ADMINS` naming a real user) — `payload.attributedActor` is `false` on
-     *  those rows. Every capability-dispatched platform row still always has one
-     *  (`actingUser(context)`). */
+     *  `NEXTTIME_PLATFORM_ADMINS` naming a real user), and for an account's lock, which is the
+     *  platform's own act (`user.login_locked`, legacy 1248, `actingThrough: 'system'`) —
+     *  `payload.attributedActor` is `false` on those rows. Every capability-dispatched platform row
+     *  still always has one (`actingUser(context)`). */
     actorUserId: z.string().nullable(),
     actorLogin: z.string().nullable(),
     resourceType: z.string().nullable(),

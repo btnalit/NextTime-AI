@@ -3098,6 +3098,15 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       "A user changed their own password: their other console sessions and every membership's API key and Handles were revoked; running Workers kept theirs.",
   },
+  // Legacy 1248: `checkPassword` (`application/identity/users.ts`).
+  'user.login_locked': {
+    zh: '账户已锁定',
+    en: 'Account locked',
+    zhHint:
+      '连续输错密码，这个账户暂时不能登录，到负载里写的时间自动解除；平台管理员重置密码可以提前解除。平台不知道是谁输的，所以没有操作人。',
+    enHint:
+      'Wrong passwords in a row locked this account until the time in the payload; a platform administrator resetting the password ends it sooner. Nobody is named: the platform does not know who typed them.',
+  },
   'principal.user_rebound': {
     zh: '成员身份已转移',
     en: 'Membership moved',

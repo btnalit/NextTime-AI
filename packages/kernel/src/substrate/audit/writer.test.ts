@@ -424,9 +424,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       // Leftover 103 (migration core 0040) and legacy 183–187 (core 0043): an unattended
       // `compact-observations --yes` / `scrub-raw-secrets --yes` run (the apply-release hooks)
       // records itself under the same marker.
+      // Legacy 1248 (core 0073): the platform's own act, set off by someone who is not signed in.
       it.each([
         ['cli.observations_compacted', 'observations'],
         ['cli.raw_secrets_scrubbed', 'platform'],
+        ['user.login_locked', 'user'],
       ])(
         'accepts an actor-less %s row with attributedActor: false; rejects it without the marker',
         async (action, resourceType) => {

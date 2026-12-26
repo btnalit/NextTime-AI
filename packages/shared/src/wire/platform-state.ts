@@ -201,7 +201,8 @@ export const PlatformStateConnectorsWireSchema = z
 export type PlatformStateConnectorsWire = z.infer<typeof PlatformStateConnectorsWireSchema>;
 
 /** Who made a platform change, as the admin agent may know it: its own administrator, another one,
- *  or nobody recorded (an operator CLI run that named no administrator). Never a login. */
+ *  or nobody recorded (an operator CLI run that named no administrator, an account the platform
+ *  locked). Never a login. */
 export const PlatformStateAuditActorWireSchema = z.enum([
   'self',
   'another_administrator',

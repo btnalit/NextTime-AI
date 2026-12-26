@@ -57,7 +57,9 @@ import {
  *                                    password} → the key's passwordless user becomes login-able
  *                                    and the browser gets a console session (self-service
  *                                    migration for a member who has only a key; once only)
- *   POST /api/auth/login             {login, password} → cookie + {user, memberships}
+ *   POST /api/auth/login             {login, password} → cookie + {user, memberships}; 401
+ *                                    `bad_credentials` whether the login, the password or a lock
+ *                                    is why not, 403 `disabled` after the right password only
  *   POST /api/auth/logout            revoke the cookie's user_sessions row, clear the cookie (on
  *                                    every outcome, R-15)
  *   GET  /api/auth/me                {user, memberships}
@@ -75,7 +77,8 @@ import {
  * Legacy 977: every route is registered through {@link personRoutes}, so it runs in the person's
  * acting context and the audit rows these routes write (`user.identity_claimed`,
  * `principal.user_rebound`, `user.password_changed`) act through `person`, as the same person's
- * capability calls do.
+ * capability calls do. `user.login_locked` is the platform's own act and says so itself
+ * (`auditLoginLock`, identity/users.ts).
  */
 
 export type AuthRouteDeps = ResolveCallerDeps;
@@ -389,18 +392,29 @@ export function registerAuthRoutes(server: FastifyInstance, deps: AuthRouteDeps)
     const key = await signingKeyOr503(request, reply, deps);
     if (isEnvelope(key)) return key;
     try {
-      const check = await checkPassword(deps.pool, body.data.login, body.data.password);
+      const check = await checkPassword(deps.pool, body.data.login, body.data.password, 'sign_in');
       if (!check.ok) {
-        // One message for "no such login" and "wrong password" (the throttle counts both); the
-        // lock and the disabled state are distinguishable because the user already knows the
-        // login exists once they have a password for it.
-        if (check.reason === 'locked') {
-          return fail(reply, 423, 'locked', 'too many failed attempts; try again in a few minutes');
-        }
+        // `disabled` is only ever said after the right password. Every other refusal is one answer
+        // (legacy 1248), worded to be true of each. Whether a lock refused it is in the log here, by
+        // the account's id, never what was typed; the lock itself is in the platform audit
+        // (`user.login_locked`).
         if (check.reason === 'disabled') {
           return fail(reply, 403, 'disabled', 'this account is disabled');
         }
-        return fail(reply, 401, 'bad_credentials', 'login or password is incorrect');
+        if (check.reason === 'locked') {
+          request.log.warn({
+            event: 'login_refused',
+            route: request.routeOptions.url,
+            reason: check.reason,
+            userId: check.userId,
+          });
+        }
+        return fail(
+          reply,
+          401,
+          'bad_credentials',
+          'login or password is incorrect, or there were too many failed attempts; try again in a few minutes',
+        );
       }
       return await installSession(request, reply, deps, key, check.user);
     } catch (err) {

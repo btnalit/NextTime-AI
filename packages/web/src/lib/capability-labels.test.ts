@@ -31,6 +31,8 @@ const OTHER_AUDIT_ACTIONS = [
   'workspace.created',
   'workspace.create_failed',
   'user.identity_claimed',
+  'user.password_changed',
+  'user.login_locked',
   'principal.user_rebound',
   'platform.membership_restored',
   'connector.entry_handles_revoked',

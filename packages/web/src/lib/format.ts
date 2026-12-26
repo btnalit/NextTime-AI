@@ -310,18 +310,21 @@ export function actionKindToastLabel(kind: string): string {
  *  UUID in rendered text), else — 遗留 54 (`packages/kernel/src/application/platform/
  *  purge-workspace.ts`) — an operator-CLI purge with no resolvable administrator writes
  *  `actorUserId: null` rather than skipping the row. Never render that as a blank chip or `"null"`
- *  (a template literal would otherwise stringify it verbatim). Structurally typed (not
+ *  (a template literal would otherwise stringify it verbatim). A row with no actor that acts through
+ *  `system` is the platform's own act (an account's lock, legacy 1248), not a host operator's. Structurally typed (not
  *  `PlatformAuditRecordWire`) to keep this module dependency-free, same as every other helper
  *  here. */
 export function formatAuditActor(
   row: {
     readonly actorLogin: string | null;
     readonly actorUserId: string | null;
+    readonly actingThrough?: string | null;
   },
   t: Translate,
 ): string {
   if (row.actorLogin) return row.actorLogin;
   if (row.actorUserId) return shortId(row.actorUserId);
+  if (row.actingThrough === 'system') return t('平台（自动）', 'Platform (automatic)');
   return t('主机操作员（未署名）', 'Host operator (unattributed)');
 }
 
