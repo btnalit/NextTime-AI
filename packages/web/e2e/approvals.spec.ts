@@ -279,11 +279,17 @@ test.describe('S2.10 acceptance: holder isolation (G4) — B cannot see or act o
 
 /** Runs the always-allow seed script and returns what it seeded (its last stdout line). Run from
  *  the test, not before the suite: see the workflow step's comment for why. */
-function seedAlwaysAllowRequest(script: string): {
+function seedAlwaysAllowRequest(
+  script: string,
+  // `chat`: the request also gets its card in the owner's chat.
+  ...args: readonly 'chat'[]
+): {
   readonly gatekeeperId: string;
   readonly actionRequestId: string;
 } {
-  const lines = execFileSync('sh', [script], { encoding: 'utf8' }).trim().split('\n');
+  const lines = execFileSync('sh', [script, ...args], { encoding: 'utf8' })
+    .trim()
+    .split('\n');
   return JSON.parse(lines[lines.length - 1] ?? '');
 }
 
@@ -358,6 +364,51 @@ test.describe('legacy 317: 「总是允许」 is offered on a request made under
     const autoApprove = policyRow.getByTestId('policy-auto-approve');
     await expect(autoApprove).toHaveAttribute('data-consent', 'current');
     await expect(autoApprove).toHaveText('自动批准 · v1');
+  });
+});
+
+test.describe('legacy 1242: the approval card in a chat shows the parameters of its request', () => {
+  test.skip(
+    !API_KEY || !ALWAYS_ALLOW_SEED,
+    'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY, and WEB_E2E_ALWAYS_ALLOW_SEED to a seed script (see README.md "Seeding the always-allow scenario") to run this suite',
+  );
+
+  test('the first read fails: 批准 waits, 重试 brings the parameters, then the owner approves', async ({
+    page,
+  }) => {
+    const seeded = seedAlwaysAllowRequest(ALWAYS_ALLOW_SEED as string, 'chat');
+    await login(page, API_KEY as string);
+
+    // The card comes from the kernel's own message and `get_action`; only the reads of this one
+    // request are made to fail, until 重试.
+    let failing = true;
+    await page.route('**/api/cap/get_action', async (route) => {
+      const asked = route.request().postDataJSON() as { actionRequestId?: string } | null;
+      if (failing && asked?.actionRequestId === seeded.actionRequestId) await route.abort();
+      else await route.continue();
+    });
+    await page.goto('/#/work/chats');
+    const chatId = await page.getByTestId('chat-row').first().getAttribute('data-chat-id');
+    await page.goto(`/#/work/chats/${chatId}`);
+    const card = page.locator(`.action-card[data-gatekeeper-id="${seeded.gatekeeperId}"]`).first();
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    const approve = card.getByRole('button', { name: '批准', exact: true });
+    const retry = card.getByRole('button', { name: '重试' });
+    await expect(retry).toBeVisible();
+    await expect(approve).toBeDisabled();
+    await expect(card.getByRole('button', { name: '拒绝' })).toBeEnabled();
+    await expect(card.getByRole('link', { name: '在审批页打开' })).toBeVisible();
+
+    failing = false;
+    await retry.click();
+    await expect(card.getByRole('row', { name: 'service web-1' })).toBeVisible();
+    await expect(approve).toBeEnabled();
+    await approve.click();
+    await expect(card.locator('.action-card-status')).toHaveAttribute(
+      'data-status',
+      /^(approved|executing|executed|failed)$/,
+      { timeout: 15_000 },
+    );
   });
 });
 

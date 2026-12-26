@@ -19,13 +19,13 @@ import {
   actionKindTagText,
   formatDateTime,
   prettyJsonVisible,
-  redactSensitive,
 } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../lib/labels.js';
 import { approvalNudgeText, approvalPageUrl } from '../lib/nudge.js';
 import { capabilityHolders } from '../lib/role-holders.js';
 import { hrefs } from '../lib/router.js';
+import { ApprovalParams } from './approvals/ApprovalParams.js';
 import { type CardDecision, DecidedLine } from './approvals/DecidedLine.js';
 import { NudgeButton } from './approvals/NudgeButton.js';
 import { RequesterAccountNotice } from './approvals/RequesterAccountNotice.js';
@@ -35,6 +35,7 @@ import { KeyValue } from './kit/key-value.js';
 import { RedactedNote } from './kit/redacted-note.js';
 import { RefChip } from './kit/ref-chip.js';
 import { ApprovalCard } from './ui/ApprovalCard.js';
+import { Button } from './ui/Button.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
 import { Notice } from './ui/Notice.js';
 import { StatusChip } from './ui/StatusChip.js';
@@ -69,6 +70,11 @@ export interface ActionRequestCardProps {
   /** Who decided it, once that is read (`ChatActionCard`); `null` while it is not, and on a
    *  request no person decided. */
   readonly decision?: CardDecision | null;
+  /** While `card.params` is undefined nobody has seen what they would approve: the card says
+   *  whether it is still being read (`true`) or could not be, and Approve waits for it. */
+  readonly paramsReading?: boolean;
+  /** Reads the parameters again after a failed read. */
+  readonly onRetryParams?: () => void;
   /** The gate's name, for a decided request whose scope is the whole gate; `null` until read. */
   readonly gatekeeperName?: string | null;
   readonly rootRef?: Ref<HTMLDivElement>;
@@ -100,6 +106,8 @@ export function ActionRequestCard({
   canDecide,
   callerPrincipalId,
   decision = null,
+  paramsReading = false,
+  onRetryParams,
   gatekeeperName = null,
   rootRef,
 }: ActionRequestCardProps) {
@@ -117,6 +125,7 @@ export function ActionRequestCard({
   // decision made elsewhere moves nobody's focus.
   const decidedHere = useRef(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const paramsRef = useRef<HTMLDivElement>(null);
   const showCard = !folds || opened || pendingAlwaysAllow !== null || hasError;
   useEffect(() => {
     if (showCard || !decidedHere.current) return;
@@ -199,7 +208,8 @@ export function ActionRequestCard({
   const offerAlwaysAllow = alwaysAllowPossible && alwaysAllow.offer;
   const alwaysAllowBlock = alwaysAllowPossible ? alwaysAllow.block : null;
   const definitionText = requestDefinitionText(card.publishedDefinition, t);
-  const hasParams = card.params !== undefined && Object.keys(card.params).length > 0;
+  // A person approves what they have read: until the parameters are on the card, only Reject.
+  const paramsMissing = decidable && mayDecide && card.params === undefined;
   // Decision 2026-10-09 "二次确认": the kernel's count, from the card's own content, else from its
   // 400 on an approve (a card written before the count existed carries none). Either way the card
   // then sends the approver to the approvals page instead of approving here.
@@ -241,6 +251,14 @@ export function ActionRequestCard({
       }
       readOnly={!decidable || !mayDecide}
       suspectedSecretValues={suspectedSecretValues}
+      approveBlocked={
+        paramsMissing
+          ? t(
+              '看到参数之后才能批准；现在可以拒绝。',
+              'You can approve once the parameters are shown; you can reject now.',
+            )
+          : null
+      }
       onApprove={(reason) => {
         decidedHere.current = true;
         return onApprove(card.actionRequestId, { reason, alwaysAllow: false });
@@ -307,12 +325,44 @@ export function ActionRequestCard({
           <span className="tag">{actorRuntimeLabel(card.actorRuntime, t)}</span>
         </div>
       ) : null}
-      {hasParams && card.params ? (
-        <div className="stack-s">
+      {card.params !== undefined || paramsMissing ? (
+        <div className="stack-s" ref={paramsRef} tabIndex={-1} data-testid="action-card-params">
           <span className="section-title">{t('参数', 'Parameters')}</span>
-          <pre className="code-block params-block">
-            {prettyJsonVisible(redactSensitive(card.params))}
-          </pre>
+          {card.params === undefined ? (
+            paramsReading ? (
+              <p className="text-small text-2 m-0">
+                {t('正在读取这次请求的参数…', 'Reading this request’s parameters…')}
+              </p>
+            ) : (
+              <Notice tone="warn" testId="action-card-params-failed">
+                <div className="row-wrap">
+                  <span className="grow">
+                    {t(
+                      '没有读到这次请求的参数。可以重试，或到审批页看。',
+                      'This request’s parameters could not be read. Try again, or see them on the approvals page.',
+                    )}
+                  </span>
+                  {onRetryParams ? (
+                    <Button
+                      size="s"
+                      onClick={() => {
+                        // The button goes while the read runs; what replaces it takes the focus.
+                        paramsRef.current?.focus({ preventScroll: true });
+                        onRetryParams();
+                      }}
+                      data-testid="action-card-params-retry"
+                    >
+                      {t('重试', 'Retry')}
+                    </Button>
+                  ) : null}
+                </div>
+              </Notice>
+            )
+          ) : Object.keys(card.params).length > 0 ? (
+            <ApprovalParams params={card.params} />
+          ) : (
+            <p className="text-small text-2 m-0">{t('没有参数。', 'No parameters.')}</p>
+          )}
         </div>
       ) : null}
       {card.simulated !== undefined ? (
