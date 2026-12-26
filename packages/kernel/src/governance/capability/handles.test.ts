@@ -1289,6 +1289,9 @@ describe('ADMIN_AGENT_CEILING_CAPABILITIES (S11 AA1, AA3a, AA3b, AA4c, AA5a, AA5
       ['approve_step_trial', 'human-channel'],
       ['refute_goal', 'human-channel'],
       ['withdraw_goal_refutation', 'human-channel'],
+      ['list_step_approvals', 'human-channel'],
+      ['get_step_approval', 'human-channel'],
+      ['decide_step_approval', 'human-channel'],
       ['list_users', 'human-channel'],
       // Outside the groups it admits, or execute-class, or a write.
       ['request_action', 'group "governance"'],

@@ -18,6 +18,8 @@ const SAMPLES = {
   trigger_run_failed: { data: { failure: 'plan_refused' } },
   goal_awaiting_confirmation: { data: {} },
   task_no_progress: { data: { reason: 'no_progress', requester: true } },
+  step_approval_pending: { data: {} },
+  step_approval_decided: { data: { status: 'expired' } },
 } as const;
 
 function sample(kind: keyof typeof SAMPLES) {

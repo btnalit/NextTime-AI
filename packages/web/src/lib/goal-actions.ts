@@ -18,7 +18,8 @@ import type { Translate } from './i18n.js';
  * why a visible one waits. Who may (capability descriptions in `@nexttime/shared`):
  *
  *   - the requester alone: confirm, resume, revise the plan of a paused run, end with an outcome,
- *     confirm the acceptance, run an action again;
+ *     confirm the acceptance, run an action again; and, once it ended achieved, mark it as not
+ *     achieved after all and take that back (an owner only reads the mark);
  *   - the requester or a workspace owner: reject a proposal, pause, cancel, record what was found
  *     about an action — an owner pausing someone else's run holds it;
  *   - a workspace owner: lift a hold.
@@ -51,6 +52,10 @@ export interface GoalOperations {
   readonly end?: GoalOperation & { readonly achieved: boolean };
   /** The requester's confirmation of the current round's `requester_confirm` check. */
   readonly confirmAcceptance?: GoalOperation & { readonly check: GoalAcceptanceCheckWire };
+  /** RS3: the requester saying, after the goal ended achieved, that it was not. */
+  readonly refute?: GoalOperation;
+  /** RS3: the requester taking back the mark in force. */
+  readonly withdrawRefutation?: GoalOperation & { readonly refutationId: string };
 }
 
 export function isRequester(goal: { readonly onBehalfOf: string }, viewer: GoalViewer): boolean {
@@ -154,6 +159,14 @@ export function goalOperations(
       if (owner && !requester && !held) ops.hold = open;
       if (owner && held) ops.release = open;
       if (stopper) ops.cancel = open;
+      break;
+    case 'completed':
+      // One mark at a time: another cause or reason needs the first one withdrawn.
+      if (requester && detail.refutation !== null) {
+        ops.withdrawRefutation = { ...open, refutationId: detail.refutation.id };
+      } else if (requester && detail.outcome === 'achieved') {
+        ops.refute = open;
+      }
       break;
     default:
       break;

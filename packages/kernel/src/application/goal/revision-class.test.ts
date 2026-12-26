@@ -379,6 +379,33 @@ describe('classifyPlannerRevision', () => {
       reasons: [reason('approval_step_changed', 'go')],
     },
     {
+      name: 'GO19a: a new approval step is the requester’s, and asks nothing of a Worker',
+      input: { base: plan([step('a')]), candidate: plan([step('a'), go]), abilities: new Map() },
+      reasons: [reason('approval_step_changed', 'go')],
+    },
+    {
+      name: 'GO19a: other words for one are the requester’s',
+      input: { base: plan([go]), candidate: plan([{ ...go, prompt: 'Go on now?' }]) },
+      reasons: [reason('approval_step_changed', 'go')],
+    },
+    {
+      name: 'GO19a: work that no longer waits for one is the requester’s, named by the work',
+      input: {
+        base: plan([go, step('act', { dependsOn: ['go'] })]),
+        candidate: plan([go, step('act')]),
+      },
+      reasons: [reason('approval_step_changed', 'act')],
+    },
+    {
+      name: 'GO19a: one that was passed holds nobody back',
+      input: {
+        base: plan([go, step('act', { dependsOn: ['go'] })]),
+        candidate: plan([go, step('act', { worker: workerB })]),
+        running: new Map([['go', done]]),
+      },
+      reasons: [],
+    },
+    {
       name: 'GO19: taking out an operation step is the requester’s, its checks with it',
       input: {
         base: plan([step('a'), { ...act, acceptance: [observe('k', '1')] }]),

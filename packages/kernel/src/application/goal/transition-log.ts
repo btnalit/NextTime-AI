@@ -22,6 +22,8 @@ export interface RecordGoalRunTransitionParams {
   readonly change: GoalRunChange;
   readonly goalRunId: string;
   readonly resultingStatus: GoalRunStatus;
+  /** The person whose act paused it, for the event (I-NT5: they are not told of it). */
+  readonly pausedByAct?: string;
   readonly extraAuditPayload?: Record<string, unknown>;
 }
 
@@ -44,6 +46,7 @@ export async function recordGoalRunTransition(
     goalRunId: params.goalRunId,
     status: params.resultingStatus,
     change: params.change,
+    ...(params.pausedByAct ? { actorPrincipalId: params.pausedByAct } : {}),
   });
 }
 

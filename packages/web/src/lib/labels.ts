@@ -202,6 +202,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
   session: { zh: '会话', en: 'Session' },
   skill: { zh: 'Skill', en: 'Skill' },
   source: { zh: '来源', en: 'Source' },
+  step_approval: { zh: '目标的检查点', en: 'Goal checkpoint' },
   step_run: { zh: '目标步骤', en: 'Goal step' },
   task: { zh: '任务', en: 'Task' },
   trigger: { zh: '定时任务', en: 'Scheduled task' },
@@ -638,6 +639,7 @@ export const ACTIVITY_KIND_LABELS: Readonly<Record<string, BilingualLabel>> = {
   skill_publish: { zh: 'Skill 发布', en: 'Skill publish' },
   procedure_publish: { zh: '流程发布', en: 'Procedure publish' },
   'governance.approval_decision': { zh: '审批决定', en: 'Approval decision' },
+  'goal.step_approval_decision': { zh: '检查点决定', en: 'Checkpoint decision' },
   'governance.create_connection': { zh: '建立连接', en: 'Connection created' },
   'governance.enable_gate_instance': { zh: '启用门实例', en: 'Gate instance enabled' },
   'governance.refresh_operation_governance': {
@@ -794,8 +796,8 @@ export function procedureFailurePlaceLabel(
       return t('目标验收没有通过', 'The goal’s acceptance checks did not pass');
     case 'requester':
       return t(
-        '请求人结束或取消，没有失败的步骤',
-        'The requester ended or cancelled it; no step failed',
+        '请求人结束、取消或事后标为没达成，没有失败的步骤',
+        'The requester ended it, cancelled it or marked it as not achieved afterwards; no step failed',
       );
   }
 }

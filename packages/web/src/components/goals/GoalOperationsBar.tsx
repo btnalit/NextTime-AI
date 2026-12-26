@@ -5,6 +5,7 @@ import {
   type GoalDetailWire,
   type GoalOperationResultWire,
   type GoalPlannerMode,
+  type GoalRefutationResultWire,
   MAX_GOAL_NOTE_CHARS,
   type ResumeGoalResultWire,
   isWorkerPlanStep,
@@ -53,6 +54,7 @@ import { Select } from '../kit/select.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { Textarea } from '../kit/textarea.js';
 import { AbsenceChecksBasis } from './AbsenceBasis.js';
+import { RefuteConfirm } from './RefuteConfirm.js';
 import type { AbsenceOperations } from './useAbsenceOperations.js';
 import { useProcedureParameterDescriptions } from './useProcedureParameterDescriptions.js';
 
@@ -72,6 +74,8 @@ export interface GoalOperationsBarProps {
   /** After an operation — or a refusal because the goal had already moved on — for the page to
    *  say what happened and re-read the goal (and its unresolved actions). */
   readonly onDone: (outcome: GoalOperationOutcome) => void;
+  /** A dialog closed whose button is no longer offered, so there is nothing to give focus back to. */
+  readonly onButtonGone?: () => void;
 }
 
 type OpenOp =
@@ -84,6 +88,7 @@ type OpenOp =
   | 'release'
   | 'end'
   | 'confirmAcceptance'
+  | 'refute'
   | null;
 
 /** The goal as an operation found it — to tell, once re-read, whether a 409 meant it had moved on. */
@@ -102,8 +107,16 @@ export type GoalOperationOutcome =
       readonly message: string;
       /** What the result says to watch for (a revision's hints), each shown under the message. */
       readonly notes?: readonly string[];
+      /** The control that was pressed goes away with what it did (a mark made or taken back), so
+       *  once the goal is read again the page moves focus to the message. */
+      readonly takesFocus?: boolean;
     }
-  | { readonly kind: 'stale'; readonly before: GoalMark };
+  | {
+      readonly kind: 'stale';
+      readonly before: GoalMark;
+      /** What the refusal was about, when that is neither the goal's status nor its steps. */
+      readonly message?: string;
+    };
 
 /** The copy an operation's refusal gets in place of the generic one (`kit/confirm`'s inline error;
  *  the kernel's own text stays under 技术细节). */
@@ -138,6 +151,7 @@ export function GoalOperationsBar({
   absenceOperations,
   onRevise,
   onDone,
+  onButtonGone,
 }: GoalOperationsBarProps) {
   const t = useT();
   const can = useRoleCan(http);
@@ -216,6 +230,11 @@ export function GoalOperationsBar({
         <Confirm
           tier="medium"
           {...openProps('confirm')}
+          onOpenChange={(next) => {
+            // A choice the requester discarded is not the one the next opening starts from.
+            if (!next) setPlanner('propose');
+            setOpen(next ? 'confirm' : null);
+          }}
           anchor={anchor}
           title={t('确认这个目标', 'Confirm this goal')}
           description={t(
@@ -619,6 +638,45 @@ export function GoalOperationsBar({
     ));
   }
 
+  // RS3. Kept while its dialog is open: a refusal because the goal was marked meanwhile re-reads the
+  // goal, and what the requester had written must still be there to copy.
+  if ((ops.refute || open === 'refute') && can('refute_goal') !== false) {
+    confirmFor(
+      'refute',
+      t('标为没达成…', 'Mark as not achieved…'),
+      'secondary',
+      ops.refute?.disabledReason ?? null,
+      (anchor) => (
+        <RefuteConfirm
+          {...openProps('refute')}
+          onOpenChange={(next) => {
+            setOpen(next ? 'refute' : null);
+            if (!next && !ops.refute) onButtonGone?.();
+          }}
+          anchor={anchor}
+          onRefute={(cause, reason) =>
+            run(
+              http.call<GoalRefutationResultWire>('refute_goal', { goalRunId, cause, reason }),
+              () =>
+                t(
+                  '已标为没达成。原来的结论不变，这个目标不再算作成功的先例；标错了可以撤回。',
+                  'Marked as not achieved. The recorded outcome stays, and the goal no longer counts as a success to learn from; withdraw the mark if it was a mistake.',
+                ),
+              undefined,
+              {
+                takesFocus: true,
+                staleMessage: t(
+                  '这个目标刚刚已经标过没达成，原因或理由不一样，刚才填的没有保存。要换一种说法，先撤回下面这条，再重新标。',
+                  'This goal had just been marked as not achieved with another cause or reason, so yours was not saved. To change it, withdraw the mark below, then mark the goal again.',
+                ),
+              },
+            )
+          }
+        />
+      ),
+    );
+  }
+
   if (buttons.length === 0) return null;
   return (
     <div className="stack-s" data-testid="goal-operations">
@@ -650,20 +708,31 @@ export function useOperationDone(onDone: (outcome: GoalOperationOutcome) => void
       call: Promise<R>,
       done: (result: R) => string,
       notes?: (result: R) => readonly string[],
+      {
+        takesFocus = false,
+        staleMessage,
+      }: {
+        readonly takesFocus?: boolean;
+        readonly staleMessage?: string;
+      } = {},
     ): Promise<void> => {
       let result: R;
       try {
         result = await call;
       } catch (error) {
         if (error instanceof HttpError && error.code === 'illegal_transition') {
-          onDone({ kind: 'stale', before: { status, updatedAt } });
+          onDone({ kind: 'stale', before: { status, updatedAt }, message: staleMessage });
         }
         throw error;
       }
       onDone(
         result.changed
-          ? { kind: 'done', message: done(result), notes: notes?.(result) ?? [] }
-          : { kind: 'done', message: t('它已经是这样了，没有变化', 'Already so: nothing changed') },
+          ? { kind: 'done', message: done(result), notes: notes?.(result) ?? [], takesFocus }
+          : {
+              kind: 'done',
+              message: t('它已经是这样了，没有变化', 'Already so: nothing changed'),
+              takesFocus,
+            },
       );
     },
     [onDone, t, status, updatedAt],
@@ -678,9 +747,11 @@ interface OpenControl {
   readonly anchor: ReactNode;
 }
 
-/** The optional note a decision keeps, and its field. */
+/** The optional note a decision keeps, and its field. A dialog stays mounted while closed, so it
+ *  calls `clear` as it closes: a note the person chose to discard must not come back. */
 export function useNote(): {
   readonly value: string;
+  readonly clear: () => void;
   readonly params: { note?: string };
   readonly field: ReactNode;
   readonly tooLong: boolean;
@@ -692,6 +763,7 @@ export function useNote(): {
   const tooLong = trimmed.length > MAX_GOAL_NOTE_CHARS;
   return {
     value,
+    clear: () => setValue(''),
     params: trimmed === '' ? {} : { note: trimmed },
     tooLong,
     field: (
@@ -745,6 +817,10 @@ function NoteConfirm({
     <Confirm
       tier="medium"
       {...control}
+      onOpenChange={(next) => {
+        if (!next) note.clear();
+        control.onOpenChange(next);
+      }}
       title={title}
       description={description}
       impact={impact}
@@ -970,6 +1046,10 @@ function ResumeConfirm({
     <Confirm
       tier="medium"
       {...control}
+      onOpenChange={(next) => {
+        if (!next) setRetry(new Set());
+        control.onOpenChange(next);
+      }}
       title={t('继续这个目标', 'Resume this goal')}
       description={t(
         '目标马上继续推进，以你的授权花费预算、发起动作；继续前会再检查一遍预算和计划。',
@@ -1023,6 +1103,13 @@ function EndConfirm({
     <Confirm
       tier="medium"
       {...control}
+      onOpenChange={(next) => {
+        if (!next) {
+          setOutcome('not_achieved');
+          note.clear();
+        }
+        control.onOpenChange(next);
+      }}
       title={t('按你的判定结束目标', 'End the goal on your word')}
       impact={[
         t(

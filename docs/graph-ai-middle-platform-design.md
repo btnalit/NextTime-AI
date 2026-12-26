@@ -354,7 +354,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 |-----------|---------|-----------|
 | I-P1–I-P6 | I-PL1–I-PL6 | `goal/0014`–`goal/0016` |
 | I-P1–I-P7 | I-AP1–I-AP7 | `core/0069` |
-| I-N1–I-N5（`CB7 I-N4` 也出现在触发器的报错里） | I-NT1–I-NT5 | `linkage/0004`–`linkage/0007` |
+| I-N1–I-N5（`CB7 I-N4` 也出现在触发器的报错里） | I-NT1–I-NT5 | `linkage/0004`–`linkage/0007`（`0008` 起用新编号） |
 | I-A1–I-A5（`I-A3` 也出现在触发器的报错里） | I-GA1–I-GA5 | `core/0057`、`governance/0044` |
 | I-G2、I-G3 | I-PI2、I-PI3 | `governance/0040` |
 
@@ -382,7 +382,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | **AdminProposal / AdminProposalSegment** | Governance | 管理员 Agent 在试验工作区提交的提案，每个目标一段：工作区段，或平台段 | 平台段目前只有一种项：新建门实例 |
 | **管理员 Agent、试验工作区** | 主体、World | 见 §5.9 | 能力上限只在代码里；它只能在试验工作区里启动 |
 | **Trigger / TriggerRevision / TriggerRun** | Governance | 定时任务；它的定义的一个版本（时刻表、做什么、是否只读、每次预算），人改的当场确认，入口提议的等本人确认；它的一次到点记录（原因 `schedule` / `catch_up` / `manual`，结果 `started` / `skipped` / `failed`） | TriggerRun 只增不改 |
-| **Notification** | 投影 | 站内通知：指向动作、任务、目标、工作区或定时任务的一条提醒 | 不承载决定 |
+| **Notification** | 投影 | 站内通知：指向动作、任务、目标、检查点、工作区或定时任务的一条提醒 | 不承载决定 |
 | **Attachment** | World（不可信输入） | 对话附件，带属主与工作区，只有属主能读内容 | 解析在独立的解析服务里做 |
 | **能力包** | 平台元本体 | 版本化的一组组件：本体族、Skill、`worker` 型 WorkerDefinition | 包不带凭证、Grant、迁移或代码（I-P2、I-P3）。工作区装了哪一版是从组件当前状态算出来的，没有安装行 |
 | **EvalSuite / EvalCase / EvalRun / DraftEvaluation** | Epistemic | 评测用例集、用例、一次运行、一份草稿的对比评测 | 存专用的 `eval_*` 表，只经 human 通道读；例外是提议者自己草稿的开发集判定（§5.9） |
@@ -477,9 +477,9 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 **PlanRevision**：`proposed → accepted | rejected`，不可变；接受者记 `person` 或 `platform`（后者只在 `apply_minor` 许可下的小修订）。
 
-**StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`。GO19 另加等待原因 `step_approval` 与失败分类 `not_approved`：词表里有，还没有写它们的代码。
+**StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`、`step_approval`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`、`not_approved`。`step_approval` 与 `not_approved` 只属于审批步（GO19a，见下面的 StepApproval）；`not_approved` 不自动重试，只有请求人点名重做才再问一次。
 
-**StepApproval**（GO19a，审批步的一次询问，表 `step_approvals`）：`pending → approved | rejected | expired | withdrawn`，四个都是终态，再问一次是新的一行、步骤新的一次尝试。它只让计划往下走，不批准任何动作。推进器开始审批步时建它并让步骤 `waiting(step_approval)`；到期只由推进器转移，步骤随之 `failed(not_approved)`；步骤被取消或被修订移除时同一事务撤回。
+**StepApproval**（GO19a，审批步的一次询问，表 `step_approvals`）：`pending → approved | rejected | expired | withdrawn`，四个都是终态，再问一次是新的一行、步骤新的一次尝试。它只让计划往下走，不批准任何动作。推进器开始审批步时建它并让步骤 `waiting(step_approval)`；有权的人用 `decide_step_approval` 回答，带上他读到的那张卡片的摘要，卡片变了就不生效；被拒时步骤 `failed(not_approved)`，运行中的目标同一事务暂停。到期只由推进器转移，步骤随之 `failed(not_approved)`；步骤被取消或被修订移除时同一事务撤回。请求人只收到三种结束的通知（`NotifiedStepApprovalStatus`：批准、拒绝、过期），撤回是自己取消或修订的结果，不再通知。
 
 **规划轮**：`running → proposed | applied | no_revision | failed | abandoned`。五个都是终态；数据库由 `goal` 模块的触发器守。
 
@@ -501,7 +501,7 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 | 项 | 现状 | 出处 |
 |----|------|------|
-| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7；方案 `procedure-steps-in-goals-design-2026-12-22.md`（分叉已定，2026-12-23 起分批实现；存着的这两种步骤读得了，还不执行） |
+| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7；方案 `procedure-steps-in-goals-design-2026-12-22.md`（分叉已定，2026-12-23 起分批实现；存着的这两种步骤读得了，审批步已由内核执行、提出它的入口还没开，操作步还不执行） |
 | 事件触发的 Trigger、入站事件 | 只有到点触发 | 同上 |
 | 系统强制「多步必须走目标」 | 只是入口提示词里的规则；先出读数（AN5） | 同上 |
 | GoalRun、Trigger 投影进图 | 没有；它们在 `goal` 模块的表里（§4） | 同上 |
@@ -711,7 +711,7 @@ flowchart TB
 
 **模块契约**：每个模块拥有自己的表与迁移文件（`migrations/<module>/NNNN.sql`），只经 `index.ts` 暴露服务接口；不 import 其他模块的内部文件，不查询其他模块的表；跨模块联动经**领域事件**。
 
-**领域事件与 outbox**：状态转移与业务写入在同一事务里写 `outbox` 表；一个派发器把事件投给进程内订阅者并标记已投递，重启后未投递的重放。事件词表在 domain 层（`packages/shared/src/events.ts` 的 `PLATFORM_EVENT_NAMES`，现状 17 个：`TurnStarted / TurnCompleted / TaskUpdated / WorkerRunUpdated / ActionRequestPending / ActionRequestUpdated / ConnectionRequested / ConnectionCreated / GatekeeperAddressChanged / FactAsserted / EgressObserved / BudgetWarning / GoalRunUpdated / StepRunUpdated / TriggerUpdated / TaskHandoffReported / TaskNotContinued`）。规则：`chat` 与 `web` 只消费事件与只读视图，永不 import `approval` / `task`；审批路由是 `approval` 发事件、`chat` 订阅后写各持有者的系统消息。没有这条，outbox 只是更慢的函数调用。
+**领域事件与 outbox**：状态转移与业务写入在同一事务里写 `outbox` 表；一个派发器把事件投给进程内订阅者并标记已投递，重启后未投递的重放。事件词表在 domain 层（`packages/shared/src/events.ts` 的 `PLATFORM_EVENT_NAMES`，现状 18 个：`TurnStarted / TurnCompleted / TaskUpdated / WorkerRunUpdated / ActionRequestPending / ActionRequestUpdated / ConnectionRequested / ConnectionCreated / GatekeeperAddressChanged / FactAsserted / EgressObserved / BudgetWarning / GoalRunUpdated / StepRunUpdated / TriggerUpdated / TaskHandoffReported / TaskNotContinued / StepApprovalUpdated`）。规则：`chat` 与 `web` 只消费事件与只读视图，永不 import `approval` / `task`；审批路由是 `approval` 发事件、`chat` 订阅后写各持有者的系统消息。没有这条，outbox 只是更慢的函数调用。
 
 **运行时适配层**：`host-bridge` 定义 `AgentRuntime` 接口：`start / prompt / stop` 与平台事件词表的事件流。pi 是**唯一计划的实现**，接口存在的目的是让 chat 与 web 永远看不到 pi 的事件名，而不是为了引入第二种运行时。
 

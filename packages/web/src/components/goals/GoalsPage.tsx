@@ -25,6 +25,7 @@ import { PageHeader } from '../kit/page-header.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { Tabs } from '../kit/tabs.js';
+import { RefutedMark } from './GoalRefutation.js';
 
 export interface GoalsPageProps {
   readonly http: CapabilityCaller;
@@ -247,6 +248,7 @@ function GoalsList({ state, rows, total, principalNames, onRetry, onOpen, chats 
                   {goal.outcome ? (
                     <StatusChip machine="goalOutcome" status={goal.outcome} size="s" />
                   ) : null}
+                  {goal.refutation ? <RefutedMark size="s" testId="goal-row-refuted" /> : null}
                   {goal.cleanupPending ? (
                     <span className="text-small text-warn">{t('有残留', 'Leftovers')}</span>
                   ) : null}

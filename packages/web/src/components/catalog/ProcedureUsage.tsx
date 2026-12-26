@@ -307,7 +307,7 @@ function numbersOf(
   items.push({
     key: 'attainment',
     label: t('达成率', 'Attainment'),
-    value: <AttainmentValue primary={primary} t={t} testId="procedure-usage-attainment" />,
+    value: <AttainmentValue outcomes={outcomes} t={t} testId="procedure-usage-attainment" />,
   });
   if (proxy.total > 0) {
     items.push({

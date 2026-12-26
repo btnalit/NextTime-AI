@@ -13,6 +13,8 @@ import {
 } from '../../governance/approval/index.js';
 import { refuseCredentialText, refuseRedactedText } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { planApprovalHints } from './approval-hints.js';
+import { approvalStepChanges, changesApprovalSteps } from './approval-step-changes.js';
 import { planBindingHints } from './bindings.js';
 import { planContractHints } from './contract-hints.js';
 import { moveStepRun } from './moves.js';
@@ -82,6 +84,9 @@ import type {
  * (`release`): they keep their status and are decided and run as usual. Releasing is not a status
  * of its own; each released request gets an audit row. The run stays `paused`, due at once (so the
  * advance terminates what it should), for the requester to resume.
+ *
+ * GO19a: a person may take a checkpoint out, or no longer make a step wait for it; the audit record
+ * of the revision names both (`approval-step-changes.ts`).
  */
 
 export interface ReviseGoalRunInput {
@@ -358,6 +363,11 @@ export async function adoptRevision(
   const current = goal.currentRevision;
   if (current === null) throw new Error(`adoptRevision: goal run ${goal.id} has no revision`);
   const { plan, superseded, kept, removals, releases, budget } = candidate;
+  const approvalSteps = approvalStepChanges(
+    await readBasePlan(client, workspaceId, goal),
+    plan,
+    (key) => candidate.endedKeys.has(key),
+  );
   let revision: number;
   let planRevisionId: string;
   if (options.proposal) {
@@ -521,6 +531,7 @@ export async function adoptRevision(
       withdrawn: withdrawn.length,
       released: released.length,
       ...(options.budgetChanged ? { budget } : {}),
+      ...(changesApprovalSteps(approvalSteps) ? { approvalSteps } : {}),
       ...(options.proposal ? { proposer: 'planner' } : {}),
       ...autonomy,
     },
@@ -537,6 +548,13 @@ export async function adoptRevision(
   // S11 GO13: and what its steps still to start leave out of, or do not meet in, their Workers'
   // contracts (`contract-hints.ts`) — advice; they start as the plan says.
   const contract = await planContractHints(client, workspaceId, toStart);
+  const approvals = await planApprovalHints(
+    client,
+    workspaceId,
+    { requesterId: goal.onBehalfOf, maxWallClockSeconds: budget.maxWallClockSeconds },
+    plan,
+    new Set(toStart.steps.map((step) => step.key)),
+  );
   // Legacy 1216: and what they take from a step the revision kept that has ended (`bindings.ts`).
   const bindings = await planBindingHints(
     client,
@@ -556,7 +574,7 @@ export async function adoptRevision(
     createdStepRunIds: created,
     withdrawnActionRequestIds: withdrawn,
     releasedActionRequestIds: released,
-    hints: [...reported, ...contract, ...bindings.hints, ...authority.hints],
+    hints: [...reported, ...contract, ...bindings.hints, ...approvals, ...authority.hints],
     accountHints: authority.accountHints,
   };
 }

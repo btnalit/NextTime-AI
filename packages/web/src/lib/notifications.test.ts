@@ -91,6 +91,18 @@ const SAMPLES: readonly NotificationWire[] = [
     subject: { type: 'task', id: 'task-2' },
     data: { reason: 'no_progress', requester: true },
   },
+  {
+    ...base,
+    kind: 'step_approval_pending',
+    subject: { type: 'step_approval', id: 'cp-1' },
+    data: {},
+  },
+  {
+    ...base,
+    kind: 'step_approval_decided',
+    subject: { type: 'step_approval', id: 'cp-2' },
+    data: { status: 'rejected' },
+  },
 ].map((sample) => NotificationWireSchema.parse(sample));
 
 function sample<K extends NotificationWire['kind']>(
@@ -127,6 +139,10 @@ describe('notificationLine', () => {
     );
     expect(notificationLine(sample('trigger_run_failed'), ZH)).toBe(
       '定时任务这次没能发起：计划没有通过核对',
+    );
+    // A checkpoint passes or not; 「拒绝」 is an action's word.
+    expect(notificationLine(sample('step_approval_decided'), ZH)).toBe(
+      '你的目标有一个检查点没有通过：有人不同意继续',
     );
   });
 
@@ -248,6 +264,7 @@ describe('notificationKindsAbout: what each filter of the notifications page ask
       '任务',
       '目标',
       '动作请求',
+      '检查点',
       '定时任务',
       '工作区',
     ]);
@@ -255,6 +272,7 @@ describe('notificationKindsAbout: what each filter of the notifications page ask
       'Tasks',
       'Goals',
       'Action requests',
+      'Checkpoints',
       'Scheduled tasks',
       'Workspace',
     ]);

@@ -825,6 +825,10 @@ test('stored answers: a log nobody stored, or stored cut, leaves its errors unch
   };
   const part = checkStored({ ...whole, stored: cut });
   assert.deepEqual([part.result, part.mismatches], ['unchecked', []]);
+  // The log of a container of that name behind another gate is not this one's.
+  const elsewhere = clone(whole.stored);
+  elsewhere[log] = { ...elsewhere[log], gate: 'b' };
+  assert.equal(checkStored({ ...whole, stored: elsewhere }).result, 'unchecked');
 });
 
 test('a prompt is printed whole, or not at all', () => {

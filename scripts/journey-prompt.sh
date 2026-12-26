@@ -8,6 +8,8 @@
 #   sh scripts/journey-prompt.sh logs LOG_PROJECT=<compose project> LAST_CHANGE=<from - to, or 无> [NO_LOGS=<containers>]
 #   sh scripts/journey-prompt.sh watch AT=<HH:MM> [PARKED=<containers>]
 #
+#   A value with a space needs quotes around the whole item: 'LAST_CHANGE=12-25 06:00 - 06:40 UTC'
+#
 #   DATE and NOW are this machine's, unless given. PARKED: known long stopped. NO_LOGS: logs that must
 #   not be read. LAST_CHANGE: the last upgrade, acceptance or restart, with its time zone; it has no
 #   default, because errors of that time are otherwise reported as problems of now.
@@ -17,7 +19,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 usage() {
-  sed -n '6,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '6,15p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 1
 }
 

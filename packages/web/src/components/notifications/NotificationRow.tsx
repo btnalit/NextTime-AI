@@ -19,6 +19,7 @@ const SUBJECT_MARK: Readonly<
   action_request: { icon: 'approvals', deco: 'violet' },
   task: { icon: 'tasks', deco: 'cyan' },
   goal_run: { icon: 'flag', deco: 'blue' },
+  step_approval: { icon: 'user', deco: 'violet' },
   workspace: { icon: 'sparkle', deco: 'indigo' },
   trigger: { icon: 'clock', deco: 'pink' },
 };

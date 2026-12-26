@@ -1,6 +1,5 @@
 import {
   type ActionFailureCode,
-  GOAL_STEP_STATEMENT_MAX_CHARS,
   type GoalPlan,
   GoalPlanSchema,
   type GoalPlannerMode,
@@ -11,8 +10,6 @@ import {
   type PlanRevisionProposer,
   STEP_RUN_STATUS_VALUES,
   type StepRunStatus,
-  type WorkerPlanStep,
-  clipCodePoints,
   failureCodeOfReason,
   isWorkerPlanStep,
 } from '@nexttime/shared';
@@ -42,6 +39,7 @@ import {
   type GoalAcceptanceView,
   readGoalAcceptance,
 } from './acceptance.js';
+import { planApprovalHints } from './approval-hints.js';
 import { planBindingHints } from './bindings.js';
 import { readCancelLeftovers } from './cancelling.js';
 import { type CitedPrecedentView, readCitedPrecedents } from './cited-precedents.js';
@@ -70,6 +68,12 @@ import {
 import { runPlanHints } from './reported.js';
 import { ENDED_STEP_STATUSES } from './revise.js';
 import { GoalRunNotFoundError } from './service.js';
+import { statementLine } from './statement-line.js';
+import {
+  type StepApprovalPerson,
+  type StepApprovalReadView,
+  readGoalStepApprovals,
+} from './step-approval-views.js';
 import {
   type StepTrialApprovalView,
   listStepTrialApprovals,
@@ -381,17 +385,6 @@ export async function readGoalStepsOf(
   );
 }
 
-/** A goal's statement as one line on a card: shown as every read shows it (`shownFreeText` — the
- *  credentials masked before anything is cut, so a cut never leaves part of one unmasked), then its
- *  first line with text on it, at most {@link GOAL_STEP_STATEMENT_MAX_CHARS} characters (code
- *  points, `…` where cut). `truncated` when any text was left out. */
-export function statementLine(statement: string): { text: string; truncated: boolean } {
-  const shown = shownFreeText(statement).trim();
-  const first = (shown.split('\n')[0] ?? '').trim();
-  const text = clipCodePoints(first, GOAL_STEP_STATEMENT_MAX_CHARS);
-  return { text, truncated: text !== first || first !== shown };
-}
-
 /** Each Trigger's name as it reads now — its revision in force's (goal/0021), shown as the
  *  Trigger's own read shows it (`shownFreeText`, `application/trigger/views.ts`) — and its
  *  conversation. Also how the owner's daily usage split by Trigger names one (C-006 TR4c). */
@@ -643,6 +636,9 @@ export interface GoalReadOptions {
   /** S11 GO8a: the llm-proxy catalog the steps of a proposal and of a paused run are hinted
    *  against — see `planAuthorityHints`' `modelCatalog`. */
   readonly modelCatalog?: () => Promise<ReadonlySet<string> | null>;
+  /** GO19a: the person reading, for whether a checkpoint is theirs to decide now; absent on a Handle
+   *  — no agent decides one. */
+  readonly person?: StepApprovalPerson;
 }
 
 async function planRevisionView(
@@ -668,11 +664,13 @@ async function planRevisionView(
   // S11 GO15a: and so is the goal planner's proposal waiting for the requester — for the steps
   // accepting it would start (`stepsToCheck`).
   const {
-    steps: checked,
+    keys: checkedKeys,
     retried,
     live,
     kept,
   } = await stepsToCheck(client, workspaceId, goal, revision, plan);
+  // GO19: only a Worker step has a Worker to check.
+  const checked = plan.steps.filter(isWorkerPlanStep).filter((step) => checkedKeys.has(step.key));
   // S11 GO8b: a step whose trial a person approved starts with that approval — not hinted.
   const approvals =
     checked.length > 0 ? await listStepTrialApprovals(client, workspaceId, goal.id) : [];
@@ -712,6 +710,14 @@ async function planRevisionView(
         : []),
       // Legacy 1216: and what they take from an earlier step that has ended (`bindings.ts`).
       ...bindings.hints,
+      // GO19a: and what the approval steps among them would run into (`approval-hints.ts`).
+      ...(await planApprovalHints(
+        client,
+        workspaceId,
+        { requesterId: goal.onBehalfOf, maxWallClockSeconds: goal.budget.maxWallClockSeconds },
+        plan,
+        checkedKeys,
+      )),
       ...(checked.length > 0
         ? await externalCallInTransaction(
             'B',
@@ -742,15 +748,18 @@ async function planRevisionView(
         : []),
     ],
     // Not one whose bindings this read left unjudged (`bindings.ts`): it would read as admitted.
-    checkedStepKeys: checked.map((step) => step.key).filter((key) => !bindings.notJudged.has(key)),
+    checkedStepKeys: plan.steps
+      .map((step) => step.key)
+      .filter((key) => checkedKeys.has(key) && !bindings.notJudged.has(key)),
     source: await planSourceOf(client, workspaceId, revision),
   };
 }
 
-/** The `worker` steps of `plan` (GO19: no other kind starts a Worker) whose authority and admission
- *  a read of `revision` works out: every one of a run's proposal while it is proposed; for a paused run's revision in force, the steps whose
- *  StepRun there has not started an attempt (`pending` or `ready`) and the ones `ready` to be tried
- *  again (`retried`: checked as a later attempt is, `precheck.ts`); none otherwise. A step running,
+/** The keys of `plan`'s steps — but `operation` steps, which this version does not run (GO19) —
+ *  whose start a read of `revision` works out: every one of a run's proposal while it is proposed;
+ *  for a paused run's revision in force, the steps whose StepRun there has not started an attempt
+ *  (`pending` or `ready`) and the ones `ready` to be tried again (`retried`: checked as a later
+ *  attempt is, `precheck.ts`); none otherwise. A step running,
  *  waiting or ended has no next attempt to admit. `live`: the StepRuns of a paused run's steps
  *  checked, by key (none for a proposal — its confirmation creates them). `kept`: every StepRun of
  *  a paused run that stays in force under `revision`, ended ones included.
@@ -769,7 +778,7 @@ async function stepsToCheck(
   revision: PlanRevisionRow,
   plan: GoalPlan,
 ): Promise<{
-  readonly steps: WorkerPlanStep[];
+  readonly keys: ReadonlySet<string>;
   readonly retried: ReadonlySet<string>;
   readonly live: ReadonlyMap<string, StepRunRow>;
   readonly kept: readonly StepRunRow[];
@@ -777,17 +786,17 @@ async function stepsToCheck(
   const retried = new Set<string>();
   const live = new Map<string, StepRunRow>();
   const kept: StepRunRow[] = [];
-  const workerSteps = plan.steps.filter(isWorkerPlanStep);
+  const startable = plan.steps.filter((step) => step.kind !== 'operation').map((step) => step.key);
   if (goal.status === 'proposed') {
-    return { steps: revision.revision === 1 ? workerSteps : [], retried, live, kept };
+    return { keys: new Set(revision.revision === 1 ? startable : []), retried, live, kept };
   }
-  if (goal.status !== 'paused') return { steps: [], retried, live, kept };
+  if (goal.status !== 'paused') return { keys: new Set(), retried, live, kept };
   const proposal =
     revision.status === 'proposed' &&
     revision.revision !== goal.currentRevision &&
     revision.basedOnRevision === goal.currentRevision;
   if (revision.revision !== goal.currentRevision && !proposal) {
-    return { steps: [], retried, live, kept };
+    return { keys: new Set(), retried, live, kept };
   }
   const fresh = new Set(proposal ? plan.steps.map((step) => step.key) : []);
   const introducedPlans = new Map<number, unknown>();
@@ -817,7 +826,7 @@ async function stepsToCheck(
     }
   }
   return {
-    steps: workerSteps.filter((step) => live.has(step.key) || fresh.has(step.key)),
+    keys: new Set(startable.filter((key) => live.has(key) || fresh.has(key))),
     retried,
     live,
     kept,
@@ -880,6 +889,9 @@ export interface GoalRunStepView {
   readonly kind: GoalStepKind;
   readonly attempts: readonly GoalStepAttempt[];
   readonly actions: readonly GoalStepActionView[];
+  /** GO19a: what an approval step's current attempt asked, and what became of it; absent on a step
+   *  of another kind and on one that has yet to ask. */
+  readonly approval?: StepApprovalReadView;
 }
 
 /** What a cancel still waits for, or left behind (`cancelling.ts`). */
@@ -956,6 +968,13 @@ export async function readGoalRunDetail(
     goal.status === 'cancelling' || goal.cleanupPending
       ? await readCancelLeftovers(client, goal)
       : null;
+  const approvals = await readGoalStepApprovals(
+    client,
+    workspaceId,
+    goalRunId,
+    stepRuns,
+    options.person ?? null,
+  );
   const position = new Map(stepRuns.map((step, index) => [step.id, index]));
   const first = revisions.find((row) => row.revision === 1);
   return {
@@ -981,6 +1000,7 @@ export async function readGoalRunDetail(
           ...action,
           failureCode: failureCodeOfReason(failureReasons.get(action.id)?.text),
         })),
+      ...(approvals.has(step.id) ? { approval: approvals.get(step.id) } : {}),
     })),
     acceptance: redactedAcceptance({
       ...acceptance,

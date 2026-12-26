@@ -1042,17 +1042,17 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
       'The requester ends a goal on their own word: not achieved, or achieved while paused (checks that did not pass are marked overridden).',
   },
   refute_goal: {
-    zh: '标目标实际没达成',
+    zh: '把目标标为没达成',
     en: 'Mark goal as not achieved',
     zhHint:
-      '目标达成之后，请求人标它实际没有达成，写明原因：原来的结果不变，但它不再算作成功的先例。只有请求人本人能标。',
+      '目标达成之后，请求人把它标为没达成，写明原因：原来的结果不变，但它不再算作成功的先例。只有请求人本人能标。',
     enHint:
       'After a goal ended achieved, its requester marks it as not achieved after all, with the reason: the recorded outcome stays, but it no longer counts as a success to learn from. Only the requester may.',
   },
   withdraw_goal_refutation: {
-    zh: '撤回目标「实际没达成」',
+    zh: '撤回目标的「没达成」标记',
     en: 'Withdraw not-achieved mark',
-    zhHint: '请求人撤回自己对目标「实际没达成」的标注；标注留在记录里，目标又算作达成。',
+    zhHint: '请求人撤回自己把目标标为没达成的标记；标记留在记录里，目标又算作达成。',
     enHint:
       'The requester takes back their mark that a goal was not achieved: it stays on record, and the goal counts as achieved again.',
   },
@@ -1070,6 +1070,28 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
       '目标的请求人接受或拒绝目标规划器为暂停中的目标提的修订；接受时可以同时让目标继续。只有请求人能决定。',
     enHint:
       'The goal’s requester accepts or rejects a revision the goal planner proposed for the paused goal, and may resume it on accepting. Only the requester decides.',
+  },
+  list_step_approvals: {
+    zh: '查看检查点',
+    en: 'List checkpoints',
+    zhHint: '列出等你决定的检查点、你的目标里的检查点，或者你决定过的检查点。',
+    enHint:
+      'Lists the checkpoints waiting for your decision, those of your own goals, or those you decided.',
+  },
+  get_step_approval: {
+    zh: '查看检查点详情',
+    en: 'View checkpoint',
+    zhHint: '看一个检查点问什么、谁写的、属于谁的目标、问谁、等到什么时候，以及上一次的结果。',
+    enHint:
+      'Shows what one checkpoint asks, who wrote it, whose goal it is, whom it asks and until when, and what came of asking before.',
+  },
+  decide_step_approval: {
+    zh: '决定检查点',
+    en: 'Decide checkpoint',
+    zhHint:
+      '对目标里的一个检查点回答同意或不同意：同意后，后面的步骤才开始；不同意要写理由，目标停下来交给请求人。它不批准任何动作，后面的动作照样各自审批。',
+    enHint:
+      'Answers one checkpoint of a goal: agree, and the steps after it start; disagree, with a reason, and the goal stops for its requester. It approves no action — each action after it is still approved on its own.',
   },
   approve_step_trial: {
     zh: '批准 Skill 试用',
@@ -2562,16 +2584,16 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: 'The goal ended, with its outcome (achieved or not) and the basis for it.',
   },
   'goal_run.refute': {
-    zh: '目标标为实际没达成',
+    zh: '目标标为没达成',
     en: 'Goal marked as not achieved',
-    zhHint: '请求人在目标达成之后，标它实际没有达成；原来的结果不变。',
+    zhHint: '请求人在目标达成之后，把它标为没达成；原来的结果不变。',
     enHint:
       'After the goal ended achieved, its requester marked it as not achieved after all; the recorded outcome stays.',
   },
   'goal_run.withdraw_refutation': {
-    zh: '撤回「实际没达成」',
+    zh: '撤回「没达成」标记',
     en: 'Not-achieved mark withdrawn',
-    zhHint: '请求人撤回了对目标「实际没达成」的标注，目标又算作达成。',
+    zhHint: '请求人撤回了把目标标为没达成的标记，目标又算作达成。',
     enHint:
       'The requester withdrew their mark that the goal was not achieved; it counts as achieved again.',
   },
@@ -2669,6 +2691,39 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     en: 'Goal step started',
     zhHint: '步骤开始一次尝试，派出任务。',
     enHint: 'The step started an attempt and dispatched a task.',
+  },
+  // GO19a (`application/goal/step-approvals.ts`): a checkpoint of a goal. A person agrees or not,
+  // the checkpoint passes or not; 「批准」 and 「拒绝」 are an action's words.
+  'step_approval.create': {
+    zh: '检查点开始等人决定',
+    en: 'Checkpoint opened',
+    zhHint: '目标走到一个检查点，停在那里等人决定。',
+    enHint: 'A goal reached a checkpoint and waits there for a person to decide.',
+  },
+  'step_approval.approve': {
+    zh: '检查点已通过',
+    en: 'Checkpoint passed',
+    zhHint: '有人决定计划可以继续，检查点后面的步骤可以开始。',
+    enHint: 'A person decided the plan may go on; the steps after the checkpoint can start.',
+  },
+  'step_approval.reject': {
+    zh: '检查点没有通过',
+    en: 'Checkpoint not passed',
+    zhHint: '有人不同意计划照现在这样继续，目标停下来交给请求人。',
+    enHint: 'A person disagreed with going on as planned; the goal stops for its requester.',
+  },
+  'step_approval.expire': {
+    zh: '检查点过期',
+    en: 'Checkpoint expired',
+    zhHint: '到时间没有人决定。过期从不算通过。',
+    enHint: 'Nobody decided in time. Running out of time never counts as a pass.',
+  },
+  'step_approval.withdraw': {
+    zh: '检查点撤回',
+    en: 'Checkpoint withdrawn',
+    zhHint: '检查点所在的步骤不再等了（目标取消、结束，或计划修订掉了这一步），不用再决定。',
+    enHint:
+      'Its step no longer waits (the goal was cancelled or ended, or a revision dropped the step), so there is nothing left to decide.',
   },
   'step_run.wait': {
     zh: '目标步骤在等待',

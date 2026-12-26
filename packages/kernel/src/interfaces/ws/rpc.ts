@@ -137,6 +137,8 @@ import {
   GoalRunNotFoundError,
   GoalRunStateError,
   ProposedGoalLimitError,
+  StepApprovalChangedError,
+  StepApprovalNotFoundError,
   StepTrialChangedError,
 } from '../../application/goal/index.js';
 // S11 P1-C: a domain module's error, imported directly like the two above.
@@ -923,7 +925,8 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
   if (
     err instanceof GoalRunNotFoundError ||
     err instanceof GoalRevisionNotFoundError ||
-    err instanceof GoalRefutationNotFoundError
+    err instanceof GoalRefutationNotFoundError ||
+    err instanceof StepApprovalNotFoundError
   ) {
     return { code: WS_ERROR_CODES.NOT_FOUND, message: err.message };
   }
@@ -935,8 +938,8 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
   if (err instanceof GoalRunStateError || err instanceof ProposedGoalLimitError) {
     return { code: WS_ERROR_CODES.ILLEGAL_TRANSITION, message: err.message };
   }
-  // S11 GO8b: mirrors HTTP 409 `draft_changed` (capability-route.ts).
-  if (err instanceof StepTrialChangedError) {
+  // S11 GO8b, GO19a: mirror HTTP 409 `draft_changed` and `card_changed` (capability-route.ts).
+  if (err instanceof StepTrialChangedError || err instanceof StepApprovalChangedError) {
     return { code: WS_ERROR_CODES.ILLEGAL_TRANSITION, message: err.message };
   }
   if (err instanceof GoalRunInputError || err instanceof GoalPlanValidationError) {

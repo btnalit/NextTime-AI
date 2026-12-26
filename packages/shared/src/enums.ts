@@ -1024,6 +1024,29 @@ export const STEP_APPROVAL_STATUS_VALUES = [
 export type StepApprovalStatus = (typeof STEP_APPROVAL_STATUS_VALUES)[number];
 export const StepApprovalStatusSchema = asEnum(STEP_APPROVAL_STATUS_VALUES);
 
+/** GO19a: a person's answer to a StepApproval (`decide_step_approval`). */
+export const STEP_APPROVAL_DECISION_VALUES = ['approve', 'reject'] as const;
+export type StepApprovalDecision = (typeof STEP_APPROVAL_DECISION_VALUES)[number];
+export const StepApprovalDecisionSchema = asEnum(STEP_APPROVAL_DECISION_VALUES);
+
+/**
+ * GO19a (design §8.4): who wrote the question a StepApproval asks — the requester, the entry agent
+ * that proposed the goal for them, or the goal planner in a revision they accepted. Whoever decides
+ * may not see the goal, so the card says it.
+ */
+export const STEP_APPROVAL_PROMPT_AUTHOR_VALUES = ['requester', 'entry_agent', 'planner'] as const;
+export type StepApprovalPromptAuthor = (typeof STEP_APPROVAL_PROMPT_AUTHOR_VALUES)[number];
+export const StepApprovalPromptAuthorSchema = asEnum(STEP_APPROVAL_PROMPT_AUTHOR_VALUES);
+
+/**
+ * GO19a (design §13): which StepApprovals `list_step_approvals` lists — `to_decide`: pending, and
+ * the caller may decide them now; `requested`: of the caller's own goals, whatever their status;
+ * `decided`: the ones the caller decided.
+ */
+export const STEP_APPROVAL_VIEW_VALUES = ['to_decide', 'requested', 'decided'] as const;
+export type StepApprovalView = (typeof STEP_APPROVAL_VIEW_VALUES)[number];
+export const StepApprovalViewSchema = asEnum(STEP_APPROVAL_VIEW_VALUES);
+
 // ---------------------------------------------------------------------------------------------
 // S11 GO9a goal planning (docs/goal-orchestration-and-admin-agent-plan-2026-10-16.md §4.1, §4.3)
 // ---------------------------------------------------------------------------------------------
@@ -1901,6 +1924,11 @@ export const TaskNoProgressReasonSchema = asEnum(TASK_NO_PROGRESS_REASON_VALUES)
  *     delegation because its chain went round ({@link TASK_NO_PROGRESS_REASON_VALUES}); its result
  *     stands as delivered. Its requester and every active owner hear of it — a Worker going round
  *     spends the workspace's budget. From `TaskNotContinued`.
+ *   - `step_approval_pending` (GO19a): a checkpoint of a goal waits for the recipient's decision —
+ *     they may decide it (design §8.3). From `StepApprovalUpdated`. Marked read by the platform once
+ *     it no longer waits.
+ *   - `step_approval_decided` (GO19a): a checkpoint of the recipient's own goal was approved or
+ *     rejected by someone else, or nobody decided it in time. From `StepApprovalUpdated`.
  */
 export const NOTIFICATION_KIND_VALUES = [
   'action_request_pending',
@@ -1915,19 +1943,22 @@ export const NOTIFICATION_KIND_VALUES = [
   'trigger_run_failed',
   'goal_awaiting_confirmation',
   'task_no_progress',
+  'step_approval_pending',
+  'step_approval_decided',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KIND_VALUES)[number];
 export const NotificationKindSchema = asEnum(NOTIFICATION_KIND_VALUES);
 
 /** What a notification points at: the resource a reader opens to see what happened, by its own
  *  read (`get_action`, `get_task`, `get_goal`, the owner's quota page for the workspace,
- *  `get_trigger` with `list_trigger_runs`). */
+ *  `get_trigger` with `list_trigger_runs`, `get_step_approval`). */
 export const NOTIFICATION_SUBJECT_TYPE_VALUES = [
   'action_request',
   'task',
   'goal_run',
   'workspace',
   'trigger',
+  'step_approval',
 ] as const;
 export type NotificationSubjectType = (typeof NOTIFICATION_SUBJECT_TYPE_VALUES)[number];
 export const NotificationSubjectTypeSchema = asEnum(NOTIFICATION_SUBJECT_TYPE_VALUES);
@@ -1949,6 +1980,8 @@ export const NOTIFICATION_KIND_SUBJECT_TYPE: Readonly<
   trigger_run_failed: 'trigger',
   goal_awaiting_confirmation: 'goal_run',
   task_no_progress: 'task',
+  step_approval_pending: 'step_approval',
+  step_approval_decided: 'step_approval',
 };
 
 /** The ActionRequest statuses an `action_request_decided` notification reports: a person's
@@ -1957,6 +1990,16 @@ export const NOTIFIED_ACTION_REQUEST_DECISION_VALUES = ['approved', 'rejected', 
 export type NotifiedActionRequestDecision =
   (typeof NOTIFIED_ACTION_REQUEST_DECISION_VALUES)[number];
 export const NotifiedActionRequestDecisionSchema = asEnum(NOTIFIED_ACTION_REQUEST_DECISION_VALUES);
+
+/** The same for a `step_approval_decided` notification — never `withdrawn`: a cancel or a revision
+ *  of the requester's own ended the step. */
+export const NOTIFIED_STEP_APPROVAL_STATUS_VALUES = [
+  'approved',
+  'rejected',
+  'expired',
+] as const satisfies readonly StepApprovalStatus[];
+export type NotifiedStepApprovalStatus = (typeof NOTIFIED_STEP_APPROVAL_STATUS_VALUES)[number];
+export const NotifiedStepApprovalStatusSchema = asEnum(NOTIFIED_STEP_APPROVAL_STATUS_VALUES);
 
 // ---------------------------------------------------------------------------------------------
 // C-006 scheduled tasks — Trigger, its revisions and its runs (legacy 10's Trigger;

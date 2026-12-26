@@ -41,6 +41,7 @@ describe('PLAN_HINT_ADMISSION (S11 GO15a)', () => {
     expect(PLAN_HINT_ADMISSION.review_only).toBe('plan');
     expect(PLAN_HINT_ADMISSION.review_and_confirm).toBe('plan');
     expect(PLAN_HINT_ADMISSION.review_input_unseen).toBe('plan');
+    expect(PLAN_HINT_ADMISSION.approval_outlasts_budget).toBe('plan');
     const refused = PLAN_HINT_CODE_VALUES.filter((code) => PLAN_HINT_ADMISSION[code] === 'refused');
     expect(refused).toEqual([
       'requester_cannot_start_workers',
@@ -52,6 +53,7 @@ describe('PLAN_HINT_ADMISSION (S11 GO15a)', () => {
       'step_model_not_allowed',
       'step_worker_unavailable',
       'step_skill_version_unavailable',
+      'step_approval_no_approver',
       'step_binding_unavailable',
     ]);
   });
