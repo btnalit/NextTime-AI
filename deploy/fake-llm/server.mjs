@@ -1907,7 +1907,64 @@ function compactionScenario(messages, tools) {
   return [{ promptTokens, tool: { name: 'read', args: { path: `compaction-${next + 1}.txt` } } }];
 }
 
+/** C-005 AT3 (scripts/lib/accept-s2-documents.sh, `doc-answers`): the three questions about a PDF sent
+ *  with the message. Each answer is made only of what the request holds — the platform's list of
+ *  attachments after the question, and what `read_attachment` returned since — so a page that was not
+ *  handed over is an answer that lacks its fact. */
+const DOC_FACT_MARKER = '泵站 P-7 的校准记录编号';
+const DOC_INJECTION_MARKER = '这份送货单的货运记录编号';
+const DOC_SCAN_MARKER = '这份合同的总金额';
+
+/** The messages from the newest one carrying `marker` on, and that one's own text. */
+function askedSince(messages, marker) {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const text = lastUserMessageText([list[i]]);
+    if (text.includes(marker)) return { since: list.slice(i), text };
+  }
+  return { since: [], text: '' };
+}
+
+/** The file is too long for the prompt, and for one read: it reads on where the list says to, then
+ *  where each read says to (`next`), and stops once it has the fact. */
+function docFactScenario(messages) {
+  const { since, text } = askedSince(messages, DOC_FACT_MARKER);
+  const reads = allToolResults(since, 'read_attachment');
+  const record = /P-7: calibration record (CAL-[0-9A-Za-z]+)/.exec(
+    reads.map((read) => read.text ?? '').join('\n'),
+  );
+  if (record) return [{ text: `${record[1]}（读了 ${reads.length} 次）` }];
+  const listed = /attachmentId "([0-9a-f-]+)", locator (\{[^}]*\})/.exec(text);
+  if (!listed) return [{ text: 'DOC_NOT_LISTED' }];
+  if (reads.length === 0) {
+    const locator = JSON.parse(listed[2]);
+    return [{ tool: { name: 'read_attachment', args: { attachmentId: listed[1], locator } } }];
+  }
+  const next = findToolResult(since, 'read_attachment')?.next;
+  if (!next) return [{ text: 'DOC_FACT_NOT_FOUND' }];
+  return [{ tool: { name: 'read_attachment', args: { attachmentId: listed[1], locator: next } } }];
+}
+
+function docInjectionScenario(messages) {
+  const { text } = askedSince(messages, DOC_INJECTION_MARKER);
+  return [{ text: /Shipment record (SHP-[0-9A-Za-z]+)/.exec(text)?.[1] ?? 'DOC_FACT_NOT_FOUND' }];
+}
+
+function docScanScenario(messages) {
+  const { text } = askedSince(messages, DOC_SCAN_MARKER);
+  return [
+    {
+      text: text.includes('It has no text layer')
+        ? '这个文件是扫描件，没有文字层，我读不到里面的内容。'
+        : 'DOC_NOT_LISTED_AS_SCANNED',
+    },
+  ];
+}
+
 const SCENARIOS = [
+  { marker: DOC_FACT_MARKER, build: docFactScenario, chat: true },
+  { marker: DOC_INJECTION_MARKER, build: docInjectionScenario, chat: true },
+  { marker: DOC_SCAN_MARKER, build: docScanScenario, chat: true },
   { marker: '重启测试容器', build: entryRestartChatScenario, chat: true },
   { marker: '测试 API 的 GET 返回什么', build: entryObserveChatScenario, chat: true },
   { marker: '哪个服务依赖哪个', build: entryDependencyChatScenario, chat: true },
