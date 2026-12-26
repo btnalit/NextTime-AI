@@ -845,9 +845,11 @@ function SkillLoads({
   return (
     <span className="text-small">
       {skills.map((skill, index) => (
-        <span key={skill.skillId} title={skill.skillId} className="whitespace-nowrap">
+        <span key={skill.skillId} title={skill.skillId}>
           {index > 0 ? ', ' : null}
-          {skill.name} v{skill.version}
+          <span className="whitespace-nowrap">
+            {skill.name} v{skill.version}
+          </span>
           <span className="text-3">{skillTextNote(skill.text, t)}</span>
         </span>
       ))}
