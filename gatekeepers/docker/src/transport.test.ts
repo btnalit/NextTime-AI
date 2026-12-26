@@ -145,6 +145,7 @@ describe('docker gate transport (via GatekeeperBase, fake dockerode)', () => {
         /later than now \(it is 2026-12-25T07:30:00\.500Z here\)/,
       ],
       ['a time that does not exist', '2026-13-25T08:00:00Z', /is not a time/],
+      ['a day that does not exist', '2026-02-30T08:00:00Z', /is not a time/],
     ])('refuses one that is %s', async (_what, since, message) => {
       const { gate, client } = buildGate(seeds);
       for (const call of ['observe', 'simulate'] as const) {
@@ -832,7 +833,12 @@ describe('docker gate refuses an id that is not a container reference (legacy 19
       ]);
       const [asked, unbounded] = seen.map((url) => Object.fromEntries(url.searchParams));
       expect(asked).toMatchObject({ tail: '40', since: '1767225600.250', timestamps: 'true' });
-      expect(unbounded).toMatchObject({ tail: '200', timestamps: 'true' });
+      expect(unbounded).toMatchObject({
+        tail: '200',
+        timestamps: 'true',
+        stdout: 'true',
+        stderr: 'true',
+      });
       expect(unbounded).not.toHaveProperty('since');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));

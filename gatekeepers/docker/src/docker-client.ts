@@ -134,8 +134,7 @@ const LOG_TIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.\d+(Z|[+-]\d{2}:\d{2})
  * The text of a log read with `timestamps: true` (legacy 1187): every line starts with the time
  * Docker received it, to the second — ten characters a line less in an answer the Worker sees at
  * most 16,000 characters of. Docker splits a line longer than 16 KiB into messages that carry one
- * and the same time: they are one line here, its time at its start alone (a `Tty: true`
- * container's has no frames to tell them by and stays as Docker sent it). A message the container
+ * and the same time: they are one line here, its time at its start alone. A message the container
  * ended without a line break (a prompt, a crash) is ended here, so the next one starts a line.
  */
 export function timedLogText(buf: Buffer): TimedLog {
@@ -147,14 +146,16 @@ export function timedLogText(buf: Buffer): TimedLog {
     if (frame === '') continue;
     const at = LOG_TIME.exec(frame);
     const time = at?.[0] ?? '';
-    const message = frame.slice(time.length);
+    // Without frames, the pieces of a long line follow one another with the time still between them.
+    const pieces = time === '' ? [frame] : frame.slice(time.length).split(time);
+    const message = pieces.join('');
     if (open && time !== '' && time === last) {
       text.push(message);
     } else {
       if (open) text.push('\n');
       text.push(at ? `${at[1]}${at[2]} ${message}` : message);
     }
-    lines += 1;
+    lines += pieces.length;
     last = time;
     open = !message.endsWith('\n');
   }

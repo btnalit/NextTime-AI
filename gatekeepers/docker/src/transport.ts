@@ -170,6 +170,12 @@ function optionalString(params: Record<string, unknown>, key: string): string | 
 const SINCE_AGO = /^(\d+)([smhd])$/;
 const SINCE_UNIT_MS = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 
+/** Whether `day` (`2026-02-28`) is in the calendar: `Date.parse` reads February 30 as March 2. */
+function isDate(day: string): boolean {
+  const at = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(day);
+}
+
 /**
  * `container.logs_tail`'s `since` (legacy 1187) as an instant: how long ago (`30m`, for a step
  * planned once and run every day), or a time with its zone. One that is no time, or that lies after
@@ -185,7 +191,9 @@ function sinceInstant(
   const ago = SINCE_AGO.exec(since);
   const at = ago
     ? Math.max(0, now.getTime() - Number(ago[1]) * SINCE_UNIT_MS[ago[2] as 's' | 'm' | 'h' | 'd'])
-    : Date.parse(since);
+    : isDate(since.slice(0, 10))
+      ? Date.parse(since)
+      : Number.NaN;
   if (Number.isNaN(at) || at > now.getTime()) {
     throw new OperationRefusedError(
       `docker gate: operation "${operationName}" refused — "since" ${Number.isNaN(at) ? 'is not a time' : 'is later than now'} (it is ${now.toISOString()} here): give how long ago (30m, 24h, 7d) or a time with its zone (2026-01-31T08:00:00Z)`,

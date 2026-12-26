@@ -67,6 +67,14 @@ describe('timedLogText (legacy 1187)', () => {
     });
   });
 
+  it('puts the pieces of a long line together without frames too: no time stands inside a value', () => {
+    const raw = Buffer.from(`${T1} ${'L'.repeat(16_384)}${T1} end\r\n${T2} next\r\n`, 'utf8');
+    expect(timedLogText(raw)).toEqual({
+      text: `2026-12-25T07:33:15Z ${'L'.repeat(16_384)}end\r\n2026-12-25T07:33:18Z next\r\n`,
+      lines: 3,
+    });
+  });
+
   it('is empty for an empty buffer', () => {
     expect(timedLogText(Buffer.alloc(0))).toEqual({ text: '', lines: 0 });
   });
