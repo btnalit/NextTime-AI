@@ -2359,6 +2359,32 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       await screen.findByTestId('goal-step-checkpoint-outcome');
       expect(screen.queryByTestId('checkpoint-ask-again')).toBeNull();
     });
+
+    it('legacy 1241: asking again says when the goal has less time left than the checkpoint may wait', async () => {
+      const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+      const ask = async (confirmedAt: string) => {
+        const refused = atCheckpoint(
+          { status: 'expired', mayDecide: false, settledAt: '2026-12-01T07:00:00Z' },
+          { status: 'paused', pauseReason: 'needs_decision', confirmedAt },
+          'failed',
+        );
+        const goal = { ...refused, budget: { ...refused.budget, maxWallClockSeconds: 86_400 } };
+        const view = renderPage(
+          scriptedHttp({
+            ...baseHandlers(goal),
+            get_workspace: reader(goal.onBehalfOf ?? '', 'operator'),
+          }),
+        );
+        fireEvent.click(await screen.findByTestId('checkpoint-ask-again'));
+        const text = (await screen.findByTestId('checkpoint-ask-again-confirm')).textContent;
+        view.unmount();
+        return text;
+      };
+      // The fixture's checkpoint waits an hour at most.
+      expect(await ask(hoursAgo(23.5))).toMatch(/目标的用时只剩 (29|30) 分钟/);
+      expect(await ask(hoursAgo(25))).toContain('目标的用时已经用完');
+      expect(await ask(hoursAgo(20))).not.toContain('目标的用时');
+    });
   });
 
   it('a step’s output contract, the inputs it takes from earlier steps, its output, and its automatic rework read as sentences', async () => {
