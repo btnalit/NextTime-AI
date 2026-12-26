@@ -424,8 +424,8 @@ export function draftEvaluationStartErrors(t: Translate): ErrorOverrides {
       'This draft is already being evaluated, and nothing was started. See its progress under Evaluation → Draft evaluations.',
     ),
     conflict: t(
-      '没能启动，什么也没有启动：所选机制在用例集里已经没有用例，用例集没有可跑的用例，钉住的 Worker 版本不再发布，或 Worker 已经加载了另一个同名的 Skill（先给草稿改名）。技术细节里有具体原因。',
-      'Nothing was started: the chosen mechanism has no case in the suite any more, the suite has no case to run, the pinned Worker version is no longer published, or the Worker already loads another Skill by this name (rename the draft first). The technical details say which.',
+      '没能启动，什么也没有启动：所选机制在用例集里已经没有用例，用例集没有可跑的用例，钉住的 Worker 版本不再发布，Worker 已经加载了另一个同名的 Skill（先给草稿改名），或这个 Skill（草稿或拿来对比的已发布版本）太长，和 Worker 加载的其他 Skill 一起放不进系统提示（缩短正文，或让 Worker 少加载几个 Skill）。技术细节里有具体原因。',
+      'Nothing was started: the chosen mechanism has no case in the suite any more, the suite has no case to run, the pinned Worker version is no longer published, the Worker already loads another Skill by this name (rename the draft first), or this Skill (the draft or the published version it is compared with) is too long for the system prompt together with the Worker’s other Skills (shorten its text, or have the Worker load fewer). The technical details say which.',
     ),
     not_found: t(
       '找不到这个草稿或用例集（可能已被丢弃、拒绝或删除），什么也没有启动。',

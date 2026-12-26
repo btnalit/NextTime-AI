@@ -814,6 +814,27 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('when: a proposed or paused run, before the step has started', () => {
+      it('one too long for the prompt is named in the audit row of its run, a name that looks like a credential masked (legacy 1238)', async () => {
+        const secret = `ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}`;
+        const draft = await seedDraft(builderId, { name: secret, markdown: 'x'.repeat(33_000) });
+        const goalRunId = await pausedAtDraft(builderId, [{ key: 'a', skills: [draft.id] }]);
+        await approve(human(builderId), goalRunId, await trialOf(goalRunId, builderId), {
+          credentialsReviewed: true,
+        });
+        await call(human(builderId), 'resume_goal', { goalRunId });
+        await advanceOnce(goalRunId, builderId);
+        const provisioned = await raw<{ payload: unknown }>(
+          `select a.payload from audit_records a
+             join worker_runs r on r.workspace_id = a.workspace_id and r.id = a.resource_id
+             join tasks t on t.workspace_id = r.workspace_id and t.id = r.task_id
+            where a.workspace_id = $1 and a.action = 'worker_run.provision' and t.goal_run_id = $2`,
+          [workspaceId, goalRunId],
+        );
+        expect(provisioned).toEqual([
+          { payload: expect.objectContaining({ skillsOverPromptLimit: ['[redacted]'] }) },
+        ]);
+      });
+
       it('a running run is 409; so is a step whose attempt started', async () => {
         const draft = await seedDraft(builderId);
         const proposed = await proposeGoal(builderId, [{ key: 'a', skills: [draft.name] }]);

@@ -464,7 +464,7 @@ sh scripts/journey-recheck.sh <目标 id> logs --project <compose 项目>
 - `skills=`：平台自己记下的、这个目标的 Worker 装的技能版本。Worker 跑了却没装技能是 `none`，没有 Worker 跑过是 `not_run`。
   和这一组该装的不一样、或者没装（`none`）时 `real-screen-skill` 失败：这一组不是它说的那一组，没有可比的；
 - `skill_prompt=`：平台记下的、技能正文进没进 Worker 的系统提示（遗留 1238）。`in_prompt` 是整篇放进去了，`over_limit` 是太长没放、
-  只列了名字，`none` 是没装技能或内核早于这项记录；
+  只列了名字，`none` 是没装技能或内核早于这项记录。有一个目标是 `over_limit`，`real-screen-skill` 就失败：这一组量到的只是名字和简介；
 - `skill_read=`：哪几步的 Worker 自己打开了技能文件，没有是 `none`，没读到会话记录是 `unseen`。`skill_prompt=in_prompt` 时不需要打开，
   `none` 是正常的。不是 `in_prompt` 时，Worker 只看得到技能的名字和 `description`，正文由它自己决定读不读；没读到的技能改得再好
   也不会影响成绩，这和「读了没用」是两种结论。

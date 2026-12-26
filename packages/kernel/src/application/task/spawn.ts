@@ -16,6 +16,7 @@ import {
   lockIssuingAuthority,
   revokeSession,
 } from '../../governance/capability/index.js';
+import { shownFreeText } from '../../governance/redaction/index.js';
 import { currentCorrelationId } from '../../substrate/correlation/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import {
@@ -304,7 +305,8 @@ export async function spawnWorkerRun(
               extraAuditPayload: {
                 skillsOverPromptLimit: (input.skillsInline ?? [])
                   .filter((_, index) => prompt.placements[index] === 'over_limit')
-                  .map((skill) => skill.name),
+                  // A draft's name is as its proposer wrote it.
+                  .map((skill) => shownFreeText(skill.name)),
               },
             }
           : {}),

@@ -2383,10 +2383,17 @@ async function main() {
           w1.args.priority === 'normal',
         JSON.stringify(w1),
       );
+      // As the kernel's skill-prompt.ts writes it; the last one is only named, having no room.
+      const prompted = {
+        role: 'system',
+        content:
+          'You open helpdesk tickets.\n\n<skill name="triage-t42">\n# Triage\n\n1. List.\n2. Report.\n</skill>\n\n<skill name="open-t42">\n# Open\n\n1. Wait.\n</skill>\n\nThere is no room here for the text of these skills: long-t42.',
+      };
       const w2 = toolCallOf(
         (
           await post(
             [
+              prompted,
               input,
               begin,
               call('w1', 'helpdesk_tickets_create', w1?.args ?? {}),
@@ -2399,7 +2406,10 @@ async function main() {
       );
       check(
         'tickets-worker-turn2',
-        w2?.name === 'report_result' && w2.args.summary.includes('T-1003'),
+        w2?.name === 'report_result' &&
+          w2.args.summary.includes('T-1003') &&
+          w2.args.findings.slice(1).join('|') ===
+            'skill in the prompt: triage-t42: 2. Report.|skill in the prompt: open-t42: 1. Wait.',
         JSON.stringify(w2),
       );
       checkToolCallAgainstRegistry('tickets-worker-turn2', w2);

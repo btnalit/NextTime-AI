@@ -913,8 +913,8 @@ function RunEnvironments({
         <p className="text-small text-3" data-testid="run-environment-summary">
           {sameEnvironmentText(runs, t)}
           {t(
-            '环境指纹相同，说明 Worker 定义版本、模型、运行时镜像、平台版本和系统提示都相同。',
-            'The same fingerprint means the same Worker definition version, model, runtime image, platform version and system prompt.',
+            '环境指纹相同，说明 Worker 定义版本、模型、运行时镜像、平台版本和系统提示（不含 Skill 正文）都相同。',
+            'The same fingerprint means the same Worker definition version, model, runtime image, platform version and system prompt (Skill text aside).',
           )}
         </p>
       ) : null}

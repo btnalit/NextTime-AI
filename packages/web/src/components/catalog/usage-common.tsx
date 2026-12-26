@@ -88,8 +88,8 @@ export function EnvironmentNote({ t, testId }: { readonly t: Translate; readonly
   return (
     <span className="text-3 text-small" data-testid={testId}>
       {t(
-        '指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示都相同。',
-        'Runs with the same fingerprint ran the same definition version, model, image, platform version and system prompt.',
+        '指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示（不含 Skill 正文）都相同。',
+        'Runs with the same fingerprint ran the same definition version, model, image, platform version and system prompt (Skill text aside).',
       )}
     </span>
   );

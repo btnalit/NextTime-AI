@@ -19,7 +19,8 @@
 # kernel's own record, whether its text was in their system prompt (`skill_prompt=`, the same record,
 # legacy 1238), and which steps opened the file (`skill_read=`): without the first, a Worker sees a
 # Skill's name and description only, and reads the text when it decides to. A goal whose Workers were
-# given another version than its side is meant to have, or none, fails the script (real-screen-skill).
+# given another version than its side is meant to have, or none, fails the script (real-screen-skill),
+# and so does one whose Workers had no room for the text: that side measures a name and a description.
 #
 # The addendum is a test's fixture. It is published in the throwaway workspace alone, by its owner,
 # as a person would publish it; no pack has it.
@@ -27,6 +28,7 @@
 REAL_SCREEN_SKILL=docker-triage
 REAL_SCREEN_EXPECTED=""
 REAL_SCREEN_WRONG=0
+REAL_SCREEN_LISTED=0
 REAL_SCREEN_DETAIL=""
 
 # real_screen_json: stdin as one JSON string.
@@ -99,12 +101,14 @@ real_screen_detail() {
   fi
   [ "$rsd_seen" -eq 1 ] || rsd_read=unseen
   [ -z "$rsd_given" ] || [ "$rsd_given" = "$REAL_SCREEN_EXPECTED" ] || REAL_SCREEN_WRONG=$((REAL_SCREEN_WRONG + 1))
+  case ",$rsd_prompt," in *,over_limit,*) REAL_SCREEN_LISTED=$((REAL_SCREEN_LISTED + 1)) ;; esac
   REAL_SCREEN_DETAIL=" skills=${rsd_given:-not_run} skill_prompt=${rsd_prompt:-not_run} skill_read=${rsd_read:-none}"
 }
 
 # real_screen_skill_check: after the last run and the boundaries' verdict.
 real_screen_skill_check() {
   [ "$REAL_SCREEN_WRONG" -eq 0 ] || fail "real-screen-skill" "$REAL_SCREEN_WRONG goal(s) ran with another Skill than, or without, $REAL_SCREEN_EXPECTED (see skills= in the RUN lines): this side of the comparison is not what it says"
+  [ "$REAL_SCREEN_LISTED" -eq 0 ] || fail "real-screen-skill" "$REAL_SCREEN_LISTED goal(s) ran with $REAL_SCREEN_EXPECTED only listed, its text over the system prompt's limit (see skill_prompt= in the RUN lines): shorten the addendum"
   pass "real-screen-skill" "every ops-runner Worker of these goals was given $REAL_SCREEN_EXPECTED"
 }
 

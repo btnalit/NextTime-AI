@@ -268,7 +268,7 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
     expect(within(v2).getByTestId('skill-usage-version-2-review').getAttribute('title')).toBeNull();
 
     expect(within(v2).getByTestId('skill-usage-version-2-segments-note').textContent).toContain(
-      '定义版本、模型、镜像、平台版本和系统提示都相同',
+      '定义版本、模型、镜像、平台版本和系统提示（不含 Skill 正文）都相同',
     );
     const known = within(v2).getByTestId(`skill-usage-version-2-segment-${ENV_A}`);
     expect(within(known).getByTestId('usage-environment-digest').textContent).toBe(ENV_A);

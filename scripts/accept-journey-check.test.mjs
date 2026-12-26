@@ -906,7 +906,8 @@ real_journey_tokens() { echo 1/1/1/1/1; }
 run_driver() { printf 'TURN_ID=t\\nTURN_STATUS=completed\\nTOOL_CALLS=1\\nTOOL_ERRORS=0\\n'; }
 cap() { echo EXTRACTED=running; }
 GIVEN=docker-triage@1 KINDS=miss:1
-psql_ws() { case "$1" in *prompt_placement*) echo in_prompt ;; *worker_run_skills*) echo "$GIVEN" ;; esac; }
+PLACED=in_prompt
+psql_ws() { case "$1" in *prompt_placement*) echo "$PLACED" ;; *worker_run_skills*) echo "$GIVEN" ;; esac; }
 journey_check() { JOURNEY_CHECK=fail JOURNEY_KINDS=$KINDS JOURNEY_PROBLEMS="$KINDS found" JOURNEY_TEXT=; }
 `;
 const screen = (script) => {
@@ -952,6 +953,13 @@ test('a side whose Workers were given another Skill version is no measurement', 
   );
   assert.equal(lines(out, 'RUN ').length, 3, out);
   assert.match(out, /FAIL real-screen-skill 3 goal/);
+});
+
+test('a side whose Skill was over the prompt limit is no measurement; one started before the record is', () => {
+  const placed = (value) =>
+    lines(screen(`REAL_SCREEN=1 RUNS=1 PLACED=${value}; real_journeys_step`), 'FAIL');
+  assert.match(placed('over_limit').join(), /real-screen-skill 3 goal\(s\) .*only listed/);
+  assert.deepEqual(placed('none'), []);
 });
 
 test('a side whose Workers were given no Skill is no measurement either; a goal without a Worker is no evidence', () => {
