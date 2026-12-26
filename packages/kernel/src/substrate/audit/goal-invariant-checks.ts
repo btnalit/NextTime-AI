@@ -26,7 +26,7 @@ import type { PoolClient } from 'pg';
  * |---|---|
  * | I-G1 one Task per attempt | `tasks_step_attempt_uidx` missing or not a valid unique index; a `worker` StepRun whose attempt Tasks do not number exactly 1..`attempt_count` (GO19: a step of another kind has none, design §5); a StepRun with more than one unfinished attempt Task at once (attempts are sequential, one layer of retry); an attempt Task with more than one WorkerRun (S11 GO2: the advancer's Tasks have no Task-internal retry, so a second run means a retry layer under the StepRun's) |
  * | I-G2 only current-plan steps advance | a guard trigger of `goal_runs` / `plan_revisions` / `step_runs` (goal/0001) or `tasks_goal_step_immutable` (task/0007) missing or not enabled; an unfinished StepRun (`pending` … `failed`, not superseded) whose definition is not in its GoalRun's current plan unchanged — dropped or redefined without being superseded; a finished one whose key the current plan redefines; a key of the current plan with no live StepRun while the GoalRun runs; an attempt Task started under a revision outside its StepRun's live window or under a revision never accepted; an accepted revision off the chain that `based_on_revision` walks back from the current one (newer than it, or skipped by it — I-G3); a revision on that chain that is not accepted |
- * | I-G5 an outcome rests on verification or the requester's word — the goal's, and a step's success on its own checks (GO4b) | `goal_runs_status_guard` (goal/0005), `goal_acceptance_checks_guard`, `step_runs_acceptance_guard` or `step_acceptance_checks_guard` (goal/0006), `goal_absence_baselines_guard`, `goal_acceptance_checks_seen_before` or `step_acceptance_checks_seen_before` (goal/0012), `action_requests_reconciliation_seen_before` (governance/0029), `goal_review_assessments_guard` (goal/0019) or `tasks_review_guard` (task/0014) missing or not enabled; a GoalRun completed by check (`verified_by_check`) other than `achieved` (a CHECK keeps a person's Decision off it), or whose latest acceptance round has a check not `passed`, a check on a plan other than the current one, no check the platform made (an observation, or a Fact of the graph — GO4c), a review (GO18 F7) — or no round at all; a GoalRun completed on a review (`reviewer_assessed`, GO18) other than `achieved`, with a person's Decision, or whose latest round has a check not `passed`, one off the current plan, no review or a requester's confirmation — or no round at all; or (either basis) whose latest round has a check not as the plan in force declares it, or lacks one it declares (goal/0007, review #493 on GO4c); a GoalRun completed on the requester's word whose outcome Decision is not the requester's own, approved, naming the run and that outcome; a `passed` acceptance check with no evidence — an observation without an Observation of that check that satisfied its predicate, an absence check without one in which the gate confirmed the thing is not there or without an earlier baseline of its call that saw the thing (I-AB1, S11 「门确认不存在」 B-c), a fact check whose Fact is not the Link it names (GO4c), a confirmation without the requester's own Decision for that check, a review without its assessment passing it (GO18); a succeeded StepRun whose plan entry declares acceptance checks with no round of them, or whose latest round has a check not `passed` for its current attempt, lacks one it declares, or has one not as its plan entry declares it; a `passed` step acceptance check without its evidence, as for the goal's; the platform's `effect_seen` on a reconciled action resting on a "not there" answer without the request's own absence reconcile check under a confirmed version, or without an earlier baseline of its call that saw the thing before the action was raised (I-AB1, S11 「门确认不存在」 reconcile) |
+ * | I-G5 an outcome rests on verification or the requester's word — the goal's, and a step's success on its own checks (GO4b) | `goal_runs_status_guard` (goal/0005), `goal_acceptance_checks_guard`, `step_runs_acceptance_guard` or `step_acceptance_checks_guard` (goal/0006), `goal_absence_baselines_guard`, `goal_acceptance_checks_seen_before` or `step_acceptance_checks_seen_before` (goal/0012), `goal_check_baselines_guard` or `goal_acceptance_checks_baseline` (goal/0029), `action_requests_reconciliation_seen_before` (governance/0029), `goal_review_assessments_guard` (goal/0019) or `tasks_review_guard` (task/0014) missing or not enabled; a GoalRun completed by check (`verified_by_check`) other than `achieved` (a CHECK keeps a person's Decision off it), or whose latest acceptance round has a check not `passed`, a check on a plan other than the current one, no check the platform made (an observation, or a Fact of the graph — GO4c), a review (GO18 F7) — or no round at all; a GoalRun completed on a review (`reviewer_assessed`, GO18) other than `achieved`, with a person's Decision, or whose latest round has a check not `passed`, one off the current plan, no review or a requester's confirmation — or no round at all; or (either basis) whose latest round has a check not as the plan in force declares it, or lacks one it declares (goal/0007, review #493 on GO4c); a GoalRun completed on the requester's word whose outcome Decision is not the requester's own, approved, naming the run and that outcome; a `passed` acceptance check with no evidence — an observation without an Observation of that check that satisfied its predicate, an absence check without one in which the gate confirmed the thing is not there or without an earlier baseline of its call that saw the thing (I-AB1, S11 「门确认不存在」 B-c), a fact check whose Fact is not the Link it names (GO4c), a confirmation without the requester's own Decision for that check, a review without its assessment passing it (GO18); in a run with `baselines_required`, a `passed` observation or fact check of the goal's whose latest baseline of that check by then, older than its evidence, is not as its plan says — did not hold for a change, held for a `hold` (I-BL1, I-BL2, RS2) — or that has none; a succeeded StepRun whose plan entry declares acceptance checks with no round of them, or whose latest round has a check not `passed` for its current attempt, lacks one it declares, or has one not as its plan entry declares it; a `passed` step acceptance check without its evidence, as for the goal's; the platform's `effect_seen` on a reconciled action resting on a "not there" answer without the request's own absence reconcile check under a confirmed version, or without an earlier baseline of its call that saw the thing before the action was raised (I-AB1, S11 「门确认不存在」 reconcile) |
  * | I-G6 budget | a `running` GoalRun past its wall-clock budget by more than the grace period; or over its token, step or revision budget with no Task of it still running and nothing finished for the grace period — the advancer checks budgets between steps, so a Task that overshoots mid-run is not counted until it ends, and a run whose Worker steps all wait behind a person's decision has nothing for its tokens to stop (GO19a); or (S11 GO10) running with more autonomous planning rounds that ran a planner than `GOAL_PLANNER_NO_PROGRESS_LIMIT` since the later of its confirmation, its latest resume (`goal_run.resume`) and its latest step that succeeded — the breaker pauses it `no_progress` before another opens |
  * | I-G9 only live steps act | `action_requests_status_guard` (governance/0021, the `withdrawn` guard) or `action_requests_step_run_immutable` (governance/0022) missing or not enabled; a request of a cancelled StepRun, or of a cancelling / cancelled GoalRun, or of a superseded StepRun that the superseding revision did not release (`plan_revisions.removals`, goal/0004), still awaiting a decision or approved and queued (it is withdrawn in the transaction that cancels or revises); a request of a cancelled StepRun, or of a superseded one not released, that started executing after the step ended; a request created after its StepRun was superseded or cancelled; a request whose StepRun is not the one its Worker's Task runs for, or that records a StepRun with no Worker's Task behind it — unless that is an `operation` step, whose requests are the platform's (GO19) |
  * | I-G10 only a Worker's step has Tasks | `tasks_goal_step_kind` (task/0023) or `step_runs_kind` (goal/0028) missing or not enabled; a Task that names an `operation` or `approval` step; a StepRun whose `kind` is not what its plan entry says |
@@ -485,6 +485,9 @@ export async function checkIG5(
         ['goal_absence_baselines', 'goal_absence_baselines_guard'],
         ['goal_acceptance_checks', 'goal_acceptance_checks_seen_before'],
         ['step_acceptance_checks', 'step_acceptance_checks_seen_before'],
+        // RS2 (goal/0029, I-BL1, I-BL2).
+        ['goal_check_baselines', 'goal_check_baselines_guard'],
+        ['goal_acceptance_checks', 'goal_acceptance_checks_baseline'],
         // S11 「门确认不存在」 reconcile (governance/0029, I-AB1).
         ['action_requests', 'action_requests_reconciliation_seen_before'],
         // S11 GO18 (goal/0019, task/0014): a review's verdict is its reviewer's scored report.
@@ -705,6 +708,47 @@ export async function checkIG5(
                        -- A kind this check does not know how to vouch for counts until it does.
                        else true
                      end
+               order by c.settled_at desc, c.workspace_id, c.goal_run_id, c.round, c.check_key`,
+      },
+      {
+        // RS2 (goal/0029, I-BL1, I-BL2): what the platform saw before the work is what the check
+        // expected of it.
+        label: 'passed-without-baseline',
+        sql: `select c.workspace_id, c.goal_run_id as id,
+                     'round ' || c.round || ' check ' || c.check_key || ' (' || c.kind
+                       || ') passed, its baseline ' || coalesce(b.status, 'missing') as detail
+                from goal_acceptance_checks c
+                join goal_runs g on g.workspace_id = c.workspace_id and g.id = c.goal_run_id
+                left join lateral (
+                  select b.status, b.settled_at, b.observation_id
+                    from goal_check_baselines b
+                   where b.workspace_id = c.workspace_id and b.goal_run_id = c.goal_run_id
+                     and b.check_key = c.check_key and b.kind = c.kind
+                     and coalesce(b.observation_check, b.fact_check)
+                         = coalesce(c.observation_check, c.fact_check)
+                     and b.status <> 'pending' and b.status <> 'superseded'
+                     and b.settled_at <= c.settled_at
+                   order by b.take desc
+                   limit 1) b on true
+                left join observations seen
+                  on seen.workspace_id = c.workspace_id and seen.id = b.observation_id
+                left join observations evidence
+                  on evidence.workspace_id = c.workspace_id and evidence.id = c.observation_id
+               where g.baselines_required and c.status = 'passed'
+                 and c.kind in ('observe_predicate', 'fact_predicate')
+                 and (b.status is distinct from
+                        case (select d ->> 'intent'
+                                from plan_revisions p
+                               cross join lateral jsonb_array_elements(p.plan -> 'acceptance') d
+                               where p.workspace_id = c.workspace_id
+                                 and p.goal_run_id = c.goal_run_id
+                                 and p.revision = c.plan_revision and d ->> 'key' = c.check_key)
+                          when 'hold' then 'satisfied' else 'unsatisfied' end
+                      or not coalesce(
+                           case c.kind
+                             when 'observe_predicate' then seen.created_at < evidence.created_at
+                             else b.settled_at < c.created_at
+                           end, false))
                order by c.settled_at desc, c.workspace_id, c.goal_run_id, c.round, c.check_key`,
       },
       // S11 「门确认不存在」 reconcile (governance/0029, I-AB1): the platform's `effect_seen` on a

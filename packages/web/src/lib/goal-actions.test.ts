@@ -179,6 +179,8 @@ describe('lib/goal-actions', () => {
           ],
           steps: [],
           absenceBaselines: [],
+          baselinesRequired: true,
+          checkBaselines: [],
           overriddenChecks: [],
         },
       });
@@ -216,6 +218,8 @@ describe('lib/goal-actions', () => {
         ],
         steps: [],
         absenceBaselines: [],
+        baselinesRequired: true,
+        checkBaselines: [],
         overriddenChecks: [],
       }) as unknown as GoalDetailWire['acceptance'];
     const done = [

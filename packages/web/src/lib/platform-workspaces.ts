@@ -121,6 +121,8 @@ const PURGE_COUNT_LABELS = {
     zh: '不存在检查的事先查看',
     en: 'Absence checks’ looks beforehand',
   },
+  // RS2 (goal/0029).
+  goalCheckBaselines: { zh: '验收检查的事先查看', en: 'Acceptance checks’ looks beforehand' },
   goalStepTrialApprovals: { zh: '步骤试用批准', en: 'Step trial approvals' },
   // S11 GO9a (goal/0014).
   goalPlannerDelegations: { zh: '目标规划器授权', en: 'Goal planner leaves' },

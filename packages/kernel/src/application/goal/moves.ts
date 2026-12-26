@@ -19,6 +19,7 @@ import {
   supersedePendingAcceptanceChecks,
   supersedePendingStepAcceptanceChecks,
 } from './acceptance-checks.js';
+import { supersedePendingCheckBaselines } from './check-baselines.js';
 import { withdrawStepApproval } from './step-approvals.js';
 import { recordGoalRunTransition, recordStepRunTransition } from './transition-log.js';
 import {
@@ -242,6 +243,14 @@ export async function moveGoalRun(
           reason: 'goal_moved',
         })
       : 0;
+  const supersededCheckBaselines =
+    from === 'running'
+      ? await supersedePendingCheckBaselines(client, goal.workspaceId, {
+          goalRunId: goal.id,
+          actorPrincipalId: actor.principalId,
+          reason: 'goal_moved',
+        })
+      : 0;
   await recordGoalRunTransition(client, goal.workspaceId, {
     actorPrincipalId: actor.principalId,
     change: event,
@@ -260,6 +269,9 @@ export async function moveGoalRun(
         : {}),
       ...(supersededChecks > 0 ? { supersededAcceptanceChecks: supersededChecks } : {}),
       ...(supersededBaselines > 0 ? { supersededAbsenceBaselines: supersededBaselines } : {}),
+      ...(supersededCheckBaselines > 0
+        ? { supersededCheckBaselines: supersededCheckBaselines }
+        : {}),
       ...move.audit,
     },
   });

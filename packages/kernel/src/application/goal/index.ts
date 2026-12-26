@@ -40,7 +40,10 @@
  * what the planner proposed (`decide.ts`); a person's revision and the planner's share their
  * checks (`revise.ts` `checkRevisionCandidate`, `adoptRevision`). RS3 adds the requester's word
  * after an `achieved` end that it was not (goal/0027, `refutations.ts`): a record beside the
- * outcome, which the reads that count a goal as a success go through.
+ * outcome, which the reads that count a goal as a success go through. RS2 adds the baseline the
+ * goal's own other checks go by (`check-baselines.ts`, goal/0029), looked at by `check-baseline.ts`
+ * on the same timer, what a check says of the time before the work (`plan.ts` `intent`) and which
+ * steps can act (`plan-acts.ts`).
  *
  * Boundaries: it lives in `application` because the advancer creates Tasks (`application/task`) and
  * withdraws ActionRequests (`governance/approval`) in the transaction that moves a StepRun.
@@ -254,6 +257,25 @@ export {
   listAbsenceBaselines,
   requiredAbsenceChecks,
 } from './absence-baselines.js';
+
+export {
+  type BaselineCheck,
+  type BaselineCheckBody,
+  type CheckBaselineRow,
+  FACT_NOT_ADMISSIBLE,
+  type JudgedCheckBaseline,
+  NO_MATCHING_BASELINE,
+  declaredBaselineChecks,
+  listCheckBaselines,
+} from './check-baselines.js';
+
+export {
+  type CheckBaselineOutcome,
+  type DueCheckBaseline,
+  listDueCheckBaselines,
+  runCheckBaseline,
+  runCheckBaselineTick,
+} from './check-baseline.js';
 
 export {
   type AbsenceBaselineOutcome,

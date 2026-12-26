@@ -36,6 +36,7 @@ import {
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { advanceGoalRun } from '../goal/advance.js';
+import { takeCheckBaselines } from '../goal/fake-check-baselines.js';
 import { createGoalRun } from '../goal/index.js';
 import { nestedProblem } from '../goal/plan.js';
 import { PLANNER_OUTPUT_PREVIEW_CHARS, PLANNER_WORKERS_MAX_BYTES } from '../goal/planner.js';
@@ -242,6 +243,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         ...(planner ? { planner } : {}),
       });
       await advanceOnce(goalRunId, requesterId);
+      if ((await takeCheckBaselines(pool, goalRunId)).length > 0) {
+        await advanceOnce(goalRunId, requesterId);
+      }
       return goalRunId;
     }
 

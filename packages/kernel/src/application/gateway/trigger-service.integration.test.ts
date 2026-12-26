@@ -417,6 +417,84 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(made.action).toMatchObject({ version: procedure.version });
       });
 
+      it('RS2 (I-BL3): a plan that can act and only has checks that are to hold runs read-only or not at all — made or changed', async () => {
+        const by = { workspaceId, principalId: ids.owner };
+        const acting = await withWorkspace(pool, by, async (client) => {
+          const { id: definitionId, version } = await proposeWorkerDefinition(
+            client,
+            workspaceId,
+            ids.owner,
+            {
+              origin: 'human',
+              kind: 'worker',
+              definition: { systemPrompt: 'You act.', capabilities: ['request_action'] },
+            },
+          );
+          await publishWorkerDefinition(client, workspaceId, ids.owner, { definitionId, version });
+          return { definitionId, version };
+        });
+        const [a, b] = await rows<{ id: string }>(
+          `insert into objects (workspace_id, object_type, identity_key)
+           select $1, 'test.rs2.Thing', jsonb_build_object('name', gen_random_uuid())
+             from generate_series(1, 2) returning id`,
+          [workspaceId],
+        );
+        const held = await withWorkspace(pool, by, (client) =>
+          proposeProcedure(client, workspaceId, ids.owner, {
+            origin: 'human',
+            name: `held-${randomUUID().slice(0, 8)}`,
+            description: 'Check that it still holds.',
+            steps: [
+              { kind: 'worker', ...acting, key: 'check' } as ProcedureStep,
+              {
+                kind: 'verify',
+                description: 'Still so.',
+                check: {
+                  kind: 'fact_predicate',
+                  key: 'still',
+                  intent: 'hold',
+                  fact: {
+                    linkType: 'test.rs2.runs_on',
+                    source: { objectId: a?.id },
+                    target: { objectId: b?.id },
+                  },
+                },
+              } as ProcedureStep,
+            ],
+          }),
+        );
+        await call('owner', 'publish_procedure', {
+          procedureId: held.id,
+          version: held.version,
+          draftDigest: procedureDraftDigest(held),
+          credentialsReviewed: true,
+        });
+        const action = { kind: 'procedure', procedureId: held.id, version: held.version };
+        const refusedFor = {
+          status: 400,
+          details: {
+            problems: [
+              expect.stringContaining('every check the platform makes says intent "hold"'),
+            ],
+          },
+        };
+        expect(await refused('alice', 'create_trigger', definition({ action }))).toMatchObject(
+          refusedFor,
+        );
+        const made = await create('alice', { action, readOnly: true });
+        expect(
+          await refused('alice', 'update_trigger', {
+            triggerId: made.id,
+            revision: 1,
+            readOnly: false,
+          }),
+        ).toMatchObject(refusedFor);
+        await call('alice', 'pause_trigger', { triggerId: made.id });
+        expect(await call('alice', 'resume_trigger', { triggerId: made.id })).toMatchObject({
+          status: 'active',
+        });
+      });
+
       it('refuses in order — credentials, the role, the switch, the schedule, the Procedure, the daily cap, the limit — writing nothing', async () => {
         const count = await triggerCount();
         // A credential in the name, before anything else (even a prompt action).

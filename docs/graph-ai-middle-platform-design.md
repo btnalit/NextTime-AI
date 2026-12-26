@@ -336,7 +336,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
 | I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
-| I-BL1–I-BL5 | 验收检查的开工前基线（方案，未实现；I-AB1 是它在「不存在」检查上的特例，编号不动） | `pre-work-baseline-design-2026-12-23.md` |
+| I-BL1–I-BL5 | 验收检查的开工前基线（I-AB1 是它在「不存在」检查上的特例，编号不动）；§5.10.4 有摘要 | `pre-work-baseline-design-2026-12-23.md` |
 | I-T1–I-T10 | 定时任务 | `console-backend-followup-design-2026-12-03.md` §5.7 |
 | I-T11–I-T18 | 定时任务的公网主机清单（方案，未实现） | `trigger-public-hosts-design-2026-12-22.md` |
 | I-NT1–I-NT5 | 站内通知：只有收件人能读写（I-NT1）；一个来源事件对一个收件人至多一行（I-NT2）；不含自由文本（I-NT3）；写入后只能标为已读（I-NT4）；不通知引起这次变化的本人（I-NT5） | 迁移 `linkage/0004_notifications.sql` 的头注释，那里写作 I-N1–I-N5 |
@@ -373,6 +373,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | **AcceptanceCheck** | Epistemic | 验收条件的一项，五种（§5.9）。目标级与步骤级各有 | 判定式由入口或规划器起草，请求人确认后才生效。一个例外：`apply_minor` 许可下，小修订给步骤新增的检查由平台代请求人接受（原有检查不能丢、不能改，I-PL3） |
 | **交付物声明** | Governance | 计划的一项（0..1）：哪一步输出里的哪个字段，是这个目标最后交给请求人读的文本。提出和修订时对照那一步的输出约定检查：顶层字段、只能是文本、必填 | 属于计划，不属于步骤：改它不重做任何一步（I-G2）。平台不按字段名猜，没声明就是没有 |
 | **不存在基线** | Epistemic | `observe_absent` 检查开工前平台先看一眼它在不在（`GoalAbsenceBaselineStatus`） | 没看到过它在，就不能拿「不存在」当达成（I-AB1） |
+| **检查基线** | Epistemic | 目标级 `observe_predicate`、`fact_predicate` 检查开工前，平台按同一条规则先判一次（`GoalCheckBaselineStatus`）；检查用 `intent` 写明它期望什么：`change`（缺省，开工前应当不成立）或 `hold`（开工前就应当成立） | 记的是平台当时看到的，不是世界当时的样子：事实类读图谱，可能落后。看到的和期望不符，或没看成，目标在第一步之前暂停，由请求人决定。步骤自己的检查不取基线 |
 | **规划轮 / 规划许可** | Governance | 一步失败而平台不会自己重试，或目标的验收没过时，平台按请求人给的许可起一个规划 Task 提修订。提议轮（`proposal`）：目标已暂停等决定，修订由请求人决定。自主轮（`autonomous`，许可 `apply_minor`）：目标继续跑，小修订由平台代请求人接受，大修订暂停等请求人 | 大小由平台的分类规则定，不听规划器自己说；验收没过只开提议轮（I-PL6） |
 | **独立评审** | Epistemic | `review` 检查：平台运行的评审 Worker 按请求人确认过的评分标准打分，是否通过由内核按分数算 | 依据记 `reviewer_assessed`，不记成平台检查 |
 | **先例** | Epistemic | 已结束的目标作为下一次规划的参考（`find_goal_precedents`） | 是参考，不是事实，也不是规则；`reported` 的不作正例；被事后反证的读成负面 |
@@ -431,6 +432,8 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-G8 | WorkerSpec 组合不增权 | 准入函数，拒绝或转审批 |
 | I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | 三样：`request_action` 入口锁住 StepRun 检查；取消或修订步骤的同一事务里把它未开始的请求改成 `withdrawn`；数据库不许已撤回的请求再动。执行那一侧不另查 |
 | I-AB1 | 「不存在」检查只能在比基线更晚的观察上通过，且基线看到过它在 | 数据库触发器加 I-G5 检查器 |
+
+检查基线（出处：`pre-work-baseline-design-2026-12-23.md` §3.3）：期望变化的检查，只有同一条检查最新的已结算基线是「不成立」、且早于证据时才能通过（I-BL1）；要求保持的，那条基线要是「成立」（I-BL2）——由 `goal_acceptance_checks_baseline` 触发器守，I-G5 检查器有一条计数；计划里有能动手的步骤、又有目标级平台检查时，至少一条检查期望变化，提出、修订、从流程生成时都查（I-BL3，`validatePlan`）；没有任何一步开始过的目标不能由人用 `end_goal` 以 `achieved` 结束，审批步不算开始过；只有检查点的计划，检查通过或请求人确认后照常达成（I-BL4，`endGoalRun`）；目标取不取基线（`goal_runs.baselines_required`）只由确认写一次，早先版本确认的目标没有这个标记，前两条不管它们（I-BL5，`goal_runs_status_guard`）。
 
 审批步（出处：`procedure-steps-in-goals-design-2026-12-22.md` §6）：只有 Worker 步有 Task，`step_runs.kind` 由触发器按计划条目写、之后不可变，给别的步骤建 Task 由数据库拒绝（I-G10）；审批步只随它这次尝试的 StepApproval 动：批准才成功，被拒或到期才失败，决定的必须是当时有权的在用成员，凭本人写明这个目标的 Decision，到期时间过了不再收（I-G15）——由 `step_approvals_guard`、`step_runs_approval_guard`、`step_runs_withdraw_approval` 三个触发器守，巡检各有计数。谁持有那个门的范围由决定那一刻的能力判断（I14），数据库不重算。
 

@@ -94,6 +94,7 @@ import {
 } from './advancer.js';
 import { GOAL_CANCELLED_WITHDRAW_REASON } from './cancelling.js';
 import { cancelGoalRun, pauseGoalRun, releaseGoalRunHold, resumeGoalRun } from './control.js';
+import { takeCheckBaselines } from './fake-check-baselines.js';
 import { GoalPlanValidationError, nestedProblem } from './plan.js';
 import { getGoalRun, getPlanRevision, listStepRuns } from './reads.js';
 import {
@@ -5408,9 +5409,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         const created = await proposeWith(requester, acceptance);
         await advance(created.goalRunId, requester);
         // S11 「门确认不存在」 B-c: an absence check's baseline sees the thing before step a starts.
-        if ((await seeAbsenceBaselines(created.goalRunId, observeClient)) > 0) {
-          await advance(created.goalRunId, requester);
-        }
+        const seen = await seeAbsenceBaselines(created.goalRunId, observeClient);
+        // RS2: no other check holds before it.
+        const looked = await takeCheckBaselines(pool, created.goalRunId);
+        if (seen > 0 || looked.length > 0) await advance(created.goalRunId, requester);
         await completeStep((await stepsOf(created.goalRunId)).a?.id as string, requester);
         const entered = await advance(created.goalRunId, requester);
         return { goalRunId: created.goalRunId, created, entered };
@@ -5492,7 +5494,10 @@ describe.runIf(DATABASE_URL !== undefined)(
       it('achieved by check: the platform observes every check, they pass, and the run completes with nobody asked', async () => {
         const requester = await newPrincipal();
         const { goalRunId, created, entered } = await verifyingGoal(requester, [observe()]);
-        expect(created.hints).toEqual([]);
+        // RS2: its one step cannot act, so nothing it does would make the check hold.
+        expect(created.hints).toMatchObject([
+          { code: 'acceptance_change_without_execution', checkKeys: ['up'] },
+        ]);
         expect(entered).toMatchObject({ status: 'verifying', nextTickAt: null });
         expect(await acceptanceOf(goalRunId)).toMatchObject({
           status: 'verifying',
@@ -5580,20 +5585,6 @@ describe.runIf(DATABASE_URL !== undefined)(
           round: 1,
           checks: ['up'],
         });
-      });
-
-      it('RS2: a check whose stored plan says an intent is verified as one that says none', async () => {
-        const requester = await newPrincipal();
-        const { goalRunId } = await verifyingGoal(requester, [{ ...observe(), intent: 'hold' }]);
-        observeClient.answer = RUNNING;
-        expect(await observeNow(goalRunId)).toBe('passed');
-        expect(await advance(goalRunId, requester)).toMatchObject({ status: 'completed' });
-        expect(await goalOf(goalRunId)).toMatchObject({
-          outcome: 'achieved',
-          outcomeBasis: 'verified_by_check',
-        });
-        const checked = await admin((client) => checkIG5(client, 100_000));
-        expect(checked.sample.filter((line) => line.includes(goalRunId))).toEqual([]);
       });
 
       it('a plan with no check the platform makes says so; its round asks the requester alone, and only their confirmation achieves the goal — on their word', async () => {
@@ -6183,6 +6174,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           [{ key: 'a' }, { key: 'b', dependsOn: ['a'] }],
         );
         const goalRunId = created.goalRunId;
+        await advance(goalRunId, requester);
+        await takeCheckBaselines(pool, goalRunId);
         await advance(goalRunId, requester);
         await expect(endAs(goalRunId, requester, 'not_achieved')).rejects.toThrow(
           /is running; a paused or verifying run is ended with an outcome/,
@@ -7790,6 +7783,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           }),
         );
         await advance(created.goalRunId, requester);
+        await takeCheckBaselines(pool, created.goalRunId);
+        await advance(created.goalRunId, requester);
         await completeStep((await stepsOf(created.goalRunId)).a?.id as string, requester);
         expect(await advance(created.goalRunId, requester)).toMatchObject({
           status: 'verifying',
@@ -7801,8 +7796,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         const requester = await newPrincipal();
         // What the collector saw before the goal was verified proves nothing about its outcome.
         const fact = await recordFact(LINK, { port: 443 }, collectorSeen());
+        // RS2: it holds before the goal's work too, so the check says so.
         const { goalRunId, hints } = await verifyingGoal(requester, [
-          factCheck('runs', LINK, PORT_443),
+          { ...factCheck('runs', LINK, PORT_443), intent: 'hold' },
         ]);
         expect(hints).toEqual([]);
         expect(
@@ -7916,7 +7912,8 @@ describe.runIf(DATABASE_URL !== undefined)(
 
         // A builder sees every draft: the same Fact, confirmed since their round opened, is evidence.
         const builder = await newPrincipal('builder');
-        const forBuilder = await verifyingGoal(builder, [check]);
+        const held = { ...check, intent: 'hold' };
+        const forBuilder = await verifyingGoal(builder, [held]);
         await reconfirm(fact, collectorSeen());
         expect(await judgeNow(forBuilder.goalRunId, 'exposed')).toBe('passed');
         expect((await acceptanceOf(forBuilder.goalRunId))?.rounds[0]?.checks).toMatchObject([
@@ -7928,7 +7925,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         // draft is no end for them any more.
         const demoted = await newPrincipal('builder');
         const byId = {
-          ...check,
+          ...held,
           fact: { ...check.fact, target: { objectId: draft } },
         };
         const forDemoted = await verifyingGoal(demoted, [byId]);
@@ -7955,7 +7952,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           )
         )[0]?.id as string;
         const { goalRunId } = await verifyingGoal(requester, [
-          factCheck('port', LINK, PORT_443),
+          { ...factCheck('port', LINK, PORT_443), intent: 'hold' },
           factCheck('served', SERVED),
         ]);
         const seenFalse = await recordFact(LINK, { port: 80 }, collectorSeen());

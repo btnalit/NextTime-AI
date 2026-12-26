@@ -72,6 +72,10 @@ export interface GoalRunRow {
   /** C-006 TR3 (goal/0022): its steps only observe — each step's Handle carries no execute-class
    *  capability (I-T3). Only a Trigger's run is; never changes. */
   readonly readOnly: boolean;
+  /** RS2 (goal/0029, I-BL5): the platform looks at the goal's own checks before its work
+   *  (`check-baselines.ts`). Written by the confirmation; false on a run an earlier release
+   *  confirmed. */
+  readonly baselinesRequired: boolean;
 }
 
 /** What a revision decided about one step it removes (goal/0004 `plan_revisions.removals`) — the
@@ -140,7 +144,7 @@ export const GOAL_RUN_ROW_COLUMNS =
   'current_revision, ' +
   'budget_max_tokens, budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds, ' +
   'created_at, updated_at, confirmed_at, ended_at, next_tick_at, advance_failures, ' +
-  'trigger_id, trigger_run_id, read_only';
+  'trigger_id, trigger_run_id, read_only, baselines_required';
 
 export interface GoalRunDbRow {
   workspace_id: string;
@@ -170,6 +174,7 @@ export interface GoalRunDbRow {
   trigger_id: string | null;
   trigger_run_id: string | null;
   read_only: boolean;
+  baselines_required: boolean;
 }
 
 /**
@@ -220,6 +225,7 @@ export function mapGoalRunRow(row: GoalRunDbRow): GoalRunRow {
         ? { triggerId: row.trigger_id, triggerRunId: row.trigger_run_id }
         : null,
     readOnly: row.read_only,
+    baselinesRequired: row.baselines_required,
   };
 }
 

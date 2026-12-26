@@ -212,14 +212,15 @@ export async function resolvePromptAction(
 /**
  * The Procedure action as a run would start it: the version it names (else the latest published
  * one) expanded with its parameters, the plan that makes held to everything a written plan is —
- * `propose_goal`'s `fromProcedure` checks, with each problem placed under `action`.
+ * `propose_goal`'s `fromProcedure` checks, with each problem placed under `action`. `readOnly`: its
+ * runs only observe, which a plan's checks are judged by (RS2, `validatePlan`).
  */
 export async function resolveProcedureAction(
   client: PoolClient,
   workspaceId: string,
   requester: string,
   action: GoalFromProcedure,
-  options: TriggerWriteOptions,
+  options: TriggerWriteOptions & { readonly readOnly: boolean },
 ): Promise<StoredTriggerAction> {
   const made = await planFromProcedure(
     client,
@@ -234,6 +235,7 @@ export async function resolveProcedureAction(
   refusePlanCredentials(planShape(made.plan));
   await validatePlan(client, workspaceId, made.plan, requester, {
     ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
+    readOnly: options.readOnly,
   });
   return {
     kind: 'procedure',
@@ -269,14 +271,17 @@ export async function recheckStoredAction(
   client: PoolClient,
   workspaceId: string,
   requester: string,
-  revision: Pick<TriggerDefinition, 'action' | 'budget'>,
+  revision: Pick<TriggerDefinition, 'action' | 'budget' | 'readOnly'>,
   settings: PlatformSettings,
   options: TriggerWriteOptions,
   remedy: string,
 ): Promise<void> {
   const pinned = pinnedActionParams(revision.action);
   if (pinned.kind === 'procedure') {
-    await resolveProcedureAction(client, workspaceId, requester, pinned, options);
+    await resolveProcedureAction(client, workspaceId, requester, pinned, {
+      ...options,
+      readOnly: revision.readOnly,
+    });
     return;
   }
   promptBudget(revision.budget, settings.triggerPromptBudget);
@@ -454,7 +459,7 @@ export async function createTrigger(
       workspaceId,
       actor.principalId,
       definition.action,
-      input,
+      { ...input, readOnly: definition.readOnly ?? false },
     );
   } else {
     budget = promptBudget(definition.budget, settings.triggerPromptBudget);
@@ -560,13 +565,10 @@ export async function updateTrigger(
   if (actionParams.kind === 'procedure') {
     budget = change.budget ? { ...change.budget } : current.budget;
     readOnly = change.readOnly ?? current.readOnly;
-    action = await resolveProcedureAction(
-      client,
-      workspaceId,
-      actor.principalId,
-      actionParams,
-      input,
-    );
+    action = await resolveProcedureAction(client, workspaceId, actor.principalId, actionParams, {
+      ...input,
+      readOnly,
+    });
   } else {
     // `update_trigger`'s schema refuses `readOnly: false` given with a prompt action; this is the
     // same rule for one given alone, on a prompt Trigger.
