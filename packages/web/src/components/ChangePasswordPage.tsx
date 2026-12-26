@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { type WireUser, changePassword } from '../lib/auth-api.js';
 import { HttpError } from '../lib/http-client.js';
 import { useT } from '../lib/i18n.js';
@@ -36,6 +36,17 @@ export function ChangePasswordPage({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
+  // As on the sign-in page: the disabled fields dropped the focus, so a refusal puts it back on the
+  // password to change, selected.
+  const currentInput = useRef<HTMLInputElement>(null);
+  const newInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (error === null) return;
+    const weak = error instanceof HttpError && error.code === 'weak_password';
+    const input = weak ? newInput.current : currentInput.current;
+    input?.focus();
+    input?.select();
+  }, [error]);
 
   const passwordsMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
   const lengthProblem = passwordLengthProblem(newPassword, t);
@@ -78,7 +89,7 @@ export function ChangePasswordPage({
     error.code === 'bad_credentials';
 
   return (
-    <div className="login-screen">
+    <main className="login-screen">
       <Card className="login-card" padded={false}>
         <form className="stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
           <div className="login-brand">
@@ -107,6 +118,7 @@ export function ChangePasswordPage({
             }
           >
             <Input
+              ref={currentInput}
               id="cp-current-password"
               type="password"
               autoComplete="current-password"
@@ -125,6 +137,7 @@ export function ChangePasswordPage({
             error={lengthProblem}
           >
             <Input
+              ref={newInput}
               id="cp-new-password"
               type="password"
               autoComplete="new-password"
@@ -181,6 +194,6 @@ export function ChangePasswordPage({
           </div>
         </form>
       </Card>
-    </div>
+    </main>
   );
 }

@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../lib/http-client.js';
+import { LangProvider } from '../lib/i18n.js';
 import { LoginPage } from './LoginPage.js';
 
 /**
@@ -59,19 +60,12 @@ describe('LoginPage: password login', () => {
     expect(JSON.parse(init.body as string)).toEqual({ login: 'owner', password: 'password123' });
   });
 
-  it.each([
-    ['bad_credentials', '登录名或密码不正确'],
-    ['locked', '尝试次数过多，请几分钟后再试'],
-    ['disabled', '此账户已停用'],
-  ])('shows the %s message inline', async (code, expectedText) => {
+  /** Submits the form against a kernel that turns every sign-in down with `code`. */
+  async function refusedWith(status: number, code: string) {
     const fetchImpl = vi.fn(async () =>
-      jsonResponse(code === 'locked' ? 423 : code === 'disabled' ? 403 : 401, {
-        ok: false,
-        error: { code, message: 'kernel message' },
-      }),
+      jsonResponse(status, { ok: false, error: { code, message: `kernel says ${code}` } }),
     );
-
-    render(
+    const view = render(
       <LoginPage
         onApiKeyLogin={vi.fn()}
         apiKeyPending={false}
@@ -80,12 +74,37 @@ describe('LoginPage: password login', () => {
         fetchImpl={fetchImpl as unknown as typeof fetch}
       />,
     );
-
     fireEvent.change(screen.getByLabelText(/登录名/), { target: { value: 'x' } });
     fireEvent.change(screen.getByLabelText(/密码/), { target: { value: 'y' } });
     fireEvent.click(screen.getByRole('button', { name: '登录' }));
+    await screen.findByRole('alert');
+    return view;
+  }
 
-    expect(await screen.findByText(expectedText)).toBeTruthy();
+  // Not signed in, a person must not learn which accounts exist: the page after a lock is the page
+  // after a wrong password, down to the attributes, and it is true of both.
+  it('says the same, in every way, for a wrong password and for a locked account', async () => {
+    const wrong = (await refusedWith(401, 'bad_credentials')).container.innerHTML;
+    cleanup();
+    const locked = (await refusedWith(423, 'locked')).container.innerHTML;
+    expect(locked).toBe(wrong);
+    expect(locked).toContain('登录名或密码不正确，或账户暂时锁定');
+    expect(locked).toContain('请平台管理员重置');
+    expect(locked).not.toContain('kernel says');
+  });
+
+  it('says a disabled account is disabled, and who can help', async () => {
+    await refusedWith(403, 'disabled');
+    expect(screen.getByRole('alert').textContent).toContain('此账户已停用');
+    expect(screen.getByRole('alert').textContent).toContain('平台管理员');
+  });
+
+  it('is back on the password after a refusal, selected for the next try', async () => {
+    await refusedWith(401, 'bad_credentials');
+    const password = screen.getByLabelText(/密码/) as HTMLInputElement;
+    expect(document.activeElement).toBe(password);
+    expect(password.selectionEnd).toBe(password.value.length);
+    expect(password.selectionStart).toBe(0);
   });
 
   it('shows the sessions_unavailable explanation', async () => {
@@ -110,6 +129,44 @@ describe('LoginPage: password login', () => {
     fireEvent.click(screen.getByRole('button', { name: '登录' }));
 
     expect(await screen.findByText(/控制台会话尚未配置签名密钥/)).toBeTruthy();
+    expect(screen.getByText('请联系平台管理员。')).toBeTruthy();
+  });
+});
+
+// modules-design-2026-12-24 11.3 row 9: it stood under the form for good, in Chinese only.
+describe('LoginPage: a first sign-in', () => {
+  function renderPage() {
+    return render(
+      <LangProvider>
+        <LoginPage
+          onApiKeyLogin={vi.fn()}
+          apiKeyPending={false}
+          apiKeyError={null}
+          onLoggedIn={vi.fn()}
+        />
+      </LangProvider>,
+    );
+  }
+
+  it('is folded, and says where a login and a temporary password come from', () => {
+    renderPage();
+    const help = screen.getByTestId('first-sign-in') as HTMLDetailsElement;
+    expect(help.open).toBe(false);
+    fireEvent.click(screen.getByText('第一次登录？'));
+    expect(help.open).toBe(true);
+    expect(help.textContent).toContain('管理员给你开了账户');
+    expect(help.textContent).toContain('secrets/setup/initial-admin-password');
+  });
+
+  it('follows the language: nothing on the page is left in Chinese', () => {
+    localStorage.setItem('nexttime.lang', 'en');
+    try {
+      const { container } = renderPage();
+      expect(container.textContent).toContain('First time signing in?');
+      expect(container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+    } finally {
+      localStorage.removeItem('nexttime.lang');
+    }
   });
 });
 
