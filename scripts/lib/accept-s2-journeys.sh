@@ -23,9 +23,11 @@
 #     rehearsal, so also each pull request its path filter matches; no cost): `journey-patrol`, the
 #     whole patrol with fake-llm's scripted Worker reading the real gate, `journey-credential`,
 #     a step that reports a log line with its credential, which the platform must not hand to the
-#     next step, and `journey-log-window`, the gate's own answer for a log since a moment;
+#     next step, `journey-log-window`, the gate's own answer for a log since a moment, and
+#     `journey-checkpoint`, the real scenario of a goal that stops for its requester, driven and
+#     judged by the same functions with the plan scripted;
 #   - accept-s2-real-journeys.sh (`--real <model> --journeys`, instead of the regression
-#     scenarios): the three prompts of deploy/accept-s2/journeys/ sent to a real entry agent.
+#     scenarios): the prompts of deploy/accept-s2/journeys/ sent to a real entry agent.
 
 JOURNEY_LABEL="nexttime.seed=journey"
 JOURNEY_PROJECT=orderdesk
@@ -437,6 +439,26 @@ journey_log_window() {
 }
 
 # journey_scenarios_step: the fake-provider scenarios.
+# journey_checkpoint_fake: real_checkpoint_follow (accept-s2-real-journeys.sh) end to end, its goal
+# proposed in chat by fake-llm's entryGoalCheckpointChatScenario. Then what judges a real model's plan
+# is held to plans whose answer is known: that goal's, the patrol's and the three-step goal's, which
+# ask for no checkpoint, and S17's, which asks somebody else than its requester. A checkpoint nobody
+# asked for has to be named by the check of the read-only journeys.
+journey_checkpoint_fake() {
+  real_checkpoint_follow "发起先看后写目标 GOAL_NONCE=$(real_token)"
+  [ -n "$goal" ] || fail "journey-checkpoint" "the entry agent proposed no goal: $detail"
+  [ "$ok" -eq 1 ] || goal_fail "journey-checkpoint" "$goal" "$detail"
+  pass "journey-checkpoint" "goal $goal, proposed in chat, stopped at its requester's checkpoint, started nothing for ${REAL_CHECKPOINT_HOLD_S}s, and went on to its end once alice agreed: $detail"
+  jcf_said="$(real_checkpoint_plan "$goal"),$(real_checkpoint_plan "$jpf_whole"),$(real_checkpoint_plan "$S1_GOAL_ID"),$(real_checkpoint_plan "$S17_GOAL_ID")"
+  [ "$jcf_said" = "ok,none,none,approver" ] || fail "journey-checkpoint-told-apart" "the plans of $goal, the patrol, S1 and S17 read '$jcf_said', expected ok,none,none,approver"
+  jcf_said="$(real_journey_plan "$jpf_whole")|$(real_journey_plan "$goal")|$(real_checkpoints_of_turn "$turn_id")"
+  case "$jcf_said" in
+    "ok|checkpoint,"*"|1") : ;;
+    *) fail "journey-checkpoint-told-apart" "the check of the read-only journeys says '$jcf_said' of the patrol, of $goal and of the checkpoints its Turn proposed, expected ok, checkpoint first and 1" ;;
+  esac
+  pass "journey-checkpoint-told-apart" "a plan without a checkpoint, one that asks somebody else and one nobody asked for are each named"
+}
+
 journey_scenarios_step() {
   if [ "${ACCEPT_JOURNEYS:-0}" != 1 ]; then
     echo "NOTE journeys the journey scenarios not run: they plant containers in Docker, and ACCEPT_JOURNEYS is not 1"
@@ -448,6 +470,7 @@ journey_scenarios_step() {
   goal_planner_model "\"${ACCEPT_S2_MODEL:-fake/fake-echo}\""
   journey_patrol_fake
   journey_credential_fake
+  journey_checkpoint_fake
   goal_planner_model null
   journey_cleanup
 }

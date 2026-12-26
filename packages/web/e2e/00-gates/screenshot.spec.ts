@@ -295,13 +295,16 @@ test.describe('S8 W1-B screenshot gate', () => {
     await captureWidths(page, 'state-task-review');
   });
 
-  // #1670: 成员 with a member's drawer open — role, what the role may do, and the key.
+  // #1670: 成员 with a member's drawer open — role and what they can do in effect.
   test('state: member drawer', async ({ page }) => {
     test.slow();
     await freezeClock(page);
     await loginAsOwner(page);
     await page.goto('/#/govern/members');
-    await page.getByTestId('members-list').getByRole('button', { name: /bob/ }).click();
+    await page
+      .getByTestId('members-list')
+      .getByRole('button', { name: /bob.*加入于/ })
+      .click();
     await expect(page.getByTestId('principal-detail')).toBeVisible({ timeout: 20_000 });
     await captureWidths(page, 'state-member-drawer');
   });

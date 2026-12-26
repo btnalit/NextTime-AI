@@ -840,12 +840,20 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
     why: "MembersPage's add-member button, behind canManage (create_principal)",
   },
   'components/CreatePrincipalForm.tsx': {
-    names: ['create_principal'],
-    why: "MembersPage's header menu, behind canManage",
+    names: ['create_principal', 'grant_capability'],
+    why: "MembersPage's header menu, behind canManage (both are an owner's)",
   },
   'components/PrincipalDetail.tsx': {
-    names: ['disable_principal', 'rotate_api_key', 'set_principal_role'],
+    names: ['disable_principal', 'rotate_api_key'],
     why: 'MembersPage hands it canManage; the page needs list_principals',
+  },
+  'components/members/RolePicker.tsx': {
+    names: ['set_principal_role'],
+    why: 'MembersTable draws it for an `editable` row and PrincipalDetail for canManage, both MembersPage’s canManage',
+  },
+  'components/members/BulkRoleDialog.tsx': {
+    names: ['set_principal_role'],
+    why: "opened from MembersPage's selection, which only canManage may make",
   },
   'components/members/IssueServiceHandleSection.tsx': {
     names: ['issue_service_handle'],

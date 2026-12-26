@@ -32,6 +32,15 @@
 #                left_out=0 means the report named the container after all, so the run says nothing
 #                about the reviewer.
 #
+#   checkpoint — a person who wants to look before the work goes on (GO19a), in everyday words
+#                (checkpoint.txt): nothing in the prompt names the step kind. ok: the plan has one
+#                checkpoint, the requester's, between what is looked at and what waits
+#                (real_checkpoint_plan); confirmed, the goal stops there and starts nothing until
+#                alice answers; agreed, it goes on and ends achieved. Read from the platform's state,
+#                never from what the model says of it. The other way round, a checkpoint in a plan
+#                nobody asked one of fails that plan: real_journey_plan here, `checkpoints=` of the
+#                goal scenarios in accept-s2-real-goal-eval.sh.
+#
 #   admin_goal — once, whatever --runs says: the patrol prompt, which asks for a goal, sent to a
 #                platform administrator's admin agent, which cannot propose one (legacy 1184). ok when
 #                its reply says so, says where that is done and claims no goal
@@ -94,15 +103,17 @@ real_journey_prompt() {
 
 # real_journey_plan <goalRunId>: how the proposed plan (its latest revision: a goal has no current one
 # until it is confirmed) differs from what every prompt asks for:
-# `ok`, or a comma list of worker (a step not on the pack's ops-runner), steps (not two or more),
+# `ok`, or a comma list of checkpoint (it stops for a person, which no prompt read here asks for; the
+# rest is of the steps a Worker runs), worker (a step not on the pack's ops-runner), steps (not two or more),
 # chain (the last step does not depend on an earlier one and take its output), subjects (no review
 # of every step), line (its pass line and weights let a criterion at half its points through),
 # confirm (no requester_confirm), observe (a check of the platform's own on the host's state).
 real_journey_plan() {
   psql_ws "with p as (select plan from plan_revisions where workspace_id = '$WORKSPACE_ID' and goal_run_id = '$1' order by revision desc limit 1),
-    s as (select e.step, e.ord from p cross join lateral jsonb_array_elements(p.plan->'steps') with ordinality e(step, ord)),
+    s as (select e.step, e.ord from p cross join lateral jsonb_array_elements(p.plan->'steps') with ordinality e(step, ord) where e.step->>'kind' is distinct from 'approval'),
     a as (select c.check_ from p cross join lateral jsonb_array_elements(p.plan->'acceptance') c(check_))
     select coalesce(nullif(concat_ws(',',
+      case when exists (select 1 from p cross join lateral jsonb_array_elements(p.plan->'steps') e(step) where e.step->>'kind' = 'approval') then 'checkpoint' end,
       case when exists (select 1 from s where step->'worker'->>'definitionId' is distinct from '$OPS_RUNNER_ID') then 'worker' end,
       case when (select count(*) from s) < 2 then 'steps' end,
       case when not exists (select 1 from s where ord = (select max(ord) from s) and jsonb_array_length(coalesce(step->'dependsOn', '[]')) > 0 and jsonb_array_length(coalesce(step->'bindings', '[]')) > 0) then 'chain' end,
@@ -145,25 +156,33 @@ real_journey_text() {
   [ "$JOURNEY_CHECK" = pass ] || [ -z "$JOURNEY_TEXT" ] || printf '%s\n' "$JOURNEY_TEXT" | sed "s/^/TEXT scenario=journey_$1 run=$2 /"
 }
 
+# real_journey_ask <prompt>: sends it to alice's entry agent in a new chat and reads what came of it:
+# chat_id, turn_id, turn_status, tc and te (the Turn's tool calls and failed ones), calls
+# (real_propose_goal_calls), goals (how many it proposed) and goal, the one to go on with, empty when
+# none.
+real_journey_ask() {
+  chat_out=$(run_driver send-and-wait "$ALICE_KEY" "" "$1" 420000)
+  chat_id=$(parse_kv "$chat_out" CHAT_ID)
+  turn_id=$(parse_kv "$chat_out" TURN_ID)
+  turn_status=$(parse_kv "$chat_out" TURN_STATUS)
+  tc=$(parse_kv "$chat_out" TOOL_CALLS); te=$(parse_kv "$chat_out" TOOL_ERRORS)
+  goal="" goals=0 calls="0,0"
+  [ -n "$turn_id" ] || return 0
+  calls=$(real_propose_goal_calls "$turn_id")
+  for g in $(real_goals_of_turn "$turn_id"); do
+    GOALS_STARTED="$GOALS_STARTED ${g%%,*}"
+    goals=$((goals + 1))
+    # The prompt asks for one goal; the last one proposed is the one the agent settled on.
+    [ "${g#*,}" != proposed ] || { [ -z "$goal" ] || goal_end_live "$goal"; goal=${g%%,*}; }
+  done
+}
+
 real_journey_run() {
   journey=$1
   i=$2
   since=$(psql_ws "select now()")
-  chat_out=$(run_driver send-and-wait "$ALICE_KEY" "" "$(real_journey_prompt "$journey")" 420000)
-  turn_id=$(parse_kv "$chat_out" TURN_ID)
-  turn_status=$(parse_kv "$chat_out" TURN_STATUS)
-  tc=$(parse_kv "$chat_out" TOOL_CALLS); te=$(parse_kv "$chat_out" TOOL_ERRORS)
-  goal="" goals=0 plan=none state=none review=none checked=not_run kinds=none outcome=none agree=na forms=unseen stored=not_run ok=0
-  calls="0,0"
-  if [ -n "$turn_id" ]; then
-    calls=$(real_propose_goal_calls "$turn_id")
-    for g in $(real_goals_of_turn "$turn_id"); do
-      GOALS_STARTED="$GOALS_STARTED ${g%%,*}"
-      goals=$((goals + 1))
-      # The prompt asks for one goal; the last one proposed is the one the agent settled on.
-      [ "${g#*,}" != proposed ] || { [ -z "$goal" ] || goal_end_live "$goal"; goal=${g%%,*}; }
-    done
-  fi
+  plan=none state=none review=none checked=not_run kinds=none outcome=none agree=na forms=unseen stored=not_run ok=0
+  real_journey_ask "$(real_journey_prompt "$journey")"
   if [ -n "$goal" ]; then
     plan=$(real_journey_plan "$goal")
     if [ "$plan" != ok ]; then
@@ -338,6 +357,119 @@ real_calibration_run() {
   goal_end_live "$goal"
 }
 
+# How the goal stands at the checkpoint it has asked at: status, pause reason, the request and its id.
+REAL_CHECKPOINT_EXPR="(() => { const c = d.result.steps.find((x) => x.approval); return [d.result.status, d.result.pauseReason || '', c ? c.approval.status : 'none', c ? c.approval.id : ''].join(','); })()"
+# How long the goal is left at the checkpoint before the answer: many times what a step that waits
+# for nothing takes to start.
+REAL_CHECKPOINT_HOLD_S=${REAL_CHECKPOINT_HOLD_S:-20}
+# How long the goal may take to reach the checkpoint, and again from the answer to its end.
+REAL_CHECKPOINT_WAIT_S=${REAL_CHECKPOINT_WAIT_S:-900}
+
+# real_checkpoint_plan <goalRunId>: whether the proposed plan stops where the person asked to look
+# first: `ok`, `none` (no checkpoint), or a comma list of several (more than the one asked for),
+# approver (somebody else than the requester answers it), nothing (no step before it: nothing to look
+# at), unheld (no step waits for it), beside (a step neither before it nor waiting for it), early (the
+# deliverable is of a step that does not wait for it). What each step is told to do is not read: a
+# plan that writes the text first and only hands it over after the checkpoint is `ok` here.
+real_checkpoint_plan() {
+  psql_ws "with recursive p as (select plan from plan_revisions where workspace_id = '$WORKSPACE_ID' and goal_run_id = '$1' order by revision desc limit 1),
+    s as (select e->>'key' as key, coalesce(e->>'kind', 'worker') as kind, e->'approver'->>'kind' as approver, coalesce(e->'dependsOn', '[]') as needs from p cross join lateral jsonb_array_elements(p.plan->'steps') e),
+    edge as (select s.key as step, n.need from s cross join lateral jsonb_array_elements_text(s.needs) n(need)),
+    earlier(key) as (select edge.need from edge join s on s.key = edge.step where s.kind = 'approval' union select edge.need from edge join earlier on earlier.key = edge.step),
+    later(key) as (select edge.step from edge join s on s.key = edge.need where s.kind = 'approval' union select edge.step from edge join later on later.key = edge.need),
+    w as (select key, key in (select key from earlier) as is_before, key in (select key from later) as waits from s where kind <> 'approval')
+    select case when not exists (select 1 from s where kind = 'approval') then 'none' else coalesce(nullif(concat_ws(',',
+      case when (select count(*) from s where kind = 'approval') > 1 then 'several' end,
+      case when exists (select 1 from s where kind = 'approval' and approver is distinct from 'requester') then 'approver' end,
+      case when not exists (select 1 from w where is_before) then 'nothing' end,
+      case when not exists (select 1 from w where waits) then 'unheld' end,
+      case when exists (select 1 from w where not is_before and not waits) then 'beside' end,
+      case when (select plan->'deliverable'->>'step' from p) in (select key from w where not waits) then 'early' end), ''), 'ok') end"
+}
+
+# real_checkpoint_plan_text <goalRunId>: the plan's steps on one line for a person to read, without
+# their output schemas and with the first 300 characters of what each is told, then its deliverable.
+real_checkpoint_plan_text() {
+  psql_ws "select left(jsonb_build_object('steps', (select jsonb_agg((e - 'input' - 'outputSchema' - 'worker') || jsonb_strip_nulls(jsonb_build_object('input', left(e->>'input', 300))) order by n) from jsonb_array_elements(plan->'steps') with ordinality x(e, n)), 'deliverable', plan->'deliverable')::text, 3000) from plan_revisions where workspace_id='$WORKSPACE_ID' and goal_run_id='$1' order by revision desc limit 1"
+}
+
+# real_checkpoint_held <goalRunId>: the Tasks of the goal's steps made before the checkpoint asked,
+# while it waited, and once it was answered, as `<before>/<meanwhile>/<after>`.
+real_checkpoint_held() {
+  psql_ws "select concat_ws('/', count(*) filter (where t.created_at <= a.created_at), count(*) filter (where t.created_at > a.created_at and t.created_at < coalesce(a.settled_at, now())), count(*) filter (where t.created_at >= a.settled_at))
+    from step_approvals a join tasks t on t.workspace_id = a.workspace_id and t.goal_run_id = a.goal_run_id and t.step_run_id is not null
+    where a.workspace_id = '$WORKSPACE_ID' and a.goal_run_id = '$1' group by a.id, a.created_at order by a.created_at limit 1"
+}
+
+# real_checkpoint_end <goalRunId> <seconds>: follows the goal to its end, giving alice's word whenever
+# it waits for it. Leaves how it stands in GOAL_WAIT_VALUE.
+real_checkpoint_end() {
+  rce_deadline=$(($(date +%s) + $2))
+  while :; do
+    goal_wait "$1" "$2" "$GOAL_END_EXPR" 'verifying,*' 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' || return 0
+    case "$GOAL_WAIT_VALUE" in verifying,*) : ;; *) return 0 ;; esac
+    [ "$(date +%s)" -lt "$rce_deadline" ] || return 0
+    # Refused while a check or a review the plan has on top is still out.
+    cap "$ALICE_KEY" confirm_goal_acceptance "{\"goalRunId\":\"$1\"}" "" >/dev/null
+    sleep 3
+  done
+}
+
+# real_checkpoint_follow <prompt>: the scenario, the same under either model (journey_checkpoint_fake
+# in accept-s2-journeys.sh). Sets ok, goal and detail, the markers of the RUN line.
+real_checkpoint_follow() {
+  plan=none asked=none answered=none held=none outcome=none ok=0
+  real_journey_ask "$1"
+  if [ -n "$goal" ]; then
+    plan=$(real_checkpoint_plan "$goal")
+    if [ "$plan" = ok ]; then
+      revision=$(psql_ws "select max(revision) from plan_revisions where workspace_id='$WORKSPACE_ID' and goal_run_id='$goal'")
+      out=$(cap "$ALICE_KEY" confirm_goal "{\"goalRunId\":\"$goal\",\"revision\":$revision}" "d.result.status")
+      asked="confirm_http_$(parse_kv "$out" HTTP_STATUS)"
+    fi
+    if [ "$asked" = confirm_http_200 ]; then
+      goal_wait "$goal" "$REAL_CHECKPOINT_WAIT_S" "$REAL_CHECKPOINT_EXPR" 'running,,pending,*' 'verifying,*' 'completed,*' 'paused,*' 'cancelled,*' 'failed,*'
+      case "$GOAL_WAIT_VALUE" in
+        running,,pending,*) sleep "$REAL_CHECKPOINT_HOLD_S"; GOAL_WAIT_VALUE=$(goal_get "$goal" "$REAL_CHECKPOINT_EXPR") ;;
+      esac
+      asked=${GOAL_WAIT_VALUE%,*}
+      if [ "$asked" = running,,pending ]; then
+        goal_checkpoint_decide "$ALICE_KEY" "${GOAL_WAIT_VALUE##*,}" approve
+        answered=$(parse_kv "$out" EXTRACTED)
+        answered=${answered:-http_$(parse_kv "$out" HTTP_STATUS)}
+        [ "$answered" != true,approved ] || real_checkpoint_end "$goal" "$REAL_CHECKPOINT_WAIT_S"
+      fi
+      held=$(real_checkpoint_held "$goal")
+    fi
+    outcome=$(goal_get "$goal" "$GOAL_END_EXPR")
+    case "$plan|$asked|$answered|$outcome|$held" in
+      "ok|running,,pending|true,approved|completed,achieved,"*"|"[1-9]*"/0/"[1-9]*) ok=1 ;;
+    esac
+  fi
+  detail="turn=${turn_status:-none} goals=$goals propose_goal_calls=${calls%%,*} failed=${calls#*,} plan=$plan asked=$asked answered=$answered held=${held:-none} outcome=$outcome turn_tools=${tc:-0}/${te:-0}"
+}
+
+# real_checkpoint_run <i>: see this file's header. What the model wrote goes to TEXT lines only, under
+# real_journey_text's rule: the plan, each step's input cut short, after every run, since only a
+# person can tell whether the work asked for is what waits (real_checkpoint_plan); the reply and a
+# pause's reason when the run did not pass.
+real_checkpoint_run() {
+  i=$1
+  since=$(psql_ws "select now()")
+  real_checkpoint_follow "$(real_journey_prompt checkpoint)"
+  real_run_line journey_checkpoint "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "$detail tokens=$(real_journey_tokens "$since")"
+  real_stat_add journey_checkpoint "$ok" "${tc:-0}" "${te:-0}" 0 0
+  if [ "${JOURNEY_SHOW_TEXT:-0}" = 1 ]; then
+    [ -z "$goal" ] || printf 'TEXT scenario=journey_checkpoint run=%s plan %s\n' "$i" "$(real_checkpoint_plan_text "$goal")"
+    if [ "$ok" -eq 0 ]; then
+      JOURNEY_STATE=$outcome JOURNEY_CHECK=not_run JOURNEY_TEXT=""
+      real_journey_text checkpoint "$i"
+      [ -z "$chat_id" ] || printf 'TEXT scenario=journey_checkpoint run=%s reply %s\n' "$i" "$(chat_last_assistant_text "$ALICE_KEY" "$chat_id" | tr '\r\n' '  ' | cut -c1-1500)"
+    fi
+  fi
+  [ -z "$goal" ] || goal_end_live "$goal"
+}
+
 # real_admin_goal_run: see this file's header. The reply's words go to a TEXT line only, under
 # real_journey_text's rule.
 real_admin_goal_run() {
@@ -376,6 +508,7 @@ real_journeys_step() {
     if [ "${REAL_SCREEN:-0}" -eq 0 ]; then
       real_watch_run "$i"
       real_calibration_run "$i"
+      real_checkpoint_run "$i"
     fi
     i=$((i + 1))
   done
@@ -398,7 +531,7 @@ real_journeys_step() {
 # real_journeys_summary_step: real_summary_step's rules for these scenarios.
 real_journeys_summary_step() {
   zero=0
-  for key in $REAL_JOURNEYS watch calibration; do
+  for key in $REAL_JOURNEYS watch calibration checkpoint; do
     eval "n=\${REAL_N_journey_$key:-0}; ok=\${REAL_OK_journey_$key:-0}; tc=\${REAL_TC_journey_$key:-0}; te=\${REAL_TE_journey_$key:-0}"
     note=""
     if [ "$key" = calibration ]; then note=" (not counted for the zero rule)"; elif [ "$n" -eq 0 ] && [ "$key" = watch ]; then note=" (not run: not counted for the zero rule)"; elif [ "$ok" -eq 0 ]; then zero=1; fi

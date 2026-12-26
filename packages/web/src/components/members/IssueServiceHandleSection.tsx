@@ -241,7 +241,7 @@ export function IssueServiceHandleSection({
   // no second, nested sheet: `MembersPage`'s one `Sheet` around this component is the only one.
   if (issued) {
     return (
-      <div className="stack" data-testid="issued-handle-dialog">
+      <div className="stack" data-shown-once="" data-testid="issued-handle-dialog">
         <IssuedSession
           shortId={issued.sessionShortId}
           note={issued.sessionNote}
@@ -286,8 +286,8 @@ export function IssueServiceHandleSection({
                     'No service account yet. Create one first, then come back to issue.',
                   )
                 : t(
-                    '还没有服务账号。先在「成员」页右上角的「更多操作 → 服务凭证」里创建一个。',
-                    'No service account yet. Create one first under Members → More actions → Service credential.',
+                    '还没有服务账号。先在「成员」页右上角的「更多操作 → 新建服务账号」里创建一个。',
+                    'No service account yet. Create one first under Members → More actions → New service account.',
                   )}
             </span>
             {onCreateServiceAccount ? (
