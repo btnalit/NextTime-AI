@@ -35,7 +35,7 @@
 // Run: node scripts/guards/stage-ledger.mjs [--base <git ref> [--allow-raise]]
 // (also part of `pnpm ci:guards`).
 import { pathToFileURL } from 'node:url';
-import { git, isDay, readRepoFile } from './loop-ledger.mjs';
+import { git, isDay, readRepoFile, utcDay } from './loop-ledger.mjs';
 
 export const STAGE_STATE = 'docs/state/stage.json';
 /** Who can own an exit besides a lane of the file (docs/runbooks/dev-loop.md §2). */
@@ -94,8 +94,9 @@ export function needsCycle(items) {
  * Problems of the parsed docs/state/stage.json as printable lines; `[]` means it is clean.
  * `fileText(path)` gives a repository file's text, undefined when there is none; without it the
  * handover pages (`brief`) and the designs (`design`) are not looked up. The guard passes it.
+ * `today` is a UTC day.
  */
-export function lintStage(stage, { fileText } = {}) {
+export function lintStage(stage, { fileText, today = utcDay(Date.now()) } = {}) {
   const problems = [];
   const need = (ok, message) => ok || problems.push(`${STAGE_STATE}: ${message}`);
 
@@ -147,6 +148,8 @@ export function lintStage(stage, { fileText } = {}) {
         isDay(since) && filled(round) && Object.keys(rest).length === 0,
         `${where}: "awaitsReal" is { since, round }: the YYYY-MM-DD day it began to wait for a real-model run, and which run that is`,
       );
+      // The patrol counts the days from it, so a mistyped year would keep the item quiet.
+      need(!isDay(since) || since <= today, `${where}: it waits for a real-model run since ${since}, which is after today (${today})`);
     }
   }
   const cycle = needsCycle(items);

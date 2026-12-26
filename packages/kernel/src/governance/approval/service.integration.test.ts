@@ -548,6 +548,35 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       });
 
+      it.each([
+        ['approving a rejected row', rejectActionRequest, approveActionRequest, 'rejected'],
+        ['rejecting an approved row', approveActionRequest, rejectActionRequest, 'approved'],
+      ] as const)(
+        '%s throws IllegalTransition and leaves its status',
+        async (_, first, second, status) => {
+          const row = await pendingActionRequest();
+          const decide = (how: typeof first | typeof second) =>
+            withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+              how(client, workspaceId, {
+                actionRequestId: row.id,
+                approverPrincipalId: ownerId,
+                approverRole: 'owner',
+              }),
+            );
+          await decide(first);
+
+          await expect(decide(second)).rejects.toThrow(IllegalTransition);
+
+          const after = await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+            client.query<{ status: string }>(
+              'select status from action_requests where workspace_id = $1 and id = $2',
+              [workspaceId, row.id],
+            ),
+          );
+          expect(after.rows).toEqual([{ status }]);
+        },
+      );
+
       it('list_pending: the owner sees every pending row; a scoped operator sees only matching ones', async () => {
         const row = await pendingActionRequest();
 

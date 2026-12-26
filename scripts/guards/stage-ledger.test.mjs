@@ -79,6 +79,11 @@ test('an item that waits for a real-model run says since when and for which run,
   assert.deepEqual(waits({ since: '2026-12-24', round: '发版前的回归' }), []);
   const bad = [true, '2026-12-24', {}, { since: '2026-12-24' }, { since: '2026-12-24', round: ' ' }, { since: '12-24', round: 'x' }, { round: 'x' }, { since: '2026-12-24', round: 'x', by: 'y' }];
   for (const awaitsReal of bad) only(waits(awaitsReal), /item "GO19-0": "awaitsReal" is \{ since, round \}/);
+  // A day still to come would keep the patrol quiet about it.
+  const stage = structuredClone(STAGE);
+  stage.lanes.A.queue[0].awaitsReal = { since: '2026-12-24', round: '发版前的回归' };
+  assert.deepEqual(lintStage(stage, { today: '2026-12-24' }), []);
+  only(lintStage(stage, { today: '2026-12-23' }), /since 2026-12-24, which is after today \(2026-12-23\)/);
 });
 
 test('nothing passes on an empty sample', () => {
