@@ -20,6 +20,7 @@ describe('placeSkillsInPrompt (legacy 1238)', () => {
     expect(systemPrompt).toContain(
       '<skill name="triage">\nRead the logs first.\n</skill>\n\n<skill name="report">\nName one cause.\n</skill>',
     );
+    expect(systemPrompt).toContain('there is no need to open its file');
     expect(systemPrompt).not.toContain('no room');
   });
 
@@ -34,7 +35,9 @@ describe('placeSkillsInPrompt (legacy 1238)', () => {
     expect(systemPrompt).not.toContain('xx');
     expect(systemPrompt).toContain('read its SKILL.md: long.');
     // Exactly at the limit fits; one character more does not.
-    expect(placeSkillsInPrompt('p', [mount('long', long)]).placements).toEqual(['in_prompt']);
+    const atLimit = placeSkillsInPrompt('p', [mount('long', long)]);
+    expect(atLimit.placements).toEqual(['in_prompt']);
+    expect(atLimit.systemPrompt?.includes(`>\n${long}\n</skill>`)).toBe(true);
     expect(placeSkillsInPrompt('p', [mount('long', `${long}x`)]).placements).toEqual([
       'over_limit',
     ]);

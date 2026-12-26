@@ -479,13 +479,18 @@ export async function startDraftEvaluation(
 
   // Legacy 1238: both arms are judged by their text, so it has to reach their Workers — the draft
   // and the version it would replace, each after the other Skills, as an arm mounts them.
-  for (const [what, skill] of [
-    ['draft', draft],
-    ['published version it is compared to', baseline],
+  // A published version cannot be shortened: with that one too long, only the other Skills can go.
+  for (const [what, skill, wayOut] of [
+    ['draft', draft, 'shorten it, or have the WorkerDefinition load fewer Skills'],
+    [
+      'published version it is compared to',
+      baseline,
+      'have the WorkerDefinition load fewer Skills, or publish the draft without an evaluation',
+    ],
   ] as const) {
     if (skill && !fitsInPromptAfter(others, skill)) {
       throw new EvalSuiteStateError(
-        `the ${what} is too long to go into the Worker's system prompt whole beside the other Skills the suite's WorkerDefinition loads (${SKILL_PROMPT_MAX_CHARS} characters for all of them), so its Worker might never read it — shorten it, or have the WorkerDefinition load fewer Skills; nothing was started`,
+        `the ${what} is too long to go into the Worker's system prompt whole beside the other Skills the suite's WorkerDefinition loads (${SKILL_PROMPT_MAX_CHARS} characters for all of them), so its Worker might never read it — ${wayOut}; nothing was started`,
       );
     }
   }

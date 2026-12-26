@@ -1679,9 +1679,9 @@ const metaCapabilities = [
       'Skill’s name (409 skill_name_changed — a different name is a new Skill), and is refused ' +
       'while the Skill’s latest version is still a draft (409 draft_pending: that draft is ' +
       'published, discarded or rejected first). An unknown skillId is not found. When a version ' +
-      'changes what the Skill covers, change its description with it: a Worker whose ' +
-      'WorkerDefinition does not name the Skill, or that names too many to show it whole, decides ' +
-      'by the description alone whether to read it.',
+      'changes what the Skill covers, change its description with it: the entry agent, and a ' +
+      'Worker given more Skills than fit whole, decide by the description alone whether to read ' +
+      'it.',
   },
   {
     name: 'propose_procedure',

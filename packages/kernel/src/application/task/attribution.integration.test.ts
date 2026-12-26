@@ -509,6 +509,31 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
         expect(first.spawn.workerRunId).not.toBe(second.spawn.workerRunId);
         expect(second.spawn.systemPrompt).toBe(first.spawn.systemPrompt);
+
+        // A Skill named by its id keeps its place too.
+        const ids = await inTx(ownerId, (client) =>
+          client.query<{ id: string }>(
+            'select id from skills where workspace_id = $1 and name = $2',
+            [workspaceId, names[0]],
+          ),
+        );
+        const byId = await runOf(
+          await publishedDefinition([names[1] as string, ids.rows[0]?.id as string]),
+        );
+        expect(byId.spawn.skillsInline?.map((mount) => mount.name)).toEqual([names[1], names[0]]);
+      });
+
+      it('the database takes no other word for where a Skill’s text went', async () => {
+        await expect(
+          inTx(ownerId, (client) =>
+            client.query(
+              `insert into worker_run_skills
+                 (workspace_id, worker_run_id, skill_id, skill_version, prompt_placement)
+               values ($1, $2, $3, 1, 'cut')`,
+              [workspaceId, randomUUID(), skillId],
+            ),
+          ),
+        ).rejects.toThrow(/prompt_placement_check/);
       });
 
       it('changes nothing else a Worker is started with: tools, Handle scope and recorded environment as without Skills', async () => {

@@ -721,6 +721,32 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await reach(taskId)).toEqual({ taken: 'read', escaped: 'read', triage: 'unknown' });
       });
 
+      it('get_task says which Skill had no room in the prompt', async () => {
+        const { taskId, workerRunId } = await seedTask(requesterId);
+        await load(workerRunId, ['fitted', 'too-long']);
+        await admin((client) =>
+          client.query(
+            `update worker_run_skills w
+                set prompt_placement = case s.name when 'too-long' then 'over_limit' else 'in_prompt' end
+               from skills s
+              where s.workspace_id = w.workspace_id and s.id = w.skill_id and w.worker_run_id = $1`,
+            [workerRunId],
+          ),
+        );
+        const task = (await dispatchCapability(
+          { pool },
+          humanCaller(ownerId, 'owner'),
+          'get_task',
+          { taskId },
+        )) as { workerRuns: { skills: { name: string; overPromptLimit: boolean }[] }[] };
+        expect(
+          task.workerRuns[0]?.skills.map((skill) => [skill.name, skill.overPromptLimit]),
+        ).toEqual([
+          ['fitted', false],
+          ['too-long', true],
+        ]);
+      });
+
       it('is written once, and another workspace’s to neither read nor write', async () => {
         const { sessionId, workerRunId } = await seedTask(requesterId);
         await load(workerRunId, ['kept', 'unread']);

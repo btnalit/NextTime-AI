@@ -23,7 +23,11 @@ import { generateEphemeralHandleKeyPair } from '../../governance/capability/inde
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { advanceGoalRun } from '../goal/advance.js';
 import { createGoalRun } from '../goal/index.js';
-import { RunConfigSnapshotSchema, workerSpecDigest } from '../task/index.js';
+import {
+  RunConfigSnapshotSchema,
+  SKILL_PROMPT_MAX_CHARS,
+  workerSpecDigest,
+} from '../task/index.js';
 import { failTaskAndReapWorkerRuns } from '../task/lifecycle.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { dispatchCapability } from './dispatch.js';
@@ -496,6 +500,20 @@ describe.runIf(DATABASE_URL !== undefined)(
     // -------------------------------------------------------------------------------------------
 
     describe('one trial of a paused step', () => {
+      it('a draft with no room in the prompt is named to the Worker and in the run’s audit, which is all that says so (legacy 1238)', async () => {
+        const draft = await seedDraft(builderId, { markdown: 'x'.repeat(SKILL_PROMPT_MAX_CHARS) });
+        const { step } = await trialStartedThenLost(draft);
+        const [first] = await attemptTasks(step.id);
+        const spawn = spawnOf(first?.id as string);
+        expect(spawn.systemPrompt).toContain(`read its SKILL.md: ${draft.name}.`);
+        const audit = await raw<{ names: unknown }>(
+          `select payload -> 'skillsOverPromptLimit' as names from audit_records
+            where workspace_id = $1 and action = 'worker_run.provision' and resource_id = $2`,
+          [workspaceId, spawn.workerRunId],
+        );
+        expect(audit).toEqual([{ names: [draft.name] }]);
+      });
+
       it('the requester approves; resuming starts the step with the draft mounted; a retry mounts the same; a discard stops the next', async () => {
         const draft = await seedDraft(builderId);
         const goalRunId = await pausedAtDraft(builderId, [{ key: 'a', skills: [draft.name] }]);
