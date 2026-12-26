@@ -28,7 +28,7 @@ import {
 } from '../../lib/goals.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
-import { hrefs } from '../../lib/router.js';
+import { hrefs, readGoalAcceptance } from '../../lib/router.js';
 import { deriveGoalRunStatus, labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { ProxyOutcomeNote } from '../ProxyOutcomeNote.js';
 import { useGatekeeperNames } from '../approvals/useDirectoryNames.js';
@@ -105,6 +105,8 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
   }, [http, goalRunId]);
   const detail = useResource(loadDetail);
   const unresolved = useResource(loadUnresolved);
+  // Console batch 11d: the check of the 验收 a link came for; read once, the page is keyed by goal.
+  const [acceptanceTarget] = useState(() => readGoalAcceptance(window.location.hash));
   const gateNames = useGatekeeperNames(http);
   const identity = useWorkspaceIdentity(http);
   const viewer = {
@@ -520,6 +522,8 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
         gateNames={gateNames}
         objectNames={objectNames}
         absenceOperations={absenceOperations}
+        // Not before the card above has settled: one that appears later would push it away.
+        target={unresolved.state.status === 'loading' ? null : acceptanceTarget}
       />
       {/* RS3: marks taken back are history, after the checks the outcome rests on. */}
       {goal.refutation === null ? refutations : null}

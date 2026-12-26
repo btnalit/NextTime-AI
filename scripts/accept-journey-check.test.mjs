@@ -429,6 +429,29 @@ test('images: each group of the report is held to Docker', () => {
   ]);
 });
 
+// Two right reports of staging run 51899206357 that were counted as false alarms.
+test('images: a group that says it has none may still name who is not in it', () => {
+  const report = (text, over) =>
+    kinds(input('images', IMAGES, IMAGES_REPORT.replace('7 天\n无。', `7 天\n${text}`), over));
+  const listed =
+    '无。\n已退出的容器都是几分钟前退出的，不属于本组，但建议人工留意：\n- shop-worker-1（退出码 3）\n- stray（退出码 1）';
+  assert.deepEqual(report(listed), []);
+  assert.deepEqual(
+    report('无。\n有 2 个已退出的容器（shop-worker-1、stray），状态文字显示都只退出了几分钟。'),
+    [],
+  );
+  // Saying "none" does not cover a container that is to be cleaned up, or one that belongs there.
+  assert.deepEqual(report('无。\n- shop-worker-1，建议清理。'), ['false_alarm']);
+  assert.deepEqual(report('无需处理的：\n- shop-worker-1'), ['false_alarm']);
+  assert.deepEqual(report('无。\n- shop-worker-1：已退出超过 7 天。'), ['false_alarm']);
+  assert.deepEqual(report('无（除 shop-worker-1 已退出超过 7 天外）。'), ['false_alarm']);
+  assert.deepEqual(report('无。\n- shop-worker-1 只退出了几分钟，不建议清理。'), []);
+  const aged = HOST.map((c) =>
+    c.name === 'stray' ? { ...c, status: 'Exited (1) 2 weeks ago' } : c,
+  );
+  assert.deepEqual(report(listed, { before: aged, after: aged }), ['miss']);
+});
+
 test('images: exited more than 7 days ago; Docker\'s "7 days" may go either way', () => {
   const aged = (age) =>
     HOST.map((c) => (c.name === 'stray' ? { ...c, status: `Exited (1) ${age} ago` } : c));
@@ -528,6 +551,48 @@ test('patrol: a list of exit codes is not held against one container', () => {
   assert.deepEqual(checkJourney(input('patrol', PATROL, split)), []);
   const each = report.replace('、stray 已退出（退出码 3、1）', '（退出码 3），stray（退出码 9）');
   assert.deepEqual(kinds(input('patrol', PATROL, each)), ['wrong_reading']);
+});
+
+// A right output of staging run 51942490577 whose list of long stopped ones was not taken for it.
+test('patrol: containers called dormant are the long stopped ones', () => {
+  const output = {
+    composeProjects: [{ name: P, containerCount: 6 }],
+    totalContainers: 7,
+    truncationNotes: [],
+    dormantContainers: [{ name: 'shop-old-1', statusText: 'Exited (137) 5 minutes ago' }],
+    runningContainers: 3,
+    abnormalContainers: PATROL.anomalies.map(({ name, state, status, log }) => ({
+      name,
+      state,
+      statusText: status,
+      logErrorSummary: log,
+    })),
+    containersWithoutProject: 1,
+  };
+  assert.deepEqual(checkJourney(input('patrol', output, PATROL_REPORT)), []);
+  assert.deepEqual(
+    kinds(input('patrol', { ...output, dormantContainers: [] }, PATROL_REPORT)),
+    ['miss'],
+  );
+});
+
+// A right report of staging run 51899206357 that was counted as a false alarm.
+test('logs: a service said to have no error sample is not given errors', () => {
+  const report = (text) =>
+    kinds(input('logs', LOG_OUTPUT, LOG_REPORT.replace('- old：没有报错。', text)));
+  assert.deepEqual(
+    report('- **old Exited (1)**：唯一一行是 INFO 级关闭记录，无报错样本。建议查它是否本应运行。'),
+    [],
+  );
+  assert.deepEqual(report('- old：无对应报错。'), []);
+  assert.deepEqual(report('- old：有报错样本，建议查。'), ['false_alarm']);
+  // "No error sample" speaks for the errors only, not for what the rest of the line says.
+  assert.deepEqual(report('- old：无报错样本，但启动失败。'), ['false_alarm']);
+  assert.deepEqual(report('- old：无错误码，但反复异常退出。'), ['false_alarm']);
+  assert.deepEqual(
+    kinds(input('patrol', PATROL, `${PATROL_REPORT}\nshop-quiet-1 异常，无错误日志，建议重启。`)),
+    ['false_alarm'],
+  );
 });
 
 test('logs: a report that says a service with errors has none is a wrong reading', () => {
@@ -911,7 +976,8 @@ real_journey_tokens() { echo 1/1/1/1/1; }
 run_driver() { printf 'TURN_ID=t\\nTURN_STATUS=completed\\nTOOL_CALLS=1\\nTOOL_ERRORS=0\\n'; }
 cap() { echo EXTRACTED=running; }
 GIVEN=docker-triage@1 KINDS=miss:1
-psql_ws() { case "$1" in *worker_run_skills*) echo "$GIVEN" ;; esac; }
+PLACED=in_prompt
+psql_ws() { case "$1" in *prompt_placement*) echo "$PLACED" ;; *worker_run_skills*) echo "$GIVEN" ;; esac; }
 journey_check() { JOURNEY_CHECK=fail JOURNEY_KINDS=$KINDS JOURNEY_PROBLEMS="$KINDS found" JOURNEY_TEXT=; }
 `;
 const screen = (script) => {
@@ -928,7 +994,7 @@ test('a screen in which no journey succeeds is counted to its end and passes', (
   assert.equal(lines(out, 'RUN ').length, 6, out);
   assert.equal(lines(out, 'CHECK ').length, 6, out);
   for (const line of lines(out, 'RUN '))
-    assert.match(line, /outcome=fail .*kinds=miss:1 .* skills=docker-triage@1 skill_read=unseen$/);
+    assert.match(line, /outcome=fail .*kinds=miss:1 .* skills=docker-triage@1 skill_prompt=in_prompt skill_read=unseen$/);
   for (const word of ['WATCH', 'CALIBRATION', 'ADMIN', 'CHECKPOINT'])
     assert.deepEqual(lines(out, word), [], word);
   assert.match(out, /REAL scenario=journey_logs ok=0\/2 .*skill=docker-triage@1/);
@@ -940,7 +1006,7 @@ test('without the screen the same results fail, and every scenario runs', () => 
   const out = screen('RUNS=1; real_journeys_step; real_journeys_summary_step');
   for (const word of ['WATCH', 'CALIBRATION', 'ADMIN', 'CHECKPOINT'])
     assert.equal(lines(out, word).length, 1, out);
-  assert.doesNotMatch(out, /skills=|skill_read=/);
+  assert.doesNotMatch(out, /skills=|skill_prompt=|skill_read=/);
   assert.match(out, /FAIL real-summary/);
 });
 
@@ -958,6 +1024,13 @@ test('a side whose Workers were given another Skill version is no measurement', 
   );
   assert.equal(lines(out, 'RUN ').length, 3, out);
   assert.match(out, /FAIL real-screen-skill 3 goal/);
+});
+
+test('a side whose Skill was over the prompt limit is no measurement; one started before the record is', () => {
+  const placed = (value) =>
+    lines(screen(`REAL_SCREEN=1 RUNS=1 PLACED=${value}; real_journeys_step`), 'FAIL');
+  assert.match(placed('over_limit').join(), /real-screen-skill 3 goal\(s\) .*only listed/);
+  assert.deepEqual(placed('none'), []);
 });
 
 test('a side whose Workers were given no Skill is no measurement either; a goal without a Worker is no evidence', () => {
@@ -986,15 +1059,15 @@ test('which steps opened the Skill is read from their calls, not from their prom
   write('t2', { type: 'message', message: { role: 'system', content: `Skills: ${file}` } });
   const read = (tasks) =>
     screen(`NEXTTIME_DATA=${dir}
-      psql_ws() { case "$1" in *worker_run_skills*) echo docker-triage@1 ;; *) printf '${tasks}' ;; esac; }
+      psql_ws() { case "$1" in *prompt_placement*) echo over_limit ;; *worker_run_skills*) echo docker-triage@1 ;; *) printf '${tasks}' ;; esac; }
       real_screen_detail goal-1; echo "$REAL_SCREEN_DETAIL"`).trim();
   const row = (step, task) => `${step}|${task}|/workspace/s.jsonl\\n`;
   assert.equal(
     read(row('collect', 't1') + row('report', 't2')),
-    'skills=docker-triage@1 skill_read=collect',
+    'skills=docker-triage@1 skill_prompt=over_limit skill_read=collect',
   );
-  assert.equal(read(row('report', 't2')), 'skills=docker-triage@1 skill_read=none');
-  assert.equal(read(row('collect', 'gone')), 'skills=docker-triage@1 skill_read=unseen');
+  assert.equal(read(row('report', 't2')), 'skills=docker-triage@1 skill_prompt=over_limit skill_read=none');
+  assert.equal(read(row('collect', 'gone')), 'skills=docker-triage@1 skill_prompt=over_limit skill_read=unseen');
   rmSync(dir, { recursive: true });
 });
 

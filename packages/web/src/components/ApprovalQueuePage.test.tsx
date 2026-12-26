@@ -331,12 +331,13 @@ describe('ApprovalQueuePage after a WS reconnect (R-63)', () => {
 });
 
 describe('待处理: the request that opened by itself', () => {
-  it('stays when a push takes it off the list, and when a newer one comes to the top', async () => {
+  it('stays when a push takes it off the list, and when another one comes to the top', async () => {
+    // The list opens longest-waiting first (batch 11a), so what comes to the top is an older one.
     const first = row({ id: 'ar-1', requestedAt: '2026-09-03T00:02:00.000Z' });
-    const second = row({ id: 'ar-2', requestedAt: '2026-09-03T00:01:00.000Z' });
-    const newest = row({ id: 'ar-3', requestedAt: '2026-09-03T00:03:00.000Z' });
+    const second = row({ id: 'ar-2', requestedAt: '2026-09-03T00:03:00.000Z' });
+    const older = row({ id: 'ar-3', requestedAt: '2026-09-03T00:01:00.000Z' });
     const http = scriptedHttp(
-      [() => Promise.resolve([first, second]), () => Promise.resolve([newest, second])],
+      [() => Promise.resolve([first, second]), () => Promise.resolve([second, older])],
       { get_action: () => Promise.resolve({ ...first, status: 'approved' }) },
     );
     const pushes = pushSourceWithUpdated();
@@ -370,7 +371,178 @@ describe('待处理: the request that opened by itself', () => {
   });
 });
 
+describe('待处理: order, and what a row says (batch 11a)', () => {
+  const ids = () =>
+    screen.getAllByTestId('approval-row').map((element) => element.textContent?.match(/#\w+/)?.[0]);
+
+  it('longest waiting first, or the widest impact first; choosing keeps the open request', async () => {
+    const rows = [
+      row({
+        id: 'new-high',
+        resourceScope: '#a',
+        blastRadius: 'high',
+        requestedAt: '2026-09-03T00:03:00.000Z',
+      }),
+      row({
+        id: 'old-low',
+        resourceScope: '#b',
+        blastRadius: 'low',
+        requestedAt: '2026-09-03T00:01:00.000Z',
+      }),
+      row({
+        id: 'mid-high',
+        resourceScope: '#c',
+        blastRadius: 'high',
+        requestedAt: '2026-09-03T00:02:00.000Z',
+      }),
+    ];
+    const http = scriptedHttp([() => Promise.resolve(rows)]);
+    const onSelect = vi.fn();
+    render(
+      <ApprovalQueuePage
+        http={http}
+        pushes={SILENT_PUSH_SOURCE}
+        selectedId="old-low"
+        onSelect={onSelect}
+      />,
+    );
+    await screen.findAllByTestId('approval-row');
+    expect(ids()).toEqual(['#b', '#c', '#a']);
+    fireEvent.change(screen.getByTestId('approvals-sort'), { target: { value: 'impact' } });
+    expect(ids()).toEqual(['#c', '#a', '#b']);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByTestId('approval-detail').getAttribute('data-action-request-id')).toBe(
+      'old-low',
+    );
+  });
+
+  it('what was typed and ticked for one request is not there for the next one', async () => {
+    const rows = ['ar-1', 'ar-2'].map((id, index) =>
+      row({
+        id,
+        suspectedSecretValues: 1,
+        suspectedSecretPaths: ['container'],
+        requestedAt: `2026-09-03T00:0${index}:00.000Z`,
+      }),
+    );
+    const http = scriptedHttp([() => Promise.resolve(rows)]);
+    function Page() {
+      const [selectedId, setSelectedId] = useState<string | undefined>('ar-1');
+      return (
+        <ApprovalQueuePage
+          http={http}
+          pushes={SILENT_PUSH_SOURCE}
+          selectedId={selectedId}
+          onSelect={(id) => setSelectedId(id ?? undefined)}
+        />
+      );
+    }
+    render(<Page />);
+    const [, second] = await screen.findAllByTestId('approval-row');
+    fireEvent.change(screen.getByTestId('approval-reason'), { target: { value: '核对过了' } });
+    for (const tick of screen.getAllByRole('checkbox')) fireEvent.click(tick);
+    expect((screen.getByTestId('approval-approve') as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(second as HTMLElement);
+    expect(screen.getByTestId('approval-detail').getAttribute('data-action-request-id')).toBe(
+      'ar-2',
+    );
+    expect((screen.getByTestId('approval-reason') as HTMLTextAreaElement).value).toBe('');
+    for (const tick of screen.getAllByRole('checkbox')) {
+      expect((tick as HTMLInputElement).checked).toBe(false);
+    }
+    expect((screen.getByTestId('approval-approve') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a row says what asked for it: the scheduled task, the goal’s step, or the person', async () => {
+    const http = scriptedHttp([
+      () =>
+        Promise.resolve([
+          row({
+            id: 'ar-1',
+            requestedAt: '2026-09-03T00:01:00.000Z',
+            fromTrigger: {
+              triggerId: 't-1',
+              triggerName: '夜间巡检',
+              triggerRunId: 'tr-1',
+              chatId: 'c-1',
+            },
+          }),
+          row({
+            id: 'ar-2',
+            requestedAt: '2026-09-03T00:02:00.000Z',
+            fromGoalStep: {
+              goalRunId: 'g-1',
+              statement: '本周镜像清理',
+              statementTruncated: false,
+              stepKey: 'prune',
+            },
+          }),
+          row({ id: 'ar-3', requestedAt: '2026-09-03T00:03:00.000Z' }),
+        ]),
+    ]);
+    render(<ApprovalQueuePage http={http} pushes={SILENT_PUSH_SOURCE} onSelect={vi.fn()} />);
+    const [trigger, step, person] = await screen.findAllByTestId('approval-row');
+    expect(trigger?.textContent).toContain('定时任务「夜间巡检」');
+    expect(step?.textContent).toContain(`目标「本周镜像清理」的步骤 ${'prune'}`);
+    expect(person?.textContent).toContain('代表');
+  });
+});
+
 describe('ApprovalHistoryTab (list_action_requests, S5.5 leftover 21)', () => {
+  it('历史 by decision and system: asks for every status that decision stands for, and drops a filter it can never be true with', async () => {
+    const asked: Record<string, unknown>[] = [];
+    const http = scriptedHttp([() => Promise.resolve([])], {
+      list_action_requests: (params: unknown) => {
+        asked.push(params as Record<string, unknown>);
+        return Promise.resolve({ items: [] });
+      },
+      list_gatekeepers: () =>
+        Promise.resolve({
+          items: [
+            { id: 'gk-1', name: 'docker-prod' },
+            { id: 'gk-2', name: 'tickets' },
+          ],
+        }),
+    });
+    render(<ApprovalQueuePage http={http} pushes={SILENT_PUSH_SOURCE} onSelect={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: /历史/ }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    const choose = async (label: string, value: string) => {
+      const before = asked.length;
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+      await waitFor(() => expect(asked.length).toBeGreaterThan(before));
+      return asked[asked.length - 1];
+    };
+    const value = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value;
+
+    expect(await choose('决定', 'lapsed')).toMatchObject({
+      status: ['expired', 'withdrawn'],
+    });
+    expect(await choose('系统', 'gk-2')).toMatchObject({
+      status: ['expired', 'withdrawn'],
+      gatekeeperId: 'gk-2',
+    });
+    // A failure was approved before it failed.
+    const failure = await choose('失败类别', 'refused');
+    expect(failure).toMatchObject({ failureKind: 'refused', gatekeeperId: 'gk-2' });
+    expect(failure).not.toHaveProperty('status');
+    expect(value('决定')).toBe('all');
+    // One status is narrower than the decision it belongs to, and lets go of any other.
+    await choose('决定', 'rejected');
+    expect(value('失败类别')).toBe('all');
+    expect(await choose('状态', 'executed')).toMatchObject({
+      status: 'executed',
+    });
+    expect(value('决定')).toBe('all');
+
+    fireEvent.click(
+      within(screen.getByTestId('approval-history-toolbar')).getByRole('button', { name: '重置' }),
+    );
+    await waitFor(() => expect(asked[asked.length - 1]).not.toHaveProperty('gatekeeperId'));
+    expect(asked[asked.length - 1]).not.toHaveProperty('status');
+  });
+
   it('历史: a new filter opens its own first row in place of the one that opened by itself', async () => {
     const failed = row({ id: 'ar-1', status: 'failed' });
     const rejected = row({ id: 'ar-2', status: 'rejected' });
@@ -409,6 +581,25 @@ describe('ApprovalHistoryTab (list_action_requests, S5.5 leftover 21)', () => {
     act(() => answer());
     await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith('ar-2', { replace: true }));
     expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it('a history the filters leave empty says so, and 重置 brings it back (UX review of #1985)', async () => {
+    const http = scriptedHttp([() => Promise.resolve([])], {
+      list_action_requests: (params) =>
+        Promise.resolve({
+          items: (params as { status?: unknown }).status ? [] : [row({ status: 'approved' })],
+        }),
+    });
+    render(<ApprovalQueuePage http={http} pushes={SILENT_PUSH_SOURCE} onSelect={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: /历史/ }));
+    await screen.findByTestId('approval-history-row');
+    fireEvent.change(screen.getByLabelText('决定'), { target: { value: 'rejected' } });
+    const empty = await screen.findByTestId('approval-history-filter-empty');
+    expect(empty.textContent).toContain('没有符合筛选的审批');
+    expect(screen.queryByTestId('approval-history-empty')).toBeNull();
+    fireEvent.click(within(empty).getByRole('button', { name: '重置' }));
+    await screen.findByTestId('approval-history-row');
+    expect(document.activeElement).toBe(screen.getByLabelText('决定'));
   });
 
   it('loads on first switch to History, shows rows, and re-fetches with the selected status on filter change', async () => {

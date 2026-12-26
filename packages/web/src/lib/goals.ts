@@ -64,6 +64,7 @@ import { pendingTrialStepKeys } from './goal-trials.js';
 import { isUuidLike } from './graph-view.js';
 import type { Translate } from './i18n.js';
 import { dailyBudgetsResetText } from './model-refused.js';
+import type { GoalStatusFilter } from './router.js';
 
 /**
  * lib/goals (S11 GO6): what the console's goal pages (`components/goals/*`) read out of the
@@ -82,8 +83,6 @@ export type ObjectNames = ReadonlyMap<string, string>;
 
 const NO_NAMES: ObjectNames = new Map();
 
-export type GoalFilter = 'all' | 'active' | 'done';
-
 const TERMINAL_GOAL_STATUSES: ReadonlySet<GoalRunStatus> = new Set([
   'completed',
   'cancelled',
@@ -94,9 +93,38 @@ export function isTerminalGoalStatus(status: GoalRunStatus): boolean {
   return TERMINAL_GOAL_STATUSES.has(status);
 }
 
-export function goalMatchesFilter(goal: GoalRunWire, filter: GoalFilter): boolean {
-  if (filter === 'all') return true;
-  return filter === 'done' ? isTerminalGoalStatus(goal.status) : !isTerminalGoalStatus(goal.status);
+/** Whether a goal is in a tab of the 目标 list. `waitsOnReader` is asked of the caller, who knows the
+ *  reader; a goal being cancelled is still at work until it has ended. */
+export function goalMatchesStatus(
+  goal: Pick<GoalRunWire, 'status'>,
+  filter: GoalStatusFilter,
+  waitsOnReader: boolean,
+): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'waiting':
+      return waitsOnReader;
+    case 'proposed':
+    case 'paused':
+    case 'completed':
+      return goal.status === filter;
+    case 'active':
+      return (
+        goal.status === 'running' || goal.status === 'verifying' || goal.status === 'cancelling'
+      );
+    case 'ended':
+      return goal.status === 'cancelled' || goal.status === 'failed';
+  }
+}
+
+/** The one budget reading a row of the 目标 list has room for: tokens — or, when the goal stopped on
+ *  its budget with tokens left, the dimension that ran out, so the bar never contradicts the pause. */
+export function goalBudgetReading(goal: GoalRunWire, t: Translate, now?: number): BudgetRow {
+  const rows = goalBudgetRows(goal, t, now);
+  const [tokens] = rows as readonly [BudgetRow, ...BudgetRow[]];
+  if (goal.pauseReason !== 'budget_exhausted' || tokens.used >= tokens.max) return tokens;
+  return exhaustedBudget(rows)[0] ?? tokens;
 }
 
 /** Steps of the plan in force that have finished, of all of them (superseded ones left out). */

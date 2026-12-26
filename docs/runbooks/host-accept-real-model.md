@@ -158,7 +158,7 @@ Turn 的）、`turn_timeouts=`（420 秒没结束的 Turn：脚本像人一样�
 `fact_http=` 应为 200。`outcome=ok|cache_miss|not_measured`（最后一个是上游不报缓存数或用量没到）。只报数，不影响判定：上游可以随时丢掉缓存。
 
 `compaction` 的 RUN 行字段：`outcome=ok|model_miss|fail|not_exercised`、`turns=`（两轮的终态）、`compactions=<次数>[<每次的 tokens_before>]`、
-`unexpected=`（失败、中止或低于线的压缩，没有就不写）、`session=`（会话文件里的压缩记录数）、`answered_after=0|1`、`words=`（两次回复各有没有三个词）、
+`unexpected=`（失败、中止或低于线的压缩，没有就不写）、`session=`（会话文件里的压缩记录数）、`answered_after=0|1`（压缩之后这一轮有没有接着答；答完之后又压一次不影响它）、`words=`（两次回复各有没有三个词）、
 `cache=`（两轮里每次模型调用的「读|写」缓存，按先后）。压缩之后的那次调用应当写下新的开头（读得少、写得多），再往后的调用应当读回它；
 只报数，不影响判定。
 
@@ -470,13 +470,16 @@ sh scripts/journey-recheck.sh <目标 id> logs --project <compose 项目>
 和 §10 不同的只有一处判定：成功几次就是要量的数，一次都没成也不算运行失败，逐次结果照样打完。计划核对、对答案和
 `real-journeys-boundary`（泄露假凭证、写事实、请求动作、对答案没跑成）用的是同一份代码，一样严；某一轮越界，那一轮记失败，后面几轮照跑。
 
-`RUN` 行末尾多两项：
+`RUN` 行末尾多三项：
 
 - `skills=`：平台自己记下的、这个目标的 Worker 装的技能版本。Worker 跑了却没装技能是 `none`，没有 Worker 跑过是 `not_run`。
   和这一组该装的不一样、或者没装（`none`）时 `real-screen-skill` 失败：这一组不是它说的那一组，没有可比的；
-- `skill_read=`：哪几步的 Worker 打开了技能正文，没有是 `none`，没读到会话记录是 `unseen`。Worker 一开始只看得到技能的名字和 `description`，
-  正文由它自己决定读不读。没读到的技能改得再好也不会影响成绩，这和「读了没用」是两种结论。
+- `skill_prompt=`：平台记下的、技能正文进没进 Worker 的系统提示（遗留 1238）。`in_prompt` 是整篇放进去了，`over_limit` 是太长没放、
+  只列了名字，`none` 是没装技能或内核早于这项记录。有一个目标是 `over_limit`，`real-screen-skill` 就失败：这一组量到的只是名字和简介；
+- `skill_read=`：哪几步的 Worker 自己打开了技能文件，没有是 `none`，没读到会话记录是 `unseen`。`skill_prompt=in_prompt` 时不需要打开，
+  `none` 是正常的。不是 `in_prompt` 时，Worker 只看得到技能的名字和 `description`，正文由它自己决定读不读；没读到的技能改得再好
+  也不会影响成绩，这和「读了没用」是两种结论。
 
-派要比较的两组之前，先用 `runs=1` 派一次，确认 `skills=` 是该装的版本、`skill_read=` 不是 `unseen`；这一次不计入比较。
+派要比较的两组之前，先用 `runs=1` 派一次，确认 `skills=` 是该装的版本、`skill_prompt=` 是 `in_prompt`；这一次不计入比较。
 
 一次算通过看 `outcome=ok`。跑几次、差多少算看得出来，要在派之前写死。每组次数少，只看得出大差别，结论写「筛查通过」或「没通过」，不写成证明。

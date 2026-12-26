@@ -6,10 +6,11 @@ import { Icon } from './icon.js';
 
 export type CopyOutcome = 'copied' | 'refused' | null;
 
-/** One copying at a time, and what came of it for a moment. */
+/** One copying at a time, and what came of it for a moment. `copy` also answers what came of that
+ *  one press, for a caller that does something of its own each time. */
 export function useCopy(): {
   readonly outcome: CopyOutcome;
-  readonly copy: (value: string | RenderedCopy) => Promise<void>;
+  readonly copy: (value: string | RenderedCopy) => Promise<'copied' | 'refused'>;
 } {
   const [outcome, setOutcome] = useState<CopyOutcome>(null);
 
@@ -19,12 +20,14 @@ export function useCopy(): {
     return () => clearTimeout(timer);
   }, [outcome]);
 
-  async function copy(value: string | RenderedCopy): Promise<void> {
+  async function copy(value: string | RenderedCopy): Promise<'copied' | 'refused'> {
     try {
       await writeToClipboard(value);
       setOutcome('copied');
+      return 'copied';
     } catch {
       setOutcome('refused');
+      return 'refused';
     }
   }
   return { outcome, copy };

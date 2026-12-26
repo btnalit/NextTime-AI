@@ -569,15 +569,15 @@ describe('TasksPage: a goal planner’s or reviewer’s Task (legacy 550, 551)',
     const rows = await screen.findAllByTestId('task-row');
     const [plan, review] = rows as [HTMLElement, HTMLElement];
     await waitFor(() => expect(plan.textContent).toContain('目标规划器'));
-    expect(plan.textContent).toContain('目标：清理主机上的旧镜像');
+    expect(plan.textContent).toContain('规划：清理主机上的旧镜像');
     expect(plan.textContent).not.toContain('{');
     expect(plan.textContent).not.toContain('Goal planner');
     expect(review.textContent).toContain('目标评审器');
-    expect(review.textContent).toContain('目标：清理主机上的旧镜像');
+    expect(review.textContent).toContain('评审：清理主机上的旧镜像');
 
     const detail = await screen.findByTestId('task-detail');
-    expect(within(detail).getByTestId('task-goal-statement').textContent).toBe(
-      '目标：清理主机上的旧镜像',
+    expect(within(detail).getByRole('heading', { level: 2 }).textContent).toBe(
+      '规划：清理主机上的旧镜像',
     );
     expect(within(detail).getByTestId('task-definition').textContent).toContain('目标规划器');
     // The planner's input itself is still there to read.
@@ -604,7 +604,85 @@ describe('TasksPage: a goal planner’s or reviewer’s Task (legacy 550, 551)',
     );
     const row = await screen.findByTestId('task-row');
     expect(row.textContent).toContain('restart web');
-    expect(row.textContent).not.toContain('目标：');
+    expect(row.textContent).not.toContain('规划：');
+    expect(screen.queryByTestId('task-row-goal-part')).toBeNull();
+  });
+
+  it('UX on #1984: a row says the first line of a request, and its Worker when nothing was asked in words', async () => {
+    const http = scriptedHttp({
+      list_tasks: () => ({
+        items: [
+          task({ id: 'task-lines', input: { need: 'restart web\nthen check it' } }),
+          task({ id: 'task-fields', input: { site: 'main' } }),
+        ],
+      }),
+      list_worker_definitions: () => ({
+        items: [
+          {
+            id: 'wd-1',
+            version: 1,
+            kind: 'worker',
+            status: 'published',
+            definition: { name: 'Restarter' },
+          },
+        ],
+      }),
+      list_action_requests: () => ({ items: [] }),
+      resolve_refs: () => ({ items: [] }),
+    });
+    render(
+      <PermissionsProvider>
+        <ToastProvider>
+          <TasksPage
+            http={http}
+            pushes={SILENT_PUSH_SOURCE}
+            onSelect={vi.fn()}
+            onOpenApproval={vi.fn()}
+          />
+        </ToastProvider>
+      </PermissionsProvider>,
+    );
+    const rows = await screen.findAllByTestId('task-row');
+    const lead = (row: HTMLElement | undefined) =>
+      row?.querySelector('.task-row-subject')?.textContent;
+    expect(lead(rows[0])).toBe('restart web');
+    await waitFor(() => expect(lead(rows[1])).toBe('Restarter'));
+    expect(rows[1]?.textContent).not.toContain('site');
+    // Named once: its second line starts with the version.
+    expect(rows[1]?.querySelector('.task-row-meta')?.textContent).toMatch(/^v1/);
+  });
+
+  it('a goal’s Task says which part of the goal it works on (C-038)', async () => {
+    const goalRun = { goalRunId: 'goal-1', planRevision: 1 };
+    const http = scriptedHttp({
+      list_tasks: () => ({
+        items: [
+          task({ id: 'task-step', goalRun: { ...goalRun, stepKey: 'write' } }),
+          task({
+            id: 'task-review',
+            purpose: 'review',
+            goalRun: { ...goalRun, checkKey: 'quality', round: 2 },
+          }),
+        ],
+      }),
+      list_action_requests: () => ({ items: [] }),
+      resolve_refs: () => ({ items: [] }),
+    });
+    render(
+      <PermissionsProvider>
+        <ToastProvider>
+          <TasksPage
+            http={http}
+            pushes={SILENT_PUSH_SOURCE}
+            onSelect={vi.fn()}
+            onOpenApproval={vi.fn()}
+          />
+        </ToastProvider>
+      </PermissionsProvider>,
+    );
+    const parts = await screen.findAllByTestId('task-row-goal-part');
+    const step = 'write';
+    expect(parts.map((part) => part.textContent)).toEqual([`目标的步骤 ${step}`, '第 2 轮验收']);
   });
 });
 

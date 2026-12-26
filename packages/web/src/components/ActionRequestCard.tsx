@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { visibleLines } from '@nexttime/shared';
+import { type Ref, useEffect, useRef, useState } from 'react';
 import { useCanOpen } from '../hooks/useCanOpen.js';
 import {
   type ActionCardData,
@@ -16,19 +17,25 @@ import { credentialReviewCount } from '../lib/credential-review.js';
 import {
   actionKindRaw,
   actionKindTagText,
+  formatDateTime,
   prettyJsonVisible,
-  redactSensitive,
 } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../lib/labels.js';
 import { approvalNudgeText, approvalPageUrl } from '../lib/nudge.js';
 import { capabilityHolders } from '../lib/role-holders.js';
 import { hrefs } from '../lib/router.js';
+import { ApprovalParams } from './approvals/ApprovalParams.js';
+import { type CardDecision, DecidedLine } from './approvals/DecidedLine.js';
 import { NudgeButton } from './approvals/NudgeButton.js';
 import { RequesterAccountNotice } from './approvals/RequesterAccountNotice.js';
 import { resourceScopeLabel } from './approvals/useDirectoryNames.js';
 import { Confirm } from './kit/confirm.js';
+import { KeyValue } from './kit/key-value.js';
+import { RedactedNote } from './kit/redacted-note.js';
+import { RefChip } from './kit/ref-chip.js';
 import { ApprovalCard } from './ui/ApprovalCard.js';
+import { Button } from './ui/Button.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
 import { Notice } from './ui/Notice.js';
 import { StatusChip } from './ui/StatusChip.js';
@@ -60,6 +67,17 @@ export interface ActionRequestCardProps {
    *  self-decided (`card.requesterCanApprove === false`) gets no decision buttons — the kernel
    *  refuses approve and reject alike (decide.ts `SelfApprovalNotAllowedError`). */
   readonly callerPrincipalId?: string | null;
+  /** Who decided it, once that is read (`ChatActionCard`); `null` while it is not, and on a
+   *  request no person decided. */
+  readonly decision?: CardDecision | null;
+  /** While `card.params` is undefined nobody has seen what they would approve: the card says
+   *  whether it is still being read (`true`) or could not be, and Approve waits for it. */
+  readonly paramsReading?: boolean;
+  /** Reads the parameters again after a failed read. */
+  readonly onRetryParams?: () => void;
+  /** The gate's name, for a decided request whose scope is the whole gate; `null` until read. */
+  readonly gatekeeperName?: string | null;
+  readonly rootRef?: Ref<HTMLDivElement>;
 }
 
 /**
@@ -74,6 +92,10 @@ export interface ActionRequestCardProps {
  * Both end in the one-line outcome ("执行类动作提示": 待审批 / 已执行 / 已拒绝 …) whose chip carries
  * `.action-card-status` — with `.action-card`, the stable hooks e2e/approvals.spec.ts keys on.
  * `ApprovalCard` is not handed `status`, so that line is the card's only status chip.
+ *
+ * Batch 11a: a decided request folds to one line (`approvals/DecidedLine`) that carries the chip;
+ * its 「查看」 opens the card as it was, with who decided it and why. It stays open while the
+ * "总是允许" confirm runs or a decision's error is still to be read.
  */
 export function ActionRequestCard({
   card,
@@ -83,6 +105,11 @@ export function ActionRequestCard({
   canAlwaysAllow,
   canDecide,
   callerPrincipalId,
+  decision = null,
+  paramsReading = false,
+  onRetryParams,
+  gatekeeperName = null,
+  rootRef,
 }: ActionRequestCardProps) {
   const t = useT();
   const canOpen = useCanOpen();
@@ -90,19 +117,63 @@ export function ActionRequestCard({
   const [pendingAlwaysAllow, setPendingAlwaysAllow] = useState<{
     readonly reason: string | undefined;
   } | null>(null);
+  const [opened, setOpened] = useState(false);
   const status = card.status ?? DECIDABLE_STATUS;
+  const folds = !isDecidable(card.status);
+  const hasError = error !== null && error !== undefined;
+  // The buttons go with the card when it folds: whoever pressed one goes on from the line, and a
+  // decision made elsewhere moves nobody's focus.
+  const decidedHere = useRef(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const paramsRef = useRef<HTMLDivElement>(null);
+  const showCard = !folds || opened || pendingAlwaysAllow !== null || hasError;
+  useEffect(() => {
+    if (showCard || !decidedHere.current) return;
+    decidedHere.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) {
+      toggleRef.current?.focus({ preventScroll: true });
+    }
+  }, [showCard]);
   const outcome = (
     <div className="system-status-line" data-testid="action-outcome" data-status={status}>
       <StatusChip machine="actionRequest" status={status} size="s" className="action-card-status" />
     </div>
   );
 
+  const foldedLine = folds ? (
+    <DecidedLine
+      actionKindTag={card.actionKindTag}
+      scope={resourceScopeLabel(card, undefined) ?? gatekeeperName}
+      status={status}
+      decision={decision}
+      outcome={outcome}
+      open={showCard}
+      onToggle={() => setOpened(!showCard)}
+      toggleRef={toggleRef}
+    />
+  ) : null;
+  const cardClass = folds ? 'action-card action-card-decided' : 'action-card';
+
   if (!card.isHolder) {
+    if (folds && !showCard) {
+      return (
+        <div
+          className={cardClass}
+          data-action-request-id={card.actionRequestId}
+          data-gatekeeper-id={card.gatekeeperId}
+        >
+          {foldedLine}
+        </div>
+      );
+    }
     return (
       <div
-        className="action-card action-card-status-only"
+        className={`${cardClass} action-card-status-only`}
         data-action-request-id={card.actionRequestId}
+        data-gatekeeper-id={card.gatekeeperId}
       >
+        {foldedLine}
         <div className="row-wrap">
           <span className="tag action-card-kind" title={actionKindRaw(card.actionKindTag)}>
             {actionKindTagText(card.actionKindTag)}
@@ -110,7 +181,7 @@ export function ActionRequestCard({
           {card.resourceScope ? <span className="text-3 mono">{card.resourceScope}</span> : null}
         </div>
         <p className="text-2 text-small pre-wrap">{card.description}</p>
-        {outcome}
+        {folds ? null : outcome}
       </div>
     );
   }
@@ -137,7 +208,8 @@ export function ActionRequestCard({
   const offerAlwaysAllow = alwaysAllowPossible && alwaysAllow.offer;
   const alwaysAllowBlock = alwaysAllowPossible ? alwaysAllow.block : null;
   const definitionText = requestDefinitionText(card.publishedDefinition, t);
-  const hasParams = card.params !== undefined && Object.keys(card.params).length > 0;
+  // A person approves what they have read: until the parameters are on the card, only Reject.
+  const paramsMissing = decidable && mayDecide && card.params === undefined;
   // Decision 2026-10-09 "二次确认": the kernel's count, from the card's own content, else from its
   // 400 on an approve (a card written before the count existed carries none). Either way the card
   // then sends the approver to the approvals page instead of approving here.
@@ -179,8 +251,22 @@ export function ActionRequestCard({
       }
       readOnly={!decidable || !mayDecide}
       suspectedSecretValues={suspectedSecretValues}
-      onApprove={(reason) => onApprove(card.actionRequestId, { reason, alwaysAllow: false })}
-      onReject={(reason) => onReject(card.actionRequestId, reason)}
+      approveBlocked={
+        paramsMissing
+          ? t(
+              '看到参数之后才能批准；现在可以拒绝。',
+              'You can approve once the parameters are shown; you can reject now.',
+            )
+          : null
+      }
+      onApprove={(reason) => {
+        decidedHere.current = true;
+        return onApprove(card.actionRequestId, { reason, alwaysAllow: false });
+      }}
+      onReject={(reason) => {
+        decidedHere.current = true;
+        return onReject(card.actionRequestId, reason);
+      }}
       onAlwaysAllow={offerAlwaysAllow ? (reason) => setPendingAlwaysAllow({ reason }) : undefined}
       testId="action-request-card"
     >
@@ -239,12 +325,44 @@ export function ActionRequestCard({
           <span className="tag">{actorRuntimeLabel(card.actorRuntime, t)}</span>
         </div>
       ) : null}
-      {hasParams && card.params ? (
-        <div className="stack-s">
+      {card.params !== undefined || paramsMissing ? (
+        <div className="stack-s" ref={paramsRef} tabIndex={-1} data-testid="action-card-params">
           <span className="section-title">{t('参数', 'Parameters')}</span>
-          <pre className="code-block params-block">
-            {prettyJsonVisible(redactSensitive(card.params))}
-          </pre>
+          {card.params === undefined ? (
+            paramsReading ? (
+              <p className="text-small text-2 m-0">
+                {t('正在读取这次请求的参数…', 'Reading this request’s parameters…')}
+              </p>
+            ) : (
+              <Notice tone="warn" testId="action-card-params-failed">
+                <div className="row-wrap">
+                  <span className="grow">
+                    {t(
+                      '没有读到这次请求的参数。可以重试，或到审批页看。',
+                      'This request’s parameters could not be read. Try again, or see them on the approvals page.',
+                    )}
+                  </span>
+                  {onRetryParams ? (
+                    <Button
+                      size="s"
+                      onClick={() => {
+                        // The button goes while the read runs; what replaces it takes the focus.
+                        paramsRef.current?.focus({ preventScroll: true });
+                        onRetryParams();
+                      }}
+                      data-testid="action-card-params-retry"
+                    >
+                      {t('重试', 'Retry')}
+                    </Button>
+                  ) : null}
+                </div>
+              </Notice>
+            )
+          ) : Object.keys(card.params).length > 0 ? (
+            <ApprovalParams params={card.params} />
+          ) : (
+            <p className="text-small text-2 m-0">{t('没有参数。', 'No parameters.')}</p>
+          )}
         </div>
       ) : null}
       {card.simulated !== undefined ? (
@@ -253,6 +371,41 @@ export function ActionRequestCard({
           <pre className="code-block action-card-simulated">
             {prettyJsonVisible(card.simulated)}
           </pre>
+        </div>
+      ) : null}
+      {decision !== null ? (
+        <div className="stack-s" data-testid="action-card-decision">
+          <span className="section-title">{t('决定', 'Decision')}</span>
+          <KeyValue
+            items={[
+              {
+                key: 'by',
+                label: t('决定人', 'Decided by'),
+                value: (
+                  <RefChip kind="principal" id={decision.decidedBy} name={decision.name} size="s" />
+                ),
+              },
+              ...(decision.decidedAt
+                ? [
+                    {
+                      key: 'at',
+                      label: t('时间', 'Time'),
+                      value: formatDateTime(decision.decidedAt),
+                    },
+                  ]
+                : []),
+              {
+                key: 'reason',
+                label: t('理由', 'Reason'),
+                value: decision.reason ? (
+                  <span className="pre-wrap">{visibleLines(decision.reason)}</span>
+                ) : (
+                  <span className="text-3">{t('（无）', '(none)')}</span>
+                ),
+              },
+            ]}
+          />
+          <RedactedNote value={decision.reason} testId="action-card-decision-redacted" />
         </div>
       ) : null}
       {blocking ? (
@@ -265,9 +418,12 @@ export function ActionRequestCard({
 
   return (
     <div
-      className={`action-card${blocking ? ' action-card-blocking' : ''}`}
+      ref={rootRef}
+      className={`${cardClass}${blocking ? ' action-card-blocking' : ''}`}
       data-action-request-id={card.actionRequestId}
+      data-gatekeeper-id={card.gatekeeperId}
     >
+      {foldedLine}
       {/* R-20 / D-15: "总是允许" writes a rule that outlives this request and covers every
           requester of this gate's action kind — it always goes through a confirm that says so. */}
       <Confirm
@@ -276,7 +432,7 @@ export function ActionRequestCard({
         onOpenChange={(open) => {
           if (!open) setPendingAlwaysAllow(null);
         }}
-        anchor={approvalCard}
+        anchor={showCard ? approvalCard : null}
         title={t(
           `批准并总是允许 ${actionKindTagText(card.actionKindTag)}`,
           `Approve and always allow ${actionKindTagText(card.actionKindTag)}`,
@@ -293,6 +449,7 @@ export function ActionRequestCard({
         confirmLabel={t('批准并总是允许', 'Approve and always allow')}
         danger
         onConfirm={async () => {
+          decidedHere.current = true;
           await onApprove(card.actionRequestId, {
             reason: pendingAlwaysAllow?.reason,
             alwaysAllow: true,
@@ -301,10 +458,8 @@ export function ActionRequestCard({
         testId="action-card-always-allow-confirm"
       />
       {/* The credential 400 is answered by the card's own pointer to the approvals page. */}
-      {error !== null && error !== undefined && credentialReviewCount(error) === null ? (
-        <ErrorBanner error={error} />
-      ) : null}
-      {outcome}
+      {hasError && credentialReviewCount(error) === null ? <ErrorBanner error={error} /> : null}
+      {folds ? null : outcome}
     </div>
   );
 }

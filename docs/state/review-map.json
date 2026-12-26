@@ -98,7 +98,7 @@
         "packages/web/src/lib/gate-host*",
         "packages/web/src/components/CompleteConnectionForm*",
         "packages/web/src/components/systems/GateAddressChangeSheet*",
-        "packages/web/src/components/systems/SystemAccessCard*",
+        "packages/web/src/components/systems/SystemAccess*",
         "packages/web/src/components/account/**",
         "packages/web/src/components/AccountPage*",
         "packages/web/src/components/settings/SettingsAccountPage*",

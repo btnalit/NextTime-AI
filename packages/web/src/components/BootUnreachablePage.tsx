@@ -26,7 +26,7 @@ export function BootUnreachablePage({
   const t = useT();
   const described = describeError(error);
   return (
-    <div className="login-screen">
+    <main className="login-screen">
       {/* The sign-in pages' card (`ui/Card`'s own markup — a new page imports no legacy `ui`). */}
       <section className="card login-card">
         <div className="card-body stack" role="alert" data-testid="boot-unreachable">
@@ -73,7 +73,7 @@ export function BootUnreachablePage({
           </div>
         </div>
       </section>
-    </div>
+    </main>
   );
 }
 
@@ -85,10 +85,10 @@ export function BootUnreachablePage({
 export function BootConnecting() {
   const t = useT();
   return (
-    <div className="login-screen">
+    <main className="login-screen">
       <output className="text-3" data-testid="boot-connecting">
         {t('正在连接平台…', 'Connecting to the platform…')}
       </output>
-    </div>
+    </main>
   );
 }

@@ -18,7 +18,7 @@
 | --- | --- | --- | --- |
 | 登录 | `/`、`#/login` | 密码登录，或用 API key 登录 | `POST /api/auth/login`、`GET /api/auth/me` |
 | 强制改密 | 无独立地址 | 临时密码首次登录后必须改密 | `POST /api/auth/password` |
-| 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页，可去设置 · 账户或登出 | 无 |
+| 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页：复制登录名交给加人的人，可去设置 · 账户或登出 | 无 |
 | 平台连不上 | 无独立地址 | 启动时读不到内核的提示与重试 | `GET /api/auth/me` |
 
 ### 1.2 工作、审批、设置（原「使用」组 7 项：审批中心在「审批」，我的智能体与我的账户第 2 批移进「设置」外壳，其余在「工作」；今天是第 1 批新加的）
@@ -28,8 +28,8 @@
 | 今天 | `#/work/today`（默认落点；审计员落在审计页） | 问一句就开新对话；等你决定（和铃铛同一份，D10）；我的目标的状态条与最多 3 个没结束的目标；我的智能体（能用几个系统、哪些用不了、去哪里解决，完整的只在这一页）；最近的对话 | 全员；我的目标只给能确认目标的角色，等你决定只数这个角色能处理的，审计员没有我的智能体 | `get_workspace`、`execution_readiness`、`list_goals`、`list_gatekeepers` 与 `list_principals`（只在有动作等你决定时读，取名字）、`list_chats`、`new_chat`、`send_chat_message` |
 | 对话 | `#/work/chats`、`#/work/chats/<id>` | 三栏：对话列表（按今天、昨天、更早分组）加会话。会话里有内联审批卡、目标卡、工具调用；附件和模型选择在输入区里；没有消息时给三个能点的开头；智能体一个系统都用不了、或还没有 Worker 时，输入框上面有一行，链到今天 | 全员 | WebSocket：`subscribe_chat`、`send_chat_message`、`new_chat`、`get_chat_history`；HTTP：`list_chats`、`rename_chat`、`archive_chat`、`stop_agent`、`execution_readiness`、`approve`、`reject` |
 | 审批中心 | `#/work/approvals`、`#/work/approvals/<id>` | 动作审批队列，列表加详情；历史；「总是允许」 | 审批人 | `list_pending`、`get_action`、`approve`、`reject`、`list_action_requests`、`set_auto_approved_action_kind` |
-| 目标 | `#/work/goals`、`#/work/goals/<id>` | 目标列表；单个目标的计划、步骤（输出里的长文本可以阅读、复制、下载）、验收、预算、修订；确认、暂停、恢复、取消、修订计划 | 全员（成员只看自己的，所有者看全工作区） | `list_goals`、`get_goal`、`get_goal_revision`、`list_goal_unresolved_actions`、`confirm_goal`、`reject_goal`、`pause_goal`、`resume_goal`、`cancel_goal`、`end_goal`、`release_goal_hold`、`revise_goal`、`decide_plan_revision`、`approve_step_trial`、`confirm_goal_acceptance`、`reconcile_goal_action` |
-| 任务与定时 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |
+| 目标 | `#/work/goals`、`#/work/goals/<id>` | 目标列表（我的 / 全工作区、按状态和请求人筛选，筛选写在地址里；进度、预算用量、来源）；单个目标的计划、步骤（输出里的长文本可以阅读、复制、下载）、验收、预算、修订；确认、暂停、恢复、取消、修订计划 | 全员（成员只看自己的，所有者看全工作区） | `list_goals`、`get_goal`、`get_goal_revision`、`list_goal_unresolved_actions`、`confirm_goal`、`reject_goal`、`pause_goal`、`resume_goal`、`cancel_goal`、`end_goal`、`release_goal_hold`、`revise_goal`、`decide_plan_revision`、`approve_step_trial`、`confirm_goal_acceptance`、`reconcile_goal_action` |
+| 任务与定时 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情：结果按输出约定显示，评审任务按准则列分数与理由并链到目标的验收；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |
 | 任务与定时 · 定时任务（标签） | `#/work/triggers`、`#/work/triggers/new`、`#/work/triggers/<id>`、`#/work/triggers/<id>/edit` | 定时任务列表（按状态、创建人筛选）；单个定时任务的概览、运行记录、版本；立即运行、暂停（所有者暂停别人的即锁定）、恢复、解除锁定、删除；新建与修改表单（选已发布的流程与参数、时间表与接下来几次的运行时间、每次的预算、只读、连续失败上限） | 审计员以外；成员与构建者只看自己的，运维与所有者看全工作区；建一个要构建者或所有者 | `list_triggers`、`get_trigger`、`list_trigger_runs`、`preview_trigger_schedule`、`create_trigger`、`update_trigger`、`run_trigger_now`、`pause_trigger`、`resume_trigger`、`release_trigger_hold`、`delete_trigger`、`list_procedures` |
 | 通知（不在导航里：铃铛「通知」底部的「查看全部通知」） | `#/work/notifications` | 自己在这个工作区的全部通知，新的在前；按对象筛选（任务、目标、动作请求、定时任务、工作区）、只看未读、加载更多；打开一条或点「标为已读」即标为已读，「全部标为已读」与铃铛同一个 | 全员，只看自己的 | `list_notifications`、`mark_notifications_read`、`get_trigger`（定时任务名） |
 | 图谱 | `#/work/graph`（查询参数 `objectId`、`q`、`type`、`at`、`types`） | 对象搜索与浏览、时间回溯、溯源抽屉、事实核实与冲突裁决、本体类型与版本发布；页头「在 Explorer 中打开」（第三方只读图谱界面，新标签页，只在构建了该包时出现） | 全员读；发布本体版本要构建者 | `list_types`、`search`、`state_at`、`get_object`、`explain`、`graph_overview`、`graph_freshness`、`list_facts`、`verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`list_conflicts`、`resolve_conflict`、`list_ontology_versions`、`publish_ontology_version` |
@@ -44,7 +44,7 @@
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
 | 成员 | `#/govern/members` | 成员列表；按登录名加人、建服务凭证、改角色、轮换 API key、停用；服务账号的会话凭证；所有者从一个人的抽屉进入「<名字> 的智能体」（`#/govern/members/<id>/agent`，和我的智能体同一个表单） | 读：运维及以上；写：所有者 | `list_principals`、`add_member`、`create_principal`、`set_principal_role`、`rotate_api_key`、`disable_principal`、`issue_service_handle`、`list_handles`、`revoke_handle`、`lookup_users` |
-| 系统与授权 | `#/govern/systems`、`#/govern/systems/<门 id>`，参数 `tab`（`available`、`requests`）、`complete`、`credential`；旧地址 `#/govern/access` 同页 | 三个标签（第 5 批）：已接入——每个已接入系统一张卡：健康、Operation、谁能用，自接门的密钥轮换与换地址；可启用——待启用的平台实例、录入我的凭证；连接申请。页头「接入一个系统」向导 | 页面全员可开；授权、接入、看连接申请队列：所有者；提申请、录入自己的凭证：成员及以上 | `execution_readiness`、`list_gatekeepers`、`get_gatekeeper`、`list_grants`、`grant_capability`、`revoke_capability`、`list_connection_requests`、`request_connection`、`cancel_connection_request`、`create_connection`、`list_available_gate_instances`、`enable_gate_instance`、`request_gate_instance_enable`、`mint_connection_secret`、`rotate_connection_secret`、`issue_gate_credential_token`、`propose_gate_address_change` |
+| 系统与授权 | `#/govern/systems`、`#/govern/systems/<门 id>`，参数 `tab`（`available`、`requests`）、`complete`、`credential`，打开的系统用 `view`（`actions`、`secret`、`address`，`access` 或不带就是授权）；旧地址 `#/govern/access` 同页 | 三个标签（第 5 批）：已接入——左边系统列表，右边打开的系统，分动作、授权（按成员、按动作）两个标签，自接的门多连接密钥、地址两个标签；可启用——待启用的平台实例、录入我的凭证；连接申请。页头「接入一个系统」向导 | 页面全员可开；授权、接入、看连接申请队列：所有者；提申请、录入自己的凭证：成员及以上 | `execution_readiness`、`list_gatekeepers`、`get_gatekeeper`、`list_grants`、`grant_capability`、`revoke_capability`、`list_connection_requests`、`request_connection`、`cancel_connection_request`、`create_connection`、`list_available_gate_instances`、`enable_gate_instance`、`request_gate_instance_enable`、`mint_connection_secret`、`rotate_connection_secret`、`issue_gate_credential_token`、`propose_gate_address_change` |
 | 能力目录 | `#/govern/catalog/<标签>[/<条目>]` | 4 个标签，四类定义：Operation、Worker、Skill、流程，见 1.5 | 读：全员；提议与发布：构建者及以上 | 见 1.5 |
 | 能力包 | `#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]`（第 4b 批之前是能力目录的两个标签，地址不变） | 2 个标签：可安装、安装历史，见 1.5 | 读：全员；安装、升级、撤销：所有者 | 见 1.5 |
 | 评测 | `#/govern/evaluation/<suites\|drafts>[/<id>]` | 用例集与用例、试跑、月度评测预算、草稿评测、评测封存暂停的解除 | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
@@ -92,7 +92,7 @@
 | --- | --- | --- |
 | `components/CatalogPage.tsx` | 153 | 页头、标签条与各标签的切换；四种定义各在 `catalog/` 下一个文件（`OperationsTab` 1217、`SkillsTab` 824、`ProceduresTab` 794、`WorkersTab` 1524 行），几个标签共用的部分在 `catalog/CatalogTabParts.tsx`（652 行，第 4a 批）；四条发布路径的发布确认在 `catalog/PublishConfirm.tsx`（C-001） |
 | `components/platform/PlatformIntegrationsPage.tsx` | 1463 | 4 个标签的界面都在这里 |
-| `components/systems/SystemsPage.tsx` | 1295 | 系统卡片、连接申请、待启用实例、向导入口挤在一页 |
+| `components/systems/SystemsPage.tsx` | 1585 | 系统列表加详情的状态、连接申请、待启用实例、向导入口挤在一页 |
 | `components/platform/PlatformRuntimePage.tsx` | 998 |  |
 | `components/platform/PlatformOverviewPage.tsx` | 966 |  |
 | `components/platform/PlatformModelsPage.tsx` | 945 |  |
@@ -118,7 +118,7 @@
 
 | 流程 | 覆盖 | 由谁覆盖 | 缺口 |
 | --- | --- | --- | --- |
-| 登录 | 有 | `login.spec.ts`：首次登录强制改密、密码登录与登出、临时密码、5 次错误锁定；`explorer.spec.ts`：Cookie 与登出；API key 登录是多数 spec 的前置步骤 | API key 认领成密码账户、绑定 API key、「还没有工作区」页没有用例 |
+| 登录 | 有 | `login.spec.ts`：首次登录强制改密、密码登录与登出、临时密码、「还没有工作区」页复制登录名并在加入后刷新进入、5 次错误锁定且页面不区分锁定与账户不存在；`explorer.spec.ts`：Cookie 与登出；API key 登录是多数 spec 的前置步骤 | API key 认领成密码账户、绑定 API key 没有用例 |
 | 审批 | 有 | `approvals.spec.ts`（队列批准后对话卡片同步、按授权分队列、总是允许、在队列里带理由拒绝）、`approval-failure-reason.spec.ts`、旅程 ③（桌面与 768）、门禁里的待审批详情状态 | 对话里的内联卡片只覆盖批准 |
 | 目标与步骤 | 读与主路径有 | `goals.spec.ts`、`goal-detail.spec.ts`（11 条，1440 与 390）、`chat-goal.spec.ts`、旅程 ⑪（确认、锁定与解除、修订计划，真实内核）、旅程 ⑯ | `goal-detail` 与 `chat-goal` 的读是浏览器内替身数据；`cancel_goal`、`end_goal`、`resume_goal`、`reject_goal`、`confirm_goal_acceptance`、`decide_plan_revision`、`approve_step_trial`、`reconcile_goal_action` 未走到 |
 | 管理员智能体提案 | 有 | 旅程 ⑨（试验工作区、目标、平台部分与工作区部分分别应用）、⑩（提议装能力包并撤销）、⑭（能力包的一生） | `reject_admin_proposal_segment`、`reject_platform_segment`、`withdraw_admin_proposal`、`roll_back_platform_change_segment`、`stop_admin_agent` 未走到 |

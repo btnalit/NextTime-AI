@@ -75,6 +75,8 @@ export type IconName =
   | 'sun'
   | 'nodes'
   | 'document'
+  // Batch 11a: where a request came from and what became of it.
+  | 'history'
   // Batch 13b: what can be done with a message.
   | 'quote'
   | 'thumb-up'
@@ -139,6 +141,7 @@ const PATHS: Readonly<Record<IconName, string>> = {
   'thumb-down':
     'M17 14V2M9 18.1l1-4.1H4.2a2 2 0 0 1-1.9-2.6l2.3-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.8a2 2 0 0 0-1.8 1.1L12 22a3.1 3.1 0 0 1-3-3.9z',
   document: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7',
+  history: 'M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4l3 2',
   keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10',
   external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   // Batch 6 (D8): a window with its left panel — the sidebar collapse toggle.

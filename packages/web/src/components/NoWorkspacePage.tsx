@@ -1,5 +1,7 @@
+import { useRef, useState } from 'react';
 import type { WireUser } from '../lib/auth-api.js';
 import { useT } from '../lib/i18n.js';
+import { useCopy } from './kit/copy-text-button.js';
 import { Button } from './ui/Button.js';
 import { Card } from './ui/Card.js';
 
@@ -15,12 +17,27 @@ export interface NoWorkspacePageProps {
  * created via `/api/platform/setup`, who by design starts with no business-workspace access; a
  * regular user can also land here if every membership was removed). No shell, no capability
  * calls — there is no workspace to scope them to.
+ *
+ * What gets a person out of here is somebody adding them by their login, so the login is on the
+ * page to copy (design round 4, page 8 §03). Only the login: the page holds no password.
  */
 export function NoWorkspacePage({ user, onOpenAccount, onLogout }: NoWorkspacePageProps) {
   const t = useT();
+  const { outcome, copy } = useCopy();
+  // A console on plain http has no clipboard to write to: the login is selected instead, and the
+  // line saying so stays, since following it takes longer than the button's own word is up.
+  const loginText = useRef<HTMLElement>(null);
+  const [selectedInstead, setSelectedInstead] = useState(false);
+  async function copyLogin(): Promise<void> {
+    const refused = (await copy(user.login)) === 'refused';
+    setSelectedInstead(refused);
+    if (refused && loginText.current) {
+      document.getSelection()?.selectAllChildren(loginText.current);
+    }
+  }
   return (
-    <div className="login-screen">
-      <Card className="login-card">
+    <main className="login-screen">
+      <Card className="login-card" padded={false}>
         <div className="stack">
           <div className="login-brand">
             <div className="sidebar-mark" aria-hidden>
@@ -29,21 +46,41 @@ export function NoWorkspacePage({ user, onOpenAccount, onLogout }: NoWorkspacePa
             <div>
               <h1 className="login-title">{t('你还不属于任何工作区', 'No workspace yet')}</h1>
               <p className="login-subtitle">
-                {t('尚未加入任何工作区', 'You are not a member of any workspace yet')}
+                {t(`已登录为 ${user.displayName}`, `Signed in as ${user.displayName}`)}
               </p>
             </div>
           </div>
 
-          <p>
-            {t('已登录为', 'Signed in as')}
-            <strong>{user.displayName}</strong> (<code>{user.login}</code>).
-          </p>
-          <p>
+          <p className="login-text">
             {t(
-              '工作区所有者或平台管理员需要先把你加入某个工作区，你才能使用控制台。',
-              'A workspace owner or platform administrator must add you to a workspace before you can use the console.',
+              '把你的登录名发给工作区所有者或平台管理员，请对方把你加进去。加好后刷新这一页，就能开始使用。',
+              'Send your login to a workspace owner or a platform administrator and ask to be added. Once you are, reload this page to start.',
             )}
           </p>
+
+          <div className="login-identity">
+            <span className="text-3">{t('登录名', 'Login')}</span>
+            <code ref={loginText} data-testid="no-workspace-login">
+              {user.login}
+            </code>
+          </div>
+          <Button
+            icon={outcome === 'copied' ? 'check' : 'copy'}
+            onClick={() => void copyLogin()}
+            data-testid="copy-login"
+          >
+            {outcome === 'copied' ? t('已复制', 'Copied') : t('复制我的登录名', 'Copy my login')}
+          </Button>
+          <output className={selectedInstead ? 'field-hint' : 'visually-hidden'}>
+            {selectedInstead
+              ? t(
+                  '浏览器不允许自动复制。登录名已经选中，按 Ctrl+C（Mac 上是 ⌘C）或长按复制。',
+                  'The browser refused to copy. The login is selected: press Ctrl+C (⌘C on a Mac), or press and hold, to copy it.',
+                )
+              : outcome === 'copied'
+                ? t('已复制登录名', 'Login copied')
+                : ''}
+          </output>
 
           <div className="row" style={{ justifyContent: 'flex-end' }}>
             <Button variant="ghost" onClick={onOpenAccount}>
@@ -55,6 +92,6 @@ export function NoWorkspacePage({ user, onOpenAccount, onLogout }: NoWorkspacePa
           </div>
         </div>
       </Card>
-    </div>
+    </main>
   );
 }

@@ -1,5 +1,6 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
 import { navLink, signOut } from '../lib/nav.js';
+import { openSystem } from '../lib/systems.js';
 import { expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -253,21 +254,18 @@ test.describe('Journey ②: 接入一个新系统', () => {
     await goToByLabel(page, '系统与授权');
     const gateCard = page.getByTestId('gatekeeper-card').filter({ hasText: GATE_DISPLAY_NAME });
     await expect(gateCard).toHaveCount(1, { timeout: 15_000 });
-    await gateCard.getByTestId('system-access-summary').click();
-    const accessDrawer = page.getByTestId('system-access-drawer');
-    const alignButton = accessDrawer.getByTestId('system-governance-refresh');
+    const system = await openSystem(page, GATE_DISPLAY_NAME, '动作');
+    const alignButton = system.getByTestId('system-governance-refresh');
     await expect(alignButton).toBeVisible({ timeout: 15_000 });
     await alignButton.click();
 
     // Never 「已一致」 while the gate refuses the call: it says the platform admin adopts first.
-    const awaitingAdoption = accessDrawer.getByTestId(
-      'system-governance-refresh-awaiting-adoption',
-    );
+    const awaitingAdoption = system.getByTestId('system-governance-refresh-awaiting-adoption');
     await expect(awaitingAdoption).toBeVisible({ timeout: 15_000 });
     await expect(awaitingAdoption).toContainText('平台管理员还没采用');
     await expect(awaitingAdoption).toContainText(EXECUTE_OP);
     await expect(awaitingAdoption).toContainText('请平台管理员在「集成」里采用门的新清单');
-    await expect(accessDrawer.getByTestId('system-governance-refresh-aligned')).toHaveCount(0);
+    await expect(system.getByTestId('system-governance-refresh-aligned')).toHaveCount(0);
     await expect(page.getByTestId('system-governance-refresh-confirm')).toHaveCount(0);
     await page.screenshot({ path: 'test-results/review/k-awaiting-adoption.png' });
 
@@ -277,7 +275,7 @@ test.describe('Journey ②: 接入一个新系统', () => {
 
     const alignConfirm = page.getByTestId('system-governance-refresh-confirm');
     await expect(alignConfirm).toBeVisible({ timeout: 15_000 });
-    await expect(accessDrawer.getByTestId('system-governance-refresh-aligned')).toHaveCount(0);
+    await expect(system.getByTestId('system-governance-refresh-aligned')).toHaveCount(0);
     const redefined = alignConfirm.getByTestId('system-governance-refresh-redefined');
     await expect(redefined).toContainText(EXECUTE_OP);
     await expect(redefined).toContainText('门会拒绝对它们的调用');
@@ -289,7 +287,7 @@ test.describe('Journey ②: 接入一个新系统', () => {
     await expect(alignConfirm.getByTestId('confirm-button')).toBeInViewport({ ratio: 1 });
 
     await alignConfirm.getByTestId('confirm-button').click();
-    const alignResult = accessDrawer.getByTestId('system-governance-refresh-result');
+    const alignResult = system.getByTestId('system-governance-refresh-result');
     await expect(alignResult).toBeVisible({ timeout: 15_000 });
     expect(refreshParams?.operationNames).toEqual([EXECUTE_OP]);
     await expect(alignResult.getByTestId('system-governance-refresh-drafts')).toContainText(
@@ -311,12 +309,8 @@ test.describe('Journey ②: 接入一个新系统', () => {
     // Now it is capped to the space it has and scrolls itself.
     tallConfirm = true;
     await goToByLabel(page, '系统与授权');
-    await page
-      .getByTestId('gatekeeper-card')
-      .filter({ hasText: GATE_DISPLAY_NAME })
-      .getByTestId('system-access-summary')
-      .click();
-    await page.getByTestId('system-access-drawer').getByTestId('system-governance-refresh').click();
+    const reopened = await openSystem(page, GATE_DISPLAY_NAME, '动作');
+    await reopened.getByRole('button', { name: '与门公告对齐', exact: true }).click();
     const tall = page.getByTestId('system-governance-refresh-confirm');
     await expect(tall).toBeVisible({ timeout: 15_000 });
     const viewport = page.viewportSize();

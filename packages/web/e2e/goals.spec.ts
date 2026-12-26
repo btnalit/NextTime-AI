@@ -34,7 +34,7 @@ test.describe('CI smoke: goals pages', () => {
       timeout: 15_000,
     });
     await expect(page.getByRole('heading', { name: '目标', exact: true })).toBeVisible();
-    await expect(page.getByRole('tab', { name: /未结束/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /取消或失败/ })).toBeVisible();
   });
 
   test('goals: a deep link to an unknown goal reads as not found, with a way back', async ({

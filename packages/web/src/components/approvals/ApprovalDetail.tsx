@@ -1,7 +1,7 @@
 import { visibleLines } from '@nexttime/shared';
 import { useId, useRef, useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
-import { useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
+import { useFocusWhenKeyLost, useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
 import { isDecidable } from '../../lib/action-card.js';
 import {
   alwaysAllowOffer,
@@ -9,43 +9,55 @@ import {
   alwaysAllowUnpublishedText,
   requestDefinitionText,
 } from '../../lib/always-allow.js';
+import { decisionHolds } from '../../lib/approval-lists.js';
 import { auditHref } from '../../lib/audit.js';
 import { credentialReviewCount, credentialReviewPaths } from '../../lib/credential-review.js';
 import { DECISION_REASON_MAX_LENGTH, decisionReasonCountText } from '../../lib/decision-reason.js';
+import { waitedText } from '../../lib/decisions.js';
 import {
   actionKindLabel,
   actionKindRaw,
   actionKindTagText,
   formatDateTime,
   formatRelative,
-  prettyJsonVisible,
-  redactSensitive,
+  shortId,
 } from '../../lib/format.js';
 import type { ActionRequestRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { infoTip } from '../../lib/info-tips.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../../lib/labels.js';
 import { approvalNudgeText, approvalPageUrl } from '../../lib/nudge.js';
-import { actionTargetHoldsText, actionTargetOrSystemText } from '../../lib/queue-scope.js';
+import {
+  actionTargetHoldsText,
+  actionTargetOrSystemText,
+  actionTargetText,
+} from '../../lib/queue-scope.js';
 import { labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
+import { useCopy } from '../kit/copy-text-button.js';
 import { CredentialReview } from '../kit/credential-review.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Field, describedBy } from '../kit/field.js';
+import { Icon } from '../kit/icon.js';
 import { InfoTip, WithInfoTip } from '../kit/info-tip.js';
 import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
 import { Notice } from '../kit/notice.js';
 import { RedactedNote } from '../kit/redacted-note.js';
 import { RefChip } from '../kit/ref-chip.js';
+import { RowMenu } from '../kit/row-menu.js';
+import { SameNameId } from '../kit/same-name-id.js';
 import { StatusChip } from '../kit/status-chip.js';
+import { StillNeeded } from '../kit/still-needed.js';
 import { Textarea } from '../kit/textarea.js';
-import { ActionFailureNotice, FailureReasonWhere } from './ActionFailure.js';
+import { ActionFailureNotice, FailureReasonText, FailureReasonWhere } from './ActionFailure.js';
 import { ActionWaitingNotice } from './ActionWaiting.js';
+import { ApprovalParams } from './ApprovalParams.js';
 import { NudgeButton } from './NudgeButton.js';
 import { RequestOrigin } from './RequestOrigin.js';
 import { RequesterAccountNotice } from './RequesterAccountNotice.js';
 import { nameOf, resourceScopeLabel } from './useDirectoryNames.js';
+import type { OperationDescription } from './useOperationDescription.js';
 
 export interface ApprovalDecisionInput {
   readonly actionRequestId: string;
@@ -61,6 +73,11 @@ export interface ApprovalDetailProps {
   readonly row: ActionRequestRow;
   readonly principalNames?: ReadonlyMap<string, string>;
   readonly gatekeeperNames?: ReadonlyMap<string, string>;
+  /** Ids whose name another gate or member also has: the system's name then carries its short id. */
+  readonly sameNames?: ReadonlySet<string>;
+  /** What the published definition this request was made under says the action does
+   *  (`useOperationDescription`). */
+  readonly operation?: OperationDescription | null;
   /** `false` hides "总是允许" — `set_auto_approved_action_kind` is operator+, and the session has
    *  already been told 403 for it (hooks/usePermissions). */
   readonly canAlwaysAllow: boolean;
@@ -98,12 +115,14 @@ export type PendingConfirm =
 
 /**
  * components/approvals/ApprovalDetail (console redesign P3-4 V6 "审批中心"; S6-A B2 / C25, S8
- * W1-A7 — docs/console-completion-plan.md §5.8 "确认态"; audit S13): one ActionRequest's detail,
- * on `components/kit/*` only — the shared `ui/ApprovalCard` (still used by the chat thread's
- * inline card) is gone from this file; this rewrite owns its own header, `kit/key-value` "动作"
- * section, "决定" read-only section and decision footer instead of delegating to that card's body
- * slots. Rendered as the wide layout's detail pane content and, unchanged, as the narrow layout's
+ * W1-A7 — docs/console-completion-plan.md §5.8 "确认态"; audit S13): one ActionRequest's detail.
+ * Rendered as the wide layout's detail pane content and, unchanged, as the narrow layout's
  * `kit/sheet` content (`ApprovalQueuePage` decides which).
+ *
+ * Batch 11a (docs/console/modules-design-2026-12-24.md 11.6), from top to bottom: how far it
+ * reaches and how long it waits; what waits on it, or how it ended; 「会发生什么」, from the request
+ * and its published definition only, never the agent's own words; 「谁在请求」; the technical
+ * details, folded; and the decision, pinned to the bottom of the panel.
  *
  * Decision semantics are unchanged from the pre-redesign card (§5.9 principle 4): low/medium
  * Approve calls `onApprove` directly; a high-blast-radius Approve and every Reject set `pending`
@@ -117,6 +136,8 @@ export function ApprovalDetail({
   row,
   principalNames,
   gatekeeperNames,
+  sameNames = NONE,
+  operation = null,
   canAlwaysAllow,
   callerPrincipalId,
   callerIsOwner = false,
@@ -136,10 +157,17 @@ export function ApprovalDetail({
   const [alwaysAllow, setAlwaysAllow] = useState(false);
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   const [credentialsReviewed, setCredentialsReviewed] = useState(false);
+  const { outcome: copyOutcome, copy } = useCopy();
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   const reasonId = useId();
 
   const decidable = isDecidable(row.status);
+  // Deciding takes the buttons away: focus goes to what was decided, once a confirm has closed —
+  // and, when the kernel refuses and the request waits again, to the banner that says why.
+  const decisionRef = useRef<HTMLHeadingElement>(null);
+  useFocusWhenKeyLost(pending !== null ? null : decidable ? 'waiting' : 'over', (before) =>
+    before === 'waiting' ? decisionRef.current : submitErrorRef.current,
+  );
   const blocking = row.awaitDecision && decidable;
   // Dead-end sweep of #592: the kernel refuses both decisions from the requester themselves when
   // the policy says requesters may not approve (`requesterCanApprove === false`; a high blast
@@ -246,12 +274,182 @@ export function ApprovalDetail({
   // row is the request's approval scope (what auto-approval and always-allow match on), labelled so
   // — 「目标」 is the instance the queue scope row below names.
   const scopeLabel = resourceScopeLabel(row, gatekeeperNames);
-  const actionItems: KeyValueItem[] = [
+  const systemName = nameOf(gatekeeperNames, row.gatekeeperId);
+  const system = (
+    <span>
+      {systemName ?? shortId(row.gatekeeperId)}
+      <SameNameId id={row.gatekeeperId} same={sameNames} />
+    </span>
+  );
+  const requester = row.onBehalfOf !== undefined ? nameOf(principalNames, row.onBehalfOf) : null;
+  // What the sentence names as acted on: the instance the request recorded, else its approval
+  // scope — or nothing, when it names neither.
+  const object = row.target ? actionTargetText(row.target, t) : scopeLabel;
+  // Legacy 216 ①: the definition the request was made under, for every approver — unless the
+  // sentence on why always-allow is not offered already says it (a stale or unpublished one).
+  // One that is not the definition published now is part of what is being approved, so it stands
+  // with the action; the ordinary case is a technical detail.
+  const blockSaid = decidable && !ownRequestLocked ? alwaysAllowBlock : null;
+  const definitionText =
+    blockSaid === 'stale' || blockSaid === 'unpublished'
+      ? null
+      : requestDefinitionText(row.publishedDefinition, t);
+  const definition =
+    definitionText !== null ? (
+      <span data-testid="approval-definition">{definitionText}</span>
+    ) : null;
+  const definitionIsCurrent = row.publishedDefinition?.requestIsCurrent === true;
+
+  const actingTip = infoTip('approvalOnBehalfOf', t);
+  const requestItems: KeyValueItem[] = [
+    {
+      key: 'requester',
+      label: (
+        <WithInfoTip topic={actingTip.topic} tip={actingTip.text}>
+          <span>{t('请求人', 'Requester')}</span>
+        </WithInfoTip>
+      ),
+      value: (
+        <span className="stack-s">
+          <span className="row-wrap">
+            {row.onBehalfOf !== undefined ? (
+              <RefChip
+                kind="principal"
+                id={row.onBehalfOf}
+                name={requester}
+                size="s"
+                testId="approval-on-behalf-of"
+              />
+            ) : null}
+            <span className="text-3">
+              {t('由', 'Proposed by')}{' '}
+              {row.actorRuntime ? (
+                <span className="tag">{actorRuntimeLabel(row.actorRuntime, t)}</span>
+              ) : (
+                t('未知来源', 'an unknown source')
+              )}
+              {t(' 提出', '')}
+            </span>
+          </span>
+          {/* Legacy 1052: the goal step (and scheduled task) behind it, for an approver who cannot
+           *  open the goal or its Task. */}
+          <RequestOrigin
+            {...(row.fromGoalStep ? { fromGoalStep: row.fromGoalStep } : {})}
+            {...(row.fromTrigger ? { fromTrigger: row.fromTrigger } : {})}
+            opensGoal={
+              callerIsOwner ||
+              (callerPrincipalId != null &&
+                row.onBehalfOf !== undefined &&
+                row.onBehalfOf === callerPrincipalId)
+            }
+          />
+        </span>
+      ),
+    },
+    {
+      key: 'identity',
+      label: t('执行身份', 'Runs as'),
+      // Which of the two a gate uses is known only when it answered for a pending request
+      // (`onBehalfOfAccount`); otherwise the row says what holds for both.
+      value:
+        row.onBehalfOfAccount !== undefined ? (
+          <span className="row-wrap" data-testid="approval-identity">
+            <span>
+              {requester !== null
+                ? t(
+                    `${requester}在这个系统上自己的账户`,
+                    `${requester}’s own account on this system`,
+                  )
+                : t('请求人在这个系统上自己的账户', 'The requester’s own account on this system')}
+            </span>
+            {row.onBehalfOfAccount === 'connected' ? (
+              <span className="chip chip-ok chip-s">{t('已连接', 'Connected')}</span>
+            ) : (
+              <span className="chip chip-warn chip-s">{t('未连接', 'Not connected')}</span>
+            )}
+          </span>
+        ) : (
+          <span data-testid="approval-identity">
+            {t(
+              '由门用它那边的凭证执行，智能体拿不到。',
+              'The gate runs it with a credential held on its side; the agent never gets it.',
+            )}
+          </span>
+        ),
+    },
+    ...(row.policyDecision
+      ? [
+          {
+            key: 'policy',
+            label:
+              decidable && !ownRequestLocked
+                ? t('为什么要你批', 'Why it needs you')
+                : t('策略', 'Policy'),
+            value: (
+              <span>
+                {/* Legacy sweep (console batch, 2026-10-16): no raw-value tooltip. */}
+                <span data-testid="approval-policy">
+                  {policyDecisionLabel(row.policyDecision, t)}
+                </span>
+                {row.requesterCanApprove === false
+                  ? t('，请求人不能自己批。', '; the requester may not approve it.')
+                  : null}
+              </span>
+            ),
+          },
+        ]
+      : []),
+    // S11 GO12: while it has not finished, which later requests wait for it: an approver can tell
+    // whether deciding it lets the requests behind it go.
+    ...(row.target !== undefined && UNFINISHED_STATUSES.has(row.status)
+      ? [
+          {
+            key: 'queue',
+            label: t('排队', 'Queue'),
+            value: (
+              <span data-testid="approval-queue-holds">{actionTargetHoldsText(row.target, t)}</span>
+            ),
+          },
+        ]
+      : []),
+    {
+      key: 'requestedAt',
+      label: t('请求于', 'Requested'),
+      value: (
+        <>
+          <time title={formatDateTime(row.requestedAt)}>{formatRelative(row.requestedAt, t)}</time>
+          <span className="text-3">
+            {' · '}
+            <time>{formatDateTime(row.requestedAt)}</time>
+          </span>
+        </>
+      ),
+    },
+  ];
+
+  const technicalItems: KeyValueItem[] = [
+    {
+      key: 'request',
+      label: t('请求编号', 'Request'),
+      // Audit P1-13: this request's own reference, named as such — `name={null}` read as
+      // 「未知 / 已删除」 about the very request on screen.
+      value: (
+        <RefChip kind="actionRequest" id={row.id} name={t('本请求', 'This request')} size="s" />
+      ),
+    },
+    ...(definition !== null && definitionIsCurrent
+      ? [{ key: 'definition', label: t('依据定义', 'Definition'), value: definition }]
+      : []),
     {
       key: 'kind',
       label: t('能力', 'Capability'),
       value: actionKindRaw(row.actionKindTag),
       mono: true,
+    },
+    {
+      key: 'gatekeeper',
+      label: t('门', 'Gatekeeper'),
+      value: <RefChip kind="gatekeeper" id={row.gatekeeperId} name={systemName} size="s" />,
     },
     {
       key: 'target',
@@ -268,115 +466,53 @@ export function ApprovalDetail({
         </span>
       ),
     },
-    // S11 GO12: what the gate's queue orders it against — one instance, or the whole system — and,
-    // while it has not finished, which later requests wait for it: an approver can tell whether
-    // deciding it lets the requests behind it go. Its own row: the resource scope above is a
-    // different thing (what auto-approval and always-allow match on).
+    // S11 GO12: what the gate's queue orders it against — one instance, or the whole system. Its
+    // own row: the approval scope above is a different thing (what auto-approval and always-allow
+    // match on).
     ...(row.target !== undefined
       ? [
           {
             key: 'queueScope',
             label: t('排队范围', 'Queue scope'),
             value: (
-              <span className="stack-s">
-                <span data-testid="approval-queue-target">
-                  {actionTargetOrSystemText(row.target, t)}
-                </span>
-                {UNFINISHED_STATUSES.has(row.status) ? (
-                  <span className="text-12 text-text-2" data-testid="approval-queue-holds">
-                    {actionTargetHoldsText(row.target, t)}
-                  </span>
-                ) : null}
+              <span data-testid="approval-queue-target">
+                {actionTargetOrSystemText(row.target, t)}
               </span>
             ),
           },
         ]
       : []),
-    {
-      key: 'gatekeeper',
-      label: t('门', 'Gatekeeper'),
-      value: (
-        <RefChip
-          kind="gatekeeper"
-          id={row.gatekeeperId}
-          name={nameOf(gatekeeperNames, row.gatekeeperId)}
-          size="s"
-        />
-      ),
-    },
+    ...(row.parentWorkerRunId
+      ? [
+          {
+            key: 'workerRun',
+            label: t('Worker 运行', 'Worker run'),
+            // Legacy 314 sweep: a WorkerRun is no graph Object `resolve_refs` can name.
+            value: (
+              <RefChip
+                kind="object"
+                id={row.parentWorkerRunId}
+                name={t('发起本请求的运行', 'The run that made this request')}
+                size="s"
+              />
+            ),
+          },
+        ]
+      : []),
   ];
-  if (row.onBehalfOf !== undefined) {
-    actionItems.push({
-      key: 'onBehalfOf',
-      label: t('代表', 'On behalf of'),
-      value: (
-        <RefChip
-          kind="principal"
-          id={row.onBehalfOf}
-          name={nameOf(principalNames, row.onBehalfOf)}
-          size="s"
-          testId="approval-on-behalf-of"
-        />
-      ),
-    });
-  }
-  // Legacy 216 ①: the definition the request was made under, for every approver — unless the
-  // sentence beside the always-allow choice already says it (a stale or unpublished definition).
-  const definitionText =
-    alwaysAllowBlock === 'stale' || alwaysAllowBlock === 'unpublished'
-      ? null
-      : requestDefinitionText(row.publishedDefinition, t);
-  if (definitionText !== null) {
-    actionItems.push({
-      key: 'definition',
-      label: t('依据定义', 'Definition'),
-      value: <span data-testid="approval-definition">{definitionText}</span>,
-    });
-  }
-  if (row.policyDecision) {
-    actionItems.push({
-      key: 'policy',
-      label: t('策略', 'Policy'),
-      value: (
-        // Legacy sweep (console batch, 2026-10-16): no raw-value tooltip.
-        <span data-testid="approval-policy">{policyDecisionLabel(row.policyDecision, t)}</span>
-      ),
-    });
-  }
-  actionItems.push({
-    key: 'requestedAt',
-    label: t('请求于', 'Requested'),
-    value: (
-      <>
-        <time title={formatDateTime(row.requestedAt)}>{formatRelative(row.requestedAt, t)}</time>
-        <span className="text-3">
-          {' · '}
-          <time>{formatDateTime(row.requestedAt)}</time>
-        </span>
-      </>
-    ),
-  });
-  if (row.executedAt) {
-    actionItems.push({
-      key: 'executedAt',
-      label: t('执行于', 'Executed'),
-      value: formatDateTime(row.executedAt),
-    });
-  }
-  if (row.failedAt) {
-    actionItems.push({
-      key: 'failedAt',
-      label: <span className="text-danger">{t('失败于', 'Failed')}</span>,
-      value: <span className="text-danger">{formatDateTime(row.failedAt)}</span>,
-    });
-  }
 
   const blastTip = infoTip('approvalBlastRadius', t);
-  const actingTip = infoTip('approvalOnBehalfOf', t);
+  const hasParams = row.params !== undefined && Object.keys(row.params).length > 0;
+  // What the footer says is missing before 「批准」 goes through.
+  const wantsReason = decidable && reasonRequired && reason.trim() === '';
+  const stillNeeded = [
+    ...(approveBlocked ? [t('核对疑似凭据并勾选', 'tick “Credentials reviewed”')] : []),
+    ...(wantsReason ? [t('填写理由', 'a reason')] : []),
+  ];
   return (
-    <div className="stack" data-testid="approval-detail" data-action-request-id={row.id}>
-      <header className="stack-s approval-detail-header">
-        <div className="row-wrap">
+    <div className="approval-detail" data-testid="approval-detail" data-action-request-id={row.id}>
+      <header className="stack-s">
+        <div className="approval-detail-top">
           <StatusChip
             machine="blastRadius"
             status={row.blastRadius}
@@ -386,78 +522,67 @@ export function ApprovalDetail({
           <InfoTip topic={blastTip.topic} className="field-info">
             {blastTip.text}
           </InfoTip>
-          <StatusChip
-            machine="actionRequest"
-            status={row.status}
-            size="s"
-            testId="approval-status"
-          />
-          {/* Audit P1-13: this request's own reference, named as such — `name={null}` read as
-           *  「未知 / 已删除」 about the very request on screen. */}
-          <RefChip kind="actionRequest" id={row.id} name={t('本请求', 'This request')} size="s" />
-        </div>
-        <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-          <h2 className="approval-detail-title" title={actionKindRaw(row.actionKindTag)}>
-            {actionKindLabel(row.actionKindTag)}
-            {scopeLabel ? <span className="mono text-2"> · {scopeLabel}</span> : null}
-          </h2>
-          {canOpen(provenance) !== false ? (
-            <Button variant="secondary" size="s" asChild>
-              <a href={provenance} data-testid="approval-provenance-link">
-                {t('查看溯源', 'View provenance')}
-              </a>
-            </Button>
-          ) : null}
-        </div>
-        <div className="row-wrap text-3">
-          <span>{t('由', 'Proposed by')}</span>
-          {row.actorRuntime ? (
-            <span className="tag">{actorRuntimeLabel(row.actorRuntime, t)}</span>
+          {decidable ? (
+            // A pending request's state is that it waits: how long says it.
+            <time
+              className="text-3 text-small whitespace-nowrap"
+              title={formatDateTime(row.requestedAt)}
+              data-testid="approval-status"
+              data-status={row.status}
+            >
+              {waitedText(row.requestedAt ?? '', t)}
+            </time>
           ) : (
-            <span>{t('未知来源', 'an unknown source')}</span>
+            <StatusChip
+              machine="actionRequest"
+              status={row.status}
+              size="s"
+              testId="approval-status"
+            />
           )}
-          {row.onBehalfOf !== undefined ? (
-            <>
-              <span className="meta-sep" />
-              <WithInfoTip topic={actingTip.topic} tip={actingTip.text}>
-                <span>{t('代表', 'on behalf of')}</span>
-              </WithInfoTip>
-              <RefChip
-                kind="principal"
-                id={row.onBehalfOf}
-                name={nameOf(principalNames, row.onBehalfOf)}
-                size="s"
-              />
-            </>
-          ) : null}
-          <span className="meta-sep" />
-          <time title={formatDateTime(row.requestedAt)}>{formatRelative(row.requestedAt, t)}</time>
-          {row.parentWorkerRunId ? (
-            <>
-              <span className="meta-sep" />
-              <span>{t('Worker 运行', 'Worker run')}</span>
-              {/* Legacy 314 sweep: a WorkerRun is no graph Object `resolve_refs` can name. */}
-              <RefChip
-                kind="object"
-                id={row.parentWorkerRunId}
-                name={t('发起本请求的运行', 'The run that made this request')}
-                size="s"
-              />
-            </>
-          ) : null}
+          <span className="approval-detail-tools">
+            {copyOutcome !== null ? (
+              <output className="text-3 text-small">
+                {copyOutcome === 'copied'
+                  ? t('已复制', 'Copied')
+                  : t('浏览器不允许复制', 'The browser refused to copy')}
+              </output>
+            ) : null}
+            {canOpen(provenance) !== false ? (
+              <Button variant="ghost" size="s" asChild>
+                <a href={provenance} data-testid="approval-provenance-link">
+                  <Icon name="history" size="s" />
+                  {t('查看溯源', 'View provenance')}
+                </a>
+              </Button>
+            ) : null}
+            <RowMenu
+              rowName={t('这条请求', 'this request')}
+              items={[
+                {
+                  id: 'copy-link',
+                  label: t('复制链接', 'Copy link'),
+                  onSelect: () => void copy(approvalPageUrl(row.id)),
+                },
+                {
+                  id: 'copy-id',
+                  label: t('复制请求编号', 'Copy request id'),
+                  onSelect: () => void copy(row.id),
+                },
+              ]}
+              testId="approval-menu"
+            />
+          </span>
         </div>
-        {/* Legacy 1052: the goal step (and scheduled task) behind it, for an approver who cannot
-         *  open the goal or its Task. */}
-        <RequestOrigin
-          {...(row.fromGoalStep ? { fromGoalStep: row.fromGoalStep } : {})}
-          {...(row.fromTrigger ? { fromTrigger: row.fromTrigger } : {})}
-          opensGoal={
-            callerIsOwner ||
-            (callerPrincipalId != null &&
-              row.onBehalfOf !== undefined &&
-              row.onBehalfOf === callerPrincipalId)
-          }
-        />
+        <h2 className="approval-detail-title">
+          {actionKindLabel(row.actionKindTag)}
+          {scopeLabel ? <span className="approval-detail-scope"> {scopeLabel}</span> : null}
+        </h2>
+        <p className="approval-detail-code">
+          <span className="mono">{actionKindRaw(row.actionKindTag)}</span>
+          {' · '}
+          {system}
+        </p>
       </header>
 
       <ActionWaitingNotice row={row} testId="approval-waiting" />
@@ -486,28 +611,19 @@ export function ApprovalDetail({
       />
 
       {blocking && !ownRequestLocked ? (
-        <Notice tone="warn" testId="approval-blocking">
-          {t('Worker 已暂停，等待你的决定。', 'The Worker is blocked until you decide.')}
+        <Notice tone="warn" icon={<Icon name="clock" size="s" />} testId="approval-blocking">
+          {t(
+            'Worker 已暂停，等待你的决定。批准后由门执行，智能体拿不到凭证。',
+            'The Worker is blocked until you decide. Once approved the gate runs it; the agent never gets the credential.',
+          )}
         </Notice>
       ) : null}
 
-      <section className="stack-s">
-        <span className="section-title">{t('动作', 'Action')}</span>
-        <KeyValue items={actionItems} />
-      </section>
-
-      {row.params && Object.keys(row.params).length > 0 ? (
-        <section className="stack-s">
-          <span className="section-title">{t('参数', 'Parameters')}</span>
-          <pre className="code-block params-block" data-testid="approval-params">
-            {prettyJsonVisible(redactSensitive(row.params))}
-          </pre>
-        </section>
-      ) : null}
-
       {!decidable ? (
-        <section className="stack-s">
-          <span className="section-title">{t('决定', 'Decision')}</span>
+        <section className="approval-section">
+          <h3 ref={decisionRef} tabIndex={-1} className="approval-section-title">
+            {t('决定与结果', 'Decision and result')}
+          </h3>
           <div className="stack-s" data-testid="approval-decision">
             {decided ? (
               <span className="row-wrap">
@@ -525,12 +641,7 @@ export function ApprovalDetail({
                 ) : null}
               </span>
             ) : (
-              <span className="text-3">
-                {t(
-                  '无人工决定（自动 / 策略 / 过期）',
-                  'No human decision (auto / policy / expiry)',
-                )}
-              </span>
+              <span className="text-3">{noPersonDecided(row, t)}</span>
             )}
             {decisionReason ? (
               <span className="pre-wrap" data-testid="approval-decision-reason">
@@ -539,7 +650,162 @@ export function ApprovalDetail({
             ) : null}
             <RedactedNote value={decisionReason} testId="approval-decision-reason-redacted" />
           </div>
+          {row.executedAt || row.failedAt ? (
+            <KeyValue
+              className="approval-facts"
+              items={[
+                ...(row.executedAt
+                  ? [
+                      {
+                        key: 'executedAt',
+                        label: t('执行于', 'Executed'),
+                        value: formatDateTime(row.executedAt),
+                      },
+                    ]
+                  : []),
+                ...(row.failedAt
+                  ? [
+                      {
+                        key: 'failedAt',
+                        label: <span className="text-danger">{t('失败于', 'Failed')}</span>,
+                        value: <span className="text-danger">{formatDateTime(row.failedAt)}</span>,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          ) : null}
         </section>
+      ) : null}
+
+      <section className="approval-section">
+        <h3 className="approval-section-title">
+          {decisionHolds('undecided', row.status)
+            ? t('会发生什么', 'What happens')
+            : t('请求做什么', 'What was requested')}
+        </h3>
+        <p className="approval-sentence" data-testid="approval-sentence">
+          {object
+            ? t(
+                <>
+                  {'在 '}
+                  <strong>{system}</strong>
+                  {` 上执行「${actionKindLabel(row.actionKindTag)}」，对象是 `}
+                  <strong>{object}</strong>。
+                </>,
+                <>
+                  {`Runs “${actionKindLabel(row.actionKindTag)}” on `}
+                  <strong>{system}</strong>
+                  {', acting on '}
+                  <strong>{object}</strong>.
+                </>,
+              )
+            : t(
+                <>
+                  {'在 '}
+                  <strong>{system}</strong>
+                  {` 上执行「${actionKindLabel(row.actionKindTag)}」。`}
+                </>,
+                <>
+                  {`Runs “${actionKindLabel(row.actionKindTag)}” on `}
+                  <strong>{system}</strong>.
+                </>,
+              )}
+        </p>
+        {definition !== null && !definitionIsCurrent ? (
+          <p className="text-small text-2 m-0">{definition}</p>
+        ) : null}
+        {blockSaid === 'stale' &&
+        publishedVersion !== null &&
+        row.publishedDefinition !== undefined ? (
+          <p className="field-hint" data-testid="approval-always-allow-stale">
+            {alwaysAllowStaleRequestText(t, {
+              ...row.publishedDefinition,
+              version: publishedVersion,
+            })}
+          </p>
+        ) : null}
+        {blockSaid === 'unpublished' ? (
+          <p className="field-hint" data-testid="approval-always-allow-unpublished">
+            {alwaysAllowUnpublishedText(t, row.actionKindTag, gateName)}
+          </p>
+        ) : null}
+        {operation !== null ? (
+          <div className="text-small text-2" data-testid="approval-operation-description">
+            <FailureReasonText
+              reason={visibleLines(operation.text)}
+              truncated={false}
+              where={null}
+              label={t(
+                `已发布的 v${operation.version} 定义这样说明：`,
+                `The published v${operation.version} definition says: `,
+              )}
+            />
+          </div>
+        ) : null}
+        {hasParams ? (
+          <ApprovalParams params={row.params} />
+        ) : (
+          <p className="text-small text-3 m-0">{t('没有参数。', 'No parameters.')}</p>
+        )}
+        {decidable && !ownRequestLocked ? (
+          <CredentialReview
+            count={suspectedSecretValues}
+            paths={suspectedSecretPaths}
+            subject="approve"
+            checked={credentialsReviewed}
+            onChange={setCredentialsReviewed}
+            disabled={busy !== null}
+          />
+        ) : null}
+      </section>
+
+      <section className="approval-section">
+        <h3 className="approval-section-title">{t('谁在请求', 'Who is asking')}</h3>
+        <KeyValue items={requestItems} className="approval-facts" />
+      </section>
+
+      <details className="approval-technical" data-testid="approval-technical">
+        <summary>
+          <Icon name="chevron-right" size="s" className="icon-chevron" />
+          {t(
+            '技术细节：请求编号、定义版本、能力名',
+            'Technical details: request id, definition version, capability name',
+          )}
+        </summary>
+        <KeyValue items={technicalItems} className="approval-facts" />
+      </details>
+
+      {decidable && !ownRequestLocked ? (
+        <div className="stack-s">
+          {offerAlwaysAllow ? (
+            <label className="checkbox" data-testid="approval-always-allow-option">
+              <input
+                type="checkbox"
+                checked={alwaysAllow}
+                onChange={(event) => setAlwaysAllow(event.target.checked)}
+              />
+              <span>
+                {t(
+                  `总是允许门「${gateName}」上的 ${actionKindTagText(row.actionKindTag)}：今后任何人发起都自动批准，不只是这次请求。`,
+                  `Always allow ${actionKindTagText(row.actionKindTag)} on gate “${gateName}”: from now on it is auto-approved for every requester, not only this request.`,
+                )}
+                {coveredVersion !== null
+                  ? t(
+                      `只对现在发布的 v${coveredVersion} 有效；以后发布新版本，请求会重新走审批。`,
+                      ` It covers the v${coveredVersion} published now; once a new version is published, requests go back through approval.`,
+                    )
+                  : null}
+              </span>
+            </label>
+          ) : null}
+          <p className="text-3 text-small m-0">
+            {t(
+              '批准即写入审计：操作者、代表者、目标、参数与理由。',
+              'Approving writes to the audit log: the actor, on-behalf-of principal, target, parameters and reason.',
+            )}
+          </p>
+        </div>
       ) : null}
 
       {/* Always mounted — unlike the read-only "决定" section above, this is never wrapped in
@@ -550,143 +816,113 @@ export function ApprovalDetail({
           own in-flight `busy`/`error` state (`kit/confirm`'s `useConfirmRun`) a render before the
           kernel's rejection ever reaches it, silently dropping the inline error and reopening the
           popover empty. Only `anchor`'s content (the footer) is conditional on `decidable`; the
-          popover itself, and whichever `pending` decision opened it, are unaffected by that flip. */}
-      <Confirm
-        tier="medium"
-        open={pending !== null}
-        onOpenChange={(open) => {
-          if (!open) onPendingChange(null);
-        }}
-        anchor={
-          decidable && ownRequestLocked ? (
-            <Notice testId="approval-own-request">
-              {t(
-                '这条请求是代表你发起的，策略不允许发起人自己批准或拒绝（高影响的动作默认如此），所以这里没有决定按钮：要由另一位有审批权的人决定。',
-                'This request was made on your behalf, and the policy does not let the requester approve or reject it (the default for high-impact actions), so there are no decision buttons here: someone else with approval rights decides.',
-              )}
-              {/* Design review P1-9: send whoever decides a one-line reminder with this link. */}
-              <div className="action-card-nudge">
-                <NudgeButton
-                  text={approvalNudgeText(
-                    {
-                      kindText: actionKindTagText(row.actionKindTag),
-                      // L8a-10: the scope is the gate's own id unless it says more; name the gate.
-                      target: scopeLabel ?? nameOf(gatekeeperNames, row.gatekeeperId),
-                      url: approvalPageUrl(row.id),
-                    },
-                    t,
-                  )}
-                  testId="approval-nudge"
-                />
-              </div>
-            </Notice>
-          ) : decidable ? (
-            <div className="stack-s approval-decision-footer">
-              <Field
+          popover itself, and whichever `pending` decision opened it, are unaffected by that flip.
+          The box around it is always there too, for the same reason. */}
+      <div className={decidable ? 'approval-footer' : undefined}>
+        {/* A 400 credentials_review_required is answered by the confirmation it opened above. */}
+        {error !== null && error !== undefined && credentialReviewCount(error) === null ? (
+          <div ref={submitErrorRef} tabIndex={-1}>
+            <ErrorBanner error={error} testId="approval-decision-error" />
+          </div>
+        ) : null}
+        {decidable && !ownRequestLocked ? (
+          <div className="approval-reason">
+            <Field
+              id={reasonId}
+              label={t('理由', 'Reason')}
+              required={reasonRequired}
+              hint={
+                reasonError
+                  ? undefined
+                  : reasonRequired
+                    ? t(
+                        '高影响必填，会写进审计',
+                        'Required to approve a high-impact action; it is audited',
+                      )
+                    : t('可选，会写进审计', 'Optional; it is audited')
+              }
+              error={reasonError}
+            >
+              <Textarea
                 id={reasonId}
-                label={t('理由', 'Reason')}
-                required={reasonRequired}
-                hint={
-                  reasonError
-                    ? undefined
-                    : reasonRequired
-                      ? t(
-                          '高影响：批准必须写理由，理由写入审计。',
-                          'High impact: approving requires a reason; it is written to the audit log.',
-                        )
-                      : t('可选；随决定一并写入审计。', 'Optional; recorded with the decision.')
+                ref={reasonRef}
+                maxRows={5}
+                placeholder={
+                  reasonRequired
+                    ? t(
+                        '写下你为什么批准，例如：已在演练环境验证，现在是低峰',
+                        'Why you approve it, e.g. rehearsed already, and it is off-peak now',
+                      )
+                    : undefined
                 }
-                error={reasonError}
-              >
-                <Textarea
-                  id={reasonId}
-                  ref={reasonRef}
-                  aria-label={t('理由', 'Reason')}
-                  value={reason}
-                  onChange={(event) => {
-                    setReason(event.target.value);
-                    if (reasonError) setReasonError(null);
-                  }}
-                  invalid={reasonError !== null}
-                  aria-describedby={describedBy(reasonId, !reasonError, reasonError !== null)}
-                  maxLength={DECISION_REASON_MAX_LENGTH}
-                  data-testid="approval-reason"
-                  data-discard-guard
-                />
-              </Field>
-              {reasonCount !== null ? (
-                <p
-                  className="text-3 text-small m-0"
-                  aria-live="polite"
-                  data-testid="approval-reason-count"
-                >
-                  {reasonCount}
-                </p>
-              ) : null}
-
-              {offerAlwaysAllow ? (
-                <label className="checkbox" data-testid="approval-always-allow-option">
-                  <input
-                    type="checkbox"
-                    checked={alwaysAllow}
-                    onChange={(event) => setAlwaysAllow(event.target.checked)}
-                  />
-                  <span>
-                    {t(
-                      `总是允许门「${gateName}」上的 ${actionKindTagText(row.actionKindTag)}：今后任何人发起都自动批准，不只是这次请求。`,
-                      `Always allow ${actionKindTagText(row.actionKindTag)} on gate “${gateName}”: from now on it is auto-approved for every requester, not only this request.`,
-                    )}
-                    {coveredVersion !== null
-                      ? t(
-                          `只对现在发布的 v${coveredVersion} 有效；以后发布新版本，请求会重新走审批。`,
-                          ` It covers the v${coveredVersion} published now; once a new version is published, requests go back through approval.`,
-                        )
-                      : null}
-                  </span>
-                </label>
-              ) : null}
-              {alwaysAllowBlock === 'stale' &&
-              publishedVersion !== null &&
-              row.publishedDefinition !== undefined ? (
-                <p className="field-hint" data-testid="approval-always-allow-stale">
-                  {alwaysAllowStaleRequestText(t, {
-                    ...row.publishedDefinition,
-                    version: publishedVersion,
-                  })}
-                </p>
-              ) : null}
-              {alwaysAllowBlock === 'unpublished' ? (
-                <p className="field-hint" data-testid="approval-always-allow-unpublished">
-                  {alwaysAllowUnpublishedText(t, row.actionKindTag, gateName)}
-                </p>
-              ) : null}
-
-              <CredentialReview
-                count={suspectedSecretValues}
-                paths={suspectedSecretPaths}
-                subject="approve"
-                checked={credentialsReviewed}
-                onChange={setCredentialsReviewed}
-                disabled={busy !== null}
+                aria-label={t('理由', 'Reason')}
+                value={reason}
+                onChange={(event) => {
+                  setReason(event.target.value);
+                  if (reasonError) setReasonError(null);
+                }}
+                invalid={reasonError !== null}
+                aria-describedby={describedBy(reasonId, !reasonError, reasonError !== null)}
+                maxLength={DECISION_REASON_MAX_LENGTH}
+                data-testid="approval-reason"
+                data-discard-guard
               />
-
-              <div className="row-wrap overlay-actions">
+            </Field>
+            {reasonCount !== null ? (
+              <p
+                className="text-3 text-small m-0"
+                aria-live="polite"
+                data-testid="approval-reason-count"
+              >
+                {reasonCount}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        <Confirm
+          tier="medium"
+          open={pending !== null}
+          onOpenChange={(open) => {
+            if (!open) onPendingChange(null);
+          }}
+          anchor={
+            decidable && ownRequestLocked ? (
+              <Notice testId="approval-own-request">
+                {t(
+                  '这条请求是代表你发起的，策略不允许发起人自己批准或拒绝（高影响的动作默认如此），所以这里没有决定按钮：要由另一位有审批权的人决定。',
+                  'This request was made on your behalf, and the policy does not let the requester approve or reject it (the default for high-impact actions), so there are no decision buttons here: someone else with approval rights decides.',
+                )}
+                {/* Design review P1-9: send whoever decides a one-line reminder with this link. */}
+                <div className="action-card-nudge">
+                  <NudgeButton
+                    text={approvalNudgeText(
+                      {
+                        kindText: actionKindTagText(row.actionKindTag),
+                        // L8a-10: the scope is the gate's own id unless it says more; name the gate.
+                        target: scopeLabel ?? nameOf(gatekeeperNames, row.gatekeeperId),
+                        url: approvalPageUrl(row.id),
+                      },
+                      t,
+                    )}
+                    testId="approval-nudge"
+                  />
+                </div>
+              </Notice>
+            ) : decidable ? (
+              <div className="approval-footer-bar">
+                {stillNeeded.length > 0 ? (
+                  <span className="approval-still-needed">
+                    <Icon name="info" size="s" />
+                    <StillNeeded
+                      items={stillNeeded}
+                      hidden={busy !== null}
+                      testId="approval-still-needed"
+                    />
+                  </span>
+                ) : null}
                 <Button
-                  variant="primary"
-                  aria-busy={busy === 'approve'}
-                  disabled={approveBlocked || busy !== null}
-                  title={
-                    approveBlocked
-                      ? t('先勾选「已核对凭据」', 'Tick “Credentials reviewed” first')
-                      : undefined
-                  }
-                  onClick={() => void decide('approve')}
-                  data-testid="approval-approve"
-                >
-                  {t('批准', 'Approve')}
-                </Button>
-                <Button
-                  variant="danger"
+                  variant="secondary"
+                  className="text-danger"
                   aria-busy={busy === 'reject'}
                   disabled={busy !== null}
                   onClick={() => void decide('reject')}
@@ -694,136 +930,204 @@ export function ApprovalDetail({
                 >
                   {t('拒绝…', 'Reject…')}
                 </Button>
+                {/* Without the reason a high-impact approval needs it stays pressable: pressing it
+                  puts the reader in the reason box and says so there. */}
+                <Button
+                  variant="primary"
+                  aria-busy={busy === 'approve'}
+                  aria-disabled={wantsReason || undefined}
+                  disabled={approveBlocked || busy !== null}
+                  onClick={() => void decide('approve')}
+                  data-testid="approval-approve"
+                >
+                  {t('批准', 'Approve')}
+                </Button>
               </div>
-
-              <p className="text-3 text-small">
-                {t(
-                  '批准即写入审计：操作者、代表者、目标、参数与理由。',
-                  'Approving writes to the audit log: the actor, on-behalf-of principal, target, parameters and reason.',
-                )}
-              </p>
-            </div>
-          ) : null
-        }
-        title={
-          pending?.kind === 'reject'
-            ? t(
-                `拒绝 ${actionKindLabel(row.actionKindTag)}`,
-                `Reject: ${actionKindLabel(row.actionKindTag)}`,
-              )
-            : pending?.alwaysAllow
+            ) : null
+          }
+          title={
+            pending?.kind === 'reject'
               ? t(
-                  `批准并总是允许 ${actionKindLabel(row.actionKindTag)}`,
-                  `Approve and always allow: ${actionKindLabel(row.actionKindTag)}`,
+                  `拒绝 ${actionKindLabel(row.actionKindTag)}`,
+                  `Reject: ${actionKindLabel(row.actionKindTag)}`,
                 )
-              : t(
-                  `批准高影响动作 ${actionKindLabel(row.actionKindTag)}`,
-                  `Approve a high-impact action: ${actionKindLabel(row.actionKindTag)}`,
-                )
-        }
-        description={
-          pending?.kind === 'reject'
-            ? t(
-                '拒绝后 Worker 不会执行该动作；请求进入历史，理由写入审计。',
-                'The Worker will not run this action; the request moves to History and the reason is audited.',
-              )
-            : pending?.alwaysAllow
+              : pending?.alwaysAllow
+                ? t(
+                    `批准并总是允许 ${actionKindLabel(row.actionKindTag)}`,
+                    `Approve and always allow: ${actionKindLabel(row.actionKindTag)}`,
+                  )
+                : t(
+                    `批准高影响动作 ${actionKindLabel(row.actionKindTag)}`,
+                    `Approve a high-impact action: ${actionKindLabel(row.actionKindTag)}`,
+                  )
+          }
+          description={
+            pending?.kind === 'reject'
               ? t(
-                  `批准后门立即执行这次请求，并写入一条自动批准规则：今后门「${gateName}」上的 ${actionKindTagText(row.actionKindTag)} 不论谁发起都直接执行，不再进入审批队列。规则只对这次请求所依据的定义${coveredVersion !== null ? `（v${coveredVersion}）` : ''}有效，以后发布新版本会重新走审批；其他门上的同名动作不受影响。规则可在「模型与配额 → 策略」中关闭。`,
-                  `The Gatekeeper executes this request now, and an auto-approval rule is written: from now on ${actionKindTagText(row.actionKindTag)} on gate “${gateName}” runs without approval for every requester. The rule covers only the definition this request was made under${coveredVersion !== null ? ` (v${coveredVersion})` : ''} — a later version goes back through approval — and the same name on other gates is not affected. Turn the rule off under Models & Quotas → Policies.`,
+                  '拒绝后 Worker 不会执行该动作；请求进入历史，理由写入审计。',
+                  'The Worker will not run this action; the request moves to History and the reason is audited.',
                 )
-              : t(
-                  '批准后门立即执行该动作，无法撤回；理由写入审计。',
-                  'The Gatekeeper executes this immediately after approval; it cannot be recalled. The reason is audited.',
-                )
-        }
-        target={
-          scopeLabel ??
-          nameOf(gatekeeperNames, row.gatekeeperId) ??
-          actionKindTagText(row.actionKindTag)
-        }
-        impact={
-          pending ? confirmImpact(pending, row, principalNames, gatekeeperNames, t) : undefined
-        }
-        confirmLabel={
-          pending?.kind === 'reject'
-            ? t('确认拒绝', 'Reject')
-            : pending?.alwaysAllow
-              ? t('批准并总是允许', 'Approve and always allow')
-              : t('确认批准', 'Approve')
-        }
-        danger={
-          pending?.kind === 'reject' ||
-          row.blastRadius === 'high' ||
-          (pending?.kind === 'approve' && pending.alwaysAllow)
-        }
-        onConfirm={runConfirm}
-        testId="approval-confirm"
-      >
-        {pending ? (
-          <KeyValue
-            items={[
-              {
-                key: 'request',
-                label: t('请求', 'Request'),
-                // Legacy 314: named as the request on screen — `name={null}` with nothing to
-                // resolve it read 「未知 / 已删除」 about a request that exists.
-                value: (
-                  <RefChip
-                    kind="actionRequest"
-                    id={row.id}
-                    name={t('本请求', 'This request')}
-                    size="s"
-                  />
-                ),
-              },
-              {
-                key: 'reason',
-                label: t('理由', 'Reason'),
-                value: (
-                  <span className="pre-wrap" data-testid="approval-confirm-reason">
-                    {pending.reason ?? <span className="text-3">{t('（无）', '(none)')}</span>}
-                  </span>
-                ),
-              },
-              ...(pending.kind === 'approve' && pending.alwaysAllow
-                ? [
-                    {
-                      key: 'alwaysAllow',
-                      label: t('总是允许', 'Always allow'),
-                      value: (
-                        <span data-testid="approval-confirm-always-allow-scope">
-                          {t(`门「${gateName}」上的 `, `On gate “${gateName}”, `)}
-                          <code title={actionKindRaw(row.actionKindTag)}>
-                            {actionKindTagText(row.actionKindTag)}
-                          </code>{' '}
-                          {coveredVersion !== null
-                            ? t(
-                                `今后对所有发起人自动批准（只对 v${coveredVersion}）`,
-                                `will be auto-approved for every requester (v${coveredVersion} only)`,
-                              )
-                            : t(
-                                '今后对所有发起人自动批准（只对这次请求的定义）',
-                                'will be auto-approved for every requester (this request’s definition only)',
-                              )}
-                        </span>
-                      ),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        ) : null}
-      </Confirm>
-
-      {/* A 400 credentials_review_required is answered by the confirmation it opened above. */}
-      {error !== null && error !== undefined && credentialReviewCount(error) === null ? (
-        <div ref={submitErrorRef} tabIndex={-1}>
-          <ErrorBanner error={error} testId="approval-decision-error" />
-        </div>
-      ) : null}
+              : pending?.alwaysAllow
+                ? t(
+                    `批准后门立即执行这次请求，并写入一条自动批准规则：今后门「${gateName}」上的 ${actionKindTagText(row.actionKindTag)} 不论谁发起都直接执行，不再进入审批队列。规则只对这次请求所依据的定义${coveredVersion !== null ? `（v${coveredVersion}）` : ''}有效，以后发布新版本会重新走审批；其他门上的同名动作不受影响。规则可在「模型与配额 → 策略」中关闭。`,
+                    `The Gatekeeper executes this request now, and an auto-approval rule is written: from now on ${actionKindTagText(row.actionKindTag)} on gate “${gateName}” runs without approval for every requester. The rule covers only the definition this request was made under${coveredVersion !== null ? ` (v${coveredVersion})` : ''} — a later version goes back through approval — and the same name on other gates is not affected. Turn the rule off under Models & Quotas → Policies.`,
+                  )
+                : t(
+                    '批准后门立即执行该动作，无法撤回；理由写入审计。',
+                    'The Gatekeeper executes this immediately after approval; it cannot be recalled. The reason is audited.',
+                  )
+          }
+          target={
+            scopeLabel ??
+            nameOf(gatekeeperNames, row.gatekeeperId) ??
+            actionKindTagText(row.actionKindTag)
+          }
+          impact={
+            pending ? confirmImpact(pending, row, principalNames, gatekeeperNames, t) : undefined
+          }
+          confirmLabel={
+            pending?.kind === 'reject'
+              ? t('确认拒绝', 'Reject')
+              : pending?.alwaysAllow
+                ? t('批准并总是允许', 'Approve and always allow')
+                : t('确认批准', 'Approve')
+          }
+          danger={
+            pending?.kind === 'reject' ||
+            row.blastRadius === 'high' ||
+            (pending?.kind === 'approve' && pending.alwaysAllow)
+          }
+          onConfirm={runConfirm}
+          testId="approval-confirm"
+        >
+          {pending?.kind === 'reject' ? (
+            <QuickReasons
+              reason={pending.reason}
+              onChange={(next) => onPendingChange({ kind: 'reject', reason: next })}
+            />
+          ) : null}
+          {pending ? (
+            <KeyValue
+              items={[
+                {
+                  key: 'request',
+                  label: t('请求', 'Request'),
+                  // Legacy 314: named as the request on screen — `name={null}` with nothing to
+                  // resolve it read 「未知 / 已删除」 about a request that exists.
+                  value: (
+                    <RefChip
+                      kind="actionRequest"
+                      id={row.id}
+                      name={t('本请求', 'This request')}
+                      size="s"
+                    />
+                  ),
+                },
+                {
+                  key: 'reason',
+                  label: t('理由', 'Reason'),
+                  value: (
+                    <span className="pre-wrap" data-testid="approval-confirm-reason">
+                      {pending.reason ?? <span className="text-3">{t('（无）', '(none)')}</span>}
+                    </span>
+                  ),
+                },
+                ...(pending.kind === 'approve' && pending.alwaysAllow
+                  ? [
+                      {
+                        key: 'alwaysAllow',
+                        label: t('总是允许', 'Always allow'),
+                        value: (
+                          <span data-testid="approval-confirm-always-allow-scope">
+                            {t(`门「${gateName}」上的 `, `On gate “${gateName}”, `)}
+                            <code title={actionKindRaw(row.actionKindTag)}>
+                              {actionKindTagText(row.actionKindTag)}
+                            </code>{' '}
+                            {coveredVersion !== null
+                              ? t(
+                                  `今后对所有发起人自动批准（只对 v${coveredVersion}）`,
+                                  `will be auto-approved for every requester (v${coveredVersion} only)`,
+                                )
+                              : t(
+                                  '今后对所有发起人自动批准（只对这次请求的定义）',
+                                  'will be auto-approved for every requester (this request’s definition only)',
+                                )}
+                          </span>
+                        ),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          ) : null}
+        </Confirm>
+      </div>
     </div>
   );
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
+/** The three reasons people give most for a refusal (docs/console/design-gap-2026-12-23.md 9.6),
+ *  one press each, in the confirm that already shows the reason going out. Not offered over a
+ *  reason the person typed. Pressed again, it is taken back. */
+function QuickReasons({
+  reason,
+  onChange,
+}: {
+  readonly reason: string | undefined;
+  readonly onChange: (reason: string | undefined) => void;
+}) {
+  const t = useT();
+  const reasons = [
+    t('范围太大，先缩小', 'Too broad; narrow it first'),
+    t('换个时间再做', 'Do it at another time'),
+    t('先在演练环境试', 'Try it in a rehearsal environment first'),
+  ];
+  if (reason !== undefined && !reasons.includes(reason)) return null;
+  return (
+    <>
+      <fieldset
+        className="approval-quick-reasons"
+        aria-label={t('常用理由', 'Common reasons')}
+        data-testid="approval-quick-reasons"
+      >
+        {reasons.map((text) => (
+          <Button
+            key={text}
+            size="s"
+            aria-pressed={reason === text}
+            onClick={() => onChange(reason === text ? undefined : text)}
+          >
+            {reason === text ? <Icon name="check" size="s" /> : null}
+            {text}
+          </Button>
+        ))}
+      </fieldset>
+      <p className="text-3 text-small m-0">
+        {t(
+          '想自己写理由，先取消，写在「理由」里再拒绝。',
+          'To give your own reason, cancel, write it under “Reason”, then reject.',
+        )}
+      </p>
+    </>
+  );
+}
+
+/** Why no person is named as having decided `row`. */
+function noPersonDecided(row: ActionRequestRow, t: Translate): string {
+  switch (row.status) {
+    case 'denied':
+      return t('无人工决定：被策略否决', 'No human decision: denied by policy');
+    case 'expired':
+      return t('无人工决定：过期了', 'No human decision: it expired');
+    case 'withdrawn':
+      return t('无人工决定：已撤回', 'No human decision: it was withdrawn');
+    default:
+      return row.status === 'auto_approved' || row.policyDecision === 'allow'
+        ? t('无人工决定：按策略自动批准', 'No human decision: auto-approved by policy')
+        : t('没有人工决定的记录', 'No human decision on record');
+  }
 }
 
 /** S11 GO12: the statuses in which a request still holds back the requests behind it. */

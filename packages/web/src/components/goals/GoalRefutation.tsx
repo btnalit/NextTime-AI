@@ -32,21 +32,15 @@ import {
  * (`refute_goal`, `withdraw_goal_refutation`). The console calls it one thing everywhere: 「标为没
  * 达成」. The goal's recorded outcome stays on the page beside it. The dialog that makes the mark is `RefuteConfirm`.
  *
- *   - {@link RefutedMark}: the chip next to an outcome, on the goal's page and in the list;
+ *   - {@link RefutedMark}: the chip next to an outcome, on the goal's page;
  *   - {@link GoalRefutationSection}: the mark in force with who, when and why, its requester's 撤回,
  *     and the withdrawn ones struck through.
  */
 
-export function RefutedMark({
-  size = 'm',
-  testId,
-}: {
-  readonly size?: 's' | 'm';
-  readonly testId?: string;
-}) {
+export function RefutedMark({ testId }: { readonly testId?: string }) {
   const t = useT();
   return (
-    <span className={`chip chip-warn${size === 's' ? ' chip-s' : ''}`} data-testid={testId}>
+    <span className="chip chip-warn" data-testid={testId}>
       {t('事后标为没达成', 'Marked as not achieved afterwards')}
     </span>
   );

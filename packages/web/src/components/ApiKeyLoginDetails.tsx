@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { describeError } from '../lib/errors.js';
 import { useT } from '../lib/i18n.js';
+import { Icon } from './kit/icon.js';
 import { Button } from './ui/Button.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
 import { Field, Input, describedBy } from './ui/Field.js';
@@ -58,6 +59,7 @@ export function ApiKeyLoginDetails({
   return (
     <details className="api-key-login" open={initiallyOpen || undefined}>
       <summary data-testid="api-key-login-toggle">
+        <Icon name="chevron-right" size="s" />
         {t('用 API key 登录', 'Use an API key instead')}
       </summary>
       <form className="stack" onSubmit={handleSubmit} noValidate>

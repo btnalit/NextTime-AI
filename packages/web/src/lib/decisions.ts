@@ -53,7 +53,7 @@ export interface DecisionItem {
   readonly href: string | null;
   /** When it started waiting — `null` when the read does not say. */
   readonly since: string | null;
-  /** The reader's own goal a checkpoint holds up: the goal itself reads as running. */
+  /** The goal a checkpoint holds up, when the reader may open it: the goal itself reads as running. */
   readonly goalRunId?: string;
   /** An action request's impact, which its mark's colour repeats. */
   readonly impact?: BlastRadius;
@@ -201,7 +201,7 @@ export function checkpointDecisions(
       detail: t(`检查点 · ${whose} · ${left}`, `Checkpoint · ${whose} · ${left}`),
       href,
       since: when(row.createdAt),
-      ...(own && row.goalRunId !== null ? { goalRunId: row.goalRunId } : {}),
+      ...(row.goalRunId !== null ? { goalRunId: row.goalRunId } : {}),
     };
   });
 }

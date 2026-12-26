@@ -1,15 +1,17 @@
-import type {
-  ApprovalPlanStep,
-  GoalDetailWire,
-  ResumeGoalResultWire,
-  StepRunWire,
+import {
+  type ApprovalPlanStep,
+  DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS,
+  type GoalDetailWire,
+  type ResumeGoalResultWire,
+  type StepRunWire,
 } from '@nexttime/shared';
 import { useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { type GoalViewer, goalOperations } from '../../lib/goal-actions.js';
 import { plannerWorkDropped } from '../../lib/goal-planner.js';
-import { useT } from '../../lib/i18n.js';
+import { durationText, goalBudgetRows } from '../../lib/goals.js';
+import { type Translate, useT } from '../../lib/i18n.js';
 import {
   approverPhrase,
   canBeAskedAgain,
@@ -143,6 +145,7 @@ function AskAgain({
         )}
         impact={[
           t(`由${who}决定，最多等 ${wait}`, `To be decided by ${who}, within ${wait}`),
+          ...shortOfTime(goal, planStep, t),
           ...(revise
             ? [
                 t(
@@ -174,4 +177,28 @@ function AskAgain({
       />
     </div>
   ) : null;
+}
+
+/** Legacy 1241: that the goal has less of its wall-clock limit left than the checkpoint may wait —
+ *  waiting counts as time, so the goal can stop before anyone answers. */
+function shortOfTime(
+  goal: GoalDetailWire,
+  planStep: ApprovalPlanStep | null,
+  t: Translate,
+): readonly string[] {
+  const clock = goalBudgetRows(goal, t).find((row) => row.key === 'wallClock');
+  if (!clock) return [];
+  const left = clock.max - clock.used;
+  if (left >= (planStep?.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS)) return [];
+  return [
+    left <= 0
+      ? t(
+          '目标的用时已经用完，等人决定也算用时：不先放宽用时上限，目标会马上停下来',
+          'The goal has no time left, and waiting counts as time: unless its limit is raised first, it stops at once',
+        )
+      : t(
+          `目标的用时只剩 ${durationText(left, t)}，等人决定也算用时：到时还没人回答，目标会停下来`,
+          `The goal has ${durationText(left, t)} left, and waiting counts as time: it stops if nobody has answered by then`,
+        ),
+  ];
 }

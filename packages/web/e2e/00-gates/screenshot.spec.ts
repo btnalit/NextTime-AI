@@ -15,9 +15,14 @@ import {
   GRAPH_OBJECTS,
   GRAPH_OVERVIEW,
   OPERATIONS,
+  ORDERS_EU,
+  REVIEW_TASK,
+  connectedSystems,
   connectionRequests,
+  goalRows,
   standIn,
   standInFor,
+  taskRows,
 } from './stand-ins.js';
 import { SURFACES, VIEWPORT_HEIGHT, WIDTHS, goToSurface } from './surfaces.js';
 
@@ -206,6 +211,64 @@ test.describe('S8 W1-B screenshot gate', () => {
     await page.goto('/#/work/approvals?tab=requests');
     await expect(page.getByTestId('approvals-request-row')).toHaveCount(2, { timeout: 20_000 });
     await captureWidths(page, 'state-connection-requests');
+  });
+
+  // Console batch 9c: 系统与授权 with a system open on 「授权」 — who is granted, whether it works for
+  // them now, and the same system's row marked in the list.
+  test('state: a connected system open on its grants', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    const owner = await signedInOwner(page);
+    const systems = owner.id.then(connectedSystems);
+    await standInFor(page, 'execution_readiness', async () => (await systems).readiness);
+    await standInFor(page, 'list_operations', async () => ({ items: (await systems).operations }));
+    await standInFor(page, 'list_gatekeepers', async () => ({
+      items: (await systems).gatekeepers,
+    }));
+    await standInFor(page, 'list_grants', async () => ({ items: (await systems).grants }));
+    await standInFor(page, 'get_gatekeeper', async ({ gatekeeperId }) =>
+      (await systems).gatekeeper(gatekeeperId),
+    );
+    await loginAsOwner(page);
+    await page.goto(`/#/govern/systems/${ORDERS_EU}`);
+    await expect(page.getByTestId('system-access-row')).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.getByTestId('gatekeeper-card')).toHaveCount(6);
+    await expect(page.getByTestId('system-access-row')).toContainText('owner');
+    await expect(page.getByTestId('gatekeeper-health')).toHaveText('健康');
+    await captureWidths(page, 'state-system-access');
+  });
+
+  // Console batch 11b: 目标 with rows — one chip a row, the steps done and the budget bars.
+  test('state: goals with rows', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    const owner = await signedInOwner(page);
+    await standInFor(page, 'list_goals', async () => ({ items: goalRows(await owner.id) }));
+    await loginAsOwner(page);
+    await page.goto('/#/work/goals');
+    await expect(page.getByTestId('goal-row')).toHaveCount(6, { timeout: 20_000 });
+    await expect(page.getByTestId('goal-row-waits')).toHaveCount(2);
+    // The requester's name comes from a read of its own; until then the row shows a short id,
+    // which differs from run to run.
+    await expect(page.getByTestId('goal-row').first()).toContainText('owner');
+    await captureWidths(page, 'state-goals-rows');
+  });
+
+  // Console batches 11b and 11d: 任务 with a goal's review open — its scores by criterion, and
+  // the way to the goal's 验收.
+  test('state: a review task', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    const owner = await signedInOwner(page);
+    const rows = owner.id.then(taskRows);
+    await standInFor(page, 'list_tasks', async () => ({ items: await rows }));
+    await standInFor(page, 'get_task', async ({ taskId }) =>
+      (await rows).find((row) => row.id === taskId),
+    );
+    await loginAsOwner(page);
+    await page.goto(`/#/work/tasks/${REVIEW_TASK}`);
+    await expect(page.getByTestId('task-review-line')).toHaveCount(3, { timeout: 20_000 });
+    await captureWidths(page, 'state-task-review');
   });
 
   // #1670: 成员 with a member's drawer open — role, what the role may do, and the key.

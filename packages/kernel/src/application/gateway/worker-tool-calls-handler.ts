@@ -4,7 +4,7 @@ import {
   storableValue,
 } from '@nexttime/shared';
 import { buildToolCallRecord } from '../chat/tool-call-record.js';
-import { findWorkerRunBySessionId, storeWorkerToolCalls } from '../task/index.js';
+import { findWorkerRunBySessionId, recordSkillReads, storeWorkerToolCalls } from '../task/index.js';
 import { ForbiddenError } from './authorize.js';
 import type { CapabilityHandler } from './capability-handler.js';
 
@@ -88,6 +88,17 @@ export const reportToolCallsHandler: CapabilityHandler = async (
   });
 
   const counts = await storeWorkerToolCalls(client, workspaceId, workerRun.id, records);
+  // Legacy 1238: judged on the calls as reported (a record is a redacted preview), each named by
+  // its record's id. Only which Skill was read is kept.
+  await recordSkillReads(
+    client,
+    workspaceId,
+    workerRun.id,
+    calls.map((call, index) => ({
+      ...call,
+      toolCallId: records[index]?.toolCallId ?? call.toolCallId,
+    })),
+  );
   return {
     result: { workerRunId: workerRun.id, ...counts },
     resourceType: 'task',

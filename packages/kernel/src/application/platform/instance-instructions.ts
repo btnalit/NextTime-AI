@@ -18,6 +18,9 @@ import { readPlatformSettings } from './settings.js';
  *   4. the user's `AgentProfile.promptAddendum` (S3.13, entry agents only) — last, and marked
  *      informational, exactly as `agent-host-runtime.ts`'s former `appendPromptAddendum` did.
  *
+ * A Worker's prompt then gets the text of the Skills its run mounts, after all of these
+ * (`application/task/skill-prompt.ts`, legacy 1238).
+ *
  * Both consumers read the setting fresh per Turn / per spawn (a one-row select inside the
  * transaction they already hold — `platform_settings` has a SELECT grant for `nexttime_app`, 0021,
  * and a read-all RLS policy, 0035), so a change in 平台设置 reaches the *next* container start

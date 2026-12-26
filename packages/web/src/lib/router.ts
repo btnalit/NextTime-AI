@@ -91,6 +91,9 @@ export function isPackTab(tab: CatalogTab): tab is PackTab {
  *  connection requests. */
 export const SYSTEMS_TAB_VALUES = ['connected', 'available', 'requests'] as const;
 export type SystemsTab = (typeof SYSTEMS_TAB_VALUES)[number];
+/** The tabs of one system's detail in 系统与授权 (`?view=`); 授权 is the default. */
+export const SYSTEM_VIEW_VALUES = ['actions', 'access', 'secret', 'address'] as const;
+export type SystemView = (typeof SYSTEM_VIEW_VALUES)[number];
 export const APPROVALS_TAB_VALUES = ['actions', 'checkpoints', 'proposals', 'requests'] as const;
 export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
 
@@ -111,6 +114,31 @@ export type IntegrationsTab = (typeof INTEGRATIONS_TAB_VALUES)[number];
  *  `#/platform/admin-proposals/records[/<id>]` (both ids are uuids, so `records` never is one). */
 export const PLATFORM_PROPOSALS_TAB_VALUES = ['proposals', 'records'] as const;
 export type PlatformProposalsTab = (typeof PLATFORM_PROPOSALS_TAB_VALUES)[number];
+
+/** 目标's status filter (console batch 11b): which of its rows the list shows. `waiting` is what the
+ *  reader has to decide, whatever state the goal is in; the others partition the states. */
+export const GOAL_STATUS_FILTER_VALUES = [
+  'all',
+  'waiting',
+  'proposed',
+  'active',
+  'paused',
+  'completed',
+  'ended',
+] as const;
+export type GoalStatusFilter = (typeof GOAL_STATUS_FILTER_VALUES)[number];
+
+/** What the 目标 list is filtered to. It is in the address, so a refresh or a shared link keeps it
+ *  and going back from a goal lands on the same rows. */
+export interface GoalListFilter {
+  /** `mine`: only the goals the reader asked for (an owner reads everyone's). */
+  readonly scope: 'all' | 'mine';
+  readonly status: GoalStatusFilter;
+  /** One person's goals, or `null` for everyone's. */
+  readonly requester: string | null;
+}
+
+export const NO_GOAL_FILTER: GoalListFilter = { scope: 'all', status: 'all', requester: null };
 
 export type Route =
   | { readonly kind: 'login' }
@@ -381,8 +409,26 @@ export const hrefs = {
     tab === 'actions'
       ? '#/work/approvals'
       : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
-  goals: () => '#/work/goals',
+  goals: (filter: GoalListFilter = NO_GOAL_FILTER) => {
+    const params = new URLSearchParams();
+    if (filter.scope !== 'all') params.set('scope', filter.scope);
+    if (filter.status !== 'all') params.set('status', filter.status);
+    if (filter.requester !== null) params.set('requester', filter.requester);
+    const query = params.toString();
+    return query === '' ? '#/work/goals' : `#/work/goals?${query}`;
+  },
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
+  /** Console batch 11d: a goal's page at its 验收 — on one check of one round when the link names
+   *  them (a review Task does). */
+  goalAcceptance: (
+    goalRunId: string,
+    at: { readonly round?: number; readonly checkKey?: string } = {},
+  ) => {
+    const params = new URLSearchParams({ section: 'acceptance' });
+    if (at.round !== undefined) params.set('round', String(at.round));
+    if (at.checkKey !== undefined) params.set('check', at.checkKey);
+    return `#/work/goals/${encodeURIComponent(goalRunId)}?${params.toString()}`;
+  },
   /** GO19a-2: a checkpoint by its id alone (a notification names nothing else) — opens its goal, or
    *  审批中心 for one who may decide it but not read the goal. */
   checkpoint: (stepApprovalId: string) =>
@@ -412,7 +458,8 @@ export const hrefs = {
   // report for the alternative considered.
   access: () => '#/govern/access',
   systems: () => '#/govern/systems',
-  gatekeeper: (gatekeeperId: string) => `#/govern/systems/${encodeURIComponent(gatekeeperId)}`,
+  gatekeeper: (gatekeeperId: string, view: SystemView = 'access') =>
+    `#/govern/systems/${encodeURIComponent(gatekeeperId)}${view === 'access' ? '' : `?view=${view}`}`,
   /** S11 AA5b: 系统与授权 opening 完成连接 on one connection request — the admin chat's link from
    *  the `request_connection` call that made it (`readCompleteConnectionRequest`). */
   completeConnectionRequest: (requestId: string) =>
@@ -519,6 +566,37 @@ export function readCheckpoint(hash: string): string | null {
   return id !== null && id !== '' ? id : null;
 }
 
+/** The filter `hrefs.goals` wrote; what it does not know reads as no filter. */
+export function readGoalListFilter(hash: string): GoalListFilter {
+  const query = hash.indexOf('?');
+  if (query === -1) return NO_GOAL_FILTER;
+  const params = new URLSearchParams(hash.slice(query + 1));
+  const status = params.get('status') ?? '';
+  return {
+    scope: params.get('scope') === 'mine' ? 'mine' : 'all',
+    status: (GOAL_STATUS_FILTER_VALUES as readonly string[]).includes(status)
+      ? (status as GoalStatusFilter)
+      : 'all',
+    requester: params.get('requester') || null,
+  };
+}
+
+/** Where in a goal's 验收 `hrefs.goalAcceptance` points, `null` when the address names no such
+ *  place. */
+export function readGoalAcceptance(
+  hash: string,
+): { readonly round: number | null; readonly checkKey: string | null } | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const params = new URLSearchParams(hash.slice(query + 1));
+  if (params.get('section') !== 'acceptance') return null;
+  const round = Number(params.get('round'));
+  return {
+    round: Number.isInteger(round) && round > 0 ? round : null,
+    checkKey: params.get('check') || null,
+  };
+}
+
 /** The 审批中心 tab `hrefs.approvalsTab` names (the actions queue by default), and the admin
  *  proposal open in it. */
 export function readApprovalsTab(hash: string): {
@@ -571,6 +649,14 @@ export function readSystemsTab(hash: string): SystemsTab | null {
   if (query === -1) return null;
   const tab = new URLSearchParams(hash.slice(query + 1)).get('tab') ?? '';
   return (SYSTEMS_TAB_VALUES as readonly string[]).includes(tab) ? (tab as SystemsTab) : null;
+}
+
+/** The tab of a system's detail `hrefs.gatekeeper` names, else `null`. */
+export function readSystemView(hash: string): SystemView | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const view = new URLSearchParams(hash.slice(query + 1)).get('view') ?? '';
+  return (SYSTEM_VIEW_VALUES as readonly string[]).includes(view) ? (view as SystemView) : null;
 }
 
 /** The gate `hrefs.gateCredential` asks 系统与授权 to put 「录入我的凭证」 in focus for, else `null`. */

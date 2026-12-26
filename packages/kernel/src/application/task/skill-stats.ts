@@ -6,6 +6,7 @@ import {
   type SkillFailureGroupWire,
   type SkillStatsSegmentWire,
   type SkillStatsWire,
+  type SkillTextReach,
   type SkillUsageWire,
   type SkillVersionStatsWire,
   type TaskRefusal,
@@ -15,7 +16,14 @@ import {
   taskFailureCategory,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { outcomeTallyWire, readRefusals, readSubjectOutcomes, subjectsOf } from './stats-read.js';
+import { skillTextReachSql } from './skill-reads.js';
+import {
+  type SubjectOutcome,
+  outcomeTallyWire,
+  readRefusals,
+  readSubjectOutcomes,
+  subjectsOf,
+} from './stats-read.js';
 
 /**
  * application/task/skill-stats (S11 W1a E2-1; S10 §5.4, docs/global-roadmap-2026-10-16.md W1a E2):
@@ -27,6 +35,9 @@ import { outcomeTallyWire, readRefusals, readSubjectOutcomes, subjectsOf } from 
  * The records, and what each one is:
  *   - `worker_run_skills` (worker/0004): a WorkerRun loaded this Skill version — written by the
  *     kernel as it created the run, so authoritative.
+ *   - `worker_run_skill_reads` (worker/0016) and `worker_run_tool_calls` (task/0016): whether the
+ *     version's text reached that run's Worker when the kernel did not put it in the run's prompt
+ *     (`worker_run_skills.prompt_placement`) — its runtime's account (`skill-reads.ts`).
  *   - `worker_runs` (task/0001, task/0009): when the run started and its environment fingerprint
  *     (`environment_digest`, `null` when unknown).
  *   - `tasks` (task/0001, 0006, 0007, 0008): status, failure reason, the output contract's refusal,
@@ -48,6 +59,7 @@ import { outcomeTallyWire, readRefusals, readSubjectOutcomes, subjectsOf } from 
 interface UsageRow {
   readonly version: number;
   readonly environment_digest: string | null;
+  readonly text: SkillTextReach;
   readonly runs: number;
   readonly last_used_at: Date | null;
 }
@@ -56,6 +68,8 @@ interface TaskRow {
   readonly id: string;
   readonly version: number;
   readonly environment_digest: string | null;
+  /** Whether the version's text reached the Worker of its last run. */
+  readonly text: SkillTextReach;
   readonly status: TaskStatus;
   readonly failure_reason: string | null;
   readonly failed_at: Date | null;
@@ -88,13 +102,13 @@ export async function readSkillStats(
   // (S10 E3-2a, `tasks.purpose`) is not use: it is judged by its suite (`application/eval`), and
   // its fixture-answered calls are not the workspace's work — so neither here nor below.
   const usage = await client.query<UsageRow>(
-    `select w.skill_version as version, r.environment_digest,
+    `select w.skill_version as version, r.environment_digest, ${skillTextReachSql('w', 'r')} as text,
             count(*)::int as runs, max(r.started_at) as last_used_at
        from worker_run_skills w
        join worker_runs r on r.workspace_id = w.workspace_id and r.id = w.worker_run_id
        join tasks t on t.workspace_id = r.workspace_id and t.id = r.task_id
       where w.workspace_id = $1 and w.skill_id = $2 and t.purpose is null
-      group by w.skill_version, r.environment_digest`,
+      group by 1, 2, 3`,
     [workspaceId, skillId],
   );
 
@@ -109,13 +123,15 @@ export async function readSkillStats(
          join tasks ct on ct.workspace_id = r.workspace_id and ct.id = r.task_id
         where w.workspace_id = $1 and w.skill_id = $2 and ct.purpose is null
      ), last_run as (
-       select distinct on (r.task_id) r.task_id, r.id, r.environment_digest
+       select distinct on (r.task_id) r.task_id, r.id, r.environment_digest, r.status,
+              r.container_id
          from worker_runs r
          join candidate c on c.task_id = r.task_id
         where r.workspace_id = $1
         order by r.task_id, r.started_at desc, r.attempt desc, r.id desc
      )
-     select t.id, w.skill_version as version, l.environment_digest, t.status, t.failure_reason,
+     select t.id, w.skill_version as version, l.environment_digest,
+            ${skillTextReachSql('w', 'l')} as text, t.status, t.failure_reason,
             t.failed_at, (t.rejected_output is not null) as output_rejected,
             t.worker_definition_id, t.worker_definition_version, t.created_by_activity_id,
             t.goal_run_id, t.step_run_id, t.objective_outcome, t.outcome_given_at
@@ -142,7 +158,7 @@ export async function readSkillStats(
         const segmentTasks = versionTasks.filter(
           (task) => task.environment_digest === environmentDigest,
         );
-        const subjects = subjectsOf(segmentTasks, subjectsByTask);
+        const { withText: subjects, withoutText } = subjectsByText(segmentTasks, subjectsByTask);
         return {
           environmentDigest,
           usage: usageOf(
@@ -150,6 +166,7 @@ export async function readSkillStats(
             segmentTasks,
           ),
           outcomes: outcomeTallyWire(subjects.values()),
+          outcomesWithoutText: outcomeTallyWire(withoutText.values()),
           reviewSuggested: suggestsReview(
             [...subjects.values()]
               .filter((subject) => outcomeBasisTier(subject.basis) === 'primary')
@@ -159,11 +176,13 @@ export async function readSkillStats(
         };
       })
       .sort(byLastUsedDesc);
+    const { withText, withoutText } = subjectsByText(versionTasks, subjectsByTask);
     return {
       version: row.version,
       status: row.status,
       usage: usageOf(runs, versionTasks),
-      outcomes: outcomeTallyWire(subjectsOf(versionTasks, subjectsByTask).values()),
+      outcomes: outcomeTallyWire(withText.values()),
+      outcomesWithoutText: outcomeTallyWire(withoutText.values()),
       reviewSuggested: segments.some((segment) => segment.reviewSuggested),
       segments,
     };
@@ -178,6 +197,26 @@ export async function readSkillStats(
   };
 }
 
+function textReached(task: TaskRow): boolean {
+  return task.text === 'in_prompt' || task.text === 'read';
+}
+
+/** The outcome subjects of `tasks`: those covering a Task whose last run's Worker had the version's
+ *  text, and the others — what was judged without it, no evidence about it. */
+function subjectsByText(
+  tasks: readonly TaskRow[],
+  subjectsByTask: ReadonlyMap<string, ReadonlyMap<string, SubjectOutcome>>,
+): {
+  readonly withText: ReadonlyMap<string, SubjectOutcome>;
+  readonly withoutText: ReadonlyMap<string, SubjectOutcome>;
+} {
+  const withText = subjectsOf(tasks.filter(textReached), subjectsByTask);
+  const withoutText = new Map(
+    [...subjectsOf(tasks, subjectsByTask)].filter(([key]) => !withText.has(key)),
+  );
+  return { withText, withoutText };
+}
+
 function usageOf(runs: readonly UsageRow[], tasks: readonly TaskRow[]): SkillUsageWire {
   let lastUsedAt: Date | null = null;
   for (const run of runs) {
@@ -185,12 +224,20 @@ function usageOf(runs: readonly UsageRow[], tasks: readonly TaskRow[]): SkillUsa
       lastUsedAt = run.last_used_at;
     }
   }
+  const runsWith = (text: SkillTextReach) =>
+    runs.filter((run) => run.text === text).reduce((sum, run) => sum + run.runs, 0);
   const count = (status: TaskStatus) => tasks.filter((task) => task.status === status).length;
   const completed = count('completed');
   const failed = count('failed');
   const cancelled = count('cancelled');
   return {
     runs: runs.reduce((sum, run) => sum + run.runs, 0),
+    text: {
+      inPrompt: runsWith('in_prompt'),
+      read: runsWith('read'),
+      notRead: runsWith('not_read'),
+      unknown: runsWith('unknown'),
+    },
     tasks: {
       completed,
       failed,
@@ -234,7 +281,7 @@ async function readDefinitionNames(
 }
 
 /** Failed Tasks by Skill version × WorkerDefinition version × failure category × refusal (S10 §5.4
- *  "确定性失败分组"), largest groups first, then the most recent. */
+ *  "确定性失败分组") × whether its last run's Worker had the version's text, largest groups first, then the most recent. */
 function failureGroupsOf(
   tasks: readonly TaskRow[],
   refusalByTask: ReadonlyMap<string, TaskRefusal>,
@@ -246,7 +293,8 @@ function failureGroupsOf(
     const category = taskFailureCategory(task.failure_reason);
     const refusal = refusalByTask.get(task.id) ?? 'none';
     const definition = `${task.worker_definition_id}@${task.worker_definition_version}`;
-    const key = `${task.version}|${definition}|${category}|${refusal}`;
+    const reached = textReached(task);
+    const key = `${task.version}|${definition}|${category}|${refusal}|${reached}`;
     const failedAt = task.failed_at?.toISOString() ?? null;
     const group = groups.get(key);
     if (group) {
@@ -268,6 +316,7 @@ function failureGroupsOf(
         },
         category,
         refusal,
+        textReached: reached,
         tasks: 1,
         lastFailedAt: failedAt,
       });

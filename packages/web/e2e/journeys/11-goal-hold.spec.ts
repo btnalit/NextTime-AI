@@ -62,8 +62,8 @@ let goalRunId = '';
 async function openGoal(page: Page): Promise<void> {
   await goToByLabel(page, '目标');
   await page
-    .getByRole('list', { name: 'Goals' })
-    .getByRole('button', { name: new RegExp(RUN) })
+    .getByRole('table', { name: '目标' })
+    .getByRole('link', { name: new RegExp(RUN) })
     .click({ timeout: 15_000 });
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(RUN) })).toBeVisible({
     timeout: 15_000,

@@ -484,7 +484,19 @@ test.describe('S11 GO6: a goal’s pages with content (stand-in reads)', () => {
         fullPage: true,
       });
 
-      await rows.first().click();
+      // Console batch 11b: the filter is in the address, so going back from a goal finds it again.
+      await page.getByRole('tab', { name: /已暂停/ }).click();
+      const paused = await rows.count();
+      expect(paused).toBeLessThan(3);
+      await expect(page).toHaveURL(/#\/work\/goals\?status=paused$/);
+      await rows.first().getByRole('link').click();
+      await expect(page).toHaveURL(/#\/work\/goals\/[0-9a-f-]+$/);
+      await page.goBack();
+      await expect(rows).toHaveCount(paused);
+      await page.getByRole('tab', { name: /^全部 ?3/ }).click();
+      await expect(rows).toHaveCount(3);
+
+      await rows.first().getByRole('link').click();
       await expect(page).toHaveURL(new RegExp(`#/work/goals/${GOAL}$`));
       // Three steps in the plan in force; the one revision 2 replaced sits folded below them.
       await expect(
@@ -1654,6 +1666,78 @@ test.describe('S11 GO18b: an independent review on a goal (stand-in reads)', () 
         path: testInfo.outputPath(`goal-review-${width}.png`),
         fullPage: true,
       });
+    });
+
+    test(`11d: a review Task leads to its check of the goal’s 验收 at ${width}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await answerGoalReads(page);
+      const task = {
+        id: TASK_REVIEW,
+        status: 'completed',
+        purpose: 'review',
+        onBehalfOf: ALICE,
+        workerDefinitionId: WORKER,
+        workerDefinitionVersion: 1,
+        input: { goal: { statement: DETAIL.statement }, criteria: REVIEW.criteria },
+        result: {
+          summary: '两条标准都打了分。',
+          output: {
+            scores: [
+              { criterion: 'complete', score: 4, reason: '三台主机的新证书指纹都对得上。' },
+              { criterion: 'clear', score: 2, reason: '报告列了主机，但没写旧证书在哪删的。' },
+            ],
+          },
+        },
+        tokenBudget: null,
+        tokensUsed: 900,
+        tokensCounted: 900,
+        cacheReadPermille: 100,
+        durationLimitSec: null,
+        failureReason: null,
+        createdAt: T3,
+        completedAt: T3,
+        failedAt: null,
+        cancelledAt: null,
+        workerRuns: [],
+        turnId: null,
+        turn: null,
+        objectiveOutcome: null,
+        outputSchema: null,
+        rejectedOutput: null,
+        reworkOf: null,
+        observeScope: null,
+        goalRun: { goalRunId: GOAL, planRevision: 2, checkKey: 'quality', round: 1 },
+      };
+      await page.route('**/api/cap/list_tasks', (route) =>
+        route.fulfill(answer('list_tasks', { items: [task] })),
+      );
+      // The review was made in an earlier round, which the goal's page keeps folded.
+      const later = { ...ROUND, round: 2, checks: ROUND.checks.slice(0, 1) };
+      await page.route('**/api/cap/get_goal', (route) =>
+        route.fulfill(
+          answer('get_goal', {
+            ...DETAIL,
+            ...run({ status: 'verifying', pauseReason: null }),
+            planRevision: { ...revision(2), plan: PLAN_REVIEWED },
+            acceptance: { ...DETAIL.acceptance, rounds: [ROUND, later] },
+          }),
+        ),
+      );
+      await loginAsOwner(page);
+      await page.goto(`/#/work/tasks/${TASK_REVIEW}`);
+      await expect(page.getByTestId('task-review-line')).toHaveCount(2, { timeout: 15_000 });
+      await expect(page.getByTestId('task-review-line').first()).toContainText('4 / 4');
+      await expect(page.getByTestId('task-attribution')).toHaveCount(0);
+
+      await page.getByRole('link', { name: '去目标的验收看结论' }).click();
+      const check = page
+        .locator('[data-testid="goal-acceptance-round"][data-round="1"]')
+        .locator('[data-check-key="quality"]');
+      await expect(check).toBeFocused({ timeout: 15_000 });
+      await expect(check).toBeInViewport();
+      await expect(check.getByTestId('goal-review-verdict')).toBeVisible();
     });
 
     test(`a review written in the plan editor at ${width}`, async ({ page }, testInfo) => {

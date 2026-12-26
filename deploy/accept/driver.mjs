@@ -867,7 +867,9 @@ const REASONING_CUT = 'nexttime-reasoning-cut';
  *   REFUSED             assistant messages that ended in that refusal
  *   CUTS, CUT_REASONS   the marks, and the `data.reason` of each
  *   COMPACTIONS         pi's own `compaction` entries (legacy 1193)
- *   ANSWERED_AFTER_COMPACTION  1 when an assistant message that is no error follows the last of them
+ *   ANSWERED_AFTER_COMPACTION  1 when an assistant message that is no error follows the last of them.
+ *                       One that comes after a Turn's own last answer interrupts nothing: it leaves
+ *                       what the compactions before it showed
  *   ANSWERED_AFTER_CUT  1 when an assistant message after the last mark ended without an error
  */
 async function cmdSessionCuts(args) {
@@ -880,6 +882,7 @@ async function cmdSessionCuts(args) {
   let answered = 0;
   let compactions = 0;
   let answeredAfterCompaction = 0;
+  let turnEnded = false;
   const reasons = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
@@ -896,12 +899,13 @@ async function cmdSessionCuts(args) {
     }
     if (entry?.type === 'compaction') {
       compactions += 1;
-      answeredAfterCompaction = 0;
+      if (!turnEnded) answeredAfterCompaction = 0;
       continue;
     }
     const message = entry?.type === 'message' ? entry.message : undefined;
     if (message?.role !== 'assistant') continue;
-    if (compactions > 0 && message.stopReason !== 'error') answeredAfterCompaction = 1;
+    turnEnded = message.stopReason === 'stop';
+    if (compactions > 0) answeredAfterCompaction = message.stopReason === 'error' ? 0 : 1;
     for (const block of Array.isArray(message.content) ? message.content : []) {
       if (block?.type === 'thinking' && block.thinkingSignature) signed += 1;
     }

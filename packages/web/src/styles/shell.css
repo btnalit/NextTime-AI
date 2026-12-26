@@ -1184,6 +1184,26 @@
   color: var(--text-3);
 }
 
+/* Legacy 1232: part of 「等你决定」 could not be read, in the bell and on 今天. */
+.decisions-incomplete {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.decisions-incomplete > .icon {
+  flex-shrink: 0;
+  color: var(--warn);
+}
+
+.decisions-incomplete > output {
+  flex: 1;
+  min-width: 0;
+}
+
 .decisions-empty {
   display: flex;
   flex-direction: column;

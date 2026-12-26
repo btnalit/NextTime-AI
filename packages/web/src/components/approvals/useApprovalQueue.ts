@@ -10,6 +10,7 @@ import {
 import type { Permissions } from '../../hooks/usePermissions.js';
 import { type Resource, useResource } from '../../hooks/useResource.js';
 import { alwaysAllowUnpublishedText } from '../../lib/always-allow.js';
+import { type PendingSort, sortPending } from '../../lib/approval-lists.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { credentialReviewParams } from '../../lib/credential-review.js';
 import { errorToast, isForbiddenError, isVersionChangedError } from '../../lib/errors.js';
@@ -36,10 +37,6 @@ interface DecisionState {
 }
 
 const IDLE: DecisionState = { busy: false, error: null };
-
-function byNewest(a: ActionRequestRow, b: ActionRequestRow): number {
-  return (b.requestedAt ?? '').localeCompare(a.requestedAt ?? '');
-}
 
 export interface ApprovalQueueState {
   readonly pending: Resource<readonly ActionRequestRow[]>;
@@ -81,6 +78,7 @@ export function useApprovalQueue({
   http,
   pushes,
   selectedId,
+  sort,
   permissions,
   toast,
   t,
@@ -88,6 +86,7 @@ export function useApprovalQueue({
   readonly http: CapabilityCaller;
   readonly pushes: PushSource;
   readonly selectedId: string | undefined;
+  readonly sort: PendingSort;
   readonly permissions: Permissions;
   readonly toast: ToastPusher;
   readonly t: Translate;
@@ -176,7 +175,7 @@ export function useApprovalQueue({
     };
   }, [pushes, pending.reload, pending.mutate, refreshRow]);
 
-  const rows = useMemo(() => [...pendingRows].sort(byNewest), [pendingRows]);
+  const rows = useMemo(() => sortPending(pendingRows, sort), [pendingRows, sort]);
 
   // Deep link (`#/work/approvals/<id>`) to a request that is not in the Pending list: fetch it by
   // id (covers a History-tab selection too — `get_action` is workspace-scoped, not I14-narrowed).

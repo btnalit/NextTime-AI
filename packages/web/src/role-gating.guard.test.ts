@@ -893,7 +893,7 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   },
   'components/connect/RefreshOperationGovernanceConfirm.tsx': {
     names: ['refresh_operation_governance'],
-    why: "SystemAccessCard's canManage; the catalog's GateOwnedParamsNotice mounts it only when can('refresh_operation_governance') !== false",
+    why: "SystemAccessDetail's canManage; the catalog's GateOwnedParamsNotice mounts it only when can('refresh_operation_governance') !== false",
   },
   'components/account/IssueOwnHandleSection.tsx': {
     names: ['issue_handle'],
@@ -921,9 +921,9 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   },
   'components/systems/SystemsPage.tsx': {
     names: ['cancel_connection_request', 'revoke_capability'],
-    why: 'revoke via SystemAccessCard canRevoke (canManage); cancel inside the requests section (canRequest)',
+    why: 'revoke via SystemAccessGrants canManage; cancel inside the requests section (canRequest)',
   },
-  'components/systems/SystemAccessCard.tsx': {
+  'components/systems/SystemAccessDetail.tsx': {
     names: ['publish_manifest', 'rotate_connection_secret'],
     why: 'SystemsPage hands it canPublish / canManage',
   },
@@ -933,7 +933,7 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
       'propose_gate_address_change',
       'withdraw_gate_address_change',
     ],
-    why: "legacy 701: SystemAccessCard opens the move-address sheet behind canRotateSecret (canManage); its withdraw also shows in GatekeeperDetailDrawer, only when get_gatekeeper gave pendingAddressChange, which the kernel gives an owner only (withdraw's role)",
+    why: "legacy 701: SystemAccessDetail's address tab, behind canManage, opens the move-address sheet; its withdraw shows there too, only when get_gatekeeper gave pendingAddressChange, which the kernel gives an owner only (withdraw's role)",
   },
   'components/approvals/useApprovalQueue.ts': {
     names: ['approve', 'reject', 'set_auto_approved_action_kind'],
@@ -966,7 +966,7 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
 const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   'components/systems/GateAddressChangeSheet.tsx': {
     names: ['preview_gate_address_change'],
-    why: 'legacy 701: run from 更换地址, which SystemAccessCard opens behind canRotateSecret (canManage)',
+    why: 'legacy 701: run from the move-address sheet, which SystemAccessDetail opens on its address tab, behind canManage',
   },
   'components/ApprovalQueuePage.tsx': {
     names: ['list_action_requests'],
@@ -1007,7 +1007,7 @@ const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   },
   'components/connect/RefreshOperationGovernanceConfirm.tsx': {
     names: ['preview_gate_instance_enable', 'preview_gatekeeper_resync'],
-    why: "SystemAccessCard's canManage; the catalog's GateOwnedParamsNotice mounts it only after list_available_gate_instances (=== true) found the gate linked, or (legacy 214) found it not linked — a gate the workspace connected itself",
+    why: "SystemAccessDetail's canManage; the catalog's GateOwnedParamsNotice mounts it only after list_available_gate_instances (=== true) found the gate linked, or (legacy 214) found it not linked — a gate the workspace connected itself",
   },
   'components/readiness/useExecutionReadiness.ts': {
     names: ['execution_readiness'],

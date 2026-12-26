@@ -10,6 +10,7 @@ import { type ToolCallRecord, toolCallRecordFromContent } from '../lib/tool-call
 import { PersistedToolCallRowView } from './ToolCallRowView.js';
 import { Button } from './kit/button.js';
 import { ErrorBanner } from './kit/error-banner.js';
+import { WithInfoTip } from './kit/info-tip.js';
 import { Notice } from './kit/notice.js';
 import { SkeletonRows } from './kit/skeleton.js';
 
@@ -46,7 +47,7 @@ function groupByRun(
 }
 
 /**
- * components/TaskToolCalls (legacy 155, console half): under 「Worker 运行」 of a Task, the tool
+ * components/TaskToolCalls (legacy 155, console half): on a Task's page, before 概览, the tool
  * calls its Worker reported for its runs — read with `get_task_tool_calls{taskId}` (visible as
  * `get_task` is; stored redacted and cut to a preview when the kernel received them). Each call is
  * the chat's own persisted row (`PersistedToolCallRowView`, as the audit page's
@@ -55,7 +56,8 @@ function groupByRun(
  * reporting, so 「刷新」 reads the latest (a Task push reloads too). A run that holds the kernel's
  * cap says later calls were not kept; a call this console cannot read (a kernel newer than it) is
  * counted, never shown as "no calls". What the Worker reported, not what the gates did: it says
- * where those are (Linked approvals for writes, the audit trail under the gate for reads). The
+ * where those are (Linked approvals for writes, the audit trail under the gate for reads). A gate's
+ * call says whether it read or asked to act, where the record tells (`lib/tool-call-mode`). The
  * list is a disclosure, open, so a long one can be folded away from Linked approvals below.
  */
 export function TaskToolCalls({
@@ -103,9 +105,33 @@ export function TaskToolCalls({
 
   return (
     <div className="stack-s" data-testid="task-tool-calls">
-      <span className="section-title">
-        {t('Worker 报告的工具调用', 'Tool calls the Worker reported')}
-      </span>
+      <div className="row-wrap">
+        <span className="section-title">
+          <WithInfoTip
+            topic={t('Worker 报告的工具调用', 'Tool calls the Worker reported')}
+            // UX review on #1537: the task's own audit filter holds none of the Worker's gate calls
+            // (they are audited under the gate or the request, by the Worker's account), so this
+            // says where to look instead of linking there.
+            tip={t(
+              '按报告先后排列，Worker 每做完一次调用就报告一次。存下时遮蔽了疑似凭据，超长的参数和结果已截断。门的执行记录在别处：写操作见「关联审批」，读操作在审计页里记在对应的门下。',
+              'In the order reported; the Worker reports each call when it ends. Credential-like values were hidden when stored, and long arguments and results were shortened. What the gates did is recorded elsewhere: writes under Linked approvals, reads in the audit trail under the gate they read.',
+            )}
+          >
+            {t('Worker 报告的工具调用', 'Tool calls the Worker reported')}
+          </WithInfoTip>
+        </span>
+        {listed > 0 ? (
+          <>
+            <span className="text-3 text-small">
+              {t(
+                'Worker 自己报告的，不是门的执行记录。',
+                'Its own report, not a record of what the gates did.',
+              )}
+            </span>
+            {refresh}
+          </>
+        ) : null}
+      </div>
       {state.status === 'loading' ? (
         <SkeletonRows
           count={2}
@@ -142,38 +168,6 @@ export function TaskToolCalls({
         </div>
       ) : (
         <>
-          <div className="row-wrap">
-            <span className="text-3 text-small" data-testid="task-tool-calls-count">
-              {[
-                more
-                  ? t(
-                      `已显示 ${readable} 个，还有更多；按运行先后、运行内按报告先后排列。`,
-                      `Showing ${readable} call(s); there are more. Runs in the order they started, each run's calls in the order reported.`,
-                    )
-                  : t(
-                      `共 ${readable} 个，按运行先后、运行内按报告先后排列。`,
-                      `${readable} call(s). Runs in the order they started, each run's calls in the order reported.`,
-                    ),
-                running
-                  ? t(
-                      '任务还在运行，Worker 每结束一次调用就报告一次。',
-                      'The task is still running; the Worker reports each call when it ends.',
-                    )
-                  : null,
-                // UX review on #1537: the task's own audit filter holds none of the Worker's gate
-                // calls (they are audited under the gate or the request, by the Worker's account),
-                // so this says where to look instead of linking there.
-                t(
-                  '这是 Worker 自己报告的调用，不是门的执行记录：存下时遮蔽了疑似凭据，超长的参数和结果已截断。Worker 发起的写操作见下面的「关联审批」；读操作在审计页里记在对应的门下。',
-                  "Reported by the Worker, not a record of what the gates did: credential-like values were hidden when stored, and long arguments and results were shortened. The Worker's write actions are under Linked approvals below; its reads are in the audit trail, under the gate they read.",
-                ),
-              ]
-                .filter((part) => part !== null)
-                // Chinese sentences run on without a space; English ones take one.
-                .join(t('', ' '))}
-            </span>
-            {refresh}
-          </div>
           {unreadable > 0 ? (
             <span className="text-3 text-small" data-testid="task-tool-calls-unreadable">
               {t(
@@ -183,7 +177,14 @@ export function TaskToolCalls({
             </span>
           ) : null}
           <details className="disclosure" open data-testid="task-tool-calls-disclosure">
-            <summary>{t(`调用列表（${readable} 个）`, `Calls (${readable})`)}</summary>
+            <summary>
+              {more
+                ? t(
+                    `调用列表（已显示 ${readable} 个，还有更多）`,
+                    `Calls (${readable} shown, there are more)`,
+                  )
+                : t(`调用列表（${readable} 个）`, `Calls (${readable})`)}
+            </summary>
             <div className="disclosure-body stack-s">
               {groups.map((group) => (
                 <div
@@ -210,6 +211,7 @@ export function TaskToolCalls({
                         record={record}
                         http={http}
                         dated
+                        showMode
                       />
                     ))}
                   </div>

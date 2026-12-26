@@ -1,4 +1,6 @@
+import type { Page } from '@playwright/test';
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
+import { loginAsAdmin } from './lib/auth.js';
 import { clickNav, signOut, userMenuButton } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
@@ -38,7 +40,27 @@ const TEMP_LOGIN = process.env.WEB_E2E_TEMP_LOGIN;
 const TEMP_PASSWORD = process.env.WEB_E2E_TEMP_PASSWORD;
 
 const BAD_CREDENTIALS_MESSAGE = '登录名或密码不正确';
-const LOCKED_MESSAGE = '尝试次数过多，请几分钟后再试';
+
+/** A capability as the signed-in user (cookie), from Node: what is set up around the page under test. */
+async function callCap<T>(page: Page, name: string, data: unknown): Promise<T> {
+  const res = await page.request.post(`/api/cap/${name}`, {
+    headers: { 'x-requested-with': 'nexttime' },
+    data,
+  });
+  const body = (await res.json()) as { ok: boolean; result?: T; error?: { message: string } };
+  if (!body.ok) throw new Error(`capability ${name} failed: ${body.error?.message}`);
+  return body.result as T;
+}
+
+/** One sign-in that is turned down: what the kernel answered, and what the page then says. */
+async function turnedDown(page: Page, login: string, password: string) {
+  const answer = page.waitForResponse((r) => r.url().endsWith('/api/auth/login'));
+  await loginWithPassword(page, login, password);
+  const status = (await answer).status();
+  // The form is usable again once the page has taken the answer in; until then it shows the last one.
+  await expect(page.locator('#login-password')).toBeFocused();
+  return { status, says: await page.getByTestId('login-refused').innerHTML() };
+}
 
 test.describe('P-A1 acceptance: admin first login, password login, forced change, lockout', () => {
   test.skip(
@@ -186,33 +208,86 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
     await expect(wsStatus).toHaveAttribute('data-status', 'connected', { timeout: 15_000 });
   });
 
-  test('5 wrong passwords lock the admin account; a 6th, correct attempt still shows the lock message', async ({
+  test('no workspace yet: copies the login to hand over; once added, a reload opens the console', async ({
+    page,
+    context,
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const login = `nows${Date.now().toString(36)}`;
+    const admin = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' });
+    const adminPage = await admin.newPage();
+    try {
+      await loginAsAdmin(adminPage);
+      const created = await callCap<{ user: { id: string }; temporaryPassword: string }>(
+        adminPage,
+        'create_user',
+        { login, displayName: 'No Workspace Yet', workspaceId: null },
+      );
+      const newPassword = `${created.temporaryPassword}-1`;
+
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await page.goto('/');
+      await reachLoginForm(page);
+      await loginWithPassword(page, login, created.temporaryPassword);
+      await expect(page.getByTestId('change-password-title')).toBeVisible({ timeout: 15_000 });
+      await page.getByLabel(/当前密码/).fill(created.temporaryPassword);
+      await page.getByLabel(/^新密码/).fill(newPassword);
+      await page.getByLabel(/确认新密码/).fill(newPassword);
+      await page.getByRole('button', { name: '更改密码' }).click();
+
+      await expect(page.getByRole('heading', { name: '你还不属于任何工作区' })).toBeVisible();
+      await page.getByRole('button', { name: '复制我的登录名' }).click();
+      await expect(page.getByRole('button', { name: '已复制' })).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(login);
+
+      // The person it was handed to adds them; the page says a reload is all that is left to do.
+      const { items } = await callCap<{ items: { id: string; status: string }[] }>(
+        adminPage,
+        'list_workspaces',
+        {},
+      );
+      const workspace = items.find((item) => item.status === 'active');
+      await callCap(adminPage, 'add_membership', {
+        userId: created.user.id,
+        workspaceId: workspace?.id,
+        role: 'member',
+      });
+      await page.reload();
+      await expect(page.getByTestId('ws-status')).toHaveAttribute('data-status', 'connected', {
+        timeout: 15_000,
+      });
+    } finally {
+      await admin.close();
+    }
+  });
+
+  test('5 wrong passwords lock the admin account, and the page never says so: a locked account and one that does not exist read the same', async ({
     page,
   }) => {
     const adminLogin = ADMIN_LOGIN as string;
-    const initialPassword = ADMIN_INITIAL_PASSWORD as string;
-    const changedPassword = `${initialPassword}-changed`;
+    // The current password by this point in the run: the first test above changes it to this one.
+    const currentPassword = `${ADMIN_INITIAL_PASSWORD as string}-changed`;
 
     await page.goto('/');
     await reachLoginForm(page);
 
-    for (let attempt = 0; attempt < 5; attempt++) {
-      await page.locator('#login-name').fill(adminLogin);
-      await page.locator('#login-password').fill('definitely-the-wrong-password');
-      await page.getByTestId('login-submit').click();
-      // Tolerant of an already-locked account (a retried run of this same test) — either message
-      // is a valid "that attempt did not succeed" outcome.
-      await expect(
-        page.getByText(new RegExp(`${BAD_CREDENTIALS_MESSAGE}|${LOCKED_MESSAGE}`)),
-      ).toBeVisible();
+    const wrong = await turnedDown(page, adminLogin, 'definitely-the-wrong-password');
+    // Tolerant of an account already locked by a retried run of this same test.
+    expect([401, 423]).toContain(wrong.status);
+    for (let attempt = 1; attempt < 5; attempt++) {
+      await turnedDown(page, adminLogin, 'definitely-the-wrong-password');
     }
 
-    // The correct, current password by this point in the run is the changed one (the first test
-    // above always changes it away from the initial temporary password) — either is accepted as
-    // "the real password" here since only the lock message matters for this assertion.
-    await page.locator('#login-name').fill(adminLogin);
-    await page.locator('#login-password').fill(changedPassword);
-    await page.getByTestId('login-submit').click();
-    await expect(page.getByText(LOCKED_MESSAGE)).toBeVisible();
+    // Even the right password is refused now, and the page still says what it said at first.
+    const locked = await turnedDown(page, adminLogin, currentPassword);
+    expect(locked.status).toBe(423);
+    expect(locked.says).toBe(wrong.says);
+    await expect(page.getByText(BAD_CREDENTIALS_MESSAGE)).toBeVisible();
+    await expect(page.getByTestId('login-refused')).toContainText('锁定几分钟');
+
+    // Nor does it read any differently for a login nobody has.
+    const nobody = await turnedDown(page, `nobody${Date.now().toString(36)}`, 'wrong-password');
+    expect(nobody.says).toBe(locked.says);
   });
 });
