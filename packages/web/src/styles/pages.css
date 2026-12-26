@@ -3080,6 +3080,24 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 
 /* Console redesign batch 1b (D7), laid out anew in 14a: 今天. A greeting, the ask box, then two
  * columns that are one below 1180px (`TodayPage` builds the order of each). */
+/* The canvas sets this page's blocks 20px apart and its rows a little taller than the bell's. */
+.today {
+  gap: 20px;
+}
+
+.today .decision-link {
+  min-height: 63px;
+}
+
+.today .decision-mark {
+  width: 30px;
+  height: 30px;
+}
+
+.today .decision-title {
+  font-size: var(--fs-14);
+}
+
 .today-head {
   display: flex;
   flex-wrap: wrap;
@@ -3169,14 +3187,14 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 .today-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 356px;
-  gap: var(--space-5);
+  gap: 20px;
   align-items: start;
 }
 
 .today-column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: 20px;
   min-width: 0;
 }
 

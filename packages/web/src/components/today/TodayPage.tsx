@@ -331,7 +331,11 @@ function MyGoals({ http }: { readonly http: CapabilityCaller }) {
   if (goals.state.status === 'error') {
     return (
       <DashboardCard title={title} data-testid="today-goals">
-        <ErrorBanner error={goals.state.error} onRetry={() => void goals.reload()} />
+        <ErrorBanner
+          error={goals.state.error}
+          title={t('无法加载我的目标', 'Could not load your goals')}
+          onRetry={() => void goals.reload()}
+        />
       </DashboardCard>
     );
   }
@@ -532,7 +536,11 @@ function RecentChats({ client }: { readonly client: CapabilityCaller }) {
         </div>
       ) : chats.state.status === 'error' ? (
         <div className="p-4">
-          <ErrorBanner error={chats.state.error} onRetry={() => void chats.reload()} />
+          <ErrorBanner
+            error={chats.state.error}
+            title={t('无法加载最近对话', 'Could not load recent chats')}
+            onRetry={() => void chats.reload()}
+          />
         </div>
       ) : recent.length === 0 ? (
         <p className="today-note p-4">
