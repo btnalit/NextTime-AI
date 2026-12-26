@@ -27,7 +27,7 @@ export interface OnboardingWizardProps {
   readonly http: CapabilityCaller;
   readonly onCancel: () => void;
   /** Closes the wizard and opens the new gate's health/operations detail drawer
-   *  (`GatekeeperDetailDrawer`, already on `/govern/systems/<id>`). */
+   *  (`systems/SystemAccessDetail`, already on `/govern/systems/<id>`). */
   readonly onFinished: (gatekeeperId: string) => void;
   /** Step ②'s refused duplicate connection: brings the card of the Gatekeeper already at that
    *  address into view (`CompleteConnectionForm`'s own prop). */

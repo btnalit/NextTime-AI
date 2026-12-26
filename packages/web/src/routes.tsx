@@ -526,20 +526,14 @@ export function Routed({
     // working (a bookmark, or `hrefs.access()`'s own callers) by rendering the same page; only
     // the `systems` route carries an optional `gatekeeperId` deep link.
     case 'access':
-      page = (
-        <SystemsPage
-          http={session.http}
-          platformAdmin={session.user?.platformRole === 'admin'}
-          trialWorkspace={trialWorkspaceHere}
-        />
-      );
-      break;
     case 'systems':
       page = (
         <SystemsPage
           http={session.http}
-          selectedGatekeeperId={route.gatekeeperId}
-          onSelectGatekeeper={(id) => navigate(id ? hrefs.gatekeeper(id) : hrefs.systems())}
+          selectedGatekeeperId={route.kind === 'systems' ? route.gatekeeperId : undefined}
+          onSelectGatekeeper={(id, options) =>
+            navigate(id ? hrefs.gatekeeper(id) : hrefs.systems(), options)
+          }
           platformAdmin={session.user?.platformRole === 'admin'}
           trialWorkspace={trialWorkspaceHere}
         />

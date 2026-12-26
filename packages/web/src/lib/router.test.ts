@@ -14,6 +14,7 @@ import {
   readGoalListFilter,
   readIntegrationsTab,
   readOpenAdminAgentChat,
+  readSystemView,
   routeFromHash,
   sectionOf,
 } from './router.js';
@@ -272,6 +273,17 @@ describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
     for (const tab of ['operations', 'workers', 'skills', 'procedures', 'proposals'] as const) {
       expect(isPackTab(tab)).toBe(false);
     }
+  });
+
+  it('batch 9c: a system’s own tab is in its address; 授权 is the default and needs no query', () => {
+    expect(hrefs.gatekeeper('gk 1')).toBe('#/govern/systems/gk%201');
+    expect(readSystemView(hrefs.gatekeeper('gk-1'))).toBeNull();
+    for (const view of ['actions', 'secret', 'address'] as const) {
+      const href = hrefs.gatekeeper('gk-1', view);
+      expect(readSystemView(href)).toBe(view);
+      expect(routeFromHash(href)).toEqual({ kind: 'systems', gatekeeperId: 'gk-1' });
+    }
+    expect(readSystemView('#/govern/systems/gk-1?view=nonsense')).toBeNull();
   });
 
   it('an old 管理员提案 address still parses, and 审批中心’s address names the same proposal', () => {

@@ -2,7 +2,7 @@ import type {
   PreviewGateInstanceEnableResultWire,
   RefreshOperationGovernanceResultWire,
 } from '@nexttime/shared';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useCapability } from '../../hooks/useCapability.js';
 import { useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
@@ -15,18 +15,48 @@ import {
 } from '../connect/RefreshOperationGovernanceConfirm.js';
 import { Notice } from '../kit/notice.js';
 
+/** How many of a platform gate's deployed Operations are classified otherwise than the manifest the
+ *  platform adopted — the mark on its row in the list, so an owner sees it without opening the
+ *  system. `undefined` for a gate with nothing to compare, or a reader who may not align. Zero
+ *  while it loads or when it cannot be read, as the notice says nothing then either. */
+export function useGovernanceDriftCount(
+  http: CapabilityCaller,
+  platformGateId: string | undefined,
+  /** Changes when an align ran: the preview is read again. */
+  revision: number,
+): number {
+  const can = useRoleCan(http);
+  const reads = platformGateId !== undefined && can('preview_gate_instance_enable') === true;
+  const preview = useCapability<PreviewGateInstanceEnableResultWire>(
+    http,
+    'preview_gate_instance_enable',
+    { gateId: platformGateId ?? '' },
+    { enabled: reads },
+  );
+  const { reload } = preview;
+  const readRevision = useRef(revision);
+  useEffect(() => {
+    if (readRevision.current === revision) return;
+    readRevision.current = revision;
+    void reload();
+  }, [revision, reload]);
+  return reads && preview.state.status === 'ready'
+    ? governanceDriftOf(preview.state.data).length
+    : 0;
+}
+
 /**
  * components/systems/GovernanceDriftNotice (legacy 456): a platform gate whose deployed Operations
- * are classified otherwise than the manifest the platform adopted says so on its row in 系统与授权,
- * before anyone opens the drawer. Adopting a new manifest never changes what a workspace deployed
+ * are classified otherwise than the manifest the platform adopted says so at the top of its detail
+ * in 系统与授权 (and is marked in the list). Adopting a new manifest never changes what a workspace deployed
  * (R-18): until the owner aligns, a tightened Operation still runs under its old classification —
  * the first case was RAGFlow's `document.parse` (#726), still auto-approved until aligned. The
  * align is offered right here, over the same preview this notice was read from
  * (`RefreshOperationGovernanceConfirm`, `preview`), so the confirm shows exactly what was listed.
  *
  * Read only by whoever may align (`preview_gate_instance_enable` and `refresh_operation_governance`
- * are both the owner's); nothing shows while it loads or when it cannot be read — the drawer's own
- * 「已部署 Operation 的治理字段」 stays the way in.
+ * are both the owner's); nothing shows while it loads or when it cannot be read — 「动作」's
+ * own 「已部署 Operation 的治理字段」 stays the way in.
  */
 export function GovernanceDriftNotice({
   http,
@@ -65,7 +95,7 @@ export function GovernanceDriftNotice({
   const alignedRef = useFocusWhenLost<HTMLDivElement>(shownAligned);
   const done =
     shownAligned !== null ? (
-      <div ref={alignedRef} tabIndex={-1} className="data-row-full">
+      <div ref={alignedRef} tabIndex={-1}>
         <Notice testId="gatekeeper-governance-aligned">
           {t(
             `已对齐 ${shownAligned.refreshed.length} 个 Operation 的分类，现在按平台最新清单执行。`,
@@ -89,8 +119,7 @@ export function GovernanceDriftNotice({
   }));
   const tightens = drift.some((op) => op.direction === 'tightened' || op.direction === 'mixed');
   return (
-    // UX P2 on #733: under the row at every width, never a column beside it.
-    <div className="stack-s data-row-full" data-testid="gatekeeper-governance-drift">
+    <div className="stack-s" data-testid="gatekeeper-governance-drift">
       <Notice tone="warn" testId="gatekeeper-governance-drift-notice">
         <span className="stack-s">
           <span>
