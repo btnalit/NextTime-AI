@@ -354,8 +354,8 @@ function MyReachabilityDetail({
  * grant drawer, keeps working unchanged) and the legacy / publish-manifest affordances.
  *
  * Reachability per grantee reuses `readiness-copy.ts`'s exact chip wording and reason copy (the
- * same three states, same fix links `ExecutionReadinessCard` uses) — this card and 今天
- * never say it two different ways.
+ * same three states, same fix links `ExecutionReadinessCard` uses) — this card and the 对话
+ * readiness strip never say it two different ways.
  */
 export function SystemAccessCard({
   http,
