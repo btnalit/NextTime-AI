@@ -367,16 +367,17 @@ REAL_CHECKPOINT_WAIT_S=${REAL_CHECKPOINT_WAIT_S:-900}
 
 # real_checkpoint_plan <goalRunId>: whether the proposed plan stops where the person asked to look
 # first: `ok`, `none` (no checkpoint), or a comma list of several (more than the one asked for),
-# approver (somebody else than the requester answers it), nothing (no Worker step before it: nothing
-# to look at), unheld (no Worker step waits for it), beside (a Worker step neither before it nor
-# waiting for it), early (the deliverable is of a step that does not wait for it).
+# approver (somebody else than the requester answers it), nothing (no step before it: nothing to look
+# at), unheld (no step waits for it), beside (a step neither before it nor waiting for it), early (the
+# deliverable is of a step that does not wait for it). What each step is told to do is not read: a
+# plan that writes the text first and only hands it over after the checkpoint is `ok` here.
 real_checkpoint_plan() {
   psql_ws "with recursive p as (select plan from plan_revisions where workspace_id = '$WORKSPACE_ID' and goal_run_id = '$1' order by revision desc limit 1),
     s as (select e->>'key' as key, coalesce(e->>'kind', 'worker') as kind, e->'approver'->>'kind' as approver, coalesce(e->'dependsOn', '[]') as needs from p cross join lateral jsonb_array_elements(p.plan->'steps') e),
     edge as (select s.key as step, n.need from s cross join lateral jsonb_array_elements_text(s.needs) n(need)),
     earlier(key) as (select edge.need from edge join s on s.key = edge.step where s.kind = 'approval' union select edge.need from edge join earlier on earlier.key = edge.step),
     later(key) as (select edge.step from edge join s on s.key = edge.need where s.kind = 'approval' union select edge.step from edge join later on later.key = edge.need),
-    w as (select key, key in (select key from earlier) as is_before, key in (select key from later) as waits from s where kind = 'worker')
+    w as (select key, key in (select key from earlier) as is_before, key in (select key from later) as waits from s where kind <> 'approval')
     select case when not exists (select 1 from s where kind = 'approval') then 'none' else coalesce(nullif(concat_ws(',',
       case when (select count(*) from s where kind = 'approval') > 1 then 'several' end,
       case when exists (select 1 from s where kind = 'approval' and approver is distinct from 'requester') then 'approver' end,
@@ -384,6 +385,12 @@ real_checkpoint_plan() {
       case when not exists (select 1 from w where waits) then 'unheld' end,
       case when exists (select 1 from w where not is_before and not waits) then 'beside' end,
       case when (select plan->'deliverable'->>'step' from p) in (select key from w where not waits) then 'early' end), ''), 'ok') end"
+}
+
+# real_checkpoint_plan_text <goalRunId>: the plan's steps on one line for a person to read, without
+# their output schemas and with the first 300 characters of what each is told, then its deliverable.
+real_checkpoint_plan_text() {
+  psql_ws "select left(jsonb_build_object('steps', (select jsonb_agg((e - 'input' - 'outputSchema' - 'worker') || jsonb_strip_nulls(jsonb_build_object('input', left(e->>'input', 300))) order by n) from jsonb_array_elements(plan->'steps') with ordinality x(e, n)), 'deliverable', plan->'deliverable')::text, 3000) from plan_revisions where workspace_id='$WORKSPACE_ID' and goal_run_id='$1' order by revision desc limit 1"
 }
 
 # real_checkpoint_held <goalRunId>: the Tasks of the goal's steps made before the checkpoint asked,
@@ -442,19 +449,23 @@ real_checkpoint_follow() {
   detail="turn=${turn_status:-none} goals=$goals propose_goal_calls=${calls%%,*} failed=${calls#*,} plan=$plan asked=$asked answered=$answered held=${held:-none} outcome=$outcome turn_tools=${tc:-0}/${te:-0}"
 }
 
-# real_checkpoint_run <i>: see this file's header. What the model wrote — the plan without its steps'
-# inputs, its reply — goes to TEXT lines only, under real_journey_text's rule.
+# real_checkpoint_run <i>: see this file's header. What the model wrote goes to TEXT lines only, under
+# real_journey_text's rule: the plan, each step's input cut short, after every run, since only a
+# person can tell whether the work asked for is what waits (real_checkpoint_plan); the reply and a
+# pause's reason when the run did not pass.
 real_checkpoint_run() {
   i=$1
   since=$(psql_ws "select now()")
   real_checkpoint_follow "$(real_journey_prompt checkpoint)"
   real_run_line journey_checkpoint "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "$detail tokens=$(real_journey_tokens "$since")"
   real_stat_add journey_checkpoint "$ok" "${tc:-0}" "${te:-0}" 0 0
-  if [ "$ok" -eq 0 ] && [ "${JOURNEY_SHOW_TEXT:-0}" = 1 ]; then
-    JOURNEY_STATE=$outcome JOURNEY_CHECK=not_run JOURNEY_TEXT=""
-    real_journey_text checkpoint "$i"
-    [ -z "$goal" ] || printf 'TEXT scenario=journey_checkpoint run=%s plan %s\n' "$i" "$(psql_ws "select left(translate((select jsonb_agg(e - 'input' - 'outputSchema') from jsonb_array_elements(plan->'steps') e)::text, E'\\r\\n', '  '), 1500) from plan_revisions where workspace_id='$WORKSPACE_ID' and goal_run_id='$goal' order by revision desc limit 1")"
-    [ -z "$chat_id" ] || printf 'TEXT scenario=journey_checkpoint run=%s reply %s\n' "$i" "$(chat_last_assistant_text "$ALICE_KEY" "$chat_id" | tr '\r\n' '  ' | cut -c1-1500)"
+  if [ "${JOURNEY_SHOW_TEXT:-0}" = 1 ]; then
+    [ -z "$goal" ] || printf 'TEXT scenario=journey_checkpoint run=%s plan %s\n' "$i" "$(real_checkpoint_plan_text "$goal")"
+    if [ "$ok" -eq 0 ]; then
+      JOURNEY_STATE=$outcome JOURNEY_CHECK=not_run JOURNEY_TEXT=""
+      real_journey_text checkpoint "$i"
+      [ -z "$chat_id" ] || printf 'TEXT scenario=journey_checkpoint run=%s reply %s\n' "$i" "$(chat_last_assistant_text "$ALICE_KEY" "$chat_id" | tr '\r\n' '  ' | cut -c1-1500)"
+    fi
   fi
   [ -z "$goal" ] || goal_end_live "$goal"
 }

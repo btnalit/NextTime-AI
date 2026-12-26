@@ -1032,10 +1032,19 @@ test('the extended Skill is the installed text with the addendum after it', () =
 // plans whose answer is known.
 
 // real_checkpoint_run with the goal's side replaced: what the goal reads at each look, in order.
-const checkpoint = ({ plan = 'ok', at, answered = 'true,approved', held = '1/0/1', end }) =>
+const checkpoint = ({
+  plan = 'ok',
+  at,
+  answered = 'true,approved',
+  held = '1/0/1',
+  end,
+  show = 0,
+}) =>
   screen(`
     . scripts/lib/accept-s2-real-journeys.sh
-    REAL_CHECKPOINT_HOLD_S=0 REAL_CHECKPOINT_WAIT_S=0
+    REAL_CHECKPOINT_HOLD_S=0 REAL_CHECKPOINT_WAIT_S=0 JOURNEY_SHOW_TEXT=${show}
+    chat_last_assistant_text() { echo said; }
+    run_driver() { printf 'CHAT_ID=c\\nTURN_ID=t\\nTURN_STATUS=completed\\nTOOL_CALLS=1\\nTOOL_ERRORS=0\\n'; }
     real_goals_of_turn() { echo goal-1,proposed; }
     real_propose_goal_calls() { echo 1,0; }
     real_journey_tokens() { echo 1/1/1/1/1; }
@@ -1063,6 +1072,14 @@ test('a goal that stopped, waited and went on once agreed passes', () => {
   assert.deepEqual(lines(out, 'DECIDED'), ['DECIDED request-1 approve']);
   assert.match(checkpoint({ held: '2/0/3' }), /outcome=ok/);
   assert.match(checkpoint({ end: 'completed,achieved,verified_by_check,' }), /run=1 outcome=ok/);
+});
+
+test('the plan is there to read after every run, the reply only after one that failed', () => {
+  const text = (given) =>
+    lines(checkpoint({ ...given, show: 1 }), 'TEXT ').map((l) => l.split(' ')[3]);
+  assert.deepEqual(text({}), ['plan']);
+  assert.deepEqual(text({ plan: 'none' }), ['plan', 'reply']);
+  assert.deepEqual(lines(checkpoint({ plan: 'none' }), 'TEXT '), []);
 });
 
 test('every way not to have waited for the person fails, and nobody answers for them', () => {
