@@ -4,6 +4,7 @@ import {
   hrefs,
   isPackTab,
   readApprovalsTab,
+  readCheckpoint,
   readCompleteConnectionRequest,
   readConnectorPresetLink,
   readCreateWorkspacePreset,
@@ -282,6 +283,18 @@ describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
       tab: 'proposals',
       itemId: null,
     });
+    expect(readApprovalsTab(hrefs.approvalsTab('checkpoints', 'cp/1'))).toEqual({
+      tab: 'checkpoints',
+      itemId: 'cp/1',
+    });
+  });
+
+  it('GO19a-2: a checkpoint’s address is one of 目标, and names it', () => {
+    const href = hrefs.checkpoint('cp/1');
+    expect(routeFromHash(href)).toEqual({ kind: 'goals' });
+    expect(readCheckpoint(href)).toBe('cp/1');
+    expect(readCheckpoint(hrefs.goals())).toBeNull();
+    expect(readCheckpoint('#/work/goals?checkpoint=')).toBeNull();
   });
 });
 

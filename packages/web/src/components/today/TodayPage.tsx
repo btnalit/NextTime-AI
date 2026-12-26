@@ -279,8 +279,8 @@ function WaitingOnYou({ http }: { readonly http: CapabilityCaller }) {
         <p className="today-empty">
           <Icon name="check" size="s" />
           {t(
-            '现在没有等你决定的事。有新的审批、连接申请或目标需要你时会出现在这里。',
-            'Nothing is waiting on you. New approvals, connection requests and goals that need you show up here.',
+            '现在没有等你决定的事。有新的审批、检查点、连接申请或目标需要你时会出现在这里。',
+            'Nothing is waiting on you. New approvals, checkpoints, connection requests and goals that need you show up here.',
           )}
         </p>
       ) : (
@@ -339,7 +339,12 @@ function MyGoals({ http }: { readonly http: CapabilityCaller }) {
     { onBehalfOf: principalId, limit: GOALS_READ },
     { enabled: reads },
   );
+  // GO19a-2: a goal waiting at a checkpoint of its requester's is running, and waits on them.
+  const { items } = useDecisionsValue();
   if (!reads) return null;
+  const asking = new Set(items.flatMap((item) => item.goalRunId ?? []));
+  /** The one test of 「等你决定」 for the strip, the order of the list and its chips. */
+  const waitsOnReader: GoalTest = (goal) => goalWait(goal) !== null || asking.has(goal.id);
   const title = t('我的目标', 'My goals');
   if (goals.state.status === 'loading') {
     return (
@@ -413,9 +418,6 @@ function MyGoals({ http }: { readonly http: CapabilityCaller }) {
 
 type GoalTest = (goal: GoalRunWire) => boolean;
 
-/** The one test of 「等你决定」 for the strip, the order of the list and its chips. */
-const waitsOnReader: GoalTest = (goal) => goalWait(goal) !== null;
-
 /** The goals still open, the ones that wait on the person first, then the latest to move. */
 function openGoals(goals: readonly GoalRunWire[], waits: GoalTest): GoalRunWire[] {
   return goals
@@ -430,9 +432,16 @@ function OpenGoal({ goal, waits }: { readonly goal: GoalRunWire; readonly waits:
   const { done, total } = goalStepProgress(goal);
   const status = deriveGoalRunStatus(goal);
   const style = statusChipStyle('goalRun', status);
-  const reason = goal.pauseReason !== null ? goalPauseReasonLabel(goal.pauseReason, t) : null;
+  // GO19a-2: one that runs and waits on the person stands at a checkpoint.
+  const atCheckpoint = waits && goal.status === 'running';
+  const reason =
+    goal.pauseReason !== null
+      ? goalPauseReasonLabel(goal.pauseReason, t)
+      : atCheckpoint
+        ? t('等你决定', 'your decision')
+        : null;
   // A pause the person does not have to answer asks nothing of them.
-  const tone = goal.status === 'paused' && !waits ? 'neutral' : style.tone;
+  const tone = goal.status === 'paused' && !waits ? 'neutral' : atCheckpoint ? 'warn' : style.tone;
   return (
     <li>
       <a href={hrefs.goal(goal.id)} className="today-goal" data-testid="today-goal">

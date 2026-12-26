@@ -1,5 +1,6 @@
 import {
   type AcceptanceCheck,
+  type ApprovalPlanStep,
   DEFAULT_MAX_ATTEMPTS,
   type GoalBudget,
   type GoalDetailWire,
@@ -17,6 +18,7 @@ import {
   MAX_WORKER_SPEC_TOKEN_BUDGET,
   type OutputSchema,
   type ProposedGoalPlan,
+  type ProposedPlanStep,
   type ReviewCheck,
   SECRET_FIELD_MASK,
   STEP_KEY_PATTERN,
@@ -25,10 +27,20 @@ import {
   type WorkerPlanStep,
   type WorkerSpec,
   isWorkerPlanStep,
+  longestApprovalWait,
   validateOutput,
 } from '@nexttime/shared';
 import { workerContractOf } from './catalog.js';
 import { createUidCounter } from './client-uids.js';
+import {
+  type CheckpointDraft,
+  type CheckpointField,
+  EMPTY_CHECKPOINT_DRAFT,
+  checkpointDraftOf,
+  checkpointProblemField,
+  checkpointProblems,
+  checkpointStepOf,
+} from './goal-checkpoint-draft.js';
 import { deliverableFields } from './goal-deliverable.js';
 import { goalBudgetRows, planDiff, skillRefShown } from './goals.js';
 import type { SkillRow } from './governance.js';
@@ -62,6 +74,10 @@ import type { WorkerDefinitionSummary } from './tasks.js';
  * (`ReviewDraft`): the steps it reviews are ticked from the plan's, each criterion is described and
  * weighted from a select, the pass line and the model are picked, and the criteria's keys are made
  * up here — nothing that can be chosen is typed.
+ *
+ * GO19a-2: a checkpoint is added and edited here too (`lib/goal-checkpoint-draft.ts`). It is a step
+ * like the others — a key, the steps it comes after, the steps that come after it — with no Worker:
+ * nothing reads its files, reviews it or takes its text as the deliverable.
  */
 
 /** S11 GO15b: the WorkerSpec fields the editor offers (all of them). */
@@ -80,6 +96,7 @@ export type SpecField = (typeof SPEC_FIELDS)[number];
 export type FieldKey =
   | `step:${string}:${'key' | 'worker' | 'dependsOn' | 'filesFrom' | 'maxAttempts' | 'input'}`
   | `step:${string}:spec.${SpecField}`
+  | `step:${string}:checkpoint.${CheckpointField}`
   | `step:${string}`
   | `check:${string}:${'prompt' | 'subjects' | 'criteria' | 'passAt' | 'model'}`
   | `check:${string}:criterion:${string}`
@@ -93,7 +110,10 @@ export interface StepDraft {
   /** Stable across renames: the React key and the problems' anchor. */
   readonly uid: string;
   /** The step as the plan in force has it; `null` for a step this revision adds. */
-  readonly original: WorkerPlanStep | null;
+  readonly original: WorkerPlanStep | ApprovalPlanStep | null;
+  /** GO19a-2: what a checkpoint asks, whom and for how long; `null` for a Worker's step, and only
+   *  then do the fields below `dependsOn` mean anything. */
+  readonly checkpoint: CheckpointDraft | null;
   readonly key: string;
   readonly definitionId: string;
   /** The version as the select holds it (`''` until a definition is picked). */
@@ -204,11 +224,20 @@ function sameSpec(a: WorkerSpec, b: WorkerSpec): boolean {
   });
 }
 
+/** A Worker's step as the plan in force has it; `null` for a new one, and for a checkpoint. */
+export function workerOriginal(step: StepDraft): WorkerPlanStep | null {
+  return step.original !== null && isWorkerPlanStep(step.original) ? step.original : null;
+}
+
+/** A checkpoint as the plan in force has it; `null` for a new one, and for a Worker's step. */
+function checkpointOriginal(step: StepDraft): ApprovalPlanStep | null {
+  return step.original?.kind === 'approval' ? step.original : null;
+}
+
 /** Whether a step of the plan in force now sets its WorkerSpec differently (a new step: no). */
 export function specChanged(step: StepDraft): boolean {
-  if (step.original === null) return false;
-  const spec = specOf(step.spec, step.original.spec);
-  return spec !== step.original.spec;
+  const original = workerOriginal(step);
+  return original !== null && specOf(step.spec, original.spec) !== original.spec;
 }
 
 export interface CheckDraft {
@@ -305,23 +334,39 @@ export function newUid(prefix: string): string {
 
 export function draftFromDetail(detail: GoalDetailWire): PlanDraft {
   const plan = detail.planRevision.plan;
-  // Only `worker` steps are edited: a plan with another kind is not revised here (GO19,
-  // `goalOperations`).
-  const steps = plan.steps.filter(isWorkerPlanStep).map((step) => ({
-    uid: newUid('step'),
-    original: step,
-    key: step.key,
-    definitionId: step.worker.definitionId,
-    version: String(step.worker.version),
-    dependsOn: step.dependsOn ?? [],
-    filesFrom: step.filesFrom ?? [],
-    maxAttempts: step.maxAttempts === undefined ? '' : String(step.maxAttempts),
-    inputText: prettyInput(step.input),
-    adoptedOutputSchema: null,
-    adoptionDropped: false,
-    spec: specDraftOf(step.spec),
-    removed: false,
-  }));
+  // A plan with an operation step is not revised here (GO19, `goalOperations`).
+  const steps = plan.steps.flatMap((step): StepDraft[] => {
+    if (step.kind === 'operation') return [];
+    if (step.kind === 'approval') {
+      return [
+        {
+          ...emptyStep(),
+          original: step,
+          checkpoint: checkpointDraftOf(step),
+          key: step.key,
+          dependsOn: step.dependsOn ?? [],
+        },
+      ];
+    }
+    return [
+      {
+        uid: newUid('step'),
+        original: step,
+        checkpoint: null,
+        key: step.key,
+        definitionId: step.worker.definitionId,
+        version: String(step.worker.version),
+        dependsOn: step.dependsOn ?? [],
+        filesFrom: step.filesFrom ?? [],
+        maxAttempts: step.maxAttempts === undefined ? '' : String(step.maxAttempts),
+        inputText: prettyInput(step.input),
+        adoptedOutputSchema: null,
+        adoptionDropped: false,
+        spec: specDraftOf(step.spec),
+        removed: false,
+      },
+    ];
+  });
   const delivers = steps.find((step) => step.key === plan.deliverable?.step);
   return {
     steps,
@@ -351,6 +396,7 @@ export function emptyStep(): StepDraft {
   return {
     uid: newUid('step'),
     original: null,
+    checkpoint: null,
     key: '',
     definitionId: '',
     version: '',
@@ -363,6 +409,15 @@ export function emptyStep(): StepDraft {
     spec: EMPTY_SPEC_DRAFT,
     removed: false,
   };
+}
+
+/** GO19a-2: a checkpoint this revision adds, under a key no step has or had (`checkpoint`,
+ *  `checkpoint-2`…) — asked of the requester until someone else is picked. */
+export function emptyCheckpoint(draft: Pick<PlanDraft, 'steps'>): StepDraft {
+  const taken = new Set(draft.steps.map((step) => step.key));
+  let key = 'checkpoint';
+  for (let n = 2; taken.has(key); n += 1) key = `checkpoint-${n}`;
+  return { ...emptyStep(), key, checkpoint: EMPTY_CHECKPOINT_DRAFT };
 }
 
 export function requesterConfirmDraft(draft: PlanDraft): CheckDraft {
@@ -422,7 +477,9 @@ export function reviewCheckDraft(draft: PlanDraft): CheckDraft {
   const taken = new Set(draft.acceptance.map((check) => check.key));
   let key = 'review';
   for (let n = 2; taken.has(key); n += 1) key = `review-${n}`;
-  const kept = draft.steps.filter((step) => !step.removed && STEP_KEY_PATTERN.test(step.key));
+  const kept = draft.steps.filter(
+    (step) => !step.removed && step.checkpoint === null && STEP_KEY_PATTERN.test(step.key),
+  );
   const last = kept.filter((step) => !kept.some((other) => other.dependsOn.includes(step.key)));
   const review: ReviewDraft = {
     subjects: last.slice(0, MAX_REVIEW_SUBJECTS).map((step) => step.key),
@@ -641,30 +698,39 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
 
 /** The output contract a step of the draft would have: the one this revision adopts, else its own. */
 export function draftOutputSchema(step: StepDraft): OutputSchema | undefined {
-  return step.adoptedOutputSchema ?? step.original?.outputSchema;
+  return step.adoptedOutputSchema ?? workerOriginal(step)?.outputSchema;
 }
 
 /** The plan the draft stands for — `null` while an input is not JSON or a WorkerSpec's token cap
  *  is not a whole number (`draftProblems` says where). */
 export function planOf(draft: PlanDraft): ProposedGoalPlan | null {
-  const steps: WorkerPlanStep[] = [];
+  const steps: ProposedPlanStep[] = [];
   for (const step of draft.steps) {
     if (step.removed) continue;
+    const originalDeps = step.original?.dependsOn ?? [];
+    const dependsOn = sameSet(step.dependsOn, originalDeps)
+      ? step.original?.dependsOn
+      : step.dependsOn.length === 0
+        ? undefined
+        : [...step.dependsOn];
+    if (step.checkpoint !== null) {
+      const { key, checkpoint } = step;
+      steps.push(checkpointStepOf({ key, dependsOn }, checkpoint, checkpointOriginal(step)));
+      continue;
+    }
+    const original = workerOriginal(step);
     // A field set to `undefined` is left out: on the wire (JSON) and in `planDiff` alike.
-    const next: Record<string, unknown> = { ...(step.original ?? {}) };
+    const next: Record<string, unknown> = { ...(original ?? {}) };
     next.key = step.key;
     next.worker = { definitionId: step.definitionId, version: Number(step.version) };
-    const originalDeps = step.original?.dependsOn ?? [];
-    if (step.dependsOn.length === 0) next.dependsOn = undefined;
-    else
-      next.dependsOn = sameSet(step.dependsOn, originalDeps) ? originalDeps : [...step.dependsOn];
-    const originalFiles = step.original?.filesFrom ?? [];
+    next.dependsOn = dependsOn;
+    const originalFiles = original?.filesFrom ?? [];
     if (step.filesFrom.length === 0) next.filesFrom = undefined;
     else
       next.filesFrom = sameSet(step.filesFrom, originalFiles) ? originalFiles : [...step.filesFrom];
     if (step.maxAttempts === '') next.maxAttempts = undefined;
     else next.maxAttempts = Number(step.maxAttempts);
-    if (step.inputText !== prettyInput(step.original?.input)) {
+    if (step.inputText !== prettyInput(original?.input)) {
       if (step.inputText.trim() === '') next.input = undefined;
       else {
         const parsed = parseJson(step.inputText);
@@ -673,7 +739,7 @@ export function planOf(draft: PlanDraft): ProposedGoalPlan | null {
       }
     }
     if (step.adoptedOutputSchema !== null) next.outputSchema = step.adoptedOutputSchema;
-    const spec = specOf(step.spec, step.original?.spec);
+    const spec = specOf(step.spec, original?.spec);
     if (spec === null) return null;
     next.spec = spec;
     steps.push(next as WorkerPlanStep);
@@ -723,11 +789,49 @@ export function budgetOf(draft: PlanDraft, current: GoalBudget): GoalBudget | nu
 /** The live steps (a Task may still run) this revision removes or changes — the ones a person
  *  decides about: terminate, or let finish and release some of their requests. */
 export function supersededLiveSteps(draft: PlanDraft, detail: GoalDetailWire): readonly string[] {
+  return supersededLive(draft, detail)
+    .filter((run) => run.kind === 'worker')
+    .map((run) => run.stepKey);
+}
+
+/** GO19a-2: the checkpoints this revision removes or changes while they wait for an answer. There is
+ *  nothing to choose for them: what they ask is withdrawn. */
+export function withdrawnCheckpoints(draft: PlanDraft, detail: GoalDetailWire): readonly string[] {
+  return supersededLive(draft, detail)
+    .filter((run) => run.kind === 'approval')
+    .map((run) => run.stepKey);
+}
+
+function supersededLive(draft: PlanDraft, detail: GoalDetailWire): readonly StepRunWire[] {
   const plan = planOf(draft);
   if (plan === null) return [];
   const diff = planDiff(detail.planRevision.plan, plan);
   const runs = liveRuns(detail);
-  return [...diff.removed, ...diff.changed].filter((key) => taskLive(runs.get(key)));
+  return [...diff.removed, ...diff.changed].flatMap((key) => {
+    const run = runs.get(key);
+    return run !== undefined && taskLive(run) ? [run] : [];
+  });
+}
+
+/** GO19a-2: how long the draft's checkpoints yet to be answered may wait in all, in seconds, as the
+ *  kernel adds them up for its `approval_outlasts_budget` hint. `0` while the draft is no plan. */
+export function checkpointWait(draft: PlanDraft, detail: GoalDetailWire): number {
+  const plan = planOf(draft);
+  if (plan === null) return 0;
+  const ended = endedKeptSteps(draft, detail);
+  const toAsk = plan.steps.map((step) => step.key).filter((key) => !ended.has(key));
+  return longestApprovalWait(plan.steps, new Set(toAsk));
+}
+
+/** GO19a-2: the wall-clock limit that leaves the goal the time it has now besides what its
+ *  checkpoints may wait — `null` while the limit is no number, or already takes in that wait. */
+export function wallClockWithWait(
+  draft: PlanDraft,
+  waitSeconds: number,
+): Pick<BudgetDraft, 'maxWallClockMinutes'> | null {
+  const minutes = Number(draft.budget.maxWallClockMinutes);
+  if (!(minutes > 0) || waitSeconds <= minutes * 60) return null;
+  return { maxWallClockMinutes: minutesText(minutes * 60 + waitSeconds) };
 }
 
 /** Legacy 571: the steps of the plan in force that ended and that this revision keeps as they are
@@ -814,6 +918,7 @@ export function draftProblems(
   for (const step of kept) {
     const at = (field: 'key' | 'worker' | 'dependsOn' | 'filesFrom' | 'maxAttempts' | 'input') =>
       `step:${step.uid}:${field}` as const;
+    const input = workerOriginal(step)?.input;
     if (!STEP_KEY_PATTERN.test(step.key)) {
       problems.set(
         at('key'),
@@ -837,7 +942,7 @@ export function draftProblems(
         ),
       );
     }
-    if (step.definitionId === '' || step.version === '') {
+    if (step.checkpoint === null && (step.definitionId === '' || step.version === '')) {
       problems.set(at('worker'), t('选一个 Worker 和版本。', 'Pick a Worker and its version.'));
     }
     const missing = step.dependsOn.filter(
@@ -851,6 +956,17 @@ export function draftProblems(
           `Depends on steps no longer in the plan: ${missing.join(', ')}. Untick them, or restore the step.`,
         ),
       );
+    }
+    if (step.checkpoint !== null) {
+      for (const [field, problem] of checkpointProblems(step.checkpoint, t)) {
+        problems.set(`step:${step.uid}:checkpoint.${field}`, problem);
+      }
+      // One call, as the kernel takes it: changed anywhere, its question counts as written anew.
+      const shown = shownOnly(step.checkpoint.prompt);
+      if (shown !== null && checkpointChanged(step)) {
+        problems.set(`step:${step.uid}:checkpoint.prompt`, rewrite(shown));
+      }
+      continue;
     }
     // S11 GO14: a step reads files only of steps it depends on (the editor drops a step from
     // `filesFrom` when its tick under 「在这些步骤之后」 goes), at most MAX_STEP_FILES_FROM.
@@ -885,7 +1001,7 @@ export function draftProblems(
         ),
       );
     }
-    if (step.inputText !== prettyInput(step.original?.input) && step.inputText.trim() !== '') {
+    if (step.inputText !== prettyInput(input) && step.inputText.trim() !== '') {
       const parsed = parseJson(step.inputText);
       if (!parsed.ok) {
         problems.set(
@@ -899,7 +1015,7 @@ export function draftProblems(
     } else if (step.inputText.trim() !== '' && workerChanged(step)) {
       // The Worker and its input are one call: with the Worker changed, the input left as read is
       // taken as written anew, so what a read only showed must be written again (GO5c).
-      const shown = shownOnly(step.original?.input);
+      const shown = shownOnly(input);
       if (shown !== null) {
         problems.set(
           at('input'),
@@ -1097,7 +1213,7 @@ function specProblems(
       );
     }
   }
-  const original = step.original?.spec?.instructions ?? '';
+  const original = workerOriginal(step)?.spec?.instructions ?? '';
   if (spec.instructions !== '' && spec.instructions.trim() === '') {
     problems.set(
       'instructions',
@@ -1163,11 +1279,23 @@ export function skillRefUse(
 
 /** Whether a step of the plan in force now names another Worker or version (a new step: no). */
 export function workerChanged(step: StepDraft): boolean {
+  const original = workerOriginal(step);
   return (
-    step.original !== null &&
-    (step.definitionId !== step.original.worker.definitionId ||
-      step.version !== String(step.original.worker.version))
+    original !== null &&
+    (step.definitionId !== original.worker.definitionId ||
+      step.version !== String(original.worker.version))
   );
+}
+
+/** GO19a-2: whether a checkpoint is not the plan in force's as it is (one added: yes). */
+function checkpointChanged(step: StepDraft): boolean {
+  const original = checkpointOriginal(step);
+  if (original === null || step.checkpoint === null) return true;
+  const { key } = step;
+  const dependsOn = sameSet(step.dependsOn, original.dependsOn ?? [])
+    ? original.dependsOn
+    : step.dependsOn;
+  return checkpointStepOf({ key, dependsOn }, step.checkpoint, original) !== original;
 }
 
 /** S11 GO18b: what keeps a review the editor holds from being sent — the kernel's own rules
@@ -1293,6 +1421,7 @@ export function fieldOfRefusal(field: string, draft: PlanDraft): FieldKey {
     if (rest.startsWith('input')) return `step:${sent.uid}:input`;
     if (rest === 'key') return `step:${sent.uid}:key`;
     if (rest.startsWith('filesFrom')) return `step:${sent.uid}:filesFrom`;
+    if (sent.checkpoint !== null) return checkpointFieldOf(sent, rest);
     // S11 GO15b: a WorkerSpec field (`spec.instructions`, `spec.skills.0`) lands on its field.
     const spec = rest.startsWith('spec.') ? specFieldOf(rest) : null;
     if (spec !== null) return `step:${sent.uid}:spec.${spec}`;
@@ -1306,6 +1435,12 @@ export function fieldOfRefusal(field: string, draft: PlanDraft): FieldKey {
     return checkFieldOf(sent, check[2] ?? '');
   }
   return 'plan';
+}
+
+/** The field of a checkpoint a path below it, or a problem's wording, names — else the step. */
+function checkpointFieldOf(step: StepDraft, what: string): FieldKey {
+  const field = checkpointProblemField(what);
+  return field === null ? `step:${step.uid}` : `step:${step.uid}:checkpoint.${field}`;
 }
 
 /** The field of a check a path below it names (`prompt`; a review's `subjects…`,
@@ -1371,6 +1506,9 @@ export function fieldOfProblem(problem: string, draft: PlanDraft): FieldKey {
     const spec = /^step "[^"]+": spec: (\w+)/.exec(problem);
     const field = spec?.[1] === undefined ? null : specFieldOf(spec[1]);
     if (step && field !== null) return `step:${step.uid}:spec.${field}`;
+    if (step && step.checkpoint !== null) {
+      return checkpointFieldOf(step, problem.replace(/^.*?step "[^"]+": /, ''));
+    }
     if (step) return `step:${step.uid}`;
   }
   return 'plan';

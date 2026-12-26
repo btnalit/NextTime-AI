@@ -2607,6 +2607,13 @@ function pausedNote(
       // GO19: the run stopped at a step this version does not run.
       const unsupported = !aStepFailed(goal) ? unsupportedStepPauseText(goal, t) : null;
       if (unsupported) return { tone: 'warn', text: unsupported };
+      const checkpoint = checkpointPauseText(
+        goal,
+        pauseHints(goal, CHECKPOINT_PAUSE_HINTS),
+        t,
+        toRequester,
+      );
+      if (checkpoint) return { tone: 'warn', text: checkpoint };
       // S11 GO14: a step the advancer tried to start reads earlier steps' files it cannot be
       // handed — say which, rather than the general sentence below, which marks nothing.
       const files = !aStepFailed(goal) ? stepFilesPauseText(goal, t) : null;
@@ -2657,6 +2664,11 @@ function pausedNote(
       return { tone: 'warn', text: t('目标已暂停。', 'The goal is paused.') };
   }
 }
+
+/** GO19a-2: the hints a pause at a checkpoint names. */
+const CHECKPOINT_PAUSE_HINTS: ReadonlySet<PlanHint['code']> = new Set([
+  'step_approval_no_approver',
+]);
 
 /** The hints a pause of `authority_lost` names (S11 GO8a): the requester's authority over a step. */
 const AUTHORITY_PAUSE_HINTS: ReadonlySet<PlanHint['code']> = new Set([
@@ -2774,16 +2786,16 @@ export function stepHeldLabel(
     : t('没有开始（被拦下）', 'Not started (held back)');
 }
 
-/** GO19: a plan a later version made may hold a step this version does not run (`operation`,
- *  `approval`): the run pauses when it gets there — at the first such step its earlier ones let
- *  start, or that was under way. `null` when none is. */
+/** GO19: a plan a later version made may hold a step this version does not run (`operation`): the
+ *  run pauses when it gets there — at the first such step its earlier ones let start, or that was
+ *  under way. `null` when none is. */
 function unsupportedStepPauseText(
   goal: Partial<Pick<GoalDetailWire, 'steps'>>,
   t: Translate,
 ): string | null {
   const step = goal.steps?.find(
     (run) =>
-      run.kind !== 'worker' &&
+      run.kind === 'operation' &&
       run.supersededInRevision === null &&
       (run.status === 'ready' || run.status === 'running' || run.status === 'waiting'),
   );
@@ -2793,6 +2805,44 @@ function unsupportedStepPauseText(
     `需要人决定：步骤「${step.stepKey}」是${zh}，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。`,
     `A person must decide: step “${step.stepKey}” is a kind this version of the platform does not run (${en.toLowerCase()}). Resume once the platform runs a version that does, or end the goal.`,
   );
+}
+
+/** GO19a-2: a run that stopped at a checkpoint — one nobody may decide now, or one that did not
+ *  pass and is all that failed. `null` when it stopped for something else. */
+function checkpointPauseText(
+  goal: Partial<Pick<GoalDetailWire, 'steps'>>,
+  noApprover: readonly PlanHint[],
+  t: Translate,
+  toRequester: boolean,
+): string | null {
+  const current = (goal.steps ?? []).filter((step) => step.supersededInRevision === null);
+  const failed = current.filter((step) => step.status === 'failed');
+  if (failed.length === 0) {
+    const asked = current.find(
+      (step) =>
+        step.kind === 'approval' &&
+        step.status === 'ready' &&
+        noApprover.some((hint) => hint.stepKey === step.stepKey),
+    );
+    return asked
+      ? t(
+          `需要人决定：轮到检查点「${asked.stepKey}」，但现在没有人能决定它，原因见下面「步骤」里的说明。有人能决定之后按「继续」，也可以修订计划或结束目标。`,
+          `A person must decide: checkpoint “${asked.stepKey}” is next, but nobody may decide it now; the note under Steps says why. Resume once someone may, or revise the plan or end the goal.`,
+        )
+      : null;
+  }
+  if (!failed.every((step) => step.kind === 'approval' && step.failureCategory === 'not_approved'))
+    return null;
+  const [zh, en] = namesIn(failed.map((step) => step.stepKey));
+  return toRequester
+    ? t(
+        `需要人决定：检查点${zh}没有通过，计划停在这里。你可以在下面的「步骤」里再问一次、修订计划，或者结束目标。`,
+        `A person must decide: ${failed.length === 1 ? 'checkpoint' : 'checkpoints'} ${en} did not pass, so the plan stopped there. You can ask again under Steps below, revise the plan or end the goal.`,
+      )
+    : t(
+        `需要人决定：检查点${zh}没有通过，计划停在这里。请求人可以再问一次、修订计划，或者结束目标。`,
+        `A person must decide: ${failed.length === 1 ? 'checkpoint' : 'checkpoints'} ${en} did not pass, so the plan stopped there. Its requester can ask again, revise the plan or end the goal.`,
+      );
 }
 
 /** S11 GO14: the first step of the plan in force that reads earlier steps' files (`filesFrom`)

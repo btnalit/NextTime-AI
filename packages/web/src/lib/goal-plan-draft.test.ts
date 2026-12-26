@@ -1,4 +1,4 @@
-import type { WorkerPlanStep } from '@nexttime/shared';
+import { type GoalPlan, type WorkerPlanStep, isWorkerPlanStep } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
   GATE_ID,
@@ -44,6 +44,9 @@ const paused = (overrides: Parameters<typeof goalDetail>[0] = {}) =>
     confirmedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
     ...overrides,
   });
+
+/** The plan's Worker steps, in order. */
+const workers = (plan: GoalPlan | null) => plan?.steps.filter(isWorkerPlanStep) ?? [];
 
 const withStep = (draft: PlanDraft, key: string, patch: Partial<PlanDraft['steps'][number]>) => ({
   ...draft,
@@ -192,7 +195,7 @@ describe('lib/goal-plan-draft', () => {
       removed: ['fetch'],
       changed: ['apply'],
     });
-    const apply = plan.steps.find((step) => step.key === 'apply');
+    const apply = workers(plan).find((step) => step.key === 'apply');
     expect(apply?.maxAttempts).toBe(4);
     expect(apply?.dependsOn).toBeUndefined();
   });
@@ -356,7 +359,7 @@ describe('lib/goal-plan-draft', () => {
     });
     const draft = draftFromDetail(detail);
     expect(draftProblems(draft, detail, zh).size).toBe(0);
-    expect(planOf(draft)?.steps[0]?.input).toEqual({ auth: '[redacted]' });
+    expect(workers(planOf(draft))[0]?.input).toEqual({ auth: '[redacted]' });
   });
 
   it('a requester confirmation is written here, its prompt required', () => {
@@ -650,14 +653,14 @@ describe('lib/goal-plan-draft', () => {
       },
     });
     const draft = draftFromDetail(detail);
-    expect(planOf(draft)?.steps[1]?.filesFrom).toEqual(['fetch']);
+    expect(workers(planOf(draft))[1]?.filesFrom).toEqual(['fetch']);
     expect(draftProblems(draft, detail, zh).size).toBe(0);
     const apply = draft.steps.find((step) => step.key === 'apply');
     if (!apply) throw new Error('apply');
 
     // Reading none: the field leaves the step (undefined is left out on the wire).
     expect(
-      planOf(withStep(draft, 'apply', { filesFrom: [] }))?.steps[1]?.filesFrom,
+      workers(planOf(withStep(draft, 'apply', { filesFrom: [] })))[1]?.filesFrom,
     ).toBeUndefined();
     // A new step that makes the files again, read instead (UX P2-1 on #884).
     const remade = {
@@ -741,7 +744,7 @@ describe('lib/goal-plan-draft', () => {
     const draft = draftFromDetail(detail);
     const [fetch] = draft.steps;
     if (!fetch) throw new Error('no fetch');
-    expect(planOf(draft)?.steps[0]?.spec).toBe(spec);
+    expect(workers(planOf(draft))[0]?.spec).toBe(spec);
     expect(specChanged(fetch)).toBe(false);
     expect(draftProblems(draft, detail, zh).size).toBe(0);
     // Another field changed: the masked responsibility left as read counts as written anew.
@@ -750,7 +753,7 @@ describe('lib/goal-plan-draft', () => {
     expect(problems.get(`step:${fetch.uid}:spec.instructions`)).toMatch(
       /^改了这一步对 Worker 的调整，这一段说明就按新写的算/,
     );
-    expect(planOf(model)?.steps[0]?.spec).toEqual({ ...spec, model: 'model-b' });
+    expect(workers(planOf(model))[0]?.spec).toEqual({ ...spec, model: 'model-b' });
     // Written anew without the mark: nothing held.
     const rewritten = withStep(draft, 'fetch', {
       spec: { ...fetch.spec, model: 'model-b', instructions: 'Use the deploy token only.' },

@@ -1,4 +1,9 @@
-import type { ActionRequestWire, ConnectionRequestWire, GoalRunWire } from '@nexttime/shared';
+import type {
+  ActionRequestWire,
+  ConnectionRequestWire,
+  GoalRunWire,
+  StepApprovalWire,
+} from '@nexttime/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import type { CapabilityCaller, PushSource } from '../lib/clients.js';
 import {
@@ -6,6 +11,7 @@ import {
   type DecisionItem,
   actionDecisions,
   adminProposalDecisions,
+  checkpointDecisions,
   connectionRequestDecisions,
   decisionCounts,
   goalDecisions,
@@ -13,6 +19,7 @@ import {
   waitsOnSomeoneElse,
 } from '../lib/decisions.js';
 import { useT } from '../lib/i18n.js';
+import { hrefs } from '../lib/router.js';
 import { useCanOpen } from './useCanOpen.js';
 import { useRefreshingRead } from './useRefreshingRead.js';
 import { useRoleCan } from './useRoleCan.js';
@@ -40,12 +47,14 @@ export interface Decisions {
 /**
  * hooks/useDecisions: 「等你决定」 for the signed-in person (decision D10; `lib/decisions.ts` says
  * what counts). Reads only what this role may decide — `list_pending` (operator, owner),
- * `list_connection_requests` (owner), the goals they asked for (`list_goals{onBehalfOf}`) — and
+ * `list_connection_requests` (owner), the goals they asked for (`list_goals{onBehalfOf}`), the
+ * checkpoints of goals they may answer (`list_step_approvals`) — and
  * takes the admin-proposal count `AppShell` already reads. Asked again on approval pushes, after a
  * WS reconnect (pushes sent while it was down are lost), when the reader moves in the console and
  * when they come back to the tab: goals and connection requests have no push of their own — but a
  * goal that comes to wait on its requester tells them (a goal notification, legacy 1065), and one
- * that stops marks that read (`notification.read`, legacy 1036), so goals are read again on both.
+ * that stops marks that read (`notification.read`, legacy 1036), so goals are read again on both,
+ * and checkpoints, which tell whoever may decide them the same way.
  *
  * `AppShell` calls it once and provides the result ({@link DecisionsProvider}); the bell, 今天 and
  * the nav badge read the same object, so a decision taken anywhere moves all three together.
@@ -64,6 +73,8 @@ export function useDecisions(
   // Goals count for one who can confirm them: an auditor reads goals but has none to confirm (D9).
   const readsGoals =
     principalId !== null && can('list_goals') !== false && can('confirm_goal') !== false;
+  // Everyone but an auditor (the capability's own minimum role).
+  const readsCheckpoints = can('list_step_approvals') === true;
 
   // Each read asks only when the role may make it (`useRoleCan`);
   // `useRefreshingRead` is not run for one it may not.
@@ -94,6 +105,17 @@ export function useDecisions(
     [http, principalId],
   );
 
+  const readCheckpoints = useCallback(
+    () =>
+      can('list_step_approvals') === true
+        ? http.call<ListPage<StepApprovalWire>>('list_step_approvals', {
+            view: 'to_decide',
+            limit: 50,
+          })
+        : Promise.resolve(NO_ROWS as ListPage<StepApprovalWire>),
+    [http, can],
+  );
+
   const [pending, refreshPending] = useRefreshingRead(readsQueue, readPending, 'list_pending');
   const [requests, refreshRequests] = useRefreshingRead(
     readsRequests,
@@ -101,15 +123,26 @@ export function useDecisions(
     'list_connection_requests',
   );
   const [goals, refreshGoals] = useRefreshingRead(readsGoals, readGoals, 'list_goals');
+  const [checkpoints, refreshCheckpoints] = useRefreshingRead(
+    readsCheckpoints,
+    readCheckpoints,
+    'list_step_approvals',
+  );
 
-  const refreshers = useRef({ refreshPending, refreshRequests, refreshGoals });
-  refreshers.current = { refreshPending, refreshRequests, refreshGoals };
+  const refreshers = useRef({
+    refreshPending,
+    refreshRequests,
+    refreshGoals,
+    refreshCheckpoints,
+  });
+  refreshers.current = { refreshPending, refreshRequests, refreshGoals, refreshCheckpoints };
 
   useEffect(() => {
     const all = () => {
       refreshers.current.refreshPending();
       refreshers.current.refreshRequests();
       refreshers.current.refreshGoals();
+      refreshers.current.refreshCheckpoints();
     };
     const onVisible = () => {
       if (document.visibilityState === 'visible') all();
@@ -118,8 +151,12 @@ export function useDecisions(
     const unsubUpdated = pushes.onActionUpdated(() => refreshers.current.refreshPending());
     const unsubCreated = pushes.onNotificationCreated(({ notification }) => {
       if (notification.subject.type === 'goal_run') refreshers.current.refreshGoals();
+      if (notification.subject.type === 'step_approval') refreshers.current.refreshCheckpoints();
     });
-    const unsubRead = pushes.onNotificationRead(() => refreshers.current.refreshGoals());
+    const unsubRead = pushes.onNotificationRead(() => {
+      refreshers.current.refreshGoals();
+      refreshers.current.refreshCheckpoints();
+    });
     const unsubResynced = pushes.onResynced(all);
     window.addEventListener('hashchange', all);
     document.addEventListener('visibilitychange', onVisible);
@@ -140,6 +177,7 @@ export function useDecisions(
     const decidable = (pending?.items ?? []).filter((row) => !waitsOnSomeoneElse(row, principalId));
     const items = sortDecisions([
       ...actionDecisions(decidable, t, canOpen),
+      ...checkpointDecisions(checkpoints?.items ?? [], principalId, t, canOpen),
       ...connectionRequestDecisions(requests?.items ?? [], t, canOpen),
       ...adminProposalDecisions(adminProposalCount, t, canOpen),
       ...goalDecisions(goals?.items ?? [], t, canOpen),
@@ -147,22 +185,30 @@ export function useDecisions(
     const ready =
       (!readsQueue || pending !== null) &&
       (!readsRequests || requests !== null) &&
-      (!readsGoals || goals !== null);
+      (!readsGoals || goals !== null) &&
+      (!readsCheckpoints || checkpoints !== null);
     return {
       items,
-      counts: decisionCounts(items, adminProposalCount),
+      counts: decisionCounts(items, adminProposalCount, canOpen(hrefs.approvals()) !== false),
       actionCount: readsQueue && pending !== null ? decidable.length : null,
       ready,
-      applies: readsQueue || readsRequests || readsGoals || adminProposalCount !== null,
+      applies:
+        readsQueue ||
+        readsRequests ||
+        readsGoals ||
+        readsCheckpoints ||
+        adminProposalCount !== null,
     };
   }, [
     pending,
     requests,
     goals,
+    checkpoints,
     adminProposalCount,
     readsQueue,
     readsRequests,
     readsGoals,
+    readsCheckpoints,
     principalId,
     t,
     canOpen,

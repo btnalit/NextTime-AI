@@ -8,6 +8,7 @@ import {
   WORKER_SPEC_FIELD_VALUES,
   WorkerSpecSchema,
   isWorkerPlanStep,
+  longestApprovalWait,
   planStepKind,
   stepAcceptance,
   stepAdmissionOf,
@@ -165,11 +166,11 @@ describe('the kinds of a plan step (GO19)', () => {
     expect(reads({ ...go, timeoutSeconds: 7 * 24 * 3600 + 1 }).success).toBe(false);
   });
 
-  it('a plan being written takes worker steps only, and no kind: an earlier version reads it', () => {
+  it('a plan being written takes worker steps and checkpoints, not operation steps', () => {
     const writes = (...steps: unknown[]) => ProposedGoalPlanSchema.safeParse({ steps }).success;
     expect(writes(work)).toBe(true);
-    expect(writes({ ...work, kind: 'worker' })).toBe(false);
-    expect(writes(work, go)).toBe(false);
+    expect(writes({ ...work, kind: 'worker' })).toBe(true);
+    expect(writes(work, go)).toBe(true);
     expect(writes(work, act)).toBe(false);
   });
 });
@@ -227,6 +228,44 @@ describe("an acceptance check's intent (RS2)", () => {
       expect(writes({ ...observed, intent })).toBe(false);
       expect(writes({ ...fact, intent })).toBe(false);
     }
+  });
+});
+
+describe('how long the checkpoints of a plan can wait (GO19a)', () => {
+  const HOUR = 3600;
+  const ask = (key: string, timeoutSeconds: number | undefined, ...dependsOn: string[]) => ({
+    key,
+    kind: 'approval' as const,
+    prompt: 'go on?',
+    approver: { kind: 'requester' as const },
+    ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+    dependsOn,
+  });
+  const work = (key: string, ...dependsOn: string[]) => ({
+    key,
+    worker: { definitionId: '00000000-0000-4000-8000-000000000003', version: 1 },
+    dependsOn,
+  });
+  const wait = (steps: Parameters<typeof longestApprovalWait>[0], ...keys: string[]) =>
+    longestApprovalWait(steps, new Set(keys));
+
+  it('adds up those one after another and not those side by side', () => {
+    const line = [ask('a', HOUR), work('w', 'a'), ask('b', 2 * HOUR, 'w')];
+    expect(wait(line, 'a', 'b')).toBe(3 * HOUR);
+    expect(wait([ask('a', HOUR), ask('b', 2 * HOUR), work('w', 'a', 'b')], 'a', 'b')).toBe(
+      2 * HOUR,
+    );
+  });
+
+  it('counts only those still to ask, and a day for one that says nothing', () => {
+    expect(wait([ask('a', HOUR), ask('b', undefined, 'a')], 'b')).toBe(24 * HOUR);
+    expect(wait([ask('a', HOUR), work('w', 'a')])).toBe(0);
+    expect(wait([])).toBe(0);
+  });
+
+  it('ends on a plan whose steps wait for each other or for one that is not there', () => {
+    expect(wait([ask('a', HOUR, 'b'), ask('b', HOUR, 'a')], 'a', 'b')).toBe(2 * HOUR);
+    expect(wait([ask('a', HOUR, 'gone')], 'a')).toBe(HOUR);
   });
 });
 

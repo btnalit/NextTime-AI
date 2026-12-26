@@ -1,6 +1,6 @@
-import type { AuditRecordWire, GoalDetailWire } from '@nexttime/shared';
+import type { AuditRecordWire, GoalDetailWire, PlanStep } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
-import { goalDetail, stepRun } from '../components/goals/goal-fixtures.test-helpers.js';
+import { GATE_ID, goalDetail, stepRun } from '../components/goals/goal-fixtures.test-helpers.js';
 import {
   goalOperations,
   holdPlacedAt,
@@ -27,30 +27,39 @@ describe('lib/goal-actions', () => {
     expect(ops(proposed, BOB)).toEqual([]);
   });
 
-  it('GO19: a plan with a step this version does not run is neither confirmed nor revised here', () => {
+  it('GO19: a plan with an operation step is neither confirmed nor revised here; one with a checkpoint is', () => {
     const base = goalDetail();
-    const withCheckpoint = (overrides: Partial<GoalDetailWire>) =>
+    const withStep = (step: PlanStep, overrides: Partial<GoalDetailWire>) =>
       goalDetail({
         ...overrides,
         planRevision: {
           ...base.planRevision,
           plan: {
             ...base.planRevision.plan,
-            steps: [
-              ...base.planRevision.plan.steps,
-              { key: 'go', kind: 'approval', prompt: '继续吗？', approver: { kind: 'requester' } },
-            ],
+            steps: [...base.planRevision.plan.steps, step],
           },
         },
       });
-    const proposed = withCheckpoint({ status: 'proposed', currentRevision: null });
-    expect(ops(proposed, ALICE)).toEqual(['confirm', 'reject']);
-    expect(goalOperations(proposed, ALICE, zh).confirm?.disabledReason).toMatch(
-      /^计划里有这个版本的平台不执行的步骤/,
+    const act: PlanStep = {
+      key: 'go',
+      kind: 'operation',
+      operation: { gatekeeperId: GATE_ID, name: 'cert.replace' },
+    };
+    const go: PlanStep = {
+      key: 'go',
+      kind: 'approval',
+      prompt: '继续吗？',
+      approver: { kind: 'requester' },
+    };
+    const proposal = { status: 'proposed', currentRevision: null } as const;
+    expect(ops(withStep(act, proposal), ALICE)).toEqual(['confirm', 'reject']);
+    expect(goalOperations(withStep(act, proposal), ALICE, zh).confirm?.disabledReason).toMatch(
+      /^计划里有这个版本的平台不执行的操作步/,
     );
+    expect(goalOperations(withStep(go, proposal), ALICE, zh).confirm?.disabledReason).toBeNull();
     const paused = { status: 'paused', pauseReason: 'needs_decision' } as const;
-    expect(ops(goalDetail(paused), ALICE)).toContain('revise');
-    const stopped = ops(withCheckpoint(paused), ALICE);
+    expect(ops(withStep(go, paused), ALICE)).toContain('revise');
+    const stopped = ops(withStep(act, paused), ALICE);
     expect(stopped).not.toContain('revise');
     // What is left to its requester: resume after an upgrade, or stop it.
     expect(stopped).toEqual(expect.arrayContaining(['resume', 'cancel']));

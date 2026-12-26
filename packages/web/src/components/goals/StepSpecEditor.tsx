@@ -17,6 +17,7 @@ import {
   skillRefUse,
   specChanged,
   specFieldsSet,
+  workerOriginal,
 } from '../../lib/goal-plan-draft.js';
 import { skillRefShown, workerSpecFieldLabel } from '../../lib/goals.js';
 import type { CapabilityNameRow, ModelRow, SkillRow } from '../../lib/governance.js';
@@ -306,9 +307,10 @@ function SpecFields({
   );
   const modelKnown = spec.model === '' || modelRows.some((row) => row.id === spec.model);
   const instructionsError = errorOf(at('instructions'));
+  const original = workerOriginal(step);
   const keptAsRead =
-    step.original !== null &&
-    spec.instructions === (step.original.spec?.instructions ?? '') &&
+    original !== null &&
+    spec.instructions === (original.spec?.instructions ?? '') &&
     !specChanged(step)
       ? shownOnly(spec.instructions)
       : null;

@@ -15,6 +15,7 @@ import {
   PlatformRoleWireSchema,
   PlatformUpdateFeedStatusWireSchema,
   ROLE_VALUES,
+  STEP_APPROVAL_STATUS_VALUES,
   ServiceHealthWireSchema,
   TASK_STATUS_VALUES,
   TRIGGER_REVISION_STATUS_VALUES,
@@ -106,6 +107,7 @@ const MACHINES: readonly { readonly machine: StatusMachine; readonly values: rea
     // requester beside the wire states.
     { machine: 'goalRun', values: GOAL_RUN_DISPLAY_VALUES },
     { machine: 'goalCheck', values: GOAL_CHECK_DISPLAY_VALUES },
+    { machine: 'stepApproval', values: STEP_APPROVAL_STATUS_VALUES },
   ];
 
 describe('StatusChip', () => {

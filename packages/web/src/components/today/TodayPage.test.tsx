@@ -325,6 +325,45 @@ describe('TodayPage', () => {
     expect(rows[2]?.querySelector('.today-goal-state')?.className).toContain('chip-neutral');
   });
 
+  it('GO19a-2: a running goal whose checkpoint this person decides counts and sorts as waiting on them, and says so', async () => {
+    renderToday({
+      decisions: {
+        ...NOTHING_WAITS,
+        items: [
+          {
+            key: 'checkpoint:cp-1',
+            kind: 'checkpoint',
+            title: '新证书对吗？',
+            detail: '检查点 · 你的目标 · 4 小时后到期',
+            href: '#/work/goals/held',
+            since: '2026-12-01T00:00:00Z',
+            goalRunId: 'held',
+          },
+        ],
+        counts: { approvals: 0, goals: 1, total: 1 },
+      },
+      http: {
+        list_goals: () => ({
+          items: [
+            goal('new', 'running', null, { updatedAt: '2026-12-03T00:00:00Z' }),
+            goal('held', 'running'),
+          ],
+        }),
+      },
+    });
+    const [first, second] = await screen.findAllByTestId('today-goal');
+    expect(first?.getAttribute('href')).toBe('#/work/goals/held');
+    expect(first?.querySelector('.today-goal-state')?.className).toContain('chip-warn');
+    expect(first?.querySelector('.today-goal-state')?.textContent).toContain('等你决定');
+    expect(second?.querySelector('.today-goal-state')?.textContent).not.toContain('等你决定');
+    const cells = within(screen.getByTestId('today-goal-strip')).getAllByRole('listitem');
+    expect(cells.map((cell) => cell.querySelector('.dp-strip-count')?.textContent)).toEqual([
+      '1',
+      '1',
+      '0',
+    ]);
+  });
+
   it('with every goal over, counts them and lists none', async () => {
     renderToday({ http: { list_goals: () => ({ items: [goal('a', 'completed')] }) } });
     await screen.findByTestId('today-goal-strip');
