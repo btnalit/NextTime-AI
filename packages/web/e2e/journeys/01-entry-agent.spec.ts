@@ -1,6 +1,7 @@
+import type { Page } from '@playwright/test';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
 import { chatWithTurn } from '../lib/chat-turn.js';
-import { navLink, newChatButton, signOut } from '../lib/nav.js';
+import { clickNav, navLink, newChatButton, signOut } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -30,22 +31,15 @@ import {
  * 状态覆盖:
  *   - 空: 用 `createFreshWorkspace` 建一个全新工作区（不是每个 spec 共用、会不断累积状态的
  *     `ci-e2e`），第 1 步之前断言 系统与授权（`systems-empty`，`available-gate-ci-fixture-mcp`
- *     还没有"已启用"链接）、能力目录 · Worker（`catalog-empty`）都还是空的，以及 对话 上的状态条
- *     （console redesign P2-b，`execution-readiness-missing`）零系统时收成一行——"还没有可以作用
- *     的系统"（`no_enabled_gate`）——按可见的缘由文案断言，不断言内部 `code`（`packages/web/src/
- *     components/readiness/readiness-copy.ts`）。"没有可委派的 Worker"（`no_published_worker`）
- *     在这一刻没有意义（连一个系统都还没有），状态条不重复它——见下方第 1 步之后的中间状态，那时它
- *     才会出现。控制台重构 P2 把 访问 的授权半边并入 系统与授权（`components/systems/
- *     SystemsPage.tsx`），这一页不再重复渲染 readiness 提示条（能力目录 / 对话页各自还有一份，
- *     P3-5 起两边共用同一个 `ExecutionReadinessCard`）——本旅程相应地不再在这一页断言它，也不再把
- *     访问 当成独立于 系统接入 的第三处空态。
+ *     还没有"已启用"链接）、能力目录 · Worker（`catalog-empty`）都还是空的，以及 今天 的「我的智能体」
+ *     （`today-agent`，批次 14a 起这件事只在今天页说）零系统时列出两步——接入一个系统
+ *     （`no_enabled_gate`）、安装或发布一个 Worker（`no_published_worker`）——按可见的缘由文案
+ *     断言，不断言内部 `code`（`packages/web/src/components/readiness/readiness-copy.ts`）。
  *   - 错: 产品今天没有"委派在提交前被挡住"这个机制（W1-C 的 `execution_readiness` 是读模型，没有接
  *     到对话的发送按钮上）；断言这一点不成立，会断言一个不存在的产品行为。退而求其次、但仍然真实的
  *     一件事：本旅程的步骤顺序天然会经过"门已授权、Worker 还未发布"这个中间状态（第 1、2 步之后，
- *     第 3 步之前）——在那一刻 能力目录 · Worker 仍是 `catalog-empty`，能力目录页与对话页现在共用
- *     同一个 `ExecutionReadinessCard`（`execution-readiness-body`，控制台重构 P3-5 把能力目录从
- *     它自己原来那条逐项列出的 `ExecutionPrerequisiteBar` 换成了这个），两边都只剩"没有可委派的
- *     Worker"这一项缺口（门已启用/已授权那两条缺口消失了）——PR #273
+ *     第 3 步之前）——在那一刻 能力目录 · Worker 仍是 `catalog-empty`，今天 的「我的智能体」已经在数
+ *     系统，只剩"没有可委派的 Worker"这一项缺口（"接入一个系统"那一步消失了）——PR #273
  *     （`feat/s8-w2u3-overview-readiness`，已合并 `62a09a5`）把 `execution_readiness` 接上页面后，
  *     这个"缺口收窄"的过程本身就是产品今天能验证的、最接近"错"状态原文设想的东西：不是拦下提交，是
  *     如实反映还差什么。
@@ -60,8 +54,8 @@ import {
  *     Worker"走完，并在 对话 里发出一条消息、看到入口 agent 的回复。
  *   - "委派的三个前置条件——门已启用、已授权给会说话的这个 owner、Worker 已发布——全部可以只凭 UI
  *     完成"，加上"对话本身是通的"；发布 Worker 后 `execution_readiness` 自己也认为"已就绪"
- *     （`execution-readiness-ready`，`对话` 页）、能力目录页自己那份 `ExecutionReadinessCard` 的
- *     missing 列表也随之清空——见下方"执行就绪为什么在这里会变 ready"关于 `computeChildHandleScope`
+ *     （今天 的「我的智能体」，`execution-readiness-body` 的 `data-ready`），missing 列表也随之
+ *     清空——见下方"执行就绪为什么在这里会变 ready"关于 `computeChildHandleScope`
  *     的说明。
  *   - STATUS 遗留 83 起，进一步验证"委派本身"：一次真实的 `invoke_worker` 调用创建 Task、按
  *     WorkerDefinition 的声明衰减铸造 Handle、一个（脚本化的）Worker 通过 `report_task_result`
@@ -110,6 +104,12 @@ import {
  *   `docs/runbooks/web-console.md`"CI（Playwright）"一节同步记录了这个边界——本旅程的这一步不假装
  *   验证了那两件事。
  */
+
+/** 今天 is headed by a greeting, not by its nav label, so `goToByLabel` cannot tell it arrived. */
+async function goToToday(page: Page): Promise<void> {
+  await clickNav(page, '今天');
+  await expect(page.getByTestId('today-page')).toBeVisible({ timeout: 15_000 });
+}
 
 const GATE_ID = 'ci-fixture-mcp';
 const GATE_DISPLAY_NAME = 'CI fixture MCP';
@@ -173,17 +173,16 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     await page.getByRole('tab', { name: 'Worker', exact: true }).click();
     await expect(page.getByTestId('catalog-empty')).toBeVisible();
 
-    // 对话页状态条（console redesign P2-b）：零系统时收成一行，只指向第一步——"还没有已发布的
-    // Worker"在这一刻没有意义（连一个系统都还没有，delegation 无从谈起），状态条不再重复它。访问
-    // 的空态已随控制台重构 P2 并入 系统与授权（上面已经断言过 `systems-empty`），不再单独断言。
-    await goToByLabel(page, '对话');
+    // 今天 · 我的智能体（批次 14a）：零系统时不数系统，列出让它能动手的两步。访问的空态已随控制台
+    // 重构 P2 并入 系统与授权（上面已经断言过 `systems-empty`），不再单独断言。
+    await goToToday(page);
     const readinessBody = page.getByTestId('execution-readiness-body');
     await expect(readinessBody).toBeVisible({ timeout: 15_000 });
     const readinessMissing = readinessBody.getByTestId('execution-readiness-missing');
-    await expect(readinessMissing).toBeVisible();
-    await expect(readinessMissing.getByTestId('execution-readiness-missing-item')).toHaveCount(1, {
+    await expect(readinessMissing.getByTestId('execution-readiness-missing-item')).toHaveCount(2, {
       timeout: 15_000,
     });
+    await expect(readinessMissing).toContainText(READINESS_NO_PUBLISHED_WORKER_TEXT);
     await expect(readinessMissing).toContainText(READINESS_NO_ENABLED_GATE_TEXT);
 
     // --- 1. 系统与授权: 启用 ci-fixture-mcp 到本工作区 ----------------------------------------
@@ -254,24 +253,12 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     await goToByLabel(page, '能力目录');
     await page.getByRole('tab', { name: 'Worker', exact: true }).click();
     await expect(page.getByTestId('catalog-empty')).toBeVisible();
-    // 门已启用/已授权那两项缺口消失了，只剩"没有已发布 Worker"——同一次页面加载上顺带断言能力目录
-    // 页自己的 readiness 条（控制台重构 P3-5：与对话页共用同一个安静的 ExecutionReadinessCard，
-    // 不再是逐条罗列的 ExecutionPrerequisiteBar，不用额外导航）。
-    const catalogReadinessMid = page.getByTestId('execution-readiness-body');
-    await expect(catalogReadinessMid).toBeVisible({ timeout: 15_000 });
-    const catalogMissingMid = catalogReadinessMid.getByTestId('execution-readiness-missing');
-    await expect(catalogMissingMid).toBeVisible();
-    await expect(catalogMissingMid.getByTestId('execution-readiness-missing-item')).toHaveCount(1, {
-      timeout: 15_000,
-    });
-    await expect(catalogMissingMid).toContainText(READINESS_NO_PUBLISHED_WORKER_TEXT);
-    await expect(catalogMissingMid).not.toContainText(READINESS_NO_ENABLED_GATE_TEXT);
-
-    await goToByLabel(page, '对话');
+    // 「接入一个系统」那一步消失了，今天页改为数系统，只剩"没有已发布 Worker"这一项缺口。
+    await goToToday(page);
     const readinessBodyMid = page.getByTestId('execution-readiness-body');
     await expect(readinessBodyMid).toBeVisible({ timeout: 15_000 });
+    await expect(readinessBodyMid.getByTestId('execution-readiness-summary')).toContainText('/ 1');
     const readinessMissingMid = readinessBodyMid.getByTestId('execution-readiness-missing');
-    await expect(readinessMissingMid).toBeVisible();
     await expect(readinessMissingMid.getByTestId('execution-readiness-missing-item')).toHaveCount(
       1,
       { timeout: 15_000 },
@@ -279,7 +266,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     await expect(readinessMissingMid).toContainText(READINESS_NO_PUBLISHED_WORKER_TEXT);
     await expect(readinessMissingMid).not.toContainText(READINESS_NO_ENABLED_GATE_TEXT);
 
-    // 回到 能力目录 · Worker 继续第 3 步——上面为了读 readiness card 离开过一次页面。
+    // 回到 能力目录 · Worker 继续第 3 步——上面为了看今天页离开过一次页面。
     await goToByLabel(page, '能力目录');
     await page.getByRole('tab', { name: 'Worker', exact: true }).click();
 
@@ -352,12 +339,15 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     );
 
     // --- 最强的诚实收尾: 委派的三个前置条件——启用/授权/已发布 Worker——全部可凭 UI 确认 ---------
-    // 回到对话列表（离开当前这个具体对话的详情页）重新挂载一次，读一次新鲜的 execution_readiness——
+    // 回到今天页重新挂载一次，读一次新鲜的 execution_readiness——
     // 见本文件顶部"执行就绪为什么在这里会变 ready"：已发布的 ops-runner Worker 现在应该是 delegable
     // 的，`ready` 应该是 true。
-    await goToByLabel(page, '对话');
-    await expect(page.getByTestId('execution-readiness-body')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('execution-readiness-ready')).toBeVisible({ timeout: 15_000 });
+    await goToToday(page);
+    await expect(page.getByTestId('execution-readiness-body')).toHaveAttribute(
+      'data-ready',
+      'true',
+      { timeout: 15_000 },
+    );
     await expect(page.getByTestId('execution-readiness-missing')).toHaveCount(0);
 
     // 系统与授权: the card's own "reachability for me" chip is the strongest honest signal here
@@ -392,12 +382,6 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     await expect(
       page.getByTestId('catalog-list').getByText(WORKER_TEMPLATE_NAME, { exact: true }),
     ).toBeVisible();
-    // 控制台重构 P3-5: 能力目录页也换成了 ExecutionReadinessCard；ready 时 missing 列表清空，
-    // 同上面对话页自己的终态断言（execution-readiness-ready 那一段）。
-    await expect(page.getByTestId('execution-readiness-body')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('execution-readiness-missing')).toHaveCount(0, {
-      timeout: 15_000,
-    });
 
     // --- 窄屏 (768px): Worker 的"新建草稿"（空白表单）在窄屏下也能走完 ------------------------
     await page.setViewportSize({ width: 768, height: 900 });

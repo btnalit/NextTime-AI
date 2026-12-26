@@ -13,7 +13,9 @@ import {
   decisionCounts,
   goalDecisions,
   goalWait,
+  namedDetail,
   sortDecisions,
+  waitedText,
   waitsOnSomeoneElse,
 } from './decisions.js';
 import type { Translate } from './i18n.js';
@@ -103,14 +105,64 @@ describe('lib/decisions', () => {
     expect(row?.key).toBe('action:ar-1');
     expect(row?.kind).toBe('action');
     expect(row?.href).toBe('#/work/approvals/ar-1');
-    expect(row?.detail).toMatch(/^动作审批 · /);
+    expect(row?.detail).toBe('动作 · 高影响');
     expect(row?.since).toBe('2026-12-01T07:00:00.000Z');
   });
 
   it('a pending row missing its kind or impact still counts and still reads', () => {
     const [row] = actionDecisions([{ id: 'ar-3' } as never], t, open);
     expect(row?.title).toBe('一个动作');
-    expect(row?.detail).toBe('动作审批');
+    expect(row?.detail).toBe('动作');
+  });
+
+  it('an action names its system and the person it acts for, and leaves out a name it does not know', () => {
+    const [row] = actionDecisions(
+      [
+        {
+          id: 'ar-4',
+          actionKindTag: 'x',
+          blastRadius: 'high',
+          requestedAt: null,
+          gatekeeperId: 'g-1',
+          onBehalfOf: 'p-1',
+        } as never,
+      ],
+      t,
+      open,
+    );
+    if (row === undefined) throw new Error('no row');
+    const systems = new Map([['g-1', '工单系统']]);
+    const people = new Map([['p-1', '周岚']]);
+    expect(namedDetail(row, { systems, people }, t)).toBe('动作 · 高影响 · 工单系统 · 代表 周岚');
+    expect(namedDetail(row, { systems, people: new Map() }, t)).toBe('动作 · 高影响 · 工单系统');
+    expect(namedDetail(row, { systems: new Map(), people: new Map() }, t)).toBe('动作 · 高影响');
+  });
+
+  it('a connection request names who asked, unless the admin agent did', () => {
+    const request = { status: 'requested', target: 'https://tickets.example', requestedBy: 'p-1' };
+    const [asked, byAgent] = connectionRequestDecisions(
+      [
+        { ...request, id: 'a' },
+        { ...request, id: 'b', adminAgentSessionId: 's-1' },
+      ] as unknown as ConnectionRequestWire[],
+      t,
+      open,
+    );
+    if (asked === undefined || byAgent === undefined) throw new Error('no row');
+    const systems = new Map<string, string>();
+    const people = new Map([['p-1', '周岚']]);
+    expect(namedDetail(asked, { systems, people }, t)).toBe('连接申请 · 周岚');
+    expect(namedDetail(asked, { systems, people: new Map() }, t)).toBe('连接申请');
+    expect(namedDetail(byAgent, { systems, people }, t)).toBe('连接申请');
+  });
+
+  it('says how long a row has waited', () => {
+    const now = Date.parse('2026-12-03T00:00:00.000Z');
+    const waited = (ms: number) => waitedText(new Date(now - ms).toISOString(), t, now);
+    expect(waited(20_000)).toBe('刚到');
+    expect(waited(12 * 60_000)).toBe('已等 12 分钟');
+    expect(waited(3 * 3_600_000)).toBe('已等 3 小时');
+    expect(waited(50 * 3_600_000)).toBe('已等 2 天');
   });
 
   it('a row the reader cannot open there still says what waits, without a link', () => {

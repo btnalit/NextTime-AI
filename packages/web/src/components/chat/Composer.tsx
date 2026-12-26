@@ -10,6 +10,7 @@ import { Icon } from '../kit/icon.js';
 import { Textarea } from '../kit/textarea.js';
 import { useShellActions } from '../shell/shell-actions.js';
 import { AdminAgentTargetsHint } from './AdminAgentTargetsHint.js';
+import { CannotActHint } from './CannotActHint.js';
 import { AttachFileButton, DraftFiles } from './ComposerAttachments.js';
 import { ChatModelHealthNotice, ModelSwitcher, type RunningModelHealth } from './ModelSwitcher.js';
 import type { AttachmentDraft } from './useAttachmentDraft.js';
@@ -130,6 +131,7 @@ export function Composer({
         {/* S11 AA4e (UX P3-3 on #947): inside the composer, so it lines up with the input. */}
         {adminAgent ? <AdminAgentTargetsHint http={http} /> : null}
         {children}
+        {adminAgent ? null : <CannotActHint http={http} />}
         <div
           className="composer-box"
           onDragOver={(event) => {

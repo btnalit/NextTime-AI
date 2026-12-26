@@ -14,6 +14,9 @@
 #   not be read. LAST_CHANGE: the last upgrade, acceptance or restart, with its time zone; it has no
 #   default, because errors of that time are otherwise reported as problems of now.
 #
+#   TEMPLATES=<dir> reads <dir>/<journey>.txt instead, from the repository root (the skill screen,
+#   scripts/lib/accept-s2-skill-screen.sh).
+#
 # It only prints. A place it has no value for is an error, never left in the text.
 set -eu
 cd "$(dirname "$0")/.."
@@ -24,14 +27,14 @@ usage() {
 }
 
 [ "$#" -ge 1 ] || usage
-template="deploy/accept-s2/journeys/$1.txt"
+journey=$1
 case "$1" in
   patrol | images | logs | watch) shift ;;
   *) usage ;;
 esac
 
 DATE=$(date +%m-%d) NOW=$(date '+%m-%d %H:%M %Z')
-NO_LOGS=无 PARKED=无 RECENT='1 小时' LAST_CHANGE='' LOG_PROJECT='' AT=''
+NO_LOGS=无 PARKED=无 RECENT='1 小时' LAST_CHANGE='' LOG_PROJECT='' AT='' TEMPLATES=deploy/accept-s2/journeys
 for pair in "$@"; do
   value=${pair#*=}
   case "$pair" in
@@ -43,6 +46,7 @@ for pair in "$@"; do
     LAST_CHANGE=*) LAST_CHANGE=$value ;;
     LOG_PROJECT=*) LOG_PROJECT=$value ;;
     AT=*) AT=$value ;;
+    TEMPLATES=*) TEMPLATES=$value ;;
     *) usage ;;
   esac
 done
@@ -65,4 +69,4 @@ awk '
     if (bad) exit 1
     printf "%s", text
   }
-' "$template"
+' "$TEMPLATES/$journey.txt"

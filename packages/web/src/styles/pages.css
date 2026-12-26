@@ -86,10 +86,6 @@
   }
 }
 
-.chat-workspace-banner {
-  padding: var(--space-3) var(--gutter) 0;
-}
-
 .chat-workspace {
   flex: 1;
   min-height: 0;
@@ -1307,6 +1303,31 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+/* The one line over the box while the agent cannot act at all (`chat/CannotActHint`). */
+.composer-cannot-act {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 0 4px;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.composer-cannot-act .icon {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--warn);
+}
+
+.composer-cannot-act > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.composer-cannot-act > a {
+  flex-shrink: 0;
 }
 
 .composer-box {
@@ -3057,17 +3078,38 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   max-width: 100%;
 }
 
-/* Console redesign batch 1b (D7): 今天. A greeting, the ask box, the readiness strip, then two
- * columns — what waits on the reader and their goals; their recent chats — one column ≤1100px. */
+/* Console redesign batch 1b (D7), laid out anew in 14a: 今天. A greeting, the ask box, then two
+ * columns that are one below 1180px (`TodayPage` builds the order of each). */
+/* The canvas sets this page's blocks 20px apart and its rows a little taller than the bell's. */
+.today {
+  gap: 20px;
+}
+
+.today .decision-link {
+  min-height: 63px;
+}
+
+.today .decision-mark {
+  width: 30px;
+  height: 30px;
+}
+
+.today .decision-title {
+  font-size: var(--fs-14);
+}
+
 .today-head {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
 }
 
 .today-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--fs-24);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text);
   letter-spacing: -0.01em;
 }
@@ -3085,12 +3127,13 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 
 .today-ask-box {
   display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
-  padding: 8px 8px 8px 12px;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 14px 12px 10px 16px;
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-l);
-  border: 1px solid var(--border-strong);
   background: var(--surface-1);
+  box-shadow: var(--shadow-raised);
   transition: border-color var(--transition), box-shadow var(--transition);
 }
 
@@ -3100,59 +3143,76 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 }
 
 .today-ask-box textarea {
-  flex: 1;
+  width: 100%;
+  min-height: 1.5em;
+  max-height: 200px;
+  padding: 0;
   border: 0;
   background: transparent;
   resize: none;
-  padding: 4px 0;
-  max-height: 200px;
+  font-size: var(--fs-16);
   line-height: 1.5;
   outline: none;
+  box-shadow: none;
+}
+
+/* The box around it shows the focus. */
+.today-ask-box textarea:focus-visible {
+  box-shadow: none;
 }
 
 .today-ask-box textarea::placeholder {
   color: var(--text-3);
 }
 
-.today-ask-hint {
+.today-ask-foot {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-4);
-  font-size: var(--fs-12);
+  gap: var(--space-2);
+}
+
+.today-ask-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-13);
   color: var(--text-3);
-  padding: 0 4px;
+}
+
+.today-ask-foot .today-ask-send {
+  flex-shrink: 0;
+  min-width: 32px;
+  min-height: 32px;
 }
 
 .today-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: var(--space-5);
+  grid-template-columns: minmax(0, 1fr) 356px;
+  gap: 20px;
   align-items: start;
 }
 
-.today-main,
-.today-side {
+.today-column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: 20px;
   min-width: 0;
 }
 
+/* A role with nothing to decide and no goals of its own (an auditor) has no empty column. */
+.today-grid > .today-column:empty {
+  display: none;
+}
+
+.today-grid:has(> .today-column:empty) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .today-count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
   margin-left: var(--space-2);
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn);
+  color: var(--accent);
   font-size: var(--fs-12);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  vertical-align: 1px;
 }
 
 .today-empty {
@@ -3174,9 +3234,192 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   color: var(--text-3);
 }
 
-.today-note + .dp-strip,
+.today-strip {
+  padding: 0 var(--space-4) 14px;
+}
+
 .dp-strip + .today-note {
-  margin-top: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+/* How far along: a thin bar beside the figures that say it. */
+.mini-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.mini-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--primary);
+}
+
+.today-goal-list {
+  padding: 0;
+  list-style: none;
+}
+
+.today-goal {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 11px var(--space-4);
+  border-top: 1px solid var(--border);
+  color: inherit;
+  text-decoration: none;
+}
+
+.today-goal:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+
+.today-goal:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.today-goal-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.today-goal-title {
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.today-goal-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-13);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.today-goal-progress .mini-bar {
+  width: 120px;
+  margin-right: 4px;
+}
+
+.today-goal-state {
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .today-goal {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+
+  .today-goal-text {
+    flex-basis: 100%;
+  }
+
+  .today-ask-foot .today-ask-send {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
+/* 「我的智能体」 (components/readiness/ExecutionReadinessCard): a count and its bar, then a row for
+ * each thing in the way. */
+.agent-lead {
+  padding: 0 var(--space-4) var(--space-3);
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.agent-count {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-3);
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.agent-count strong {
+  margin-right: 4px;
+  font-size: var(--fs-19);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.agent-count-note {
+  color: var(--text-3);
+}
+
+.agent-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  row-gap: 1px;
+  align-items: baseline;
+  padding: 10px var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-13);
+}
+
+.agent-row-mark {
+  align-self: start;
+  display: inline-flex;
+  margin-top: 3px;
+  color: var(--warn);
+}
+
+.agent-step {
+  align-self: start;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.agent-step[data-done] {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.agent-row-title {
+  grid-column: 2;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.agent-row-text {
+  grid-column: 2 / -1;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.more-toggle {
+  padding: 6px var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.more-toggle [aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 
 .today-chat-list {
@@ -3194,8 +3437,7 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   display: flex;
   align-items: baseline;
   gap: var(--space-3);
-  min-height: 44px;
-  padding: var(--space-3) var(--space-4);
+  padding: 9px var(--space-4);
   color: inherit;
   text-decoration: none;
 }
@@ -3224,10 +3466,8 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 1100px) {
-  .today-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.today-chat-time.chat-row-state-running {
+  color: var(--info);
 }
 
 /* ── 设置 (console redesign batch 2, refactor plan §4.3) ─────────────────────────────────────────

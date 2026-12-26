@@ -19,7 +19,12 @@ const WORKSPACE = {
 
 const READINESS = { principalId: 'p-1', ready: true, missing: [], gates: [], workers: [] };
 
-function goal(id: string, status: string, pauseReason: string | null = null) {
+function goal(
+  id: string,
+  status: string,
+  pauseReason: string | null = null,
+  over: Record<string, unknown> = {},
+) {
   return {
     id,
     status,
@@ -27,6 +32,17 @@ function goal(id: string, status: string, pauseReason: string | null = null) {
     pausedByAuthority: null,
     statement: id,
     updatedAt: '2026-12-01T00:00:00Z',
+    stepCounts: {
+      pending: 1,
+      ready: 0,
+      running: 0,
+      waiting: 1,
+      succeeded: 2,
+      failed: 0,
+      cancelled: 0,
+      skipped: 0,
+    },
+    ...over,
   };
 }
 
@@ -157,6 +173,96 @@ describe('TodayPage', () => {
     expect(screen.getByTestId('today-decisions').textContent).toMatch(/现在没有等你决定的事/);
   });
 
+  it('an action says its system and whom it acts for, and only then are the names read', async () => {
+    const item = {
+      key: 'action:ar-1',
+      kind: 'action' as const,
+      title: '重启容器',
+      detail: '动作 · 高影响',
+      href: '#/work/approvals/ar-1',
+      since: null,
+      impact: 'high' as const,
+      target: { gatekeeperId: 'g-1', onBehalfOf: 'p-2' },
+    };
+    const names = {
+      list_gatekeepers: () => ({ items: [{ id: 'g-1', name: '工单系统' }] }),
+      list_principals: () => ({ items: [{ id: 'p-2', displayName: '周岚' }] }),
+    };
+    const { http } = renderToday({
+      http: names,
+      decisions: {
+        ...NOTHING_WAITS,
+        items: [item],
+        counts: { approvals: 1, goals: 0, total: 1 },
+        actionCount: 1,
+      },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('decision-row').textContent).toContain(
+        '动作 · 高影响 · 工单系统 · 代表 周岚',
+      ),
+    );
+    expect(http.calls.some((c) => c.name === 'list_gatekeepers')).toBe(true);
+    cleanup();
+    const quiet = renderToday({ http: names });
+    await waitFor(() => expect(quiet.http.calls.some((c) => c.name === 'list_goals')).toBe(true));
+    expect(quiet.http.calls.some((c) => c.name === 'list_gatekeepers')).toBe(false);
+  });
+
+  it('folds what waits past the first five, counting each admin proposal', () => {
+    const items = Array.from({ length: 7 }, (_, n) => ({
+      key: `k-${n}`,
+      kind: n === 6 ? ('adminProposals' as const) : ('goal' as const),
+      title: `t-${n}`,
+      detail: '',
+      href: null,
+      since: null,
+    }));
+    renderToday({
+      decisions: { ...NOTHING_WAITS, items, counts: { approvals: 3, goals: 6, total: 9 } },
+    });
+    expect(screen.getAllByTestId('decision-row')).toHaveLength(5);
+    const toggle = screen.getByTestId('today-decisions-toggle');
+    expect(toggle.textContent).toBe('还有 4 件');
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId('decision-row')).toHaveLength(7);
+    expect(toggle.textContent).toBe('收起');
+    cleanup();
+    renderToday({
+      decisions: {
+        ...NOTHING_WAITS,
+        items: items.slice(0, 5),
+        counts: { approvals: 0, goals: 5, total: 5 },
+      },
+    });
+    expect(screen.queryByTestId('today-decisions-toggle')).toBeNull();
+  });
+
+  it('in one column the agent’s card comes second, in the document as on screen', async () => {
+    const order = () =>
+      ['today-decisions', 'today-agent', 'today-goals', 'today-chats']
+        .map((id) => screen.getByTestId(id))
+        .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+        .map((node) => node.getAttribute('data-testid'));
+    renderToday();
+    await screen.findByTestId('today-goals');
+    expect(order()).toEqual(['today-decisions', 'today-goals', 'today-agent', 'today-chats']);
+    cleanup();
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('1179px'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      renderToday();
+      await screen.findByTestId('today-goals');
+      expect(order()).toEqual(['today-decisions', 'today-agent', 'today-goals', 'today-chats']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('counts the person’s own goals by how they stand', async () => {
     const { http } = renderToday({
       http: {
@@ -181,7 +287,7 @@ describe('TodayPage', () => {
       'done',
       'ended',
     ]);
-    expect(cells.map((cell) => cell.querySelector('.dp-ring-value')?.textContent)).toEqual([
+    expect(cells.map((cell) => cell.querySelector('.dp-strip-count')?.textContent)).toEqual([
       '1',
       '2',
       '1',
@@ -191,6 +297,77 @@ describe('TodayPage', () => {
     expect(http.calls.find((c) => c.name === 'list_goals')?.params).toMatchObject({
       onBehalfOf: 'p-1',
     });
+  });
+
+  it('lists up to three goals still open: the ones that wait on the person first, then the latest', async () => {
+    renderToday({
+      http: {
+        list_goals: () => ({
+          items: [
+            goal('old', 'running', null, { updatedAt: '2026-12-01T00:00:00Z' }),
+            goal('new', 'running', null, { updatedAt: '2026-12-03T00:00:00Z' }),
+            goal('mid', 'paused', 'requested', { updatedAt: '2026-12-02T00:00:00Z' }),
+            goal('asks', 'paused', 'needs_decision', { updatedAt: '2026-11-01T00:00:00Z' }),
+            goal('done', 'completed', null, { updatedAt: '2026-12-04T00:00:00Z' }),
+          ],
+        }),
+      },
+    });
+    const rows = await screen.findAllByTestId('today-goal');
+    expect(rows.map((row) => row.getAttribute('href'))).toEqual([
+      '#/work/goals/asks',
+      '#/work/goals/new',
+      '#/work/goals/mid',
+    ]);
+    expect(rows[0]?.textContent).toContain('2 / 4 步');
+    // Only the pause that needs an answer is coloured as one.
+    expect(rows[0]?.querySelector('.today-goal-state')?.className).toContain('chip-warn');
+    expect(rows[2]?.querySelector('.today-goal-state')?.className).toContain('chip-neutral');
+  });
+
+  it('GO19a-2: a running goal whose checkpoint this person decides counts and sorts as waiting on them, and says so', async () => {
+    renderToday({
+      decisions: {
+        ...NOTHING_WAITS,
+        items: [
+          {
+            key: 'checkpoint:cp-1',
+            kind: 'checkpoint',
+            title: '新证书对吗？',
+            detail: '检查点 · 你的目标 · 4 小时后到期',
+            href: '#/work/goals/held',
+            since: '2026-12-01T00:00:00Z',
+            goalRunId: 'held',
+          },
+        ],
+        counts: { approvals: 0, goals: 1, total: 1 },
+      },
+      http: {
+        list_goals: () => ({
+          items: [
+            goal('new', 'running', null, { updatedAt: '2026-12-03T00:00:00Z' }),
+            goal('held', 'running'),
+          ],
+        }),
+      },
+    });
+    const [first, second] = await screen.findAllByTestId('today-goal');
+    expect(first?.getAttribute('href')).toBe('#/work/goals/held');
+    expect(first?.querySelector('.today-goal-state')?.className).toContain('chip-warn');
+    expect(first?.querySelector('.today-goal-state')?.textContent).toContain('等你决定');
+    expect(second?.querySelector('.today-goal-state')?.textContent).not.toContain('等你决定');
+    const cells = within(screen.getByTestId('today-goal-strip')).getAllByRole('listitem');
+    expect(cells.map((cell) => cell.querySelector('.dp-strip-count')?.textContent)).toEqual([
+      '1',
+      '1',
+      '0',
+    ]);
+  });
+
+  it('with every goal over, counts them and lists none', async () => {
+    renderToday({ http: { list_goals: () => ({ items: [goal('a', 'completed')] }) } });
+    await screen.findByTestId('today-goal-strip');
+    expect(screen.queryByTestId('today-goal-list')).toBeNull();
   });
 
   it('shows an auditor no goals of its own: it reads goals but never confirms one (D9)', async () => {
@@ -204,6 +381,21 @@ describe('TodayPage', () => {
     await screen.findByTestId('today-decisions');
     expect(screen.queryByTestId('today-goals')).toBeNull();
     expect(http.calls.some((c) => c.name === 'list_goals')).toBe(false);
+  });
+
+  it('says which chat is being answered', async () => {
+    const chat = (id: string, running: boolean) => ({
+      id,
+      title: id,
+      lastActivityAt: '2026-12-01T01:00:00Z',
+      archivedAt: null,
+      hasRunningTurn: running,
+      hasQueuedTurn: false,
+    });
+    renderToday({ ws: { list_chats: () => ({ items: [chat('a', true), chat('b', false)] }) } });
+    const state = await screen.findByTestId('today-chat-running');
+    expect(state.closest('a')?.getAttribute('href')).toBe('#/work/chats/a');
+    expect(screen.getAllByTestId('today-chat-running')).toHaveLength(1);
   });
 
   it('lists the newest active chats first, at most five', async () => {

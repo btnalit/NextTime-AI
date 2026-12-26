@@ -31,7 +31,7 @@ describe('kit/data-panel', () => {
     expect(container.querySelectorAll('circle')[1]?.getAttribute('stroke')).toBe('var(--chart-1)');
   });
 
-  it('StatusStrip names every status in text, with its count and share for screen readers', () => {
+  it('StatusStrip names every status in text, after its count, and colours only the ones that ask something', () => {
     render(
       <StatusStrip
         label="我的任务"
@@ -44,15 +44,18 @@ describe('kit/data-panel', () => {
       />,
     );
     const strip = screen.getByRole('list', { name: '我的任务' });
-    expect(strip.className).toContain('dp-strip-3');
     const cells = within(strip).getAllByRole('listitem');
     expect(cells.map((cell) => cell.getAttribute('data-status'))).toEqual([
       'running',
       'waiting',
       'done',
     ]);
-    expect(cells[0]?.textContent).toContain('运行中');
-    expect(cells[0]?.textContent).toContain('3 个，占 30%');
+    expect(cells[0]?.textContent).toBe('3运行中');
+    expect(cells.map((cell) => cell.querySelector('[data-tone]')?.textContent)).toEqual([
+      undefined,
+      '1',
+      undefined,
+    ]);
     expect(
       within(cells[0] as HTMLElement)
         .getByRole('link')

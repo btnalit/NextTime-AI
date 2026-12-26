@@ -467,7 +467,6 @@ export function Routed({
       page = (
         <ChatListPage
           client={session.ws}
-          http={session.http}
           onSelectChat={(id) => navigate(hrefs.chat(id))}
           adminAgent={adminAgentHere}
         />

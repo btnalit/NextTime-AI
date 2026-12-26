@@ -4,7 +4,11 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { announceReadinessChange, useExecutionReadiness } from './useExecutionReadiness.js';
+import {
+  announceReadinessChange,
+  splitByUsable,
+  useExecutionReadiness,
+} from './useExecutionReadiness.js';
 
 afterEach(cleanup);
 
@@ -45,5 +49,30 @@ describe('useExecutionReadiness', () => {
     await waitFor(() => expect(screen.getByTestId('a').textContent).toBe('true'));
     expect(screen.getByTestId('b').textContent).toBe('true');
     expect(http.call).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('splitByUsable', () => {
+  it('a system counts when the agent or a Worker reaches it and its gate answers', () => {
+    const gates = [
+      { gateId: 'direct', status: 'direct' },
+      { gateId: 'worker', status: 'via_worker' },
+      { gateId: 'down', status: 'direct' },
+      { gateId: 'refused', status: 'via_worker' },
+      { gateId: 'unannounced', status: 'direct' },
+      { gateId: 'blocked', status: 'unreachable' },
+    ] as unknown as ExecutionReadinessWire['gates'];
+    const { usable, unusable } = splitByUsable(
+      gates,
+      new Map([
+        ['direct', 'ok'],
+        ['down', 'unreachable'],
+        ['refused', 'unauthorized'],
+        ['unannounced', 'unknown'],
+        ['blocked', 'ok'],
+      ]),
+    );
+    expect(usable.map((gate) => gate.gateId)).toEqual(['direct', 'worker', 'unannounced']);
+    expect(unusable.map((gate) => gate.gateId)).toEqual(['down', 'refused', 'blocked']);
   });
 });
