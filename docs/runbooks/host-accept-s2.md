@@ -449,6 +449,7 @@ PASS admin-agent-tickets-publish the person published both Skills and Worker <uu
 PASS admin-agent-tickets-try the admin agent started Worker <uuid>@1: Task <uuid>
 HUMAN admin-agent-tickets 批准试验动作: approve <uuid>: the Worker's tickets.create
 PASS admin-agent-tickets-approve the person approved the Worker's tickets.create (<uuid>): executed, Task <uuid> completed
+PASS admin-agent-tickets-skill-text the system prompt the Worker's model got held the whole text of both Skills its definition names, in that order
 PASS admin-agent-tickets-book the ticket book went from 2 to 3: one ticket accept-ticket-<hex>, opened with the trial credential
 PASS admin-agent-tickets-task Task <uuid>: for the administrator, recorded under the admin agent's session <uuid>
 PASS admin-agent-tickets-propose the admin agent proposed <uuid>: for <uuid> the two Skills and the Worker it tried and tickets.create at blast radius low; on the platform a gate-host instance accept-tickets-<hex> (read back to the agent without its addresses)

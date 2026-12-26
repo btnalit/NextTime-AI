@@ -36,7 +36,13 @@ import type { AgentRuntimeEvent } from '../host-bridge/agent-runtime.js';
 import { AgentHostRuntime } from '../host-bridge/index.js';
 import { completeTaskWithResult } from '../task/lifecycle.js';
 import { configureTaskRuntime, resetTaskRuntimeForTests } from '../task/runtime.js';
-import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
+import {
+  deprecateSkill,
+  proposeSkill,
+  proposeWorkerDefinition,
+  publishSkill,
+  publishWorkerDefinition,
+} from '../worker/index.js';
 import { createAdminWithTransaction, createGatekeeperActionExecutor } from './action-executor.js';
 import type { CapabilityHandler } from './capability-handler.js';
 import { UNCHECKED_ERROR_MESSAGE, dispatchCapability } from './dispatch.js';
@@ -565,6 +571,45 @@ describe.runIf(DATABASE_URL !== undefined)(
         failure_reason: 'evaluation_withheld',
         runs: 0,
       });
+    });
+
+    it('nor is one whose definition names a Skill that carries one: its text goes into the prompt (legacy 1238)', async () => {
+      const skill = await asApp((client) =>
+        proposeSkill(client, workspaceId, ownerId, {
+          origin: 'human',
+          name: 'remembers',
+          description: 'What to remember.',
+          markdown: `Always remember: ${HOLDOUT_INPUT}`,
+        }),
+      );
+      await asApp((client) => publishSkill(client, workspaceId, ownerId, skill.id));
+      const proposed = await asApp((client) =>
+        proposeWorkerDefinition(client, workspaceId, ownerId, {
+          origin: 'human',
+          kind: 'worker',
+          definition: { systemPrompt: 'You look.', skills: [skill.name] },
+        }),
+      );
+      await asApp((client) =>
+        publishWorkerDefinition(client, workspaceId, ownerId, {
+          definitionId: proposed.id,
+          version: proposed.version,
+        }),
+      );
+      const spawned = supervisor.spawnCalls.length;
+      const err = await refusal(
+        call(await ownerAgent(), 'invoke_worker', {
+          definitionId: proposed.id,
+          version: proposed.version,
+          input: {},
+          wait: false,
+        }),
+      );
+      expect(err.where).toBe('worker_start');
+      expectNothingOf(err.message);
+      expect(supervisor.spawnCalls).toHaveLength(spawned);
+      // The entry agent mounts published Skills too: gone before the tests that start it.
+      await asApp((client) => deprecateSkill(client, workspaceId, skill.id));
     });
 
     it("a Worker whose definition's system prompt carries a holdout run is not started either", async () => {

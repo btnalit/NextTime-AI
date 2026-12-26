@@ -1678,7 +1678,10 @@ const metaCapabilities = [
       'makes it the next version of that Skill (omitted: a new Skill); the new version keeps the ' +
       'Skill’s name (409 skill_name_changed — a different name is a new Skill), and is refused ' +
       'while the Skill’s latest version is still a draft (409 draft_pending: that draft is ' +
-      'published, discarded or rejected first). An unknown skillId is not found.',
+      'published, discarded or rejected first). An unknown skillId is not found. When a version ' +
+      'changes what the Skill covers, change its description with it: the entry agent, and a ' +
+      'Worker given more Skills than fit whole, decide by the description alone whether to read ' +
+      'it.',
   },
   {
     name: 'propose_procedure',
@@ -1845,7 +1848,7 @@ const metaCapabilities = [
     paramsSchema: z.object({ skillId: id }).strict(),
     resultSchema: wire.SkillStatsWireSchema.nullable(),
     description:
-      'How each version of a Skill family has done: WorkerRuns that loaded it; Tasks completed / failed / cancelled / in progress under the version their last run loaded; the attainment rate (requester and verified_by_check outcomes) with proxy outcomes (agent_reported, reviewer_assessed) apart, a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the same per run environment (environmentDigest, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; and failed Tasks grouped by WorkerDefinition version × failure category × what refused them. Numbers only. Builder floor; null for an unknown skillId.',
+      'How each version of a Skill family has done: WorkerRuns that loaded it; Tasks completed / failed / cancelled / in progress under the version their last run loaded; the attainment rate (requester and verified_by_check outcomes) with proxy outcomes (agent_reported, reviewer_assessed) apart, both only of Tasks whose last run is known to have had the version’s text, in its system prompt or by reading it (the others’ in outcomesWithoutText), a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the same per run environment (environmentDigest, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; and failed Tasks grouped by WorkerDefinition version × failure category × what refused them. Numbers only. Builder floor; null for an unknown skillId.',
   },
   {
     // S10 E3-3 (§3.3 I-E4, §5.5 封闭 / 防噪): what the proposer — and an agent acting for them —

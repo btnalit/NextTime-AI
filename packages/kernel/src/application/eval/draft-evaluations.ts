@@ -29,6 +29,8 @@ import { writeAudit } from '../../substrate/audit/index.js';
 import { assertNoSealHold, normalizeSealText } from '../eval-seal/index.js';
 import {
   type RunEnvironment,
+  SKILL_PROMPT_MAX_CHARS,
+  fitsInPromptAfter,
   getConfiguredTaskRuntime,
   readDefinitionContent,
   readRunEnvironment,
@@ -71,7 +73,8 @@ import { type VerdictTrial, devVerdictOf, measureStage, stageOutcome } from './v
  *     at the version the person looked at, the draft (held `for share`, so no discard or expiry
  *     passes it) as they read it (`draftDigest`), the check it passes first (`draft-check.ts`),
  *     what it is compared to — the family's published version, and the other Skills the
- *     WorkerDefinition loads, pinned now — and the case rows each stage runs, fixed now. The first
+ *     WorkerDefinition loads, pinned now; the draft and that version each fit in the Worker's
+ *     prompt beside them (legacy 1238), or nothing starts — and the case rows each stage runs, fixed now. The first
  *     stage with cases starts if the month's evaluation budget covers its estimate; otherwise
  *     nothing is written.
  *   - Settling (`settleDraftStage`, the trial tick's transaction that finished a stage's run):
@@ -472,6 +475,24 @@ export async function startDraftEvaluation(
     throw new EvalSuiteStateError(
       `another Skill the suite's WorkerDefinition loads is named "${shownFreeText(draft.name)}" — a Worker mounts Skills by name; rename the draft first; nothing was started`,
     );
+  }
+
+  // Legacy 1238: both arms are judged by their text, so it has to reach their Workers — the draft
+  // and the version it would replace, each after the other Skills, as an arm mounts them.
+  // A published version cannot be shortened: with that one too long, only the other Skills can go.
+  for (const [what, skill, wayOut] of [
+    ['draft', draft, 'shorten it, or have the WorkerDefinition load fewer Skills'],
+    [
+      'published version it is compared to',
+      baseline,
+      'have the WorkerDefinition load fewer Skills, or publish the draft without an evaluation',
+    ],
+  ] as const) {
+    if (skill && !fitsInPromptAfter(others, skill)) {
+      throw new EvalSuiteStateError(
+        `the ${what} is too long to go into the Worker's system prompt whole beside the other Skills the suite's WorkerDefinition loads (${SKILL_PROMPT_MAX_CHARS} characters for all of them), so its Worker might never read it — ${wayOut}; nothing was started`,
+      );
+    }
   }
 
   // The case rows each stage runs, fixed now.
