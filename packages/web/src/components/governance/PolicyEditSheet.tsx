@@ -647,13 +647,21 @@ export function PolicyEditSheet({
             hint={
               requesterLocked
                 ? t(
-                    '系统上已不再发布这个动作，这条规则只能收紧：现在是「不允许」，改回「跟随默认」会让请求人可以批准自己的请求（非高影响的动作默认如此），所以不能选。',
-                    'The system no longer publishes this action, so this rule can only be tightened: it is “Not allowed” now, and going back to the default would let requesters approve their own requests (the default below high impact), so it is not offered.',
+                    '系统上已不再发布这个动作，这条规则只能收紧：现在是「不允许」，改回「跟随默认」可能让请求人可以批准自己的请求（非高影响的动作默认如此），所以不能选。',
+                    'The system no longer publishes this action, so this rule can only be tightened: it is “Not allowed” now, and going back to the default could let requesters approve their own requests (the default below high impact), so it is not offered.',
                   )
                 : t(
                     '发起这类请求的人能不能批准自己的请求。',
                     'Whether the person who made the request may approve it themselves.',
-                  )
+                  ) +
+                  // Legacy 1251: a rule for one system that leaves this open does not lift the
+                  // refusal in the rule for every system.
+                  (workspaceWide
+                    ? ''
+                    : t(
+                        '选「跟随默认」时，如果针对所有系统的规则写了「不允许」，这里也不允许。',
+                        ' Left at the default, a rule for every system that says “Not allowed” still applies here.',
+                      ))
             }
           />
           <Notice icon={<Icon name="users" />}>
@@ -754,18 +762,18 @@ export function suspendedText(
   if (policy.publishedOperationVersion === null) return orphanedText(policy, t);
   if (policy.autoApproveConsent === 'not_recorded') {
     return t(
-      '这条「总是允许」是升级前写下的，没有记录当时允许的是哪个版本，所以已暂停，不再起作用，这个动作按默认办法处理。选「总是允许」并保存，即对现在发布的版本重新确认。',
-      'This “Always allow” was written before the platform recorded which version it allows, so it is suspended and no longer applies; the default does. Save it with “Always allow” chosen to reconfirm it for the version published now.',
+      '这条「总是允许」是升级前写下的，没有记录当时允许的是哪个版本，所以已暂停，不再起作用。有针对所有系统的规则就按那条处理，没有就按默认办法。选「总是允许」并保存，即对现在发布的版本重新确认。',
+      'This “Always allow” was written before the platform recorded which version it allows, so it is suspended and no longer applies. The rule for every system does, or the default if there is none. Save it with “Always allow” chosen to reconfirm it for the version published now.',
     );
   }
   if (policy.operationVersion === policy.publishedOperationVersion) {
     return t(
-      `这条「总是允许」给的是 v${policy.operationVersion}，之后这个版本的影响被调高了，所以已暂停，不再起作用，这个动作按默认办法处理。新的影响不是高影响时，选「总是允许」并保存，即按新的影响重新确认；高影响不能设为「总是允许」。`,
-      `This “Always allow” was given for v${policy.operationVersion}, whose blast radius has since been raised, so it is suspended and no longer applies; the default does. Unless the new blast radius is high, save it with “Always allow” chosen to reconfirm it at that blast radius; a high-impact action can never be always allowed.`,
+      `这条「总是允许」给的是 v${policy.operationVersion}，之后这个版本的影响被调高了，所以已暂停，不再起作用。有针对所有系统的规则就按那条处理，没有就按默认办法。新的影响不是高影响时，选「总是允许」并保存，即按新的影响重新确认；高影响不能设为「总是允许」。`,
+      `This “Always allow” was given for v${policy.operationVersion}, whose blast radius has since been raised, so it is suspended and no longer applies. The rule for every system does, or the default if there is none. Unless the new blast radius is high, save it with “Always allow” chosen to reconfirm it at that blast radius; a high-impact action can never be always allowed.`,
     );
   }
   return t(
-    `这条「总是允许」给的是 v${policy.operationVersion ?? '?'}，系统上现在发布的是 v${policy.publishedOperationVersion}，所以已暂停，不再起作用，这个动作按默认办法处理。选「总是允许」并保存，即对 v${policy.publishedOperationVersion} 重新确认。`,
-    `This “Always allow” was given for v${policy.operationVersion ?? '?'}, and the system now publishes v${policy.publishedOperationVersion}, so it is suspended and no longer applies; the default does. Save it with “Always allow” chosen to reconfirm it for v${policy.publishedOperationVersion}.`,
+    `这条「总是允许」给的是 v${policy.operationVersion ?? '?'}，系统上现在发布的是 v${policy.publishedOperationVersion}，所以已暂停，不再起作用。有针对所有系统的规则就按那条处理，没有就按默认办法。选「总是允许」并保存，即对 v${policy.publishedOperationVersion} 重新确认。`,
+    `This “Always allow” was given for v${policy.operationVersion ?? '?'}, and the system now publishes v${policy.publishedOperationVersion}, so it is suspended and no longer applies. The rule for every system does, or the default if there is none. Save it with “Always allow” chosen to reconfirm it for v${policy.publishedOperationVersion}.`,
   );
 }
