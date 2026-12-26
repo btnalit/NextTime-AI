@@ -46,7 +46,7 @@ describe('kit/PageHeader', () => {
     expect(link.getAttribute('href')).toBe('#/work/chats');
   });
 
-  it('renders primaryAction before actions, and neither wrapper when both are omitted', () => {
+  it('puts primaryAction last, at the far right on every page, and neither wrapper when both are omitted', () => {
     const { rerender } = render(
       <PageHeader
         title="访问"
@@ -55,10 +55,20 @@ describe('kit/PageHeader', () => {
       />,
     );
     const buttons = screen.getAllByRole('button');
-    expect(buttons.map((b) => b.textContent)).toEqual(['主操作', '次操作']);
+    expect(buttons.map((b) => b.textContent)).toEqual(['次操作', '主操作']);
 
     rerender(<PageHeader title="访问" />);
     expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('more: the description stays in view, the rest opens under it', () => {
+    render(
+      <PageHeader title="通知" description="和你有关的进展。" more="目标结束或暂停时会收到。" />,
+    );
+    const details = screen.getByTestId('page-header-more') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details.querySelector('summary')?.textContent).toBe('和你有关的进展。 了解更多');
+    expect(details.querySelector('.learn-more-body')?.textContent).toBe('目标结束或暂停时会收到。');
   });
 
   it('keeps the title column from collapsing: it carries an explicit min-width utility class', () => {

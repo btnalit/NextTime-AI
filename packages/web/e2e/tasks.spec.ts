@@ -35,6 +35,23 @@ test.describe('CI smoke: tasks page', () => {
     await expect(page.getByRole('tab', { name: /进行中/ })).toBeVisible();
   });
 
+  test('tasks: a list that could not be loaded is said on the page, not in a card down to the bottom', async ({
+    page,
+  }) => {
+    await login(page, API_KEY as string);
+    await page.route('**/api/cap/list_tasks', (route) =>
+      route.fulfill({ status: 500, json: { ok: false, error: { code: 'internal_error' } } }),
+    );
+    await page.goto('/#/work/tasks');
+    const banner = page.getByTestId('tasks-error');
+    await expect(banner).toBeVisible({ timeout: 15_000 });
+    await expect(banner.getByRole('button', { name: '重试' })).toBeVisible();
+    const pane = page.locator('.md-pane').filter({ has: banner });
+    await expect(pane).toHaveCSS('border-top-width', '0px');
+    const heights = await Promise.all([pane.boundingBox(), banner.boundingBox()]);
+    expect(heights[0]?.height).toBe(heights[1]?.height);
+  });
+
   test('tasks: a deep link to an unknown task shows the drawer without crashing', async ({
     page,
   }) => {

@@ -38,7 +38,10 @@ export function DashboardCard({
   const hasHeader = title !== undefined || actions !== undefined;
   return (
     <section
-      className={cn('rounded-l border border-border bg-surface-1 shadow-card', className)}
+      className={cn(
+        'section-card rounded-l border border-border bg-surface-1 shadow-card',
+        className,
+      )}
       {...rest}
     >
       {hasHeader ? (

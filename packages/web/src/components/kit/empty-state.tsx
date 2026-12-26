@@ -26,7 +26,8 @@ export interface EmptyStateProps {
  * `components/ui/EmptyState`'s dashed-border card (`styles/ui.css` `.empty-state`, `border: 1px
  * dashed`) — the design artboards' own rule ("空态、加载、错误三态每张表都必须有") calls for a solid
  * or borderless treatment, never a dashed placeholder box. This version carries no border at all;
- * a subtle `surface-2` fill groups it instead. Two sizes rather than one: `block` for a page/section
+ * on the page a subtle `surface-2` fill groups it, and inside a titled card, which already does,
+ * it has none (`.empty-block`, styles/ui.css). Two sizes rather than one: `block` for a page/section
  * that has nothing at all, `inline` for a single row inside something else that is otherwise
  * populated (a table, a drawer section).
  */
@@ -62,7 +63,7 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-center gap-2 rounded-l bg-surface-2 px-4 py-6 text-center text-text-2',
+        'flex flex-col items-center gap-2 empty-block rounded-l px-4 py-8 text-center text-text-2',
         className,
       )}
       data-testid={testId}
@@ -70,7 +71,9 @@ export function EmptyState({
     >
       {icon !== undefined ? <span className="mb-1 text-text-3">{icon}</span> : null}
       <p className="m-0 text-14 font-semibold text-text">{title}</p>
-      {body !== undefined ? <p className="m-0 max-w-96 text-13 text-text-3">{body}</p> : null}
+      {body !== undefined ? (
+        <p className="m-0 max-w-128 text-balance text-13 text-text-3">{body}</p>
+      ) : null}
       {action !== undefined ? <div className="mt-1">{action}</div> : null}
     </div>
   );

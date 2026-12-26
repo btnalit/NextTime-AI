@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '../../lib/cn.js';
 import { InfoTip } from './info-tip.js';
+import { LearnMore } from './learn-more.js';
 
 export interface BreadcrumbItem {
   readonly label: string;
@@ -15,17 +16,22 @@ export interface PageHeaderProps {
   /** A "!" right after the title (`kit/info-tip`, design review §7) — what the page is about,
    *  in a sentence, when the title alone does not say it. */
   readonly titleInfo?: { readonly topic: string; readonly text: string };
+  /** One sentence, at most 40 Chinese characters, said from the reader's side
+   *  (`src/page-descriptions.guard.test.ts`). It wraps on a narrow screen and is never cut. */
   readonly description?: ReactNode;
+  /** How it works, for who wants to know: opened with 「了解更多」 after `description`. */
+  readonly more?: ReactNode;
   /** The small-text trail above the title (§5.9 "壳与导航": 面包屑小字 + 标题 + 一句话说明 + 右侧主操作).
    *  Build this with `lib/nav.ts`'s `breadcrumbFor(section, t)` rather than writing crumbs by hand —
    *  that is the single source the Sidebar's own group/page names come from too (S8 W1-A1, audit
    *  S12: before this, per-page breadcrumbs drifted from the Sidebar and from each other — three
    *  spellings of the same group existed at once). */
   readonly breadcrumb?: readonly BreadcrumbItem[];
-  /** The page's single primary action (§5.9 principle 1: one ink button per page), rendered
-   *  first, before `actions`. */
+  /** The page's single primary action (§5.9 principle 1: one ink button per page), at the far
+   *  right on every page, after `actions`. */
   readonly primaryAction?: ReactNode;
-  /** Further right-aligned actions (secondary / ghost), after `primaryAction`. Console redesign
+  /** Further actions (secondary / ghost), left of `primaryAction`: things to do on this page, not
+   *  a filter or a model switch, which belong above what they change. Console redesign
    *  P3-1 (V7 "页头动作"): once a page has more than `primaryAction` plus one secondary action,
    *  collect the rest behind a `kit/dropdown-menu` overflow trigger rendered as (or inside) this
    *  prop instead of adding more equal-weight buttons — `MembersPage`'s header is the reference
@@ -43,8 +49,8 @@ export interface PageHeaderProps {
  * overflowed past the viewport edge): the title column (`min-w-56`, ~224px) never shrinks below a
  * readable width; the header row is `flex-wrap`, so when the title's min-width and the actions
  * group's natural width no longer both fit, the *entire* actions group (a single flex item) wraps
- * as a whole onto its own line below the title — not manual breakpoint math, so it holds at any
- * width, including the 768px checkpoint the audit's real-window recheck flagged. Inside the
+ * as a whole onto its own line below the title, still at the right edge — not manual breakpoint
+ * math, so it holds at any width, including the 768px checkpoint the audit's real-window recheck flagged. Inside the
  * actions group, individual buttons also wrap (`flex-wrap`) if they alone overflow a narrow
  * screen.
  *
@@ -64,6 +70,7 @@ export function PageHeader({
   title,
   titleInfo,
   description,
+  more,
   breadcrumb,
   primaryAction,
   actions,
@@ -126,12 +133,18 @@ export function PageHeader({
           ) : (
             <h1 className="text-19 font-semibold text-text">{title}</h1>
           )}
-          {description !== undefined ? <p className="text-13 text-text-3">{description}</p> : null}
+          {description === undefined ? null : more === undefined ? (
+            <p className="text-13 text-text-3">{description}</p>
+          ) : (
+            <LearnMore lead={description} testId="page-header-more">
+              {more}
+            </LearnMore>
+          )}
         </div>
         {hasActions ? (
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-            {primaryAction}
+          <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
             {actions}
+            {primaryAction}
           </div>
         ) : null}
       </div>

@@ -3,10 +3,13 @@
 // §3 and docs/runbooks/release.md §1 item 4). Merging stays the steward's own step: this only reads,
 // but for the one commit status that --status asks for.
 //
-//   node scripts/pr-gate.mjs merge <PR> [--steward] [--only <check>[,<check>…]] [--status <context>]
+//   node scripts/pr-gate.mjs merge <PR> [--steward [--over-record-cap "<reason>"]] [--only <check>[,<check>…]] [--status <context>]
 //       open and ready · required checks green on the head · not behind main · every review
 //       seat the paths require (scripts/review-route.mjs) has passed this head · the hot docs
-//       are only touched by the steward (--steward) · the body says what to record.
+//       are only touched by the steward (--steward) · the body says what to record · a record is
+//       within the day's cap (`cadence.recordBatchesPerDayMax`, dev-loop §6). --over-record-cap lets
+//       one more through for a blocker that has to be recorded before a release: its reason stays
+//       in the output.
 //       --only reads and reports the named checks alone. --status writes the result on the head as
 //       a commit status of that name (statusOf) and exits 0 once it is written, or when the pull
 //       request is not against the default branch and gets none:
@@ -43,7 +46,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { claimsOf } from './claims.mjs';
-import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, git, isOpenRow, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
+import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, git, isOpenRow, isRecordSubject, isReleaseBlocker, parseLegacyTable, readRepoFile, recordBatches, utcDay } from './guards/loop-ledger.mjs';
 import { STAGE_STATE, queueItems } from './guards/stage-ledger.mjs';
 import { REVIEW_MAP, pathsOf, prLabels, pullChanges, repoSlug, route } from './review-route.mjs';
 
@@ -368,12 +371,28 @@ export function refProblems({ seat, verdict: { ref, at }, rule, stage, pr }) {
 }
 
 /**
+ * Whether one more record commit may land today, as `{ problems, detail }`. `commits` are the base's
+ * commits of today at least (`[{ at, subject }]`), counted as the patrol counts them (recordBatches);
+ * `max` is `cadence.recordBatchesPerDayMax` of the base's docs/state/loop.json. `overCap` is why this
+ * record cannot wait for tomorrow's batch; the detail says it, so it stays in the gate's output.
+ */
+function recordProblems({ commits, now, max, overCap }) {
+  if (!Number.isInteger(max)) return { problems: [`${LOOP_STATE} has no cadence.recordBatchesPerDayMax`], detail: '' };
+  const [{ day, count }] = recordBatches(commits, now);
+  if (count < max) return { problems: [], detail: `${day} (UTC) has ${count} record commit(s), the cap is ${max}` };
+  const full = `${day} (UTC) already has ${count} record commit(s), the cap is ${max}`;
+  if (overCap !== undefined) return { problems: [], detail: `${full}; let through: ${overCap}` };
+  return { problems: [`${full}: 攒到明天这批 (dev-loop §6); a blocker that has to be recorded before a release goes through with --over-record-cap "<reason>"`], detail: '' };
+}
+
+/**
  * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, baseSide, ownPatch,
- * comments, map, stage, steward, labels }. `labels` are the labels the PR has or ever had
+ * comments, map, stage, steward, records, labels }. `records` is what recordProblems reads, asked
+ * only of the steward's records. `labels` are the labels the PR has or ever had
  * (prLabels); without it, its current ones. `stage` is the base's docs/state/stage.json, undefined
  * when it has none.
  */
-export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, ownPatch, comments, map, stage, steward, labels }) {
+export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, ownPatch, comments, map, stage, steward, records, labels }) {
   const routed = route(map, files, labels ?? (pr.labels ?? []).map((l) => l.name));
   const needsUx = routed.seats.includes('ux');
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
@@ -418,7 +437,10 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, b
   if (routed.stewardOnly.length > 0 && !steward) stewardProblems.push(`touches ${routed.stewardOnly.join(', ')} — only the steward's record PR does (--steward)`);
   // The steward writes as the owner: somebody else's pull request is never its record PR.
   if (steward && pr.author_association !== 'OWNER') stewardProblems.push(`--steward: this pull request is not by the repository owner — only the merge thread writes record PRs (dev-loop §2.1)`);
+  if (steward && !isRecordSubject(pr.title)) stewardProblems.push('--steward: a record PR is titled `docs(status): …` — under another title nothing counts it as a record (dev-loop §3)');
   checks.push(check('steward-only', stewardProblems, routed.stewardOnly.length > 0 ? 'steward record PR' : 'hot docs untouched'));
+  const record = steward || isRecordSubject(pr.title) ? recordProblems(records) : { problems: [], detail: 'not a record PR' };
+  checks.push(check('record-batches', record.problems, record.detail));
   const needsHandoff = !steward && routed.risk !== 'R0';
   checks.push(
     check(
@@ -510,7 +532,7 @@ export function only(checks, names) {
  * anything but docs/ and CLAUDE.md, where a decision may belong too (#1945), is not a record whatever
  * its title says. Only the hot documents are waived: the seats its files need are asked all the same.
  */
-export const isRecordPull = (pr, files) => /^docs\(status\)!?:/.test(pr.title) && files.every((f) => f.startsWith('docs/') || f === 'CLAUDE.md');
+export const isRecordPull = (pr, files) => isRecordSubject(pr.title) && files.every((f) => f.startsWith('docs/') || f === 'CLAUDE.md');
 
 /** Whether release-please opened a pull request: nobody else writes as this bot. */
 export const isReleasePull = (pr) => pr.user?.login === 'github-actions[bot]' && pr.head.ref.startsWith('release-please--');
@@ -580,7 +602,7 @@ function pages(path) {
 }
 
 /** The checks of `mode` on pull request `pr`, read from GitHub: all of them, or the ones in `names`. */
-function judge({ mode, slug, pr, flags, names }) {
+function judge({ mode, slug, pr, flags, names, overCap }) {
   const { number } = pr;
   // What only a check that nobody asked for needs is not read: the review-gate workflow's token
   // cannot read check runs.
@@ -596,6 +618,9 @@ function judge({ mode, slug, pr, flags, names }) {
     const stageText = unlessMissing(() => fromBase(STAGE_STATE));
     const changes = pullChanges(slug, number);
     const files = pathsOf(changes);
+    const steward = flags.includes('--steward') || (flags.includes('--status') && isRecordPull(pr, files));
+    const now = Date.now();
+    const readRecords = wants('record-batches') && (steward || isRecordSubject(pr.title));
     checks = mergeChecks({
       pr,
       runs,
@@ -619,7 +644,15 @@ function judge({ mode, slug, pr, flags, names }) {
       map: JSON.parse(fromBase(REVIEW_MAP)),
       // The base's inputs, for the same reason: a PR cannot add the input its verdict names.
       stage: stageText === undefined ? undefined : JSON.parse(stageText),
-      steward: flags.includes('--steward') || (flags.includes('--status') && isRecordPull(pr, files)),
+      steward,
+      records: {
+        commits: readRecords
+          ? pages(`repos/${slug}/commits?sha=${pr.base.ref}&since=${utcDay(now)}T00:00:00Z`).map((c) => ({ at: c.commit.committer.date, subject: c.commit.message.split('\n')[0] }))
+          : [],
+        now,
+        max: readRecords ? JSON.parse(fromBase(LOOP_STATE)).cadence?.recordBatchesPerDayMax : undefined,
+        overCap,
+      },
       // A label ever put on the PR counts, so taking ratchet-raise off after CI cannot drop host-ci.
       labels: prLabels(slug, number),
     });
@@ -672,13 +705,14 @@ function main() {
   const value = (name) => (flags.includes(name) ? flags[flags.indexOf(name) + 1] ?? '' : undefined);
   const names = value('--only')?.split(',');
   const context = value('--status');
-  if (!['merge', 'release'].includes(mode) || !/^\d+$/.test(number ?? '') || context === '' || (context !== undefined && mode !== 'merge')) {
-    console.error('usage: pr-gate.mjs merge <PR> [--steward] [--only <check,…>] [--status <context>] | pr-gate.mjs release <PR> [--skip-audit]');
+  const overCap = value('--over-record-cap')?.replace(/\s+/g, ' ').trim();
+  if (!['merge', 'release'].includes(mode) || !/^\d+$/.test(number ?? '') || context === '' || (context !== undefined && mode !== 'merge') || overCap === '' || overCap?.startsWith('--')) {
+    console.error('usage: pr-gate.mjs merge <PR> [--steward [--over-record-cap "<reason>"]] [--only <check,…>] [--status <context>] | pr-gate.mjs release <PR> [--skip-audit]');
     process.exit(2);
   }
   const slug = repoSlug();
   const pr = JSON.parse(gh(`repos/${slug}/pulls/${number}`));
-  const read = () => judge({ mode, slug, pr, flags, names });
+  const read = () => judge({ mode, slug, pr, flags, names, overCap });
   if (context === undefined) {
     const checks = read();
     console.log(render(checks));

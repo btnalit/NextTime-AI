@@ -144,6 +144,10 @@ export function GraphPage({ http }: GraphPageProps) {
         breadcrumb={breadcrumbFor('graph', t)}
         title={t('图谱', 'Graph')}
         description={t(
+          '平台记住的对象、它们之间的关系，和每条事实是从哪来的。',
+          'The objects the platform remembers, how they relate, and where each fact came from.',
+        )}
+        more={t(
           '浏览对象、展开邻居、追溯事实来源；颜色表示新鲜度。',
           'Browse Objects, expand neighbours, trace a Fact’s provenance; colour is freshness.',
         )}
