@@ -62,6 +62,12 @@ least there is (`keepRecentTokens: 1`), because pi counts four characters a toke
 Chinese takes. `keepRecent` puts back, by the provider's own count, what the model has not answered
 yet whenever it fits, and what came before that up to a third of the compaction line.
 
+Of an old tool result pi shows the summary the first 2,000 characters; the same file hands it the
+start and the end instead. And one Turn of a conversation is compacted 20 times at most (log line
+`check=compaction_fit result=no_more`): a model that keeps reading what the summary left out would
+otherwise compact for as long as someone pays. A Worker has no such limit: its Task is one Turn, and
+its token budget ends it.
+
 ## HTTP convention
 
 `POST /api/cap/<name>` (`capabilityRoute`, `packages/shared/src/http.ts`), JSON body →

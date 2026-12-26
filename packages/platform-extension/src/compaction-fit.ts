@@ -28,6 +28,10 @@ import { compactionReserveTokens } from '@nexttime/shared';
  * the least there is (`keepRecentTokens` in `deploy/worker-runtime/pi-settings*.json`), and
  * `keepRecent` puts back what there is room for.
  *
+ * Two more things pi leaves open: of an old tool result it shows the summary only the first
+ * characters, and here the end stays as well (legacy 1213); and it compacts as often as a Turn gets
+ * long, and here a Turn of a conversation has a most (legacy 1214).
+ *
  * Like `modes/session-context.ts`, this changes the event's `preparation` in place. Its `fileOps`
  * stay pi's: they name a file read in what is kept as well.
  */
@@ -54,6 +58,16 @@ const CUT_NOTE_TOKENS = 20;
 const KEEP_RECENT_TOKENS = 20_000;
 /** What a summary is taken to need, next to what is kept. */
 const SUMMARY_TOKENS = 10_000;
+/** The most characters of a tool's result pi writes into the text for a summary: it cuts off the
+ *  rest (`TOOL_RESULT_MAX_CHARS`, not exported). */
+const RESULT_CHARACTERS = 2_000;
+/** Of those, what the note in the middle of a cut result can take. */
+const RESULT_NOTE_CHARACTERS = 60;
+/** The most compactions of one Turn of a conversation. A model that reads again what the summary
+ *  left out, and gets the conversation over the line with it, would go on for as long as someone
+ *  pays. Not a Worker's: its Task is one Turn, with no next one to go on in, and the kernel stops it
+ *  at its token budget, which every compaction counts against. */
+const MOST_IN_ONE_TURN = 20;
 
 /** Tokens of one UTF-16 unit, about: four letters of English a token, any other script one each. */
 function weight(text: string, index: number): number {
@@ -204,6 +218,26 @@ function keepRecent(
   preparation.firstKeptEntryId = entries[from]?.sourceEntry.id ?? preparation.firstKeptEntryId;
 }
 
+/** `text` without what is between `head` and `tail`, and how much that is. */
+function cutBetween(text: string, head: number, tail: number): string {
+  // Not between the two units of one character.
+  const from = /[\uD800-\uDBFF]/.test(text.charAt(head - 1)) ? head - 1 : head;
+  const to = /[\uDC00-\uDFFF]/.test(text.charAt(tail)) ? tail + 1 : tail;
+  return `${text.slice(0, from)}\n[… ${to - from} characters left out …]\n${text.slice(to)}`;
+}
+
+/** `messages` with the start and the end of every tool result pi would cut the end off. */
+function withEndsOfResults(messages: readonly Message[]): Message[] {
+  const half = (RESULT_CHARACTERS - RESULT_NOTE_CHARACTERS) / 2;
+  return messages.map((message) => {
+    if (message.role !== 'toolResult') return message;
+    const text = message.content.map((block) => (block.type === 'text' ? block.text : '')).join('');
+    if (text.length <= RESULT_CHARACTERS) return message;
+    const cut = cutBetween(text, half, text.length - half);
+    return { ...message, content: [{ type: 'text', text: cut }] };
+  });
+}
+
 /** `text` in at most `tokens`: its start and its end, and between them how much is missing. */
 function shorten(text: string, tokens: number): string {
   if (tokensOf(text) <= tokens) return text;
@@ -213,10 +247,7 @@ function shorten(text: string, tokens: number): string {
   let tail = text.length;
   for (let used = 0; used + weight(text, tail - 1) <= half; tail -= 1)
     used += weight(text, tail - 1);
-  // Not between the two units of one character.
-  if (/[\uD800-\uDBFF]/.test(text.charAt(head - 1))) head -= 1;
-  if (/[\uDC00-\uDFFF]/.test(text.charAt(tail))) tail += 1;
-  return `${text.slice(0, head)}\n[… ${tail - head} characters left out …]\n${text.slice(tail)}`;
+  return cutBetween(text, head, tail);
 }
 
 /** The messages as pi writes them for a summary, in at most `room` tokens. `isStart`: no summary
@@ -273,14 +304,34 @@ export function fitCompactions(pi: ExtensionAPI, mode: string): () => void {
     refused?.model.provider === provider && refused.model.id === id
       ? refused.most
       : Number.POSITIVE_INFINITY;
+  const most = mode === 'worker' ? Number.POSITIVE_INFINITY : MOST_IN_ONE_TURN;
+  /** Compactions pi began by itself in this Turn. */
+  let inThisTurn = 0;
 
   pi.on('session_before_compact', (event, ctx) => {
+    if (event.reason !== 'manual') {
+      inThisTurn += 1;
+      if (inThisTurn > most) {
+        // Said once: pi asks again before every call.
+        if (inThisTurn === most + 1) {
+          console.log(`nexttime-${mode} check=compaction_fit result=no_more most=${most}`);
+        }
+        // Past the line the model sees more of the conversation, which can end such a loop when the
+        // line is far below its context window. Past the window the Turn fails, and the next one
+        // compacts again.
+        return { cancel: true };
+      }
+    }
     if (!ctx.model) return;
     const { preparation } = event;
     const measured = measure(pi, event, ctx, ctx.model);
     const window = Math.min(measured.window, mostFor(ctx.model));
     const line = Math.min(window, ctx.model.contextWindow - preparation.settings.reserveTokens);
     keepRecent(preparation, ctx, { ...measured, window }, line);
+  });
+  // Before pi looks whether to compact for the new message.
+  pi.on('input', () => {
+    inThisTurn = 0;
   });
   pi.on('session_compact', () => {
     refused = undefined;
@@ -295,7 +346,11 @@ export function fitCompactions(pi: ExtensionAPI, mode: string): () => void {
     pi.on('session_before_compact', (event, ctx) => {
       if (!ctx.model) return;
       const { preparation } = event;
-      const { messagesToSummarize, turnPrefixMessages, previousSummary = '' } = preparation;
+      const messagesToSummarize = withEndsOfResults(preparation.messagesToSummarize);
+      const turnPrefixMessages = withEndsOfResults(preparation.turnPrefixMessages);
+      preparation.messagesToSummarize = messagesToSummarize;
+      preparation.turnPrefixMessages = turnPrefixMessages;
+      const { previousSummary = '' } = preparation;
       const { scale, window } = measure(pi, event, ctx, ctx.model);
       const tokens = (messages: readonly Message[], before: string) =>
         tokensOf(before + serializeConversation(convertToLlm([...messages]))) * scale;
