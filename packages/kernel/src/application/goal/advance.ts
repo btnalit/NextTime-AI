@@ -78,7 +78,6 @@ import {
   NO_MATCHING_BASELINE,
   declaredBaselineChecks,
   ensureCheckBaselines,
-  heldAlready,
   holdMayBeDeclared,
   workStarted,
 } from './check-baselines.js';

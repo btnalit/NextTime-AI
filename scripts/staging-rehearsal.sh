@@ -896,14 +896,21 @@ if [ "$rollback_drill" -eq 1 ]; then
   rb_result=$(sed -n 's/^RESULT //p' "$rb_log" | tail -n 1)
   rb_on_from=0
   [ "$(git describe --tags --exact-match HEAD 2>/dev/null)" = "$FROM" ] && rb_on_from=1
+  # Not left undone but refused, for keys the target's schema added: --from is back and passed, so
+  # its kernel reads the goals as after an ok, and the line says what else was found.
+  rb_refused=
+  if rb_keys=$(compaction_refused "$rb_result" "$rb_log"); then
+    rb_result=ok
+    rb_refused="; $FROM's observation compaction refuses to run on this schema and deleted nothing — foreign keys it does not check: $rb_keys"
+  fi
   case "$rb_result" in
     ok)
       if rb_goals=$(rollback_goals_read "$REPO/scripts/lib/rollback-goals-read.mjs" "$LOGS/stack.log"); then
-        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals"
+        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals$rb_refused"
       else
         # Now, not with the logs collected at the end: the restore below starts another container.
         docker compose logs --no-color --no-log-prefix kernel >"$LOGS/rollback-unread-kernel.log" 2>&1 || true
-        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log"
+        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log$rb_refused"
       fi ;;
     acceptance-failures=*)
       # Now, for the same reason: --from's own acceptance ran, and says less than the services do.
