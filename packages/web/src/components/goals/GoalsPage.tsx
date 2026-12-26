@@ -27,6 +27,7 @@ import {
 import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
 import { deriveGoalRunStatus } from '../../lib/status-tone.js';
 import { usePrincipalNames } from '../approvals/useDirectoryNames.js';
+import { DecisionsIncomplete } from '../decisions/DecisionsIncomplete.js';
 import { Button } from '../kit/button.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { EmptyState } from '../kit/empty-state.js';
@@ -85,17 +86,18 @@ function useGoalListFilter(): readonly [GoalListFilter, (next: GoalListFilter) =
  * whole history) and filters on the client.
  *
  * 等我决定 is what 今天 and the bell say waits for this reader: their own goals (`goalWait`) and
- * any goal held at a checkpoint they may answer (`useDecisionsValue`), someone else's included. 我的 / 全工作区 is offered to a reader
- * who sees other people's goals and can have some of their own (an owner), the requester filter
- * when the goals shown have more than one requester; its options are those requesters, never a
- * typed id. No goal pushes exist yet: while a goal is open a Task update re-reads the list, a
+ * any goal held at a checkpoint they may answer (`useDecisionsValue`), someone else's included.
+ * When part of that could not be read it never says that none waits (legacy 1232). 我的 / 全工作区
+ * is offered to a reader who sees other people's goals and can have some of their own (an owner),
+ * the requester filter when the goals shown have more than one requester; its options are those
+ * requesters, never a typed id. No goal pushes exist yet: while a goal is open a Task update re-reads the list, a
  * reconnect always does, and 刷新 does on demand.
  */
 export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
   const t = useT();
   const can = useRoleCan(http);
   const { principalId } = useWorkspaceIdentity(http);
-  const { items: decisions } = useDecisionsValue();
+  const { items: decisions, incomplete } = useDecisionsValue();
   const load = useCallback(async () => {
     let items: readonly GoalRunWire[] = [];
     let cursor: string | undefined;
@@ -201,8 +203,13 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
           options={statusFilters.map((status) => ({
             value: status,
             label: statusFilterLabel[status](t),
-            // A list that did not load has no goals to count, rather than none.
-            count: goals.state.status === 'error' ? undefined : inStatus(status).length,
+            // A list that did not load has no goals to count, rather than none; nor is none known
+            // to wait when part of what waits did not load.
+            count:
+              goals.state.status === 'error' ||
+              (status === 'waiting' && incomplete && inStatus(status).length === 0)
+                ? undefined
+                : inStatus(status).length,
             testId: `goals-status-${status}`,
           }))}
         />
@@ -229,6 +236,7 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
       <GoalsList
         state={goals.state}
         rows={inStatus(filter.status)}
+        mayMissRows={filter.status === 'waiting' && incomplete}
         total={allRows.length}
         principalNames={principalNames}
         waitsOnReader={waitsOnReader}
@@ -243,6 +251,8 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
 interface GoalsListProps {
   readonly state: ReturnType<typeof useResource<readonly GoalRunWire[]>>['state'];
   readonly rows: readonly GoalRunWire[];
+  /** Goals this filter is for may be left out of `rows`: what tells them apart was not all read. */
+  readonly mayMissRows: boolean;
   readonly total: number;
   readonly principalNames: ReadonlyMap<string, string>;
   readonly waitsOnReader: (goal: GoalRunWire) => boolean;
@@ -255,6 +265,7 @@ interface GoalsListProps {
 function GoalsList({
   state,
   rows,
+  mayMissRows,
   total,
   principalNames,
   waitsOnReader,
@@ -275,6 +286,9 @@ function GoalsList({
         testId="goals-error"
       />
     );
+  }
+  if (rows.length === 0 && mayMissRows) {
+    return <DecisionsIncomplete testId="goals-waiting-incomplete" />;
   }
   if (rows.length === 0) {
     return (
@@ -314,6 +328,7 @@ function GoalsList({
         onRowClick={(goal) => onOpen(goal.id)}
         columns={goalColumns(t, principalNames, waitsOnReader)}
       />
+      {mayMissRows ? <DecisionsIncomplete testId="goals-waiting-incomplete" /> : null}
     </div>
   );
 }

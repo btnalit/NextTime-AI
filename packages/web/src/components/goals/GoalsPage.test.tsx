@@ -250,7 +250,10 @@ describe('GoalsPage (S11 GO6)', () => {
       items: [checkpoint],
       counts: { approvals: 1, goals: 0, total: 1 },
       actionCount: null,
+      goalCount: 0,
       ready: true,
+      incomplete: false,
+      refresh: vi.fn(),
       applies: true,
     };
     render(
@@ -263,6 +266,42 @@ describe('GoalsPage (S11 GO6)', () => {
     fireEvent.click(await screen.findByTestId('goals-status-waiting'));
     expect(statements()).toEqual(['bob’s, at a checkpoint']);
     expect(screen.getAllByTestId('goal-row-waits')).toHaveLength(1);
+  });
+
+  it('legacy 1232: when part of what waits could not be read, the page does not say that nothing waits', async () => {
+    const http = scriptedHttp({
+      list_goals: () => ({ items: [goalRun({ id: 'g1', statement: 'mine, running' })] }),
+      list_principals: () => PRINCIPALS,
+      get_workspace: caller('p-alice', 'owner'),
+    });
+    const refresh = vi.fn();
+    const decisions: Decisions = {
+      items: [],
+      counts: { approvals: 0, goals: 0, total: 0 },
+      actionCount: null,
+      goalCount: 0,
+      ready: true,
+      incomplete: true,
+      refresh,
+      applies: true,
+    };
+    render(
+      <PermissionsProvider>
+        <DecisionsProvider value={decisions}>
+          <GoalsPage http={http} pushes={SILENT_PUSH_SOURCE} onOpen={vi.fn()} />
+        </DecisionsProvider>
+      </PermissionsProvider>,
+    );
+    const waiting = await screen.findByTestId('goals-status-waiting');
+    await screen.findByTestId('goals-list');
+    expect(waiting.textContent).toBe('等我决定');
+    expect(screen.queryByTestId('goals-waiting-incomplete')).toBeNull();
+    fireEvent.click(waiting);
+    expect(screen.queryByTestId('goals-empty')).toBeNull();
+    fireEvent.click(
+      within(screen.getByTestId('goals-waiting-incomplete')).getByRole('button', { name: '重试' }),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it('11b: the filter in the address is the one shown, and a link followed from here changes it', async () => {
