@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.79.0](https://github.com/btnalit/NextTime-AI/compare/v0.78.0...v0.79.0) (2026-12-26)
+
+
+### Features
+
+* **gatekeepers:** container logs carry their time and can be read since a moment (legacy 1187) ([#1977](https://github.com/btnalit/NextTime-AI/issues/1977)) ([3bd78c8](https://github.com/btnalit/NextTime-AI/commit/3bd78c803c370a450ce0ac62d8b258d3ff8fd0a8))
+* **goals:** a plan may stop for a person, who decides in the console (GO19a-2) ([#1970](https://github.com/btnalit/NextTime-AI/issues/1970)) ([4ae4c9a](https://github.com/btnalit/NextTime-AI/commit/4ae4c9a75510d0fde95f6aa527c6b8c85ebc4e2b))
+* **goals:** a step starts with text in which a credential was redacted (legacy 1215) ([#1972](https://github.com/btnalit/NextTime-AI/issues/1972)) ([d707d9d](https://github.com/btnalit/NextTime-AI/commit/d707d9d6f7f4c3e95f9ec100f67f26f920570724))
+* **goals:** say which step a paused goal could not start, and why (legacy 1216, 1227, 1228) ([#1962](https://github.com/btnalit/NextTime-AI/issues/1962)) ([228d4ab](https://github.com/btnalit/NextTime-AI/commit/228d4ab9b5a01238142e35e7621f9aaa0ba17204))
+* **kernel:** people decide the checkpoints of a goal, second slice (GO19a-1) ([#1959](https://github.com/btnalit/NextTime-AI/issues/1959)) ([3464709](https://github.com/btnalit/NextTime-AI/commit/346470962f72ebaeb2a9cc757ef76d613e707b97))
+* **loop:** the merge gate refuses a third record PR in a day ([#1966](https://github.com/btnalit/NextTime-AI/issues/1966)) ([3d25c84](https://github.com/btnalit/NextTime-AI/commit/3d25c8435613012bf9a4d4541cfb58244a7b23d4))
+* **task:** a Task names the goal it works for (C-038) ([#1978](https://github.com/btnalit/NextTime-AI/issues/1978)) ([19a1c88](https://github.com/btnalit/NextTime-AI/commit/19a1c88bc6d18f82d5935224c8dabc77692550b6))
+* **task:** record whether a Worker read each Skill it loaded, and count the rest apart (legacy 1238) ([#1980](https://github.com/btnalit/NextTime-AI/issues/1980)) ([fd3f4a5](https://github.com/btnalit/NextTime-AI/commit/fd3f4a53dc48721af3d9c28e80316620869f5702))
+* **web:** empty states on the page, one shape of page header (console batch 8b) ([#1969](https://github.com/btnalit/NextTime-AI/issues/1969)) ([d5e0658](https://github.com/btnalit/NextTime-AI/commit/d5e06586a624db3749c4c17be4bdb51f914bbc4a))
+* **web:** goals as a table, tasks by what was asked, reviews that lead to their goal (console batches 11b, 11d) ([#1984](https://github.com/btnalit/NextTime-AI/issues/1984)) ([513b63a](https://github.com/btnalit/NextTime-AI/commit/513b63a58750a1350ff0272dc6a2ed4476dc19b7))
+* **web:** lay out approvals as designed (console-11a) ([#1985](https://github.com/btnalit/NextTime-AI/issues/1985)) ([7c9d95d](https://github.com/btnalit/NextTime-AI/commit/7c9d95d0562cc80789cc993b02faab4d8d0c8920))
+* **web:** relay the today page and say what the agent can use only there (console batch 14a) ([#1971](https://github.com/btnalit/NextTime-AI/issues/1971)) ([b184914](https://github.com/btnalit/NextTime-AI/commit/b184914fcd0e8a33ea2e3b1c8788c0355556d7e3))
+
+
+### Bug Fixes
+
+* **goals:** the hint on a long wait compares it with the time the goal has left (legacy 1233) ([#1982](https://github.com/btnalit/NextTime-AI/issues/1982)) ([e0964ff](https://github.com/btnalit/NextTime-AI/commit/e0964ffd0b13f2c16490f7d86357c7539d93a015))
+* **kernel:** keep a Worker's gate result as long as the Worker read it (legacy 1218) ([#1973](https://github.com/btnalit/NextTime-AI/issues/1973)) ([a984183](https://github.com/btnalit/NextTime-AI/commit/a984183a04e9bb97eaad4eab2808d05e9f9063a5))
+* **platform-extension:** a compaction keeps the end of a long tool result, and a Turn has a most of them (legacy 1213, 1214) ([#1974](https://github.com/btnalit/NextTime-AI/issues/1974)) ([e9ba4c4](https://github.com/btnalit/NextTime-AI/commit/e9ba4c4b033cbfcadfb3e9ac70529cd50906031e))
+* **web:** open explanations on tap and Tab, not only on hover (legacy 1143) ([#1975](https://github.com/btnalit/NextTime-AI/issues/1975)) ([11e8f4b](https://github.com/btnalit/NextTime-AI/commit/11e8f4b53ec573d8fbdf2975ecb2c56c61bc9151))
+* **web:** open the explanations of grants, providers and admin pages too (legacy 1143) ([#1981](https://github.com/btnalit/NextTime-AI/issues/1981)) ([524f831](https://github.com/btnalit/NextTime-AI/commit/524f83194ae3431273b00c7c7eeb62f884a2b1af))
+* **web:** 对话审批卡片的参数显示补全 (legacy 1242) ([#1989](https://github.com/btnalit/NextTime-AI/issues/1989)) ([487f26d](https://github.com/btnalit/NextTime-AI/commit/487f26da73bd6451c8ae2625ec3ac6a4c87d2236))
+* **web:** 能力目录的 Skill / 流程发布框，按草稿摘要重置核对状态，和 Operation 一致 ([#1963](https://github.com/btnalit/NextTime-AI/issues/1963)) ([4d6d790](https://github.com/btnalit/NextTime-AI/commit/4d6d790d54cab4f8ec24c6773ec8ae984910b591))
+
 ## [0.78.0](https://github.com/btnalit/NextTime-AI/compare/v0.77.0...v0.78.0) (2026-12-25)
 
 
