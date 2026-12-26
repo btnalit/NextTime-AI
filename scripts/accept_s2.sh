@@ -12,6 +12,7 @@
 #   ACCEPT_DISRUPTIVE=1 sh scripts/accept_s2.sh [--keep]   # also goal scenarios S12 and S2, which interrupt service
 #   sh scripts/accept_s2.sh --real <provider/model> [--runs N] [--extended] [--keep]   # W7 real-model mode
 #   sh scripts/accept_s2.sh --real <provider/model> --journeys [--runs N] [--keep]     # its goal journeys
+#        [--journey-templates <dir> [--skill-addendum <file>]]                         # the skill screen
 #   ssh <TARGET_HOST> 'cd <CODE_DIR> && sh scripts/accept_s2.sh' </dev/null
 #
 # --real <provider/model>: leave the deployed (real) provider in place, pin the entry agent and
@@ -132,11 +133,25 @@ REAL_MODEL=""
 RUNS=3
 EXTENDED=0
 JOURNEYS=0
+REAL_SCREEN=0
+JOURNEY_TEMPLATES=""
+SKILL_ADDENDUM=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --keep) KEEP=1 ;;
     --extended) EXTENDED=1 ;;
     --journeys) JOURNEYS=1 ;;
+    --journey-templates)
+      [ "$#" -ge 2 ] || { echo "accept_s2: --journey-templates needs <dir>" >&2; exit 1; }
+      REAL_SCREEN=1
+      JOURNEY_TEMPLATES=$2
+      shift
+      ;;
+    --skill-addendum)
+      [ "$#" -ge 2 ] || { echo "accept_s2: --skill-addendum needs <file>" >&2; exit 1; }
+      SKILL_ADDENDUM=$2
+      shift
+      ;;
     --real)
       [ "$#" -ge 2 ] || { echo "accept_s2: --real needs <provider/model>" >&2; exit 1; }
       REAL=1
@@ -163,6 +178,14 @@ RUNS=$((RUNS + 0))
 [ "$JOURNEYS" -eq 0 ] || [ "$REAL" -eq 1 ] || { echo "accept_s2: --journeys needs --real" >&2; exit 1; }
 [ "$JOURNEYS" -eq 0 ] || [ "${ACCEPT_JOURNEYS:-0}" = 1 ] || { echo "accept_s2: --journeys plants containers in Docker, some of them broken on purpose: set ACCEPT_JOURNEYS=1 as well, on a disposable machine" >&2; exit 1; }
 [ "$JOURNEYS" -eq 0 ] || [ "$EXTENDED" -eq 0 ] || { echo "accept_s2: --journeys runs instead of the regression scenarios; --extended adds to those" >&2; exit 1; }
+[ "$REAL_SCREEN" -eq 0 ] || [ "$JOURNEYS" -eq 1 ] || { echo "accept_s2: --journey-templates needs --journeys" >&2; exit 1; }
+[ -z "$SKILL_ADDENDUM" ] || [ "$REAL_SCREEN" -eq 1 ] || { echo "accept_s2: --skill-addendum needs --journey-templates" >&2; exit 1; }
+[ -z "$SKILL_ADDENDUM" ] || [ -s "$SKILL_ADDENDUM" ] || { echo "accept_s2: no addendum at $SKILL_ADDENDUM" >&2; exit 1; }
+if [ "$REAL_SCREEN" -eq 1 ]; then
+  for t in patrol images logs; do
+    [ -s "$JOURNEY_TEMPLATES/$t.txt" ] || { echo "accept_s2: no template $JOURNEY_TEMPLATES/$t.txt" >&2; exit 1; }
+  done
+fi
 [ "$RUNS" -gt 0 ] || { echo "accept_s2: --runs must be a positive integer" >&2; exit 1; }
 
 if [ ! -f "./docker-compose.yml" ]; then
@@ -239,6 +262,9 @@ fi
 # requester's word (real_journeys_step, instead of the regression scenarios) — see that file's own
 # header comment.
 . "$(dirname "$0")/lib/accept-s2-real-journeys.sh"
+# --real --journeys --journey-templates only: the three read-only journeys from other prompts, with
+# the installed Skill or an extended one, counted and not judged — see that file's own header comment.
+. "$(dirname "$0")/lib/accept-s2-skill-screen.sh"
 # --real only: the admin agent ticket journey (AA5 plan §5.8) under the real model, once — see that
 # file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-real-admin-agent.sh"
@@ -2336,9 +2362,10 @@ else
 fi
 if [ "$JOURNEYS" -eq 1 ]; then
   real_smoke_step
+  [ "$REAL_SCREEN" -eq 0 ] || real_screen_skill_step
   real_journeys_step
   cleanup_step
-  real_journeys_summary_step
+  if [ "$REAL_SCREEN" -eq 1 ]; then real_screen_summary_step; else real_journeys_summary_step; fi
 elif [ "$REAL" -eq 1 ]; then
   real_smoke_step
   real_scenarios_step
