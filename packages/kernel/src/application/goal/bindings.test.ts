@@ -306,6 +306,15 @@ describe('a binding and the values a read of the output hides', () => {
   });
 });
 
+it('legacy 1215: the start counts every text with a redacted value and names the first twenty', async () => {
+  outputs.set('sr-scan#1', { lines: Array.from({ length: 25 }, (_, i) => `${i} [redacted]`) });
+  const taken = await assembled(applyStep({ to: 'lines', from: 'scan', path: 'lines' }));
+  expect(taken).toMatchObject({ kind: 'ready', redacted: { count: 25 } });
+  expect(taken.kind === 'ready' && taken.redacted?.paths).toEqual(
+    Array.from({ length: 20 }, (_, i) => `lines[${i}]`),
+  );
+});
+
 it('legacy 1216: a hint hides in a binding what a read of the plan hides', async () => {
   const path = `items[?key=='sk-ant-${FAKE}'].id | [0]`;
   const to = `sk-ant-${FAKE}`;

@@ -360,6 +360,7 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 
 平时不在主机上跑，走 staging（`staging-rehearsal.md` §4，`real_model` 加 `real_scope=journeys`）：它会在 Docker 里埋六个容器，
 其中几个是故意坏的，主机上的巡检会把它们当真。所以要两个都给才跑：不设 `ACCEPT_JOURNEYS=1` 时脚本直接退出。
+docker 门有等着确认的新定义时，它还会用临时管理员直接采用（`journey-docker-gate` 那一行写着有没有采用），没有人看过差异。
 
 **每条旅程怎么走**（`scripts/lib/accept-s2-real-journeys.sh`）：
 

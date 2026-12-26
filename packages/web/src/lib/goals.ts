@@ -934,7 +934,7 @@ interface PlanHintArgs {
    *  many there are. */
   readonly inputPlaces: readonly (readonly [string, string])[];
   readonly inputProblemCount: number;
-  /** GO19a: how long an `approval_outlasts_budget` plan's checkpoints may wait in all. */
+  /** GO19a: how long an `approval_outlasts_budget` plan's checkpoints may still wait in all. */
   readonly wait: readonly [string, string];
   /** Legacy 1216: the values a `step_binding_unavailable` step cannot take, and why. */
   readonly unavailableBindings: readonly UnavailableBinding[];
@@ -1148,7 +1148,7 @@ const PLAN_HINT: Readonly<
   step_approval_no_approver: ({ step, gates, context }) => {
     if (gates.length === 0) {
       return [
-        `检查点「${step}」要由请求人决定，请求人现在是停用状态：目标走到这里会停下来等人处理。`,
+        `检查点「${step}」要由请求人决定，请求人现在是停用状态：目标会停在这里等人处理。`,
         `Checkpoint “${step}” is the requester’s to decide, and they are disabled now: the goal would pause there for a person.`,
       ];
     }
@@ -1164,13 +1164,13 @@ const PLAN_HINT: Readonly<
             'change the checkpoint under “Revise plan…”, or remove it there',
           ];
     return [
-      `检查点「${step}」要由能审批门${zh}动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标走到这里会停下来等人处理。可以请工作区所有者给另一位成员这个权限，或者${changeZh}。`,
+      `检查点「${step}」要由能审批门${zh}动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标会停在这里等人处理。可以请工作区所有者给另一位成员这个权限，或者${changeZh}。`,
       `Checkpoint “${step}” is for whoever may approve actions on gate ${en} — not the requester, unless the plan says they may too — and there is nobody now: the goal would pause there for a person. A workspace owner can give another member that right, or ${changeEn}.`,
     ];
   },
   approval_outlasts_budget: ({ wait, context }) => [
-    `计划里的检查点一个接一个最多可能等 ${wait[0]}，比目标的用时上限长。等人决定的时间也算用时，所以目标可能在大家决定之前就用完时间停下来。${context === 'proposal' ? '可以驳回，让助手把用时上限放宽，或者缩短检查点的等待时间。' : '可以在「修订计划…」里放宽用时上限，或者缩短检查点的等待时间。'}`,
-    `Its checkpoints may wait up to ${wait[1]} one after another, longer than the goal’s wall-clock limit. Waiting for a decision counts as time, so the goal may run out of it before everyone has decided. ${context === 'proposal' ? 'Turn the plan down so the assistant allows more time or shorter waits.' : 'Under “Revise plan…”, allow more time or shorter waits.'}`,
+    `计划里的检查点一个接一个最多可能等 ${wait[0]}，${context === 'proposal' ? '比目标的用时上限长' : '超过目标还剩的用时'}。等人决定的时间也算用时，所以目标可能在大家决定之前就用完时间停下来。${context === 'proposal' ? '可以驳回，让助手把用时上限放宽，或者缩短检查点的等待时间。' : '可以在「修订计划…」里放宽用时上限，或者缩短检查点的等待时间。'}`,
+    `Its checkpoints may wait up to ${wait[1]} one after another, longer than ${context === 'proposal' ? 'the goal’s wall-clock limit' : 'the time the goal has left'}. Waiting for a decision counts as time, so the goal may run out of it before everyone has decided. ${context === 'proposal' ? 'Turn the plan down so the assistant allows more time or shorter waits.' : 'Under “Revise plan…”, allow more time or shorter waits.'}`,
   ],
   // Legacy 1216: what an earlier step handed back cannot go into this step's input. That output does
   // not change and the editor keeps a step's bindings as they are, so the ways on are to replace the
@@ -1561,6 +1561,34 @@ export function durationText(seconds: number, t: Translate): string {
   if (h < 48)
     return rest > 0 ? t(`${h} 小时 ${rest} 分`, `${h} h ${rest} min`) : t(`${h} 小时`, `${h} h`);
   return t(`${Math.floor(h / 24)} 天`, `${Math.floor(h / 24)} d`);
+}
+
+/** `durationText` with the hours past two days, for two lengths that are read against each other. */
+function durationToTheHour(seconds: number, t: Translate): string {
+  const h = Math.floor(seconds / 3600);
+  if (h < 48 || h % 24 === 0) return durationText(seconds, t);
+  return t(`${Math.floor(h / 24)} 天 ${h % 24} 小时`, `${Math.floor(h / 24)} d ${h % 24} h`);
+}
+
+/** GO19a-2: what the plan editor says when the draft's checkpoints may wait longer than what the
+ *  goal has left (`wallClockShort`). Two lengths that read the same are not both given. */
+export function waitPastLeftText(waitSeconds: number, leftSeconds: number, t: Translate): string {
+  const wait = durationToTheHour(waitSeconds, t);
+  if (leftSeconds <= 0) {
+    return t(
+      `检查点一个接一个最多可能等 ${wait}，而目标的用时已经用完。等人决定也算用时，不放宽上限，目标会在大家决定之前停下来。`,
+      `The checkpoints may wait up to ${wait} one after another, and the goal has no time left. Waiting counts as time, so without a higher limit the goal stops before everyone has decided.`,
+    );
+  }
+  const left = durationToTheHour(leftSeconds, t);
+  const against =
+    left === wait
+      ? t('超过目标还剩的用时', 'longer than the time the goal has left')
+      : t(`目标的用时只剩 ${left}`, `and the goal has ${left} left`);
+  return t(
+    `检查点一个接一个最多可能等 ${wait}，${against}。等人决定也算用时，目标可能在大家决定之前就用完时间停下来。`,
+    `The checkpoints may wait up to ${wait} one after another, ${against}. Waiting counts as time, so the goal may run out of it before everyone has decided.`,
+  );
 }
 
 /** The token row's amount: what the goal counted against its budget. S11 GO10: the goal planner's

@@ -1,4 +1,4 @@
-import { ToolCallMessageContentSchema } from '@nexttime/shared';
+import { DEFAULT_GATE_TOOL_RESULT_MAX_CHARS, ToolCallMessageContentSchema } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { REDACTED, scrubSecretValues } from '../../governance/redaction/index.js';
 import {
@@ -156,6 +156,10 @@ describe('buildToolCallRecord', () => {
       truncated: true,
     });
     expect(content.result?.text).not.toContain('eyJ');
+  });
+
+  it('keeps as much of a result as the agent is shown of a gate’s', () => {
+    expect(TOOL_CALL_RESULT_PREVIEW_CHARS).toBe(DEFAULT_GATE_TOOL_RESULT_MAX_CHARS);
   });
 
   it('reads a huge result only as far as its preview needs, and says how long it was', () => {
