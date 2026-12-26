@@ -67,7 +67,10 @@ const NOTHING_WAITS: Decisions = {
   items: [],
   counts: { approvals: 0, goals: 0, total: 0 },
   actionCount: 0,
+  goalCount: 0,
   ready: true,
+  incomplete: false,
+  refresh: () => {},
   applies: true,
 };
 
@@ -171,6 +174,13 @@ describe('TodayPage', () => {
     cleanup();
     renderToday();
     expect(screen.getByTestId('today-decisions').textContent).toMatch(/现在没有等你决定的事/);
+  });
+
+  it('legacy 1232: when part could not be read it does not say nothing waits', () => {
+    renderToday({ decisions: { ...NOTHING_WAITS, incomplete: true } });
+    const card = screen.getByTestId('today-decisions');
+    expect(card.textContent).not.toMatch(/现在没有等你决定的事/);
+    expect(within(card).getByRole('button', { name: '重试' })).toBeTruthy();
   });
 
   it('an action says its system and whom it acts for, and only then are the names read', async () => {

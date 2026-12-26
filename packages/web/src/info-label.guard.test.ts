@@ -75,12 +75,6 @@ const ELSEWHERE: Readonly<Record<string, readonly Kept[]>> = {
   ],
 };
 
-/** Sentences still only in a `title`, by file: how many, and the pull request that takes them. */
-const PENDING: Readonly<Record<string, { readonly count: number; readonly by: string }>> = {
-  'components/ApprovalQueuePage.tsx': { count: 1, by: 'console-11a' },
-  'components/approvals/ApprovalDetail.tsx': { count: 1, by: 'console-11a' },
-};
-
 /** A name, not a sentence: a field's, an icon button's (「改名」, 「认知状态」). */
 const NAME_MAX = 5;
 
@@ -170,19 +164,11 @@ describe('legacy 1143: no sentence lives only in a title', () => {
 
   it('every sentence in a title is also said where a tap reaches it', () => {
     const offenders = alone.flatMap(({ file, titles }) =>
-      titles.length > (PENDING[file]?.count ?? 0)
+      titles.length > 0
         ? titles.map(({ line, title }) => `${file}:${line} ${title.slice(0, 120)}`)
         : [],
     );
     expect(offenders).toEqual([]);
-  });
-
-  it('a file with fewer left than PENDING says lowers its number', () => {
-    const stale = Object.entries(PENDING).flatMap(([file, { count }]) => {
-      const left = alone.find((entry) => entry.file === file)?.titles.length ?? 0;
-      return left < count ? [`${file}: ${count} → ${left}`] : [];
-    });
-    expect(stale).toEqual([]);
   });
 
   it('the list holds nothing that is gone', () => {
