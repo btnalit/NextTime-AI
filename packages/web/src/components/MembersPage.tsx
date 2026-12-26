@@ -7,7 +7,7 @@ import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
 import { auditHref } from '../lib/audit.js';
 import type { CapabilityCaller } from '../lib/clients.js';
-import { isForbiddenError } from '../lib/errors.js';
+import { isForbiddenError, isPrincipalRefusal, presentError } from '../lib/errors.js';
 import type { PrincipalRow } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
 import { infoTip } from '../lib/info-tips.js';
@@ -15,7 +15,7 @@ import { roleLabel } from '../lib/labels.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { capabilityHolders } from '../lib/role-holders.js';
 import { hrefs, navigate } from '../lib/router.js';
-import { sameNameIds } from '../lib/same-name.js';
+import { sameNameIds, withSameNameId } from '../lib/same-name.js';
 import { AddMemberForm } from './AddMemberForm.js';
 import { CreatePrincipalForm } from './CreatePrincipalForm.js';
 import { PrincipalDetail } from './PrincipalDetail.js';
@@ -35,6 +35,7 @@ import type { RowMenuItem } from './kit/row-menu.js';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './kit/sheet.js';
 import { SkeletonRows } from './kit/skeleton.js';
 import { BulkRoleDialog } from './members/BulkRoleDialog.js';
+import { DrawerClose } from './members/DrawerClose.js';
 import { IssueServiceHandleSection } from './members/IssueServiceHandleSection.js';
 import { MemberDrawerHeader } from './members/MemberDrawerHeader.js';
 import { MembersTable, roleIsEditable } from './members/MembersTable.js';
@@ -139,11 +140,13 @@ export function MembersPage({
   const activeRef = useRef<HTMLDivElement>(null);
   /** The member whose drawer was opened by 「停用…」 in its row. */
   const [askDisableId, setAskDisableId] = useState<string | null>(null);
-  /** The last role change in the table that did not go through, and whose. */
-  const [roleError, setRoleError] = useState<{
-    readonly name: string;
-    readonly error: unknown;
-  } | null>(null);
+  /** Role changes in the table that did not go through, by member. */
+  const [roleErrors, setRoleErrors] = useState<ReadonlyMap<string, unknown>>(new Map());
+  /** The service account whose key is on screen: created, whichever way its drawer closes. */
+  const createdRef = useRef<PrincipalRow | null>(null);
+  /** The member the drawer opened on, and whether they were active then. */
+  const openedAs = useRef<{ readonly id: string; readonly active: boolean } | null>(null);
+  const disabledRef = useRef<HTMLElement>(null);
 
   const canManage = can('create_principal') !== false;
 
@@ -178,8 +181,11 @@ export function MembersPage({
       ? principals.state.data.items.filter((row) => !row.internal)
       : [];
   // Legacy 729: the disabled ones (removed memberships, disabled service accounts) fold away below
-  // the active ones, each group in `list_principals`' order.
-  const activeRows = rows.filter((row) => !row.disabledAt);
+  // the active ones, each group in `list_principals`' order. So do the Workers' own identities: the
+  // platform makes one per Worker definition, nothing about them is changed here, and among the
+  // members they stand between the people.
+  const activeRows = rows.filter((row) => !row.disabledAt && row.kind !== 'agent');
+  const workerRows = rows.filter((row) => !row.disabledAt && row.kind === 'agent');
   const disabledRows = rows.filter((row) => row.disabledAt);
   const same = sameNameIds(
     rows,
@@ -236,6 +242,24 @@ export function MembersPage({
     if (detailWaitsOnMore && !loadingMore && loadMoreError === null) void loadMore();
   }, [detailWaitsOnMore, loadingMore, loadMoreError, loadMore]);
 
+  useEffect(() => {
+    if (detailPrincipal === null || openedAs.current?.id === detailPrincipal.id) return;
+    openedAs.current = { id: detailPrincipal.id, active: !detailPrincipal.disabledAt };
+  }, [detailPrincipal]);
+
+  function finishCreate(principal: PrincipalRow): void {
+    createdRef.current = null;
+    setDrawer(
+      drawer.kind === 'create' && drawer.returnTo === 'issueHandle'
+        ? { kind: 'issueHandle' }
+        : { kind: 'closed' },
+    );
+    toast.push({
+      tone: 'ok',
+      title: t(`已创建 ${principal.displayName}`, `${principal.displayName} created`),
+    });
+  }
+
   /** The bar with 「改角色…」 goes when nothing is selected any more: focus goes to the checkboxes. */
   function focusSelection(): void {
     activeRef.current?.querySelector<HTMLElement>('input[type="checkbox"]')?.focus();
@@ -285,8 +309,24 @@ export function MembersPage({
     onOpen: openDetail,
     rowMenu,
     onChanged: updateRow,
-    onRoleError: (error: unknown | null, row: PrincipalRow) =>
-      setRoleError(error === null ? null : { name: row.displayName, error }),
+    roleErrors,
+    onRoleError: (error: unknown | null, row: PrincipalRow) => {
+      setRoleErrors((current) => {
+        const next = new Map(current);
+        if (error === null) next.delete(row.id);
+        else next.set(row.id, error);
+        return next;
+      });
+      // Disabled meanwhile: the row folds away with the reason in it, so a toast says it.
+      if (error !== null && isPrincipalRefusal(error, 'disabled')) {
+        const name = withSameNameId(row.displayName, row.id, same);
+        toast.push({
+          tone: 'danger',
+          title: t(`没能修改「${name}」的角色`, `Could not change the role of ${name}`),
+          description: presentError(error, t).message,
+        });
+      }
+    },
     onForbidden: permissions.markDenied,
     onStale: refreshList,
     notify: toast.push,
@@ -385,16 +425,6 @@ export function MembersPage({
         />
       ) : (
         <>
-          {roleError !== null ? (
-            <ErrorBanner
-              error={roleError.error}
-              title={t(
-                `没能修改「${roleError.name}」的角色`,
-                `Could not change the role of ${roleError.name}`,
-              )}
-              testId="members-role-error"
-            />
-          ) : null}
           {activeRows.length > 0 ? (
             <div className="members-active" ref={activeRef}>
               {chosen.length > 0 ? (
@@ -427,12 +457,36 @@ export function MembersPage({
               />
             </div>
           ) : null}
+          {workerRows.length > 0 ? (
+            <details className="disclosure" data-testid="members-workers">
+              <summary>
+                {t(
+                  `Worker 的身份（${workerRows.length}）`,
+                  `Worker identities (${workerRows.length})`,
+                )}
+              </summary>
+              <div className="stack-s disclosure-body">
+                <p className="text-3 text-small">
+                  {t(
+                    '每个 Worker 定义有一个，平台自动创建，用来在审计里记下是哪个 Worker 做的。它们不能登录，也不能改角色或停用。',
+                    'One per Worker definition, made by the platform so that the audit log says which Worker acted. They cannot sign in, and cannot be re-roled or disabled.',
+                  )}
+                </p>
+                <MembersTable
+                  {...table}
+                  rows={workerRows}
+                  ariaLabel={t('Worker 的身份', 'Worker identities')}
+                  testId="members-workers-list"
+                />
+              </div>
+            </details>
+          ) : null}
           {disabledRows.length > 0 ? (
             // Legacy 729 (#1193 UX): a disabled member is history — a person added back after a
             // removal has a new membership above, and the old one would read as a duplicate of it
             // (same name, another short id). Folded by default, still one click away.
             <details className="disclosure" data-testid="members-disabled">
-              <summary>
+              <summary ref={disabledRef}>
                 {t(
                   `已停用的成员（${disabledRows.length}）`,
                   `Disabled members (${disabledRows.length})`,
@@ -535,7 +589,9 @@ export function MembersPage({
       <Sheet
         open={drawer.kind === 'create'}
         onOpenChange={(open) => {
-          if (!open) setDrawer({ kind: 'closed' });
+          if (open) return;
+          if (createdRef.current !== null) finishCreate(createdRef.current);
+          else setDrawer({ kind: 'closed' });
         }}
       >
         <SheetContent data-testid="create-principal-drawer">
@@ -549,8 +605,8 @@ export function MembersPage({
             </div>
             <SheetDescription>
               {t(
-                '创建一个服务账号及其 API key——给脚本与验收工具，不给人。',
-                'Creates a service account and its API key — for scripts and harnesses, never for a person.',
+                '创建一个服务账号及其 API key，给脚本与验收工具用，不给人；添加人用「添加成员」。',
+                'Creates a service account and its API key for scripts and harnesses, never for a person; add a person with Add member.',
               )}
             </SheetDescription>
           </SheetHeader>
@@ -558,16 +614,11 @@ export function MembersPage({
             <CreatePrincipalForm
               http={http}
               onCancel={() => setDrawer({ kind: 'closed' })}
-              onDone={(principal) => {
-                setDrawer(
-                  drawer.returnTo === 'issueHandle' ? { kind: 'issueHandle' } : { kind: 'closed' },
-                );
-                toast.push({
-                  tone: 'ok',
-                  title: t(`已创建 ${principal.displayName}`, `${principal.displayName} created`),
-                });
+              onCreated={(principal) => {
+                createdRef.current = principal;
                 refreshList();
               }}
+              onDone={finishCreate}
             />
           ) : null}
         </SheetContent>
@@ -603,12 +654,32 @@ export function MembersPage({
           if (!open) closeDetail();
         }}
       >
-        <SheetContent data-testid="principal-drawer">
+        <SheetContent
+          data-testid="principal-drawer"
+          onCloseAutoFocus={(event) => {
+            // Disabled in the drawer: the row that opened it moved into the folded group, so focus
+            // goes to that group's line.
+            const opened = openedAs.current;
+            openedAs.current = null;
+            if (!opened?.active || !disabledRows.some((row) => row.id === opened.id)) return;
+            if (disabledRef.current === null) return;
+            event.preventDefault();
+            disabledRef.current.focus();
+          }}
+        >
           {detailPrincipal ? (
-            <MemberDrawerHeader http={http} principal={detailPrincipal} />
+            <MemberDrawerHeader
+              http={http}
+              principal={detailPrincipal}
+              name={withSameNameId(detailPrincipal.displayName, detailPrincipal.id, same)}
+              onClose={closeDetail}
+            />
           ) : (
             <SheetHeader>
-              <SheetTitle>{t('成员', 'Member')}</SheetTitle>
+              <div className="drawer-title-row">
+                <SheetTitle>{t('成员', 'Member')}</SheetTitle>
+                <DrawerClose onClose={closeDetail} />
+              </div>
             </SheetHeader>
           )}
           {detailMissing ? (
@@ -635,6 +706,7 @@ export function MembersPage({
               key={detailPrincipal.id}
               http={http}
               principal={detailPrincipal}
+              name={withSameNameId(detailPrincipal.displayName, detailPrincipal.id, same)}
               canManage={canManage}
               isSelf={ownPrincipalId !== null && detailPrincipal.id === ownPrincipalId}
               lastActiveOwner={lastActiveOwnerId === detailPrincipal.id}

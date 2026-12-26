@@ -3,10 +3,11 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import type { PrincipalRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
-import { principalKindLabel, roleLabel } from '../../lib/labels.js';
+import { memberKindLabel, roleLabel } from '../../lib/labels.js';
 import { withSameNameId } from '../../lib/same-name.js';
 import type { ConfirmNotify } from '../kit/confirm.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
+import { InlineError } from '../kit/inline-error.js';
 import { RowMenu, type RowMenuItem } from '../kit/row-menu.js';
 import { RolePicker } from './RolePicker.js';
 
@@ -27,6 +28,8 @@ export interface MembersTableProps {
   readonly onOpen: (row: PrincipalRow) => void;
   readonly rowMenu?: (row: PrincipalRow) => readonly RowMenuItem[];
   readonly onChanged: (row: PrincipalRow) => void;
+  /** Role changes that did not go through, by member: said in that member's row. */
+  readonly roleErrors: ReadonlyMap<string, unknown>;
   readonly onRoleError: (error: unknown | null, row: PrincipalRow) => void;
   readonly onForbidden: (capabilityName: CapabilityName) => void;
   readonly onStale: () => void;
@@ -68,6 +71,7 @@ export function MembersTable({
   onOpen,
   rowMenu,
   onChanged,
+  roleErrors,
   onRoleError,
   onForbidden,
   onStale,
@@ -143,12 +147,8 @@ export function MembersTable({
                       {t('你', 'You')}
                     </span>
                   ) : null}
-                  {row.kind !== 'human' ? (
-                    <span className="tag">
-                      {row.kind === 'service'
-                        ? t('服务账号', 'Service account')
-                        : principalKindLabel(row.kind, t)}
-                    </span>
+                  {row.kind === 'service' ? (
+                    <span className="tag">{memberKindLabel(row.kind, t)}</span>
                   ) : null}
                 </span>
                 <span className="text-3 text-small">
@@ -176,17 +176,29 @@ export function MembersTable({
       cellClassName: 'members-role',
       cell: (row) =>
         editable && roleIsEditable(row, selfId, lastActiveOwnerId) ? (
-          <RolePicker
-            http={http}
-            principal={row}
-            id={`member-role-${row.id}`}
-            label={t(`${row.displayName} 的角色`, `Role of ${row.displayName}`)}
-            onChanged={onChanged}
-            onError={(error) => onRoleError(error, row)}
-            onForbidden={onForbidden}
-            onStale={onStale}
-            notify={notify}
-          />
+          <>
+            <RolePicker
+              http={http}
+              principal={row}
+              name={withSameNameId(row.displayName, row.id, same)}
+              id={`member-role-${row.id}`}
+              label={t(
+                `${withSameNameId(row.displayName, row.id, same)} 的角色`,
+                `Role of ${withSameNameId(row.displayName, row.id, same)}`,
+              )}
+              describedBy={roleErrors.has(row.id) ? `member-role-${row.id}-error` : undefined}
+              onChanged={onChanged}
+              onError={(error) => onRoleError(error, row)}
+              onForbidden={onForbidden}
+              onStale={onStale}
+              notify={notify}
+            />
+            {roleErrors.has(row.id) ? (
+              <div id={`member-role-${row.id}-error`} className="members-role-error">
+                <InlineError error={roleErrors.get(row.id)} testId="members-role-error" />
+              </div>
+            ) : null}
+          </>
         ) : (
           <span className="members-role-fixed">
             <span>{roleLabel(row.role, t)}</span>

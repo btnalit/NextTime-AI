@@ -20,7 +20,9 @@ import {
   DialogTitle,
 } from '../kit/dialog.js';
 import { Field } from '../kit/field.js';
+import { Icon } from '../kit/icon.js';
 import { InlineError } from '../kit/inline-error.js';
+import { Notice } from '../kit/notice.js';
 import { Select } from '../kit/select.js';
 
 export interface BulkRoleDialogProps {
@@ -43,7 +45,8 @@ export interface BulkRoleDialogProps {
  * 色」): one role for several members, with each one's change, what it gives and takes away, and who
  * is skipped and why, before anything is saved. There is no call for several at once, so they are
  * saved one after the other; one that is refused stays in the list with its reason while the rest
- * go on, and the button then tries only those again.
+ * go on: what went through and what did not is said above the list, those left stand first, and the
+ * button then tries only them again.
  */
 export function BulkRoleDialog({
   http,
@@ -62,21 +65,32 @@ export function BulkRoleDialog({
   const [role, setRole] = useState<Role | ''>('');
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState<ReadonlyMap<string, unknown>>(new Map());
-  const saved = useRef(0);
+  /** Who has taken `role`: counted by member, and from zero again when another role is picked. */
+  const [saved, setSaved] = useState<ReadonlySet<string>>(new Set());
   const failedRef = useFocusWhenLost<HTMLUListElement>(failed.size > 0 ? failed : null);
   const plan = role === '' ? null : planBulkRoleChange(chosen, role, { selfId, activeHumanOwners });
   const changing = plan?.filter((entry) => entry.skip === null) ?? [];
+  // Those that did not go through first: with many chosen, theirs would be far down the list.
+  const listed =
+    failed.size === 0
+      ? chosen
+      : [
+          ...chosen.filter((row) => failed.has(row.id)),
+          ...chosen.filter((row) => !failed.has(row.id)),
+        ];
 
   async function save(): Promise<void> {
     if (role === '' || changing.length === 0 || submitting) return;
     setSubmitting(true);
     const refused = new Map<string, unknown>();
+    const changed = new Set(saved);
     for (const { principal } of changing) {
       try {
         onChanged(
           await http.call<PrincipalRow>('set_principal_role', { principalId: principal.id, role }),
         );
-        saved.current += 1;
+        changed.add(principal.id);
+        setSaved(new Set(changed));
       } catch (err) {
         if (isForbiddenError(err)) onForbidden('set_principal_role');
         refused.set(principal.id, err);
@@ -84,7 +98,7 @@ export function BulkRoleDialog({
     }
     setSubmitting(false);
     setFailed(refused);
-    if (refused.size === 0) onDone(saved.current, role);
+    if (refused.size === 0) onDone(changed.size, role);
   }
 
   return (
@@ -126,6 +140,7 @@ export function BulkRoleDialog({
               value={role}
               onChange={(event) => {
                 setFailed(new Map());
+                setSaved(new Set());
                 setRole(event.target.value as Role);
               }}
               disabled={submitting}
@@ -140,8 +155,21 @@ export function BulkRoleDialog({
               ))}
             </Select>
           </Field>
+          {failed.size > 0 ? (
+            <Notice tone="warn" testId="members-bulk-result">
+              {saved.size > 0
+                ? t(
+                    `改了 ${saved.size} 个，${failed.size} 个没改成。没改成的排在最前面。`,
+                    `${saved.size} changed, ${failed.size} did not. Those that did not are first in the list.`,
+                  )
+                : t(
+                    `${failed.size} 个都没改成。`,
+                    failed.size === 1 ? 'The change did not go through.' : 'None of them changed.',
+                  )}
+            </Notice>
+          ) : null}
           <ul className="members-bulk-list" ref={failedRef} tabIndex={-1}>
-            {chosen.map((principal) => {
+            {listed.map((principal) => {
               const skip = plan?.find((entry) => entry.principal.id === principal.id)?.skip ?? null;
               const error = failed.get(principal.id);
               return (
@@ -155,7 +183,12 @@ export function BulkRoleDialog({
                         ? roleLabel(principal.role, t)
                         : `${roleLabel(principal.role, t)} → ${roleLabel(role, t)}`}
                     </span>
-                    {skip !== null ? (
+                    {saved.has(principal.id) ? (
+                      <span className="text-small members-bulk-done">
+                        <Icon name="check" size="s" />
+                        {t('已改', 'Changed')}
+                      </span>
+                    ) : skip !== null ? (
                       <span className="text-small members-bulk-skip">{skipText(skip, t)}</span>
                     ) : role !== '' ? (
                       <Effect from={principal.role} to={role} />
@@ -188,7 +221,7 @@ export function BulkRoleDialog({
             </Button>
           )}
           <Button variant="ghost" onClick={onClose} disabled={submitting}>
-            {saved.current > 0 ? t('关闭', 'Close') : t('取消', 'Cancel')}
+            {saved.size > 0 || failed.size > 0 ? t('关闭', 'Close') : t('取消', 'Cancel')}
           </Button>
         </DialogFooter>
       </DialogContent>

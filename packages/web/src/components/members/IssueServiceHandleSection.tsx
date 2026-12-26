@@ -241,7 +241,7 @@ export function IssueServiceHandleSection({
   // no second, nested sheet: `MembersPage`'s one `Sheet` around this component is the only one.
   if (issued) {
     return (
-      <div className="stack" data-testid="issued-handle-dialog">
+      <div className="stack" data-shown-once="" data-testid="issued-handle-dialog">
         <IssuedSession
           shortId={issued.sessionShortId}
           note={issued.sessionNote}

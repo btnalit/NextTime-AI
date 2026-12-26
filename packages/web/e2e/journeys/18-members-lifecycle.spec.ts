@@ -260,7 +260,12 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     });
 
     // --- 5. 轮换 API key：新 key 只显示一次，旧 key 立即失效 ---------------------------------------
-    await drawer.getByRole('button', { name: '轮换 API key', exact: true }).click();
+    await drawer.getByRole('button', { name: '轮换 API key…', exact: true }).click();
+    // The old key dies at once, so the drawer asks first; until then it still works.
+    const rotateConfirm = page.getByTestId('rotate-api-key-confirm');
+    await expect(rotateConfirm).toContainText('旧 key 立即失效');
+    expect((await getWorkspaceWithKey(page, oldKey)).status()).toBe(200);
+    await rotateConfirm.getByRole('button', { name: '轮换', exact: true }).click();
     const rotated = drawer.getByTestId('rotated-api-key');
     await expect(rotated).toBeVisible({ timeout: 15_000 });
     // The key is the only `.mono` text in the shown-once box (`PrincipalDetail`); it has no test id.

@@ -874,9 +874,15 @@ describe('MembersPage', () => {
     openMember(await screen.findByTestId('member-row'));
     const drawer = await screen.findByTestId('principal-detail');
     fireEvent.click(within(drawer).getByRole('button', { name: /轮换/ }));
+    // UX review of batch 9a: the current key dies at once, so it is asked first.
+    const ask = await screen.findByTestId('rotate-api-key-confirm');
+    expect(ask.textContent).toContain('旧 key 立即失效');
+    expect(http.calls.some((call) => call.name === 'rotate_api_key')).toBe(false);
+    fireEvent.click(within(ask).getByTestId('confirm-button'));
 
     await waitFor(() => expect(screen.getByTestId('principal-status').textContent).toBe('已停用'));
     expect(http.calls.filter((call) => call.name === 'list_principals')).toHaveLength(2);
+    expect(screen.queryByTestId('rotate-api-key-confirm')).toBeNull();
     expect(within(drawer).queryByRole('button', { name: /轮换/ })).toBeNull();
     expect(within(drawer).getByText(/角色和 API key 都不能再改，什么也没有改/)).toBeTruthy();
     expect(within(drawer).getByText('API key：无')).toBeTruthy();
@@ -923,7 +929,12 @@ describe('MembersPage', () => {
     });
     const http = scriptedHttp({ list_principals: () => ({ items: [agent] }) });
     renderPage(http);
-    openMember(await screen.findByTestId('member-row'));
+    // UX review of batch 9a: a Worker's own identity stands in its own fold, not among the members.
+    const fold = (await screen.findByTestId('members-workers')) as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector('summary')?.textContent).toBe('Worker 的身份（1）');
+    expect(screen.queryByTestId('members-list')).toBeNull();
+    openMember(within(fold).getByTestId('member-row'));
     const drawer = await screen.findByTestId('principal-detail');
 
     expect(within(drawer).queryByLabelText(/角色/)).toBeNull();
@@ -1070,6 +1081,39 @@ describe('MembersPage', () => {
       await waitFor(() => expect(picker.value).toBe('member'));
     });
 
+    it('a refused step down says why in that member’s row, until another try', async () => {
+      let refuse = true;
+      const http = scriptedHttp({
+        list_principals: () => ({ items: [me, bob, carol] }),
+        set_principal_role: () =>
+          refuse
+            ? Promise.reject(new HttpError('network', 'offline'))
+            : { ...bob, role: 'member' as const },
+      });
+      renderPage(http);
+      const picker = (await screen.findByLabelText('Bob 的角色')) as HTMLSelectElement;
+      fireEvent.change(picker, { target: { value: 'member' } });
+      const error = await screen.findByTestId('members-role-error');
+      const row = picker.closest('[data-testid="member-row"]') as HTMLElement;
+      expect(row.contains(error)).toBe(true);
+      expect(picker.getAttribute('aria-describedby')).toBe(error.parentElement?.id);
+      expect(picker.value).toBe('operator');
+
+      refuse = false;
+      fireEvent.change(picker, { target: { value: 'member' } });
+      await waitFor(() => expect(screen.queryByTestId('members-role-error')).toBeNull());
+    });
+
+    it('two members of one name: the picker and its confirm say which, as the list does', async () => {
+      const twin = principal({ id: 'p-9', role: 'member' });
+      renderPage(scriptedHttp({ list_principals: () => ({ items: [me, bob, twin] }) }));
+      const picker = await screen.findByLabelText('Bob · p-9 的角色');
+      expect(screen.getByLabelText('Bob · p-1 的角色')).toBeTruthy();
+      fireEvent.change(picker, { target: { value: 'operator' } });
+      const confirm = await screen.findByTestId('principal-role-confirm');
+      expect(confirm.textContent).toContain('Bob · p-9');
+    });
+
     it('an operator reads the roles and changes none; the reader’s own and the last owner’s say why', async () => {
       const read = scriptedHttp({
         get_workspace: () => workspace('operator'),
@@ -1121,6 +1165,14 @@ describe('MembersPage', () => {
       );
       // Bob is saved, Carol stays in the list to be tried again.
       await waitFor(() => expect(within(dialog).getByRole('alert')).toBeTruthy());
+      // UX review of batch 9a: what went through and what did not, those left first.
+      expect(within(dialog).getByTestId('members-bulk-result').textContent).toContain(
+        '改了 1 个，1 个没改成',
+      );
+      const listed = within(dialog).getAllByTestId('members-bulk-row');
+      expect(listed.map((row) => row.textContent?.slice(0, 3))).toEqual(['Car', 'Bob']);
+      expect(listed[1]?.textContent).toContain('已改');
+      expect(listed[1]?.textContent).not.toContain('跳过');
 
       refused.clear();
       fireEvent.click(within(dialog).getByTestId('members-bulk-save'));
@@ -1133,6 +1185,27 @@ describe('MembersPage', () => {
       expect(screen.queryByTestId('members-bulk-bar')).toBeNull();
       await waitFor(() =>
         expect(document.activeElement).toBe(screen.getByTestId('members-pick-all')),
+      );
+    });
+
+    it('disabled in the drawer: closing it puts focus on the group the row moved into', async () => {
+      const http = scriptedHttp({
+        list_principals: () => ({ items: [me, bob, carol] }),
+        disable_principal: () => ({ ...bob, disabledAt: '2026-09-08T00:00:00.000Z' }),
+      });
+      renderPage(http);
+      const [, row] = await screen.findAllByTestId('member-row');
+      openMember(row as HTMLElement);
+      const drawer = await screen.findByTestId('principal-detail');
+      fireEvent.click(within(drawer).getByRole('button', { name: '停用…' }));
+      fireEvent.click(within(drawer).getByRole('button', { name: '确认停用' }));
+      await screen.findByTestId('principal-status');
+      fireEvent.click(screen.getByTestId('drawer-close'));
+      await waitFor(() => expect(screen.queryByTestId('principal-detail')).toBeNull());
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByTestId('members-disabled').querySelector('summary'),
+        ),
       );
     });
 
@@ -1159,6 +1232,8 @@ describe('MembersPage', () => {
       const matrix = await screen.findByTestId('role-matrix');
       fireEvent.click(within(matrix).getByRole('button', { name: /批准/ }));
       expect(within(matrix).getByText('approve')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('drawer-close'));
+      await waitFor(() => expect(screen.queryByTestId('role-matrix')).toBeNull());
     });
   });
 
@@ -1236,6 +1311,37 @@ describe('MembersPage', () => {
       await screen.findByTestId('created-api-key');
       expect(http.calls.some((call) => call.name === 'grant_capability')).toBe(false);
       expect(screen.queryByTestId('create-principal-grants')).toBeNull();
+    });
+
+    it('Escape with the key on screen asks first; the list has the account either way', async () => {
+      let exists = false;
+      const http = scriptedHttp({
+        list_principals: () => ({ items: exists ? [principal(), created] : [principal()] }),
+        list_gatekeepers: () => ({ items: systems }),
+        create_principal: () => {
+          exists = true;
+          return { principal: created, apiKey: 'sk-once-fixture-value' };
+        },
+      });
+      const form = await openForm(http);
+      fireEvent.click(within(form).getByRole('button', { name: '创建' }));
+      await screen.findByTestId('created-api-key');
+      await waitFor(() =>
+        expect(screen.getAllByTestId('member-row').map((row) => row.dataset.principalId)).toContain(
+          'p-svc',
+        ),
+      );
+
+      fireEvent.keyDown(screen.getByTestId('create-principal-key'), { key: 'Escape' });
+      const ask = await screen.findByTestId('discard-confirm');
+      expect(ask.textContent).toContain('只显示这一次');
+      fireEvent.click(within(ask).getByTestId('discard-confirm-keep'));
+      await waitFor(() => expect(screen.queryByTestId('discard-confirm')).toBeNull());
+      expect(screen.getByTestId('created-api-key')).toBeTruthy();
+
+      fireEvent.keyDown(screen.getByTestId('create-principal-key'), { key: 'Escape' });
+      fireEvent.click(await screen.findByTestId('discard-confirm-discard'));
+      await waitFor(() => expect(screen.queryByTestId('created-api-key')).toBeNull());
     });
   });
 });

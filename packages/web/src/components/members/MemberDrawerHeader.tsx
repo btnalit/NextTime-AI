@@ -5,8 +5,9 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import type { PrincipalRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
-import { principalKindLabel, roleLabel } from '../../lib/labels.js';
+import { memberKindLabel, roleLabel } from '../../lib/labels.js';
 import { SheetDescription, SheetHeader, SheetTitle } from '../kit/sheet.js';
+import { DrawerClose } from './DrawerClose.js';
 
 /**
  * components/members/MemberDrawerHeader (console redesign batch 9a, design round 4 page 6 §01): who
@@ -17,9 +18,14 @@ import { SheetDescription, SheetHeader, SheetTitle } from '../kit/sheet.js';
 export function MemberDrawerHeader({
   http,
   principal,
+  name,
+  onClose,
 }: {
   readonly http: CapabilityCaller;
   readonly principal: PrincipalRow;
+  /** As the list shows it: with a short id where someone else has the same name. */
+  readonly name: string;
+  readonly onClose: () => void;
 }) {
   const t = useT();
   const can = useRoleCan(http);
@@ -38,13 +44,11 @@ export function MemberDrawerHeader({
         </span>
         <div className="member-head-text">
           <div className="row-wrap">
-            <SheetTitle>{principal.displayName}</SheetTitle>
+            <SheetTitle data-volatile={name === principal.displayName ? undefined : ''}>
+              {name}
+            </SheetTitle>
             {principal.kind !== 'human' ? (
-              <span className="tag">
-                {principal.kind === 'service'
-                  ? t('服务账号', 'Service account')
-                  : principalKindLabel(principal.kind, t)}
-              </span>
+              <span className="tag">{memberKindLabel(principal.kind, t)}</span>
             ) : null}
             {principal.disabledAt ? (
               <span
@@ -93,6 +97,7 @@ export function MemberDrawerHeader({
             ) : null}
           </SheetDescription>
         </div>
+        <DrawerClose onClose={onClose} />
       </div>
     </SheetHeader>
   );

@@ -35,6 +35,9 @@ import { INFO_TIP_TRIGGER_ATTR } from './info-tip.js';
  *   drawer shows (a search box, a pick list for a purge) sits under `data-no-discard-guard`;
  * - typing something and deleting it again, or a form that clears itself after saving, is not an
  *   edit; a form submitted and replaced by its result (a draft proposed) is gone from the page.
+ *
+ * A secret shown once (a new API key), under `data-shown-once`, is the other thing a stray close
+ * loses for good: the same guard asks, in its own words, until the reader has said they copied it.
  */
 const FIELD = 'input, select, textarea';
 const NOT_A_VALUE = new Set(['hidden', 'button', 'submit', 'reset', 'image']);
@@ -55,6 +58,11 @@ function asField(target: EventTarget | null): FieldElement | null {
   return target;
 }
 
+/** What a drawer shows once and never again, while it does. */
+function shownOnce(root: HTMLElement | null): HTMLElement | null {
+  return root?.querySelector<HTMLElement>('[data-shown-once]') ?? null;
+}
+
 function fieldValue(field: FieldElement): string {
   if (field instanceof HTMLInputElement && (field.type === 'checkbox' || field.type === 'radio')) {
     return String(field.checked);
@@ -69,7 +77,8 @@ export interface DiscardGuard {
   /** Watch a drawer's element for edits; returns the detach. DOM events, not React's, so a detail
    *  portaled into the drawer (as `kit/master-detail` does) counts too. */
   readonly attach: (element: HTMLElement) => () => void;
-  /** Whether a field the person changed still differs from what it held before, on the page. */
+  /** Whether a field the person changed still differs from what it held before, on the page, or a
+   *  secret shown once is still on it. */
   readonly edited: () => boolean;
   /** Forget earlier edits — the drawer (re)opened. */
   readonly reset: () => void;
@@ -89,6 +98,7 @@ export function useDiscardGuard(): DiscardGuard {
   const before = useRef(new WeakMap<FieldElement, string>());
   const attached = useRef<HTMLElement | null>(null);
   const [pending, setPending] = useState<(() => void) | null>(null);
+  const [askingAboutSecret, setAskingAboutSecret] = useState(false);
   // What had focus when the question opened — 继续编辑 hands it back there.
   const returnTo = useRef<Element | null>(null);
   const note = useCallback((root: Element) => {
@@ -144,6 +154,7 @@ export function useDiscardGuard(): DiscardGuard {
   );
   const edited = useCallback(
     () =>
+      shownOnce(attached.current) !== null ||
       [...touched.current].some(
         (field) => field.isConnected && fieldValue(field) !== before.current.get(field),
       ),
@@ -159,7 +170,10 @@ export function useDiscardGuard(): DiscardGuard {
       returnTo.current =
         active !== null && active !== document.body && attached.current?.contains(active)
           ? active
-          : lastEdited.current;
+          : (lastEdited.current ??
+            shownOnce(attached.current)?.querySelector<HTMLElement>('button') ??
+            null);
+      setAskingAboutSecret(shownOnce(attached.current) !== null);
       setPending(() => close);
     },
     [edited],
@@ -196,19 +210,28 @@ export function useDiscardGuard(): DiscardGuard {
             )}
           >
             <AlertDialogPrimitive.Title className="text-16 font-semibold text-text">
-              {t('放弃未保存的内容？', 'Discard unsaved changes?')}
+              {askingAboutSecret
+                ? t('已经复制好了吗？', 'Have you copied it?')
+                : t('放弃未保存的内容？', 'Discard unsaved changes?')}
             </AlertDialogPrimitive.Title>
             <AlertDialogPrimitive.Description className="text-13 text-text-2">
-              {t(
-                '关闭后，这里填写或改动的内容不会保留。',
-                'Once closed, what you filled in or changed here is not kept.',
-              )}
+              {askingAboutSecret
+                ? t(
+                    '这一串只显示这一次，关闭后不会再出现。没有复制的话，只能重新生成一个。',
+                    'This is shown only once and will not appear again after closing. Without a copy, you would have to generate a new one.',
+                  )
+                : t(
+                    '关闭后，这里填写或改动的内容不会保留。',
+                    'Once closed, what you filled in or changed here is not kept.',
+                  )}
             </AlertDialogPrimitive.Description>
             <div className="flex flex-row-reverse flex-wrap gap-2">
               {/* Radix focuses Cancel first: an Enter typed out of habit keeps the edits. */}
               <AlertDialogPrimitive.Cancel asChild>
                 <Button variant="primary" size="s" data-testid="discard-confirm-keep">
-                  {t('继续编辑', 'Keep editing')}
+                  {askingAboutSecret
+                    ? t('回去复制', 'Go back and copy')
+                    : t('继续编辑', 'Keep editing')}
                 </Button>
               </AlertDialogPrimitive.Cancel>
               <AlertDialogPrimitive.Action asChild>
@@ -223,7 +246,7 @@ export function useDiscardGuard(): DiscardGuard {
                     close?.();
                   }}
                 >
-                  {t('放弃', 'Discard')}
+                  {askingAboutSecret ? t('已复制，关闭', 'Copied, close') : t('放弃', 'Discard')}
                 </Button>
               </AlertDialogPrimitive.Action>
             </div>

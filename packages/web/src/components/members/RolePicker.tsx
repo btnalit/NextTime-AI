@@ -13,6 +13,8 @@ import { Select } from '../kit/select.js';
 export interface RolePickerProps {
   readonly http: CapabilityCaller;
   readonly principal: PrincipalRow;
+  /** As the list shows it: with a short id where someone else has the same name. */
+  readonly name: string;
   readonly isSelf?: boolean;
   readonly id: string;
   /** The accessible name; in a table each row's says whose role it is. */
@@ -40,6 +42,7 @@ export interface RolePickerProps {
 export function RolePicker({
   http,
   principal,
+  name,
   isSelf = false,
   id,
   label,
@@ -90,8 +93,8 @@ export function RolePicker({
       notify?.({
         tone: 'ok',
         title: t(
-          `已把「${principal.displayName}」改为${roleLabel(after, t)}`,
-          `${principal.displayName} is now ${roleLabel(after, t)}`,
+          `已把「${name}」改为${roleLabel(after, t)}`,
+          `${name} is now ${roleLabel(after, t)}`,
         ),
         key: `principal-role:${principal.id}`,
         // #1670 review (credentials seat): an undo that would itself need the irreversible
@@ -115,8 +118,8 @@ export function RolePicker({
       notify?.({
         tone: 'ok',
         title: t(
-          `已把「${principal.displayName}」改回${roleLabel(before, t)}`,
-          `${principal.displayName} is ${roleLabel(before, t)} again`,
+          `已把「${name}」改回${roleLabel(before, t)}`,
+          `${name} is ${roleLabel(before, t)} again`,
         ),
         key: `principal-role:${principal.id}`,
       });
@@ -189,7 +192,7 @@ export function RolePicker({
     onOpenChange: setConfirming,
     title: copy.title,
     description: copy.description,
-    target: principal.displayName,
+    target: name,
     impact: copy.impact,
     confirmLabel: copy.confirmLabel,
     onConfirm: confirmed,

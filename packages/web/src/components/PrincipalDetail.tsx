@@ -1,5 +1,6 @@
 import type { CapabilityName } from '@nexttime/shared';
 import { useEffect, useRef, useState } from 'react';
+import { useFocusWhenLost } from '../hooks/useFocusWhenLost.js';
 import { auditHref } from '../lib/audit.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { isForbiddenError, isPrincipalRefusal } from '../lib/errors.js';
@@ -12,7 +13,7 @@ import { useT } from '../lib/i18n.js';
 import { roleLabel } from '../lib/labels.js';
 import { HandlesList } from './handles/HandlesList.js';
 import { Button } from './kit/button.js';
-import type { ConfirmNotify } from './kit/confirm.js';
+import { Confirm, type ConfirmNotify } from './kit/confirm.js';
 import { CopyButton } from './kit/copy-button.js';
 import { DrawerSection, DrawerSections } from './kit/drawer-section.js';
 import { ErrorBanner } from './kit/error-banner.js';
@@ -26,6 +27,8 @@ import { RolePicker } from './members/RolePicker.js';
 export interface PrincipalDetailProps {
   readonly http: CapabilityCaller;
   readonly principal: PrincipalRow;
+  /** As the list shows it: with a short id where someone else has the same name. */
+  readonly name?: string;
   readonly canManage: boolean;
   /** The drawer shows the caller's own Principal — the kernel refuses `self_disable`, so no
    *  「停用成员」 is offered (console legacy sweep 2026-10-16: an always-refused button is not shown). */
@@ -79,6 +82,7 @@ export interface PrincipalDetailProps {
 export function PrincipalDetail({
   http,
   principal,
+  name = principal.displayName,
   canManage,
   isSelf = false,
   lastActiveOwner = false,
@@ -93,9 +97,11 @@ export function PrincipalDetail({
   const t = useT();
   const [roleError, setRoleError] = useState<unknown | null>(null);
 
-  const [rotating, setRotating] = useState(false);
+  const [confirmingRotate, setConfirmingRotate] = useState(false);
   const [rotateError, setRotateError] = useState<unknown | null>(null);
   const [rotated, setRotated] = useState<RotateApiKeyResult | null>(null);
+  // The button that asked goes once there is a new key: focus goes to the key.
+  const rotatedRef = useFocusWhenLost<HTMLDivElement>(rotated);
 
   const [confirmingDisable, setConfirmingDisable] = useState(
     askDisable && !isSelf && !lastActiveOwner && !principal.disabledAt,
@@ -104,22 +110,24 @@ export function PrincipalDetail({
   const [disableError, setDisableError] = useState<unknown | null>(null);
 
   async function rotateKey(): Promise<void> {
-    setRotating(true);
     setRotateError(null);
     try {
       const result = await http.call<RotateApiKeyResult>('rotate_api_key', {
         principalId: principal.id,
       });
       setRotated(result);
+      setConfirmingRotate(false);
       onChanged({ ...principal, hasApiKey: true });
     } catch (err) {
       if (isForbiddenError(err)) onForbidden('rotate_api_key');
-      setRotateError(err);
       // Legacy 734: disabled since the drawer read it — read the members again, and the drawer
-      // turns read-only with no rotate button.
-      if (isPrincipalRefusal(err, 'disabled')) onStale?.();
-    } finally {
-      setRotating(false);
+      // turns read-only with no rotate button; the question goes with it, so the page says why.
+      if (isPrincipalRefusal(err, 'disabled')) {
+        setConfirmingRotate(false);
+        setRotateError(err);
+        onStale?.();
+      }
+      throw err;
     }
   }
 
@@ -211,6 +219,7 @@ export function PrincipalDetail({
                 <RolePicker
                   http={http}
                   principal={principal}
+                  name={name}
                   isSelf={isSelf}
                   id="principal-role"
                   label={t('角色', 'Role')}
@@ -288,21 +297,46 @@ export function PrincipalDetail({
               {rotated || disabled ? null : (
                 // Legacy 734: no rotate for a disabled service account — nothing would sign in with
                 // the new key, and the kernel refuses it (`disabled`).
-                <Button
-                  variant="secondary"
-                  size="s"
-                  onClick={() => void rotateKey()}
-                  aria-busy={rotating}
-                >
-                  {t('轮换 API key', 'Rotate API key')}
-                </Button>
+                <Confirm
+                  tier="medium"
+                  open={confirmingRotate}
+                  onOpenChange={setConfirmingRotate}
+                  title={t('轮换 API key', 'Rotate the API key')}
+                  description={t(
+                    '旧 key 立即失效，用它的自动化会立即被拒绝，直到换上新 key。新 key 只显示一次。',
+                    'The current key stops working at once, and automation that uses it is refused until it has the new one. The new key is shown once.',
+                  )}
+                  target={name}
+                  confirmLabel={t('轮换', 'Rotate')}
+                  danger
+                  onConfirm={rotateKey}
+                  testId="rotate-api-key-confirm"
+                  anchor={
+                    <Button
+                      variant="secondary"
+                      size="s"
+                      onClick={() => {
+                        setRotateError(null);
+                        setConfirmingRotate(true);
+                      }}
+                    >
+                      {t('轮换 API key…', 'Rotate API key…')}
+                    </Button>
+                  }
+                />
               )}
             </div>
             {rotateError !== null ? (
               <ErrorBanner error={rotateError} title={t('无法轮换', 'Could not rotate the key')} />
             ) : null}
             {rotated ? (
-              <div className="stack-s" data-testid="rotated-api-key">
+              <div
+                className="stack-s"
+                data-testid="rotated-api-key"
+                data-shown-once=""
+                ref={rotatedRef}
+                tabIndex={-1}
+              >
                 <Notice tone="warn">
                   {t(
                     '新 API key 只显示一次；旧 key 立即失效。',

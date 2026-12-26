@@ -10,6 +10,7 @@ import {
 } from '../../lib/role-matrix.js';
 import { Icon } from '../kit/icon.js';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../kit/sheet.js';
+import { DrawerClose } from './DrawerClose.js';
 
 /**
  * components/members/RoleMatrixDialog (console redesign batch 9a, design round 4 page 6 §03): 「角色与
@@ -29,7 +30,10 @@ export function RoleMatrixDialog({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent size="wide" data-testid="role-matrix-drawer">
         <SheetHeader>
-          <SheetTitle>{t('角色与权限', 'Roles and permissions')}</SheetTitle>
+          <div className="drawer-title-row">
+            <SheetTitle>{t('角色与权限', 'Roles and permissions')}</SheetTitle>
+            <DrawerClose onClose={() => onOpenChange(false)} />
+          </div>
           <SheetDescription>
             {t(
               '五个角色各能用哪些能力。数据来自能力注册表，内核授权用的是同一份。',

@@ -4932,6 +4932,13 @@ td .goal-row-standing {
   white-space: nowrap;
 }
 
+/* Why a role did not change, under the picker that asked. */
+.members-role-error {
+  max-width: 280px;
+  margin-top: var(--space-1);
+  white-space: normal;
+}
+
 .members-bulk-list {
   display: flex;
   flex-direction: column;
@@ -4974,6 +4981,30 @@ td .goal-row-standing {
 
 .members-bulk-effect {
   display: block;
+}
+
+.members-bulk-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ok);
+  font-size: var(--fs-12);
+}
+
+/* A drawer's title with its 「×」 at the far end. */
+.drawer-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.drawer-close {
+  flex: none;
+  min-width: 32px;
+  min-height: 32px;
+  margin: -4px -4px 0 auto;
+  padding: 0;
 }
 
 .member-head {

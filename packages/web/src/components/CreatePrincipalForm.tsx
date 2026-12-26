@@ -34,6 +34,8 @@ export interface CreatePrincipalFormProps {
   /** Called once the reader has acknowledged the one-time key and the drawer should close. */
   readonly onDone: (principal: CreatePrincipalResult['principal']) => void;
   readonly onCancel: () => void;
+  /** The account exists (its key is on screen): the list has one more, however the drawer closes. */
+  readonly onCreated?: (principal: CreatePrincipalResult['principal']) => void;
 }
 
 /**
@@ -58,7 +60,12 @@ export interface CreatePrincipalFormProps {
  * spells out what an owner-level key can do; the call only runs from that confirm, so cancelling
  * creates nothing. Every other role submits straight away, as before.
  */
-export function CreatePrincipalForm({ http, onDone, onCancel }: CreatePrincipalFormProps) {
+export function CreatePrincipalForm({
+  http,
+  onDone,
+  onCancel,
+  onCreated,
+}: CreatePrincipalFormProps) {
   // Legacy 497: in a drawer whose form was edited, 取消 asks before discarding it.
   const guardedClose = useGuardedClose();
   const t = useT();
@@ -108,6 +115,7 @@ export function CreatePrincipalForm({ http, onDone, onCancel }: CreatePrincipalF
       displayName: trimmed,
     });
     setCreated(result);
+    onCreated?.(result.principal);
   }
 
   function toggleSystem(id: string): void {
@@ -145,7 +153,7 @@ export function CreatePrincipalForm({ http, onDone, onCancel }: CreatePrincipalF
 
   if (created) {
     return (
-      <div className="stack" data-testid="create-principal-key">
+      <div className="stack" data-testid="create-principal-key" data-shown-once="">
         <Steps current="key" />
         <Notice tone="warn">
           {t(
@@ -200,13 +208,6 @@ export function CreatePrincipalForm({ http, onDone, onCancel }: CreatePrincipalF
       <div className="stack" ref={stepRef} tabIndex={-1}>
         {step === 'account' ? (
           <>
-            <Notice>
-              {t(
-                '创建的是服务账号——脚本与验收工具用的自动化凭证，不是人；添加人请用「添加成员」。',
-                'Creates a service account — an automation credential for scripts and harnesses, never a person. Add a person with Add member.',
-              )}
-            </Notice>
-
             <Field
               id="cp-name"
               label={t('显示名', 'Display name')}
@@ -378,7 +379,7 @@ type Step = 'account' | 'systems' | 'key';
 function Steps({ current }: { readonly current: Step }) {
   const t = useT();
   const steps: readonly { readonly step: Step; readonly label: string }[] = [
-    { step: 'account', label: t('名字与角色', 'Name and role') },
+    { step: 'account', label: t('显示名与角色', 'Display name and role') },
     { step: 'systems', label: t('授权', 'Grants') },
     { step: 'key', label: t('API key', 'API key') },
   ];
