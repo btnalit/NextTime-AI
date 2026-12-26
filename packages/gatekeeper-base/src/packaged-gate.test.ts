@@ -22,4 +22,20 @@ describe('the packaged ssh gate the console describes', () => {
       ).toThrow(/unclassified/);
     }
   });
+
+  it('lets nothing else through its sample policy', async () => {
+    const policy = await loadSshPolicyTable(contentOf('policy'));
+    for (const command of [
+      'reboot',
+      'uptime -p',
+      'uptime; reboot',
+      'reboot #uptime',
+      'rm -rf /srv/uptime',
+    ]) {
+      expect(classifyCommand(command, policy)).toMatchObject({
+        mode: 'execute',
+        unclassified: true,
+      });
+    }
+  });
 });

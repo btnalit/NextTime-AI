@@ -113,6 +113,8 @@ export function packagedGateDeployment(options: {
     '      - gate_token',
     '      - { source: internal_gate_to_kernel, target: internal_token }',
     '    environment:',
+    '      # No password or token here: the kernel can read this file. They go into',
+    `      # secrets/gatekeepers/${system}/, which only this gate reads.`,
     `      GATE_TRANSPORT_KIND: ${kind}`,
     `      GATE_ID: "${gateId}"`,
     `      GATE_CONNECTOR: "${system}"`,
@@ -153,10 +155,10 @@ export function packagedGateDeployment(options: {
     ...(ssh
       ? [
           `[ -e "$S/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C ${service} -f "$S/id_ed25519"`,
-          // Read beside the file, then moved over it: a target that does not answer now must not
-          // empty the known_hosts of a gate that works.
-          `ssh-keyscan -p "$PORT" "$HOST" >"$S/known_hosts.new"`,
-          `[ -s "$S/known_hosts.new" ] && mv -f "$S/known_hosts.new" "$S/known_hosts" || echo "no host key from $HOST"`,
+          // Read once: a person has compared it with the target, and the gate reads this file at
+          // every call. Run again, whatever answers now must not take its place.
+          `[ -s "$S/known_hosts" ] || ssh-keyscan -p "$PORT" "$HOST" >"$S/known_hosts"`,
+          `[ -s "$S/known_hosts" ] || echo "no host key from $HOST"`,
           `ssh-keygen -lf "$S/known_hosts"`,
           `cat "$S/id_ed25519.pub"`,
         ]

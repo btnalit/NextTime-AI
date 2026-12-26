@@ -143,6 +143,8 @@ services:
   检出目录里原来就有一个真文件时，先把它移到 `config/` 下再建链接。
 - **令牌、密码不要写进叠加文件**（`environment:` 也不行）：`config/` 只读挂给内核，也进每晚的文件备份。门的凭证只放
   `secrets/gatekeepers/<system>/`，叠加文件里写它在容器里的路径。
+- ssh 门的准备命令可以重跑：已有的私钥和 `known_hosts` 都保留。目标真的换了主机密钥时，先删掉 `known_hosts` 再跑，
+  把打印出来的指纹重新核对一遍；门每次连接都读这个文件，换掉立刻生效，不用重启。
 - 链接丢了，或它指的文件不在，compose 当作没有叠加文件，不报错，本机的门会在下一次 `up` 时不在栈里。换一份检出、
   或在新主机上恢复备份之后，重建链接再用下面的命令核对。
 - `.env` 里设了 `COMPOSE_FILE` 时 compose 不再自动读叠加文件，要在那一行末尾加上 `:docker-compose.override.yml`。
@@ -567,7 +569,8 @@ curl -s https://<host>:8443/api/cap/deprecate_operation \
 # 这里不删任何 Workspace/图数据，只是停止/移除这一个门容器与它的 compose 服务定义）：
 docker compose stop gatekeeper-<system>
 docker compose rm -f gatekeeper-<system>
-# 然后从叠加文件（§4.1）里删掉这个服务块，再删 <NEXTTIME_DATA> 下 config/gatekeepers/<system>、secrets/gatekeepers/<system>
+# 然后从叠加文件（§4.1）里删掉这个服务块，再删 <NEXTTIME_DATA> 下 config/gatekeepers/<system>、secrets/gatekeepers/<system>，
+# ssh 门还要从目标账户的 authorized_keys 里删掉它的公钥
 ```
 门实例本身在图里留下的 Gatekeeper/Operation 对象、已产生的 Fact/ActionRequest/AuditRecord 均不会
 被这几步删除——design §12"审计 append-only"，这是刻意的。

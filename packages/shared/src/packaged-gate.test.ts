@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -72,14 +72,25 @@ describe('packagedGateDeployment (legacy 1185)', () => {
     expect(contentOf(cli, 'compose')).not.toContain('GATE_SSH_');
   });
 
-  it('run again while the target does not answer, keeps the host key a working gate uses', () => {
+  it("pins the target's host key: only the one in known_hosts, never one learnt on contact", () => {
+    const compose = contentOf(ssh, 'compose');
+    expect(compose).toContain('GATE_SSH_STRICT_HOST_KEY_CHECKING: "yes"\n');
+    expect(compose).toContain('GATE_SSH_KNOWN_HOSTS_FILE: /data/secrets/known_hosts\n');
+  });
+
+  it('run again, keeps the key and the host key a person has compared', () => {
     const root = mkdtempSync(join(tmpdir(), 'packaged-gate-'));
     writeFileSync(join(root, '.env'), `NEXTTIME_DATA=${root}/data\n`);
     const bin = join(root, 'bin');
     mkdirSync(bin);
     writeFileSync(join(bin, 'ssh-keyscan'), '#!/bin/sh\ncat "$SCAN"\n', { mode: 0o755 });
-    for (const tool of ['ssh-keygen', 'chown'])
-      writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'chown'), '#!/bin/sh\n', { mode: 0o755 });
+    // Making a key writes one that is new each time; `-lf` reads and writes nothing.
+    writeFileSync(
+      join(bin, 'ssh-keygen'),
+      '#!/bin/sh\n[ "$1" = -lf ] && exit\nfor f; do :; done\necho "key $$" >"$f"\necho "pub $$" >"$f.pub"\n',
+      { mode: 0o755 },
+    );
     const prepare = (scan: string) => {
       writeFileSync(join(root, 'scan'), scan);
       return execFileSync('sh', ['-c', `${ssh.prepare}\n:`], {
@@ -89,13 +100,21 @@ describe('packagedGateDeployment (legacy 1185)', () => {
         stdio: ['ignore', 'pipe', 'ignore'],
       });
     };
-    const knownHosts = () =>
-      readFileSync(join(root, 'data/secrets/gatekeepers/ops-host/known_hosts'), 'utf8');
+    const secrets = join(root, 'data/secrets/gatekeepers/ops-host');
+    const read = (name: string) => readFileSync(join(secrets, name), 'utf8');
 
-    expect(prepare('host ssh-ed25519 first\n')).not.toContain('no host key');
-    expect(knownHosts()).toBe('host ssh-ed25519 first\n');
+    // The target does not answer yet: said, and read again on the next run.
     expect(prepare('')).toContain('no host key from');
-    expect(knownHosts()).toBe('host ssh-ed25519 first\n');
+    const key = read('id_ed25519');
+    // Another host key, then no answer at all: the one that was compared stays.
+    for (const scan of ['host ssh-ed25519 first\n', 'host ssh-ed25519 second\n', '']) {
+      expect(prepare(scan)).not.toContain('no host key');
+      expect(read('known_hosts')).toBe('host ssh-ed25519 first\n');
+      expect(read('id_ed25519')).toBe(key);
+    }
+
+    expect(statSync(secrets).mode & 0o777).toBe(0o750);
+    expect(statSync(join(secrets, 'id_ed25519')).mode & 0o777).toBe(0o640);
   });
 
   it('builds nothing, changes no tracked file and mounts what it reads read-only', () => {

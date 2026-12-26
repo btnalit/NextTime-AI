@@ -158,7 +158,9 @@ export function PackagedGateChecklist({
                     <>
                       建目录和密钥。先把 <code>&lt;target-host&gt;</code>{' '}
                       换成目标地址。命令会打印目标机器的主机指纹和门的公钥：指纹与目标机器上看到的核对一致，公钥加到你准备给门用的那个账户上。私钥只留在主机的{' '}
-                      <code>secrets/gatekeepers/{system}/</code>，只读挂给门，不进内核、不进仓库。
+                      <code>secrets/gatekeepers/{system}/</code>
+                      ，只读挂给门，不进内核、不进仓库。重跑这一段不会换掉已有的密钥和主机指纹；地址写错了，或目标真的换了主机密钥，先删掉那里的{' '}
+                      <code>known_hosts</code> 再跑，重新核对。
                     </>,
                     <>
                       Create the directories and the key. Replace <code>&lt;target-host&gt;</code>{' '}
@@ -166,7 +168,10 @@ export function PackagedGateChecklist({
                       key: compare the fingerprint with what the target itself shows, and add the
                       public key to the account the gate will use. The private key stays in{' '}
                       <code>secrets/gatekeepers/{system}/</code> on the host, mounted read-only into
-                      the gate — never in the kernel, never in the repository.
+                      the gate — never in the kernel, never in the repository. Running this block
+                      again keeps the key and the host key that are there; if the address was wrong,
+                      or the target really has a new host key, delete <code>known_hosts</code> there
+                      first and compare again.
                     </>,
                   )
                 : t(
