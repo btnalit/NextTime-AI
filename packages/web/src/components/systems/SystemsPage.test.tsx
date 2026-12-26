@@ -811,14 +811,6 @@ describe('SystemsPage', () => {
         items: [principal(), principal({ id: 'p-self', displayName: 'Alice', role: 'owner' })],
       }),
       list_grants: () => ({ items: [grant()] }),
-      grant_capability: (params) => {
-        expect(params).toEqual({
-          principalId: 'p-2',
-          resourceType: 'gatekeeper',
-          resourceId: 'gk-1',
-        });
-        return grant({ id: 'grant-2' });
-      },
       revoke_capability: () => grant({ status: 'revoked' }),
     });
     renderPage(http);

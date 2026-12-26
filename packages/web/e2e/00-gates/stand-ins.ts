@@ -147,7 +147,7 @@ export function connectedSystems(owner: string) {
     excludedByProfile: false,
     inEntryScope: true,
     workerDefinitionIds: [],
-    ...(granted ? { status: 'direct' } : { status: 'unreachable', reason: 'no_grant' }),
+    ...(granted ? { status: 'direct' } : { status: 'unreachable', reason: 'not_granted' }),
   });
   const operations = [ORDERS_EU, BILLING].flatMap((gatekeeperId) =>
     VERBS.map((verb) => ({
@@ -192,23 +192,22 @@ export function connectedSystems(owner: string) {
         principalId: owner,
         resourceType: 'gatekeeper',
         resourceId: ORDERS_EU,
+        scope: {},
         status: 'active',
         grantedBy: owner,
         createdAt: before(3 * 24 * 60),
+        revokedAt: null,
+        expiresAt: null,
       },
     ],
     gatekeeper: (gatekeeperId: unknown) => {
       const gate = gatekeepers.find((row) => row.id === gatekeeperId);
       if (!gate) throw new Error(`no gate ${String(gatekeeperId)}`);
-      const { operationCount: _count, ...row } = gate;
       return {
-        ...row,
-        manifestVersion: 1,
+        ...gate,
         operationDigestCheck: 'declared',
         health: 'ok',
-        operations: operations
-          .filter((operation) => operation.gatekeeperId === gate.id)
-          .map(({ name, mode, status, version }) => ({ name, mode, status, version })),
+        operations: operations.filter((operation) => operation.gatekeeperId === gate.id),
       };
     },
   };

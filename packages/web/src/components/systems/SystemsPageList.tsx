@@ -265,7 +265,14 @@ function SystemRow({
       </span>
       <span className="systems-row-meta" data-testid="gatekeeper-ops-summary">
         {rowMeta(gate, healthInfo.health, directory, t)}
-        {sameName ? ` · ${shortId(gate.gateId)}` : null}
+        {sameName ? (
+          <>
+            {' · '}
+            <span className="mono" data-volatile="">
+              {shortId(gate.gateId)}
+            </span>
+          </>
+        ) : null}
       </span>
       {marks.length > 0 ? <span className="systems-row-marks">{marks}</span> : null}
     </ListRow>
