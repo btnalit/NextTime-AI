@@ -10,8 +10,12 @@ import type { Translate } from './i18n.js';
 import {
   approverPhrase,
   canBeAskedAgain,
+  checkpointWaitText,
+  checkpointsOfOthers,
   checkpointsToDecide,
   expiresInText,
+  goalsWaitingOnOthers,
+  nobodyDecidesText,
   outcomeSentence,
 } from './step-approvals.js';
 
@@ -19,6 +23,23 @@ const zh: Translate = (text) => text;
 const en: Translate = (_text, text) => text;
 
 describe('lib/step-approvals', () => {
+  it('legacy 1234: says whom a checkpoint waits for, and the ways on when nobody is left', () => {
+    const own = stepApproval({ approver: { kind: 'requester' } });
+    expect(checkpointWaitText(own, 'p-ada', zh)).toBe(
+      ['检查点在等请求人', 'Lin', '决定'].join(' '),
+    );
+    expect(checkpointWaitText(own, 'p-ada', en, 'go')).toBe(
+      'Checkpoint “go” waits for its requester, Lin, to decide',
+    );
+    expect(checkpointWaitText(stepApproval(), 'p-lin', zh, 'go')).toBe(
+      '检查点「go」在等你以外、能审批门「cert-gate」动作的人决定',
+    );
+    expect(nobodyDecidesText(own, 'p-ada', zh)).toContain('请求人现在是停用状态');
+    // Only the requester can revise the plan, and only while the goal is paused.
+    expect(nobodyDecidesText(stepApproval(), 'p-ada', zh)).toContain('由请求人先暂停目标');
+    expect(nobodyDecidesText(stepApproval(), 'p-lin', zh)).toContain('或者先暂停目标');
+  });
+
   it('says who decides, from where the reader stands', () => {
     const own = stepApproval({ approver: { kind: 'requester' } });
     expect(approverPhrase(own, 'p-lin', zh)).toBe('你（目标的请求人）');
@@ -109,6 +130,31 @@ describe('lib/step-approvals', () => {
       'cp-first',
       'cp-second',
     ]);
+  });
+
+  it('legacy 1234: waiting on others is what still waits, for someone else, under the plan in force', () => {
+    const held = (id: string, over = {}) => stepApproval({ id, mayDecide: false, ...over });
+    const step = (approval: ReturnType<typeof held>, over: Partial<StepRunWire> = {}) =>
+      stepRun({ id: `sr-${approval.id}`, kind: 'approval', attempts: [], approval, ...over });
+    const goal = goalDetail({
+      steps: [
+        step(held('waits')),
+        step(held('sooner', { expiresAt: new Date(Date.now() + 60_000).toISOString() })),
+        step(held('mine', { mayDecide: true })),
+        step(held('passed', { status: 'approved' })),
+        step(held('replaced'), { supersededInRevision: 2 }),
+      ],
+    });
+    expect(checkpointsOfOthers(goal).map((approval) => approval.id)).toEqual(['sooner', 'waits']);
+
+    const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    const byGoal = goalsWaitingOnOthers([
+      held('late', { goalRunId: 'g-1', expiresAt: inHours(9) }),
+      held('soon', { goalRunId: 'g-1', expiresAt: inHours(1) }),
+      held('own', { goalRunId: 'g-2', mayDecide: true }),
+      held('over', { goalRunId: 'g-3', status: 'expired' }),
+    ]);
+    expect([...byGoal].map(([goalRunId, row]) => [goalRunId, row.id])).toEqual([['g-1', 'soon']]);
   });
 
   it('only a checkpoint of the plan in force that did not pass can be asked again', () => {

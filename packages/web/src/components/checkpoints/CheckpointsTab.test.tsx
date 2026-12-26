@@ -109,6 +109,34 @@ describe('CheckpointsTab (GO19a-2)', () => {
     await waitFor(() => expect(within(list).getByText('已通过')).toBeTruthy());
   });
 
+  it('legacy 1234: what waits for the reader is in order of when it runs out, and the first to run out opens', async () => {
+    const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    const items = [
+      stepApproval({ id: 'late', prompt: '后天到期？', expiresAt: inHours(40) }),
+      stepApproval({ id: 'soon', prompt: '马上到期？', expiresAt: inHours(1) }),
+      stepApproval({ id: 'mid', prompt: '晚点到期？', expiresAt: inHours(8) }),
+    ];
+    const http: CapabilityCaller = {
+      call: vi.fn(async (name: string, params: { stepApprovalId: string }) => {
+        if (name === 'list_step_approvals') return { items };
+        if (name === 'get_step_approval') return stepApprovalCard({ id: params.stepApprovalId });
+        throw new Error(`unscripted ${name}`);
+      }) as unknown as CapabilityCaller['call'],
+    };
+    render(<Tab http={http} pushes={SILENT_PUSH_SOURCE} />);
+    const order = async () =>
+      (await screen.findAllByTestId('checkpoint-row')).map(
+        (row) => row.textContent?.match(/后天|马上到期？|晚点/)?.[0],
+      );
+    expect(await order()).toEqual(['马上到期？', '晚点', '后天']);
+    await screen.findByTestId('checkpoint-card');
+    expect(http.call).toHaveBeenCalledWith('get_step_approval', { stepApprovalId: 'soon' });
+
+    // The other two views are a record: as read, newest first.
+    fireEvent.click(screen.getByTestId('checkpoints-requested'));
+    await waitFor(async () => expect(await order()).toEqual(['后天', '马上到期？', '晚点']));
+  });
+
   it('what was written about one checkpoint is not there on another', async () => {
     const http: CapabilityCaller = {
       call: vi.fn(async (name: string, params: { stepApprovalId: string }) => {

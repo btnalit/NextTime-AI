@@ -1,50 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   actionCardFromPendingContent,
-  actionCardFromPush,
   actionCardFromRow,
-  enrichActionCard,
   humanizeActionKind,
   isPendingCardMessage,
 } from './action-card.js';
 import type { ChatMessage } from './ws-client.js';
 
-/** action-card.test.ts: the three normalization paths (`lib/action-card.ts`'s own module doc
+/** action-card.test.ts: the two normalization paths (`lib/action-card.ts`'s own module doc
  *  comment) converge on one `ActionCardData` shape. */
 
 describe('humanizeActionKind', () => {
   it('replaces dot/underscore/dash segments with spaces (the kernel label convention)', () => {
     expect(humanizeActionKind('docker.container_restart')).toBe('docker container restart');
-  });
-});
-
-describe('actionCardFromPush', () => {
-  it('uses the push verbatim for title/description/actionKind/simulated', () => {
-    const card = actionCardFromPush(
-      {
-        actionRequestId: 'ar-1',
-        gatekeeperId: 'gk-1',
-        title: 'Restart container',
-        description: 'Restarts web-1',
-        actionKind: { tag: 'docker.container_restart', label: 'docker container restart' },
-        awaitDecision: true,
-        simulated: { wouldRestart: 'web-1' },
-      },
-      { resourceScope: 'web-1', isHolder: true },
-    );
-
-    expect(card).toMatchObject({
-      actionRequestId: 'ar-1',
-      title: 'Restart container',
-      description: 'Restarts web-1',
-      actionKindTag: 'docker.container_restart',
-      actionKindLabel: 'docker container restart',
-      resourceScope: 'web-1',
-      awaitDecision: true,
-      simulated: { wouldRestart: 'web-1' },
-      status: 'pending_approval',
-      isHolder: true,
-    });
   });
 });
 
@@ -145,36 +113,6 @@ describe('actionCardFromRow', () => {
     });
     expect(card.description).toBe('docker container restart');
     expect(card.params).toEqual({});
-  });
-});
-
-describe('enrichActionCard', () => {
-  it('overlays push title/description/actionKind/simulated onto a base card, keeping the rest', () => {
-    const base = actionCardFromRow({
-      id: 'ar-1',
-      status: 'pending_approval',
-      gatekeeperId: 'gk-1',
-      actionKindTag: 'docker.container_restart',
-      resourceScope: 'web-1',
-      blastRadius: 'medium',
-      awaitDecision: true,
-      params: {},
-    });
-    const enriched = enrichActionCard(base, {
-      actionRequestId: 'ar-1',
-      gatekeeperId: 'gk-1',
-      title: 'Restart container web-1',
-      description: 'Would restart the web-1 container.',
-      actionKind: { tag: 'docker.container_restart', label: 'docker container restart' },
-      awaitDecision: true,
-      simulated: { dryRun: true },
-    });
-
-    expect(enriched.title).toBe('Restart container web-1');
-    expect(enriched.description).toBe('Would restart the web-1 container.');
-    expect(enriched.simulated).toEqual({ dryRun: true });
-    expect(enriched.resourceScope).toBe('web-1');
-    expect(enriched.blastRadius).toBe('medium');
   });
 });
 
