@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { GoalDetailWire, WorkerPlanStep } from '@nexttime/shared';
+import type { ApprovalPlanStep, GoalDetailWire, WorkerPlanStep } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -1779,6 +1779,206 @@ describe('S11 GO18b: an independent review, edited in the plan editor', () => {
         .getAllByTestId('goal-plan-check')
         .map((element) => element.getAttribute('data-check-key')),
     ).toEqual(['certs', 'review', 'review-2', 'review-3', 'review-4']);
+  });
+});
+
+describe('checkpoints in the plan editor (GO19a-2)', () => {
+  const GO: ApprovalPlanStep = {
+    key: 'go',
+    kind: 'approval',
+    prompt: '新证书对吗？',
+    approver: { kind: 'requester' },
+    dependsOn: ['fetch'],
+  };
+  const revised = () => ({
+    goalRunId: 'goal-1',
+    status: 'paused',
+    changed: true,
+    revision: 2,
+    planRevisionId: 'rev-2',
+    supersededStepRunIds: [],
+    createdStepRunIds: [],
+    withdrawnActionRequestIds: [],
+    releasedActionRequestIds: [],
+    hints: [],
+  });
+  const sentPlan = (http: ReturnType<typeof scriptedHttp>) =>
+    (http.calls.find((call) => call.name === 'revise_goal')?.params as
+      | { plan: GoalDetailWire['planRevision']['plan']; budget?: unknown }
+      | undefined) ?? null;
+  /** `fetch` done, `go` where `status` says, `apply` waiting for it. */
+  const withCheckpoint = (status: 'waiting' | 'failed' | 'succeeded') => {
+    const base = paused();
+    const [fetch, apply] = base.planRevision.plan.steps as [WorkerPlanStep, WorkerPlanStep];
+    return paused({
+      planRevision: {
+        ...base.planRevision,
+        plan: { steps: [fetch, GO, { ...apply, dependsOn: ['go'] }] },
+      },
+      steps: [
+        stepRun({ status: 'succeeded' }),
+        stepRun({
+          id: 'sr-go',
+          stepKey: 'go',
+          kind: 'approval',
+          status,
+          attemptCount: 1,
+          attempts: [],
+        }),
+        stepRun({
+          id: 'sr-apply',
+          stepKey: 'apply',
+          status: 'pending',
+          attemptCount: 0,
+          attempts: [],
+        }),
+      ],
+    });
+  };
+
+  it('adds one before a step: the question typed, who decides and the wait picked, the goal given the time', async () => {
+    const http = scriptedHttp(
+      handlers(paused(), workspace('p-alice', 'member'), { revise_goal: revised }),
+    );
+    renderPage(http);
+    await openEditor();
+    fireEvent.click(screen.getByTestId('goal-plan-add-checkpoint'));
+    const added = step('checkpoint');
+    const prompt = within(added).getByTestId('goal-plan-checkpoint-prompt') as HTMLTextAreaElement;
+    // What it asks is the first thing to write.
+    await waitFor(() => expect(document.activeElement).toBe(prompt));
+    expect(errorOf('goal-plan-checkpoint-prompt')).toBe('写上要问什么。');
+    expect((screen.getByTestId('goal-plan-submit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(prompt, { target: { value: '新证书对吗？\n看指纹。' } });
+    expect(added.textContent).toContain('你在目标页上回答');
+
+    fireEvent.click(within(added).getByTestId('goal-plan-checkpoint-by-gate'));
+    expect(added.textContent).toContain(
+      '决定的人不一定看得到前面步骤的结果，要对方判断的内容请写进问题里',
+    );
+    expect(errorOf('goal-plan-checkpoint-gate')).toBe('选一道门。');
+    const gate = within(added).getByTestId('goal-plan-checkpoint-gate') as HTMLSelectElement;
+    await waitFor(() => expect([...gate.options].map((o) => o.value)).toContain(GATE_ID));
+    fireEvent.change(gate, { target: { value: GATE_ID } });
+    fireEvent.click(within(added).getByTestId('goal-plan-checkpoint-requester-too'));
+    fireEvent.change(within(added).getByTestId('goal-plan-checkpoint-wait'), {
+      target: { value: String(4 * 3600) },
+    });
+
+    // After fetch, before apply.
+    const comesAfter = (key: string, other: string) =>
+      fireEvent.click(
+        within(within(step(key)).getByTestId('goal-plan-step-depends')).getByLabelText(other),
+      );
+    expect(within(added).getByTestId('goal-plan-checkpoint-holds-nothing')).toBeTruthy();
+    comesAfter('checkpoint', 'fetch');
+    comesAfter('apply', 'checkpoint');
+    expect(within(added).queryByTestId('goal-plan-checkpoint-holds-nothing')).toBeNull();
+    // It leaves no file for the step after it to read.
+    expect(
+      within(step('apply'))
+        .queryAllByTestId('goal-plan-step-files-from-option')
+        .map((option) => option.getAttribute('data-source-step')),
+    ).not.toContain('checkpoint');
+
+    // Four hours of waiting against the goal's two: raised in one press, by as much.
+    const minutes = screen.getByTestId('goal-plan-budget-maxWallClockSeconds') as HTMLInputElement;
+    expect(minutes.value).toBe('120');
+    expect(screen.getByTestId('goal-plan-checkpoint-wait-over').textContent).toContain(
+      '最多可能等 4 小时，比用时上限长',
+    );
+    fireEvent.click(screen.getByTestId('goal-plan-raise-wall-clock'));
+    expect(minutes.value).toBe('360');
+    expect(screen.queryByTestId('goal-plan-checkpoint-wait-over')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('goal-plan-submit'));
+    const confirm = await screen.findByTestId('goal-plan-confirm');
+    expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
+      '检查点 checkpoint 会问「新证书对吗？ 看指纹。」，由能审批门「cert-gate」动作的人（你也可以）决定，最多等 4 小时',
+    );
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await waitFor(() => expect(sentPlan(http)).not.toBeNull());
+    expect(sentPlan(http)?.plan.steps).toEqual([
+      expect.objectContaining({ key: 'fetch' }),
+      expect.objectContaining({
+        key: 'apply',
+        dependsOn: expect.arrayContaining(['fetch', 'checkpoint']),
+      }),
+      {
+        key: 'checkpoint',
+        kind: 'approval',
+        prompt: '新证书对吗？\n看指纹。',
+        approver: { kind: 'gate', gatekeeperId: GATE_ID, requesterMayDecide: true },
+        timeoutSeconds: 4 * 3600,
+        dependsOn: ['fetch'],
+      },
+    ]);
+    expect(sentPlan(http)?.budget).toMatchObject({ maxWallClockSeconds: 6 * 3600 });
+  });
+
+  it('one that waits: changing it withdraws the question, and there is no work to let finish', async () => {
+    const http = scriptedHttp(
+      handlers(withCheckpoint('waiting'), workspace('p-alice', 'member'), { revise_goal: revised }),
+    );
+    renderPage(http);
+    await openEditor();
+    const go = step('go');
+    expect(within(go).getByTestId('goal-step-kind').textContent).toBe('检查点');
+    expect(within(go).getByTestId('goal-plan-checkpoint-asked').textContent).toContain(
+      '现在的问题会撤回',
+    );
+    expect(within(go).queryByTestId('goal-plan-step-worker')).toBeNull();
+    fireEvent.change(within(go).getByTestId('goal-plan-checkpoint-prompt'), {
+      target: { value: '能换吗？' },
+    });
+    expect(screen.queryByTestId('goal-plan-removal')).toBeNull();
+    fireEvent.click(screen.getByTestId('goal-plan-submit'));
+    const confirm = await screen.findByTestId('goal-plan-confirm');
+    const impact = within(confirm).getByTestId('confirm-impact').textContent;
+    expect(impact).toContain(
+      '改动 go：改问「能换吗？」（原来问「新证书对吗？」）；在等的决定会撤回，再按新的问',
+    );
+    expect(impact).not.toContain('重新开始');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await waitFor(() => expect(sentPlan(http)).not.toBeNull());
+    expect(sentPlan(http)?.plan.steps[1]).toEqual({ ...GO, prompt: '能换吗？' });
+  });
+
+  it('one that did not pass may be asked otherwise; one that has its answer may only go', async () => {
+    renderPage(scriptedHttp(handlers(withCheckpoint('failed'), workspace('p-alice', 'member'))));
+    await openEditor();
+    expect(within(step('go')).getByTestId('goal-plan-checkpoint-asked').textContent).toContain(
+      '不改，就要在目标页点「再问一次」',
+    );
+    expect(within(step('go')).getByTestId('goal-plan-checkpoint-prompt')).toBeTruthy();
+    cleanup();
+
+    renderPage(scriptedHttp(handlers(withCheckpoint('succeeded'), workspace('p-alice', 'member'))));
+    await openEditor();
+    expect(step('go').textContent).toContain('这个检查点已经有了结果，不能再改');
+    expect(within(step('go')).queryByTestId('goal-plan-checkpoint-prompt')).toBeNull();
+    expect(within(step('go')).getByTestId('goal-plan-step-remove')).toBeTruthy();
+  });
+
+  it('a question the kernel refuses says so on the question', async () => {
+    const http = scriptedHttp(
+      handlers(withCheckpoint('failed'), workspace('p-alice', 'member'), {
+        revise_goal: () => {
+          throw new HttpError('capability_error', 'invalid plan', 'invalid_params', {
+            problems: ['step "go": the prompt looks like it carries a credential (1 suspected)'],
+          });
+        },
+      }),
+    );
+    renderPage(http);
+    await openEditor();
+    fireEvent.change(within(step('go')).getByTestId('goal-plan-checkpoint-prompt'), {
+      target: { value: '能换吗？' },
+    });
+    await send();
+    await waitFor(() =>
+      expect(errorOf('goal-plan-checkpoint-prompt')).toContain('carries a credential'),
+    );
   });
 });
 

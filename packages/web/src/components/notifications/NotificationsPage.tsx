@@ -224,8 +224,8 @@ export function NotificationsPage({ http, pushes }: NotificationsPageProps) {
             filtered
               ? undefined
               : t(
-                  '你的任务失败、目标结束或暂停、动作请求有了结果、定时任务被跳过或暂停时，会出现在这里。',
-                  'When your task fails, your goal ends or pauses, your action request is decided, or your scheduled task is skipped or paused, it shows up here.',
+                  '你的任务失败、目标结束或暂停、检查点等你决定或有了结果、动作请求有了结果、定时任务被跳过或暂停时，会出现在这里。',
+                  'When your task fails, your goal ends or pauses, a checkpoint waits for you or is decided, your action request is decided, or your scheduled task is skipped or paused, it shows up here.',
                 )
           }
           testId="notifications-page-empty"

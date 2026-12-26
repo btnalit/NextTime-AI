@@ -146,12 +146,10 @@ import { type DraftViewer, classifySkillRefs, getWorkerDefinition } from '../wor
  * what an entry that names no kind is. An `approval` step (GO19a) is a checkpoint: `prompt` is asked
  * of `approver` — the requester, or whoever may approve actions on a gate, which must be there — and
  * the steps that depend on it start once they approve (`step-approvals.ts`). It hands nothing on, so
- * no binding, `filesFrom`, review or deliverable names one. So far only a plan already stored holds
- * one: `propose_goal` and `revise_goal` take Worker steps alone, and a revision may keep the ones its
- * goal has ({@link newApprovalStepProblems}). The schema also knows `operation` steps, so a goal a
- * later version made still reads here — masked as every plan is ({@link planAsRead}) — but this
- * version does not run them: `parsePlan` refuses a plan that holds one ({@link kindNotRun}), and a
- * running goal that reaches one pauses for a person (`advance.ts`).
+ * no binding, `filesFrom`, review or deliverable names one. The schema also knows `operation` steps,
+ * so a goal a later version made still reads here — masked as every plan is ({@link planAsRead}) —
+ * but this version does not run them: `parsePlan` refuses a plan that holds one
+ * ({@link kindNotRun}), and a running goal that reaches one pauses for a person (`advance.ts`).
  *
  * The plan's `acceptance` (S11 GO4a, plan §4.6, I-G5) — what has to hold before the goal is
  * achieved, checked once every step is done (`advance.ts` phase V, `acceptance-check.ts`); each
@@ -290,10 +288,10 @@ function withoutDefaultIntent(check: AcceptanceCheck): AcceptanceCheck {
 /** {@link planShape}, then the plan's size, step kinds, step graph and declarations — no database.
  *  Throws {@link GoalPlanValidationError} naming every problem found, each where it is.
  *
- *  Every plan a revision stores is what this returns, so no stored Worker step says its `kind`
- *  (GO19, design §12): `revise_goal` takes none, and the version before GO19 could not read it. The
- *  goal planner's report is the one submitted plan whose schema lets a Worker step say it, or a
- *  check its `intent` (RS2). */
+ *  Every plan a revision stores is what this returns, so no stored Worker step says its `kind`,
+ *  though it may be submitted with one (GO19, design §12): the version before GO19 could not read
+ *  it. The goal planner's report is the one submitted plan whose schema lets a check say its
+ *  `intent` (RS2). */
 export function parsePlan(plan: unknown): RunnablePlan {
   const shaped = planShape(plan);
   const problems: string[] = [];
@@ -1125,19 +1123,6 @@ function newHoldProblems(reviewed: readonly AcceptanceCheck[], stored: GoalPlan)
   );
 }
 
-/** GO19a: the approval steps of a revision that are not in `stored` as they are. Nothing shows a
- *  person the question of one yet, so a revision may keep the ones its goal has, or take them out,
- *  and not add or change one. `propose_goal` and `revise_goal` take none at all; the goal planner's
- *  report is the writer this is for. */
-function newApprovalStepProblems(reviewed: readonly PlanStep[], stored: GoalPlan): string[] {
-  const before = new Map(stored.steps.map((step) => [step.key, step]));
-  return reviewed.flatMap((step) =>
-    step.kind === 'approval' && !isDeepStrictEqual(step, before.get(step.key))
-      ? [`step "${step.key}": this version does not take a new or changed approval step`]
-      : [],
-  );
-}
-
 /** A step sent against the stored step of its key: each of its calls on its own. A step that is not
  *  a Worker's (GO19), on either side, is one call. */
 function reviewStep(
@@ -1241,8 +1226,7 @@ function reviewStep(
  *
  * A3: the plan's `deliverable` is one call too.
  *
- * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}); GO19a: an approval step that
- * is not one it had ({@link newApprovalStepProblems}).
+ * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}).
  */
 export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPlan {
   const read = planAsRead(stored);
@@ -1252,13 +1236,7 @@ export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPl
     submitted.acceptance === undefined
       ? undefined
       : reviewChecks(submitted.acceptance, byKey(stored.acceptance, read.acceptance));
-  const problems = [
-    ...newApprovalStepProblems(
-      steps.map((step) => step.value),
-      stored,
-    ),
-    ...newHoldProblems(acceptance?.value ?? [], stored),
-  ];
+  const problems = newHoldProblems(acceptance?.value ?? [], stored);
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
   const deliverable =
     submitted.deliverable === undefined
@@ -1335,10 +1313,12 @@ export async function validatePlan(
   const reviewerFamily = await findGoalReviewerFamily(client, workspaceId);
   for (const step of parsed.steps) {
     if (step.kind === 'approval') {
+      // Who may decide depends on the gate, never on how it is reached: any gate the console lists
+      // may be named.
       const { approver } = step;
       if (
         approver.kind === 'gate' &&
-        !(await getGatekeeper(client, workspaceId, approver.gatekeeperId))
+        (await existingGatekeeperIds(client, workspaceId, [approver.gatekeeperId])).size === 0
       ) {
         problems.push(
           `step "${step.key}": approver: Gatekeeper ${approver.gatekeeperId} is not enabled in this workspace`,

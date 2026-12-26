@@ -21,8 +21,8 @@ import { MAX_DECLARED_TOKEN_BUDGET } from './worker-definition.js';
  * pages, GO6). What each field means and the checks a plan passes beyond its shape (dependencies
  * acyclic, every reference published, predicates linted, no credentials) are the kernel's
  * `application/goal/plan.ts` — its module comment is the reference. A step is one of three kinds
- * (GO19, `GOAL_STEP_KIND_VALUES`): so far `worker` and `approval` steps are run, and only `worker`
- * steps are taken in a new plan. Unknown fields are refused rather than ignored: a field the platform
+ * (GO19, `GOAL_STEP_KIND_VALUES`): `worker` and `approval` steps are written and run, an `operation`
+ * step is refused in a new plan so far. Unknown fields are refused rather than ignored: a field the platform
  * does not act on must not look like it is in force.
  */
 
@@ -389,6 +389,32 @@ export function isWorkerPlanStep(step: PlanStep): step is WorkerPlanStep {
   return planStepKind(step) === 'worker';
 }
 
+/** GO19a: the most time the checkpoints under `toAsk` can take when each waits as long as it may, in
+ *  seconds: those one after another on one line of dependencies are added up, those side by side are
+ *  not. Waiting counts against the goal's wall clock (I-G6). A cycle — a plan still being written may
+ *  hold one — counts once. */
+export function longestApprovalWait(
+  steps: readonly PlanStep[],
+  toAsk: ReadonlySet<string>,
+): number {
+  const byKey = new Map(steps.map((step) => [step.key, step]));
+  const known = new Map<string, number>();
+  const until = (key: string): number => {
+    const found = known.get(key);
+    if (found !== undefined) return found;
+    known.set(key, 0);
+    const step = byKey.get(key);
+    const own =
+      step?.kind === 'approval' && toAsk.has(key)
+        ? (step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS)
+        : 0;
+    const seconds = Math.max(0, ...(step?.dependsOn ?? []).map(until)) + own;
+    known.set(key, seconds);
+    return seconds;
+  };
+  return Math.max(0, ...steps.map((step) => until(step.key)));
+}
+
 /** The acceptance checks `step` declares; an approval step declares none (GO19). */
 export function stepAcceptance(step: PlanStep): readonly StepAcceptanceCheck[] {
   return step.kind === 'approval' ? [] : (step.acceptance ?? []);
@@ -493,17 +519,24 @@ const ProposedAcceptanceCheckSchema = z.discriminatedUnion('kind', [
   ReviewCheckSchema,
 ]);
 
+/** GO19a: a step of a plan as it is submitted — a Worker's or a checkpoint; `operation` steps are
+ *  not taken yet. A Worker step may say its kind, and is stored without it (the kernel's
+ *  `parsePlan`). */
+export const ProposedPlanStepSchema = z.discriminatedUnion('kind', [
+  WorkerPlanStepSchema,
+  ApprovalPlanStepSchema,
+]);
+
+export type ProposedPlanStep = z.infer<typeof ProposedPlanStepSchema>;
+
 /**
- * GO19: the plan `propose_goal` and `revise_goal` take — `worker` steps only so far, and with no
- * `kind` to say; nor (RS2) a check's `intent`.
- * {@link GoalPlanSchema} is what a stored plan is read with: it knows them, so a goal a later version
- * made still reads here, while nothing written here holds what an earlier version could not read.
+ * GO19: the plan `propose_goal` and `revise_goal` take — {@link ProposedPlanStepSchema} steps, and
+ * (RS2) checks with no `intent`.
+ * {@link GoalPlanSchema} is what a stored plan is read with: it knows the rest, so a goal a later
+ * version made still reads here.
  */
 export const ProposedGoalPlanSchema = GoalPlanSchema.extend({
-  steps: z
-    .array(WorkerPlanStepSchema.omit({ kind: true }))
-    .min(1)
-    .max(MAX_PLAN_STEPS),
+  steps: z.array(ProposedPlanStepSchema).min(1).max(MAX_PLAN_STEPS),
   acceptance: z.array(ProposedAcceptanceCheckSchema).max(MAX_PLAN_ACCEPTANCE_CHECKS).optional(),
 });
 

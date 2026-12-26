@@ -71,6 +71,54 @@ const reads = (http: { calls: { name: string }[] }) =>
   http.calls.filter((call) => call.name === 'get_goal').length;
 
 describe('goal operations on the goal page (S11 GO6)', () => {
+  it('GO19a-2: the confirm says what each checkpoint asks, who decides it and how long it waits', async () => {
+    const base = goalDetail();
+    const http = scriptedHttp(
+      handlers(
+        goalDetail({
+          status: 'proposed',
+          currentRevision: null,
+          confirmedAt: null,
+          planRevision: {
+            ...base.planRevision,
+            plan: {
+              steps: [
+                ...base.planRevision.plan.steps,
+                {
+                  key: 'look',
+                  kind: 'approval',
+                  prompt: '对吗？',
+                  approver: { kind: 'requester' },
+                },
+                {
+                  key: 'go',
+                  kind: 'approval',
+                  prompt: '三台都换吗？\n包括 web-3。',
+                  approver: { kind: 'gate', gatekeeperId: GATE_ID },
+                  timeoutSeconds: 3600,
+                },
+              ],
+            },
+          },
+        }),
+        workspace('p-alice', 'member'),
+      ),
+    );
+    renderPage(http);
+    fireEvent.click(await screen.findByTestId('goal-op-confirm'));
+    const confirm = await screen.findByTestId('goal-op-confirm-confirm');
+    const lines = [...within(confirm).getByTestId('confirm-impact').querySelectorAll('li')].map(
+      (line) => line.textContent,
+    );
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        '检查点 look 会问「对吗？」，由你决定，最多等 24 小时',
+        '检查点 go 会问「三台都换吗？ 包括 web-3。」，由你以外、能审批门「cert-gate」动作的人决定，最多等 1 小时',
+        '检查点没有人同意，后面的步骤就不开始，目标暂停；它不批准任何动作',
+      ]),
+    );
+  });
+
   it('the requester confirms a proposal on the revision they read, and the page reads it again', async () => {
     const field = 'report';
     const http = scriptedHttp(

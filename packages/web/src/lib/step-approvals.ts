@@ -1,3 +1,4 @@
+import { type ApprovalPlanStep, DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS } from '@nexttime/shared';
 import type {
   GoalDetailWire,
   PreviousStepApprovalWire,
@@ -7,6 +8,7 @@ import type {
   StepRunWire,
 } from '@nexttime/shared';
 import { excerpt, formatDateTime, formatRelative, shortId } from './format.js';
+import { durationText } from './goals.js';
 import type { Translate } from './i18n.js';
 
 /**
@@ -38,16 +40,66 @@ export function approverPhrase(
       ? t('你（目标的请求人）', 'you, the goal’s requester')
       : t(`请求人 ${personName(requester)}`, `its requester, ${personName(requester)}`);
   }
-  const gate = approver.gatekeeperName ?? shortId(approver.gatekeeperId);
-  return approver.requesterMayDecide
+  return gateApproverPhrase(
+    approver.gatekeeperName ?? shortId(approver.gatekeeperId),
+    approver.requesterMayDecide,
+    t,
+  );
+}
+
+function gateApproverPhrase(
+  gate: string,
+  requesterMayDecide: boolean,
+  t: Translate,
+  [zh, en]: readonly [string, string] = ['请求人', 'the requester'],
+): string {
+  return requesterMayDecide
     ? t(
-        `能审批门「${gate}」动作的人（请求人也可以）`,
-        `anyone who may approve actions on gate “${gate}”, the requester included`,
+        `能审批门「${gate}」动作的人（${zh}也可以）`,
+        `anyone who may approve actions on gate “${gate}”, ${en} included`,
       )
     : t(
-        `请求人以外、能审批门「${gate}」动作的人`,
-        `anyone but the requester who may approve actions on gate “${gate}”`,
+        `${zh}以外、能审批门「${gate}」动作的人`,
+        `anyone but ${en} who may approve actions on gate “${gate}”`,
       );
+}
+
+/** Who decides a checkpoint, as the plan has it — `toRequester`: said to the goal's requester. */
+export function planApproverPhrase(
+  approver: ApprovalPlanStep['approver'],
+  gateNames: ReadonlyMap<string, string>,
+  t: Translate,
+  toRequester = false,
+): string {
+  const requester = toRequester ? (['你', 'you'] as const) : (['请求人', 'the requester'] as const);
+  if (approver.kind === 'requester') return t(requester[0], requester[1]);
+  return gateApproverPhrase(
+    gateNames.get(approver.gatekeeperId) ?? shortId(approver.gatekeeperId),
+    approver.requesterMayDecide === true,
+    t,
+    requester,
+  );
+}
+
+/** How long a checkpoint waits at most. */
+export function planWaitText(step: Pick<ApprovalPlanStep, 'timeoutSeconds'>, t: Translate): string {
+  return durationText(step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS, t);
+}
+
+/** A checkpoint of a plan its requester is about to confirm or to send, on one line: what it asks,
+ *  who decides and how long it waits. */
+export function planCheckpointSentence(
+  step: ApprovalPlanStep,
+  gateNames: ReadonlyMap<string, string>,
+  t: Translate,
+): string {
+  const who = planApproverPhrase(step.approver, gateNames, t, true);
+  const wait = planWaitText(step, t);
+  const prompt = promptLine(step.prompt) ?? '';
+  return t(
+    `检查点 ${step.key} 会问「${prompt}」，由${who}决定，最多等 ${wait}`,
+    `Checkpoint ${step.key} asks “${prompt}”, decided by ${who}, within ${wait}`,
+  );
 }
 
 const PROMPT_AUTHOR: Readonly<Record<StepApprovalPromptAuthor, readonly [string, string]>> = {

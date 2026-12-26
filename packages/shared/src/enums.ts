@@ -947,9 +947,9 @@ export const StepRunStatusSchema = asEnum(STEP_RUN_STATUS_VALUES);
  *   - `approval`: a checkpoint a person passes before the steps after it may start. It approves no
  *     action.
  * A Procedure's `verify` step is no goal step: it becomes an acceptance check. The advancer runs
- * `worker` steps only so far, and a plan with another kind is refused when it is written
- * (`ProposedGoalPlanSchema`, the kernel's `parsePlan`); the others are here so that what a later
- * version stores can be read (§12 of the design: this version is the one to roll back to).
+ * `worker` and `approval` steps so far, and a plan with an `operation` step is refused when it is
+ * written (`ProposedGoalPlanSchema`, the kernel's `parsePlan`); that kind is here so that what a
+ * later version stores can be read (§12 of the design).
  */
 export const GOAL_STEP_KIND_VALUES = ['worker', 'operation', 'approval'] as const;
 export type GoalStepKind = (typeof GOAL_STEP_KIND_VALUES)[number];

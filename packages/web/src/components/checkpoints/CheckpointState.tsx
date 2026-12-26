@@ -4,15 +4,18 @@ import type {
   ResumeGoalResultWire,
   StepRunWire,
 } from '@nexttime/shared';
-import { DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS } from '@nexttime/shared';
 import { useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { type GoalViewer, goalOperations } from '../../lib/goal-actions.js';
 import { plannerWorkDropped } from '../../lib/goal-planner.js';
-import { durationText } from '../../lib/goals.js';
 import { useT } from '../../lib/i18n.js';
-import { approverPhrase, canBeAskedAgain, expiryText } from '../../lib/step-approvals.js';
+import {
+  approverPhrase,
+  canBeAskedAgain,
+  expiryText,
+  planWaitText,
+} from '../../lib/step-approvals.js';
 import {
   type GoalOperationOutcome,
   goalOperationErrors,
@@ -110,11 +113,11 @@ function AskAgain({
   const can = useRoleCan(http);
   const operationDone = useOperationDone(onDone, goal);
   const [open, setOpen] = useState(false);
-  const { resume } = goalOperations(goal, viewer, t);
+  const { resume, revise } = goalOperations(goal, viewer, t);
   const { approval } = run;
   // What stops 「继续」 stops this too, and its reason stands beside that button.
   if (!approval || !resume || resume.disabledReason !== null) return null;
-  const wait = durationText(planStep?.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS, t);
+  const wait = planWaitText(planStep ?? {}, t);
   const who = approverPhrase(approval, viewer.principalId, t);
   return can('resume_goal') !== false ? (
     <div className="row-wrap">
@@ -140,10 +143,14 @@ function AskAgain({
         )}
         impact={[
           t(`由${who}决定，最多等 ${wait}`, `To be decided by ${who}, within ${wait}`),
-          t(
-            '要换个问法、换人决定，或者跳过它，用「修订计划…」',
-            'To ask otherwise, ask someone else or go round it, use “Revise plan…”',
-          ),
+          ...(revise
+            ? [
+                t(
+                  '要换个问法、换人决定，或者跳过它，用「修订计划…」',
+                  'To ask otherwise, ask someone else or go round it, use “Revise plan…”',
+                ),
+              ]
+            : []),
           ...plannerWorkDropped(goal, t),
         ]}
         confirmLabel={t('再问一次', 'Ask again')}

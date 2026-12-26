@@ -72,7 +72,8 @@ export function ReviewCheckEditor({
     `check:${check.uid}:${field}` as const;
   const patch = (next: Partial<ReviewDraft>) => onChange({ ...review, ...next });
 
-  const kept = steps.filter((step) => !step.removed && step.key !== '');
+  // A checkpoint leaves nothing to review.
+  const kept = steps.filter((step) => !step.removed && step.key !== '' && step.checkpoint === null);
   const subjectOptions = kept.map((step) => ({
     id: step.key,
     label: <span className="mono">{step.key}</span>,

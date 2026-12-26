@@ -1,19 +1,14 @@
 import {
   type ApprovalPlanStep,
-  DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS,
   type GoalStepKind,
   type OperationPlanStep,
   type PlanStep,
   visibleLines,
 } from '@nexttime/shared';
 import { prettyJsonVisible, redactSensitive, shortId } from '../../lib/format.js';
-import {
-  bindingSentence,
-  durationText,
-  reconcileCheckSentence,
-  stepKindLabel,
-} from '../../lib/goals.js';
+import { bindingSentence, reconcileCheckSentence, stepKindLabel } from '../../lib/goals.js';
 import type { Translate } from '../../lib/i18n.js';
+import { planApproverPhrase, planWaitText } from '../../lib/step-approvals.js';
 import { RedactedNote } from '../kit/redacted-note.js';
 
 /** What a step is, where a `worker` step shows its Worker (GO19). */
@@ -104,35 +99,17 @@ function ApprovalFields({
   readonly gateNames: ReadonlyMap<string, string>;
   readonly t: Translate;
 }) {
-  const wait = durationText(step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS, t);
+  const who = planApproverPhrase(step.approver, gateNames, t);
+  const wait = planWaitText(step, t);
   return (
     <div className="stack-s" data-testid="goal-step-approval">
       <span className="pre-wrap">{visibleLines(step.prompt)}</span>
       <span className="text-small text-3">
-        {approverText(step.approver, gateNames, t)}
         {t(
-          `最多等 ${wait}。这是计划里的检查点，不批准任何动作。`,
-          ` Waits up to ${wait}. A checkpoint of the plan: it approves no action.`,
+          `由${who}决定，最多等 ${wait}。这是计划里的检查点，不批准任何动作。`,
+          `Decided by ${who}, within ${wait}. A checkpoint of the plan: it approves no action.`,
         )}
       </span>
     </div>
   );
-}
-
-function approverText(
-  approver: ApprovalPlanStep['approver'],
-  gateNames: ReadonlyMap<string, string>,
-  t: Translate,
-): string {
-  if (approver.kind === 'requester') return t('由请求人决定，', 'The requester decides.');
-  const gate = gateNames.get(approver.gatekeeperId) ?? shortId(approver.gatekeeperId);
-  return approver.requesterMayDecide === true
-    ? t(
-        `由能审批门「${gate}」动作的人决定（请求人自己也可以），`,
-        `Someone who may approve actions on gate “${gate}” decides, the requester included.`,
-      )
-    : t(
-        `由请求人以外、能审批门「${gate}」动作的人决定，`,
-        `Someone other than the requester who may approve actions on gate “${gate}” decides.`,
-      );
 }

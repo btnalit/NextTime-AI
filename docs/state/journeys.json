@@ -57,6 +57,7 @@
           "covered": [
             { "file": "packages/web/e2e/journeys/11-goal-hold.spec.ts" },
             { "file": "packages/web/e2e/journeys/25-refute-goal.spec.ts" },
+            { "file": "packages/web/e2e/journeys/26-goal-checkpoint.spec.ts" },
             { "file": "packages/web/e2e/goal-detail.spec.ts" }
           ]
         },

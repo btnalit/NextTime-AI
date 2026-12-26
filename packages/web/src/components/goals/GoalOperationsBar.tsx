@@ -45,7 +45,7 @@ import {
 } from '../../lib/goals.js';
 import { HttpError } from '../../lib/http-client.js';
 import { type Translate, useT } from '../../lib/i18n.js';
-import { canBeAskedAgain } from '../../lib/step-approvals.js';
+import { canBeAskedAgain, planCheckpointSentence } from '../../lib/step-approvals.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { Field } from '../kit/field.js';
@@ -206,6 +206,9 @@ export function GoalOperationsBar({
 
   if (ops.confirm && can('confirm_goal') !== false) {
     const budget = goalBudgetRows(goal, t);
+    const checkpoints = goal.planRevision.plan.steps.flatMap((step) =>
+      step.kind === 'approval' ? [step] : [],
+    );
     // Legacy 454: a plan made from a Procedure — what it was started with, and which acceptance
     // check will come back to the requester and why.
     const source = goalPlanSource(goal.revisions);
@@ -255,6 +258,16 @@ export function GoalOperationsBar({
                   t(
                     `最后交给你读的：${deliverableName(goal.planRevision.plan.deliverable, t)}`,
                     `What you get to read: ${deliverableName(goal.planRevision.plan.deliverable, t)}`,
+                  ),
+                ]
+              : []),
+            // GO19a-2: where the goal stops for a person, each with who and for how long.
+            ...checkpoints.map((step) => planCheckpointSentence(step, gateNames, t)),
+            ...(checkpoints.length > 0
+              ? [
+                  t(
+                    '检查点没有人同意，后面的步骤就不开始，目标暂停；它不批准任何动作',
+                    'Without a yes at a checkpoint, the steps after it do not start and the goal pauses; it approves no action',
                   ),
                 ]
               : []),

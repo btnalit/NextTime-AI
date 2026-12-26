@@ -1,5 +1,7 @@
 import {
+  type ApprovalPlanStep,
   DEFAULT_MAX_ATTEMPTS,
+  DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS,
   type GoalPlan,
   type GoalStepKind,
   type PlanStep,
@@ -21,6 +23,7 @@ import {
   stepKindLabel,
 } from './goals.js';
 import type { Translate } from './i18n.js';
+import { planApproverPhrase, planWaitText, promptLine } from './step-approvals.js';
 
 /**
  * lib/plan-step-diff (S11 GO15a; `s11-w2/go15-default-plan.md` F5): what a revision changed in each
@@ -93,6 +96,18 @@ export type StepFieldChange =
       }[];
     }
   | { readonly kind: 'reconcile' }
+  /** GO19a-2: a checkpoint's question, who decides it, how long it waits. */
+  | { readonly kind: 'checkpointPrompt'; readonly before: string; readonly after: string }
+  | {
+      readonly kind: 'checkpointApprover';
+      readonly before: ApprovalPlanStep['approver'];
+      readonly after: ApprovalPlanStep['approver'];
+    }
+  | {
+      readonly kind: 'checkpointWait';
+      readonly before: number | undefined;
+      readonly after: number | undefined;
+    }
   /** GO19: a step that is not a Worker's on both sides — what it is, and whether that changed. */
   | { readonly kind: 'definition'; readonly before: GoalStepKind; readonly after: GoalStepKind }
   /** The entry differs only in how it is written — a list reordered, a default spelled out. The
@@ -164,9 +179,48 @@ function specChanges(before: WorkerSpec | undefined, after: WorkerSpec | undefin
   return changes;
 }
 
+function dependsOnChange(before: PlanStep, after: PlanStep): readonly StepFieldChange[] {
+  const dependsOn = listDiff(before.dependsOn ?? [], after.dependsOn ?? []);
+  return dependsOn.added.length > 0 || dependsOn.removed.length > 0
+    ? [{ kind: 'dependsOn', ...dependsOn }]
+    : [];
+}
+
+function checkpointChanges(
+  before: ApprovalPlanStep,
+  after: ApprovalPlanStep,
+): readonly StepFieldChange[] {
+  const changes: StepFieldChange[] = [];
+  if (before.prompt !== after.prompt) {
+    changes.push({ kind: 'checkpointPrompt', before: before.prompt, after: after.prompt });
+  }
+  const approver = ({ approver: said }: ApprovalPlanStep) =>
+    stableJson(
+      said.kind === 'gate'
+        ? { ...said, requesterMayDecide: said.requesterMayDecide === true }
+        : said,
+    );
+  if (approver(before) !== approver(after)) {
+    changes.push({ kind: 'checkpointApprover', before: before.approver, after: after.approver });
+  }
+  const wait = ({ timeoutSeconds }: ApprovalPlanStep) =>
+    timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS;
+  if (wait(before) !== wait(after)) {
+    changes.push({
+      kind: 'checkpointWait',
+      before: before.timeoutSeconds,
+      after: after.timeoutSeconds,
+    });
+  }
+  return [...changes, ...dependsOnChange(before, after)];
+}
+
 /** What changed in one step kept under its key — empty when nothing did. */
 export function stepFieldChanges(before: PlanStep, after: PlanStep): readonly StepFieldChange[] {
   const changes: StepFieldChange[] = [];
+  if (before.kind === 'approval' && after.kind === 'approval') {
+    return checkpointChanges(before, after);
+  }
   if (!isWorkerPlanStep(before) || !isWorkerPlanStep(after)) {
     return stableJson(before) === stableJson(after)
       ? []
@@ -180,10 +234,7 @@ export function stepFieldChanges(before: PlanStep, after: PlanStep): readonly St
   if (paths.length > 0) {
     changes.push({ kind: 'input', paths: paths.slice(0, MAX_INPUT_PATHS), total: paths.length });
   }
-  const dependsOn = listDiff(before.dependsOn ?? [], after.dependsOn ?? []);
-  if (dependsOn.added.length > 0 || dependsOn.removed.length > 0) {
-    changes.push({ kind: 'dependsOn', ...dependsOn });
-  }
+  changes.push(...dependsOnChange(before, after));
   const attempts = [
     before.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
     after.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
@@ -495,6 +546,26 @@ export function stepFieldChangeText(
     }
     case 'reconcile':
       return t('动作的核对声明改了', 'How its actions are reconciled changed');
+    case 'checkpointPrompt': {
+      const [before, after] = [promptLine(change.before) ?? '', promptLine(change.after) ?? ''];
+      return t(`改问「${after}」（原来问「${before}」）`, `Asks “${after}” (was “${before}”)`);
+    }
+    case 'checkpointApprover': {
+      const who = (approver: ApprovalPlanStep['approver']) =>
+        planApproverPhrase(approver, names.gateNames, t);
+      return t(
+        `改由${who(change.after)}决定（原来是${who(change.before)}）`,
+        `Decided by ${who(change.after)} (was ${who(change.before)})`,
+      );
+    }
+    case 'checkpointWait': {
+      const wait = (timeoutSeconds: number | undefined) =>
+        planWaitText(timeoutSeconds === undefined ? {} : { timeoutSeconds }, t);
+      return t(
+        `最多等 ${wait(change.before)} → ${wait(change.after)}`,
+        `Waits at most ${wait(change.before)} → ${wait(change.after)}`,
+      );
+    }
     case 'definition':
       return change.before === change.after
         ? t(

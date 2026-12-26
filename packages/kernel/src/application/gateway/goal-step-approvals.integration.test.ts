@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   type GoalDetailWire,
   type GoalPlan,
+  type ProposeGoalResultWire,
   type Role,
   STEP_APPROVAL_EDGES,
   STEP_APPROVAL_STATUS_VALUES,
@@ -46,8 +47,8 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * (I-G10), and only what a person who may decide it answered moves it (I-G15) — which the database
  * holds whatever the caller is, tried here statement by statement under the application's role.
  *
- * No capability takes such a plan yet, so a test stores its goal with `createGoalRun`; the decision
- * is written as `decide_step_approval` will.
+ * Most tests store their goal with `createGoalRun`, and write the decision as
+ * `decide_step_approval` does (`goal-step-approval-decisions.integration.test.ts`).
  *
  * Every run this file moves is left with no `next_tick_at`, so no advancer of another file claims
  * it.
@@ -785,19 +786,90 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     // -----------------------------------------------------------------------------------------
 
-    describe('no person may put a checkpoint in a plan yet', () => {
-      it('propose_goal and revise_goal refuse one', async () => {
-        const plan = { steps: [ask()] };
-        expect(
-          await refusal(call('propose_goal', { statement: 'renew it', budget: BUDGET, plan })),
-        ).toMatchObject({ status: 400 });
+    describe('a plan is written with checkpoints in it', () => {
+      const storedSteps = async (goalRunId: string, revision: number) => {
+        const [row] = await raw<{ plan: GoalPlan }>(
+          `select plan from plan_revisions
+            where workspace_id = $1 and goal_run_id = $2 and revision = $3`,
+          [workspaceId, goalRunId, revision],
+        );
+        return row?.plan.steps;
+      };
+
+      it('propose_goal takes one, and its goal asks it', async () => {
+        const plan = { steps: [{ ...work('fetch'), kind: 'worker' }, ask({ approver: gate() })] };
+        const { goalRunId } = await call<ProposeGoalResultWire>('propose_goal', {
+          statement: 'renew it',
+          budget: BUDGET,
+          plan,
+        });
+        // No stored Worker step says its kind: the version before GO19 could not read it (§12).
+        expect(await storedSteps(goalRunId, 1)).toEqual([work('fetch'), ask({ approver: gate() })]);
+        await call('confirm_goal', { goalRunId, revision: 1 });
+        await advance(goalRunId);
+        expect(await request(goalRunId)).toMatchObject({
+          status: 'pending',
+          prompt: 'Replace the certificate now?',
+          approver_kind: 'gate',
+        });
+      });
+
+      it('revise_goal adds, changes and takes out one', async () => {
         const goalRunId = await start([work('fetch')]);
         await call('pause_goal', { goalRunId });
-        expect(
-          await refusal(
-            call('revise_goal', { goalRunId, basedOnRevision: 1, plan, reason: 'ask first' }),
-          ),
-        ).toMatchObject({ status: 400 });
+        const revise = (basedOnRevision: number, ...steps: object[]) =>
+          call('revise_goal', { goalRunId, basedOnRevision, plan: { steps } });
+        const last = ask({ dependsOn: ['fetch'] });
+        await revise(1, work('fetch'), last);
+        expect(await stepRow(goalRunId)).toMatchObject({ kind: 'approval', status: 'pending' });
+        const changed = { ...last, prompt: 'Replace both now?', timeoutSeconds: 600 };
+        await revise(2, work('fetch'), changed);
+        expect(await storedSteps(goalRunId, 3)).toEqual([work('fetch'), changed]);
+      });
+
+      it('neither takes an operation step, or a question with a credential in it', async () => {
+        const goalRunId = await start([work('fetch')]);
+        await call('pause_goal', { goalRunId });
+        const act = { key: 'act', kind: 'operation', operation: { gatekeeperId, name: 'svc.run' } };
+        const leaks = ask({ prompt: 'Is api_key=abcdefghijklmnopqrstuvwxyz0123 right?' });
+        for (const [step, code] of [
+          [act, 'invalid_params'],
+          [leaks, 'credentials_in_text'],
+        ] as const) {
+          const plan = { steps: [step] };
+          for (const attempt of [
+            call('propose_goal', { statement: 'renew it', budget: BUDGET, plan }),
+            call('revise_goal', { goalRunId, basedOnRevision: 1, plan }),
+          ]) {
+            expect(await refusal(attempt), code).toMatchObject({ status: 400, code });
+          }
+        }
+      });
+
+      it('one put in the place of a step let finish asks only once that has finished', async () => {
+        const goalRunId = await start([work('go')]);
+        await advance(goalRunId);
+        expect(await stepRow(goalRunId)).toMatchObject({ kind: 'worker', status: 'running' });
+        await call('pause_goal', { goalRunId });
+        await call('revise_goal', {
+          goalRunId,
+          basedOnRevision: 1,
+          plan: { steps: [ask()] },
+          removals: { go: { mode: 'let_finish' } },
+        });
+        await call('resume_goal', { goalRunId });
+        expect(await advance(goalRunId)).toMatchObject({ status: 'running' });
+        expect(await stepRow(goalRunId)).toMatchObject({ kind: 'approval', status: 'ready' });
+        expect(await requests(goalRunId)).toEqual([]);
+
+        await raw(
+          `update tasks set status = 'cancelled' where workspace_id = $1 and step_run_id in
+             (select id from step_runs where goal_run_id = $2)`,
+          [workspaceId, goalRunId],
+        );
+        await advance(goalRunId);
+        expect(await stepRow(goalRunId)).toMatchObject({ kind: 'approval', status: 'waiting' });
+        expect(await request(goalRunId)).toMatchObject({ status: 'pending' });
       });
 
       it('a goal cannot ask the approvers of a gate that is not there', async () => {
@@ -807,6 +879,19 @@ describe.runIf(DATABASE_URL !== undefined)(
         ).rejects.toMatchObject({
           problems: [`step "go": approver: Gatekeeper ${missing} is not enabled in this workspace`],
         });
+      });
+
+      it('a gate the console lists may be named, whether or not it can be reached', async () => {
+        const [listed] = await raw<{ id: string }>(
+          `insert into objects (workspace_id, object_type, properties)
+           values ($1, 'Gatekeeper', '{"name":"listed"}') returning id`,
+          [workspaceId],
+        );
+        const { items } = (await call('list_gatekeepers', {})) as { items: { id: string }[] };
+        expect(items.map((gate) => gate.id)).toContain(listed?.id);
+        await expect(
+          propose([ask({ approver: { kind: 'gate', gatekeeperId: listed?.id } })]),
+        ).resolves.toBeDefined();
       });
     });
 
