@@ -26,7 +26,7 @@
 - 迁移：`packages/kernel/migrations/NNNN_name.sql` + 幂等 runner（`schema_migrations` 表）。
 - 状态机一律转移表驱动，非法转移抛 `IllegalTransition`。
 - 所有受治理写入与 `audit_records` 同事务（I11）。
-- pi 锁 `@earendil-works/pi-coding-agent@1.1.0`（版本源是根目录 `pi.version`，升级按 `docs/runbooks/pi-upgrade.md`；2026-09-26 由 0.84.4 升到 0.87.1，2026-10-01 升到 0.99.2，2026-10-08 升到 1.1.0）；平台扩展只依赖文档化事件。
+- pi 锁 `@earendil-works/pi-coding-agent@1.11.0`（版本源是根目录 `pi.version`，升级按 `docs/runbooks/pi-upgrade.md`；2026-09-26 由 0.84.4 升到 0.87.1，2026-10-01 升到 0.99.2，2026-10-08 升到 1.1.0，2026-12-25 升到 1.11.0）；平台扩展只依赖文档化事件。
 - 共享类型在 `packages/shared`：capability 注册表、事件、`ActionDescription`、Zod schema；HTTP 路由、MCP 工具、WS 方法都由注册表生成或校验。
 - HTTP capability 投影约定：`POST /api/cap/<capability_name>`，`Authorization: Bearer <handle>`（S1.6 落地此约定）。
 - 不写任何真实地址、密钥、知识库 ID；测试用 `example` 值。每任务一分支一 PR。
@@ -1440,6 +1440,20 @@
 - **遗留 1194**（#1941）：`interactive` 的实时状态存在 pi 进程的内存里，按「跟在哪条消息后面」放回；重启后重写整份，并去掉之前的推理内容（`reason=resumed`）。
 - **RS3-1 事后反证**（#1932，goal/0027）：反证是单独一张表 `goal_refutations`，不改结论；所有「这算成功吗」的读取都用 `goal/live-refutation.ts` 的一个片段。
 - **RS3-2**（#1940）：统计只在 `task/stats-read.ts`、`task/procedure-stats.ts` 两处查询里换算（`goalSubjectOutcome`），一步自己有验收检查的仍按那一步算。以后新加读目标结果的代码，先在 `goal-outcome-readers-baseline.json` 归类；要问「这算成功吗」的用 `liveRefutationJoinSql` 或 `readSubjectOutcomes`，RS4 的读模型也一样。
+- **控制台 8a**（#1943）：筛选栏是 `kit/filter-bar`，行内操作是 `kit/row-menu`，默认打开第一条是 `kit/master-detail` 的 `autoSelect`；它在同一次提交里选中（#1958），刚渲染完就点别的行不会被抢回去。
+- **RS3-3 与发布框**（#1961、#1963）：目标页标记、撤回，列表和三个用量页都看得到；确认框放弃后重开回到默认。能力目录的 Skill / 流程发布框，按草稿摘要重置核对状态，和 Operation 一致。
+- **pi 1.11.0**（#1947）：两份 `pi-settings*.json` 写 `cacheWarming: "off"`，不让平台之外的调用发生；`WORKER_IMAGE_ALLOWLIST` 从 `.env` 传给 worker-supervisor，才能只退回运行时镜像。
+- **GO19a-1 检查点的内核**（#1949、#1959）：审批步是 `step_runs.kind`，询问单独一张表 `step_approvals`，到期和撤回由触发器守着；入口在两个能力的窄输入和规划器的 `newApprovalStepProblems` 三处关着，GO19a-2 一起放开。决定时带回卡片的内容摘要，不一样就 409；写入按数据库的时钟判到期。
+- **真实模型旅程**（#1950、#1960）：脚本按计划里实际的过线和权重再算一遍评审；`s14-handoff` 读被接受的那次尝试。
+- **控制台 8b**（#1969）：页头说明最多 40 个字，长的进 `kit/learn-more`，有守卫，没改的页列在名单里、只能变短。
+- **合并门**（#1952、#1955、#1966）：记录 PR 一天的上限由 `record-batches` 拦，发版阻塞项用 `--over-record-cap "<理由>"` 放行；`pr-gate` 找出席位通过之后 main 改过的同一个 R3 文件；`review-gate` 是写在 PR 上的提交状态，记录 PR 和 release PR 按标题与文件范围认。
+- **技能筛查**（#1968）：staging 的 `real_scope` 增加 `thin-prompts`、`thin-prompts-skill`，看技能的好坏能否从只读旅程的成绩里看出来。
+- **遗留 1143**（#1975、#1981）：只有鼠标停上去才出现的说明改成 `InfoLabel` 或直接写出来，点按和键盘也能看到；`info-label.guard.test.ts` 不许在 `title` 里写句子，还没改的审批中心两处在它的 `PENDING` 里，随 `console-11a` 改。
+- **C-038**（#1978）：任务能读出它为哪个目标、哪一步或哪条验收检查做（`goalRun`），读者按 `get_goal` 的规则读得到那个目标才带；`list_tasks` 可以按 `goalRunId` 列。Worker、规划器、评审器的 Handle 没有目标读，自己的任务上也不带。
+- **遗留 1215**（#1972，补 GO5d-1）：标记夹在文字里的绑定照常开始，规则见目标计划 §4.5；操作步不适用，GO19b-1 要补一条测试：参数里有标记就暂停。
+- **遗留 1213、1214**（#1974）：都在 `compaction-fit.ts`；会话文件里的原文不动；人主动要的压缩不计入次数。
+- **遗留 1218**（#1973）：门回答的存档、工具调用记录的预览和 Worker 看到的共用 `DEFAULT_GATE_TOOL_RESULT_MAX_CHARS`（16,000 字符）；回答更长时存档留开头，Worker 看到的那段在工具调用记录里。
+- **遗留 1216**（#1962）：目标暂停的具体原因带到 `get_goal` 和目标页：停在哪一步、为什么、可以怎么做，不显示命中的内容。
 
 ## 6. 验收矩阵
 
@@ -1508,7 +1522,7 @@ flowchart LR
 | agent 经公网外带数据 | 出网代理记录域名；WorkerDefinition 拒绝清单；有意接受的剩余风险 |
 | S2 范围扩大（四种门 + 连接流程 + Skill） | 这是「能干活」的最小集合，不再拆到 P5；S2 验收脚本七步全过才算完成 |
 | Semantica skills | 不复用实现，只借 UX；工具名别名在 S3.6 |
-| pi ABI 变化 | 锁精确版本（当前 1.1.0，`pi.version`）；镜像内整棵依赖树由 `deploy/worker-runtime/pi/` 锁文件钉死；S1.6 / S2.9 契约测试 |
+| pi ABI 变化 | 锁精确版本（当前 1.11.0，`pi.version`）；镜像内整棵依赖树由 `deploy/worker-runtime/pi/` 锁文件钉死；S1.6 / S2.9 契约测试 |
 | 每用户一个 pi 进程的内存 | S1.5 空闲超时停进程 |
 | E7 备份暂缓 | S3 后重评 |
 | 各厂商 OpenAI 兼容差异 | pi-ai `compat`；内核不做协议 |
