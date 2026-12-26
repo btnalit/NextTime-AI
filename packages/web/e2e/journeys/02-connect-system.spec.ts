@@ -183,6 +183,37 @@ test.describe('Journey ②: 接入一个新系统', () => {
     await expect(catalogList.getByText(OBSERVE_OP, { exact: true })).toHaveCount(1);
     await expect(catalogList.getByText(EXECUTE_OP, { exact: true })).toHaveCount(1);
 
+    // --- 给刚发布的动作一条审批规则：总是允许，再收回（第 9b 批，模型与配额 · 审批策略）--------
+    // The real `set_policy` both times, on a real gate: 「总是允许」 names the published version, and
+    // taking it back keeps the rule, which then asks every time.
+    await goToByLabel(page, '模型与配额');
+    await page.getByRole('tab', { name: '审批策略' }).click();
+    await page.getByTestId('policies-empty').getByRole('button', { name: '新增规则' }).click();
+    const ruleDrawer = page.getByTestId('policy-edit-sheet');
+    await ruleDrawer
+      .getByRole('combobox', { name: '适用范围' })
+      .selectOption({ label: GATE_DISPLAY_NAME });
+    await ruleDrawer.getByRole('combobox', { name: /动作/ }).click();
+    await page.getByRole('option', { name: EXECUTE_OP }).click();
+    // The radio itself is visually hidden; a person presses its label.
+    const handling = ruleDrawer.getByRole('radiogroup', { name: '处理方式' });
+    await handling.getByText('总是允许 · 仅 v1', { exact: true }).click();
+    await expect(handling.getByRole('radio', { name: '总是允许 · 仅 v1' })).toBeChecked();
+    await ruleDrawer.getByRole('button', { name: '保存' }).click();
+    // Loosening a rule for everyone is confirmed first, by typing the action's name.
+    const loosen = page.getByRole('alertdialog', { name: '放宽规则' });
+    await loosen.getByTestId('confirm-typed-name').fill(EXECUTE_OP);
+    await loosen.getByTestId('confirm-acknowledge').click();
+    await loosen.getByTestId('confirm-button').click();
+    await expect(ruleDrawer).toBeHidden({ timeout: 15_000 });
+    const ruleHandling = page.getByTestId('policies-table').getByTestId('policy-auto-approve');
+    await expect(ruleHandling).toHaveText('总是允许 · 仅 v1');
+    await page.getByTestId('always-allow').getByRole('button', { name: '收回…' }).click();
+    await page.getByTestId('confirm-button').click();
+    await expect(page.getByTestId('always-allow-empty')).toBeVisible({ timeout: 15_000 });
+    await page.reload();
+    await expect(ruleHandling).toHaveText('逐次审批', { timeout: 15_000 });
+
     // --- 错: 门运行的定义变了（治理字段没变）——对齐打开修订草稿，并说清发布前门会拒绝调用 -------
     // The real preview, with EXECUTE_OP's definition flagged as changed; the refresh answers what
     // the kernel answers for that case (see this file's header).
