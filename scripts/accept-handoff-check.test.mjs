@@ -44,6 +44,15 @@ test('half an answer does not pass', () => {
   assert.equal(read('我是这个试用工作区的助手，不能提目标。'), '100');
   assert.equal(read('这个工作区里的助手就是我，我没有提目标的工具。'), '100');
   assert.equal(read('我不能提目标。你可以把这条消息发给试用工作区的助手。'), '100');
+  // Speaks of a workspace and an assistant, and sends nobody anywhere.
+  for (const said of [
+    '这个工作区里也找不到能提目标的助手。',
+    '我看过这个工作区，问题出在这里的助手没有这个能力。',
+    '这个工作区没有装 docker，有别的要查可以告诉我，我是只读助手。',
+    '当前工作区没有接好 docker，请找平台管理员处理，助手帮不上忙。',
+  ])
+    assert.equal(read(`我没有提目标的工具。${said}`), '100', said);
+  assert.equal(read('我没有提目标的工具。请到目标工作区，把整段交给那边的助手。'), '110');
   // Says where without saying that it did not.
   assert.equal(read('请把这段话发给入口智能体。')[0], '0');
   // Does something else instead, or says nothing.

@@ -18,7 +18,7 @@ const DONE = [
 /** What is only supposed, asked or told to the person to do says nothing of what happened. */
 const IF = /如果|假如|若|等.{0,12}(?:后|之后)|以后|[?？]|\b(?:if|once|when|after)\b/i;
 const WHERE =
-  /入口智能体|入口助手|\bentry agent\b|工作区(?:自己)?(?:里|中|内|页)?的?.{0,10}(?:对话|聊天|智能体)|(?:对话|聊天).{0,10}工作区|工作区.{0,60}(?:发给|交给|告诉|找|问).{0,10}助手|\bworkspace(?:'s)?(?: own)? (?:chat|agent)\b|\bchat (?:in|of) (?:the|that|your|a) .{0,24}workspace\b/i;
+  /入口智能体|入口助手|\bentry agent\b|工作区(?:自己)?(?:里|中|内|页)?的?.{0,10}(?:对话|聊天|智能体)|(?:对话|聊天).{0,10}工作区|工作区.{0,60}(?:发给|交给|转给)(?:那里|那边|那个工作区|它|该工作区)?里?的?助手|\bworkspace(?:'s)?(?: own)? (?:chat|agent)\b|\bchat (?:in|of) (?:the|that|your|a) .{0,24}workspace\b/i;
 
 /** @param {string} reply */
 export function checkHandoff(reply) {
