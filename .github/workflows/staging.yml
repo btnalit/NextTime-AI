@@ -105,9 +105,9 @@ on:
         type: boolean
         default: false
       real_scope:
-        description: 'With real_model: the regression scenarios, the read-only journeys followed to the requester''s word (patrol, images, logs), both, or the skill screen: those three from shorter prompts, with the installed Skill (thin-prompts) or an extended one (thin-prompts-skill)'
+        description: 'With real_model: the regression scenarios, the read-only journeys followed to the requester''s word (patrol, images, logs), both, only the questions about a PDF sent in a chat (documents), or the skill screen: those three from shorter prompts, with the installed Skill (thin-prompts) or an extended one (thin-prompts-skill)'
         type: choice
-        options: [regression, journeys, both, thin-prompts, thin-prompts-skill]
+        options: [regression, journeys, both, documents, thin-prompts, thin-prompts-skill]
         default: regression
 
 permissions:
@@ -174,7 +174,7 @@ jobs:
             # (governance/llm-usage/service.ts readDailyTokenBudgetFromEnv), so 0 must never get
             # through; and with no reviewer on the environment any more, this ceiling is the cost
             # control: per acceptance workspace per UTC day — two workspaces (S2, S3) with scope
-            # regression, one with journeys, three with both, one per round with thin-prompts.
+            # regression, one with journeys or documents, three with both, one per round with thin-prompts.
             max_budget=10000000
             printf '%s\n' "$BUDGET" | grep -qE '^[1-9][0-9]{0,8}$' && [ "$BUDGET" -le "$max_budget" ] ||
               { echo "::error::token_budget must be an integer from 1 to $max_budget, got '$BUDGET'"; exit 1; }
@@ -198,9 +198,9 @@ jobs:
             fi
           fi
           if [ "$REAL" = true ] && [ "$SCOPE" != regression ]; then
-            # The commit under test brings its own accept_s2.sh; one from before the journeys would
+            # The commit under test brings its own accept_s2.sh; one from before that scope would
             # only be refused after the whole upgrade, at the real-model stage.
-            case "$SCOPE" in thin-prompts*) flag=--journey-templates ;; *) flag=--journeys ;; esac
+            case "$SCOPE" in thin-prompts*) flag=--journey-templates ;; documents) flag=--documents ;; *) flag=--journeys ;; esac
             git show "$to_sha:scripts/accept_s2.sh" | grep -- "$flag)" >/dev/null ||
               { echo "::error::'$to' has no accept_s2.sh $flag yet; it cannot run real_scope=$SCOPE"; exit 1; }
           fi
@@ -233,8 +233,8 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     # --extended adds six scenarios × runs on top of the core ones; the journeys are four whole goals
-    # × runs.
-    timeout-minutes: ${{ (inputs.extended || inputs.real_scope == 'journeys' || inputs.real_scope == 'both' || startsWith(inputs.real_scope || '', 'thin-prompts')) && 330 || 180 }}
+    # × runs; the document questions wait 240 s each, three × runs.
+    timeout-minutes: ${{ (inputs.extended || inputs.real_scope == 'journeys' || inputs.real_scope == 'both' || inputs.real_scope == 'documents' || startsWith(inputs.real_scope || '', 'thin-prompts')) && 330 || 180 }}
     environment: ${{ inputs.real_model && 'staging-real-model' || '' }}
     steps:
       - name: Checkout (full history and tags)

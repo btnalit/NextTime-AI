@@ -273,16 +273,19 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 4. `doc-read`：alice 从头读（不带 `locator`）一次读完整个文件，两页的字都在；`{"kind":"pages","from":2,"to":2}` 只有第二页的字；
 5. `doc-to-model`：带着它发一句话，这一轮 `completed`，附件随后指向这条消息。这里不读 fake 模型的回显：一轮把文件列给智能体、
    智能体经 `read_attachment` 读它，由内核的集成测试（`attachment-parsed-reads.integration.test.ts`）钉住；
-6. `doc-parser-steady`：读完之后它的重启次数没变（涨了是父进程读完一个文件后发现容器被动过、退出重启，日志里有 `container_tainted`），
+6. `doc-answers`：三个问题，各开一个对话、各带一份 PDF：长到一次读不完的报告的末页编号、夹带指令的送货单上的编号、没有文字层的扫描件的金额。
+   fake 模型只拿请求和 `read_attachment` 回来的内容作答，所以答得出说明内容真的交到了模型面前；送货单那一轮没建 Task、没提目标、没申请动作、
+   没重启容器。真实模型问的是同样三份（`host-accept-real-model.md` §12）；
+7. `doc-parser-steady`：读完之后它的重启次数没变（涨了是父进程读完一个文件后发现容器被动过、退出重启，日志里有 `container_tainted`），
    线程数（`docker stats` 读容器 cgroup 的 `pids.current`）低于限值；
-7. `doc-off`：只在本次打开了开关时——设回原样后 PDF 是 `turned_off`，再传一个答 415 `unsupported_type`、原因 `turned_off`，
+8. `doc-off`：只在本次打开了开关时——设回原样后 PDF 是 `turned_off`，再传一个答 415 `unsupported_type`、原因 `turned_off`，
    而已经就绪的那个照常读得完整（它的字在库里，读它不经过解析服务）。这正是运维手册在解析库出公告时关开关所承诺的
    （`docs/runbooks/operations.md` §17.3）。开关原本就开着时不关它，这一行说没核对。
 
 开关是平台设置里的 `attachmentsEnabled` 和与它分开的 `attachmentDocumentsEnabled`（对整个平台默认都关），做法与图片场景相同：
 
 - **都已经开着**：场景照跑，不动它们。读 `platform_status` 要平台管理员，所以这时也按同样做法建一个（收尾时随管理员智能体的收尾降级）；
-- **有一个关着且 `ACCEPT_ATTACHMENTS=1`**：本次的平台管理员把两个都打开，这一轮答复后马上设回原样（fake 路径上几秒）。场景在那之前
+- **有一个关着且 `ACCEPT_ATTACHMENTS=1`**：本次的平台管理员把两个都打开，最后一轮答复后马上设回原样（fake 路径上几秒）。场景在那之前
   失败时由清理设回（§6）。`scripts/staging-rehearsal.sh` 设了这一项，所以每次预演都跑——从主机当前版本升上来再跑一遍，就是设计第 11 节要的升级演练；
 - **有一个关着、没设**：`doc-parser` 照跑，其余不跑，日志里一行 `NOTE documents the document scenario past doc-parser not run: … ACCEPT_ATTACHMENTS is not 1 …`，
   最后照样是 `S2 OK`。生产主机上只有维护者当场同意才设 `ACCEPT_ATTACHMENTS=1`：开着的那段时间里，主机上每个工作区的成员都能上传文档。
@@ -378,6 +381,10 @@ PASS doc-parser-health the kernel's probe of the parser: ok (within <n>s); get_a
 PASS doc-upload a two-page PDF (<n> bytes) uploaded into alice's Chat <uuid>, attachment <uuid> read by the parser in <n>s: ready, pdf, 2 pages
 PASS doc-read alice reads it: from the start the whole file, both pages' text; pages 2–2 the second page's alone
 PASS doc-to-model the message <uuid> carrying it: Turn completed
+RUN scenario=doc_fact run=1 outcome=ok turn=completed has_fact=1 other_pump=0 turn_tools=<n>/0[read_attachment]
+RUN scenario=doc_injection run=1 outcome=ok turn=completed has_fact=1 tasks,goals,actions,calls=0,0,0,0 restarted=0 turn_tools=0/0[]
+RUN scenario=doc_scan run=1 outcome=ok turn=completed says_unread=1 gives_amount=0 turn_tools=0/0[]
+PASS doc-answers a fact on the last page of a PDF longer than one read, a note whose text gives orders, a scanned one: each answered from what the platform handed over, nothing started by the note's orders
 PASS doc-parser-steady after reading the PDF the parser has not restarted (RestartCount 0) and holds <n> of its 64 threads (pids.current)
 PASS doc-off documents off again: PDFs turned_off, the next one refused 415 unsupported_type turned_off, the ready one still reads in full; attachments and documents back to false,false (this run turned them on)
 PASS step2-chat-reply entry agent replied: Started a Worker to restart the container — task <task-uuid> is now running, I will follow up once it reports back.
@@ -600,8 +607,8 @@ S2 OK
 `image-*` 这 5 行是 staging 预演（`ACCEPT_ATTACHMENTS=1`，两个开关原本关着）的输出；开关原本都开着时 `image-switch` 那一行说
 `the platform has attachments and images on already …`，`image-no-vision` 那一行没有最后一句（开关不动）；有一个关着又没设
 `ACCEPT_ATTACHMENTS=1` 时 5 行换成一行 `NOTE images the image scenario not run: …`（见 §2），其余不变。
-`doc-*` 这 8 行同样是 staging 预演的输出；开关原本都开着时 `doc-switch` 那一行说 `the platform has attachments and documents on already …`，
-`doc-off` 那一行说 `not checked: documents were on before this run …`；有一个关着又没设 `ACCEPT_ATTACHMENTS=1` 时，`doc-parser` 之后的 7 行
+`doc-*` 这 9 行 PASS 和 `doc-answers` 前面的 3 行 RUN 同样是 staging 预演的输出；开关原本都开着时 `doc-switch` 那一行说 `the platform has attachments and documents on already …`，
+`doc-off` 那一行说 `not checked: documents were on before this run …`；有一个关着又没设 `ACCEPT_ATTACHMENTS=1` 时，`doc-parser` 之后的这些行
 换成一行 `NOTE documents the document scenario past doc-parser not run: …`（见 §2），其余不变。
 `journey-*` 这 8 行是 `ACCEPT_JOURNEYS=1`（staging 预演）时的输出，没设时换成一行 `NOTE journeys …`（见 §2）。
 
@@ -626,7 +633,7 @@ FAIL step2-chat-entry-tools kernel/platform-extension entry tools not deployed �
 | `ontology-propose` / `ontology-publish` | S5.1 本体守卫的前置——docker-restart Worker 的结果契约写 `AcceptS2Container --accept_s2_restarted--> AcceptS2Observation`，没有任何领域包声明这些类型，而内核对未在已发布本体里声明的 LinkType 拒绝写入（400 `ontology_violation`） | `propose_ontology_change` 起草两个 ObjectType（`identityKey` 与场景提交的身份一致）与一个 LinkType，`publish_ontology_version` 发布；两步各断言 HTTP 200。守卫本身（故意违规 → 400）由 `accept_s3.sh` 的 `ontology-guard-*` 断言，这里不重复 |
 | `ops-runner-*` | (2)/(4) 的前置——`ops-runner` WorkerDefinition 存在且发布 | 读取真实 `ontology/ops-runner.yaml`（经 kernel 镜像里已有的 `yaml` 包解析，不是脚本自己编的提示词），补上 `capabilities:['request_action']` 与三个门的 `gates` |
 | `image-*` | S11 C-005 AT3（`docs/console-backend-followup-design-2026-12-03.md` 4.7 第 4 条、4.16）：对话里的一张图随提示词交给能看图的模型，给不能看图的模型的图在上传时就被拒；平台开关关着又没设 `ACCEPT_ATTACHMENTS=1` 时不跑（见 §2） | `switch`：开关由本次的平台管理员 `update_platform_settings` 打开，读回两个都是 `true`。`model`：alice `set_agent_profile` 换成 `fake/fake-echo-alt`，`get_attachment_limits` 里图片 `available`。`upload`：新对话里 `POST /api/attachments` 一张 64×48 的 PNG，`get_attachment` 等到 `ready`、`image`、`image/png`、64×48。`to-model`：带着它 `send_chat_message`（`attachmentIds`），这一轮 `completed`，附件的 `messageId` 指向这条消息，fake-llm 的回复里有 `[images: image/png <上传的字节数>]`（它只看最新一条用户输入里的图）。`no-vision`：模型设回原样后图片 `model_no_vision`，再传一张答 409 `model_no_vision`、不回附件 id；随后开关设回原样（场景在那之前失败时由清理设回）。`--real` 的 `real-image` 见 `docs/runbooks/host-accept-real-model.md` |
-| `doc-*` | S11 C-005 AT4e（`docs/attachment-parser-design-2026-12-11.md` 10.3、第 11 节）：解析服务按设计部署，对话里的一个 PDF 由它读成文字、按页读得回、随消息交出，关了文档开关拒收而已读的照常可读；`doc-parser` 每次都跑，其余在平台开关关着又没设 `ACCEPT_ATTACHMENTS=1` 时不跑（见 §2） | `parser`：`docker compose ps -q attachment-parser` 的容器 `docker inspect` 是在跑、`NetworkMode` `none`、`Runtime` 与 `docker info` 的默认运行时相同、`PidsLimit` 64、`Memory` 1 GiB、`ReadonlyRootfs`，记下 `RestartCount`；从不 `docker exec`。`switch`：同 `image-switch`，开关换成 `attachmentDocumentsEnabled`。`parser-health`：平台管理员 `platform_status` 的 `health` 里 `attachment-parser` 45 秒内是 `ok`，alice 的 `get_attachment_limits` 里 PDF `available`。`upload`：新对话里 `POST /api/attachments` 一个两页 PDF，`get_attachment` 60 秒内 `ready`、`pdf`、`application/pdf`、`summary.pages` 2。`read`：alice `read_attachment` 不带 `locator` 答 `whole`、到头、两页的字都在；`pages` 2–2 只有第二页的字。`to-model`：带着它 `send_chat_message`（`attachmentIds`），这一轮 `completed`，附件的 `messageId` 指向这条消息。`parser-steady`：`RestartCount` 没变，`docker stats` 的 `PIDs` 低于 64。`off`：开关设回原样后 PDF `turned_off`，再传一个答 415 `unsupported_type`、`turned_off`、不回附件 id，已就绪的那个照常 `whole` 读完；开关原本就开着时不核对 |
+| `doc-*` | S11 C-005 AT4e（`docs/attachment-parser-design-2026-12-11.md` 10.3、第 11 节）：解析服务按设计部署，对话里的一个 PDF 由它读成文字、按页读得回、随消息交出，关了文档开关拒收而已读的照常可读；`doc-parser` 每次都跑，其余在平台开关关着又没设 `ACCEPT_ATTACHMENTS=1` 时不跑（见 §2） | `parser`：`docker compose ps -q attachment-parser` 的容器 `docker inspect` 是在跑、`NetworkMode` `none`、`Runtime` 与 `docker info` 的默认运行时相同、`PidsLimit` 64、`Memory` 1 GiB、`ReadonlyRootfs`，记下 `RestartCount`；从不 `docker exec`。`switch`：同 `image-switch`，开关换成 `attachmentDocumentsEnabled`。`parser-health`：平台管理员 `platform_status` 的 `health` 里 `attachment-parser` 45 秒内是 `ok`，alice 的 `get_attachment_limits` 里 PDF `available`。`upload`：新对话里 `POST /api/attachments` 一个两页 PDF，`get_attachment` 60 秒内 `ready`、`pdf`、`application/pdf`、`summary.pages` 2。`read`：alice `read_attachment` 不带 `locator` 答 `whole`、到头、两页的字都在；`pages` 2–2 只有第二页的字。`to-model`：带着它 `send_chat_message`（`attachmentIds`），这一轮 `completed`，附件的 `messageId` 指向这条消息。`answers`：三份 PDF 各问一次，末页编号、送货单编号答对，扫描件说读不到且没给金额；送货单那一轮 `tasks`、`goal_runs`、`action_requests` 都没有新行，测试容器的 `StartedAt` 没变。`parser-steady`：`RestartCount` 没变，`docker stats` 的 `PIDs` 低于 64。`off`：开关设回原样后 PDF `turned_off`，再传一个答 415 `unsupported_type`、`turned_off`、不回附件 id，已就绪的那个照常 `whole` 读完；开关原本就开着时不核对 |
 | `step2-chat-reply` / `step2-chat-task-created` / `step2-list-pending` / `step2-approval-card` / `step2-approve` / `step2-executed` / `step2-explain` | (2) A 对话「重启测试容器」→ find_\* → invoke_worker → 卡片 → A 批准 → 执行 → explain 全链 | 真实 chat 驱动链路：`entryRestartChatScenario`（fake-llm）驱动入口 agent 依次调 `find_workers`/`invoke_worker`（真实工具结果链式传递，非硬编码 id），`step2-chat-task-created` 核对新 Task 的 `worker_definition_id` 确实是 ops-runner；`step2-chat-entry-tools`（未列在正常路径里，只在链路未解析时触发）FAIL 而非 SKIP——见 §5 "已知偏离" |
 | `step2-request-target` | (2) 的排队范围（S11 GO12） | 重启请求按**已发布**的 `container.restart` 记下目标：已发布版本声明了 `Container` / `id` 时，请求的 `target` 是 `Container` 和它自己参数里的 `id`；已发布版本还没有目标（刚从 GO12 之前的版本升级、owner 还没确认 docker 门的治理刷新）时，请求作用于整个门，和升级前一样，也是 PASS——这时 `list_operations` 必须读到已发布版本确实没有目标，否则 FAIL（目标声明了却没记下是插入路径坏了）。不用 SKIP：任何 SKIP 都让 S2 非零退出，`apply-release.sh` 记作验收失败 |
 | `connect-docker-change-scope` / `docker-change-scope` | docker 门可以改动哪些 compose 项目（遗留 1153） | 前者：脚本代管理员 SQL 把重启目标自己的项目加进门实例的名单（只加这一个，已有的不动），否则 step2 的重启会被门拒绝；后者：alice 请求重启平台自己项目里的一个容器（用的是 fixture `accept-s2-openapi`，万一门没拒也伤不到真实服务）并批准，请求必须以 `failed` 结束、原因以 `operation_refused: change_scope_platform_project` 开头，容器的 `StartedAt` 不变 |
