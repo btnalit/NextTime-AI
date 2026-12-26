@@ -1052,8 +1052,9 @@ export function checkStored(input) {
 
   const logs = new Map();
   const logCut = new Set();
-  for (const { operation, payload, truncated } of input.stored) {
-    if (operation !== 'container.logs_tail') continue;
+  for (const { operation, gate, payload, truncated } of input.stored) {
+    // A container of the same name behind another gate is another container.
+    if (operation !== 'container.logs_tail' || gate !== lists[0].gate) continue;
     const id = payload?.id ?? /"id":\s*"([^"]+)"/.exec(String(payload))?.[1] ?? '';
     const c = known.find((k) => k.name === id || (id.length >= 12 && k.id?.startsWith(id)));
     if (!c) continue;
