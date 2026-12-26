@@ -410,6 +410,6 @@ describe('GateAddressChangeSheet (legacy 701)', () => {
     expect(pending.textContent).toContain('现在的地址这段时间会被门拒绝');
     fireEvent.click(within(pending).getByTestId('gate-address-change-withdraw'));
     const confirm = await screen.findByRole('dialog', { name: '撤回换地址的申请' });
-    expect(confirm.textContent).toContain('撤回后在 ⋯ 里「重新签发连接密钥」');
+    expect(confirm.textContent).toContain('撤回后在「连接密钥」标签里「重新签发连接密钥」');
   });
 });

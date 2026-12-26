@@ -15,7 +15,9 @@ import {
   GRAPH_OBJECTS,
   GRAPH_OVERVIEW,
   OPERATIONS,
+  ORDERS_EU,
   REVIEW_TASK,
+  connectedSystems,
   connectionRequests,
   goalRows,
   standIn,
@@ -209,6 +211,30 @@ test.describe('S8 W1-B screenshot gate', () => {
     await page.goto('/#/work/approvals?tab=requests');
     await expect(page.getByTestId('approvals-request-row')).toHaveCount(2, { timeout: 20_000 });
     await captureWidths(page, 'state-connection-requests');
+  });
+
+  // Console batch 9c: 系统与授权 with a system open on 「授权」 — who is granted, whether it works for
+  // them now, and the same system's row marked in the list.
+  test('state: a connected system open on its grants', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    const owner = await signedInOwner(page);
+    const systems = owner.id.then(connectedSystems);
+    await standInFor(page, 'execution_readiness', async () => (await systems).readiness);
+    await standInFor(page, 'list_operations', async () => ({ items: (await systems).operations }));
+    await standInFor(page, 'list_gatekeepers', async () => ({
+      items: (await systems).gatekeepers,
+    }));
+    await standInFor(page, 'list_grants', async () => ({ items: (await systems).grants }));
+    await standInFor(page, 'get_gatekeeper', async ({ gatekeeperId }) =>
+      (await systems).gatekeeper(gatekeeperId),
+    );
+    await loginAsOwner(page);
+    await page.goto(`/#/govern/systems/${ORDERS_EU}`);
+    await expect(page.getByTestId('system-access-row')).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.getByTestId('system-access-row')).toContainText('owner');
+    await expect(page.getByTestId('gatekeeper-health')).toHaveText('健康');
+    await captureWidths(page, 'state-system-access');
   });
 
   // Console batch 11b: 目标 with rows — one chip a row, the steps done and the budget bars.

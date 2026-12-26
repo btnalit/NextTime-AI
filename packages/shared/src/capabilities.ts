@@ -2425,7 +2425,7 @@ const governanceCapabilities = [
     // row's own `name` field (was `capability: 'gatekeeper'` with the id inside `scope`).
     // Review 2026-10-02 R-26 / maintainer decision D-14: only the per-gate grant —
     // `resourceType: 'gatekeeper'` with a required `resourceId` — is accepted, because it is the
-    // only kind the console shows and revokes (systems/SystemAccessCard). A wildcard
+    // only kind the console shows and revokes (systems/SystemAccessGrants). A wildcard
     // (`resource_id` null) or a bare `action_kind` grant still confers I14 approver authority and
     // auto-approval-rule eligibility but has been invisible in the console since #312, so it can no
     // longer be created; such rows only exist historically and are still evaluated as before

@@ -46,7 +46,10 @@ export interface AvailableGateInstancesSectionProps {
   readonly available: CapabilityListResult<AvailableGateInstanceWire>;
   /** The Registered systems section below must reload too: `enable_gate_instance` registers a
    *  Gatekeeper object that section reads independently. */
-  readonly onEnabled: () => void;
+  readonly onEnabled: (
+    row: AvailableGateInstanceWire,
+    result: EnableGateInstanceResultWire,
+  ) => void;
   /** Owner-only: shows the 启用 button. Members still see the list and, on linked rows, the
    *  per-member credential entry (P-B2a). */
   readonly canEnable: boolean;
@@ -162,7 +165,7 @@ export function AvailableGateInstancesSection({
           : item,
       ),
     }));
-    onEnabled();
+    onEnabled(row, result);
   }
 
   // Legacy 254: the row keeps the reader's request as the control just left it, so a card that

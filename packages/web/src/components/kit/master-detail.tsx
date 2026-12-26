@@ -83,6 +83,9 @@ export interface MasterDetailProps {
   /** The narrow sheet's own header title — the wide layout has no equivalent chrome (the detail
    *  pane's own content carries its title). */
   readonly sheetTitle: ReactNode;
+  /** `'wide'` for a detail that holds a table: between 769px and 1179px the table is a table, not
+   *  cards, and does not fit the default sheet. */
+  readonly sheetSize?: 'default' | 'wide';
   /** `data-testid` shared by both hosts (the wide pane and the sheet content) — a page's tests
    *  find "the detail, however it is currently mounted" through this one id. */
   readonly detailTestId: string;
@@ -123,6 +126,7 @@ export function MasterDetail({
   open,
   onClose,
   sheetTitle,
+  sheetSize = 'default',
   detailTestId,
   closeFocusFallback,
 }: MasterDetailProps) {
@@ -197,6 +201,7 @@ export function MasterDetail({
           }}
         >
           <SheetContent
+            size={sheetSize}
             data-testid={detailTestId}
             discardGuard={discard}
             onOpenAutoFocus={() => {

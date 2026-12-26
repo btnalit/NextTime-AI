@@ -1,17 +1,24 @@
 // @vitest-environment jsdom
 import type { ExecutionReadinessWire } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { GrantRow, PrincipalRow } from '../../lib/governance.js';
 import { HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
-import { type SystemsTab, hrefs } from '../../lib/router.js';
+import {
+  type SystemView,
+  type SystemsTab,
+  hrefs,
+  navigate,
+  routeFromHash,
+} from '../../lib/router.js';
 import { governanceFields } from '../connect/governance-fixtures.test-helpers.js';
 import { comboboxOptionTexts, openCombobox } from '../kit/combobox.test-helpers.js';
 import { tipOf } from '../kit/info-tip.test-helpers.js';
-import { SystemsPage } from './SystemsPage.js';
+import { SystemsPage, type SystemsPageProps } from './SystemsPage.js';
 
 afterEach(() => {
   cleanup();
@@ -93,6 +100,11 @@ function scriptedHttp(
     get_workspace: () => workspace('owner'),
     list_connection_requests: () => ({ items: [] }),
     list_available_gate_instances: () => ({ items: [] }),
+    // The system open beside the list is probed; `ok` unless a test says otherwise.
+    get_gatekeeper: (params) => ({
+      ...listedGate((params as { gatekeeperId: string }).gatekeeperId, 'Docker prod'),
+      operations: [],
+    }),
     list_operations: (params) => {
       const gatekeeperId = (params as { gatekeeperId?: string }).gatekeeperId;
       return { items: gatekeeperId ? [] : [] };
@@ -116,6 +128,26 @@ function scriptedHttp(
   };
 }
 
+/** The page as `routes.tsx` mounts it: the open system is the one in the address. */
+function RoutedPage(props: Omit<SystemsPageProps, 'selectedGatekeeperId' | 'onSelectGatekeeper'>) {
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const follow = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
+  const route = routeFromHash(hash);
+  return (
+    <SystemsPage
+      {...props}
+      selectedGatekeeperId={route.kind === 'systems' ? route.gatekeeperId : undefined}
+      onSelectGatekeeper={(id, options) =>
+        navigate(id ? hrefs.gatekeeper(id) : hrefs.systems(), options)
+      }
+    />
+  );
+}
+
 /** `tab`: open 系统与授权 on that tab (console redesign batch 5: 已接入 · 可启用 · 连接申请), as a
  *  link to it would. */
 function renderPage(
@@ -127,9 +159,21 @@ function renderPage(
   if (tab !== undefined) window.history.replaceState(null, '', hrefs.systemsTab(tab));
   return render(
     <PermissionsProvider>
-      <SystemsPage http={http} platformAdmin={platformAdmin} trialWorkspace={trialWorkspace} />
+      <RoutedPage http={http} platformAdmin={platformAdmin} trialWorkspace={trialWorkspace} />
     </PermissionsProvider>,
   );
+}
+
+/** The system open beside the list: the first one, as on a desktop with nothing chosen yet. */
+function systemDetail(): Promise<HTMLElement> {
+  return screen.findByTestId('system-detail');
+}
+
+/** One of the open system's own tabs. */
+async function openView(view: SystemView): Promise<HTMLElement> {
+  const detail = await systemDetail();
+  fireEvent.click(await within(detail).findByTestId(`system-view-${view}`));
+  return detail;
 }
 
 /** A Gatekeeper as `list_gatekeepers` lists it (legacy 716 adds the owner's mark to it). */
@@ -143,6 +187,28 @@ function listedGate(id: string, name: string) {
     createdAt: '2026-11-01T00:00:00.000Z',
   };
 }
+
+/** An open proposal to move `gk-1`. */
+const PENDING_MOVE = {
+  id: 'gac-1',
+  gatekeeperId: 'gk-1',
+  fromEndpoint: 'http://gate-a:8090',
+  toEndpoint: 'https://gate-b.example.com',
+  status: 'proposed',
+  impact: {
+    publishedOperationCount: 3,
+    grantCount: 1,
+    autoApprovedOperations: [],
+    workerDefinitionCount: 1,
+    inFlightActionRequestCount: 0,
+  },
+  previewDigest: 'p'.repeat(64),
+  proposedBy: 'p-self',
+  createdAt: '2026-11-13T00:00:00.000Z',
+  expiresAt: '2026-11-14T00:00:00.000Z',
+  decidedAt: null,
+  rejectionReason: null,
+};
 
 /** A connection request row as `list_connection_requests` returns it. */
 function requestRow(overrides: Record<string, unknown> = {}) {
@@ -248,7 +314,7 @@ describe('SystemsPage', () => {
       render(
         <LangProvider>
           <PermissionsProvider>
-            <SystemsPage http={http} platformAdmin={false} trialWorkspace={false} />
+            <RoutedPage http={http} platformAdmin={false} trialWorkspace={false} />
           </PermissionsProvider>
         </LangProvider>,
       );
@@ -324,6 +390,27 @@ describe('SystemsPage', () => {
     expect(window.location.hash).toBe('#/govern/systems?tab=requests');
     fireEvent.click(screen.getByTestId('systems-tab-connected'));
     expect(window.location.hash).toBe('#/govern/systems');
+  });
+
+  it('batch 9c: two systems with one name are told apart by their short id; a name of its own shows none', async () => {
+    renderPage(
+      scriptedHttp({
+        execution_readiness: () =>
+          readiness({
+            gates: [
+              gate({ gateId: 'aaaaaaaa-0000-4000-8000-000000000001', name: 'orders' }),
+              gate({ gateId: 'bbbbbbbb-0000-4000-8000-000000000002', name: 'orders' }),
+              gate({ gateId: 'cccccccc-0000-4000-8000-000000000003', name: 'billing' }),
+            ],
+          }),
+      }),
+    );
+    const rows = await screen.findAllByTestId('gatekeeper-card');
+    expect(rows.map((row) => /[abc]{8}/.exec(row.textContent ?? '')?.[0])).toEqual([
+      'aaaaaaaa',
+      'bbbbbbbb',
+      undefined,
+    ]);
   });
 
   it('batch 5: a reader who neither makes nor answers connection requests gets no 连接申请 tab', async () => {
@@ -436,7 +523,7 @@ describe('SystemsPage', () => {
     window.history.replaceState(null, '', hrefs.systemsTab('available'));
     render(
       <PermissionsProvider>
-        <SystemsPage http={http} platformAdmin />
+        <RoutedPage http={http} platformAdmin />
       </PermissionsProvider>,
     );
     const empty = await screen.findByTestId('available-gates-empty');
@@ -471,7 +558,7 @@ describe('SystemsPage', () => {
     window.history.replaceState(null, '', hrefs.systemsTab('available'));
     render(
       <PermissionsProvider>
-        <SystemsPage http={http} platformAdmin />
+        <RoutedPage http={http} platformAdmin />
       </PermissionsProvider>,
     );
     const empty = await screen.findByTestId('available-gates-empty');
@@ -745,53 +832,47 @@ describe('SystemsPage', () => {
     expect(card).toBeTruthy();
 
     // Ops summary from the baseline (self) readiness read.
-    expect(within(card).getByTestId('gatekeeper-ops-summary').textContent).toContain(
-      '2 个只读操作',
+    expect(within(card).getByTestId('gatekeeper-ops-summary').textContent).toBe(
+      '3 个动作 · 1 人已授权',
     );
-    expect(within(card).getByTestId('gatekeeper-ops-summary').textContent).toContain('1 个写操作');
-    // Legacy 1126 (#1833 UX): the short id is monospace, so every card's is the same width.
-    expect(
-      within(card).getByTestId('gatekeeper-ops-summary').querySelector('[data-volatile]')
-        ?.classList,
-    ).toContain('mono');
 
-    // Reachability for me (the owner, self) renders inline on the row — no drawer needed.
-    expect(within(card).getByTestId('gatekeeper-reachability').textContent).toContain(
+    // Batch 9c: it is open beside the list, on 「授权」. Legacy 1126: the short id is monospace.
+    const drawer = await systemDetail();
+    expect(within(drawer).getByRole('heading', { name: 'Docker prod' })).toBeTruthy();
+    expect(drawer.querySelector('.mono[data-volatile]')?.textContent).toBe('gk-1');
+    expect(within(drawer).getByTestId('gatekeeper-reachability').textContent).toContain(
       '你：可直接调用',
     );
 
-    // 谁能用 / 哪些 Worker 覆盖 (console redesign P3-3 V5): behind the row's own summary button,
-    // opened as a `kit/sheet` drawer instead of always expanded on the card.
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
-
-    // 谁能用: Bob's row shows the unreachable chip and the excluded-by-profile reason text.
+    // 授权: Bob's row shows the unreachable chip and the excluded-by-profile reason text.
     const list = within(drawer).getByTestId('system-access-list');
     await waitFor(() => expect(within(list).getByText('Bob')).toBeTruthy());
     const row = within(list).getByTestId('system-access-row');
     expect(row.textContent).toContain('用不了');
     expect(row.textContent).toContain('取消了勾选');
 
-    // 哪些 Worker 覆盖.
+    // 哪些 Worker 覆盖, under 「动作」.
+    await openView('actions');
     expect(within(drawer).getByTestId('system-worker-coverage').textContent).toContain(
       'ops-runner',
     );
 
     // Revoke: Bob's existing grant.
-    fireEvent.click(within(row).getByTestId('gatekeeper-revoke-grant-1'));
+    await openView('access');
+    fireEvent.click(within(drawer).getByTestId('gatekeeper-revoke-grant-1'));
     const confirm = await screen.findByTestId('gatekeeper-revoke-confirm-grant-1');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() =>
       expect(http.calls.some((call) => call.name === 'revoke_capability')).toBe(true),
     );
 
-    // Grant: opens the shared drawer locked to this gate. A per-card action, so secondary — the
+    // Grant: opens the shared drawer locked to this gate. One system's action, so secondary — the
     // page's one primary is 接入一个系统 in the header (batch 5, visual spec V7).
     // kit/button's primary carries `bg-primary` (the old ui/Button's was `btn-primary`).
-    expect(within(card).getByTestId('gatekeeper-grant-button').className).not.toContain(
-      'bg-primary',
-    );
-    fireEvent.click(within(card).getByTestId('gatekeeper-grant-button'));
+    expect(
+      within(await systemDetail()).getByTestId('gatekeeper-grant-button').className,
+    ).not.toContain('bg-primary');
+    fireEvent.click(within(await systemDetail()).getByTestId('gatekeeper-grant-button'));
     const grantDrawer = await screen.findByTestId('grant-gate-drawer');
     const form = within(grantDrawer).getByTestId('grant-gate-form');
     expect(within(form).getByTestId('ggf-locked-gate-chip').textContent).toContain('Docker prod');
@@ -816,9 +897,9 @@ describe('SystemsPage', () => {
       el.textContent?.includes('Docker prod'),
     ) as HTMLElement;
     await waitFor(() =>
-      expect(within(card).getByTestId('system-access-summary').textContent).toContain('Bob'),
+      expect(screen.getByTestId('system-access-list').textContent).toContain('Bob'),
     );
-    fireEvent.click(within(card).getByTestId('gatekeeper-grant-button'));
+    fireEvent.click(within(await systemDetail()).getByTestId('gatekeeper-grant-button'));
     const grantDrawer = await screen.findByTestId('grant-gate-drawer');
     const member = within(grantDrawer).getByTestId('ggf-member');
     openCombobox(member);
@@ -851,17 +932,15 @@ describe('SystemsPage', () => {
     const card = (await screen.findAllByTestId('gatekeeper-card')).find((el) =>
       el.textContent?.includes('Docker prod'),
     ) as HTMLElement;
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
-    expect(within(drawer).getByTestId('system-access-approver-hint').textContent).toContain(
-      '所有动作的审批者',
-    );
-
+    const drawer = await systemDetail();
     const list = within(drawer).getByTestId('system-access-list');
     await waitFor(() => expect(within(list).getByText('Bob')).toBeTruthy());
     const row = within(list).getByTestId('system-access-row');
     expect(within(row).getByTestId('system-access-approver-tag').textContent).toContain(
       '也是审批者',
+    );
+    expect(tipOf(within(row).getByTestId('system-access-approver-tag'))).toContain(
+      '所有动作的审批者',
     );
 
     fireEvent.click(within(row).getByTestId('gatekeeper-revoke-grant-1'));
@@ -884,19 +963,239 @@ describe('SystemsPage', () => {
     const card = (await screen.findAllByTestId('gatekeeper-card')).find((el) =>
       el.textContent?.includes('Docker prod'),
     ) as HTMLElement;
-    // Reachability for me renders inline on the row without opening the drawer.
-    expect(within(card).getByTestId('gatekeeper-reachability').textContent).toContain('可直接调用');
+    // Batch 9c: the row says the member's own access in place of a count they may not read.
+    expect(within(card).getByTestId('gatekeeper-ops-summary').textContent).toBe(
+      '3 个动作 · 你：可直接调用',
+    );
 
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
-    const list = within(drawer).getByTestId('system-access-list');
-    const rows = within(list).getAllByTestId('system-access-row');
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.textContent).toContain('你');
-    expect(rows[0]?.textContent).toContain('可直接调用');
+    const drawer = await systemDetail();
+    expect(within(drawer).getByTestId('gatekeeper-reachability').textContent).toContain(
+      '可直接调用',
+    );
+    // Who else is granted is not theirs to read: said so, never shown as nobody.
+    expect(within(drawer).getByTestId('system-access-self-only')).toBeTruthy();
+    expect(within(drawer).queryByTestId('system-access-list')).toBeNull();
+    expect(within(drawer).queryByTestId('system-access-empty')).toBeNull();
+    expect(within(drawer).queryByTestId('system-access-by-member')).toBeNull();
 
-    expect(within(card).queryByTestId('gatekeeper-grant-button')).toBeNull();
+    expect(within(drawer).queryByTestId('gatekeeper-grant-button')).toBeNull();
     expect(within(drawer).queryByTestId(/^gatekeeper-revoke-/)).toBeNull();
+  });
+
+  // Batch 9c: what could not be read is said, never shown as nobody or nothing (#1989's lesson: from
+  // the kernel's answer, not from props).
+  it('grants that could not be read say so with 重试, in the list and beside it, never 「还没有人被授权」', async () => {
+    let fail = true;
+    const http = scriptedHttp({
+      execution_readiness: () => readiness({ principalId: 'p-self', gates: [gate()] }),
+      list_principals: () => ({ items: [principal()] }),
+      list_grants: () => {
+        if (fail) throw new HttpError('network', 'offline');
+        return { items: [grant()] };
+      },
+    });
+    renderPage(http);
+    const detail = await systemDetail();
+    const error = await within(detail).findByTestId('system-access-error');
+    expect(within(detail).queryByTestId('system-access-empty')).toBeNull();
+    const summary = screen.getByTestId('gatekeeper-ops-summary');
+    expect(summary.textContent).toBe('3 个动作 · 授权没读到');
+    fail = false;
+    fireEvent.click(within(error).getByRole('button', { name: '重试' }));
+    await waitFor(() =>
+      expect(within(detail).getByTestId('system-access-row').textContent).toContain('Bob'),
+    );
+    expect(summary.textContent).toBe('3 个动作 · 1 人已授权');
+  });
+
+  it('a member whose access could not be read is said to be unread, with 重试, not unusable', async () => {
+    let fail = true;
+    const http = scriptedHttp({
+      execution_readiness: (params) => {
+        const { principalId } = params as { principalId?: string };
+        if (principalId === 'p-2') {
+          if (fail) throw new HttpError('network', 'offline');
+          return readiness({ principalId: 'p-2', gates: [gate({ status: 'via_worker' })] });
+        }
+        return readiness({ principalId: 'p-self', gates: [gate()] });
+      },
+      list_principals: () => ({ items: [principal()] }),
+      list_grants: () => ({ items: [grant()] }),
+    });
+    renderPage(http);
+    const detail = await systemDetail();
+    const notice = await within(detail).findByTestId('system-access-members-unread');
+    expect(notice.textContent).toContain('有 1 位成员现在能不能用没读到，不等于用不了');
+    const row = within(detail).getByTestId('system-access-row');
+    expect(row.textContent).toContain('无法读取可达性');
+    expect(row.textContent).not.toContain('用不了');
+    fail = false;
+    fireEvent.click(within(notice).getByRole('button', { name: '重试' }));
+    await waitFor(() =>
+      expect(within(detail).getByTestId('system-access-row').textContent).toContain('需委派'),
+    );
+    expect(within(detail).queryByTestId('system-access-members-unread')).toBeNull();
+  });
+
+  it('按动作: who may request each published action, writes first, what refuses everyone said first', async () => {
+    let fail = true;
+    const row = (name: string, mode: string, status = 'published') => ({
+      gatekeeperId: 'gk-1',
+      name,
+      mode,
+      blastRadius: 'low',
+      status,
+    });
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({
+          principalId: 'p-self',
+          gates: [gate({ disabledOperations: ['docker.prune'] })],
+        }),
+      list_principals: () => ({ items: [principal()] }),
+      list_grants: () => ({ items: [grant()] }),
+      list_operations: () => {
+        if (fail) throw new HttpError('network', 'offline');
+        return {
+          items: [
+            row('docker.status', 'observe'),
+            row('docker.restart', 'execute'),
+            row('docker.prune', 'execute'),
+            row('docker.draft', 'execute', 'draft'),
+            { ...row('crm.get', 'observe'), gatekeeperId: 'gk-2' },
+          ],
+        };
+      },
+    });
+    renderPage(http);
+    const detail = await systemDetail();
+    await within(detail).findByTestId('system-access-row');
+    fireEvent.click(within(detail).getByTestId('system-access-by-action'));
+    const error = await within(detail).findByTestId('system-access-actions-error');
+    expect(within(detail).queryByTestId('system-access-actions-empty')).toBeNull();
+    fail = false;
+    fireEvent.click(within(error).getByRole('button', { name: '重试' }));
+    await within(detail).findByTestId('system-access-actions');
+    const rows = within(detail).getAllByTestId('system-access-action-row');
+    expect(rows.map((element) => element.dataset.operation)).toEqual([
+      'docker.prune',
+      'docker.restart',
+      'docker.status',
+    ]);
+    expect(rows[0]?.textContent).toContain('平台停用了它，谁都请求不了');
+    expect(rows[1]?.textContent).toContain('Bob');
+    expect(rows[2]?.textContent).toContain('成员都可以，不需要授权');
+  });
+
+  it('enabling a system from the list puts it there and offers the next step: who may use it', async () => {
+    let enabled = false;
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({
+          principalId: 'p-self',
+          gates: enabled ? [gate(), gate({ gateId: 'gk-9', name: '库存' })] : [gate()],
+        }),
+      list_available_gate_instances: () => ({
+        items: [{ ...LINKED_STOCK_INSTANCE, gatekeeperId: enabled ? 'gk-9' : null }],
+      }),
+      preview_gate_instance_enable: () => ({
+        ...driftPreview(true),
+        operationsAlreadyPresent: [],
+      }),
+      enable_gate_instance: () => {
+        enabled = true;
+        return {
+          gateId: 'stock',
+          gatekeeperId: 'gk-9',
+          publishedOperationNames: [],
+          skippedOperationNames: [],
+          linkedExisting: false,
+          completedConnectionRequestIds: [],
+        };
+      },
+    });
+    renderPage(http);
+    await systemDetail();
+    expect(screen.queryByTestId('systems-next-step')).toBeNull();
+    fireEvent.click(await screen.findByTestId('systems-enable-stock'));
+    const confirm = await screen.findByTestId('systems-enable-stock-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    const next = await screen.findByTestId('systems-next-step');
+    expect(next.textContent).toContain('已启用「库存」。下一步：决定谁能用。');
+    await waitFor(() => expect(screen.getAllByTestId('gatekeeper-card')).toHaveLength(2));
+    // Nothing is granted by enabling: the person chooses whom.
+    expect(http.calls.some((call) => call.name === 'grant_capability')).toBe(false);
+    fireEvent.click(within(next).getByTestId('systems-next-step-grant'));
+    const drawer = await screen.findByTestId('grant-gate-drawer');
+    expect(within(drawer).getByTestId('ggf-locked-gate-chip').textContent).toContain('库存');
+    expect(screen.queryByTestId('systems-next-step')).toBeNull();
+  });
+
+  it('a new connection secret that arrives after another system was opened is still shown, with whose it is', async () => {
+    const secret = `ntgc1_${'c'.repeat(32)}_${'d'.repeat(64)}`;
+    let answer: (value: unknown) => void = () => undefined;
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({
+          principalId: 'p-self',
+          gates: [gate(), gate({ gateId: 'gk-2', name: 'CRM' })],
+        }),
+      rotate_connection_secret: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    renderPage(http);
+    const detail = await openView('secret');
+    fireEvent.click(await within(detail).findByTestId('gatekeeper-rotate-secret'));
+    const confirm = await screen.findByTestId('gatekeeper-rotate-secret-confirm');
+    const issue = within(confirm).getByRole('button', { name: '签发' }) as HTMLButtonElement;
+    await waitFor(() => expect(issue.disabled).toBe(false));
+    fireEvent.click(issue);
+    await waitFor(() =>
+      expect(http.calls.some((call) => call.name === 'rotate_connection_secret')).toBe(true),
+    );
+    // Back or a link in another part of the page: the system it was asked from is no longer open.
+    navigate(hrefs.gatekeeper('gk-2'));
+    await waitFor(() =>
+      expect(within(detail).getByRole('heading', { level: 2 }).textContent).toBe('CRM'),
+    );
+    answer({ gatekeeperId: 'gk-1', connectionSecret: secret });
+    const sheet = await screen.findByTestId('gatekeeper-rotated-secret');
+    expect(within(sheet).getByTestId('connection-secret-value').textContent).toBe(secret);
+    expect(sheet.textContent).toContain('Docker prod');
+  });
+
+  it('the open system and its tab are in the address: a link opens them, choosing another keeps the tab', async () => {
+    window.history.replaceState(null, '', hrefs.gatekeeper('gk-2', 'actions'));
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({
+          principalId: 'p-self',
+          gates: [gate(), gate({ gateId: 'gk-2', name: 'CRM' })],
+        }),
+      get_gatekeeper: (params) => {
+        const id = (params as { gatekeeperId: string }).gatekeeperId;
+        return { ...listedGate(id, id === 'gk-2' ? 'CRM' : 'Docker prod'), operations: [] };
+      },
+    });
+    renderPage(http);
+    const detail = await systemDetail();
+    expect(within(detail).getByRole('heading', { name: 'CRM' })).toBeTruthy();
+    expect(within(detail).getByTestId('system-actions')).toBeTruthy();
+    const first = screen
+      .getAllByTestId('gatekeeper-card')
+      .find((element) => element.dataset.gatekeeperId === 'gk-1') as HTMLElement;
+    fireEvent.click(first);
+    await waitFor(() =>
+      expect(within(detail).getByRole('heading', { name: 'Docker prod' })).toBeTruthy(),
+    );
+    expect(within(detail).getByTestId('system-actions')).toBeTruthy();
+    expect(window.location.hash).toBe(hrefs.gatekeeper('gk-1', 'actions'));
+    // One of the page's own tabs is a different place: the address no longer names a system.
+    fireEvent.click(screen.getByTestId('systems-tab-requests'));
+    expect(window.location.hash).toBe('#/govern/systems?tab=requests');
+    expect(screen.getByTestId('systems-tab-requests').getAttribute('aria-selected')).toBe('true');
   });
 
   it('接入向导 opens from the overflow menu (S8 W2-U1 SY3 kept)', async () => {
@@ -921,7 +1220,7 @@ describe('SystemsPage', () => {
     );
   });
 
-  it('bugfix (PR #324 review): an unreachable row keeps the reason as a chip tooltip, not inline text, drops the same-page fix-it link, and the drawer still spells it out with a real (different-page) link', async () => {
+  it('bugfix (PR #324 review): an unreachable system spells its reason out beside the list, without a link back to this same page', async () => {
     const http = scriptedHttp({
       execution_readiness: () =>
         readiness({
@@ -940,20 +1239,15 @@ describe('SystemsPage', () => {
     const card = (await screen.findAllByTestId('gatekeeper-card')).find((el) =>
       el.textContent?.includes('Docker prod'),
     ) as HTMLElement;
-    const chip = within(card).getByTestId('gatekeeper-reachability');
-    // The row stays terse: the chip itself carries the reason as a tooltip (`title`), not as
-    // visible inline text or a link — `not_granted`'s fix-it link would point back at this exact
-    // page anyway (系统与授权 already has the fix — the "授权" button right on this row).
+    const chip = within(await systemDetail()).getByTestId('gatekeeper-reachability');
+    // The row stays terse; the reason is written out beside it.
     expect(chip.textContent).toBe('你：用不了');
-    expect(tipOf(chip)).toContain('还没有授权给你');
-    expect(within(card).queryByRole('link', { name: /系统与授权/ })).toBeNull();
+    expect(card.textContent).not.toContain('还没有授权给你');
 
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
+    const drawer = await systemDetail();
     const detail = within(drawer).getByTestId('system-access-my-reachability');
     expect(detail.textContent).toContain('还没有授权给你');
-    // Still no self-page link inside the drawer either — `not_granted`'s only listed fix-it
-    // destination is this same page.
+    // `not_granted`'s only listed fix-it destination is this same page: no link to it.
     expect(within(detail).queryByRole('link')).toBeNull();
   });
 
@@ -977,16 +1271,14 @@ describe('SystemsPage', () => {
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
     const tag = within(card).getByTestId('gatekeeper-platform-suspended-tag');
     expect(tag.textContent).toBe('平台已暂停');
-    expect(tipOf(tag)).toContain('健康与操作');
-    const chip = within(card).getByTestId('gatekeeper-reachability');
+    const chip = within(await systemDetail()).getByTestId('gatekeeper-reachability');
     expect(chip.textContent).toBe('你：用不了');
-    expect(tipOf(chip)).toContain('门被平台暂停');
-    expect(tipOf(chip)).not.toContain('平台 · 集成');
 
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
+    const drawer = await systemDetail();
     const detail = within(drawer).getByTestId('system-access-my-reachability');
+    expect(detail.textContent).toContain('门被平台暂停');
     expect(detail.textContent).toContain('平台管理员恢复');
+    expect(detail.textContent).not.toContain('平台 · 集成');
     expect(within(detail).queryByRole('link')).toBeNull();
   });
 
@@ -1067,23 +1359,19 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    const chip = within(card).getByTestId('gatekeeper-reachability');
+    const chip = within(await systemDetail()).getByTestId('gatekeeper-reachability');
     await waitFor(() => expect(chip.getAttribute('data-health')).toBe('unreachable'));
     expect(chip.textContent).toBe('你：用不了');
     expect(chip.className).toContain('chip-warn');
-    // The access itself is unchanged: the chip keeps it, and its title says it comes back.
+    // The access itself is unchanged: the chip keeps it, and the text beside it says it comes back.
     expect(chip.getAttribute('data-status')).toBe('direct');
-    expect(tipOf(chip)).toBe(
-      '门现在没有回应，调用它会失败；门恢复后，你的智能体照常可以直接调用它。',
-    );
     expect(within(card).getByTestId('gatekeeper-card-health').textContent).toBe('不可达');
     expect(card.textContent).not.toContain('可直接调用');
 
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
+    const drawer = await systemDetail();
     const mine = within(drawer).getByTestId('system-access-my-reachability');
     expect(mine.textContent).toBe(
-      '用不了门现在没有回应，调用它会失败；门恢复后，你的智能体照常可以直接调用它。',
+      '你：用不了门现在没有回应，调用它会失败；门恢复后，你的智能体照常可以直接调用它。',
     );
     const list = within(drawer).getByTestId('system-access-list');
     await waitFor(() => expect(within(list).getByText('Bob')).toBeTruthy());
@@ -1117,10 +1405,7 @@ describe('SystemsPage', () => {
         }),
     });
     const first = renderPage(http);
-    const chipOf = async () =>
-      within((await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement).getByTestId(
-        'gatekeeper-reachability',
-      );
+    const chipOf = async () => within(await systemDetail()).getByTestId('gatekeeper-reachability');
     await waitFor(async () =>
       expect(
         within((await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement).getByTestId(
@@ -1138,7 +1423,7 @@ describe('SystemsPage', () => {
       expect((await chipOf()).getAttribute('data-health')).toBe('unauthorized'),
     );
     expect((await chipOf()).textContent).toBe('你：用不了');
-    expect(tipOf(await chipOf())).toBe(
+    expect((await chipOf()).nextElementSibling?.textContent).toBe(
       '门拒绝了平台调用它用的凭据，调用它会失败；凭据对上后，你的智能体照常可以直接调用它。',
     );
   });
@@ -1161,15 +1446,14 @@ describe('SystemsPage', () => {
     });
     renderPage(http, true);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    const chip = within(card).getByTestId('gatekeeper-reachability');
+    const chip = within(await systemDetail()).getByTestId('gatekeeper-reachability');
     expect(chip.textContent).toBe('你：用不了');
-    expect(tipOf(chip)).toContain('对它的调用正被拒绝');
+    expect(chip.nextElementSibling?.textContent).toContain('对它的调用正被拒绝');
     expect(card.textContent).not.toContain('可直接调用');
     // Every Operation is refused: the reachability chip says it, no second chip repeats it.
     expect(within(card).queryByTestId('gatekeeper-refused-operations')).toBeNull();
 
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
+    const drawer = await systemDetail();
     const notice = await within(drawer).findByTestId('system-definition-mismatch-adoption');
     expect(notice.textContent).toContain(
       '平台管理员还没采用。采用之前这里对齐不了，对 stock.get 的调用会被拒绝。',
@@ -1205,12 +1489,13 @@ describe('SystemsPage', () => {
     });
     renderPage(http, true);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    const chip = within(card).getByTestId('gatekeeper-reachability');
+    const chip = within(await systemDetail()).getByTestId('gatekeeper-reachability');
     expect(chip.textContent).toBe('你：用不了');
-    expect(tipOf(chip)).toBe('门已不再提供这个系统已发布的操作，对它们的调用正被拒绝。');
+    expect(chip.nextElementSibling?.textContent).toBe(
+      '门已不再提供这个系统已发布的操作，对它们的调用正被拒绝。',
+    );
 
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
+    const drawer = await systemDetail();
     const detail = within(drawer).getByTestId('system-access-my-reachability');
     expect(detail.textContent).toContain('门已不再提供这个系统已发布的操作');
     expect(detail.textContent).not.toContain('定义和已发布的不一样');
@@ -1237,7 +1522,10 @@ describe('SystemsPage', () => {
     });
     renderPage(http, true);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    expect(tipOf(within(card).getByTestId('gatekeeper-reachability'))).toBe(
+    expect(
+      within(await systemDetail()).getByTestId('gatekeeper-reachability').nextElementSibling
+        ?.textContent,
+    ).toBe(
       '门已不再提供其中一些已发布的操作，其余运行的定义和已发布的不一样，对它们的调用正被拒绝。',
     );
   });
@@ -1263,8 +1551,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http, true);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
+    const drawer = await systemDetail();
     const notice = await within(drawer).findByTestId('system-definition-mismatch-adoption');
     // The redefined one waits on adoption; the dropped one is not in that line.
     expect(notice.textContent).toContain(
@@ -1294,8 +1581,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
+    const drawer = await systemDetail();
     const notice = await within(drawer).findByTestId('system-definition-mismatch-adoption');
     expect(notice.textContent).not.toContain('采用之前');
     expect(notice.textContent).toContain('平台管理员还没采用。门已经不再提供');
@@ -1317,10 +1603,9 @@ describe('SystemsPage', () => {
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
     expect(within(card).getByTestId('gatekeeper-refused-operations').textContent).toBe(
-      '1 个 Operation 调用被拒',
+      '1 个动作被拒',
     );
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
+    const drawer = await systemDetail();
     const notice = within(drawer).getByTestId('system-definition-mismatch-revision');
     expect(notice.textContent).toContain(
       '门已经按新定义运行，对 stock.get 的调用会被拒绝，直到这个工作区对齐并发布修订。',
@@ -1349,9 +1634,14 @@ describe('SystemsPage', () => {
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
     const chip = within(card).getByTestId('gatekeeper-refused-operations');
-    expect(chip.textContent).toBe('2 个 Operation 调用被拒');
-    expect(tipOf(chip)).toBe(
-      ['门运行的定义和已发布的不一样：', 'stock.get', '；门已不再提供：', 'orders.cancel'].join(''),
+    expect(chip.textContent).toBe('2 个动作被拒');
+    // Which ones, and why each is refused, is said beside the list.
+    const detail = await systemDetail();
+    expect(within(detail).getByTestId('system-definition-mismatch-revision').textContent).toContain(
+      '对 stock.get 的调用会被拒绝',
+    );
+    expect(within(detail).getByTestId('system-definition-mismatch-adoption').textContent).toContain(
+      `门已经不再提供 ${'orders.cancel'}`,
     );
   });
 
@@ -1377,8 +1667,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.click(within(card).getByTestId('system-access-summary'));
-    const drawer = await screen.findByTestId('system-access-drawer');
+    const drawer = await systemDetail();
     const held = within(drawer).getByTestId('system-definition-mismatch-gate-owned');
     expect(held.textContent).toContain('stock.get：Authorization（请求头）');
     expect(held.textContent).toContain('对齐也恢复不了这些调用');
@@ -1401,7 +1690,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+    await openView('secret');
     fireEvent.click(await screen.findByTestId('gatekeeper-rotate-secret'));
     const confirm = await screen.findByTestId('gatekeeper-rotate-secret-confirm');
     expect(confirm.textContent).toContain('旧密钥立即失效');
@@ -1440,9 +1729,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    // Nothing is read for it until the confirm opens.
-    expect(http.calls.some((c) => c.name === 'get_gatekeeper')).toBe(false);
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+    await openView('secret');
     fireEvent.click(await screen.findByTestId('gatekeeper-rotate-secret'));
     const confirm = await screen.findByTestId('gatekeeper-rotate-secret-confirm');
     await waitFor(() =>
@@ -1467,7 +1754,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+    await openView('secret');
     fireEvent.click(await screen.findByTestId('gatekeeper-rotate-secret'));
     const confirm = await screen.findByTestId('gatekeeper-rotate-secret-confirm');
     const issue = () => within(confirm).getByRole('button', { name: '签发' }) as HTMLButtonElement;
@@ -1486,7 +1773,7 @@ describe('SystemsPage', () => {
     });
     renderPage(failing);
     const again = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(again).getByTestId('gatekeeper-more'), { button: 0 });
+    await openView('secret');
     fireEvent.click(await screen.findByTestId('gatekeeper-rotate-secret'));
     const failed = await screen.findByTestId('gatekeeper-rotate-secret-confirm');
     await waitFor(() =>
@@ -1506,7 +1793,8 @@ describe('SystemsPage', () => {
       execution_readiness: () => readiness({ principalId: 'p-self', gates: [gate()] }),
       get_gatekeeper: () => {
         reads += 1;
-        if (reads === 1) return { id: 'gk-1', name: '库存', endpoint: 'http://gate-a:8090' };
+        // The system beside the list, then the confirm opened the first time.
+        if (reads <= 2) return { id: 'gk-1', name: '库存', endpoint: 'http://gate-a:8090' };
         return new Promise((_resolve, reject) => {
           fail = reject;
         });
@@ -1515,7 +1803,7 @@ describe('SystemsPage', () => {
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
     const openConfirm = async () => {
-      fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+      await openView('secret');
       fireEvent.click(await screen.findByTestId('gatekeeper-rotate-secret'));
       return screen.findByTestId('gatekeeper-rotate-secret-confirm');
     };
@@ -1529,7 +1817,7 @@ describe('SystemsPage', () => {
     );
 
     const second = await openConfirm();
-    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect(reads).toBe(3));
     expect(second.textContent).toContain('正在确认这个门有没有等平台管理员批准的更换地址申请');
     expect(issueIn(second).disabled).toBe(true);
     fail(new HttpError('network', 'offline'));
@@ -1547,9 +1835,11 @@ describe('SystemsPage', () => {
       execution_readiness: () => readiness({ principalId: 'p-self', gates: [gate()] }),
     });
     renderPage(http);
-    const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
-    await screen.findByRole('menuitem', { name: '健康与操作' });
+    const detail = await systemDetail();
+    // One system's own tabs, not the page's.
+    expect(within(detail).getByTestId('system-view-actions')).toBeTruthy();
+    expect(within(detail).queryByTestId('system-view-secret')).toBeNull();
+    expect(within(detail).queryByTestId('system-view-address')).toBeNull();
     expect(screen.queryByTestId('gatekeeper-change-address')).toBeNull();
     expect(screen.queryByTestId('gatekeeper-rotate-secret')).toBeNull();
   });
@@ -1568,7 +1858,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+    await openView('address');
     fireEvent.click(await screen.findByTestId('gatekeeper-change-address'));
     const sheet = await screen.findByTestId('gate-address-change');
     expect((await within(sheet).findByTestId('connection-secret-value')).textContent).toBe(secret);
@@ -1579,27 +1869,7 @@ describe('SystemsPage', () => {
     expect(http.calls.some((c) => c.name.endsWith('_gate_address_change'))).toBe(false);
   });
 
-  it('legacy 716: an owner’s card marks a gate whose move awaits approval, opens the move sheet from the mark, and reads the marks again once it closes', async () => {
-    const pendingMove = {
-      id: 'gac-1',
-      gatekeeperId: 'gk-1',
-      fromEndpoint: 'http://gate-a:8090',
-      toEndpoint: 'https://gate-b.example.com',
-      status: 'proposed',
-      impact: {
-        publishedOperationCount: 3,
-        grantCount: 1,
-        autoApprovedOperations: [],
-        workerDefinitionCount: 1,
-        inFlightActionRequestCount: 0,
-      },
-      previewDigest: 'p'.repeat(64),
-      proposedBy: 'p-self',
-      createdAt: '2026-11-13T00:00:00.000Z',
-      expiresAt: '2026-11-14T00:00:00.000Z',
-      decidedAt: null,
-      rejectionReason: null,
-    };
+  it('legacy 716: an owner’s list marks a gate whose move awaits approval, the open system leads to it, and the marks are read again once its sheet closes', async () => {
     let pending = true;
     const http = scriptedHttp({
       execution_readiness: () =>
@@ -1618,27 +1888,28 @@ describe('SystemsPage', () => {
         name: 'Docker prod',
         endpoint: 'http://gate-a:8090',
         operations: [],
-        ...(pending ? { pendingAddressChange: pendingMove } : {}),
+        ...(pending ? { pendingAddressChange: PENDING_MOVE } : {}),
       }),
     });
     renderPage(http);
     const cards = await screen.findAllByTestId('gatekeeper-card');
     const card = (id: string) =>
       cards.find((element) => element.dataset.gatekeeperId === id) as HTMLElement;
-    const mark = await within(card('gk-1')).findByTestId('gatekeeper-address-change-pending');
-    expect(within(mark).getByTestId('gatekeeper-address-change-pending-label').textContent).toBe(
-      '换地址待审批',
-    );
-    // #1187 UX P3: it says it opens, as a touch screen shows no title.
-    expect(mark.textContent).toContain('查看');
-    expect(within(card('gk-2')).queryByTestId('gatekeeper-address-change-pending')).toBeNull();
+    const label = 'gatekeeper-address-change-pending-label';
+    expect((await within(card('gk-1')).findByTestId(label)).textContent).toBe('换地址待审批');
+    expect(within(card('gk-2')).queryByTestId(label)).toBeNull();
 
-    // The mark opens the move sheet, where the proposal stands with 撤回.
+    // Beside the list, the same mark says it opens, and leads to the proposal with its 撤回.
+    const detail = await systemDetail();
+    const mark = await within(detail).findByTestId('gatekeeper-address-change-pending');
+    expect(mark.textContent).toContain('查看');
     fireEvent.click(mark);
+    expect(
+      (await within(detail).findByTestId('gate-address-change-pending')).textContent,
+    ).toContain('https://gate-b.example.com');
+    expect(within(detail).getByTestId('gate-address-change-withdraw')).toBeTruthy();
+    fireEvent.click(within(detail).getByTestId('gatekeeper-change-address'));
     const sheet = await screen.findByTestId('gate-address-change');
-    expect((await within(sheet).findByTestId('gate-address-change-pending')).textContent).toContain(
-      'https://gate-b.example.com',
-    );
 
     // Decided meanwhile; the sheet closes, the marks are read again.
     pending = false;
@@ -1648,38 +1919,51 @@ describe('SystemsPage', () => {
       expect(http.calls.filter((c) => c.name === 'list_gatekeepers').length).toBe(reads + 1),
     );
     await waitFor(() =>
-      expect(within(card('gk-1')).queryByTestId('gatekeeper-address-change-pending')).toBeNull(),
+      expect(
+        within(card('gk-1')).queryByTestId('gatekeeper-address-change-pending-label'),
+      ).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(within(detail).queryByTestId('gatekeeper-address-change-pending')).toBeNull(),
     );
   });
 
-  it('legacy 716: closing 「健康与操作」 reads the marks again (a proposal may have been withdrawn there)', async () => {
+  it('legacy 716: withdrawing a move beside the list reads the marks again', async () => {
+    let pending = true;
     const http = scriptedHttp({
       execution_readiness: () => readiness({ principalId: 'p-self', gates: [gate()] }),
-      get_gatekeeper: () => ({ id: 'gk-1', name: 'Docker prod', operations: [], health: 'ok' }),
+      list_gatekeepers: () => ({
+        items: [{ ...listedGate('gk-1', 'Docker prod'), addressChangePending: pending }],
+      }),
+      get_gatekeeper: () => ({
+        ...listedGate('gk-1', 'Docker prod'),
+        operations: [],
+        health: 'ok',
+        endpoint: 'http://gate-a:8090',
+        ...(pending ? { pendingAddressChange: PENDING_MOVE } : {}),
+      }),
+      withdraw_gate_address_change: () => {
+        pending = false;
+        return { ...PENDING_MOVE, status: 'withdrawn' };
+      },
     });
-    const onSelectGatekeeper = vi.fn();
-    render(
-      <PermissionsProvider>
-        <SystemsPage
-          http={http}
-          platformAdmin={false}
-          trialWorkspace={false}
-          selectedGatekeeperId="gk-1"
-          onSelectGatekeeper={onSelectGatekeeper}
-        />
-      </PermissionsProvider>,
-    );
-    const drawer = await screen.findByTestId('gatekeeper-detail-drawer');
-    await waitFor(() => expect(http.calls.some((c) => c.name === 'list_gatekeepers')).toBe(true));
+    renderPage(http);
+    const label = 'gatekeeper-address-change-pending-label';
+    await screen.findByTestId(label);
+    const detail = await openView('address');
     const reads = http.calls.filter((c) => c.name === 'list_gatekeepers').length;
-    fireEvent.keyDown(drawer, { key: 'Escape' });
-    expect(onSelectGatekeeper).toHaveBeenCalledWith(null);
+    fireEvent.click(await within(detail).findByTestId('gate-address-change-withdraw'));
+    fireEvent.click(await screen.findByTestId('confirm-button'));
+    await waitFor(() =>
+      expect(http.calls.some((c) => c.name === 'withdraw_gate_address_change')).toBe(true),
+    );
     await waitFor(() =>
       expect(http.calls.filter((c) => c.name === 'list_gatekeepers').length).toBe(reads + 1),
     );
+    await waitFor(() => expect(screen.queryByTestId(label)).toBeNull());
   });
 
-  it('legacy 383: 「健康与操作」 names the published Operations the platform disabled, from the card’s own read', async () => {
+  it('legacy 383: 「动作」 names the published Operations the platform disabled, from the list’s own read', async () => {
     const http = scriptedHttp({
       execution_readiness: () =>
         readiness({
@@ -1699,24 +1983,14 @@ describe('SystemsPage', () => {
         health: 'ok',
       }),
     });
-    render(
-      <PermissionsProvider>
-        <SystemsPage
-          http={http}
-          platformAdmin={false}
-          trialWorkspace={false}
-          selectedGatekeeperId="gk-1"
-          onSelectGatekeeper={vi.fn()}
-        />
-      </PermissionsProvider>,
-    );
-    const drawer = await screen.findByTestId('gatekeeper-detail-drawer');
+    renderPage(http);
+    const drawer = await openView('actions');
     // docker.status is still listed (its name is shown), so only docker.restart is named.
     const notice = await within(drawer).findByTestId('gatekeeper-platform-disabled');
     expect(notice.textContent).toContain('已发布的 1 个');
     expect(notice.textContent).toContain('docker.restart。');
     expect(notice.textContent).not.toContain('docker.status');
-    // UX acceptance of #1495 P2: the published counts are the card's, docker.restart included.
+    // UX acceptance of #1495 P2: the published counts are the list's, docker.restart included.
     expect(within(drawer).getByTestId('gatekeeper-op-counts').textContent).toBe(
       '已发布 1 个只读 · 1 个写；其中 1 个被平台停用，下面没有列出',
     );
@@ -1765,12 +2039,12 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+    await openView('actions');
     const item = await screen.findByTestId('gatekeeper-publish-manifest');
     expect(item.textContent).toContain('(1)');
     fireEvent.click(item);
     await waitFor(() => expect(reads).toBe(2));
-    expect(within(card).getByText(/这份草稿在你查看之后被修改过/)).toBeTruthy();
+    expect(await screen.findByText(/这份草稿在你查看之后被修改过/)).toBeTruthy();
   });
 
   it('legacy 801: 「发布清单」 counts and confirms only what it publishes, not a draft held back for suspected credentials', async () => {
@@ -1793,7 +2067,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+    await openView('actions');
     const item = await screen.findByTestId('gatekeeper-publish-manifest');
     expect(item.textContent).toContain('(1)');
     // UX acceptance of #1377 (P3): the held draft is named in the menu, not left unmentioned.
@@ -1845,7 +2119,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+    await openView('actions');
     fireEvent.click(await screen.findByTestId('gatekeeper-publish-manifest'));
     const confirm = await screen.findByTestId('gatekeeper-publish-manifest-confirm');
     expect(confirm.textContent).toContain('将发布 1 个 Operation；下面这些留作草稿，不会发布。');
@@ -1860,7 +2134,7 @@ describe('SystemsPage', () => {
     await waitFor(() => expect(http.calls.some((c) => c.name === 'publish_manifest')).toBe(true));
   });
 
-  it('UX acceptance of #1377 (P3): with only drafts left for a person, 「发布清单」 is greyed and the menu opens the held draft in the catalog', async () => {
+  it('UX acceptance of #1377 (P3): with only drafts left for a person, there is no 「发布清单」 and the held draft opens in the catalog', async () => {
     const http = scriptedHttp({
       execution_readiness: () => readiness({ principalId: 'p-self', gates: [gate()] }),
       list_operations: () => ({
@@ -1878,14 +2152,11 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
-    const publish = await screen.findByTestId('gatekeeper-publish-manifest');
-    expect(publish.getAttribute('data-disabled')).not.toBeNull();
-    fireEvent.click(screen.getByTestId('gatekeeper-held-drafts'));
-    await waitFor(() =>
-      expect(window.location.hash).toBe(hrefs.catalog('operations', 'gk-1::stock.login')),
-    );
-    window.location.hash = '';
+    await openView('actions');
+    const held = await screen.findByTestId('gatekeeper-held-drafts');
+    // Nothing 「发布清单」 would publish: no button that does nothing.
+    expect(screen.queryByTestId('gatekeeper-publish-manifest')).toBeNull();
+    expect(held.getAttribute('href')).toBe(hrefs.catalog('operations', 'gk-1::stock.login'));
   });
 
   it('legacy 349: 「发布清单」 that would publish a first version which writes or is high impact confirms it first', async () => {
@@ -1917,7 +2188,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+    await openView('actions');
     fireEvent.click(await screen.findByTestId('gatekeeper-publish-manifest'));
     const confirm = await screen.findByTestId('gatekeeper-publish-manifest-confirm');
     expect(confirm.textContent).toContain('将发布 2 个');
@@ -1956,12 +2227,12 @@ describe('SystemsPage', () => {
       render(
         <LangProvider>
           <PermissionsProvider>
-            <SystemsPage http={http} platformAdmin={false} trialWorkspace={false} />
+            <RoutedPage http={http} platformAdmin={false} trialWorkspace={false} />
           </PermissionsProvider>
         </LangProvider>,
       );
       const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-      fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
+      await openView('actions');
       fireEvent.click(await screen.findByTestId('gatekeeper-publish-manifest'));
       const confirm = await screen.findByTestId('gatekeeper-publish-manifest-confirm');
       expect(confirm.textContent).toContain(
@@ -2016,7 +2287,7 @@ describe('SystemsPage', () => {
     await waitFor(() => expect(document.activeElement).toBe(card('gk-2')));
   });
 
-  it('UX acceptance of #620 (P2-3): a Gatekeeper with no card in the list opens its 健康与操作 drawer instead', async () => {
+  it('UX acceptance of #620 (P2-3): a Gatekeeper that is not in the list opens beside it all the same', async () => {
     const http = scriptedHttp({
       execution_readiness: () => readiness({ principalId: 'p-self', gates: [gate()] }),
       mint_connection_secret: () => ({
@@ -2028,12 +2299,7 @@ describe('SystemsPage', () => {
         });
       },
     });
-    const onSelectGatekeeper = vi.fn();
-    render(
-      <PermissionsProvider>
-        <SystemsPage http={http} onSelectGatekeeper={onSelectGatekeeper} />
-      </PermissionsProvider>,
-    );
+    renderPage(http);
     await screen.findAllByTestId('gatekeeper-card');
     openConnectMoreMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: /直接注册门/ }));
@@ -2048,7 +2314,14 @@ describe('SystemsPage', () => {
     // No name in `details`: the field and the button still work, without it.
     expect(find.textContent).toBe('在列表里找到它');
     fireEvent.click(find);
-    await waitFor(() => expect(onSelectGatekeeper).toHaveBeenCalledWith('gk-9'));
+    await waitFor(() => expect(window.location.hash).toBe(hrefs.gatekeeper('gk-9')));
+    await waitFor(() =>
+      expect(http.calls).toContainEqual({
+        name: 'get_gatekeeper',
+        params: { gatekeeperId: 'gk-9' },
+      }),
+    );
+    expect(await screen.findByTestId('gatekeeper-detail')).toBeTruthy();
   });
 
   it('offers no connection secret for a gate linked from the platform catalog', async () => {
@@ -2071,13 +2344,14 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    fireEvent.pointerDown(within(card).getByTestId('gatekeeper-more'), { button: 0 });
-    expect(await screen.findByText('健康与操作')).toBeTruthy();
+    await openView('actions');
+    expect(screen.queryByTestId('system-view-secret')).toBeNull();
+    expect(screen.queryByTestId('system-view-address')).toBeNull();
     expect(screen.queryByTestId('gatekeeper-rotate-secret')).toBeNull();
     // Legacy 701: its address is the platform instance's, which the platform administrator changes.
     expect(screen.queryByTestId('gatekeeper-change-address')).toBeNull();
   });
-  it('legacy 456: an owner sees on the row that a deployed operation is classified otherwise than the adopted manifest, and aligns it there', async () => {
+  it('legacy 456: an owner sees that a deployed operation is classified otherwise than the adopted manifest, and aligns it there', async () => {
     let aligned = false;
     const http = scriptedHttp({
       execution_readiness: () =>
@@ -2115,8 +2389,10 @@ describe('SystemsPage', () => {
       },
     });
     renderPage(http);
-    const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    const notice = await within(card).findByTestId('gatekeeper-governance-drift-notice');
+    // The list marks it; the notice, with the align step, is beside the list.
+    expect((await screen.findByTestId('gatekeeper-drift-mark')).textContent).toContain('1');
+    const detail = await systemDetail();
+    const notice = await within(detail).findByTestId('gatekeeper-governance-drift-notice');
     expect(notice.textContent).toMatch(
       /^1 个已部署的 Operation 分类与平台最新清单不一致，需对齐：/,
     );
@@ -2132,7 +2408,7 @@ describe('SystemsPage', () => {
     const previews = () =>
       http.calls.filter((call) => call.name === 'preview_gate_instance_enable').length;
     const before = previews();
-    fireEvent.click(within(card).getByTestId('gatekeeper-governance-drift-align'));
+    fireEvent.click(within(detail).getByTestId('gatekeeper-governance-drift-align'));
     const confirm = await screen.findByTestId('gatekeeper-governance-drift-align-confirm');
     // The confirm shows what the row listed: the preview is not read again for it.
     expect(previews()).toBe(before);
@@ -2141,10 +2417,11 @@ describe('SystemsPage', () => {
       expect(http.calls.some((call) => call.name === 'refresh_operation_governance')).toBe(true),
     );
     await waitFor(() =>
-      expect(within(card).queryByTestId('gatekeeper-governance-drift-notice')).toBeNull(),
+      expect(within(detail).queryByTestId('gatekeeper-governance-drift-notice')).toBeNull(),
     );
+    await waitFor(() => expect(screen.queryByTestId('gatekeeper-drift-mark')).toBeNull());
     // UX P3 on #733: what was done is said in its place, and focus lands on it.
-    const done = await within(card).findByTestId('gatekeeper-governance-aligned');
+    const done = await within(detail).findByTestId('gatekeeper-governance-aligned');
     expect(done.textContent).toBe('已对齐 1 个 Operation 的分类，现在按平台最新清单执行。');
     await waitFor(() => expect(document.activeElement).toBe(done.parentElement));
   });
@@ -2162,6 +2439,7 @@ describe('SystemsPage', () => {
       expect(http.calls.some((call) => call.name === 'preview_gate_instance_enable')).toBe(true),
     );
     expect(screen.queryByTestId('gatekeeper-governance-drift')).toBeNull();
+    expect(screen.queryByTestId('gatekeeper-drift-mark')).toBeNull();
     cleanup();
 
     const member = scriptedHttp({
@@ -2174,6 +2452,7 @@ describe('SystemsPage', () => {
     await screen.findAllByTestId('gatekeeper-card');
     expect(member.calls.some((call) => call.name === 'preview_gate_instance_enable')).toBe(false);
     expect(screen.queryByTestId('gatekeeper-governance-drift')).toBeNull();
+    expect(screen.queryByTestId('gatekeeper-drift-mark')).toBeNull();
   });
 });
 

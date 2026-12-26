@@ -31,6 +31,8 @@ export interface EnableGateConfirmProps {
   /** Trigger label override — defaults to 在本工作区启用; a caller offering 重新启用 for a
    *  previously-disabled link passes its own. */
   readonly label?: string;
+  /** The trigger's emphasis. `secondary` where it stands beside a page's own primary action. */
+  readonly variant?: 'primary' | 'secondary';
   /** `session.user?.platformRole === 'admin'` — the notice for a gate whose new manifest still
    *  waits for the platform then links to it (UX acceptance of #538). */
   readonly platformAdmin?: boolean;
@@ -62,6 +64,7 @@ export function EnableGateConfirm({
   gateDisplayName,
   onEnabled,
   label,
+  variant = 'primary',
   platformAdmin = false,
   testId,
 }: EnableGateConfirmProps) {
@@ -108,7 +111,7 @@ export function EnableGateConfirm({
 
   const trigger = (
     <Button
-      variant="primary"
+      variant={variant}
       size="s"
       onClick={() => void loadPreviewAndOpen()}
       disabled={previewing}
