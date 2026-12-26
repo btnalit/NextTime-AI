@@ -48,7 +48,7 @@
 | 能力目录 | `#/govern/catalog/<标签>[/<条目>]` | 4 个标签，四类定义：Operation、Worker、Skill、流程，见 1.5 | 读：全员；提议与发布：构建者及以上 | 见 1.5 |
 | 能力包 | `#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]`（第 4b 批之前是能力目录的两个标签，地址不变） | 2 个标签：可安装、安装历史，见 1.5 | 读：全员；安装、升级、撤销：所有者 | 见 1.5 |
 | 评测 | `#/govern/evaluation/<suites\|drafts>[/<id>]` | 用例集与用例、试跑、月度评测预算、草稿评测、评测封存暂停的解除 | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
-| 模型与配额 | `#/govern/models` | 页头下「模型从哪里来」三层链（平台目录 → 本工作区可选 → 个人选择，各链到设置处；本工作区可选是平台管理员和所有者都能改的同一份名单）；可用模型（只读）、工作区的智能体策略上限、配额、审批策略 | 模型：全员；配额与策略读：运维及以上；写：所有者 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
+| 模型与配额 | `#/govern/models`（`?tab=quotas`、`policies`、`agent`） | 四个标签：模型（三层「谁能选什么」加平台接入的模型，只读）、配额（花费与存储、任务两张卡，日成本和评测预算带已用；用量趋势只给所有者）、审批策略（规则表、「总是允许」清单与收回）、智能体策略；每个标签底部一行「最近变更」 | 模型、智能体策略：全员可看；配额、审批策略：运维及以上可看；修改：所有者，其他人看不到修改入口 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
 | 审计 | `#/govern/audit`（筛选参数 `actorPrincipalId`、`action`、`resourceType`、`resourceId`、`actingThrough`、`reads`、`actionRequestId`；抽屉参数 `nodeId`、`historyOf`） | 一排筛选加审计记录表格，行展开看审批上下文和原始负载；溯源、对象的历史在抽屉里；「高级」里按编号查溯源和历史、追因果、找先例；导出当前结果；保存筛选（只在这个浏览器） | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
 
 ### 1.4 平台管理外壳（13 项，作用于全平台，只有平台管理员；分组见 1 节开头）

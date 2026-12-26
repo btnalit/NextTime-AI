@@ -350,9 +350,9 @@ test.describe('legacy 317: 「总是允许」 is offered on a request made under
     expect(actionBody.ok).toBe(true);
     expect(actionBody.result?.status).toMatch(/^(approved|executing|executed|failed)$/);
 
-    // --- and the rule is where the console says it can be turned off (模型与配额 → 策略): this
+    // --- and the rule is where the console says it can be turned off (模型与配额 → 审批策略): this
     //     gate's action kind, auto-approved for v1, the consent current ---
-    await page.goto('/#/govern/models');
+    await page.goto('/#/govern/models?tab=policies');
     const policyRow = page
       .getByTestId('policies-table')
       .locator('[data-testid^="policy-row-"]')
@@ -363,7 +363,7 @@ test.describe('legacy 317: 「总是允许」 is offered on a request made under
     await expect(policyRow.getByTestId('policy-action-kind')).toHaveText(ALWAYS_ALLOW_ACTION_KIND);
     const autoApprove = policyRow.getByTestId('policy-auto-approve');
     await expect(autoApprove).toHaveAttribute('data-consent', 'current');
-    await expect(autoApprove).toHaveText('自动批准 · v1');
+    await expect(autoApprove).toHaveText('总是允许 · 仅 v1');
   });
 });
 

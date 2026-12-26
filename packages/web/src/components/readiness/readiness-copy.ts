@@ -407,7 +407,7 @@ function missingDestination(
     case 'excluded_by_profile':
       return hrefs.agent();
     case 'excluded_by_policy':
-      return hrefs.models();
+      return hrefs.modelsTab('agent');
     case 'disabled_by_platform':
       return undefined;
     // The system's own drawer says which Operations and whose step it is.
@@ -584,7 +584,7 @@ function gateReasonDestination(
     case 'not_granted':
       return hrefs.access();
     case 'excluded_by_policy':
-      return hrefs.models();
+      return hrefs.modelsTab('agent');
     case 'excluded_by_profile':
       return hrefs.agent();
     case 'no_worker':

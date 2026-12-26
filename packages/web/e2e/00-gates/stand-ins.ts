@@ -124,6 +124,81 @@ export function connectionRequests(requestedBy: string) {
   ];
 }
 
+// --- 模型与配额 · 审批策略 -------------------------------------------------------------------------
+
+/** Six rules set by the signed-in owner: each impact, each handling, one for every system, one
+ *  「总是允许」 whose action has a newer version and one whose action is no longer published. */
+export function approvalRules(setBy: string) {
+  const rule = (n: number, overrides: Record<string, unknown>) => ({
+    id: `6b0e0000-0000-4000-8000-0000000000e${n}`,
+    gatekeeperId: BILLING,
+    actionKindTag: 'invoice.sync',
+    blastRadius: 'medium',
+    autoApprove: false,
+    requesterCanApprove: null,
+    setBy,
+    createdAt: before(n * 24 * 60),
+    updatedAt: before(n * 24 * 60),
+    operationVersion: null,
+    publishedOperationVersion: 1,
+    autoApproveConsent: 'current',
+    ...overrides,
+  });
+  return [
+    rule(1, { autoApprove: true, operationVersion: 1 }),
+    rule(2, {
+      actionKindTag: 'payment.cancel',
+      blastRadius: 'high',
+      requesterCanApprove: false,
+    }),
+    rule(3, {
+      gatekeeperId: null,
+      actionKindTag: 'refund.cancel',
+      blastRadius: 'high',
+      requesterCanApprove: false,
+      publishedOperationVersion: null,
+    }),
+    rule(4, {
+      gatekeeperId: ORDERS_EU,
+      actionKindTag: 'order.sync',
+      autoApprove: true,
+      operationVersion: 1,
+      publishedOperationVersion: 2,
+      autoApproveConsent: 'definition_changed',
+    }),
+    rule(5, {
+      actionKindTag: 'ledger.export',
+      blastRadius: 'low',
+      autoApprove: true,
+      operationVersion: 2,
+      publishedOperationVersion: null,
+      autoApproveConsent: 'definition_changed',
+    }),
+    rule(6, {
+      gatekeeperId: ORDERS_EU,
+      actionKindTag: 'shipment.retry',
+      requesterCanApprove: true,
+    }),
+  ];
+}
+
+/** The published actions beside those rules. `OPERATIONS` has no `order.sync` on `ORDERS_EU`, and
+ *  the page judges the suspended rule by the impact of the version published there now; that
+ *  system describes nothing, so the row shows the action's name alone. */
+export const APPROVAL_OPERATIONS = [
+  ...OPERATIONS,
+  {
+    gatekeeperId: ORDERS_EU,
+    name: 'order.sync',
+    description: '',
+    mode: 'execute',
+    blastRadius: 'medium',
+    autoApprovable: false,
+    version: 2,
+    status: 'published',
+  },
+];
+
 // --- 系统与授权 · 已接入 --------------------------------------------------------------------------
 
 /** Four more, so the list is long enough to have its search box. */

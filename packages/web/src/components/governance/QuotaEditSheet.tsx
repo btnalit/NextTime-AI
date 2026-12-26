@@ -88,11 +88,17 @@ export function QuotaEditSheet({ http, open, onOpenChange, row, onSaved }: Quota
           );
   const canSubmit = valueValid && !submitting;
   // A value set in bytes says what size it is as it is typed (UX acceptance of #1733: 2147483648
-  // reads as nothing until it reads as 2.0 GB).
+  // reads as nothing until it reads as 2.0 GB); one set in seconds, how many minutes (batch 9b: the
+  // page says 30 分钟).
   const sizeEcho =
     info.unit === 'bytes' && valueValid && !isUnlimited
       ? t(`= ${formatFileSize(numeric)}。`, `= ${formatFileSize(numeric)}. `)
-      : '';
+      : info.unit === 's' && valueValid && !isUnlimited
+        ? t(
+            `单位是秒，${numeric} 秒 = ${minutes(numeric)} 分钟。`,
+            `In seconds: ${numeric} s = ${minutes(numeric)} min. `,
+          )
+        : '';
 
   const nextValue: number | null = isUnlimited ? null : numeric;
   // "Larger limit, or cleared to unlimited" = loosening; "smaller limit, or newly capped" =
@@ -238,4 +244,9 @@ export function QuotaEditSheet({ http, open, onOpenChange, row, onSaved }: Quota
       </SheetContent>
     </Sheet>
   );
+}
+
+/** Seconds as minutes, to one decimal when they are not whole. */
+function minutes(seconds: number): string {
+  return String(Math.round((seconds / 60) * 10) / 10);
 }
