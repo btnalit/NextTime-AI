@@ -339,7 +339,9 @@ export const SURFACES: readonly Surface[] = [
     labelZh: '审计',
     hash: '#/govern/audit',
     role: 'owner',
-    ready: (page) => page.getByTestId('audit-row').first(), // AuditPage.tsx
+    // AuditPage.tsx: its records, or on a stack nobody has changed anything on, that there are none
+    // (the content gate reads the real log; the screenshot gate always has rows, `standIns`).
+    ready: (page) => page.getByTestId('audit-row').or(page.getByTestId('audit-empty')).first(),
     standIns: standInAudit,
   },
 

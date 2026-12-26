@@ -73,8 +73,8 @@ test.describe('audit page', () => {
     page,
   }) => {
     await login(page, API_KEY as string);
-    // The owner's own account row: every stack writes one when the workspace is made.
-    await page.goto('/#/govern/audit?resourceType=principal');
+    // Signing in reads the workspace, so every stack has a record of it; a new one has no writes.
+    await page.goto('/#/govern/audit?resourceType=workspace&reads=1');
     const record = page.getByTestId('audit-row').first();
     await expect(record).toBeVisible({ timeout: 15_000 });
     const toggle = record.getByRole('button', { name: /的详情$/ });
@@ -86,12 +86,16 @@ test.describe('audit page', () => {
       .click();
     const history = page.getByTestId('audit-history');
     await expect(history.getByTestId('reconstruct-result')).toBeVisible({ timeout: 15_000 });
-    await expect(history.getByTestId('reconstruct-records').locator('li').first()).toBeVisible();
+    // Its reads are left out until asked for.
+    await history.getByLabel(/^显示读操作/).check();
+    await expect(
+      history.getByTestId('reconstruct-records').getByRole('listitem').first(),
+    ).toBeVisible();
     // Closing it gives the filtered list back.
     await page.keyboard.press('Escape');
     await expect(history).toHaveCount(0);
-    await expect(page).toHaveURL(/resourceType=principal$/);
-    await expect(page.locator('#audit-resource-type')).toHaveValue('principal');
+    await expect(page).toHaveURL(/resourceType=workspace&reads=1$/);
+    await expect(page.locator('#audit-resource-type')).toHaveValue('workspace');
   });
 
   test('explain: an unknown node id shows the coded error banner', async ({ page }) => {
