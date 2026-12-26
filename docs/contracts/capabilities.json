@@ -42845,6 +42845,9 @@
                     "exclusiveMinimum": 0,
                     "type": "integer"
                   },
+                  "textReached": {
+                    "type": "boolean"
+                  },
                   "workerDefinition": {
                     "additionalProperties": false,
                     "properties": {
@@ -42875,6 +42878,7 @@
                   "workerDefinition",
                   "category",
                   "refusal",
+                  "textReached",
                   "tasks",
                   "lastFailedAt"
                 ],
@@ -42897,6 +42901,125 @@
                 "additionalProperties": false,
                 "properties": {
                   "outcomes": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "byBasis": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "achieved": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "basis": {
+                              "enum": [
+                                "requester",
+                                "agent_reported",
+                                "verified_by_check",
+                                "reviewer_assessed"
+                              ],
+                              "type": "string"
+                            },
+                            "notAchieved": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "basis",
+                            "achieved",
+                            "notAchieved"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "primary": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "achieved": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "attainment": {
+                            "anyOf": [
+                              {
+                                "maximum": 1,
+                                "minimum": 0,
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "notAchieved": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "total": {
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "achieved",
+                          "notAchieved",
+                          "total",
+                          "attainment"
+                        ],
+                        "type": "object"
+                      },
+                      "proxy": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "achieved": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "attainment": {
+                            "anyOf": [
+                              {
+                                "maximum": 1,
+                                "minimum": 0,
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "notAchieved": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "total": {
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "achieved",
+                          "notAchieved",
+                          "total",
+                          "attainment"
+                        ],
+                        "type": "object"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "primary",
+                      "proxy",
+                      "byBasis",
+                      "refuted"
+                    ],
+                    "type": "object"
+                  },
+                  "outcomesWithoutText": {
                     "additionalProperties": false,
                     "properties": {
                       "byBasis": {
@@ -43147,6 +43270,125 @@
                           ],
                           "type": "object"
                         },
+                        "outcomesWithoutText": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "byBasis": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "achieved": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "basis": {
+                                    "enum": [
+                                      "requester",
+                                      "agent_reported",
+                                      "verified_by_check",
+                                      "reviewer_assessed"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "notAchieved": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "basis",
+                                  "achieved",
+                                  "notAchieved"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "primary": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "achieved": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "attainment": {
+                                  "anyOf": [
+                                    {
+                                      "maximum": 1,
+                                      "minimum": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "notAchieved": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "total": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "achieved",
+                                "notAchieved",
+                                "total",
+                                "attainment"
+                              ],
+                              "type": "object"
+                            },
+                            "proxy": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "achieved": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "attainment": {
+                                  "anyOf": [
+                                    {
+                                      "maximum": 1,
+                                      "minimum": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "notAchieved": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "total": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "achieved",
+                                "notAchieved",
+                                "total",
+                                "attainment"
+                              ],
+                              "type": "object"
+                            },
+                            "refuted": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "primary",
+                            "proxy",
+                            "byBasis",
+                            "refuted"
+                          ],
+                          "type": "object"
+                        },
                         "reviewSuggested": {
                           "type": "boolean"
                         },
@@ -43190,10 +43432,34 @@
                                 "inProgress"
                               ],
                               "type": "object"
+                            },
+                            "text": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "notRead": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "read": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "unknown": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "read",
+                                "notRead",
+                                "unknown"
+                              ],
+                              "type": "object"
                             }
                           },
                           "required": [
                             "runs",
+                            "text",
                             "tasks",
                             "lastUsedAt"
                           ],
@@ -43204,6 +43470,7 @@
                         "environmentDigest",
                         "usage",
                         "outcomes",
+                        "outcomesWithoutText",
                         "reviewSuggested"
                       ],
                       "type": "object"
@@ -43258,10 +43525,34 @@
                           "inProgress"
                         ],
                         "type": "object"
+                      },
+                      "text": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "notRead": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "read": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "unknown": {
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "read",
+                          "notRead",
+                          "unknown"
+                        ],
+                        "type": "object"
                       }
                     },
                     "required": [
                       "runs",
+                      "text",
                       "tasks",
                       "lastUsedAt"
                     ],
@@ -43277,6 +43568,7 @@
                   "status",
                   "usage",
                   "outcomes",
+                  "outcomesWithoutText",
                   "reviewSuggested",
                   "segments"
                 ],
@@ -44859,6 +45151,14 @@
                         "skillId": {
                           "type": "string"
                         },
+                        "text": {
+                          "enum": [
+                            "read",
+                            "not_read",
+                            "unknown"
+                          ],
+                          "type": "string"
+                        },
                         "version": {
                           "exclusiveMinimum": 0,
                           "type": "integer"
@@ -44867,7 +45167,8 @@
                       "required": [
                         "skillId",
                         "version",
-                        "name"
+                        "name",
+                        "text"
                       ],
                       "type": "object"
                     },
@@ -64312,6 +64613,14 @@
                               "skillId": {
                                 "type": "string"
                               },
+                              "text": {
+                                "enum": [
+                                  "read",
+                                  "not_read",
+                                  "unknown"
+                                ],
+                                "type": "string"
+                              },
                               "version": {
                                 "exclusiveMinimum": 0,
                                 "type": "integer"
@@ -64320,7 +64629,8 @@
                             "required": [
                               "skillId",
                               "version",
-                              "name"
+                              "name",
+                              "text"
                             ],
                             "type": "object"
                           },

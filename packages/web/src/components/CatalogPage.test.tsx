@@ -5624,6 +5624,7 @@ describe('CatalogPage — Skill usage (S11 W1a E2-1)', () => {
             status: 'published',
             usage: {
               runs: 4,
+              text: { read: 3, notRead: 1, unknown: 0 },
               tasks: { completed: 3, failed: 1, cancelled: 0, inProgress: 0 },
               lastUsedAt: new Date().toISOString(),
             },
@@ -5636,6 +5637,12 @@ describe('CatalogPage — Skill usage (S11 W1a E2-1)', () => {
                 { basis: 'reviewer_assessed', achieved: 0, notAchieved: 0 },
                 { basis: 'agent_reported', achieved: 0, notAchieved: 0 },
               ],
+              refuted: 0,
+            },
+            outcomesWithoutText: {
+              primary: { achieved: 0, notAchieved: 0, total: 0, attainment: null },
+              proxy: { achieved: 0, notAchieved: 0, total: 0, attainment: null },
+              byBasis: [],
               refuted: 0,
             },
             reviewSuggested: false,
