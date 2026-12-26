@@ -1,3 +1,4 @@
+import { packagedGateIdProblem } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
   addressCarriesCredential,
@@ -136,10 +137,18 @@ describe('addressCarriesCredential / suggestedManifestSource (review of #549)', 
 });
 
 describe('suggestedGateId (field-inventory #9)', () => {
-  it('suggests gatekeeper-<kind>, numbered past ids already in use', () => {
-    expect(suggestedGateId('ssh', [])).toBe('gatekeeper-ssh');
-    expect(suggestedGateId('ssh', ['gatekeeper-ssh', 'gatekeeper-ssh-2'])).toBe('gatekeeper-ssh-3');
-    expect(suggestedGateId('cli', ['gatekeeper-ssh'])).toBe('gatekeeper-cli');
+  it('suggests gatekeeper-<kind>-<n>, numbered past ids already in use', () => {
+    expect(suggestedGateId('ssh', [])).toBe('gatekeeper-ssh-1');
+    expect(suggestedGateId('ssh', ['gatekeeper-ssh-1', 'gatekeeper-ssh-2'])).toBe(
+      'gatekeeper-ssh-3',
+    );
+    expect(suggestedGateId('cli', ['gatekeeper-ssh-1'])).toBe('gatekeeper-cli-1');
+  });
+
+  it('never suggests an id the kernel would refuse to register (legacy 1185)', () => {
+    for (const kind of ['ssh', 'cli']) {
+      expect(packagedGateIdProblem(suggestedGateId(kind, []))).toBeUndefined();
+    }
   });
 });
 

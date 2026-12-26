@@ -5,6 +5,7 @@ import type {
   ExecutionReadinessWire,
   GateInstanceWire,
 } from '@nexttime/shared';
+import { packagedGateDeployment } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -742,8 +743,22 @@ describe('ConnectSystemLauncher — packaged path (ssh / cli)', () => {
     expect(compose.textContent).toContain('${NEXTTIME_DATA}/secrets/<system>:/data/secrets:ro');
     expect(within(checklist).getByTestId('packaged-gate-notice').textContent).toContain('未启用');
     expect(within(checklist).getByTestId('packaged-gate-steps').textContent).toContain(
-      '不要用 ssh 这个通用名',
+      '不要只写 ssh 这个通用名',
     );
+    // Legacy 1185: the list is the whole deployment — every file and command the rehearsal follows
+    // (scripts/drill-connect-ssh.sh), the ssh command policy included.
+    const deployment = packagedGateDeployment({ kind: 'ssh', gateId: '' });
+    expect(deployment.files.map((file) => file.id)).toEqual(['manifest', 'policy', 'compose']);
+    for (const file of deployment.files) {
+      expect(within(checklist).getByTestId(`packaged-gate-${file.id}`).textContent).toBe(
+        file.content,
+      );
+      expect(checklist.textContent).toContain(file.path);
+    }
+    expect(within(checklist).getByTestId('packaged-gate-prepare').textContent).toBe(
+      deployment.prepare,
+    );
+    expect(within(checklist).getByTestId('packaged-gate-start').textContent).toBe(deployment.start);
 
     fireEvent.change(screen.getByLabelText(/它的/), {
       target: { value: 'gatekeeper-ops-host' },
@@ -789,7 +804,8 @@ describe('ConnectSystemLauncher — packaged path (ssh / cli)', () => {
     // field-inventory #9: an empty field offers a ready id, filled only on a click.
     expect(input.value).toBe('');
     fireEvent.click(screen.getByTestId('launcher-intended-gate-id-suggest'));
-    expect(input.value).toBe('gatekeeper-cli');
+    expect(input.value).toBe('gatekeeper-cli-1');
+    expect(within(checklist).queryByTestId('packaged-gate-policy')).toBeNull();
     expect(screen.queryByTestId('launcher-intended-gate-id-suggest')).toBeNull();
     fireEvent.change(input, { target: { value: 'Gatekeeper_Ops Host' } });
     expect(input.value).toBe('gatekeeper-ops-host');
@@ -804,6 +820,15 @@ describe('ConnectSystemLauncher — packaged path (ssh / cli)', () => {
     fireEvent.change(input, { target: { value: 'G' } });
     expect(input.value).toBe('g');
     expect(screen.getByText(/至少需要 2 个字符/)).toBeTruthy();
+
+    // Ids that cannot name a new packaged gate say why, and never reach the list.
+    fireEvent.change(input, { target: { value: 'gatekeeper-docker' } });
+    expect(screen.getByText(/平台自带的门/)).toBeTruthy();
+    expect(within(checklist).getByTestId('packaged-gate-compose').textContent).toContain(
+      'GATE_ID: <gate-id>',
+    );
+    fireEvent.change(input, { target: { value: 'gatekeeper-ssh' } });
+    expect(screen.getByText(/只写通用名的门登记不上/)).toBeTruthy();
 
     fireEvent.change(input, { target: { value: 'gatekeeper-ops-host' } });
     fireEvent.click(within(checklist).getByRole('button', { name: /compose 片段/ }));

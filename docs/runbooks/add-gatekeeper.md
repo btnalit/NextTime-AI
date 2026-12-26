@@ -71,31 +71,25 @@ operations`"这条路径时，两份才**保证**是同一份（因为图里导�
 a concrete gate"与"Manifest format"两节；`accept-s2-ssh-gate`/`accept-s2-http-gate` 在
 `docker-compose.yml` 里是两个可直接抄的完整样板）：
 
-1. 写清单 `deploy/gatekeepers/<system>-manifest.json`（数组，元素形状见 §6）。
-2. 在 `docker-compose.yml` 追加一个服务（新增文件，additive-only，不改已有服务块）：
+1. 写清单 `<NEXTTIME_DATA>/config/gatekeepers/<system>/manifest.json`（数组，元素形状见 §6）。
+2. 在本机的叠加文件里加一个服务（放在哪、为什么不改 `docker-compose.yml`，见 §4.1）：
 
 ```yaml
+services:
   gatekeeper-<system>:
-    build: { context: ., dockerfile: packages/gatekeeper-base/Dockerfile }   # 通用镜像——
-                                                                              # `accept-s2-ssh-gate`/
-                                                                              # `accept-s2-http-gate`
-                                                                              # 两个 compose 服务块
-                                                                              # 就是这么复用它的
+    image: nexttime-ai-gate-host      # 每个发版都带的 gatekeeper-base 镜像，不在主机上构建
+    pull_policy: never
     # 自连门（R-01，见下方说明）：不挂平台 gate_token，读自己的连接密钥
     environment:
-      {
-        GATE_KERNEL_TOKEN_FILE: /data/gate/kernel.token,
-        GATE_TRANSPORT_KIND: http,                       # 或 mcp / cli / ssh
-        GATE_TARGET_BASE_URL: http://<system>:8080,       # http 用这个；mcp 换成 GATE_TARGET_ENDPOINT
-        GATE_CREDENTIAL_MODE: shared,                     # 或 connected_account（见 §3 判断）
-        GATE_MANIFEST_FILE: /data/gate-manifest.json,
-        GATE_PORT: "8090",
-      }
+      GATE_KERNEL_TOKEN_FILE: /data/gate/kernel.token
+      GATE_TRANSPORT_KIND: http                       # 或 mcp / cli / ssh
+      GATE_TARGET_BASE_URL: http://<system>:8080      # http 用这个；mcp 换成 GATE_TARGET_ENDPOINT
+      GATE_CREDENTIAL_MODE: shared                    # 或 connected_account（见 §3 判断）
+      GATE_MANIFEST_FILE: /data/config/manifest.json
+      GATE_PORT: "8090"
     volumes:
-      [
-        "${NEXTTIME_DATA}/gatekeepers/<system>:/data/gate",
-        "./deploy/gatekeepers/<system>-manifest.json:/data/gate-manifest.json:ro",
-      ]
+      - "${NEXTTIME_DATA}/gatekeepers/<system>:/data/gate"
+      - "${NEXTTIME_DATA}/config/gatekeepers/<system>:/data/config:ro"
     networks: [control]
     restart: unless-stopped
 ```
@@ -132,6 +126,31 @@ a concrete gate"与"Manifest format"两节；`accept-s2-ssh-gate`/`accept-s2-htt
 `GATE_TLS_SERVERNAME`——**不要**用 `NODE_TLS_REJECT_UNAUTHORIZED=0`，`fix/gate-protocol-hardening`
 之后门会直接拒绝启动）。
 
+### 4.1 本机自己的服务写在哪：`docker-compose.override.yml`
+
+主机上加的门、改的 compose 设置都写进叠加文件，**不改入库的 `docker-compose.yml`**：升级要检出新版本，
+改过的入库文件会让检出失败，或者被覆盖掉。
+
+| 什么 | 放在哪 |
+|---|---|
+| 叠加文件本身 | `<NEXTTIME_DATA>/config/docker-compose.override.yml`，每晚的文件备份带着它（`backup-restore.md`） |
+| 检出目录里的 `docker-compose.override.yml` | 指向上面那个文件的链接，git 忽略它。compose 在检出目录里自动把它和 `docker-compose.yml` 合在一起，所有命令（包括 `apply-release.sh`）不用加参数 |
+| 清单、ssh 命令策略 | `<NEXTTIME_DATA>/config/gatekeepers/<system>/`，只读挂给门 |
+| 门自己的数据 | `<NEXTTIME_DATA>/gatekeepers/<system>/`，属主 `10001:10001` |
+| 私钥、`known_hosts`、令牌 | `<NEXTTIME_DATA>/secrets/<system>/`，`root:10001`，目录 0750、文件 0640，只读挂给门；不进文件备份 |
+
+- 建链接（§4b 的准备命令里已有）：`ln -s <NEXTTIME_DATA>/config/docker-compose.override.yml docker-compose.override.yml`。
+  检出目录里原来就有一个真文件时，先把它移到 `config/` 下再建链接。
+- `.env` 里设了 `COMPOSE_FILE` 时 compose 不再自动读叠加文件，要在那一行末尾加上 `:docker-compose.override.yml`。
+- 几个门写在同一个文件的 `services:` 下，一个门一段。不要写平台自己的服务名（`gatekeeper-docker` 等）：那是改平台的
+  服务，不是加一个门。
+- 镜像用 `nexttime-ai-gate-host` 并写 `pull_policy: never`：它就是 `packages/gatekeeper-base` 的通用镜像，随每个发版
+  发布并验签，升级时 `apply-release.sh` 的 `up` 会把本机的门一起换到新版本。
+- 改完核对：`docker compose config -q && docker compose config --services | grep gatekeeper`。
+- 以前按旧写法把服务块加进 `docker-compose.yml` 的主机，升级之前把那一段搬过来（`build:` 换成上面两行镜像设置，清单从
+  `deploy/gatekeepers/` 搬到 `config/gatekeepers/<system>/`），`git diff docker-compose.yml` 确认没有别的改动后再把它
+  恢复原样。`GATE_ID` 不变就还是同一个门实例，不用重新接入。
+
 ## 4b. 步骤 A'：从控制台接入——"接入一个系统"启动器（S6-C）
 
 对应 `docs/console-completion-plan.md` §5.6 / §5.9 "Launcher"。平台"集成"（`#/platform/integrations`）
@@ -162,38 +181,30 @@ Operation，确认时按摘要采用恰好那一版（`confirm_gate_manifest`；
 
 ### ssh / cli：打包门（页面只给清单，等 announce）
 
-页面显示的部署清单（`PackagedGateChecklist.tsx`）就是本文 §4 的通用 `gatekeeper-base` 服务块，
-加上 §4 样板还没有的 P-B1 **自注册三件套**（`packages/gatekeeper-base/src/announce.ts`）。
-清单原文（占位符 `<gate-id>` / `<system>` 随页面里填的 `GATE_ID` 替换）：
+页面给出一份照抄就能用的清单：准备命令（目录、密钥、目标机器的主机指纹、§4.1 的链接）、操作清单、ssh 的命令策略、
+叠加文件里的服务块、启动命令。填了 `GATE_ID` 后，路径和名字都已经替换好，只剩 `<target-host>`、`<user>` 和
+`<NEXTTIME_DATA>` 要自己填。原文只有一份，在 `packages/shared/src/packaged-gate.ts`（`packagedGateDeployment`），
+页面和 staging 的接入演练（§10.2）都从那里取，本文不再抄一遍。在主机上不开控制台也能打印它：
 
-```yaml
-  gatekeeper-<system>:
-    build: { context: ., dockerfile: packages/gatekeeper-base/Dockerfile }
-    secrets:
-      - gate_token
-      # 打包门共用的 announce 凭证（R-03，derive-internal-tokens.sh 派生），挂在门读取的路径；
-      # 内核只在 announce 和读本门可改动名单（change-scope，遗留 1153）上放行它，且只认打包门（非门宿主）
-      # 实例。绝不挂根 internal_token（只给 kernel）。
-      - { source: internal_gate_to_kernel, target: internal_token }
-    environment:
-      GATE_TRANSPORT_KIND: ssh                     # 或 cli
-      GATE_ID: <gate-id>                           # ^[a-z0-9][a-z0-9-]{1,63}$，稳定身份
-      GATE_CONNECTOR: <system>                     # 系统专属名——不要用 ssh / cli 这两个通用名
-      GATE_SERVICE_NAME: gatekeeper-<system>
-      KERNEL_URL: http://kernel:8080
-      GATE_MANIFEST_FILE: /data/gate-manifest.json
-      GATE_PORT: "8090"
-      # ssh: GATE_SSH_HOST / GATE_SSH_USER / GATE_SSH_PORT / GATE_SSH_IDENTITY_FILE /
-      #      GATE_SSH_KNOWN_HOSTS_FILE / GATE_SSH_STRICT_HOST_KEY_CHECKING: "yes"
-    volumes:
-      - "${NEXTTIME_DATA}/gatekeepers/<system>:/data/gate"
-      - "${NEXTTIME_DATA}/secrets/<system>:/data/secrets:ro"   # 私钥 / known_hosts 只在主机 secrets 目录
-      - "./deploy/gatekeepers/<system>-manifest.json:/data/gate-manifest.json:ro"
-    networks: [control]
-    restart: unless-stopped
+```bash
+docker compose run --rm --no-deps -T kernel node --input-type=module -e "
+import { packagedGateDeployment } from '@nexttime/shared';
+const d = packagedGateDeployment({ kind: 'ssh', gateId: 'gatekeeper-<system>' });
+console.log([d.prepare, ...d.files.map((f) => '# ' + f.path + '\n' + f.content), d.start].join('\n'));
+" </dev/null
 ```
 
-两条内核规则，光看 compose 文件猜不到：
+服务块里和 §4 的自连门不同的地方，是 P-B1 **自注册三件套**（`packages/gatekeeper-base/src/announce.ts`）：
+`GATE_ID`（稳定身份，`^[a-z0-9][a-z0-9-]{1,63}$`）、`GATE_CONNECTOR` 与 `GATE_SERVICE_NAME`、以及打包门共用的 announce
+凭证 `internal_gate_to_kernel`（R-03，挂在门读取的路径；内核只在 announce 和读本门可改动名单上放行它，绝不挂根
+`internal_token`）。
+
+**ssh 的命令策略不能省。** `GATE_SSH_POLICY_FILE` 指向一个 JSON 数组，每条 `{pattern, mode, blastRadius,
+autoApprovable}`。门在执行前拿实际命令去匹配：清单里声明为 `observe` 的操作，命令要匹配到一条 `observe` 规则才会执行；
+没有策略文件时一条都匹配不到，每次读取都被拒绝（`command classifies as unclassified`），而门照样登记、照样显示健康
+（遗留 1185 就是这样发生的）。`pattern` 是对整条命令的正则，写成 `^…$`，不要写宽。
+
+两条内核规则，光看 compose 文件猜不到（启动器在填 `GATE_ID` 时就拦下第一条）：
 - `GATE_CONNECTOR` **必须是系统专属名**（`ops-host`、`backup-cli`……），且只给同一种类的打包门用。
   内核在每次会写入接入包的 announce 上检查（P1）：通用名（`http` / `mcp` / `cli` / `ssh`）或管理员为门宿主
   实例起的接入包名，拒 409 `connector_not_packaged`；同名接入包已是别的种类，拒 409
@@ -522,6 +533,19 @@ DRILL-ADD-GATEKEEPER OK
 轨迹，`sh scripts/delete-workspaces-matching.sh '^drill-add-gatekeeper' --yes` 定期清理。想跑完
 之后保留 fixture 容器方便手动继续探查，加 `--keep`。
 
+### 10.2 接入演练：`scripts/drill-connect-ssh.sh`
+
+照启动器给的清单接一个假的 SSH 系统，逐字执行，不多补一步（遗留 1185）：脚本从内核镜像里取
+`packagedGateDeployment` 的原文，只替换清单要求替换的三个占位符，跑准备命令、核对打印出来的主机指纹、把公钥加到目标
+账户、写三个文件、启动；然后管理员启用、owner 接入并授权、成员做第一次只读调用，必须成功。清单缺一步，这里就红。
+
+```bash
+sh scripts/drill-connect-ssh.sh --disposable-host [--keep]
+```
+
+只在一次性主机或本地整套服务上跑：它写 `docker-compose.override.yml`，并在平台目录里留下一条门实例记录，所以不带
+`--disposable-host` 就拒绝，已经有叠加文件时也拒绝。staging 预演在 apply 之后自动跑它（`staging-rehearsal.md` §2）。
+
 ## 11. 回滚
 
 ```bash
@@ -538,8 +562,8 @@ curl -s https://<host>:8443/api/cap/deprecate_operation \
 # 彻底下线门服务（数据留存，与 docs/runbooks/host-bootstrap.md"删除 Workspace"不是一回事——
 # 这里不删任何 Workspace/图数据，只是停止/移除这一个门容器与它的 compose 服务定义）：
 docker compose stop gatekeeper-<system>
-# 从 docker-compose.yml 移除该服务块、git revert 对应的 manifest/compose 改动，再
 docker compose rm -f gatekeeper-<system>
+# 然后从叠加文件（§4.1）里删掉这个服务块，再删 <NEXTTIME_DATA> 下 config/gatekeepers/<system>、secrets/<system>
 ```
 门实例本身在图里留下的 Gatekeeper/Operation 对象、已产生的 Fact/ActionRequest/AuditRecord 均不会
 被这几步删除——design §12"审计 append-only"，这是刻意的。
@@ -595,6 +619,8 @@ delete from workspace_gate_links where workspace_id = '<workspace-id>' and gate_
 |---|---|---|
 | `describe_operations` 返回空数组 | `GATE_MANIFEST_FILE` 没设置或路径不对——`loadManifest(undefined)` 直接返回 `[]`（`packages/gatekeeper-base/src/index.ts`），不会报错 | 确认 compose 服务块的 `GATE_MANIFEST_FILE` 与实际挂载路径一致 |
 | `find_operations` 命中，但 `request_action` 对同一个 Operation 报 `OperationNotFoundError`/门返回 404 | §9 的陷阱——图里的 Operation 是从 `manifestSource` 导入的，门自己的 `GATE_MANIFEST_FILE` 里没有同名条目 | 让门自己也加载同一份清单（§4 步骤 1，`GATE_MANIFEST_FILE` 指向和导入源一致的文件），或改用省略 `manifestSource` 的导入路径 |
+| ssh 门显示健康，每次读取都报 403 `operation_refused`，写着 `command classifies as unclassified` | 门没有命令策略，或没有一条 `observe` 规则匹配这条命令（§4b） | 在 `config/gatekeepers/<system>/policy.json` 里补上规则，服务块里设 `GATE_SSH_POLICY_FILE: /data/config/policy.json`，再跑一次清单的启动命令；不用重新登记或重新授权 |
+| 起门时 `no such service: gatekeeper-<system>` | compose 没读到叠加文件：检出目录里没有链接，或 `.env` 设了 `COMPOSE_FILE` 而没有加上它（§4.1） | 建链接，或在 `COMPOSE_FILE` 末尾加 `:docker-compose.override.yml` |
 | 门服务一直重启循环，日志里有 `NODE_TLS_REJECT_UNAUTHORIZED` 相关警告后进程退出 | `fix/gate-protocol-hardening` 后门在启动阶段检测到这个变量直接拒绝启动 | 按 `docs/runbooks/host-gatekeepers.md` §11.1 用 `GATE_TLS_CA_FILE`/`GATE_TLS_SERVERNAME`，不要关闭证书校验 |
 | `create_connection` 一直 `manifest_fetch_failed`/`gatekeeper_timeout` | `endpoint`/`manifestSource` 不可达，或门还没起（`docker compose ps gatekeeper-<system>`） | 先按 §4 步骤 4 单独验证门自己的 `/gate/health`/`describe_operations`，确认门本身没问题再重试 `create_connection` |
 | 想设置"默认要审、owner 可以一键设为总是允许"，结果 `set_auto_approved_action_kind` 之后仍然每次都要审 | Operation 发布时 `auto_approvable` 写成了 `false`——见 §6 表格 | 改清单把该 Operation 的 `auto_approvable` 设为 `true`，走 `propose_operation`/`publish_operation` 发一个修订版本（§8），再对新版本的请求勾一次「总是允许」 |

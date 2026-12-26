@@ -163,8 +163,11 @@
           ]
         },
         "staging": {
-          "covered": [{ "file": "scripts/drill-add-gatekeeper.sh" }, { "file": "scripts/accept_s4.sh" }],
-          "gaps": [{ "what": "照向导自己给的清单接入一个假的 SSH 系统，第一次只读调用必须成功", "task": "遗留 1185", "gate": true }]
+          "covered": [
+            { "file": "scripts/drill-add-gatekeeper.sh" },
+            { "file": "scripts/drill-connect-ssh.sh", "has": "first-read" },
+            { "file": "scripts/accept_s4.sh" }
+          ]
         },
         "real": { "na": "接入由人照向导做，不经过模型" },
         "host": { "manual": "维护者照向导接入自己的系统（2026-12-23 网络设备没接上）" }

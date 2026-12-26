@@ -506,6 +506,19 @@ elif kept=$(checkpoints_kept "$base_checkpoints" "$LOGS/stack.log") && [ "${kept
 else
   fail checkpoints-upgrade "of those $FROM left waiting, after the apply: $kept"
 fi
+# 10b. a system connected by hand, the way the console's launcher tells an administrator to (legacy
+#      1185): the drill takes its commands and files from the target's own kernel image. The gate it
+#      makes stays, a service of this host's own that no release defines, so that step 14 can say
+#      whether a version switch keeps it.
+local_gate=
+if [ -f scripts/drill-connect-ssh.sh ]; then
+  accept "connect-ssh" scripts/drill-connect-ssh.sh --disposable-host --keep ||
+    fail connect-ssh "a system connected by the launcher's own list does not work — see $LOGS/connect-ssh.log"
+  local_gate=$(sed -n 's/^kept: gate=\([a-z0-9-]*\),.*/\1/p' "$LOGS/connect-ssh.log")
+  [ -n "$local_gate" ] || fail connect-ssh "the drill names no gate it kept — see $LOGS/connect-ssh.log"
+else
+  step "connect-ssh skipped — $TO_TAG predates scripts/drill-connect-ssh.sh"
+fi
 
 # 11. the console, the way an administrator reaches it: a one-off platform admin (bootstrap CLI,
 # random password through stdin) logs in through caddy and mints the 5-minute llm-admin token
@@ -940,6 +953,17 @@ if [ "$rollback_drill" -eq 1 ]; then
   esac
   step "$rb_note"
   echo "$rb_note" >"$LOGS/rollback-summary.txt"
+  # The gate step 10b connected: still running, and on --from's gate image like the platform's own.
+  if [ -n "$local_gate" ]; then
+    rb_ran=$(docker inspect --format '{{.State.Running}} {{.Image}}' "$(docker compose ps -q "$local_gate" 2>/dev/null)" 2>/dev/null)
+    if [ "$rb_ran" = "true $(docker image inspect --format '{{.Id}}' nexttime-ai-gate-host 2>/dev/null)" ]; then
+      rb_local="rollback-local-gate ok — the gate connected on this host is still running, on $FROM's image"
+    else
+      rb_local="rollback-local-gate NOTE the gate connected on this host reads '${rb_ran:-gone}' under $FROM, not running on its nexttime-ai-gate-host image — a host with a gate of its own has to bring it back by hand after such a rollback"
+    fi
+    step "$rb_local"
+    echo "$rb_local" >>"$LOGS/rollback-summary.txt"
+  fi
   # GO19a: the goals waiting for a person when the code went back. --from's kernel has advanced them
   # all through its own acceptance by now.
   if [ -z "$rb_checkpoints" ]; then
