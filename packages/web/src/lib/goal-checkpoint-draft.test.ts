@@ -1,5 +1,6 @@
 import type { ApprovalPlanStep, GoalDetailWire, PlanStep } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
+import { stepApproval } from '../components/checkpoints/checkpoint-fixtures.test-helpers.js';
 import {
   GATE_ID,
   WORKER_ID,
@@ -18,7 +19,7 @@ import {
   planOf,
   reviewCheckDraft,
   supersededLiveSteps,
-  wallClockWithWait,
+  wallClockShort,
   withdrawnCheckpoints,
 } from './goal-plan-draft.js';
 import { planDiff } from './goals.js';
@@ -192,12 +193,47 @@ describe('a checkpoint in the plan editor (GO19a-2)', () => {
       budget: { ...draftFromDetail(detail).budget, maxWallClockMinutes: '120' },
     };
     expect(checkpointWait(draft, detail)).toBe(8 * HOUR);
-    expect(wallClockWithWait(draft, 8 * HOUR)).toEqual({ maxWallClockMinutes: '600' });
+    expect(wallClockShort(draft, 8 * HOUR, 0)).toEqual({
+      left: 2 * HOUR,
+      raised: { maxWallClockMinutes: '600' },
+    });
     const raised = { ...draft, budget: { ...draft.budget, maxWallClockMinutes: '600' } };
-    expect(wallClockWithWait(raised, 8 * HOUR)).toBeNull();
+    expect(wallClockShort(raised, 8 * HOUR, 0)).toBeNull();
     const answered = paused(steps, {
       steps: [stepRun({ status: 'succeeded' }), asked('succeeded')],
     });
     expect(checkpointWait(draftFromDetail(answered), answered)).toBe(5 * HOUR);
+  });
+
+  it('counts one that waits already for what it has left, unless the draft asks it afresh', () => {
+    const now = Date.parse('2026-12-26T12:00:00Z');
+    const second: ApprovalPlanStep = { ...GO, key: 'go-2', dependsOn: ['apply'] };
+    const detail = paused([worker('fetch'), GO, worker('apply', ['go']), second], {
+      steps: [
+        stepRun({ status: 'succeeded' }),
+        { ...asked('waiting'), approval: stepApproval({ expiresAt: '2026-12-26T13:00:00Z' }) },
+      ],
+    });
+    const draft = draftFromDetail(detail);
+    expect(checkpointWait(draft, detail, now)).toBe(5 * HOUR);
+    expect(checkpointWait(ask(draft, { prompt: '能换吗？' }), detail, now)).toBe(8 * HOUR);
+    // Past its time, before the kernel has closed it.
+    expect(checkpointWait(draft, detail, now + 2 * HOUR * 1000)).toBe(4 * HOUR);
+  });
+
+  it('holds the waits against what the goal has left of its time', () => {
+    const base = draftFromDetail(paused());
+    const day = { ...base, budget: { ...base.budget, maxWallClockMinutes: '1440' } };
+    // Four hours fit in a day, not in the last three of it.
+    expect(wallClockShort(day, 4 * HOUR, 19 * HOUR)).toBeNull();
+    expect(wallClockShort(day, 4 * HOUR, 21 * HOUR)).toEqual({
+      left: 3 * HOUR,
+      raised: { maxWallClockMinutes: String(28 * 60) },
+    });
+    // Nothing left: the wait, and an hour for the steps.
+    expect(wallClockShort(day, 4 * HOUR, 30 * HOUR + 5)).toEqual({
+      left: 0,
+      raised: { maxWallClockMinutes: String(35 * 60 + 1) },
+    });
   });
 });

@@ -133,6 +133,21 @@ describe('lib/goals', () => {
     expect(stepHeldLabel(authority, 'fetch', zh)).toBe('没有开始（被拦下）');
   });
 
+  it('GO19a: checkpoints that may wait too long are held against the whole limit of a proposal, and what is left of a goal under way', () => {
+    const outlasts = {
+      code: 'approval_outlasts_budget' as const,
+      message: 'm',
+      waitSeconds: 14_400,
+    };
+    expect(planHintText(outlasts, zh)).toMatch(/最多可能等 4 小时，比目标的用时上限长。.*可以驳回/);
+    expect(planHintText(outlasts, zh, new Map(), 'revision')).toMatch(
+      /最多可能等 4 小时，比目标还剩的用时长。.*「修订计划…」/,
+    );
+    expect(planHintText(outlasts, en, new Map(), 'revision')).toContain(
+      'longer than the time the goal has left',
+    );
+  });
+
   it('GO19a: a checkpoint nobody may decide says who it asks, and that the requester does not count', () => {
     const asksGate = {
       code: 'step_approval_no_approver' as const,

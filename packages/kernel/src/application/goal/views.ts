@@ -763,14 +763,21 @@ async function planRevisionView(
         : []),
       // Legacy 1216: and what they take from an earlier step that has ended (`bindings.ts`).
       ...bindings.hints,
-      // GO19a: and what the approval steps among them would run into (`approval-hints.ts`).
-      ...(await planApprovalHints(
-        client,
-        workspaceId,
-        { requesterId: goal.onBehalfOf, maxWallClockSeconds: goal.budget.maxWallClockSeconds },
-        plan,
-        checkedKeys,
-      )),
+      // GO19a: and what the approval steps among them would run into (`approval-hints.ts`) — on a
+      // paused run, with those kept waiting for an answer.
+      ...(checkedKeys.size > 0 || kept.length > 0
+        ? await planApprovalHints(
+            client,
+            workspaceId,
+            {
+              requesterId: goal.onBehalfOf,
+              maxWallClockSeconds: goal.budget.maxWallClockSeconds,
+              goalRunId: goal.id,
+            },
+            plan,
+            checkedKeys,
+          )
+        : []),
       ...(checked.length > 0
         ? await externalCallInTransaction(
             'B',

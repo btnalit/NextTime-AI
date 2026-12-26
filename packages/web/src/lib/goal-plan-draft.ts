@@ -814,24 +814,50 @@ function supersededLive(draft: PlanDraft, detail: GoalDetailWire): readonly Step
 }
 
 /** GO19a-2: how long the draft's checkpoints yet to be answered may wait in all, in seconds, as the
- *  kernel adds them up for its `approval_outlasts_budget` hint. `0` while the draft is no plan. */
-export function checkpointWait(draft: PlanDraft, detail: GoalDetailWire): number {
+ *  kernel adds them up for its `approval_outlasts_budget` hint: one the draft keeps while it waits,
+ *  for what it has left. `0` while the draft is no plan. */
+export function checkpointWait(
+  draft: PlanDraft,
+  detail: GoalDetailWire,
+  now: number = Date.now(),
+): number {
   const plan = planOf(draft);
   if (plan === null) return 0;
-  const ended = endedKeptSteps(draft, detail);
-  const toAsk = plan.steps.map((step) => step.key).filter((key) => !ended.has(key));
-  return longestApprovalWait(plan.steps, new Set(toAsk));
+  const diff = planDiff(detail.planRevision.plan, plan);
+  const afresh = new Set([...diff.added, ...diff.changed]);
+  const runs = liveRuns(detail);
+  const waiting = new Map<string, number>();
+  const toAsk = new Set<string>();
+  for (const { key } of plan.steps) {
+    const run = afresh.has(key) ? undefined : runs.get(key);
+    if (stepEnded(run)) continue;
+    if (run?.status === 'waiting' && run.approval !== undefined) {
+      waiting.set(key, Math.max(0, Math.ceil((Date.parse(run.approval.expiresAt) - now) / 1000)));
+    } else toAsk.add(key);
+  }
+  return longestApprovalWait(plan.steps, toAsk, waiting);
 }
 
-/** GO19a-2: the wall-clock limit that leaves the goal the time it has now besides what its
- *  checkpoints may wait — `null` while the limit is no number, or already takes in that wait. */
-export function wallClockWithWait(
+/** What a goal with no time left gets for its steps besides the wait. */
+const STEPS_TIME_SECONDS = 3600;
+
+/** GO19a-2: that the draft's checkpoints may wait longer than what the goal has left of its
+ *  wall-clock limit: `left` seconds, and the limit, in whole minutes, that takes in that wait and
+ *  leaves the steps the time they have now — an hour when there is none. `null` while the limit is
+ *  no number, or takes in that wait already. `usedSeconds`: since the goal was confirmed (I-G6). */
+export function wallClockShort(
   draft: PlanDraft,
   waitSeconds: number,
-): Pick<BudgetDraft, 'maxWallClockMinutes'> | null {
-  const minutes = Number(draft.budget.maxWallClockMinutes);
-  if (!(minutes > 0) || waitSeconds <= minutes * 60) return null;
-  return { maxWallClockMinutes: minutesText(minutes * 60 + waitSeconds) };
+  usedSeconds: number,
+): { readonly left: number; readonly raised: Pick<BudgetDraft, 'maxWallClockMinutes'> } | null {
+  const limit = Number(draft.budget.maxWallClockMinutes) * 60;
+  const left = Math.max(0, limit - usedSeconds);
+  if (!(limit > 0) || waitSeconds <= left) return null;
+  const forSteps = left > 0 ? limit : usedSeconds + STEPS_TIME_SECONDS;
+  return {
+    left,
+    raised: { maxWallClockMinutes: String(Math.ceil((forSteps + waitSeconds) / 60)) },
+  };
 }
 
 /** Legacy 571: the steps of the plan in force that ended and that this revision keeps as they are

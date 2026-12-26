@@ -47,7 +47,7 @@ import {
   stepEnded,
   supersededLiveSteps,
   taskLive,
-  wallClockWithWait,
+  wallClockShort,
   withdrawnCheckpoints,
   workerChanged,
   workerOriginal,
@@ -1646,7 +1646,8 @@ function BudgetEditor({
 }) {
   const t = useT();
   const id = useId();
-  const used = new Map(goalBudgetRows(goal, t).map((row) => [row.key, row.usedText] as const));
+  const rows = goalBudgetRows(goal, t);
+  const used = new Map(rows.map((row) => [row.key, row.usedText] as const));
   const fields = [
     { key: 'maxTokens', field: 'maxTokens', label: 'Token', used: used.get('tokens'), step: 1 },
     {
@@ -1673,7 +1674,7 @@ function BudgetEditor({
   ] as const;
   // GO19a-2: waiting for a decision counts as time (`approval_outlasts_budget`).
   const wait = checkpointWait(draft, goal);
-  const raised = wallClockWithWait(draft, wait);
+  const short = wallClockShort(draft, wait, rows.find((row) => row.key === 'wallClock')?.used ?? 0);
   return (
     <section className="stack-s" aria-label={t('预算', 'Budget')}>
       <span className="section-title">{t('预算上限', 'Budget')}</span>
@@ -1713,24 +1714,24 @@ function BudgetEditor({
           );
         })}
       </div>
-      {raised === null ? null : (
+      {short === null ? null : (
         <Notice tone="warn" testId="goal-plan-checkpoint-wait-over">
           <div className="row-wrap">
             <span>
               {t(
-                `检查点一个接一个最多可能等 ${durationText(wait, t)}，比用时上限长。等人决定也算用时，目标可能在大家决定之前就用完时间停下来。`,
-                `The checkpoints may wait up to ${durationText(wait, t)} one after another, longer than the wall-clock limit. Waiting counts as time, so the goal may run out of it before everyone has decided.`,
+                `检查点一个接一个最多可能等 ${durationText(wait, t)}，目标的用时只剩 ${durationText(short.left, t)}。等人决定也算用时，目标可能在大家决定之前就用完时间停下来。`,
+                `The checkpoints may wait up to ${durationText(wait, t)} one after another, and the goal has ${durationText(short.left, t)} left. Waiting counts as time, so the goal may run out of it before everyone has decided.`,
               )}
             </span>
             <Button
               variant="secondary"
               size="s"
-              onClick={() => onChange(raised)}
+              onClick={() => onChange(short.raised)}
               data-testid="goal-plan-raise-wall-clock"
             >
               {t(
-                `把用时上限加到 ${raised.maxWallClockMinutes} 分钟`,
-                `Raise the limit to ${raised.maxWallClockMinutes} minutes`,
+                `把用时上限加到 ${short.raised.maxWallClockMinutes} 分钟`,
+                `Raise the limit to ${short.raised.maxWallClockMinutes} minutes`,
               )}
             </Button>
           </div>

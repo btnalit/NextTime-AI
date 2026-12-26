@@ -906,7 +906,7 @@ interface PlanHintArgs {
    *  many there are. */
   readonly inputPlaces: readonly (readonly [string, string])[];
   readonly inputProblemCount: number;
-  /** GO19a: how long an `approval_outlasts_budget` plan's checkpoints may wait in all. */
+  /** GO19a: how long an `approval_outlasts_budget` plan's checkpoints may still wait in all. */
   readonly wait: readonly [string, string];
   /** Legacy 1216: the values a `step_binding_unavailable` step cannot take, and why. */
   readonly unavailableBindings: readonly UnavailableBinding[];
@@ -1141,8 +1141,8 @@ const PLAN_HINT: Readonly<
     ];
   },
   approval_outlasts_budget: ({ wait, context }) => [
-    `计划里的检查点一个接一个最多可能等 ${wait[0]}，比目标的用时上限长。等人决定的时间也算用时，所以目标可能在大家决定之前就用完时间停下来。${context === 'proposal' ? '可以驳回，让助手把用时上限放宽，或者缩短检查点的等待时间。' : '可以在「修订计划…」里放宽用时上限，或者缩短检查点的等待时间。'}`,
-    `Its checkpoints may wait up to ${wait[1]} one after another, longer than the goal’s wall-clock limit. Waiting for a decision counts as time, so the goal may run out of it before everyone has decided. ${context === 'proposal' ? 'Turn the plan down so the assistant allows more time or shorter waits.' : 'Under “Revise plan…”, allow more time or shorter waits.'}`,
+    `计划里的检查点一个接一个最多可能等 ${wait[0]}，比${context === 'proposal' ? '目标的用时上限' : '目标还剩的用时'}长。等人决定的时间也算用时，所以目标可能在大家决定之前就用完时间停下来。${context === 'proposal' ? '可以驳回，让助手把用时上限放宽，或者缩短检查点的等待时间。' : '可以在「修订计划…」里放宽用时上限，或者缩短检查点的等待时间。'}`,
+    `Its checkpoints may wait up to ${wait[1]} one after another, longer than ${context === 'proposal' ? 'the goal’s wall-clock limit' : 'the time the goal has left'}. Waiting for a decision counts as time, so the goal may run out of it before everyone has decided. ${context === 'proposal' ? 'Turn the plan down so the assistant allows more time or shorter waits.' : 'Under “Revise plan…”, allow more time or shorter waits.'}`,
   ],
   // Legacy 1216: what an earlier step handed back cannot go into this step's input. That output does
   // not change and the editor keeps a step's bindings as they are, so the ways on are to replace the
