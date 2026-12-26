@@ -182,6 +182,23 @@ export function approvalRules(setBy: string) {
   ];
 }
 
+/** The published actions beside those rules. `OPERATIONS` has no `order.sync` on `ORDERS_EU`, and
+ *  the page judges the suspended rule by the impact of the version published there now; that
+ *  system describes nothing, so the row shows the action's name alone. */
+export const APPROVAL_OPERATIONS = [
+  ...OPERATIONS,
+  {
+    gatekeeperId: ORDERS_EU,
+    name: 'order.sync',
+    description: '',
+    mode: 'execute',
+    blastRadius: 'medium',
+    autoApprovable: false,
+    version: 2,
+    status: 'published',
+  },
+];
+
 // --- 系统与授权 · 已接入 --------------------------------------------------------------------------
 
 /** Four more, so the list is long enough to have its search box. */

@@ -9,6 +9,7 @@ import {
 import { clickNav, newChatButton } from '../lib/nav.js';
 import { type Locator, type Page, expect, test } from '../lib/test.js';
 import {
+  APPROVAL_OPERATIONS,
   GATEKEEPERS,
   GRAPH_CENTRE,
   GRAPH_FACTS,
@@ -248,7 +249,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     await standInFor(page, 'list_policies', async () => ({
       items: approvalRules(await owner.id),
     }));
-    await standIn(page, 'list_operations', { items: OPERATIONS });
+    await standIn(page, 'list_operations', { items: APPROVAL_OPERATIONS });
     await standIn(page, 'list_gatekeepers', { items: GATEKEEPERS });
     await loginAsOwner(page);
     await page.goto('/#/govern/models?tab=policies');
