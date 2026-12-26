@@ -2400,6 +2400,44 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       expect(waits.textContent).toContain('cert-gate');
     });
 
+    it('legacy 1234: an auditor is told whom it waits for without asking for the card; one answered since is not one nobody may decide; a paused goal says neither', async () => {
+      const held = atCheckpoint({ mayDecide: false });
+      const http = scriptedHttp({
+        ...baseHandlers(held),
+        get_workspace: reader('p-auditor', 'auditor'),
+      });
+      const view = renderPage(http);
+      await screen.findByTestId('goal-checkpoint-waits');
+      expect(http.calls.some((call) => call.name === 'get_step_approval')).toBe(false);
+      view.unmount();
+
+      const settled = vi.fn(() =>
+        stepApprovalCard({ goalRunId: 'goal-1', status: 'approved', deciderCount: null }),
+      );
+      const other = renderPage(
+        scriptedHttp({
+          ...baseHandlers(held),
+          get_workspace: reader('p-alice', 'member'),
+          get_step_approval: settled,
+        }),
+      );
+      await waitFor(() => expect(settled).toHaveBeenCalled());
+      await act(async () => {});
+      expect(screen.getByTestId('goal-checkpoint-waits').getAttribute('data-tone')).toBe('info');
+      other.unmount();
+
+      renderPage(
+        scriptedHttp({
+          ...baseHandlers(
+            atCheckpoint({ mayDecide: false }, { status: 'paused', pauseReason: 'requested' }),
+          ),
+          get_workspace: reader('p-alice', 'member'),
+        }),
+      );
+      await screen.findByTestId('goal-status');
+      expect(screen.queryByTestId('goal-checkpoint-waits')).toBeNull();
+    });
+
     it('its requester asks a checkpoint that did not pass again; nobody else is offered it', async () => {
       const refused = atCheckpoint(
         {

@@ -366,6 +366,25 @@ describe('ChatPage inline approval card (C8)', () => {
     await waitFor(() => expect(http.decisions().map((call) => call.name)).toEqual(['approve']));
   });
 
+  it('legacy 1242: a row that says nothing of its parameters is not one without parameters', async () => {
+    const fake = fakeClient();
+    const http = scriptedHttp({
+      get_action: () => ({ id: 'ar-1', onBehalfOf: 'someone-else', requesterCanApprove: null }),
+    });
+    renderChat(fake.client, http);
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(pendingCardMessage(1, 'ar-1'));
+      fake.caughtUp();
+    });
+    const card = await screen.findByTestId('action-request-card');
+    expect(await within(card).findByTestId('action-card-params-failed')).toBeTruthy();
+    expect(within(card).queryByText('没有参数。')).toBeNull();
+    expect(within(card).getByRole<HTMLButtonElement>('button', { name: '批准' }).disabled).toBe(
+      true,
+    );
+  });
+
   it('batch 11a: once decided, the card is one line with who decided it and why, read from its row', async () => {
     const fake = fakeClient();
     let status = 'pending_approval';

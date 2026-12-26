@@ -11,8 +11,10 @@ import {
   approverPhrase,
   canBeAskedAgain,
   checkpointWaitText,
+  checkpointsOfOthers,
   checkpointsToDecide,
   expiresInText,
+  goalsWaitingOnOthers,
   nobodyDecidesText,
   outcomeSentence,
 } from './step-approvals.js';
@@ -128,6 +130,30 @@ describe('lib/step-approvals', () => {
       'cp-first',
       'cp-second',
     ]);
+  });
+
+  it('legacy 1234: waiting on others is what still waits, for someone else, under the plan in force', () => {
+    const held = (id: string, over = {}) => stepApproval({ id, mayDecide: false, ...over });
+    const step = (approval: ReturnType<typeof held>, over: Partial<StepRunWire> = {}) =>
+      stepRun({ id: `sr-${approval.id}`, kind: 'approval', attempts: [], approval, ...over });
+    const goal = goalDetail({
+      steps: [
+        step(held('waits')),
+        step(held('mine', { mayDecide: true })),
+        step(held('passed', { status: 'approved' })),
+        step(held('replaced'), { supersededInRevision: 2 }),
+      ],
+    });
+    expect(checkpointsOfOthers(goal).map((approval) => approval.id)).toEqual(['waits']);
+
+    const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    const byGoal = goalsWaitingOnOthers([
+      held('late', { goalRunId: 'g-1', expiresAt: inHours(9) }),
+      held('soon', { goalRunId: 'g-1', expiresAt: inHours(1) }),
+      held('own', { goalRunId: 'g-2', mayDecide: true }),
+      held('over', { goalRunId: 'g-3', status: 'expired' }),
+    ]);
+    expect([...byGoal].map(([goalRunId, row]) => [goalRunId, row.id])).toEqual([['g-1', 'soon']]);
   });
 
   it('only a checkpoint of the plan in force that did not pass can be asked again', () => {
