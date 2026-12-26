@@ -236,6 +236,8 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
       : ownUserId !== null && user.id === ownUserId
         ? t('这是你自己的账户，请另一位管理员来停用', 'Your own account: ask another administrator')
         : undefined;
+    const cannotReset =
+      envAdmins.includes(user.login) && user.id !== ownUserId ? envAdminTitle(t) : undefined;
     return [
       { id: 'open', label: t('打开详情', 'Open details'), onSelect: openAt() },
       {
@@ -245,7 +247,14 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
         testId: 'platform-user-memberships',
       },
       { id: 'budget', label: t('个人预算', 'Personal budget'), onSelect: openAt('budget') },
-      { id: 'password', label: t('重置密码', 'Reset password'), onSelect: openAt('password') },
+      {
+        id: 'password',
+        label: t('重置密码', 'Reset password'),
+        disabled: cannotReset !== undefined,
+        note: cannotReset,
+        onSelect: openAt('password'),
+        testId: 'platform-user-password',
+      },
       // `merge_user` takes only an account nobody has signed in to as its source.
       ...(user.hasPassword
         ? []

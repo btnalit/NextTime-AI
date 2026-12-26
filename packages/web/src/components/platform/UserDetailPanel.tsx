@@ -131,6 +131,11 @@ export function UserDetailPanel({
   const [customPassword, setCustomPassword] = useState('');
   const customPasswordProblem = passwordLengthProblem(customPassword, t);
   const [resetting, setResetting] = useState(false);
+  // The kernel refuses it (`protected_admin`): only they change their own.
+  const cannotReset = protectedAdmin && !isSelf;
+  // A reset ends every session of the user's before the kernel answers. On one's own account that
+  // is this page: a generated password would never be read.
+  const mustTypePassword = isSelf && customPassword === '';
   const [resetError, setResetError] = useState<unknown | null>(null);
 
   const [confirmingDisable, setConfirmingDisable] = useState(false);
@@ -252,7 +257,7 @@ export function UserDetailPanel({
   }
 
   async function resetPassword(): Promise<void> {
-    if (resetting) return;
+    if (resetting || cannotReset || mustTypePassword) return;
     const params: Record<string, unknown> = { userId: user.id };
     if (customPassword.length > 0) params.password = customPassword;
     setResetting(true);
@@ -454,10 +459,17 @@ export function UserDetailPanel({
       <Field
         id="ud-password"
         label={t('重置密码', 'Reset password')}
-        hint={t(
-          '留空则自动生成；自己填至少 8 位。新密码只显示一次，且首次登录必须修改。',
-          'Empty generates one; a typed one needs at least 8 characters. It is shown once and must be changed on first login.',
-        )}
+        hint={
+          isSelf
+            ? t(
+                '这是你自己的账户：重置后你会立即退出登录，来不及看到自动生成的密码，所以要自己填一个，至少 8 位；重新登录后必须修改。',
+                'This is your own account: a reset signs you out at once, before a generated password could be read, so type one of at least 8 characters. You must change it after signing in again.',
+              )
+            : t(
+                '留空则自动生成；自己填至少 8 位。新密码只显示一次，且首次登录必须修改。',
+                'Empty generates one; a typed one needs at least 8 characters. It is shown once and must be changed on first login.',
+              )
+        }
         error={customPasswordProblem}
       >
         <Input
@@ -465,22 +477,27 @@ export function UserDetailPanel({
           type="password"
           value={customPassword}
           onChange={(event) => setCustomPassword(event.target.value)}
-          disabled={resetting}
+          disabled={resetting || cannotReset}
           invalid={customPasswordProblem !== null}
           autoComplete="new-password"
-          placeholder={t('自动生成', 'Auto-generate')}
+          placeholder={isSelf ? undefined : t('自动生成', 'Auto-generate')}
           mono
         />
       </Field>
       <PlatformError error={resetError} title={t('无法重置密码', 'Could not reset the password')} />
       <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <StillNeeded
+          items={mustTypePassword ? [t('填写新密码', 'type the new password')] : []}
+          reason={cannotReset ? envAdminTitle(t) : undefined}
+          testId="user-reset-missing"
+        />
         {/* ux-lint-allow-disabled: the password field above shows its length problem. */}
         <Button
           variant="secondary"
           icon="key"
           onClick={() => void resetPassword()}
           loading={resetting}
-          disabled={customPasswordProblem !== null}
+          disabled={customPasswordProblem !== null || cannotReset || mustTypePassword}
         >
           {t('重置密码', 'Reset password')}
         </Button>

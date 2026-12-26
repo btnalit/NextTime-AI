@@ -239,6 +239,43 @@ describe('UserDetailPanel', () => {
     expect((screen.getByLabelText(/重置密码/) as HTMLInputElement).value).toBe('');
   });
 
+  it('reset password on your own account: only with a password you typed, since it signs you out', async () => {
+    const http = scriptedHttp({
+      reset_user_password: () => ({ userId: 'u-1', temporaryPassword: 'chosen-by-me-1' }),
+    });
+    renderPanel(http, user(), { isSelf: true, envAdmins: ['alice'] });
+    const reset = screen.getByRole('button', { name: '重置密码' }) as HTMLButtonElement;
+    expect(reset.disabled).toBe(true);
+    expect(screen.getByTestId('user-reset-missing').textContent).toContain('填写新密码');
+    expect(screen.getByText(/重置后你会立即退出登录/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/重置密码/), { target: { value: 'chosen-by-me-1' } });
+    fireEvent.click(reset);
+    await waitFor(() =>
+      expect(http.calls.filter((call) => call.name === 'reset_user_password')).toEqual([
+        { name: 'reset_user_password', params: { userId: 'u-1', password: 'chosen-by-me-1' } },
+      ]),
+    );
+  });
+
+  it('reset password: an environment administrator’s is theirs alone (the kernel’s protected_admin)', () => {
+    renderPanel(scriptedHttp({}), user(), { envAdmins: ['alice'] });
+    const reset = screen.getByRole('button', { name: '重置密码' }) as HTMLButtonElement;
+    expect(reset.disabled).toBe(true);
+    expect(screen.getByTestId('user-reset-missing').textContent).toBe(ENV_ADMIN_TITLE);
+  });
+
+  it.each([
+    ['your own account', { isSelf: true }],
+    ['an environment administrator', { envAdmins: ['alice'] }],
+  ])('opened at the disable part on %s: nothing is asked', async (_who, overrides) => {
+    const http = scriptedHttp({ list_workspaces: () => ({ items: [] }) });
+    renderPanel(http, user(), { start: 'disable', ...overrides });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('user-status-section')),
+    );
+    expect(screen.queryByTestId('user-disable-confirm')).toBeNull();
+  });
+
   it('console sweep: your own account offers no 「停用」 (the kernel refuses self_disable) and says why', () => {
     const http = scriptedHttp({});
     renderPanel(http, user(), { isSelf: true });

@@ -39,11 +39,11 @@ function scriptedHttp(
   };
 }
 
-function renderPage(http: CapabilityCaller) {
+function renderPage(http: CapabilityCaller, ownUserId: string | null = null) {
   return render(
     <PermissionsProvider>
       <ToastProvider>
-        <PlatformUsersPage http={http} />
+        <PlatformUsersPage http={http} ownUserId={ownUserId} />
       </ToastProvider>
     </PermissionsProvider>,
   );
@@ -267,6 +267,7 @@ describe('PlatformUsersPage', () => {
         list_users: () => ({ items: [user(), root, pending] }),
         get_platform_settings: () => settings({ envAdmins: ['root'] }),
       }),
+      'u-1',
     );
     await screen.findByTestId('platform-users-table');
     await screen.findByTestId('platform-user-env-admin');
@@ -280,15 +281,19 @@ describe('PlatformUsersPage', () => {
       fireEvent.keyDown(menu, { key: 'Escape' });
       return { seen, refused };
     };
-    expect(names(alice)).toEqual({
-      seen: ['打开详情', '成员资格', '个人预算', '重置密码', '停用…'],
+    const own = names(alice);
+    expect(own.seen.slice(0, -1)).toEqual(['打开详情', '成员资格', '个人预算', '重置密码']);
+    expect(own.refused).toBe(true);
+    expect(own.seen.at(-1)).toContain('这是你自己的账户');
+    // Only an account nobody has signed in to can be merged away.
+    expect(names(fresh)).toEqual({
+      seen: ['打开详情', '成员资格', '个人预算', '重置密码', '合并到另一个账户…', '停用…'],
       refused: false,
     });
-    // Only an account nobody has signed in to can be merged away.
-    expect(names(fresh).seen).toContain('合并到另一个账户…');
     const refused = names(env);
     expect(refused.refused).toBe(true);
     expect(refused.seen.at(-1)).toContain(ENV_ADMIN_TITLE);
+    expect(refused.seen).toContain(`重置密码${ENV_ADMIN_TITLE}`);
   });
 
   it('「停用…」 in the menu opens the drawer at its question; 启用 acts at once', async () => {
@@ -321,6 +326,22 @@ describe('PlatformUsersPage', () => {
       expect(document.activeElement).toBe(screen.getByTestId('user-disable-cancel')),
     );
     expect(http.calls.filter((call) => call.name === 'set_user_status')).toHaveLength(1);
+  });
+
+  it('启用 the kernel refuses says so, and the row stays disabled', async () => {
+    const gone = user({ id: 'u-2', login: 'bob', displayName: 'Bob', status: 'disabled' });
+    renderPage(
+      scriptedHttp({
+        list_users: () => ({ items: [gone] }),
+        get_platform_settings: () => settings(),
+        set_user_status: () => Promise.reject(new HttpError('capability_error', 'down')),
+      }),
+    );
+    await screen.findByTestId('platform-users-table');
+    const row = screen.getByTestId('platform-user-row');
+    pickRowAction(row, 'platform-user-menu', 'platform-user-enable');
+    expect(await screen.findByText('没能启用 Bob')).toBeTruthy();
+    expect(within(row).getByTestId('platform-user-status').textContent).toBe('已停用');
   });
 
   it('legacy 596: a membership of a trial workspace reads 「（试验）」 in the 工作区 column', async () => {
