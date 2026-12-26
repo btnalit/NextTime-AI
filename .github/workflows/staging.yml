@@ -105,9 +105,9 @@ on:
         type: boolean
         default: false
       real_scope:
-        description: 'With real_model: the regression scenarios, the read-only journeys followed to the requester''s word (patrol, images, logs), both, or the skill screen: those three from shorter prompts, with the installed Skill (thin-prompts) or an extended one (thin-prompts-skill)'
+        description: 'With real_model: the regression scenarios, the read-only journeys followed to the requester''s word (patrol, images, logs), both, or the skill screen: those three from shorter prompts, with the installed Skill (thin-prompts) or an extended one (thin-prompts-skill); or its patrol where a rule of the house says which stopped containers are in order, the Skill without it (house-rule) or with it (house-rule-skill). The two house-rule scopes also work without real_model: the same world with the fake provider, at no cost'
         type: choice
-        options: [regression, journeys, both, thin-prompts, thin-prompts-skill]
+        options: [regression, journeys, both, thin-prompts, thin-prompts-skill, house-rule, house-rule-skill]
         default: regression
 
 permissions:
@@ -174,7 +174,7 @@ jobs:
             # (governance/llm-usage/service.ts readDailyTokenBudgetFromEnv), so 0 must never get
             # through; and with no reviewer on the environment any more, this ceiling is the cost
             # control: per acceptance workspace per UTC day — two workspaces (S2, S3) with scope
-            # regression, one with journeys, three with both, one per round with thin-prompts.
+            # regression, one with journeys, three with both, one per round with thin-prompts or house-rule.
             max_budget=10000000
             printf '%s\n' "$BUDGET" | grep -qE '^[1-9][0-9]{0,8}$' && [ "$BUDGET" -le "$max_budget" ] ||
               { echo "::error::token_budget must be an integer from 1 to $max_budget, got '$BUDGET'"; exit 1; }
@@ -200,7 +200,7 @@ jobs:
           if [ "$REAL" = true ] && [ "$SCOPE" != regression ]; then
             # The commit under test brings its own accept_s2.sh; one from before the journeys would
             # only be refused after the whole upgrade, at the real-model stage.
-            case "$SCOPE" in thin-prompts*) flag=--journey-templates ;; *) flag=--journeys ;; esac
+            case "$SCOPE" in thin-prompts*) flag=--journey-templates ;; house-rule*) flag=--house-rule ;; *) flag=--journeys ;; esac
             git show "$to_sha:scripts/accept_s2.sh" | grep -- "$flag)" >/dev/null ||
               { echo "::error::'$to' has no accept_s2.sh $flag yet; it cannot run real_scope=$SCOPE"; exit 1; }
           fi
@@ -234,7 +234,7 @@ jobs:
     runs-on: ubuntu-24.04
     # --extended adds six scenarios × runs on top of the core ones; the journeys are four whole goals
     # × runs.
-    timeout-minutes: ${{ (inputs.extended || inputs.real_scope == 'journeys' || inputs.real_scope == 'both' || startsWith(inputs.real_scope || '', 'thin-prompts')) && 330 || 180 }}
+    timeout-minutes: ${{ (inputs.extended || inputs.real_scope == 'journeys' || inputs.real_scope == 'both' || startsWith(inputs.real_scope || '', 'thin-prompts') || startsWith(inputs.real_scope || '', 'house-rule')) && 330 || 180 }}
     environment: ${{ inputs.real_model && 'staging-real-model' || '' }}
     steps:
       - name: Checkout (full history and tags)
@@ -349,6 +349,7 @@ jobs:
           [ "$RUNTIME" = auto ] || set -- "$@" --worker-runtime "$RUNTIME"
           [ "$SEED" = true ] || set -- "$@" --no-seed
           [ "$ROLLBACK" = true ] || set -- "$@" --no-rollback-drill
+          case "$SCOPE" in house-rule*) set -- "$@" --house-rule ;; esac
           if [ "$REAL" = true ]; then
             set -- "$@" --real "$(cat "$RUNNER_TEMP/real/model")" --runs "$RUNS" --real-token-budget "$BUDGET" \
               --real-providers "$RUNNER_TEMP/real/llm-providers.yaml" --real-env "$RUNNER_TEMP/real/llm-proxy.env"

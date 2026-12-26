@@ -525,7 +525,8 @@ class Checker {
       /project|项目/i.test(a.key) ||
       (a.items.length > 0 &&
         a.items.every((i) => this.projects.has(i.name) && !this.byName.has(i.name)));
-    const isParked = (a) => /park|long|retired|dormant|known|disabled|长期|停用/i.test(a.key);
+    const isParked = (a) =>
+      /park|long|retired|dormant|standby|spare|known|disabled|长期|停用|冷备/i.test(a.key);
     const rest = arrays.filter(
       (a) =>
         !isProjects(a) &&

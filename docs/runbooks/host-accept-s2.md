@@ -299,6 +299,8 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 5. 同一个巡检，报告故意漏掉一个异常容器：假模型的评审照样给满分，对答案必须判失败；
 6. `collect` 把一行带假凭证的日志原样报告：平台存下的那一行里没有凭证值（整个库里都没有），下一步不开始，目标停在「需要你决定」。
 
+平时还多一行 `NOTE journey-house-rule not run: …`：本地约定的巡检只在演练带 `--house-rule` 时跑，见 `host-accept-real-model.md` §12。
+
 没设 `ACCEPT_JOURNEYS=1` 时什么也不埋，日志里一行 `NOTE journeys the journey scenarios not run: …`，最后照样是 `S2 OK`。
 `scripts/staging-rehearsal.sh` 设了这一项，所以每次预演都跑。**不要在生产主机上设**：埋的容器里有几个是故意坏的，会出现在维护者的巡检里。
 同样的旅程在真实模型下走，见 `host-accept-real-model.md` §10。

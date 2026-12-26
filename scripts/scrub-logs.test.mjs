@@ -69,6 +69,9 @@ test("in a model's own words the well-known makers go too, whichever is under te
     assert.ok(out.includes('生成'));
   }
   assert.equal(scrub('PASS Gemini'), 'PASS Gemini');
+  // What a journey's check was given (journey_archive): the report and the review, as JSON.
+  assert.equal(scrub('G {"report":"by Gemini"}'), 'G {"report":"by <redacted>"}');
+  assert.equal(scrub('V [{"text":"by Gemini"}]'), 'V [{"text":"by <redacted>"}]');
   assert.doesNotMatch(scrub('TEXT report a\rby Gemini\rand Qwen\nPASS'), /gemini|qwen/i);
 });
 
