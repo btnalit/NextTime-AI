@@ -60,14 +60,14 @@ checkpoints_waiting() {
 # checkpoints_kept <ids> [log]: how those checkpoints stand under the kernel now running, which has
 # advanced their goals since: `waiting` — goal running, step waiting, request pending — as they were
 # left, or `held` — a kernel that does not know the step paused its goal needs_decision and touched
-# nothing else. Returns 0 when each is one of the two; else 1, naming how the others stand. One line
-# of counts and statuses.
+# nothing else. Returns 0 when each is one of the two; else 1, naming how the others stand, `gone`
+# when its row is not there any more. One line of counts and statuses.
 checkpoints_kept() {
   _rg_log=${2:-/dev/null}
   _rg_ids=$(printf '%s' "$1" | tr -s ' \n' ',,' | sed "s/,\$//; s/,/','/g")
-  _rg_stand=$(_rollback_goals_psql "select string_agg(n || ' ' || stand, ', ' order by stand) from (select count(*) as n, case when a.status = 'pending' and s.status = 'waiting' and g.status = 'running' then 'waiting' when a.status = 'pending' and s.status = 'waiting' and g.status = 'paused' and g.pause_reason = 'needs_decision' then 'held' else 'goal ' || g.status || ' step ' || s.status || ' request ' || a.status end as stand from step_approvals a join goal_runs g on g.workspace_id = a.workspace_id and g.id = a.goal_run_id join step_runs s on s.workspace_id = a.workspace_id and s.id = a.step_run_id where a.id in ('$_rg_ids') group by 2) t") || _rg_stand=
+  _rg_stand=$(_rollback_goals_psql "select string_agg(n || ' ' || stand, ', ' order by stand) from (select count(*) as n, case when g.id is null or s.id is null then 'gone' when a.status = 'pending' and s.status = 'waiting' and g.status = 'running' then 'waiting' when a.status = 'pending' and s.status = 'waiting' and g.status = 'paused' and g.pause_reason = 'needs_decision' then 'held' else 'goal ' || g.status || ' step ' || s.status || ' request ' || a.status end as stand from unnest(array['$_rg_ids']::uuid[]) as asked(id) left join step_approvals a on a.id = asked.id left join goal_runs g on g.workspace_id = a.workspace_id and g.id = a.goal_run_id left join step_runs s on s.workspace_id = a.workspace_id and s.id = a.step_run_id group by 2) t") || _rg_stand=
   echo "${_rg_stand:-not read}"
-  case "$_rg_stand" in *goal* | '') return 1 ;; esac
+  case "$_rg_stand" in *goal* | *gone* | '') return 1 ;; esac
 }
 
 # One statement over the stack's own psql, its rows bare.

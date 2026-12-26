@@ -210,9 +210,11 @@ test('checkpoints kept waiting or held are 0; one that went anywhere else, or wa
   const kept = (line) => checkpoints(`checkpoints_kept 'a-1\na-2'`, { rows: line });
   const both = kept("echo '1 held, 1 waiting'");
   assert.deepEqual([both.rc, both.out], [0, '1 held, 1 waiting']);
-  assert.match(both.sql, /a\.id in \('a-1','a-2'\)/);
+  assert.match(both.sql, /unnest\(array\['a-1','a-2'\]::uuid\[\]\)/);
   const lost = kept("echo '1 goal paused step failed request expired, 1 waiting'");
   assert.deepEqual([lost.rc, lost.out], [1, '1 goal paused step failed request expired, 1 waiting']);
+  const gone = kept("echo '1 gone, 1 waiting'");
+  assert.deepEqual([gone.rc, gone.out], [1, '1 gone, 1 waiting']);
   for (const unread of ['true', 'exit 1']) {
     assert.deepEqual([kept(unread).rc, kept(unread).out], [1, 'not read']);
   }
