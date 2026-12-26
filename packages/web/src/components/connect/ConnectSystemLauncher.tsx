@@ -186,7 +186,7 @@ const KIND_PATH_COPY: Readonly<Record<LauncherKind, { readonly zh: string; reado
  *                     Operations; workspace: 在本工作区启用 (`enable_gate_instance` imports *and*
  *                     publishes) → review classification (`OnboardingWizardReview`, composed, not
  *                     copied). Granting a member happens afterwards, on 系统与授权
- *                     (`SystemAccessCard`'s own 授权 button → `GrantGateDrawer`/`GrantGateForm` →
+ *                     (`SystemAccessGrants`'s own 授权 button → `GrantGateDrawer`/`GrantGateForm` →
  *                     `grant_capability`) — not a step of this launcher. (Closing wave C6, G5:
  *                     this step used to name `connect_gatekeeper` as still-planned; that capability
  *                     is a thin, superseded wrapper around the exact same `grant_capability` call
@@ -1523,8 +1523,8 @@ function HandshakeStep({
       ) : (
         <Notice>
           {t(
-            '「测试连接」是平台侧操作；工作区里可在门详情（Health & operations）看到实时健康。',
-            'Test connection is a platform action; the workspace gate detail shows live health.',
+            '「测试连接」是平台侧操作；工作区里可在「系统与授权」里打开这个系统，看到实时健康。',
+            'Test connection is a platform action; open the system in Systems & access to see its live health.',
           )}
         </Notice>
       )}

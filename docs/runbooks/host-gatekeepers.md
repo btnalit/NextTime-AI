@@ -419,7 +419,7 @@ kernel 的 HTTP/WS capability 接口。它和 §5 背后是同一个落地函数
 工作区在同一个地址上已经有 Gatekeeper 时，`create_connection` 返回 `409 endpoint_already_connected`
 （`details.gatekeeperId` 和 `details.gatekeeperName` 指向已有的那个；控制台在地址字段下写出它的名字，并可以「在列表里找到」它的卡片），
 什么也不保存——要更新清单用「重新读取门的清单」，换密钥用
-`rotate_connection_secret`（控制台「系统与授权 → ⋯ →「重新签发连接密钥」」）。"同一地址"按归一化比较：
+`rotate_connection_secret`（控制台「系统与授权 → 该系统 →「连接密钥」→「重新签发连接密钥」」）。"同一地址"按归一化比较：
 scheme 与主机名不分大小写，主机名末尾的点、默认端口（http 80 / https 443 / ssh 22）、地址里的用户名密码、查询串和
 片段、路径末尾的斜杠都不算不同；中文等非 ASCII 主机名按 punycode 比较，路径里的 `%xx` 转义统一大小写
 （不必转义的字符按原字符比较）。数据库按同一规范写法再加一道唯一约束。
@@ -462,7 +462,7 @@ Operation，不需要 `publish_manifest`），之后照常 `connect_gatekeeper`�
 24 小时内用于一次 `create_connection` 或一次换地址申请，用过的、轮换下来的再拿来接入会得到 `409
 connection_secret_in_use`，过期的（包括升级到 core 0058 之前签出、还没用的）得到 `409
 connection_secret_expired`，重新签一把即可。换密钥：`rotate_connection_secret`
-（控制台"系统与授权 → ⋯ → 重新签发连接密钥"），旧密钥立即失效。`endpoint` 与 `manifestSource` 都要过
+（控制台"系统与授权 → 该系统 →「连接密钥」→ 重新签发连接密钥"），旧密钥立即失效。`endpoint` 与 `manifestSource` 都要过
 内核的出站目标判定（R-27）：裸服务名 / `localhost` / 回环 / 链路本地 / 平台两个子网一律
 `400 connection_target_refused`；确需把自连门跑在平台网络上时，由操作员把主机名加进 `.env` 的
 `NEXTTIME_CONNECTION_ALLOW_HOSTS` 并重建 kernel（更好的做法是把它做成打包门）。**公网地址必须用

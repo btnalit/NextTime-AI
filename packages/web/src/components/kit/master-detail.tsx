@@ -83,6 +83,9 @@ export interface MasterDetailProps {
   /** The narrow sheet's own header title — the wide layout has no equivalent chrome (the detail
    *  pane's own content carries its title). */
   readonly sheetTitle: ReactNode;
+  /** `'wide'` for a detail that holds a table: between 769px and 1179px the table is a table, not
+   *  cards, and does not fit the default sheet. */
+  readonly sheetSize?: 'default' | 'wide';
   /** `data-testid` shared by both hosts (the wide pane and the sheet content) — a page's tests
    *  find "the detail, however it is currently mounted" through this one id. */
   readonly detailTestId: string;
@@ -123,6 +126,7 @@ export function MasterDetail({
   open,
   onClose,
   sheetTitle,
+  sheetSize = 'default',
   detailTestId,
   closeFocusFallback,
 }: MasterDetailProps) {
@@ -197,6 +201,7 @@ export function MasterDetail({
           }}
         >
           <SheetContent
+            size={sheetSize}
             data-testid={detailTestId}
             discardGuard={discard}
             onOpenAutoFocus={() => {
@@ -256,7 +261,7 @@ export function MasterDetail({
 
 /** `autoSelect`'s three moves: open the first row in the wide layout; follow the reader's filter to
  *  the new first row; and let go of the row when the window becomes narrow, where it would open as a
- *  sheet over the list. A row the reader picked (a click in the list), or one they have used the
+ *  sheet over the list. A row the reader picked (a click in the list, its search box aside), or one they have used the
  *  detail of (focus or a press inside it), is theirs and stays. */
 function useAutoSelect(
   autoSelect: AutoSelect | undefined,
@@ -300,10 +305,16 @@ function useAutoSelect(
     };
     detailHost.addEventListener('pointerdown', used);
     detailHost.addEventListener('focusin', used);
+    // A page may keep its search box in the list pane (`kit/filter-bar`): a click there is the start
+    // of filtering, not a row picked.
+    const picked = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('.filter-search')) return;
+      used();
+    };
     const list = listPane.current;
-    list?.addEventListener('click', used);
+    list?.addEventListener('click', picked);
     return () => {
-      list?.removeEventListener('click', used);
+      list?.removeEventListener('click', picked);
       detailHost.removeEventListener('pointerdown', used);
       detailHost.removeEventListener('focusin', used);
     };
