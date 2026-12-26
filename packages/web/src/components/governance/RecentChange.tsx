@@ -35,7 +35,15 @@ export function RecentChange({ http, by, at, children, resourceType }: RecentCha
         ) : (
           <MemberName http={http} id={by} />
         )}{' '}
-        <ChangedAt at={at} /> <span>{children}</span>
+        <ChangedAt at={at} /> <span>{children}</span>{' '}
+        <RouteLink
+          href={auditHref({ resourceType })}
+          whenRefused="hide"
+          className="link-inline"
+          testId="recent-change-audit"
+        >
+          {t('在审计里看全部', 'See all in Audit')}
+        </RouteLink>
       </span>
     </p>
   );
