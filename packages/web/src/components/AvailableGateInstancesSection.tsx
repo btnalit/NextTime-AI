@@ -482,6 +482,7 @@ function AvailableGateWorkspaceCell({
           http={http}
           gateId={row.gateId}
           gateDisplayName={row.displayName}
+          variant="secondary"
           onEnabled={onEnabled}
           platformAdmin={platformAdmin}
           testId={`enable-gate-${row.gateId}`}
