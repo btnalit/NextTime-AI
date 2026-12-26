@@ -78,8 +78,12 @@ export function MemberAgentPage({ http, principalId }: MemberAgentPageProps) {
             : t('成员的智能体', 'Member’s agent')
         }
         description={t(
-          '这位成员的入口智能体：模型、Skill、已接入系统、提示词附加。保存后从这位成员的下一轮对话起生效；它能做的不会超过工作区策略和这位成员自己的授权。',
-          'This member’s entry agent: model, Skills, connected systems, prompt addendum. A save applies from their next turn; it never goes past the workspace policy or their own grants.',
+          '这位成员的入口智能体：模型、Skill、已接入系统、提示词附加。',
+          'This member’s entry agent: model, Skills, connected systems, prompt addendum.',
+        )}
+        more={t(
+          '保存后从这位成员的下一轮对话起生效；它能做的不会超过工作区策略和这位成员自己的授权。',
+          'A save applies from their next turn; it never goes past the workspace policy or their own grants.',
         )}
         actions={
           <RouteLink

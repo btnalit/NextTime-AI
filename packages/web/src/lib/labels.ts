@@ -61,6 +61,13 @@ export function principalKindLabel(kind: PrincipalKind, t: Translate): string {
   return label(PRINCIPAL_KIND_LABELS[kind], t);
 }
 
+/** The same as a tag in the members list, where a person carries none: a Worker's own identity
+ *  (`kind: 'agent'`) is called what the console calls Workers. */
+export function memberKindLabel(kind: PrincipalKind, t: Translate): string {
+  if (kind === 'service') return t('服务账号', 'Service account');
+  return kind === 'agent' ? t('Worker 身份', 'Worker identity') : principalKindLabel(kind, t);
+}
+
 /** The kernel's reserved display names (`members-handlers.ts` `INTERNAL_PRINCIPAL_DISPLAY_NAME_PATTERN`):
  *  two underscores at each end mark one of the platform's own internal service Principals, and no
  *  member can take such a name (`create_principal` refuses it with `reserved_name`). */
