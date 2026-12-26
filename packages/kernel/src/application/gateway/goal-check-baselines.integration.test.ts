@@ -12,6 +12,7 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { GatekeeperClientError } from '../../adapters/gatekeeper-client/index.js';
 import type {
   TaskSpawnInput,
   TaskSpawnOutcome,
@@ -550,6 +551,66 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
     });
 
+    it('what the requester may no longer observe is not looked at: no call, not seen', async () => {
+      const goalRunId = await start([serves()]);
+      await raw("update principals set role = 'auditor' where workspace_id = $1 and id = $2", [
+        workspaceId,
+        requesterId,
+      ]);
+      let calls = 0;
+      const gate = {
+        observe: async () => {
+          calls += 1;
+          return { data: STOPPED };
+        },
+      } as unknown as GateClient;
+      const due = (await listDueCheckBaselines(pool, 1000)).find(
+        (candidate) => candidate.goalRunId === goalRunId,
+      );
+      if (!due) throw new Error('the look is not due');
+      expect(await runCheckBaseline({ pool, gatekeeperClient: gate }, due)).toBe('unavailable');
+      expect(calls).toBe(0);
+      expect(await advance(goalRunId)).toMatchObject(PAUSED);
+      expect(await tasks(goalRunId)).toEqual([]);
+    });
+
+    it('what a gate says of its failure is in the audit row, masked, and nowhere a goal is read', async () => {
+      const goalRunId = await start([serves()]);
+      const said = `denied-${randomUUID()}`;
+      const attempt = async (status: number) => {
+        await raw(
+          `update goal_check_baselines set next_attempt_at = now()
+            where workspace_id = $1 and goal_run_id = $2`,
+          [workspaceId, goalRunId],
+        );
+        const due = (await listDueCheckBaselines(pool, 1000)).find(
+          (candidate) => candidate.goalRunId === goalRunId,
+        );
+        if (!due) throw new Error('the look is not due');
+        const gate = {
+          observe: async () => {
+            throw new GatekeeperClientError(`${said} password=hunter2-hunter2`, {
+              code: 'upstream_failed',
+              status,
+            });
+          },
+        } as unknown as GateClient;
+        return runCheckBaseline({ pool, gatekeeperClient: gate }, due);
+      };
+      for (const [status, outcome] of [
+        [502, 'retry'],
+        [403, 'unavailable'],
+      ] as const) {
+        expect(await attempt(status)).toBe(outcome);
+        expect(await baselines(goalRunId)).toMatchObject([{ lastError: 'upstream_failed' }]);
+        const { payload } = (await audits(goalRunId, 'goal_run.check_baseline')).at(-1) ?? {};
+        expect(payload).toMatchObject({ outcome, error: `${said} password=[redacted]` });
+      }
+      expect(await advance(goalRunId)).toMatchObject(PAUSED);
+      expect(await pauseDetail(goalRunId)).not.toContain(said);
+      expect(JSON.stringify(await read(goalRunId))).not.toContain(said);
+    });
+
     it('an answer that comes once another attempt took the look over settles nothing', async () => {
       const goalRunId = await start([serves()]);
       const attempt = async (observe: () => Promise<unknown>) => {
@@ -630,6 +691,19 @@ describe.runIf(DATABASE_URL !== undefined)(
       const widened = work('look', { spec: { capabilities: ['request_action'] } });
       expect(await refused({ steps: [widened], acceptance })).toHaveLength(1);
       expect(await refused({ ...plan, acceptance: [...acceptance, serves('new')] })).toBeNull();
+      // A definition that is not there for the requester: that alone, not what it declares.
+      const other = await person('member');
+      const draft = await as(other, (client) =>
+        proposeWorkerDefinition(client, workspaceId, other, {
+          origin: 'human',
+          kind: 'worker',
+          definition: { systemPrompt: 'mine', capabilities: ['request_action'] },
+        }),
+      );
+      const theirs = { definitionId: draft.id, version: draft.version };
+      expect(await refused({ steps: [work('renew', { worker: theirs })], acceptance })).toEqual([
+        expect.stringContaining('does not exist'),
+      ]);
       // One with no check the platform makes is taken: whoever confirms it decides, and knows.
       expect(await refused({ ...plan, acceptance: [CONFIRM] })).toBeNull();
       const [hint] = (await read(await propose([CONFIRM], [act()]))).planRevision.hints ?? [];
@@ -842,6 +916,19 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await baselines(goalRunId)).toMatchObject([{ status: 'satisfied', factId: fact }]);
         const held = await start([runsOn(HOLD)]);
         expect((await look(held, null)).goal).toMatchObject({ status: 'running' });
+      });
+
+      it('a requester who may not read Facts any more has no look: not judged as not held', async () => {
+        const goalRunId = await start([runsOn(HOLD)]);
+        await recordFact(443);
+        await raw('update principals set disabled_at = now() where workspace_id = $1 and id = $2', [
+          workspaceId,
+          requesterId,
+        ]);
+        await look(goalRunId, null);
+        expect(await baselines(goalRunId)).toMatchObject([
+          { verdict: 'not_seen', lastError: 'requester_may_not_read_facts', factId: null },
+        ]);
       });
 
       it('one that satisfies it but may not be evidence — the requester’s own Source’s — is not read as “it did not hold”: the platform cannot tell, and the goal pauses', async () => {

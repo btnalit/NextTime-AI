@@ -1371,6 +1371,8 @@ export async function validatePlan(
   const { readOnly = false, ...sources } = options;
   const parsed = parsePlan(plan);
   const problems: string[] = [];
+  /** Steps whose definition is not there for the requester: nothing else is said of it. */
+  const unseen = new Set<string>();
   let viewer: DraftViewer | null | undefined;
   // S11 GO9a: the goal planner's family is the platform's, for planning rounds only — its Worker
   // reads a planning Task's input, so as a step it could do nothing useful.
@@ -1396,6 +1398,7 @@ export async function validatePlan(
     const ref = `${step.worker.definitionId}@${step.worker.version}`;
     if (!definition || (definition.status === 'draft' && definition.proposedBy !== requester)) {
       problems.push(`step "${step.key}": WorkerDefinition ${ref} does not exist`);
+      unseen.add(step.key);
     } else if (step.worker.definitionId === plannerFamily) {
       problems.push(
         `step "${step.key}": WorkerDefinition ${ref} is the goal planner's; it plans goals and does not run a step`,
@@ -1447,10 +1450,11 @@ export async function validatePlan(
         : await acceptanceReferenceProblems(client, workspaceId, requester, check);
     for (const problem of found) problems.push(`${where}: ${problem}`);
   }
+  const acting = await actingStepKeys(client, workspaceId, parsed, { readOnly });
   problems.push(
     ...holdOnlyProblems(
       parsed.acceptance ?? [],
-      await actingStepKeys(client, workspaceId, parsed, { readOnly }),
+      acting.filter((key) => !unseen.has(key)),
     ),
   );
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
