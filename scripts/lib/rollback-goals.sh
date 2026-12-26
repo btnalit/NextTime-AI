@@ -1,6 +1,7 @@
 #!/bin/sh
 # shellcheck shell=sh
-# scripts/lib/rollback-goals.sh — sourced by scripts/staging-rehearsal.sh (its rollback drill).
+# scripts/lib/rollback-goals.sh — sourced by scripts/staging-rehearsal.sh: what becomes of the goals
+# a release left when another release's kernel runs on them (its rollback drill, and the apply).
 #
 # rollback_goals_read <reader> [log] asks the kernel now running — --from's, once its code is back —
 # for every goal of the workspaces still active, those the target's acceptance left among them, and
@@ -44,6 +45,29 @@ $_rg_plans
     "ok "*) echo "${_rg_out#ok }" ;;
     *) echo "${_rg_out:-unread goals — the reader printed nothing}"; return 1 ;;
   esac
+}
+
+# checkpoints_waiting [log] prints the id of every checkpoint a person has yet to answer in a goal
+# that runs, one a line (GO19a; accept-s2-goals.sh S17 leaves one with ACCEPT_LEAVE_CHECKPOINT=1).
+# None, and 0, on a database without the table. The ids are for checkpoints_kept, not for a log.
+checkpoints_waiting() {
+  _rg_log=${1:-/dev/null}
+  _rg_has=$(_rollback_goals_psql "select to_regclass('step_approvals') is not null") || return 1
+  [ "$_rg_has" = t ] || return 0
+  _rollback_goals_psql "select a.id from step_approvals a join goal_runs g on g.workspace_id = a.workspace_id and g.id = a.goal_run_id where a.status = 'pending' and g.status = 'running' order by a.created_at"
+}
+
+# checkpoints_kept <ids> [log]: how those checkpoints stand under the kernel now running, which has
+# advanced their goals since: `waiting` — goal running, step waiting, request pending — as they were
+# left, or `held` — a kernel that does not know the step paused its goal needs_decision and touched
+# nothing else. Returns 0 when each is one of the two; else 1, naming how the others stand, `gone`
+# when its row is not there any more. One line of counts and statuses.
+checkpoints_kept() {
+  _rg_log=${2:-/dev/null}
+  _rg_ids=$(printf '%s' "$1" | tr -s ' \n' ',,' | sed "s/,\$//; s/,/','/g")
+  _rg_stand=$(_rollback_goals_psql "select string_agg(n || ' ' || stand, ', ' order by stand) from (select count(*) as n, case when g.id is null or s.id is null then 'gone' when a.status = 'pending' and s.status = 'waiting' and g.status = 'running' then 'waiting' when a.status = 'pending' and s.status = 'waiting' and g.status = 'paused' and g.pause_reason = 'needs_decision' then 'held' else 'goal ' || g.status || ' step ' || s.status || ' request ' || a.status end as stand from unnest(array['$_rg_ids']::uuid[]) as asked(id) left join step_approvals a on a.id = asked.id left join goal_runs g on g.workspace_id = a.workspace_id and g.id = a.goal_run_id left join step_runs s on s.workspace_id = a.workspace_id and s.id = a.step_run_id group by 2) t") || _rg_stand=
+  echo "${_rg_stand:-not read}"
+  case "$_rg_stand" in *goal* | *gone* | '') return 1 ;; esac
 }
 
 # One statement over the stack's own psql, its rows bare.
