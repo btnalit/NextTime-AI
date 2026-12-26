@@ -68,10 +68,8 @@
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S16" },
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S17" },
             { "file": "scripts/lib/accept-s2-journeys.sh", "has": "journey_checkpoint_fake" },
+            { "file": "scripts/lib/accept-s2-goals.sh", "has": "goal_s18_held_already" },
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "goal_rs3_refutation" }
-          ],
-          "gaps": [
-            { "what": "开工前已为真的目标暂停等决定", "task": "RS2", "gate": true }
           ]
         },
         "real": {
