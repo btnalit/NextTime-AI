@@ -2,6 +2,7 @@
 import type { ProviderHealthStatus } from '@nexttime/shared';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { tipOf } from './info-tip.test-helpers.js';
 import {
   type HealthAwareModel,
   ModelHealthNote,
@@ -188,7 +189,8 @@ describe('kit/model-health', () => {
     const { container, rerender } = render(<ModelHealthTag model={model('a/ok', 'ok')} />);
     expect(container.textContent).toBe('');
     rerender(<ModelHealthTag model={model('a/x')} />);
-    expect(container.textContent).toBe('状态未知');
+    const tag = screen.getByRole('button', { name: '状态未知' });
+    expect(tipOf(tag)).toContain('读不到这个供应商的测试状态');
     rerender(<ModelHealthTag model={undefined} />);
     expect(container.textContent).toBe('');
     rerender(<ModelHealthTag model={model('a/x', 'key_rejected')} testId="tag" />);

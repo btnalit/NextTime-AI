@@ -2,6 +2,7 @@ import type { ProviderHealthWire } from '@nexttime/shared';
 import { sentenceGap, useT } from '../../lib/i18n.js';
 import { type ProviderStatus, describeProviderHealth } from '../../lib/provider-status.js';
 import { hrefs } from '../../lib/router.js';
+import { InfoLabel } from './info-tip.js';
 import { Notice } from './notice.js';
 import { RouteLink } from './route-link.js';
 
@@ -214,7 +215,8 @@ export function ModelHealthNote({
 /** The status after a model's name in a checklist (允许的模型) or a table: nothing for a working
  *  model unless `showOk` (a table's 状态 column), else the short label (状态未知 included).
  *  A checklist never disables a model — allowing one whose provider is being fixed is a policy
- *  choice — the pickers do. */
+ *  choice — the pickers do. It opens to say what the status means, so in a checklist it stands
+ *  beside the checkbox's `<label>`, not in it. */
 export function ModelHealthTag({
   model,
   showOk = false,
@@ -228,13 +230,13 @@ export function ModelHealthTag({
   const health = modelHealth(model);
   if (!health || (health.usability === 'ok' && !showOk)) return null;
   return (
-    <span
+    <InfoLabel
       className={`chip chip-s chip-${health.tone}`}
-      data-health={health.kind}
-      data-testid={testId}
-      title={t(health.detailZh, health.detailEn)}
+      data={{ 'data-health': health.kind }}
+      testId={testId}
+      tip={t(health.detailZh, health.detailEn)}
     >
       {t(health.zh, health.en)}
-    </span>
+    </InfoLabel>
   );
 }

@@ -30,6 +30,7 @@ import { OnboardingWizardReview } from '../OnboardingWizardReview.js';
 import { GrantGateForm } from '../access/GrantGateForm.js';
 import { useGuardedClose } from '../kit/discard-guard.js';
 import { RouteLink } from '../kit/route-link.js';
+import { StillNeeded } from '../kit/still-needed.js';
 import { CreateGateInstanceForm } from '../platform/CreateGateInstanceForm.js';
 import { GateCredentialEntry } from '../platform/GateCredentialEntry.js';
 import { PlatformError } from '../platform/PlatformError.js';
@@ -1110,16 +1111,23 @@ function PlatformEnableSection({
           <StatusChip machine="gateHealth" status={gate.health} size="s" />
         </span>
         {gate.status === 'discovered' || gate.status === 'lost' ? (
-          <Button
-            variant="secondary"
-            onClick={() => void setStatus('enabled')}
-            loading={busy}
-            disabled={!gate.announced}
-            title={!gate.announced ? t('等待它自注册后再启用', 'Wait for its announce') : undefined}
-            data-testid="launcher-platform-enable-button"
-          >
-            {t('启用', 'Enable')}
-          </Button>
+          <span className="row-wrap">
+            {gate.announced ? null : (
+              <StillNeeded
+                reason={t('等待它自注册后再启用', 'Wait for its announce')}
+                testId="launcher-platform-enable-missing"
+              />
+            )}
+            <Button
+              variant="secondary"
+              onClick={() => void setStatus('enabled')}
+              loading={busy}
+              disabled={!gate.announced}
+              data-testid="launcher-platform-enable-button"
+            >
+              {t('启用', 'Enable')}
+            </Button>
+          </span>
         ) : gate.status === 'disabled' ? (
           <Button
             variant="secondary"
