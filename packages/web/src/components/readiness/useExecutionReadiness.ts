@@ -9,9 +9,9 @@ const READINESS_CHANGED_EVENT = 'nexttime:execution-readiness-changed';
 
 /**
  * Console audit P1-4: a page that changes what readiness is computed from — publishing or
- * deprecating a Worker definition or an Operation — calls this so a readiness card already on
- * screen (能力目录 mounts one above the tabs) re-reads instead of still saying "publish a Worker"
- * after one was published. Pages the card is not on need nothing: a mount re-reads anyway.
+ * deprecating a Worker definition or an Operation — calls this so a readiness read already on
+ * screen (能力目录's Workers tab, 系统与授权) re-reads instead of still saying "publish a Worker"
+ * after one was published. Pages without one need nothing: a mount re-reads anyway.
  *
  * The cached read is kept, not dropped: a mounted read reloads in the background (the current
  * data stays on screen, marked refreshing), so a grant or a revoke on 系统与授权 — whose whole
@@ -24,9 +24,9 @@ export function announceReadinessChange(http: CapabilityCaller): void {
   window.dispatchEvent(new Event(READINESS_CHANGED_EVENT));
 }
 
-/** Legacy 245: the read in flight per session. A page can mount more than one readiness read (能力
- *  目录's card above the tabs and its Workers tab), and each reloads on the event above — they
- *  share one `execution_readiness` call instead of asking twice for the same answer. */
+/** Legacy 245: the read in flight per session. A page can mount more than one readiness read, and
+ *  each reloads on the event above — they share one `execution_readiness` call instead of asking
+ *  twice for the same answer. */
 const inFlight = new WeakMap<CapabilityCaller, Promise<ExecutionReadinessWire>>();
 
 function readShared(caller: CapabilityCaller): Promise<ExecutionReadinessWire> {
@@ -107,4 +107,18 @@ export function gateHealthDown(
   health: GateHealthWire | string | undefined,
 ): health is 'unreachable' | 'unauthorized' {
   return health === 'unreachable' || health === 'unauthorized';
+}
+
+/** The systems the agent can use now — itself or through a Worker, of a gate that answers — and the
+ *  ones it cannot. 今天's card and the line over a chat's message box count with this one rule. */
+export function splitByUsable(
+  gates: ExecutionReadinessWire['gates'],
+  health: ReadonlyMap<string, GateHealthWire>,
+): {
+  readonly usable: ExecutionReadinessWire['gates'];
+  readonly unusable: ExecutionReadinessWire['gates'];
+} {
+  const works = (gate: ExecutionReadinessWire['gates'][number]) =>
+    gate.status !== 'unreachable' && !gateHealthDown(health.get(gate.gateId));
+  return { usable: gates.filter(works), unusable: gates.filter((gate) => !works(gate)) };
 }

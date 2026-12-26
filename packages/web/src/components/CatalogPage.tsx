@@ -1,14 +1,13 @@
 import type { CapabilityCaller } from '../lib/clients.js';
 import { useT } from '../lib/i18n.js';
 import { breadcrumbFor } from '../lib/nav.js';
-import { DEFINITION_TABS, type DefinitionTab, type NavigateOptions, hrefs } from '../lib/router.js';
+import { DEFINITION_TABS, type DefinitionTab, type NavigateOptions } from '../lib/router.js';
 import { OperationsTab } from './catalog/OperationsTab.js';
 import { ProceduresTab } from './catalog/ProceduresTab.js';
 import { SkillsTab } from './catalog/SkillsTab.js';
 import { WorkersTab } from './catalog/WorkersTab.js';
 import { PageHeader } from './kit/page-header.js';
 import { Tabs } from './kit/tabs.js';
-import { ExecutionReadinessCard } from './readiness/ExecutionReadinessCard.js';
 
 export interface CatalogPageProps {
   readonly http: CapabilityCaller;
@@ -59,12 +58,6 @@ const TAB_LABEL: Readonly<Record<DefinitionTab, { readonly zh: string; readonly 
  * it, too, shows in the pane/sheet rather than a `ui/Drawer`; the editor's own payload (which row
  * it copies, if any) cannot live in the URL, so it stays local `useState` exactly as before — the
  * URL only ever needs to know "an editor is open", never which one.
- *
- * V2 readiness: swaps the old `ExecutionPrerequisiteBar` (a bordered block enumerating every
- * missing prerequisite) for the same `ExecutionReadinessCard` the 对话 page already renders
- * (console redesign P3-3) — one quiet, neutral summary line ("我的智能体能用 n/m 个系统") with the
- * missing-item detail behind a disclosure, instead of a second, differently-shaped readiness
- * block. No new readiness computation: same `useExecutionReadiness` read model, same component.
  */
 export function CatalogPage({ http, tab, onTabChange, itemId, onSelectItem }: CatalogPageProps) {
   const t = useT();
@@ -78,7 +71,6 @@ export function CatalogPage({ http, tab, onTabChange, itemId, onSelectItem }: Ca
           'Published Operations, Worker definitions, Skills and Procedures across the workspace, plus your own drafts.',
         )}
       />
-      <ExecutionReadinessCard http={http} currentHref={hrefs.catalog(tab)} />
       <div className="page-toolbar">
         <Tabs<DefinitionTab>
           variant="page"

@@ -2078,49 +2078,49 @@ a.ref-chip-name {
 
 .dp-strip {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-l);
-  background: var(--surface-1);
-  overflow: hidden;
-}
-
-.dp-strip-1 {
-  grid-template-columns: minmax(0, 1fr);
-}
-.dp-strip-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.dp-strip-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.dp-strip-4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.dp-strip-5 {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
-.dp-strip-cell + .dp-strip-cell {
-  border-left: 1px solid var(--border);
 }
 
 .dp-strip-link {
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
+  align-items: baseline;
+  gap: var(--space-2);
   min-width: 0;
   height: 100%;
-  padding: var(--space-3) var(--space-4);
+  padding: 9px var(--space-3);
+  border-radius: var(--radius-inner);
+  background: var(--surface-3);
   color: var(--text);
   text-decoration: none;
 }
 
 a.dp-strip-link:hover {
-  background: var(--surface-2);
+  background: var(--surface-4);
   text-decoration: none;
+}
+
+.dp-strip-count {
+  font-size: var(--fs-19);
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* On the cell's fill amber reads 4.35:1 in light. Bold at this size it is large text, which asks 3:1. */
+.dp-strip-count[data-tone] {
+  font-weight: 700;
+}
+
+.dp-strip-count[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.dp-strip-count[data-tone="danger"] {
+  color: var(--danger);
 }
 
 .dp-strip-text {
@@ -2131,8 +2131,8 @@ a.dp-strip-link:hover {
 }
 
 .dp-strip-label {
-  font-size: var(--fs-14);
-  font-weight: 500;
+  font-size: var(--fs-13);
+  color: var(--text-2);
 }
 
 .dp-strip-sub {
@@ -2332,6 +2332,28 @@ a.dp-strip-link:hover {
 .dp-deco-indigo {
   background: var(--deco-indigo-soft);
   color: var(--deco-indigo);
+}
+
+/* A decision's mark (components/decisions/DecisionList): the tone of what is asked. */
+.dp-deco-info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.dp-deco-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.dp-deco-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.dp-deco-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.dp-deco-neutral {
+  background: var(--muted-soft);
+  color: var(--muted);
 }
 
 /* A filled key-value block inside a card (the board's 「浅底块」): no border, no shadow. */
@@ -2598,6 +2620,46 @@ a.decision-link:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A decision's wait stands at the end of its row; where the list is narrow (the bell, a phone), at
+ * the end of its second line, so the title keeps the width. */
+.decision-list-waiting {
+  container-type: inline-size;
+}
+
+.decision-text-waiting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
+.decision-text-waiting > .decision-title {
+  grid-column: 1;
+}
+
+.decision-text-waiting > .decision-meta {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.decision-wait {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+@container (max-width: 520px) {
+  .decision-text-waiting > .decision-title {
+    grid-column: 1 / -1;
+  }
+
+  .decision-wait {
+    grid-row: 2;
+  }
 }
 
 .decision-chevron {

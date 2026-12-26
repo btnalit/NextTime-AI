@@ -1,5 +1,6 @@
 import type {
   ActionRequestWire,
+  BlastRadius,
   ConnectionRequestWire,
   GoalRunPauseReason,
   GoalRunWire,
@@ -45,6 +46,13 @@ export interface DecisionItem {
   readonly href: string | null;
   /** When it started waiting — `null` when the read does not say. */
   readonly since: string | null;
+  /** An action request's impact, which its mark's colour repeats. */
+  readonly impact?: BlastRadius;
+  /** The system an action request acts on and whom it acts for: ids, for a page that names them
+   *  ({@link namedDetail}). */
+  readonly target?: { readonly gatekeeperId: string; readonly onBehalfOf: string };
+  /** Who asked for a connection: an id, for a page that names it ({@link namedDetail}). */
+  readonly requestedBy?: string;
 }
 
 /** Why a goal waits on the person who asked for it — `null` when it does not. A pause the
@@ -147,14 +155,53 @@ export function actionDecisions(
         typeof row.actionKindTag === 'string'
           ? actionKindLabel(row.actionKindTag)
           : t('一个动作', 'An action'),
-      detail:
-        impact !== null
-          ? t(`动作审批 · ${impact}`, `Action approval · ${impact}`)
-          : t('动作审批', 'Action approval'),
+      detail: impact !== null ? t(`动作 · ${impact}`, `Action · ${impact}`) : t('动作', 'Action'),
       href: canOpen(href) !== false ? href : null,
       since: when(row.requestedAt),
+      ...(impact !== null ? { impact: row.blastRadius } : {}),
+      target: { gatekeeperId: row.gatekeeperId, onBehalfOf: row.onBehalfOf },
     };
   });
+}
+
+/** A row's line with the names its ids stand for — an action's system and the person it acts for
+ *  (「动作 · 高影响 · staging 容器 · 代表 周岚」), a connection's requester (「连接申请 · 周岚」).
+ *  A name that is not known is left out, never shown as an id. */
+export function namedDetail(
+  item: DecisionItem,
+  names: {
+    readonly systems: ReadonlyMap<string, string>;
+    readonly people: ReadonlyMap<string, string>;
+  },
+  t: Translate,
+): string {
+  if (item.requestedBy !== undefined) {
+    const requester = names.people.get(item.requestedBy);
+    return requester !== undefined ? `${item.detail} · ${requester}` : item.detail;
+  }
+  if (item.target === undefined) return item.detail;
+  const system = names.systems.get(item.target.gatekeeperId);
+  const person = names.people.get(item.target.onBehalfOf);
+  return [
+    item.detail,
+    ...(system !== undefined ? [system] : []),
+    ...(person !== undefined ? [t(`代表 ${person}`, `for ${person}`)] : []),
+  ].join(' · ');
+}
+
+const MINUTE = 60_000;
+
+/** 「已等 18 分钟」: how long a decision has waited, in the largest whole unit. */
+export function waitedText(since: string, t: Translate, now: number = Date.now()): string {
+  const minutes = Math.floor((now - Date.parse(since)) / MINUTE);
+  // The kernel's clock may be a little ahead of this one's.
+  if (!(minutes >= 1)) return t('刚到', 'Just in');
+  const plural = (n: number, unit: string) => `Waiting ${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (minutes < 60) return t(`已等 ${minutes} 分钟`, plural(minutes, 'minute'));
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t(`已等 ${hours} 小时`, plural(hours, 'hour'));
+  const days = Math.floor(hours / 24);
+  return t(`已等 ${days} 天`, plural(days, 'day'));
 }
 
 /** One row per connection request still `requested` (owner only). */
@@ -183,6 +230,8 @@ export function connectionRequestDecisions(
         detail: t('连接申请', 'Connection request'),
         href: canOpen(href) !== false ? href : null,
         since: when(request.requestedAt),
+        // One the admin agent made carries its administrator's id: that person did not ask.
+        ...(request.adminAgentSessionId === undefined ? { requestedBy: request.requestedBy } : {}),
       };
     });
 }

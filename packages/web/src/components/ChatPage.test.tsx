@@ -106,6 +106,8 @@ const HEADER_READS = new Set([
   // A decidable card reads its own row (`chat/ChatMessageRow` `ChatActionCard`, #592) — a read,
   // not a decision.
   'get_action',
+  // The line over the message box while the agent cannot act (`chat/CannotActHint`, batch 14a).
+  'execution_readiness',
 ]);
 
 interface ScriptedHttp extends CapabilityCaller {

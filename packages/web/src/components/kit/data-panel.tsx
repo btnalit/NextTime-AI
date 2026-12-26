@@ -79,7 +79,7 @@ export function Ring({ value, total, children, size = 32, tone = 'info', series 
 
 export interface StatusStripItem {
   readonly key: string;
-  /** The status in words — always shown; the ring's colour never carries it alone. */
+  /** The status in words — always shown; the count's colour never carries it alone. */
   readonly label: string;
   readonly count: number;
   readonly tone: Tone;
@@ -96,32 +96,28 @@ export interface StatusStripProps {
   readonly testId?: string;
 }
 
+/** A status that asks something of the reader: its count takes the tone, while there is any. */
+const ASKING: ReadonlySet<Tone> = new Set<Tone>(['warn', 'danger']);
+
 /**
- * Three to five statuses in one bordered row, a 1px rule between cells, each with a ring whose arc
- * is that status's share of the whole. Read as a list: 「运行中 3 个，占 17%」.
+ * Three to five statuses in a row of filled cells, each its count and its name. Read as a list:
+ * 「3 进行中」.
  */
 export function StatusStrip({ items, label, testId }: StatusStripProps) {
-  const t = useT();
-  const total = items.reduce((sum, item) => sum + item.count, 0);
   return (
-    <ul
-      className={`dp-strip dp-strip-${Math.min(5, Math.max(1, items.length))}`}
-      aria-label={label}
-      data-testid={testId}
-    >
+    <ul className="dp-strip" aria-label={label} data-testid={testId}>
       {items.map((item) => {
-        const percent = total > 0 ? Math.round((item.count / total) * 100) : 0;
         const body = (
           <>
-            <Ring value={item.count} total={total} tone={item.tone}>
+            <span
+              className="dp-strip-count"
+              {...(item.count > 0 && ASKING.has(item.tone) ? { 'data-tone': item.tone } : {})}
+            >
               {item.count}
-            </Ring>
+            </span>
             <span className="dp-strip-text">
               <span className="dp-strip-label">{item.label}</span>
               {item.sub !== undefined ? <span className="dp-strip-sub">{item.sub}</span> : null}
-              <span className="visually-hidden">
-                {t(`${item.count} 个，占 ${percent}%`, `${item.count}, ${percent}% of ${total}`)}
-              </span>
             </span>
           </>
         );
