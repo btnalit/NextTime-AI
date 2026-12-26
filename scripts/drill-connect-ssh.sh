@@ -151,11 +151,24 @@ bootstrap_step() {
 }
 
 # The system to connect. Its entrypoint wants a file of keys that may log in: an empty one, so that
-# only the key the list makes will. `run` builds the image when it is not here yet.
+# only the key the list makes will. The container does not belong to this compose project, as the
+# system behind a real gate does not: apply-release.sh would take a running accept-s2-sshd for a
+# fixture an acceptance run left behind. The two empty labels override what `compose build` writes
+# into the image.
 target_step() {
   docker rm -f "$TARGET" >/dev/null 2>&1
+  image=$(docker compose --profile accept-s2 config --images accept-s2-sshd </dev/null 2>/dev/null)
+  [ -n "$image" ] || fail target "compose names no image for accept-s2-sshd"
+  docker image inspect "$image" >/dev/null 2>&1 ||
+    out=$(docker compose --profile accept-s2 build accept-s2-sshd </dev/null 2>&1) ||
+    fail target "the test sshd image did not build: $(printf '%s' "$out" | tail -5)"
+  project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker compose ps -q kernel </dev/null)" 2>/dev/null)
+  network=$(docker network ls -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.network=control)
+  [ -n "$project" ] && [ -n "$network" ] || fail target "found no control network of this project"
   no_keys=$(mktemp) && chmod 0644 "$no_keys"
-  out=$(docker compose --profile accept-s2 run -d --name "$TARGET" --no-deps -v "$no_keys:/etc/accept-s2/authorized_keys:ro" accept-s2-sshd </dev/null 2>&1) ||
+  out=$(docker run -d --name "$TARGET" --network "$network" \
+    --label com.docker.compose.project= --label com.docker.compose.service= \
+    -v "$no_keys:/etc/accept-s2/authorized_keys:ro" "$image" </dev/null 2>&1) ||
     fail target "the test sshd did not start: $(printf '%s' "$out" | tail -5)"
   TARGET_HOST=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$TARGET")
   [ -n "$TARGET_HOST" ] || fail target "the test sshd has no address"
