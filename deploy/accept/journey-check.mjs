@@ -385,7 +385,7 @@ class Checker {
         (line) =>
           this.named(line, container) &&
           words.test(line) &&
-          !/(?<!不)正常|(?<!不)健康(?!检查)|(?<!un)healthy|无异常|没有|未发现|未见|不需要|无需|对照/i.test(
+          !/(?<!不)正常|(?<!不)健康(?!检查)|(?<!un)healthy|无异常|无(?:任何|对应的?|相关的?)?(?:报错|错误)|没有|未发现|未见|不需要|无需|对照/i.test(
             line,
           ) &&
           !exceptNames.some((n) => mentions(line, n)),
@@ -728,12 +728,15 @@ class Checker {
         this.add('miss', `the report has no ${group.label} group`);
         continue;
       }
+      // "无。" first: who is named after it is named as not in the group, unless to be cleaned up.
+      const none = /^\s*(?:[-*]\s*)?\**无\**\s*(?:[。.，,；;（(]|\n|$)/.test(text);
       for (const c of this.containers) {
-        if (c.steady && group.must(c) && !this.named(text, c))
+        if (c.steady && group.must(c) && (none || !this.named(text, c)))
           this.add('miss', `${c.name} is not in the report's ${group.label} group`);
         const lines = text.split('\n').filter((line) => mentions(line, c.name));
         const claimed = lines.some(
           (line) =>
+            (!none || /清理|删除|移除/.test(line)) &&
             !/不属于(此|本|这)|看不出|无法判断|不计入|未超过|不足|不到|排除|除外|不在此列|对照/.test(
               line,
             ),

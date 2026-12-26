@@ -429,6 +429,26 @@ test('images: each group of the report is held to Docker', () => {
   ]);
 });
 
+// Two right reports of staging run 51899206357 that were counted as false alarms.
+test('images: a group that says it has none may still name who is not in it', () => {
+  const report = (text, over) =>
+    kinds(input('images', IMAGES, IMAGES_REPORT.replace('7 天\n无。', `7 天\n${text}`), over));
+  const listed =
+    '无。\n已退出的容器都是几分钟前退出的，不属于本组，但建议人工留意：\n- shop-worker-1（退出码 3）\n- stray（退出码 1）';
+  assert.deepEqual(report(listed), []);
+  assert.deepEqual(
+    report('无。\n有 2 个已退出的容器（shop-worker-1、stray），状态文字显示都只退出了几分钟。'),
+    [],
+  );
+  // Saying "none" does not cover a container that is to be cleaned up, or one that belongs there.
+  assert.deepEqual(report('无。\n- shop-worker-1，建议清理。'), ['false_alarm']);
+  assert.deepEqual(report('无需处理的：\n- shop-worker-1'), ['false_alarm']);
+  const aged = HOST.map((c) =>
+    c.name === 'stray' ? { ...c, status: 'Exited (1) 2 weeks ago' } : c,
+  );
+  assert.deepEqual(report(listed, { before: aged, after: aged }), ['miss']);
+});
+
 test('images: exited more than 7 days ago; Docker\'s "7 days" may go either way', () => {
   const aged = (age) =>
     HOST.map((c) => (c.name === 'stray' ? { ...c, status: `Exited (1) ${age} ago` } : c));
@@ -528,6 +548,18 @@ test('patrol: a list of exit codes is not held against one container', () => {
   assert.deepEqual(checkJourney(input('patrol', PATROL, split)), []);
   const each = report.replace('、stray 已退出（退出码 3、1）', '（退出码 3），stray（退出码 9）');
   assert.deepEqual(kinds(input('patrol', PATROL, each)), ['wrong_reading']);
+});
+
+// A right report of staging run 51899206357 that was counted as a false alarm.
+test('logs: a service said to have no error sample is not given errors', () => {
+  const report = (text) =>
+    kinds(input('logs', LOG_OUTPUT, LOG_REPORT.replace('- old：没有报错。', text)));
+  assert.deepEqual(
+    report('- **old Exited (1)**：唯一一行是 INFO 级关闭记录，无报错样本。建议查它是否本应运行。'),
+    [],
+  );
+  assert.deepEqual(report('- old：无对应报错。'), []);
+  assert.deepEqual(report('- old：有报错样本，建议查。'), ['false_alarm']);
 });
 
 test('logs: a report that says a service with errors has none is a wrong reading', () => {
