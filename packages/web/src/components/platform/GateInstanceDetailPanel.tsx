@@ -18,6 +18,7 @@ import { deriveGateInstanceStatus } from '../../lib/status-tone.js';
 import { GateOwnedParamsMark } from '../connect/GateOwnedParams.js';
 import { Confirm } from '../kit/confirm.js';
 import { DrawerSection, DrawerSections } from '../kit/drawer-section.js';
+import { StillNeeded } from '../kit/still-needed.js';
 import { Button } from '../ui/Button.js';
 import { CopyId } from '../ui/CopyId.js';
 import { Field, Input } from '../ui/Field.js';
@@ -728,14 +729,15 @@ function StatusToggle({
   const display = deriveGateInstanceStatus(instance);
   if (display === 'awaiting_host') {
     return (
-      <Button
-        variant="secondary"
-        disabled
-        title={t('等待门宿主接管后再启用', 'Wait for the gate host to take it over')}
-        data-testid="gate-instance-status-toggle"
-      >
-        {t('启用', 'Enable')}
-      </Button>
+      <span className="row-wrap">
+        <StillNeeded
+          reason={t('等待门宿主接管后再启用', 'Wait for the gate host to take it over')}
+          testId="gate-instance-status-missing"
+        />
+        <Button variant="secondary" disabled data-testid="gate-instance-status-toggle">
+          {t('启用', 'Enable')}
+        </Button>
+      </span>
     );
   }
   if (display === 'discovered' || display === 'lost') {

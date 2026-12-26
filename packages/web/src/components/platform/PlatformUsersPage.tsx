@@ -22,6 +22,7 @@ import { deriveUserStatus } from '../../lib/status-tone.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { FilterBar, FilterCheckbox, FilterSearch, FilterSelect } from '../kit/filter-bar.js';
 import { FirstOfMany } from '../kit/first-of-many.js';
+import { InfoLabel } from '../kit/info-tip.js';
 import { PageHeader } from '../kit/page-header.js';
 import { Button } from '../ui/Button.js';
 import { Drawer } from '../ui/Drawer.js';
@@ -400,6 +401,11 @@ function membershipLabel(membership: UserWire['memberships'][number], t: Transla
   return `${workspaceNameWithPurpose(membership.workspaceName, membership.workspacePurpose, t)}@${roleLabel(membership.role, t)}`;
 }
 
+/** 「（已移出）」 for a workspace the user was removed from: the chip's grey alone does not say it. */
+function removedSuffix(membership: UserWire['memberships'][number], t: Translate): string {
+  return membership.disabled ? t('（已移出）', ' (removed)') : '';
+}
+
 /**
  * S8 W1-A4 (audit S3): column definitions for the responsive `DataTable` — `displayName` is the
  * card title (`primary`), `status` stays always-visible next to it (`high`), everything else
@@ -419,9 +425,9 @@ function userColumns(
         <span className="row">
           <span className="truncate">{user.displayName}</span>
           {envAdmins.includes(user.login) ? (
-            <span className="tag" title={envAdminTitle(t)} data-testid="platform-user-env-admin">
+            <InfoLabel className="tag" tip={envAdminTitle(t)} testId="platform-user-env-admin">
               env
-            </span>
+            </InfoLabel>
           ) : null}
         </span>
       ),
@@ -474,20 +480,17 @@ function userColumns(
       cell: (user) => (
         <FirstOfMany
           items={user.memberships}
-          text={(membership) =>
-            `${membershipLabel(membership, t)}${membership.disabled ? t('（已移出）', ' (removed)') : ''}`
-          }
+          text={(membership) => `${membershipLabel(membership, t)}${removedSuffix(membership, t)}`}
           render={(membership) => (
             <span
               className={`chip chip-s max-w-full ${membership.disabled ? 'chip-neutral' : 'chip-info'}`}
-              title={
-                membership.disabled
-                  ? t('已移出这个工作区', 'Removed from this workspace')
-                  : undefined
-              }
               data-testid="platform-user-workspace-chip"
             >
               <span className="truncate">{membershipLabel(membership, t)}</span>
+              {/* Outside the ellipsis: a long workspace name must not cut it off. */}
+              {membership.disabled ? (
+                <span className="shrink-0 whitespace-pre">{removedSuffix(membership, t)}</span>
+              ) : null}
             </span>
           )}
           moreTestId="platform-user-workspace-more"
