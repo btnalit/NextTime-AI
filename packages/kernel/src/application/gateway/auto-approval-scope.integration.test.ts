@@ -1209,11 +1209,25 @@ describe.runIf(DATABASE_URL !== undefined)(
             autoApprove: true,
             requesterCanApprove: null,
           });
-          // Nobody said anything for this system, so a later refusal for every system reaches it.
+          // Nobody said anything for this system, so a later refusal for every system reaches it: at
+          // once, and after another version at any impact.
           await dispatchCapability({ pool }, owner(), 'set_policy', {
             policy: { actionKindTag: kind, autoApprove: false, requesterCanApprove: false },
           });
           expect((await request(kind)).requesterCanApprove).toBe(false);
+          for (const impact of IMPACTS) {
+            await publishRevision(
+              {
+                blast_radius: impact,
+                binding: { kind: 'http', method: 'POST', path: `/${impact}` },
+              },
+              kind,
+            );
+            expect(await request(kind)).toMatchObject({
+              status: 'pending_approval',
+              requesterCanApprove: false,
+            });
+          }
         });
 
         it('"always allow" keeps the self-approval "allowed" this rule says itself', async () => {
