@@ -49,7 +49,7 @@ import {
 import { getConfiguredTaskRuntime } from '../task/runtime.js';
 import type { CapabilityHandler } from './capability-handler.js';
 import { urlHost } from './gate-target.js';
-import { describeGateOperations, probeGatekeeperHealth } from './gatekeeper-read-handlers.js';
+import { describeGateOperations, probeGatekeeper } from './gatekeeper-read-handlers.js';
 import { PlatformAdminError } from './platform-handlers.js';
 
 /**
@@ -379,25 +379,35 @@ export const testGateInstanceHandler: CapabilityHandler = async (client, _worksp
       resourceId: instance.gateId,
     };
   }
-  const { health, describedOperationCount } = await externalCallInTransaction(
+  const { probe, describedOperationCount } = await externalCallInTransaction(
     'B',
     "the gate's health probe (3 s) and, when it answers, its describe_operations (15 s); the transaction has only read before them",
     async () => {
-      const health = await probeGatekeeperHealth(platformGateTarget(instance.endpoint));
-      if (health !== 'ok') return { health, describedOperationCount: null };
+      const probe = await probeGatekeeper(platformGateTarget(instance.endpoint));
+      // A `misconfigured` gate still describes what it lists (legacy 1185).
+      if (probe.health !== 'ok' && probe.health !== 'misconfigured') {
+        return { probe, describedOperationCount: null };
+      }
       try {
         const described = await describeGateOperations(platformGateTarget(instance.endpoint));
-        return { health, describedOperationCount: operationsOf(described.operations).length };
+        return { probe, describedOperationCount: operationsOf(described.operations).length };
       } catch {
-        return { health, describedOperationCount: null };
+        return { probe, describedOperationCount: null };
       }
     },
   );
-  await recordGateInstanceCheck(client, instance.gateId, health);
+  const { health } = probe;
+  await recordGateInstanceCheck(
+    client,
+    instance.gateId,
+    health,
+    probe.operationDigestCheck === null ? undefined : probe.unusableOperations,
+  );
   return {
     result: {
       gateId: instance.gateId,
       health,
+      ...(health === 'misconfigured' ? { unusableOperations: probe.unusableOperations } : {}),
       describedOperationCount,
       checkedAt: new Date().toISOString(),
     },

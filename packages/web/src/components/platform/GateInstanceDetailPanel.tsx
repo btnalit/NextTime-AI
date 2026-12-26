@@ -16,6 +16,7 @@ import { transportKindLabel } from '../../lib/labels.js';
 import { hrefs } from '../../lib/router.js';
 import { deriveGateInstanceStatus } from '../../lib/status-tone.js';
 import { GateOwnedParamsMark } from '../connect/GateOwnedParams.js';
+import { UnusableOperationsNotice } from '../connect/UnusableOperations.js';
 import { Confirm } from '../kit/confirm.js';
 import { DrawerSection, DrawerSections } from '../kit/drawer-section.js';
 import { StillNeeded } from '../kit/still-needed.js';
@@ -43,6 +44,7 @@ import {
 interface GateInstanceTestResult {
   readonly gateId: string;
   readonly health: GateInstanceWire['health'];
+  readonly unusableOperations?: readonly string[];
   readonly describedOperationCount: number | null;
   readonly checkedAt: string;
 }
@@ -219,6 +221,15 @@ export function GateInstanceDetailPanel({
       {instance.hosted && instance.definition ? (
         <HostedNextSteps instance={instance} credentialMode={instance.definition.credentialMode} />
       ) : null}
+      {/* What the last test found, else the last heartbeat (legacy 1185). */}
+      <UnusableOperationsNotice
+        health={(testResult ?? instance).health}
+        operations={(testResult ?? instance).unusableOperations}
+        operationCount={instance.operationCount}
+        transportKind={instance.transportKind}
+        reader="keeper"
+        testId="gate-instance-unusable-operations"
+      />
       <ChangesBlockedNotice
         instance={instance}
         onGoToSetting={() => {
@@ -510,7 +521,14 @@ export function GateInstanceDetailPanel({
                   </time>
                 </dd>
               </dl>
-              {testResult.health !== 'ok' ? (
+              {testResult.health === 'misconfigured' ? (
+                <p className="text-3 text-small" data-testid="gate-instance-test-misconfigured">
+                  {t(
+                    '门在运行，但不放行它自己的一些操作：是哪些、怎么改，见上方的提示。',
+                    'The gate is running but refuses some of its own operations — the notice above says which, and what to change.',
+                  )}
+                </p>
+              ) : testResult.health !== 'ok' ? (
                 <p className="text-3 text-small" data-testid="gate-instance-test-no-reason">
                   {testResult.health === 'unreachable'
                     ? t(

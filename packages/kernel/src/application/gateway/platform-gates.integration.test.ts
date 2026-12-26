@@ -16,10 +16,13 @@ import type {
   EnableGateInstanceResultWire,
   ExecutionReadinessWire,
   ExternalRuntimeWire,
+  GateInstanceTestResultWire,
   GateInstanceWire,
+  GatekeeperDetailWire,
   ListEnvelope,
   Operation,
   OperationSummaryWire,
+  PlatformStatusWire,
   PreviewGateInstanceEnableResultWire,
   RefreshOperationGovernanceResultWire,
   Role,
@@ -27,6 +30,7 @@ import type {
 } from '@nexttime/shared';
 import {
   ExecutionReadinessWireSchema,
+  GateInstanceWireSchema,
   GatekeeperDetailWireSchema,
   internalAuthorizationHeader,
   sessionShortId,
@@ -35,7 +39,7 @@ import type { FastifyInstance } from 'fastify';
 import { generateKeyPair } from 'jose';
 import type { CryptoKey } from 'jose';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { withPlatform } from '../../adapters/db/platform-context.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
@@ -4688,6 +4692,151 @@ describe.runIf(DATABASE_URL !== undefined)(
           credentialMode: 'shared',
         });
         expect((await readAsGate('scoped-hosted')).statusCode).toBe(404);
+      });
+    });
+
+    describe('legacy 1185 a gate whose own configuration refuses some of its Operations', () => {
+      const PARTIAL_GATE = 'partial-fixture-gate';
+      const partialBody = {
+        ...announceBody,
+        gateId: PARTIAL_GATE,
+        connector: 'partial-fixture',
+        endpoint: 'http://127.0.0.1:7',
+        displayName: 'Partial fixture',
+      };
+      const refusing = { ...partialBody, unusableOperations: [OBSERVE_OP.name] };
+      const misconfigured = {
+        health: 'misconfigured',
+        unusableOperations: [OBSERVE_OP.name],
+      };
+      const NIL = {
+        workspaceId: '00000000-0000-0000-0000-000000000000',
+        principalId: '00000000-0000-0000-0000-000000000000',
+      };
+
+      async function shown() {
+        const instance = await callAsAdmin<GateInstanceWire>('get_gate_instance', {
+          gateId: PARTIAL_GATE,
+        });
+        expect(GateInstanceWireSchema.parse(instance)).toEqual(instance);
+        const { health, unusableOperations } = instance;
+        return unusableOperations === undefined ? { health } : { health, unusableOperations };
+      }
+      const answerHealth = (answer: Record<string, unknown>) =>
+        setGatekeeperReadHandlerDeps({
+          gatekeeperClient: {
+            health: async () => answer,
+            describeOperations: async () => ({ operations: [OBSERVE_OP, EXECUTE_OP] }),
+          } as unknown as GatekeeperClient,
+        });
+      afterEach(() => setGatekeeperReadHandlerDeps({}));
+
+      it('its heartbeats say so, before and after an administrator decides on it, until it is put right', async () => {
+        expect((await announce(refusing)).statusCode).toBe(200);
+        expect(await shown()).toEqual(misconfigured);
+        await announce(partialBody);
+        expect(await shown()).toEqual({ health: 'ok' });
+        await announce(refusing);
+        expect(await shown()).toEqual(misconfigured);
+
+        // The administrator may still enable it: its other Operations work.
+        await callAsAdmin('update_gate_instance', { gateId: PARTIAL_GATE, status: 'enabled' });
+        await announce(partialBody);
+        expect(await shown()).toEqual({ health: 'ok' });
+        await announce(refusing);
+        expect(await shown()).toEqual(misconfigured);
+        const instance = await callAsAdmin<GateInstanceWire>('get_gate_instance', {
+          gateId: PARTIAL_GATE,
+        });
+        expect(instance).toMatchObject({ status: 'enabled', pendingManifest: null });
+      });
+
+      it('a name it does not list does not count', async () => {
+        await announce({ ...partialBody, unusableOperations: ['not.listed'] });
+        expect(await shown()).toEqual({ health: 'ok' });
+        await announce({ ...partialBody, unusableOperations: ['not.listed', OBSERVE_OP.name] });
+        expect(await shown()).toEqual(misconfigured);
+      });
+
+      it('an announcement under another identity changes no name; the health is unknown as for any gate', async () => {
+        await announce({ ...partialBody, endpoint: 'http://127.0.0.1:8' });
+        expect(await shown()).toEqual({ health: 'unknown' });
+        await announce(refusing);
+        expect(await shown()).toEqual(misconfigured);
+      });
+
+      it('platform_status counts it as degraded, not as up', async () => {
+        const status = await callAsAdmin<PlatformStatusWire>('platform_status');
+        expect(status.health.filter((entry) => entry.service === 'gate:Partial fixture')).toEqual([
+          expect.objectContaining({ status: 'degraded' }),
+        ]);
+      });
+
+      it('test_gate_instance records what the gate says now, and still counts what it describes', async () => {
+        const test = () =>
+          callAsAdmin<GateInstanceTestResultWire>('test_gate_instance', { gateId: PARTIAL_GATE });
+        answerHealth({ status: 'ok' });
+        expect(await test()).toMatchObject({ health: 'ok', describedOperationCount: 2 });
+        expect(await shown()).toEqual({ health: 'ok' });
+
+        answerHealth({ status: 'degraded', unusableOperations: [EXECUTE_OP.name] });
+        expect(await test()).toMatchObject({
+          health: 'misconfigured',
+          unusableOperations: [EXECUTE_OP.name],
+          describedOperationCount: 2,
+        });
+        expect(await shown()).toEqual({
+          health: 'misconfigured',
+          unusableOperations: [EXECUTE_OP.name],
+        });
+
+        answerHealth({ status: 'degraded', detail: 'slow' });
+        expect(await test()).toMatchObject({
+          health: 'unreachable',
+          describedOperationCount: null,
+        });
+        expect(await shown()).toEqual({ health: 'unreachable' });
+        await announce(refusing);
+      });
+
+      it('get_gatekeeper gives a workspace the same, naming the Operations it shows', async () => {
+        const { gatekeeperId } = await previewThenEnable(PARTIAL_GATE);
+        answerHealth({
+          status: 'degraded',
+          unusableOperations: [OBSERVE_OP.name, 'not.in.this.workspace'],
+        });
+        const read = async () => {
+          const got = await callAsOwner<GatekeeperDetailWire>('get_gatekeeper', { gatekeeperId });
+          expect(GatekeeperDetailWireSchema.parse(got)).toEqual(got);
+          return got;
+        };
+        expect(await read()).toMatchObject(misconfigured);
+        const listed = await callAsOwner<ListEnvelope<AvailableGateInstanceWire>>(
+          'list_available_gate_instances',
+        );
+        expect(listed.items.find((i) => i.gateId === PARTIAL_GATE)?.health).toBe('misconfigured');
+
+        answerHealth({ status: 'ok' });
+        expect(await read()).not.toHaveProperty('unusableOperations');
+      });
+
+      it('the database refuses misconfigured without a name, and takes what the previous release writes', async () => {
+        const write = (set: string) =>
+          withWorkspace(
+            pool,
+            NIL,
+            (client) =>
+              client.query(`update gate_instances set ${set} where gate_id = $1`, [PARTIAL_GATE]),
+            { skipRoleSwitch: true },
+          );
+        await expect(
+          write(`health = 'misconfigured', unusable_operations = '{}'`),
+        ).rejects.toMatchObject({ constraint: 'gate_instances_misconfigured_names_operations' });
+        await expect(write(`health = 'broken'`)).rejects.toMatchObject({
+          constraint: 'gate_instances_health_check',
+        });
+        await write(`health = 'ok'`);
+        expect(await shown()).toEqual({ health: 'ok' });
       });
     });
 

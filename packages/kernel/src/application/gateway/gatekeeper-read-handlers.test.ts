@@ -42,6 +42,7 @@ describe('probeGatekeeper — what a gate says about checking digests (legacy 21
     expect(await probe(async () => ({ status: 'ok', checksOperationDigest: true }))).toEqual({
       health: 'ok',
       operationDigestCheck: 'declared',
+      unusableOperations: [],
     });
     expect(
       await probe(async () => ({
@@ -49,13 +50,18 @@ describe('probeGatekeeper — what a gate says about checking digests (legacy 21
         detail: 'slow',
         checksOperationDigest: true,
       })),
-    ).toEqual({ health: 'unreachable', operationDigestCheck: 'declared' });
+    ).toEqual({
+      health: 'unreachable',
+      operationDigestCheck: 'declared',
+      unusableOperations: [],
+    });
   });
 
   it('undeclared when the gate answered without saying so — gatekeeper-base before legacy 215, or not on it', async () => {
     expect(await probe(async () => ({ status: 'ok' }))).toEqual({
       health: 'ok',
       operationDigestCheck: 'undeclared',
+      unusableOperations: [],
     });
   });
 
@@ -64,12 +70,14 @@ describe('probeGatekeeper — what a gate says about checking digests (legacy 21
       expect(await probe(async () => ({ status: 'ok', checksOperationDigest: value }))).toEqual({
         health: 'ok',
         operationDigestCheck: 'undeclared',
+        unusableOperations: [],
       });
     }
     for (const answer of [null, 'ok', 42]) {
       expect(await probe(async () => answer)).toEqual({
         health: 'unreachable',
         operationDigestCheck: 'undeclared',
+        unusableOperations: [],
       });
     }
   });
@@ -80,12 +88,35 @@ describe('probeGatekeeper — what a gate says about checking digests (legacy 21
       await probe(async () => {
         throw refused;
       }),
-    ).toEqual({ health: 'unauthorized', operationDigestCheck: null });
+    ).toEqual({ health: 'unauthorized', operationDigestCheck: null, unusableOperations: [] });
     expect(
       await probe(async () => {
         throw new Error('connection refused');
       }),
-    ).toEqual({ health: 'unreachable', operationDigestCheck: null });
+    ).toEqual({ health: 'unreachable', operationDigestCheck: null, unusableOperations: [] });
+  });
+
+  it('misconfigured only when a degraded gate names Operations its own configuration refuses (legacy 1185)', async () => {
+    const probed = async (answer: Record<string, unknown>) => {
+      const { health, unusableOperations } = await probe(async () => answer);
+      return { health, unusableOperations };
+    };
+    expect(
+      await probed({ status: 'degraded', unusableOperations: ['host.uptime', 'host.uptime'] }),
+    ).toEqual({ health: 'misconfigured', unusableOperations: ['host.uptime'] });
+    // The same names say nothing beside another status, and a name no Operation can have is none.
+    for (const status of ['ok', 'down', 'x']) {
+      expect(await probed({ status, unusableOperations: ['host.uptime'] })).toEqual({
+        health: status === 'ok' ? 'ok' : 'unreachable',
+        unusableOperations: [],
+      });
+    }
+    for (const names of ['host.uptime', [], [1, null, '', 'a\u202eb', 'x'.repeat(129)]]) {
+      expect(await probed({ status: 'degraded', unusableOperations: names })).toEqual({
+        health: 'unreachable',
+        unusableOperations: [],
+      });
+    }
   });
 
   it('probeGatekeeperHealth reads the same answer, health only', async () => {

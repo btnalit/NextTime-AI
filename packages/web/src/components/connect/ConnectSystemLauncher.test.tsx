@@ -1065,6 +1065,33 @@ describe('ConnectSystemLauncher — "我的智能体现在能用它吗？" (cons
     expect(screen.queryByTestId('launcher-agent-usability-direct')).toBeNull();
   });
 
+  it('a gate that refuses some of its own Operations is said to, not "already usable" (legacy 1185)', async () => {
+    await reachHandshake(
+      () =>
+        readiness({
+          ready: true,
+          gates: [
+            readinessGate({
+              gateId: 'gk-9',
+              name: 'Docker prod',
+              observeOperationCount: 2,
+              publishedOperationCount: 2,
+            }),
+          ],
+        }),
+      availableRow({ health: 'misconfigured' }),
+    );
+    const usability = await screen.findByTestId('launcher-agent-usability-misconfigured');
+    expect(usability.textContent).toContain('门自己不放行的那些操作，要等它的配置改好');
+    expect(usability.textContent).not.toContain('已经可以直接调用');
+    expect(screen.getByTestId('launcher-handshake-health').textContent).toBe('配置不全');
+    expect(screen.queryByTestId('launcher-handshake-ok')).toBeNull();
+    // A workspace reader's catalog row names no Operation; the platform side does.
+    const notice = screen.getByTestId('launcher-unusable-operations');
+    expect(notice.textContent).toContain('请门的维护者');
+    expect(screen.queryByTestId('launcher-unusable-operations-name')).toBeNull();
+  });
+
   it('via_worker: names the Worker(s) that cover it', async () => {
     await reachHandshake(() =>
       readiness({

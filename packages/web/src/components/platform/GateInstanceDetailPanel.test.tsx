@@ -200,6 +200,52 @@ describe('GateInstanceDetailPanel', () => {
     expect(note.textContent).toContain('日志');
   });
 
+  it('a gate that refuses some of its own Operations: which, where to fix it, and what a test finds now (legacy 1185)', async () => {
+    let found: Record<string, unknown> = {
+      health: 'misconfigured',
+      unusableOperations: ['host.disk'],
+    };
+    const http = scriptedHttp({
+      test_gate_instance: () => ({
+        gateId: 'gate-1',
+        describedOperationCount: 12,
+        checkedAt: '2026-09-11T00:00:00.000Z',
+        ...found,
+      }),
+    });
+    const names = () =>
+      screen.queryAllByTestId('gate-instance-unusable-operations-name').map((n) => n.textContent);
+    const all = Array.from({ length: 10 }, (_, i) => `host.op_${i}`);
+    renderPanel(
+      http,
+      gateInstance({
+        transportKind: 'ssh',
+        operationCount: 12,
+        health: 'misconfigured',
+        unusableOperations: all,
+      }),
+    );
+    expect(screen.getByTestId('gate-instance-detail-health').textContent).toBe('配置不全');
+    expect(names()).toEqual(all.slice(0, 8));
+    const notice = screen.getByTestId('gate-instance-unusable-operations');
+    expect(notice.textContent).toContain('不放行下面 10 个操作');
+    expect(notice.textContent).toContain('另有 2 个');
+    expect(notice.textContent).toContain('GATE_SSH_POLICY_FILE');
+    expect(notice.textContent).toContain('其余操作不受影响');
+
+    // One rule added: the test's answer replaces the last heartbeat's.
+    fireEvent.click(screen.getByTestId('gate-instance-test'));
+    expect(await screen.findByTestId('gate-instance-test-misconfigured')).toBeTruthy();
+    expect(names()).toEqual(['host.disk']);
+    expect(screen.queryByTestId('gate-instance-test-no-reason')).toBeNull();
+
+    found = { health: 'ok' };
+    fireEvent.click(screen.getByTestId('gate-instance-test'));
+    await waitFor(() =>
+      expect(screen.queryByTestId('gate-instance-unusable-operations')).toBeNull(),
+    );
+  });
+
   it('hosted + shared: shows the definition, the 5-minute token button and delete; delete posts delete_gate_instance', async () => {
     const http = scriptedHttp({
       delete_gate_instance: (params) => {

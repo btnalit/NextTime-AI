@@ -143,4 +143,27 @@ describe('loadSshPolicyTable (review lane 5, P3 batch)', () => {
     writeFileSync(file, JSON.stringify(rule));
     expect(await loadSshPolicyTable(file)).toEqual(rule);
   });
+
+  it('refuses a rule it could not hold a command to, naming the rule (legacy 1185)', async () => {
+    const rule = { pattern: '^show', mode: 'observe', blastRadius: 'low', autoApprovable: true };
+    const load = (...rules: unknown[]) => loadSshPolicyTable(JSON.stringify(rules));
+    await expect(load(rule, { ...rule, blastRadius: 'hihg' })).rejects.toThrow(
+      /GATE_SSH_POLICY_FILE: rule 2 blastRadius/,
+    );
+    await expect(load({ ...rule, mode: 'read' })).rejects.toThrow(/rule 1 mode/);
+    await expect(load({ ...rule, pattern: '(' })).rejects.toThrow(/rule 1 pattern: not a valid/);
+    await expect(load({ ...rule, blast_radius: 'low', blastRadius: undefined })).rejects.toThrow(
+      /rule 1 blastRadius/,
+    );
+    const file = join(dir, 'object.json');
+    writeFileSync(file, JSON.stringify({ rules: [rule] }));
+    await expect(loadSshPolicyTable(file)).rejects.toThrow(/the table/);
+  });
+
+  it('takes a rule that ran before: a note of the operator’s own, no autoApprovable', async () => {
+    const rule = { pattern: '^show', mode: 'observe', blastRadius: 'low' };
+    expect(await loadSshPolicyTable(JSON.stringify([{ ...rule, comment: 'reads' }]))).toEqual([
+      { ...rule, autoApprovable: false },
+    ]);
+  });
 });

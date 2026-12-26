@@ -64,6 +64,7 @@ import { EnableGateConfirm } from './EnableGateConfirm.js';
 import { GateOwnedParamsMark, HeldDraftsNotice } from './GateOwnedParams.js';
 import { PackagedGateChecklist } from './PackagedGateChecklist.js';
 import { type MyEnableRequest, RequestGateEnable } from './RequestGateEnable.js';
+import { UnusableOperationsNotice } from './UnusableOperations.js';
 
 const CATALOG_WORKERS_TAB: CatalogTab = 'workers';
 
@@ -1389,6 +1390,7 @@ function WorkspaceEnableSection({
 interface GateInstanceTestResult {
   readonly gateId: string;
   readonly health: GateInstanceWire['health'];
+  readonly unusableOperations?: readonly string[];
   readonly describedOperationCount: number | null;
   readonly checkedAt: string;
 }
@@ -1413,6 +1415,7 @@ function HandshakeStep({
   const [result, setResult] = useState<GateInstanceTestResult | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const platform = gate.platform;
+  const health = result?.health ?? gate.health;
 
   async function test(): Promise<void> {
     if (testing) return;
@@ -1460,7 +1463,7 @@ function HandshakeStep({
         <dd>
           <StatusChip
             machine="gateHealth"
-            status={result?.health ?? gate.health}
+            status={health}
             size="s"
             testId="launcher-handshake-health"
           />
@@ -1533,7 +1536,16 @@ function HandshakeStep({
         </Notice>
       )}
 
-      {gate.status === 'enabled' && gate.health === 'ok' && gate.announced ? (
+      <UnusableOperationsNotice
+        health={health}
+        operations={(result ?? platform)?.unusableOperations}
+        operationCount={gate.operationCount}
+        transportKind={gate.transportKind}
+        reader={isAdmin ? 'keeper' : 'member'}
+        testId="launcher-unusable-operations"
+      />
+
+      {gate.status === 'enabled' && health === 'ok' && gate.announced ? (
         <Notice testId="launcher-handshake-ok">
           {t(
             '该门实例可用：已自注册、已启用、健康 ok。',
@@ -1546,7 +1558,11 @@ function HandshakeStep({
        *  answers the question the wizard exists for, "can MY agent use it now" (only meaningful in
        *  a workspace: `execution_readiness` is per-member). */}
       {onWorkspace ? (
-        <AgentUsabilitySection http={http} gate={gate} linkedGatekeeperId={linkedGatekeeperId} />
+        <AgentUsabilitySection
+          http={http}
+          gate={{ ...gate, health }}
+          linkedGatekeeperId={linkedGatekeeperId}
+        />
       ) : null}
     </div>
   );
@@ -1680,6 +1696,19 @@ function AgentUsabilityResult({
         {t(
           `接入与授权已经就绪，但 ${gate.displayName} 现在${state}：恢复连接之前，你的智能体调用它会失败。请平台管理员检查这个门实例。`,
           `Access and grants are in place, but ${gate.displayName} is ${state.toLowerCase()} right now: until it is back, your agent's calls to it fail. Ask a platform administrator to check the gate instance.`,
+        )}
+      </Notice>
+    );
+  } else if (
+    gate.health === 'misconfigured' &&
+    (gateRow.status === 'direct' || gateRow.status === 'via_worker')
+  ) {
+    // Legacy 1185: never 「已经可以直接调用」 a count of Operations the gate refuses some of.
+    outcome = (
+      <Notice tone="warn" testId="launcher-agent-usability-misconfigured">
+        {t(
+          '接入与授权已经就绪；门自己不放行的那些操作，要等它的配置改好，你的智能体才能用。',
+          'Access and grants are in place; your agent can use the operations the gate itself refuses once its configuration is corrected.',
         )}
       </Notice>
     );

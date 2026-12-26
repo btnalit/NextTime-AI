@@ -1452,6 +1452,8 @@ const connectionCapabilities = [
       'the workspace connected itself, platformSuspension says when and the reason given (never ' +
       'who), and its Operations stay listed — kept, refused on every call until resumed; the ' +
       'gate is not probed then, so health is absent (legacy 872). ' +
+      'Legacy 1185: health misconfigured means the gate answers and its own configuration refuses ' +
+      'some Operations whatever their params are; unusableOperations names them. ' +
       'Legacy 701 / 715: for a workspace owner, a gate the workspace connected itself also ' +
       'carries its address, its open proposal to move (pendingAddressChange) and how its latest ' +
       'proposal that is no longer open ended (lastAddressChangeOutcome: applied — account ' +
@@ -2699,7 +2701,8 @@ const governanceCapabilities = [
       'via_worker) carries health — for a gate enabled from the platform catalog, its instance’s stored health ' +
       '(unknown until the gate has announced); for a gate the workspace connected itself, a live ' +
       'probe of the gate’s own health endpoint (3 s timeout, all gates at once, after the read’s ' +
-      'transaction has ended; ok, unreachable or unauthorized). Health changes no status, reason ' +
+      'transaction has ended; ok, misconfigured (the gate answers and refuses some of its own Operations), ' +
+      'unreachable or unauthorized). Health changes no status, reason ' +
       'or ready. Without it (the default) no gate is probed and none carries health. Legacy 538: ' +
       'agentsPaused says whether the evaluation seal pauses the agents acting for principalId now ' +
       '(every call of one is refused until the workspace owner releases it; ready is unchanged); ' +
@@ -3808,7 +3811,7 @@ const agentProfileCapabilities = [
       .strict(),
     resultSchema: wire.AgentProfileWireSchema,
     description:
-      'Read one Principal’s AgentProfile — raw fields (scalars: null = inherit; lists: what the member excluded) plus the resolved `effective` values: everything currently granted / published minus the exclusions, capped by the workspace AgentPolicy. Omit principalId for the caller’s own; naming another principal requires owner. Legacy 200: with includeGateHealth true, each availableGatekeepers row carries health — for a gate enabled from the platform catalog, its instance’s stored health (unknown until the gate has announced); for a gate the workspace connected itself, a live probe of the gate’s own health endpoint (3 s timeout, all gates at once, after the read’s transaction has ended; ok, unreachable or unauthorized); a gate the workspace connected itself that the platform suspended carries none and is not probed (legacy 872). Without it (the default) no gate is probed and no row carries health.',
+      'Read one Principal’s AgentProfile — raw fields (scalars: null = inherit; lists: what the member excluded) plus the resolved `effective` values: everything currently granted / published minus the exclusions, capped by the workspace AgentPolicy. Omit principalId for the caller’s own; naming another principal requires owner. Legacy 200: with includeGateHealth true, each availableGatekeepers row carries health — for a gate enabled from the platform catalog, its instance’s stored health (unknown until the gate has announced); for a gate the workspace connected itself, a live probe of the gate’s own health endpoint (3 s timeout, all gates at once, after the read’s transaction has ended; ok, misconfigured, unreachable or unauthorized); a gate the workspace connected itself that the platform suspended carries none and is not probed (legacy 872). Without it (the default) no gate is probed and no row carries health.',
   },
   {
     name: 'set_agent_profile',

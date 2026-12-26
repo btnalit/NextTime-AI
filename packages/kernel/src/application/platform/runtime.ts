@@ -821,6 +821,7 @@ function mapGateHealth(health: GateHealthWire): ServiceHealthWire['status'] {
       return 'ok';
     case 'unreachable':
       return 'down';
+    case 'misconfigured':
     case 'unauthorized':
       return 'degraded';
     default:

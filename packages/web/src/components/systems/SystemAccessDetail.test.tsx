@@ -151,6 +151,33 @@ describe('SystemAccessDetail', () => {
     expect(screen.getByText('docker.restart')).toBeTruthy();
   });
 
+  it('a gate that refuses some of its own Operations says which, until a check finds it put right (legacy 1185)', async () => {
+    let answer: Record<string, unknown> = {
+      health: 'misconfigured',
+      unusableOperations: ['host.uptime', 'host.disk'],
+    };
+    const http = callerReturning(() => gateWith(answer));
+    renderDetail(http, { counts: { ...NO_COUNTS, observeOperationCount: 2 } });
+    expect((await screen.findByTestId('gatekeeper-health')).textContent).toBe('配置不全');
+    const notice = screen.getByTestId('system-unusable-operations');
+    expect(notice.textContent).toContain('不放行下面 2 个操作');
+    expect(
+      screen.getAllByTestId('system-unusable-operations-name').map((name) => name.textContent),
+    ).toEqual(['host.uptime', 'host.disk']);
+    // Not one who can change the host: who to ask.
+    expect(notice.textContent).toContain('请门的维护者');
+    expect(notice.textContent).not.toContain('GATE_SSH_POLICY_FILE');
+    expect(screen.getByTestId('system-access-my-reachability').textContent).toBe(
+      '你：可直接调用门自己不放行的操作除外',
+    );
+    // It has no others.
+    expect(notice.textContent).not.toContain('其余操作');
+
+    answer = { health: 'ok' };
+    fireEvent.click(screen.getByTestId('system-test-connection'));
+    await waitFor(() => expect(screen.queryByTestId('system-unusable-operations')).toBeNull());
+  });
+
   describe('legacy 215: whether the gate checks the definition the platform approved', () => {
     function gateWith(operationDigestCheck?: 'declared' | 'undeclared') {
       return callerReturning({

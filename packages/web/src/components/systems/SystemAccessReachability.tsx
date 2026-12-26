@@ -86,6 +86,17 @@ export function downNow(
   return { health, status };
 }
 
+/** Legacy 1185: an access that reads usable on a gate whose own configuration refuses some of its
+ *  Operations — never 「可直接调用」 alone. The detail above the tabs names them. */
+function ExceptRefused({ health }: { readonly health: string | undefined }) {
+  const t = useT();
+  return health === 'misconfigured' ? (
+    <span className="text-3 text-small">
+      {t('门自己不放行的操作除外', 'except the operations the gate itself refuses')}
+    </span>
+  ) : null;
+}
+
 /** The reader's own: the chip, then why not and who can fix it — written out, with a link where it
  *  leads somewhere else (`isSelfPageHref`) and the reader can make the fix (audit P1-5). Their
  *  status is on `gate` itself (`execution_readiness`'s own read), no extra lookup. */
@@ -129,7 +140,9 @@ export function MyReachability({
             />
           ) : null}
         </>
-      ) : null}
+      ) : (
+        <ExceptRefused health={health} />
+      )}
     </div>
   );
 }
@@ -181,17 +194,23 @@ export function MemberReachability({
           </span>
         </>
       ) : gateStatus.status === 'direct' ? (
-        <span className="chip chip-ok chip-s">{t('可直接调用', 'Callable directly')}</span>
+        <>
+          <span className="chip chip-ok chip-s">{t('可直接调用', 'Callable directly')}</span>
+          <ExceptRefused health={health} />
+        </>
       ) : gateStatus.status === 'via_worker' ? (
-        <InfoLabel
-          className="chip chip-info chip-s"
-          tip={t(
-            '写操作由 Worker 去做，入口智能体不能直接调用。',
-            'Writes go through a Worker; the entry agent cannot call it directly.',
-          )}
-        >
-          {t('需委派', 'Via a Worker')}
-        </InfoLabel>
+        <>
+          <InfoLabel
+            className="chip chip-info chip-s"
+            tip={t(
+              '写操作由 Worker 去做，入口智能体不能直接调用。',
+              'Writes go through a Worker; the entry agent cannot call it directly.',
+            )}
+          >
+            {t('需委派', 'Via a Worker')}
+          </InfoLabel>
+          <ExceptRefused health={health} />
+        </>
       ) : (
         <>
           <span className="chip chip-warn chip-s">{t('用不了', 'Not usable')}</span>

@@ -9,6 +9,7 @@ import type {
   CheckSourceRequirements,
   PreparedSourceRequirements,
   RequirementCheck,
+  RequirementGateCheck,
   SourceRequirements,
 } from '../change-plan/index.js';
 import {
@@ -23,7 +24,7 @@ import {
   readPackRequirements,
 } from '../packs/index.js';
 import { resolveGateTarget } from './gate-target.js';
-import { probeGatekeeperHealth } from './gatekeeper-read-handlers.js';
+import { type GatekeeperHealth, probeGatekeeperHealth } from './gatekeeper-read-handlers.js';
 
 /**
  * application/gateway/change-verification: what a segment's verification needs from outside the
@@ -116,7 +117,7 @@ function prepared(
             requirement.gates.map(async ({ id, name, target }) => ({
               id,
               name,
-              health: await probeGatekeeperHealth(target),
+              health: verifiedHealth(await probeGatekeeperHealth(target)),
             })),
           ),
         })),
@@ -124,6 +125,14 @@ function prepared(
       dependencies: dependencies.map((dependency) => ({ ...dependency })),
     }),
   };
+}
+
+/** A verification records whether a gate is confirmed healthy, in the three values it has had since
+ *  S11 P1-E. The record is stored and the previous release refuses to read any other value, so a
+ *  gate that refuses some of its own Operations (legacy 1185) is recorded as it was before it said
+ *  so: not confirmed. The gate's own page says which Operations. */
+function verifiedHealth(health: GatekeeperHealth): RequirementGateCheck['health'] {
+  return health === 'misconfigured' ? 'unreachable' : health;
 }
 
 /** Whether a workspace Gatekeeper can be acted through now, by the platform's cut-offs — the one

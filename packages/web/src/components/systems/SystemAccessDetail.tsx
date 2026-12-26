@@ -21,6 +21,7 @@ import { DefinitionMismatchNotice } from '../connect/DefinitionDrift.js';
 import { ManifestPublishResultNotice } from '../connect/GateOwnedParams.js';
 import { type FirstPublish, firstPublishConsequence } from '../connect/GovernanceChange.js';
 import { RefreshOperationGovernanceConfirm } from '../connect/RefreshOperationGovernanceConfirm.js';
+import { UnusableOperationsNotice } from '../connect/UnusableOperations.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { EmptyState } from '../kit/empty-state.js';
@@ -290,6 +291,14 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
       {read?.platformSuspension ? (
         <GateSuspensionNotice suspension={read.platformSuspension} />
       ) : null}
+      <UnusableOperationsNotice
+        health={read?.health}
+        operations={read?.unusableOperations}
+        operationCount={gate.observeOperationCount + gate.executeOperationCount}
+        transportKind={healthInfo.transportKind}
+        reader={platformAdmin ? 'keeper' : 'member'}
+        testId="system-unusable-operations"
+      />
       <DefinitionMismatchNotice
         mismatch={gate.definitionMismatch}
         platformAdmin={platformAdmin}
