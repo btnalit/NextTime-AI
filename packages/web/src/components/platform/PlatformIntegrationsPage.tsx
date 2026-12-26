@@ -1301,10 +1301,10 @@ function SelfConnectionAction({
         <Field
           id={reasonId}
           label={t('原因（可选）', 'Reason (optional)')}
-          // Legacy 674: the workspace's owner reads it too, in the gate's 「健康与操作」.
+          // Legacy 674: the workspace's owner reads it too, in 系统与授权.
           hint={t(
-            '记在这次暂停上，这个列表、平台审计和这个工作区的「健康与操作」里都能看到。',
-            'Kept with this suspension; shown in this list, in the platform audit and to this workspace under the gate’s Health and operations.',
+            '记在这次暂停上，这个列表、平台审计和这个工作区的「系统与授权」里都能看到。',
+            'Kept with this suspension; shown in this list, in the platform audit and to this workspace under Systems & access.',
           )}
         >
           <Input

@@ -45,7 +45,7 @@ export function before(minutes: number): string {
 // --- 能力目录 · Operation ------------------------------------------------------------------------
 
 /** Two gates share the name 「orders」: the rows and the system filter add each one's short id. */
-const ORDERS_EU = '6a0e0000-0000-4000-8000-0000000000a1';
+export const ORDERS_EU = '6a0e0000-0000-4000-8000-0000000000a1';
 const ORDERS_US = '6a0e0000-0000-4000-8000-0000000000b2';
 const BILLING = '6a0e0000-0000-4000-8000-0000000000c3';
 
@@ -122,6 +122,95 @@ export function connectionRequests(requestedBy: string) {
       completedAt: null,
     },
   ];
+}
+
+// --- 系统与授权 · 已接入 --------------------------------------------------------------------------
+
+/** Four more, so the list is long enough to have its search box. */
+const MORE_SYSTEMS = ['crm', 'ledger', 'shipping', 'warehouse'].map((name, i) => ({
+  id: `6a0e0000-0000-4000-8000-0000000000d${i}`,
+  name,
+}));
+
+/** What the console reads for six connected systems, `orders` granted to the signed-in owner. */
+export function connectedSystems(owner: string) {
+  const reach = (gateId: string, name: string, granted: boolean) => ({
+    gateId,
+    name,
+    granted,
+    publishedOperationCount: 5,
+    observeOperationCount: 2,
+    executeOperationCount: 3,
+    disabledOperations: [],
+    definitionMismatch: [],
+    excludedByPolicy: false,
+    excludedByProfile: false,
+    inEntryScope: true,
+    workerDefinitionIds: [],
+    ...(granted ? { status: 'direct' } : { status: 'unreachable', reason: 'not_granted' }),
+  });
+  const operations = [ORDERS_EU, BILLING].flatMap((gatekeeperId) =>
+    VERBS.map((verb) => ({
+      gatekeeperId,
+      name: `${gatekeeperId === BILLING ? 'invoice' : 'order'}.${verb.key}`,
+      description: `${verb.zh}${gatekeeperId === BILLING ? '发票' : '订单'}`,
+      mode: verb.mode,
+      blastRadius: verb.blastRadius,
+      autoApprovable: verb.mode === 'observe',
+      version: 1,
+      status: 'published',
+      origin: 'import',
+    })),
+  );
+  const gatekeepers = [
+    ...GATEKEEPERS.filter((gate) => gate.id !== ORDERS_US),
+    ...MORE_SYSTEMS.map((system) => ({
+      ...system,
+      kind: 'http',
+      status: 'active',
+      createdAt: before(6 * 24 * 60),
+      operationCount: 5,
+    })),
+  ];
+  return {
+    readiness: {
+      principalId: owner,
+      ready: true,
+      missing: [],
+      gates: [
+        reach(ORDERS_EU, 'orders', true),
+        reach(BILLING, 'billing', false),
+        ...MORE_SYSTEMS.map(({ id, name }) => reach(id, name, false)),
+      ],
+      workers: [],
+    },
+    operations,
+    gatekeepers,
+    grants: [
+      {
+        id: '6c0e0000-0000-4000-8000-0000000000e1',
+        principalId: owner,
+        resourceType: 'gatekeeper',
+        resourceId: ORDERS_EU,
+        scope: {},
+        status: 'active',
+        grantedBy: owner,
+        createdAt: before(3 * 24 * 60),
+        revokedAt: null,
+        expiresAt: null,
+      },
+    ],
+    gatekeeper: (gatekeeperId: unknown) => {
+      const gate = gatekeepers.find((row) => row.id === gatekeeperId);
+      if (!gate) throw new Error(`no gate ${String(gatekeeperId)}`);
+      return {
+        ...gate,
+        operationDigestCheck: 'declared',
+        health: 'ok',
+        operations: operations.filter((operation) => operation.gatekeeperId === gate.id),
+      };
+    },
+  };
 }
 
 // --- 图谱 · 一个对象的邻居 ------------------------------------------------------------------------

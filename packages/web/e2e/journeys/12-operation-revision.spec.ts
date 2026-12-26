@@ -6,6 +6,7 @@ import type {
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
 import { openRow } from '../lib/master-detail.js';
 import { signOut } from '../lib/nav.js';
+import { openSystem } from '../lib/systems.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -26,7 +27,7 @@ import {
  *   - 空: `createFreshWorkspace` 给一个全新工作区，只启用了 CI 的 fixture 门。
  *   - 错: 跳过——门的定义变了、平台还没采用新清单这两种情况在旅程 ② 里覆盖（替身，原因见那个文件的
  *     头注释）；发布被拒（草稿已变、门自己设置的参数）由 CatalogPage 的组件测试覆盖。
- *   - 无权限: 跳过——非所有者看不到「对齐」，由 SystemAccessCard / GovernanceDriftNotice 的组件测试
+ *   - 无权限: 跳过——非所有者看不到「对齐」，由 SystemAccessDetail / GovernanceDriftNotice 的组件测试
  *     覆盖；旅程 ⑧ 走过各角色打开这些页不出 403。
  *   - 窄屏: 跳过——`00-gates/` 的截图门槛在 768 宽度下截过能力目录与系统与授权。
  * 成功判据:
@@ -136,17 +137,20 @@ test.describe('Journey ⑫: 发布 Operation 修订，再与门的公告对齐',
     const published = await publishedOperation(page, gatekeeperId);
     expect(published).toMatchObject({ version: 2, blastRadius: 'high', autoApprovable: false });
 
-    // --- 2. 系统与授权：门那一行说分类不一致，对齐回门公告的值 -----------------------------------
+    // --- 2. 系统与授权：门那一行有「分类待对齐」，打开它对齐回门公告的值 -----------------------------------
     await goToByLabel(page, '系统与授权');
     const gateRow = page.getByTestId('gatekeeper-card').filter({ hasText: GATE_DISPLAY_NAME });
-    await expect(gateRow).toContainText('分类与平台最新清单不一致', { timeout: 15_000 });
-    await expect(gateRow).toContainText(EXECUTE_OP);
-    await gateRow.getByRole('button', { name: '对齐', exact: true }).click();
+    await expect(gateRow).toContainText('1 个分类待对齐', { timeout: 15_000 });
+    const system = await openSystem(page, GATE_DISPLAY_NAME);
+    await expect(system).toContainText('分类与平台最新清单不一致', { timeout: 15_000 });
+    await expect(system).toContainText(EXECUTE_OP);
+    await system.getByRole('button', { name: '对齐', exact: true }).click();
     const align = page.getByRole('dialog', { name: '与门公告对齐' });
     await expect(align).toContainText(EXECUTE_OP);
     await align.getByRole('button', { name: '对齐', exact: true }).click();
-    await expect(gateRow).toContainText('已对齐 1 个 Operation 的分类', { timeout: 15_000 });
-    await expect(gateRow).not.toContainText('分类与平台最新清单不一致');
+    await expect(system).toContainText('已对齐 1 个 Operation 的分类', { timeout: 15_000 });
+    await expect(system).not.toContainText('分类与平台最新清单不一致');
+    await expect(gateRow).not.toContainText('分类待对齐');
 
     const aligned = await publishedOperation(page, gatekeeperId);
     // Review of #1043 (#501): aligning loosened only the blast radius — still needs approval.

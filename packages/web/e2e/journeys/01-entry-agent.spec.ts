@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
 import { chatWithTurn } from '../lib/chat-turn.js';
 import { clickNav, navLink, newChatButton, signOut } from '../lib/nav.js';
+import { openSystem } from '../lib/systems.js';
 import { expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -197,17 +198,18 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     await expect(availableRow.getByRole('link', { name: /已启用/ })).toBeVisible({
       timeout: 15_000,
     });
-    // The enabled system is one of 已接入's cards now.
+    // The enabled system is one of 已接入's now.
     await page.getByRole('tab', { name: /^已接入/ }).click();
     const gateCard = page.getByTestId('gatekeeper-card').filter({ hasText: GATE_DISPLAY_NAME });
     await expect(gateCard).toHaveCount(1, { timeout: 15_000 });
 
-    // --- 2. 系统与授权: 把这个门授权给自己（同一张卡，不再是单独一页）-------------------------
-    await gateCard.getByTestId('gatekeeper-grant-button').click();
+    // --- 2. 系统与授权: 把这个门授权给自己（列表右边打开的系统里，不再是单独一页）-------------------------
+    const system = await openSystem(page, GATE_DISPLAY_NAME, '授权');
+    await system.getByRole('button', { name: '授权…', exact: true }).click();
     const grantDrawer = page.getByTestId('grant-gate-drawer');
     const grantForm = grantDrawer.getByTestId('grant-gate-form');
     await expect(grantForm).toBeVisible({ timeout: 15_000 });
-    // Opened from the card: the gate is locked, no picker/checklist renders for it (GrantGateForm's
+    // Opened from the system: the gate is locked, no picker/checklist renders for it (GrantGateForm's
     // own `lockedGatekeeper` contract) — the covered-operations list populates immediately.
     const operationsList = grantForm.getByTestId('ggf-operations-list');
     await expect(operationsList).toContainText(OBSERVE_OP, { timeout: 15_000 });
@@ -239,15 +241,17 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     await member.press('Escape');
     await page.keyboard.press('Escape');
     await expect(grantDrawer).toBeHidden();
-    // Console redesign P3-3 (V5): "谁能用" no longer sits inline on the card — its summary button
-    // opens a `kit/sheet` detail drawer with the full roster.
-    await gateCard.getByTestId('system-access-summary').click();
-    const accessDrawer = page.getByTestId('system-access-drawer');
-    await expect(accessDrawer.getByTestId('system-access-row')).toHaveCount(1, {
-      timeout: 15_000,
-    });
-    await page.keyboard.press('Escape');
-    await expect(accessDrawer).toBeHidden();
+    // Batch 9c: who is granted is the open system's 「授权」, by member and by action.
+    await expect(system.getByTestId('system-access-row')).toHaveCount(1, { timeout: 15_000 });
+    await expect(system.getByTestId('system-access-row')).toContainText(ownName);
+    await expect(gateCard).toContainText('1 人已授权');
+    await system.getByRole('tab', { name: '按动作', exact: true }).click();
+    await expect(
+      system.getByTestId('system-access-action-row').filter({ hasText: EXECUTE_OP }),
+    ).toContainText(ownName, { timeout: 15_000 });
+    await expect(
+      system.getByTestId('system-access-action-row').filter({ hasText: OBSERVE_OP }),
+    ).toContainText('不需要授权');
 
     // --- 错（部分覆盖，见本文件顶部说明）: 门已授权、Worker 还未发布 ---------------------------
     await goToByLabel(page, '能力目录');
@@ -350,28 +354,26 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     );
     await expect(page.getByTestId('execution-readiness-missing')).toHaveCount(0);
 
-    // 系统与授权: the card's own "reachability for me" chip is the strongest honest signal here
+    // 系统与授权: the open system's own "reachability for me" chip is the strongest honest signal here
     // now — "可直接调用" once the gate's observe Operations are published (since decision D4 was
     // revoked on 2026-09-27 — "只读调用不需要授权" — reads no longer wait for the grant in step 2;
     // console redesign P2's own acceptance criterion was docs/console-redesign-plan-2026-09-25.md
-    // §6 P2: "授权后能力视图从「不可用」变「可直接调用」"). Console redesign P3-3
-    // (V5) moved this chip onto the row itself (`gatekeeper-reachability`, driven straight by the
-    // baseline `execution_readiness` gate's own `status`) — no drawer needed to see it.
+    // §6 P2: "授权后能力视图从「不可用」变「可直接调用」"). Batch 9c: the chip
+    // (`gatekeeper-reachability`, driven straight by the baseline `execution_readiness` gate's own
+    // `status`) is under the system's name, beside the list.
     await goToByLabel(page, '系统与授权');
-    // Batch 5: the instance row is on 可启用, the gate's card on 已接入 (the page's default tab).
+    // Batch 5: the instance row is on 可启用, the gate on 已接入 (the page's default tab).
     await page.getByRole('tab', { name: /^可启用/ }).click();
     await expect(availableRow.getByRole('link', { name: /已启用/ })).toBeVisible();
     await page.getByRole('tab', { name: /^已接入/ }).click();
-    const readyGateCard = page
-      .getByTestId('gatekeeper-card')
-      .filter({ hasText: GATE_DISPLAY_NAME });
+    const readySystem = await openSystem(page, GATE_DISPLAY_NAME);
     // P3 893: asserted on `data-status` (the access itself, what this journey grants), not on the
     // chip's words. Since legacy 872 the words also say whether the gate answers now, from this
     // instance's stored health — and `integrations.spec.ts` ran 「测试」 on this very instance just
     // before, which truthfully stores 「unreachable」 for its endpoint nothing listens on, until the
     // workflow's next heartbeat re-announces it (every 60 s) and stores 「ok」 again. Whether that
     // heartbeat lands before this step is timing, not anything this journey does.
-    await expect(readyGateCard.getByTestId('gatekeeper-reachability')).toHaveAttribute(
+    await expect(readySystem.getByTestId('gatekeeper-reachability')).toHaveAttribute(
       'data-status',
       'direct',
       { timeout: 15_000 },

@@ -41,6 +41,17 @@ describe('kit/list-row', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
+  it('carries its row’s data attributes on the button', () => {
+    render(
+      <List ariaLabel="行列表">
+        <ListRow testId="row-1" onSelect={vi.fn()} data={{ 'data-gatekeeper-id': 'gk-1' }}>
+          <span>标题</span>
+        </ListRow>
+      </List>,
+    );
+    expect(screen.getByTestId('row-1').dataset.gatekeeperId).toBe('gk-1');
+  });
+
   it('is keyboard-selectable: a real button responds to Enter/Space once focused', () => {
     const onSelect = vi.fn();
     render(
