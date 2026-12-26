@@ -510,6 +510,44 @@ describe.runIf(DATABASE_URL !== undefined)(
         ).rejects.toThrow(IllegalTransition);
       });
 
+      // Legacy 1201: `reject` updates the row from whatever status it read, so the transition table
+      // is the only thing between a second rejection and a second Decision about the same request.
+      it('rejecting an already-rejected row throws IllegalTransition and leaves the first decision as it was', async () => {
+        const row = await pendingActionRequest();
+        const reject = (reason: string) =>
+          withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+            rejectActionRequest(client, workspaceId, {
+              actionRequestId: row.id,
+              approverPrincipalId: ownerId,
+              approverRole: 'owner',
+              reason,
+            }),
+          );
+        const first = await reject('not now');
+
+        await expect(reject('not ever')).rejects.toThrow(IllegalTransition);
+
+        const after = await withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          async (client) => {
+            const request = await client.query<{ status: string; approval_decision_id: string }>(
+              'select status, approval_decision_id from action_requests where workspace_id = $1 and id = $2',
+              [workspaceId, row.id],
+            );
+            const decisions = await client.query<{ id: string }>(
+              'select id from decisions where workspace_id = $1 and action_request_id = $2',
+              [workspaceId, row.id],
+            );
+            return { request: request.rows[0], decisions: decisions.rows };
+          },
+        );
+        expect(after).toEqual({
+          request: { status: 'rejected', approval_decision_id: first.approvalDecisionId },
+          decisions: [{ id: first.approvalDecisionId }],
+        });
+      });
+
       it('list_pending: the owner sees every pending row; a scoped operator sees only matching ones', async () => {
         const row = await pendingActionRequest();
 
