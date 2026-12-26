@@ -1,14 +1,15 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { type SessionResult, login as apiLogin } from '../lib/auth-api.js';
-import { describeError } from '../lib/errors.js';
 import { HttpError } from '../lib/http-client.js';
-import { useT } from '../lib/i18n.js';
+import { type Translate, useT } from '../lib/i18n.js';
 import { ApiKeyLoginDetails } from './ApiKeyLoginDetails.js';
+import { FirstSignInHelp } from './FirstSignInHelp.js';
+import { Icon } from './kit/icon.js';
+import { Notice } from './kit/notice.js';
 import { Button } from './ui/Button.js';
 import { Card } from './ui/Card.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
 import { Field, Input } from './ui/Field.js';
-import { Notice } from './ui/Notice.js';
 
 /**
  * components/LoginPage: the console sign-in screen (design doc §7.11; S4.1). The primary form is
@@ -29,20 +30,49 @@ export interface LoginPageProps {
   readonly reason?: 'sessionExpired' | 'keyInvalid';
 }
 
-/** Kernel wire code → the exact Chinese copy this page shows for a login failure (§7.11's own
- *  error taxonomy: `bad_credentials`/`locked`/`disabled`/`sessions_unavailable`). Anything else
- *  falls back to the kernel's own message via `ErrorBanner`. */
-function loginErrorMessage(err: unknown): string | null {
+interface Refusal {
+  readonly title: string;
+  readonly body?: string;
+}
+
+/**
+ * Kernel wire code → what this page says when a sign-in is turned down (§7.11). Anything else falls
+ * back to the shared copy via `ErrorBanner`.
+ *
+ * `bad_credentials` and `locked` share one text, and nothing on the page tells them apart: a person
+ * who is not signed in must not learn from it which accounts exist (design round 4, page 8 §03). So
+ * it is worded to be true of both, and says what to do about a lock without saying there is one.
+ */
+function refusalOf(err: unknown, t: Translate): Refusal | null {
   if (!(err instanceof HttpError) || err.kind !== 'capability_error') return null;
   switch (err.code) {
     case 'bad_credentials':
-      return '登录名或密码不正确';
     case 'locked':
-      return '尝试次数过多，请几分钟后再试';
+      return {
+        title: t(
+          '登录名或密码不正确，或账户暂时锁定',
+          'Wrong login or password, or the account is locked for now',
+        ),
+        body: t(
+          '连续输错多次会锁定几分钟，这期间密码对了也登不上。核对后再试；还是不行就过几分钟再来，或请平台管理员重置密码。',
+          'Several wrong tries in a row lock an account for a few minutes, even for the right password. Check both and try again; if that fails, wait a few minutes or ask a platform administrator to reset the password.',
+        ),
+      };
     case 'disabled':
-      return '此账户已停用';
+      return {
+        title: t('此账户已停用', 'This account is disabled'),
+        body: t(
+          '要恢复使用，请联系平台管理员。',
+          'To use it again, contact a platform administrator.',
+        ),
+      };
     case 'sessions_unavailable':
-      return '控制台会话尚未配置签名密钥，暂时无法使用密码登录';
+      return {
+        title: t(
+          '控制台会话尚未配置签名密钥，暂时无法使用密码登录',
+          'The console has no session signing key yet, so password sign-in is unavailable',
+        ),
+      };
     default:
       return null;
   }
@@ -60,29 +90,39 @@ export function LoginPage({
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // The last refusal stays up while the next try is on its way, so the form does not jump; `tries`
+  // remounts it when that one is turned down too, for a screen reader to hear it again.
   const [error, setError] = useState<unknown | null>(null);
+  const [tries, setTries] = useState(0);
+  // The fields are disabled while the answer is awaited, which drops the focus. A sign-in that was
+  // turned down puts it back on the password, selected, so the next try is typed straight away.
+  const passwordInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (error === null) return;
+    passwordInput.current?.focus();
+    passwordInput.current?.select();
+  }, [error]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     const trimmedLogin = login.trim();
     if (!trimmedLogin || !password || submitting) return;
     setSubmitting(true);
-    setError(null);
     try {
       const result = await apiLogin({ login: trimmedLogin, password }, fetchImpl);
       onLoggedIn(result);
     } catch (err) {
       setError(err);
+      setTries((n) => n + 1);
     } finally {
       setSubmitting(false);
     }
   }
 
-  const inline = loginErrorMessage(error);
-  const described = error === null || error === undefined ? null : describeError(error);
+  const refusal = refusalOf(error, t);
 
   return (
-    <div className="login-screen">
+    <main className="login-screen">
       <Card className="login-card" padded={false}>
         <form className="stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
           <div className="login-brand">
@@ -98,7 +138,7 @@ export function LoginPage({
           </div>
 
           {reason ? (
-            <Notice tone="warn" testId="login-reason">
+            <Notice tone="warn" icon={<Icon name="alert" size="s" />} testId="login-reason">
               <strong>
                 {reason === 'keyInvalid'
                   ? t('API key 已失效', 'The API key no longer works')
@@ -118,6 +158,19 @@ export function LoginPage({
             </Notice>
           ) : null}
 
+          {/* Above the fields: focus is back on the password, and a phone's keyboard covers what is
+              under it. */}
+          {refusal ? (
+            <div role="alert" key={tries}>
+              <Notice tone="danger" icon={<Icon name="alert" size="s" />} testId="login-refused">
+                <strong>{refusal.title}</strong>
+                {refusal.body ? <p>{refusal.body}</p> : null}
+              </Notice>
+            </div>
+          ) : error !== null ? (
+            <ErrorBanner key={tries} error={error} title={t('无法登录', 'Could not sign in')} />
+          ) : null}
+
           <Field id="login-name" label={t('登录名', 'Login')} required>
             <Input
               id="login-name"
@@ -131,6 +184,7 @@ export function LoginPage({
 
           <Field id="login-password" label={t('密码', 'Password')} required>
             <Input
+              ref={passwordInput}
               id="login-password"
               name="password"
               type="password"
@@ -140,14 +194,6 @@ export function LoginPage({
               disabled={submitting}
             />
           </Field>
-
-          {inline ? (
-            <p className="field-error" role="alert">
-              {inline}
-            </p>
-          ) : described ? (
-            <ErrorBanner error={error} title={t('无法登录', 'Could not sign in')} />
-          ) : null}
 
           {/* ux-lint-allow-disabled: the two fields of a sign-in form; their emptiness is the reason. */}
           <Button
@@ -159,21 +205,21 @@ export function LoginPage({
           >
             {t('登录', 'Log in')}
           </Button>
-
-          <p className="login-footer">
-            首次登录：用户名 admin，初始密码在主机的
-            secrets/setup/initial-admin-password（首次登录后必须修改）。
-          </p>
         </form>
+
+        <FirstSignInHelp />
 
         <ApiKeyLoginDetails
           onLogin={onApiKeyLogin}
           pending={apiKeyPending}
           error={apiKeyError}
-          footerExtra="用 key 登录后可在「设置 · 账户」设置密码，之后用密码登录。"
+          footerExtra={t(
+            '用 key 登录后可在「设置 · 账户」设置密码，之后用密码登录。',
+            'Once signed in with a key you can set a password under Settings · Account and use that from then on.',
+          )}
           defaultOpen={reason === 'keyInvalid'}
         />
       </Card>
-    </div>
+    </main>
   );
 }

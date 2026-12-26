@@ -18,7 +18,7 @@
 | --- | --- | --- | --- |
 | 登录 | `/`、`#/login` | 密码登录，或用 API key 登录 | `POST /api/auth/login`、`GET /api/auth/me` |
 | 强制改密 | 无独立地址 | 临时密码首次登录后必须改密 | `POST /api/auth/password` |
-| 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页，可去设置 · 账户或登出 | 无 |
+| 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页：复制登录名交给加人的人，可去设置 · 账户或登出 | 无 |
 | 平台连不上 | 无独立地址 | 启动时读不到内核的提示与重试 | `GET /api/auth/me` |
 
 ### 1.2 工作、审批、设置（原「使用」组 7 项：审批中心在「审批」，我的智能体与我的账户第 2 批移进「设置」外壳，其余在「工作」；今天是第 1 批新加的）
@@ -118,7 +118,7 @@
 
 | 流程 | 覆盖 | 由谁覆盖 | 缺口 |
 | --- | --- | --- | --- |
-| 登录 | 有 | `login.spec.ts`：首次登录强制改密、密码登录与登出、临时密码、5 次错误锁定；`explorer.spec.ts`：Cookie 与登出；API key 登录是多数 spec 的前置步骤 | API key 认领成密码账户、绑定 API key、「还没有工作区」页没有用例 |
+| 登录 | 有 | `login.spec.ts`：首次登录强制改密、密码登录与登出、临时密码、「还没有工作区」页复制登录名并在加入后刷新进入、5 次错误锁定且页面不区分锁定与账户不存在；`explorer.spec.ts`：Cookie 与登出；API key 登录是多数 spec 的前置步骤 | API key 认领成密码账户、绑定 API key 没有用例 |
 | 审批 | 有 | `approvals.spec.ts`（队列批准后对话卡片同步、按授权分队列、总是允许、在队列里带理由拒绝）、`approval-failure-reason.spec.ts`、旅程 ③（桌面与 768）、门禁里的待审批详情状态 | 对话里的内联卡片只覆盖批准 |
 | 目标与步骤 | 读与主路径有 | `goals.spec.ts`、`goal-detail.spec.ts`（11 条，1440 与 390）、`chat-goal.spec.ts`、旅程 ⑪（确认、锁定与解除、修订计划，真实内核）、旅程 ⑯ | `goal-detail` 与 `chat-goal` 的读是浏览器内替身数据；`cancel_goal`、`end_goal`、`resume_goal`、`reject_goal`、`confirm_goal_acceptance`、`decide_plan_revision`、`approve_step_trial`、`reconcile_goal_action` 未走到 |
 | 管理员智能体提案 | 有 | 旅程 ⑨（试验工作区、目标、平台部分与工作区部分分别应用）、⑩（提议装能力包并撤销）、⑭（能力包的一生） | `reject_admin_proposal_segment`、`reject_platform_segment`、`withdraw_admin_proposal`、`roll_back_platform_change_segment`、`stop_admin_agent` 未走到 |

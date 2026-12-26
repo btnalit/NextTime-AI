@@ -289,7 +289,7 @@
   },
   "packages/web/e2e/login.spec.ts": {
     "page.getByTestId('change-password-submit').click()": 3,
-    "page.getByTestId('login-submit').click()": 4,
+    "page.getByTestId('login-submit').click()": 2,
     "page.locator('#cp-confirm-password').fill(changedPassword)": 1,
     "page.locator('#cp-confirm-password').fill(newPassword)": 1,
     "page.locator('#cp-current-password').fill('definitely-wrong')": 1,
@@ -297,9 +297,7 @@
     "page.locator('#cp-current-password').fill(oldPassword)": 1,
     "page.locator('#cp-new-password').fill(changedPassword)": 1,
     "page.locator('#cp-new-password').fill(newPassword)": 1,
-    "page.locator('#login-name').fill(adminLogin)": 2,
-    "page.locator('#login-password').fill('definitely-the-wrong-password')": 1,
-    "page.locator('#login-password').fill(changedPassword)": 2,
+    "page.locator('#login-password').fill(changedPassword)": 1,
     "page.locator('#login-password').fill(newPassword)": 1
   },
   "packages/web/e2e/modules.spec.ts": {

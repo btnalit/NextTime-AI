@@ -78,7 +78,7 @@ export function ChangePasswordPage({
     error.code === 'bad_credentials';
 
   return (
-    <div className="login-screen">
+    <main className="login-screen">
       <Card className="login-card" padded={false}>
         <form className="stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
           <div className="login-brand">
@@ -181,6 +181,6 @@ export function ChangePasswordPage({
           </div>
         </form>
       </Card>
-    </div>
+    </main>
   );
 }

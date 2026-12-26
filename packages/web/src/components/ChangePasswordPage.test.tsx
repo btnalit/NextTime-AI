@@ -143,4 +143,27 @@ describe('ChangePasswordPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /登出/ }));
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
+
+  it('a lock after several wrong tries: says how long and who can help, not the kernel text', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ ok: false, error: { code: 'locked', message: 'kernel words' } }),
+          { status: 423, headers: { 'content-type': 'application/json' } },
+        ),
+    );
+    render(
+      <ChangePasswordPage
+        user={USER}
+        onChanged={vi.fn()}
+        onLogout={vi.fn()}
+        fetchImpl={fetchImpl as unknown as typeof fetch}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/当前密码/), { target: { value: 'temp-pass' } });
+    fireEvent.change(screen.getByLabelText(/^新密码/), { target: { value: 'long-enough-1' } });
+    fireEvent.change(screen.getByLabelText(/确认新密码/), { target: { value: 'long-enough-1' } });
+    fireEvent.click(screen.getByTestId('change-password-submit'));
+    expect((await screen.findByRole('alert')).textContent).toContain('请过几分钟再来');
+  });
 });
