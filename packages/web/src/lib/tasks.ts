@@ -6,11 +6,17 @@ import type {
   RunEnvironmentWire,
   SkillLoadWire,
   TaskChainWire,
+  TaskGoalRunWire,
   TaskPurpose,
   TaskStatus,
   TurnAttributionWire,
 } from '@nexttime/shared';
-import { TASK_EDGES, TASK_TRANSITIONS, canTransition } from '@nexttime/shared';
+import {
+  ReviewerOutputSchema,
+  TASK_EDGES,
+  TASK_TRANSITIONS,
+  canTransition,
+} from '@nexttime/shared';
 import { shortId } from './format.js';
 import type { Translate } from './i18n.js';
 import { workerDefinitionKindLabel } from './labels.js';
@@ -88,6 +94,10 @@ export interface TaskSummary {
   /** Legacy 967 stage 3 (W3-4): `get_task` only — the chain this Task belongs to, first segment to
    *  last (`lib/task-chain.ts`). */
   readonly chain?: TaskChainWire;
+  /** C-038: the goal this Task works for, and which part of it (a step, a review of one check's
+   *  round, a planning round). Absent for a Task of no goal and for a reader who may not read the
+   *  goal alike, so a page that has none says nothing about it. */
+  readonly goalRun?: TaskGoalRunWire;
 }
 
 /** `list_worker_definitions` row (`toWireWorkerDefinition`, handlers.ts) — only what the Tasks
@@ -169,6 +179,9 @@ export interface ResultContractView {
   }[];
   readonly proposedOperations: readonly Record<string, unknown>[];
   readonly proposedSkill: unknown;
+  /** What the Task was asked to hand back beside its report (a goal step's output contract, a
+   *  review's scores, a planner's proposal); `undefined` when it reported none. */
+  readonly output: unknown;
 }
 
 export function asResultContract(result: unknown): ResultContractView | undefined {
@@ -198,7 +211,58 @@ export function asResultContract(result: unknown): ResultContractView | undefine
       })),
     proposedOperations: arr(record.proposedOperations),
     proposedSkill: record.proposedSkill,
+    output: record.output,
   };
+}
+
+/** One criterion of a review, as the reviewer scored it. */
+export interface TaskReviewLine {
+  readonly criterion: string;
+  /** What the criterion asks and how much it counts, from the Task's input; `null` when the input
+   *  does not say. */
+  readonly description: string | null;
+  readonly weight: number | null;
+  /** 0 to `REVIEW_SCORE_MAX`; `null` when the reviewer could not judge it. */
+  readonly score: number | null;
+  readonly reason: string;
+}
+
+export interface TaskReviewView {
+  readonly lines: readonly TaskReviewLine[];
+  readonly comment: string | null;
+}
+
+/** What a review Task scored (`ReviewerOutputSchema`), each line with its criterion as the
+ *  reviewer read it (`reviewerInput`'s `criteria`). `undefined` for any other Task, and for a
+ *  review whose output is not one — its result then reads like any other. The scores only: whether
+ *  they pass is the goal's to say. */
+export function taskReview(
+  task: Pick<TaskSummary, 'purpose' | 'input' | 'result'>,
+): TaskReviewView | undefined {
+  if (task.purpose !== 'review') return undefined;
+  const parsed = ReviewerOutputSchema.safeParse(asResultContract(task.result)?.output);
+  if (!parsed.success) return undefined;
+  const criteria = reviewCriteria(task.input);
+  return {
+    lines: parsed.data.scores.map(({ criterion, score, reason }) => {
+      const asked = criteria.find((item) => item.key === criterion);
+      return {
+        criterion,
+        description: typeof asked?.description === 'string' ? asked.description : null,
+        weight: typeof asked?.weight === 'number' ? asked.weight : null,
+        score,
+        reason,
+      };
+    }),
+    comment: parsed.data.comment ?? null,
+  };
+}
+
+function reviewCriteria(input: unknown): readonly Record<string, unknown>[] {
+  const criteria = (input as { criteria?: unknown } | null | undefined)?.criteria;
+  return Array.isArray(criteria)
+    ? criteria.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+    : [];
 }
 
 /** One Worker definition as a choice: its name, its version, and — only when another listed
@@ -383,6 +447,29 @@ export function taskGoalStatement(
   if (!goal || typeof goal !== 'object') return undefined;
   const statement = (goal as Record<string, unknown>).statement;
   return typeof statement === 'string' && statement.trim() !== '' ? statement : undefined;
+}
+
+/** What a Task is about, for its row and its page's title: what was asked, or, for a planning or
+ *  review Task, which goal it plans or reviews. `undefined` when its input says neither. */
+export function taskSubject(
+  task: Pick<TaskSummary, 'purpose' | 'input'>,
+  t: Translate,
+): string | undefined {
+  const goal = taskGoalStatement(task);
+  if (goal === undefined) return taskNeed(task.input);
+  return task.purpose === 'review'
+    ? t(`评审：${goal}`, `Review: ${goal}`)
+    : t(`规划：${goal}`, `Planning: ${goal}`);
+}
+
+/** Which part of its goal a Task works on; `undefined` for a planning round, which its subject
+ *  already says. */
+export function taskGoalPartText(goalRun: TaskGoalRunWire, t: Translate): string | undefined {
+  if (goalRun.stepKey !== undefined)
+    return t(`目标的步骤 ${goalRun.stepKey}`, `Goal step ${goalRun.stepKey}`);
+  if (goalRun.round !== undefined)
+    return t(`第 ${goalRun.round} 轮验收`, `Acceptance round ${goalRun.round}`);
+  return undefined;
 }
 
 /** Legacy 551: the definition a Task ran, as the Tasks page names it — a planning or review Task's

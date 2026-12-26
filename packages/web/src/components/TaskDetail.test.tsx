@@ -85,8 +85,10 @@ function renderDetail(
 describe('TaskDetail', () => {
   it('shows the need with characters nobody can see written out, its line breaks kept (legacy 428)', async () => {
     renderDetail({ input: { need: 'restart\u200bweb\nthen check' } });
-    const need = await screen.findByText(/restart/);
-    expect(need.textContent).toBe('restart\\u{200B}web\nthen check');
+    expect((await screen.findByTestId('task-subject')).textContent).toBe(
+      'restart\\u{200B}web\nthen check',
+    );
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('restart\\u{200B}web');
   });
 
   it('renders the definition and on-behalf-of as named chips, the budget bar, and the provenance links', () => {
@@ -170,6 +172,129 @@ describe('TaskDetail', () => {
     cleanup();
     renderDetail({ status: 'completed', result: { raw: true } });
     expect(document.querySelector('.code-block')?.textContent).toContain('"raw": true');
+  });
+
+  it('counts only what came with the result, and nothing when nothing did', () => {
+    renderDetail({ status: 'completed', result: { summary: 'done' } });
+    expect(screen.queryByTestId('task-result-counts')).toBeNull();
+    cleanup();
+    renderDetail({
+      status: 'completed',
+      result: { summary: 'done', evidence: [{}, {}], proposedOperations: [{}], proposedSkill: {} },
+    });
+    expect(screen.getByTestId('task-result-counts').textContent).toBe(
+      '2 条证据 · 1 个提议的操作 · 1 个提议的技能',
+    );
+  });
+
+  it('shows the output a goal step asked for: short fields under what the step called them, a report as a document', async () => {
+    renderDetail({
+      status: 'completed',
+      outputSchema: {
+        type: 'object',
+        properties: { title: { type: 'string', description: '报告标题' } },
+      },
+      result: {
+        summary: 'written',
+        output: { title: '巡检报告', hosts: 3, ok: true, report: '## 一\n\n**正常**\n\n## 二' },
+      },
+    });
+    const output = screen.getByTestId('task-output');
+    const short = within(output).getByTestId('task-output-short');
+    expect([...short.querySelectorAll('dt')].map((item) => item.textContent)).toEqual([
+      '报告标题',
+      'hosts',
+      'ok',
+    ]);
+    expect([...short.querySelectorAll('dd')].map((item) => item.textContent)).toEqual([
+      '巡检报告',
+      '3',
+      '是',
+    ]);
+    expect(await within(output).findByRole('heading', { name: '一' })).toBeTruthy();
+  });
+
+  it('masks a field of the output that is named like a secret', () => {
+    const field = 'password';
+    renderDetail({
+      status: 'completed',
+      result: { summary: 'done', output: { [field]: 'plain-value' } },
+    });
+    expect(screen.getByTestId('task-output').textContent).not.toContain('plain-value');
+  });
+
+  describe('a goal’s Task (C-038; console batches 11b, 11d)', () => {
+    const goalRun = { goalRunId: 'goal-1', planRevision: 1 };
+    const review = {
+      status: 'completed',
+      purpose: 'review',
+      input: {
+        goal: { statement: '写巡检报告' },
+        criteria: [
+          { key: 'coverage', description: '每个机房都有一节', weight: 3 },
+          { key: 'clarity', description: '一遍能看懂', weight: 1 },
+        ],
+      },
+      result: {
+        summary: 'scored',
+        output: {
+          scores: [
+            { criterion: 'coverage', score: 4, reason: '三节都在' },
+            { criterion: 'clarity', score: null, reason: '附录是图片' },
+          ],
+          comment: '补上来源',
+        },
+      },
+    } as const;
+
+    it('a review lists each criterion with its score and reason, and leads to its check of the goal’s 验收', () => {
+      renderDetail({ ...review, goalRun: { ...goalRun, checkKey: 'quality', round: 2 } });
+      const lines = screen.getAllByTestId('task-review-line');
+      expect(lines.map((line) => line.textContent)).toEqual([
+        '每个机房都有一节打分 4 / 4权重 3 · 三节都在',
+        '一遍能看懂判断不了权重 1 · 附录是图片',
+      ]);
+      expect(screen.getByTestId('task-review-comment').textContent).toBe('总评：补上来源');
+      expect(screen.getByTestId('task-review-acceptance-link').getAttribute('href')).toBe(
+        '#/work/goals/goal-1?section=acceptance&round=2&check=quality',
+      );
+      // Whether it passed is the goal's to say, and the scores are not shown twice.
+      expect(screen.getByTestId('task-result').textContent).not.toMatch(/通过/);
+      expect(screen.queryByTestId('task-output')).toBeNull();
+    });
+
+    it('without a goal reference (none, or one this reader may not read) there is no link and no word of one', () => {
+      renderDetail(review);
+      expect(screen.getAllByTestId('task-review-line')).toHaveLength(2);
+      expect(screen.queryByTestId('task-review-acceptance-link')).toBeNull();
+      expect(screen.queryByTestId('task-goal-link')).toBeNull();
+      expect(screen.getByTestId('task-detail').textContent).not.toMatch(/看不到|无权|打开目标/);
+    });
+
+    it('a review whose output is not one reads like any other result', () => {
+      renderDetail({ ...review, result: { summary: 'odd', output: { scores: 'none' } } });
+      expect(screen.queryByTestId('task-review-scores')).toBeNull();
+      expect(screen.getByTestId('task-output').textContent).toContain('none');
+    });
+
+    it('a step’s Task names the step and opens the goal', () => {
+      renderDetail({ goalRun: { ...goalRun, stepKey: 'write' } });
+      expect(screen.getByTestId('task-goal-link').getAttribute('href')).toBe('#/work/goals/goal-1');
+      const step = 'write';
+      expect(screen.getByTestId('task-detail').textContent).toContain(`目标的步骤 ${step}`);
+    });
+
+    it('a planning round folds the proposal it handed back', () => {
+      renderDetail({
+        status: 'completed',
+        purpose: 'planning',
+        input: { goal: { statement: '写巡检报告' } },
+        result: { summary: 'split it', output: { verdict: 'revise' } },
+      });
+      const output = screen.getByTestId('task-output') as HTMLDetailsElement;
+      expect(output.tagName).toBe('DETAILS');
+      expect(output.open).toBe(false);
+    });
   });
 
   it('legacy 420: says what [redacted] stands for in a result the kernel read out masked', () => {
@@ -294,11 +419,20 @@ describe('TaskDetail', () => {
   });
 
   describe('attribution (S10 E1 结果归因)', () => {
-    it('a Task from before E1 reads 未记录 everywhere, never a guessed value', () => {
+    it('a Task of which nothing is recorded says 未记录 once, never a guessed value', () => {
       renderDetail();
       const section = screen.getByTestId('task-attribution');
-      expect(within(section).getAllByText('未记录')).toHaveLength(4);
+      expect(within(section).getAllByText('未记录')).toHaveLength(1);
+      expect(section.querySelector('dl')).toBeNull();
       expect(within(screen.getByTestId('worker-run-skills')).getByText('未记录')).toBeTruthy();
+    });
+
+    it('is not there on a round of the platform’s planner or reviewer, which no Turn delegates', () => {
+      for (const purpose of ['planning', 'review'] as const) {
+        renderDetail({ purpose });
+        expect(screen.queryByTestId('task-attribution')).toBeNull();
+        cleanup();
+      }
     });
 
     it('shows Skill versions, the Turn, the claimed Procedure and both outcomes with who gave them', () => {
@@ -454,6 +588,11 @@ describe('TaskDetail', () => {
       expect(within(block).getByTestId('run-environment-digest').textContent).toBe(
         `v1:${'c'.repeat(12)}`,
       );
+      // The digests are for telling runs apart: folded, the rest is in view.
+      const advanced = within(block).getByTestId('run-environment-advanced') as HTMLDetailsElement;
+      expect(advanced.open).toBe(false);
+      expect(within(advanced).queryByTestId('run-environment-digest')).toBeTruthy();
+      expect(advanced.textContent).not.toContain('anthropic/model-a');
       // One run: no per-run heading, nothing to compare.
       expect(block.textContent).not.toContain('次尝试');
       expect(screen.queryByTestId('run-environment-summary')).toBeNull();

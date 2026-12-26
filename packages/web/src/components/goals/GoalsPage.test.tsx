@@ -6,7 +6,11 @@ import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js'
 import { GoalsPage } from './GoalsPage.js';
 import { goalRun } from './goal-fixtures.test-helpers.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // The filter lives in the address.
+  window.history.replaceState(null, '', '#/work/goals');
+});
 
 function scriptedHttp(
   handlers: Record<string, (params: unknown) => unknown>,
@@ -65,7 +69,7 @@ describe('GoalsPage (S11 GO6)', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]?.textContent).toContain('把三台主机的证书都换成新签发的');
     expect(rows[0]?.textContent).toMatch(/进行中/);
-    expect(rows[0]?.textContent).toMatch(/步骤 0\/2/);
+    expect(rows[0]?.textContent).toMatch(/0 \/ 2 步/);
     await waitFor(() => expect(rows[0]?.textContent).toContain('alice'));
     expect(within(rows[1] as HTMLElement).getByTestId('goal-row-pause-reason').textContent).toMatch(
       /有人暂停了它（所有者锁定）/,
@@ -174,6 +178,111 @@ describe('GoalsPage (S11 GO6)', () => {
       '事后标为没达成',
     );
     expect(within(rows[1] as HTMLElement).queryByTestId('goal-row-refuted')).toBeNull();
+  });
+
+  const caller = (id: string, role: string) => () => ({
+    id: 'ws-1',
+    name: 'Acme',
+    createdAt: '2026-01-01T00:00:00Z',
+    principalCount: 2,
+    gatekeeperCount: 0,
+    caller: { id, role, displayName: 'Ana', kind: 'human' },
+  });
+  const statements = () =>
+    screen.queryAllByTestId('goal-row').map((row) => row.querySelector('a')?.textContent);
+
+  it('11b: an owner tells their own goals from the workspace’s; 等我决定 is only what waits on them', async () => {
+    const http = scriptedHttp({
+      list_goals: () => ({
+        items: [
+          goalRun({ id: 'g1', status: 'proposed', statement: 'mine, to confirm' }),
+          goalRun({ id: 'g2', status: 'proposed', onBehalfOf: 'p-bob', statement: 'bob’s' }),
+          goalRun({ id: 'g3', statement: 'mine, running' }),
+          goalRun({
+            id: 'g4',
+            status: 'paused',
+            pauseReason: 'requested',
+            pausedByAuthority: 'owner',
+            statement: 'mine, held',
+          }),
+        ],
+      }),
+      list_principals: () => PRINCIPALS,
+      get_workspace: caller('p-alice', 'owner'),
+    });
+    renderPage(http);
+    fireEvent.click(await screen.findByTestId('goals-status-waiting'));
+    expect(statements()).toEqual(['mine, to confirm']);
+    expect(screen.getAllByTestId('goal-row-waits')).toHaveLength(1);
+    expect(window.location.hash).toBe('#/work/goals?status=waiting');
+
+    fireEvent.click(screen.getByTestId('goals-status-all'));
+    expect(statements()).toHaveLength(4);
+    fireEvent.click(screen.getByTestId('goals-scope-mine'));
+    expect(statements()).toEqual(['mine, to confirm', 'mine, running', 'mine, held']);
+    expect(screen.queryByTestId('goals-requester-filter')).toBeNull();
+    expect(window.location.hash).toBe('#/work/goals?scope=mine');
+  });
+
+  it('11b: the filter in the address is the one shown, and a link followed from here changes it', async () => {
+    window.history.replaceState(null, '', '#/work/goals?status=paused');
+    const http = scriptedHttp({
+      list_goals: () => ({
+        items: [
+          goalRun({ id: 'g1', statement: 'running' }),
+          goalRun({
+            id: 'g2',
+            status: 'paused',
+            pauseReason: 'budget_exhausted',
+            statement: 'paused',
+          }),
+        ],
+      }),
+      list_principals: () => PRINCIPALS,
+    });
+    renderPage(http);
+    await screen.findAllByTestId('goal-row');
+    expect(statements()).toEqual(['paused']);
+    window.history.replaceState(null, '', '#/work/goals?status=active');
+    fireEvent(window, new HashChangeEvent('hashchange'));
+    expect(statements()).toEqual(['running']);
+  });
+
+  it('11b: a member sees no scope to choose; an auditor has no 等我决定', async () => {
+    const handlers = {
+      list_goals: () => ({ items: [goalRun()] }),
+      list_principals: () => PRINCIPALS,
+    };
+    renderPage(scriptedHttp({ ...handlers, get_workspace: caller('p-alice', 'member') }));
+    await screen.findByTestId('goals-status-waiting');
+    expect(screen.queryByTestId('goals-scope-mine')).toBeNull();
+    cleanup();
+    renderPage(scriptedHttp({ ...handlers, get_workspace: caller('p-aud', 'auditor') }));
+    await screen.findByTestId('goal-row');
+    expect(screen.queryByTestId('goals-status-waiting')).toBeNull();
+    expect(screen.queryByTestId('goals-scope-mine')).toBeNull();
+  });
+
+  it('11b: the budget bar reads tokens, or what ran out when the goal stopped on something else', async () => {
+    const usage = { ...goalRun().usage, tokensCounted: 85_000, steps: 10 };
+    const http = scriptedHttp({
+      list_goals: () => ({
+        items: [
+          goalRun({ id: 'g1', usage }),
+          goalRun({ id: 'g2', usage, status: 'paused', pauseReason: 'budget_exhausted' }),
+        ],
+      }),
+      list_principals: () => PRINCIPALS,
+    });
+    renderPage(http);
+    const [tokens, steps] = (await screen.findAllByTestId('goal-row-budget')) as [
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(tokens.textContent).toContain('85,000 / 100,000');
+    expect(tokens.querySelector('.quota-bar-warn')).toBeTruthy();
+    expect(steps.dataset.dimension).toBe('steps');
+    expect(steps.textContent).toBe('步骤尝试 10 / 10');
   });
 
   it('no goals yet says how one comes to exist', async () => {

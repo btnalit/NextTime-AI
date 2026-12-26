@@ -3954,3 +3954,150 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---- 目标 list (console batch 11b) ---------------------------------------------------- */
+
+/* Two lines of what the goal is; the rest is on its own page. */
+.goal-row-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.goals-page [data-testid="goal-row"]:hover .goal-row-title {
+  text-decoration: underline;
+}
+
+.goal-row-standing,
+.goal-row-budget {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: var(--fs-12);
+}
+
+/* In the table only: a narrow page shows a card a goal, whose head holds both side by side. */
+td .goal-row-title {
+  min-width: 200px;
+}
+
+td .goal-row-standing {
+  min-width: 172px;
+}
+
+.goal-row-requester {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* The sort button's own padding would set its header off from the column. */
+.goals-page th {
+  white-space: nowrap;
+}
+
+.goals-page th > button {
+  padding-inline: 0;
+}
+
+.goal-row-waits {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.goal-row-budget {
+  gap: 4px;
+  min-width: 130px;
+  white-space: nowrap;
+}
+
+.goal-row-budget > .quota-bar {
+  width: 100%;
+  max-width: 160px;
+}
+
+.goal-row-nowrap {
+  white-space: nowrap;
+}
+
+/* ---- 任务 list and detail (console batch 11b) ------------------------------------------ */
+
+.task-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.task-row-head > .chip,
+.task-row-head > time {
+  flex-shrink: 0;
+}
+
+.task-row-meta {
+  row-gap: 0;
+}
+
+.task-row-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.task-detail-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-detail-actions {
+  margin-left: auto;
+}
+
+.review-scores {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+}
+
+.review-scores > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3);
+}
+
+.review-scores > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.review-scores-head {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.review-scores-score {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+/* Console batch 11d: the check a link to the goal's 验收 came for. */
+.goal-check-aimed {
+  margin-inline: calc(var(--space-2) * -1);
+  padding: var(--space-2);
+  border-radius: var(--radius-m);
+  background: var(--accent-soft);
+}
+
+.goal-acceptance-body:focus {
+  outline: none;
+}

@@ -57,6 +57,76 @@ function renderPage(http: CapabilityCaller, pushes: PushSource = SILENT_PUSH_SOU
 const FIELD = 'report';
 
 describe('GoalDetailPage (S11 GO6, read-only)', () => {
+  describe('11d: a link into the 验收', () => {
+    const check = (checkKey: string): GoalAcceptanceCheckWire => ({
+      checkKey,
+      kind: 'requester_confirm',
+      status: 'passed',
+      check: null,
+      fact: null,
+      prompt: 'ok?',
+      review: null,
+      attempts: 1,
+      lastError: null,
+      observationId: null,
+      factId: null,
+      decisionId: null,
+      nextAttemptAt: null,
+      settledAt: null,
+      overridden: false,
+    });
+    const openedAt = '2026-10-20T01:00:00.000Z';
+    const twoRounds = goalDetail({
+      acceptance: {
+        rounds: [
+          { round: 1, planRevision: 1, openedAt, checks: [check('quality')] },
+          { round: 2, planRevision: 1, openedAt, checks: [check('quality'), check('certs')] },
+        ],
+        steps: [],
+        absenceBaselines: [],
+        overriddenChecks: [],
+      },
+    });
+    const openAt = (hash: string) => {
+      window.history.replaceState(null, '', hash);
+      renderPage(scriptedHttp(baseHandlers(twoRounds)));
+    };
+    const roundOf = (element: Element | null) =>
+      element?.closest('[data-testid="goal-acceptance-round"]')?.getAttribute('data-round');
+    afterEach(() => window.history.replaceState(null, '', '#/'));
+
+    it('focuses the check of an earlier round, which it opens', async () => {
+      openAt(hrefs.goalAcceptance('goal-1', { round: 1, checkKey: 'quality' }));
+      await waitFor(() =>
+        expect(document.activeElement?.getAttribute('data-check-key')).toBe('quality'),
+      );
+      expect(roundOf(document.activeElement)).toBe('1');
+      expect(document.activeElement?.closest('details')?.open).toBe(true);
+    });
+
+    it('a check named without a round is the newest round’s; earlier rounds stay folded', async () => {
+      openAt(hrefs.goalAcceptance('goal-1', { checkKey: 'quality' }));
+      await waitFor(() => expect(roundOf(document.activeElement)).toBe('2'));
+      expect(
+        screen.getByTestId('goal-acceptance').querySelector<HTMLDetailsElement>('details')?.open,
+      ).toBe(false);
+    });
+
+    it('a check that is not there leads to the card', async () => {
+      openAt(hrefs.goalAcceptance('goal-1', { round: 9, checkKey: 'gone' }));
+      await waitFor(() =>
+        expect(document.activeElement?.closest('[data-testid="goal-acceptance"]')).toBeTruthy(),
+      );
+      expect(document.querySelector('.goal-check-aimed')).toBeNull();
+    });
+
+    it('the goal’s own address moves nothing', async () => {
+      openAt(hrefs.goal('goal-1'));
+      await screen.findAllByTestId('goal-acceptance-check');
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
   it('lists the plan’s steps in order with their state, attempts and dependencies, and the plan’s checks as sentences', async () => {
     const http = scriptedHttp(baseHandlers(goalDetail()));
     renderPage(http);
