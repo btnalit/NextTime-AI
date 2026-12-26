@@ -23,6 +23,7 @@ import {
 import { Field, describedBy } from '../../kit/field.js';
 import { InlineError } from '../../kit/inline-error.js';
 import { Notice } from '../../kit/notice.js';
+import { StillNeeded } from '../../kit/still-needed.js';
 import { Textarea } from '../../kit/textarea.js';
 
 /**
@@ -348,17 +349,23 @@ function ExportPackDialog({
         )}
         <DialogFooter>
           {pack === null ? (
-            <Button
-              variant="primary"
-              size="s"
-              disabled={busy || blank}
-              title={blank && !busy ? t('先写一句简介', 'Write a summary first') : undefined}
-              aria-busy={busy || undefined}
-              onClick={() => void exportPack()}
-              data-testid={`${prefix}-submit`}
-            >
-              {t('导出', 'Export')}
-            </Button>
+            <>
+              <StillNeeded
+                items={blank ? [t('一句简介', 'a summary')] : []}
+                hidden={busy}
+                testId={`${prefix}-missing`}
+              />
+              <Button
+                variant="primary"
+                size="s"
+                disabled={busy || blank}
+                aria-busy={busy || undefined}
+                onClick={() => void exportPack()}
+                data-testid={`${prefix}-submit`}
+              >
+                {t('导出', 'Export')}
+              </Button>
+            </>
           ) : (
             <Button
               variant="primary"

@@ -1048,7 +1048,7 @@ export function SystemsPage({
                         {principalNames.get(row.requestedBy) ?? shortId(row.requestedBy)}
                       </span>
                       {row.adminAgentSessionId !== undefined ? (
-                        <AdminAgentActingMark testId="request-admin-agent" />
+                        <AdminAgentActingMark testId="request-admin-agent" explained />
                       ) : null}
                       <time className="text-3 text-small" title={formatDateTime(row.requestedAt)}>
                         {formatRelative(row.requestedAt, t)}

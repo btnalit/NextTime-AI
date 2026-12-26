@@ -618,6 +618,14 @@ tr[aria-current="true"] .chip:not(.chip-unknown) {
   border-color: currentColor;
 }
 
+/* A checkbox with a status tag that opens after its label. */
+.checkbox-with-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+
 /* Under an option's name in a checklist: what choosing it does. */
 .checkbox-hint {
   margin: 0;

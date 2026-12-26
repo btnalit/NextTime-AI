@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LangProvider } from '../../lib/i18n.js';
-import { EntryModelSelect } from './WorkspaceModelControls.js';
+import { AllowedModelsChecklist, EntryModelSelect } from './WorkspaceModelControls.js';
 
 afterEach(() => {
   cleanup();
@@ -31,5 +31,30 @@ describe('EntryModelSelect hint', () => {
     const hint = document.getElementById('entry-hint');
     expect(hint?.textContent).toBe('Used until a member picks their own model in My Agent.');
     expect(screen.getByLabelText('Entry model')).toBeTruthy();
+  });
+});
+
+describe('AllowedModelsChecklist', () => {
+  it('legacy 1143: a click on a model’s status opens it — it neither ticks the model nor submits the form', () => {
+    const onChange = vi.fn();
+    const onSubmit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
+    render(
+      <LangProvider>
+        <form onSubmit={onSubmit}>
+          <AllowedModelsChecklist
+            models={[{ id: 'acme/a', provider: 'acme', model: 'a' }]}
+            selected={[]}
+            onChange={onChange}
+          />
+        </form>
+      </LangProvider>,
+    );
+    const tag = screen.getByRole('button', { name: '状态未知' });
+    fireEvent.click(tag);
+    expect(tag.getAttribute('aria-expanded')).toBe('true');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'acme/a' }));
+    expect(onChange).toHaveBeenCalledWith(['acme/a']);
   });
 });

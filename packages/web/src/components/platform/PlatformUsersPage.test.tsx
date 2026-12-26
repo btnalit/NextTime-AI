@@ -6,6 +6,7 @@ import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { envAdminTitle } from '../../lib/platform-errors.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { ToastProvider } from '../ui/Toast.js';
 import { PlatformUsersPage } from './PlatformUsersPage.js';
 
@@ -154,8 +155,8 @@ describe('PlatformUsersPage', () => {
     const chips = within(table).getAllByTestId('platform-user-workspace-chip');
     // S8 W1-A10: the role half is bilingual via roleLabel() now; default zh-CN renders zh.
     expect(chips[0]?.textContent).toBe('Acme@成员');
-    expect(chips[1]?.textContent).toBe('Beta@操作员');
-    // A disabled membership is greyed rather than hidden.
+    expect(chips[1]?.textContent).toBe('Beta@操作员（已移出）');
+    // A disabled membership is greyed rather than hidden, and says so.
     expect(chips[1]?.className).toContain('chip-neutral');
 
     // `null` budgets fall back to the platform default, a set one shows the number.
@@ -440,9 +441,7 @@ describe('PlatformUsersPage', () => {
     });
     renderPage(http);
     await screen.findByTestId('platform-users-table');
-    expect(screen.getByTestId('platform-user-env-admin').getAttribute('title')).toBe(
-      ENV_ADMIN_TITLE,
-    );
+    expect(tipOf(screen.getByTestId('platform-user-env-admin'))).toBe(ENV_ADMIN_TITLE);
 
     fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
     const drawer = await screen.findByTestId('user-detail');
@@ -450,11 +449,10 @@ describe('PlatformUsersPage', () => {
 
     const disable = within(drawer).getByRole('button', { name: '停用' });
     expect(disable.hasAttribute('disabled')).toBe(true);
-    expect(disable.parentElement?.getAttribute('title')).toBe(ENV_ADMIN_TITLE);
+    expect(within(drawer).getByTestId('user-disable-missing').textContent).toBe(ENV_ADMIN_TITLE);
 
     const roleSelect = within(drawer).getByLabelText(/平台角色/);
     expect(roleSelect.hasAttribute('disabled')).toBe(true);
-    expect(roleSelect.parentElement?.getAttribute('title')).toBe(ENV_ADMIN_TITLE);
   });
 
   it('the memberships drawer adds a membership and re-reads the directory', async () => {

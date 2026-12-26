@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { actionHint } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { PrincipalRow } from '../../lib/governance.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { IssueServiceHandleSection, isNameList } from './IssueServiceHandleSection.js';
 
 afterEach(cleanup);
@@ -64,6 +66,20 @@ describe('IssueServiceHandleSection — picked, not typed', () => {
     }
     fireEvent.click(screen.getByTestId('ish-preset-clear'));
     expect(boxes.some((box) => box.checked)).toBe(false);
+  });
+
+  it('legacy 1143: under each capability stands what that one does, and its box names it', () => {
+    renderSection([service('p-svc', 'CI runner')]);
+    const boxes = [
+      ...screen.getByTestId('ish-scope-checklist').querySelectorAll('input[type="checkbox"]'),
+    ] as HTMLInputElement[];
+    expect(boxes.length).toBeGreaterThan(0);
+    for (const box of boxes) {
+      const name = box.dataset.capability ?? '';
+      const hint = actionHint(name, (zh) => zh);
+      expect(hint, name).toBeTruthy();
+      expect(tipOf(box), name).toBe(hint);
+    }
   });
 
   it('the name box searches the handle-channel names and Enter ticks the match', async () => {
