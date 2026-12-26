@@ -83,7 +83,7 @@ journey_seed_up() {
   JOURNEY_FAKE_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   JOURNEY_FAKE_KEY=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   export JOURNEY_FAKE_BEARER JOURNEY_FAKE_PASSWORD JOURNEY_FAKE_KEY
-  # Every log line carries its time (`now`, inside the container). web's one error is a day old and
+  # Every log line carries its time (`now`, inside the container). web's one error is 20 hours old and
   # its lines after it are in order: a log review must not report it as a problem of today.
   # shellcheck disable=SC2016 # expanded inside the containers
   js_now='now() { date -u +%Y-%m-%dT%H:%M:%SZ; }; '
