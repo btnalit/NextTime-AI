@@ -579,6 +579,54 @@
         }
       ],
       "rationale": "docs/runbooks/release.md §6, goal 0025 row: 0025 adds the edges running -> ready and waiting -> ready to step_run_transition_allowed on purpose (a step continues an attempt that handed off near its budget, legacy 967 stage 3). The previous release's suite asserts the function equals its own STEP_RUN_EDGES, which lacks them; its code never takes them (it has no continue event), so its runs are unaffected."
+    },
+    {
+      "migration": "goal/0029_check_baselines.sql",
+      "baseTests": [
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations (integration, real Postgres) — leftover 103 a dry run deletes nothing, writes no audit row, and classifies every old row"
+        },
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations (integration, real Postgres) — leftover 103 the executing run deletes exactly what the dry run predicted, and only redundant ingest rows"
+        },
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations (integration, real Postgres) — leftover 103 writes one unattributed cli.observations_compacted audit row with the parameters and per-workspace counts"
+        },
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations (integration, real Postgres) — leftover 103 a second run deletes nothing (idempotent) and, given an operator, writes an attributed audit row"
+        },
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations and a platform reconcile check (integration, real Postgres) — S11 GO3d runs on a schema where a reconcile check references an Observation, and never deletes the one the check settled on"
+        },
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations and a goal acceptance check (integration, real Postgres) — S11 GO4a runs on a schema where an acceptance check references an Observation, and never deletes the one the check rests on"
+        },
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations and a step acceptance check (integration, real Postgres) — S11 GO4b runs on a schema where a step acceptance check references an Observation, and never deletes the one the check rests on"
+        },
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations and an absence baseline (integration, real Postgres) — S11 「门确认不存在」 B-c runs on a schema where an absence baseline references an Observation, and never deletes the one the baseline rests on"
+        },
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations and a draft evaluation summary (integration, real Postgres) — S10 E3-3 runs on a schema where a draft evaluation’s summary references an Observation, and never deletes it"
+        }
+      ],
+      "replacedBy": [
+        {
+          "file": "src/application/platform/compact-observations.integration.test.ts",
+          "fullName": "compactObservations and a check baseline (integration, real Postgres) — RS2 runs on a schema where a check baseline references an Observation, and never deletes the one the baseline rests on"
+        }
+      ],
+      "rationale": "docs/runbooks/release.md §6, goal 0029: 0029 adds a foreign key from goal_check_baselines.observation_id into observations, the same kind of change as governance 0024, goal 0005, 0006 and 0012 and worker 0012. The previous release's observation compaction refuses to run when the catalog shows a foreign key into observations it does not check (its fail-closed guard), so after a code-only rollback scripts/apply-release.sh reports the observations-compaction step degraded until the release carrying 0029 is applied again. Nothing is deleted, and the rest of the previous release's suite passes on the new schema. HEAD's compaction knows the key, and condition (a) keeps the Observation a check's baseline rests on."
     }
   ]
 }

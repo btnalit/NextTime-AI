@@ -253,14 +253,15 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
     for (const step of steps) expect(proposes(step)).toBe(false);
   });
 
-  it("RS2: a verify step's check may say its intent, read but not proposed", () => {
+  it("RS2: a verify step's check may say its intent", () => {
     const step = { ...verify, check: { ...verify.check, intent: 'hold' } };
     expect(ProcedureStepSchema.parse(step)).toEqual(step);
     const proposes = (sent: unknown) =>
       ProposeProcedureContentSchema.safeParse({ name: 'n', description: 'd', steps: [sent] })
         .success;
     expect(proposes(verify)).toBe(true);
-    expect(proposes(step)).toBe(false);
+    expect(proposes(step)).toBe(true);
+    expect(proposes({ ...verify, check: { ...verify.check, intent: 'keep' } })).toBe(false);
   });
 
   it("A3: a worker step may say the goal's deliverable is its own, naming the field alone", () => {

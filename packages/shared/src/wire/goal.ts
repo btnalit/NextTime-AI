@@ -8,6 +8,7 @@ import {
   GoalAbsenceBaselineStatusSchema,
   GoalAcceptanceCheckKindSchema,
   GoalAcceptanceCheckStatusSchema,
+  GoalCheckBaselineStatusSchema,
   GoalOutcomeBasisSchema,
   GoalOutcomeSchema,
   GoalPlannerModeSchema,
@@ -34,6 +35,8 @@ import {
   TaskStatusSchema,
 } from '../enums.js';
 import {
+  AcceptanceCheckIntentSchema,
+  CheckBaselineVerdictSchema,
   GoalBudgetSchema,
   GoalPlanSchema,
   PlanHintSchema,
@@ -593,14 +596,60 @@ export const GoalAbsenceBaselineWireSchema = z
   .strict();
 export type GoalAbsenceBaselineWire = z.infer<typeof GoalAbsenceBaselineWireSchema>;
 
+/**
+ * RS2 (docs/pre-work-baseline-design-2026-12-23.md, goal/0029): the baseline one of the goal's own
+ * checks (`observe_predicate`, `fact_predicate`) goes by — the platform's look at it before the
+ * goal's work, by the rule the check is judged by. Listed as the absence checks' are
+ * ({@link GoalAbsenceBaselineWireSchema}): only the latest take of the check the plan in force makes,
+ * `take` and `look` counted the same way.
+ *   - `intent`: what the plan in force says of the check — `change` when it says nothing;
+ *   - `status`: what the look showed; `verdict`: whether that is what the check expects — the goal
+ *     does not go on while one is not `as_expected`, and pauses for the requester on
+ *     `not_as_expected` and `not_seen`;
+ *   - `afterStepsStarted`: an attempt of some step had started when it settled, so it is not how
+ *     things were before the work; `null` until it settles;
+ *   - `lastError`: why it was `unavailable`, tried again, or `unsatisfied` without the predicate
+ *     having come out false (`predicate_undetermined`, `fact_not_observed`);
+ *   - `observationId` / `factId`: what it rests on; `factConfirmedAt`: when that Fact had last been
+ *     confirmed — the graph may lag behind the world;
+ *   - `holdMayBeDeclared`: whether the requester gets anywhere by declaring this check, and every
+ *     other `change` check that held already, `hold`. False when the plan would then act without a
+ *     check that expects a change, which is refused (I-BL3); null when it does not arise.
+ */
+export const GoalCheckBaselineWireSchema = z
+  .object({
+    checkKey: z.string(),
+    kind: z.enum(['observe_predicate', 'fact_predicate']),
+    intent: AcceptanceCheckIntentSchema,
+    take: z.number().int().positive(),
+    look: z.number().int().positive(),
+    status: GoalCheckBaselineStatusSchema,
+    verdict: CheckBaselineVerdictSchema,
+    afterStepsStarted: z.boolean().nullable(),
+    attempts: z.number().int().nonnegative(),
+    lastError: z.string().nullable(),
+    observationId: z.string().nullable(),
+    factId: z.string().nullable(),
+    factConfirmedAt: z.string().nullable(),
+    holdMayBeDeclared: z.boolean().nullable(),
+    createdAt: z.string(),
+    settledAt: z.string().nullable(),
+  })
+  .strict();
+export type GoalCheckBaselineWire = z.infer<typeof GoalCheckBaselineWireSchema>;
+
 /** The run's verification: its rounds (the goal's acceptance checks), the steps that verify their
- *  own work, the baselines its absence checks go by, and — on an `achieved` resting on the
+ *  own work, the baselines its absence checks go by, (RS2) whether the platform looks at the goal's
+ *  other checks before the work (`baselinesRequired` — false on a run an earlier release confirmed,
+ *  of which nothing was recorded) and those baselines, and — on an `achieved` resting on the
  *  requester's word — the checks it overrode. */
 export const GoalAcceptanceWireSchema = z
   .object({
     rounds: z.array(GoalAcceptanceRoundWireSchema),
     steps: z.array(StepAcceptanceWireSchema),
     absenceBaselines: z.array(GoalAbsenceBaselineWireSchema),
+    baselinesRequired: z.boolean(),
+    checkBaselines: z.array(GoalCheckBaselineWireSchema),
     overriddenChecks: z.array(OverriddenAcceptanceCheckWireSchema),
   })
   .strict();

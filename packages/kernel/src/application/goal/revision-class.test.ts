@@ -111,6 +111,22 @@ describe('classifyPlannerRevision', () => {
       reasons: [reason('goal_acceptance_changed')],
     },
     {
+      name: 'saying hold of a goal acceptance check is the requester’s (RS2)',
+      input: {
+        base: plan([step('a')], [observe('done', '1')]),
+        candidate: plan([step('a')], [{ ...observe('done', '1'), intent: 'hold' }]),
+      },
+      reasons: [reason('goal_acceptance_changed')],
+    },
+    {
+      name: 'no longer saying it is too',
+      input: {
+        base: plan([step('a')], [{ ...observe('done', '1'), intent: 'hold' }]),
+        candidate: plan([step('a')], [observe('done', '1')]),
+      },
+      reasons: [reason('goal_acceptance_changed')],
+    },
+    {
       name: 'removing the goal acceptance is the requester’s',
       input: {
         base: plan([step('a')], [observe('done', '1')]),
