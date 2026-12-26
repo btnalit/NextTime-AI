@@ -189,6 +189,7 @@ const RPC_CODE_NAMES: Readonly<Record<number, string>> = {
 
 export const CODE_TITLES: Readonly<Record<string, string>> = {
   unauthorized: 'Not signed in',
+  locked: 'Too many wrong passwords',
   forbidden: 'Not permitted',
   not_found: 'Not found',
   invalid_params: 'Invalid request',
@@ -336,6 +337,7 @@ export const CODE_TITLES: Readonly<Record<string, string>> = {
 /** zh half of `CODE_TITLES`, keyed the same way (add a code to both). */
 export const CODE_TITLES_ZH: Readonly<Record<string, string>> = {
   unauthorized: '未登录或登录已失效',
+  locked: '连续输错密码太多次',
   forbidden: '没有权限',
   not_found: '找不到',
   invalid_params: '请求参数不正确',
@@ -636,6 +638,12 @@ export const ERROR_NEXT_STEPS: Readonly<
   Record<string, { readonly zh: string; readonly en: string }>
 > = {
   unauthorized: { zh: '请重新登录后再试。', en: 'Sign in again, then retry.' },
+  // Changing one's own password, signed in. The sign-in page never shows this one: it says the same
+  // for a lock as for a wrong password (`LoginPage`).
+  locked: {
+    zh: '当前密码连续输错多次，暂时不能再试，这期间输对了也不行。请过几分钟再来；忘了当前密码，请平台管理员重置。',
+    en: 'The current password was wrong several times in a row, so it cannot be tried for a few minutes, not even the right one. Come back in a few minutes; if you forgot it, ask a platform administrator to reset it.',
+  },
   forbidden: {
     zh: '你当前的角色不能做这件事。需要的话，请工作区所有者或平台管理员来处理。',
     en: 'Your role cannot do this. If it is needed, ask a workspace owner or a platform administrator.',

@@ -31,6 +31,15 @@
   color: var(--text-3);
 }
 
+/* A line or two in the narrow card, without a last line of one character. */
+.login-text,
+.login-footer,
+.login-help-body p,
+.login-card .notice p,
+.login-card .field-hint {
+  text-wrap: pretty;
+}
+
 .login-footer {
   font-size: var(--fs-13);
   color: var(--text-3);
@@ -43,22 +52,96 @@
   color: var(--text-2);
 }
 
-/* S4.1: the collapsed API-key sign-in (components/ApiKeyLoginDetails.tsx), shared by LoginPage
-   and SetupPage. */
-.api-key-login {
+/* What is folded under the sign-in form: a first login (components/FirstSignInHelp.tsx), then the
+   API-key sign-in (S4.1, components/ApiKeyLoginDetails.tsx). */
+.login-help {
   margin-top: var(--space-2);
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-4);
 }
 
+.login-help,
+.api-key-login {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-3);
+}
+
+.login-help summary,
 .api-key-login summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: fit-content;
+  min-height: 28px;
+  list-style: none;
   cursor: pointer;
+  border-radius: var(--radius-s);
   font-size: var(--fs-13);
   color: var(--text-2);
 }
 
+.login-help summary::-webkit-details-marker,
+.api-key-login summary::-webkit-details-marker {
+  display: none;
+}
+
+.login-help summary:hover,
+.api-key-login summary:hover {
+  color: var(--text);
+}
+
+.login-help summary .icon,
+.api-key-login summary .icon {
+  color: var(--text-3);
+  transition: transform var(--transition);
+}
+
+.login-help[open] summary .icon,
+.api-key-login[open] summary .icon {
+  transform: rotate(90deg);
+}
+
+.login-help[open] summary,
 .api-key-login[open] summary {
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.login-help-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.login-help-body strong {
+  display: block;
+  color: var(--text);
+}
+
+.login-help-path {
+  display: block;
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+/* components/NoWorkspacePage: the login to hand to whoever adds this person. */
+.login-identity {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.login-identity > span {
+  flex: none;
+  font-size: var(--fs-13);
+}
+
+.login-identity > code {
+  min-width: 0;
+  word-break: break-all;
 }
 
 .api-key-login form {
@@ -982,6 +1065,27 @@
   margin-left: auto;
   font-size: var(--fs-12);
   color: var(--text-3);
+}
+
+/* A list of calls on a Task's page or the audit page, by its own width: a narrow detail pane is as
+ * short of room as a phone. */
+.tool-calls:not(.tool-timeline) {
+  container-type: inline-size;
+}
+
+/* No room for a tool's name beside both: when it started goes over how long it took. */
+@container (max-width: 480px) {
+  .tool-call-time {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  /* …nor for 执行 where 已提交审批 already says it was an act. */
+  .tool-call-time-sep,
+  .tool-call-mode-told {
+    display: none;
+  }
 }
 
 .tool-call-detail {
@@ -4341,4 +4445,175 @@ html:has(.md-layout--wide .approval-footer) {
   .provider-model-limits-fields {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* ---- 目标 list (console batch 11b) ---------------------------------------------------- */
+
+/* Two lines of what the goal is; the rest is on its own page. */
+.goal-row-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.goals-page [data-testid="goal-row"]:hover .goal-row-title {
+  text-decoration: underline;
+}
+
+.goal-row-standing,
+.goal-row-budget {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: var(--fs-12);
+}
+
+/* In the table only: a narrow page shows a card a goal, whose head holds both side by side. */
+td .goal-row-title {
+  min-width: 200px;
+}
+
+td .goal-row-standing {
+  min-width: 172px;
+}
+
+.goal-row-requester {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* The sort button's own padding would set its header off from the column. */
+.goals-page th {
+  white-space: nowrap;
+}
+
+.goals-page th > button {
+  padding-inline: 0;
+}
+
+.goal-row-waits {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.goal-row-budget {
+  gap: 4px;
+  min-width: 130px;
+  white-space: nowrap;
+}
+
+.goal-row-budget > .quota-bar {
+  width: 100%;
+  max-width: 160px;
+}
+
+.goal-row-nowrap {
+  white-space: nowrap;
+}
+
+/* ---- 任务 list and detail (console batch 11b) ------------------------------------------ */
+
+.task-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.task-row-head > .chip,
+.task-row-head > time {
+  flex-shrink: 0;
+}
+
+.task-row-meta {
+  row-gap: 0;
+}
+
+.task-row-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.task-detail-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-detail-actions {
+  margin-left: auto;
+}
+
+.review-scores {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+}
+
+.review-scores > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3);
+}
+
+.review-scores > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.review-scores-head {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.review-scores-head > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-scores-score {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+/* A field's name keeps to its share of the row however long it is; what the field is goes under
+ * its value. */
+.task-output-short {
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+}
+
+.task-output-short dt {
+  overflow-wrap: anywhere;
+}
+
+.task-output-says {
+  display: block;
+}
+
+/* Console batch 11d: the check a link to the goal's 验收 came for. An edge, not a tint: on a tint
+ * the dark theme's chips fall under 4.5:1. */
+.goal-check-aimed {
+  padding-block: var(--space-1);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid var(--accent);
+}
+
+/* While it has the focus ring, that marks it. */
+.goal-check-aimed:focus-visible {
+  border-inline-start-color: transparent;
+}
+
+.goal-acceptance-body:focus {
+  outline: none;
 }

@@ -112,6 +112,31 @@ export type IntegrationsTab = (typeof INTEGRATIONS_TAB_VALUES)[number];
 export const PLATFORM_PROPOSALS_TAB_VALUES = ['proposals', 'records'] as const;
 export type PlatformProposalsTab = (typeof PLATFORM_PROPOSALS_TAB_VALUES)[number];
 
+/** 目标's status filter (console batch 11b): which of its rows the list shows. `waiting` is what the
+ *  reader has to decide, whatever state the goal is in; the others partition the states. */
+export const GOAL_STATUS_FILTER_VALUES = [
+  'all',
+  'waiting',
+  'proposed',
+  'active',
+  'paused',
+  'completed',
+  'ended',
+] as const;
+export type GoalStatusFilter = (typeof GOAL_STATUS_FILTER_VALUES)[number];
+
+/** What the 目标 list is filtered to. It is in the address, so a refresh or a shared link keeps it
+ *  and going back from a goal lands on the same rows. */
+export interface GoalListFilter {
+  /** `mine`: only the goals the reader asked for (an owner reads everyone's). */
+  readonly scope: 'all' | 'mine';
+  readonly status: GoalStatusFilter;
+  /** One person's goals, or `null` for everyone's. */
+  readonly requester: string | null;
+}
+
+export const NO_GOAL_FILTER: GoalListFilter = { scope: 'all', status: 'all', requester: null };
+
 export type Route =
   | { readonly kind: 'login' }
   | { readonly kind: 'today' }
@@ -381,8 +406,26 @@ export const hrefs = {
     tab === 'actions'
       ? '#/work/approvals'
       : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
-  goals: () => '#/work/goals',
+  goals: (filter: GoalListFilter = NO_GOAL_FILTER) => {
+    const params = new URLSearchParams();
+    if (filter.scope !== 'all') params.set('scope', filter.scope);
+    if (filter.status !== 'all') params.set('status', filter.status);
+    if (filter.requester !== null) params.set('requester', filter.requester);
+    const query = params.toString();
+    return query === '' ? '#/work/goals' : `#/work/goals?${query}`;
+  },
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
+  /** Console batch 11d: a goal's page at its 验收 — on one check of one round when the link names
+   *  them (a review Task does). */
+  goalAcceptance: (
+    goalRunId: string,
+    at: { readonly round?: number; readonly checkKey?: string } = {},
+  ) => {
+    const params = new URLSearchParams({ section: 'acceptance' });
+    if (at.round !== undefined) params.set('round', String(at.round));
+    if (at.checkKey !== undefined) params.set('check', at.checkKey);
+    return `#/work/goals/${encodeURIComponent(goalRunId)}?${params.toString()}`;
+  },
   /** GO19a-2: a checkpoint by its id alone (a notification names nothing else) — opens its goal, or
    *  审批中心 for one who may decide it but not read the goal. */
   checkpoint: (stepApprovalId: string) =>
@@ -517,6 +560,37 @@ export function readCheckpoint(hash: string): string | null {
   if (query === -1) return null;
   const id = new URLSearchParams(hash.slice(query + 1)).get('checkpoint');
   return id !== null && id !== '' ? id : null;
+}
+
+/** The filter `hrefs.goals` wrote; what it does not know reads as no filter. */
+export function readGoalListFilter(hash: string): GoalListFilter {
+  const query = hash.indexOf('?');
+  if (query === -1) return NO_GOAL_FILTER;
+  const params = new URLSearchParams(hash.slice(query + 1));
+  const status = params.get('status') ?? '';
+  return {
+    scope: params.get('scope') === 'mine' ? 'mine' : 'all',
+    status: (GOAL_STATUS_FILTER_VALUES as readonly string[]).includes(status)
+      ? (status as GoalStatusFilter)
+      : 'all',
+    requester: params.get('requester') || null,
+  };
+}
+
+/** Where in a goal's 验收 `hrefs.goalAcceptance` points, `null` when the address names no such
+ *  place. */
+export function readGoalAcceptance(
+  hash: string,
+): { readonly round: number | null; readonly checkKey: string | null } | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const params = new URLSearchParams(hash.slice(query + 1));
+  if (params.get('section') !== 'acceptance') return null;
+  const round = Number(params.get('round'));
+  return {
+    round: Number.isInteger(round) && round > 0 ? round : null,
+    checkKey: params.get('check') || null,
+  };
 }
 
 /** The 审批中心 tab `hrefs.approvalsTab` names (the actions queue by default), and the admin
