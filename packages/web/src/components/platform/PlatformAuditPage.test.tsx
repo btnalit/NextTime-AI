@@ -420,6 +420,8 @@ describe('PlatformAuditPage', () => {
     expect(list.textContent).toContain('账户已锁定');
     expect(list.textContent).toContain('平台（自动）');
     expect(list.textContent).not.toContain('主机操作员');
+    // Whose account, without opening the payload.
+    expect(screen.getByTestId('audit-login-locked').textContent).toContain('锁的是 alice，到 ');
   });
 
   it('field-inventory §11: the action box suggests platform-scope capability names and platform lifecycle actions only', async () => {
