@@ -3275,6 +3275,22 @@ describe('CatalogPage master-detail (console redesign P3-5)', () => {
     await screen.findByTestId('catalog-empty');
     expect(screen.getByTestId('catalog-empty').textContent).toMatch(/还没有 Skill/);
     expect(screen.queryByTestId('catalog-detail')).toBeNull();
+    // Batch 8b: with nothing to publish, writing the first one is the page's primary action.
+    expect(screen.getByTestId('skills-new-draft').className).toContain('bg-primary');
+  });
+
+  it('batch 8b: beside a draft that can be published, 新建草稿 is not a second primary button', async () => {
+    const http = scriptedHttp({
+      list_skills: () => ({
+        items: [
+          { id: 'sk-1', version: 1, status: 'draft', name: 'diagnose-net', description: 'd' },
+        ],
+      }),
+    });
+    renderPage(http, 'skills');
+    const detail = await selectRow(await screen.findByTestId('catalog-row'));
+    expect(within(detail).getByTestId('skill-publish').className).toContain('bg-primary');
+    expect(screen.getByTestId('skills-new-draft').className).not.toContain('bg-primary');
   });
 
   // V2: the old itemized `ExecutionPrerequisiteBar` block is gone from this page — the same
