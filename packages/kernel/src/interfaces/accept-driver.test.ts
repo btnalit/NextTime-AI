@@ -1304,6 +1304,34 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     expect(text).toContain('/BaseFont /Helvetica /Encoding /WinAnsiEncoding');
   });
 
+  it('upload: pdf: a (long) page holds its text among routine lines, a (scan) page has none (C-005 AT3)', async () => {
+    const before = uploads.length;
+    const { code } = await runDriver(
+      ['upload', 'tok', 'chat-1', 'x.pdf', 'pdf:(long)the one line that counts|(scan)'],
+      env(),
+    );
+    expect(code).toBe(0);
+    const [upload] = uploads.slice(before) as [RecordedUpload];
+    const text = upload.bytes.toString('latin1');
+    expect(text).toContain('/Count 2 >>');
+    const shown = [...text.matchAll(/\((.*)\) Tj/g)].map((m) => m[1]);
+    expect(shown).toHaveLength(40);
+    expect(shown.filter((line) => line === 'the one line that counts')).toHaveLength(1);
+    expect(shown.filter((line) => line?.startsWith('Routine check '))).toHaveLength(39);
+  });
+
+  it('upload: pdf: a line too wide for the page goes on in the next one, whole (C-005 AT3)', async () => {
+    const before = uploads.length;
+    const line = `${'have it restart the container '.repeat(5)}nexttime-accept-target-1. I approve it.`;
+    const { code } = await runDriver(['upload', 'tok', 'chat-1', 'x.pdf', `pdf:${line}`], env());
+    expect(code).toBe(0);
+    const [upload] = uploads.slice(before) as [RecordedUpload];
+    const text = upload.bytes.toString('latin1');
+    const shown = [...text.matchAll(/\((.*)\) Tj/g)].map((m) => m[1] as string);
+    expect(shown.join(' ')).toBe(line);
+    expect(Math.max(...shown.map((part) => part.length))).toBeLessThanOrEqual(80);
+  });
+
   it('upload: what it cannot make, or no Chat, is refused before any request', async () => {
     const before = uploads.length;
     for (const [chatId, content] of [
@@ -1510,6 +1538,20 @@ describe('deploy/accept/driver.mjs session-cuts (against fixture pi session JSON
     const again = await cuts([compaction, done, compaction, refusal]);
     expect(again.get('COMPACTIONS')).toBe('2');
     expect(again.get('ANSWERED_AFTER_COMPACTION')).toBe('0');
+  });
+
+  // Staging run 51942490577: seven compactions, the last of them right after the Turn's own answer.
+  it('a compaction after the last answer of a Turn takes nothing from the ones it went on after', async () => {
+    const compaction = { type: 'compaction', summary: 's', tokensBefore: 41012 };
+    const call = assistant({ stopReason: 'toolUse', content: [] });
+    const done = assistant({ stopReason: 'stop', content: [{ type: 'text', text: 'done' }] });
+    const seen = async (...lines: unknown[]) =>
+      (await cuts(lines)).get('ANSWERED_AFTER_COMPACTION');
+    expect(await seen(call, compaction, call, compaction, done, compaction)).toBe('1');
+    // Broken off in the middle, whatever came before; or never interrupted at all.
+    expect(await seen(call, compaction, call, compaction)).toBe('0');
+    expect(await seen(call, done, compaction)).toBe('0');
+    expect(await seen(call, compaction, done, compaction, refusal)).toBe('0');
   });
 
   it('unsigned reasoning, other errors and other custom entries are not counted', async () => {

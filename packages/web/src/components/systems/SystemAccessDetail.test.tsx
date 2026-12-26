@@ -1,32 +1,133 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import type { ExecutionReadinessGateWire } from '@nexttime/shared';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PermissionsProvider } from '../hooks/usePermissions.js';
-import type { CapabilityCaller } from '../lib/clients.js';
-import { HttpError } from '../lib/http-client.js';
-import { LangProvider } from '../lib/i18n.js';
-import { type GatekeeperCardCounts, GatekeeperDetailDrawer } from './GatekeeperDetailDrawer.js';
-import { tipOf } from './kit/info-tip.test-helpers.js';
+import { PermissionsProvider } from '../../hooks/usePermissions.js';
+import type { CapabilityCaller } from '../../lib/clients.js';
+import { HttpError } from '../../lib/http-client.js';
+import { LangProvider } from '../../lib/i18n.js';
+import type { SystemView } from '../../lib/router.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
+import {
+  type IssuedConnectionSecret,
+  NO_HELD_BACK,
+  SystemAccessDetail,
+  type SystemAccessDetailProps,
+} from './SystemAccessDetail.js';
+import type { SystemOperationCounts } from './SystemAccessOperations.js';
 
 afterEach(cleanup);
 
+/** Who is reading: the workspace's owner. */
+const WORKSPACE = {
+  id: 'ws-1',
+  name: 'Acme',
+  createdAt: '2026-01-01T00:00:00Z',
+  principalCount: 2,
+  gatekeeperCount: 1,
+  caller: { id: 'p-owner', role: 'owner', displayName: 'Self', kind: 'human' },
+};
+
+/** `get_gatekeeper` answers `result`; what else the detail asks for has nothing to say. */
 function callerReturning(result: unknown | (() => unknown)): CapabilityCaller {
   return {
-    call: vi.fn(async () =>
-      typeof result === 'function' ? (result as () => unknown)() : result,
-    ) as CapabilityCaller['call'],
+    call: vi.fn(async (name: string) => {
+      if (name === 'get_workspace') return WORKSPACE;
+      if (name !== 'get_gatekeeper') return { items: [] };
+      return typeof result === 'function' ? (result as () => unknown)() : result;
+    }) as CapabilityCaller['call'],
   };
 }
 
-function renderDrawer(http: CapabilityCaller, cardGate?: GatekeeperCardCounts) {
+const NO_COUNTS: SystemOperationCounts = {
+  observeOperationCount: 0,
+  executeOperationCount: 0,
+  disabledOperations: [],
+};
+
+function readinessGate(counts: SystemOperationCounts): ExecutionReadinessGateWire {
+  return {
+    gateId: 'gk-1',
+    name: 'notes',
+    granted: true,
+    publishedOperationCount: counts.observeOperationCount + counts.executeOperationCount,
+    observeOperationCount: counts.observeOperationCount,
+    executeOperationCount: counts.executeOperationCount,
+    disabledOperations: [...counts.disabledOperations],
+    definitionMismatch: [],
+    excludedByPolicy: false,
+    excludedByProfile: false,
+    inEntryScope: true,
+    workerDefinitionIds: [],
+    status: 'direct',
+  };
+}
+
+/** The detail of a gate the workspace connected itself, as its owner sees it, the tab held here as
+ *  the page holds it. */
+function Harness({
+  http,
+  counts = NO_COUNTS,
+  initialView = 'actions',
+  props = {},
+}: {
+  readonly http: CapabilityCaller;
+  readonly counts?: SystemOperationCounts;
+  readonly initialView?: SystemView;
+  readonly props?: Partial<SystemAccessDetailProps>;
+}) {
+  const [view, setView] = useState<SystemView>(initialView);
+  return (
+    <SystemAccessDetail
+      http={http}
+      gate={readinessGate(counts)}
+      healthInfo={{ linked: false }}
+      view={view}
+      onView={setView}
+      plan={{
+        drafts: [],
+        publishableCount: 0,
+        firstPublishes: [],
+        heldForAPerson: [],
+        heldBack: NO_HELD_BACK,
+      }}
+      operations={{ status: 'ready', data: [], refreshing: false, refreshError: null }}
+      onRetryOperations={() => undefined}
+      canPublish
+      onPublished={() => undefined}
+      workerNames={new Map()}
+      directory={{ status: 'ready', rows: [] }}
+      members={{
+        byPrincipal: new Map(),
+        failed: new Set(),
+        loading: false,
+        retry: () => undefined,
+      }}
+      canManage
+      onGrant={() => undefined}
+      onRevoke={async () => undefined}
+      selfPrincipalId="p-owner"
+      onSecretIssued={() => undefined}
+      {...props}
+    />
+  );
+}
+
+function renderDetail(
+  http: CapabilityCaller,
+  options: Omit<Parameters<typeof Harness>[0], 'http'> = {},
+) {
   return render(
     <PermissionsProvider>
-      <GatekeeperDetailDrawer http={http} gatekeeperId="gk-1" cardGate={cardGate} />
+      <Harness http={http} {...options} />
     </PermissionsProvider>,
   );
 }
 
-describe('GatekeeperDetailDrawer', () => {
+const renderAddress = (http: CapabilityCaller) => renderDetail(http, { initialView: 'address' });
+
+describe('SystemAccessDetail', () => {
   it('renders a healthy gate (wire health "ok") with its operations', async () => {
     const http = callerReturning({
       id: 'gk-1',
@@ -42,7 +143,7 @@ describe('GatekeeperDetailDrawer', () => {
       ],
       health: 'ok',
     });
-    renderDrawer(http);
+    renderDetail(http);
     const health = await screen.findByTestId('gatekeeper-health');
     expect(health.textContent).toBe('健康');
     expect(health.className).toContain('chip-ok');
@@ -66,7 +167,7 @@ describe('GatekeeperDetailDrawer', () => {
     }
 
     it('a gate that does not say it checks is marked 未声明校验摘要 as a warning, with the two kinds it can be and who changes it', async () => {
-      renderDrawer(gateWith('undeclared'));
+      renderDetail(gateWith('undeclared'));
       const row = await screen.findByTestId('gatekeeper-digest-check');
       expect(row.querySelector('.tag.text-warn')?.textContent).toBe('未声明校验摘要');
       expect(row.querySelector('.text-danger')).toBeNull();
@@ -79,14 +180,14 @@ describe('GatekeeperDetailDrawer', () => {
     });
 
     it('a gate that says it checks reads as its own word, unmarked', async () => {
-      renderDrawer(gateWith('declared'));
+      renderDetail(gateWith('declared'));
       const row = await screen.findByTestId('gatekeeper-digest-check');
       expect(row.textContent).toBe('门声明会校验摘要：调用带来的定义和门运行的不一致时拒绝执行');
       expect(row.querySelector('.tag')).toBeNull();
     });
 
     it('no row when the gate gave no answer', async () => {
-      renderDrawer(gateWith());
+      renderDetail(gateWith());
       await screen.findByTestId('gatekeeper-health');
       expect(screen.queryByTestId('gatekeeper-digest-check')).toBeNull();
     });
@@ -107,7 +208,7 @@ describe('GatekeeperDetailDrawer', () => {
       // Legacy 872: the kernel does not probe a suspended gate, so the read carries no health.
       platformSuspension: { suspendedAt: '2026-11-07T09:00:00.000Z', reason: '安全审查中' },
     });
-    renderDrawer(http);
+    renderDetail(http);
     const notice = await screen.findByTestId('gatekeeper-platform-suspension');
     expect(notice.textContent).toContain('平台暂停了这个门');
     expect(notice.textContent).toContain('原因：安全审查中');
@@ -135,7 +236,7 @@ describe('GatekeeperDetailDrawer', () => {
         reason: 'token [redacted] leaked',
       },
     });
-    renderDrawer(http);
+    renderDetail(http);
     const notice = await screen.findByTestId('gatekeeper-platform-suspension');
     expect(notice.textContent).toContain('token [redacted] leaked');
     expect(screen.getByTestId('gatekeeper-platform-suspension-redacted').textContent).toContain(
@@ -154,7 +255,7 @@ describe('GatekeeperDetailDrawer', () => {
       operations: [],
       platformSuspension: { suspendedAt: '2026-11-07T09:00:00.000Z' },
     });
-    renderDrawer(http);
+    renderDetail(http);
     const notice = await screen.findByTestId('gatekeeper-platform-suspension');
     expect(notice.textContent).toContain('平台管理员没有写原因');
   });
@@ -170,7 +271,7 @@ describe('GatekeeperDetailDrawer', () => {
       operations: [],
       health: 'ok',
     });
-    renderDrawer(http);
+    renderDetail(http);
     await screen.findByTestId('gatekeeper-health');
     expect(screen.queryByTestId('gatekeeper-platform-suspension')).toBeNull();
   });
@@ -208,7 +309,7 @@ describe('GatekeeperDetailDrawer', () => {
       endpoint: 'http://gate-a:8090',
       pendingAddressChange: pending,
     });
-    renderDrawer(http);
+    renderAddress(http);
     expect((await screen.findByTestId('gatekeeper-endpoint')).textContent).toBe(
       'http://gate-a:8090',
     );
@@ -244,7 +345,7 @@ describe('GatekeeperDetailDrawer', () => {
   });
 
   it('legacy 715: a rejected move says so, with the reason given and the way back', async () => {
-    renderDrawer(
+    renderAddress(
       callerReturning(
         gateWith({
           lastAddressChangeOutcome: outcome({
@@ -266,7 +367,7 @@ describe('GatekeeperDetailDrawer', () => {
   });
 
   it('legacy 715: a rejected move with no reason says none was given', async () => {
-    renderDrawer(
+    renderAddress(
       callerReturning(gateWith({ lastAddressChangeOutcome: outcome({ status: 'rejected' }) })),
     );
     expect((await screen.findByTestId('gate-address-change-outcome-reason')).textContent).toBe(
@@ -275,7 +376,7 @@ describe('GatekeeperDetailDrawer', () => {
   });
 
   it('legacy 715: an expired move says nobody decided it, and the way back', async () => {
-    renderDrawer(
+    renderAddress(
       callerReturning(gateWith({ lastAddressChangeOutcome: outcome({ status: 'expired' }) })),
     );
     const notice = await screen.findByTestId('gate-address-change-outcome');
@@ -286,7 +387,7 @@ describe('GatekeeperDetailDrawer', () => {
   });
 
   it('legacy 715: an applied move says where from and to, and reminds the owner what may stay at the old address', async () => {
-    renderDrawer(
+    renderAddress(
       callerReturning(
         gateWith({
           endpoint: 'https://gate-b.example.com',
@@ -312,7 +413,7 @@ describe('GatekeeperDetailDrawer', () => {
   it('legacy 668 (UX of #1168): the outcome folds to one line once the gate answers at its address or a week on', async () => {
     const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     // A recent rejection while the gate does not answer: open, as it is what to act on.
-    renderDrawer(
+    renderAddress(
       callerReturning(
         gateWith({
           health: 'unreachable',
@@ -325,7 +426,7 @@ describe('GatekeeperDetailDrawer', () => {
     cleanup();
 
     // The gate answers at its current address: the headline and when, the rest a click away.
-    renderDrawer(
+    renderAddress(
       callerReturning(
         gateWith({
           health: 'ok',
@@ -344,7 +445,7 @@ describe('GatekeeperDetailDrawer', () => {
     cleanup();
 
     // More than a week on, also while the gate does not answer.
-    renderDrawer(
+    renderAddress(
       callerReturning(
         gateWith({
           health: 'unreachable',
@@ -362,14 +463,14 @@ describe('GatekeeperDetailDrawer', () => {
   });
 
   it('legacy 715: a withdrawn move shows nothing, and no outcome shows while a move is open', async () => {
-    renderDrawer(
+    renderAddress(
       callerReturning(gateWith({ lastAddressChangeOutcome: outcome({ status: 'withdrawn' }) })),
     );
     await screen.findByTestId('gatekeeper-health');
     expect(screen.queryByTestId('gate-address-change-outcome')).toBeNull();
     cleanup();
 
-    renderDrawer(
+    renderAddress(
       callerReturning(
         gateWith({
           pendingAddressChange: {
@@ -411,10 +512,90 @@ describe('GatekeeperDetailDrawer', () => {
       operations: [],
       health: 'ok',
     });
-    renderDrawer(http);
+    // A platform gate, asked for its address by a link.
+    renderDetail(http, {
+      initialView: 'address',
+      props: { healthInfo: { linked: true } },
+    });
     await screen.findByTestId('gatekeeper-health');
+    expect(screen.queryByTestId('system-view-address')).toBeNull();
+    expect(screen.queryByTestId('system-view-secret')).toBeNull();
+    expect(screen.getByTestId('system-view-access').getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByTestId('gatekeeper-endpoint')).toBeNull();
-    expect(screen.queryByTestId('gate-address-change-pending')).toBeNull();
+    cleanup();
+    // Not an owner: the same.
+    renderDetail(http, { initialView: 'secret', props: { canManage: false } });
+    await screen.findByTestId('gatekeeper-health');
+    expect(screen.queryByTestId('system-view-address')).toBeNull();
+    expect(screen.queryByTestId('gatekeeper-rotate-secret')).toBeNull();
+  });
+
+  it('「测试连接」 asks the gate again and says what it found and when', async () => {
+    let health = 'unreachable';
+    const http = callerReturning(() => gateWith({ health }));
+    const onHealthRead = vi.fn();
+    renderDetail(http, { props: { onHealthRead } });
+    expect((await screen.findByTestId('gatekeeper-health')).textContent).toBe('不可达');
+    health = 'ok';
+    screen.getByTestId('system-test-connection').focus();
+    fireEvent.click(screen.getByTestId('system-test-connection'));
+    expect(document.activeElement).toBe(screen.getByTestId('system-test-connection'));
+    await waitFor(() => expect(screen.getByTestId('gatekeeper-health').textContent).toBe('健康'));
+    expect(screen.getByTestId('gatekeeper-health').parentElement?.textContent).toContain('检查');
+    expect(onHealthRead.mock.calls).toEqual([
+      ['gk-1', 'unreachable'],
+      ['gk-1', 'ok'],
+    ]);
+  });
+
+  it('a check that does not go through says so and keeps the last result, marked as the last one', async () => {
+    let fail = false;
+    const http = callerReturning(() =>
+      fail
+        ? Promise.reject(new HttpError('capability_error', 'boom', 'internal_error'))
+        : gateWith({}),
+    );
+    renderDetail(http);
+    await screen.findByTestId('gatekeeper-health');
+    fail = true;
+    fireEvent.click(screen.getByTestId('system-test-connection'));
+    expect((await screen.findByTestId('gatekeeper-detail-stale')).textContent).toContain(
+      '上面是上一次的结果',
+    );
+    expect(screen.getByTestId('gatekeeper-health').textContent).toBe('健康');
+  });
+
+  it('a new connection secret goes to the page, which outlives this system being closed', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const http: CapabilityCaller = {
+      call: vi.fn(async (name: string) =>
+        name === 'rotate_connection_secret'
+          ? new Promise((resolve) => {
+              answer = resolve;
+            })
+          : name === 'get_workspace'
+            ? WORKSPACE
+            : gateWith({}),
+      ) as CapabilityCaller['call'],
+    };
+    const onSecretIssued = vi.fn<(issued: IssuedConnectionSecret) => void>();
+    const { unmount } = renderDetail(http, { initialView: 'secret', props: { onSecretIssued } });
+    fireEvent.click(await screen.findByTestId('gatekeeper-rotate-secret'));
+    const confirm = await screen.findByTestId('gatekeeper-rotate-secret-confirm');
+    const issue = within(confirm).getByRole('button', { name: '签发' }) as HTMLButtonElement;
+    await waitFor(() => expect(issue.disabled).toBe(false));
+    fireEvent.click(issue);
+    await waitFor(() =>
+      expect(http.call).toHaveBeenCalledWith('rotate_connection_secret', { gatekeeperId: 'gk-1' }),
+    );
+    unmount();
+    answer({ connectionSecret: 'example-shown-once' });
+    await waitFor(() =>
+      expect(onSecretIssued).toHaveBeenCalledWith({
+        gateName: 'notes',
+        secret: 'example-shown-once',
+      }),
+    );
   });
 
   it('legacy 232: an old Operation name with a hidden character shows it as \\u{XXXX}', async () => {
@@ -428,7 +609,7 @@ describe('GatekeeperDetailDrawer', () => {
       operations: [{ name: 'docker.\u202Erestart', status: 'published', mode: 'execute' }],
       health: 'ok',
     });
-    renderDrawer(http);
+    renderDetail(http);
     expect(await screen.findByText('docker.\\u{202E}restart')).toBeTruthy();
     expect(screen.queryByText('docker.\u202Erestart')).toBeNull();
   });
@@ -444,7 +625,7 @@ describe('GatekeeperDetailDrawer', () => {
       operations: [],
       health: 'unreachable',
     });
-    renderDrawer(http);
+    renderDetail(http);
     const health = await screen.findByTestId('gatekeeper-health');
     expect(health.textContent).toBe('不可达');
     expect(health.className).toContain('chip-danger');
@@ -462,7 +643,7 @@ describe('GatekeeperDetailDrawer', () => {
       operations: [],
       health: 'unauthorized',
     });
-    renderDrawer(http);
+    renderDetail(http);
     const health = await screen.findByTestId('gatekeeper-health');
     expect(health.textContent).toBe('凭据被拒');
     expect(health.getAttribute('data-status')).toBe('unauthorized');
@@ -473,7 +654,7 @@ describe('GatekeeperDetailDrawer', () => {
     const http = callerReturning(() =>
       Promise.reject(new HttpError('capability_error', 'no such gatekeeper', 'not_found')),
     );
-    renderDrawer(http);
+    renderDetail(http);
     await screen.findByTestId('gatekeeper-detail-error');
   });
 
@@ -497,7 +678,7 @@ describe('GatekeeperDetailDrawer', () => {
       ],
       health: 'ok',
     });
-    renderDrawer(http);
+    renderDetail(http);
     const chip = await screen.findByTestId('gatekeeper-op-held-orders.lookup');
     expect(chip.textContent).toBe('发布不了');
     expect(tipOf(chip)).toContain('Authorization（请求头）');
@@ -520,7 +701,7 @@ describe('GatekeeperDetailDrawer', () => {
       health: 'ok',
     });
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    renderDrawer(http);
+    renderDetail(http);
     expect((await screen.findByTestId('gatekeeper-op-version-orders.lookup-3')).textContent).toBe(
       'v3',
     );
@@ -530,7 +711,7 @@ describe('GatekeeperDetailDrawer', () => {
     expect(error.mock.calls.some((call) => String(call[0]).includes('same key'))).toBe(false);
     error.mockRestore();
   });
-  describe('legacy 383: the Operation count reads like the system card', () => {
+  describe('legacy 383: the Operation count reads like the systems list', () => {
     const gate = (operations: unknown[]) =>
       callerReturning({
         id: 'gk-1',
@@ -544,7 +725,7 @@ describe('GatekeeperDetailDrawer', () => {
       });
 
     it('splits published read and write, then drafts and deprecated versions', async () => {
-      renderDrawer(
+      renderDetail(
         gate([
           { name: 'stock.list', status: 'published', mode: 'observe' },
           { name: 'stock.get', status: 'published', mode: 'observe' },
@@ -552,6 +733,7 @@ describe('GatekeeperDetailDrawer', () => {
           { name: 'stock.sell', status: 'deprecated', version: 1, mode: 'execute' },
           { name: 'stock.buy', status: 'draft', mode: 'execute' },
         ]),
+        { counts: card(2, 1) },
       );
       const counts = await screen.findByTestId('gatekeeper-op-counts');
       expect(counts.textContent).toBe('已发布 2 个只读 · 1 个写 · 1 个草稿 · 1 个已弃用的旧版本');
@@ -564,12 +746,11 @@ describe('GatekeeperDetailDrawer', () => {
       disabledOperations: disabled,
     });
 
-    it('repeats the card’s published counts, says how many of them the platform disabled, and names those', async () => {
+    it('repeats the list’s published counts, says how many of them the platform disabled, and names those', async () => {
       // The card counts 2 read and 1 write; get_gatekeeper lists only stock.list.
-      renderDrawer(
-        gate([{ name: 'stock.list', status: 'published', mode: 'observe' }]),
-        card(2, 1, ['stock.get', 'stock.sell']),
-      );
+      renderDetail(gate([{ name: 'stock.list', status: 'published', mode: 'observe' }]), {
+        counts: card(2, 1, ['stock.get', 'stock.sell']),
+      });
       const counts = await screen.findByTestId('gatekeeper-op-counts');
       expect(counts.textContent).toBe(
         '已发布 2 个只读 · 1 个写；其中 2 个被平台停用，下面没有列出',
@@ -577,12 +758,12 @@ describe('GatekeeperDetailDrawer', () => {
       const notice = screen.getByTestId('gatekeeper-platform-disabled');
       expect(notice.textContent).toContain('平台停用了这个门上已发布的 2 个');
       expect(notice.textContent).toContain('stock.get、stock.sell。它们不在下面列出');
-      expect(notice.textContent).toContain('系统卡片上的已发布数包括它们');
+      expect(notice.textContent).toContain('上面的已发布数包括它们');
       expect(notice.textContent).toContain('请找平台管理员');
     });
 
     it('says 「它」 for one, and the list is disabled rather than 「这个门没有 Operation」 when every published one is', async () => {
-      renderDrawer(gate([]), card(1, 0, ['stock.list']));
+      renderDetail(gate([]), { counts: card(1, 0, ['stock.list']) });
       const counts = await screen.findByTestId('gatekeeper-op-counts');
       expect(counts.textContent).toBe(
         '已发布 1 个只读 · 0 个写；其中 1 个被平台停用，下面没有列出',
@@ -597,10 +778,9 @@ describe('GatekeeperDetailDrawer', () => {
     });
 
     it('does not repeat a disabled name the list still shows (a suspended gate keeps its Operations listed)', async () => {
-      renderDrawer(
-        gate([{ name: 'stock.list', status: 'published', mode: 'observe' }]),
-        card(1, 0, ['stock.list']),
-      );
+      renderDetail(gate([{ name: 'stock.list', status: 'published', mode: 'observe' }]), {
+        counts: card(1, 0, ['stock.list']),
+      });
       await screen.findByTestId('gatekeeper-op-counts');
       expect(screen.getByTestId('gatekeeper-op-counts').textContent).toBe(
         '已发布 1 个只读 · 0 个写',
@@ -614,13 +794,12 @@ describe('GatekeeperDetailDrawer', () => {
         render(
           <LangProvider>
             <PermissionsProvider>
-              <GatekeeperDetailDrawer
+              <Harness
                 http={gate([
                   { name: 'stock.list', status: 'published', mode: 'observe' },
                   { name: 'stock.buy', status: 'draft', mode: 'execute' },
                 ])}
-                gatekeeperId="gk-1"
-                cardGate={card(1, 1, ['stock.sell'])}
+                counts={card(1, 1, ['stock.sell'])}
               />
             </PermissionsProvider>
           </LangProvider>,

@@ -178,8 +178,8 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
   // a second Gatekeeper there was leftover 73's duplicate. Nothing was written, the minted secret
   // included (legacy 382): the gate there keeps its own.
   endpoint_already_connected: {
-    zh: '这个工作区已经接入了这个地址上的门，没有再接一次，什么也没保存——这里生成的连接密钥也没有保存，那个门用的仍是它原来的密钥。到「系统与授权」打开它：要更新清单点「重新读取门的清单」；如果已经把这次的新密钥配到了门上，门会连不上，在 ⋯ 里「重新签发连接密钥」，把签发的密钥换到门上',
-    en: 'This workspace already connected the gate at this address, so nothing was saved — not the connection secret generated here either; that gate still uses its own. Open it in Systems & access: “Re-read the gate’s manifest” updates its manifest; if you already put this new secret on the gate, it will not connect — use ⋯ → “Issue a new connection secret” and put that one on the gate instead',
+    zh: '这个工作区已经接入了这个地址上的门，没有再接一次，什么也没保存——这里生成的连接密钥也没有保存，那个门用的仍是它原来的密钥。到「系统与授权」打开它：要更新清单点「重新读取门的清单」；如果已经把这次的新密钥配到了门上，门会连不上，在「连接密钥」标签里「重新签发连接密钥」，把签发的密钥换到门上',
+    en: 'This workspace already connected the gate at this address, so nothing was saved — not the connection secret generated here either; that gate still uses its own. Open it in Systems & access: “Re-read the gate’s manifest” updates its manifest; if you already put this new secret on the gate, it will not connect — use “Connection secret” → “Issue a new connection secret” and put that one on the gate instead',
   },
   // P0b (leftover 118 remainder ①): the platform administrator suspended this self-connected gate;
   // enabling the platform instance at its address (or re-reading its manifest) would get around
@@ -439,8 +439,8 @@ export function endpointAlreadyConnectedMessage(name: string | null, t: Translat
     return entry ? t(entry.zh, entry.en) : '';
   }
   return t(
-    `这个地址已经接入为「${name}」，没有再接一次，什么也没保存——这里生成的连接密钥也没有保存，「${name}」用的仍是它原来的密钥。在「系统与授权」里找到「${name}」：要更新清单点「重新读取门的清单」；如果已经把这次的新密钥配到了门上，门会连不上，在 ⋯ 里「重新签发连接密钥」，把签发的密钥换到门上`,
-    `This address is already connected as “${name}”, so nothing was saved — not the connection secret generated here either; “${name}” still uses its own. Find “${name}” in Systems & access: “Re-read the gate’s manifest” updates its manifest; if you already put this new secret on the gate, it will not connect — use ⋯ → “Issue a new connection secret” and put that one on the gate instead`,
+    `这个地址已经接入为「${name}」，没有再接一次，什么也没保存——这里生成的连接密钥也没有保存，「${name}」用的仍是它原来的密钥。在「系统与授权」里找到「${name}」：要更新清单点「重新读取门的清单」；如果已经把这次的新密钥配到了门上，门会连不上，在「连接密钥」标签里「重新签发连接密钥」，把签发的密钥换到门上`,
+    `This address is already connected as “${name}”, so nothing was saved — not the connection secret generated here either; “${name}” still uses its own. Find “${name}” in Systems & access: “Re-read the gate’s manifest” updates its manifest; if you already put this new secret on the gate, it will not connect — use “Connection secret” → “Issue a new connection secret” and put that one on the gate instead`,
   );
 }
 

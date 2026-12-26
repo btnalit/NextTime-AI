@@ -11,6 +11,7 @@ import type {
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN, loginAsAdmin } from '../lib/auth.js';
 import { signOut } from '../lib/nav.js';
+import { openSystem } from '../lib/systems.js';
 import { type Locator, type Page, expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -25,9 +26,9 @@ import {
  *
  * 步骤:
  *   1. 工作区所有者在「系统与授权」直接注册一个自己运行的门：表单打开时签出一把连接密钥，所有者把它放进
- *      门的 GATE_KERNEL_TOKEN_FILE，再填目标系统和门端点，注册（`create_connection`）。随后打开的
- *      「健康与操作」说门健康，清单导入成草稿。
- *   2. 所有者重新签发这个门的连接密钥（`rotate_connection_secret`）：旧密钥当场失效，「健康与操作」说
+ *      门的 GATE_KERNEL_TOKEN_FILE，再填目标系统和门端点，注册（`create_connection`）。随后右边打开
+ *      的就是它：先问谁能用，状态说健康，「动作」里清单导入成草稿。
+ *   2. 所有者重新签发这个门的连接密钥（`rotate_connection_secret`）：旧密钥当场失效，「测试连接」说
  *      凭据被拒；把新密钥放进门之后，又说健康。
  *   3. 平台管理员在「集成 → 自己接入的门」暂停它，写上原因（`suspend_self_connection`）；所有者那边
  *      这个门的 Operation 全部不可用。
@@ -36,17 +37,17 @@ import {
  *      （`confirm_gate_manifest`）。
  *   6. 所有者把门换到新地址（遗留 701）：「更换地址」先签出新地址用的连接密钥，所有者把它放进新地址上
  *      的门，填新地址、预览（内核用新密钥问那里的门，清单一致），提交给平台管理员审批
- *      （`preview_` / `propose_gate_address_change`）。第一次在「健康与操作」里撤回
+ *      （`preview_` / `propose_gate_address_change`）。第一次在「地址」里撤回
  *      （`withdraw_`）；第二次平台管理员在「集成 → 自己接入的门」驳回并写原因（`reject_`）；第三次
  *      批准（`approve_`），门还是同一个 id，从此在新地址健康，Operation 原样保留。
  * 状态覆盖:
  *   - 空: 跳过——全新工作区本来就没有系统，`createFreshWorkspace` 之后第 1 步从空开始。
- *   - 错: 第 2 步就是一个：密钥换了、门还拿着旧的，「健康与操作」说凭据被拒，不说健康。表单的字段级
+ *   - 错: 第 2 步就是一个：密钥换了、门还拿着旧的，「测试连接」说凭据被拒，不说健康。表单的字段级
  *     拒绝（端点是平台门、已接入过、带凭据）由 CompleteConnectionForm 的组件测试覆盖；换地址的
  *     拒绝（清单不一致、摘要过期、在途请求）由 GateAddressChangeSheet 的组件测试和内核集成测试覆盖。
- *   - 无权限: 第 3、4 步——暂停后所有者的「健康与操作」说平台暂停了它、原因，以及要找平台管理员
+ *   - 无权限: 第 3、4 步——暂停后所有者打开这个系统，它说平台暂停了、原因，以及要找平台管理员
  *     恢复（遗留 674），这不是工作区能修的。非所有者看不到
- *     「重新签发连接密钥」由 SystemAccessCard 的组件测试覆盖。
+ *     「重新签发连接密钥」由 SystemAccessDetail 的组件测试覆盖。
  *   - 窄屏: 跳过——`00-gates/` 的截图门槛在 768 宽度下截过系统与授权和集成。
  * 成功判据:
  *   - 每个写操作都由真实内核答复，并从页面外读内核状态：所有者的 `get_gatekeeper`（健康、
@@ -177,27 +178,31 @@ async function selfConnection(page: Page): Promise<SelfConnectionWire> {
   return row as SelfConnectionWire;
 }
 
-/** The card's ⋯ → 健康与操作, then its health chip says `health` — or, `null`, that the gate is
- *  not checked (legacy 872: the platform suspended it, so the kernel does not probe it). */
-async function openHealth(page: Page, health: string | null): Promise<void> {
-  const card = page.getByTestId('gatekeeper-card').filter({ hasText: TARGET });
-  await card.getByRole('button', { name: '更多操作', exact: true }).click();
-  await page.getByRole('menuitem', { name: '健康与操作', exact: true }).click();
-  const detail = page.getByRole('dialog', { name: '健康与操作' });
+/** Opens the gate beside the list on `view`; its health chip says `health` — or, `null`, that the
+ *  gate is not checked (legacy 872: the platform suspended it, so the kernel does not probe it). */
+async function openGate(
+  page: Page,
+  health: string | null,
+  view: '动作' | '地址' = '动作',
+): Promise<Locator> {
+  const detail = await openSystem(page, TARGET, view);
   if (health === null) {
     await expect(detail.getByTestId('gatekeeper-health-not-checked')).toHaveText(
       '平台暂停期间不检查',
       { timeout: 15_000 },
     );
     await expect(detail.getByTestId('gatekeeper-health')).toHaveCount(0);
-    return;
+  } else {
+    await expect(detail.getByTestId('gatekeeper-health')).toHaveText(health, { timeout: 15_000 });
   }
-  await expect(detail.getByTestId('gatekeeper-health')).toHaveText(health, { timeout: 15_000 });
+  return detail;
 }
 
-async function closeDialog(page: Page, name: string): Promise<void> {
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name })).toHaveCount(0);
+/** 「测试连接」: the kernel asks the gate again, and the health beside it says what it found. */
+async function testConnection(page: Page, health: string): Promise<void> {
+  const detail = page.getByTestId('system-detail');
+  await detail.getByRole('button', { name: '测试连接', exact: true }).click();
+  await expect(detail.getByTestId('gatekeeper-health')).toHaveText(health, { timeout: 15_000 });
 }
 
 async function openSelfConnections(page: Page) {
@@ -240,9 +245,8 @@ async function endedMove(page: Page, changeId: string): Promise<Locator> {
  */
 async function proposeMove(page: Page): Promise<string> {
   await goToByLabel(page, '系统与授权');
-  const card = page.getByTestId('gatekeeper-card').filter({ hasText: TARGET });
-  await card.getByRole('button', { name: '更多操作', exact: true }).click();
-  await page.getByRole('menuitem', { name: '更换地址', exact: true }).click();
+  const detail = await openSystem(page, TARGET, '地址');
+  await detail.getByRole('button', { name: '更换地址…', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: /^更换「/ });
   await expect(sheet.getByTestId('gate-address-change-current')).toContainText(ENDPOINT, {
     timeout: 15_000,
@@ -303,12 +307,15 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     await form.getByLabel('门端点').fill(ENDPOINT);
     await form.getByRole('button', { name: '注册门', exact: true }).click();
     await expect(form).toHaveCount(0, { timeout: 20_000 });
-    const detail = page.getByRole('dialog', { name: '健康与操作' });
-    await expect(detail.getByTestId('gatekeeper-health')).toHaveText('健康', { timeout: 15_000 });
-    await closeDialog(page, '健康与操作');
-    await expect(page.getByTestId('gatekeeper-card').filter({ hasText: TARGET })).toContainText(
-      '自己接入',
-    );
+    // The gate just connected is the one open, on who may use it; its manifest is under 「动作」.
+    await expect(
+      page.getByTestId('system-detail').getByRole('heading', { name: TARGET, exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+    const detail = page.getByTestId('system-detail');
+    await expect(detail.getByTestId('system-access-empty')).toBeVisible({ timeout: 15_000 });
+    await expect(detail).toContainText('自己接入');
+    await openGate(page, '健康');
+    for (const name of IMPORTED) await expect(detail).toContainText(name);
 
     const { items } = await callCap<{ items: { id: string; name: string }[] }>(
       page,
@@ -331,9 +338,8 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     await signInAsOwner(page);
     await goToByLabel(page, '系统与授权');
 
-    const card = page.getByTestId('gatekeeper-card').filter({ hasText: TARGET });
-    await card.getByRole('button', { name: '更多操作', exact: true }).click();
-    await page.getByRole('menuitem', { name: '重新签发连接密钥', exact: true }).click();
+    const system = await openSystem(page, TARGET, '连接密钥');
+    await system.getByRole('button', { name: '重新签发连接密钥…', exact: true }).click();
     const confirm = page.getByRole('dialog', { name: '重新签发连接密钥' });
     await expect(confirm).toContainText('旧密钥立即失效');
     await confirm.getByRole('button', { name: '签发', exact: true }).click();
@@ -346,14 +352,12 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     await expect(reveal).toHaveCount(0);
 
     // The old secret stopped working the moment the rotation committed.
-    await openHealth(page, '凭据被拒');
-    await closeDialog(page, '健康与操作');
+    await testConnection(page, '凭据被拒');
     expect((await ownerGatekeeper(page)).health).toBe('unauthorized');
 
     // --- 在门那边：换上新密钥（不是控制台操作） ----------------------------------------------
     giveGateSecret(rotated);
-    await openHealth(page, '健康');
-    await closeDialog(page, '健康与操作');
+    await testConnection(page, '健康');
     expect((await ownerGatekeeper(page)).health).toBe('ok');
   });
 
@@ -382,10 +386,9 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     expect(gatekeeperId, 'test 1 connected the gate').not.toBe('');
     await signInAsOwner(page);
     await goToByLabel(page, '系统与授权');
-    await openHealth(page, null);
+    const detail = await openGate(page, null);
     // Legacy 674: not the generic empty state — the platform's suspension, the reason the
     // administrator gave and who lifts it, above the Operations it keeps.
-    const detail = page.getByRole('dialog', { name: '健康与操作' });
     await expect(detail).toContainText('平台暂停了这个门');
     await expect(detail).toContainText(`原因：${SUSPENSION_REASON}`);
     await expect(detail).toContainText('请找平台管理员恢复它');
@@ -426,8 +429,7 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     expect(gatekeeperId, 'test 1 connected the gate').not.toBe('');
     await signInAsOwner(page);
     await goToByLabel(page, '系统与授权');
-    await openHealth(page, '健康');
-    const detail = page.getByRole('dialog', { name: '健康与操作' });
+    const detail = await openGate(page, '健康');
     await expect(detail).not.toContainText('这个门没有 Operation');
     await expect(detail).not.toContainText('平台暂停了这个门');
     for (const name of IMPORTED) await expect(detail).toContainText(name);
@@ -487,20 +489,17 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
       toEndpoint: MOVED,
     });
 
-    // Legacy 716: the gate's card says a move waits, without opening anything.
+    // Legacy 716: the gate's row says a move waits, without opening anything.
     const card = page.getByTestId('gatekeeper-card').filter({ hasText: TARGET });
-    const mark = card.getByTestId('gatekeeper-address-change-pending');
-    await expect(mark.getByTestId('gatekeeper-address-change-pending-label')).toHaveText(
-      '换地址待审批',
-      { timeout: 15_000 },
-    );
+    const mark = card.getByTestId('gatekeeper-address-change-pending-label');
+    await expect(mark).toHaveText('换地址待审批', { timeout: 15_000 });
 
     // --- 在门那边：放回现在的密钥（CI 里新旧地址背后是同一个门，见文件头） ------------------------
     giveGateSecret(connectionSecret);
-    // Until a platform administrator decides, the gate works where it is; 健康与操作 says where
+    await testConnection(page, '健康');
+    // Until a platform administrator decides, the gate works where it is; 「地址」 says where
     // that is and what is waiting — and withdraws it.
-    await openHealth(page, '健康');
-    const detail = page.getByRole('dialog', { name: '健康与操作' });
+    const detail = await openGate(page, '健康', '地址');
     await expect(detail.getByTestId('gatekeeper-endpoint')).toHaveText(ENDPOINT);
     const pending = detail.getByTestId('gate-address-change-pending');
     await expect(pending).toContainText(MOVED);
@@ -508,14 +507,10 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     const withdraw = page.getByRole('dialog', { name: '撤回换地址的申请' });
     await expect(withdraw).toContainText('这次用的连接密钥作废');
     await withdraw.getByRole('button', { name: '撤回', exact: true }).click();
-    // The open confirm hides 健康与操作 from the accessibility tree, so `pending` (read through the
-    // dialog's role) matches nothing until the confirm is gone; wait for it first, else Escape lands
-    // on the confirm while the withdrawal is still in flight and the drawer stays open.
     await expect(withdraw).toHaveCount(0, { timeout: 15_000 });
     await expect(detail.getByTestId('gatekeeper-endpoint')).toHaveText(ENDPOINT);
     await expect(pending).toHaveCount(0);
-    await closeDialog(page, '健康与操作');
-    // Legacy 716: and the card no longer says a move waits.
+    // Legacy 716: and the row no longer says a move waits.
     await expect(mark).toHaveCount(0, { timeout: 15_000 });
     const withdrawn = await ownerGatekeeper(page);
     expect(withdrawn.pendingAddressChange).toBeUndefined();
@@ -607,10 +602,10 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     expect(gatekeeperId, 'test 1 connected the gate').not.toBe('');
     await signInAsOwner(page);
     await goToByLabel(page, '系统与授权');
-    await openHealth(page, '健康');
-    const detail = page.getByRole('dialog', { name: '健康与操作' });
+    const detail = await openGate(page, '健康', '地址');
     await expect(detail.getByTestId('gatekeeper-endpoint')).toHaveText(MOVED);
     await expect(detail.getByTestId('gate-address-change-pending')).toHaveCount(0);
+    await openGate(page, '健康', '动作');
     for (const name of IMPORTED) await expect(detail).toContainText(name);
     const gate = await ownerGatekeeper(page);
     expect(gate.id).toBe(gatekeeperId);

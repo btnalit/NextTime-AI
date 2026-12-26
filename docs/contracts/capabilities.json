@@ -43594,6 +43594,10 @@
                             "text": {
                               "additionalProperties": false,
                               "properties": {
+                                "inPrompt": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
                                 "notRead": {
                                   "minimum": 0,
                                   "type": "integer"
@@ -43608,6 +43612,7 @@
                                 }
                               },
                               "required": [
+                                "inPrompt",
                                 "read",
                                 "notRead",
                                 "unknown"
@@ -43687,6 +43692,10 @@
                       "text": {
                         "additionalProperties": false,
                         "properties": {
+                          "inPrompt": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "notRead": {
                             "minimum": 0,
                             "type": "integer"
@@ -43701,6 +43710,7 @@
                           }
                         },
                         "required": [
+                          "inPrompt",
                           "read",
                           "notRead",
                           "unknown"
@@ -45306,11 +45316,15 @@
                         "name": {
                           "type": "string"
                         },
+                        "overPromptLimit": {
+                          "type": "boolean"
+                        },
                         "skillId": {
                           "type": "string"
                         },
                         "text": {
                           "enum": [
+                            "in_prompt",
                             "read",
                             "not_read",
                             "unknown"
@@ -45326,7 +45340,8 @@
                         "skillId",
                         "version",
                         "name",
-                        "text"
+                        "text",
+                        "overPromptLimit"
                       ],
                       "type": "object"
                     },
@@ -64768,11 +64783,15 @@
                               "name": {
                                 "type": "string"
                               },
+                              "overPromptLimit": {
+                                "type": "boolean"
+                              },
                               "skillId": {
                                 "type": "string"
                               },
                               "text": {
                                 "enum": [
+                                  "in_prompt",
                                   "read",
                                   "not_read",
                                   "unknown"
@@ -64788,7 +64807,8 @@
                               "skillId",
                               "version",
                               "name",
-                              "text"
+                              "text",
+                              "overPromptLimit"
                             ],
                             "type": "object"
                           },

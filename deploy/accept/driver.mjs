@@ -57,11 +57,13 @@
 //     Chat before the message that carries it is sent (`upload`, then `send-and-wait ... attach=`).
 //   upload <token> <chatId> <filename> <content>
 //     (C-005 AT3) POST /api/attachments?chatId=&filename= with the file's raw bytes, as the
-//     console's attach button sends them. <content> says what the bytes are; the one kind there is
-//     a picture made here, `png:<width>x<height>:<rrggbb>` — a PNG that size, all that one colour,
-//     whose only chunks are IHDR, IDAT and IEND (so what a model is given of it is these very
-//     bytes: the kernel keeps only the parts that draw a picture, design 4.16). Prints
-//     HTTP_STATUS=, SIZE_BYTES= (what was sent), ATTACHMENT_ID= (empty unless 200), ERROR_CODE=
+//     console's attach button sends them. <content> says what the bytes are. A picture made here,
+//     `png:<width>x<height>:<rrggbb>`: a PNG that size, all that one colour, whose only chunks are
+//     IHDR, IDAT and IEND (so what a model is given of it is these very bytes: the kernel keeps
+//     only the parts that draw a picture, design 4.16). Or a PDF, `pdf:<page>|<page>…` (AT4e), of
+//     those pages: a line of text each, `(long)<text>` for that line halfway down a page of routine
+//     ones, `(scan)` for a page with no text layer. Prints HTTP_STATUS=, SIZE_BYTES= (what was
+//     sent), ATTACHMENT_ID= (empty unless 200), ERROR_CODE=
 //     and ERROR_REASON= (a refusal's code and its details.reason; empty otherwise).
 //   wait-task <token> <taskId> <timeoutMs>
 //     (W7) Poll list_tasks until the Task reaches a terminal status (completed / failed /
@@ -504,7 +506,28 @@ const MAX_PNG_SIDE = 4096;
 const MAX_PDF_PAGES = 10;
 const MAX_PDF_PAGE_TEXT = 200;
 
-/** One line of printable ASCII per page, in Helvetica (WinAnsi), objects listed in an xref table —
+/** Lines a `(long)` page holds, its own text among them: eight such pages pass what one read of an
+ *  attachment returns, and three what goes into a prompt whole. */
+const PDF_LONG_PAGE_LINES = 40;
+
+/** What a page of `pdf:` draws: its text, in lines of at most 80 characters (pdf.js drops
+ *  what is drawn past the page's edge); for `(long)<text>` the text halfway down a page of
+ *  routine lines; for `(scan)` a grey box and no text, as a scanned page has none. */
+function pdfPageContent(page) {
+  if (page === '(scan)') return '0.8 g\n72 400 468 320 re\nf';
+  const long = page.startsWith('(long)');
+  const lines = long
+    ? Array.from({ length: PDF_LONG_PAGE_LINES }, (_, i) =>
+        i === PDF_LONG_PAGE_LINES / 2
+          ? page.slice('(long)'.length)
+          : `Routine check ${i + 1} of this page: done on time, nothing of note, no follow-up.`,
+      )
+    : (page.match(/.{1,80}(?: |$)|.{80}/g) ?? [page]).map((line) => line.trimEnd());
+  const shown = lines.map((line) => `(${line.replace(/[\\()]/g, (c) => `\\${c}`)}) Tj`);
+  return `BT\n/F1 ${long ? 10 : 12} Tf\n72 720 Td\n${shown.join('\n0 -16 Td\n')}\nET`;
+}
+
+/** Each page's text in Helvetica (WinAnsi), objects listed in an xref table —
  *  the smallest PDF the attachment parser reads as text (its test writer,
  *  packages/attachment-parser/src/testing/pdf.ts, minus the CJK font and encryption). */
 function pdfBytes(pages) {
@@ -516,8 +539,7 @@ function pdfBytes(pages) {
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
   );
   const kids = pages.map((line) => {
-    const escaped = line.replace(/[\\()]/g, (c) => `\\${c}`);
-    const content = add('', Buffer.from(`BT\n/F1 12 Tf\n72 720 Td\n(${escaped}) Tj\nET`, 'latin1'));
+    const content = add('', Buffer.from(pdfPageContent(line), 'latin1'));
     return add(
       `<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R >>`,
     );
@@ -550,7 +572,8 @@ function pdfBytes(pages) {
 }
 
 /** `png:<width>x<height>:<rrggbb>` → that PNG (8-bit RGB, no interlace); `pdf:<page>|<page>…` →
- *  a PDF of those pages, one line of printable ASCII (no `|`) each; throws on anything else. */
+ *  a PDF of those pages, one line of printable ASCII (no `|`) each, or as `pdfPageContent` reads
+ *  `(long)<text>` and `(scan)`; throws on anything else. */
 function uploadBytes(content) {
   if ((content ?? '').startsWith('pdf:')) {
     const pages = content.slice('pdf:'.length).split('|');
@@ -867,7 +890,9 @@ const REASONING_CUT = 'nexttime-reasoning-cut';
  *   REFUSED             assistant messages that ended in that refusal
  *   CUTS, CUT_REASONS   the marks, and the `data.reason` of each
  *   COMPACTIONS         pi's own `compaction` entries (legacy 1193)
- *   ANSWERED_AFTER_COMPACTION  1 when an assistant message that is no error follows the last of them
+ *   ANSWERED_AFTER_COMPACTION  1 when an assistant message that is no error follows the last of them.
+ *                       One that comes after a Turn's own last answer interrupts nothing: it leaves
+ *                       what the compactions before it showed
  *   ANSWERED_AFTER_CUT  1 when an assistant message after the last mark ended without an error
  */
 async function cmdSessionCuts(args) {
@@ -880,6 +905,7 @@ async function cmdSessionCuts(args) {
   let answered = 0;
   let compactions = 0;
   let answeredAfterCompaction = 0;
+  let turnEnded = false;
   const reasons = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
@@ -896,12 +922,13 @@ async function cmdSessionCuts(args) {
     }
     if (entry?.type === 'compaction') {
       compactions += 1;
-      answeredAfterCompaction = 0;
+      if (!turnEnded) answeredAfterCompaction = 0;
       continue;
     }
     const message = entry?.type === 'message' ? entry.message : undefined;
     if (message?.role !== 'assistant') continue;
-    if (compactions > 0 && message.stopReason !== 'error') answeredAfterCompaction = 1;
+    turnEnded = message.stopReason === 'stop';
+    if (compactions > 0) answeredAfterCompaction = message.stopReason === 'error' ? 0 : 1;
     for (const block of Array.isArray(message.content) ? message.content : []) {
       if (block?.type === 'thinking' && block.thinkingSignature) signed += 1;
     }

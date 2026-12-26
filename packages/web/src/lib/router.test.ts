@@ -13,7 +13,9 @@ import {
   readGoalAcceptance,
   readGoalListFilter,
   readIntegrationsTab,
+  readModelsTab,
   readOpenAdminAgentChat,
+  readSystemView,
   routeFromHash,
   sectionOf,
 } from './router.js';
@@ -191,6 +193,18 @@ describe('readIntegrationsTab (legacy 380)', () => {
   });
 });
 
+describe('readModelsTab (console redesign batch 9b)', () => {
+  it('reads the tab hrefs.modelsTab writes; 模型 keeps the old address and reads as null', () => {
+    for (const tab of ['quotas', 'policies', 'agent'] as const) {
+      expect(readModelsTab(hrefs.modelsTab(tab))).toBe(tab);
+      expect(routeFromHash(hrefs.modelsTab(tab))).toEqual({ kind: 'models' });
+    }
+    expect(hrefs.modelsTab('models')).toBe('#/govern/models');
+    expect(readModelsTab('#/govern/models')).toBeNull();
+    expect(readModelsTab('#/govern/models?tab=bogus')).toBeNull();
+  });
+});
+
 describe('readConnectorPresetLink (S11 P1-F)', () => {
   it('reads the preset hrefs.platformConnectorPreset names, on the instances tab', () => {
     const href = hrefs.platformConnectorPreset('ragflow');
@@ -272,6 +286,17 @@ describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
     for (const tab of ['operations', 'workers', 'skills', 'procedures', 'proposals'] as const) {
       expect(isPackTab(tab)).toBe(false);
     }
+  });
+
+  it('batch 9c: a system’s own tab is in its address; 授权 is the default and needs no query', () => {
+    expect(hrefs.gatekeeper('gk 1')).toBe('#/govern/systems/gk%201');
+    expect(readSystemView(hrefs.gatekeeper('gk-1'))).toBeNull();
+    for (const view of ['actions', 'secret', 'address'] as const) {
+      const href = hrefs.gatekeeper('gk-1', view);
+      expect(readSystemView(href)).toBe(view);
+      expect(routeFromHash(href)).toEqual({ kind: 'systems', gatekeeperId: 'gk-1' });
+    }
+    expect(readSystemView('#/govern/systems/gk-1?view=nonsense')).toBeNull();
   });
 
   it('an old 管理员提案 address still parses, and 审批中心’s address names the same proposal', () => {

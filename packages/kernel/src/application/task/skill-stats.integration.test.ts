@@ -133,16 +133,18 @@ describe.runIf(DATABASE_URL !== undefined)(
       readonly attempt?: number;
       readonly parentRunId?: string;
       /** Whether its Worker read what it loaded (legacy 1238; default `read`). `not_read`: it
-       *  reported a call, and none that read it. `unknown`: it reported none. */
-      readonly text?: 'read' | 'not_read' | 'unknown';
+       *  reported a call, and none that read it. `unknown`: it reported none. `in_prompt`: the
+       *  kernel started it with the text; `never_started`: it would have. */
+      readonly text?: 'read' | 'not_read' | 'unknown' | 'in_prompt' | 'never_started';
     }
 
     async function run(fixture: RunFixture): Promise<string> {
       const id = randomUUID();
       await raw(
         `insert into worker_runs (workspace_id, id, status, task_id, parent_worker_run_id,
-           started_at, attempt, skills_recorded, run_spec, runtime_report, environment_digest)
-         values ($1, $2, 'terminated', $3, $4, $5, $6, true, $7, $8, $9)`,
+           started_at, attempt, skills_recorded, run_spec, runtime_report, environment_digest,
+           container_id)
+         values ($1, $2, 'terminated', $3, $4, $5, $6, true, $7, $8, $9, $10)`,
         [
           workspaceId,
           id,
@@ -153,13 +155,17 @@ describe.runIf(DATABASE_URL !== undefined)(
           fixture.environment ? '{}' : null,
           fixture.environment ? '{}' : null,
           fixture.environment,
+          fixture.text === 'never_started' ? null : `container-${id}`,
         ],
       );
+      const placement =
+        fixture.text === 'in_prompt' || fixture.text === 'never_started' ? 'in_prompt' : null;
       for (const [skillId, version] of fixture.loaded) {
         await raw(
-          `insert into worker_run_skills (workspace_id, worker_run_id, skill_id, skill_version)
-           values ($1, $2, $3, $4)`,
-          [workspaceId, id, skillId, version],
+          `insert into worker_run_skills
+             (workspace_id, worker_run_id, skill_id, skill_version, prompt_placement)
+           values ($1, $2, $3, $4, $5)`,
+          [workspaceId, id, skillId, version, placement],
         );
         if ((fixture.text ?? 'read') === 'read') {
           await raw(
@@ -460,7 +466,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(v3).toMatchObject({
         usage: {
           runs: 0,
-          text: { read: 0, notRead: 0, unknown: 0 },
+          text: { inPrompt: 0, read: 0, notRead: 0, unknown: 0 },
           tasks: { completed: 0, failed: 0, cancelled: 0, inProgress: 0 },
           lastUsedAt: null,
         },
@@ -471,7 +477,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       expect(v1?.usage).toEqual({
         runs: 2,
-        text: { read: 2, notRead: 0, unknown: 0 },
+        text: { inPrompt: 0, read: 2, notRead: 0, unknown: 0 },
         tasks: { completed: 1, failed: 0, cancelled: 0, inProgress: 0 },
         lastUsedAt: at('11:00').toISOString(),
       });
@@ -485,7 +491,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       expect(v2?.usage).toEqual({
         runs: 8,
-        text: { read: 8, notRead: 0, unknown: 0 },
+        text: { inPrompt: 0, read: 8, notRead: 0, unknown: 0 },
         tasks: { completed: 1, failed: 4, cancelled: 1, inProgress: 1 },
         lastUsedAt: at('13:00').toISOString(),
       });
@@ -516,14 +522,14 @@ describe.runIf(DATABASE_URL !== undefined)(
       const [unknown, envB, envA] = v2?.segments ?? [];
       expect(unknown?.usage).toEqual({
         runs: 1,
-        text: { read: 1, notRead: 0, unknown: 0 },
+        text: { inPrompt: 0, read: 1, notRead: 0, unknown: 0 },
         tasks: { completed: 0, failed: 0, cancelled: 1, inProgress: 0 },
         lastUsedAt: at('13:00').toISOString(),
       });
       expect(unknown?.outcomes.primary.total).toBe(0);
       expect(envB?.usage).toEqual({
         runs: 4,
-        text: { read: 4, notRead: 0, unknown: 0 },
+        text: { inPrompt: 0, read: 4, notRead: 0, unknown: 0 },
         tasks: { completed: 1, failed: 3, cancelled: 0, inProgress: 0 },
         lastUsedAt: at('12:50').toISOString(),
       });
@@ -531,7 +537,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(envB?.outcomes.proxy).toMatchObject({ achieved: 0, notAchieved: 1 });
       expect(envA?.usage).toEqual({
         runs: 3,
-        text: { read: 3, notRead: 0, unknown: 0 },
+        text: { inPrompt: 0, read: 3, notRead: 0, unknown: 0 },
         tasks: { completed: 0, failed: 1, cancelled: 0, inProgress: 1 },
         lastUsedAt: at('11:40').toISOString(),
       });
@@ -749,7 +755,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       const [v1] = (await stats(skillId))?.versions ?? [];
       expect(v1?.usage).toEqual({
         runs: 1,
-        text: { read: 1, notRead: 0, unknown: 0 },
+        text: { inPrompt: 0, read: 1, notRead: 0, unknown: 0 },
         tasks: { completed: 1, failed: 0, cancelled: 0, inProgress: 0 },
         lastUsedAt: at('10:00').toISOString(),
       });
@@ -817,14 +823,14 @@ describe.runIf(DATABASE_URL !== undefined)(
       const before = (await stats(skillId))?.versions[0];
       expect(before?.usage).toMatchObject({
         runs: 3,
-        text: { read: 0, notRead: 1, unknown: 2 },
+        text: { inPrompt: 0, read: 0, notRead: 1, unknown: 2 },
         tasks: { failed: 3 },
       });
       expect(before?.outcomes.primary).toMatchObject({ total: 0, attainment: null });
       expect(before?.outcomesWithoutText.primary).toMatchObject({ notAchieved: 3, total: 3 });
       expect(before?.reviewSuggested).toBe(false);
       expect(before?.segments[0]).toMatchObject({
-        usage: { text: { read: 0, notRead: 1, unknown: 2 } },
+        usage: { text: { inPrompt: 0, read: 0, notRead: 1, unknown: 2 } },
         outcomes: { primary: { total: 0 } },
         outcomesWithoutText: { primary: { total: 3 } },
       });
@@ -855,13 +861,39 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
       const result = await stats(skillId);
       const after = result?.versions[0];
-      expect(after?.usage.text).toEqual({ read: 2, notRead: 2, unknown: 2 });
+      expect(after?.usage.text).toEqual({ inPrompt: 0, read: 2, notRead: 2, unknown: 2 });
       expect(after?.outcomes.primary).toMatchObject({ achieved: 1, total: 1, attainment: 1 });
       expect(after?.outcomesWithoutText.primary).toMatchObject({ achieved: 0, total: 3 });
       expect(result?.failureGroups.map((group) => [group.textReached, group.tasks])).toEqual([
         [false, 3],
         [true, 1],
       ]);
+    });
+
+    it('counts a Worker started with the version’s text in its prompt as having it, one that never started not', async () => {
+      const skillId = await skillFamily(['published']);
+      for (const text of ['in_prompt', 'never_started'] as const) {
+        const taskId = await task({
+          status: 'failed',
+          failureReason: 'worker_failed',
+          failedAt: at('09:30'),
+          turnId: await turn('not_achieved', at('09:30')),
+        });
+        await run({
+          taskId,
+          startedAt: at('09:00'),
+          environment: ENV_A,
+          loaded: [[skillId, 1]],
+          text,
+        });
+      }
+      const result = await stats(skillId);
+      expect(result?.versions[0]).toMatchObject({
+        usage: { runs: 2, text: { inPrompt: 1, read: 0, notRead: 0, unknown: 1 } },
+        outcomes: { primary: { notAchieved: 1, total: 1 } },
+        outcomesWithoutText: { primary: { notAchieved: 1, total: 1 } },
+      });
+      expect(result?.failureGroups.map((group) => group.textReached).sort()).toEqual([false, true]);
     });
 
     it('counts a goal its requester refuted as their not achieved, once, and says how many (RS3, I-G20)', async () => {

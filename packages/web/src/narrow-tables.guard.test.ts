@@ -16,6 +16,8 @@ import { describe, expect, it } from 'vitest';
  * `components/kit/` a table is either kit's `DataTable` (cards of its own) or a native card table.
  */
 const PLAIN_TABLE_ALLOWED: Readonly<Record<string, string>> = {
+  'components/members/RoleMatrixDialog.tsx':
+    'a cross table read by comparing its five role columns: they scroll beside a pinned first column',
   'components/platform/PurgeUsersDialog.tsx':
     'outcome list in a dialog: a name and short status columns',
   'components/platform/PurgeWorkspaceDrawer.tsx': 'a three-column count table in a drawer',

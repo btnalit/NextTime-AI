@@ -185,8 +185,6 @@
     "draftProposed.getByTestId('draft-publish').click()": 1,
     "enableButton.click()": 1,
     "enableConfirm.getByTestId('confirm-button').click()": 1,
-    "gateCard.getByTestId('gatekeeper-grant-button').click()": 1,
-    "gateCard.getByTestId('system-access-summary').click()": 1,
     "grantForm.getByTestId('ggf-submit').click()": 1,
     "narrowForm.getByTestId('worker-submit').click()": 1,
     "narrowForm.locator('#wd-system-prompt').fill('768px journey smoke test system prompt.')": 1,
@@ -203,9 +201,6 @@
     "draftLink.click()": 1,
     "enableButton.click()": 1,
     "enableConfirm.getByTestId('confirm-button').click()": 1,
-    "gateCard.getByTestId('system-access-summary').click()": 1,
-    "page .getByTestId('gatekeeper-card') .filter({ hasText: GATE_DISPLAY_NAME }) .getByTestId('system-access-summary') .click()": 1,
-    "page.getByTestId('system-access-drawer').getByTestId('system-governance-refresh').click()": 1,
     "tall.getByTestId('confirm-cancel').click()": 1
   },
   "packages/web/e2e/journeys/03-approve-action.spec.ts": {

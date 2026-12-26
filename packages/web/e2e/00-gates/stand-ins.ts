@@ -45,7 +45,7 @@ export function before(minutes: number): string {
 // --- 能力目录 · Operation ------------------------------------------------------------------------
 
 /** Two gates share the name 「orders」: the rows and the system filter add each one's short id. */
-const ORDERS_EU = '6a0e0000-0000-4000-8000-0000000000a1';
+export const ORDERS_EU = '6a0e0000-0000-4000-8000-0000000000a1';
 const ORDERS_US = '6a0e0000-0000-4000-8000-0000000000b2';
 const BILLING = '6a0e0000-0000-4000-8000-0000000000c3';
 
@@ -122,6 +122,170 @@ export function connectionRequests(requestedBy: string) {
       completedAt: null,
     },
   ];
+}
+
+// --- 模型与配额 · 审批策略 -------------------------------------------------------------------------
+
+/** Six rules set by the signed-in owner: each impact, each handling, one for every system, one
+ *  「总是允许」 whose action has a newer version and one whose action is no longer published. */
+export function approvalRules(setBy: string) {
+  const rule = (n: number, overrides: Record<string, unknown>) => ({
+    id: `6b0e0000-0000-4000-8000-0000000000e${n}`,
+    gatekeeperId: BILLING,
+    actionKindTag: 'invoice.sync',
+    blastRadius: 'medium',
+    autoApprove: false,
+    requesterCanApprove: null,
+    setBy,
+    createdAt: before(n * 24 * 60),
+    updatedAt: before(n * 24 * 60),
+    operationVersion: null,
+    publishedOperationVersion: 1,
+    autoApproveConsent: 'current',
+    ...overrides,
+  });
+  return [
+    rule(1, { autoApprove: true, operationVersion: 1 }),
+    rule(2, {
+      actionKindTag: 'payment.cancel',
+      blastRadius: 'high',
+      requesterCanApprove: false,
+    }),
+    rule(3, {
+      gatekeeperId: null,
+      actionKindTag: 'refund.cancel',
+      blastRadius: 'high',
+      requesterCanApprove: false,
+      publishedOperationVersion: null,
+    }),
+    rule(4, {
+      gatekeeperId: ORDERS_EU,
+      actionKindTag: 'order.sync',
+      autoApprove: true,
+      operationVersion: 1,
+      publishedOperationVersion: 2,
+      autoApproveConsent: 'definition_changed',
+    }),
+    rule(5, {
+      actionKindTag: 'ledger.export',
+      blastRadius: 'low',
+      autoApprove: true,
+      operationVersion: 2,
+      publishedOperationVersion: null,
+      autoApproveConsent: 'definition_changed',
+    }),
+    rule(6, {
+      gatekeeperId: ORDERS_EU,
+      actionKindTag: 'shipment.retry',
+      requesterCanApprove: true,
+    }),
+  ];
+}
+
+/** The published actions beside those rules. `OPERATIONS` has no `order.sync` on `ORDERS_EU`, and
+ *  the page judges the suspended rule by the impact of the version published there now; that
+ *  system describes nothing, so the row shows the action's name alone. */
+export const APPROVAL_OPERATIONS = [
+  ...OPERATIONS,
+  {
+    gatekeeperId: ORDERS_EU,
+    name: 'order.sync',
+    description: '',
+    mode: 'execute',
+    blastRadius: 'medium',
+    autoApprovable: false,
+    version: 2,
+    status: 'published',
+  },
+];
+
+// --- 系统与授权 · 已接入 --------------------------------------------------------------------------
+
+/** Four more, so the list is long enough to have its search box. */
+const MORE_SYSTEMS = ['crm', 'ledger', 'shipping', 'warehouse'].map((name, i) => ({
+  id: `6a0e0000-0000-4000-8000-0000000000d${i}`,
+  name,
+}));
+
+/** What the console reads for six connected systems, `orders` granted to the signed-in owner. */
+export function connectedSystems(owner: string) {
+  const reach = (gateId: string, name: string, granted: boolean) => ({
+    gateId,
+    name,
+    granted,
+    publishedOperationCount: 5,
+    observeOperationCount: 2,
+    executeOperationCount: 3,
+    disabledOperations: [],
+    definitionMismatch: [],
+    excludedByPolicy: false,
+    excludedByProfile: false,
+    inEntryScope: true,
+    workerDefinitionIds: [],
+    ...(granted ? { status: 'direct' } : { status: 'unreachable', reason: 'not_granted' }),
+  });
+  const operations = [ORDERS_EU, BILLING].flatMap((gatekeeperId) =>
+    VERBS.map((verb) => ({
+      gatekeeperId,
+      name: `${gatekeeperId === BILLING ? 'invoice' : 'order'}.${verb.key}`,
+      description: `${verb.zh}${gatekeeperId === BILLING ? '发票' : '订单'}`,
+      mode: verb.mode,
+      blastRadius: verb.blastRadius,
+      autoApprovable: verb.mode === 'observe',
+      version: 1,
+      status: 'published',
+      origin: 'import',
+    })),
+  );
+  const gatekeepers = [
+    ...GATEKEEPERS.filter((gate) => gate.id !== ORDERS_US),
+    ...MORE_SYSTEMS.map((system) => ({
+      ...system,
+      kind: 'http',
+      status: 'active',
+      createdAt: before(6 * 24 * 60),
+      operationCount: 5,
+    })),
+  ];
+  return {
+    readiness: {
+      principalId: owner,
+      ready: true,
+      missing: [],
+      gates: [
+        reach(ORDERS_EU, 'orders', true),
+        reach(BILLING, 'billing', false),
+        ...MORE_SYSTEMS.map(({ id, name }) => reach(id, name, false)),
+      ],
+      workers: [],
+    },
+    operations,
+    gatekeepers,
+    grants: [
+      {
+        id: '6c0e0000-0000-4000-8000-0000000000e1',
+        principalId: owner,
+        resourceType: 'gatekeeper',
+        resourceId: ORDERS_EU,
+        scope: {},
+        status: 'active',
+        grantedBy: owner,
+        createdAt: before(3 * 24 * 60),
+        revokedAt: null,
+        expiresAt: null,
+      },
+    ],
+    gatekeeper: (gatekeeperId: unknown) => {
+      const gate = gatekeepers.find((row) => row.id === gatekeeperId);
+      if (!gate) throw new Error(`no gate ${String(gatekeeperId)}`);
+      return {
+        ...gate,
+        operationDigestCheck: 'declared',
+        health: 'ok',
+        operations: operations.filter((operation) => operation.gatekeeperId === gate.id),
+      };
+    },
+  };
 }
 
 // --- 图谱 · 一个对象的邻居 ------------------------------------------------------------------------

@@ -43,12 +43,12 @@
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
-| 成员 | `#/govern/members` | 成员列表；按登录名加人、建服务凭证、改角色、轮换 API key、停用；服务账号的会话凭证；所有者从一个人的抽屉进入「<名字> 的智能体」（`#/govern/members/<id>/agent`，和我的智能体同一个表单） | 读：运维及以上；写：所有者 | `list_principals`、`add_member`、`create_principal`、`set_principal_role`、`rotate_api_key`、`disable_principal`、`issue_service_handle`、`list_handles`、`revoke_handle`、`lookup_users` |
-| 系统与授权 | `#/govern/systems`、`#/govern/systems/<门 id>`，参数 `tab`（`available`、`requests`）、`complete`、`credential`；旧地址 `#/govern/access` 同页 | 三个标签（第 5 批）：已接入——每个已接入系统一张卡：健康、Operation、谁能用，自接门的密钥轮换与换地址；可启用——待启用的平台实例、录入我的凭证；连接申请。页头「接入一个系统」向导 | 页面全员可开；授权、接入、看连接申请队列：所有者；提申请、录入自己的凭证：成员及以上 | `execution_readiness`、`list_gatekeepers`、`get_gatekeeper`、`list_grants`、`grant_capability`、`revoke_capability`、`list_connection_requests`、`request_connection`、`cancel_connection_request`、`create_connection`、`list_available_gate_instances`、`enable_gate_instance`、`request_gate_instance_enable`、`mint_connection_secret`、`rotate_connection_secret`、`issue_gate_credential_token`、`propose_gate_address_change` |
+| 成员 | `#/govern/members` | 成员表格，角色在行内改，也可以选几个一起改；按登录名加人，分三步新建服务账号（名字与角色、授权、API key）；「角色与权限」是按能力注册表画的只读对照表；一个成员的抽屉写明实际能做什么，服务账号的还有轮换 API key 和它的会话凭证；停用；所有者从一个人的抽屉进入「<名字> 的智能体」（`#/govern/members/<id>/agent`，和我的智能体同一个表单） | 读：运维及以上；写：所有者 | `list_principals`、`add_member`、`create_principal`、`set_principal_role`、`rotate_api_key`、`disable_principal`、`issue_service_handle`、`list_handles`、`revoke_handle`、`lookup_users`、`list_grants`、`list_policies`、`get_agent_profile`、`grant_capability`、`audit_query` |
+| 系统与授权 | `#/govern/systems`、`#/govern/systems/<门 id>`，参数 `tab`（`available`、`requests`）、`complete`、`credential`，打开的系统用 `view`（`actions`、`secret`、`address`，`access` 或不带就是授权）；旧地址 `#/govern/access` 同页 | 三个标签（第 5 批）：已接入——左边系统列表，右边打开的系统，分动作、授权（按成员、按动作）两个标签，自接的门多连接密钥、地址两个标签；可启用——待启用的平台实例、录入我的凭证；连接申请。页头「接入一个系统」向导 | 页面全员可开；授权、接入、看连接申请队列：所有者；提申请、录入自己的凭证：成员及以上 | `execution_readiness`、`list_gatekeepers`、`get_gatekeeper`、`list_grants`、`grant_capability`、`revoke_capability`、`list_connection_requests`、`request_connection`、`cancel_connection_request`、`create_connection`、`list_available_gate_instances`、`enable_gate_instance`、`request_gate_instance_enable`、`mint_connection_secret`、`rotate_connection_secret`、`issue_gate_credential_token`、`propose_gate_address_change` |
 | 能力目录 | `#/govern/catalog/<标签>[/<条目>]` | 4 个标签，四类定义：Operation、Worker、Skill、流程，见 1.5 | 读：全员；提议与发布：构建者及以上 | 见 1.5 |
 | 能力包 | `#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]`（第 4b 批之前是能力目录的两个标签，地址不变） | 2 个标签：可安装、安装历史，见 1.5 | 读：全员；安装、升级、撤销：所有者 | 见 1.5 |
 | 评测 | `#/govern/evaluation/<suites\|drafts>[/<id>]` | 用例集与用例、试跑、月度评测预算、草稿评测、评测封存暂停的解除 | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
-| 模型与配额 | `#/govern/models` | 页头下「模型从哪里来」三层链（平台目录 → 本工作区可选 → 个人选择，各链到设置处；本工作区可选是平台管理员和所有者都能改的同一份名单）；可用模型（只读）、工作区的智能体策略上限、配额、审批策略 | 模型：全员；配额与策略读：运维及以上；写：所有者 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
+| 模型与配额 | `#/govern/models`（`?tab=quotas`、`policies`、`agent`） | 四个标签：模型（三层「谁能选什么」加平台接入的模型，只读）、配额（花费与存储、任务两张卡，日成本和评测预算带已用；用量趋势只给所有者）、审批策略（规则表、「总是允许」清单与收回）、智能体策略；每个标签底部一行「最近变更」 | 模型、智能体策略：全员可看；配额、审批策略：运维及以上可看；修改：所有者，其他人看不到修改入口 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
 | 审计 | `#/govern/audit`（参数 `nodeId`、`resourceType`、`resourceId`、`actionRequestId`） | 溯源、审批上下文、重建、审计流与导出 | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
 
 ### 1.4 平台管理外壳（13 项，作用于全平台，只有平台管理员；分组见 1 节开头）
@@ -92,7 +92,7 @@
 | --- | --- | --- |
 | `components/CatalogPage.tsx` | 153 | 页头、标签条与各标签的切换；四种定义各在 `catalog/` 下一个文件（`OperationsTab` 1217、`SkillsTab` 824、`ProceduresTab` 794、`WorkersTab` 1524 行），几个标签共用的部分在 `catalog/CatalogTabParts.tsx`（652 行，第 4a 批）；四条发布路径的发布确认在 `catalog/PublishConfirm.tsx`（C-001） |
 | `components/platform/PlatformIntegrationsPage.tsx` | 1463 | 4 个标签的界面都在这里 |
-| `components/systems/SystemsPage.tsx` | 1295 | 系统卡片、连接申请、待启用实例、向导入口挤在一页 |
+| `components/systems/SystemsPage.tsx` | 1585 | 系统列表加详情的状态、连接申请、待启用实例、向导入口挤在一页 |
 | `components/platform/PlatformRuntimePage.tsx` | 998 |  |
 | `components/platform/PlatformOverviewPage.tsx` | 966 |  |
 | `components/platform/PlatformModelsPage.tsx` | 945 |  |

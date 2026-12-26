@@ -258,8 +258,8 @@ src/
                           key's membership to the current admin, from the overview page)
                           ChatListPage ChatPage ApprovalQueuePage
                           ActionRequestCard TasksPage TaskDetail
-                          ConnectionsPage (now at /govern/systems) CompleteConnectionForm
-                          RequestConnectionForm RegisteredSystemsSection GatekeeperDetailDrawer
+                          systems/SystemsPage (/govern/systems) CompleteConnectionForm
+                          RequestConnectionForm RegisteredSystemsSection
                           ToolCallRowView TurnStatusBadge SystemStatusLineView
                           — S3.11/S3.14 governance pages: MembersPage (+ CreatePrincipalForm,
                           PrincipalDetail), AccessPage (+ GrantCapabilityForm), CatalogPage,
@@ -287,7 +287,7 @@ src/
 | `#/me/account` | AccountPage (S4.1) | 工作 account |
 | `#/govern/members` | MembersPage | 治理 members |
 | `#/govern/access` | AccessPage | 治理 access |
-| `#/govern/systems[/<gatekeeperId>]` | ConnectionsPage + GatekeeperDetailDrawer | 治理 systems |
+| `#/govern/systems[/<gatekeeperId>]` | systems/SystemsPage (list) + systems/SystemAccessDetail | 治理 systems |
 | `#/govern/catalog[/<tab>]` | CatalogPage (operations/skills/procedures/workers) | 治理 catalog |
 | `#/govern/models` | ModelsPage | 治理 models |
 | `#/govern/audit` | AuditPage | 治理 audit |
@@ -417,7 +417,7 @@ decisions, push reconcile), `StatusChip` (exhaustive over every shared enum valu
 `router` (route parsing/fallback/href round-trip), `role` (inference), `useCapability` (caching,
 push-triggered reload, pagination), `Sidebar` (nav guard + role badge), `MembersPage` (create → key
 shown once, role change, disable), `AccessPage` (grant/revoke), `CatalogPage` (tab switching,
-publish/deprecate), `GatekeeperDetailDrawer` (health-shape variants), `ModelsPage`.
+publish/deprecate), `SystemAccessOperations` (what the gate can do), `ModelsPage`.
 
 S8 W1-A0 additions: `components/kit/button` (variant/size classes, `asChild` via Slot),
 `components/kit/dialog` (closed until triggered, renders, closes via `DialogClose`),

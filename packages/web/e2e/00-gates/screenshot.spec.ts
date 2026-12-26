@@ -9,13 +9,17 @@ import {
 import { clickNav, newChatButton } from '../lib/nav.js';
 import { type Locator, type Page, expect, test } from '../lib/test.js';
 import {
+  APPROVAL_OPERATIONS,
   GATEKEEPERS,
   GRAPH_CENTRE,
   GRAPH_FACTS,
   GRAPH_OBJECTS,
   GRAPH_OVERVIEW,
   OPERATIONS,
+  ORDERS_EU,
   REVIEW_TASK,
+  approvalRules,
+  connectedSystems,
   connectionRequests,
   goalRows,
   standIn,
@@ -211,6 +215,53 @@ test.describe('S8 W1-B screenshot gate', () => {
     await captureWidths(page, 'state-connection-requests');
   });
 
+  // Console batch 9c: 系统与授权 with a system open on 「授权」 — who is granted, whether it works for
+  // them now, and the same system's row marked in the list.
+  test('state: a connected system open on its grants', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    const owner = await signedInOwner(page);
+    const systems = owner.id.then(connectedSystems);
+    await standInFor(page, 'execution_readiness', async () => (await systems).readiness);
+    await standInFor(page, 'list_operations', async () => ({ items: (await systems).operations }));
+    await standInFor(page, 'list_gatekeepers', async () => ({
+      items: (await systems).gatekeepers,
+    }));
+    await standInFor(page, 'list_grants', async () => ({ items: (await systems).grants }));
+    await standInFor(page, 'get_gatekeeper', async ({ gatekeeperId }) =>
+      (await systems).gatekeeper(gatekeeperId),
+    );
+    await loginAsOwner(page);
+    await page.goto(`/#/govern/systems/${ORDERS_EU}`);
+    await expect(page.getByTestId('system-access-row')).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.getByTestId('gatekeeper-card')).toHaveCount(6);
+    await expect(page.getByTestId('system-access-row')).toContainText('owner');
+    await expect(page.getByTestId('gatekeeper-health')).toHaveText('健康');
+    await captureWidths(page, 'state-system-access');
+  });
+
+  // Console batch 9b: 审批策略 with rules — the filters, the table, a suspended 「总是允许」 and the
+  // list each one can be taken back from.
+  test('state: approval rules', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    const owner = await signedInOwner(page);
+    await standInFor(page, 'list_policies', async () => ({
+      items: approvalRules(await owner.id),
+    }));
+    await standIn(page, 'list_operations', { items: APPROVAL_OPERATIONS });
+    await standIn(page, 'list_gatekeepers', { items: GATEKEEPERS });
+    await loginAsOwner(page);
+    await page.goto('/#/govern/models?tab=policies');
+    await expect(page.getByTestId('policies-table')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('always-allow-count')).toContainText('3 条');
+    // Said once the published actions, a read of their own, are in.
+    await expect(page.getByTestId('always-allow-table')).toContainText('已回到逐次审批');
+    // The setter's name comes from a read of its own; until then the row shows a short id.
+    await expect(page.getByTestId('recent-change')).toContainText('owner');
+    await captureWidths(page, 'state-approval-rules');
+  });
+
   // Console batch 11b: 目标 with rows — one chip a row, the steps done and the budget bars.
   test('state: goals with rows', async ({ page }) => {
     test.slow();
@@ -244,13 +295,16 @@ test.describe('S8 W1-B screenshot gate', () => {
     await captureWidths(page, 'state-task-review');
   });
 
-  // #1670: 成员 with a member's drawer open — role, what the role may do, and the key.
+  // #1670: 成员 with a member's drawer open — role and what they can do in effect.
   test('state: member drawer', async ({ page }) => {
     test.slow();
     await freezeClock(page);
     await loginAsOwner(page);
     await page.goto('/#/govern/members');
-    await page.getByTestId('members-list').getByRole('button', { name: /bob/ }).click();
+    await page
+      .getByTestId('members-list')
+      .getByRole('button', { name: /bob.*加入于/ })
+      .click();
     await expect(page.getByTestId('principal-detail')).toBeVisible({ timeout: 20_000 });
     await captureWidths(page, 'state-member-drawer');
   });

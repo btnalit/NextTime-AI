@@ -1,5 +1,5 @@
 import type { ExecutionReadinessWire } from '@nexttime/shared';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useResource } from '../../hooks/useResource.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 
@@ -15,6 +15,8 @@ export interface MemberReachabilityResult {
    *  should not happen here since every id comes from an owner/operator-readable `list_grants`
    *  row and the reader has already proven at least operator by reading that list). */
   readonly failed: ReadonlySet<string>;
+  /** Reads them all again. */
+  readonly retry: () => void;
 }
 
 const EMPTY_MAP: MemberReadinessMap = new Map();
@@ -60,17 +62,21 @@ export function useMemberReachability(
   }, [http, idsKey]);
 
   const resource = useResource(loader);
+  const { reload } = resource;
+  const retry = useCallback(() => void reload(), [reload]);
 
   if (resource.state.status === 'ready') {
     return {
       byPrincipal: resource.state.data.byPrincipal,
       loading: false,
       failed: resource.state.data.failed,
+      retry,
     };
   }
   return {
     byPrincipal: EMPTY_MAP,
     loading: resource.state.status === 'loading',
     failed: EMPTY_SET,
+    retry,
   };
 }

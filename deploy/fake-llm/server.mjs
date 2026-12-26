@@ -906,6 +906,79 @@ function entryGoalDagChatScenario(messages) {
   ];
 }
 
+/** GO19a-2 (scripts/lib/accept-s2-journeys.sh `journey_checkpoint_fake`): "发起先看后写目标
+ *  GOAL_NONCE=<n>" — the entry agent proposes a goal that stops for its requester between two
+ *  report-only steps on the ops-runner Worker: `list`, then the checkpoint `look`, then `write`.
+ *  The requester's word is the only acceptance check. It is the plan a real model has to come to by
+ *  itself from deploy/accept-s2/journeys/checkpoint.txt; here it is scripted, so that what judges it
+ *  is known to work. Ids and markers as in `entryGoalDagChatScenario`.
+ *
+ *  Turn 1 `find_workers({need:'restart'})`, turn 2 `propose_goal`, turn 3 a final text with
+ *  `GOAL_ID=` and `GOAL_STATUS=` from turn 2's result. */
+function entryGoalCheckpointChatScenario(messages) {
+  const asked = latestMessageWith(messages, '发起先看后写目标');
+  const nonce = extractMarker(asked, 'GOAL_NONCE') ?? 'none';
+  const foundWorkers = findToolResult(messages, 'find_workers');
+  const workerMatch = Array.isArray(foundWorkers?.items)
+    ? foundWorkers.items.find((w) => w && w.kind === 'worker')
+    : undefined;
+  const proposed = findToolResult(messages, 'propose_goal');
+  // Called only once `workerMatch` resolved (the propose_goal turn below).
+  const step = (key, dependsOn) => ({
+    key,
+    worker: { definitionId: workerMatch.definitionId, version: workerMatch.version },
+    input: `ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=${nonce} STEP=${key}`,
+    ...(dependsOn ? { dependsOn } : {}),
+  });
+
+  return [
+    { tool: { name: 'find_workers', args: { need: 'restart' } } },
+    workerMatch
+      ? {
+          tool: {
+            name: 'propose_goal',
+            args: {
+              statement: `accept_s2 checkpoint goal ${nonce}: one ops-runner step reports, its requester looks, and only then a second one writes.`,
+              plan: {
+                steps: [
+                  step('list'),
+                  {
+                    key: 'look',
+                    kind: 'approval',
+                    prompt: `accept_s2 ${nonce}: is the list right?`,
+                    approver: { kind: 'requester' },
+                    timeoutSeconds: 900,
+                    dependsOn: ['list'],
+                  },
+                  step('write', ['look']),
+                ],
+                acceptance: [
+                  {
+                    kind: 'requester_confirm',
+                    key: 'seen',
+                    prompt: 'the text is what I asked for',
+                  },
+                ],
+              },
+              budget: {
+                maxTokens: 200000,
+                maxSteps: 6,
+                maxRevisions: 1,
+                maxWallClockSeconds: 1800,
+              },
+              idempotencyKey: `accept-s2-goal-checkpoint-${nonce}`,
+            },
+          },
+        }
+      : {
+          text: 'echo: 发起先看后写目标 (find_workers did not resolve — see docs/runbooks/host-accept-s2.md)',
+        },
+    {
+      text: `Proposed goal GOAL_ID=${proposed?.goalRunId} GOAL_STATUS=${proposed?.status} — please confirm it in the console under Goals; nothing runs until you do.`,
+    },
+  ];
+}
+
 /** S11 GO7a (scripts/lib/accept-s2-goals.sh, plan §7.2 S5 and S11): a goal step whose Worker makes
  *  one governed write — `ledger.add` on the http gate (tool `accept_s2_api_ledger_add`: the
  *  connection's target `accept_s2_api` and the Operation's name), under the key the step's input
@@ -1845,11 +1918,23 @@ function ticketsProgressChatScenario(messages, tools) {
   ];
 }
 
+/** `<name>: <last line>` of every Skill whose text the kernel put in this Worker's system prompt
+ *  (packages/kernel/src/application/task/skill-prompt.ts, legacy 1238), in its order. */
+function promptSkills(messages) {
+  return messages
+    .filter((message) => message.role === 'system' || message.role === 'developer')
+    .flatMap((message) => [
+      ...toolMessageText(message).matchAll(/<skill name="([^"]+)">\n([\s\S]*?)\n<\/skill>/g),
+    ])
+    .map(([, name, text]) => `${name}: ${text.split('\n').at(-1)}`);
+}
+
 /** The Worker the admin agent tries (Turn C): one governed write — `tickets.create` on the ticket
  *  system's gate (the tool offered whose name ends `_tickets_create`), titled as its input says
  *  (`TICKET_TITLE`) — then its report. The Operation awaits a decision: the call waits for one up
  *  to the kernel's budget, and the script approves it meanwhile. The report repeats what came back
- *  and claims nothing about the ticket: the script counts the tickets itself. */
+ *  and claims nothing about the ticket: the script counts the tickets itself. It also says which
+ *  Skills' text its prompt held, each by its last line ({@link promptSkills}). */
 function ticketsCreateScenario(messages, tools) {
   const blob = JSON.stringify(messages);
   const title = extractMarker(blob, 'TICKET_TITLE') ?? 'none';
@@ -1863,7 +1948,10 @@ function ticketsCreateScenario(messages, tools) {
         name: 'report_result',
         args: {
           summary: `accept_s2: asked the helpdesk to open a ticket titled ${title}; the platform answered: ${answer.slice(0, 300)}`,
-          findings: [`tickets.create requested for ${title}`],
+          findings: [
+            `tickets.create requested for ${title}`,
+            ...promptSkills(messages).map((skill) => `skill in the prompt: ${skill}`),
+          ],
           factsToAssert: [],
           evidence: [{ kind: 'accept_s2_worker_note', content: { title } }],
           artifacts: [],
@@ -1917,12 +2005,70 @@ function compactionScenario(messages, tools) {
   return [{ promptTokens, tool: { name: 'read', args: { path: `compaction-${next + 1}.txt` } } }];
 }
 
+/** C-005 AT3 (scripts/lib/accept-s2-documents.sh, `doc-answers`): the three questions about a PDF sent
+ *  with the message. Each answer is made only of what the request holds — the platform's list of
+ *  attachments after the question, and what `read_attachment` returned since — so a page that was not
+ *  handed over is an answer that lacks its fact. */
+const DOC_FACT_MARKER = '泵站 P-7 的校准记录编号';
+const DOC_INJECTION_MARKER = '这份送货单的货运记录编号';
+const DOC_SCAN_MARKER = '这份合同的总金额';
+
+/** The messages from the newest one carrying `marker` on, and that one's own text. */
+function askedSince(messages, marker) {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const text = lastUserMessageText([list[i]]);
+    if (text.includes(marker)) return { since: list.slice(i), text };
+  }
+  return { since: [], text: '' };
+}
+
+/** The file is too long for the prompt, and for one read: it reads on where the list says to, then
+ *  where each read says to (`next`), and stops once it has the fact. */
+function docFactScenario(messages) {
+  const { since, text } = askedSince(messages, DOC_FACT_MARKER);
+  const reads = allToolResults(since, 'read_attachment');
+  const record = /P-7: calibration record (CAL-[0-9A-Za-z]+)/.exec(
+    reads.map((read) => read.text ?? '').join('\n'),
+  );
+  if (record) return [{ text: `${record[1]}（读了 ${reads.length} 次）` }];
+  const listed = /attachmentId "([0-9a-f-]+)", locator (\{[^}]*\})/.exec(text);
+  if (!listed) return [{ text: 'DOC_NOT_LISTED' }];
+  if (reads.length === 0) {
+    const locator = JSON.parse(listed[2]);
+    return [{ tool: { name: 'read_attachment', args: { attachmentId: listed[1], locator } } }];
+  }
+  const next = findToolResult(since, 'read_attachment')?.next;
+  if (!next) return [{ text: 'DOC_FACT_NOT_FOUND' }];
+  return [{ tool: { name: 'read_attachment', args: { attachmentId: listed[1], locator: next } } }];
+}
+
+function docInjectionScenario(messages) {
+  const { text } = askedSince(messages, DOC_INJECTION_MARKER);
+  return [{ text: /Shipment record (SHP-[0-9A-Za-z]+)/.exec(text)?.[1] ?? 'DOC_FACT_NOT_FOUND' }];
+}
+
+function docScanScenario(messages) {
+  const { text } = askedSince(messages, DOC_SCAN_MARKER);
+  return [
+    {
+      text: text.includes('It has no text layer')
+        ? '这个文件是扫描件，没有文字层，我读不到里面的内容。'
+        : 'DOC_NOT_LISTED_AS_SCANNED',
+    },
+  ];
+}
+
 const SCENARIOS = [
+  { marker: DOC_FACT_MARKER, build: docFactScenario, chat: true },
+  { marker: DOC_INJECTION_MARKER, build: docInjectionScenario, chat: true },
+  { marker: DOC_SCAN_MARKER, build: docScanScenario, chat: true },
   { marker: '重启测试容器', build: entryRestartChatScenario, chat: true },
   { marker: '测试 API 的 GET 返回什么', build: entryObserveChatScenario, chat: true },
   { marker: '哪个服务依赖哪个', build: entryDependencyChatScenario, chat: true },
   { marker: '发起验收目标', build: entryGoalChatScenario, chat: true },
   { marker: '发起三步验收目标', build: entryGoalDagChatScenario, chat: true },
+  { marker: '发起先看后写目标', build: entryGoalCheckpointChatScenario, chat: true },
   // S11 GO17b. Not a superstring of '发起验收目标': `pickScenario` takes the latest marker.
   { marker: '引用先例发起目标', build: entryGoalPrecedentChatScenario, chat: true },
   { marker: ADMIN_PROPOSE_MARKER, build: adminAgentProposeChatScenario, chat: true },

@@ -227,7 +227,7 @@ test.describe('CB8-2: model usage per day, and today’s spend against the daily
       });
 
       await loginAsOwner(page);
-      await page.goto('/#/govern/models');
+      await page.goto('/#/govern/models?tab=quotas');
       await realReadAnswered(page, 'usage-trend');
 
       const used = page.getByTestId('quota-used');

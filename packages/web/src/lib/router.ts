@@ -91,6 +91,13 @@ export function isPackTab(tab: CatalogTab): tab is PackTab {
  *  connection requests. */
 export const SYSTEMS_TAB_VALUES = ['connected', 'available', 'requests'] as const;
 export type SystemsTab = (typeof SYSTEMS_TAB_VALUES)[number];
+
+/** The four parts of 模型与配额 (batch 9b); 模型 is the page's default address. */
+export const MODELS_TAB_VALUES = ['models', 'quotas', 'policies', 'agent'] as const;
+export type ModelsTab = (typeof MODELS_TAB_VALUES)[number];
+/** The tabs of one system's detail in 系统与授权 (`?view=`); 授权 is the default. */
+export const SYSTEM_VIEW_VALUES = ['actions', 'access', 'secret', 'address'] as const;
+export type SystemView = (typeof SYSTEM_VIEW_VALUES)[number];
 export const APPROVALS_TAB_VALUES = ['actions', 'checkpoints', 'proposals', 'requests'] as const;
 export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
 
@@ -455,7 +462,8 @@ export const hrefs = {
   // report for the alternative considered.
   access: () => '#/govern/access',
   systems: () => '#/govern/systems',
-  gatekeeper: (gatekeeperId: string) => `#/govern/systems/${encodeURIComponent(gatekeeperId)}`,
+  gatekeeper: (gatekeeperId: string, view: SystemView = 'access') =>
+    `#/govern/systems/${encodeURIComponent(gatekeeperId)}${view === 'access' ? '' : `?view=${view}`}`,
   /** S11 AA5b: 系统与授权 opening 完成连接 on one connection request — the admin chat's link from
    *  the `request_connection` call that made it (`readCompleteConnectionRequest`). */
   completeConnectionRequest: (requestId: string) =>
@@ -476,6 +484,9 @@ export const hrefs = {
       ? `#/govern/evaluation/${tab}/${encodeURIComponent(itemId)}`
       : `#/govern/evaluation/${tab}`,
   models: () => '#/govern/models',
+  /** Batch 9b: 模型与配额 on one of its tabs (模型 is the page's default address). */
+  modelsTab: (tab: ModelsTab) =>
+    tab === 'models' ? '#/govern/models' : `#/govern/models?tab=${tab}`,
   audit: () => '#/govern/audit',
   graph: () => '#/work/graph',
   platformOverview: () => '#/platform/overview',
@@ -645,6 +656,22 @@ export function readSystemsTab(hash: string): SystemsTab | null {
   if (query === -1) return null;
   const tab = new URLSearchParams(hash.slice(query + 1)).get('tab') ?? '';
   return (SYSTEMS_TAB_VALUES as readonly string[]).includes(tab) ? (tab as SystemsTab) : null;
+}
+
+/** The 模型与配额 tab `hrefs.modelsTab` names, else `null` (the page's default, 模型). */
+export function readModelsTab(hash: string): ModelsTab | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const tab = new URLSearchParams(hash.slice(query + 1)).get('tab') ?? '';
+  return (MODELS_TAB_VALUES as readonly string[]).includes(tab) ? (tab as ModelsTab) : null;
+}
+
+/** The tab of a system's detail `hrefs.gatekeeper` names, else `null`. */
+export function readSystemView(hash: string): SystemView | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const view = new URLSearchParams(hash.slice(query + 1)).get('view') ?? '';
+  return (SYSTEM_VIEW_VALUES as readonly string[]).includes(view) ? (view as SystemView) : null;
 }
 
 /** The gate `hrefs.gateCredential` asks 系统与授权 to put 「录入我的凭证」 in focus for, else `null`. */

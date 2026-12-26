@@ -69,6 +69,9 @@ export interface ConfirmProps {
   /** `medium` only: which edge of the trigger it lines up with, `end` by default. `start` for a
    *  trigger at the left of its content, where `end` puts the confirm over the sidebar. */
   readonly align?: 'start' | 'end';
+  /** `medium` only: opens on 取消 without the destructive look `danger` gives. For a confirm that
+   *  keys still being typed may open (an arrow in a native list): the next Enter must not run it. */
+  readonly focusCancel?: boolean;
   readonly testId?: string;
   /** `low` only: pushes the after-the-fact toast. `kit/confirm` carries no toast system of its
    *  own (S8 risk ① — a new `components/kit/*` file may not import `components/ui/*`); the caller
@@ -399,6 +402,7 @@ function MediumTier({
   testId,
   errorOverrides,
   align = 'end',
+  focusCancel = false,
 }: ConfirmProps) {
   const t = useT();
   const resolvedConfirmLabel = confirmLabel ?? t('确认', 'Confirm');
@@ -476,7 +480,7 @@ function MediumTier({
               // box to tick, a reason to type) — a disabled button takes no focus, which left it
               // on the trigger behind the popover, unheard by a screen reader. Never onto the
               // first box to tick: a stray Space would tick it before it was read.
-              (danger || confirmDisabled ? cancelRef : confirmRef).current?.focus();
+              (danger || focusCancel || confirmDisabled ? cancelRef : confirmRef).current?.focus();
             }}
             onEscapeKeyDown={(event) => {
               // Radix's dismissable layer listens in the capture phase; a caller may render
