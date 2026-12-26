@@ -21,6 +21,7 @@ import { Confirm } from '../../kit/confirm.js';
 import { EmptyState } from '../../kit/empty-state.js';
 import { ErrorBanner } from '../../kit/error-banner.js';
 import { Field, describedBy } from '../../kit/field.js';
+import { WithInfoTip } from '../../kit/info-tip.js';
 import { KeyValue } from '../../kit/key-value.js';
 import { Notice } from '../../kit/notice.js';
 import { RouteLink } from '../../kit/route-link.js';
@@ -157,18 +158,18 @@ export function ProposalDetail({
               }
             : {
                 key: 'source',
-                label: t('来源名', 'Source name'),
-                value: (
-                  <span
-                    className="mono wrap-anywhere"
-                    title={t(
+                label: (
+                  <WithInfoTip
+                    topic={t('来源名', 'Source name')}
+                    tip={t(
                       '工作区里新建的 Skill 和 Worker 以它命名',
                       'New Skills and Workers in a workspace are named under it',
                     )}
                   >
-                    {proposal.sourceName}
-                  </span>
+                    {t('来源名', 'Source name')}
+                  </WithInfoTip>
                 ),
+                value: <span className="mono wrap-anywhere">{proposal.sourceName}</span>,
               },
         ]}
       />

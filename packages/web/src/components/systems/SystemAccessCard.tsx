@@ -37,6 +37,7 @@ import {
 } from '../kit/dropdown-menu.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { InfoLabel } from '../kit/info-tip.js';
 import { RefChip } from '../kit/ref-chip.js';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../kit/sheet.js';
 import { StatusChip } from '../kit/status-chip.js';
@@ -244,17 +245,30 @@ function MyReachability({
     : gate.status === 'unreachable'
       ? gateReasonText(gate.reason, t, 'me', refusalKind(gate.definitionMismatch))
       : undefined;
+  // Legacy 245 e: it sits right after 「谁能用」's summary (「张三等 2 人」), so it says whose it is —
+  // never reads as 「张三 可直接调用」.
+  const label = t(`你：${gateStatusLabel(shown, t)}`, `You: ${gateStatusLabel(shown, t)}`);
+  const className = `chip chip-s ${GATE_STATUS_TONE[shown]}`;
+  if (reason) {
+    return (
+      <InfoLabel
+        className={className}
+        testId="gatekeeper-reachability"
+        data={{ 'data-status': gate.status, 'data-health': down?.health }}
+        tip={reason}
+      >
+        {label}
+      </InfoLabel>
+    );
+  }
   return (
     <span
-      className={`chip chip-s ${GATE_STATUS_TONE[shown]}`}
+      className={className}
       data-testid="gatekeeper-reachability"
       data-status={gate.status}
       data-health={down?.health}
-      title={reason}
     >
-      {/* Legacy 245 e: it sits right after 「谁能用」's summary (「张三等 2 人」), so it says whose it
-       *  is — never reads as 「张三 可直接调用」. */}
-      {t(`你：${gateStatusLabel(shown, t)}`, `You: ${gateStatusLabel(shown, t)}`)}
+      {label}
     </span>
   );
 }
@@ -276,7 +290,7 @@ function RefusedOperationsChip({ gate }: { readonly gate: ExecutionReadinessGate
       .join(separator);
   const changed = names(false, '、');
   const gone = names(true, '、');
-  const title = [
+  const which = [
     changed.length > 0
       ? t(
           `门运行的定义和已发布的不一样：${changed}`,
@@ -290,13 +304,9 @@ function RefusedOperationsChip({ gate }: { readonly gate: ExecutionReadinessGate
     .filter((line): line is string => line !== null)
     .join(t('；', '; '));
   return (
-    <span
-      className="chip chip-s chip-warn"
-      data-testid="gatekeeper-refused-operations"
-      title={title}
-    >
+    <InfoLabel className="chip chip-s chip-warn" testId="gatekeeper-refused-operations" tip={which}>
       {t(`${count} 个 Operation 调用被拒`, `${count} operation(s) refused`)}
-    </span>
+    </InfoLabel>
   );
 }
 
@@ -583,30 +593,30 @@ export function SystemAccessCard({
           {/* UX acceptance of #612 (P2-3): a gate the workspace connected itself is a first-class
               system with its own resync, not something being phased out — never 「旧注册」. */}
           {!healthInfo.linked ? (
-            <span
+            <InfoLabel
               className="tag"
-              data-testid="gatekeeper-self-connected-tag"
-              title={t(
+              testId="gatekeeper-self-connected-tag"
+              tip={t(
                 '工作区自己接入的门，不经平台门实例目录；门改了清单后用「重新读取门的清单」同步',
                 'Connected by this workspace, outside the platform gate-instance catalog — re-sync it with “Re-read the gate’s manifest” after the gate changes',
               )}
             >
               {t('自己接入', 'Self-connected')}
-            </span>
+            </InfoLabel>
           ) : null}
           {/* Legacy 675: the platform suspended this gate — said on the row itself, not only as
               「你：用不了」; the drawer (「健康与操作」) says when and the reason it gave. */}
           {gate.reason === 'suspended_by_platform' ? (
-            <span
+            <InfoLabel
               className="tag text-warn"
-              data-testid="gatekeeper-platform-suspended-tag"
-              title={t(
+              testId="gatekeeper-platform-suspended-tag"
+              tip={t(
                 '平台管理员暂停了这个门：对它的每次调用都被拒绝，暂停原因在「健康与操作」里。工作区里解除不了，要请平台管理员恢复',
                 'A platform administrator suspended this gate: every call to it is refused, and “Health & operations” says why. Nothing in this workspace lifts it; ask a platform administrator to resume it',
               )}
             >
               {t('平台已暂停', 'Suspended by the platform')}
-            </span>
+            </InfoLabel>
           ) : null}
         </div>
         <div className="data-row-meta" data-testid="gatekeeper-ops-summary">
@@ -653,10 +663,6 @@ export function SystemAccessCard({
             variant="ghost"
             size="s"
             onClick={() => setAddressChangeOpen(true)}
-            title={t(
-              '这个门有一个等平台管理员批准的更换地址申请：点开查看它，或撤回',
-              'A move of this gate to a new address awaits a platform administrator: open it to see where it stands, or withdraw it',
-            )}
             data-testid="gatekeeper-address-change-pending"
           >
             <span
@@ -995,14 +1001,8 @@ function GranteeRow({
       />
       {isSelf ? <span className="tag">{t('你', 'You')}</span> : null}
       {approver ? (
-        <span
-          className="tag"
-          title={t(
-            '这份授权也让这位成员成为这个门上所有动作的审批者',
-            'This grant also makes them an approver of every action on this gate',
-          )}
-          data-testid="system-access-approver-tag"
-        >
+        // What that means is the paragraph above the list.
+        <span className="tag" data-testid="system-access-approver-tag">
           {t('也是审批者', 'Also an approver')}
         </span>
       ) : null}

@@ -34,7 +34,7 @@ only; it is never executed.
 | `containers.list` | observe | low | true | false | → `Container` facts (all containers except agent containers, see below; `all:false` filters to running only); each container as a list item (below) |
 | `container.inspect` | observe | low | true | false | → one `Container` fact; the one Operation that returns a container's labels |
 | `compose.ls` | observe | low | true | false | groups containers by `com.docker.compose.project` label (`project` for one); each a list item without its project |
-| `container.logs_tail` | observe | low | true | false | de-multiplexed stdout+stderr text |
+| `container.logs_tail` | observe | low | true | false | the last `tail` lines (200 by default) of stdout and stderr, each starting with its time; `since` limits them to a period (below) |
 | `container.restart` | execute | medium | **false** | **false** | `simulate` returns the target container; idempotent `apply`; queued per container (`target`, see below); held to the change scope |
 | `compose.up` | execute | high | **false** | true | starts existing stopped containers in the named project (see below); held to the change scope |
 | `compose.down` | execute | high | **false** | true | stops running containers in the named project; held to the change scope |
@@ -68,6 +68,20 @@ should name it the same way every time, preferably by the full `id` that `contai
 
 The declaration takes effect in a workspace once its owner aligns the gate's Operations
 (resync); an upgrade alone changes no published Operation.
+
+### Log lines carry their time, and can be read since a moment (legacy 1187)
+
+`container.logs_tail` returns `{id, tail, since?, readAt, lines, text}`. Every line of `text` starts
+with the time Docker received it (RFC 3339, UTC, cut to the second), whether or not the program
+writes a time of its own; the two may differ, since a program can write about an earlier moment.
+Docker splits a line over 16 KiB into pieces; the gate joins them again.
+
+`since` is optional: a duration back from now (`30m`, `24h`, `7d`) or an RFC 3339 time with its
+zone. The result has only the lines from then on, still at most `tail` of them, and `since` in the
+result is the moment it was read as. A value that is not a time, or a time still to come, is refused
+with 403 `operation_refused` instead of returning an empty log, which would read as "nothing
+happened". `lines` is how many Docker returned, counted the way it counts `tail` (each piece of a
+split line is one): when it equals `tail`, there may be older lines in the period that were not read.
 
 ### Platform agent containers are out of reach (R-04)
 

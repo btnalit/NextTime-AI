@@ -30,6 +30,7 @@ import { hrefs, readNewProviderPreset, readProviderPreset } from '../../lib/rout
 import { Confirm } from '../kit/confirm.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { DrawerSection, DrawerSections } from '../kit/drawer-section.js';
+import { InfoLabel } from '../kit/info-tip.js';
 import { InlineError } from '../kit/inline-error.js';
 import { ModelHealthTag } from '../kit/model-health.js';
 import { PageHeader } from '../kit/page-header.js';
@@ -372,12 +373,11 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
           .map(({ modelId }) => modelId);
         return (
           <span className="row-wrap">
-            <span
+            <InfoLabel
               className={`chip chip-s chip-${status.tone}`}
-              data-testid="provider-enabled-chip"
-              data-status={status.kind}
-              data-tone={status.tone}
-              title={[
+              testId="provider-enabled-chip"
+              data={{ 'data-status': status.kind, 'data-tone': status.tone }}
+              tip={[
                 t(status.detailZh, status.detailEn),
                 status.adminNextZh ? t(status.adminNextZh, status.adminNextEn ?? '') : null,
                 // Only a status the last test decided gets that test's reason, and in the
@@ -390,18 +390,18 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
                 .join(' — ')}
             >
               {t(status.zh, status.en)}
-            </span>
+            </InfoLabel>
             {unknown.length > 0 ? (
-              <span
+              <InfoLabel
                 className="chip chip-s chip-warn"
-                title={t(
+                tip={t(
                   `${unknown.join('、')} 的上下文长度未知，先按 ${DEFAULT_CONTEXT_TEXT} token 算，对话会压缩得太早或太晚。点「测试调用」会自动读取；读不到就在「编辑」里每个模型下方填写。`,
                   `The context length of ${unknown.join(', ')} is unknown and taken as ${DEFAULT_CONTEXT_TEXT} tokens, so conversations are compacted too early or too late. Test reads it from the provider; if that finds nothing, enter it under each model in Edit.`,
                 )}
-                data-testid="provider-models-unknown-context"
+                testId="provider-models-unknown-context"
               >
                 {t(`${unknown.length} 个上下文未知`, `${unknown.length} with an unknown context`)}
-              </span>
+              </InfoLabel>
             ) : null}
           </span>
         );
@@ -437,16 +437,16 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
               {provider.models.length}
             </span>
             {unpriced.length > 0 ? (
-              <span
+              <InfoLabel
                 className="chip chip-s chip-warn"
-                title={t(
+                tip={t(
                   `${unpriced.join('、')} 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。在「编辑」里每个模型下方填价格。`,
                   `${unpriced.join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price: the cost of their calls cannot be worked out, so no workspace’s daily cost budget covers them. Set a price under each model in Edit.`,
                 )}
-                data-testid="provider-models-unpriced"
+                testId="provider-models-unpriced"
               >
                 {t(`${unpriced.length} 个没有价格`, `${unpriced.length} without a price`)}
-              </span>
+              </InfoLabel>
             ) : null}
           </span>
         );
@@ -505,12 +505,12 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
           'The providers llm-proxy routes to; workspaces only pick from this projection.',
         )}
         primaryAction={
+          // ux-lint-allow-disabled: the notice under this header says why, and what fixes it.
           <Button
             variant="primary"
             icon="plus"
             onClick={() => setDrawer({ kind: 'create' })}
             disabled={meta?.storeWritable === false}
-            title={readOnlyTitle}
             data-testid="provider-create"
           >
             {t('新增供应商', 'Add provider')}

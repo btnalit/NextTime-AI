@@ -1,4 +1,9 @@
-import type { ContainerSummary, DockerClient, ListContainersOptions } from '../docker-client.js';
+import type {
+  ContainerSummary,
+  DockerClient,
+  ListContainersOptions,
+  TimedLog,
+} from '../docker-client.js';
 
 /**
  * fake-docker-client: an in-memory `DockerClient` for `transport.test.ts` — never touches a real
@@ -19,6 +24,8 @@ export interface FakeContainerSeed {
 export interface FakeDockerClient extends DockerClient {
   readonly inspectCalls: string[];
   readonly logsTailCalls: string[];
+  /** Each `logsTail` call's `since`. */
+  readonly logsSince: Array<Date | undefined>;
   readonly restartCalls: Array<{ id: string; timeoutSeconds: number }>;
   readonly startCalls: string[];
   readonly stopCalls: string[];
@@ -61,6 +68,7 @@ export function createFakeDockerClient(seeds: readonly FakeContainerSeed[] = [])
 
   const inspectCalls: string[] = [];
   const logsTailCalls: string[] = [];
+  const logsSince: Array<Date | undefined> = [];
   const restartCalls: Array<{ id: string; timeoutSeconds: number }> = [];
   const startCalls: string[] = [];
   const stopCalls: string[] = [];
@@ -80,6 +88,7 @@ export function createFakeDockerClient(seeds: readonly FakeContainerSeed[] = [])
   return {
     inspectCalls,
     logsTailCalls,
+    logsSince,
     restartCalls,
     startCalls,
     stopCalls,
@@ -109,11 +118,15 @@ export function createFakeDockerClient(seeds: readonly FakeContainerSeed[] = [])
       return toSummary(found);
     },
 
-    async logsTail(id: string, tail: number): Promise<string> {
+    async logsTail(id: string, tail: number, since?: Date): Promise<TimedLog> {
       logsTailCalls.push(id);
+      logsSince.push(since);
       const found = findByIdOrName(id);
       if (!found) throw new Error(`no such container: ${id}`);
-      return `fake logs for ${found.name} (tail=${tail})`;
+      return {
+        text: `2026-12-25T07:00:00Z fake logs for ${found.name} (tail=${tail})\n`,
+        lines: 1,
+      };
     },
 
     async restart(id: string, timeoutSeconds: number): Promise<void> {
