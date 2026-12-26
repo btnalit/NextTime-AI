@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CapabilityCaller } from '../lib/clients.js';
@@ -71,7 +71,7 @@ function Harness({
 }
 
 describe('PrincipalDetail role change (design review P1-8)', () => {
-  it('a step down saves straight away, and the toast’s 撤销 puts the role back', async () => {
+  it('a step down is asked first too, saying what it ends for good; the toast’s 撤销 puts the role back', async () => {
     const roles: string[] = [];
     const http = drawerHttp((role) => {
       roles.push(role);
@@ -81,8 +81,13 @@ describe('PrincipalDetail role change (design review P1-8)', () => {
     render(<Harness http={http} notify={notify} />);
 
     fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'member' } });
+    const confirm = await screen.findByTestId('principal-role-confirm');
+    expect(confirm.textContent).toContain('不再能：在能力目录里提议、发布和下线');
+    expect(confirm.textContent).toContain('把角色改回来也不恢复');
+    expect(roles).toEqual([]);
+    fireEvent.click(within(confirm).getByRole('button', { name: '改为成员' }));
     await waitFor(() => expect(roles).toEqual(['member']));
-    expect(screen.queryByTestId('principal-role-confirm')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('principal-role-confirm')).toBeNull());
     const done = notify.mock.calls[0]?.[0];
     expect(done?.title).toBe('已把「Bob」改为成员');
     expect(done?.action?.label).toBe('撤销');
@@ -99,6 +104,11 @@ describe('PrincipalDetail role change (design review P1-8)', () => {
     const notify = vi.fn<(input: ConfirmNotify) => void>();
     render(<Harness http={http} notify={notify} initial={service} />);
     fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'member' } });
+    fireEvent.click(
+      within(await screen.findByTestId('principal-role-confirm')).getByRole('button', {
+        name: '改为成员',
+      }),
+    );
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
     expect(notify.mock.calls[0]?.[0].action).toBeUndefined();
   });

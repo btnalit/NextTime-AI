@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useAskForAccess } from '../hooks/useAskForAccess.js';
 import { useCanOpen } from '../hooks/useCanOpen.js';
 import { invalidateCapability, useCapabilityList } from '../hooks/useCapability.js';
+import { useFocusWhenKeyLost } from '../hooks/useFocusWhenLost.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
 import { auditHref } from '../lib/audit.js';
 import type { CapabilityCaller } from '../lib/clients.js';
-import { isForbiddenError, isPrincipalRefusal, presentError } from '../lib/errors.js';
+import { isForbiddenError, presentError } from '../lib/errors.js';
 import type { PrincipalRow } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
 import { infoTip } from '../lib/info-tips.js';
@@ -141,9 +142,10 @@ export function MembersPage({
   /** The member whose drawer was opened by 「停用…」 in its row. */
   const [askDisableId, setAskDisableId] = useState<string | null>(null);
   /** Role changes in the table that did not go through, by member. */
-  const [roleErrors, setRoleErrors] = useState<ReadonlyMap<string, unknown>>(new Map());
   /** The service account whose key is on screen: created, whichever way its drawer closes. */
   const createdRef = useRef<PrincipalRow | null>(null);
+  /** The new account's systems are being granted: its drawer stays until they are. */
+  const grantingRef = useRef(false);
   /** The member the drawer opened on, and whether they were active then. */
   const openedAs = useRef<{ readonly id: string; readonly active: boolean } | null>(null);
   const disabledRef = useRef<HTMLElement>(null);
@@ -187,6 +189,12 @@ export function MembersPage({
   const activeRows = rows.filter((row) => !row.disabledAt && row.kind !== 'agent');
   const workerRows = rows.filter((row) => !row.disabledAt && row.kind === 'agent');
   const disabledRows = rows.filter((row) => row.disabledAt);
+  // Someone was disabled while their role was being changed: the row, and the picker focus was on,
+  // moved into the folded group, so focus goes to that group's line.
+  useFocusWhenKeyLost(
+    principals.state.status === 'ready' ? disabledRows.map((row) => row.id).join() : null,
+    () => disabledRef.current,
+  );
   const same = sameNameIds(
     rows,
     (row) => row.id,
@@ -309,23 +317,14 @@ export function MembersPage({
     onOpen: openDetail,
     rowMenu,
     onChanged: updateRow,
-    roleErrors,
-    onRoleError: (error: unknown | null, row: PrincipalRow) => {
-      setRoleErrors((current) => {
-        const next = new Map(current);
-        if (error === null) next.delete(row.id);
-        else next.set(row.id, error);
-        return next;
+    // Disabled meanwhile: the row folds away and its confirm with it, so a toast says why.
+    onRoleRefused: (error: unknown, row: PrincipalRow) => {
+      const name = withSameNameId(row.displayName, row.id, same);
+      toast.push({
+        tone: 'danger',
+        title: t(`没能修改「${name}」的角色`, `Could not change the role of ${name}`),
+        description: presentError(error, t).message,
       });
-      // Disabled meanwhile: the row folds away with the reason in it, so a toast says it.
-      if (error !== null && isPrincipalRefusal(error, 'disabled')) {
-        const name = withSameNameId(row.displayName, row.id, same);
-        toast.push({
-          tone: 'danger',
-          title: t(`没能修改「${name}」的角色`, `Could not change the role of ${name}`),
-          description: presentError(error, t).message,
-        });
-      }
     },
     onForbidden: permissions.markDenied,
     onStale: refreshList,
@@ -589,7 +588,7 @@ export function MembersPage({
       <Sheet
         open={drawer.kind === 'create'}
         onOpenChange={(open) => {
-          if (open) return;
+          if (open || grantingRef.current) return;
           if (createdRef.current !== null) finishCreate(createdRef.current);
           else setDrawer({ kind: 'closed' });
         }}
@@ -617,6 +616,9 @@ export function MembersPage({
               onCreated={(principal) => {
                 createdRef.current = principal;
                 refreshList();
+              }}
+              onGranting={(granting) => {
+                grantingRef.current = granting;
               }}
               onDone={finishCreate}
             />

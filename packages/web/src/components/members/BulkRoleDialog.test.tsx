@@ -76,4 +76,21 @@ describe('BulkRoleDialog', () => {
     fireEvent.click(within(dialog).getByTestId('members-bulk-save'));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(3, 'auditor'));
   });
+
+  it('one refused does not stop the rest, and a second press while it saves sends nothing more', async () => {
+    const call = vi.fn(async (_name: string, params?: unknown) => {
+      const { principalId, role } = params as { principalId: string; role: PrincipalRow['role'] };
+      if (principalId === 'p-1') throw new HttpError('network', 'offline');
+      return { ...row(principalId, principalId), role };
+    });
+    render(<Harness http={{ call: call as CapabilityCaller['call'] }} onDone={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('改成'), { target: { value: 'member' } });
+    expect(screen.getByTestId('members-bulk-ends').textContent).toContain('改回来也不恢复');
+    fireEvent.click(screen.getByTestId('members-bulk-save'));
+    fireEvent.click(screen.getByTestId('members-bulk-save'));
+    await screen.findByTestId('members-bulk-result');
+    expect(
+      call.mock.calls.map(([, params]) => (params as { principalId: string }).principalId),
+    ).toEqual(['p-1', 'p-2', 'p-3']);
+  });
 });

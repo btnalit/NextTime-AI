@@ -4932,13 +4932,6 @@ td .goal-row-standing {
   white-space: nowrap;
 }
 
-/* Why a role did not change, under the picker that asked. */
-.members-role-error {
-  max-width: 280px;
-  margin-top: var(--space-1);
-  white-space: normal;
-}
-
 .members-bulk-list {
   display: flex;
   flex-direction: column;

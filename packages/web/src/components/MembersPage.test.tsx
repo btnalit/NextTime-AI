@@ -228,6 +228,27 @@ describe('MembersPage', () => {
     );
     const dialog = await screen.findByTestId('issued-handle-dialog');
     expect(within(dialog).getByTestId('issued-handle-token').textContent).toBe('svc_handle_abc123');
+    // Shown once, as an API key is: closing the drawer asks first.
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect((await screen.findByTestId('discard-confirm')).textContent).toContain('只显示这一次');
+  });
+
+  it('a rotated API key is shown once: closing the drawer asks first', async () => {
+    const http = scriptedHttp({
+      list_principals: () => ({ items: [principal({ kind: 'service', displayName: 'CI' })] }),
+      rotate_api_key: () => ({ principalId: 'p-1', apiKey: 'sk-once-fixture-value' }),
+    });
+    renderPage(http);
+    openMember(await screen.findByTestId('member-row'));
+    fireEvent.click(await screen.findByRole('button', { name: /轮换/ }));
+    const ask = await screen.findByTestId('rotate-api-key-confirm');
+    fireEvent.click(within(ask).getByTestId('confirm-button'));
+    const rotated = await screen.findByTestId('rotated-api-key');
+    // The confirm goes first: an Escape before that would be answered by it.
+    await waitFor(() => expect(screen.queryByTestId('rotate-api-key-confirm')).toBeNull());
+    fireEvent.keyDown(rotated, { key: 'Escape' });
+    expect((await screen.findByTestId('discard-confirm')).textContent).toContain('只显示这一次');
+    expect(screen.getByTestId('rotated-api-key').textContent).toContain('sk-once-fixture-value');
   });
 
   it('D3/B7: the TTL cap is read from the registry (one year) and only presets under it are offered', async () => {
@@ -813,9 +834,12 @@ describe('MembersPage', () => {
     const drawer = await screen.findByTestId('principal-detail');
     expect(screen.queryByTestId('principal-status')).toBeNull();
 
-    // A step down, so it saves straight away (design review P1-8; to auditor asks first since the
-    // #1670 review, so this steps an operator down to member).
     fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'member' } });
+    fireEvent.click(
+      within(await screen.findByTestId('principal-role-confirm')).getByRole('button', {
+        name: '改为成员',
+      }),
+    );
 
     await waitFor(() => expect(screen.getByTestId('principal-status').textContent).toBe('已停用'));
     expect(http.calls.filter((call) => call.name === 'list_principals')).toHaveLength(2);
@@ -934,6 +958,7 @@ describe('MembersPage', () => {
     expect(fold.open).toBe(false);
     expect(fold.querySelector('summary')?.textContent).toBe('Worker 的身份（1）');
     expect(screen.queryByTestId('members-list')).toBeNull();
+    expect(within(fold).queryByRole('combobox', { hidden: true })).toBeNull();
     openMember(within(fold).getByTestId('member-row'));
     const drawer = await screen.findByTestId('principal-detail');
 
@@ -1056,32 +1081,32 @@ describe('MembersPage', () => {
     const bob = principal({ id: 'p-1', role: 'operator' });
     const carol = principal({ id: 'p-2', role: 'builder', displayName: 'Carol' });
 
-    it('a step down saves from the row without opening the drawer; a refusal says whose role it was', async () => {
-      let refuse = false;
+    it('a step down is confirmed at the row without opening the drawer; Escape changes nothing', async () => {
       const http = scriptedHttp({
         list_principals: () => ({ items: [me, bob] }),
-        set_principal_role: (params) => {
-          if (refuse) return Promise.reject(new HttpError('network', 'offline'));
-          return { ...bob, role: (params as { role: PrincipalRow['role'] }).role };
-        },
+        set_principal_role: (params) => ({
+          ...bob,
+          role: (params as { role: PrincipalRow['role'] }).role,
+        }),
       });
       renderPage(http);
       const picker = (await screen.findByLabelText('Bob 的角色')) as HTMLSelectElement;
+      const sent = () => http.calls.filter((call) => call.name === 'set_principal_role');
+      // An arrow key in a closed native list changes its value: that alone saves nothing.
       fireEvent.change(picker, { target: { value: 'member' } });
-      await waitFor(() => expect(picker.value).toBe('member'));
-      await waitFor(() =>
-        expect(http.calls.filter((call) => call.name === 'set_principal_role')).toHaveLength(1),
-      );
-      expect(screen.queryByTestId('principal-detail')).toBeNull();
+      fireEvent.keyDown(await screen.findByTestId('principal-role-confirm'), { key: 'Escape' });
+      await waitFor(() => expect(picker.value).toBe('operator'));
+      expect(sent()).toHaveLength(0);
 
-      refuse = true;
-      fireEvent.change(picker, { target: { value: 'operator' } });
+      fireEvent.change(picker, { target: { value: 'member' } });
       const confirm = await screen.findByTestId('principal-role-confirm');
-      fireEvent.click(within(confirm).getByTestId('confirm-cancel'));
+      fireEvent.click(within(confirm).getByRole('button', { name: '改为成员' }));
+      await waitFor(() => expect(sent()).toHaveLength(1));
       await waitFor(() => expect(picker.value).toBe('member'));
+      expect(screen.queryByTestId('principal-detail')).toBeNull();
     });
 
-    it('a refused step down says why in that member’s row, until another try', async () => {
+    it('a change that did not go through says why in its confirm, and another try can follow', async () => {
       let refuse = true;
       const http = scriptedHttp({
         list_principals: () => ({ items: [me, bob, carol] }),
@@ -1093,15 +1118,40 @@ describe('MembersPage', () => {
       renderPage(http);
       const picker = (await screen.findByLabelText('Bob 的角色')) as HTMLSelectElement;
       fireEvent.change(picker, { target: { value: 'member' } });
-      const error = await screen.findByTestId('members-role-error');
-      const row = picker.closest('[data-testid="member-row"]') as HTMLElement;
-      expect(row.contains(error)).toBe(true);
-      expect(picker.getAttribute('aria-describedby')).toBe(error.parentElement?.id);
-      expect(picker.value).toBe('operator');
+      const confirm = await screen.findByTestId('principal-role-confirm');
+      const save = within(confirm).getByRole('button', { name: '改为成员' });
+      fireEvent.click(save);
+      await within(confirm).findByTestId('confirm-error');
 
       refuse = false;
+      fireEvent.click(save);
+      await waitFor(() => expect(screen.queryByTestId('principal-role-confirm')).toBeNull());
+      expect(picker.value).toBe('member');
+    });
+
+    it('someone disabled while their role was being changed: focus goes to the group they moved into', async () => {
+      let off = false;
+      const http = scriptedHttp({
+        list_principals: () => ({
+          items: [me, off ? { ...bob, disabledAt: '2026-09-08T00:00:00.000Z' } : bob, carol],
+        }),
+        set_principal_role: () => {
+          off = true;
+          return Promise.reject(
+            new HttpError('capability_error', 'principal is disabled', 'conflict', {
+              reason: 'disabled',
+            }),
+          );
+        },
+      });
+      renderPage(http);
+      const picker = await screen.findByLabelText('Bob 的角色');
+      picker.focus();
       fireEvent.change(picker, { target: { value: 'member' } });
-      await waitFor(() => expect(screen.queryByTestId('members-role-error')).toBeNull());
+      const confirm = await screen.findByTestId('principal-role-confirm');
+      fireEvent.click(within(confirm).getByRole('button', { name: '改为成员' }));
+      const summary = await screen.findByText('已停用的成员（1）');
+      await waitFor(() => expect(document.activeElement).toBe(summary));
     });
 
     it('two members of one name: the picker and its confirm say which, as the list does', async () => {
@@ -1117,17 +1167,28 @@ describe('MembersPage', () => {
     it('an operator reads the roles and changes none; the reader’s own and the last owner’s say why', async () => {
       const read = scriptedHttp({
         get_workspace: () => workspace('operator'),
-        list_principals: () => ({ items: [me, bob] }),
+        list_principals: () => ({ items: [me, bob, carol] }),
       });
       const view = renderPage(read);
       await screen.findAllByTestId('member-row');
       await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
+      expect(screen.queryByRole('checkbox')).toBeNull();
       view.unmount();
 
       renderPage(scriptedHttp({ list_principals: () => ({ items: [me, bob] }) }));
       const [own] = await screen.findAllByTestId('member-row');
       await waitFor(() => expect(own?.textContent).toContain('至少要有一位所有者'));
       expect(within(own as HTMLElement).queryByRole('combobox')).toBeNull();
+      cleanup();
+
+      // With another owner the reader's own role may change, but not from the table.
+      const dora = principal({ id: 'p-3', role: 'owner', displayName: 'Dora' });
+      renderPage(scriptedHttp({ list_principals: () => ({ items: [me, bob, dora] }) }));
+      const [mine] = await screen.findAllByTestId('member-row');
+      await waitFor(() => expect(mine?.textContent).toContain('自己的角色在详情里改'));
+      expect(within(mine as HTMLElement).queryByRole('combobox')).toBeNull();
+      expect(within(mine as HTMLElement).queryByRole('checkbox')).toBeNull();
+      expect(screen.getByLabelText('Dora 的角色')).toBeTruthy();
     });
 
     it('several at once: skips who is there already, keeps who was refused, and says why', async () => {
@@ -1296,6 +1357,111 @@ describe('MembersPage', () => {
         })),
       );
       expect(screen.getByTestId('created-api-key')).toBeTruthy();
+    });
+
+    it('grants only what was picked, and is not left while a grant is still running', async () => {
+      let finish: (() => void) | undefined;
+      const http = scriptedHttp({
+        list_principals: () => ({ items: [principal()] }),
+        list_gatekeepers: () => ({ items: systems }),
+        create_principal: () => ({ principal: created, apiKey: 'sk-once-fixture-value' }),
+        grant_capability: () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ id: 'grant-g-2' });
+          }),
+      });
+      const form = await openForm(http);
+      fireEvent.click(within(form).getByLabelText('tickets'));
+      fireEvent.click(within(form).getByRole('button', { name: '创建' }));
+      await screen.findByTestId('created-api-key');
+      await waitFor(() => expect(finish).toBeTruthy());
+
+      fireEvent.click(screen.getByRole('button', { name: '我已复制' }));
+      expect(screen.getByTestId('created-api-key')).toBeTruthy();
+      finish?.();
+      await waitFor(() =>
+        expect(screen.getByTestId('create-principal-grants').textContent).toContain('已授权：'),
+      );
+      expect(
+        http.calls.filter((call) => call.name === 'grant_capability').map((call) => call.params),
+      ).toEqual([{ principalId: 'p-svc', resourceType: 'gatekeeper', resourceId: 'g-2' }]);
+      fireEvent.click(screen.getByRole('button', { name: '我已复制' }));
+      await waitFor(() => expect(screen.queryByTestId('created-api-key')).toBeNull());
+    });
+
+    it('on the second step a stray Escape asks before losing the name filled in on the first', async () => {
+      const form = await openForm(
+        scriptedHttp({
+          list_principals: () => ({ items: [principal()] }),
+          list_gatekeepers: () => ({ items: systems }),
+        }),
+      );
+      fireEvent.keyDown(await within(form).findByLabelText('tickets'), { key: 'Escape' });
+      expect((await screen.findByTestId('discard-confirm')).textContent).toContain(
+        '放弃未保存的内容',
+      );
+    });
+
+    it('while a grant is running not even 放弃 closes the drawer: a refused one would go unseen', async () => {
+      let refuse: (() => void) | undefined;
+      const form = await openForm(
+        scriptedHttp({
+          list_principals: () => ({ items: [principal()] }),
+          list_gatekeepers: () => ({ items: systems }),
+          create_principal: () => ({ principal: created, apiKey: 'sk-once-fixture-value' }),
+          grant_capability: () =>
+            new Promise((_, reject) => {
+              refuse = () => reject(new HttpError('network', 'offline'));
+            }),
+        }),
+      );
+      fireEvent.click(within(form).getByLabelText('tickets'));
+      fireEvent.click(within(form).getByRole('button', { name: '创建' }));
+      const key = await screen.findByTestId('created-api-key');
+      await waitFor(() => expect(refuse).toBeTruthy());
+      const leave = async () => {
+        fireEvent.keyDown(key, { key: 'Escape' });
+        fireEvent.click(await screen.findByTestId('discard-confirm-discard'));
+        await waitFor(() => expect(screen.queryByTestId('discard-confirm')).toBeNull());
+      };
+      await leave();
+      expect(screen.getByTestId('created-api-key')).toBeTruthy();
+
+      refuse?.();
+      await screen.findByTestId('create-principal-grant-error');
+      await leave();
+      await waitFor(() => expect(screen.queryByTestId('created-api-key')).toBeNull());
+    });
+
+    it('what a grant changes is said for the role picked', async () => {
+      const form = await openForm(
+        scriptedHttp({
+          list_principals: () => ({ items: [principal()] }),
+          list_gatekeepers: () => ({ items: systems }),
+        }),
+      );
+      expect(form.textContent).toContain('不授权也能用已接入系统的只读操作');
+      const role = within(form).getByLabelText('角色');
+      fireEvent.change(role, { target: { value: 'auditor' } });
+      expect(form.textContent).toContain('审计员不能用任何系统');
+      expect(form.textContent).not.toContain('不授权也能用');
+      fireEvent.change(role, { target: { value: 'owner' } });
+      expect(form.textContent).toContain('所有者直接启动的任务不看授权');
+    });
+
+    it('an operator account: a grant is said to make it an approver too, before anything is created', async () => {
+      const http = scriptedHttp({
+        list_principals: () => ({ items: [principal()] }),
+        list_gatekeepers: () => ({ items: systems }),
+      });
+      const form = await openForm(http);
+      fireEvent.click(within(form).getByRole('button', { name: '上一步' }));
+      fireEvent.change(within(form).getByLabelText('角色'), { target: { value: 'operator' } });
+      fireEvent.click(within(form).getByRole('button', { name: '下一步' }));
+      expect(form.textContent).not.toContain('也能审批');
+      fireEvent.click(await within(form).findByLabelText('tickets'));
+      expect(form.textContent).toContain('也能审批');
+      expect(http.calls.some((call) => call.name === 'create_principal')).toBe(false);
     });
 
     it('nothing picked grants nothing, and going back keeps what was filled in', async () => {

@@ -14,7 +14,7 @@ import {
   gateGrantMakesApprover,
   ownerCredentialConfirmCopy,
 } from '../lib/governance.js';
-import { useT } from '../lib/i18n.js';
+import { type Translate, useT } from '../lib/i18n.js';
 import { RESERVED_PRINCIPAL_DISPLAY_NAME, roleDescription, roleLabel } from '../lib/labels.js';
 import { nameOverflow, nameTooLongText } from '../lib/name-input.js';
 import { sameNameIds, withSameNameId } from '../lib/same-name.js';
@@ -36,6 +36,8 @@ export interface CreatePrincipalFormProps {
   readonly onCancel: () => void;
   /** The account exists (its key is on screen): the list has one more, however the drawer closes. */
   readonly onCreated?: (principal: CreatePrincipalResult['principal']) => void;
+  /** Its systems are being granted: the drawer must stay, or a refused grant is never seen. */
+  readonly onGranting?: (granting: boolean) => void;
 }
 
 /**
@@ -65,6 +67,7 @@ export function CreatePrincipalForm({
   onDone,
   onCancel,
   onCreated,
+  onGranting,
 }: CreatePrincipalFormProps) {
   // Legacy 497: in a drawer whose form was edited, 取消 asks before discarding it.
   const guardedClose = useGuardedClose();
@@ -86,7 +89,10 @@ export function CreatePrincipalForm({
   useEffect(() => {
     if (seenStep.current === step) return;
     seenStep.current = step;
-    (stepRef.current?.querySelector<HTMLElement>('input, select') ?? stepRef.current)?.focus();
+    const first = [...(stepRef.current?.querySelectorAll<HTMLElement>('input, select') ?? [])].find(
+      (field) => field.closest('[hidden]') === null,
+    );
+    (first ?? stepRef.current)?.focus();
   }, [step]);
   const gatekeepers = useCapabilityList<GatekeeperListRow>(
     http,
@@ -171,7 +177,10 @@ export function CreatePrincipalForm({
           <GrantSystems
             http={http}
             principalId={created.principal.id}
-            onRunning={setSubmittingGrants}
+            onRunning={(running) => {
+              setSubmittingGrants(running);
+              onGranting?.(running);
+            }}
             systems={systems
               .filter((row) => chosen.has(row.id))
               .map((row) => ({ id: row.id, name: withSameNameId(row.name, row.id, same) }))}
@@ -206,8 +215,10 @@ export function CreatePrincipalForm({
     >
       <Steps current={step} />
       <div className="stack" ref={stepRef} tabIndex={-1}>
-        {step === 'account' ? (
-          <>
+        {/* Kept in the page behind the second step: what it holds is still unsaved, so the drawer
+         *  asks before it closes (`kit/discard-guard` counts the fields that are there). */}
+        <div hidden={step !== 'account'}>
+          <div className="stack">
             <Field
               id="cp-name"
               label={t('显示名', 'Display name')}
@@ -253,16 +264,14 @@ export function CreatePrincipalForm({
                 ))}
               </Select>
             </Field>
-          </>
-        ) : (
+          </div>
+        </div>
+        {step === 'systems' ? (
           <>
             <Field
               id="cp-systems"
               label={t('能用哪些系统', 'Systems it may use')}
-              hint={t(
-                '不授权也能用已接入系统的只读操作；要执行动作的才授权。可以不选，以后在「系统与授权」里再授权。',
-                'Reads of connected systems need no grant; grant a system it must act on. You may pick none and grant later under Systems & access.',
-              )}
+              hint={systemsHint(role, t)}
             >
               <div className="stack-s" id="cp-systems" data-testid="create-principal-systems">
                 {gatekeepers.state.status === 'loading' ? (
@@ -307,7 +316,7 @@ export function CreatePrincipalForm({
               </Notice>
             ) : null}
           </>
-        )}
+        ) : null}
       </div>
 
       {error !== null ? (
@@ -372,6 +381,30 @@ export function CreatePrincipalForm({
       </div>
     </form>
   );
+}
+
+/** What a grant changes for the role picked: nothing for an auditor (D-07, uses no system at all),
+ *  and not everything for an owner (a task they start themselves is not held to the grants). */
+function systemsHint(role: Role, t: Translate): string {
+  if (role === 'auditor') {
+    return t(
+      '审计员不能用任何系统，授权了也不行；改成别的角色后，授权才起作用。',
+      'An auditor uses no system, granted or not; a grant takes effect only with another role.',
+    );
+  }
+  const later = t(
+    '可以不选，以后在「系统与授权」里再授权。',
+    ' You may pick none and grant later under Systems & access.',
+  );
+  return role === 'owner'
+    ? `${t(
+        '所有者直接启动的任务不看授权；通过智能体执行动作的才授权。',
+        'Tasks an owner starts directly need no grant; grant a system an agent must act on.',
+      )}${later}`
+    : `${t(
+        '不授权也能用已接入系统的只读操作；要执行动作的才授权。',
+        'Reads of connected systems need no grant; grant a system it must act on.',
+      )}${later}`;
 }
 
 type Step = 'account' | 'systems' | 'key';
@@ -455,8 +488,8 @@ function GrantSystems({
       <p className="text-small" aria-live="polite">
         {running
           ? t(
-              `正在授权 ${granted.size}/${systems.length} 个系统…`,
-              `Granting ${granted.size} of ${systems.length} systems…`,
+              `正在授权 ${granted.size}/${systems.length} 个系统，完成后才能关闭…`,
+              `Granting ${granted.size} of ${systems.length} systems; this can be closed once done…`,
             )
           : granted.size === systems.length
             ? t(

@@ -8,7 +8,7 @@ import { isForbiddenError } from '../../lib/errors.js';
 import type { PrincipalRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { roleLabel } from '../../lib/labels.js';
-import { roleGains, roleLosses } from '../../lib/role-change.js';
+import { roleChangeEnds, roleGains, roleLosses } from '../../lib/role-change.js';
 import { withSameNameId } from '../../lib/same-name.js';
 import { Button } from '../kit/button.js';
 import {
@@ -70,6 +70,13 @@ export function BulkRoleDialog({
   const failedRef = useFocusWhenLost<HTMLUListElement>(failed.size > 0 ? failed : null);
   const plan = role === '' ? null : planBulkRoleChange(chosen, role, { selfId, activeHumanOwners });
   const changing = plan?.filter((entry) => entry.skip === null) ?? [];
+  /** The same for everyone, so said once, above the list. */
+  const ends =
+    role === ''
+      ? null
+      : (changing
+          .map(({ principal }) => roleChangeEnds(principal.role, role, t))
+          .find((line) => line !== null) ?? null);
   // Those that did not go through first: with many chosen, theirs would be far down the list.
   const listed =
     failed.size === 0
@@ -167,6 +174,11 @@ export function BulkRoleDialog({
                     failed.size === 1 ? 'The change did not go through.' : 'None of them changed.',
                   )}
             </Notice>
+          ) : null}
+          {ends !== null ? (
+            <p className="text-2 text-small" data-testid="members-bulk-ends">
+              {t(`${ends}。`, `${ends}.`)}
+            </p>
           ) : null}
           <ul className="members-bulk-list" ref={failedRef} tabIndex={-1}>
             {listed.map((principal) => {

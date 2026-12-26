@@ -76,7 +76,7 @@ export function MemberAccess({
           </button>
         ) : null}
       </Layer>
-      <GrantsLayer http={http} grants={grants} />
+      <GrantsLayer http={http} grants={grants} role={principal.role} />
       {showsAgent ? <AgentLayer http={http} principal={principal} isSelf={isSelf} /> : null}
       <ApprovalsLayer principal={principal} policies={policies} />
     </ol>
@@ -124,10 +124,14 @@ function Unread({
 function GrantsLayer({
   http,
   grants,
+  role,
 }: {
   readonly http: CapabilityCaller;
   readonly grants: CapabilityListResult<CapabilityGrantWire>;
+  readonly role: PrincipalRow['role'];
 }) {
+  // Strictly read-only (D-07): uses no system, not even its reads, and a grant changes nothing.
+  const auditor = role === 'auditor';
   const t = useT();
   const directory = useGatekeeperDirectory(http);
   if (grants.state.status !== 'ready') {
@@ -160,12 +164,26 @@ function GrantsLayer({
       }
       testId="member-access-grants"
     >
-      {systems.length === 0 ? (
+      {auditor ? (
+        <span>
+          {t(
+            '审计员不能用任何系统，授权了也不行；改成别的角色后，授权才起作用。',
+            'An auditor uses no system, granted or not; a grant takes effect only with another role.',
+          )}
+        </span>
+      ) : null}
+      {auditor && systems.length === 0 ? null : systems.length === 0 ? (
         <span>
           {t(
             '还没有授权任何系统，只能用已接入系统的只读操作。',
             'No system is granted yet: only the reads of connected systems can be used.',
           )}
+          {role === 'owner'
+            ? t(
+                '所有者直接启动的任务例外，不看授权。',
+                ' Except for tasks an owner starts directly, which need no grant.',
+              )
+            : null}
         </span>
       ) : (
         <span className="member-access-systems">

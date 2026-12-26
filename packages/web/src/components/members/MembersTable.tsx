@@ -7,7 +7,6 @@ import { memberKindLabel, roleLabel } from '../../lib/labels.js';
 import { withSameNameId } from '../../lib/same-name.js';
 import type { ConfirmNotify } from '../kit/confirm.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
-import { InlineError } from '../kit/inline-error.js';
 import { RowMenu, type RowMenuItem } from '../kit/row-menu.js';
 import { RolePicker } from './RolePicker.js';
 
@@ -29,8 +28,7 @@ export interface MembersTableProps {
   readonly rowMenu?: (row: PrincipalRow) => readonly RowMenuItem[];
   readonly onChanged: (row: PrincipalRow) => void;
   /** Role changes that did not go through, by member: said in that member's row. */
-  readonly roleErrors: ReadonlyMap<string, unknown>;
-  readonly onRoleError: (error: unknown | null, row: PrincipalRow) => void;
+  readonly onRoleRefused: (error: unknown, row: PrincipalRow) => void;
   readonly onForbidden: (capabilityName: CapabilityName) => void;
   readonly onStale: () => void;
   readonly notify: (input: ConfirmNotify) => void;
@@ -71,8 +69,7 @@ export function MembersTable({
   onOpen,
   rowMenu,
   onChanged,
-  roleErrors,
-  onRoleError,
+  onRoleRefused,
   onForbidden,
   onStale,
   notify,
@@ -186,18 +183,12 @@ export function MembersTable({
                 `${withSameNameId(row.displayName, row.id, same)} 的角色`,
                 `Role of ${withSameNameId(row.displayName, row.id, same)}`,
               )}
-              describedBy={roleErrors.has(row.id) ? `member-role-${row.id}-error` : undefined}
               onChanged={onChanged}
-              onError={(error) => onRoleError(error, row)}
+              onRefused={(error) => onRoleRefused(error, row)}
               onForbidden={onForbidden}
               onStale={onStale}
               notify={notify}
             />
-            {roleErrors.has(row.id) ? (
-              <div id={`member-role-${row.id}-error`} className="members-role-error">
-                <InlineError error={roleErrors.get(row.id)} testId="members-role-error" />
-              </div>
-            ) : null}
           </>
         ) : (
           <span className="members-role-fixed">

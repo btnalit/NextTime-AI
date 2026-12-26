@@ -225,7 +225,7 @@ export function PrincipalDetail({
                   label={t('角色', 'Role')}
                   describedBy="principal-role-hint"
                   onChanged={onChanged}
-                  onError={setRoleError}
+                  onRefused={setRoleError}
                   onForbidden={onForbidden}
                   onStale={onStale}
                   notify={notify}
@@ -237,8 +237,8 @@ export function PrincipalDetail({
                         'This is you. Once you take another role you can no longer manage members, and cannot change it back yourself.',
                       )
                     : t(
-                        '选了就保存；会多给权限的先请你确认。',
-                        'Saved as you pick; one that gives more asks you first.',
+                        '选了新角色先请你确认，确认后立即生效。',
+                        'Picking a new role asks you first, then takes effect at once.',
                       )}
                 </p>
               </div>

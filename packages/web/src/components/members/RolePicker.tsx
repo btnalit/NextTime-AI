@@ -6,7 +6,7 @@ import { isForbiddenError, isPrincipalRefusal } from '../../lib/errors.js';
 import { type PrincipalRow, ownerCredentialConfirmCopy } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { roleLabel } from '../../lib/labels.js';
-import { roleChangeTier, roleGains, roleLosses } from '../../lib/role-change.js';
+import { roleChangeEnds, roleChangeTier, roleGains, roleLosses } from '../../lib/role-change.js';
 import { Confirm, type ConfirmNotify } from '../kit/confirm.js';
 import { Select } from '../kit/select.js';
 
@@ -21,8 +21,9 @@ export interface RolePickerProps {
   readonly label: string;
   readonly describedBy?: string;
   readonly onChanged: (principal: PrincipalRow) => void;
-  /** The kernel refused, or the call failed; `null` when another try starts. */
-  readonly onError: (error: unknown | null) => void;
+  /** Someone disabled the member meanwhile: the confirm closed, so the page says it. Any other
+   *  failure is said in the confirm, which stays open. */
+  readonly onRefused: (error: unknown) => void;
   readonly onForbidden: (capabilityName: CapabilityName) => void;
   readonly onStale?: () => void;
   readonly notify?: (input: ConfirmNotify) => void;
@@ -31,11 +32,12 @@ export interface RolePickerProps {
 /**
  * components/members/RolePicker (console redesign batch 9a, design round 4 page 6 §02): a member's
  * role, changed where it stands, in the members table and in the drawer alike. Picking a role is
- * the act; how heavy a confirm it gets is `lib/role-change`'s (design review P1-8, moved here from
+ * asks; how heavy a confirm it gets is `lib/role-change`'s (design review P1-8, moved here from
  * `PrincipalDetail` unchanged):
  *
- * - it only takes powers away: saved at once, and the toast offers 「撤销」;
- * - it gives something, or it is the reader's own role: a `medium` confirm listing what changes;
+ * - a `medium` confirm listing what changes, always: a native list saves nothing on Escape but has
+ *   already changed its value, so without one an arrow key alone would change someone's role;
+ * - it only takes powers away: the toast offers 「撤销」 besides;
  * - R-06 (review 2026-10-02, D-05): a service credential made owner: the same `irreversible`
  *   confirm as creating one, so "create as member, then promote" cannot skip it.
  */
@@ -48,16 +50,15 @@ export function RolePicker({
   label,
   describedBy,
   onChanged,
-  onError,
+  onRefused,
   onForbidden,
   onStale,
   notify,
 }: RolePickerProps) {
   const t = useT();
-  /** The role picked last: it stands in the picker while it is confirmed or saved, and only there. */
+  /** The role picked last: it stands in the picker while it is confirmed, and only there. */
   const [picked, setPicked] = useState<Role | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [saving, setSaving] = useState(false);
   const role = picked ?? principal.role;
   const tier = roleChangeTier(principal.kind, principal.role, role, isSelf);
 
@@ -68,47 +69,10 @@ export function RolePicker({
     });
   }
 
-  function refused(err: unknown): void {
-    if (isForbiddenError(err)) onForbidden('set_principal_role');
-    onError(err);
-    if (isPrincipalRefusal(err, 'disabled')) onStale?.();
-  }
-
   function pick(next: Role): void {
-    if (saving || next === principal.role) return;
-    onError(null);
+    if (next === principal.role) return;
     setPicked(next);
-    if (roleChangeTier(principal.kind, principal.role, next, isSelf) === 'direct') {
-      void saveNow(next);
-    } else {
-      setConfirming(true);
-    }
-  }
-
-  async function saveNow(after: Role): Promise<void> {
-    const before = principal.role;
-    setSaving(true);
-    try {
-      onChanged(await setRoleTo(after));
-      notify?.({
-        tone: 'ok',
-        title: t(
-          `已把「${name}」改为${roleLabel(after, t)}`,
-          `${name} is now ${roleLabel(after, t)}`,
-        ),
-        key: `principal-role:${principal.id}`,
-        // #1670 review (credentials seat): an undo that would itself need the irreversible
-        // confirmation (a service credential back to owner) is not offered as one click.
-        action:
-          roleChangeTier(principal.kind, after, before, isSelf) === 'irreversible'
-            ? undefined
-            : { label: t('撤销', 'Undo'), onClick: () => void revert(before) },
-      });
-    } catch (err) {
-      refused(err);
-    } finally {
-      setSaving(false);
-    }
+    setConfirming(true);
   }
 
   /** The toast's 「撤销」: the role it had before, by the same capability. */
@@ -134,23 +98,38 @@ export function RolePicker({
   }
 
   async function confirmed(): Promise<void> {
+    const before = principal.role;
     try {
       onChanged(await setRoleTo(role));
     } catch (err) {
+      if (isForbiddenError(err)) onForbidden('set_principal_role');
       // Disabled meanwhile: the confirm goes, the page says so and reads the members again.
       if (isPrincipalRefusal(err, 'disabled')) {
         setConfirming(false);
-        refused(err);
-      } else if (isForbiddenError(err)) {
-        onForbidden('set_principal_role');
+        onRefused(err);
+        onStale?.();
       }
       throw err;
     }
+    if (tier !== 'undoable') return;
+    notify?.({
+      tone: 'ok',
+      title: t(`已把「${name}」改为${roleLabel(role, t)}`, `${name} is now ${roleLabel(role, t)}`),
+      key: `principal-role:${principal.id}`,
+      // #1670 review (credentials seat): an undo that would itself need the irreversible
+      // confirmation (a service credential back to owner) is not offered as one click.
+      action:
+        roleChangeTier(principal.kind, role, before, isSelf) === 'irreversible'
+          ? undefined
+          : { label: t('撤销', 'Undo'), onClick: () => void revert(before) },
+    });
   }
 
   const ownerCopy = ownerCredentialConfirmCopy(t);
   const newRoleText = roleLabel(role, t);
   const lostByChange = roleLosses(principal.role, role, t);
+  const ended = roleChangeEnds(principal.role, role, t);
+  const ends = ended === null ? [] : [ended];
   const copy =
     tier === 'irreversible'
       ? {
@@ -166,7 +145,7 @@ export function RolePicker({
               '立即生效。你会失去下面这些权限，也不能自己改回来；要改回来，请另一位所有者操作。',
               'This takes effect at once. You lose what is listed below and cannot change it back yourself; another owner has to.',
             ),
-            impact: lostByChange,
+            impact: [...lostByChange, ...ends],
             confirmLabel: t(`改为${newRoleText}`, `Make me ${newRoleText}`),
           }
         : {
@@ -184,6 +163,7 @@ export function RolePicker({
             impact: [
               ...roleGains(principal.role, role, t),
               ...lostByChange.map((power) => t(`不再能：${power}`, `No longer: ${power}`)),
+              ...ends,
             ],
             confirmLabel: t(`改为${newRoleText}`, `Make ${newRoleText}`),
           };
@@ -212,9 +192,8 @@ export function RolePicker({
             id={id}
             aria-label={label}
             aria-describedby={describedBy}
-            aria-busy={saving || undefined}
             className="select-fit"
-            value={confirming || saving ? role : principal.role}
+            value={confirming ? role : principal.role}
             onChange={(event) => pick(event.target.value as Role)}
           >
             {ROLE_VALUES.map((value) => (

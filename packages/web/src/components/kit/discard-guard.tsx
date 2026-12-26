@@ -202,7 +202,10 @@ export function useDiscardGuard(): DiscardGuard {
               event.preventDefault();
               const back = returnTo.current;
               returnTo.current = null;
-              if (back instanceof HTMLElement && back.isConnected) back.focus();
+              if (!(back instanceof HTMLElement) || !back.isConnected) return;
+              back.focus();
+              // The field edited last may stand in a step that is not shown now.
+              if (document.activeElement !== back) attached.current?.focus();
             }}
             className={cn(
               'fixed left-1/2 top-1/2 z-50 flex w-[min(24rem,calc(100vw-24px))] -translate-x-1/2',
