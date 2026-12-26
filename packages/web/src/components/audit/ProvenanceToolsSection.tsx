@@ -397,19 +397,19 @@ function PrecedentsTool({ http }: { readonly http: CapabilityCaller }) {
         >
           {t('查询决定', 'Query decisions')}
         </Button>
-        <StillNeeded
-          reason={
-            canFindPrecedents
-              ? null
-              : t(
-                  '查找先例要先选对象或动作种类',
-                  'To find precedents, choose an Object or an action kind first',
-                )
-          }
-          hidden={state.busy}
-          testId="precedents-missing"
-        />
       </form>
+      <StillNeeded
+        reason={
+          canFindPrecedents
+            ? null
+            : t(
+                '查找先例要先选对象或动作种类',
+                'To find precedents, choose an Object or an action kind first',
+              )
+        }
+        hidden={state.busy}
+        testId="precedents-missing"
+      />
       {state.error !== null ? (
         <div ref={errorRef} tabIndex={-1}>
           <ErrorBanner
