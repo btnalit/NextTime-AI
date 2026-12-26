@@ -790,9 +790,11 @@ describe('ApprovalQueuePage decisions (S6-A B2 / C25)', () => {
         .map((tab) => tab.textContent),
     ).toEqual(['动作', '检查点', '管理员提案2', '连接申请']);
     // Batch 4b: the header says what the whole center holds, so it still fits on every tab.
-    expect(
-      screen.getByRole('heading', { level: 1, name: '审批中心' }).parentElement?.textContent,
-    ).toContain(
+    const header = screen.getByRole('heading', { level: 1, name: '审批中心' }).parentElement;
+    expect(header?.querySelector('summary')?.textContent).toContain(
+      '等你决定的动作、检查点、管理员提案和连接申请。',
+    );
+    expect(header?.textContent).toContain(
       '等你决定的事：Worker 提出的执行类动作（批准后由门执行）、目标计划里的检查点（你同意了，计划才往下走）、管理员提案里本工作区的部分、成员的连接申请。',
     );
     fireEvent.click(within(strip).getByRole('tab', { name: /管理员提案/ }));
@@ -818,9 +820,16 @@ describe('ApprovalQueuePage decisions (S6-A B2 / C25)', () => {
           .map((tab) => tab.textContent),
       ).toEqual(['动作', '检查点']),
     );
-    const said = screen.getByRole('heading', { level: 1, name: '审批中心' }).parentElement;
-    expect(said?.textContent).toContain('目标计划里的检查点');
-    expect(said?.textContent).not.toContain('管理员提案');
+    // The header names only the kinds this reader's tabs show.
+    const operatorHeader = screen.getByRole('heading', {
+      level: 1,
+      name: '审批中心',
+    }).parentElement;
+    expect(operatorHeader?.querySelector('summary')?.textContent).toContain(
+      '等你决定的动作和检查点。',
+    );
+    expect(operatorHeader?.textContent).toContain('目标计划里的检查点');
+    expect(operatorHeader?.textContent).not.toMatch(/管理员提案|连接申请/);
   });
 
   it('batch 3 (D3): 连接申请 lists the open requests oldest first, each linked to where it is answered', async () => {

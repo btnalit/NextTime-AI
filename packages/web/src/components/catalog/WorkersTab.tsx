@@ -1216,6 +1216,7 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
         onRefresh={refresh}
         refreshing={workers.state.refreshing}
         testId="workers-new-draft"
+        nothingYet={allRows.length === 0 && itemId === undefined}
         extra={
           canPropose ? (
             <Button

@@ -61,18 +61,49 @@ import { Tabs } from './kit/tabs.js';
 import { useToast } from './ui/Toast.js';
 
 /** What each 审批中心 tab holds, for the page's own description (batch 4b). */
-const SECTION_KIND: Readonly<Record<ApprovalsTab, { readonly zh: string; readonly en: string }>> = {
+const SECTION_KIND: Readonly<
+  Record<
+    ApprovalsTab,
+    {
+      readonly shortZh: string;
+      readonly shortEn: string;
+      readonly zh: string;
+      readonly en: string;
+    }
+  >
+> = {
   actions: {
+    shortZh: '动作',
+    shortEn: 'actions',
     zh: 'Worker 提出的执行类动作（批准后由门执行）',
     en: 'execute-class actions Workers propose (approving lets the Gatekeeper run them)',
   },
   checkpoints: {
+    shortZh: '检查点',
+    shortEn: 'checkpoints',
     zh: '目标计划里的检查点（你同意了，计划才往下走）',
     en: 'checkpoints of goals (the plan goes on once you agree)',
   },
-  proposals: { zh: '管理员提案里本工作区的部分', en: 'this workspace’s part of admin proposals' },
-  requests: { zh: '成员的连接申请', en: 'members’ connection requests' },
+  proposals: {
+    shortZh: '管理员提案',
+    shortEn: 'admin proposals',
+    zh: '管理员提案里本工作区的部分',
+    en: 'this workspace’s part of admin proposals',
+  },
+  requests: {
+    shortZh: '连接申请',
+    shortEn: 'connection requests',
+    zh: '成员的连接申请',
+    en: 'members’ connection requests',
+  },
 };
+
+/** 「动作、管理员提案和连接申请」: the last one joined by `last`, the others by `between`. */
+function listOf(words: readonly string[], between: string, last: string): string {
+  return words.length < 2
+    ? words.join('')
+    : `${words.slice(0, -1).join(between)}${last}${words[words.length - 1]}`;
+}
 
 export interface ApprovalQueuePageProps {
   readonly http: CapabilityCaller;
@@ -221,11 +252,12 @@ export function ApprovalQueuePage({
     : 'actions';
   // Batch 4b: the header says what the whole center holds for this reader — the kinds of tab they
   // are shown, not only the actions queue — so it still fits on 管理员提案 or 连接申请.
-  const description =
+  const shownKinds = sections.map((option) => SECTION_KIND[option.value]);
+  const more =
     sections.length > 1
       ? t(
-          `等你决定的事：${sections.map((option) => SECTION_KIND[option.value].zh).join('、')}。`,
-          `What waits for your decision: ${sections.map((option) => SECTION_KIND[option.value].en).join('; ')}.`,
+          `等你决定的事：${shownKinds.map((kind) => kind.zh).join('、')}。`,
+          `What waits for your decision: ${shownKinds.map((kind) => kind.en).join('; ')}.`,
         )
       : t(
           'Worker 在你的授权范围内提出的执行类动作；批准后由门执行。',
@@ -256,7 +288,19 @@ export function ApprovalQueuePage({
       <PageHeader
         breadcrumb={breadcrumbFor('approvals', t)}
         title={t('审批中心', 'Approvals')}
-        description={description}
+        description={t(
+          `等你决定的${listOf(
+            shownKinds.map((kind) => kind.shortZh),
+            '、',
+            '和',
+          )}。`,
+          `The ${listOf(
+            shownKinds.map((kind) => kind.shortEn),
+            ', ',
+            ' and ',
+          )} waiting for your decision.`,
+        )}
+        more={more}
         actions={
           shownSection === 'actions' && filter === 'pending' ? (
             <Button

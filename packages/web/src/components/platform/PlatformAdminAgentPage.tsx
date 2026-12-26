@@ -94,6 +94,10 @@ export function PlatformAdminAgentPage({
       <PageHeader
         title={t('管理员智能体', 'Admin agent')}
         description={t(
+          '替你在试验工作区里试做改动，做好了提成管理员提案，由你和各工作区的所有者决定。',
+          'Tries changes out for you in trial workspaces and turns them into admin proposals, which you and each workspace’s owner decide.',
+        )}
+        more={t(
           '你自己的管理员智能体：它只在试验工作区里替你试做改动，做好后向你选的目标工作区提出管理员提案；平台部分在「管理员提案」里审阅，工作区部分由各工作区的所有者决定。它用的模型额度算在你的用户预算里，和入口智能体一样。',
           'Your own admin agent: it tries changes out for you in trial workspaces only, then makes an admin proposal to the target workspaces you choose; its platform part is reviewed in Admin proposals, and each workspace part is decided by that workspace’s owner. Its model use counts towards your own user budget, as the entry agent’s does.',
         )}
