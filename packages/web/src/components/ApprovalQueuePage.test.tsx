@@ -814,10 +814,16 @@ describe('ApprovalQueuePage decisions (S6-A B2 / C25)', () => {
     );
     await screen.findByTestId('approvals-empty');
     await waitFor(() => expect(screen.queryByRole('tablist', { name: '审批中心' })).toBeNull());
-    // One kind only: the header describes the actions queue itself.
-    expect(
-      screen.getByRole('heading', { level: 1, name: '审批中心' }).parentElement?.textContent,
-    ).toContain('Worker 在你的授权范围内提出的执行类动作；批准后由门执行。');
+    // One kind only: the header describes the actions queue itself, and names no other kind.
+    const operatorHeader = screen.getByRole('heading', {
+      level: 1,
+      name: '审批中心',
+    }).parentElement;
+    expect(operatorHeader?.querySelector('summary')?.textContent).toContain('等你决定的动作。');
+    expect(operatorHeader?.textContent).toContain(
+      'Worker 在你的授权范围内提出的执行类动作；批准后由门执行。',
+    );
+    expect(operatorHeader?.textContent).not.toMatch(/管理员提案|连接申请/);
   });
 
   it('batch 3 (D3): 连接申请 lists the open requests oldest first, each linked to where it is answered', async () => {

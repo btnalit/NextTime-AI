@@ -234,7 +234,11 @@ describe('NotificationsPage (C-036)', () => {
     const value = bell({ unread: 1 });
     renderPage(http, value);
     await screen.findByTestId('notifications-page-list');
-    fireEvent.click(screen.getByTestId('notifications-page-mark-all'));
+    const markAll = screen.getByTestId('notifications-page-mark-all');
+    // It appears with a new notification: before 刷新, so 刷新 does not move from under a click.
+    expect(markAll.nextElementSibling?.textContent).toBe('刷新');
+    expect(markAll.parentElement?.lastElementChild?.textContent).toBe('刷新');
+    fireEvent.click(markAll);
     expect(value.markAllRead).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('tab', { name: '工作区' }));

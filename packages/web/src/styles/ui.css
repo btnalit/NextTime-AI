@@ -1606,7 +1606,7 @@ li[aria-current="true"] {
 .learn-more-body {
   max-width: 96ch;
   text-wrap: pretty;
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
   padding-left: var(--space-3);
   border-left: 2px solid var(--border);
   color: var(--text-2);

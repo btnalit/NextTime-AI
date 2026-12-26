@@ -3275,8 +3275,12 @@ describe('CatalogPage master-detail (console redesign P3-5)', () => {
     await screen.findByTestId('catalog-empty');
     expect(screen.getByTestId('catalog-empty').textContent).toMatch(/还没有 Skill/);
     expect(screen.queryByTestId('catalog-detail')).toBeNull();
-    // Batch 8b: with nothing to publish, writing the first one is the page's primary action.
+    // Batch 8b: with nothing to publish, writing the first one is the page's primary action,
+    // until the editor is open and has its own.
     expect(screen.getByTestId('skills-new-draft').className).toContain('bg-primary');
+    fireEvent.click(screen.getByTestId('skills-new-draft'));
+    await screen.findByTestId('skill-editor-drawer');
+    expect(screen.getByTestId('skills-new-draft').className).not.toContain('bg-primary');
   });
 
   it('batch 8b: beside a draft that can be published, 新建草稿 is not a second primary button', async () => {
@@ -7134,6 +7138,8 @@ describe('Operations list filters (design review P2-16)', () => {
     // The empty state's own way out clears every filter, as the bar's does.
     fireEvent.click(within(empty).getByRole('button', { name: '重置' }));
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(30);
+    // The button went with the filters: the focus is back in the search box.
+    expect(document.activeElement).toBe(screen.getByTestId('operation-filter-search'));
     fireEvent.change(screen.getByRole('combobox', { name: '按系统筛选' }), {
       target: { value: 'gk-2' },
     });
