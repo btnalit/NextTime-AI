@@ -185,6 +185,8 @@ export function RolePicker({
         tier="medium"
         open={confirming && tier !== 'irreversible'}
         align="start"
+        // 「↓ ↓ Enter」 in the closed list opens this at the first ↓, for a role nobody chose.
+        focusCancel
         danger={isSelf}
         testId="principal-role-confirm"
         anchor={

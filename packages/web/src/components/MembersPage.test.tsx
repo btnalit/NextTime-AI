@@ -1094,7 +1094,10 @@ describe('MembersPage', () => {
       const sent = () => http.calls.filter((call) => call.name === 'set_principal_role');
       // An arrow key in a closed native list changes its value: that alone saves nothing.
       fireEvent.change(picker, { target: { value: 'member' } });
-      fireEvent.keyDown(await screen.findByTestId('principal-role-confirm'), { key: 'Escape' });
+      const asked = await screen.findByTestId('principal-role-confirm');
+      // Nor does an Enter typed after it (「↓ ↓ Enter」 for the second role down).
+      expect(document.activeElement).toBe(within(asked).getByTestId('confirm-cancel'));
+      fireEvent.keyDown(asked, { key: 'Escape' });
       await waitFor(() => expect(picker.value).toBe('operator'));
       expect(sent()).toHaveLength(0);
 
