@@ -1812,6 +1812,18 @@ a.ref-chip-name {
   overflow-wrap: anywhere;
 }
 
+/* Legacy 1247: beside its label a reference has too little room on a phone and runs out of the card. */
+@media (max-width: 560px) {
+  .approval-card > .definition-list {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+
+  .approval-card > .definition-list dd + dt {
+    margin-top: var(--space-2);
+  }
+}
+
 .approval-card-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2720,6 +2732,21 @@ a.decision-link:focus-visible {
 
   .decision-wait {
     grid-row: 2;
+  }
+
+  /* Legacy 1235: until when a checkpoint waits must not be cut off, so it has the width, and how
+   * long it has waited goes under it. */
+  .decision-row[data-kind="checkpoint"] .decision-meta {
+    grid-column: 1 / -1;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .decision-row[data-kind="checkpoint"] .decision-wait {
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
 }
 

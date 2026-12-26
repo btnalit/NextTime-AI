@@ -289,7 +289,8 @@ describe('lib/decisions', () => {
       ['checkpoint', '三台都换吗？', '#/work/approvals?tab=checkpoints&item=cp-1'],
       ['checkpoint', '三台都换吗？', '#/work/goals/g-2'],
     ]);
-    expect(rows[0]?.detail).toContain('Lin');
+    // Legacy 1235: a narrow row cuts the end off, which must not be the time left.
+    expect(rows[0]?.detail).toMatch(/^检查点 · .*到期 · Lin 的目标$/);
     // A goal the reader may open waits on them, whoever asked for it; one they may not is not named.
     expect(rows.map((row) => row.goalRunId)).toEqual([undefined, 'g-2']);
     const others = checkpointDecisions([waiting({ goalRunId: 'g-3' })], 'p-1', t, open);

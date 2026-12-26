@@ -1,25 +1,24 @@
 import type { BlastRadius } from '@nexttime/shared';
 import type { PublishedDefinition } from './always-allow.js';
 import { humanizeKind } from './format.js';
-import type { ActionPendingPush, ChatMessage } from './ws-client.js';
+import type { ChatMessage } from './ws-client.js';
 
 /**
- * lib/action-card: normalizes the three different shapes an ActionRequest can arrive in on the
- * web client into one `ActionCardData` the chat's action card renders (docs/development-tasks.md
- * S2.10 deliverable 2; the approval page's own detail is `approvals/ApprovalDetail`).
+ * lib/action-card: normalizes the two shapes an ActionRequest arrives in on the web client into one
+ * `ActionCardData` the chat's action card renders (docs/development-tasks.md S2.10 deliverable 2;
+ * the approval page's own detail is `approvals/ApprovalDetail`).
  *
- * The three sources, and why none of them alone is enough:
- *   - `action.pending` push (`ActionPendingPush`, ws-client.ts) — the *only* source carrying a
- *     `title`, a human-readable `description`, and `simulated`. Principal-scoped (no `chatId`),
- *     delivered once, live — never replayed on reload or by `list_pending` (the kernel builds these
- *     on the fly in `application/linkage/action-request-consumer.ts`).
+ * The two sources, and why neither alone is enough:
  *   - persisted `system.action_pending` chat message content (`ChatMessage.content`,
  *     packages/shared/src/chat-message-content.ts `SystemActionPendingContent`) — durable, but only
  *     `text`, a bare `actionKindTag`, `resourceScope`, `blastRadius`, `awaitDecision`, `isHolder`.
  *   - a `list_pending`/`get_action` row (`governance/approval/types.ts` `ActionRequestRow` over
  *     HTTP — duplicated locally as `ActionRequestRowLike`, this module never imports kernel code)
  *     — the rawest and richest for governance fields: `status`, `params`, `onBehalfOf`,
- *     `actorRuntime`, `policyDecision`, timestamps. No title/description/simulated.
+ *     `actorRuntime`, `policyDecision`, timestamps. No title/description.
+ *
+ * The live `action.pending` push is not a source: it is never replayed, so a card built from it
+ * would lose what only the push carries on the next reload.
  *
  * Where a source lacks `title`, this module synthesizes one with `humanizeKind` (the kernel's own
  * label convention, `application/linkage/content.ts`) so a card looks the same whichever source
@@ -84,7 +83,6 @@ export interface ActionCardData {
   readonly resourceScope: string | null;
   readonly blastRadius: BlastRadius | undefined;
   readonly awaitDecision: boolean;
-  readonly simulated: unknown;
   /** `undefined` when the source carries no persisted status — callers building from a live push
    *  or a chat message pass their own known status (`'pending_approval'`, or an `action.updated`
    *  override). */
@@ -126,32 +124,6 @@ const NO_ROW_FIELDS = {
   failedAt: undefined,
   suspectedSecretValues: undefined,
 } as const;
-
-/** Builds an `ActionCardData` from a live `action.pending` push — the richest source for text. */
-export function actionCardFromPush(
-  push: ActionPendingPush,
-  extra: {
-    readonly resourceScope?: string | null;
-    readonly isHolder: boolean;
-    readonly status?: string;
-  },
-): ActionCardData {
-  return {
-    actionRequestId: push.actionRequestId,
-    gatekeeperId: push.gatekeeperId,
-    title: push.title,
-    description: push.description,
-    actionKindTag: push.actionKind.tag,
-    actionKindLabel: push.actionKind.label,
-    resourceScope: extra.resourceScope ?? null,
-    blastRadius: undefined,
-    awaitDecision: push.awaitDecision,
-    simulated: push.simulated,
-    status: extra.status ?? 'pending_approval',
-    isHolder: extra.isHolder,
-    ...NO_ROW_FIELDS,
-  };
-}
 
 /** Builds an `ActionCardData` from a persisted `system.action_pending` chat message's `content`.
  *  `content.text` is the kernel's own one-line summary and serves as the description. Only
@@ -197,7 +169,6 @@ export function actionCardFromPendingContent(
     resourceScope,
     blastRadius,
     awaitDecision,
-    simulated: undefined,
     status: 'pending_approval',
     isHolder,
     ...NO_ROW_FIELDS,
@@ -222,7 +193,6 @@ export function actionCardFromRow(
     resourceScope: row.resourceScope,
     blastRadius: row.blastRadius,
     awaitDecision: row.awaitDecision,
-    simulated: undefined,
     status: row.status,
     isHolder: extra.isHolder ?? true,
     params: row.params,
@@ -241,20 +211,6 @@ export function actionCardFromRow(
       ? { publishedDefinition: row.publishedDefinition }
       : {}),
     ...(row.onBehalfOfAccount !== undefined ? { onBehalfOfAccount: row.onBehalfOfAccount } : {}),
-  };
-}
-
-/** Merges a richer `action.pending` push into an already-built card when both are in hand — the
- *  push arrives once, live; prefer its `title`/`description`/`simulated` over the synthesized
- *  fallback while keeping whatever the base card already knows (e.g. a live `status` override). */
-export function enrichActionCard(base: ActionCardData, push: ActionPendingPush): ActionCardData {
-  return {
-    ...base,
-    title: push.title,
-    description: push.description,
-    actionKindTag: push.actionKind.tag,
-    actionKindLabel: push.actionKind.label,
-    simulated: push.simulated,
   };
 }
 
