@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { REPO_ROOT } from './guards/loop-ledger.mjs';
+import { LOOP_STATE, REPO_ROOT } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, route } from './review-route.mjs';
 import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, baseSide, bringsOnly, checkProblems, compareCommits, counted, filesOf, freezeProblems, gateSourceCheck, isRecordPull, isVersionOnly, latestVerdicts, mergeChecks, once, only, onlyAddsChecks, releaseChecks, render, statusOf, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers } from './pr-gate.mjs';
 
@@ -39,6 +39,7 @@ const pr = (over = {}) => ({
   author_association: 'OWNER',
   ...over,
 });
+const NOON = Date.parse('2026-12-26T12:00:00Z');
 const merge = (over = {}) =>
   mergeChecks({
     pr: pr(),
@@ -51,8 +52,10 @@ const merge = (over = {}) =>
     comments: [verdict('kernel')],
     map: MAP,
     steward: false,
+    records: { commits: [], now: NOON, max: 2 },
     ...over,
   });
+const RECORD = 'docs(status): record the merges';
 const failed = (checks) => checks.filter((c) => !c.ok).map((c) => c.name);
 
 test('latestVerdicts: the last line of each seat wins', () => {
@@ -260,16 +263,48 @@ test('mergeChecks: a console change also needs web-e2e to have succeeded', () =>
 });
 
 test('mergeChecks: hot docs are the steward’s; docs and the steward need no handoff section', () => {
-  const docs = { files: ['docs/STATUS.md'], comments: [], pr: pr({ body: '' }) };
+  const docs = { files: ['docs/STATUS.md'], comments: [], pr: pr({ title: RECORD, body: '' }) };
   assert.deepEqual(failed(merge(docs)), ['steward-only']);
   assert.deepEqual(failed(merge({ ...docs, steward: true })), []);
   // --steward is the owner's merge thread: a collaborator's PR cannot be a record PR.
-  const theirs = merge({ ...docs, steward: true, pr: pr({ body: '', author_association: 'COLLABORATOR' }) });
+  const theirs = merge({ ...docs, steward: true, pr: pr({ title: RECORD, body: '', author_association: 'COLLABORATOR' }) });
   assert.deepEqual(failed(theirs), ['steward-only']);
   assert.match(theirs.find((c) => c.name === 'steward-only').detail, /not by the repository owner/);
+  // Under another title neither this gate nor the patrol would count it as a record.
+  const untitled = merge({ ...docs, steward: true, pr: pr({ title: 'docs: record the merges', body: '' }) });
+  assert.deepEqual(failed(untitled), ['steward-only']);
+  assert.match(untitled.find((c) => c.name === 'steward-only').detail, /docs\(status\)/);
   assert.deepEqual(failed(merge({ files: ['docs/a.md'], comments: [], pr: pr({ body: '' }) })), []);
   assert.deepEqual(failed(merge({ pr: pr({ body: 'no section' }) })), ['handoff']);
   assert.deepEqual(failed(merge({ files: [] })), ['reviews']); // an empty change is not a pass
+});
+
+test('mergeChecks: a record past the day’s cap waits for tomorrow’s batch', () => {
+  const landed = (...times) => times.map((at) => ({ at, subject: 'docs(status): record' }));
+  const record = (records, over = {}) =>
+    merge({ files: ['docs/STATUS.md'], comments: [], pr: pr({ title: RECORD }), steward: true, records: { commits: [], now: NOON, max: 2, ...records }, ...over });
+  const detail = (checks) => checks.find((c) => c.name === 'record-batches').detail;
+  const two = landed('2026-12-26T00:10:00Z', '2026-12-26T09:00:00Z');
+
+  assert.deepEqual(failed(record({ commits: two.slice(1) })), []);
+  const third = record({ commits: two });
+  assert.deepEqual(failed(third), ['record-batches']);
+  assert.match(detail(third), /2026-12-26 \(UTC\) already has 2 record commit\(s\), the cap is 2.*攒到明天这批/);
+  // The cap is loop.json's, and the day is the patrol's: yesterday's records and other commits do not count.
+  assert.deepEqual(failed(record({ commits: two, max: 3 })), []);
+  assert.deepEqual(failed(record({ commits: [...landed('2026-12-25T23:59:00Z', '2026-12-26T01:00:00Z'), { at: '2026-12-26T02:00:00Z', subject: 'docs(plan): x' }] })), []);
+  // Without --steward it is the title that makes it a record; any other pull request is not asked.
+  assert.deepEqual(failed(record({ commits: two }, { steward: false, files: ['docs/state/stage.json'] })), ['record-batches']);
+  assert.deepEqual(failed(merge({ records: { commits: two, now: NOON, max: 2 } })), []);
+  // A cap nobody can read lets nothing through.
+  assert.deepEqual(failed(record({ max: undefined })), ['record-batches']);
+
+  // Let through on purpose: the reason stays in the output, and only when it was needed.
+  const why = '1234 blocks v0.79.0 and has to be registered before it';
+  const through = record({ commits: two, overCap: why });
+  assert.deepEqual(failed(through), []);
+  assert.match(render(through), new RegExp(`^PASS record-batches — .*already has 2 .*let through: ${why}$`, 'm'));
+  assert.doesNotMatch(detail(record({ overCap: why })), /let through/);
 });
 
 const STATUS_MD = (status) => `## 4. 遗留清单\n| 681 | item | P2 | lane | ${status} |\n## 5. 更新规则\n`;
@@ -816,11 +851,11 @@ test('isVersionOnly: release-please’s own pull request, as long as it only shi
 });
 
 /**
- * Runs `pr-gate.mjs merge 7 --only reviews,steward-only --status review-gate` with a `gh` that answers from
- * `answers` (endpoint without its query, to JSON or raw text) and fails on anything else. Returns
- * the exit code, what it posted, and every endpoint it read.
+ * Runs `pr-gate.mjs merge 7 <args>` with a `gh` that answers from `answers` (endpoint without its
+ * query, to JSON or raw text) and fails on anything else. Returns the exit code, its output, what
+ * it posted, and every endpoint it read.
  */
-function writeStatus(answers) {
+function runMerge(args, answers) {
   const dir = mkdtempSync(join(tmpdir(), 'pr-gate-'));
   try {
     writeFileSync(join(dir, 'answers.json'), JSON.stringify(answers));
@@ -842,16 +877,17 @@ process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer
 `,
       { mode: 0o755 },
     );
-    const { status: code, stderr } = spawnSync('node', [join(REPO_ROOT, 'scripts/pr-gate.mjs'), 'merge', '7', '--only', 'reviews,steward-only', '--status', 'review-gate'], {
+    const { status: code, stdout, stderr } = spawnSync('node', [join(REPO_ROOT, 'scripts/pr-gate.mjs'), 'merge', '7', ...args], {
       encoding: 'utf8',
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://github.com', GITHUB_RUN_ID: '9' },
     });
     const posted = existsSync(join(dir, 'posted.json')) ? JSON.parse(readFileSync(join(dir, 'posted.json'), 'utf8')) : undefined;
-    return { code, stderr, posted, read: existsSync(join(dir, 'read.txt')) ? readFileSync(join(dir, 'read.txt'), 'utf8').split('\n') : [] };
+    return { code, stdout, stderr, posted, read: existsSync(join(dir, 'read.txt')) ? readFileSync(join(dir, 'read.txt'), 'utf8').split('\n') : [] };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+const writeStatus = (answers) => runMerge(['--only', 'reviews,steward-only', '--status', 'review-gate'], answers);
 const PULL = pr({ number: 7, commits: 1, changed_files: 1, base: { ref: 'main', sha: 'ba5e', repo: { default_branch: 'main' } }, user: { login: 'o' } });
 const comment = (body, association = 'OWNER') => ({ created_at: '2026-12-26T00:00:00Z', body, author_association: association });
 const ANSWERS = {
@@ -911,4 +947,26 @@ test('--status: a draft waits, a record and a release pass without a seat', () =
 test('--status: a pull request against another branch writes none, not even on the same head', () => {
   const { code, posted, stderr } = writeStatus({ ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, base: { ...PULL.base, ref: 'claude/below' } } });
   assert.deepEqual([code, posted], [0, undefined], stderr);
+});
+
+test('merge --steward: counts the day’s records on the base, with the base’s cap', () => {
+  const at = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
+  const commit = (message) => ({ commit: { message, committer: { date: at } } });
+  const answers = {
+    ...ANSWERS,
+    'repos/o/r/pulls/7': { ...PULL, title: RECORD },
+    'repos/o/r/pulls/7/files': [{ filename: 'docs/STATUS.md' }],
+    [`repos/o/r/contents/${LOOP_STATE}`]: '{"cadence":{"recordBatchesPerDayMax":1}}',
+    'repos/o/r/commits': [commit('fix: a\n\ndocs(status): not a subject'), commit('docs(status): b (#6)\n\nmore')],
+  };
+  const gate = (...args) => runMerge(['--steward', '--only', 'record-batches', ...args], answers);
+  const refused = gate();
+  assert.equal(refused.code, 1, refused.stderr);
+  assert.match(refused.stdout, /already has 1 record commit\(s\), the cap is 1[^]*RESULT failed=record-batches/);
+  assert.ok(refused.read.some((e) => e === `repos/o/r/commits?sha=main&since=${at}&per_page=100&page=1`), refused.read.join('\n'));
+  const through = gate('--over-record-cap', 'blocks the release');
+  assert.equal(through.code, 0, through.stderr);
+  assert.match(through.stdout, /let through: blocks the release\nRESULT ok/);
+  // A reason nobody wrote is not a reason.
+  for (const args of [['--over-record-cap'], ['--over-record-cap', ' '], ['--over-record-cap', '--status']]) assert.equal(gate(...args).code, 2, args.join(' '));
 });

@@ -68,14 +68,17 @@ import {
   git,
   isDay,
   isOpenRow,
+  isRecordSubject,
   isReleaseBlocker,
   isUntriaged,
   parkedSince,
   parseLegacyTable,
   readLoopState,
   readRepoFile,
+  recordBatches,
   rowState,
   rowTier,
+  utcDay,
 } from './guards/loop-ledger.mjs';
 import { SOFT_FAIL_STATE, readSoftFails } from './guards/soft-fail.mjs';
 import { STAGE_STATE, lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
@@ -95,7 +98,6 @@ const MEMORY_INDEX_LIMIT = 12 * 1024;
 const DEEPEN = 'git fetch --shallow-since=<8 天前的日期> origin main; git fetch --deepen=1 origin main';
 const daysBetween = (from, to) => Math.floor((to - from) / DAY);
 const hoursBetween = (from, to) => Math.floor((to - from) / HOUR);
-const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
 const kb = (bytes) => `${Math.round(bytes / 1024)} KB`;
 /** The Conventional Commits type of a commit subject or a pull request title. */
 const commitType = (subject) => /^([a-z]+)(\([^)]*\))?!?:/.exec(subject)?.[1];
@@ -240,19 +242,9 @@ export function commitMix(subjects) {
   return {
     total: subjects.length,
     docs,
-    status: subjects.filter((s) => /^docs\(status\)/.test(s)).length,
+    status: subjects.filter(isRecordSubject).length,
     share: subjects.length === 0 ? undefined : docs / subjects.length,
   };
-}
-
-/**
- * How many record commits (`docs(status)…`) landed today and yesterday (UTC), as
- * `[{ day, count }]`, today first. `commits` is `[{ at, subject }]`. Records are written in batches
- * (dev-loop §6); each batch is one squashed commit.
- */
-export function recordBatches(commits, now) {
-  const days = commits.filter((c) => /^docs\(status\)/.test(c.subject)).map((c) => utcDay(Date.parse(c.at)));
-  return [now, now - DAY].map(utcDay).map((day) => ({ day, count: days.filter((d) => d === day).length }));
 }
 
 /** Release tags newer than the host's, oldest first. `tags` is `[{ name, date }]`. */
