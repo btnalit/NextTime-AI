@@ -19,7 +19,9 @@
 //                  (`brief`) is a file of the repository of at most BRIEF_LIMIT characters, and
 //                  is gone once the item is merged: the field, and against a base the file as
 //                  well; the design it names (`design`) is a file of
-//                  the repository.
+//                  the repository. An item that a real-model run still has to look at, merged or
+//                  not, says since when and which run it waits for (`awaitsReal`); the patrol
+//                  reports the ones that wait too long.
 //   frozen exits   against a base (`--base <ref>`), no exit is added or dropped, and neither what
 //                  an exit is (`what`) nor how it is verified (`verify`) is reworded: a stage does
 //                  not get to change what it is measured by. Who owns an exit and which tasks bring
@@ -139,6 +141,13 @@ export function lintStage(stage, { fileText } = {}) {
     if (item.brief !== undefined && item.mergedIn !== undefined) need(false, `${where}: is merged, so delete its handover page and drop "brief"`);
     else if (item.brief !== undefined) lintFile(where, 'brief', item.brief, BRIEF_LIMIT);
     if (item.design !== undefined) lintFile(where, 'design', item.design);
+    if (item.awaitsReal !== undefined) {
+      const { since, round, ...rest } = isObject(item.awaitsReal) ? item.awaitsReal : {};
+      need(
+        isDay(since) && filled(round) && Object.keys(rest).length === 0,
+        `${where}: "awaitsReal" is { since, round }: the YYYY-MM-DD day it began to wait for a real-model run, and which run that is`,
+      );
+    }
   }
   const cycle = needsCycle(items);
   need(!cycle, `"needs" go in a circle, so none of these can start: ${cycle?.join(' -> ')}`);

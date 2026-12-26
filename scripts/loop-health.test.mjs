@@ -215,7 +215,7 @@ test('assess: a quiet week has nothing to act on', () => {
     findings.filter((f) => f.level !== 'ok'),
     [],
   );
-  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 12/);
+  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 13/);
 });
 
 test('assess: host lag acts on the release count or on days with a release waiting', () => {
@@ -995,6 +995,33 @@ test('assess: a stage file that fails its guard is the merge thread\'s to repair
   assert.match(find(assess(quiet({ stage: undefined, stageUnreadable: 'Unexpected token' })), 'stage').message, /Unexpected token/);
   assert.equal(find(assess(quiet({ stage: undefined })), 'stage').level, 'no-sample');
   assert.equal(find(assess(quiet({ stage: null })), 'stage').level, 'act');
+});
+
+test('assess: an item that waits too long for a real-model run is the coordinator\'s to dispatch, merged or not', () => {
+  // NOW is 2026-11-27T06:00Z, so 2026-11-13 is 14 days ago and 2026-11-14 is 13.
+  const waiting = (days = {}) =>
+    staged((s) => {
+      for (const [id, since] of Object.entries(days)) {
+        for (const item of s.lanes.A.queue) if (item.id === id) Object.assign(item, { awaitsReal: { since, round: `${id} 那一轮` } });
+      }
+      s.lanes.A.queue.find((i) => i.id === 'GO19-0').mergedIn = 1893;
+    });
+  const keys = (findings) => findings.map((f) => f.key).filter((key) => key.startsWith('awaits-real'));
+  const none = assess(quiet({ stage: waiting() }));
+  assert.deepEqual(keys(none), ['awaits-real']);
+  assert.deepEqual([find(none, 'awaits-real').level, find(none, 'awaits-real').message], ['ok', '队列里没有记着在等真实模型跑一次的任务']);
+
+  const findings = assess(quiet({ stage: waiting({ 'GO19-0': '2026-11-13', RS3: '2026-11-14' }) }));
+  assert.deepEqual(keys(findings).sort(), ['awaits-real', 'awaits-real:GO19-0']);
+  const late = find(findings, 'awaits-real:GO19-0');
+  assert.deepEqual([late.level, late.owner], ['act', '协调线程']);
+  assert.equal(late.message, 'GO19-0 等真实模型跑一次，已经 14 天（从 2026-11-13 起）；等的是：GO19-0 那一轮');
+  assert.match(late.action, /派这一轮.*删掉 docs\/state\/stage\.json 里这一项的 awaitsReal/);
+  assert.equal(find(findings, 'awaits-real').message, '等真实模型跑一次、还不到 14 天的：RS3（13 天，等RS3 那一轮）');
+
+  // The days come from loop.json; with every one late there is no line of young ones.
+  const sooner = assess(quiet({ cfg: { ...cfg, cadence: { ...cfg.cadence, awaitsRealDays: 13 } }, stage: waiting({ RS3: '2026-11-14' }) }));
+  assert.deepEqual(keys(sooner), ['awaits-real:RS3']);
 });
 
 // --- the journeys (docs/state/journeys.json) ---

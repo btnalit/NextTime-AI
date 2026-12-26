@@ -74,6 +74,13 @@ test('the stage itself: schema, id, name, source and a real start date', () => {
   }
 });
 
+test('an item that waits for a real-model run says since when and for which run, merged or not', () => {
+  const waits = (awaitsReal) => broken((s) => (s.lanes.A.queue[0].awaitsReal = awaitsReal)); // GO19-0 is merged
+  assert.deepEqual(waits({ since: '2026-12-24', round: '发版前的回归' }), []);
+  const bad = [true, '2026-12-24', {}, { since: '2026-12-24' }, { since: '2026-12-24', round: ' ' }, { since: '12-24', round: 'x' }, { round: 'x' }, { since: '2026-12-24', round: 'x', by: 'y' }];
+  for (const awaitsReal of bad) only(waits(awaitsReal), /item "GO19-0": "awaitsReal" is \{ since, round \}/);
+});
+
 test('nothing passes on an empty sample', () => {
   only(broken((s) => (s.exits = [])), /at least one exit criterion/);
   const noWork = broken((s) => {

@@ -14,7 +14,8 @@
     "reviewNoteWindowDays": 30,
     "mergeAuditDays": 7,
     "stallAlarmIdleHours": 24,
-    "unattendedHours": 24
+    "unattendedHours": 24,
+    "awaitsRealDays": 14
   },
   "repository": {
     "visibility": "public",

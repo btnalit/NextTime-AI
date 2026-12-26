@@ -285,6 +285,8 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   const repository = { visibility: 'public', requiredChecks: ['guards'] };
   assert.deepEqual(lintConfig({ ...CONFIG, repository, cadence: { ...CONFIG.cadence, unattendedHours: 24 } }), []);
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, unattendedHours: 0 } })[0], /unattendedHours/);
+  assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, awaitsRealDays: 14 } }), []);
+  assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, awaitsRealDays: 0 } })[0], /awaitsRealDays/);
   assert.match(lintConfig({ ...CONFIG, repository: { ...repository, visibility: 'Public' } })[0], /repository\.visibility/);
   for (const requiredChecks of [undefined, [], ['guards', '']]) {
     assert.match(lintConfig({ ...CONFIG, repository: { ...repository, requiredChecks } })[0], /repository\.requiredChecks/);
