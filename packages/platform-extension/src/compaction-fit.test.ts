@@ -41,6 +41,7 @@ const tokens = (text: string) => {
 describe('what a compaction is given', () => {
   let handlers: Map<string, Handler>;
   let logSpy: MockInstance;
+  let extend: (mode: string) => void;
   /** What every request carries before the conversation. */
   let instructions: string;
   let tools: { name: string; description: string; parameters: unknown }[];
@@ -55,7 +56,8 @@ describe('what a compaction is given', () => {
       getActiveTools: () => ['active'],
       getAllTools: () => tools,
     };
-    fitCompactions(pi as unknown as ExtensionAPI, 'entry')();
+    extend = (mode) => fitCompactions(pi as unknown as ExtensionAPI, mode)();
+    extend('entry');
   });
 
   afterEach(() => logSpy.mockRestore());
@@ -185,6 +187,74 @@ describe('what a compaction is given', () => {
     });
     expect(text).not.toContain('m0.');
     expect(tokens(alone) - tokens(text)).toBeGreaterThan(18_000);
+  });
+
+  describe('of a tool’s result pi would cut the end off', () => {
+    const summarized = (content: readonly Record<string, unknown>[]) => {
+      const long = { ...result(''), content };
+      const later = user('later '.repeat(5_000));
+      const { preparation } = compact([user('look'), call(''), long, later, answer(''), later]);
+      const { messagesToSummarize, turnPrefixMessages } = preparation;
+      const given = [...messagesToSummarize, ...turnPrefixMessages];
+      return { long, given: given.find(({ role }) => role === 'toolResult') };
+    };
+    const textOf = (given: Said | undefined) =>
+      (given?.content as { type: string; text: string }[]).map(({ text }) => text);
+
+    it('is the start and the end, in as much as pi shows', () => {
+      const text = `START ${'n'.repeat(5_000)} END`;
+      const { long, given } = summarized([{ type: 'text', text }]);
+      const [cut = ''] = textOf(given);
+      expect(cut).toMatch(/^START n+\n\[… \d+ characters left out …\]\nn+ END$/);
+      expect(cut.length).toBeLessThanOrEqual(2_000);
+      expect(cut.length).toBeGreaterThan(1_950);
+      // What the session has stays whole.
+      expect(long.content).toEqual([{ type: 'text', text }]);
+    });
+
+    it('is all of it, up to as much as pi shows', () => {
+      const { long, given } = summarized([{ type: 'text', text: 'n'.repeat(2_000) }]);
+      expect(given).toBe(long);
+    });
+
+    it('counts every part of the result', () => {
+      const { given } = summarized([
+        { type: 'text', text: `START ${'n'.repeat(1_500)}` },
+        { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+        { type: 'text', text: `${'m'.repeat(1_500)} END` },
+      ]);
+      expect(textOf(given)).toEqual([expect.stringMatching(/^START n+\n.*\nm+ END$/)]);
+    });
+  });
+
+  it.each(['entry', 'admin'])(
+    'counts the compactions pi begins by itself in a Turn, not the ones a person asks for (%s)',
+    (mode) => {
+      handlers.clear();
+      extend(mode);
+      const start = (reason: string) =>
+        handlers.get('session_before_compact')?.({ reason, preparation: {} }, {});
+      for (let i = 0; i < 20; i += 1) expect(start('threshold')).toBeUndefined();
+      expect(start('manual')).toBeUndefined();
+      expect(start('threshold')).toEqual({ cancel: true });
+      expect(start('overflow')).toEqual({ cancel: true });
+      expect(start('manual')).toBeUndefined();
+      expect(logSpy.mock.calls).toEqual([
+        [`nexttime-${mode} check=compaction_fit result=no_more most=20`],
+      ]);
+      handlers.get('input')?.({}, {});
+      expect(start('threshold')).toBeUndefined();
+    },
+  );
+
+  it('stops none of a Worker’s: its Task is one Turn, and has a budget', () => {
+    handlers.clear();
+    extend('worker');
+    const start = handlers.get('session_before_compact');
+    for (let i = 0; i < 100; i += 1) {
+      expect(start?.({ reason: 'threshold', preparation: {} }, {})).toBeUndefined();
+    }
+    expect(logSpy).not.toHaveBeenCalled();
   });
 
   it('is cut for a summary that leaves no room, and still has a quarter of it', () => {

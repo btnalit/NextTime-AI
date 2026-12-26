@@ -340,6 +340,59 @@ export async function readFromTriggerOfStepRuns(
   );
 }
 
+/** C-038: the goal a Task works for and its place in it (`TaskWire.goalRun`): the step it is a Task
+ *  of, or the acceptance check it reviews for; neither for the planner's. */
+export interface TaskGoalRunView {
+  readonly goalRunId: string;
+  readonly planRevision: number;
+  readonly stepKey?: string;
+  readonly checkKey?: string;
+  readonly round?: number;
+}
+
+/** {@link TaskGoalRunView} of each of `taskIds` whose goal `viewer` may read ({@link goalVisibleTo}),
+ *  by Task — one query, whatever their number. A Task of no goal and one of a goal the viewer may
+ *  not read are both left out: reading a Task never tells anyone a goal exists. */
+export async function readGoalRunsOfTasks(
+  client: PoolClient,
+  workspaceId: string,
+  viewer: GoalViewer,
+  taskIds: readonly string[],
+): Promise<ReadonlyMap<string, TaskGoalRunView>> {
+  if (taskIds.length === 0) return new Map();
+  const result = await client.query<{
+    task_id: string;
+    goal_run_id: string;
+    on_behalf_of: string;
+    plan_revision: number;
+    step_key: string | null;
+    review_check_key: string | null;
+    review_round: number | null;
+  }>(
+    `select t.id as task_id, g.id as goal_run_id, g.on_behalf_of, t.plan_revision, s.step_key,
+            t.review_check_key, t.review_round
+       from tasks t
+       join goal_runs g on g.workspace_id = t.workspace_id and g.id = t.goal_run_id
+       left join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id
+      where t.workspace_id = $1 and t.id = any($2::uuid[])`,
+    [workspaceId, [...new Set(taskIds)]],
+  );
+  return new Map(
+    result.rows
+      .filter((row) => goalVisibleTo(viewer, { onBehalfOf: row.on_behalf_of }))
+      .map((row) => [
+        row.task_id,
+        {
+          goalRunId: row.goal_run_id,
+          planRevision: row.plan_revision,
+          ...(row.step_key !== null ? { stepKey: row.step_key } : {}),
+          ...(row.review_check_key !== null ? { checkKey: row.review_check_key } : {}),
+          ...(row.review_round !== null ? { round: row.review_round } : {}),
+        },
+      ]),
+  );
+}
+
 /** Legacy 1052 (C-006 TR4b): the goal step a request was made in, as the request's reads name it
  *  (`ActionRequestWire.fromGoalStep`): the goal, a line of its statement, the step's key. */
 export interface GoalStepView {

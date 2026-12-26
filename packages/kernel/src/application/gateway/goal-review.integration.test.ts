@@ -617,9 +617,12 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(new Set(reviewer.claims.scope.capabilities)).toEqual(
         new Set(REVIEWER_HANDLE_CAPABILITIES),
       );
-      expect(await dispatchCapability({ pool }, reviewer, 'get_task', { taskId: task.id })).toEqual(
-        expect.objectContaining({ id: task.id }),
-      );
+      const asReviewer = await dispatchCapability({ pool }, reviewer, 'get_task', {
+        taskId: task.id,
+      });
+      expect(asReviewer).toEqual(expect.objectContaining({ id: task.id }));
+      // C-038: it reads no goal, so its Task does not name one.
+      expect(asReviewer).not.toHaveProperty('goalRun');
       for (const [name, params] of [
         ['get_goal', { goalRunId }],
         ['invoke_worker', { definitionId: worker.definitionId, input: {} }],
@@ -636,8 +639,12 @@ describe.runIf(DATABASE_URL !== undefined)(
         (await refusal(dispatchCapability({ pool }, otherStep, 'get_task', { taskId: task.id })))
           .status,
       ).toBe(404);
+      // C-038: with the goal and the acceptance check it scores for.
       expect(await call(human(requester), 'get_task', { taskId: task.id })).toEqual(
-        expect.objectContaining({ id: task.id }),
+        expect.objectContaining({
+          id: task.id,
+          goalRun: { goalRunId, planRevision: 1, checkKey: 'quality', round: 1 },
+        }),
       );
       // #493 on #1102: task/0014 starts a review Task only for an untried, pending check, acting
       // for the run's requester — a second Task for this check, or one for someone else, is
