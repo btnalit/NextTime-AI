@@ -16,7 +16,6 @@ const STILL_LONG = [
   'components/AuditPage.tsx', // 9
   'components/CatalogPage.tsx', // 14b
   'components/evaluation/EvaluationPage.tsx', // 14d
-  'components/members/MemberAgentPage.tsx', // 9
   'components/platform/PlatformAdminProposalsPage.tsx', // 10
   'components/platform/PlatformAuditPage.tsx', // 10
   'components/platform/PlatformIntegrationsPage.tsx', // 10
