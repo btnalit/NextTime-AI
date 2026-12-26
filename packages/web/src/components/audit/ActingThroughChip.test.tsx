@@ -2,6 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LangProvider } from '../../lib/i18n.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { ActingThroughChip } from './ActingThroughChip.js';
 import { actedByAdminAgent } from './AdminAgentActingChip.js';
 
@@ -81,14 +82,15 @@ describe('ActingThroughChip', () => {
     expect(shown().textContent).toMatch(/^经由 Worker · invoice-reader$/);
     rerender(named('service_handle', 'nightly-sync'));
     expect(shown().textContent).toMatch(/^经由 服务账号 · nightly-sync$/);
-    // Review of #1038 (P3-3): a long name ends in an ellipsis (CSS), and the title holds it whole.
-    expect(shown().getAttribute('title')).toBe(shown().textContent);
+    // Review of #1038 (P3-3): a long name ends in an ellipsis (CSS); opening it gives it whole.
+    expect(tipOf(shown())).toBe(shown().textContent);
     expect(shown().querySelector('.audit-acting-through-text')?.textContent).toBe(
       shown().textContent,
     );
     rerender(named('service_handle', null));
     expect(shown().textContent).toBe('经由 服务账号');
-    expect(shown().getAttribute('title')).toBeNull();
+    expect(tipOf(shown())).toBeNull();
+    expect(shown().tagName).toBe('SPAN');
   });
 
   it('a row from before it was recorded says so, and explains why', () => {
@@ -96,7 +98,7 @@ describe('ActingThroughChip', () => {
     const shown = screen.getByTestId('audit-acting-through');
     expect(shown.textContent).toBe('经由 未记录');
     expect(shown.getAttribute('data-acting-through')).toBe('unrecorded');
-    expect(shown.getAttribute('title')).toContain('早于平台开始记录');
+    expect(tipOf(shown)).toContain('早于平台开始记录');
   });
 
   it('the admin agent keeps its own mark whenever the recorded value or the payload says so', () => {

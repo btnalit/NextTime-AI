@@ -13,6 +13,7 @@ import { Button } from '../../kit/button.js';
 import { Confirm } from '../../kit/confirm.js';
 import { ErrorBanner } from '../../kit/error-banner.js';
 import { Field, describedBy } from '../../kit/field.js';
+import { InfoLabel } from '../../kit/info-tip.js';
 import { KeyValue } from '../../kit/key-value.js';
 import { SkeletonRows } from '../../kit/skeleton.js';
 
@@ -145,16 +146,16 @@ function GateAddressChangeRow({
           <strong data-testid={`gate-address-change-title-${rowId}`}>{target}</strong>
           <span className="tag">{transportKindLabel(change.connector, t)}</span>
           {change.suspended ? (
-            <span
+            <InfoLabel
               className="tag"
-              title={t(
+              tip={t(
                 '平台暂停了这个门；批准后它在新地址仍然暂停',
                 'The platform suspended this gate; once moved it stays suspended at the new address',
               )}
-              data-testid={`gate-address-change-suspended-${rowId}`}
+              testId={`gate-address-change-suspended-${rowId}`}
             >
               {t('已暂停', 'Suspended')}
-            </span>
+            </InfoLabel>
           ) : null}
         </div>
         <KeyValue

@@ -170,11 +170,7 @@ export function SystemStatusLineView({
     (line.variant === 'task_update' && line.goalStep !== undefined);
   const step =
     line.variant === 'task_update' && line.goalStep ? (
-      <span
-        className="system-status-step text-3"
-        data-testid="system-status-goal-step"
-        title={t('这个任务是目标的一步', 'This Task is a step of a goal')}
-      >
+      <span className="system-status-step text-3" data-testid="system-status-goal-step">
         {t(`目标步骤 ${line.goalStep.stepKey}`, `Goal step ${line.goalStep.stepKey}`)}
       </span>
     ) : null;

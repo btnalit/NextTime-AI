@@ -113,6 +113,10 @@ done
 # disposable, so they run here; the production host leaves it off unless victor agrees in the window
 # (docs/runbooks/host-accept-s2.md). It reaches accept_s2 through the target's apply-release.sh.
 export ACCEPT_DISRUPTIVE="${ACCEPT_DISRUPTIVE:-1}"
+# GO19a: S17 then leaves one goal waiting for a person's answer at a checkpoint, for the apply and
+# the rollback drill to run over (checkpoints_waiting / checkpoints_kept). A host that stays leaves it
+# off: there S17 cancels that goal.
+export ACCEPT_LEAVE_CHECKPOINT="${ACCEPT_LEAVE_CHECKPOINT:-1}"
 # S11 AA4d (AA4 plan F9): the target's accept_s2 runs its admin agent scenario — real pi in the
 # admin container proposing once — only while the kernel has ADMIN_AGENT_ENABLED on, and with this
 # set a switch left off is a FAIL, not a NOTE. The switch itself goes into this throwaway host's
@@ -446,6 +450,9 @@ if [ "$seed" -eq 1 ]; then
   step "baseline done failures=$base_fail"
 fi
 
+# The checkpoints --from's acceptance left waiting: the upgrade runs over them.
+base_checkpoints=$(checkpoints_waiting "$LOGS/stack.log") || fail checkpoints "cannot list the checkpoints $FROM's acceptance left; see $LOGS/stack.log"
+
 # 10. the apply itself, through docs/runbooks/release.md §3's only entry: the TARGET's own
 #     apply-release.sh, copied out with `git show` (the checkout still sits on --from, whose copy
 #     would run the old flow and skip every step the target added), run from the checkout root.
@@ -491,6 +498,14 @@ case "$apply_result" in
   acceptance-failures=* | degraded=*) echo "RESULT $apply_result"; exit 1 ;;
   *) fail apply "${apply_result:-no RESULT line} — see $apply_log" ;;
 esac
+if [ -z "$base_checkpoints" ]; then
+  step "checkpoints-upgrade none — $FROM's acceptance left no goal waiting at one"
+# `held` is for a kernel that does not know the step: a newer one does.
+elif kept=$(checkpoints_kept "$base_checkpoints" "$LOGS/stack.log") && [ "${kept#*held}" = "$kept" ]; then
+  step "checkpoints-upgrade ok — of those $FROM left waiting: $kept"
+else
+  fail checkpoints-upgrade "of those $FROM left waiting, after the apply: $kept"
+fi
 
 # 11. the console, the way an administrator reaches it: a one-off platform admin (bootstrap CLI,
 # random password through stdin) logs in through caddy and mints the 5-minute llm-admin token
@@ -837,6 +852,7 @@ if [ "$rollback_drill" -eq 1 ]; then
   rb_dump=$(ls -t "$D/backups/pre-upgrade"/nexttime-pre-"$TO_TAG"-from-*.dump 2>/dev/null | head -n 1)
   [ -n "$rb_dump" ] || fail rollback-dump "no pre-upgrade dump of the $TO_TAG apply in $D/backups/pre-upgrade"
   step "rollback-drill start $TO_TAG -> $FROM, recovery point $(basename "$rb_dump")"
+  rb_checkpoints=$(checkpoints_waiting "$LOGS/stack.log") || fail rollback-code "cannot list the checkpoints $TO_TAG's acceptance left; see $LOGS/stack.log"
   rb_script="$WORK/apply-release-$FROM.sh"
   git show "$FROM:scripts/apply-release.sh" >"$rb_script" || fail rollback-code "git show $FROM:scripts/apply-release.sh"
   # Prefetched first, like any apply (release.md §3). A --from too old to prefetch, or whose
@@ -924,6 +940,17 @@ if [ "$rollback_drill" -eq 1 ]; then
   esac
   step "$rb_note"
   echo "$rb_note" >"$LOGS/rollback-summary.txt"
+  # GO19a: the goals waiting for a person when the code went back. --from's kernel has advanced them
+  # all through its own acceptance by now.
+  if [ -z "$rb_checkpoints" ]; then
+    rb_kept="rollback-checkpoints none — $TO_TAG's acceptance left no goal waiting at one"
+  elif rb_kept=$(checkpoints_kept "$rb_checkpoints" "$LOGS/stack.log"); then
+    rb_kept="rollback-checkpoints ok — under $FROM, of those left waiting: $rb_kept"
+  else
+    rb_kept="rollback-checkpoints NOTE under $FROM, of those left waiting: $rb_kept — read release.md §6 for this release before calling a code-only rollback safe with goals waiting"
+  fi
+  step "$rb_kept"
+  echo "$rb_kept" >>"$LOGS/rollback-summary.txt"
   [ "$rb_on_from" -eq 1 ] || fail rollback-code "checkout is not on $FROM after the rollback apply ($rb_note)"
   rb_restore_fail() {
     echo "FAIL rollback-restore — $1"

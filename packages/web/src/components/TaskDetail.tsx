@@ -36,7 +36,7 @@ import { TaskChainLead, TaskChainSegments, useTaskChain } from './TaskChain.js';
 import { TaskToolCalls } from './TaskToolCalls.js';
 import { LinkedApprovals } from './approvals/LinkedApprovals.js';
 import { nameOf } from './approvals/useDirectoryNames.js';
-import { AdminAgentActingMark } from './audit/AdminAgentActingChip.js';
+import { AdminAgentActingMark, adminAgentActingText } from './audit/AdminAgentActingChip.js';
 import {
   OutputContractExplanation,
   OutputContractFields,
@@ -44,6 +44,7 @@ import {
 } from './goals/OutputContract.js';
 import { Button } from './kit/button.js';
 import { Confirm } from './kit/confirm.js';
+import { InfoLabel } from './kit/info-tip.js';
 import { KeyValue, type KeyValueItem } from './kit/key-value.js';
 import { OutputReader } from './kit/markdown-reader.js';
 import { RedactedNote } from './kit/redacted-note.js';
@@ -186,7 +187,16 @@ export function TaskDetail({
           {
             key: 'adminAgent',
             label: t('发起', 'Started by'),
-            value: <AdminAgentActingMark testId="task-admin-agent" />,
+            value: (
+              <span className="stack-s">
+                <span>
+                  <AdminAgentActingMark testId="task-admin-agent" />
+                </span>
+                <span className="text-3 text-small" data-testid="task-admin-agent-text">
+                  {adminAgentActingText(t)}
+                </span>
+              </span>
+            ),
           },
         ]
       : []),
@@ -813,15 +823,15 @@ function attributionRows(
             <span>
               {procedure.name} v{procedure.version}
             </span>
-            <span
+            <InfoLabel
               className="turn-outcome-basis text-3 text-small"
-              title={t(
+              tip={t(
                 '入口 agent 自己报告的，内核没有核验它是否真的照做',
                 'Reported by the entry agent itself; the kernel did not verify it was followed',
               )}
             >
               {t('agent 自报', 'agent-reported')}
-            </span>
+            </InfoLabel>
           </span>
         ),
     },

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { PlatformOverviewPage } from './PlatformOverviewPage.js';
 import { availablePlatformUpdate, platformUpdates } from './test-fixtures.js';
 
@@ -677,8 +678,8 @@ describe('PlatformOverviewPage', () => {
     expect(within(ok).queryByTestId('audit-refused')).toBeNull();
     const chip = within(refused).getByTestId('audit-refused');
     expect(chip.textContent).toBe('被拦下');
-    // No payload details on this card: the tooltip points to the full audit page.
-    expect(chip.getAttribute('title')).toContain('查看全部');
+    // No payload details on this card: its explanation points to the full audit page.
+    expect(tipOf(chip)).toContain('查看全部');
     expect(within(refused).getByTestId('audit-refused-code').textContent).toBe('admin_agent_only');
     expect(within(noCode).getByTestId('audit-refused')).toBeTruthy();
     expect(within(noCode).queryByTestId('audit-refused-code')).toBeNull();

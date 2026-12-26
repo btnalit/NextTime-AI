@@ -34,7 +34,12 @@ function oneLine(prompt: string): string {
 
 /** Whether {@link promptLine} leaves the end of the question out. */
 export function promptGoesOn(prompt: string): boolean {
-  return promptLine(prompt) !== excerpt(oneLine(prompt), Number.POSITIVE_INFINITY);
+  return promptLine(prompt) !== wholeLine(prompt);
+}
+
+/** The question as {@link promptLine} shows it, not cut. */
+function wholeLine(prompt: string): string {
+  return excerpt(oneLine(prompt), Number.POSITIVE_INFINITY) ?? '';
 }
 
 /** A question before and after a change, each on one line. Where the change is past what the line
@@ -42,10 +47,12 @@ export function promptGoesOn(prompt: string): boolean {
 export function promptChange(before: string, after: string): readonly [string, string] {
   const lines = [promptLine(before) ?? '', promptLine(after) ?? ''] as const;
   if (lines[0] !== lines[1]) return lines;
-  const [was, is] = [Array.from(oneLine(before)), Array.from(oneLine(after))];
+  // As shown: a character that cannot be seen takes several places here, and must not push the change
+  // out of the line.
+  const [was, is] = [Array.from(wholeLine(before)), Array.from(wholeLine(after))];
   const at = was.findIndex((char, index) => char !== is[index]);
   const from = Math.max((at === -1 ? was.length : at) - 20, 0);
-  const rest = (chars: readonly string[]) => `…${promptLine(chars.slice(from).join('')) ?? ''}`;
+  const rest = (chars: readonly string[]) => `…${excerpt(chars.slice(from).join(''), 120) ?? ''}`;
   return [rest(was), rest(is)];
 }
 

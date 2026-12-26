@@ -6,6 +6,7 @@ import { byRecency, loadRecentWorkspaces } from '../../lib/recent-workspaces.js'
 import { type WorkspaceRole, inferredRoleLabel } from '../../lib/role.js';
 import { sameNameIds } from '../../lib/same-name.js';
 import { Icon } from '../kit/icon.js';
+import { InfoTip } from '../kit/info-tip.js';
 import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.js';
 import { SameNameId } from '../kit/same-name-id.js';
 import { StatusChip } from '../kit/status-chip.js';
@@ -21,6 +22,15 @@ function initialOf(name: string): string {
 
 export function roleText(role: WorkspaceRole, t: Translate): string {
   return role.kind === 'known' ? roleLabel(role.role, t) : inferredRoleLabel(role.role, t);
+}
+
+/** What a trial workspace is: behind the "!" beside its name, or on top of the switcher where the
+ *  name is itself a button (legacy 1143), and on the icon rail's mark. */
+export function trialWorkspaceText(t: Translate): string {
+  return t(
+    '试验工作区：管理员智能体在这里试做，结果要经人审阅、应用管理员提案后才进入正式工作区',
+    'Trial workspace: the admin agent tries things here; results reach a regular workspace only once a person reviews and applies an admin proposal',
+  );
 }
 
 interface ScopeRowProps {
@@ -125,19 +135,12 @@ export function WorkspaceScope({
       caption={
         <>
           {trial ? (
-            <span
-              title={t(
-                '试验工作区：管理员智能体在这里试做，结果要经人审阅、应用管理员提案后才进入正式工作区',
-                'Trial workspace: the admin agent tries things here; results reach a regular workspace only once a person reviews and applies an admin proposal',
-              )}
-            >
-              <StatusChip
-                machine="workspacePurpose"
-                status="admin_trial"
-                size="s"
-                testId="sidebar-workspace-trial"
-              />
-            </span>
+            <StatusChip
+              machine="workspacePurpose"
+              status="admin_trial"
+              size="s"
+              testId="sidebar-workspace-trial"
+            />
           ) : null}
           {/* The raw role stays machine-readable on `data-role` (e2e journey ⑧ keys on it). */}
           <span
@@ -160,7 +163,17 @@ export function WorkspaceScope({
     />
   );
   if (onSwitch === undefined || memberships === undefined) {
-    return <div className="scope-block">{row}</div>;
+    return (
+      <div className="scope-block">
+        {row}
+        {/* The rail has its own mark for it (`sidebar-rail-trial`). */}
+        {trial && !rail ? (
+          <InfoTip topic={t('试验工作区', 'Trial workspace')} side="bottom">
+            {trialWorkspaceText(t)}
+          </InfoTip>
+        ) : null}
+      </div>
+    );
   }
   const name = t(
     `切换工作区：${workspaceName}，${roleName}`,
@@ -201,6 +214,11 @@ export function WorkspaceScope({
         aria-label={t('切换工作区', 'Switch workspace')}
         data-testid="workspace-popover"
       >
+        {trial ? (
+          <p className="workspace-popover-note" data-testid="workspace-popover-trial">
+            {trialWorkspaceText(t)}
+          </p>
+        ) : null}
         <WorkspaceList
           memberships={memberships}
           selectedWorkspaceId={selectedWorkspaceId ?? null}

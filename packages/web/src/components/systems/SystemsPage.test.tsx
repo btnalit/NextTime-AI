@@ -10,6 +10,7 @@ import { LangProvider } from '../../lib/i18n.js';
 import { type SystemsTab, hrefs } from '../../lib/router.js';
 import { governanceFields } from '../connect/governance-fixtures.test-helpers.js';
 import { comboboxOptionTexts, openCombobox } from '../kit/combobox.test-helpers.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { SystemsPage } from './SystemsPage.js';
 
 afterEach(() => {
@@ -944,7 +945,7 @@ describe('SystemsPage', () => {
     // visible inline text or a link — `not_granted`'s fix-it link would point back at this exact
     // page anyway (系统与授权 already has the fix — the "授权" button right on this row).
     expect(chip.textContent).toBe('你：用不了');
-    expect(chip.getAttribute('title')).toContain('还没有授权给你');
+    expect(tipOf(chip)).toContain('还没有授权给你');
     expect(within(card).queryByRole('link', { name: /系统与授权/ })).toBeNull();
 
     fireEvent.click(within(card).getByTestId('system-access-summary'));
@@ -976,11 +977,11 @@ describe('SystemsPage', () => {
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
     const tag = within(card).getByTestId('gatekeeper-platform-suspended-tag');
     expect(tag.textContent).toBe('平台已暂停');
-    expect(tag.getAttribute('title')).toContain('健康与操作');
+    expect(tipOf(tag)).toContain('健康与操作');
     const chip = within(card).getByTestId('gatekeeper-reachability');
     expect(chip.textContent).toBe('你：用不了');
-    expect(chip.getAttribute('title')).toContain('门被平台暂停');
-    expect(chip.getAttribute('title')).not.toContain('平台 · 集成');
+    expect(tipOf(chip)).toContain('门被平台暂停');
+    expect(tipOf(chip)).not.toContain('平台 · 集成');
 
     fireEvent.click(within(card).getByTestId('system-access-summary'));
     const drawer = await screen.findByTestId('system-access-drawer');
@@ -1072,7 +1073,7 @@ describe('SystemsPage', () => {
     expect(chip.className).toContain('chip-warn');
     // The access itself is unchanged: the chip keeps it, and its title says it comes back.
     expect(chip.getAttribute('data-status')).toBe('direct');
-    expect(chip.getAttribute('title')).toBe(
+    expect(tipOf(chip)).toBe(
       '门现在没有回应，调用它会失败；门恢复后，你的智能体照常可以直接调用它。',
     );
     expect(within(card).getByTestId('gatekeeper-card-health').textContent).toBe('不可达');
@@ -1137,7 +1138,7 @@ describe('SystemsPage', () => {
       expect((await chipOf()).getAttribute('data-health')).toBe('unauthorized'),
     );
     expect((await chipOf()).textContent).toBe('你：用不了');
-    expect((await chipOf()).getAttribute('title')).toBe(
+    expect(tipOf(await chipOf())).toBe(
       '门拒绝了平台调用它用的凭据，调用它会失败；凭据对上后，你的智能体照常可以直接调用它。',
     );
   });
@@ -1162,7 +1163,7 @@ describe('SystemsPage', () => {
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
     const chip = within(card).getByTestId('gatekeeper-reachability');
     expect(chip.textContent).toBe('你：用不了');
-    expect(chip.getAttribute('title')).toContain('对它的调用正被拒绝');
+    expect(tipOf(chip)).toContain('对它的调用正被拒绝');
     expect(card.textContent).not.toContain('可直接调用');
     // Every Operation is refused: the reachability chip says it, no second chip repeats it.
     expect(within(card).queryByTestId('gatekeeper-refused-operations')).toBeNull();
@@ -1206,9 +1207,7 @@ describe('SystemsPage', () => {
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
     const chip = within(card).getByTestId('gatekeeper-reachability');
     expect(chip.textContent).toBe('你：用不了');
-    expect(chip.getAttribute('title')).toBe(
-      '门已不再提供这个系统已发布的操作，对它们的调用正被拒绝。',
-    );
+    expect(tipOf(chip)).toBe('门已不再提供这个系统已发布的操作，对它们的调用正被拒绝。');
 
     fireEvent.click(within(card).getByTestId('system-access-summary'));
     const drawer = await screen.findByTestId('system-access-drawer');
@@ -1238,7 +1237,7 @@ describe('SystemsPage', () => {
     });
     renderPage(http, true);
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
-    expect(within(card).getByTestId('gatekeeper-reachability').getAttribute('title')).toBe(
+    expect(tipOf(within(card).getByTestId('gatekeeper-reachability'))).toBe(
       '门已不再提供其中一些已发布的操作，其余运行的定义和已发布的不一样，对它们的调用正被拒绝。',
     );
   });
@@ -1351,7 +1350,7 @@ describe('SystemsPage', () => {
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
     const chip = within(card).getByTestId('gatekeeper-refused-operations');
     expect(chip.textContent).toBe('2 个 Operation 调用被拒');
-    expect(chip.getAttribute('title')).toBe(
+    expect(tipOf(chip)).toBe(
       ['门运行的定义和已发布的不一样：', 'stock.get', '；门已不再提供：', 'orders.cancel'].join(''),
     );
   });

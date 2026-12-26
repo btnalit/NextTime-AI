@@ -498,8 +498,15 @@ describe.runIf(DATABASE_URL !== undefined)(
         [workspaceId, step.id],
       );
       if (!failed) throw new Error('no failed attempt');
-      expect(await dispatchCapability({ pool }, planner, 'get_task', { taskId: task.id })).toEqual(
-        expect.objectContaining({ id: task.id }),
+      const asPlanner = await dispatchCapability({ pool }, planner, 'get_task', {
+        taskId: task.id,
+      });
+      expect(asPlanner).toEqual(expect.objectContaining({ id: task.id }));
+      // C-038: the planner reads no goal, so its Task does not name one; its requester's read does,
+      // with the revision it plans on and no step.
+      expect(asPlanner).not.toHaveProperty('goalRun');
+      expect(await call(human(requester), 'get_task', { taskId: task.id })).toEqual(
+        expect.objectContaining({ id: task.id, goalRun: { goalRunId, planRevision: 1 } }),
       );
       expect(
         (await refusal(dispatchCapability({ pool }, planner, 'get_task', { taskId: failed.id })))

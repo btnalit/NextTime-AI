@@ -121,23 +121,25 @@ function AllowListField({
       {restricted ? (
         <div className="stack-s" data-testid={testId} style={{ paddingTop: 8 }}>
           {options.map((option) => (
-            <label className="checkbox" key={option.id}>
-              <input
-                type="checkbox"
-                checked={selected.includes(option.id)}
-                onChange={() => onChange(toggle(selected, option.id))}
-                disabled={disabled}
-                // The note (a status tag) stays out of the checkbox's name: the name is the option.
-                aria-label={option.note ? option.label : undefined}
-              />
-              <span>{option.label}</span>
-              {option.detail !== undefined ? (
-                <span className="mono text-3" title={option.id} data-volatile="">
-                  {option.detail}
-                </span>
-              ) : null}
+            <div className="checkbox-with-note" key={option.id}>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(option.id)}
+                  onChange={() => onChange(toggle(selected, option.id))}
+                  disabled={disabled}
+                />
+                <span>{option.label}</span>
+                {option.detail !== undefined ? (
+                  <span className="mono text-3" title={option.id} data-volatile="">
+                    {option.detail}
+                  </span>
+                ) : null}
+              </label>
+              {/* Beside the label, not in it: a status tag is a control of its own (it opens), and
+                  the checkbox's name is the option. */}
               {option.note ?? null}
-            </label>
+            </div>
           ))}
           {selected.length === 0 ? (
             <p className="field-hint">

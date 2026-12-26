@@ -29,6 +29,7 @@ import { RedactedNote } from '../kit/redacted-note.js';
 import { RefChip } from '../kit/ref-chip.js';
 import { RouteLink } from '../kit/route-link.js';
 import { Select } from '../kit/select.js';
+import { StillNeeded } from '../kit/still-needed.js';
 
 export interface ProvenanceToolsSectionProps {
   readonly http: CapabilityCaller;
@@ -385,16 +386,7 @@ function PrecedentsTool({ http }: { readonly http: CapabilityCaller }) {
             ) : null}
           </div>
         </Field>
-        <Button
-          type="submit"
-          variant="secondary"
-          disabled={state.busy || !canFindPrecedents}
-          title={
-            canFindPrecedents
-              ? undefined
-              : t('先选择对象或动作种类', 'Choose an Object or an action kind first')
-          }
-        >
+        <Button type="submit" variant="secondary" disabled={state.busy || !canFindPrecedents}>
           {t('查找先例', 'Find precedents')}
         </Button>
         <Button
@@ -406,6 +398,18 @@ function PrecedentsTool({ http }: { readonly http: CapabilityCaller }) {
           {t('查询决定', 'Query decisions')}
         </Button>
       </form>
+      <StillNeeded
+        reason={
+          canFindPrecedents
+            ? null
+            : t(
+                '查找先例要先选对象或动作种类',
+                'To find precedents, choose an Object or an action kind first',
+              )
+        }
+        hidden={state.busy}
+        testId="precedents-missing"
+      />
       {state.error !== null ? (
         <div ref={errorRef} tabIndex={-1}>
           <ErrorBanner

@@ -153,13 +153,7 @@ function HumanAttestations({
               data-kind="human_attestation"
             >
               <div className="row-wrap">
-                <span
-                  className="chip chip-accent chip-s"
-                  title={t(
-                    '本人确认，不是机器证据',
-                    'A person’s own confirmation, not machine evidence',
-                  )}
-                >
+                <span className="chip chip-accent chip-s">
                   {t('人工确认', 'Human attestation')}
                 </span>
                 {principalChip(attestation.attestedByPrincipal, hrefFor)}
