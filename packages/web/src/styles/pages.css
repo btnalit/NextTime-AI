@@ -2529,6 +2529,24 @@
   align-items: start;
 }
 
+/* The narrowest window that shows both panes: 「授权」's table still fits beside the list, in English
+ * too, with its revoke buttons in view. */
+@media (max-width: 1279px) {
+  .systems-page .md-layout--wide:has(.systems-list) {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+
+  .system-detail .access-granted-head {
+    white-space: normal;
+  }
+
+  .system-detail .access-approver {
+    height: auto;
+    min-height: var(--tag-h);
+    white-space: normal;
+  }
+}
+
 .systems-page .md-list-pane:has(.systems-list) {
   border: 0;
   border-radius: 0;
@@ -2552,7 +2570,16 @@
   gap: var(--space-3);
 }
 
+/* A search that finds nothing closes the detail; the list keeps its width instead of jumping. */
+@media (min-width: 1180px) {
+  .systems-list {
+    max-width: 300px;
+  }
+}
+
+/* The box's basis is a width in a filter bar; in this column it would be a height. */
 .systems-list .filter-search {
+  flex: none;
   width: 100%;
 }
 
@@ -2704,6 +2731,10 @@
   white-space: normal;
 }
 
+.access-who {
+  white-space: normal;
+}
+
 .access-member {
   display: inline-flex;
   align-items: center;
@@ -2731,6 +2762,7 @@
   font-size: var(--fs-12);
 }
 
+.access-granted-head,
 .access-granted > * {
   white-space: nowrap;
 }

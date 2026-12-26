@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ExecutionReadinessWire } from '@nexttime/shared';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -819,10 +819,7 @@ describe('SystemsPage', () => {
         });
         return grant({ id: 'grant-2' });
       },
-      revoke_capability: (params) => {
-        expect(params).toEqual({ grantId: 'grant-1' });
-        return grant({ status: 'revoked' });
-      },
+      revoke_capability: () => grant({ status: 'revoked' }),
     });
     renderPage(http);
 
@@ -863,7 +860,13 @@ describe('SystemsPage', () => {
     const confirm = await screen.findByTestId('gatekeeper-revoke-confirm-grant-1');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() =>
-      expect(http.calls.some((call) => call.name === 'revoke_capability')).toBe(true),
+      expect(http.calls.filter((call) => call.name === 'revoke_capability')).toEqual([
+        { name: 'revoke_capability', params: { grantId: 'grant-1' } },
+      ]),
+    );
+    // The row went, and the button in it: 「授权…」 has the focus.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('gatekeeper-grant-button')),
     );
 
     // Grant: opens the shared drawer locked to this gate. One system's action, so secondary — the
@@ -1008,6 +1011,50 @@ describe('SystemsPage', () => {
     expect(summary.textContent).toBe('3 个动作 · 1 人已授权');
   });
 
+  it('an operator reads who may use a system and what it offers, and is offered nothing only an owner may do', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => workspace('operator'),
+      execution_readiness: () => readiness({ principalId: 'p-self', gates: [gate()] }),
+      list_principals: () => ({
+        items: [principal(), principal({ id: 'p-3', displayName: 'Carol' })],
+      }),
+      // Carol's was revoked: she is neither counted nor listed.
+      list_grants: () => ({
+        items: [grant(), grant({ id: 'grant-3', principalId: 'p-3', status: 'revoked' })],
+      }),
+      list_operations: () => ({
+        items: [
+          {
+            gatekeeperId: 'gk-1',
+            name: 'docker.restart',
+            mode: 'execute',
+            blastRadius: 'low',
+            status: 'draft',
+            origin: 'import',
+            draftDigest: 'd-restart',
+          },
+        ],
+      }),
+    });
+    renderPage(http);
+    const detail = await systemDetail();
+    const row = await within(detail).findByTestId('system-access-row');
+    expect(row.textContent).toContain('Bob');
+    expect(within(detail).queryByText('Carol')).toBeNull();
+    expect(screen.getByTestId('gatekeeper-ops-summary').textContent).toContain('1 人已授权');
+    expect(within(detail).queryByTestId('gatekeeper-revoke-grant-1')).toBeNull();
+    expect(within(detail).queryByTestId('gatekeeper-grant-button')).toBeNull();
+    expect(within(detail).queryByTestId('system-view-secret')).toBeNull();
+    expect(within(detail).queryByTestId('system-view-address')).toBeNull();
+    // A draft waits, and the drafts were read before 「动作」 opens: what is absent is the action.
+    await waitFor(() =>
+      expect(http.calls.some((call) => call.name === 'list_operations')).toBe(true),
+    );
+    await openView('actions');
+    await within(detail).findByTestId('system-worker-coverage');
+    expect(within(detail).queryByTestId('gatekeeper-publish-manifest')).toBeNull();
+  });
+
   it('a member whose access could not be read is said to be unread, with 重试, not unusable', async () => {
     let fail = true;
     const http = scriptedHttp({
@@ -1050,7 +1097,12 @@ describe('SystemsPage', () => {
       execution_readiness: () =>
         readiness({
           principalId: 'p-self',
-          gates: [gate({ disabledOperations: ['docker.prune'] })],
+          gates: [
+            gate({
+              disabledOperations: ['docker.prune'],
+              definitionMismatch: [{ operation: 'docker.stop', awaiting: 'workspace_revision' }],
+            }),
+          ],
         }),
       list_principals: () => ({ items: [principal()] }),
       list_grants: () => ({ items: [grant()] }),
@@ -1061,6 +1113,7 @@ describe('SystemsPage', () => {
             row('docker.status', 'observe'),
             row('docker.restart', 'execute'),
             row('docker.prune', 'execute'),
+            row('docker.stop', 'execute'),
             row('docker.draft', 'execute', 'draft'),
             { ...row('crm.get', 'observe'), gatekeeperId: 'gk-2' },
           ],
@@ -1080,11 +1133,13 @@ describe('SystemsPage', () => {
     expect(rows.map((element) => element.dataset.operation)).toEqual([
       'docker.prune',
       'docker.restart',
+      'docker.stop',
       'docker.status',
     ]);
     expect(rows[0]?.textContent).toContain('平台停用了它，谁都请求不了');
     expect(rows[1]?.textContent).toContain('Bob');
-    expect(rows[2]?.textContent).toContain('成员都可以，不需要授权');
+    expect(rows[2]?.textContent).toContain('门现在拒绝它，谁都调用不了');
+    expect(rows[3]?.textContent).toContain('成员都可以，不需要授权');
   });
 
   it('enabling a system from the list puts it there and offers the next step: who may use it', async () => {
@@ -1123,12 +1178,86 @@ describe('SystemsPage', () => {
     const next = await screen.findByTestId('systems-next-step');
     expect(next.textContent).toContain('已启用「库存」。下一步：决定谁能用。');
     await waitFor(() => expect(screen.getAllByTestId('gatekeeper-card')).toHaveLength(2));
+    // The row its button was on is gone: the keyboard goes on from the next step.
+    expect(document.activeElement).toBe(within(next).getByTestId('systems-next-step-grant'));
     // Nothing is granted by enabling: the person chooses whom.
     expect(http.calls.some((call) => call.name === 'grant_capability')).toBe(false);
     fireEvent.click(within(next).getByTestId('systems-next-step-grant'));
     const drawer = await screen.findByTestId('grant-gate-drawer');
     expect(within(drawer).getByTestId('ggf-locked-gate-chip').textContent).toContain('库存');
     expect(screen.queryByTestId('systems-next-step')).toBeNull();
+    fireEvent.click(within(drawer).getByRole('button', { name: '取消' }));
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).dataset.gatekeeperId).toBe('gk-9'),
+    );
+  });
+
+  it('UX of #1993: a search moves the detail that opened by itself on to the first system it leaves, and one the reader chose stays', async () => {
+    const names = ['Docker', 'Grafana', 'CRM', '库存', '日志', '工单'];
+    renderPage(
+      scriptedHttp({
+        execution_readiness: () =>
+          readiness({ gates: names.map((name, i) => gate({ gateId: `gk-${i}`, name })) }),
+      }),
+    );
+    const title = async () =>
+      within(await systemDetail()).getByRole('heading', { level: 2 }).textContent;
+    expect(await title()).toBe('Docker');
+    const search = screen.getByTestId('systems-search');
+    fireEvent.change(search, { target: { value: 'graf' } });
+    await waitFor(async () => expect(await title()).toBe('Grafana'));
+    expect(screen.getAllByTestId('gatekeeper-card')).toHaveLength(1);
+    fireEvent.change(search, { target: { value: '' } });
+    fireEvent.click(await screen.findByRole('button', { name: /^CRM/ }));
+    await waitFor(async () => expect(await title()).toBe('CRM'));
+    fireEvent.change(search, { target: { value: 'dock' } });
+    await waitFor(() => expect(screen.getAllByTestId('gatekeeper-card')).toHaveLength(1));
+    expect(await title()).toBe('CRM');
+  });
+
+  it('UX of #1993: a system the platform suspended can be requested by no one, its reads included', async () => {
+    renderPage(
+      scriptedHttp({
+        execution_readiness: () =>
+          readiness({
+            gates: [gate({ status: 'unreachable', reason: 'suspended_by_platform' })],
+          }),
+        list_operations: () => ({
+          items: [
+            {
+              gatekeeperId: 'gk-1',
+              name: 'docker.status',
+              mode: 'observe',
+              blastRadius: 'low',
+              status: 'published',
+              origin: 'import',
+            },
+          ],
+        }),
+      }),
+    );
+    fireEvent.click(await screen.findByTestId('system-access-by-action'));
+    const row = await screen.findByTestId('system-access-action-row');
+    expect(row.textContent).toContain('平台暂停了这个系统，谁都请求不了');
+  });
+
+  it('UX of #1993: a member’s row does not call a gate that is down usable', async () => {
+    renderPage(
+      scriptedHttp({
+        get_workspace: () => workspace('member'),
+        execution_readiness: () => readiness({ principalId: 'p-self', gates: [gate()] }),
+        get_gatekeeper: () => ({
+          ...listedGate('gk-1', 'Docker prod'),
+          operations: [],
+          health: 'unreachable',
+        }),
+      }),
+    );
+    const card = await screen.findByTestId('gatekeeper-card');
+    await waitFor(() =>
+      expect(within(card).getByTestId('gatekeeper-card-health').textContent).toBe('不可达'),
+    );
+    expect(within(card).getByTestId('gatekeeper-ops-summary').textContent).toBe('3 个动作');
   });
 
   it('a new connection secret that arrives after another system was opened is still shown, with whose it is', async () => {
@@ -1164,6 +1293,57 @@ describe('SystemsPage', () => {
     const sheet = await screen.findByTestId('gatekeeper-rotated-secret');
     expect(within(sheet).getByTestId('connection-secret-value').textContent).toBe(secret);
     expect(sheet.textContent).toContain('Docker prod');
+  });
+
+  it('two new connection secrets that arrive one after the other are both shown, each with whose it is', async () => {
+    const secretOf = (gateId: string) =>
+      `ntgc1_${(gateId === 'gk-1' ? 'c' : 'd').repeat(32)}_${'e'.repeat(64)}`;
+    const answers = new Map<string, () => void>();
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({
+          principalId: 'p-self',
+          gates: [gate(), gate({ gateId: 'gk-2', name: 'CRM' })],
+        }),
+      rotate_connection_secret: (params) => {
+        const { gatekeeperId } = params as { gatekeeperId: string };
+        return new Promise((resolve) => {
+          answers.set(gatekeeperId, () =>
+            resolve({ gatekeeperId, connectionSecret: secretOf(gatekeeperId) }),
+          );
+        });
+      },
+    });
+    renderPage(http);
+    const detail = await openView('secret');
+    const issue = async (gateId: string) => {
+      fireEvent.click(await within(detail).findByTestId('gatekeeper-rotate-secret'));
+      const confirm = await screen.findByTestId('gatekeeper-rotate-secret-confirm');
+      const button = within(confirm).getByRole('button', { name: '签发' }) as HTMLButtonElement;
+      await waitFor(() => expect(button.disabled).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(answers.has(gateId)).toBe(true));
+    };
+    await issue('gk-1');
+    navigate(hrefs.gatekeeper('gk-2'));
+    await waitFor(() =>
+      expect(within(detail).getByRole('heading', { level: 2 }).textContent).toBe('CRM'),
+    );
+    await issue('gk-2');
+    answers.get('gk-2')?.();
+    const sheet = await screen.findByTestId('gatekeeper-rotated-secret');
+    expect(within(sheet).getByTestId('connection-secret-value').textContent).toBe(secretOf('gk-2'));
+    await act(async () => answers.get('gk-1')?.());
+    // The one on screen stays until its reader is done with it; then the other.
+    expect(within(sheet).getByTestId('connection-secret-value').textContent).toBe(secretOf('gk-2'));
+    expect(sheet.textContent).toContain('CRM');
+    fireEvent.click(within(sheet).getByRole('button', { name: '我已复制' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('connection-secret-value').textContent).toBe(secretOf('gk-1')),
+    );
+    expect(screen.getByTestId('gatekeeper-rotated-secret').textContent).toContain('Docker prod');
+    fireEvent.click(screen.getByRole('button', { name: '我已复制' }));
+    await waitFor(() => expect(screen.queryByTestId('connection-secret-value')).toBeNull());
   });
 
   it('the open system and its tab are in the address: a link opens them, choosing another keeps the tab', async () => {
@@ -1276,7 +1456,7 @@ describe('SystemsPage', () => {
 
     const drawer = await systemDetail();
     const detail = within(drawer).getByTestId('system-access-my-reachability');
-    expect(detail.textContent).toContain('门被平台暂停');
+    expect(detail.textContent).toContain('平台暂停了它');
     expect(detail.textContent).toContain('平台管理员恢复');
     expect(detail.textContent).not.toContain('平台 · 集成');
     expect(within(detail).queryByRole('link')).toBeNull();

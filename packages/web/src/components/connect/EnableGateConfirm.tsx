@@ -3,7 +3,7 @@ import type {
   GateLinkDriftWire,
   PreviewGateInstanceEnableResultWire,
 } from '@nexttime/shared';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { actionKindTagText } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
@@ -73,6 +73,9 @@ export function EnableGateConfirm({
   const [preview, setPreview] = useState<PreviewGateInstanceEnableResultWire | null>(null);
   const [previewError, setPreviewError] = useState<unknown | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const enabled = useRef<EnableGateInstanceResultWire | null>(null);
+  const latestOnEnabled = useRef(onEnabled);
+  latestOnEnabled.current = onEnabled;
 
   async function loadPreviewAndOpen(): Promise<void> {
     if (previewing) return;
@@ -106,15 +109,26 @@ export function EnableGateConfirm({
       manifestDigest: preview.manifestDigest,
     });
     announceReadinessChange(http);
-    onEnabled(result);
+    enabled.current = result;
   }
+
+  // Told once the confirm has closed and handed focus back to the trigger: a caller that moves focus
+  // on to its next step then has the last word, and the trigger it removes takes none with it.
+  useEffect(() => {
+    if (confirmOpen || enabled.current === null) return;
+    const result = enabled.current;
+    enabled.current = null;
+    latestOnEnabled.current(result);
+  }, [confirmOpen]);
 
   const trigger = (
     <Button
       variant={variant}
       size="s"
       onClick={() => void loadPreviewAndOpen()}
-      disabled={previewing}
+      // Not `disabled`: that would drop the keyboard focus the confirm hands back when it closes.
+      aria-disabled={previewing}
+      className="aria-disabled:opacity-55"
       data-testid={testId}
     >
       {label ?? t('在本工作区启用', 'Enable here')}

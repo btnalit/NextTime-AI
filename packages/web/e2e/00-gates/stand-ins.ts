@@ -126,7 +126,13 @@ export function connectionRequests(requestedBy: string) {
 
 // --- 系统与授权 · 已接入 --------------------------------------------------------------------------
 
-/** What the console reads for two connected systems, `orders` granted to the signed-in owner. */
+/** Four more, so the list is long enough to have its search box. */
+const MORE_SYSTEMS = ['crm', 'ledger', 'shipping', 'warehouse'].map((name, i) => ({
+  id: `6a0e0000-0000-4000-8000-0000000000d${i}`,
+  name,
+}));
+
+/** What the console reads for six connected systems, `orders` granted to the signed-in owner. */
 export function connectedSystems(owner: string) {
   const reach = (gateId: string, name: string, granted: boolean) => ({
     gateId,
@@ -156,16 +162,30 @@ export function connectedSystems(owner: string) {
       origin: 'import',
     })),
   );
+  const gatekeepers = [
+    ...GATEKEEPERS.filter((gate) => gate.id !== ORDERS_US),
+    ...MORE_SYSTEMS.map((system) => ({
+      ...system,
+      kind: 'http',
+      status: 'active',
+      createdAt: before(6 * 24 * 60),
+      operationCount: 5,
+    })),
+  ];
   return {
     readiness: {
       principalId: owner,
       ready: true,
       missing: [],
-      gates: [reach(ORDERS_EU, 'orders', true), reach(BILLING, 'billing', false)],
+      gates: [
+        reach(ORDERS_EU, 'orders', true),
+        reach(BILLING, 'billing', false),
+        ...MORE_SYSTEMS.map(({ id, name }) => reach(id, name, false)),
+      ],
       workers: [],
     },
     operations,
-    gatekeepers: GATEKEEPERS.filter((gate) => gate.id !== ORDERS_US),
+    gatekeepers,
     grants: [
       {
         id: '6c0e0000-0000-4000-8000-0000000000e1',
@@ -178,7 +198,7 @@ export function connectedSystems(owner: string) {
       },
     ],
     gatekeeper: (gatekeeperId: unknown) => {
-      const gate = GATEKEEPERS.find((row) => row.id === gatekeeperId);
+      const gate = gatekeepers.find((row) => row.id === gatekeeperId);
       if (!gate) throw new Error(`no gate ${String(gatekeeperId)}`);
       const { operationCount: _count, ...row } = gate;
       return {

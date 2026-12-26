@@ -5,7 +5,7 @@ import type {
   OperationSummaryWire,
   Role,
 } from '@nexttime/shared';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ResourceState } from '../../hooks/useResource.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import {
@@ -95,6 +95,26 @@ export function SystemAccessGrants(props: SystemAccessGrantsProps) {
   // Without the directory there is no list of members to show, only what each action takes.
   const byMember = directory.status !== 'self';
   const by = byMember ? chosen : 'action';
+  // A revoked member's row goes, and the button that had the focus with it: 「授权…」 takes it, as
+  // the one control of this list that is always there.
+  const grantButton = useRef<HTMLButtonElement>(null);
+  const revoked = useRef<string | null>(null);
+  const rows = directory.status === 'ready' ? directory.rows : undefined;
+  useEffect(() => {
+    if (revoked.current === null || rows === undefined) return;
+    if (rows.some((row) => row.grantId === revoked.current)) return;
+    revoked.current = null;
+    grantButton.current?.focus();
+  }, [rows]);
+  async function revoke(grantId: string): Promise<void> {
+    revoked.current = grantId;
+    try {
+      await props.onRevoke(grantId);
+    } catch (error) {
+      revoked.current = null;
+      throw error;
+    }
+  }
   return (
     <div className="stack" data-testid="system-access-grants">
       <div className="access-toolbar">
@@ -127,6 +147,7 @@ export function SystemAccessGrants(props: SystemAccessGrantsProps) {
           <Button
             variant="secondary"
             size="s"
+            ref={grantButton}
             onClick={onGrant}
             data-testid="gatekeeper-grant-button"
           >
@@ -134,14 +155,23 @@ export function SystemAccessGrants(props: SystemAccessGrantsProps) {
           </Button>
         ) : null}
       </div>
-      {by === 'member' ? <GrantsByMember {...props} /> : <GrantsByAction {...props} />}
+      {by === 'member' ? (
+        <GrantsByMember {...props} onRevoke={revoke} />
+      ) : (
+        <GrantsByAction {...props} />
+      )}
       {credentialMode === 'connected_account' ? (
         // Which members entered theirs is not readable here (backend request C-046).
         <p className="field-hint" data-testid="system-access-credential-note">
-          {t(
-            '这个系统用每个成员自己的账号调用：有了授权，成员还要录入自己的凭证才用得了。谁录过了，这里还看不到。',
-            'This system is called with each member’s own account: besides a grant, a member has to enter their own credential. Who has done so is not shown here yet.',
-          )}{' '}
+          {byMember
+            ? t(
+                '这个系统用每个成员自己的账号调用：有了授权，成员还要录入自己的凭证才用得了。谁录过了，这里还看不到。',
+                'This system is called with each member’s own account: besides a grant, a member has to enter their own credential. Who has done so is not shown here yet.',
+              )
+            : t(
+                '这个系统用你自己的账号调用：有了授权，还要录入你自己的凭证才用得了。',
+                'This system is called with your own account: besides a grant, you have to enter your own credential.',
+              )}{' '}
           <RouteLink href={hrefs.gateCredential(gate.gateId)}>
             {t('去录入我的凭证', 'Enter my credential')}
           </RouteLink>
@@ -236,7 +266,7 @@ function GrantsByMember({
           {row.principalRole !== undefined ? roleLabel(row.principalRole, t) : '—'}
           {isApprover(row) ? (
             <InfoLabel
-              className="tag"
+              className="tag access-approver"
               testId="system-access-approver-tag"
               tip={t(
                 '授权给操作员时，这位成员同时成为这个系统上所有动作的审批者，能批准或驳回其他成员的写操作；所有者本来就能审批一切。',
@@ -266,7 +296,7 @@ function GrantsByMember({
     {
       id: 'granted',
       header: t('授权人 · 日期', 'Granted by · on'),
-      headerClassName: 'whitespace-nowrap',
+      headerClassName: 'access-granted-head',
       cell: (row) => (
         <span className="access-granted">
           <span>
@@ -436,7 +466,7 @@ function GrantsByAction({
     {
       id: 'who',
       header: t('谁能请求', 'Who may request it'),
-      cell: (op) => whoMayRequest(op, gate, directory, t),
+      cell: (op) => <span className="access-who">{whoMayRequest(op, gate, directory, t)}</span>,
     },
   ];
   return (
@@ -460,6 +490,9 @@ function whoMayRequest(
   directory: SystemAccessDirectory,
   t: Translate,
 ): string {
+  if (gate.reason === 'suspended_by_platform') {
+    return t('平台暂停了这个系统，谁都请求不了', 'The platform suspended this system; no one can');
+  }
   if (gate.disabledOperations.includes(op.name)) {
     return t('平台停用了它，谁都请求不了', 'The platform disabled it; no one can request it');
   }

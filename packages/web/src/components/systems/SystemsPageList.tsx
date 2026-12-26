@@ -3,7 +3,7 @@ import type {
   EnableGateInstanceResultWire,
   ExecutionReadinessGateWire,
 } from '@nexttime/shared';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { shortId } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
@@ -18,11 +18,14 @@ import { gateHealthDown } from '../readiness/useExecutionReadiness.js';
 import { useGovernanceDriftCount } from './GovernanceDriftNotice.js';
 import type { SystemAccessHealth } from './SystemAccessDetail.js';
 import type { SystemAccessDirectory } from './SystemAccessGrants.js';
-import { gateStatusLabel } from './SystemAccessReachability.js';
+import { downNow, gateStatusLabel } from './SystemAccessReachability.js';
 
 export interface SystemsPageListProps {
   readonly http: CapabilityCaller;
   readonly gates: readonly ExecutionReadinessGateWire[];
+  /** The search, held by the page: the open system follows it (`systemsNamed`). */
+  readonly query: string;
+  readonly onQuery: (query: string) => void;
   readonly selectedId: string | undefined;
   readonly onSelect: (gatekeeperId: string) => void;
   readonly healthOf: (gatekeeperId: string) => SystemAccessHealth;
@@ -48,6 +51,15 @@ const SEARCH_FROM = 6;
 /** How many instances waiting to be enabled the list names before pointing to 「可启用」. */
 const NOT_ENABLED_SHOWN = 3;
 
+/** The systems whose name holds `query`; all of them for an empty one. */
+export function systemsNamed(
+  gates: readonly ExecutionReadinessGateWire[],
+  query: string,
+): readonly ExecutionReadinessGateWire[] {
+  const wanted = query.trim().toLowerCase();
+  return wanted === '' ? gates : gates.filter((g) => g.name.toLowerCase().includes(wanted));
+}
+
 /**
  * components/systems/SystemsPageList: the systems of this workspace, beside the open one's detail
  * (round-4 design, 系统与授权). A row is a name, whether the system answers, how much it offers and
@@ -59,6 +71,8 @@ const NOT_ENABLED_SHOWN = 3;
 export function SystemsPageList({
   http,
   gates,
+  query,
+  onQuery,
   selectedId,
   onSelect,
   healthOf,
@@ -72,9 +86,7 @@ export function SystemsPageList({
   onEnabled,
 }: SystemsPageListProps) {
   const t = useT();
-  const [query, setQuery] = useState('');
-  const wanted = query.trim().toLowerCase();
-  const shown = wanted === '' ? gates : gates.filter((g) => g.name.toLowerCase().includes(wanted));
+  const shown = systemsNamed(gates, query);
   const named = new Map<string, number>();
   for (const gate of gates) named.set(gate.name, (named.get(gate.name) ?? 0) + 1);
   return (
@@ -84,7 +96,7 @@ export function SystemsPageList({
           label={t('按名称找系统', 'Find a system by name')}
           placeholder={t('找系统…', 'Find a system…')}
           value={query}
-          onChange={setQuery}
+          onChange={onQuery}
           data-testid="systems-search"
         />
       ) : null}
@@ -234,11 +246,13 @@ function SystemRow({
       className="systems-row"
     >
       <span className="systems-row-line">
-        <span className="systems-row-name">{gate.name}</span>
+        <span className="systems-row-name" title={gate.name}>
+          {gate.name}
+        </span>
         {suspended ? (
           // Legacy 675: said in the list itself; the detail says when, why and who lifts it.
           <span className="chip chip-s chip-warn" data-testid="gatekeeper-platform-suspended-tag">
-            {t('平台已暂停', 'Suspended by the platform')}
+            {t('平台已暂停', 'Suspended')}
           </span>
         ) : healthInfo.health !== undefined ? (
           <StatusChip
@@ -250,7 +264,7 @@ function SystemRow({
         ) : null}
       </span>
       <span className="systems-row-meta" data-testid="gatekeeper-ops-summary">
-        {rowMeta(gate, directory, t)}
+        {rowMeta(gate, healthInfo.health, directory, t)}
         {sameName ? ` · ${shortId(gate.gateId)}` : null}
       </span>
       {marks.length > 0 ? <span className="systems-row-marks">{marks}</span> : null}
@@ -262,6 +276,7 @@ function SystemRow({
  *  or one that could not be read, is not "no one". */
 function rowMeta(
   gate: ExecutionReadinessGateWire,
+  health: string | undefined,
   directory: SystemAccessDirectory,
   t: Translate,
 ): string {
@@ -275,7 +290,12 @@ function rowMeta(
     );
   } else if (directory.status === 'error') {
     parts.push(t('授权没读到', 'grants not read'));
-  } else if (directory.status === 'self' && gate.status !== 'unreachable') {
+  } else if (
+    // A gate that is down now is not usable whatever the access reads; its health is on the row.
+    directory.status === 'self' &&
+    gate.status !== 'unreachable' &&
+    downNow(gate.status, health) === undefined
+  ) {
     parts.push(
       t(`你：${gateStatusLabel(gate.status, t)}`, `you: ${gateStatusLabel(gate.status, t)}`),
     );

@@ -194,8 +194,12 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
             <Button
               variant="secondary"
               size="s"
-              onClick={() => void detail.reload()}
-              disabled={checking}
+              // Not `disabled`: the button the reader just pressed would lose the keyboard focus.
+              onClick={() => {
+                if (!checking) void detail.reload();
+              }}
+              aria-disabled={checking}
+              className="aria-disabled:opacity-55"
               data-testid="system-test-connection"
             >
               {checking ? t('正在检查…', 'Checking…') : t('测试连接', 'Test connection')}

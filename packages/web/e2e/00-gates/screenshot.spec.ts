@@ -232,6 +232,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     await loginAsOwner(page);
     await page.goto(`/#/govern/systems/${ORDERS_EU}`);
     await expect(page.getByTestId('system-access-row')).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.getByTestId('gatekeeper-card')).toHaveCount(6);
     await expect(page.getByTestId('system-access-row')).toContainText('owner');
     await expect(page.getByTestId('gatekeeper-health')).toHaveText('健康');
     await captureWidths(page, 'state-system-access');

@@ -104,6 +104,38 @@ describe('EnableGateConfirm', () => {
     expect(onEnabled.mock.calls[0]?.[0]).toMatchObject({ gatekeeperId: 'gk-1' });
   });
 
+  it('while the preview is read the trigger keeps the focus, reads once however often it is pressed, and nothing can be confirmed', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const http = scriptedHttp({
+      preview_gate_instance_enable: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    render(
+      <EnableGateConfirm
+        http={http}
+        gateId="gate-1"
+        gateDisplayName="Docker"
+        onEnabled={vi.fn()}
+        testId="enable"
+      />,
+    );
+    const trigger = screen.getByTestId('enable');
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(trigger);
+    expect(http.calls).toHaveLength(1);
+    expect(document.activeElement).toBe(trigger);
+    expect(screen.queryByTestId('enable-confirm')).toBeNull();
+    answer(emptyPreview());
+    const confirm = await screen.findByTestId('enable-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-cancel'));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(http.calls.map((call) => call.name)).toEqual(['preview_gate_instance_enable']);
+  });
+
   it('J4: operationsAlreadyPresent with differs is flagged, and wouldLink shows the drift + a different confirm label', async () => {
     const http = scriptedHttp({
       preview_gate_instance_enable: () =>

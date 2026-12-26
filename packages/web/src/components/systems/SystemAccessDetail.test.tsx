@@ -537,7 +537,9 @@ describe('SystemAccessDetail', () => {
     renderDetail(http, { props: { onHealthRead } });
     expect((await screen.findByTestId('gatekeeper-health')).textContent).toBe('不可达');
     health = 'ok';
+    screen.getByTestId('system-test-connection').focus();
     fireEvent.click(screen.getByTestId('system-test-connection'));
+    expect(document.activeElement).toBe(screen.getByTestId('system-test-connection'));
     await waitFor(() => expect(screen.getByTestId('gatekeeper-health').textContent).toBe('健康'));
     expect(screen.getByTestId('gatekeeper-health').parentElement?.textContent).toContain('检查');
     expect(onHealthRead.mock.calls).toEqual([

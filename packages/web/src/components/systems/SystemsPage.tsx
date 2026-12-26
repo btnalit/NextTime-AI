@@ -96,7 +96,7 @@ import {
 } from './SystemAccessDetail.js';
 import type { SystemAccessDirectory } from './SystemAccessGrants.js';
 import { GateSuspensionNotice, SystemAccessOperations } from './SystemAccessOperations.js';
-import { SystemsPageList } from './SystemsPageList.js';
+import { SystemsPageList, systemsNamed } from './SystemsPageList.js';
 import { useMemberReachability } from './useMemberReachability.js';
 
 export interface SystemsPageProps {
@@ -612,7 +612,18 @@ export function SystemsPage({
     void requests.reload();
     setJustEnabled({ id: result.gatekeeperId, name });
   }
-  const [issuedSecret, setIssuedSecret] = useState<IssuedConnectionSecret | null>(null);
+  // The button pressed is gone with the row it was on, so focus goes on to the next step.
+  const nextStepButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (justEnabled !== null) nextStepButton.current?.focus();
+  }, [justEnabled]);
+  // 「找系统…」 in the list.
+  const [query, setQuery] = useState('');
+  // One at a time: a secret that arrives while another is on screen waits until its reader is done
+  // with that one, since neither can be read again.
+  const [issuedSecrets, setIssuedSecrets] = useState<readonly IssuedConnectionSecret[]>([]);
+  const issuedSecret = issuedSecrets[0] ?? null;
+  const dropIssuedSecret = () => setIssuedSecrets((waiting) => waiting.slice(1));
 
   function handleCompleted(result: CreateConnectionResult): void {
     setDrawer({ kind: 'closed' });
@@ -814,14 +825,17 @@ export function SystemsPage({
   const systemsLayout = (
     <MasterDetail
       autoSelect={{
-        firstId: gates[0]?.gateId,
+        firstId: systemsNamed(gates, query)[0]?.gateId,
         selectedId: selectedGatekeeperId,
         select: (id, options) => onSelectGatekeeper?.(id, options),
+        filter: { key: query.trim().toLowerCase(), answered: true },
       }}
       list={
         <SystemsPageList
           http={http}
           gates={gates}
+          query={query}
+          onQuery={setQuery}
           selectedId={selectedGatekeeperId}
           onSelect={(id) => onSelectGatekeeper?.(id)}
           healthOf={healthOf}
@@ -864,7 +878,7 @@ export function SystemsPage({
             platformAdmin={platformAdmin}
             onAddressChanged={rereadMoves}
             onHealthRead={rememberHealth}
-            onSecretIssued={setIssuedSecret}
+            onSecretIssued={(issued) => setIssuedSecrets((waiting) => [...waiting, issued])}
           />
         ) : (
           unlisted
@@ -944,14 +958,23 @@ export function SystemsPage({
                 variant="secondary"
                 size="s"
                 onClick={() => {
+                  focusRowOnClose.current = justEnabled.id;
                   setGrantAfter({ gatekeeper: justEnabled, justConnected: true });
                   setJustEnabled(null);
                 }}
+                ref={nextStepButton}
                 data-testid="systems-next-step-grant"
               >
                 {t('授权谁能用…', 'Choose who may use it…')}
               </Button>
-              <Button variant="ghost" size="s" onClick={() => setJustEnabled(null)}>
+              <Button
+                variant="ghost"
+                size="s"
+                onClick={() => {
+                  findSystemRow(justEnabled.id)?.focus();
+                  setJustEnabled(null);
+                }}
+              >
                 {t('稍后', 'Later')}
               </Button>
             </span>
@@ -1281,6 +1304,7 @@ export function SystemsPage({
         onOpenChange={(open) => {
           if (!open) setGrantAfter(null);
         }}
+        onCloseAutoFocus={focusFoundRow}
         lockedGatekeeper={grantAfter?.gatekeeper}
         initialPrincipalId={grantAfter?.principalId}
         description={
@@ -1305,7 +1329,7 @@ export function SystemsPage({
       <Sheet
         open={issuedSecret !== null}
         onOpenChange={(open) => {
-          if (!open) setIssuedSecret(null);
+          if (!open) dropIssuedSecret();
         }}
       >
         <SheetContent data-testid="gatekeeper-rotated-secret">
@@ -1314,9 +1338,11 @@ export function SystemsPage({
             <SheetDescription>{issuedSecret?.gateName}</SheetDescription>
           </SheetHeader>
           <div className="stack">
-            {issuedSecret !== null ? <ConnectionSecretReveal secret={issuedSecret.secret} /> : null}
+            {issuedSecret !== null ? (
+              <ConnectionSecretReveal key={issuedSecret.secret} secret={issuedSecret.secret} />
+            ) : null}
             <div className="row overlay-actions" style={{ justifyContent: 'flex-end' }}>
-              <Button variant="primary" size="s" onClick={() => setIssuedSecret(null)}>
+              <Button variant="primary" size="s" onClick={dropIssuedSecret}>
                 {t('我已复制', "I've copied it — Done")}
               </Button>
             </div>

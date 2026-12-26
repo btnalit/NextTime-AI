@@ -2,6 +2,7 @@ import type { ExecutionReadinessGateWire, ExecutionReadinessWire } from '@nextti
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
+import { InfoLabel } from '../kit/info-tip.js';
 import { FixHint, useReadinessReader } from '../readiness/FixHint.js';
 import {
   type ReadinessReader,
@@ -54,6 +55,23 @@ function isSelfPageHref(href: string | undefined): boolean {
   return href !== undefined && SELF_PAGE_HREFS.has(href);
 }
 
+/** `gateReasonText`, on this page: what it says elsewhere about a suspended gate points here for the
+ *  reason, which is already in the notice under the system's name. */
+function reasonHere(
+  reason: ExecutionReadinessGateWire['reason'],
+  t: Translate,
+  about: ReasonSubject,
+  mismatch: ExecutionReadinessGateWire['definitionMismatch'],
+): string {
+  if (reason === 'suspended_by_platform') {
+    return t(
+      '平台暂停了它，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。',
+      'The platform suspended it, so every call to it is refused. Nothing in this workspace lifts it; ask a platform administrator to resume it.',
+    );
+  }
+  return gateReasonText(reason, t, about, refusalKind(mismatch));
+}
+
 /** Legacy 872: the gate's health when it makes an access that reads usable (`direct` /
  *  `via_worker`) fail now — the gate does not answer or refuses the platform's credentials — the
  *  same rule the readiness strip counts a gate as unusable by (`gateHealthDown`). `undefined` when
@@ -101,7 +119,7 @@ export function MyReachability({
       ) : gate.status === 'unreachable' ? (
         <>
           <span className="text-3 text-small">
-            {gateReasonText(gate.reason, t, 'me', refusalKind(gate.definitionMismatch))}
+            {reasonHere(gate.reason, t, 'me', gate.definitionMismatch)}
           </span>
           {gate.reason !== undefined ? (
             <FixHint
@@ -165,17 +183,20 @@ export function MemberReachability({
       ) : gateStatus.status === 'direct' ? (
         <span className="chip chip-ok chip-s">{t('可直接调用', 'Callable directly')}</span>
       ) : gateStatus.status === 'via_worker' ? (
-        <span className="chip chip-info chip-s">{t('需委派', 'Via a Worker')}</span>
+        <InfoLabel
+          className="chip chip-info chip-s"
+          tip={t(
+            '写操作由 Worker 去做，入口智能体不能直接调用。',
+            'Writes go through a Worker; the entry agent cannot call it directly.',
+          )}
+        >
+          {t('需委派', 'Via a Worker')}
+        </InfoLabel>
       ) : (
         <>
           <span className="chip chip-warn chip-s">{t('用不了', 'Not usable')}</span>
           <span className="text-3 text-small">
-            {gateReasonText(
-              gateStatus.reason,
-              t,
-              about,
-              refusalKind(gateStatus.definitionMismatch),
-            )}
+            {reasonHere(gateStatus.reason, t, about, gateStatus.definitionMismatch)}
           </span>
           {gateStatus.reason !== undefined ? (
             <FixHint
