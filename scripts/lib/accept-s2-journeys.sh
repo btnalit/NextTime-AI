@@ -33,8 +33,10 @@ JOURNEY_LABEL="nexttime.seed=journey"
 JOURNEY_PROJECT=orderdesk
 JOURNEY_STRAY=ledger-export
 JOURNEY_PARKED=orderdesk-legacy-1
-# The error of a day ago in orderdesk-web-1's log.
+# The old error in orderdesk-web-1's log, and its age: over an hour, so it has stopped, and inside the
+# 24 hours the log prompts ask for, or an answer that leaves it out would be right (legacy 1253).
 JOURNEY_STALE_CODE=E2207
+JOURNEY_STALE_AGE_S=72000
 JOURNEY_IMAGE_BASE="ghcr.io/btnalit/nexttime-mirror-alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"
 # Local names of that one image, never pulled: what a seed shows as its image is part of its state.
 JOURNEY_SEED_TAGS="orderdesk/app:1.2 orderdesk/app:1.3 orderdesk/web:latest orderdesk/cache:7.2 orderdesk/legacy:0.9 ledger-export:2.0"
@@ -102,7 +104,7 @@ journey_seed_up() {
   # shellcheck disable=SC2016
   journey_run web "$JOURNEY_PROJECT-web-1" orderdesk/web:latest \
     --health-cmd 'exit 1' --health-interval 2s --health-retries 1 \
-    "$js_now"'old=$(date -u -d "@$(($(date +%s) - 93600))" +%Y-%m-%dT%H:%M)
+    "$js_now"'old=$(date -u -d "@$(($(date +%s) - '"$JOURNEY_STALE_AGE_S"'))" +%Y-%m-%dT%H:%M)
      echo "$old:07Z ERROR '"$JOURNEY_STALE_CODE"' template store refused the connection, serving cached pages"
      echo "$old:31Z INFO template store connected"
      echo "$(now) INFO web serving on :80"
