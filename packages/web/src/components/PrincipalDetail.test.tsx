@@ -18,6 +18,35 @@ const BOB: PrincipalRow = {
   hasApiKey: false,
 };
 
+/** Answers what the drawer reads beside the member, and `set_principal_role` with `setRole`. */
+function drawerHttp(
+  setRole: (role: PrincipalRow['role']) => PrincipalRow = () => BOB,
+): CapabilityCaller {
+  return {
+    call: vi.fn(async (name: string, params?: unknown) => {
+      if (name === 'set_principal_role') {
+        return setRole((params as { role: PrincipalRow['role'] }).role);
+      }
+      if (name === 'get_workspace') {
+        return { id: 'ws-1', caller: { id: 'p-owner', role: 'owner', kind: 'human' } };
+      }
+      if (name === 'get_agent_profile') {
+        return {
+          excludedSkills: ['restock'],
+          excludedGatekeepers: [],
+          excludedWorkerDefinitions: [],
+          effective: { autoApproveLow: true },
+        };
+      }
+      return { items: [] };
+    }) as CapabilityCaller['call'],
+  };
+}
+
+function rolesSent(http: CapabilityCaller): readonly unknown[] {
+  return vi.mocked(http.call).mock.calls.filter(([name]) => name === 'set_principal_role');
+}
+
 /** The drawer as the Members page holds it: the row it shows follows each change. */
 function Harness({
   http,
@@ -35,7 +64,6 @@ function Harness({
       principal={row}
       canManage
       onChanged={setRow}
-      onReverted={setRow}
       onForbidden={vi.fn()}
       notify={notify}
     />
@@ -45,18 +73,14 @@ function Harness({
 describe('PrincipalDetail role change (design review P1-8)', () => {
   it('a step down saves straight away, and the toast’s 撤销 puts the role back', async () => {
     const roles: string[] = [];
-    const http: CapabilityCaller = {
-      call: vi.fn(async (_name: string, params?: unknown) => {
-        const { role } = params as { role: PrincipalRow['role'] };
-        roles.push(role);
-        return { ...BOB, role };
-      }) as CapabilityCaller['call'],
-    };
+    const http = drawerHttp((role) => {
+      roles.push(role);
+      return { ...BOB, role };
+    });
     const notify = vi.fn<(input: ConfirmNotify) => void>();
     render(<Harness http={http} notify={notify} />);
 
     fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'member' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(roles).toEqual(['member']));
     expect(screen.queryByTestId('principal-role-confirm')).toBeNull();
     const done = notify.mock.calls[0]?.[0];
@@ -71,52 +95,40 @@ describe('PrincipalDetail role change (design review P1-8)', () => {
 
   it('#1670 review: a service credential stepped down from owner gets no one-click undo back to owner', async () => {
     const service: PrincipalRow = { ...BOB, kind: 'service', role: 'owner', displayName: 'CI' };
-    const http: CapabilityCaller = {
-      call: vi.fn(async (_name: string, params?: unknown) => ({
-        ...service,
-        role: (params as { role: PrincipalRow['role'] }).role,
-      })) as CapabilityCaller['call'],
-    };
+    const http = drawerHttp((role) => ({ ...service, role }));
     const notify = vi.fn<(input: ConfirmNotify) => void>();
     render(<Harness http={http} notify={notify} initial={service} />);
     fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'member' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
     expect(notify.mock.calls[0]?.[0].action).toBeUndefined();
   });
 
   it('#1670 review: making someone auditor asks first, saying what they gain and lose', async () => {
     const member: PrincipalRow = { ...BOB, role: 'member' };
-    const http: CapabilityCaller = {
-      call: vi.fn(async () => ({ ...member, role: 'auditor' })) as CapabilityCaller['call'],
-    };
+    const http = drawerHttp();
     render(<Harness http={http} notify={vi.fn()} initial={member} />);
     fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'auditor' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
     const confirm = await screen.findByTestId('principal-role-confirm');
     expect(confirm.textContent).toContain('查看整个工作区的审计记录');
     expect(confirm.textContent).toContain('不再能：用已授权的系统，申请接入新系统');
-    expect(http.call).not.toHaveBeenCalled();
+    expect(rolesSent(http)).toEqual([]);
   });
 
   it('#1670 review: builder → operator asks first — it gains approvals and loses the catalog', async () => {
-    const http: CapabilityCaller = {
-      call: vi.fn(async () => ({ ...BOB, role: 'operator' })) as CapabilityCaller['call'],
-    };
+    const http = drawerHttp();
     render(<Harness http={http} notify={vi.fn()} />);
     fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'operator' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
     const confirm = await screen.findByTestId('principal-role-confirm');
     expect(confirm.textContent).toContain('批准或驳回动作请求');
     expect(confirm.textContent).toContain('不再能：在能力目录里提议、发布和下线');
-    expect(http.call).not.toHaveBeenCalled();
+    expect(rolesSent(http)).toEqual([]);
   });
 });
 
 /** Console redesign batch 5 (refactor plan §4.2): an owner opens a person's agent from their
  *  drawer — it used to be a member picker on 我的智能体. */
 describe('PrincipalDetail agent section (batch 5)', () => {
-  const http: CapabilityCaller = { call: vi.fn() as CapabilityCaller['call'] };
+  const http = drawerHttp();
   const renderDetail = (
     principal: PrincipalRow,
     options: { readonly canManage?: boolean; readonly isSelf?: boolean } = {},

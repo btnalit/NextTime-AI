@@ -1,22 +1,24 @@
 import { useEffect, useState } from 'react';
 import { useAskForAccess } from '../hooks/useAskForAccess.js';
+import { useCanOpen } from '../hooks/useCanOpen.js';
 import { invalidateCapability, useCapabilityList } from '../hooks/useCapability.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
+import { auditHref } from '../lib/audit.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { isForbiddenError } from '../lib/errors.js';
-import { shortId } from '../lib/format.js';
-import { type PrincipalRow, apiKeyStatusLabel } from '../lib/governance.js';
+import type { PrincipalRow } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
 import { infoTip } from '../lib/info-tips.js';
-import { principalKindLabel } from '../lib/labels.js';
+import { roleLabel } from '../lib/labels.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { capabilityHolders } from '../lib/role-holders.js';
+import { hrefs, navigate } from '../lib/router.js';
+import { sameNameIds } from '../lib/same-name.js';
 import { AddMemberForm } from './AddMemberForm.js';
 import { CreatePrincipalForm } from './CreatePrincipalForm.js';
 import { PrincipalDetail } from './PrincipalDetail.js';
-import { HandlesList } from './handles/HandlesList.js';
 import { Button } from './kit/button.js';
 import {
   DropdownMenu,
@@ -27,14 +29,16 @@ import {
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
 import { InfoTip } from './kit/info-tip.js';
-import { List, ListRow } from './kit/list-row.js';
 import { Notice } from './kit/notice.js';
 import { PageHeader } from './kit/page-header.js';
-import { DashboardCard } from './kit/section.js';
+import type { RowMenuItem } from './kit/row-menu.js';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './kit/sheet.js';
 import { SkeletonRows } from './kit/skeleton.js';
-import { StatusChip } from './kit/status-chip.js';
+import { BulkRoleDialog } from './members/BulkRoleDialog.js';
 import { IssueServiceHandleSection } from './members/IssueServiceHandleSection.js';
+import { MemberDrawerHeader } from './members/MemberDrawerHeader.js';
+import { MembersTable, roleIsEditable } from './members/MembersTable.js';
+import { RoleMatrixDialog } from './members/RoleMatrixDialog.js';
 // `useToast` stays on `components/ui/Toast` — `App.tsx` mounts that provider (not `kit/toast`'s
 // own, separate context), so `kit/toast`'s hook would make this page's own add/create toasts a
 // silent no-op (same reason as `ApprovalQueuePage.tsx`/`TasksPage.tsx`).
@@ -89,11 +93,10 @@ function MoreIcon() {
  * these buttons from an operator: `list_principals` is operator-readable, so an operator's
  * session never learned a denial and could click straight into a guaranteed 403.
  *
- * This page keeps its own list + four form drawers shape — NOT the `kit/master-detail` layout
- * `ApprovalQueuePage`/`TasksPage` use (the drawers are forms, not a persistent detail view of the
- * selected row; the dispatch this migration shipped under is explicit that Members stays as-is
- * here). Each drawer is a `kit/sheet` now (was `ui/Drawer`); the list is `kit/list-row` (was
- * `ui/DataList`/`DataRow`).
+ * Console redesign batch 9a (design round 4 page 6): the members are a table whose roles are
+ * changed in the row (`members/MembersTable`), one at a time or several together
+ * (`members/BulkRoleDialog`); a member's drawer says what they can do in effect; 「角色与权限」 opens
+ * the read-only matrix the registry gives (`members/RoleMatrixDialog`). Each form is a `kit/sheet`.
  *
  * P-A1 splits the two things "add a member" used to mean (design doc §5): a **person** joins by
  * their platform login (`add_member` — a membership Principal with no API key, they sign in with
@@ -124,13 +127,22 @@ export function MembersPage({
   const t = useT();
   const permissions = usePermissions();
   const can = useRoleCan(http);
+  const canOpen = useCanOpen();
   const toast = useToast();
   const { principalId: ownPrincipalId, workspaceId } = useWorkspaceIdentity(http);
   const ask = useAskForAccess(http);
   const principals = useCapabilityList<PrincipalRow>(http, 'list_principals');
   const [drawer, setDrawer] = useState<DrawerState>({ kind: 'closed' });
-  /** Legacy 168: bumped when a service Handle was issued here — its list reads again. */
-  const [handlesRevision, setHandlesRevision] = useState(0);
+  const [rolesOpen, setRolesOpen] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
+  /** The member whose drawer was opened by 「停用…」 in its row. */
+  const [askDisableId, setAskDisableId] = useState<string | null>(null);
+  /** The last role change in the table that did not go through, and whose. */
+  const [roleError, setRoleError] = useState<{
+    readonly name: string;
+    readonly error: unknown;
+  } | null>(null);
 
   const canManage = can('create_principal') !== false;
 
@@ -139,15 +151,15 @@ export function MembersPage({
     void principals.reload();
   }
 
-  function handlePrincipalChanged(updated: PrincipalRow): void {
+  function updateRow(updated: PrincipalRow): void {
     principals.mutate((data) => ({
       ...data,
       items: data.items.map((row) => (row.id === updated.id ? updated : row)),
     }));
-    if (onSelectPrincipal === undefined) setDrawer({ kind: 'detail', principal: updated });
   }
 
-  function openDetail(row: PrincipalRow): void {
+  function openDetail(row: PrincipalRow, options: { readonly askDisable?: boolean } = {}): void {
+    setAskDisableId(options.askDisable === true ? row.id : null);
     if (onSelectPrincipal !== undefined) onSelectPrincipal(row.id);
     else setDrawer({ kind: 'detail', principal: row });
   }
@@ -168,6 +180,11 @@ export function MembersPage({
   // the active ones, each group in `list_principals`' order.
   const activeRows = rows.filter((row) => !row.disabledAt);
   const disabledRows = rows.filter((row) => row.disabledAt);
+  const same = sameNameIds(
+    rows,
+    (row) => row.id,
+    (row) => row.displayName,
+  );
   // D3: unfiltered — `IssueServiceHandleSection` does its own `kind === 'service'` (+ internal /
   // disabled) filtering, same as it did fed from `AccessPage`'s own `principals`.
   const allPrincipals = principals.state.status === 'ready' ? principals.state.data.items : [];
@@ -218,39 +235,56 @@ export function MembersPage({
     if (detailWaitsOnMore && !loadingMore && loadMoreError === null) void loadMore();
   }, [detailWaitsOnMore, loadingMore, loadMoreError, loadMore]);
 
-  const renderRow = (row: PrincipalRow) => (
-    <ListRow
-      key={row.id}
-      testId="member-row"
-      onSelect={() => openDetail(row)}
-      leading={<StatusChip machine="role" status={row.role} size="s" />}
-    >
-      {/* Row rhythm (console redesign P3-4): role chip leading, then name + 「你」 tag /
-       *  kind · id · key state — the id is plain text, never a `kit/ref-chip` (a row is
-       *  itself a `<button>`; a chip's own copy control would be a second, nested
-       *  interactive element, the exact bug part A found and fixed for the approvals row). */}
-      <span className="row-wrap">
-        <span className="truncate">{row.displayName}</span>
-        {/* S8 W4 (audit S15 "成员页不标你"): the row matching the signed-in caller's own
-         *  principal id, once `get_workspace` resolves it. */}
-        {ownPrincipalId !== null && row.id === ownPrincipalId ? (
-          <span className="tag" data-testid="member-row-you">
-            {t('你', 'You')}
-          </span>
-        ) : null}
-        {row.disabledAt ? <span className="tag text-danger">{t('已停用', 'disabled')}</span> : null}
-      </span>
-      <span className="row-wrap text-3">
-        <span>{principalKindLabel(row.kind, t)}</span>
-        <span className="meta-sep" />
-        <span className="mono" data-volatile="">
-          {shortId(row.id)}
-        </span>
-        <span className="meta-sep" />
-        <span>{apiKeyStatusLabel(row, 'list', t)}</span>
-      </span>
-    </ListRow>
+  const chosen = activeRows.filter(
+    (row) => selected.has(row.id) && roleIsEditable(row, ownPrincipalId, lastActiveOwnerId),
   );
+
+  function rowMenu(row: PrincipalRow): readonly RowMenuItem[] {
+    const items: RowMenuItem[] = [
+      { id: 'open', label: t('打开详情', 'Open details'), onSelect: () => openDetail(row) },
+    ];
+    if (canManage && row.kind === 'human' && !row.disabledAt) {
+      const label = t('智能体设置', 'Agent settings');
+      if (row.id === ownPrincipalId) {
+        items.push({ id: 'agent', label, onSelect: () => navigate(hrefs.agent()) });
+      } else if (canOpen(hrefs.memberAgent(row.id)) !== false) {
+        items.push({ id: 'agent', label, onSelect: () => navigate(hrefs.memberAgent(row.id)) });
+      }
+    }
+    const recordsHref = auditHref({ actorPrincipalId: row.id });
+    if (canOpen(recordsHref) !== false) {
+      items.push({
+        id: 'audit',
+        label: t('审计记录', 'Audit records'),
+        onSelect: () => navigate(recordsHref),
+      });
+    }
+    if (canManage && roleIsEditable(row, ownPrincipalId, lastActiveOwnerId)) {
+      items.push({
+        id: 'disable',
+        label: t('停用…', 'Disable…'),
+        danger: true,
+        onSelect: () => openDetail(row, { askDisable: true }),
+      });
+    }
+    return items;
+  }
+
+  const table = {
+    http,
+    same,
+    selfId: ownPrincipalId,
+    lastActiveOwnerId,
+    editable: canManage,
+    onOpen: openDetail,
+    rowMenu,
+    onChanged: updateRow,
+    onRoleError: (error: unknown | null, row: PrincipalRow) =>
+      setRoleError(error === null ? null : { name: row.displayName, error }),
+    onForbidden: permissions.markDenied,
+    onStale: refreshList,
+    notify: toast.push,
+  };
 
   return (
     <div className="page">
@@ -271,33 +305,38 @@ export function MembersPage({
           ) : undefined
         }
         actions={
-          canManage ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="secondary"
-                  aria-label={t('更多操作', 'More actions')}
-                  data-testid="members-header-menu"
-                >
-                  <MoreIcon />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  data-testid="members-service-credential-trigger"
-                  onSelect={() => setDrawer({ kind: 'create' })}
-                >
-                  {t('服务凭证', 'Service credential (API key)')}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  data-testid="issue-service-handle-trigger"
-                  onSelect={() => setDrawer({ kind: 'issueHandle' })}
-                >
-                  {t('签发外部运行时凭证', 'Issue a service Handle')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : undefined
+          <>
+            <Button variant="secondary" onClick={() => setRolesOpen(true)}>
+              {t('角色与权限', 'Roles and permissions')}
+            </Button>
+            {canManage ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    aria-label={t('更多操作', 'More actions')}
+                    data-testid="members-header-menu"
+                  >
+                    <MoreIcon />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    data-testid="members-service-credential-trigger"
+                    onSelect={() => setDrawer({ kind: 'create' })}
+                  >
+                    {t('新建服务账号', 'New service account')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid="issue-service-handle-trigger"
+                    onSelect={() => setDrawer({ kind: 'issueHandle' })}
+                  >
+                    {t('签发外部运行时凭证', 'Issue a service Handle')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+          </>
         }
       />
 
@@ -328,8 +367,8 @@ export function MembersPage({
           body={
             canManage
               ? t(
-                  '先添加一个成员，或创建一个服务凭证。',
-                  'Add the first member, or create a service credential.',
+                  '先添加一个成员，或新建一个服务账号。',
+                  'Add the first member, or create a service account.',
                 )
               : t(
                   '工作区所有者添加成员后，成员会出现在这里。',
@@ -340,12 +379,40 @@ export function MembersPage({
         />
       ) : (
         <>
+          {roleError !== null ? (
+            <ErrorBanner
+              error={roleError.error}
+              title={t(
+                `没能修改「${roleError.name}」的角色`,
+                `Could not change the role of ${roleError.name}`,
+              )}
+              testId="members-role-error"
+            />
+          ) : null}
           {activeRows.length > 0 ? (
-            <DashboardCard padded={false}>
-              <List ariaLabel="Members" testId="members-list">
-                {activeRows.map(renderRow)}
-              </List>
-            </DashboardCard>
+            <div className="members-active">
+              {chosen.length > 0 ? (
+                <div className="members-bulk-bar" data-testid="members-bulk-bar">
+                  <span aria-live="polite">
+                    {t(`已选 ${chosen.length} 个成员`, `${chosen.length} selected`)}
+                  </span>
+                  <Button size="s" variant="secondary" onClick={() => setBulkOpen(true)}>
+                    {t('改角色…', 'Change role…')}
+                  </Button>
+                  <Button size="s" variant="ghost" onClick={() => setSelected(new Set())}>
+                    {t('取消选择', 'Clear')}
+                  </Button>
+                </div>
+              ) : null}
+              <MembersTable
+                {...table}
+                rows={activeRows}
+                ariaLabel={t('成员', 'Members')}
+                testId="members-list"
+                selected={selected}
+                onSelect={setSelected}
+              />
+            </div>
           ) : null}
           {disabledRows.length > 0 ? (
             // Legacy 729 (#1193 UX): a disabled member is history — a person added back after a
@@ -365,11 +432,12 @@ export function MembersPage({
                     'Disabled members are kept for audit lineage: their role cannot change and they are not enabled again. When someone was added back, their new membership is above and the one they had before is here.',
                   )}
                 </p>
-                <DashboardCard padded={false}>
-                  <List ariaLabel="Disabled members" testId="members-disabled-list">
-                    {disabledRows.map(renderRow)}
-                  </List>
-                </DashboardCard>
+                <MembersTable
+                  {...table}
+                  rows={disabledRows}
+                  ariaLabel={t('已停用的成员', 'Disabled members')}
+                  testId="members-disabled-list"
+                />
               </div>
             </details>
           ) : null}
@@ -384,8 +452,8 @@ export function MembersPage({
         // primary action instead of leaving bare canvas below a short list.
         <Notice testId="members-short-list-hint">
           {t(
-            '还可以添加更多成员，或签发服务凭证。',
-            'You can add more members, or issue a service credential.',
+            '还可以添加更多成员，或新建服务账号。',
+            'You can add more members, or create a service account.',
           )}
         </Notice>
       ) : null}
@@ -416,16 +484,6 @@ export function MembersPage({
           testId="members-load-more-error"
         />
       ) : null}
-      {/* Legacy 168: an owner sees the service accounts' live Handles and ends a client's here. */}
-      {canManage ? (
-        <section className="stack-s" aria-labelledby="members-service-handles-title">
-          <h2 className="section-title" id="members-service-handles-title">
-            {t('服务账号的会话凭证', 'Service accounts’ Handles')}
-          </h2>
-          <HandlesList http={http} scope="service" revision={handlesRevision} />
-        </section>
-      ) : null}
-
       <Sheet
         open={drawer.kind === 'addMember'}
         onOpenChange={(open) => {
@@ -471,7 +529,7 @@ export function MembersPage({
           <SheetHeader>
             {/* The "!" sits beside the title, not inside it: the sheet is named by its title. */}
             <div className="with-info-tip">
-              <SheetTitle>{t('服务凭证', 'Service credential (API key)')}</SheetTitle>
+              <SheetTitle>{t('新建服务账号', 'New service account')}</SheetTitle>
               <InfoTip topic={infoTip('serviceCredential', t).topic} className="field-info">
                 {infoTip('serviceCredential', t).text}
               </InfoTip>
@@ -519,7 +577,7 @@ export function MembersPage({
               http={http}
               principals={allPrincipals}
               onDone={() => setDrawer({ kind: 'closed' })}
-              onIssued={() => setHandlesRevision((revision) => revision + 1)}
+              onIssued={() => invalidateCapability(http, 'list_handles')}
               onCreateServiceAccount={() => setDrawer({ kind: 'create', returnTo: 'issueHandle' })}
             />
           ) : null}
@@ -533,9 +591,13 @@ export function MembersPage({
         }}
       >
         <SheetContent data-testid="principal-drawer">
-          <SheetHeader>
-            <SheetTitle>{detailPrincipal?.displayName ?? t('成员', 'Member')}</SheetTitle>
-          </SheetHeader>
+          {detailPrincipal ? (
+            <MemberDrawerHeader http={http} principal={detailPrincipal} />
+          ) : (
+            <SheetHeader>
+              <SheetTitle>{t('成员', 'Member')}</SheetTitle>
+            </SheetHeader>
+          )}
           {detailMissing ? (
             <EmptyState
               title={t('这个工作区里没有这个成员', 'No such member in this workspace')}
@@ -563,20 +625,46 @@ export function MembersPage({
               canManage={canManage}
               isSelf={ownPrincipalId !== null && detailPrincipal.id === ownPrincipalId}
               lastActiveOwner={lastActiveOwnerId === detailPrincipal.id}
-              onChanged={handlePrincipalChanged}
+              onChanged={updateRow}
               onForbidden={permissions.markDenied}
               onStale={refreshList}
               notify={toast.push}
-              onReverted={(updated) =>
-                principals.mutate((data) => ({
-                  ...data,
-                  items: data.items.map((row) => (row.id === updated.id ? updated : row)),
-                }))
-              }
+              onCompareRoles={() => setRolesOpen(true)}
+              askDisable={askDisableId === detailPrincipal.id}
+              onAddAgain={() => {
+                closeDetail();
+                setDrawer({ kind: 'addMember' });
+              }}
             />
           ) : null}
         </SheetContent>
       </Sheet>
+
+      <RoleMatrixDialog open={rolesOpen} onOpenChange={setRolesOpen} />
+
+      {bulkOpen ? (
+        <BulkRoleDialog
+          http={http}
+          chosen={chosen}
+          same={same}
+          selfId={ownPrincipalId}
+          activeHumanOwners={activeHumanOwners}
+          onClose={() => setBulkOpen(false)}
+          onChanged={updateRow}
+          onForbidden={permissions.markDenied}
+          onDone={(count, role) => {
+            setBulkOpen(false);
+            setSelected(new Set());
+            toast.push({
+              tone: 'ok',
+              title: t(
+                `已把 ${count} 个成员改为${roleLabel(role, t)}`,
+                `${count} ${count === 1 ? 'member is' : 'members are'} now ${roleLabel(role, t)}`,
+              ),
+            });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

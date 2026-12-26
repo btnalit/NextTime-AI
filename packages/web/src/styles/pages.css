@@ -4842,3 +4842,339 @@ td .goal-row-standing {
 .goal-acceptance-body:focus {
   outline: none;
 }
+
+/* ---- 成员 (console batch 9a) ------------------------------------------------------------ */
+.members-active {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.members-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+  font-size: var(--fs-13);
+}
+
+.members-pick-all,
+.members-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.members-pick,
+.members-pick-all input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.members-open {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.members-open:hover .members-name-text {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.members-open .access-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.members-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  white-space: normal;
+}
+
+.members-name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
+  min-width: 0;
+}
+
+.members-name-text {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.members-role-fixed {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}
+
+.members-status {
+  white-space: nowrap;
+}
+
+.members-bulk-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  list-style: none;
+}
+
+.members-bulk-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) 0;
+  font-size: var(--fs-13);
+}
+
+.members-bulk-list > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.members-bulk-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.members-bulk-change {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.members-bulk-skip,
+.members-bulk-effect {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.members-bulk-effect {
+  display: block;
+}
+
+.member-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.member-head-avatar {
+  width: 32px;
+  height: 32px;
+}
+
+.member-head-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Facts in one line, a dot between them; a wrapped line starts without one's own space. */
+.member-head-facts > * + *::before {
+  content: "·";
+  margin: 0 var(--space-1);
+}
+
+.member-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+/* Why a layer could not be read takes a line of its own under what it is. */
+.member-access-failed .field-error {
+  flex-basis: 100%;
+}
+
+.member-access {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  list-style: none;
+  counter-reset: member-access;
+}
+
+.member-access-layer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3) var(--space-3) var(--space-3) 40px;
+  counter-increment: member-access;
+}
+
+.member-access-layer + .member-access-layer {
+  border-top: 1px solid var(--border);
+}
+
+.member-access-layer::before {
+  content: counter(member-access);
+  position: absolute;
+  inset-block-start: var(--space-3);
+  inset-inline-start: 12px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.member-access-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.member-access-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-2);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.member-access-body button.link-inline {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.member-access-failed,
+.member-access-systems {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.member-drawer-end {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.role-matrix {
+  overflow-x: auto;
+}
+
+.role-matrix .data-table th {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* The five role columns are the same width, so a row's cells compare at a glance. */
+.role-matrix .data-table {
+  min-width: 600px;
+  table-layout: fixed;
+}
+
+.role-matrix th:first-child {
+  width: 34%;
+}
+
+.role-matrix .data-table .role-matrix-name {
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+/* On a phone the roles scroll under the names. */
+.role-matrix :is(th:first-child, .role-matrix-name) {
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--surface-1);
+}
+
+.role-matrix .role-matrix-capability .role-matrix-name {
+  background: var(--surface-2);
+}
+
+.role-matrix-name > span {
+  display: block;
+}
+
+.role-matrix-name .mono {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.role-matrix-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.role-matrix-capability {
+  background: var(--surface-2);
+}
+
+.role-matrix .data-table .role-matrix-capability .role-matrix-name {
+  padding-inline-start: 34px;
+}
+
+.role-matrix-part {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+}
+
+.role-matrix-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}
