@@ -1,6 +1,8 @@
-import type { GoalRunWire } from '@nexttime/shared';
+import type { GoalRunWire, StepApprovalWire } from '@nexttime/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCapability } from '../../hooks/useCapability.js';
 import { useDecisionsValue } from '../../hooks/useDecisions.js';
+import { useGoalRefresh } from '../../hooks/useGoalRefresh.js';
 import { useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
@@ -26,6 +28,7 @@ import {
 } from '../../lib/router.js';
 import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
 import { deriveGoalRunStatus } from '../../lib/status-tone.js';
+import { checkpointWaitText, goalsWaitingOnOthers } from '../../lib/step-approvals.js';
 import { usePrincipalNames } from '../approvals/useDirectoryNames.js';
 import { DecisionsIncomplete } from '../decisions/DecisionsIncomplete.js';
 import { Button } from '../kit/button.js';
@@ -43,6 +46,9 @@ export interface GoalsPageProps {
   readonly pushes: PushSource;
   readonly onOpen: (goalRunId: string) => void;
 }
+
+/** `list_step_approvals`' ceiling: the reader's newest checkpoints, among them the ones that wait. */
+const CHECKPOINTS_READ = 200;
 
 /** The requester filter's "everyone" value — not a principal id. */
 const ANY_REQUESTER = '';
@@ -90,8 +96,11 @@ function useGoalListFilter(): readonly [GoalListFilter, (next: GoalListFilter) =
  * When part of that could not be read it never says that none waits (legacy 1232). 我的 / 全工作区
  * is offered to a reader who sees other people's goals and can have some of their own (an owner),
  * the requester filter when the goals shown have more than one requester; its options are those
- * requesters, never a typed id. No goal pushes exist yet: while a goal is open a Task update re-reads the list, a
- * reconnect always does, and 刷新 does on demand.
+ * requesters, never a typed id. No goal pushes exist yet: the list is read again on what is pushed
+ * around a goal (`useGoalRefresh`), and 刷新 does on demand.
+ *
+ * A goal of the reader's own held at a checkpoint someone else decides says whom it waits for (legacy
+ * 1234). Someone else's does not: no read lists other people's checkpoints; its page says it.
  */
 export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
   const t = useT();
@@ -116,17 +125,30 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
   const [filter, setFilter] = useGoalListFilter();
 
   const allRows = goals.state.status === 'ready' ? goals.state.data : [];
-  // A Task update can move an open goal on; once every goal has ended there is nothing to re-read.
-  const anyOpen = allRows.some((goal) => !isTerminalGoalStatus(goal.status));
-  useEffect(
-    () => (anyOpen ? pushes.onTaskUpdated(() => void goals.reload()) : undefined),
-    [pushes, goals.reload, anyOpen],
-  );
-  useEffect(() => pushes.onResynced(() => void goals.reload()), [pushes, goals.reload]);
-
   // An auditor asks for no goal: nothing of theirs to pick out, and none waits on them.
   const hasOwn = principalId !== null && can('confirm_goal') === true;
   const mine = (goal: GoalRunWire) => hasOwn && goal.onBehalfOf === principalId;
+  const requested = useCapability<{ items: readonly StepApprovalWire[] }>(
+    http,
+    'list_step_approvals',
+    { view: 'requested', limit: CHECKPOINTS_READ },
+    {
+      enabled:
+        can('list_step_approvals') === true &&
+        allRows.some((goal) => mine(goal) && goal.status === 'running'),
+    },
+  );
+  const waitingOnOthers = goalsWaitingOnOthers(
+    requested.state.status === 'ready' ? requested.state.data.items : [],
+  );
+  const reloadAll = useCallback(() => {
+    void goals.reload();
+    void requested.reload();
+  }, [goals.reload, requested.reload]);
+  useGoalRefresh(pushes, reloadAll, {
+    anyOpen: allRows.some((goal) => !isTerminalGoalStatus(goal.status)),
+  });
+
   const offersScope = hasOwn && allRows.some((goal) => !mine(goal));
   const atCheckpoint = new Set(decisions.flatMap((item) => item.goalRunId ?? []));
   const waitsOnReader = (goal: GoalRunWire) =>
@@ -174,7 +196,7 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
             variant="ghost"
             aria-busy={goals.state.status === 'ready' && goals.state.refreshing}
             disabled={goals.state.status === 'ready' && goals.state.refreshing}
-            onClick={() => void goals.reload()}
+            onClick={reloadAll}
           >
             {t('刷新', 'Refresh')}
           </Button>
@@ -240,6 +262,10 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
         total={allRows.length}
         principalNames={principalNames}
         waitsOnReader={waitsOnReader}
+        waitsOnOther={(goal) => {
+          const waiting = goal.status === 'running' ? waitingOnOthers.get(goal.id) : undefined;
+          return waiting === undefined ? null : checkpointWaitText(waiting, principalId, t);
+        }}
         onRetry={() => void goals.reload()}
         onOpen={onOpen}
         chats={can('confirm_goal') !== false}
@@ -256,6 +282,8 @@ interface GoalsListProps {
   readonly total: number;
   readonly principalNames: ReadonlyMap<string, string>;
   readonly waitsOnReader: (goal: GoalRunWire) => boolean;
+  /** Whom a goal at a checkpoint waits for, in words — `null` when it is not known to. */
+  readonly waitsOnOther: (goal: GoalRunWire) => string | null;
   readonly onRetry: () => void;
   readonly onOpen: (goalRunId: string) => void;
   /** The reader's agent proposes goals for them to confirm (not an auditor's). */
@@ -269,6 +297,7 @@ function GoalsList({
   total,
   principalNames,
   waitsOnReader,
+  waitsOnOther,
   onRetry,
   onOpen,
   chats,
@@ -326,7 +355,7 @@ function GoalsList({
         data={rows}
         getRowId={(goal) => goal.id}
         onRowClick={(goal) => onOpen(goal.id)}
-        columns={goalColumns(t, principalNames, waitsOnReader)}
+        columns={goalColumns(t, principalNames, waitsOnReader, waitsOnOther)}
       />
       {mayMissRows ? <DecisionsIncomplete testId="goals-waiting-incomplete" /> : null}
     </div>
@@ -337,6 +366,7 @@ function goalColumns(
   t: Translate,
   principalNames: ReadonlyMap<string, string>,
   waitsOnReader: (goal: GoalRunWire) => boolean,
+  waitsOnOther: (goal: GoalRunWire) => string | null,
 ): readonly DataTableColumn<GoalRunWire>[] {
   return [
     {
@@ -354,7 +384,14 @@ function goalColumns(
       id: 'status',
       header: t('状态', 'Status'),
       priority: 'high',
-      cell: (goal) => <GoalStanding goal={goal} waits={waitsOnReader(goal)} t={t} />,
+      cell: (goal) => (
+        <GoalStanding
+          goal={goal}
+          waits={waitsOnReader(goal)}
+          waitsOnOther={waitsOnOther(goal)}
+          t={t}
+        />
+      ),
     },
     {
       id: 'progress',
@@ -418,10 +455,12 @@ function goalColumns(
 function GoalStanding({
   goal,
   waits,
+  waitsOnOther,
   t,
 }: {
   readonly goal: GoalRunWire;
   readonly waits: boolean;
+  readonly waitsOnOther: string | null;
   readonly t: Translate;
 }) {
   return (
@@ -440,6 +479,10 @@ function GoalStanding({
       {waits ? (
         <span className="goal-row-waits" data-testid="goal-row-waits">
           {t('等你决定', 'Waits on you')}
+        </span>
+      ) : waitsOnOther !== null ? (
+        <span className="text-2 wrap-anywhere" data-testid="goal-row-checkpoint-waits">
+          {waitsOnOther}
         </span>
       ) : null}
       {goal.refutation ? (

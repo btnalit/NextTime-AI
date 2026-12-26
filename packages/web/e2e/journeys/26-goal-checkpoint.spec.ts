@@ -177,6 +177,15 @@ test.describe('Journey ㉖: 目标停在检查点，由人决定', () => {
     const waiting = checkpoint(page, 'complete').getByTestId('goal-step-checkpoint');
     await expect(waiting).toContainText('你以外', { timeout: 15_000 });
     await expect(page.getByRole('button', { name: '同意继续', exact: true })).toHaveCount(0);
+    // Legacy 1234: said at the top of the page and in the list too, not only on the step.
+    const whom = `你以外、能审批门「${gate.name}」动作的人决定`;
+    await expect(page.getByTestId('goal-checkpoint-waits')).toContainText(
+      `检查点「complete」在等${whom}`,
+    );
+    await goToByLabel(page, '目标');
+    await expect(
+      page.getByRole('main').getByTestId('goal-row').filter({ hasText: RUN }),
+    ).toContainText(`检查点在等${whom}`, { timeout: 15_000 });
     expect(stepOf(await readGoal(page), 'write')?.status).toBe('pending');
   });
 
@@ -276,6 +285,7 @@ test.describe('Journey ㉖: 目标停在检查点，由人决定', () => {
     await openGoal(page);
     const card = page.getByTestId('goal-checkpoint');
     await expect(card).toContainText(OWN_QUESTION, { timeout: 15_000 });
+    await expect(page.getByTestId('goal-status')).toContainText('等你决定');
     await card.getByRole('button', { name: '同意继续', exact: true }).click();
     await page
       .getByRole('dialog', { name: '同意继续' })

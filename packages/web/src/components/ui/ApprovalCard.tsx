@@ -246,23 +246,26 @@ export function ApprovalCard({
           ) : null}
           {needsReview ? (
             <p className="notice notice-warn m-0" data-testid="approval-credential-review">
-              <strong>
+              {/* One child: the notice lays its children out side by side. */}
+              <span className="grow">
+                <strong>
+                  {t(
+                    `含 ${suspectedSecretValues} 处疑似凭据。`,
+                    `${suspectedSecretValues} suspected credential value(s).`,
+                  )}
+                </strong>
+                {sentenceGap(t)}
                 {t(
-                  `含 ${suspectedSecretValues} 处疑似凭据。`,
-                  `${suspectedSecretValues} suspected credential value(s).`,
+                  '批准前要看清参数并确认，这一步只能在审批页做。',
+                  'Approving needs the parameters in view and an explicit confirmation — only on the approvals page.',
                 )}
-              </strong>
-              {sentenceGap(t)}
-              {t(
-                '批准前要看清参数并确认，这一步只能在审批页做。',
-                'Approving needs the parameters in view and an explicit confirmation — only on the approvals page.',
-              )}
-              {sentenceGap(t)}
-              {approvalsHref !== undefined ? (
-                <a href={approvalsHref} data-testid="approval-review-on-page">
-                  {t('去审批页核对', 'Review on the approvals page')}
-                </a>
-              ) : null}
+                {sentenceGap(t)}
+                {approvalsHref !== undefined ? (
+                  <a href={approvalsHref} data-testid="approval-review-on-page">
+                    {t('去审批页核对', 'Review on the approvals page')}
+                  </a>
+                ) : null}
+              </span>
             </p>
           ) : null}
           <div className="approval-card-actions">

@@ -10,8 +10,10 @@ import type { Translate } from './i18n.js';
 import {
   approverPhrase,
   canBeAskedAgain,
+  checkpointWaitText,
   checkpointsToDecide,
   expiresInText,
+  nobodyDecidesText,
   outcomeSentence,
 } from './step-approvals.js';
 
@@ -19,6 +21,23 @@ const zh: Translate = (text) => text;
 const en: Translate = (_text, text) => text;
 
 describe('lib/step-approvals', () => {
+  it('legacy 1234: says whom a checkpoint waits for, and the ways on when nobody is left', () => {
+    const own = stepApproval({ approver: { kind: 'requester' } });
+    expect(checkpointWaitText(own, 'p-ada', zh)).toBe(
+      ['检查点在等请求人', 'Lin', '决定'].join(' '),
+    );
+    expect(checkpointWaitText(own, 'p-ada', en, 'go')).toBe(
+      'Checkpoint “go” waits for its requester, Lin, to decide',
+    );
+    expect(checkpointWaitText(stepApproval(), 'p-lin', zh, 'go')).toBe(
+      '检查点「go」在等你以外、能审批门「cert-gate」动作的人决定',
+    );
+    expect(nobodyDecidesText(own, 'p-ada', zh)).toContain('请求人现在是停用状态');
+    // Only the requester can revise the plan, and only while the goal is paused.
+    expect(nobodyDecidesText(stepApproval(), 'p-ada', zh)).toContain('由请求人先暂停目标');
+    expect(nobodyDecidesText(stepApproval(), 'p-lin', zh)).toContain('或者先暂停目标');
+  });
+
   it('says who decides, from where the reader stands', () => {
     const own = stepApproval({ approver: { kind: 'requester' } });
     expect(approverPhrase(own, 'p-lin', zh)).toBe('你（目标的请求人）');

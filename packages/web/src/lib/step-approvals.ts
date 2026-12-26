@@ -225,6 +225,73 @@ export function checkpointsToDecide(
     .flatMap((step) => (step.approval ? [step.approval] : []));
 }
 
+/** The checkpoints of `detail` that wait for someone other than its reader, in the plan's order. */
+export function checkpointsOfOthers(detail: GoalDetailWire): StepApprovalWire[] {
+  const order = new Map(detail.planRevision.plan.steps.map((step, index) => [step.key, index]));
+  return detail.steps
+    .flatMap(({ approval, supersededInRevision }) =>
+      approval && supersededInRevision === null ? [approval] : [],
+    )
+    .filter((approval) => approval.status === 'pending' && !approval.mayDecide)
+    .sort((a, b) => (order.get(a.stepKey) ?? 0) - (order.get(b.stepKey) ?? 0));
+}
+
+/** Whom a checkpoint waits for: 「检查点在等…决定」, with `stepKey` naming which one. */
+export function checkpointWaitText(
+  approval: Pick<StepApprovalWire, 'approver' | 'requester'>,
+  readerId: string | null,
+  t: Translate,
+  stepKey?: string,
+): string {
+  const phrase = approverPhrase(approval, readerId, t);
+  // A name of any script is set off from the Chinese after it.
+  const named = approval.approver.kind === 'requester' && approval.requester.id !== readerId;
+  const who = named ? t(`${phrase} `, `${phrase},`) : phrase;
+  return stepKey === undefined
+    ? t(`检查点在等${who}决定`, `A checkpoint waits for ${who} to decide`)
+    : t(`检查点「${stepKey}」在等${who}决定`, `Checkpoint “${stepKey}” waits for ${who} to decide`);
+}
+
+/** Nobody may decide it any more (`deciderCount` 0): what that means, and the ways on. */
+export function nobodyDecidesText(
+  approval: Pick<StepApprovalWire, 'approver' | 'requester'>,
+  readerId: string | null,
+  t: Translate,
+): string {
+  if (approval.approver.kind === 'requester') {
+    return t(
+      '请求人现在是停用状态，没有人能决定它：到期后目标会停下来。',
+      'The requester is disabled now, so nobody can decide it: the goal stops once its time runs out.',
+    );
+  }
+  const [zh, en] =
+    approval.requester.id === readerId
+      ? ['或者先暂停目标', 'pause the goal']
+      : ['或者由请求人先暂停目标', 'have the requester pause the goal'];
+  return t(
+    `现在没有这样的人，到期后目标会停下来。可以请工作区所有者给一位成员这个权限，${zh}，再在「修订计划…」里改掉或移除这个检查点。`,
+    `There is nobody like that now, so the goal stops once its time runs out. A workspace owner can give a member that right; or ${en}, then change or remove the checkpoint under “Revise plan…”.`,
+  );
+}
+
+/** By goal, the reader's own checkpoint that waits for someone else and runs out first
+ *  (`list_step_approvals{view: 'requested'}`). */
+export function goalsWaitingOnOthers(
+  requested: readonly StepApprovalWire[],
+): ReadonlyMap<string, StepApprovalWire> {
+  const byGoal = new Map<string, StepApprovalWire>();
+  for (const row of soonestFirst(requested)) {
+    if (row.status !== 'pending' || row.mayDecide || row.goalRunId === null) continue;
+    if (!byGoal.has(row.goalRunId)) byGoal.set(row.goalRunId, row);
+  }
+  return byGoal;
+}
+
+/** The checkpoints whose time runs out first come first. */
+export function soonestFirst(rows: readonly StepApprovalWire[]): readonly StepApprovalWire[] {
+  return [...rows].sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt));
+}
+
 /** Whether `run` is a checkpoint that did not pass and can be asked again (`resume_goal`'s
  *  `retrySteps`). */
 export function canBeAskedAgain(run: StepRunWire): boolean {

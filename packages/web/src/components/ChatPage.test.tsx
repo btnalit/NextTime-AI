@@ -256,6 +256,34 @@ describe('ChatPage inline approval card (C8)', () => {
     await waitFor(() => expect(within(card).getByTestId('approval-policy')).toBeTruthy());
   });
 
+  it('legacy 1247: what a suspected credential asks for reads as one paragraph, link included', async () => {
+    const fake = fakeClient();
+    const http = scriptedHttp({
+      get_action: () => ({
+        id: 'ar-1',
+        params: { note: 'x' },
+        onBehalfOf: 'someone-else',
+        requesterCanApprove: null,
+        publishedDefinition: { version: 1, requestIsCurrent: true },
+      }),
+    });
+    renderChat(fake.client, http);
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      const message = pendingCardMessage(1, 'ar-1');
+      fake.deliver({
+        ...message,
+        content: { ...(message.content as object), suspectedSecretValues: 1 },
+      });
+      fake.caughtUp();
+    });
+    const link = await screen.findByTestId('approval-review-on-page');
+    // The notice sets its children side by side: with more than one, each is a narrow column.
+    const notice = link.closest('.notice');
+    expect(notice?.children).toHaveLength(1);
+    expect(notice?.textContent).toMatch(/含 1 处疑似凭据。.*去审批页核对$/);
+  });
+
   it('legacy 1242: the card shows the parameters of the request, read from its row and masked', async () => {
     const fake = fakeClient();
     let answer: (row: unknown) => void = () => undefined;

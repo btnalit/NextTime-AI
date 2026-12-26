@@ -2324,6 +2324,82 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       expect(outcome.textContent).toContain('第三台还在用');
     });
 
+    it('legacy 1234: the top of the page says that it waits, on the reader or on whom and until when', async () => {
+      const held = atCheckpoint({ mayDecide: false });
+      const view = renderPage(
+        scriptedHttp({
+          ...baseHandlers(held),
+          get_workspace: reader('p-alice', 'member'),
+          get_step_approval: () => stepApprovalCard({ goalRunId: 'goal-1', mayDecide: false }),
+        }),
+      );
+      const waits = await screen.findByTestId('goal-checkpoint-waits');
+      expect(waits.textContent).toMatch(
+        /^检查点「go」在等.*能审批门「cert-gate」动作的人决定，最晚 /,
+      );
+      expect(waits.getAttribute('data-tone')).toBe('info');
+      expect(waits.textContent).not.toContain('现在没有这样的人');
+      expect(screen.queryByTestId('goal-status-waits')).toBeNull();
+      view.unmount();
+
+      renderPage(
+        scriptedHttp({
+          ...baseHandlers(atCheckpoint()),
+          get_workspace: reader('p-owner', 'owner'),
+          get_step_approval: () => stepApprovalCard({ goalRunId: 'goal-1' }),
+        }),
+      );
+      expect((await screen.findByTestId('goal-status-waits')).textContent).toBe('等你决定');
+      expect(screen.queryByTestId('goal-checkpoint-waits')).toBeNull();
+    });
+
+    it('legacy 1234: when nobody may decide it any more the page says so, once it reads that again', async () => {
+      let deciders = 1;
+      const { pushes, tell } = notices();
+      const held = atCheckpoint({
+        mayDecide: false,
+        requester: { id: 'p-alice', displayName: 'alice' },
+      });
+      renderPage(
+        scriptedHttp({
+          ...baseHandlers(held),
+          get_goal: () => ({ ...held }),
+          get_workspace: reader('p-alice', 'member'),
+          get_step_approval: () =>
+            stepApprovalCard({
+              goalRunId: 'goal-1',
+              mayDecide: false,
+              deciderCount: deciders,
+            }),
+        }),
+        pushes,
+      );
+      const tone = () => screen.getByTestId('goal-checkpoint-waits').getAttribute('data-tone');
+      await screen.findByTestId('goal-checkpoint-waits');
+      expect(tone()).toBe('info');
+      deciders = 0;
+      tell('goal_run', 'goal-1');
+      await waitFor(() => expect(tone()).toBe('warn'));
+      expect(screen.getByTestId('goal-checkpoint-waits').textContent).toContain(
+        '现在没有这样的人，到期后目标会停下来。可以请工作区所有者给一位成员这个权限，或者先暂停目标',
+      );
+    });
+
+    it('legacy 1234: how many may decide could not be read: whom it waits for still stands', async () => {
+      renderPage(
+        scriptedHttp({
+          ...baseHandlers(atCheckpoint({ mayDecide: false })),
+          get_workspace: reader('p-alice', 'member'),
+          get_step_approval: () => {
+            throw new HttpError('capability_error', 'gone', 'not_found');
+          },
+        }),
+      );
+      const waits = await screen.findByTestId('goal-checkpoint-waits');
+      expect(waits.getAttribute('data-tone')).toBe('info');
+      expect(waits.textContent).toContain('cert-gate');
+    });
+
     it('its requester asks a checkpoint that did not pass again; nobody else is offered it', async () => {
       const refused = atCheckpoint(
         {
