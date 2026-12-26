@@ -201,6 +201,7 @@ export function PolicyEditSheet({
     isEdit && operations.state.status !== 'ready'
       ? (editing.publishedOperationVersion ?? null)
       : (liveChoice?.version ?? null);
+  const version = `v${allowedVersion ?? '?'}`;
   const autoApproveBlockedByVersion =
     !workspaceWide && allowedVersion === null && trimmedKind !== '';
   // I8 on the Operation itself (review #501 P3-2): a version published at high impact can never be
@@ -515,22 +516,19 @@ export function PolicyEditSheet({
 
           <Field
             id="pe-blast-radius"
-            label={t('影响', 'Blast radius')}
+            label={t('影响级别', 'Impact')}
             hint={
               blastPrefilledFrom !== null && blastPrefilledFrom === trimmedKind
                 ? t(
-                    `已按动作「${blastPrefilledFrom}」声明的影响预填，可修改。影响越高，审批越严格；高影响不能设为「总是允许」。`,
-                    `Prefilled from the impact “${blastPrefilledFrom}” declares — you can change it. Higher impact means stricter approval; high impact can never be always allowed.`,
+                    `已按动作「${blastPrefilledFrom}」声明的影响预填，可修改。影响越高，审批越严格。`,
+                    `Prefilled from the impact “${blastPrefilledFrom}” declares — you can change it. Higher impact means stricter approval.`,
                   )
-                : t(
-                    '影响越高，审批越严格；高影响不能设为「总是允许」。',
-                    'Higher impact means stricter approval — high impact can never be always allowed.',
-                  )
+                : t('影响越高，审批越严格。', 'Higher impact means stricter approval.')
             }
           >
             <Select
               id="pe-blast-radius"
-              aria-label={t('影响', 'Blast radius')}
+              aria-label={t('影响级别', 'Impact')}
               value={blastRadius}
               onChange={(event) => {
                 setBlastRadius(event.target.value as BlastRadius | typeof UNSET);
@@ -563,10 +561,7 @@ export function PolicyEditSheet({
                 value: 'always_allow',
                 label:
                   allowedVersion !== null && !workspaceWide
-                    ? t(
-                        `总是允许 · 仅 v${allowedVersion}`,
-                        `Always allow · v${allowedVersion} only`,
-                      )
+                    ? t(`总是允许 · 仅 ${version}`, `Always allow · ${version} only`)
                     : t('总是允许', 'Always allow'),
                 disabled:
                   autoApproveBlockedByBlastRadius ||
@@ -588,30 +583,27 @@ export function PolicyEditSheet({
                       `系统「${gateName}」上现在发布的 v${allowedVersion ?? '?'} 是高影响，不能设为「总是允许」。`,
                       `The v${allowedVersion ?? '?'} “${gateName}” publishes now is high impact, so it can never be always allowed.`,
                     )
-                  : autoApproveBlockedByVersion
-                    ? isEdit
-                      ? t(
-                          `系统「${gateName}」上已经没有发布的「${actionKindTagText(trimmedKind)}」，不能设为「总是允许」。`,
-                          `“${gateName}” no longer publishes “${actionKindTagText(trimmedKind)}”, so it cannot be always allowed.`,
-                        )
-                      : t(
-                          '读不到这个动作已发布的版本，暂时不能设为「总是允许」。请重试加载列表后从列表里选。',
-                          'The published version of this action could not be read, so it cannot be always allowed yet. Retry loading the list and pick it from there.',
-                        )
-                    : t(
-                        `选「总是允许」后，系统「${gateName}」上这个动作的新请求，不论谁发起都会被自动批准，不再进入人工审批队列。只对现在发布的 v${allowedVersion ?? '?'} 生效：以后发布新版本，请求会重新走审批，直到有人再次确认。`,
-                        `With “Always allow”, new requests for this action on “${gateName}” are approved automatically for every requester and never reach the human approval queue. It covers the v${allowedVersion ?? '?'} published now: once a new version is published, requests go back through approval until someone confirms again.`,
+                  : autoApproveBlockedByBlastRadius
+                    ? t(
+                        '高影响的动作不能设为「总是允许」。',
+                        'A high-impact action can never be always allowed.',
                       )
+                    : autoApproveBlockedByVersion
+                      ? isEdit
+                        ? t(
+                            `系统「${gateName}」上已经没有发布的「${actionKindTagText(trimmedKind)}」，不能设为「总是允许」。`,
+                            `“${gateName}” no longer publishes “${actionKindTagText(trimmedKind)}”, so it cannot be always allowed.`,
+                          )
+                        : t(
+                            '读不到这个动作已发布的版本，暂时不能设为「总是允许」。请重试加载列表后从列表里选。',
+                            'The published version of this action could not be read, so it cannot be always allowed yet. Retry loading the list and pick it from there.',
+                          )
+                      : t(
+                          `选「总是允许」后，系统「${gateName}」上这个动作的新请求，不论谁发起都会被自动批准，不再进入人工审批队列。只对现在发布的 v${allowedVersion ?? '?'} 生效：以后发布新版本，请求会重新走审批，直到有人再次确认。`,
+                          `With “Always allow”, new requests for this action on “${gateName}” are approved automatically for every requester and never reach the human approval queue. It covers the v${allowedVersion ?? '?'} published now: once a new version is published, requests go back through approval until someone confirms again.`,
+                        )
             }
           />
-          {autoApproveBlockedByBlastRadius ? (
-            <Notice tone="warn">
-              {t(
-                '高影响的动作不能设为「总是允许」（内核会拒绝）。',
-                'A high-impact action can never be always allowed — the kernel refuses this combination.',
-              )}
-            </Notice>
-          ) : null}
 
           <SegmentedChoice<'true' | 'false' | typeof REQUESTER_INHERIT>
             label={t('请求人自批', 'Requester may approve')}

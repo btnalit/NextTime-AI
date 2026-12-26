@@ -8,7 +8,7 @@ import { isForbiddenError } from '../../lib/errors.js';
 import { actionKindTagText, formatDateTime, formatRelative, shortId } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { infoTip } from '../../lib/info-tips.js';
-import { withSameNameId } from '../../lib/same-name.js';
+import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
 import { type GatekeeperDirectory, nameOf } from '../approvals/useDirectoryNames.js';
 import { Button } from '../kit/button.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
@@ -18,10 +18,10 @@ import { FilterBar, FilterSearch, FilterSelect } from '../kit/filter-bar.js';
 import { Icon } from '../kit/icon.js';
 import { InfoLabel, WithInfoTip } from '../kit/info-tip.js';
 import { Notice } from '../kit/notice.js';
-import { RefChip } from '../kit/ref-chip.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { AlwaysAllowList } from './AlwaysAllowList.js';
+import { ChangedBy, SystemName } from './PlainNames.js';
 import { PolicyEditSheet, suspendedText } from './PolicyEditSheet.js';
 import { RecentChange } from './RecentChange.js';
 import { type ActionDescriptions, RuleAction, actionDescriptions } from './RuleAction.js';
@@ -149,7 +149,7 @@ export function PoliciesTab({ http, policies, gatekeepers, onSaved }: PoliciesTa
           <AlwaysAllowList
             http={http}
             policies={state.data.items}
-            gateNames={gatekeepers.names}
+            gatekeepers={gatekeepers}
             describe={describe}
             onSaved={onSaved}
           />
@@ -196,9 +196,17 @@ function PolicyRules({
   const filtered = query !== '' || system !== ALL || handling !== ALL;
   const needle = query.trim().toLowerCase();
 
+  const same = sameNameIds(
+    gatekeepers.rows,
+    (row) => row.id,
+    (row) => row.name,
+  );
   /** The systems some rule names, by name: what the filter offers. */
   const systems = [...new Set(items.flatMap((row) => row.gatekeeperId ?? []))]
-    .map((id) => ({ id, name: nameOf(gatekeepers.names, id) ?? shortId(id) }))
+    .map((id) => {
+      const name = nameOf(gatekeepers.names, id);
+      return { id, name: name === null ? shortId(id) : withSameNameId(name, id, same) };
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
   const rows = items.filter(
     (row) =>
@@ -280,7 +288,7 @@ function PolicyRules({
         />
       ) : (
         <DataTable
-          columns={policyColumns(t, { http, gatekeepers, describe })}
+          columns={policyColumns(t, { http, gatekeepers, same, describe })}
           rowActions={
             onEdit
               ? (policy) => (
@@ -316,10 +324,12 @@ function policyColumns(
   {
     http,
     gatekeepers,
+    same,
     describe,
   }: {
     readonly http: CapabilityCaller;
     readonly gatekeepers: GatekeeperDirectory;
+    readonly same: ReadonlySet<string>;
     readonly describe: ActionDescriptions;
   },
 ): readonly DataTableColumn<PolicyWire>[] {
@@ -347,11 +357,10 @@ function policyColumns(
             {t('所有系统', 'Every system')}
           </span>
         ) : (
-          <RefChip
-            kind="gatekeeper"
+          <SystemName
             id={policy.gatekeeperId}
             name={nameOf(gatekeepers.names, policy.gatekeeperId)}
-            size="s"
+            same={same}
             testId="policy-scope"
           />
         ),
@@ -379,12 +388,12 @@ function policyColumns(
           topic={t('请求人自批', 'Requester may approve')}
           tip={infoTip('requesterSelfApprove', t).text}
         >
-          {t('请求人自批', 'Requester may approve')}
+          <span className="policy-requester-head">{t('请求人自批', 'Requester may approve')}</span>
         </WithInfoTip>
       ),
       cell: (policy) =>
         policy.requesterCanApprove === null ? (
-          <span className="text-3">{t('跟随默认', 'Default')}</span>
+          <span className="text-3 policy-requester">{t('跟随默认', 'Default')}</span>
         ) : policy.requesterCanApprove ? (
           t('允许', 'Allowed')
         ) : (
@@ -394,14 +403,7 @@ function policyColumns(
     {
       id: 'changed',
       header: t('上次修改', 'Last changed'),
-      cell: (policy) => (
-        <span className="changed-by">
-          <RefChip kind="principal" id={policy.setBy} http={http} size="s" />
-          <time dateTime={policy.updatedAt} title={formatDateTime(policy.updatedAt)}>
-            {formatRelative(policy.updatedAt, t)}
-          </time>
-        </span>
-      ),
+      cell: (policy) => <ChangedBy http={http} by={policy.setBy} at={policy.updatedAt} />,
     },
   ];
 }
@@ -426,6 +428,7 @@ function Handling({ policy }: { readonly policy: PolicyWire }) {
       </InfoLabel>
     );
   }
+  const allowed = policy.operationVersion !== null ? `v${policy.operationVersion}` : null;
   return (
     <span
       className={policy.autoApprove ? 'chip chip-s chip-ok' : undefined}
@@ -433,11 +436,8 @@ function Handling({ policy }: { readonly policy: PolicyWire }) {
       data-consent={policy.autoApproveConsent}
     >
       {policy.autoApprove
-        ? policy.operationVersion !== null
-          ? t(
-              `总是允许 · 仅 v${policy.operationVersion}`,
-              `Always allow · v${policy.operationVersion} only`,
-            )
+        ? allowed !== null
+          ? t(`总是允许 · 仅 ${allowed}`, `Always allow · ${allowed} only`)
           : t('总是允许', 'Always allow')
         : t('逐次审批', 'Approve every time')}
     </span>

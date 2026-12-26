@@ -1,11 +1,10 @@
 import type { ReactNode } from 'react';
 import { auditHref } from '../../lib/audit.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { Icon } from '../kit/icon.js';
-import { RefChip } from '../kit/ref-chip.js';
 import { RouteLink } from '../kit/route-link.js';
+import { ChangedAt, MemberName } from './PlainNames.js';
 
 export interface RecentChangeProps {
   readonly http: CapabilityCaller;
@@ -31,36 +30,13 @@ export function RecentChange({ http, by, at, children, resourceType }: RecentCha
       <Icon name="clock" size="s" />
       <span className="recent-change-text">
         <span>{t('最近变更：', 'Last change: ')}</span>
-        <ChangedBy http={http} by={by} />{' '}
-        <time dateTime={at} title={formatDateTime(at)}>
-          {formatRelative(at, t)}
-        </time>{' '}
-        <span>{children}</span>
+        {by === null ? (
+          <span>{t('平台管理员', 'A platform administrator')}</span>
+        ) : (
+          <MemberName http={http} id={by} />
+        )}{' '}
+        <ChangedAt at={at} /> <span>{children}</span>
       </span>
-      <RouteLink
-        href={auditHref({ resourceType })}
-        whenRefused="hide"
-        className="link-inline"
-        testId="recent-change-audit"
-      >
-        {t('在审计里看全部', 'See all in Audit')}
-      </RouteLink>
     </p>
-  );
-}
-
-/** A member by name, or the platform administrator who has no member row in this workspace. */
-function ChangedBy({
-  http,
-  by,
-}: {
-  readonly http: CapabilityCaller;
-  readonly by: string | null;
-}) {
-  const t = useT();
-  return by === null ? (
-    <span>{t('平台管理员', 'A platform administrator')}</span>
-  ) : (
-    <RefChip kind="principal" id={by} http={http} size="s" />
   );
 }

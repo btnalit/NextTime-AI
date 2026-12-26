@@ -22,10 +22,10 @@ import { ErrorBanner } from '../kit/error-banner.js';
 import { Icon } from '../kit/icon.js';
 import { InfoTip } from '../kit/info-tip.js';
 import { Notice } from '../kit/notice.js';
-import { RefChip } from '../kit/ref-chip.js';
 import { DashboardCard } from '../kit/section.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { UsageTrend } from '../usage/UsageTrend.js';
+import { ChangedAt, MemberName } from './PlainNames.js';
 import { QuotaEditSheet } from './QuotaEditSheet.js';
 import { RecentChange } from './RecentChange.js';
 import { lastChanged } from './policy-rules.js';
@@ -281,18 +281,18 @@ function QuotaRow({
           <span className="quota-value" data-testid="quota-value">
             {quotaValue(row, t)}
           </span>
+          {onEdit ? (
+            <Button
+              variant="ghost"
+              size="s"
+              onClick={onEdit}
+              aria-label={t(`修改${label}`, `Change ${label}`)}
+              data-testid={`quota-edit-${row.key}`}
+            >
+              {t('修改', 'Change')}
+            </Button>
+          ) : null}
         </span>
-        {onEdit ? (
-          <Button
-            variant="ghost"
-            size="s"
-            onClick={onEdit}
-            aria-label={t(`修改${label}`, `Change ${label}`)}
-            data-testid={`quota-edit-${row.key}`}
-          >
-            {t('修改', 'Change')}
-          </Button>
-        ) : null}
       </div>
       {children}
       <p className="quota-source" data-testid="quota-source">
@@ -303,10 +303,7 @@ function QuotaRow({
           t('平台升级时沿用原来的值', 'Kept as it was by a platform upgrade')
         ) : (
           <>
-            <RefChip kind="principal" id={row.updatedBy} http={http} size="s" />{' '}
-            <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>
-              {formatRelative(row.updatedAt, t)}
-            </time>{' '}
+            <MemberName http={http} id={row.updatedBy} /> <ChangedAt at={row.updatedAt} />{' '}
             {t('设的', 'set this')}
           </>
         )}

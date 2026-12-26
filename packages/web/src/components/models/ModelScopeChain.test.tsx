@@ -53,7 +53,7 @@ describe('ModelScopeChain', () => {
         .map((step) => step.getAttribute('data-testid')),
     ).toEqual(['model-scope-catalog', 'model-scope-workspace', 'model-scope-personal']);
     expect(text('catalog')).toContain('3 个模型');
-    expect(text('workspace')).toContain('允许 2 个 · 默认 local/a');
+    expect(text('workspace')).toContain(`允许 2 个 · 默认 ${'local/a'}`);
   });
 
   it('an empty list is no limit, and an allowed model the platform dropped is counted as gone', () => {

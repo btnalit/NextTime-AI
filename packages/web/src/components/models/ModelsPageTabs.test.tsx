@@ -265,7 +265,9 @@ describe('模型与配额 · 审批策略', () => {
     const row = await screen.findByTestId(`policy-row-${RESTART.id}`);
     await waitFor(() => expect(row.textContent).toContain('重启容器'));
     expect(within(row).getByTestId('policy-scope').textContent).toContain('staging');
-    expect(within(row).getByTestId('policy-auto-approve').textContent).toBe('总是允许 · 仅 v3');
+    expect(within(row).getByTestId('policy-auto-approve').textContent).toBe(
+      `总是允许 · 仅 ${'v3'}`,
+    );
     expect(row.textContent).toContain('跟随默认');
     const remove = screen.getByTestId(`policy-row-${REMOVE.id}`);
     expect(within(remove).getByTestId('policy-auto-approve').textContent).toBe('逐次审批');
@@ -312,7 +314,7 @@ describe('模型与配额 · 审批策略', () => {
     const version = (id: string) =>
       within(screen.getByTestId(`always-allow-row-${id}`)).getByTestId('always-allow-version')
         .textContent;
-    expect(version(RESTART.id)).toBe('v3当前 v3');
+    expect(version(RESTART.id)).toBe(`v3当前 ${'v3'}`);
     // A low-impact action may go through by default, so its suspended rule is not said to ask.
     expect(version(ASSIGN.id)).toContain('v1已有 v2，这条已暂停');
     expect(version(REPLACE.id)).toContain('v1已有 v2，已回到逐次审批');
@@ -327,7 +329,7 @@ describe('模型与配额 · 审批策略', () => {
     fireEvent.click(await screen.findByTestId(`always-allow-take-back-${RESTART.id}`));
     const confirm = await screen.findByTestId('always-allow-confirm');
     expect(confirm.textContent).toContain(
-      '收回后，staging上的 container.restart 回到逐次审批，对所有人生效。',
+      '收回后，「staging」上的 container.restart 回到逐次审批，对所有人生效。',
     );
     expect(called('set_policy')).toEqual([]);
     fireEvent.click(within(confirm).getByTestId('confirm-button'));

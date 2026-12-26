@@ -4,14 +4,15 @@ import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { actionKindTagText, formatDateTime, formatRelative, shortId } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
-import { nameOf } from '../approvals/useDirectoryNames.js';
+import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
+import { type GatekeeperDirectory, nameOf } from '../approvals/useDirectoryNames.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { InfoLabel } from '../kit/info-tip.js';
-import { RefChip } from '../kit/ref-chip.js';
 import { DashboardCard } from '../kit/section.js';
+import { ChangedBy, SystemName } from './PlainNames.js';
 import { suspendedText } from './PolicyEditSheet.js';
 import { type ActionDescriptions, RuleAction } from './RuleAction.js';
 import { isOrphaned, isSuspended } from './policy-rules.js';
@@ -21,7 +22,7 @@ export interface AlwaysAllowListProps {
   /** Every rule; the list keeps those that let an action run without approval, or would again
    *  once reconfirmed. */
   readonly policies: readonly PolicyWire[];
-  readonly gateNames: ReadonlyMap<string, string>;
+  readonly gatekeepers: GatekeeperDirectory;
   readonly describe: ActionDescriptions;
   readonly onSaved: (policy: PolicyWire) => void;
 }
@@ -36,7 +37,7 @@ export interface AlwaysAllowListProps {
 export function AlwaysAllowList({
   http,
   policies,
-  gateNames,
+  gatekeepers,
   describe,
   onSaved,
 }: AlwaysAllowListProps) {
@@ -44,6 +45,11 @@ export function AlwaysAllowList({
   const can = useRoleCan(http);
   const [asking, setAsking] = useState<string | null>(null);
   const rows = policies.filter((policy) => policy.autoApprove);
+  const same = sameNameIds(
+    gatekeepers.rows,
+    (row) => row.id,
+    (row) => row.name,
+  );
   // The rule's row goes once it is taken back, and the button that had the focus with it: the
   // list itself takes it, so a keyboard reader stays where the change shows.
   const listRef = useRef<HTMLElement>(null);
@@ -73,7 +79,10 @@ export function AlwaysAllowList({
 
   function systemName(policy: PolicyWire): string {
     if (policy.gatekeeperId === null) return t('所有系统', 'every system');
-    return nameOf(gateNames, policy.gatekeeperId) ?? shortId(policy.gatekeeperId);
+    const name = nameOf(gatekeepers.names, policy.gatekeeperId);
+    return name === null
+      ? shortId(policy.gatekeeperId)
+      : withSameNameId(name, policy.gatekeeperId, same);
   }
 
   const columns: readonly DataTableColumn<PolicyWire>[] = [
@@ -95,11 +104,10 @@ export function AlwaysAllowList({
         policy.gatekeeperId === null ? (
           <span className="text-3">{t('所有系统', 'Every system')}</span>
         ) : (
-          <RefChip
-            kind="gatekeeper"
+          <SystemName
             id={policy.gatekeeperId}
-            name={nameOf(gateNames, policy.gatekeeperId)}
-            size="s"
+            name={nameOf(gatekeepers.names, policy.gatekeeperId)}
+            same={same}
           />
         ),
     },
@@ -111,14 +119,7 @@ export function AlwaysAllowList({
     {
       id: 'setBy',
       header: t('设置人', 'Set by'),
-      cell: (policy) => (
-        <span className="changed-by">
-          <RefChip kind="principal" id={policy.setBy} http={http} size="s" />
-          <time dateTime={policy.updatedAt} title={formatDateTime(policy.updatedAt)}>
-            {formatRelative(policy.updatedAt, t)}
-          </time>
-        </span>
-      ),
+      cell: (policy) => <ChangedBy http={http} by={policy.setBy} at={policy.updatedAt} />,
     },
   ];
 
@@ -183,7 +184,7 @@ export function AlwaysAllowList({
                       }
                       title={t('收回「总是允许」', 'Take back “Always allow”')}
                       description={t(
-                        `收回后，${systemName(policy)}上的 ${actionKindTagText(policy.actionKindTag)} 回到逐次审批，对所有人生效。`,
+                        `收回后，「${systemName(policy)}」上的 ${actionKindTagText(policy.actionKindTag)} 回到逐次审批，对所有人生效。`,
                         `${actionKindTagText(policy.actionKindTag)} on ${systemName(policy)} goes back to approval every time, for everyone.`,
                       )}
                       confirmLabel={t('收回', 'Take back')}
@@ -214,10 +215,8 @@ function AllowedVersion({ policy }: { readonly policy: PolicyWire }) {
         <span className="tabular-nums">{given}</span>
         {policy.publishedOperationVersion !== null ? (
           <span className="text-3 tabular-nums">
-            {t(
-              `当前 v${policy.publishedOperationVersion}`,
-              `current v${policy.publishedOperationVersion}`,
-            )}
+            {t('当前', 'current')}
+            {` v${policy.publishedOperationVersion}`}
           </span>
         ) : null}
       </span>

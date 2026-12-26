@@ -199,7 +199,7 @@ describe('ModelsPage', () => {
     const gateRow = within(policies).getByTestId('policy-row-pol-2');
     expect(within(gateRow).getByTestId('policy-scope').textContent).toContain('gk-lab-0');
     const gateChip = within(gateRow).getByTestId('policy-auto-approve').textContent ?? '';
-    expect(gateChip).toBe('总是允许 · 仅 v2');
+    expect(gateChip).toBe(`总是允许 · 仅 ${'v2'}`);
     // Legacy 218: an "always allow" given for v1 while v2 is published is suspended, and says so.
     const staleRow = within(policies).getByTestId('policy-row-pol-3');
     const staleChip = within(staleRow).getByTestId('policy-auto-approve');
