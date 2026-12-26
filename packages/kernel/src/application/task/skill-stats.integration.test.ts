@@ -132,6 +132,9 @@ describe.runIf(DATABASE_URL !== undefined)(
       readonly loaded: readonly (readonly [string, number])[];
       readonly attempt?: number;
       readonly parentRunId?: string;
+      /** Whether its Worker read what it loaded (legacy 1238; default `read`). `not_read`: it
+       *  reported a call, and none that read it. `unknown`: it reported none. */
+      readonly text?: 'read' | 'not_read' | 'unknown';
     }
 
     async function run(fixture: RunFixture): Promise<string> {
@@ -158,8 +161,27 @@ describe.runIf(DATABASE_URL !== undefined)(
            values ($1, $2, $3, $4)`,
           [workspaceId, id, skillId, version],
         );
+        if ((fixture.text ?? 'read') === 'read') {
+          await raw(
+            `insert into worker_run_skill_reads (workspace_id, worker_run_id, skill_id, tool_call_id)
+             values ($1, $2, $3, 'c1')`,
+            [workspaceId, id, skillId],
+          );
+        }
       }
+      if (fixture.text === 'not_read') await toolCalls(id, 1);
       return id;
+    }
+
+    /** `count` tool calls on the run's record. */
+    async function toolCalls(runId: string, count: number): Promise<void> {
+      await raw(
+        `insert into worker_run_tool_calls (workspace_id, worker_run_id, tool_call_id, sequence,
+           content)
+         select $1, $2, 'c' || n, n, jsonb_build_object('kind', 'tool_call', 'toolCallId', 'c' || n)
+           from generate_series(1, $3::int) n`,
+        [workspaceId, runId, count],
+      );
     }
 
     async function turn(outcome: string, givenAt: Date): Promise<string> {
@@ -438,6 +460,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(v3).toMatchObject({
         usage: {
           runs: 0,
+          text: { read: 0, notRead: 0, unknown: 0 },
           tasks: { completed: 0, failed: 0, cancelled: 0, inProgress: 0 },
           lastUsedAt: null,
         },
@@ -448,6 +471,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       expect(v1?.usage).toEqual({
         runs: 2,
+        text: { read: 2, notRead: 0, unknown: 0 },
         tasks: { completed: 1, failed: 0, cancelled: 0, inProgress: 0 },
         lastUsedAt: at('11:00').toISOString(),
       });
@@ -461,6 +485,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       expect(v2?.usage).toEqual({
         runs: 8,
+        text: { read: 8, notRead: 0, unknown: 0 },
         tasks: { completed: 1, failed: 4, cancelled: 1, inProgress: 1 },
         lastUsedAt: at('13:00').toISOString(),
       });
@@ -491,12 +516,14 @@ describe.runIf(DATABASE_URL !== undefined)(
       const [unknown, envB, envA] = v2?.segments ?? [];
       expect(unknown?.usage).toEqual({
         runs: 1,
+        text: { read: 1, notRead: 0, unknown: 0 },
         tasks: { completed: 0, failed: 0, cancelled: 1, inProgress: 0 },
         lastUsedAt: at('13:00').toISOString(),
       });
       expect(unknown?.outcomes.primary.total).toBe(0);
       expect(envB?.usage).toEqual({
         runs: 4,
+        text: { read: 4, notRead: 0, unknown: 0 },
         tasks: { completed: 1, failed: 3, cancelled: 0, inProgress: 0 },
         lastUsedAt: at('12:50').toISOString(),
       });
@@ -504,6 +531,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(envB?.outcomes.proxy).toMatchObject({ achieved: 0, notAchieved: 1 });
       expect(envA?.usage).toEqual({
         runs: 3,
+        text: { read: 3, notRead: 0, unknown: 0 },
         tasks: { completed: 0, failed: 1, cancelled: 0, inProgress: 1 },
         lastUsedAt: at('11:40').toISOString(),
       });
@@ -516,6 +544,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           workerDefinition: { id: definitionId, version: 1, name: 'fixer' },
           category: 'limit_reached',
           refusal: 'none',
+          textReached: true,
           tasks: 2,
           lastFailedAt: at('12:55').toISOString(),
         },
@@ -524,6 +553,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           workerDefinition: { id: definitionId, version: 1, name: 'fixer' },
           category: 'limit_reached',
           refusal: 'output_rejected',
+          textReached: true,
           tasks: 1,
           lastFailedAt: at('12:10').toISOString(),
         },
@@ -532,6 +562,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           workerDefinition: { id: definitionId, version: 1, name: 'fixer' },
           category: 'worker_error',
           refusal: 'denied',
+          textReached: true,
           tasks: 1,
           lastFailedAt: at('11:50').toISOString(),
         },
@@ -718,6 +749,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       const [v1] = (await stats(skillId))?.versions ?? [];
       expect(v1?.usage).toEqual({
         runs: 1,
+        text: { read: 1, notRead: 0, unknown: 0 },
         tasks: { completed: 1, failed: 0, cancelled: 0, inProgress: 0 },
         lastUsedAt: at('10:00').toISOString(),
       });
@@ -759,6 +791,77 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(v1?.reviewSuggested).toBe(true);
       // The version's own rate mixes no environment's streak: 1 of 6 primary outcomes achieved.
       expect(v1?.outcomes.primary).toMatchObject({ achieved: 1, notAchieved: 5, total: 6 });
+    });
+
+    it('counts apart the work of a Worker not known to have read the version’s text (legacy 1238)', async () => {
+      const skillId = await skillFamily(['published']);
+      const times = ['09:00', '10:00', '11:00'] as const;
+      // Three Tasks not achieved, none of whose Workers read it: no rate, no review suggested.
+      for (const [index, time] of times.entries()) {
+        const taskId = await task({
+          status: 'failed',
+          failureReason: 'worker_failed',
+          failedAt: at(time),
+          turnId: await turn('not_achieved', at(time)),
+        });
+        const runId = await run({
+          taskId,
+          startedAt: at(time),
+          environment: ENV_A,
+          loaded: [[skillId, 1]],
+          text: index === 0 ? 'not_read' : 'unknown',
+        });
+        // As many calls as a run keeps: one that read it may be missing.
+        if (index === 1) await toolCalls(runId, 200);
+      }
+      const before = (await stats(skillId))?.versions[0];
+      expect(before?.usage).toMatchObject({
+        runs: 3,
+        text: { read: 0, notRead: 1, unknown: 2 },
+        tasks: { failed: 3 },
+      });
+      expect(before?.outcomes.primary).toMatchObject({ total: 0, attainment: null });
+      expect(before?.outcomesWithoutText.primary).toMatchObject({ notAchieved: 3, total: 3 });
+      expect(before?.reviewSuggested).toBe(false);
+      expect(before?.segments[0]).toMatchObject({
+        usage: { text: { read: 0, notRead: 1, unknown: 2 } },
+        outcomes: { primary: { total: 0 } },
+        outcomesWithoutText: { primary: { total: 3 } },
+      });
+
+      // One Turn with two Tasks, one of whose Workers read it: evidence, counted once.
+      const shared = await turn('achieved', at('12:30'));
+      for (const text of ['read', 'not_read'] as const) {
+        const taskId = await task({ status: 'completed', turnId: shared });
+        await run({
+          taskId,
+          startedAt: at('12:00'),
+          environment: ENV_A,
+          loaded: [[skillId, 1]],
+          text,
+        });
+      }
+      // The same failure as above, by a Worker that read it: a group of its own.
+      const failed = await task({
+        status: 'failed',
+        failureReason: 'worker_failed',
+        failedAt: at('13:00'),
+      });
+      await run({
+        taskId: failed,
+        startedAt: at('13:00'),
+        environment: ENV_A,
+        loaded: [[skillId, 1]],
+      });
+      const result = await stats(skillId);
+      const after = result?.versions[0];
+      expect(after?.usage.text).toEqual({ read: 2, notRead: 2, unknown: 2 });
+      expect(after?.outcomes.primary).toMatchObject({ achieved: 1, total: 1, attainment: 1 });
+      expect(after?.outcomesWithoutText.primary).toMatchObject({ achieved: 0, total: 3 });
+      expect(result?.failureGroups.map((group) => [group.textReached, group.tasks])).toEqual([
+        [false, 3],
+        [true, 1],
+      ]);
     });
 
     it('counts a goal its requester refuted as their not achieved, once, and says how many (RS3, I-G20)', async () => {

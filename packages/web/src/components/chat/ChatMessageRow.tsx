@@ -1,5 +1,5 @@
 import type { ChatAgentKind } from '@nexttime/shared';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import {
   type ActionRequestRowLike,
@@ -11,12 +11,15 @@ import { messageRoleLabel } from '../../lib/chat-messages.js';
 import { isReplyFailure } from '../../lib/chat-thread.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { formatDateTime, formatTime } from '../../lib/format.js';
+import type { ActionRequestDecisionFields } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { type LatestGoalStatus, systemStatusLineFromMessage } from '../../lib/system-status.js';
 import { triggerProposalFromMessage } from '../../lib/triggers.js';
 import type { ChatMessage } from '../../lib/ws-client.js';
 import { ActionRequestCard, type ActionRequestCardProps } from '../ActionRequestCard.js';
 import { SystemStatusLineView } from '../SystemStatusLineView.js';
+import { resourceScopeLabel } from '../approvals/useDirectoryNames.js';
+import { useResolveRefs } from '../kit/ref-chip.js';
 import { GoalProposalCard } from './GoalProposalCard.js';
 import { UserMessageActions } from './MessageActions.js';
 import { MessageBody } from './MessageBody.js';
@@ -241,28 +244,61 @@ type CardGovernance = Pick<
   | 'publishedDefinition'
   | 'policyDecision'
   | 'onBehalfOfAccount'
->;
+  | 'params'
+> &
+  Pick<ActionRequestDecisionFields, 'decidedBy' | 'decidedAt' | 'decisionReason'>;
+
+/** `true` once the element has been on screen, and at once where the browser cannot tell. */
+function useSeen(ref: { readonly current: HTMLElement | null }): boolean {
+  const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    const element = ref.current;
+    if (seen || element === null) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, seen]);
+  return seen;
+}
 
 /**
  * A chat card the reader may decide, completed from its `get_action` row (dead-end sweep of
  * #592): a persisted `system.action_pending` message carries neither the self-approval rule nor
  * the published definition, so without the row the card would offer decisions or "总是允许" the
  * kernel must refuse. One read per decidable card; until it lands "总是允许" is simply not offered.
+ * The request's parameters come from the row too (legacy 1242): the card can be approved once they
+ * are on it, and offers to read again when they could not be read.
+ *
+ * A decided card reads the same row for who decided it and why (batch 11a), once it comes into
+ * view — a long conversation does not ask for every request it ever held — and again when its
+ * status moves on.
  */
 function ChatActionCard({
   http,
   card,
   ...rest
 }: ActionRequestCardProps & { readonly http: CapabilityCaller }) {
-  const canGetAction = useRoleCan(http)('get_action') === true;
-  const decidable = card.isHolder && rest.canDecide && canGetAction && isDecidable(card.status);
+  const roleGetsAction = useRoleCan(http)('get_action');
+  const canGetAction = roleGetsAction === true;
+  const root = useRef<HTMLDivElement>(null);
+  const seen = useSeen(root);
+  const pending = isDecidable(card.status);
+  const wanted = card.isHolder && canGetAction && (pending ? rest.canDecide : seen);
   const [governance, setGovernance] = useState<CardGovernance | null>(null);
+  const [unreadable, setUnreadable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const id = card.actionRequestId;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `card.status` and `attempt` are triggers — the row read while the request was pending says nothing of its decision, and 「重试」 reads again.
   useEffect(() => {
-    if (!decidable) return;
+    if (!wanted) return;
     let live = true;
+    setUnreadable(false);
     http
-      .call<ActionRequestRowLike>('get_action', { actionRequestId: id })
+      .call<ActionRequestRowLike & ActionRequestDecisionFields>('get_action', {
+        actionRequestId: id,
+      })
       .then((row) => {
         if (!live) return;
         setGovernance({
@@ -275,21 +311,54 @@ function ChatActionCard({
             : {}),
           ...(row.policyDecision ? { policyDecision: row.policyDecision } : {}),
           ...(row.onBehalfOfAccount ? { onBehalfOfAccount: row.onBehalfOfAccount } : {}),
+          params: row.params,
+          decidedBy: row.decidedBy,
+          decidedAt: row.decidedAt,
+          decisionReason: row.decisionReason,
         });
       })
-      // Unreadable: the card keeps its decisions, offers no "总是允许", and links to the page.
-      .catch(() => undefined);
+      // Unreadable: the card keeps its decisions, offers no "总是允许", and links to the page; a
+      // decided one says how it ended without saying who decided.
+      .catch(() => {
+        if (live) setUnreadable(true);
+      });
     return () => {
       live = false;
     };
-  }, [http, id, decidable]);
+  }, [http, id, wanted, card.status, attempt]);
+  const decidedBy = pending ? null : (governance?.decidedBy ?? null);
+  // The gate is named only where the request's scope is the gate itself.
+  const wholeGate =
+    !pending && wanted && card.gatekeeperId !== '' && resourceScopeLabel(card, undefined) === null;
+  const ids = [
+    ...(decidedBy !== null ? [decidedBy] : []),
+    ...(wholeGate ? [card.gatekeeperId] : []),
+  ];
+  const names = useResolveRefs(ids.length > 0 ? http : undefined, ids);
   return (
     <ActionRequestCard
       {...rest}
+      rootRef={root}
+      paramsReading={
+        wanted ? governance === null && !unreadable : rest.canDecide && roleGetsAction === null
+      }
+      onRetryParams={wanted ? () => setAttempt((n) => n + 1) : undefined}
+      gatekeeperName={wholeGate ? (names.get(card.gatekeeperId)?.name ?? null) : null}
+      decision={
+        decidedBy !== null
+          ? {
+              decidedBy,
+              name: names.get(decidedBy)?.name ?? null,
+              decidedAt: governance?.decidedAt ?? null,
+              reason: governance?.decisionReason ?? null,
+            }
+          : null
+      }
       card={
         governance
           ? {
               ...card,
+              params: governance.params ?? card.params,
               onBehalfOf: governance.onBehalfOf ?? card.onBehalfOf,
               ...(governance.requesterCanApprove !== undefined
                 ? { requesterCanApprove: governance.requesterCanApprove }

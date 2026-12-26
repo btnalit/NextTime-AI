@@ -30,7 +30,7 @@ function baseCard(overrides: Partial<ActionCardData> = {}): ActionCardData {
     simulated: undefined,
     status: 'pending_approval',
     isHolder: true,
-    params: undefined,
+    params: {},
     onBehalfOf: undefined,
     actorRuntime: undefined,
     policyDecision: undefined,
@@ -242,13 +242,89 @@ describe('ActionRequestCard', () => {
       'executed',
     );
     expect(screen.getByTestId('action-outcome').textContent).toContain('已执行');
-    // The deep link stays available on a decided card.
+    // The deep link stays available on a decided card, once it is opened (batch 11a).
+    fireEvent.click(screen.getByRole('button', { name: /^查看/ }));
     expect(screen.getByTestId('approval-open-page')).toBeTruthy();
   });
 
   it('reads 已拒绝', () => {
     renderCard({ card: baseCard({ status: 'rejected' }) });
     expect(screen.getByTestId('action-outcome').textContent).toContain('已拒绝');
+  });
+
+  it('batch 11a: decided, it is one line that says who, what, when and why; 查看 opens the card as it was', () => {
+    renderCard({
+      card: baseCard({ status: 'rejected', params: { container: 'web-1' } }),
+      decision: {
+        decidedBy: 'p-2',
+        name: '许一然',
+        decidedAt: '2026-09-03T00:05:00.000Z',
+        reason: '先在演练环境试',
+      },
+    });
+    expect(screen.getByTestId('action-card-decided').textContent).toContain(
+      '许一然 拒绝了「docker container restart web-1」：先在演练环境试',
+    );
+    expect(screen.queryByTestId('action-request-card')).toBeNull();
+    const toggle = screen.getByTestId('action-card-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const card = screen.getByTestId('action-request-card');
+    expect(card.textContent).toContain('Restart the web-1 container.');
+    expect(within(card).getByTestId('action-card-decision').textContent).toContain(
+      '先在演练环境试',
+    );
+    expect(document.querySelectorAll('.action-card-status')).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId('action-request-card')).toBeNull();
+  });
+
+  it('batch 11a: an approved action that then failed still reads as approved; an expired one names nobody', () => {
+    const decision = { decidedBy: 'p-2', name: '陈默', decidedAt: null, reason: null };
+    const { unmount } = renderCard({ card: baseCard({ status: 'failed' }), decision });
+    expect(screen.getByTestId('action-card-decided').textContent).toContain('陈默 批准了「');
+    unmount();
+    renderCard({ card: baseCard({ status: 'expired' }) });
+    const line = screen.getByTestId('action-card-decided').textContent;
+    expect(line).toContain('「docker container restart web-1」');
+    expect(line).not.toMatch(/批准了|拒绝了/);
+  });
+
+  it('batch 11a: approved, but the 「总是允许」 rule refused: the confirm and its error stay', async () => {
+    const onApprove = vi.fn(async () => {
+      rerender(<ActionRequestCard {...props} card={baseCard({ status: 'approved' })} />);
+      throw new HttpError('capability_error', 'no rule', 'version_changed');
+    });
+    const { rerender, props } = renderCard({ onApprove });
+    fireEvent.click(screen.getByRole('button', { name: /总是允许/ }));
+    const confirm = screen.getByTestId('action-card-always-allow-confirm');
+    fireEvent.click(within(confirm).getByRole('button', { name: '批准并总是允许' }));
+    await waitFor(() => expect(onApprove).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('action-card-always-allow-confirm')).getByRole('alert'),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByTestId('action-request-card')).toBeTruthy();
+  });
+
+  it('batch 11a: approved, then taken back before it ran: the line does not say it was approved', () => {
+    renderCard({
+      card: baseCard({ status: 'withdrawn' }),
+      decision: { decidedBy: 'p-2', name: '陈默', decidedAt: null, reason: null },
+    });
+    const line = screen.getByTestId('action-card-decided');
+    expect(line.textContent).not.toMatch(/批准了|拒绝了/);
+    expect(line.querySelector('.decided-line-lapsed')).not.toBeNull();
+  });
+
+  it('batch 11a: a decision whose error is still to be read keeps the card open', () => {
+    renderCard({
+      card: baseCard({ status: 'approved' }),
+      error: new HttpError('capability_error', 'no rule', 'version_changed'),
+    });
+    expect(screen.getByTestId('action-request-card')).toBeTruthy();
   });
 
   it('applies the blocking style and notice when awaitDecision is true and still pending', () => {
@@ -350,14 +426,64 @@ describe('ActionRequestCard', () => {
     expect(alert.getAttribute('data-error-code')).toBe('invalid_params');
   });
 
-  it('redacts sensitive-looking parameter keys in the params block', () => {
+  it('redacts sensitive-looking parameters', () => {
     renderCard({
       card: baseCard({ params: { container: 'web-1', apiKey: 'sk-secret-value' } }),
     });
-    const block = document.querySelector('.params-block');
-    expect(block?.textContent).toContain('"container": "web-1"');
-    expect(block?.textContent).toContain('[redacted]');
-    expect(block?.textContent).not.toContain('sk-secret-value');
+    const params = screen.getByTestId('approval-params');
+    expect(within(params).getByRole('row', { name: 'container web-1' })).toBeTruthy();
+    expect(within(params).getByRole('row', { name: 'apiKey [redacted]' })).toBeTruthy();
+    expect(screen.getByTestId('action-request-card').textContent).not.toContain('sk-secret-value');
+  });
+
+  it('legacy 1242: a request without parameters says so and can be approved', () => {
+    const { props } = renderCard({ card: baseCard({ params: {} }) });
+    expect(screen.getByTestId('action-card-params').textContent).toContain('没有参数。');
+    fireEvent.click(screen.getByTestId('approval-approve'));
+    expect(props.onApprove).toHaveBeenCalledTimes(1);
+  });
+
+  it('legacy 1242: unread parameters turn 批准 and 总是允许 off, not 拒绝', () => {
+    const { props } = renderCard({ card: baseCard({ params: undefined }) });
+    fireEvent.click(screen.getByTestId('approval-approve'));
+    fireEvent.click(screen.getByTestId('approval-always-allow'));
+    expect(props.onApprove).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('action-card-always-allow-confirm')).toBeNull();
+    fireEvent.click(screen.getByTestId('approval-reject'));
+    expect(props.onReject).toHaveBeenCalledTimes(1);
+  });
+
+  it('legacy 1242: says nothing of unread parameters to a reader who may not decide', () => {
+    renderCard({ card: baseCard({ params: undefined }), canDecide: false });
+    expect(screen.queryByTestId('action-card-params')).toBeNull();
+  });
+
+  it('legacy 1242: shows the parameters as the approvals page does, whole', () => {
+    renderCard({
+      card: baseCard({
+        params: {
+          command: `first${'\n'.repeat(61)}  last`,
+          wide: `first${' '.repeat(4000)}last`,
+          count: '30',
+          'na\u200Bme': 'a\u202Eb',
+        },
+      }),
+    });
+    const cells = within(screen.getByTestId('approval-params'))
+      .getAllByRole('cell')
+      .map((cell) => cell.textContent);
+    expect(cells).toEqual([
+      'command',
+      'first\n（空了 60 行）\n  last',
+      'wide',
+      `${'first'}（空了 4000 个字符）${'last'}`,
+      'count',
+      '"30"',
+      'na\\u{200B}me',
+      'a\\u{202E}b',
+    ]);
+    // Never in a box that scrolls on its own.
+    expect(screen.getByTestId('action-request-card').querySelector('.code-block')).toBeNull();
   });
 
   it('shows on-behalf-of and policy when the row carries them', () => {
@@ -388,9 +514,9 @@ describe('ActionRequestCard', () => {
         suspectedSecretValues: 1,
       }),
     });
-    const params = screen.getByText(/apiKey0/).textContent ?? '';
-    expect(params).toContain('"apiKey0": "[redacted]"');
-    expect(params).toContain('"maxTokens": 4096');
+    const params = within(screen.getByTestId('approval-params'));
+    expect(params.getByRole('row', { name: 'apiKey0 [redacted]' })).toBeTruthy();
+    expect(params.getByRole('row', { name: 'maxTokens 4096' })).toBeTruthy();
     expect(screen.getByTestId('approval-credential-review').textContent).toContain('含 1 处');
     expect(screen.queryByTestId('approval-approve')).toBeNull();
     expect(screen.queryByTestId('approval-always-allow')).toBeNull();

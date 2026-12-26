@@ -666,7 +666,9 @@ object on its own gate and the request's `operation_digest`, the digest the kern
 `@nexttime/gatekeeper-base` `operationDefinitionDigest` gives that definition. The spec seeds it
 itself, from the test, by running the script `WEB_E2E_ALWAYS_ALLOW_SEED` names: one fresh gate and
 pending row per run, so `00-gates/`'s screenshots never see it and a retry gets its own row. The
-script must print, as its last line, `{"gatekeeperId": "…", "actionRequestId": "…"}`.
+script must print, as its last line, `{"gatekeeperId": "…", "actionRequestId": "…"}`. Run with
+`chat` as its argument, it also adds the `outbox` row, so the request gets its card in the owner's
+chat (legacy 1242).
 
 **Only ever point it at a throwaway database** — CI's, or a local one you created for the run. It
 writes a Gatekeeper, a published Operation and a pending ActionRequest straight into the tables,
