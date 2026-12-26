@@ -59,6 +59,11 @@ describe('timedLogText (legacy 1187)', () => {
     expect(timedLogText(frame(1, `${T1} ${own}\n`)).text).toBe(`2026-12-25T07:33:15Z ${own}\n`);
   });
 
+  it('writes the time in UTC, whatever zone Docker gave it in', () => {
+    const buf = frame(1, '2026-12-25T15:33:15.607538022+08:00 zoned\n');
+    expect(timedLogText(buf).text).toBe('2026-12-25T07:33:15Z zoned\n');
+  });
+
   it('reads a non-framed buffer (a Tty:true container) line by line', () => {
     const raw = Buffer.from(`${T1} tty1\r\n${T2} tty2\r\n`, 'utf8');
     expect(timedLogText(raw)).toEqual({
