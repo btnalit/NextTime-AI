@@ -130,7 +130,6 @@
     "removeOldInput.fill('{\"keep\": \"all\", \"auth\": \"[redacted]\"}')": 1,
     "removeOldInput.fill('{\"keep\": \"none\", \"auth\": \"用 deploy 账号的令牌\"}')": 1,
     "removeOldInput.fill('{\"keep\": \"none\"}')": 1,
-    "rows.first().click()": 1,
     "stepOf('apply').getByTestId('goal-plan-step-version').selectOption('3')": 1
   },
   "packages/web/e2e/governance.spec.ts": {

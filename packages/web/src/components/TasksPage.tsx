@@ -15,8 +15,9 @@ import {
   isTerminalTaskStatus,
   taskDefinitionName,
   taskFinishedAt,
-  taskGoalStatement,
-  taskNeed,
+  taskGoalPartText,
+  taskSubject,
+  taskTitle,
 } from '../lib/tasks.js';
 import { TaskDetail } from './TaskDetail.js';
 import { usePrincipalNames } from './approvals/useDirectoryNames.js';
@@ -241,7 +242,6 @@ export function TasksPage({ http, pushes, selectedId, onSelect, onOpenApproval }
             rows={rows}
             allRows={allRows}
             definitionRows={definitionRows}
-            principalNames={principalNames}
             selectedId={selectedId}
             onSelect={onSelect}
           />
@@ -327,7 +327,6 @@ interface TasksListProps {
   readonly rows: readonly TaskSummary[];
   readonly allRows: readonly TaskSummary[];
   readonly definitionRows: readonly WorkerDefinitionSummary[] | undefined;
-  readonly principalNames: ReadonlyMap<string, string>;
   readonly selectedId: string | undefined;
   readonly onSelect: (taskId: string | null, options?: NavigateOptions) => void;
 }
@@ -338,7 +337,6 @@ function TasksList({
   rows,
   allRows,
   definitionRows,
-  principalNames,
   selectedId,
   onSelect,
 }: TasksListProps) {
@@ -385,13 +383,13 @@ function TasksList({
           // Legacy 551: a planning / review Task's definition reads 「目标规划器」/「目标评审器」.
           const name = taskDefinitionName(definitionRows, task, t);
           // Legacy 550: a planning / review Task's input is the planner's JSON, not a request —
-          // its row names the goal it works for instead.
-          const goal = taskGoalStatement(task);
-          const need =
-            goal !== undefined
-              ? t(`目标：${goal}`, `Goal: ${goal}`)
-              : (taskNeed(task.input) ?? excerpt(task.input, 100));
-          const principalName = nameOfPrincipal(principalNames, task.onBehalfOf);
+          // its row names the goal it works for instead. One that says neither leads with its
+          // Worker, as its own page does.
+          const subject = taskSubject(task, t);
+          const worker = (
+            <>{name ?? <span data-volatile="">{shortId(task.workerDefinitionId)}</span>}</>
+          );
+          const goalPart = task.goalRun ? taskGoalPartText(task.goalRun, t) : undefined;
           return (
             <ListRow
               key={task.id}
@@ -399,12 +397,39 @@ function TasksList({
               selected={task.id === selectedId}
               onSelect={() => onSelect(task.id)}
             >
-              <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                <span className="row-wrap">
-                  <StatusChip machine="task" status={task.status} size="s" />
-                  {segment !== undefined ? (
+              <span className="task-row-head">
+                <StatusChip machine="task" status={task.status} size="s" />
+                <span className="truncate task-row-subject">
+                  {subject === undefined ? worker : taskTitle(subject, 90).title}
+                </span>
+                <time className="text-3" title={formatDateTime(task.createdAt)}>
+                  {formatRelative(task.createdAt, t)}
+                </time>
+              </span>
+              <span className="row-wrap task-row-meta text-3 text-small">
+                {subject === undefined ? null : <span className="truncate">{worker}</span>}
+                <span>v{task.workerDefinitionVersion}</span>
+                {definitionDeprecated(
+                  definitionRows,
+                  task.workerDefinitionId,
+                  task.workerDefinitionVersion,
+                ) ? (
+                  <span className="text-warn" data-testid="task-row-deprecated">
+                    {t('已弃用', 'deprecated')}
+                  </span>
+                ) : null}
+                {goalPart !== undefined ? (
+                  <>
+                    <span className="meta-sep" />
+                    <span className="truncate" data-testid="task-row-goal-part">
+                      {goalPart}
+                    </span>
+                  </>
+                ) : null}
+                {segment !== undefined ? (
+                  <>
+                    <span className="meta-sep" />
                     <span
-                      className="text-3 text-small"
                       data-testid="task-row-segment"
                       title={t(
                         '平台分段做这份工作：前几段快用完 Token 预算时还有没做完的事，由下一段接着做。各段在详情里。',
@@ -413,32 +438,8 @@ function TasksList({
                     >
                       {t(`分段做 · 第 ${segment} 段`, `in segments · segment ${segment}`)}
                     </span>
-                  ) : null}
-                </span>
-                <time className="text-3" title={formatDateTime(task.createdAt)}>
-                  {formatRelative(task.createdAt, t)}
-                </time>
-              </span>
-              <span className="truncate">
-                {need ? excerpt(need, 90) : t('（无目标描述）', '(no objective given)')}
-              </span>
-              <span className="row-wrap text-3">
-                <span className="truncate">
-                  {name ?? <span data-volatile="">{shortId(task.workerDefinitionId)}</span>}
-                </span>
-                <span className="text-3 text-small">v{task.workerDefinitionVersion}</span>
-                {definitionDeprecated(
-                  definitionRows,
-                  task.workerDefinitionId,
-                  task.workerDefinitionVersion,
-                ) ? (
-                  <span className="text-warn text-small" data-testid="task-row-deprecated">
-                    {t('已弃用', 'deprecated')}
-                  </span>
+                  </>
                 ) : null}
-                <span className="meta-sep" />
-                <span>{t('代表', 'on behalf of')}</span>
-                <span className="truncate">{principalName}</span>
                 {/* UX P3-4 on #961: the row says what the detail's 「发起」 says. A span, not a
                     control, so it sits inside the row's button. */}
                 {task.adminAgentSessionId !== undefined ? (
@@ -453,15 +454,6 @@ function TasksList({
                       : `${t('等待中', 'waiting')} `}
                   {formatDuration(task.createdAt, finished, t)}
                 </span>
-                {task.tokenBudget ? (
-                  <>
-                    <span className="meta-sep" />
-                    <span className="tabular">
-                      {task.tokensCounted.toLocaleString()} / {task.tokenBudget.toLocaleString()}{' '}
-                      tokens
-                    </span>
-                  </>
-                ) : null}
                 {task.failureReason ? (
                   <>
                     <span className="meta-sep" />
@@ -481,13 +473,6 @@ function TasksList({
       </List>
     </div>
   );
-}
-
-/** Plain text, never a `RefChip` — a `kit/list-row` is itself a `<button>`, and `RefChip`'s own
- *  copy control is a second, nested interactive element (invalid HTML, the exact bug part A found
- *  and fixed for the approvals row) — the full chip belongs in the detail, this is the row. */
-function nameOfPrincipal(names: ReadonlyMap<string, string>, principalId: string): string {
-  return names.get(principalId) ?? shortId(principalId);
 }
 
 /** Legacy 264: `list_worker_definitions` lists published versions only, so a Task whose version

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  NO_GOAL_FILTER,
   type Route,
   hrefs,
   isPackTab,
@@ -9,6 +10,8 @@ import {
   readConnectorPresetLink,
   readCreateWorkspacePreset,
   readGateCredentialLink,
+  readGoalAcceptance,
+  readGoalListFilter,
   readIntegrationsTab,
   readOpenAdminAgentChat,
   routeFromHash,
@@ -295,6 +298,30 @@ describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
     expect(readCheckpoint(href)).toBe('cp/1');
     expect(readCheckpoint(hrefs.goals())).toBeNull();
     expect(readCheckpoint('#/work/goals?checkpoint=')).toBeNull();
+  });
+
+  it('11b: the goal list’s filter goes into the address and comes back; no filter, no query', () => {
+    expect(hrefs.goals()).toBe('#/work/goals');
+    expect(readGoalListFilter(hrefs.goals())).toEqual(NO_GOAL_FILTER);
+    const filter = { scope: 'mine', status: 'paused', requester: 'p/1&x' } as const;
+    expect(routeFromHash(hrefs.goals(filter))).toEqual({ kind: 'goals' });
+    expect(readGoalListFilter(hrefs.goals(filter))).toEqual(filter);
+    expect(readGoalListFilter('#/work/goals?status=nope&scope=x')).toEqual(NO_GOAL_FILTER);
+  });
+
+  it('11d: a link into a goal’s 验收 is the goal’s page, and names the round and check', () => {
+    const href = hrefs.goalAcceptance('goal-1', { round: 2, checkKey: 'quality' });
+    expect(routeFromHash(href)).toEqual({ kind: 'goals', goalRunId: 'goal-1' });
+    expect(readGoalAcceptance(href)).toEqual({ round: 2, checkKey: 'quality' });
+    expect(readGoalAcceptance(hrefs.goalAcceptance('goal-1'))).toEqual({
+      round: null,
+      checkKey: null,
+    });
+    expect(readGoalAcceptance(hrefs.goal('goal-1'))).toBeNull();
+    expect(readGoalAcceptance('#/work/goals/goal-1?section=acceptance&round=x')).toEqual({
+      round: null,
+      checkKey: null,
+    });
   });
 });
 

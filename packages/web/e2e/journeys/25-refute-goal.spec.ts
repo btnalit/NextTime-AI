@@ -58,7 +58,7 @@ async function goalReaches(page: Page, status: GoalDetailWire['status']): Promis
 }
 
 const goalRow = (page: Page) =>
-  page.getByRole('list', { name: 'Goals' }).getByRole('button', { name: new RegExp(RUN) });
+  page.getByRole('table', { name: '目标' }).getByRole('row', { name: new RegExp(RUN) });
 
 async function openGoal(page: Page): Promise<void> {
   await goToByLabel(page, '目标');
