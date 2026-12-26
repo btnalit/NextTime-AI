@@ -502,6 +502,23 @@ export function lintFreeze(rows, freeze) {
   return problems;
 }
 
+/** The UTC day of a time, as `YYYY-MM-DD`. */
+export const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
+
+/** Whether a commit subject, or a pull request's title, is one of the merge thread's records. */
+export const isRecordSubject = (subject) => /^docs\(status\)!?:/.test(subject);
+
+/**
+ * How many record commits landed today and yesterday (UTC), as `[{ day, count }]`, today first.
+ * `commits` is `[{ at, subject }]`. Records are written in batches (dev-loop §6); each batch is one
+ * squashed commit. The patrol reports a day over `cadence.recordBatchesPerDayMax`, and
+ * `pr-gate.mjs merge` refuses the record that would make it one.
+ */
+export function recordBatches(commits, now) {
+  const days = commits.filter((c) => isRecordSubject(c.subject)).map((c) => utcDay(Date.parse(c.at)));
+  return [now, now - 86_400_000].map(utcDay).map((day) => ({ day, count: days.filter((d) => d === day).length }));
+}
+
 /**
  * Host-version problems: it must be a release tag (when the checkout has tags) and not newer
  * than the checkout's own version. `tags` is the list of tags, or undefined when unknown.
