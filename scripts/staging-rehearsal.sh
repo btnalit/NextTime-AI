@@ -457,6 +457,9 @@ if [ "$ACCEPT_REQUIRE_ADMIN_AGENT" = "1" ] && git show "$TO_TAG:scripts/lib/acce
   printf "\nADMIN_AGENT_ENABLED=1\n" >>"$D/secrets/kernel.env" || fail apply "ADMIN_AGENT_ENABLED in secrets/kernel.env"
   step "admin agent switched on in secrets/kernel.env for $TO_TAG's acceptance"
 fi
+# The docker gate's Operations in effect now, --from's: the rollback drill (step 14) puts them back.
+gate_operations="$WORK/docker-gate-operations.json"
+psql_q "select operations from gate_instances where gate_id='gatekeeper-docker'" >"$gate_operations" 2>>"$LOGS/stack.log"
 step "apply via $TO_TAG:scripts/apply-release.sh (release.md §3)"
 # A target whose apply owns config/egress-sources.json's ownership (#491) gets the file back as a
 # fresh host-env-init.sh leaves it (root 0644), so that its own step — not the operator chown above,
@@ -870,6 +873,21 @@ if [ "$rollback_drill" -eq 1 ]; then
     fi
   else
     step "rollback-code orphans WARNING could not list the services $TO_TAG and $FROM define; any $TO_TAG adds stay behind as orphans of $FROM's project — why is in $LOGS/stack.log"
+  fi
+  # The target's journey scenarios adopted its docker gate's Operations for the administrator
+  # (journey_docker_gate_current), and the database keeps that when only the code goes back. --from's
+  # gate runs its own again, so a call to one whose definition changed would be refused until they
+  # are adopted (host-gatekeepers.md §5). Its apply runs its acceptance right after its `up`, which
+  # leaves an administrator no moment between the two: adopted here, before.
+  if rb_gate=$({ printf 'with back (ops) as (values ($ops$'; cat "$gate_operations"; printf '$ops$::jsonb)) update gate_instances set operations = back.ops, pending_operations = null, pending_announced_at = null, updated_at = now() from back where gate_id = $id$gatekeeper-docker$id$ and operations is distinct from back.ops returning 1;'; } |
+    docker compose exec -T postgres sh -c 'psql -qAtX -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' 2>>"$LOGS/stack.log"); then
+    if [ -n "$rb_gate" ]; then
+      step "rollback-code docker-gate $FROM's Operations adopted again — $TO_TAG's differ"
+    else
+      step "rollback-code docker-gate none to adopt again — $FROM's Operations are in effect"
+    fi
+  else
+    step "rollback-code docker-gate WARNING could not adopt $FROM's Operations again: a call to one $TO_TAG changed will be refused in $FROM's acceptance (409 operation_definition_mismatch) — why is in $LOGS/stack.log"
   fi
   # The rollback apply runs --from's full acceptance, without the service-interrupting goal
   # scenarios: they answer nothing about reversibility and cost about a third of the time.
