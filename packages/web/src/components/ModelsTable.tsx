@@ -19,10 +19,10 @@ export function ModelsTable({ models }: ModelsTableProps) {
     return (
       <EmptyState
         icon="cpu"
-        title={t('清单里还没有模型', 'No models on the allow-list')}
+        title={t('平台还没有接入模型', 'The platform has no models yet')}
         body={t(
-          '由工作区所有者配置可用的模型。',
-          'The workspace owner configures the model allow-list.',
+          '平台管理员接入模型供应商后，模型会出现在这里。',
+          'Models appear here once a platform administrator connects a provider.',
         )}
         testId="models-empty"
       />

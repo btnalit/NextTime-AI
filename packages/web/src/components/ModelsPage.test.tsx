@@ -5,10 +5,14 @@ import { PermissionsProvider } from '../hooks/usePermissions.js';
 import type { AgentPolicy } from '../lib/agent-profile.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { HttpError } from '../lib/http-client.js';
+import { type ModelsTab, hrefs } from '../lib/router.js';
 import { ModelsPage } from './ModelsPage.js';
 import { tipOf } from './kit/info-tip.test-helpers.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '#');
+});
 
 function workspace(role: string) {
   return {
@@ -37,6 +41,19 @@ function agentPolicy(overrides: Partial<AgentPolicy> = {}): AgentPolicy {
   };
 }
 
+/** `EvalBudgetWire`: this UTC month's evaluation spend. */
+function evalBudget(spentUsd: number) {
+  return {
+    monthlyBudgetUsd: 40,
+    spentUsd,
+    periodStart: '2026-12-01T00:00:00.000Z',
+    periodEnd: '2027-01-01T00:00:00.000Z',
+    trialCostUsd: null,
+    unpricedTrials: 0,
+    committedUsd: 0,
+  };
+}
+
 function scriptedHttp(
   handlers: Record<string, (params: unknown) => unknown | Promise<unknown>>,
 ): CapabilityCaller & { readonly calls: { readonly name: string; readonly params: unknown }[] } {
@@ -47,6 +64,8 @@ function scriptedHttp(
     list_skills: () => ({ items: [] }),
     list_gatekeepers: () => ({ items: [] }),
     get_agent_policy: () => agentPolicy(),
+    list_operations: () => ({ items: [] }),
+    get_eval_budget: () => evalBudget(0),
     ...handlers,
   };
   return {
@@ -60,7 +79,12 @@ function scriptedHttp(
   };
 }
 
-function renderPage(http: CapabilityCaller) {
+function openTab(tab: ModelsTab): void {
+  fireEvent.click(screen.getByTestId(`models-tab-${tab}`));
+}
+
+function renderPage(http: CapabilityCaller, tab: ModelsTab = 'models') {
+  window.history.replaceState(null, '', hrefs.modelsTab(tab));
   return render(
     <PermissionsProvider>
       <ModelsPage http={http} />
@@ -152,31 +176,30 @@ describe('ModelsPage', () => {
       '只读文字',
     );
 
-    const quotasTable = await screen.findByTestId('quotas-table');
+    openTab('quotas');
+    const quotasTable = await screen.findByTestId('quotas-list');
     const depth = within(quotasTable).getByTestId('quota-row-task.max_depth');
-    expect(within(depth).getByTestId('quota-value').textContent).toBe('2');
-    // S8 W1-A10: the source/value/auto-approve labels are bilingual via t() now; default zh-CN
-    // renders the zh half.
-    expect(within(depth).getByTestId('quota-source').textContent).toContain('工作区覆盖');
+    expect(within(depth).getByTestId('quota-value').textContent).toBe('2 层');
+    expect(within(depth).getByTestId('quota-source').textContent).toContain('设的');
     const cost = within(quotasTable).getByTestId('quota-row-task.daily_cost_budget_usd');
     expect(within(cost).getByTestId('quota-value').textContent).toContain('不限');
     expect(within(cost).getByTestId('quota-source').textContent).toContain('默认');
 
+    openTab('policies');
     const policies = await screen.findByTestId('policies-table');
     const row = within(policies).getByTestId('policy-row-pol-1');
     expect(within(row).getByTestId('policy-action-kind').textContent).toBe(
       'docker.restart_container',
     );
-    expect(within(row).getByTestId('policy-auto-approve').textContent).toContain('需审批');
+    expect(within(row).getByTestId('policy-auto-approve').textContent).toBe('逐次审批');
     expect(row.textContent).toContain('高影响');
     // R-20 / D-15: a workspace-wide rule says it covers every gate and can only tighten; a gate
     // rule names its gate.
-    expect(within(row).getByTestId('policy-scope').textContent).toContain('所有门');
+    expect(within(row).getByTestId('policy-scope').textContent).toBe('所有系统');
     const gateRow = within(policies).getByTestId('policy-row-pol-2');
     expect(within(gateRow).getByTestId('policy-scope').textContent).toContain('gk-lab-0');
     const gateChip = within(gateRow).getByTestId('policy-auto-approve').textContent ?? '';
-    expect(gateChip).toContain('自动批准');
-    expect(gateChip).toContain('v2');
+    expect(gateChip).toBe('总是允许 · 仅 v2');
     // Legacy 218: an "always allow" given for v1 while v2 is published is suspended, and says so.
     const staleRow = within(policies).getByTestId('policy-row-pol-3');
     const staleChip = within(staleRow).getByTestId('policy-auto-approve');
@@ -196,8 +219,11 @@ describe('ModelsPage', () => {
     });
     renderPage(http);
     await screen.findByTestId('models-empty');
+    openTab('quotas');
     await screen.findByTestId('quotas-error');
+    openTab('policies');
     await screen.findByTestId('policies-empty');
+    openTab('agent');
     await screen.findByTestId('agent-policy-error');
   });
 
@@ -209,13 +235,12 @@ describe('ModelsPage', () => {
       list_quotas: () => Promise.reject(new HttpError('capability_error', 'nope', 'forbidden')),
       list_policies: () => Promise.reject(new HttpError('capability_error', 'nope', 'forbidden')),
     });
-    renderPage(http);
+    renderPage(http, 'quotas');
+    await waitFor(() => expect(http.calls.map((call) => call.name)).toContain('list_quotas'));
+    // The refusal is learnt, the tabs go, and the page is on 模型.
     await screen.findByTestId('models-empty');
-    await waitFor(() => expect(screen.queryByTestId('quotas-loading')).toBeNull());
-    await waitFor(() => expect(screen.queryByTestId('policies-loading')).toBeNull());
-    expect(http.calls.map((call) => call.name)).toContain('list_quotas');
-    expect(screen.queryByTestId('quotas-table')).toBeNull();
-    expect(screen.queryByTestId('policies-table')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('models-tab-policies')).toBeNull());
+    expect(screen.queryByTestId('models-tab-quotas')).toBeNull();
   });
 
   it('#541 review M3: a member is not shown the quota and policy sections, nor asks for them', async () => {
@@ -223,11 +248,13 @@ describe('ModelsPage', () => {
       list_models: () => ({ items: [] }),
       get_workspace: () => workspace('member'),
     });
-    renderPage(http);
-    await screen.findByTestId('agent-policy-readonly');
-    expect(screen.queryByTestId('quotas-forbidden')).toBeNull();
-    expect(screen.queryByTestId('policies-forbidden')).toBeNull();
-    expect(screen.queryByText('配额')).toBeNull();
+    // Even on a link to one of them: the page falls back to 模型.
+    renderPage(http, 'policies');
+    await screen.findByTestId('models-empty');
+    await waitFor(() => expect(screen.queryByTestId('models-tab-quotas')).toBeNull());
+    expect(screen.queryByTestId('models-tab-policies')).toBeNull();
+    expect(screen.queryByTestId('policies-tab')).toBeNull();
+    expect(screen.getByTestId('models-tab-models').getAttribute('aria-selected')).toBe('true');
     expect(http.calls.map((call) => call.name)).not.toContain('list_quotas');
   });
 
@@ -238,7 +265,7 @@ describe('ModelsPage', () => {
       list_policies: () => ({ items: [] }),
       get_workspace: () => workspace('member'),
     });
-    renderPage(http);
+    renderPage(http, 'agent');
     await screen.findByTestId('agent-policy-readonly');
     expect(screen.queryByTestId('agent-policy-form')).toBeNull();
   });
@@ -257,13 +284,13 @@ describe('ModelsPage', () => {
         return agentPolicy({ memberCanEditProfile: false });
       },
     });
-    renderPage(http);
+    renderPage(http, 'agent');
     const form = await screen.findByTestId('agent-policy-form');
-    fireEvent.click(within(form).getByRole('button', { name: /保存策略/ }));
+    fireEvent.click(within(form).getByRole('button', { name: '保存' }));
     expect(await within(form).findByTestId('agent-policy-no-changes')).toBeTruthy();
     expect(http.calls.some((c) => c.name === 'set_agent_policy')).toBe(false);
-    fireEvent.click(within(form).getByLabelText(/成员可编辑自己的智能体配置/));
-    fireEvent.click(within(form).getByRole('button', { name: /保存策略/ }));
+    fireEvent.click(within(form).getByLabelText(/成员可以改自己的智能体配置/));
+    fireEvent.click(within(form).getByRole('button', { name: '保存' }));
     await waitFor(() => expect(http.calls.some((c) => c.name === 'set_agent_policy')).toBe(true));
   });
 
@@ -284,13 +311,13 @@ describe('ModelsPage', () => {
         return agentPolicy({ defaultModel: null, allowMemberAutoApproveLow: false });
       },
     });
-    renderPage(http);
+    renderPage(http, 'agent');
     const form = await screen.findByTestId('agent-policy-form');
     const select = within(form).getByTestId('agent-policy-default-model') as HTMLSelectElement;
     expect(select.value).toBe('');
     expect(select.selectedOptions[0]?.textContent).toContain('不设置');
     fireEvent.click(within(form).getByLabelText(/低影响动作可以自动批准/));
-    fireEvent.click(within(form).getByRole('button', { name: /保存策略/ }));
+    fireEvent.click(within(form).getByRole('button', { name: '保存' }));
     await waitFor(() => expect(http.calls.some((c) => c.name === 'set_agent_policy')).toBe(true));
   });
 
@@ -309,7 +336,7 @@ describe('ModelsPage', () => {
       get_agent_policy: () =>
         agentPolicy({ allowedModels: ['anthropic/claude', 'openai/gpt', 'deepseek/chat'] }),
     });
-    renderPage(http);
+    renderPage(http, 'agent');
     const form = await screen.findByTestId('agent-policy-form');
     const select = within(form).getByTestId('agent-policy-default-model') as HTMLSelectElement;
     fireEvent.click(
@@ -318,7 +345,7 @@ describe('ModelsPage', () => {
       ),
     );
     expect(select.value).toBe('');
-    fireEvent.click(within(form).getByRole('button', { name: /保存策略/ }));
+    fireEvent.click(within(form).getByRole('button', { name: '保存' }));
     expect(await within(form).findByText(/必须从中选一个默认模型/)).toBeTruthy();
     expect(http.calls.some((c) => c.name === 'set_agent_policy')).toBe(false);
   });
@@ -348,7 +375,7 @@ describe('ModelsPage', () => {
       get_workspace: () => workspace('owner'),
       get_agent_policy: () => agentPolicy({}),
     });
-    renderPage(http);
+    renderPage(http, 'policies');
     const row = await screen.findByTestId('policy-row-pol-stale');
     expect(within(row).getByTestId('policy-auto-approve').textContent).toContain('待确认版本');
     expect(within(row).getByTestId('policy-edit-pol-stale').textContent).toContain('重新确认');
@@ -380,7 +407,7 @@ describe('ModelsPage', () => {
       get_workspace: () => workspace('owner'),
       get_agent_policy: () => agentPolicy({}),
     });
-    renderPage(http);
+    renderPage(http, 'policies');
     const row = await screen.findByTestId('policy-row-pol-gone');
     const chip = within(row).getByTestId('policy-auto-approve');
     expect(chip.textContent).toContain('已不再发布');
@@ -408,7 +435,7 @@ describe('ModelsPage', () => {
         return agentPolicy({ allowedModels: ['openai/gpt'], defaultModel: 'openai/gpt' });
       },
     });
-    renderPage(http);
+    renderPage(http, 'agent');
     const form = await screen.findByTestId('agent-policy-form');
     const select = within(form).getByLabelText(/默认模型/) as HTMLSelectElement;
     expect(select.value).toBe('anthropic/claude');
@@ -417,7 +444,7 @@ describe('ModelsPage', () => {
     fireEvent.click(within(checklist).getByLabelText('anthropic/claude'));
     expect(select.value).toBe('openai/gpt');
 
-    fireEvent.click(within(form).getByRole('button', { name: /保存策略/ }));
+    fireEvent.click(within(form).getByRole('button', { name: '保存' }));
     await waitFor(() => expect(http.calls.some((c) => c.name === 'set_agent_policy')).toBe(true));
   });
 
@@ -463,7 +490,7 @@ describe('ModelsPage', () => {
     }
 
     it('shows what was spent against the limit, and when it resets', async () => {
-      renderPage(page('operator', dailyCost(10, 3.2)));
+      renderPage(page('operator', dailyCost(10, 3.2)), 'quotas');
       const used = await screen.findByTestId('quota-used');
       expect(used.dataset.level).toBe('ok');
       expect(used.textContent).toContain('今天已用 $3.20（32%）');
@@ -473,17 +500,17 @@ describe('ModelsPage', () => {
     });
 
     it('turns to a warning from 80%, and says the day is stopped at the limit', async () => {
-      renderPage(page('operator', dailyCost(10, 8)));
+      renderPage(page('operator', dailyCost(10, 8)), 'quotas');
       expect((await screen.findByTestId('quota-used')).dataset.level).toBe('warn');
       cleanup();
-      renderPage(page('operator', dailyCost(10, 10.5)));
+      renderPage(page('operator', dailyCost(10, 10.5)), 'quotas');
       const used = await screen.findByTestId('quota-used');
       expect(used.dataset.level).toBe('danger');
       expect(used.textContent).toContain('今天已到上限：委派和模型调用都被拒');
     });
 
     it('an unlimited row shows the spend alone, and asks its owner to set a limit', async () => {
-      renderPage(page('owner', dailyCost(null, 3.2)));
+      renderPage(page('owner', dailyCost(null, 3.2)), 'quotas');
       const used = await screen.findByTestId('quota-used');
       expect(used.textContent).toContain('今天已用 $3.20');
       expect(used.dataset.level).toBeUndefined();
@@ -494,7 +521,7 @@ describe('ModelsPage', () => {
     });
 
     it('an operator, who cannot set it, is not asked to', async () => {
-      renderPage(page('operator', dailyCost(null, 3.2)));
+      renderPage(page('operator', dailyCost(null, 3.2)), 'quotas');
       await screen.findByTestId('quota-used');
       expect(screen.queryByTestId('quota-daily-cost-unlimited')).toBeNull();
     });
@@ -547,6 +574,7 @@ describe('ModelsPage', () => {
       );
       expect(tipOf(unpriced)).toBe('调用它算不出花费，工作区的日成本上限管不到它');
 
+      openTab('quotas');
       const notice = await screen.findByTestId('quota-daily-cost-unpriced');
       expect(notice.textContent).toBe(
         '有 2 个模型没有价格（local/a、local/b）：调用它们算不出花费，日成本上限管不到它们，用它们时起作用的只有 token 预算。模型的价格由平台管理员配置。',
@@ -565,6 +593,7 @@ describe('ModelsPage', () => {
             priced: false,
           })),
         ),
+        'quotas',
       );
       const notice = await screen.findByTestId('quota-daily-cost-unpriced');
       expect(notice.textContent).toContain('有 5 个模型没有价格（local/a、local/b、local/c 等）');
@@ -577,9 +606,11 @@ describe('ModelsPage', () => {
           // An entry without `priced` (not from this kernel) is unknown, not unpriced.
           { id: 'local/old', provider: 'local', model: 'old', vision: false },
         ]),
+        'quotas',
       );
       await screen.findByTestId('quota-used');
       expect(screen.queryByTestId('quota-daily-cost-unpriced')).toBeNull();
+      openTab('models');
       expect(screen.getByTestId('model-priced-local/old').textContent).toBe('—');
     });
   });
@@ -621,7 +652,7 @@ describe('ModelsPage', () => {
           ],
         }),
       });
-      renderPage(http);
+      renderPage(http, 'quotas');
       expect(await screen.findByTestId('usage-trend-chart')).toBeTruthy();
       expect(http.calls).toContainEqual({ name: 'get_llm_usage_daily', params: { days: 30 } });
     });
@@ -632,7 +663,7 @@ describe('ModelsPage', () => {
         list_quotas: () => ({ items: [] }),
         list_policies: () => ({ items: [] }),
       });
-      renderPage(http);
+      renderPage(http, 'quotas');
       await screen.findByTestId('quotas-empty');
       expect(screen.queryByTestId('usage-trend')).toBeNull();
       expect(http.calls.map((call) => call.name)).not.toContain('get_llm_usage_daily');

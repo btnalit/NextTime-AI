@@ -1,87 +1,140 @@
 import type { ReactNode } from 'react';
+import type { AgentPolicy } from '../../lib/agent-profile.js';
+import type { ModelRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
 import { RouteLink } from '../kit/route-link.js';
 
+/** A read this page made: `undefined` while it runs, `null` when it failed. */
+type Read<T> = T | null | undefined;
+
+export interface ModelScopeChainProps {
+  /** The platform's catalog (`list_models`). */
+  readonly models: Read<readonly ModelRow[]>;
+  /** The workspace's own range and default (`get_agent_policy`). */
+  readonly policy: Read<AgentPolicy>;
+  /** Whether the reader sets the workspace's range (`set_agent_policy`): that layer is then the
+   *  one marked as theirs, and otherwise their own choice is. `null` until the role is known. */
+  readonly setsWorkspace: boolean | null;
+}
+
 type ScopeKey = 'catalog' | 'workspace' | 'personal';
 
-interface ScopeStep {
-  readonly key: ScopeKey;
-  readonly zh: string;
-  readonly en: string;
-  readonly subZh: string;
-  readonly subEn: string;
-  /** Shown on this page (模型与配额): its 模型 card, its 工作区策略 card. */
-  readonly here: boolean;
+const UNREAD = { zh: '没读到，刷新页面再看', en: 'Could not be read; reload the page' };
+
+function catalogText(models: Read<readonly ModelRow[]>, t: Translate): string {
+  if (models === undefined) return t('正在读取…', 'Reading…');
+  if (models === null) return t(UNREAD.zh, UNREAD.en);
+  return t(
+    `${models.length} 个模型，由平台管理员接入，就是下面的清单`,
+    `${models.length} model(s) a platform admin connected — the list below`,
+  );
+}
+
+function workspaceText(
+  policy: Read<AgentPolicy>,
+  models: Read<readonly ModelRow[]>,
+  t: Translate,
+): string {
+  if (policy === undefined) return t('正在读取…', 'Reading…');
+  if (policy === null) return t(UNREAD.zh, UNREAD.en);
+  const fallback =
+    policy.defaultModel === null
+      ? t('没设默认模型', 'no default model set')
+      : t(`默认 ${policy.defaultModel}`, `default ${policy.defaultModel}`);
+  if (policy.allowedModels.length === 0) {
+    return t(
+      `不限制，平台的模型都能用 · ${fallback}`,
+      `Unrestricted, every platform model · ${fallback}`,
+    );
+  }
+  const gone = models
+    ? policy.allowedModels.filter((id) => !models.some((model) => model.id === id)).length
+    : 0;
+  const count = policy.allowedModels.length;
+  return gone > 0
+    ? t(
+        `允许 ${count} 个，其中 ${gone} 个平台已经没有 · ${fallback}`,
+        `${count} allowed, ${gone} of them no longer on the platform · ${fallback}`,
+      )
+    : t(`允许 ${count} 个 · ${fallback}`, `${count} allowed · ${fallback}`);
 }
 
 /**
- * The three layers a model is chosen in, widest first; each chooses only within the one before.
- * The refactor plan (§3.2) counted five places a model shows up, and they are not five layers:
- * - 平台 · 工作区 and this page's 工作区策略 card write the same list: a platform admin's
+ * components/models/ModelScopeChain: 模型与配额's answer to "which models can this person use, and
+ * who decides?" (refactor plan §4.5; redrawn in batch 9b after design 7cf6e227 §02). Three layers,
+ * widest first, each choosing only within the one before, with what each allows now. The design
+ * draws five; they are not five layers:
+ * - 平台 · 工作区 and this page's 智能体策略 write the same list: a platform admin's
  *   `set_allowed_models` and the owner's `set_agent_policy` both write the workspace's
  *   `agent_policies.allowed_models`, each checked only against the catalog, and the later write
  *   wins. Drawn as two layers, the chain told a platform admin they set a ceiling the owner then
  *   narrows, which the kernel does not do — so it is one layer with two ways in.
  * - The chat header's switch writes the same personal choice 我的智能体 does
  *   (`set_agent_profile{model}`, `chat/ModelSwitcher`): the last layer's second way in.
+ *
+ * Every link is a `RouteLink` with `whenRefused="hide"` (D9): the platform pages show for a
+ * platform admin alone.
  */
-const STEPS: readonly ScopeStep[] = [
-  {
-    key: 'catalog',
-    zh: '平台目录',
-    en: 'Platform catalog',
-    subZh: '平台接入的全部模型，就是下方「模型」。',
-    subEn: 'Every model the platform connects — the Models list below.',
-    here: true,
-  },
-  {
-    key: 'workspace',
-    zh: '本工作区可选',
-    en: 'Allowed in this workspace',
-    subZh: '一份名单，平台管理员和所有者都能改，后改的为准；所有者在下方定默认模型。',
-    subEn:
-      'One list a platform admin or the owner can change — the later change stands; the owner sets the default below.',
-    here: true,
-  },
-  {
-    key: 'personal',
-    zh: '个人选择',
-    en: 'Personal choice',
-    subZh: '每人在范围内选自己的，下一轮起生效。',
-    subEn: 'Each person picks within it; it applies from their next turn.',
-    here: false,
-  },
-];
-
-/** Where each layer is set. Every link is a `RouteLink` with `whenRefused="hide"` (D9): a reader
- *  who cannot open the page is not offered it — the two platform pages are a platform admin's. */
-function stepLinks(key: ScopeKey, t: Translate): ReactNode {
-  switch (key) {
-    case 'catalog':
-      return (
+export function ModelScopeChain({ models, policy, setsWorkspace }: ModelScopeChainProps) {
+  const t = useT();
+  const mine: ScopeKey | null =
+    setsWorkspace === null ? null : setsWorkspace ? 'workspace' : 'personal';
+  const steps: readonly {
+    readonly key: ScopeKey;
+    readonly label: string;
+    readonly now: string;
+    readonly links: ReactNode;
+  }[] = [
+    {
+      key: 'catalog',
+      label: t('平台供给', 'Platform supply'),
+      now: catalogText(models, t),
+      links: (
         <RouteLink
           href={hrefs.platformModels()}
           whenRefused="hide"
           className="link-inline"
           testId="model-scope-link-providers"
         >
-          {t('模型与供应商', 'Models & providers')}
+          {t('平台 · 模型与供应商', 'Platform · Models & providers')}
         </RouteLink>
-      );
-    case 'workspace':
-      return (
-        <RouteLink
-          href={hrefs.platformWorkspaces()}
-          whenRefused="hide"
-          className="link-inline"
-          testId="model-scope-link-workspaces"
-        >
-          {t('平台 · 工作区', 'Platform · Workspaces')}
-        </RouteLink>
-      );
-    case 'personal':
-      return (
+      ),
+    },
+    {
+      key: 'workspace',
+      label: t('本工作区允许', 'Allowed in this workspace'),
+      now: workspaceText(policy, models, t),
+      links: (
+        <>
+          {setsWorkspace === true ? (
+            <a
+              href={hrefs.modelsTab('agent')}
+              className="link-inline"
+              data-testid="model-scope-link-policy"
+            >
+              {t('你在「智能体策略」里改', 'You set it under Agent policy')}
+            </a>
+          ) : null}
+          <RouteLink
+            href={hrefs.platformWorkspaces()}
+            whenRefused="hide"
+            className="link-inline"
+            testId="model-scope-link-workspaces"
+          >
+            {t('平台 · 工作区', 'Platform · Workspaces')}
+          </RouteLink>
+        </>
+      ),
+    },
+    {
+      key: 'personal',
+      label: t('个人选择', 'Personal choice'),
+      now: t(
+        '每人在上面的范围里选自己的，下一轮对话起生效',
+        'Each person picks within the range above, from their next turn',
+      ),
+      links: (
         <>
           <RouteLink
             href={hrefs.agent()}
@@ -89,7 +142,7 @@ function stepLinks(key: ScopeKey, t: Translate): ReactNode {
             className="link-inline"
             testId="model-scope-link-agent"
           >
-            {t('我的智能体', 'My Agent')}
+            {t('设置 · 我的智能体', 'Settings · My Agent')}
           </RouteLink>
           <RouteLink
             href={hrefs.chats()}
@@ -100,59 +153,37 @@ function stepLinks(key: ScopeKey, t: Translate): ReactNode {
             {t('对话页头', 'A chat’s header')}
           </RouteLink>
         </>
-      );
-  }
-}
-
-/**
- * components/models/ModelScopeChain: 模型与配额's answer to "which models can this person use,
- * and who decides?" (console redesign batch 5, refactor plan §4.5: 页头加一行范围说明，链到平台
- * 供给和个人选择). Models are named in five places across the console and chosen in three layers;
- * no page drew that chain before. Each layer links to where it is set — a link only for a reader
- * who can open it, so a member sees the chain and the two places they choose, and a platform admin
- * also sees the two platform pages.
- */
-export function ModelScopeChain() {
-  const t = useT();
+      ),
+    },
+  ];
   return (
     <section className="model-scope" aria-labelledby="model-scope-title" data-testid="model-scope">
-      <div className="model-scope-head">
-        <h2 id="model-scope-title" className="model-scope-title">
-          {t('模型从哪里来', 'Where models come from')}
-        </h2>
-        <p className="model-scope-lead">
-          {t(
-            '后一层只能在前一层允许的范围里选。',
-            'Each layer can only choose within the one before it.',
-          )}
-        </p>
-      </div>
+      <h2 id="model-scope-title" className="visually-hidden">
+        {t('模型从哪里来', 'Where models come from')}
+      </h2>
       <ol className="model-scope-steps">
-        {STEPS.map((step, index) => {
-          return (
-            <li
-              key={step.key}
-              className="model-scope-step"
-              data-here={step.here ? 'true' : undefined}
-              data-testid={`model-scope-${step.key}`}
-            >
-              <span className="model-scope-index" aria-hidden="true">
-                {index + 1}
-              </span>
-              <span className="model-scope-text">
-                <span className="model-scope-label">
-                  {t(step.zh, step.en)}
-                  {step.here ? (
-                    <span className="model-scope-here">{t('本页', 'This page')}</span>
-                  ) : null}
-                </span>
-                <span className="model-scope-sub">{t(step.subZh, step.subEn)}</span>
-                <span className="model-scope-links">{stepLinks(step.key, t)}</span>
-              </span>
-            </li>
-          );
-        })}
+        {steps.map((step, index) => (
+          <li
+            key={step.key}
+            className="model-scope-step"
+            data-mine={mine === step.key ? 'true' : undefined}
+            data-testid={`model-scope-${step.key}`}
+          >
+            <span className="model-scope-index" aria-hidden="true">
+              {index + 1}
+            </span>
+            <span className="model-scope-label">{step.label}</span>
+            <span className="model-scope-now">{step.now}</span>
+            <span className="model-scope-links">{step.links}</span>
+          </li>
+        ))}
       </ol>
+      <p className="model-scope-foot">
+        {t(
+          '后一层只能在前一层允许的范围里选。选的模型后来不在范围里了，下一轮对话回到工作区的默认模型。',
+          'Each layer chooses only within the one before it. When a chosen model falls out of range, the next turn goes back to the workspace’s default model.',
+        )}
+      </p>
     </section>
   );
 }
