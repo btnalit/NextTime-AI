@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { EmptyState as KitEmptyState } from '../kit/empty-state.js';
 import { Icon, type IconName } from './Icon.js';
 
 export interface EmptyStateProps {
@@ -11,14 +12,8 @@ export interface EmptyStateProps {
   readonly testId?: string;
 }
 
-/** components/ui/EmptyState: the `ready` state with zero items — icon, one line, one action. */
-export function EmptyState({ icon = 'inbox', title, body, action, testId }: EmptyStateProps) {
-  return (
-    <div className="empty-state" data-testid={testId} data-state="empty">
-      <Icon name={icon} size="l" />
-      <p className="empty-state-title">{title}</p>
-      {body !== undefined ? <p className="empty-state-body">{body}</p> : null}
-      {action !== undefined ? <div className="empty-state-action">{action}</div> : null}
-    </div>
-  );
+/** components/ui/EmptyState: the `ready` state with zero items. Drawn by `kit/empty-state`, so an
+ *  empty page looks the same whichever of the two it imports; this one names its icon. */
+export function EmptyState({ icon = 'inbox', ...rest }: EmptyStateProps) {
+  return <KitEmptyState icon={<Icon name={icon} size="l" />} {...rest} />;
 }

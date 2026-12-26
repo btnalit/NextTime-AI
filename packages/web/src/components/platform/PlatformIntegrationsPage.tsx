@@ -24,6 +24,7 @@ import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { FilterBar, FilterSelect } from '../kit/filter-bar.js';
 import { PageHeader } from '../kit/page-header.js';
 import { RedactedNote } from '../kit/redacted-note.js';
+import { Tabs } from '../kit/tabs.js';
 import { Button } from '../ui/Button.js';
 import { Drawer } from '../ui/Drawer.js';
 import { EmptyState } from '../ui/EmptyState.js';
@@ -32,7 +33,6 @@ import { Field, Input, Select, describedBy } from '../ui/Field.js';
 import { Notice } from '../ui/Notice.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 import { StatusChip } from '../ui/StatusChip.js';
-import { Tabs } from '../ui/Tabs.js';
 import { awaitingWorkspaceCount, awaitingWorkspacesBadge } from './AwaitingWorkspaces.js';
 import { CreateGateInstanceForm } from './CreateGateInstanceForm.js';
 import { changesBlocked, changesBlockedBadge } from './GateChangeScope.js';
@@ -188,6 +188,7 @@ export function PlatformIntegrationsPage({
       </Drawer>
 
       <Tabs<Tab>
+        variant="page"
         ariaLabel="Integrations tabs"
         value={tab}
         onChange={changeTab}

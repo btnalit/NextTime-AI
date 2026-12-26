@@ -613,6 +613,62 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     );
   });
 
+  it('legacy 1216: a run paused because a step’s input holds a suspected credential says so on the step, and resuming says it pauses there again', async () => {
+    const base = goalDetail();
+    const bindings = [{ to: 'items', from: 'fetch', path: 'items' }];
+    const detail = goalDetail({
+      status: 'paused',
+      pauseReason: 'needs_decision',
+      pausedBy: null,
+      steps: [
+        stepRun({ status: 'succeeded', attemptCount: 1, attempts: [] }),
+        stepRun({
+          id: 'sr-apply',
+          stepKey: 'apply',
+          status: 'ready',
+          attemptCount: 0,
+          attempts: [],
+        }),
+      ],
+      planRevision: {
+        ...base.planRevision,
+        plan: {
+          ...base.planRevision.plan,
+          steps: base.planRevision.plan.steps.map((step) =>
+            step.key === 'apply'
+              ? { ...(step as WorkerPlanStep), bindings, filesFrom: ['fetch'] }
+              : step,
+          ),
+        },
+        checkedStepKeys: ['apply'],
+        hints: [
+          {
+            code: 'step_binding_unavailable',
+            message: 'the kernel’s words',
+            stepKey: 'apply',
+            unavailableBindings: [{ reason: 'credential_redacted', ...bindings[0] }],
+          },
+        ] as GoalDetailWire['planRevision']['hints'],
+      },
+    });
+    renderPage(scriptedHttp(handlers(detail, workspace('p-alice', 'member'))));
+    expect((await screen.findByTestId('goal-step-hint')).textContent).toMatch(
+      /^步骤「apply」的输入取不到步骤「fetch」输出的「items」（里面有疑似密钥的内容，交回时已经遮住）/,
+    );
+    const admission = screen
+      .getAllByTestId('goal-step-admission')
+      .find((line) => line.dataset.verdict === 'refused');
+    expect(admission?.textContent).toContain('输入里有疑似密钥');
+
+    fireEvent.click(await screen.findByTestId('goal-op-resume'));
+    const impact = within(await screen.findByTestId('goal-op-resume-confirm')).getByTestId(
+      'confirm-impact',
+    ).textContent;
+    expect(impact).toContain('步骤「apply」要用的输入仍然取不到，目标会在这一步再次暂停');
+    // The same step's files are not what stops it.
+    expect(impact).not.toContain('要读的文件');
+  });
+
   it('a note refused for carrying a credential says how to rewrite it, and keeps the note', async () => {
     const http = scriptedHttp(
       handlers(

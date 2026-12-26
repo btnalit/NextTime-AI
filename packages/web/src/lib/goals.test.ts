@@ -5,6 +5,7 @@ import {
   type GoalPlan,
   type GoalRunStatus,
   type OutputSchema,
+  type PlanHint,
   type StepAttemptWire,
   type StepRunWire,
   type UnresolvedGoalActionWire,
@@ -19,6 +20,7 @@ import {
   type GoalMilestone,
   absenceOperationKey,
   actionFailureCodeText,
+  bindingPauseStep,
   checkErrorLabel,
   checkErrorReason,
   checkKindLabel,
@@ -520,12 +522,32 @@ describe('lib/goals', () => {
     expect(goalStateNote(paused('succeeded'), undefined, budget, en)?.text).toMatch(
       /^A person must decide: step “apply” reads the files left by step “fetch”, and the platform cannot hand them on now/,
     );
-    // A step that also takes values from earlier steps may have stopped on those: both named.
+    // A step that also takes values from earlier steps: with no hint about those it stopped on the
+    // files; with one (legacy 1216), on the value.
     const bound = paused('succeeded', {
       bindings: [{ to: 'hosts', from: 'fetch', path: 'hosts' }],
     });
-    expect(goalStateNote(bound, undefined, budget, zh)?.text).toBe(
-      '需要人决定：步骤「apply」开始不了：它从前面步骤取的值，或步骤「fetch」留下的文件，现在拿不到。修订计划：加一步重新生成，让「apply」改从那一步取值、读那一步的文件；或者结束目标。',
+    expect(goalStateNote(bound, undefined, budget, zh)?.text).toMatch(
+      /^需要人决定：步骤「apply」要读步骤「fetch」留下的文件，平台现在交不出去/,
+    );
+    const hinted = {
+      ...bound,
+      planRevision: {
+        ...bound.planRevision,
+        hints: [
+          {
+            code: 'step_binding_unavailable' as const,
+            message: 'm',
+            stepKey: 'apply',
+            unavailableBindings: [
+              { reason: 'nothing_selected' as const, to: 'hosts', from: 'fetch', path: 'hosts' },
+            ],
+          },
+        ],
+      },
+    };
+    expect(goalStateNote(hinted, undefined, budget, zh)?.text).toMatch(
+      /^需要人决定：步骤「apply」没有开始。它要取步骤「fetch」交回的结果，但要的内容取不到。/,
     );
     // A failed step is why the run paused, not the files: the general note stays.
     expect(goalStateNote(paused('failed'), undefined, budget, zh)?.text).toMatch(
@@ -535,6 +557,139 @@ describe('lib/goals', () => {
     expect(
       goalStateNote(paused('succeeded', { filesFrom: undefined }), undefined, budget, zh)?.text,
     ).toBe('需要人决定：现在没有失败的步骤要处理。可以继续、修订计划或结束目标。');
+  });
+
+  it('legacy 1216: a paused run says which step cannot take which value, why, and what to do — a credential apart from a value that is not there', () => {
+    const budget = goalBudgetRows(goalRun(), zh);
+    type Binding = NonNullable<PlanHint['unavailableBindings']>[number];
+    const binding = (reason: Binding['reason'], path = 'items', from = 'collect'): Binding => ({
+      reason,
+      to: 'items',
+      from,
+      path,
+    });
+    const hint = (...unavailableBindings: Binding[]): PlanHint => ({
+      code: 'step_binding_unavailable',
+      message: 'm',
+      stepKey: 'report',
+      unavailableBindings,
+    });
+    const paused = (given: PlanHint, overrides: Partial<StepRunWire> = {}) => {
+      const detail = goalDetail();
+      return {
+        ...detail,
+        status: 'paused' as const,
+        pauseReason: 'needs_decision' as const,
+        steps: [
+          stepRun({ id: 'sr-collect', stepKey: 'collect', status: 'succeeded', attemptCount: 1 }),
+          stepRun({
+            id: 'sr-report',
+            stepKey: 'report',
+            status: 'ready',
+            attemptCount: 0,
+            ...overrides,
+          }),
+        ],
+        planRevision: { ...detail.planRevision, hints: [given] },
+      };
+    };
+    const redacted = hint(binding('credential_redacted'));
+    expect(goalStateNote(paused(redacted), undefined, budget, zh)).toEqual({
+      tone: 'warn',
+      text: '需要人决定：步骤「report」没有开始。它要取步骤「collect」交回的结果，里面有疑似密钥的内容，平台不把这样的内容交给下一步。只按「继续」还会停在这里；可以怎么做，见下面「步骤」里的说明。',
+    });
+    expect(goalStateNote(paused(redacted), undefined, budget, en)?.text).toBe(
+      'A person must decide: step “report” did not start. It takes what step “collect” handed back, which holds a suspected credential, and the platform hands none on. Resuming alone pauses it here again; see the note under Steps for what you can do.',
+    );
+    expect(planHintText(redacted, zh, new Map(), 'revision')).toBe(
+      '步骤「report」的输入取不到步骤「collect」输出的「items」（里面有疑似密钥的内容，交回时已经遮住）：平台不把疑似密钥的内容交给下一步，这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让助手重新提一个，说明步骤「collect」交回的结果里不要带密钥；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
+    );
+    expect(planHintText(redacted, en, new Map(), 'revision')).toBe(
+      'Step “report” cannot take into its input “items” of step “collect”’s output (it holds a suspected credential, masked when that step reported it); the platform hands no suspected credential on — the step would not start, and the goal would pause there for a person. Resuming alone pauses it there again, and so does changing the step’s own input. End this goal and ask the assistant in a chat for a new one, with no credential in what step “collect” hands back; or remove the step under “Revise plan…” and add one that does not take this value.',
+    );
+    expect(stepHintChipLabel(redacted, zh)).toBe('输入里有疑似密钥');
+    expect(isStepAuthorityHint(redacted)).toBe(true);
+    expect(bindingPauseStep(paused(redacted))).toBe('report');
+    expect(stepHeldLabel(paused(redacted), 'report', zh)).toBe('没有开始（被拦下）');
+
+    // Nothing there to take: no word of a credential.
+    const missing = hint(binding('nothing_selected'));
+    expect(goalStateNote(paused(missing), undefined, budget, zh)?.text).toBe(
+      '需要人决定：步骤「report」没有开始。它要取步骤「collect」交回的结果，但要的内容取不到。只按「继续」还会停在这里；可以怎么做，见下面「步骤」里的说明。',
+    );
+    expect(planHintText(missing, zh, new Map(), 'revision')).toBe(
+      '步骤「report」的输入取不到步骤「collect」输出的「items」（输出里没有这一项）：这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让助手重新提一个；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
+    );
+    expect(stepHintChipLabel(missing, zh)).toBe('取不到输入');
+
+    // Several: three named, the rest counted; the sources to redo are those with a credential.
+    const many = planHintText(
+      hint(
+        binding('credential_field', 'db.password', 'scan'),
+        binding('credential_suspected', 'word'),
+        binding('source_skipped', 'zone', 'probe'),
+        binding('no_output', 'rest', 'probe'),
+      ),
+      zh,
+      new Map(),
+      'revision',
+    );
+    expect(many).toContain('「db.password」（取到的内容来自名字像密钥的字段）');
+    expect(many).toContain('「word」（取到的内容疑似密钥）');
+    expect(many).toContain('「zone」（那一步被跳过了，没有输出），另有 1 项：');
+    expect(many).toContain('说明步骤「scan」、「collect」交回的结果里不要带密钥');
+    expect(many).toContain('换一个不取这些内容的新步骤');
+
+    // UX on #1962: right after a revision the step it put in is still `pending`, and the page does
+    // not read the goal again when it turns `ready` — with its earlier steps done it is the one.
+    const revised = (source: StepRunWire['status']) => {
+      const detail = paused(redacted, { status: 'pending' });
+      const plan = {
+        steps: [
+          { key: 'collect', worker: { definitionId: 'w', version: 1 }, input: {} },
+          { key: 'report', worker: { definitionId: 'w', version: 1 }, dependsOn: ['collect'] },
+        ],
+      };
+      return {
+        ...detail,
+        steps: detail.steps.map((step) =>
+          step.stepKey === 'collect' ? { ...step, status: source } : step,
+        ),
+        planRevision: { ...detail.planRevision, revision: 2, plan },
+      };
+    };
+    expect(goalStateNote(revised('succeeded'), undefined, budget, zh)?.text).toContain(
+      '步骤「report」没有开始。它要取步骤「collect」交回的结果',
+    );
+    expect(bindingPauseStep(revised('succeeded'))).toBe('report');
+    expect(bindingPauseStep(revised('skipped'))).toBe('report');
+    expect(stepHeldLabel(revised('succeeded'), 'report', zh)).toBe('没有开始（被拦下）');
+
+    // The step the revision replaced had failed: nothing is left to decide about that one.
+    const replaced = revised('succeeded');
+    const replacing = {
+      ...replaced,
+      steps: [
+        ...replaced.steps,
+        stepRun({ id: 'sr-old', stepKey: 'report', status: 'failed', supersededInRevision: 2 }),
+      ],
+    };
+    expect(bindingPauseStep(replacing)).toBe('report');
+    expect(goalStateNote(replacing, undefined, budget, zh)?.text).toContain(
+      '步骤「report」没有开始',
+    );
+
+    // A step not up yet, or a run paused for a failed step, is not what this pause is about.
+    expect(bindingPauseStep(revised('running'))).toBeNull();
+    expect(stepHeldLabel(revised('running'), 'report', zh)).toBeNull();
+    const failed = paused(redacted);
+    expect(
+      bindingPauseStep({
+        ...failed,
+        steps: [...failed.steps, stepRun({ id: 'sr-x', stepKey: 'x', status: 'failed' })],
+      }),
+    ).toBeNull();
+    expect(bindingPauseStep({ ...paused(redacted), status: 'running' })).toBeNull();
   });
 
   it('legacy 515 (UX acceptance of #1486): a step the evaluation seal kept from starting says so, not the general note', () => {

@@ -56,6 +56,8 @@ export {
   documentPathProblems,
   evaluatePredicate,
   lintPredicate,
+  pathVisits,
+  pathWeighsValues,
   predicateLiterals,
   selectPath,
 } from './predicate.js';

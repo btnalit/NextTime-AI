@@ -160,6 +160,22 @@ test.describe('S8 W1-B content gates: axe + copy guard', () => {
           .toBeLessThanOrEqual(1);
       });
 
+      // Batch 8b (docs/console/design-gap-2026-12-23.md 9.5): a list with nothing in it is an empty
+      // state on the page, not one at the top of a white card down to the bottom of the window.
+      await test.step('an empty list is not drawn in a card', async () => {
+        const boxed = await page
+          .locator(
+            '.md-layout:not(:has(.md-detail-pane)) .md-pane:has([data-state="empty"]):visible',
+          )
+          .evaluateAll((panes) =>
+            panes
+              .filter((pane) => pane.querySelector('li') === null)
+              .filter((pane) => getComputedStyle(pane).borderTopWidth !== '0px')
+              .map((pane) => (pane.textContent ?? '').trim().slice(0, 40)),
+          );
+        expect.soft(boxed, `on ${surface.id}: ${boxed.join(' | ')}`).toEqual([]);
+      });
+
       // Design system v4 (docs/console/design-gap-2026-12-23.md 9.6, 7a): flat colour only — no page
       // wash, a plain primary button, a neutral fill on the active navigation item.
       await test.step('flat colour: page, primary button, active navigation item', async () => {
