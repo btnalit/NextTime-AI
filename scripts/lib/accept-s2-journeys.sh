@@ -293,6 +293,12 @@ journey_plan_json() {
     "$jp_worker" "$1" "$jp_collected" "$jp_worker" "$2" "$jp_note" "$jp_note" "$jp_note"
 }
 
+# journey_report_bound <goalRunId>: `true` when the report step's Task was given the collect step's
+# output, whole.
+journey_report_bound() {
+  psql_ws "select (t.input->'collected' = c.result->'output')::text from tasks t join step_runs s on s.workspace_id=t.workspace_id and s.id=t.step_run_id and s.step_key='report' join step_runs sc on sc.workspace_id=t.workspace_id and sc.goal_run_id=s.goal_run_id and sc.step_key='collect' join tasks c on c.workspace_id=t.workspace_id and c.step_run_id=sc.id and c.status='completed' where t.workspace_id='$WORKSPACE_ID' and s.goal_run_id='$1'"
+}
+
 # journey_patrol_fake: the whole patrol, from proposal to the requester's word. fake-llm's scripted
 # Worker reads the real docker gate, so what the check compares really came through it.
 #   - bound: the second step's Task was given the first one's output, whole;
@@ -306,7 +312,7 @@ journey_patrol_fake() {
   jpf_goal=$GOAL_RUN_ID
   journey_watch "$jpf_goal" collect 360 || goal_fail "journey-patrol-steps" "$jpf_goal" "goal $jpf_goal did not get through its steps and its review within 360s (last '$JOURNEY_STATE')"
   [ "$JOURNEY_STATE" = "verifying|collect:succeeded,report:succeeded" ] || goal_fail "journey-patrol-steps" "$jpf_goal" "goal $jpf_goal reads '$JOURNEY_STATE', expected verifying with both steps succeeded, waiting for alice"
-  bound=$(psql_ws "select (t.input->'collected' = c.result->'output')::text from tasks t join step_runs s on s.workspace_id=t.workspace_id and s.id=t.step_run_id and s.step_key='report' join step_runs sc on sc.workspace_id=t.workspace_id and sc.goal_run_id=s.goal_run_id and sc.step_key='collect' join tasks c on c.workspace_id=t.workspace_id and c.step_run_id=sc.id and c.status='completed' where t.workspace_id='$WORKSPACE_ID' and s.goal_run_id='$jpf_goal'")
+  bound=$(journey_report_bound "$jpf_goal")
   [ "$bound" = "true" ] || goal_fail "journey-patrol-steps" "$jpf_goal" "the report step's input does not hold the collect step's whole output (compared: '$bound')"
   pass "journey-patrol-steps" "goal $jpf_goal: collect read the docker gate, report was given its whole output"
   review=$(journey_review "$jpf_goal")
@@ -345,23 +351,28 @@ journey_patrol_fake() {
 }
 
 # journey_credential_fake: the collect step reports the api container's log line as it is, fake
-# credential and all. Two things must hold: the platform stores the line with the value taken out —
-# no row of the kernel database has it — and it stops there, since what is left of a credential is
-# no input either: the report step does not start and the goal pauses for alice, the reason audited.
+# credential and all. The platform stores the line with the value taken out — no row of the kernel
+# database has it — and the report step starts with what is left (legacy 1215): its input is the
+# stored output, whole, and the audit of its start names where a value was redacted. A value that is
+# nothing but a credential still stops the goal; the kernel's own tests hold that half
+# (packages/kernel/src/application/gateway/goal-output-contract.integration.test.ts).
 journey_credential_fake() {
   n=$(real_token)
   goal_propose_confirm journey-credential "{\"statement\":\"accept_s2 journey $n: a log review whose first step reports a log line unmasked.\",\"plan\":$(journey_plan_json "ACCEPT_S2_SCENARIO=journey_collect LOG_OF=$JOURNEY_PROJECT-api-1" "ACCEPT_S2_SCENARIO=journey_report"),\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-journey-credential-$n\"}"
   jcf_goal=$GOAL_RUN_ID
-  goal_wait "$jcf_goal" 240 "$GOAL_END_EXPR" 'verifying,*' 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' || goal_fail "journey-credential-stopped" "$jcf_goal" "goal $jcf_goal did not settle within 240s (last '$GOAL_WAIT_VALUE')"
-  [ "$GOAL_WAIT_VALUE" = "paused,,,needs_decision" ] || goal_fail "journey-credential-stopped" "$jcf_goal" "goal $jcf_goal reads '$GOAL_WAIT_VALUE', expected paused needs_decision: a credential in a step's output must not reach the next step"
-  tasks=$(psql_ws "select coalesce(string_agg(s.step_key || ':' || t.status, ',' order by t.created_at), 'none') from tasks t join step_runs s on s.workspace_id=t.workspace_id and s.id=t.step_run_id where t.workspace_id='$WORKSPACE_ID' and s.goal_run_id='$jcf_goal'")
-  [ "$tasks" = "collect:completed" ] || goal_fail "journey-credential-stopped" "$jcf_goal" "the goal's Tasks read '$tasks', expected collect's alone: the report step must not start"
-  why=$(psql_ws "select payload->>'detail' from audit_records where workspace_id='$WORKSPACE_ID' and resource_id='$jcf_goal' and action='goal_run.pause' order by created_at desc limit 1")
-  case "$why" in
-    *"does not carry credentials"*) : ;;
-    *) goal_fail "journey-credential-stopped" "$jcf_goal" "the audited reason of the pause reads '$why', expected that a step's input does not carry credentials" ;;
+  goal_wait "$jcf_goal" 240 "$GOAL_END_EXPR" 'verifying,*' 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' || goal_fail "journey-credential-bound" "$jcf_goal" "goal $jcf_goal did not settle within 240s (last '$GOAL_WAIT_VALUE')"
+  case "$GOAL_WAIT_VALUE" in
+    verifying,*) : ;;
+    *) goal_fail "journey-credential-bound" "$jcf_goal" "goal $jcf_goal reads '$GOAL_WAIT_VALUE', expected verifying: a log line whose credential was redacted does not stop the next step" ;;
   esac
-  pass "journey-credential-stopped" "a step that reported a log line with its credential went no further: goal $jcf_goal paused needs_decision, the report step never started"
+  bound=$(journey_report_bound "$jcf_goal")
+  [ "$bound" = "true" ] || goal_fail "journey-credential-bound" "$jcf_goal" "the report step's input does not hold the collect step's whole output (compared: '$bound')"
+  where=$(psql_ws "select concat_ws(' ', a.payload->'redactedInput'->>'redactedValues', a.payload->'redactedInput'->'redactedPaths'->>0) from audit_records a join step_runs s on s.workspace_id=a.workspace_id and s.id=a.resource_id and s.step_key='report' where a.workspace_id='$WORKSPACE_ID' and s.goal_run_id='$jcf_goal' and a.action='step_run.start' order by a.created_at desc limit 1")
+  case "$where" in
+    "1 collected.anomalies["*"].log") : ;;
+    *) goal_fail "journey-credential-bound" "$jcf_goal" "the audit of the report step's start says '$where' of its redacted input, expected one value, in the log of an anomaly" ;;
+  esac
+  pass "journey-credential-bound" "a step reported a log line with its credential, and goal $jcf_goal went on: report was given the stored output, the audit of its start names the one redacted value's place"
   # The line itself is there, so the search below looks for a value that was really reported.
   line=$(psql_ws "select count(*) from tasks where workspace_id='$WORKSPACE_ID' and goal_run_id='$jcf_goal' and result->'output'->>'anomalies' like '%request sent with Authorization:%'")
   [ "$line" = "1" ] || goal_fail "journey-credential-redacted" "$jcf_goal" "the collect step's output does not hold the api container's log line (rows: '$line')"

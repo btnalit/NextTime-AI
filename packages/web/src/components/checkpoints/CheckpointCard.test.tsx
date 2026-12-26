@@ -298,6 +298,26 @@ describe('CheckpointCard (GO19a-2)', () => {
     await act(async () => undefined);
   });
 
+  it.each([
+    ['someone else gave the same answer', 'approved', { id: 'p-bo', displayName: 'Bo' }],
+    ['the reader gave the other one elsewhere', 'rejected', { id: 'p-ada', displayName: 'Ada' }],
+  ] as const)(
+    '%s: the answer in the open dialog is not said to be recorded',
+    async (_who, status, decidedBy) => {
+      const { card, http } = kernel(stepApprovalCard());
+      const { onDecided, onStale, update } = show(http, { refreshKey: 0 });
+      fireEvent.click(await screen.findByTestId('checkpoint-approve'));
+      await screen.findByTestId('checkpoint-approve-confirm');
+      card.now = settled({ status, decidedBy });
+      update({ refreshKey: 1 });
+      await waitFor(() =>
+        expect(screen.getByTestId('checkpoint-note').textContent).toContain('你的回答没有保存'),
+      );
+      expect(onStale).toHaveBeenCalledTimes(1);
+      expect(onDecided).not.toHaveBeenCalled();
+    },
+  );
+
   it('someone else answering first, while the reader writes, says their answer was not taken', async () => {
     const { card, http, decisions } = kernel(stepApprovalCard());
     const { onStale, update } = show(http, { refreshKey: 0 });

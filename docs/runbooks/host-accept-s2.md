@@ -83,15 +83,18 @@ sh scripts/accept_s2.sh --keep
 跑完后切回来。用法、每个场景判定什么、怎么读 `RUN`/`REAL` 输出，见专门的
 `docs/runbooks/host-accept-real-model.md`。
 
-fake 路径在第 9 步之后还跑目标场景 S1、S2、S4–S16 和 RS3（S11 GO7a，`scripts/lib/accept-s2-goals.sh`；S13 是 GO9a/GO9b
+fake 路径在第 9 步之后还跑目标场景 S1、S2、S4–S17 和 RS3（S11 GO7a，`scripts/lib/accept-s2-goals.sh`；S13 是 GO9a/GO9b
 的目标规划器，遗留 549；S14 是 GO14 的步骤间文件交接；S15 是 GO18 的独立评审：一个质量类目标由评审判定，再从 `get_goal`
 读回逐条得分、加权得分对通过线和结论，另有一个评审没过线、目标暂停等请求人决定的变体；S16 是 A3 的
-交付物声明：指到没声明的字段会被拒，目标达成后 `get_goal` 能按声明读到那一步写的文字；RS3 是事后反证：
+交付物声明：指到没声明的字段会被拒，目标达成后 `get_goal` 能按声明读到那一步写的文字；S17 是 GO19a 的
+检查点：目标停下来等人，请求人自己答不了（403），所有者不同意并写原因、目标暂停，请求人重试这一步再问一次，所有者同意后下一步才建 Task；
+再开一个问请求人自己的目标，取消它、问题随之撤回，步骤名是 `s17-asked`、`s17-disagreed`、`s17-asked-again`、`s17-agreed`、`s17-waiting`
+（预演设 `ACCEPT_LEAVE_CHECKPOINT=1`，最后那个目标不取消，留着等，给升级和回滚演练看；主机上不设）；RS3 是事后反证：
 从自己的流程做一个达成的目标，请求人标为没达成、撤回、再标，每次都核对原结论没变、先例极性、流程的达成数和 `find_procedures` 的提示，
 没达成的目标拒绝标（409），审计恰好一条，步骤名是 `rs3-achieved`、`rs3-only-achieved`、`rs3-refuted`、`rs3-audited`、`rs3-withdrawn`、
 `rs3-refuted-again`），比以前多 20 到 25 分钟：
 S6 的验收检查和 S4 反向的核对检查故意不成立，平台按各自的重试上限（默认 5 次、约 7.5 分钟）重试完才暂停，
-S1、S11、S13、S14、S15、S16、S5、S4、S7、S9、S10、S12、S8 在这段时间里依次跑完，S6 和 S4 反向收尾后跑 RS3；S2 最后单独跑。
+S1、S11、S13、S14、S15、S16、S17、S5、S4、S7、S9、S10、S12、S8 在这段时间里依次跑完，S6 和 S4 反向收尾后跑 RS3；S2 最后单独跑。
 
 **S12 和 S2 会中断服务，默认不跑，只在环境变量 `ACCEPT_DISRUPTIVE=1` 时跑。** S2 `SIGKILL` 内核两次、重启
 `worker-supervisor` 一次（都是本项目自己的服务，脚本随即拉起并等健康检查通过，每次中断约 20 秒：这期间控制台和
@@ -569,7 +572,7 @@ PASS journey-patrol-check output and report agree with docker ps: every planted 
 PASS journey-patrol-confirmed alice confirmed, and goal <uuid> ended completed,achieved,requester,
 PASS journey-omission-caught a report that leaves orderdesk-web-1 out fails the check, whatever its review says (52/52:passed)
 PASS journey-recheck held to the gate's stored answers, without Docker: the whole report match, the one that leaves orderdesk-web-1 out mismatch
-PASS journey-credential-stopped a step that reported a log line with its credential went no further: goal <uuid> paused needs_decision, the report step never started
+PASS journey-credential-bound a step reported a log line with its credential, and goal <uuid> went on: report was given the stored output, the audit of its start names the one redacted value's place
 PASS journey-credential-redacted the line is stored without its credential: no row of <n> tables has the value
 PASS cleanup reclaimed alice/bob entry containers, removed the accept-s2 fixture containers; workspace retained: <uuid>
 

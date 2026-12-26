@@ -1,14 +1,14 @@
 # scripts/lib/accept-s2-goals.sh — S11 GO7a: goal scenarios S1, S2 and S4 to S12 of
 # docs/goal-orchestration-and-admin-agent-plan-2026-10-16.md §7.2, S13 — the goal planner of
 # GO9a/GO9b (legacy 549) — S14 — files between a goal's steps (GO14) — S15 — a quality goal
-# judged by an independent review (GO18) — S16 — the deliverable a plan declares (A3) — and RS3 —
-# an achieved goal its requester refutes afterwards — run by scripts/accept_s2.sh in its
+# judged by an independent review (GO18) — S16 — the deliverable a plan declares (A3) — S17 — a plan
+# that stops for a person (GO19a) — and RS3 — an achieved goal its requester refutes afterwards — run by scripts/accept_s2.sh in its
 # fake-provider path after step 9 (which covers proposing from chat, confirming, the platform's
 # acceptance and S3's idempotent propose/confirm). Sourced by accept_s2.sh right after
 # accept-common.sh; POSIX sh, same conventions (pass/fail, cap, parse_kv, no temp file, no jq).
 #
 # Everything here runs on what accept_s2.sh already set up: alice (owner) and bob (member, holding
-# no gate until S9 grants some) with their API keys, the ops-runner Worker (fake model), the http
+# no gate but while S17 and S9 grant him some) with their API keys, the ops-runner Worker (fake model), the http
 # gate in front of the accept-s2 OpenAPI fixture. The fixture's test ledger (`ledger.get` observe /
 # `ledger.add` execute with `await_decision`, see deploy/accept-s2/openapi-fixture/server.mjs)
 # counts at the gate's side how often a write really ran, so the scenarios read the effect itself
@@ -35,16 +35,17 @@
 # and last error, every action with the reason its failure was audited with) in the FAIL line.
 # Every goal proposed here is recorded in GOALS_STARTED, and cleanup_step ends whichever is still
 # live (proposed: rejected; running, paused or verifying: cancelled — alice is the owner, so bob's
-# too) before the gates go, the same way it ends step 9's, and revokes any gate S9 granted bob and
-# did not get to revoke itself. Before any of that — with --keep too — it starts again a service S2
+# too) before the gates go, the same way it ends step 9's, and revokes any gate S17 or S9 granted bob
+# and did not get to revoke itself. One goal is left on purpose, and only with
+# ACCEPT_LEAVE_CHECKPOINT=1: S17's, waiting for a person. Before any of that — with --keep too — it starts again a service S2
 # left down, ends every row lock still held and releases every held turn (goal_cleanup_live_work).
 #
 # Order (`goal_scenarios_step`): S6's goal and the reverse half of S4 start first and wait in the
 # background on checks that fail on purpose — the platform retries an unmet acceptance check
 # (GOAL_ACCEPTANCE_CHECK_MAX_ATTEMPTS / _MAX_DURATION_MS) and an unmet reconcile check
 # (GOAL_RECONCILE_CHECK_MAX_ATTEMPTS / _MAX_DURATION_MS) with backoff, by default 5 attempts within
-# about 7.5 minutes, before it pauses the run — while S1, S11, S13, S14, S15, S16, S5, S4, S7, S9,
-# S10, S12 and S8 run one after the other (S12 only with ACCEPT_DISRUPTIVE=1); S6 and the reverse
+# about 7.5 minutes, before it pauses the run — while S1, S11, S13, S14, S15, S16, S17, S5, S4, S7,
+# S9, S10, S12 and S8 run one after the other (S12 only with ACCEPT_DISRUPTIVE=1); S6 and the reverse
 # S4 are finished next, then RS3 (it needs the goal S6 ended as not achieved), and S2 (also only
 # with ACCEPT_DISRUPTIVE=1) runs last, alone: the kernel's restarts would drop a background goal's
 # checks and every connection to the kernel. No
@@ -1722,6 +1723,124 @@ goal_s16_deliverable() {
   pass "s16-deliverable" "goal $S16_GOAL_ID completed: its plan names step report's field report as the deliverable, and get_goal gives the text there"
 }
 
+# --- S17: a plan that stops for a person (GO19a) ------------------------------------------------
+#
+# docs/procedure-steps-in-goals-design-2026-12-22.md §7, §8. bob's goal is a Worker step, a
+# checkpoint, a Worker step; the checkpoint asks whoever may approve on the http gate, bob himself
+# not included. alice granted him the gates the Worker declares, as for S9, and takes them back:
+#   - asked: the first step done, the goal waits on the checkpoint and the step after it has no Task;
+#     the checkpoint is in alice's list to decide, and bob, who reads it, may not answer it (403);
+#   - disagreed: alice says no with a reason: the goal pauses at once, the checkpoint failed
+#     not_approved, still no Task of the step after it;
+#   - asked-again: bob resumes it with the checkpoint to retry: a second request, which says what
+#     came of the first;
+#   - agreed: alice says yes: the step after it starts only then, and once bob confirms the result
+#     the goal ends achieved;
+#   - waiting: a goal of alice's own stops at a checkpoint she answers herself. With
+#     ACCEPT_LEAVE_CHECKPOINT=1 it is left waiting, for the rehearsal to roll back and upgrade over
+#     (scripts/staging-rehearsal.sh sets it, on its throwaway runner). Without it she cancels the
+#     goal, and its request must be withdrawn: nothing is left behind on a host that stays.
+ACCEPT_LEAVE_CHECKPOINT="${ACCEPT_LEAVE_CHECKPOINT:-0}"
+
+# How the goal stands at its checkpoint `ready`: status, pause reason, the first step, the
+# checkpoint with its wait or failure, its request, how often it was asked, and the step after it
+# with its attempts.
+S17_AT_EXPR="(() => { const s = Object.fromEntries(d.result.steps.map((x) => [x.stepKey, x])); const c = s.ready; return [d.result.status, d.result.pauseReason || '', s.gather.status, c.status, c.waitingReason || c.failureCategory || '', (c.approval || {}).status || 'none', (c.approval || {}).attempt || 0, s.report.status, s.report.attempts.length].join(','); })()"
+
+# goal_s17_params <nonce> <approver JSON> <budget JSON>: propose_goal's params. The requester's own
+# word is the only acceptance check: bob may not observe through the http gate, which is connected
+# with alice's account alone (S9).
+goal_s17_params() {
+  gather=$(goal_step_json gather "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$1 STEP=gather")
+  ready="{\"key\":\"ready\",\"kind\":\"approval\",\"prompt\":\"accept_s2 S17 $1: is everything gathered?\",\"approver\":$2,\"timeoutSeconds\":86400,\"dependsOn\":[\"gather\"]}"
+  report=$(goal_step_json report "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$1 STEP=report" '"dependsOn":["ready"]')
+  printf '%s' "{\"statement\":\"accept_s2 S17 $1: two ops-runner steps with a checkpoint between them.\",\"plan\":{\"steps\":[$gather,$ready,$report],\"acceptance\":[{\"kind\":\"requester_confirm\",\"key\":\"seen\",\"prompt\":\"both steps reported\"}]},\"budget\":$3,\"idempotencyKey\":\"accept-s2-goal-s17-$1\"}"
+}
+
+# goal_s17_reaches <name> <goal id> <expected>: the goal comes to stand as <expected> at its
+# checkpoint; the request's id is left in S17_APPROVAL_ID.
+goal_s17_reaches() {
+  goal_wait "$2" 180 "$S17_AT_EXPR" "$3" 'completed,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "$1" "$2" "goal $2 reads '$GOAL_WAIT_VALUE' after 180s, expected '$3'"
+  [ "$GOAL_WAIT_VALUE" = "$3" ] || goal_fail "$1" "$2" "goal $2 reads '$GOAL_WAIT_VALUE', expected '$3'"
+  S17_APPROVAL_ID=$(goal_get "$2" "d.result.steps.find((x) => x.stepKey === 'ready').approval.id")
+}
+
+# goal_s17_decide <api key> <decision> [reason]: answers S17_APPROVAL_ID by the card as read; the
+# answer's blob is left in `out`.
+goal_s17_decide() {
+  card=$(parse_kv "$(cap "$1" get_step_approval "{\"stepApprovalId\":\"$S17_APPROVAL_ID\"}" "d.result.cardDigest")" EXTRACTED)
+  out=$(cap "$1" decide_step_approval "{\"stepApprovalId\":\"$S17_APPROVAL_ID\",\"decision\":\"$2\",\"cardDigest\":\"$card\"${3:+,\"reason\":\"$3\"}}" "[d.result.changed, d.result.stepApproval.status].join(',')")
+}
+
+goal_s17_checkpoint() {
+  n=$(real_token)
+  for s17_gate in "$GATEKEEPER_ID_SSH" "$GATEKEEPER_ID_HTTP" "$GATEKEEPER_ID_DOCKER"; do
+    out=$(cap "$ALICE_KEY" connect_gatekeeper "{\"gatekeeperId\":\"$s17_gate\",\"principalId\":\"$BOB_PRINCIPAL_ID\"}" "d.result.id")
+    [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "s17-asked" "connect_gatekeeper($s17_gate) for bob HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+    S9_GRANTS="$S9_GRANTS $(parse_kv "$out" EXTRACTED)"
+  done
+  goal_propose_confirm s17 "$(goal_s17_params "$n" "{\"kind\":\"gate\",\"gatekeeperId\":\"$GATEKEEPER_ID_HTTP\"}" "$GOAL_BUDGET")" "$BOB_KEY"
+  S17_GOAL_ID=$GOAL_RUN_ID
+  goal_s17_reaches "s17-asked" "$S17_GOAL_ID" "running,,succeeded,waiting,step_approval,pending,1,pending,0"
+  first=$S17_APPROVAL_ID
+  listed=$(parse_kv "$(cap "$ALICE_KEY" list_step_approvals '{}' "d.result.items.filter((x) => x.id === '$first' && x.mayDecide).length")" EXTRACTED)
+  [ "$listed" = 1 ] || goal_fail "s17-asked" "$S17_GOAL_ID" "alice's checkpoints to decide list $first '$listed' times, expected once, hers to decide"
+  goal_s17_decide "$BOB_KEY" approve
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "403" ] || goal_fail "s17-asked" "$S17_GOAL_ID" "bob answering the checkpoint of his own goal got HTTP $(parse_kv "$out" HTTP_STATUS), expected 403: $(parse_kv "$out" BODY)"
+  tasks=$(goal_tasks "$S17_GOAL_ID")
+  [ "$tasks" = 1 ] || goal_fail "s17-asked" "$S17_GOAL_ID" "the goal has $tasks Task(s) while it waits, expected the first step's alone"
+  pass "s17-asked" "bob's goal $S17_GOAL_ID stopped at its checkpoint after the first step, one Task; it is alice's to decide, and bob may not (403)"
+
+  goal_s17_decide "$ALICE_KEY" reject "accept_s2 S17 $n: one is missing"
+  [ "$(parse_kv "$out" HTTP_STATUS),$(parse_kv "$out" EXTRACTED)" = "200,true,rejected" ] || goal_fail "s17-disagreed" "$S17_GOAL_ID" "decide_step_approval (reject) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_s17_reaches "s17-disagreed" "$S17_GOAL_ID" "paused,needs_decision,succeeded,failed,not_approved,rejected,1,pending,0"
+  pass "s17-disagreed" "alice disagreed: goal $S17_GOAL_ID paused needs_decision, the checkpoint failed not_approved, the step after it never started"
+
+  out=$(cap "$BOB_KEY" resume_goal "{\"goalRunId\":\"$S17_GOAL_ID\",\"retrySteps\":[\"ready\"]}" "[d.result.status, d.result.retriedStepRunIds.length].join(',')")
+  [ "$(parse_kv "$out" HTTP_STATUS),$(parse_kv "$out" EXTRACTED)" = "200,running,1" ] || goal_fail "s17-asked-again" "$S17_GOAL_ID" "resume_goal retrying the checkpoint HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_s17_reaches "s17-asked-again" "$S17_GOAL_ID" "running,,succeeded,waiting,step_approval,pending,2,pending,0"
+  previous=$(parse_kv "$(cap "$ALICE_KEY" get_step_approval "{\"stepApprovalId\":\"$S17_APPROVAL_ID\"}" "[d.result.previous.status, d.result.previous.rejectReason].join(',')")" EXTRACTED)
+  [ "$S17_APPROVAL_ID" != "$first" ] && [ "$previous" = "rejected,accept_s2 S17 $n: one is missing" ] \
+    || goal_fail "s17-asked-again" "$S17_GOAL_ID" "asked again as $S17_APPROVAL_ID, which says '$previous' came of the first ($first), expected a new request with alice's reason"
+  pass "s17-asked-again" "bob resumed it with the checkpoint to retry: a second request, saying what alice answered the first"
+
+  goal_s17_decide "$ALICE_KEY" approve
+  [ "$(parse_kv "$out" HTTP_STATUS),$(parse_kv "$out" EXTRACTED)" = "200,true,approved" ] || goal_fail "s17-agreed" "$S17_GOAL_ID" "decide_step_approval (approve) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_wait "$S17_GOAL_ID" 180 "$S17_AT_EXPR" 'verifying,*' 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "s17-agreed" "$S17_GOAL_ID" "goal $S17_GOAL_ID reads '$GOAL_WAIT_VALUE' 180s after alice's answer, expected verifying"
+  [ "$GOAL_WAIT_VALUE" = "verifying,,succeeded,succeeded,,approved,2,succeeded,1" ] || goal_fail "s17-agreed" "$S17_GOAL_ID" "goal $S17_GOAL_ID reads '$GOAL_WAIT_VALUE', expected verifying,,succeeded,succeeded,,approved,2,succeeded,1"
+  out=$(cap "$BOB_KEY" confirm_goal_acceptance "{\"goalRunId\":\"$S17_GOAL_ID\"}" "")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || goal_fail "s17-agreed" "$S17_GOAL_ID" "confirm_goal_acceptance (bob) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_wait "$S17_GOAL_ID" 60 "$GOAL_END_EXPR" 'completed,*' || goal_fail "s17-agreed" "$S17_GOAL_ID" "goal $S17_GOAL_ID reads '$GOAL_WAIT_VALUE' 60s after bob confirmed it"
+  [ "$GOAL_WAIT_VALUE" = "completed,achieved,requester," ] || goal_fail "s17-agreed" "$S17_GOAL_ID" "goal $S17_GOAL_ID ended '$GOAL_WAIT_VALUE', expected completed,achieved,requester"
+  after=$(psql_ws "select count(*) || ',' || coalesce(bool_and(t.created_at >= a.settled_at), false) from tasks t join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id join step_approvals a on a.workspace_id = t.workspace_id and a.id = '$S17_APPROVAL_ID' where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$S17_GOAL_ID' and s.step_key = 'report'")
+  [ "$after" = "1,true" ] || goal_fail "s17-agreed" "$S17_GOAL_ID" "the step after the checkpoint reads '$after' (Tasks, all made after the answer), expected 1,true"
+  for s17_grant in $S9_GRANTS; do
+    out=$(cap "$ALICE_KEY" revoke_capability "{\"grantId\":\"$s17_grant\"}" "d.result.status")
+    [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || goal_fail "s17-agreed" "$S17_GOAL_ID" "revoke_capability($s17_grant) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  done
+  S9_GRANTS=""
+  pass "s17-agreed" "alice agreed: the step after the checkpoint started only then; bob confirmed the result and goal $S17_GOAL_ID completed achieved; bob holds no gate again"
+
+  n=$(real_token)
+  # Two days of wall clock for a day's wait: nothing but the person ends it meanwhile.
+  s17_started=$GOALS_STARTED
+  goal_propose_confirm s17-waiting "$(goal_s17_params "$n" '{"kind":"requester"}' '{"maxTokens":200000,"maxSteps":6,"maxRevisions":1,"maxWallClockSeconds":172800}')"
+  S17_WAITING_ID=$GOAL_RUN_ID
+  goal_s17_reaches "s17-waiting" "$S17_WAITING_ID" "running,,succeeded,waiting,step_approval,pending,1,pending,0"
+  if [ "$ACCEPT_LEAVE_CHECKPOINT" = 1 ]; then
+    GOALS_STARTED=$s17_started
+    pass "s17-waiting" "alice's goal $S17_WAITING_ID waits at a checkpoint of her own, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)"
+    return 0
+  fi
+  out=$(cap "$ALICE_KEY" cancel_goal "{\"goalRunId\":\"$S17_WAITING_ID\"}" "d.result.status")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || goal_fail "s17-waiting" "$S17_WAITING_ID" "cancel_goal HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_wait "$S17_WAITING_ID" 60 "[d.result.status, d.result.steps.find((x) => x.stepKey === 'ready').approval.status].join(',')" 'cancelled,withdrawn' \
+    || goal_fail "s17-waiting" "$S17_WAITING_ID" "goal $S17_WAITING_ID reads '$GOAL_WAIT_VALUE' 60s after cancel_goal, expected cancelled,withdrawn"
+  pass "s17-waiting" "alice's goal $S17_WAITING_ID waited at a checkpoint of her own; cancelled, its request is withdrawn"
+}
+
 # --- RS3: the requester says afterwards that an achieved goal was not ---------------------------
 #
 # docs/goal-refutation-design-2026-12-23.md §8. A Procedure of the scenario's own, so its counts are
@@ -1829,6 +1948,7 @@ goal_scenarios_step() {
   goal_s14_handoff
   goal_s15_review
   goal_s16_deliverable
+  goal_s17_checkpoint
   goal_s5_approval
   goal_s4_seen
   goal_s7_cancel_drain
@@ -1888,8 +2008,8 @@ goal_ledger_withheld_check_real() {
   pass "real-ledger-withheld" "with --real the http gate publishes stock.get alone: ledger.get and ledger.add were discarded as drafts, so neither an agent's tool list nor find_operations offers them"
 }
 
-# goal_cleanup_grants: for cleanup_step — revokes the grants goal_s9_authority_lost gave bob and
-# did not get to revoke itself; prints one line each, never fails.
+# goal_cleanup_grants: for cleanup_step — revokes the grants goal_s17_checkpoint or
+# goal_s9_authority_lost gave bob and did not get to revoke itself; prints one line each, never fails.
 goal_cleanup_grants() {
   for gcg_grant in $S9_GRANTS; do
     gcg_out=$(cap "$ALICE_KEY" revoke_capability "{\"grantId\":\"$gcg_grant\"}" "d.result.status")
