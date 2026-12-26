@@ -7,7 +7,7 @@ import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { excerpt, formatDateTime, formatRelative } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import type { NavigateOptions } from '../../lib/router.js';
-import { expiresInText, personName, promptLine } from '../../lib/step-approvals.js';
+import { expiresInText, personName, promptLine, soonestFirst } from '../../lib/step-approvals.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
@@ -51,7 +51,7 @@ export function CheckpointsTab({
   });
   const { reload } = list;
   const answered = useAnsweredFilter(view, list.state);
-  const rows = list.state.status === 'ready' ? list.state.data.items : [];
+  const rows = list.state.status === 'ready' ? inOrder(view, list.state.data.items) : [];
   // No push of its own: one that comes to wait tells whoever may decide it, and marks that read
   // when it stops waiting (GO19a-1).
   const [refreshKey, setRefreshKey] = useState(0);
@@ -144,6 +144,14 @@ export function CheckpointsTab({
   );
 }
 
+/** What waits for the reader, by when its time runs out (legacy 1234); the rest as read, newest first. */
+function inOrder(
+  view: StepApprovalView,
+  items: readonly StepApprovalWire[],
+): readonly StepApprovalWire[] {
+  return view === 'to_decide' ? soonestFirst(items) : items;
+}
+
 function CheckpointList({
   view,
   list,
@@ -168,7 +176,8 @@ function CheckpointList({
       />
     );
   }
-  const { items, nextCursor } = list.state.data;
+  const { nextCursor } = list.state.data;
+  const items = inOrder(view, list.state.data.items);
   if (items.length === 0) {
     const [title, body] = EMPTY[view](t);
     return <EmptyState title={title} body={body} testId="checkpoints-empty" />;

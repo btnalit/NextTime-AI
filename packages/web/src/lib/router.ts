@@ -91,6 +91,9 @@ export function isPackTab(tab: CatalogTab): tab is PackTab {
  *  connection requests. */
 export const SYSTEMS_TAB_VALUES = ['connected', 'available', 'requests'] as const;
 export type SystemsTab = (typeof SYSTEMS_TAB_VALUES)[number];
+/** The tabs of one system's detail in 系统与授权 (`?view=`); 授权 is the default. */
+export const SYSTEM_VIEW_VALUES = ['actions', 'access', 'secret', 'address'] as const;
+export type SystemView = (typeof SYSTEM_VIEW_VALUES)[number];
 export const APPROVALS_TAB_VALUES = ['actions', 'checkpoints', 'proposals', 'requests'] as const;
 export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
 
@@ -455,7 +458,8 @@ export const hrefs = {
   // report for the alternative considered.
   access: () => '#/govern/access',
   systems: () => '#/govern/systems',
-  gatekeeper: (gatekeeperId: string) => `#/govern/systems/${encodeURIComponent(gatekeeperId)}`,
+  gatekeeper: (gatekeeperId: string, view: SystemView = 'access') =>
+    `#/govern/systems/${encodeURIComponent(gatekeeperId)}${view === 'access' ? '' : `?view=${view}`}`,
   /** S11 AA5b: 系统与授权 opening 完成连接 on one connection request — the admin chat's link from
    *  the `request_connection` call that made it (`readCompleteConnectionRequest`). */
   completeConnectionRequest: (requestId: string) =>
@@ -645,6 +649,14 @@ export function readSystemsTab(hash: string): SystemsTab | null {
   if (query === -1) return null;
   const tab = new URLSearchParams(hash.slice(query + 1)).get('tab') ?? '';
   return (SYSTEMS_TAB_VALUES as readonly string[]).includes(tab) ? (tab as SystemsTab) : null;
+}
+
+/** The tab of a system's detail `hrefs.gatekeeper` names, else `null`. */
+export function readSystemView(hash: string): SystemView | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const view = new URLSearchParams(hash.slice(query + 1)).get('view') ?? '';
+  return (SYSTEM_VIEW_VALUES as readonly string[]).includes(view) ? (view as SystemView) : null;
 }
 
 /** The gate `hrefs.gateCredential` asks 系统与授权 to put 「录入我的凭证」 in focus for, else `null`. */

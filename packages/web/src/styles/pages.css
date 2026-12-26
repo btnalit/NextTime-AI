@@ -2073,26 +2073,26 @@
   flex-direction: column;
 }
 
-/* S8 W2-U1 (audit SY4 "操作 chip 截断"): a fixed 220px grid column truncated long dotted Operation
- * names (`container.rest…`) illegibly. Chips now size to their own content and wrap — `flex-wrap`
- * instead of a fixed-width grid — with the `title` attribute on `.op-item` still the full-name
- * fallback for the rare name that still overflows a narrow viewport. */
+/* 系统与授权 → 动作 (batch 9c): one action per line, its name in full and what sets it apart on the
+ * right; a long dotted name (`container.rest…`) wraps instead of being cut. */
 .gatekeeper-ops {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .op-item {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-m);
-  background: var(--surface-2);
+  min-height: 36px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
   font-size: var(--fs-13);
-  max-width: 100%;
+}
+
+.op-item > .op-name {
+  margin-right: auto;
 }
 
 .op-name {
@@ -2522,38 +2522,263 @@
   overflow-wrap: anywhere;
 }
 
-/* ---- Systems & access (console redesign P3-3, V5): one row per system — the artboard's list
- * has more per-row content (kind chip, ops summary, who-can-use, reachability, two actions) than
- * `.data-row`'s other sitewide consumers, so this list wraps rather than truncating at 768px. */
-.systems-list .data-row {
-  flex-wrap: wrap;
-  row-gap: var(--space-2);
+/* ---- 系统与授权 (batch 9c, round-4 design): the systems of the workspace as a list, the open one
+ * beside it. The list stands on the page, as 审批中心's does. */
+.systems-page .md-layout--wide:has(.systems-list) {
+  grid-template-columns: 300px minmax(0, 1fr);
+  align-items: start;
 }
 
-.systems-list .data-row-trailing {
-  flex-wrap: wrap;
-}
-
-/* Legacy 456 (UX P2 on #733): a notice that belongs to the row sits under it, full width, at
- * every width. */
-.systems-list .data-row-full {
-  flex-basis: 100%;
-}
-
-/* Legacy 350 (UX of #612, again in the re-check of #628): at phone width the trailing block
- * (who can use, reachability, actions) stayed on the first line and squeezed the system's name
- * and gate summary into a one-character column. Below 640px it takes its own line under them,
- * the same wrap the graph's Fact rows use. */
-@media (max-width: 640px) {
-  .systems-list .data-row-main {
-    flex-basis: 100%;
+/* The narrowest window that shows both panes: 「授权」's table still fits beside the list, in English
+ * too, with its revoke buttons in view. */
+@media (max-width: 1279px) {
+  .systems-page .md-layout--wide:has(.systems-list) {
+    grid-template-columns: 260px minmax(0, 1fr);
   }
 
-  .systems-list .data-row-trailing {
-    flex-basis: 100%;
-    flex-shrink: 1;
-    min-width: 0;
+  .system-detail .access-granted-head {
+    white-space: normal;
   }
+
+  .system-detail .access-approver {
+    height: auto;
+    min-height: var(--tag-h);
+    white-space: normal;
+  }
+}
+
+.systems-page .md-list-pane:has(.systems-list) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  overflow: visible;
+}
+
+.systems-page .md-list-pane:has(.systems-list) > .md-pane-body {
+  padding: 0;
+  overflow: visible;
+}
+
+.systems-page .md-detail-pane .md-pane-body {
+  padding: 20px 24px 24px;
+}
+
+.systems-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* A search that finds nothing closes the detail; the list keeps its width instead of jumping. */
+@media (min-width: 1180px) {
+  .systems-list {
+    max-width: 300px;
+  }
+}
+
+/* The box's basis is a width in a filter bar; in this column it would be a height. */
+.systems-list .filter-search {
+  flex: none;
+  width: 100%;
+}
+
+.systems-rows {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
+}
+
+/* Legacy 1240: the name gives way first and is cut with "…"; the marks have a line of their own
+ * that wraps, so nothing is pushed out of the row at any width or in either language. */
+.systems-row-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.systems-row-line > .chip {
+  flex-shrink: 0;
+}
+
+.systems-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.systems-row-meta {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.systems-row-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.systems-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--fs-13);
+}
+
+.systems-waiting-title {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.systems-waiting-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.systems-waiting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-l);
+}
+
+.system-detail,
+.system-detail-head {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.system-detail {
+  gap: var(--space-4);
+}
+
+.system-detail-head {
+  gap: var(--space-2);
+}
+
+.system-detail-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.system-detail-top > button {
+  flex-shrink: 0;
+}
+
+.system-detail-title {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-19);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+}
+
+.system-detail-meta,
+.system-detail-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--text-3);
+  font-size: var(--fs-13);
+}
+
+/* 动作: the parts under the list (Workers, the gate's manifest) are sections of their own. */
+.system-actions > section {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.access-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.access-toolbar-hint {
+  flex: 1 1 240px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.access-reach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  white-space: normal;
+}
+
+.access-who {
+  white-space: normal;
+}
+
+.access-member {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: 500;
+}
+
+/* A long name breaks between words; `anywhere` would let the column shrink to one letter. */
+.access-member-name {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.access-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--surface-4);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.access-granted-head,
+.access-granted > * {
+  white-space: nowrap;
+}
+
+.access-granted {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+
+.access-drafts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
 }
 
 /* ---- Master-detail (console redesign P3-4): 审批中心 (V6, part A) + 任务 (part B) -----------------

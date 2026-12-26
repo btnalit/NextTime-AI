@@ -14,12 +14,7 @@ import {
   requestDefinitionText,
 } from '../lib/always-allow.js';
 import { credentialReviewCount } from '../lib/credential-review.js';
-import {
-  actionKindRaw,
-  actionKindTagText,
-  formatDateTime,
-  prettyJsonVisible,
-} from '../lib/format.js';
+import { actionKindRaw, actionKindTagText, formatDateTime } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../lib/labels.js';
 import { approvalNudgeText, approvalPageUrl } from '../lib/nudge.js';
@@ -363,14 +358,6 @@ export function ActionRequestCard({
           ) : (
             <p className="text-small text-2 m-0">{t('没有参数。', 'No parameters.')}</p>
           )}
-        </div>
-      ) : null}
-      {card.simulated !== undefined ? (
-        <div className="stack-s">
-          <span className="section-title">{t('模拟效果', 'Simulated effect')}</span>
-          <pre className="code-block action-card-simulated">
-            {prettyJsonVisible(card.simulated)}
-          </pre>
         </div>
       ) : null}
       {decision !== null ? (

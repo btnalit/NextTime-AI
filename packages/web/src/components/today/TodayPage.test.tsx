@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Decisions, DecisionsProvider } from '../../hooks/useDecisions.js';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
-import type { CapabilityCaller } from '../../lib/clients.js';
+import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
+import type { NotificationCreatedPush, TaskUpdatedPush } from '../../lib/ws-client.js';
 import { TodayPage } from './TodayPage.js';
 
 afterEach(cleanup);
@@ -80,6 +81,7 @@ function renderToday(
     ws?: Script;
     decisions?: Decisions;
     onOpenChat?: (id: string) => void;
+    pushes?: PushSource;
   } = {},
 ) {
   const http = caller({
@@ -93,7 +95,12 @@ function renderToday(
   render(
     <PermissionsProvider>
       <DecisionsProvider value={options.decisions ?? NOTHING_WAITS}>
-        <TodayPage http={http} client={ws} onOpenChat={onOpenChat} />
+        <TodayPage
+          http={http}
+          client={ws}
+          pushes={options.pushes ?? SILENT_PUSH_SOURCE}
+          onOpenChat={onOpenChat}
+        />
       </DecisionsProvider>
     </PermissionsProvider>,
   );
@@ -344,7 +351,7 @@ describe('TodayPage', () => {
             key: 'checkpoint:cp-1',
             kind: 'checkpoint',
             title: '新证书对吗？',
-            detail: '检查点 · 你的目标 · 4 小时后到期',
+            detail: '检查点 · 4 小时后到期 · 你的目标',
             href: '#/work/goals/held',
             since: '2026-12-01T00:00:00Z',
             goalRunId: 'held',
@@ -372,6 +379,85 @@ describe('TodayPage', () => {
       '1',
       '0',
     ]);
+  });
+
+  describe('legacy 1236: the goals card follows the goals', () => {
+    function pushed() {
+      const task = new Set<(event: TaskUpdatedPush) => void>();
+      const notice = new Set<(event: NotificationCreatedPush) => void>();
+      const pushes: PushSource = {
+        ...SILENT_PUSH_SOURCE,
+        onTaskUpdated: (handler) => {
+          task.add(handler);
+          return () => task.delete(handler);
+        },
+        onNotificationCreated: (handler) => {
+          notice.add(handler);
+          return () => notice.delete(handler);
+        },
+      };
+      return {
+        pushes,
+        taskUpdated: () => {
+          for (const fn of task) fn({ id: 't-1', status: 'completed' } as TaskUpdatedPush);
+        },
+        notified: (type: string) => {
+          for (const fn of notice)
+            fn({ notification: { subject: { type, id: 'x' } } } as NotificationCreatedPush);
+        },
+      };
+    }
+    const state = () => screen.queryByTestId('today-goal')?.querySelector('.today-goal-state');
+    const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('a Task update reads them again, and again for what the platform does next', async () => {
+      let now = goal('a', 'running');
+      const { pushes, taskUpdated } = pushed();
+      const { http } = renderToday({ pushes, http: { list_goals: () => ({ items: [now] }) } });
+      await settle();
+      expect(state()?.textContent).toContain('进行中');
+      taskUpdated();
+      await settle();
+      // The step after it starts, or the goal stops, only after the push has gone out.
+      now = goal('a', 'paused', 'needs_decision');
+      await settle(2_000);
+      expect(state()?.textContent).toContain('已暂停');
+      expect(http.calls.filter((call) => call.name === 'list_goals')).toHaveLength(3);
+    });
+
+    it('a notification about a goal does; one about something else does not', async () => {
+      let now = goal('a', 'running');
+      const { pushes, notified } = pushed();
+      const { http } = renderToday({ pushes, http: { list_goals: () => ({ items: [now] }) } });
+      await settle();
+      const reads = () => http.calls.filter((call) => call.name === 'list_goals').length;
+      now = goal('a', 'completed');
+      notified('action_request');
+      await settle();
+      expect(reads()).toBe(1);
+      notified('goal_run');
+      await settle();
+      expect(reads()).toBe(2);
+      expect(screen.queryByTestId('today-goal')).toBeNull();
+    });
+
+    it('one moved from elsewhere, which pushes nothing, shows within half a minute; none open is not asked for', async () => {
+      let now = goal('a', 'running');
+      const { http } = renderToday({ http: { list_goals: () => ({ items: [now] }) } });
+      await settle();
+      now = goal('a', 'completed');
+      await settle(30_000);
+      expect(screen.queryByTestId('today-goal')).toBeNull();
+      await settle(120_000);
+      expect(http.calls.filter((call) => call.name === 'list_goals')).toHaveLength(2);
+    });
   });
 
   it('with every goal over, counts them and lists none', async () => {

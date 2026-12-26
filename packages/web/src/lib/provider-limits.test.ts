@@ -83,4 +83,18 @@ describe('lib/provider-limits', () => {
     const read = effectiveModelLimits({}, { outputLimitTokens: 128_000 });
     expect(overReported('outputLimit', read)).toBe(false);
   });
+
+  it('legacy 1243: the folded line says in words which number is over the provider’s', () => {
+    const limits = effectiveModelLimits(
+      { contextWindowTokens: 400_000, outputLimitTokens: 8_000 },
+      { contextWindowTokens: 200_000, outputLimitTokens: 32_000 },
+    );
+    expect(modelLimitsText(limits, zh)).toContain(
+      '400,000（管理员填写，比供应商返回的 200,000 大）',
+    );
+    expect(modelLimitsText(limits, zh)).toContain('8,000（管理员填写）');
+    expect(modelLimitsText(limits, (_zh, en) => en)).toContain(
+      '(set by an administrator, more than the provider’s 200,000)',
+    );
+  });
 });

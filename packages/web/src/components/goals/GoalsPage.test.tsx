@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Decisions, DecisionsProvider } from '../../hooks/useDecisions.js';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
+import { stepApproval } from '../checkpoints/checkpoint-fixtures.test-helpers.js';
 import { GoalsPage } from './GoalsPage.js';
 import { goalRun } from './goal-fixtures.test-helpers.js';
 
@@ -266,6 +267,58 @@ describe('GoalsPage (S11 GO6)', () => {
     fireEvent.click(await screen.findByTestId('goals-status-waiting'));
     expect(statements()).toEqual(['bob’s, at a checkpoint']);
     expect(screen.getAllByTestId('goal-row-waits')).toHaveLength(1);
+  });
+
+  it('legacy 1234: a goal of the reader’s own at a checkpoint someone else decides says whom it waits for', async () => {
+    const mine = { requester: { id: 'p-alice', displayName: 'alice' }, mayDecide: false };
+    const http = scriptedHttp({
+      list_goals: () => ({
+        items: [
+          goalRun({ id: 'g1', statement: 'at a checkpoint' }),
+          goalRun({ id: 'g2', statement: 'running' }),
+          goalRun({
+            id: 'g3',
+            statement: 'paused',
+            status: 'paused',
+            pauseReason: 'requested',
+            pausedByAuthority: 'requester',
+          }),
+        ],
+      }),
+      list_principals: () => PRINCIPALS,
+      get_workspace: caller('p-alice', 'member'),
+      list_step_approvals: () => ({
+        items: [
+          stepApproval({ ...mine, id: 'cp-1', goalRunId: 'g1' }),
+          stepApproval({ ...mine, id: 'cp-2', goalRunId: 'g2', status: 'approved' }),
+          stepApproval({ ...mine, id: 'cp-3', goalRunId: 'g3' }),
+        ],
+      }),
+    });
+    renderPage(http);
+    const waits = await screen.findAllByTestId('goal-row-checkpoint-waits');
+    expect(waits).toHaveLength(1);
+    expect(waits[0]?.textContent).toBe('检查点在等你以外、能审批门「cert-gate」动作的人决定');
+    expect(waits[0]?.closest('tr')?.textContent).toContain('at a checkpoint');
+    expect(screen.queryByTestId('goal-row-waits')).toBeNull();
+    expect(http.calls.find((call) => call.name === 'list_step_approvals')?.params).toEqual({
+      view: 'requested',
+      limit: 200,
+    });
+  });
+
+  it('legacy 1234: with no goal of the reader’s own running, no checkpoints are read', async () => {
+    const http = scriptedHttp({
+      list_goals: () => ({
+        items: [goalRun({ id: 'g1', onBehalfOf: 'p-bob', statement: 'bob’s, running' })],
+      }),
+      list_principals: () => PRINCIPALS,
+      get_workspace: caller('p-alice', 'owner'),
+    });
+    renderPage(http);
+    await screen.findByTestId('goals-list');
+    await waitFor(() => expect(http.calls.some((c) => c.name === 'get_workspace')).toBe(true));
+    expect(http.calls.some((call) => call.name === 'list_step_approvals')).toBe(false);
   });
 
   it('legacy 1232: when part of what waits could not be read, the page does not say that nothing waits', async () => {

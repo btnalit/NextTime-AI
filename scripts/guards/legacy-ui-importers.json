@@ -16,7 +16,6 @@
   "packages/web/src/components/ChatPage.test.tsx",
   "packages/web/src/components/ChatPage.tsx",
   "packages/web/src/components/CompleteConnectionForm.tsx",
-  "packages/web/src/components/GatekeeperDetailDrawer.tsx",
   "packages/web/src/components/LoginPage.tsx",
   "packages/web/src/components/MembersPage.tsx",
   "packages/web/src/components/ModelsPage.tsx",

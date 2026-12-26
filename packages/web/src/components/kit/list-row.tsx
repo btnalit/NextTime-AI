@@ -53,6 +53,8 @@ export interface ListRowProps {
    *  row's button rather than inside it — a button may not hold another one. */
   readonly trailing?: ReactNode;
   readonly testId?: string;
+  /** The row's own `data-*` attributes (`data-gatekeeper-id`…), on its button. */
+  readonly data?: Readonly<Record<`data-${string}`, string | undefined>>;
   readonly className?: string;
 }
 
@@ -70,6 +72,7 @@ export function ListRow({
   accent,
   trailing,
   testId,
+  data,
   className,
 }: ListRowProps) {
   const interactive = onSelect !== undefined;
@@ -89,6 +92,7 @@ export function ListRow({
         disabled={!interactive}
         aria-current={selected ? 'true' : undefined}
         onClick={onSelect}
+        {...data}
         data-testid={testId}
         className={cn(
           'flex w-full min-w-0 items-start gap-3 px-4 py-2.5 text-left transition-colors duration-150',

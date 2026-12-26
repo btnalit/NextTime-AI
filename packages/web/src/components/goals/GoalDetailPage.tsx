@@ -6,6 +6,7 @@ import {
 } from '@nexttime/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
+import { MOVES_ON_MS } from '../../hooks/useGoalRefresh.js';
 import { useResource } from '../../hooks/useResource.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { auditHref } from '../../lib/audit.js';
@@ -30,6 +31,7 @@ import { type Translate, useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { hrefs, readGoalAcceptance } from '../../lib/router.js';
 import { deriveGoalRunStatus, labelText, statusChipStyle } from '../../lib/status-tone.js';
+import { checkpointsToDecide } from '../../lib/step-approvals.js';
 import { ProxyOutcomeNote } from '../ProxyOutcomeNote.js';
 import { useGatekeeperNames } from '../approvals/useDirectoryNames.js';
 import { useObjectLabels } from '../graph/useObjectLabels.js';
@@ -55,6 +57,7 @@ import { GoalPlanEditor, goalRevisionDraftTarget } from './GoalPlanEditor.js';
 import { GoalPlannerSection } from './GoalPlannerSection.js';
 
 import { infoTip } from '../../lib/info-tips.js';
+import { GoalCheckpointWaits } from '../checkpoints/GoalCheckpointWaits.js';
 import { GoalCheckpointsSection } from '../checkpoints/GoalCheckpointsSection.js';
 import { GoalReconcileControls } from './GoalReconcileControls.js';
 import { GoalRefutationSection, RefutedMark } from './GoalRefutation.js';
@@ -63,9 +66,6 @@ import { GoalStepsSection } from './GoalStepsSection.js';
 import { GoalUnresolvedSection } from './GoalUnresolvedSection.js';
 import { PlanSource, PlanSourceParameters } from './PlanSource.js';
 import { useAbsenceOperations } from './useAbsenceOperations.js';
-
-/** How long after an operation the page looks again at what the goal did next. */
-const MOVES_ON_MS = [2_000, 6_000] as const;
 
 export interface GoalDetailPageProps {
   readonly http: CapabilityCaller;
@@ -88,7 +88,8 @@ export interface GoalDetailPageProps {
  * both); the page says so without guessing which. No goal pushes exist yet: an update of one of
  * its Tasks or actions, a notification to the reader about a goal or a checkpoint, or a reconnect
  * re-reads it. A checkpoint the reader may decide (GO19a-2) stands above the overview, like the
- * page's other decisions (`GoalCheckpointsSection`).
+ * page's other decisions (`GoalCheckpointsSection`); one that waits for someone else is said under
+ * the status (`GoalCheckpointWaits`).
  */
 export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps) {
   const t = useT();
@@ -221,7 +222,10 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
   useEffect(
     () =>
       pushes.onTaskUpdated((event) => {
-        if (owned.current.tasks.has(event.id)) reloadAll();
+        if (!owned.current.tasks.has(event.id)) return;
+        reloadAll();
+        // The step after it, a checkpoint included, starts moments later.
+        setMovedAt(Date.now());
       }),
     [pushes, reloadAll],
   );
@@ -368,6 +372,11 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
 
       <div className="row-wrap" data-testid="goal-status">
         <StatusChip machine="goalRun" status={deriveGoalRunStatus(goal)} />
+        {goal.status === 'running' && checkpointsToDecide(goal).length > 0 ? (
+          <span className="goal-row-waits" data-testid="goal-status-waits">
+            {t('等你决定', 'Waits on you')}
+          </span>
+        ) : null}
         {goal.pauseReason ? (
           <span className="text-warn">
             {goalPauseReasonLabel(goal.pauseReason, t)}
@@ -400,6 +409,12 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
           ) : null}
         </Notice>
       ) : null}
+      <GoalCheckpointWaits
+        goal={goal}
+        readerId={viewer.principalId}
+        http={http}
+        refreshKey={checkpointsRead}
+      />
       <GoalOperationsBar
         goal={goal}
         viewer={viewer}
@@ -414,7 +429,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
         onDone={onDone}
         onButtonGone={() => setFocusDone(true)}
       />
-      <output aria-live="polite" ref={doneRef} tabIndex={-1}>
+      <output className="stack-s" aria-live="polite" ref={doneRef} tabIndex={-1}>
         {/* After a 409, only once the goal is read again: a failed re-read keeps the old goal
             (its error banner above), from which nothing can be said about where it stands. */}
         {done && !(done.kind === 'stale' && (refreshing || detail.state.refreshError)) ? (
