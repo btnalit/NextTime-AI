@@ -22,6 +22,7 @@ import {
   lintReleaseSections,
   parkedSince,
   parseLegacyTable,
+  recordBatches,
   releaseSections,
   rowState,
   rowTier,
@@ -449,4 +450,17 @@ test('lintConfigDeps: 主机步骤：无 that names host config or 别的安装 
   assert.match(typo[0], /names GATE_SSH_POLICY_FIEL, which is not a host configuration variable/);
   // A malformed or missing host-step line is lintReleaseSections' problem, not this one's.
   assert.deepEqual(lintConfigDeps(CONFIG_RELEASE('别的安装'), 241, known), []);
+});
+
+test('recordBatches: docs(status) commits of today and yesterday, by their UTC day', () => {
+  const list = [
+    { at: '2026-11-27T01:00:00+08:00', subject: 'docs(status): still the 26th in UTC' },
+    { at: '2026-11-27T00:30:00Z', subject: 'docs(status): a' },
+    { at: '2026-11-27T05:00:00Z', subject: 'docs(plan): not a record batch' },
+    { at: '2026-11-25T23:00:00Z', subject: 'docs(status): before yesterday' },
+  ];
+  assert.deepEqual(recordBatches(list, Date.parse('2026-11-27T06:00:00Z')), [
+    { day: '2026-11-27', count: 1 },
+    { day: '2026-11-26', count: 1 },
+  ]);
 });
