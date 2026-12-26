@@ -148,6 +148,39 @@ describe('ProcedureTemplateView (S11 GO5d-2)', () => {
     expect(screen.getByTestId('procedure-template-manual').textContent).toMatch(/没有 Worker 步骤/);
   });
 
+  it('RS2: a check the platform makes says what it asks of the time before the goal’s work; a confirmation does not', () => {
+    const observe = (key: string, intent?: 'hold') => ({
+      kind: 'verify' as const,
+      description: key,
+      check: {
+        kind: 'observe_predicate' as const,
+        key,
+        check: {
+          gatekeeperId: GATE,
+          operation: 'cert.status',
+          expect: { path: 'state', op: 'eq' as const, value: 'valid' },
+        },
+        ...(intent ? { intent } : {}),
+      },
+    });
+    render(
+      <ProcedureTemplateView
+        http={http()}
+        status="published"
+        steps={[
+          worker,
+          observe('valid'),
+          observe('up', 'hold'),
+          { kind: 'verify', description: 'ok' },
+        ]}
+        parameters={null}
+      />,
+    );
+    expect(
+      screen.getAllByTestId('procedure-template-check-intent').map((line) => line.textContent),
+    ).toEqual(['期望变化开工前应当还不成立，做完才成立', '要求保持开工前就应当成立，做完仍然成立']);
+  });
+
   it('a draft is a template once published, and a binding the page can tell is wrong is marked where it is read', () => {
     render(
       <ProcedureTemplateView

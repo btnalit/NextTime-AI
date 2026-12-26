@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type {
+  AcceptanceCheck,
   GoalAbsenceBaselineWire,
   GoalAcceptanceCheckWire,
   GoalDetailWire,
@@ -18,7 +19,14 @@ import type { TaskUpdatedPush } from '../../lib/ws-client.js';
 import { stepApproval, stepApprovalCard } from '../checkpoints/checkpoint-fixtures.test-helpers.js';
 import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { GoalDetailPage } from './GoalDetailPage.js';
-import { GATE_ID, WORKER_ID, goalDetail, stepRun } from './goal-fixtures.test-helpers.js';
+import {
+  GATE_ID,
+  WORKER_ID,
+  checkBaseline,
+  goalDetail,
+  idleStep,
+  stepRun,
+} from './goal-fixtures.test-helpers.js';
 
 afterEach(cleanup);
 
@@ -148,7 +156,10 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
         /在门「cert-gate」上观察 cert\.list，期望 expiring 等于 0/,
       ),
     );
-    expect(screen.getByTestId('goal-acceptance-not-started')).toBeTruthy();
+    // RS2: the check is looked at twice, and the page says so of both times.
+    expect(screen.getByTestId('goal-acceptance-not-started').textContent).toBe(
+      '还没开始验收：平台在开工前先看一次，所有步骤完成后再正式验收。',
+    );
     // Who reads is not known yet (get_workspace unanswered): no operation is offered.
     expect(screen.queryByTestId('goal-operations')).toBeNull();
   });
@@ -1329,6 +1340,46 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(http.calls.filter((call) => call.name === 'get_goal_revision')).toHaveLength(1);
   });
 
+  it('RS2: a revision that only changes what a check asks of the time before the work says so', async () => {
+    const base = goalDetail();
+    const v2: PlanRevisionWire = {
+      ...base.planRevision,
+      id: 'rev-2',
+      revision: 2,
+      basedOnRevision: 1,
+      plan: {
+        ...base.planRevision.plan,
+        acceptance: base.planRevision.plan.acceptance?.map(
+          (check) => ({ ...check, intent: 'hold' }) as AcceptanceCheck,
+        ),
+      },
+      reason: '只是确认现状',
+    };
+    const { plan: _plan, hints: _hints, checkedStepKeys: _checked, ...v2Summary } = v2;
+    renderPage(
+      scriptedHttp({
+        ...baseHandlers(
+          goalDetail({
+            currentRevision: 2,
+            planRevision: v2,
+            revisions: [...base.revisions, v2Summary],
+          }),
+        ),
+        get_goal_revision: () => base.planRevision,
+      }),
+    );
+    const [latest] = await screen.findAllByTestId('goal-revision');
+    const diff = within(latest as HTMLElement).getByTestId(
+      'goal-revision-diff',
+    ) as HTMLDetailsElement;
+    diff.open = true;
+    fireEvent(diff, new Event('toggle'));
+    const body = await within(diff).findByTestId('goal-revision-diff-body');
+    expect(body.querySelector('[data-diff="intent"]')?.textContent).toBe(
+      '验收检查 certs 从「期望变化」改成「要求保持」',
+    );
+  });
+
   it('S11 GO15a: a revision’s changes say what changed in each step it redefined', async () => {
     const base = goalDetail();
     const [fetch, apply] = base.planRevision.plan.steps as [WorkerPlanStep, WorkerPlanStep];
@@ -2045,6 +2096,235 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(pending.textContent).toContain('上次没看成：连不上门，稍后再试。');
     expect(later.getAttribute('data-baseline')).toBe('none');
     expect(later.textContent).toContain('目标往下做之前，平台会先看一次它在不在，还没看。');
+  });
+
+  describe('RS2: how the goal’s own checks stood before its work', () => {
+    const fact = (key: string): AcceptanceCheck => ({
+      kind: 'fact_predicate',
+      key,
+      fact: {
+        source: { objectType: 'Host', identity: { name: 'web-1' } },
+        linkType: 'runs',
+        target: { objectType: 'Service', identity: { name: 'nginx' } },
+      },
+    });
+    const observe = (key: string, intent?: 'hold'): AcceptanceCheck => ({
+      kind: 'observe_predicate',
+      key,
+      check: {
+        gatekeeperId: GATE_ID,
+        operation: 'cert.list',
+        expect: { path: 'expiring', op: 'eq', value: 0 },
+      },
+      ...(intent ? { intent } : {}),
+    });
+    const goal = (over: Partial<GoalDetailWire> = {}, acceptance = [observe('certs')]) =>
+      goalDetail({
+        planRevision: {
+          ...goalDetail().planRevision,
+          plan: { ...goalDetail().planRevision.plan, acceptance },
+        },
+        steps: [idleStep(), idleStep({ id: 'sr-apply', stepKey: 'apply' })],
+        ...over,
+      });
+    const looked = (
+      checkBaselines: GoalDetailWire['acceptance']['checkBaselines'],
+      over: Partial<GoalDetailWire> = {},
+      acceptance?: AcceptanceCheck[],
+    ) =>
+      goal(
+        {
+          status: 'paused',
+          pauseReason: 'needs_decision',
+          acceptance: { ...goalDetail().acceptance, checkBaselines },
+          ...over,
+        },
+        acceptance,
+      );
+    const show = async (detail: GoalDetailWire) => {
+      renderPage(scriptedHttp(baseHandlers(detail)));
+      return within(await screen.findByTestId('goal-acceptance'));
+    };
+
+    it('each check says what it asks of that time and what the platform saw then: when, and what it rests on', async () => {
+      const acceptance = await show(
+        looked(
+          [
+            checkBaseline({ checkKey: 'done', holdMayBeDeclared: true }),
+            checkBaseline({ checkKey: 'stays', intent: 'hold', status: 'unsatisfied', look: 2 }),
+            checkBaseline({
+              checkKey: 'runs',
+              kind: 'fact_predicate',
+              status: 'unsatisfied',
+              verdict: 'as_expected',
+              lastError: 'fact_not_observed',
+              observationId: null,
+            }),
+            checkBaseline({
+              checkKey: 'blind',
+              status: 'unavailable',
+              verdict: 'not_seen',
+              lastError: 'invalid_params',
+              observationId: null,
+            }),
+          ],
+          {},
+          [observe('done'), observe('stays', 'hold'), fact('runs'), observe('blind')],
+        ),
+      );
+      const checks = acceptance.getAllByTestId('goal-plan-check');
+      expect(
+        checks.map((check) => within(check).getByTestId('goal-check-intent').textContent),
+      ).toEqual(['期望变化', '要求保持', '期望变化', '期望变化']);
+      const lines = checks.map((check) => within(check).getByTestId('goal-check-baseline'));
+      expect(lines.map((line) => line.getAttribute('data-verdict'))).toEqual([
+        'not_as_expected',
+        'not_as_expected',
+        'as_expected',
+        'not_seen',
+      ]);
+      const [done, stays, runs, blind] = lines.map((line) => line.textContent);
+      expect(done).toContain('开工前平台看过：已经成立。计划期望由这个目标带来这个变化');
+      expect(done).toContain('所以目标一步都没有开始。');
+      expect(done).toContain('obs-look');
+      expect(stays).toContain('开工前平台看过（第 2 次看）：不成立。计划要求它一直保持。');
+      expect(runs).toContain('还不成立（图谱里没有这条事实），和计划说的一样');
+      expect(blind).toContain('开工前平台看过：没看成，门认为参数不对。所以目标一步都没有开始。');
+      // The way out is said once, in the page's note, not under each check.
+      const note = screen.getByTestId('goal-state-note').textContent;
+      expect(note).toContain('「done」已经成立');
+      expect(note).toContain('「stays」不成立');
+      expect(note).toContain('「blind」没看成');
+      expect(note).not.toContain('「runs」');
+    });
+
+    it('a fact links to its provenance and says when it was last confirmed: the graph may lag', async () => {
+      const acceptance = await show(
+        looked(
+          [
+            checkBaseline({
+              checkKey: 'runs',
+              kind: 'fact_predicate',
+              observationId: null,
+              factId: 'fact-1',
+              factConfirmedAt: '2026-10-01T00:00:00.000Z',
+            }),
+          ],
+          {},
+          [fact('runs')],
+        ),
+      );
+      const line = acceptance.getByTestId('goal-check-baseline');
+      expect(line.textContent).toContain('这条事实最后确认于');
+      expect(
+        (await within(line).findByTestId('goal-check-baseline-fact')).getAttribute('href'),
+      ).toContain('fact-1');
+    });
+
+    it('a look taken once a step had started is not called before the work', async () => {
+      const acceptance = await show(
+        looked([checkBaseline({ afterStepsStarted: true })], { steps: [stepRun()] }),
+      );
+      const text = acceptance.getByTestId('goal-check-baseline').textContent;
+      expect(text).toContain(
+        '步骤开始之后平台才看，不是开工前的样子：已经成立，可能是前面的步骤造成的',
+      );
+      expect(text).toContain('所以目标没有往下做。');
+      expect(text).not.toContain('开工前平台看过');
+    });
+
+    it('a proposal says what will be looked for; a goal under way that it has not looked at yet, or is looking', async () => {
+      const proposed = await show(
+        goal({ status: 'proposed', currentRevision: null, confirmedAt: null }),
+      );
+      expect(proposed.getByTestId('goal-check-baseline').textContent).toBe(
+        '开工前应当还不成立，做完才成立。',
+      );
+      expect(proposed.getByTestId('goal-baselines-ahead').textContent).toContain(
+        '目标就一步都不做，停下来等请求人决定',
+      );
+      cleanup();
+      const running = await show(goal());
+      expect(running.getByTestId('goal-check-baseline').textContent).toBe(
+        '第一步开始前平台会先看一次它成不成立，还没看。',
+      );
+      expect(running.queryByTestId('goal-baselines-ahead')).toBeNull();
+      cleanup();
+      const looking = await show(
+        looked(
+          [
+            checkBaseline({
+              status: 'pending',
+              verdict: 'pending',
+              lastError: 'operation_refused',
+              observationId: null,
+              settledAt: null,
+            }),
+          ],
+          { status: 'running', pauseReason: null },
+        ),
+      );
+      expect(looking.getByTestId('goal-check-baseline').textContent).toMatch(
+        /^平台正在先看它成不成立，看完步骤才开始。上次没看成：.+，稍后再试。$/,
+      );
+    });
+
+    it('that checks which hold already stop the goal is said to who confirms, not beside looks already taken', async () => {
+      const hinted = (over: Partial<GoalDetailWire>) =>
+        looked([checkBaseline()], {
+          planRevision: {
+            ...goalDetail().planRevision,
+            hints: [
+              {
+                code: 'acceptance_change_without_execution',
+                message: 'm',
+                checkKeys: ['certs'],
+              },
+            ],
+          },
+          ...over,
+        });
+      const paused = await show(hinted({}));
+      expect(paused.queryByTestId('goal-plan-hint')).toBeNull();
+      cleanup();
+      const proposed = await show(
+        hinted({
+          status: 'proposed',
+          pauseReason: null,
+          confirmedAt: null,
+          acceptance: goalDetail().acceptance,
+        }),
+      );
+      expect(proposed.getByTestId('goal-plan-hint').textContent).toContain(
+        '目标在第一步之前就停下',
+      );
+    });
+
+    it('a look the goal’s stop cut short is taken again, unless the goal has ended', async () => {
+      const cut = [checkBaseline({ status: 'superseded', verdict: 'pending' })];
+      const text = async (over: Partial<GoalDetailWire>) =>
+        (await show(looked(cut, over))).getByTestId('goal-check-baseline').textContent;
+      expect(await text({ pauseReason: 'requested' })).toContain('继续之后会再看');
+      cleanup();
+      expect(await text({ status: 'cancelled', pauseReason: null })).not.toContain('再看');
+    });
+
+    it('a goal an earlier release confirmed says 未记录 once, and claims nothing of its checks', async () => {
+      const acceptance = await show(
+        goal({ acceptance: { ...goalDetail().acceptance, baselinesRequired: false } }, [
+          observe('certs'),
+          observe('stays', 'hold'),
+        ]),
+      );
+      expect(acceptance.getByTestId('goal-baselines-unrecorded').textContent).toContain(
+        '开工前的情况：未记录',
+      );
+      expect(acceptance.queryByTestId('goal-check-baseline')).toBeNull();
+      expect(acceptance.queryByTestId('goal-check-intent')).toBeNull();
+      expect(acceptance.getByTestId('goal-acceptance-not-started').textContent).toBe(
+        '还没开始验收：所有步骤完成后，平台才做这些检查。',
+      );
+    });
   });
 
   it('a goal not yet confirmed says the platform will look first; an ended one without a look says nothing (S11 「门确认不存在」 B-c)', async () => {

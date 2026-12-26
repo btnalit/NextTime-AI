@@ -13,6 +13,7 @@ import {
 import { type ReactNode, useCallback, useId, useState } from 'react';
 import { useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
+import { unexpectedBaselines } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { ErrorOverrides } from '../../lib/errors.js';
 import {
@@ -55,6 +56,7 @@ import { Select } from '../kit/select.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { Textarea } from '../kit/textarea.js';
 import { AbsenceChecksBasis } from './AbsenceBasis.js';
+import { IntentChecksBasis } from './CheckBaseline.js';
 import { RefuteConfirm } from './RefuteConfirm.js';
 import type { AbsenceOperations } from './useAbsenceOperations.js';
 import { useProcedureParameterDescriptions } from './useProcedureParameterDescriptions.js';
@@ -349,6 +351,11 @@ export function GoalOperationsBar({
             onChange={setPlanner}
             maxRounds={goal.budget.maxRevisions}
           />
+          <IntentChecksBasis
+            plan={goal.planRevision.plan}
+            gateNames={gateNames}
+            objectNames={objectNames}
+          />
           {absenceOperations ? (
             <AbsenceChecksBasis
               http={http}
@@ -600,6 +607,7 @@ export function GoalOperationsBar({
         {...openProps('end')}
         anchor={anchor}
         achievedAllowed={endOp.achieved}
+        nothingStarted={endOp.nothingStarted}
         overridden={checksOverriddenByEnding(goal, gateNames, t, objectNames)}
         plannerDropped={plannerWorkDropped(goal, t)}
         onEnd={(outcome, note) =>
@@ -1017,6 +1025,15 @@ function ResumeConfirm({
         ]
       : []),
     ...plannerWorkDropped(goal, t),
+    // RS2: resuming is how the platform looks again.
+    ...(unexpectedBaselines(goal).length > 0
+      ? [
+          t(
+            '平台先重新看一次没对上的验收检查；还是对不上的话，目标会再次暂停，不开始新的步骤',
+            'The platform first looks again at the acceptance checks that were not as the plan says; if they still are not, the goal pauses again and starts no step',
+          ),
+        ]
+      : []),
     // Legacy 1216: nor does it change what an earlier step handed back.
     ...(bindingStep !== null
       ? [
@@ -1102,12 +1119,15 @@ type EndOutcome = 'not_achieved' | 'achieved';
 
 function EndConfirm({
   achievedAllowed,
+  nothingStarted,
   overridden,
   plannerDropped,
   onEnd,
   ...control
 }: OpenControl & {
   readonly achievedAllowed: boolean;
+  /** RS2 (I-BL4): no step that does work has started, so ending as achieved is not offered. */
+  readonly nothingStarted: boolean;
   /** The acceptance checks that ending as achieved records as the requester's decision. */
   readonly overridden: readonly OverriddenCheck[];
   /** UX P2-5 on #864: what ending does to the planner's work for this pause. */
@@ -1151,7 +1171,18 @@ function EndConfirm({
       confirmDisabled={note.tooLong}
       onConfirm={() => onEnd(outcome, note.params)}
     >
-      <Field id={id} label={t('结果', 'Outcome')}>
+      <Field
+        id={id}
+        label={t('结果', 'Outcome')}
+        hint={
+          nothingStarted
+            ? t(
+                '还没有步骤做过事，不能记为达成。',
+                'No step has done any work yet, so it cannot be recorded as achieved.',
+              )
+            : undefined
+        }
+      >
         <Select
           id={id}
           aria-label={t('结果', 'Outcome')}
