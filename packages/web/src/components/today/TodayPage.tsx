@@ -27,6 +27,7 @@ import { hrefs } from '../../lib/router.js';
 import { deriveGoalRunStatus, labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { useGatekeeperDirectory, usePrincipalNames } from '../approvals/useDirectoryNames.js';
 import { DecisionList } from '../decisions/DecisionList.js';
+import { DecisionsIncomplete } from '../decisions/DecisionsIncomplete.js';
 import { Button } from '../kit/button.js';
 import { StatusStrip, type StatusStripItem } from '../kit/data-panel.js';
 import { ErrorBanner } from '../kit/error-banner.js';
@@ -248,7 +249,7 @@ function AskBox({
 /** 「等你决定」 — the bell's list, from the same read: the first few, the rest one press away. */
 function WaitingOnYou({ http }: { readonly http: CapabilityCaller }) {
   const t = useT();
-  const { items, counts, ready, applies } = useDecisionsValue();
+  const { items, counts, ready, incomplete, applies } = useDecisionsValue();
   const [expanded, setExpanded] = useState(false);
   if (!applies) return null;
   const title = t('等你决定', 'Waiting on you');
@@ -275,7 +276,7 @@ function WaitingOnYou({ http }: { readonly http: CapabilityCaller }) {
         <div className="p-4">
           <SkeletonRows count={3} />
         </div>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && incomplete ? null : items.length === 0 ? (
         <p className="today-empty">
           <Icon name="check" size="s" />
           {t(
@@ -300,6 +301,7 @@ function WaitingOnYou({ http }: { readonly http: CapabilityCaller }) {
           ) : null}
         </>
       )}
+      {ready && incomplete ? <DecisionsIncomplete testId="today-decisions-incomplete" /> : null}
     </DashboardCard>
   );
 }

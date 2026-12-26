@@ -197,6 +197,22 @@ describe('useDecisions', () => {
     expect(result.current.counts.total).toBe(0);
   });
 
+  it('goals that were not read have no number, rather than 0 (UX review of #1985)', async () => {
+    const http = scriptedCaller({
+      list_pending: () => PENDING,
+      list_connection_requests: () => ({ items: [] }),
+      list_goals: () => {
+        throw new HttpError('capability_error', 'db unavailable', 'internal_error');
+      },
+    });
+    const { result } = renderHook(() => useDecisions(http, SILENT_PUSH_SOURCE, 'p-1', null), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.goalCount).toBeNull();
+    expect(result.current.actionCount).toBe(1);
+  });
+
   it('a refused read counts nothing and is not asked again', async () => {
     const http = scriptedCaller({
       list_pending: () => {
@@ -213,11 +229,35 @@ describe('useDecisions', () => {
     });
     await waitFor(() => expect(result.current.counts.goals).toBe(1));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.goalCount).toBe(1);
     expect(result.current.actionCount).toBeNull();
     const before = http.calls.filter((c) => c.name === 'list_pending').length;
     act(() => source.pending());
     await act(async () => undefined);
     expect(http.calls.filter((c) => c.name === 'list_pending').length).toBe(before);
+  });
+
+  it('legacy 1232: a read that fails still ends the wait, says the list may leave something out, and a retry fills it in', async () => {
+    let broken = true;
+    const http = scriptedCaller({
+      list_pending: () => {
+        if (broken) throw new HttpError('capability_error', 'db unavailable', 'internal_error');
+        return PENDING;
+      },
+      list_connection_requests: () => ({ items: [] }),
+      list_goals: () => ({ items: [] }),
+    });
+    const { result } = renderHook(() => useDecisions(http, SILENT_PUSH_SOURCE, 'p-1', null), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.incomplete).toBe(true);
+    expect(result.current.items).toEqual([]);
+
+    broken = false;
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.incomplete).toBe(false));
+    expect(result.current.items.map((item) => item.key)).toEqual(['action:ar-1']);
   });
 
   it('an approval push re-reads the queue; moving in the console re-reads goals too', async () => {

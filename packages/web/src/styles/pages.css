@@ -1796,6 +1796,65 @@
   overflow-wrap: anywhere;
 }
 
+/* Batch 11a: a decided request, one line in the conversation. */
+.action-card-decided {
+  padding: var(--space-2) var(--space-3);
+}
+
+.decided-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.decided-line-allowed {
+  color: var(--ok);
+}
+
+.decided-line-refused {
+  color: var(--danger);
+}
+
+.decided-line-lapsed {
+  color: var(--text-3);
+}
+
+.decided-line > .icon {
+  flex-shrink: 0;
+}
+
+.decided-line-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--fs-13);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A phone has no room for the line beside its chip: the words wrap above them. */
+@media (max-width: 640px) {
+  .decided-line {
+    flex-wrap: wrap;
+  }
+
+  .decided-line-text {
+    flex-basis: calc(100% - 32px);
+    /* A long reason stops after two lines; 查看 has all of it. */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .decided-line > button {
+    margin-left: auto;
+  }
+}
+
 .action-card-status-only {
   border-style: dashed;
   padding: var(--space-3) var(--space-4);
@@ -2535,6 +2594,339 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
  * body colour inside the secondary line; opening the goal is the short link after the step. */
 .approval-origin-goal {
   color: var(--text);
+}
+
+/* ---- 审批中心 (batch 11a, docs/console/modules-design-2026-12-24.md 11.6) --------------------
+ * The list stands on the page, the open request in the card beside it: six parts from how far it
+ * reaches to the decision, which stays at the bottom of the window (or of the sheet). */
+.approvals-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) 10px;
+}
+
+.approvals-expiry {
+  margin: 0 0 0 auto;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.approvals-page .md-layout--wide:has(.approval-list) {
+  grid-template-columns: 384px minmax(0, 1fr);
+}
+
+.approvals-page .md-list-pane:has(.approval-list) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  overflow: visible;
+}
+
+.approvals-page .md-list-pane:has(.approval-list) > .md-pane-body {
+  padding: 0;
+  overflow: visible;
+}
+
+.approval-list {
+  gap: var(--space-1);
+}
+
+.approval-row-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.approval-row-name,
+.approval-row-origin {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.approval-row-name {
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.approval-row-time,
+.approval-row-origin {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.approval-row-line > .approval-row-time,
+.approval-row-line > .chip {
+  flex-shrink: 0;
+}
+
+.approvals-page .md-detail-pane > .md-pane-body:has(.approval-detail) {
+  display: flex;
+  flex-direction: column;
+  padding: 20px 24px 0;
+}
+
+.approval-detail {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.approval-detail-top,
+.approval-detail-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.approval-detail-top {
+  flex-wrap: wrap;
+}
+
+.approval-detail-tools {
+  margin-left: auto;
+}
+
+.approval-detail-code {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+
+.approval-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.approval-section-title {
+  align-self: flex-start;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.approval-sentence {
+  margin: 0;
+  font-size: calc(var(--fs-14) + 1px);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.approval-sentence strong {
+  font-weight: 600;
+}
+
+/* The parameters: what the gate is called with. A long value is shown whole — the decision stays
+ * in view anyway, and a value cut off in a box of its own is one an approver may not know of. */
+.approval-params {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inner);
+  overflow: hidden;
+}
+
+.approval-params table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+}
+
+.approval-params :is(th, td) {
+  padding: 9px 12px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.approval-params th {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.approval-params th:first-child {
+  width: 200px;
+}
+
+.approval-params td {
+  border-top: 1px solid var(--border);
+}
+
+.approval-param-value {
+  white-space: pre-wrap;
+}
+
+.approval-facts {
+  grid-template-columns: 104px minmax(0, 1fr);
+  row-gap: 10px;
+  margin: 0;
+}
+
+.approval-technical > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding-block: 4px;
+  border-radius: var(--radius-s);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  list-style: none;
+  cursor: pointer;
+}
+
+.approval-technical > summary::-webkit-details-marker {
+  display: none;
+}
+
+.approval-technical > summary .icon-chevron {
+  flex-shrink: 0;
+  color: var(--text-3);
+  transition: transform var(--transition);
+}
+
+.approval-technical[open] > summary .icon-chevron {
+  transform: rotate(90deg);
+}
+
+.approval-technical > .approval-facts {
+  padding: var(--space-2) 0 0 22px;
+}
+
+.approval-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: auto -24px 0;
+  padding: 14px 24px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+/* The reason's hint stands beside its label; the box takes the width under them. */
+.approval-reason .field {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 8px;
+}
+
+.approval-reason .field > :not(.field-label, .field-hint) {
+  grid-column: 1 / -1;
+}
+
+.approval-reason .field-label {
+  color: var(--text);
+}
+
+.approval-reason .field-hint {
+  grid-area: 1 / 2;
+  margin: 0;
+}
+
+.approval-footer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.approval-footer-bar button[aria-disabled="true"] {
+  opacity: 0.45;
+}
+
+.approval-still-needed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  color: var(--warn);
+}
+
+.approval-still-needed > .icon {
+  flex-shrink: 0;
+}
+
+.approval-still-needed > [data-still-needed] {
+  color: inherit;
+}
+
+.md-layout--wide .approval-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+
+/* The footer over the bottom of the window: a control that takes focus stops above it. */
+html:has(.md-layout--wide .approval-footer) {
+  scroll-padding-bottom: 220px;
+}
+
+/* In the sheet only the buttons stay: with the reason box there too, a phone would have half its
+ * height left to read the request in. */
+[role="dialog"] .approval-footer {
+  display: contents;
+}
+
+[role="dialog"] .approval-footer-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  background: var(--surface-1);
+  box-shadow: 0 var(--overlay-actions-inset, 0px) 0 0 var(--surface-1);
+}
+
+[role="dialog"]:has(.approval-footer-bar) {
+  scroll-padding-bottom: 140px;
+}
+
+@media (max-width: 640px) {
+  .approvals-expiry {
+    margin-left: 0;
+  }
+
+  .approval-footer-bar > .approval-still-needed {
+    flex-basis: 100%;
+  }
+
+  .approval-footer-bar > button {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .approval-facts {
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+
+  .approval-params th:first-child {
+    width: 42%;
+  }
+}
+
+.approval-quick-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 /* ---- Members forms (console redesign P3-4 part B) ----------------------------------------------

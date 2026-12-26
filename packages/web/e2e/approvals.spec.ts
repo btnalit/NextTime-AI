@@ -174,6 +174,13 @@ test.describe('S2.10 acceptance: approval card -> approve -> status update', () 
       { timeout: 15_000 },
     );
     await expect(chatCard.getByRole('button', { name: '批准' })).toHaveCount(0);
+    // Batch 11a: decided, the card is one line that says who decided; 查看 opens it as it was.
+    // Who decided is read once the line is on screen.
+    await chatCard.scrollIntoViewIfNeeded();
+    await expect(chatCard.getByTestId('action-card-decided')).toContainText('批准了');
+    await expect(chatCard.getByTestId('action-request-card')).toHaveCount(0);
+    await chatCard.getByRole('button', { name: /^查看/ }).click();
+    await expect(chatCard.getByTestId('action-request-card')).toBeVisible();
     // By test id, not the `.system-status-line` class: the chat card's own outcome row
     // (ActionRequestCard.tsx `action-outcome`) reuses that class and carries `data-status` itself,
     // so while the card sits on `approved` the class locator matches both (strict-mode violation).
@@ -255,7 +262,10 @@ test.describe('S2.10 acceptance: holder isolation (G4) — B cannot see or act o
     await login(page, apiKeyA);
     await page.goto('/#/work/chats');
     await page.locator('.chat-row-item').first().click();
-    const chatCardForA = cardByMarker(page, isolationGate);
+    // Folded, the card names what was acted on, and this one's scope is only the gate's own id.
+    const chatCardForA = page
+      .locator(`.action-card[data-gatekeeper-id="${isolationGate}"]`)
+      .first();
     await expect(chatCardForA).toBeVisible({ timeout: 15_000 });
     // Same post-decision reasoning as the first scenario: the seeded Gatekeeper cannot execute.
     await expect(chatCardForA.locator('.action-card-status')).toHaveAttribute(
