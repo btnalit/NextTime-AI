@@ -190,9 +190,11 @@ export function ApprovalContext({
                   className={failure.tone === 'danger' ? 'text-danger' : undefined}
                   data-testid="approval-context-failure"
                   data-failure-kind={failure.kind}
-                  title={failure.message}
                 >
                   {failure.short}
+                  <p className="text-3 text-small" data-testid="approval-context-failure-message">
+                    {failure.message}
+                  </p>
                 </dd>
               </>
             ) : null}

@@ -1,5 +1,6 @@
 import { actingThroughChipText } from '../../lib/acting-through.js';
 import { useT } from '../../lib/i18n.js';
+import { InfoLabel } from '../kit/info-tip.js';
 import { AdminAgentActingMark, actedByAdminAgent } from './AdminAgentActingChip.js';
 
 /**
@@ -26,6 +27,7 @@ export function ActingThroughChip({
     return (
       <AdminAgentActingMark
         testId="audit-admin-agent"
+        explained
         text={actingThroughChipText('admin_agent_session', null, t)}
       />
     );
@@ -33,24 +35,36 @@ export function ActingThroughChip({
   const recorded = actingThrough !== null && actingThrough !== undefined;
   const text = actingThroughChipText(actingThrough, actingName, t);
   // Review of #1038 (P3-3): a long Worker name ends in an ellipsis inside the row, never past
-  // it; the whole of it is the chip's title.
+  // it; opening the chip gives the whole of it (legacy 1143: a touch screen has no `title`).
+  const tip = recorded
+    ? actingName
+      ? text
+      : null
+    : t(
+        '这一条早于平台开始记录「经由」，或者不是在一次调用里写下的。',
+        'This row is older than the platform’s record of what an act came through, or was written outside a call.',
+      );
+  const label = <span className="audit-acting-through-text">{text}</span>;
+  const through = recorded ? actingThrough : 'unrecorded';
+  if (tip === null) {
+    return (
+      <span
+        className="chip chip-s chip-neutral audit-acting-through"
+        data-testid="audit-acting-through"
+        data-acting-through={through}
+      >
+        {label}
+      </span>
+    );
+  }
   return (
-    <span
+    <InfoLabel
       className="chip chip-s chip-neutral audit-acting-through"
-      data-testid="audit-acting-through"
-      data-acting-through={recorded ? actingThrough : 'unrecorded'}
-      title={
-        recorded
-          ? actingName
-            ? text
-            : undefined
-          : t(
-              '这一条早于平台开始记录「经由」，或者不是在一次调用里写下的。',
-              'This row is older than the platform’s record of what an act came through, or was written outside a call.',
-            )
-      }
+      testId="audit-acting-through"
+      data={{ 'data-acting-through': through }}
+      tip={tip}
     >
-      <span className="audit-acting-through-text">{text}</span>
-    </span>
+      {label}
+    </InfoLabel>
   );
 }

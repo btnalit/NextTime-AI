@@ -135,9 +135,10 @@ describe('PlatformStatusPage', () => {
     expect(nameIndex).toBeGreaterThanOrEqual(0);
     expect(nameIndex).toBeLessThan(chipIndex);
 
-    // Design review P3-8: a service with no detail is titled in words, never its raw status.
+    // Design review P3-8: a service with no detail reads in words, never its raw status.
     const kernel = entries.find((entry) => entry.textContent?.includes('kernel'));
-    expect(kernel?.getAttribute('title')).toBe('健康');
+    expect(kernel?.textContent).toContain('健康');
+    expect(kernel?.querySelector('button')).toBeNull();
 
     const note = screen.getByTestId('status-egress-proxy-unknown-note');
     expect(note.textContent).toContain('按设计不对外暴露');

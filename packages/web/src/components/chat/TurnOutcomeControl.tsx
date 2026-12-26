@@ -8,6 +8,7 @@ import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { Confirm } from '../kit/confirm.js';
 import { Icon } from '../kit/icon.js';
+import { InfoLabel } from '../kit/info-tip.js';
 
 export interface TurnOutcomeControlProps {
   readonly http: CapabilityCaller;
@@ -192,15 +193,15 @@ export function TurnProcedure({ turn }: { readonly turn: TurnAttributionWire }) 
       <span className="turn-outcome-name">
         {turn.procedure.name} v{turn.procedure.version}
       </span>
-      <span
+      <InfoLabel
         className="turn-outcome-basis"
-        title={t(
+        tip={t(
           '入口 agent 自己报告的，内核没有核验它是否真的照做',
           'Reported by the entry agent itself; the kernel did not verify it was followed',
         )}
       >
         {t('agent 自报', 'agent-reported')}
-      </span>
+      </InfoLabel>
     </span>
   );
 }

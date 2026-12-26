@@ -147,15 +147,11 @@ export function SkillDraftEvaluations({
       <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
         <span className="section-title">{t('评测', 'Evaluation')}</span>
         {canStart ? (
+          // ux-lint-allow-disabled: the notice below says an evaluation is running, with its link.
           <Button
             variant="secondary"
             size="s"
             disabled={running !== undefined}
-            title={
-              running !== undefined
-                ? t('这个草稿已经有一次评测在跑', 'This draft is already being evaluated')
-                : undefined
-            }
             onClick={() => setStarting(true)}
             data-testid="skill-draft-evaluate"
           >

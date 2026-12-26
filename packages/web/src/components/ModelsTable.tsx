@@ -1,5 +1,6 @@
 import type { ModelRow } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
+import { InfoLabel } from './kit/info-tip.js';
 import { ModelHealthTag } from './kit/model-health.js';
 import { EmptyState } from './ui/EmptyState.js';
 
@@ -64,15 +65,15 @@ export function ModelsTable({ models }: ModelsTableProps) {
                 {row.priced === true ? (
                   <span className="text-3">{t('已设', 'Set')}</span>
                 ) : row.priced === false ? (
-                  <span
+                  <InfoLabel
                     className="chip chip-s chip-warn"
-                    title={t(
+                    tip={t(
                       '调用它算不出花费，工作区的日成本上限管不到它',
                       'The cost of its calls cannot be worked out, so the workspace’s daily cost budget does not cover it',
                     )}
                   >
                     {t('没有价格', 'No price')}
-                  </span>
+                  </InfoLabel>
                 ) : (
                   <span className="text-3">—</span>
                 )}

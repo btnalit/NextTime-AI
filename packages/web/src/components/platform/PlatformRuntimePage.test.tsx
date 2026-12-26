@@ -204,11 +204,8 @@ describe('PlatformRuntimePage', () => {
     expect(within(runningRow).queryByTestId('runtime-resident-exited')).toBeNull();
 
     const exitedRow = await screen.findByTestId('runtime-resident-row-p-exited');
-    expect(within(exitedRow).getByTestId('runtime-resident-exited')).toBeTruthy();
-    // Legacy sweep (console batch, 2026-10-16): Docker's state reads as a label in the tooltip.
-    expect(within(exitedRow).getByTestId('runtime-resident-exited').getAttribute('title')).toBe(
-      '已退出',
-    );
+    // Legacy sweep (console batch, 2026-10-16): Docker's state reads as a label.
+    expect(within(exitedRow).getByTestId('runtime-resident-exited').textContent).toBe('已退出');
     expect(within(exitedRow).queryByTestId('runtime-resident-running')).toBeNull();
   });
 
@@ -473,8 +470,7 @@ describe('PlatformRuntimePage', () => {
     expect(notice.textContent).toContain('把 nexttime-ai-worker-runtime:v3 设为活动');
     const roll = screen.getByTestId('runtime-roll-entry-containers') as HTMLButtonElement;
     expect(roll.disabled).toBe(true);
-    expect(roll.title).toBe('活动镜像起不了容器，先换一个活动镜像');
-    // The reason is on the page too, not only in the hover title (#698 UX P3).
+    // The reason is on the page, not in a hover title (#698 UX P3, legacy 1143).
     expect(screen.getByTestId('runtime-roll-missing').textContent).toBe(
       '活动镜像起不了容器，先换一个活动镜像',
     );
@@ -532,8 +528,7 @@ describe('PlatformRuntimePage', () => {
 
     const button = (await screen.findByTestId('runtime-rollback')) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(button.title).toContain('没有可回滚到的不同值');
-    // Audit P1-9: the reason is visible next to the button, not only in a hover title.
+    // Audit P1-9: the reason is visible next to the button, not in a hover title.
     expect(screen.getByTestId('runtime-rollback-missing').textContent).toBe(
       '没有可回滚的上一个镜像',
     );

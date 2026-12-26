@@ -516,12 +516,11 @@ export function ComboboxChips({ values, onRemove, unknown, disabled, testId }: C
   return (
     <ul className="pick-chips" data-testid={testId}>
       {values.map((value) => (
-        <li
-          key={value}
-          className={cn('pick-chip', unknown?.has(value) && 'pick-chip-unknown')}
-          title={unknown?.has(value) ? t('目录里没有这一项', 'Not in the directory') : undefined}
-        >
+        <li key={value} className={cn('pick-chip', unknown?.has(value) && 'pick-chip-unknown')}>
           <span>{value}</span>
+          {unknown?.has(value) ? (
+            <span className="pick-chip-note">{t('不在目录里', 'not in the directory')}</span>
+          ) : null}
           <button
             type="button"
             className="pick-chip-remove"

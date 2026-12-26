@@ -247,15 +247,16 @@ export function DeprecateConfirm({
  *  private to the caller alone and easy to recreate. */
 export function DiscardDraftConfirm({
   busy,
-  heldReason,
+  held = false,
   target,
   description,
   onConfirm,
   testId,
 }: {
   readonly busy: boolean;
-  /** Why it cannot be discarded now (a draft under evaluation, #833 UX P3-1); held while set. */
-  readonly heldReason?: string;
+  /** It cannot be discarded now (a draft under evaluation, #833 UX P3-1); the caller says why
+   *  beside the button (`kit/still-needed`). */
+  readonly held?: boolean;
   readonly target: string;
   /** What discarding does to this kind of draft — deleted outright by default (`discard_draft`);
    *  an Operation draft is kept and marked instead (legacy 278, `discard_operation_draft`). */
@@ -278,11 +279,11 @@ export function DiscardDraftConfirm({
         if (!next) setReason('');
       }}
       anchor={
+        // ux-lint-allow-disabled: the caller writes why it is held beside it.
         <Button
           variant="ghost"
           size="s"
-          disabled={busy || heldReason !== undefined}
-          title={heldReason}
+          disabled={busy || held}
           onClick={() => setOpen(true)}
           data-testid={`${testId}-trigger`}
         >
@@ -317,7 +318,7 @@ export function DiscardDraftConfirm({
 export function RejectDraftConfirm({
   kind,
   busy,
-  heldReason,
+  held = false,
   target,
   inUseVersion,
   onConfirm,
@@ -326,7 +327,7 @@ export function RejectDraftConfirm({
   readonly kind: 'skill' | 'procedure';
   readonly busy: boolean;
   /** As `DiscardDraftConfirm`'s. */
-  readonly heldReason?: string;
+  readonly held?: boolean;
   readonly target: string;
   /** The family's version in use, which stays in use; `undefined`: none. */
   readonly inUseVersion: number | undefined;
@@ -349,11 +350,11 @@ export function RejectDraftConfirm({
         if (!next) setReason('');
       }}
       anchor={
+        // ux-lint-allow-disabled: the caller writes why it is held beside it.
         <Button
           variant="ghost"
           size="s"
-          disabled={busy || heldReason !== undefined}
-          title={heldReason}
+          disabled={busy || held}
           onClick={() => setOpen(true)}
           data-testid={`${testId}-trigger`}
         >

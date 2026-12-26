@@ -7,6 +7,7 @@ import type { WireMembership } from '../../lib/auth-api.js';
 import { LangProvider, useLang } from '../../lib/i18n.js';
 import { rememberWorkspace } from '../../lib/recent-workspaces.js';
 import type { WorkspaceRole } from '../../lib/role.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { MobileTopBar, NavDrawer, Sidebar, type SidebarProps } from './Sidebar.js';
 
 afterEach(cleanup);
@@ -974,10 +975,11 @@ describe('Sidebar', () => {
       // The chip sits before the role.
       expect(chip.closest('.scope-caption')?.textContent).toBe('试验所有者');
       // S11 AA4c-3: the icon rail (≤1100px) hides the caption, so a trial workspace keeps a
-      // marker there too, named for screen readers.
+      // marker there too; opening it says what a trial workspace is (legacy 1143).
       const rail = screen.getByTestId('sidebar-rail-trial');
-      expect(rail.getAttribute('role')).toBe('img');
+      expect(rail.tagName).toBe('BUTTON');
       expect(rail.getAttribute('aria-label')).toBe('试验工作区');
+      expect(tipOf(rail)).toContain('试验');
 
       // A single trial membership (no switcher) still shows the chip.
       rerender(

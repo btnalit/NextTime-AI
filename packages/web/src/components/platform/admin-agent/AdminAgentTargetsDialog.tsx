@@ -26,6 +26,7 @@ import { InlineError } from '../../kit/inline-error.js';
 import { Notice } from '../../kit/notice.js';
 import { SkeletonRows } from '../../kit/skeleton.js';
 import { StatusChip } from '../../kit/status-chip.js';
+import { StillNeeded } from '../../kit/still-needed.js';
 import { sharedTargetsText } from './text.js';
 
 export interface AdminAgentTargetsDialogProps {
@@ -342,18 +343,22 @@ export function AdminAgentTargetsDialog({
               ) : null}
             </div>
           ) : null}
+          <StillNeeded
+            reason={
+              changed
+                ? null
+                : t(
+                    '还没有改动：勾选或去掉工作区后再保存',
+                    'Nothing changed yet: tick or untick a workspace first',
+                  )
+            }
+            hidden={busy || moved?.settled === true}
+            testId="admin-agent-targets-missing"
+          />
           <Button
             variant="primary"
             size="s"
             disabled={busy || !changed}
-            title={
-              !changed && !busy
-                ? t(
-                    '还没有改动：勾选或去掉工作区后再保存',
-                    'Nothing changed yet: tick or untick a workspace first',
-                  )
-                : undefined
-            }
             aria-busy={busy || undefined}
             onClick={() => void save()}
             data-testid="admin-agent-targets-save"
