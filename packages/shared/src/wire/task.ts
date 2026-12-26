@@ -251,6 +251,28 @@ export const TaskChainWireSchema = z
   .strict();
 export type TaskChainWire = z.infer<typeof TaskChainWireSchema>;
 
+/**
+ * C-038: the GoalRun a Task works for, and its place in it — so a reader gets from the Task back to
+ * the goal. `planRevision` is the revision the Task runs under. A Task of a goal is exactly one of
+ * three (task/0014), told apart by the Task's `purpose`:
+ *   - a step's (`purpose` `null`): `stepKey`, the step's key in that revision — an attempt of it, or
+ *     a child Task its Worker started;
+ *   - a planning Task (`planning`): neither of the below;
+ *   - a review Task (`review`): `checkKey` and `round`, the acceptance check it scores for and that
+ *     check's verification round.
+ * A reference only: whether the acceptance passed is the goal's to say (`get_goal`).
+ */
+export const TaskGoalRunWireSchema = z
+  .object({
+    goalRunId: z.string(),
+    planRevision: z.number().int().positive(),
+    stepKey: z.string().optional(),
+    checkKey: z.string().optional(),
+    round: z.number().int().positive().optional(),
+  })
+  .strict();
+export type TaskGoalRunWire = z.infer<typeof TaskGoalRunWireSchema>;
+
 export const TaskWireSchema = z
   .object({
     id: z.string(),
@@ -342,6 +364,10 @@ export const TaskWireSchema = z
     /** C-006 (TR1 contract): the scheduled task (Trigger) run whose goal this Task works for.
      *  Absent on every other Task. Set from TR4 on. */
     fromTrigger: FromTriggerWireSchema.optional(),
+    /** C-038: the goal this Task works for. Absent on a Task of no goal, and for a reader who may not
+     *  read that goal (`get_goal`'s own rule) — the two are not told apart. A Worker's Handle holds
+     *  no goal read, so a Worker never gets it, on its own Task either. */
+    goalRun: TaskGoalRunWireSchema.optional(),
   })
   .strict();
 export type TaskWire = z.infer<typeof TaskWireSchema>;

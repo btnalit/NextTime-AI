@@ -59,6 +59,7 @@ import {
   stepAdmissionView,
 } from '../../lib/worker-spec-detail.js';
 import { CheckpointState } from '../checkpoints/CheckpointState.js';
+import { InfoLabel } from '../kit/info-tip.js';
 import { OutputReader } from '../kit/markdown-reader.js';
 import { Notice } from '../kit/notice.js';
 import { RefChip } from '../kit/ref-chip.js';
@@ -746,13 +747,13 @@ function Attempts({
               </span>
             ) : null}
             {attempt.status === 'failed' && attempt.failureReason ? (
-              <span
+              <InfoLabel
                 className="text-danger"
-                data-testid="goal-step-attempt-failure"
-                title={taskFailureReasonText(attempt.failureReason, t).detail}
+                testId="goal-step-attempt-failure"
+                tip={taskFailureReasonText(attempt.failureReason, t).detail}
               >
                 {taskFailureReasonText(attempt.failureReason, t).short}
-              </span>
+              </InfoLabel>
             ) : null}
             <time className="text-3" title={formatDateTime(attempt.createdAt)}>
               {formatRelative(attempt.createdAt, t)}

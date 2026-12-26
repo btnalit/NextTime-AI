@@ -6,6 +6,7 @@ import type { CapabilityCaller } from '../lib/clients.js';
 import { HttpError } from '../lib/http-client.js';
 import { LangProvider } from '../lib/i18n.js';
 import { type GatekeeperCardCounts, GatekeeperDetailDrawer } from './GatekeeperDetailDrawer.js';
+import { tipOf } from './kit/info-tip.test-helpers.js';
 
 afterEach(cleanup);
 
@@ -499,7 +500,7 @@ describe('GatekeeperDetailDrawer', () => {
     renderDrawer(http);
     const chip = await screen.findByTestId('gatekeeper-op-held-orders.lookup');
     expect(chip.textContent).toBe('发布不了');
-    expect(chip.getAttribute('title')).toContain('Authorization（请求头）');
+    expect(tipOf(chip)).toContain('Authorization（请求头）');
     expect(screen.queryByTestId('gatekeeper-op-held-stock.get')).toBeNull();
   });
   it('review #501 on #577 ②: versions of one name listed side by side each say their version; a name listed once does not', async () => {

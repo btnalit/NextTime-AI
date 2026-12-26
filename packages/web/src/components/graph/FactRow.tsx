@@ -140,8 +140,11 @@ export function FactRow({
   const validFrom = formatDateTime(fact.validFrom);
   const validity =
     fact.validUntil === null
-      ? t(`自 ${validFrom}`, `from ${validFrom}`)
-      : `${validFrom} – ${formatDateTime(fact.validUntil)}`;
+      ? t(`有效期自 ${validFrom}`, `Valid from ${validFrom}`)
+      : t(
+          `有效期 ${validFrom} – ${formatDateTime(fact.validUntil)}`,
+          `Valid ${validFrom} – ${formatDateTime(fact.validUntil)}`,
+        );
 
   return (
     <li
@@ -186,13 +189,11 @@ export function FactRow({
             {epistemicStatusLabel(fact.epistemicStatus, t)}
           </span>
           {fact.confidence !== null ? (
-            <span className="meta-sep" title={t('置信度', 'Confidence')}>
-              置信 {fact.confidence.toFixed(2)}
+            <span className="meta-sep">
+              {t('置信', 'Confidence')} {fact.confidence.toFixed(2)}
             </span>
           ) : null}
-          <span className="meta-sep" title={t('有效期', 'Validity')}>
-            {validity}
-          </span>
+          <span className="meta-sep">{validity}</span>
           <span className="meta-sep" title={formatDateTime(fact.lastObservedAt ?? fact.recordedAt)}>
             {clock}
           </span>

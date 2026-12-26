@@ -20,6 +20,7 @@ import {
 } from '../lib/ws-client.js';
 import { ChatPage } from './ChatPage.js';
 import { goalDetail } from './goals/goal-fixtures.test-helpers.js';
+import { tipOf } from './kit/info-tip.test-helpers.js';
 import { ToastProvider } from './ui/Toast.js';
 
 afterEach(() => {
@@ -1511,9 +1512,7 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
     await waitFor(() =>
       expect((screen.getByTestId('chat-model-select') as HTMLSelectElement).disabled).toBe(true),
     );
-    expect(screen.getByTestId('chat-model-select').getAttribute('title')).toContain(
-      'Turn 进行中不能切换模型',
-    );
+    expect(tipOf(screen.getByTestId('chat-model-select'))).toContain('Turn 进行中不能切换模型');
     act(() => handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'completed' }));
     await waitFor(() =>
       expect((screen.getByTestId('chat-model-select') as HTMLSelectElement).disabled).toBe(false),

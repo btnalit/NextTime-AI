@@ -19,6 +19,7 @@ import type { ModelRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { type ProviderStatus, describeProviderHealth } from '../../lib/provider-status.js';
 import { Icon } from '../kit/icon.js';
+import { InfoTip } from '../kit/info-tip.js';
 import { ModelHealthTag, ModelOption, modelHealth } from '../kit/model-health.js';
 import { Notice } from '../kit/notice.js';
 import { Select } from '../kit/select.js';
@@ -229,7 +230,7 @@ export function ModelSwitcher({
           onChange={(event) => void choose(event.target.value)}
           disabled={disabled}
           // The name is cut with an ellipsis where the box is narrow; the whole of it is here.
-          title={disabledReason ?? modelLabel(current.effective.model, models)}
+          title={modelLabel(current.effective.model, models)}
           aria-describedby={disabledReason ? `${selectId}-why` : undefined}
           data-testid="chat-model-select"
         >
@@ -266,6 +267,11 @@ export function ModelSwitcher({
        *  for the workspace default — an override's option already carries the status (#530 P2:
        *  never twice); the reason and next step are ChatModelHealthNotice's, above the composer. */}
       {override === null ? <ModelHealthTag model={runningRow} testId="chat-model-health" /> : null}
+      {/* Legacy 1143: a refusal that lasts is behind a "!"; a Turn under way ends by itself, and the
+       *  line beside the box says to wait for it. */}
+      {disabledReason && !turnRunning ? (
+        <InfoTip topic={t('切换模型', 'Switch model')}>{disabledReason}</InfoTip>
+      ) : null}
       {disabledReason ? (
         <span id={`${selectId}-why`} className="visually-hidden">
           {disabledReason}

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { actionHint, actionLabel } from '../../lib/capability-labels.js';
 import { capabilityModeLabel, groupCapabilitiesByMode } from '../../lib/catalog-pickers.js';
 import type { CapabilityNameRow } from '../../lib/governance.js';
@@ -236,20 +236,13 @@ export function CapabilityPickerField({
                 </div>
                 {open
                   ? group.rows.map((row) => (
-                      <label className="checkbox" key={row.name}>
-                        <input
-                          type="checkbox"
-                          checked={selected.includes(row.name)}
-                          onChange={() => setGroup([row.name], !selected.includes(row.name))}
-                          disabled={disabled}
-                        />
-                        {/* Audit P1-8: what it does first, the registry name as the secondary
-                         *  text a builder recognizes from docs and errors. */}
-                        <span title={actionHint(row.name, t) ?? undefined}>
-                          {actionLabel(row.name, t)}{' '}
-                          <span className="mono text-3 text-small">{row.name}</span>
-                        </span>
-                      </label>
+                      <CapabilityOption
+                        key={row.name}
+                        name={row.name}
+                        checked={selected.includes(row.name)}
+                        disabled={disabled}
+                        onToggle={() => setGroup([row.name], !selected.includes(row.name))}
+                      />
                     ))
                   : null}
               </fieldset>
@@ -263,6 +256,48 @@ export function CapabilityPickerField({
           {error}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/** One capability in the checklist. What it does stands under its name: a builder ticks it on that,
+ *  so it is written out rather than left to a hover (legacy 1143). It describes the checkbox instead
+ *  of joining its name, and is absent for an action the console has no copy for. */
+function CapabilityOption({
+  name,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  readonly name: string;
+  readonly checked: boolean;
+  readonly disabled: boolean | undefined;
+  readonly onToggle: () => void;
+}) {
+  const t = useT();
+  const hintId = useId();
+  const hint = actionHint(name, t);
+  return (
+    <div>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={onToggle}
+          disabled={disabled}
+          aria-describedby={hint === null ? undefined : hintId}
+        />
+        {/* Audit P1-8: what it does first, the registry name as the secondary text a builder
+         *  recognizes from docs and errors. */}
+        <span>
+          {actionLabel(name, t)} <span className="mono text-3 text-small">{name}</span>
+        </span>
+      </label>
+      {hint === null ? null : (
+        <p className="checkbox-hint" id={hintId}>
+          {hint}
+        </p>
+      )}
     </div>
   );
 }

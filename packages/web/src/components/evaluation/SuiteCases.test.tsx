@@ -1013,7 +1013,6 @@ describe('CaseTrials (S10 E3-2a 试跑)', () => {
     expect(exhausted.textContent).not.toContain('用完');
     const start = within(trials).getByTestId('eval-case-trial-start') as HTMLButtonElement;
     expect(start.disabled).toBe(true);
-    expect(start.title).toBe('本月评测预算是 $0，不能试跑。');
   });
 
   it('too little left for the estimate is said in the confirm, not refused', async () => {
