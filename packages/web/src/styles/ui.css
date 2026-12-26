@@ -318,6 +318,16 @@ tr[aria-current="true"] .chip:not(.chip-unknown) {
   margin-top: var(--space-2);
 }
 
+/* `kit/empty-state`, block: straight on the page it is a quiet filled block; in a titled card the
+ * card is the container, and a second box inside it is one too many (design gap 9.5). */
+.empty-block {
+  background: var(--surface-2);
+}
+
+:is(.card, .section-card) .empty-block {
+  background: none;
+}
+
 /* ---- ErrorBanner --------------------------------------------------------------------- */
 .error-banner {
   display: flex;
@@ -1546,6 +1556,61 @@ li[aria-current="true"] {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+/* ---- LearnMore ------------------------------------------------------------------------ */
+.learn-more {
+  min-width: 0;
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+
+/* The whole sentence opens it, so a finger has more to hit than the two words. */
+.learn-more > summary {
+  list-style: none;
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+  /* 24px to hit, in the one line the sentence would take without it. */
+  padding-block: 3px;
+  margin-block: -3px;
+  border-radius: var(--radius-s);
+}
+
+.learn-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.learn-more-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.learn-more > summary:hover .learn-more-toggle {
+  text-decoration: underline;
+}
+
+.learn-more-toggle .icon-chevron {
+  width: 12px;
+  height: 12px;
+  transition: transform var(--transition);
+}
+
+.learn-more[open] > summary .icon-chevron {
+  transform: rotate(90deg);
+}
+
+.learn-more-body {
+  max-width: 96ch;
+  text-wrap: pretty;
+  margin-top: var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border);
+  color: var(--text-2);
+  line-height: 1.6;
 }
 
 /* ---- RefChip (S6-A0 §5.9 principle 3: id 永不裸露) ------------------------------------- */

@@ -111,6 +111,10 @@ export function NotificationsPage({ http, pushes }: NotificationsPageProps) {
       breadcrumb={breadcrumbFor('notifications', t)}
       title={t('通知', 'Notifications')}
       description={t(
+        '和你有关的进展：任务、目标、审批和预算。只有你自己看得到。',
+        'News that concerns you: tasks, goals, approvals and budgets. Only you see it.',
+      )}
+      more={t(
         '与你有关的事：你的任务失败、目标结束或暂停、动作请求有了结果或等你审批、定时任务被跳过或暂停，以及工作区的预算提醒。只有你看得到自己的通知。',
         'What concerns you: your task failed, your goal ended or paused, an action request was decided or awaits your approval, your scheduled task was skipped or paused, or the workspace neared its budget. Only you see your notifications.',
       )}

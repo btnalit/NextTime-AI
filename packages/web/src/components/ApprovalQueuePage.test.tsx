@@ -790,9 +790,11 @@ describe('ApprovalQueuePage decisions (S6-A B2 / C25)', () => {
         .map((tab) => tab.textContent),
     ).toEqual(['动作', '管理员提案2', '连接申请']);
     // Batch 4b: the header says what the whole center holds, so it still fits on every tab.
-    expect(
-      screen.getByRole('heading', { level: 1, name: '审批中心' }).parentElement?.textContent,
-    ).toContain(
+    const header = screen.getByRole('heading', { level: 1, name: '审批中心' }).parentElement;
+    expect(header?.querySelector('summary')?.textContent).toContain(
+      '等你决定的动作、管理员提案和连接申请。',
+    );
+    expect(header?.textContent).toContain(
       '等你决定的事：Worker 提出的执行类动作（批准后由门执行）、管理员提案里本工作区的部分、成员的连接申请。',
     );
     fireEvent.click(within(strip).getByRole('tab', { name: /管理员提案/ }));

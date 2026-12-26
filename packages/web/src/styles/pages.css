@@ -2456,6 +2456,22 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   --overlay-actions-inset: var(--space-4);
 }
 
+/* Batch 8b (design gap 9.5): a list with nothing in it and no detail beside it is an empty state
+ * on the page, as 目标 shows it — not a white card down to the bottom of the window. */
+.md-layout:not(:has(> .md-detail-pane)) > .md-pane:has(.empty-block):not(:has(li)) {
+  align-self: start;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.md-layout:not(:has(> .md-detail-pane)) > .md-pane:has(.empty-block):not(:has(li)) > .md-pane-body {
+  padding: 0;
+  overflow: visible;
+}
+
 .md-pane-footer {
   flex-shrink: 0;
   padding: var(--space-2) var(--space-4);

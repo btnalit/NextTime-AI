@@ -971,7 +971,17 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
           <EmptyState
             title={t('没有符合筛选的 Operation', 'No operations match these filters')}
             action={
-              <Button variant="secondary" onClick={() => setFilter(ANY_OPERATION)}>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setFilter(ANY_OPERATION);
+                  // The button goes away with the filters it cleared: back to the search box, as
+                  // the bar's own 「重置」 does.
+                  document
+                    .querySelector<HTMLElement>('[data-testid="operation-filter-search"]')
+                    ?.focus();
+                }}
+              >
                 {t('重置', 'Reset')}
               </Button>
             }

@@ -125,7 +125,7 @@ export function DegradedList({
   );
 }
 
-/** The per-tab toolbar: the one primary action of the page ("新建草稿", §5.9 principle 1) plus
+/** The per-tab toolbar: "新建草稿" plus
  *  the refresh — hidden entirely when the session has learned it may not propose. */
 export function DraftToolbar({
   canPropose,
@@ -134,6 +134,7 @@ export function DraftToolbar({
   refreshing,
   testId,
   extra,
+  nothingYet,
 }: {
   readonly canPropose: boolean;
   readonly onNewDraft: () => void;
@@ -143,6 +144,10 @@ export function DraftToolbar({
   /** An extra action grouped right after "New draft" — the Workers tab's own "从模板创建
    *  （ops-runner）" (J7/CW1). `undefined` for every other tab, unchanged layout. */
   readonly extra?: ReactNode;
+  /** The tab lists nothing and no editor is open: writing the first one is the page's primary
+   *  action. Beside an open draft or editor that is its own 发布 / 保存, and there is one primary
+   *  button on a page (§5.9 principle 1). */
+  readonly nothingYet: boolean;
 }) {
   const t = useT();
   return (
@@ -150,7 +155,11 @@ export function DraftToolbar({
       {canPropose || extra ? (
         <div className="row-wrap">
           {canPropose ? (
-            <Button variant="primary" onClick={onNewDraft} data-testid={testId}>
+            <Button
+              variant={nothingYet ? 'primary' : 'secondary'}
+              onClick={onNewDraft}
+              data-testid={testId}
+            >
               {t('新建草稿', 'New draft')}
             </Button>
           ) : null}

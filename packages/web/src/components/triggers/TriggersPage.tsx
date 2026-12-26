@@ -100,6 +100,17 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
         description={
           reader.seesOnlyOwn
             ? t(
+                '按时间表自动发起的目标。每次都用创建人的身份，在预算内运行。你只能看到自己建的。',
+                'Goals started on a schedule, each run as its creator and within its budget. You see only the ones you made.',
+              )
+            : t(
+                '按时间表自动发起的目标。每次都用创建人的身份，在预算内运行。',
+                'Goals started on a schedule, each run as its creator and within its budget.',
+              )
+        }
+        more={
+          reader.seesOnlyOwn
+            ? t(
                 '按时间表建目标：运行一个已发布的流程，或把一段话交给只读 Worker。每次都以创建人的名义、在预算内运行，结果写回它的对话。你只能看到自己建的。',
                 'Start a goal on a schedule: run a published Procedure, or hand a sentence to the read-only Worker. Each run is in its creator’s name and within its budget, and reports back to its conversation. You see only the ones you made.',
               )
