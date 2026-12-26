@@ -53,8 +53,8 @@ import {
  *   - a `verify` step is an acceptance check of the goal: its `check`, which the platform makes, or
  *     — without one — what the requester confirms. A plan has at most one check the requester
  *     confirms, so every such step goes into one (key `verify`), its descriptions numbered;
- *   - an `operation` or `approval` step is not a goal step (W1: a goal's steps run Workers), so a
- *     Procedure with one makes no plan.
+ *   - an `operation` or `approval` step is not taken into a plan made from a Procedure yet (GO19b-3): a
+ *     Procedure with one makes no plan, though a plan written out may hold a checkpoint.
  *
  * The parameters are checked against the Procedure's `parameters` schema with the rules a step's
  * output is (`validateOutput`, places under `fromProcedure.parameters`). Publishing a Procedure
@@ -209,7 +209,7 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
       // Publishing keeps such a Procedure: it is still followed by hand (record_procedure_followed).
       if (parameters.kind === 'values') {
         problems.push(
-          `Procedure step ${n} is an ${step.kind} step — a goal's plan runs Workers and checks their work, so a Procedure with an ${step.kind} step makes no plan`,
+          `Procedure step ${n} is an ${step.kind} step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an ${step.kind} step makes no plan`,
         );
       }
       continue;

@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import type { GoalDetailWire, PlanRevisionWire, PlanningRoundWire } from '@nexttime/shared';
+import type {
+  ApprovalPlanStep,
+  GoalDetailWire,
+  PlanRevisionWire,
+  PlanningRoundWire,
+} from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -815,6 +820,34 @@ describe('the planner card after the UX review of #864', () => {
     const input = within(added).getByTestId('goal-planner-step-input').textContent ?? '';
     expect(input).toContain('"hosts": 3');
     expect(input).not.toContain('abc');
+  });
+
+  it('GO19a-2: the confirm says of a checkpoint it adds what it asks, who decides and how long it waits', async () => {
+    const detail = proposedDetail();
+    const base = proposedPlan(detail);
+    const go: ApprovalPlanStep = {
+      key: 'go',
+      kind: 'approval',
+      prompt: '新证书对吗？',
+      approver: { kind: 'gate', gatekeeperId: GATE_ID },
+      timeoutSeconds: 3600,
+    };
+    renderPage(
+      scriptedHttp(
+        handlers(detail, workspace('p-alice', 'member'), {
+          get_goal_revision: () => ({
+            ...base,
+            plan: { ...base.plan, steps: [go, ...base.plan.steps] },
+          }),
+        }),
+      ),
+    );
+    await screen.findByTestId('goal-planner-changes');
+    fireEvent.click(screen.getByTestId('goal-planner-accept'));
+    const confirm = await screen.findByTestId('goal-planner-accept-confirm');
+    expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
+      '检查点 go 会问「新证书对吗？」，由你以外、能审批门「cert-gate」动作的人决定，最多等 1 小时',
+    );
   });
 
   it('P3-5: the confirm names a removed step as stopping only while it still runs', async () => {

@@ -1093,6 +1093,8 @@ function StepEditor({
           <span className="chip chip-warn chip-s" data-testid="goal-plan-step-held">
             {held}
           </span>
+        ) : run?.approval ? (
+          <StatusChip machine="stepApproval" status={run.approval.status} size="s" />
         ) : run ? (
           <StatusChip machine="stepRun" status={run.status} size="s" />
         ) : null}

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
+import { stepApproval } from '../checkpoints/checkpoint-fixtures.test-helpers.js';
 import { GoalDetailPage } from './GoalDetailPage.js';
 import { GoalPlanEditor } from './GoalPlanEditor.js';
 import { GATE_ID, WORKER_ID, goalDetail, stepRun } from './goal-fixtures.test-helpers.js';
@@ -1836,6 +1837,23 @@ describe('checkpoints in the plan editor (GO19a-2)', () => {
     });
   };
 
+  it('says how a checkpoint stands in a checkpoint’s words, as the goal page does', async () => {
+    const goal = withCheckpoint('failed');
+    const approval = stepApproval({ status: 'expired', mayDecide: false });
+    const http = scriptedHttp(
+      handlers(
+        {
+          ...goal,
+          steps: goal.steps.map((run) => (run.stepKey === 'go' ? { ...run, approval } : run)),
+        },
+        workspace('p-alice', 'member'),
+      ),
+    );
+    renderPage(http);
+    await openEditor();
+    expect(step('go').querySelector('.chip[data-status]')?.textContent).toBe('已过期');
+  });
+
   it('adds one before a step: the question typed, who decides and the wait picked, the goal given the time', async () => {
     const http = scriptedHttp(
       handlers(paused(), workspace('p-alice', 'member'), { revise_goal: revised }),
@@ -1894,7 +1912,7 @@ describe('checkpoints in the plan editor (GO19a-2)', () => {
     fireEvent.click(screen.getByTestId('goal-plan-submit'));
     const confirm = await screen.findByTestId('goal-plan-confirm');
     expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
-      '检查点 checkpoint 会问「新证书对吗？ 看指纹。」，由能审批门「cert-gate」动作的人（你也可以）决定，最多等 4 小时',
+      '检查点 checkpoint 会问「新证书对吗？ 看指纹。」，由能审批门「cert-gate」动作的人（你有这个权限的话也算）决定，最多等 4 小时',
     );
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() => expect(sentPlan(http)).not.toBeNull());

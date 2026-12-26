@@ -1049,20 +1049,17 @@ function ResumeConfirm({
         ]
       : []),
   ];
-  const [retry, setRetry] = useState<ReadonlySet<string>>(new Set());
-  const toggle = (key: string) =>
-    setRetry((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  // What the person ticked or unticked. Where only checkpoints did not pass, resuming without asking
+  // again stops at them at once, so they start ticked (UX seat on #1970).
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const askAgain = failed.every((key) => checkpoints.has(key));
+  const retried = (key: string) => chosen.get(key) ?? askAgain;
   return (
     <Confirm
       tier="medium"
       {...control}
       onOpenChange={(next) => {
-        if (!next) setRetry(new Set());
+        if (!next) setChosen(new Map());
         control.onOpenChange(next);
       }}
       title={t('继续这个目标', 'Resume this goal')}
@@ -1072,7 +1069,7 @@ function ResumeConfirm({
       )}
       {...(dropped.length > 0 ? { impact: dropped } : {})}
       confirmLabel={t('继续', 'Resume')}
-      onConfirm={() => onResume(failed.filter((key) => retry.has(key)))}
+      onConfirm={() => onResume(failed.filter(retried))}
     >
       {failed.length > 0 ? (
         <fieldset className="stack-s fieldset-box" data-testid="goal-op-resume-retry">
@@ -1084,7 +1081,11 @@ function ResumeConfirm({
           </legend>
           {failed.map((key) => (
             <label key={key} className="row-wrap text-small">
-              <input type="checkbox" checked={retry.has(key)} onChange={() => toggle(key)} />
+              <input
+                type="checkbox"
+                checked={retried(key)}
+                onChange={(event) => setChosen(new Map(chosen).set(key, event.target.checked))}
+              />
               <span className="mono">{key}</span>
               {checkpoints.has(key) ? (
                 <span className="text-3">{t('检查点，再问一次', 'checkpoint: ask again')}</span>

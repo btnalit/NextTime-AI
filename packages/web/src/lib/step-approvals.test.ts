@@ -35,7 +35,14 @@ describe('lib/step-approvals', () => {
       },
     });
     expect(approverPhrase(both, 'p-ada', zh)).toMatch(
-      /^能审批门「01234567.*」动作的人（请求人也可以）$/,
+      /^能审批门「01234567.*」动作的人（请求人有这个权限的话也算）$/,
+    );
+    // The requester reads it of themselves, and that the plan gives them no right on the gate.
+    expect(approverPhrase(both, 'p-lin', zh)).toMatch(
+      /^能审批门「01234567.*」动作的人（你有这个权限的话也算）$/,
+    );
+    expect(approverPhrase(stepApproval(), 'p-lin', zh)).toBe(
+      '你以外、能审批门「cert-gate」动作的人',
     );
   });
 

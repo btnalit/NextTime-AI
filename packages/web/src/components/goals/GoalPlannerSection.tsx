@@ -57,6 +57,7 @@ import {
 import { type Translate, useT } from '../../lib/i18n.js';
 import { type StepChange, planStepDiff, stepChangeLine } from '../../lib/plan-step-diff.js';
 import { hrefs } from '../../lib/router.js';
+import { planCheckpointSentence } from '../../lib/step-approvals.js';
 import { admissionStopLines, stepAdmissionView } from '../../lib/worker-spec-detail.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
@@ -589,6 +590,7 @@ function PlannerProposal({
     diff && proposed.state.status === 'ready'
       ? diffImpact(
           diff,
+          proposed.state.data.plan,
           planStepDiff(goal.planRevision.plan, proposed.state.data.plan),
           acceptanceDiff(goal.planRevision.plan, proposed.state.data.plan),
           deliverableChange(goal.planRevision.plan, proposed.state.data.plan, t),
@@ -800,6 +802,7 @@ function PlannerProposal({
  *  on #866). */
 function diffImpact(
   diff: PlanDiff,
+  plan: GoalPlan,
   steps: readonly StepChange[],
   acceptance: AcceptanceDiff,
   deliverable: string | null,
@@ -810,6 +813,11 @@ function diffImpact(
   const lines: string[] = [];
   if (diff.added.length > 0)
     lines.push(t(`新增步骤：${diff.added.join('、')}`, `Steps added: ${diff.added.join(', ')}`));
+  for (const step of plan.steps) {
+    if (step.kind === 'approval' && diff.added.includes(step.key)) {
+      lines.push(planCheckpointSentence(step, gateNames, t));
+    }
+  }
   if (diff.removed.length > 0) {
     const running = diff.removed.filter((key) =>
       goal.steps.some(

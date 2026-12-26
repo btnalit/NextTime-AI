@@ -118,6 +118,10 @@ describe('CheckpointCard (GO19a-2)', () => {
     fireEvent.click(await screen.findByTestId('checkpoint-approve'));
     const dialog = await screen.findByTestId('checkpoint-approve-confirm');
     expect(dialog.textContent).toContain('不批准任何动作');
+    // The dialog lies over the question on the card.
+    expect(within(dialog).getByTestId('checkpoint-confirm-prompt').textContent).toBe(
+      '三台都换吗？ 先看过检查结果再答。',
+    );
     fireEvent.click(await screen.findByRole('button', { name: '同意继续', hidden: false }));
     await waitFor(() => expect(onDecided).toHaveBeenCalledTimes(1));
     expect(decisions().map((call) => call.params)).toEqual([
@@ -193,6 +197,53 @@ describe('CheckpointCard (GO19a-2)', () => {
     expect(decisions().map((call) => call.params.cardDigest)).toEqual(['sha256:one', 'sha256:two']);
   });
 
+  it('the reason a changed card kept comes back once: dropped after that, it is gone', async () => {
+    let refusals = 1;
+    const { card, http } = kernel(stepApprovalCard(), () => {
+      if (refusals-- > 0) {
+        card.now = stepApprovalCard({ cardDigest: 'sha256:two' });
+        throw new HttpError('capability_error', 'moved', 'card_changed');
+      }
+      throw new Error('answered twice');
+    });
+    show(http);
+    const open = async () => {
+      fireEvent.click(await screen.findByTestId('checkpoint-reject'));
+      return screen.findByTestId('checkpoint-reject-confirm');
+    };
+    const drop = async (dialog: HTMLElement) => {
+      fireEvent.click(within(dialog).getByTestId('confirm-cancel'));
+      const sure = screen.queryByRole('button', { name: /放弃/ });
+      if (sure) fireEvent.click(sure);
+      await waitFor(() => expect(screen.queryByTestId('checkpoint-reject-confirm')).toBeNull());
+    };
+    let dialog = await open();
+    fireEvent.change(reasonBox(), { target: { value: '第三台在用' } });
+    fireEvent.click(
+      Array.from(dialog.querySelectorAll('button')).find(
+        (button) => button.textContent === '不同意，停在这里',
+      ) as HTMLButtonElement,
+    );
+    await waitFor(() => expect(screen.queryByTestId('checkpoint-reject-confirm')).toBeNull());
+    dialog = await open();
+    expect(reasonBox().value).toBe('第三台在用');
+    await drop(dialog);
+    dialog = await open();
+    expect(reasonBox().value).toBe('');
+    fireEvent.change(reasonBox(), { target: { value: '又写了一句' } });
+    await drop(dialog);
+    await open();
+    expect(reasonBox().value).toBe('');
+  });
+
+  it('shows the characters of the question that cannot be seen', async () => {
+    const { http } = kernel(stepApprovalCard({ prompt: '三台都换吗？\u202e不换' }));
+    show(http);
+    const prompt = await screen.findByTestId('checkpoint-prompt');
+    expect(prompt.textContent).not.toContain('\u202e');
+    expect(prompt.textContent).toContain('202E');
+  });
+
   it('one that no longer waits says so and shows what came of it', async () => {
     const { card, http } = kernel(stepApprovalCard(), () => {
       card.now = settled({
@@ -261,6 +312,34 @@ describe('CheckpointCard (GO19a-2)', () => {
     expect(screen.queryByTestId('checkpoint-reject-confirm')).toBeNull();
     expect(onStale).toHaveBeenCalledTimes(1);
     expect(decisions()).toEqual([]);
+  });
+
+  it('an answer that was taken and only its reply lost is said to be recorded', async () => {
+    const { card, http } = kernel(stepApprovalCard({ prompt: '换'.repeat(200) }), () => {
+      card.now = settled({ status: 'approved' });
+      throw new TypeError('Failed to fetch');
+    });
+    const { onDecided, onStale, update } = show(http, { refreshKey: 0 });
+    fireEvent.click(await screen.findByTestId('checkpoint-approve'));
+    const dialog = await screen.findByTestId('checkpoint-approve-confirm');
+    // Of a long question the dialog says that it goes on.
+    expect(within(dialog).getByTestId('checkpoint-confirm-prompt').textContent).toMatch(
+      /^换+…（后面还有，全文在卡片上）$/,
+    );
+    fireEvent.click(within(dialog).getByTestId('confirm-button'));
+    await waitFor(() =>
+      expect((within(dialog).getByTestId('confirm-button') as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    expect(onDecided).not.toHaveBeenCalled();
+    update({ refreshKey: 1 });
+    await waitFor(() =>
+      expect(screen.getByTestId('checkpoint-note').textContent).toBe('你的回答已经记下。'),
+    );
+    expect(screen.queryByTestId('checkpoint-approve-confirm')).toBeNull();
+    expect(onDecided).toHaveBeenCalledTimes(1);
+    expect(onStale).not.toHaveBeenCalled();
   });
 
   it('one who may not decide sees no buttons; on the goal’s page a paused goal says what agreeing does not do', async () => {

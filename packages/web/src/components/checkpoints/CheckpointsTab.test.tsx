@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
+import { HttpError } from '../../lib/http-client.js';
 import type { NotificationCreatedPush } from '../../lib/ws-client.js';
 import { CheckpointsTab } from './CheckpointsTab.js';
 import { stepApproval, stepApprovalCard } from './checkpoint-fixtures.test-helpers.js';
@@ -106,5 +107,37 @@ describe('CheckpointsTab (GO19a-2)', () => {
     fireEvent.click(screen.getByTestId('checkpoints-decided'));
     const list = await screen.findByTestId('checkpoints-list');
     await waitFor(() => expect(within(list).getByText('已通过')).toBeTruthy());
+  });
+
+  it('what was written about one checkpoint is not there on another', async () => {
+    const http: CapabilityCaller = {
+      call: vi.fn(async (name: string, params: { stepApprovalId: string }) => {
+        if (name === 'list_step_approvals') {
+          return { items: [stepApproval(), stepApproval({ id: 'cp-2', prompt: '发周报吗？' })] };
+        }
+        if (name === 'get_step_approval') return stepApprovalCard({ id: params.stepApprovalId });
+        if (name === 'decide_step_approval') {
+          throw new HttpError('capability_error', 'moved', 'card_changed');
+        }
+        throw new Error(`unscripted ${name}`);
+      }) as unknown as CapabilityCaller['call'],
+    };
+    render(<Tab http={http} pushes={SILENT_PUSH_SOURCE} />);
+    const reasonBox = () => screen.getByTestId('checkpoint-reason') as HTMLTextAreaElement;
+    fireEvent.click(await screen.findByTestId('checkpoint-reject'));
+    const dialog = await screen.findByTestId('checkpoint-reject-confirm');
+    fireEvent.change(reasonBox(), { target: { value: '第三台在用' } });
+    fireEvent.click(
+      Array.from(dialog.querySelectorAll('button')).find(
+        (button) => button.textContent === '不同意，停在这里',
+      ) as HTMLButtonElement,
+    );
+    // Kept, as the card changed.
+    await waitFor(() => expect(screen.queryByTestId('checkpoint-reject-confirm')).toBeNull());
+    fireEvent.click(screen.getAllByTestId('checkpoint-row')[1] as HTMLElement);
+    await waitFor(() => expect(screen.queryByTestId('checkpoint-note')).toBeNull());
+    fireEvent.click(await screen.findByTestId('checkpoint-reject'));
+    await screen.findByTestId('checkpoint-reject-confirm');
+    expect(reasonBox().value).toBe('');
   });
 });

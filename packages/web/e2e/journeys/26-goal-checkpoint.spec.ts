@@ -174,7 +174,7 @@ test.describe('Journey ㉖: 目标停在检查点，由人决定', () => {
     // --- 停在第一个检查点：看得到在等谁，自己没有按钮 ------------------------------------------
     await stepReaches(page, 'complete', 'waiting');
     const waiting = checkpoint(page, 'complete').getByTestId('goal-step-checkpoint');
-    await expect(waiting).toContainText('请求人以外', { timeout: 15_000 });
+    await expect(waiting).toContainText('你以外', { timeout: 15_000 });
     await expect(page.getByRole('button', { name: '同意继续', exact: true })).toHaveCount(0);
     expect(stepOf(await readGoal(page), 'write')?.status).toBe('pending');
   });

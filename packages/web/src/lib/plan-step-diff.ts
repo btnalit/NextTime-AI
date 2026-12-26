@@ -23,7 +23,7 @@ import {
   stepKindLabel,
 } from './goals.js';
 import type { Translate } from './i18n.js';
-import { planApproverPhrase, planWaitText, promptLine } from './step-approvals.js';
+import { planApproverPhrase, planWaitText, promptChange } from './step-approvals.js';
 
 /**
  * lib/plan-step-diff (S11 GO15a; `s11-w2/go15-default-plan.md` F5): what a revision changed in each
@@ -547,7 +547,10 @@ export function stepFieldChangeText(
     case 'reconcile':
       return t('动作的核对声明改了', 'How its actions are reconciled changed');
     case 'checkpointPrompt': {
-      const [before, after] = [promptLine(change.before) ?? '', promptLine(change.after) ?? ''];
+      const [before, after] = promptChange(change.before, change.after);
+      if (before === after) {
+        return t('问题只改了换行', 'Only the question’s line breaks changed');
+      }
       return t(`改问「${after}」（原来问「${before}」）`, `Asks “${after}” (was “${before}”)`);
     }
     case 'checkpointApprover': {

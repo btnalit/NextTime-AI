@@ -21,7 +21,7 @@
 ratchet:
   console_unexplained: 9
   kernel_test_missing: 1
-  e2e_waived: 54
+  e2e_waived: 53
   repeat_unclear: 0
 capabilities:
   add_eval_case:
@@ -989,7 +989,7 @@ capabilities:
   resume_goal:
     console: required
     agents: []
-    e2e: "waived: 657"
+    e2e: observed
     repeat: idempotent
   resume_self_connection:
     console: required

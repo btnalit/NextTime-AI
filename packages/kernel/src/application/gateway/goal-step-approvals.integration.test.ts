@@ -872,6 +872,25 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await request(goalRunId)).toMatchObject({ status: 'pending' });
       });
 
+      it('only the question in its place is held: one beside it is asked, and a Worker step starts', async () => {
+        const goalRunId = await start([work('go')]);
+        await raw('update goal_runs set budget_max_tokens = 10000000 where id = $1', [goalRunId]);
+        await advance(goalRunId);
+        await call('pause_goal', { goalRunId });
+        await call('revise_goal', {
+          goalRunId,
+          basedOnRevision: 1,
+          plan: { steps: [ask(), ask({ key: 'beside' }), work('fetch')] },
+          removals: { go: { mode: 'let_finish' } },
+        });
+        await call('resume_goal', { goalRunId });
+        await advance(goalRunId);
+        expect(await stepRow(goalRunId)).toMatchObject({ kind: 'approval', status: 'ready' });
+        expect(await stepRow(goalRunId, 'beside')).toMatchObject({ status: 'waiting' });
+        expect(await stepRow(goalRunId, 'fetch')).toMatchObject({ status: 'running' });
+        expect(await requests(goalRunId)).toHaveLength(1);
+      });
+
       it('a goal cannot ask the approvers of a gate that is not there', async () => {
         const missing = randomUUID();
         await expect(

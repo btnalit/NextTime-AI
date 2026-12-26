@@ -25,7 +25,28 @@ export function personName(person: StepApprovalPersonWire): string {
 
 /** The question on one line, for a row: its own line breaks are no hidden characters to point out. */
 export function promptLine(prompt: string): string | undefined {
-  return excerpt(prompt.trim().replace(/\s*\n\s*/g, ' '), 120);
+  return excerpt(oneLine(prompt), 120);
+}
+
+function oneLine(prompt: string): string {
+  return prompt.trim().replace(/\s*\n\s*/g, ' ');
+}
+
+/** Whether {@link promptLine} leaves the end of the question out. */
+export function promptGoesOn(prompt: string): boolean {
+  return promptLine(prompt) !== excerpt(oneLine(prompt), Number.POSITIVE_INFINITY);
+}
+
+/** A question before and after a change, each on one line. Where the change is past what the line
+ *  shows, both start shortly before it: the same words twice would read as nothing changed. */
+export function promptChange(before: string, after: string): readonly [string, string] {
+  const lines = [promptLine(before) ?? '', promptLine(after) ?? ''] as const;
+  if (lines[0] !== lines[1]) return lines;
+  const [was, is] = [Array.from(oneLine(before)), Array.from(oneLine(after))];
+  const at = was.findIndex((char, index) => char !== is[index]);
+  const from = Math.max((at === -1 ? was.length : at) - 20, 0);
+  const rest = (chars: readonly string[]) => `…${promptLine(chars.slice(from).join('')) ?? ''}`;
+  return [rest(was), rest(is)];
 }
 
 /** Who decides it, as part of a sentence. */
@@ -35,8 +56,9 @@ export function approverPhrase(
   t: Translate,
 ): string {
   const { approver, requester } = approval;
+  const own = requester.id === readerId;
   if (approver.kind === 'requester') {
-    return requester.id === readerId
+    return own
       ? t('你（目标的请求人）', 'you, the goal’s requester')
       : t(`请求人 ${personName(requester)}`, `its requester, ${personName(requester)}`);
   }
@@ -44,19 +66,27 @@ export function approverPhrase(
     approver.gatekeeperName ?? shortId(approver.gatekeeperId),
     approver.requesterMayDecide,
     t,
+    requesterWords(own),
   );
 }
 
+/** The requester, in a sentence they read themselves (`own`) or someone else does. */
+function requesterWords(own: boolean): readonly [string, string] {
+  return own ? ['你', 'you'] : ['请求人', 'the requester'];
+}
+
+/** `requesterMayDecide` lifts the rule that the requester is not asked; it gives no right on the
+ *  gate, so a requester without one is told they still need it (UX seat on #1970). */
 function gateApproverPhrase(
   gate: string,
   requesterMayDecide: boolean,
   t: Translate,
-  [zh, en]: readonly [string, string] = ['请求人', 'the requester'],
+  [zh, en]: readonly [string, string],
 ): string {
   return requesterMayDecide
     ? t(
-        `能审批门「${gate}」动作的人（${zh}也可以）`,
-        `anyone who may approve actions on gate “${gate}”, ${en} included`,
+        `能审批门「${gate}」动作的人（${zh}有这个权限的话也算）`,
+        `anyone who may approve actions on gate “${gate}” (${en} too, with that right)`,
       )
     : t(
         `${zh}以外、能审批门「${gate}」动作的人`,
@@ -71,7 +101,7 @@ export function planApproverPhrase(
   t: Translate,
   toRequester = false,
 ): string {
-  const requester = toRequester ? (['你', 'you'] as const) : (['请求人', 'the requester'] as const);
+  const requester = requesterWords(toRequester);
   if (approver.kind === 'requester') return t(requester[0], requester[1]);
   return gateApproverPhrase(
     gateNames.get(approver.gatekeeperId) ?? shortId(approver.gatekeeperId),

@@ -2,6 +2,7 @@ import { MAX_GOAL_NOTE_CHARS, type StepApprovalDecision } from '@nexttime/shared
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { describeError } from '../../lib/errors.js';
 import { useT } from '../../lib/i18n.js';
+import { promptGoesOn, promptLine } from '../../lib/step-approvals.js';
 import { Confirm } from '../kit/confirm.js';
 import { Field, describedBy } from '../kit/field.js';
 import { StillNeeded } from '../kit/still-needed.js';
@@ -9,6 +10,8 @@ import { Textarea } from '../kit/textarea.js';
 
 export interface DecideConfirmProps {
   readonly decision: StepApprovalDecision;
+  /** The question: the open dialog covers it on the card. */
+  readonly prompt: string;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly anchor: ReactNode;
@@ -21,12 +24,13 @@ export interface DecideConfirmProps {
 
 /**
  * components/checkpoints/DecideConfirm (GO19a-2): the last look before a checkpoint is answered —
- * what the answer does, and why (required with a no: it is all the requester gets to go on). An
- * answer cannot be taken back, so both have one. The reason is the card's to keep: a card that
+ * the question, what the answer does, and why (required with a no: it is all the requester gets to
+ * go on). An answer cannot be taken back, so both have one. The reason is the card's to keep: a card that
  * changed meanwhile closes this dialog and must not drop what was written.
  */
 export function DecideConfirm({
   decision,
+  prompt,
   anchor,
   reason,
   onReason,
@@ -93,6 +97,16 @@ export function DecideConfirm({
       anchor={anchor}
       title={
         agrees ? t('同意继续', 'Agree to go on') : t('不同意，停在这里', 'Disagree and stop here')
+      }
+      description={
+        <span className="wrap-anywhere" data-testid="checkpoint-confirm-prompt">
+          {promptLine(prompt)}
+          {promptGoesOn(prompt) ? (
+            <span className="text-3">
+              {t('（后面还有，全文在卡片上）', ' (there is more: the card has all of it)')}
+            </span>
+          ) : null}
+        </span>
       }
       impact={impact}
       confirmLabel={

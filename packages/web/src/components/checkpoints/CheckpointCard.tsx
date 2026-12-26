@@ -100,16 +100,21 @@ function LoadedCard({
   const answering = open !== null;
   useEffect(() => onAnswering?.(answering), [answering, onAnswering]);
   // Someone else answered, or its time ran out, while the reader was writing: their dialog goes
-  // with the buttons, and that must not pass for an answer taken.
-  const decidable = card.state.status === 'ready' ? card.state.data.mayDecide : null;
+  // with the buttons, and that must not pass for an answer taken. Unless it was: the reader's own
+  // answer, sent, and only the reply to it lost.
+  const read = card.state.status === 'ready' ? card.state.data : null;
   const onPage = goal !== undefined;
   useEffect(() => {
-    if (!answering || decidable !== false || deciding.current) return;
+    if (open === null || read === null || read.mayDecide || deciding.current) return;
+    const taken =
+      read.decidedBy?.id === readerId &&
+      read.status === (open.decision === 'approve' ? 'approved' : 'rejected');
     setOpen(null);
     setReason('');
-    if (!onPage) setNote('illegal_transition');
-    onStale?.();
-  }, [answering, decidable, onPage, onStale]);
+    if (!onPage) setNote(taken ? 'answered' : 'illegal_transition');
+    if (taken) onDecided(read);
+    else onStale?.();
+  }, [open, read, readerId, onPage, onDecided, onStale]);
   // What the card says may change under the reader's eyes (a push reads it again): it says so, and
   // an answer still carries the digest its own dialog opened on.
   const shownDigest = useRef<string | null>(null);
@@ -185,6 +190,7 @@ function LoadedCard({
     <DecideConfirm
       key={decision}
       decision={decision}
+      prompt={data.prompt}
       open={open?.decision === decision}
       onOpenChange={(next) => {
         if (next) return;
