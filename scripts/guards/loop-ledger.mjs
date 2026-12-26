@@ -402,6 +402,10 @@ export function lintConfig(cfg) {
     cadence.unattendedHours === undefined || (isCount(cadence.unattendedHours) && cadence.unattendedHours > 0),
     '"cadence.unattendedHours" must be a positive integer when given',
   );
+  need(
+    cadence.awaitsRealDays === undefined || (isCount(cadence.awaitsRealDays) && cadence.awaitsRealDays > 0),
+    '"cadence.awaitsRealDays" must be a positive integer when given',
+  );
   // What the patrol compares GitHub against (dev-loop §7): a typo would read as a mismatch and an
   // empty check list as nothing to check.
   const repository = cfg?.repository;

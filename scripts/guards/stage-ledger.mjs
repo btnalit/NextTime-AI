@@ -19,7 +19,9 @@
 //                  (`brief`) is a file of the repository of at most BRIEF_LIMIT characters, and
 //                  is gone once the item is merged: the field, and against a base the file as
 //                  well; the design it names (`design`) is a file of
-//                  the repository.
+//                  the repository. An item that a real-model run still has to look at, merged or
+//                  not, says since when and which run it waits for (`awaitsReal`); the patrol
+//                  reports the ones that wait too long.
 //   frozen exits   against a base (`--base <ref>`), no exit is added or dropped, and neither what
 //                  an exit is (`what`) nor how it is verified (`verify`) is reworded: a stage does
 //                  not get to change what it is measured by. Who owns an exit and which tasks bring
@@ -33,7 +35,7 @@
 // Run: node scripts/guards/stage-ledger.mjs [--base <git ref> [--allow-raise]]
 // (also part of `pnpm ci:guards`).
 import { pathToFileURL } from 'node:url';
-import { git, isDay, readRepoFile } from './loop-ledger.mjs';
+import { git, isDay, readRepoFile, utcDay } from './loop-ledger.mjs';
 
 export const STAGE_STATE = 'docs/state/stage.json';
 /** Who can own an exit besides a lane of the file (docs/runbooks/dev-loop.md §2). */
@@ -92,8 +94,9 @@ export function needsCycle(items) {
  * Problems of the parsed docs/state/stage.json as printable lines; `[]` means it is clean.
  * `fileText(path)` gives a repository file's text, undefined when there is none; without it the
  * handover pages (`brief`) and the designs (`design`) are not looked up. The guard passes it.
+ * `today` is a UTC day.
  */
-export function lintStage(stage, { fileText } = {}) {
+export function lintStage(stage, { fileText, today = utcDay(Date.now()) } = {}) {
   const problems = [];
   const need = (ok, message) => ok || problems.push(`${STAGE_STATE}: ${message}`);
 
@@ -139,6 +142,15 @@ export function lintStage(stage, { fileText } = {}) {
     if (item.brief !== undefined && item.mergedIn !== undefined) need(false, `${where}: is merged, so delete its handover page and drop "brief"`);
     else if (item.brief !== undefined) lintFile(where, 'brief', item.brief, BRIEF_LIMIT);
     if (item.design !== undefined) lintFile(where, 'design', item.design);
+    if (item.awaitsReal !== undefined) {
+      const { since, round, ...rest } = isObject(item.awaitsReal) ? item.awaitsReal : {};
+      need(
+        isDay(since) && filled(round) && Object.keys(rest).length === 0,
+        `${where}: "awaitsReal" is { since, round }: the YYYY-MM-DD day it began to wait for a real-model run, and which run that is`,
+      );
+      // The patrol counts the days from it, so a mistyped year would keep the item quiet.
+      need(!isDay(since) || since <= today, `${where}: it waits for a real-model run since ${since}, which is after today (${today})`);
+    }
   }
   const cycle = needsCycle(items);
   need(!cycle, `"needs" go in a circle, so none of these can start: ${cycle?.join(' -> ')}`);

@@ -12,7 +12,7 @@ name: publish-images
 #     reliable hook.
 #   - workflow_dispatch with an existing tag, to (re)publish a past release.
 #
-# Image set: the same platform images image-scan.yml scans, plus gate-host (gatekeeper-base).
+# Image set: the same platform images image-scan.yml scans.
 # Acceptance fixtures (accept-s2-*, fake-llm) are not published — they serve only the
 # maintainer's host acceptance and keep building on the host.
 #

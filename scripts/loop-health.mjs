@@ -14,8 +14,9 @@
 //   node scripts/loop-health.mjs --topics [--now <ISO time>]
 //
 // Always reported from docs/state/stage.json (scripts/guards/stage-ledger.mjs): each open exit of
-// the stage and where its tasks stand, how much of each lane's queue is merged, and what the next
-// host upgrade still waits for. And from docs/state/journeys.json (scripts/guards/journeys.mjs): how
+// the stage and where its tasks stand, how much of each lane's queue is merged, what the next host
+// upgrade still waits for, and the items a real-model run still has to look at (`awaitsReal`), each
+// on its own once it has waited `cadence.awaitsRealDays`. And from docs/state/journeys.json (scripts/guards/journeys.mjs): how
 // many gaps the journeys' verification still has, which are to be closed before the next host
 // upgrade, and each gap whose task is merged while the table still lists it. And the loop's three
 // numbers (dev-loop §7): how much of what the stage promised is merged, how many P1 and P2 findings
@@ -88,6 +89,7 @@ const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const UNATTENDED_HOURS = 24;
+const AWAITS_REAL_DAYS = 14;
 // The commit status, and the workflow that writes it.
 const REVIEW_GATE = 'review-gate';
 const RED_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure'];
@@ -529,6 +531,32 @@ function assessLanes(input, items, add) {
 }
 
 /**
+ * The queue items that wait for a real-model run (`awaitsReal`). Merged ones count: that only a real
+ * run can say whether they work is what is still open after the merge.
+ */
+function assessRealRuns(input, items, add) {
+  const limit = input.cfg.cadence.awaitsRealDays ?? AWAITS_REAL_DAYS;
+  const waiting = items
+    .filter((i) => i.awaitsReal !== undefined)
+    .map((i) => ({ id: i.id, ...i.awaitsReal, days: daysBetween(Date.parse(i.awaitsReal.since), input.now) }));
+  for (const w of waiting.filter((i) => i.days >= limit)) {
+    add(
+      `awaits-real:${w.id}`,
+      'act',
+      '协调线程',
+      `${w.id} 等真实模型跑一次，已经 ${w.days} 天（从 ${w.since} 起）；等的是：${w.round}`,
+      `核过余额后派这一轮，跑过了由合并线程删掉 ${STAGE_STATE} 里这一项的 awaitsReal；不打算跑了就同样删掉，在那个 PR 里写明理由`,
+    );
+  }
+  const young = waiting.filter((i) => i.days < limit);
+  if (young.length > 0) {
+    add('awaits-real', 'ok', '协调线程', `等真实模型跑一次、还不到 ${limit} 天的：${young.map((w) => `${w.id}（${w.days} 天，等${w.round}）`).join('、')}`);
+  } else if (waiting.length === 0) {
+    add('awaits-real', 'ok', '协调线程', '队列里没有记着在等真实模型跑一次的任务');
+  }
+}
+
+/**
  * The stage's lines (docs/state/stage.json, dev-loop §7): a commitment is a row that is looked at
  * every day, so one that nobody works on shows without anyone remembering it. What needs the pull
  * requests is only said when they were asked for, and is no-sample when they could not be read.
@@ -556,6 +584,7 @@ function assessStage(input, add) {
     '协调线程',
     host.length > 0 ? `下一次上主机还等 ${host.length} 项合入：${host.join('、')}` : '要随下一次上主机的任务都已合入',
   );
+  assessRealRuns(input, items, add);
 
   if (input.pullsUnread) {
     add('stage-lanes', 'no-sample', '协调线程', '读不到开着的 PR（GitHub 调用失败），各车道有没有人在做这次没查');
