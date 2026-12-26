@@ -205,3 +205,175 @@ export const GRAPH_OVERVIEW = {
       count: GRAPH_FACTS.filter((fact) => fact.linkType === linkType).length,
     })),
 };
+
+// --- 目标 and 任务 with rows (console batch 11b) ---------------------------------------------------
+
+const GOAL = '6d0e0000-0000-4000-8000-000000000001';
+
+/** One goal per way a row reads: under way, waiting on the reader, out of budget, ended with an
+ *  outcome (from a scheduled task), ended and marked as not achieved since, cancelled with
+ *  something left behind. */
+export function goalRows(owner: string) {
+  const steps = { pending: 0, ready: 0, running: 0, waiting: 0, succeeded: 0 };
+  const row = (n: number, statement: string, overrides: Record<string, unknown>) => ({
+    id: `6d0e0000-0000-4000-8000-00000000000${n}`,
+    status: 'running',
+    pauseReason: null,
+    pausedBy: null,
+    pausedByAuthority: null,
+    cleanupPending: false,
+    outcome: null,
+    outcomeBasis: null,
+    outcomeDecisionId: null,
+    onBehalfOf: owner,
+    turnId: '6d0e0000-0000-4000-8000-0000000000f1',
+    statement,
+    currentRevision: 1,
+    budget: { maxTokens: 100_000, maxSteps: 10, maxRevisions: 3, maxWallClockSeconds: 7200 },
+    usage: {
+      tokens: 41_200,
+      tokensCounted: 41_200,
+      steps: 4,
+      revisions: 0,
+      plannerTokens: 0,
+      plannerRounds: 0,
+    },
+    stepCounts: { ...steps, succeeded: 3, running: 1, pending: 1, ...NO_FAILED_STEPS },
+    createdAt: before(300),
+    updatedAt: before(10 * n),
+    confirmedAt: before(290),
+    endedAt: null,
+    readOnly: false,
+    awaitingConfirmation: false,
+    refutation: null,
+    ...overrides,
+  });
+  const spent = (tokens: number) => ({
+    tokens,
+    tokensCounted: tokens,
+    steps: 4,
+    revisions: 0,
+    plannerTokens: 0,
+    plannerRounds: 0,
+  });
+  const ended = { status: 'completed', outcome: 'achieved', endedAt: before(60) };
+  const done = { ...steps, succeeded: 3, ...NO_FAILED_STEPS };
+  return [
+    row(1, '把核心交换机的配置备份好，并核对每台设备的备份文件都能读回来', {}),
+    row(2, '写一份 12 月的网络巡检报告，按机房分节', {
+      status: 'proposed',
+      currentRevision: null,
+      confirmedAt: null,
+      usage: { ...spent(0), steps: 0 },
+      stepCounts: { ...steps, pending: 4, ...NO_FAILED_STEPS },
+    }),
+    row(3, '清理三台主机上超过 90 天的容器镜像', {
+      status: 'paused',
+      pauseReason: 'budget_exhausted',
+      usage: spent(100_000),
+    }),
+    row(4, '每天检查备份任务有没有失败', {
+      ...ended,
+      outcomeBasis: 'verified_by_check',
+      usage: spent(22_400),
+      stepCounts: done,
+      fromTrigger: {
+        triggerId: '6d0e0000-0000-4000-8000-0000000000e1',
+        triggerName: '每日备份检查',
+        triggerRunId: '6d0e0000-0000-4000-8000-0000000000e2',
+        chatId: null,
+      },
+    }),
+    row(5, '把测试环境的数据库升级到新的大版本', {
+      ...ended,
+      outcomeBasis: 'requester',
+      stepCounts: done,
+      refutation: {
+        id: '6d0e0000-0000-4000-8000-0000000000d1',
+        cause: 'surfaced_later',
+        reason: '回滚快照读不出来',
+        givenBy: owner,
+        givenAt: before(30),
+        withdrawnBy: null,
+        withdrawnAt: null,
+        withdrawalNote: null,
+      },
+    }),
+    row(6, '合并重复的告警规则', {
+      status: 'cancelled',
+      cleanupPending: true,
+      endedAt: before(60),
+    }),
+  ];
+}
+
+const NO_FAILED_STEPS = { failed: 0, superseded: 0, cancelled: 0, skipped: 0 };
+
+export const REVIEW_TASK = '6e0e0000-0000-4000-8000-000000000001';
+
+/** A goal's review, the step whose report it scored, and a request of no goal still running. */
+export function taskRows(owner: string) {
+  const row = (n: number, overrides: Record<string, unknown>) => ({
+    id: `6e0e0000-0000-4000-8000-00000000000${n}`,
+    status: 'completed',
+    onBehalfOf: owner,
+    workerDefinitionId: '6e0e0000-0000-4000-8000-0000000000d1',
+    workerDefinitionVersion: 1,
+    tokenBudget: 60_000,
+    tokensUsed: 12_800,
+    tokensCounted: 12_800,
+    cacheReadPermille: 100,
+    durationLimitSec: null,
+    failureReason: null,
+    createdAt: before(30 * n),
+    completedAt: before(30 * n - 4),
+    failedAt: null,
+    cancelledAt: null,
+    workerRuns: [],
+    turnId: null,
+    turn: null,
+    objectiveOutcome: null,
+    outputSchema: null,
+    rejectedOutput: null,
+    reworkOf: null,
+    observeScope: null,
+    purpose: null,
+    ...overrides,
+  });
+  const goalRun = { goalRunId: GOAL, planRevision: 1 };
+  return [
+    row(1, {
+      purpose: 'review',
+      goalRun: { ...goalRun, checkKey: 'report-quality', round: 2 },
+      input: {
+        goal: { statement: '写一份 12 月的网络巡检报告，按机房分节' },
+        criteria: [
+          { key: 'coverage', description: '每个机房都有一节，覆盖本月所有告警', weight: 3 },
+          { key: 'evidence', description: '每条结论都带数据来源', weight: 2 },
+          { key: 'clarity', description: '文字简洁，运维同事一遍能看懂', weight: 1 },
+        ],
+      },
+      result: {
+        summary: '报告覆盖了三个机房，有一处结论没有给出数据。',
+        output: {
+          scores: [
+            { criterion: 'coverage', score: 4, reason: '三个机房各有一节，告警全部提到。' },
+            { criterion: 'evidence', score: 2, reason: '第二节没有写数据来源。' },
+            { criterion: 'clarity', score: null, reason: '附录是图片，读不到里面的文字。' },
+          ],
+          comment: '补上第二节的数据来源后可以提高一档。',
+        },
+      },
+    }),
+    row(2, {
+      goalRun: { ...goalRun, stepKey: 'write' },
+      input: { need: '把三个机房本月的巡检结果写成一份报告' },
+      result: { summary: '写好了巡检报告，共三节。' },
+    }),
+    row(3, {
+      status: 'running',
+      completedAt: null,
+      input: { need: '看看上联链路今天有没有再抖动' },
+    }),
+  ];
+}

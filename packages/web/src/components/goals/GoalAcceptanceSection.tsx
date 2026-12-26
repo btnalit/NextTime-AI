@@ -3,6 +3,7 @@ import type {
   GoalAcceptanceRoundWire,
   GoalDetailWire,
 } from '@nexttime/shared';
+import { type RefObject, useEffect, useRef } from 'react';
 import { auditHref } from '../../lib/audit.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative, shortId } from '../../lib/format.js';
@@ -44,6 +45,31 @@ export interface GoalAcceptanceSectionProps {
    *  `http`, said under the check. */
   readonly absenceOperations?: AbsenceOperations;
   readonly http?: CapabilityCaller;
+  /** Console batch 11d: the round and check a link came for (`hrefs.goalAcceptance`). It is
+   *  scrolled to, focused and marked once; a round or check that is not there falls back to the
+   *  card itself. */
+  readonly target?: AcceptanceTarget | null;
+}
+
+export interface AcceptanceTarget {
+  readonly round: number | null;
+  readonly checkKey: string | null;
+}
+
+/** The check of `rounds` (the newest first) a link names: in the round it names, or in the newest
+ *  one that has it. */
+function aimedCheck(
+  rounds: readonly GoalAcceptanceRoundWire[],
+  target: AcceptanceTarget | null,
+): { readonly round: number; readonly checkKey: string } | null {
+  if (target === null || target.checkKey === null) return null;
+  const { checkKey } = target;
+  const round = rounds.find(
+    (item) =>
+      (target.round === null || item.round === target.round) &&
+      item.checks.some((check) => check.checkKey === checkKey),
+  );
+  return round === undefined ? null : { round: round.round, checkKey };
 }
 
 /**
@@ -61,6 +87,7 @@ export function GoalAcceptanceSection({
   objectNames,
   absenceOperations,
   http,
+  target = null,
 }: GoalAcceptanceSectionProps) {
   const t = useT();
   const planChecks = detail.planRevision.plan.acceptance ?? [];
@@ -68,6 +95,15 @@ export function GoalAcceptanceSection({
   const stepOrder = detail.planRevision.plan.steps.map((step) => step.key);
   const rounds = [...detail.acceptance.rounds].reverse();
   const [latest, ...older] = rounds;
+  const aimed = aimedCheck(rounds, target);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const aimedRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (target === null) return;
+    const element = aimedRef.current ?? cardRef.current;
+    element?.scrollIntoView?.({ block: aimedRef.current ? 'center' : 'start' });
+    element?.focus({ preventScroll: true });
+  }, [target]);
   const overridden = detail.acceptance.overriddenChecks;
   // Legacy 454: the requester's confirmation made from a Procedure's verify steps says which.
   const source = goalPlanSource(detail.revisions);
@@ -79,7 +115,7 @@ export function GoalAcceptanceSection({
       titleInfo={infoTip('goalAcceptance', t)}
       data-testid="goal-acceptance"
     >
-      <div className="stack">
+      <div className="stack goal-acceptance-body" ref={cardRef} tabIndex={-1}>
         {/* What the plan's checks leave to the requester's word; hints about a step's authority
             (S11 GO5c) are the steps card's. */}
         {planHintLines(
@@ -173,6 +209,8 @@ export function GoalAcceptanceSection({
         {latest ? (
           <Round
             round={latest}
+            aimed={aimed}
+            aimedRef={aimedRef}
             awaitsRequester={detail.awaitingConfirmation}
             gateNames={gateNames}
             objectNames={objectNames}
@@ -191,7 +229,10 @@ export function GoalAcceptanceSection({
           </span>
         )}
         {older.length > 0 ? (
-          <details className="disclosure">
+          <details
+            className="disclosure"
+            open={older.some((round) => round.round === aimed?.round) || undefined}
+          >
             <summary>
               {t(`更早的验收轮次（${older.length}）`, `Earlier rounds (${older.length})`)}
             </summary>
@@ -200,6 +241,8 @@ export function GoalAcceptanceSection({
                 <Round
                   key={round.round}
                   round={round}
+                  aimed={aimed}
+                  aimedRef={aimedRef}
                   awaitsRequester={false}
                   gateNames={gateNames}
                   objectNames={objectNames}
@@ -235,6 +278,8 @@ function overriddenStatusText(
 
 function Round({
   round,
+  aimed,
+  aimedRef,
   awaitsRequester,
   gateNames,
   objectNames,
@@ -244,6 +289,8 @@ function Round({
   t,
 }: {
   readonly round: GoalAcceptanceRoundWire;
+  readonly aimed: { readonly round: number; readonly checkKey: string } | null;
+  readonly aimedRef: RefObject<HTMLLIElement>;
   /** Legacy 1065 (UX P3 on #1749): the run waits for its requester's word alone — given for the
    *  latest round only, whose pending `requester_confirm` then reads as that wait. */
   readonly awaitsRequester: boolean;
@@ -271,6 +318,9 @@ function Round({
           <CheckRow
             key={check.checkKey}
             check={check}
+            aimedRef={
+              aimed?.round === round.round && aimed.checkKey === check.checkKey ? aimedRef : null
+            }
             awaitsRequester={awaitsRequester}
             gateNames={gateNames}
             objectNames={objectNames}
@@ -287,6 +337,7 @@ function Round({
 
 function CheckRow({
   check,
+  aimedRef,
   awaitsRequester,
   gateNames,
   objectNames,
@@ -296,6 +347,8 @@ function CheckRow({
   t,
 }: {
   readonly check: GoalAcceptanceCheckWire;
+  /** Set on the check a link came for. */
+  readonly aimedRef: RefObject<HTMLLIElement> | null;
   readonly awaitsRequester: boolean;
   readonly gateNames: ReadonlyMap<string, string>;
   readonly objectNames: ReadonlyMap<string, string> | undefined;
@@ -305,7 +358,13 @@ function CheckRow({
   readonly t: Translate;
 }) {
   return (
-    <li className="stack-s" data-testid="goal-acceptance-check" data-check-key={check.checkKey}>
+    <li
+      ref={aimedRef}
+      tabIndex={aimedRef ? -1 : undefined}
+      className={`stack-s${aimedRef ? ' goal-check-aimed' : ''}`}
+      data-testid="goal-acceptance-check"
+      data-check-key={check.checkKey}
+    >
       <span className="row-wrap">
         <StatusChip
           machine="goalCheck"
