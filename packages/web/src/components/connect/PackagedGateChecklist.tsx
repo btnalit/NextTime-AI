@@ -1,197 +1,305 @@
+import {
+  type PackagedGateFile,
+  packagedGateDeployment,
+  packagedGateIdProblem,
+} from '@nexttime/shared';
 import { normalizeGateIdInput } from '../../lib/gate-input.js';
-import { useT } from '../../lib/i18n.js';
-import { GATE_ID_PATTERN } from '../../lib/platform-errors.js';
+import { sentenceGap, useT } from '../../lib/i18n.js';
 import { CopyButton } from '../kit/copy-button.js';
 import { Notice } from '../ui/Notice.js';
 
 export interface PackagedGateChecklistProps {
   readonly kind: 'ssh' | 'cli';
-  /** The `GATE_ID` the reader intends to use — interpolated into the sample so the YAML they copy
-   *  matches what the launcher then waits for. Empty → the `<gate-id>` placeholder. */
+  /** The `GATE_ID` the reader intends to use — interpolated into the files and commands so what
+   *  they copy matches what the launcher then waits for. Empty, or an id that cannot name a new
+   *  packaged gate → the `<gate-id>` placeholder. */
   readonly gateId?: string;
+  /** The field that id is typed in, shown above the steps it fills. */
+  readonly children?: React.ReactNode;
   readonly testId?: string;
 }
 
-/** The compose service name pattern of docs/runbooks/add-gatekeeper.md §4 (`gatekeeper-<system>`)
- *  — the launcher derives `<system>` from the gate id when one is typed. */
-export function packagedServiceName(gateId: string): string {
-  const system = gateId.trim().replace(/^gatekeeper-/, '');
-  return `gatekeeper-${system.length > 0 ? system : '<system>'}`;
+/** One block to copy: what it is and where it goes, then the text. */
+function CopyBlock({
+  caption,
+  label,
+  value,
+  testId,
+}: {
+  readonly caption: React.ReactNode;
+  readonly label: string;
+  readonly value: string;
+  readonly testId: string;
+}) {
+  return (
+    <div className="stack-s">
+      <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+        <span className="wrap-anywhere">{caption}</span>
+        <CopyButton value={value} label={label} />
+      </div>
+      <pre className="code-block" data-testid={testId}>
+        {value}
+      </pre>
+    </div>
+  );
 }
 
 /**
  * components/connect/PackagedGateChecklist: S6-C (docs/console-completion-plan.md §5.6 "ssh /
  * cli：打包门…页面不假装能建：显示部署清单") — the deployment checklist the "接入一个系统"
- * launcher shows for an ssh / cli kind instead of a form. It is docs/runbooks/add-gatekeeper.md
- * §4 (the env-driven `gatekeeper-base` compose service) plus the P-B1 announce trio
- * (`packages/gatekeeper-base/src/announce.ts`: `GATE_ID` / `GATE_CONNECTOR` / `KERNEL_URL` and
- * the packaged gates' own announce credential `internal_gate_to_kernel`, mounted where the gate
- * reads it — R-03) that §4's sample predates. Every path is a placeholder
- * (`<NEXTTIME_DATA>`, `<system>`) — the public-repo red line forbids real data directories here,
- * and the reader substitutes their own from `.env`.
+ * launcher shows for an ssh / cli kind instead of a form. The files and commands come from
+ * `packagedGateDeployment` (`@nexttime/shared`), the same text `scripts/drill-connect-ssh.sh`
+ * follows on staging (legacy 1185: the list once left out the ssh command policy, and a gate made
+ * by it looked healthy and refused every read). Every path is a placeholder (`<NEXTTIME_DATA>`,
+ * `<system>`) — the public-repo red line forbids real data directories here.
  *
  * Two rules the kernel enforces that a reader cannot guess from the compose file alone:
- * `GATE_CONNECTOR` must be a system-specific name, never the generic `ssh` / `cli` (a generic-kind
- * connector is `packaged: false` and `set_connector_mode` refuses `platform_preset` for it with
- * `connector_mode_not_allowed`, so the instance could never reach the workspace catalog); and the
- * instance lands `discovered` — an administrator enables it and presets the connector before a
- * workspace sees it (design §6.3 "打包门自注册").
+ * `GATE_CONNECTOR` must be a system-specific name, never the generic `ssh` / `cli` (the kernel
+ * refuses that announcement, `connector_not_packaged`); and the instance lands `discovered` — an
+ * administrator enables it before a workspace sees it (design §6.3 "打包门自注册").
  */
-export function PackagedGateChecklist({ kind, gateId = '', testId }: PackagedGateChecklistProps) {
+export function PackagedGateChecklist({
+  kind,
+  gateId = '',
+  children,
+  testId,
+}: PackagedGateChecklistProps) {
   const t = useT();
+  const ssh = kind === 'ssh';
   // Same live normalization the launcher's GATE_ID field applies (`lib/gate-input.ts`), so a
   // caller passing raw text still gets a sample the kernel accepts.
-  const trimmed = normalizeGateIdInput(gateId.trim());
-  const idValid = trimmed.length > 0 && GATE_ID_PATTERN.test(trimmed);
-  const id = idValid ? trimmed : '<gate-id>';
-  const system = idValid ? trimmed.replace(/^gatekeeper-/, '') : '<system>';
-  const service = packagedServiceName(idValid ? trimmed : '');
-  const transportLines =
-    kind === 'ssh'
-      ? [
-          '      GATE_SSH_HOST: <target-host>',
-          '      GATE_SSH_USER: <user>',
-          '      GATE_SSH_PORT: "22"',
-          '      GATE_SSH_IDENTITY_FILE: /data/secrets/id_ed25519',
-          '      GATE_SSH_KNOWN_HOSTS_FILE: /data/secrets/known_hosts',
-          '      GATE_SSH_STRICT_HOST_KEY_CHECKING: "yes"',
-        ]
-      : ['      # cli: the command templates live in the manifest (binding.command_template)'];
-  const compose = [
-    `  ${service}:`,
-    '    build: { context: ., dockerfile: packages/gatekeeper-base/Dockerfile }',
-    '    secrets:',
-    '      - gate_token',
-    '      - { source: internal_gate_to_kernel, target: internal_token }',
-    '    environment:',
-    `      GATE_TRANSPORT_KIND: ${kind}`,
-    `      GATE_ID: ${id}`,
-    `      GATE_CONNECTOR: ${system}`,
-    `      GATE_SERVICE_NAME: ${service}`,
-    '      KERNEL_URL: http://kernel:8080',
-    '      GATE_MANIFEST_FILE: /data/gate-manifest.json',
-    '      GATE_PORT: "8090"',
-    ...transportLines,
-    '    volumes:',
-    `      - "\${NEXTTIME_DATA}/gatekeepers/${system}:/data/gate"`,
-    `      - "\${NEXTTIME_DATA}/secrets/${system}:/data/secrets:ro"`,
-    `      - "./deploy/gatekeepers/${system}-manifest.json:/data/gate-manifest.json:ro"`,
-    '    networks: [control]',
-    '    restart: unless-stopped',
-  ].join('\n');
+  const id = normalizeGateIdInput(gateId.trim());
+  const deployment = packagedGateDeployment({ kind, gateId: id });
+  const { system, service } = deployment;
+  const placeholder = packagedGateIdProblem(id) !== undefined;
+  const fileOf = (wanted: PackagedGateFile['id']) =>
+    deployment.files.find((file) => file.id === wanted);
+  const manifest = fileOf('manifest');
+  const policy = fileOf('policy');
+  const compose = fileOf('compose');
 
   return (
     <div className="stack" data-testid={testId}>
       <Notice testId="packaged-gate-notice">
         {t(
           <>
-            {kind === 'ssh' ? 'SSH 主机' : '命令行'}
-            门带二进制与密钥，是打包门：页面不能替你创建它，请按下面的清单起一个 compose
-            服务；它启动后会自注册，出现在平台「集成 → 门实例」下（未启用
-            discovered），本向导会等它出现。
+            {ssh ? 'SSH 主机' : '命令行'}
+            门带二进制与密钥，是打包门：页面不能替你创建它。请在主机上平台的检出目录里照下面做，不用构建镜像，也不改仓库里的文件；它启动后会自注册，出现在平台「集成
+            → 门实例」下（未启用 discovered），本向导会等它出现。
           </>,
           <>
-            {kind === 'ssh' ? 'An ssh' : 'A cli'} gate carries a binary and a key, so it is a
-            packaged gate — this page cannot create it for you. Deploy the compose service below; on
-            start it announces itself and shows up under the platform's gate instances as
-            discovered, and this launcher waits for it.
+            {ssh ? 'An ssh' : 'A cli'} gate carries a binary and a key, so it is a packaged gate —
+            this page cannot create it for you. Follow the steps below on the host, in the
+            platform's checkout: nothing is built and no file of the repository is changed. On start
+            it announces itself and shows up under the platform's gate instances as discovered, and
+            this launcher waits for it.
           </>,
         )}
       </Notice>
 
-      <ol className="stack-s" data-testid="packaged-gate-steps">
+      {children}
+
+      <ol className="stack" data-testid="packaged-gate-steps">
         <li>
           {t(
             <>
               选一个稳定的 <code>GATE_ID</code>（2–64
               位小写字母、数字或连字符，以字母或数字开头，例如 <code>gatekeeper-ops-host</code>
-              ）和一个<strong>系统专属</strong>的 <code>GATE_CONNECTOR</code>（不要用{' '}
-              <code>{kind}</code>{' '}
-              这个通用名：通用类接入包不能设为平台预置，工作区就无法从目录启用）。
+              ），填在上面的框里，清单会跟着换。接入包用去掉 <code>gatekeeper-</code>{' '}
+              的那一段作名字，所以不要只写 <code>{kind}</code> 这个通用名。
             </>,
             <>
               Pick a stable <code>GATE_ID</code> (2–64 lowercase letters, digits or hyphens,
-              starting with a letter or digit, e.g. <code>gatekeeper-ops-host</code>) and a{' '}
-              <em>system-specific</em> <code>GATE_CONNECTOR</code> — never the generic{' '}
-              <code>{kind}</code>.
+              starting with a letter or digit, e.g. <code>gatekeeper-ops-host</code>) and type it
+              into the field above; the list follows it. The connector is named after the part
+              behind <code>gatekeeper-</code>, so never use the generic <code>{kind}</code> alone.
             </>,
+          )}
+          {placeholder ? null : (
+            <>
+              {sentenceGap(t)}
+              {t(
+                <>
+                  现在用的是 <code>{id}</code>，接入包 <code>{system}</code>。
+                </>,
+                <>
+                  Now using <code>{id}</code>, connector <code>{system}</code>.
+                </>,
+              )}
+            </>
           )}
         </li>
         <li>
-          {t(
-            <>
-              写清单 <code>deploy/gatekeepers/{system}-manifest.json</code>
-              （Operation 形状见 add-gatekeeper.md §6）。
-            </>,
-            <>
-              Write the manifest <code>deploy/gatekeepers/{system}-manifest.json</code> (see the
-              operation shape in add-gatekeeper.md §6).
-            </>,
-          )}
-        </li>
-        <li>
-          {t(
-            <>
-              密钥只放主机 <code>&lt;NEXTTIME_DATA&gt;/secrets/{system}/</code>（
-              {kind === 'ssh' ? '私钥与 known_hosts 文件' : '目标命令需要的凭证'}
-              ），只读挂载进容器；不进内核、不进仓库。
-            </>,
-            <>
-              Secrets live only under the host's{' '}
-              <code>&lt;NEXTTIME_DATA&gt;/secrets/{system}/</code> (
-              {kind === 'ssh'
-                ? 'the private key and known_hosts'
-                : 'credentials the target command needs'}
-              ), mounted read-only — never in the kernel, never in the repository.
-            </>,
-          )}
-        </li>
-        <li>
-          {t(
-            <>
-              在 <code>docker-compose.yml</code> 追加服务块（additive-only）：
-            </>,
-            <>
-              Append the service block to <code>docker-compose.yml</code> (additive-only):
-            </>,
-          )}
-          {/* `.table-scroll` is the one existing horizontal-scroll box; a dedicated code-block
-              rule (surface-2 + border + padding, tokens only) is reported for the styles lane. */}
-          <div className="row" style={{ justifyContent: 'flex-end' }}>
-            <CopyButton value={compose} label={t(' compose 片段', 'compose block')} />
+          <div className="stack-s">
+            <span>
+              {ssh
+                ? t(
+                    <>
+                      建目录和密钥。先把 <code>&lt;target-host&gt;</code>{' '}
+                      换成目标地址。命令会打印目标机器的主机指纹和门的公钥：指纹与目标机器上看到的核对一致，公钥加到你准备给门用的那个账户上。私钥只留在主机的{' '}
+                      <code>secrets/{system}/</code>，只读挂给门，不进内核、不进仓库。
+                    </>,
+                    <>
+                      Create the directories and the key. Replace <code>&lt;target-host&gt;</code>{' '}
+                      first. The commands print the target's host fingerprint and the gate's public
+                      key: compare the fingerprint with what the target itself shows, and add the
+                      public key to the account the gate will use. The private key stays in{' '}
+                      <code>secrets/{system}/</code> on the host, mounted read-only into the gate —
+                      never in the kernel, never in the repository.
+                    </>,
+                  )
+                : t(
+                    <>
+                      建目录。目标命令需要的凭证只放主机的 <code>secrets/{system}/</code>
+                      ，只读挂给门，不进内核、不进仓库；放好后把这一段再跑一次。
+                    </>,
+                    <>
+                      Create the directories. Credentials the target command needs live only in{' '}
+                      <code>secrets/{system}/</code> on the host, mounted read-only into the gate —
+                      never in the kernel, never in the repository; run this block again once they
+                      are there.
+                    </>,
+                  )}
+            </span>
+            <CopyBlock
+              caption={t('在检出目录里用 root 执行', 'Run as root in the checkout')}
+              label={t('准备命令', 'the preparation commands')}
+              value={deployment.prepare}
+              testId="packaged-gate-prepare"
+            />
           </div>
-          <div className="table-scroll">
-            <pre className="mono" data-testid="packaged-gate-compose">
-              {compose}
-            </pre>
+        </li>
+        <li>
+          <div className="stack-s">
+            <span>
+              {t(
+                <>
+                  写清单：门能做的每一个操作。先用这一条只读的把门接通，再按{' '}
+                  <code>docs/runbooks/add-gatekeeper.md</code> 第 6 节加你要的。
+                  {ssh ? '目标不是 Linux 时，把命令换成它自己的只读命令。' : ''}
+                </>,
+                <>
+                  Write the manifest: every operation the gate can do. Get the gate through with
+                  this one read first, then add yours by{' '}
+                  <code>docs/runbooks/add-gatekeeper.md</code> §6.
+                  {ssh
+                    ? ' If the target is not Linux, use a read-only command of its own instead.'
+                    : ''}
+                </>,
+              )}
+            </span>
+            {manifest ? (
+              <CopyBlock
+                caption={<code>{manifest.path}</code>}
+                label={t('操作清单', 'the manifest')}
+                value={manifest.content}
+                testId="packaged-gate-manifest"
+              />
+            ) : null}
+          </div>
+        </li>
+        {policy ? (
+          <li>
+            <div className="stack-s">
+              <span>
+                {t(
+                  <>
+                    写命令策略：哪些命令算只读。清单里每一条只读命令都要有一条 <code>observe</code>{' '}
+                    规则匹配它，没有匹配到的，门按「未分类」拒绝执行。
+                  </>,
+                  <>
+                    Write the command policy: which commands count as reads. Every read-only command
+                    in the manifest needs an <code>observe</code> rule that matches it; one no rule
+                    matches is unclassified, and the gate refuses to run it.
+                  </>,
+                )}
+              </span>
+              <CopyBlock
+                caption={<code>{policy.path}</code>}
+                label={t('命令策略', 'the command policy')}
+                value={policy.content}
+                testId="packaged-gate-policy"
+              />
+            </div>
+          </li>
+        ) : null}
+        <li>
+          <div className="stack-s">
+            <span>
+              {t(
+                <>
+                  把服务写进本机的叠加文件 <code>docker-compose.override.yml</code>。compose
+                  自动把它和仓库里的 <code>docker-compose.yml</code>{' '}
+                  合在一起，升级时不会被覆盖。文件里已经有别的服务时，只把 <code>{service}</code>{' '}
+                  这一段加到它的 <code>services:</code> 下。
+                  {ssh ? (
+                    <>
+                      把 <code>&lt;target-host&gt;</code> 和 <code>&lt;user&gt;</code>{' '}
+                      换成目标地址和账户。
+                    </>
+                  ) : null}
+                </>,
+                <>
+                  Put the service into this host's own <code>docker-compose.override.yml</code>.
+                  Compose merges it with the repository's <code>docker-compose.yml</code> by itself,
+                  and an upgrade leaves it alone. If the file already holds other services, add only
+                  the <code>{service}</code> part under its <code>services:</code>.
+                  {ssh ? (
+                    <>
+                      {' '}
+                      Replace <code>&lt;target-host&gt;</code> and <code>&lt;user&gt;</code> with
+                      the target's address and account.
+                    </>
+                  ) : null}
+                </>,
+              )}
+            </span>
+            {compose ? (
+              <CopyBlock
+                caption={<code>{compose.path}</code>}
+                label={t(' compose 片段', 'the compose block')}
+                value={compose.content}
+                testId="packaged-gate-compose"
+              />
+            ) : null}
+            {ssh ? null : (
+              <span className="text-2">
+                {t(
+                  '这个镜像里只有 Node 和基本的系统命令。清单要用别的命令时，换成你自己以它为底做好的镜像。',
+                  'This image holds Node and the basic system commands only. If the manifest needs another command, use an image of your own made from it.',
+                )}
+              </span>
+            )}
+          </div>
+        </li>
+        <li>
+          <div className="stack-s">
+            <span>
+              {t(
+                '启动。日志里出现 announce: registered with the kernel，就是登记上了；没有的话，日志会写原因。',
+                'Start it. "announce: registered with the kernel" in the log means it is registered; if it is not there, the log says why.',
+              )}
+            </span>
+            <CopyBlock
+              caption={t('在检出目录里用 root 执行', 'Run as root in the checkout')}
+              label={t('启动命令', 'the start commands')}
+              value={deployment.start}
+              testId="packaged-gate-start"
+            />
           </div>
         </li>
         <li>
           {t(
             <>
-              <code className="mono">mkdir -p "&lt;NEXTTIME_DATA&gt;/gatekeepers/{system}"</code>
-              ，然后 <code className="mono">docker compose up -d {service}</code>
-              。建数据目录并启动服务。
+              它出现在平台「集成 → 门实例」后，管理员<strong>启用</strong>
+              它（接入包 <code>{system}</code> 登记时就是<strong>平台预置</strong>），工作区 owner
+              就能在「系统与授权」启用。
             </>,
             <>
-              <code className="mono">mkdir -p "&lt;NEXTTIME_DATA&gt;/gatekeepers/{system}"</code>,
-              then <code className="mono">docker compose up -d {service}</code>. Create the data
-              directory and start the service.
-            </>,
-          )}
-        </li>
-        <li>
-          {t(
-            <>
-              启动后它 announce 到内核，出现在平台「集成 → 门实例」；管理员<strong>启用</strong>
-              它并把接入包 <code>{system}</code> 设为<strong>平台预置</strong>后，工作区 owner
-              才能在「系统与授权」启用。
-            </>,
-            <>
-              After start it announces itself to the kernel and shows up under Platform →
-              Integrations; once an administrator <strong>enables</strong> it and presets its
-              connector <code>{system}</code> as <strong>platform-preset</strong>, a workspace owner
-              can enable it on Systems.
+              Once it shows up under Platform → Integrations, an administrator{' '}
+              <strong>enables</strong> it (its connector <code>{system}</code> is{' '}
+              <strong>platform-preset</strong> from the start), and a workspace owner can enable it
+              on Systems.
             </>,
           )}
         </li>

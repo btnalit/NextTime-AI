@@ -32,6 +32,8 @@ node_modules/
 .env
 .env.*
 !.env.example
+# 本机自己的服务（add-gatekeeper.md §4b）：指向 <NEXTTIME_DATA>/config/ 下同名文件的链接
+docker-compose.override.yml
 secrets/
 *.pem
 *.key

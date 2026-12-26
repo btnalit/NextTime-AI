@@ -308,6 +308,21 @@ more specific (a non-file manifest source, multiple transports, custom credentia
 constructs `GatekeeperBase` / `createGatekeeperServer` directly instead — see
 `src/gatekeeper-base.ts` and any of the `kinds/*.test.ts` files for the shape.
 
+## SSH command policy (`ssh`)
+
+`GATE_SSH_POLICY_FILE` names a JSON array of `{ pattern, mode, blastRadius, autoApprovable }`. Before
+anything runs, the rendered command is classified by the first rules that match it, and:
+
+- an `observe` Operation runs only when its command matches an `observe` rule, at a blast radius no
+  higher than the Operation declares. **Without the file no command matches, so every read is
+  refused** (`command classifies as unclassified`);
+- an `execute` Operation may run unmatched, but an unmatched or composed command counts as at least
+  `medium`, so one that declares `low` is refused.
+
+A value that starts with `[` is read as the JSON itself. Write each `pattern` for the whole command
+(`^uptime$`). The deployment the console shows, with a policy that fits its sample manifest, is
+`packagedGateDeployment` in `@nexttime/shared`.
+
 ## SSH host keys (`ssh`)
 
 The `ssh` transport shells out to the system `ssh` client with `BatchMode=yes`, so an unknown or
