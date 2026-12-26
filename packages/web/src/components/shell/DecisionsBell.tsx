@@ -168,8 +168,8 @@ function DecisionsPane({ title, onOpen }: PaneProps) {
           </span>
           <span className="decisions-empty-sub">
             {t(
-              '有审批、连接申请或目标需要你决定时，会出现在这里。',
-              'Approvals, connection requests and goals that need you show up here.',
+              '有审批、检查点、连接申请或目标需要你决定时，会出现在这里。',
+              'Approvals, checkpoints, connection requests and goals that need you show up here.',
             )}
           </span>
         </div>

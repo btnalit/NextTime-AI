@@ -21,6 +21,7 @@ import {
   isPackTab,
   navigate,
   readApprovalsTab,
+  readCheckpoint,
   routeFromHash,
   sectionOf,
 } from './lib/router.js';
@@ -101,6 +102,11 @@ const ModelsPage = lazy(() =>
 );
 const GoalsPage = lazy(() =>
   import('./components/goals/GoalsPage.js').then((m) => ({ default: m.GoalsPage })),
+);
+const CheckpointLanding = lazy(() =>
+  import('./components/checkpoints/CheckpointLanding.js').then((m) => ({
+    default: m.CheckpointLanding,
+  })),
 );
 const GoalDetailPage = lazy(() =>
   import('./components/goals/GoalDetailPage.js').then((m) => ({ default: m.GoalDetailPage })),
@@ -383,9 +389,12 @@ export function Routed({
       );
       break;
     }
-    case 'goals':
+    case 'goals': {
+      const checkpointId = readCheckpoint(window.location.hash);
       page =
-        route.goalRunId !== undefined ? (
+        route.goalRunId === undefined && checkpointId !== null ? (
+          <CheckpointLanding key={checkpointId} http={session.http} stepApprovalId={checkpointId} />
+        ) : route.goalRunId !== undefined ? (
           <GoalDetailPage
             key={route.goalRunId}
             http={session.http}
@@ -400,6 +409,7 @@ export function Routed({
           />
         );
       break;
+    }
     case 'tasks':
       page = (
         <TasksPage

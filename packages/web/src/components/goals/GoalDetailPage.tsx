@@ -55,6 +55,7 @@ import { GoalPlanEditor, goalRevisionDraftTarget } from './GoalPlanEditor.js';
 import { GoalPlannerSection } from './GoalPlannerSection.js';
 
 import { infoTip } from '../../lib/info-tips.js';
+import { GoalCheckpointsSection } from '../checkpoints/GoalCheckpointsSection.js';
 import { GoalReconcileControls } from './GoalReconcileControls.js';
 import { GoalRefutationSection, RefutedMark } from './GoalRefutation.js';
 import { GoalRevisionsSection } from './GoalRevisionsSection.js';
@@ -62,6 +63,9 @@ import { GoalStepsSection } from './GoalStepsSection.js';
 import { GoalUnresolvedSection } from './GoalUnresolvedSection.js';
 import { PlanSource, PlanSourceParameters } from './PlanSource.js';
 import { useAbsenceOperations } from './useAbsenceOperations.js';
+
+/** How long after an operation the page looks again at what the goal did next. */
+const MOVES_ON_MS = [2_000, 6_000] as const;
 
 export interface GoalDetailPageProps {
   readonly http: CapabilityCaller;
@@ -82,7 +86,9 @@ export interface GoalDetailPageProps {
  *
  * A goal the reader may not see reads exactly like one that does not exist (the kernel's 404 for
  * both); the page says so without guessing which. No goal pushes exist yet: an update of one of
- * its Tasks or actions, or a reconnect, re-reads it.
+ * its Tasks or actions, a notification to the reader about a goal or a checkpoint, or a reconnect
+ * re-reads it. A checkpoint the reader may decide (GO19a-2) stands above the overview, like the
+ * page's other decisions (`GoalCheckpointsSection`).
  */
 export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps) {
   const t = useT();
@@ -142,9 +148,21 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       );
       setRevising(false);
       reloadAll();
+      if (outcome.kind === 'done') setMovedAt(Date.now());
     },
     [reloadAll],
   );
+  // GO19a-2: what an operation sets going — the next step after a checkpoint, the question asked
+  // again — is the platform's next move, moments later, and no push names it: the page is read
+  // again twice, then waits for pushes as before.
+  const [movedAt, setMovedAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (movedAt === null) return;
+    const timers = MOVES_ON_MS.map((ms) => setTimeout(reloadAll, ms));
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, [movedAt, reloadAll]);
   // Leaving the editor replaces the page under the reader's focus: it moves to what the page says
   // about the revision, so a keyboard or screen reader user hears the page changed.
   const doneRef = useRef<HTMLOutputElement>(null);
@@ -212,7 +230,33 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       }),
     [pushes, reloadAll],
   );
-  useEffect(() => pushes.onResynced(reloadAll), [pushes, reloadAll]);
+  // GO19a-2: a checkpoint has no push of its own either: whoever may decide it is told, and that
+  // notice is marked read when it stops waiting; the requester is told what came of it.
+  const [checkpointsRead, setCheckpointsRead] = useState(0);
+  const reloadCheckpoints = useCallback(() => {
+    reloadAll();
+    setCheckpointsRead((n) => n + 1);
+  }, [reloadAll]);
+  const showsCheckpoint = useRef(false);
+  showsCheckpoint.current =
+    data?.steps.some((step) => step.approval?.status === 'pending') === true;
+  useEffect(
+    () =>
+      pushes.onNotificationCreated(({ notification }) => {
+        const { type, id } = notification.subject;
+        if (type === 'step_approval' || (type === 'goal_run' && id === goalRunId))
+          reloadCheckpoints();
+      }),
+    [pushes, reloadCheckpoints, goalRunId],
+  );
+  useEffect(
+    () =>
+      pushes.onNotificationRead(() => {
+        if (showsCheckpoint.current) reloadCheckpoints();
+      }),
+    [pushes, reloadCheckpoints],
+  );
+  useEffect(() => pushes.onResynced(reloadCheckpoints), [pushes, reloadCheckpoints]);
 
   const breadcrumb = breadcrumbFor('goals', t).map((crumb, index, all) =>
     index === all.length - 1 ? { ...crumb, href: hrefs.goals() } : crumb,
@@ -388,6 +432,13 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       </output>
       {/* S11 GO9a: the planner's proposal is a decision the requester makes now — above the
           overview, next to the page's other decisions; with nothing to act on, below it. */}
+      <GoalCheckpointsSection
+        goal={goal}
+        readerId={viewer.principalId}
+        http={http}
+        refreshKey={checkpointsRead}
+        onDone={onDone}
+      />
       {plannerFirst ? planner : null}
       {goal.refutation !== null ? refutations : null}
 

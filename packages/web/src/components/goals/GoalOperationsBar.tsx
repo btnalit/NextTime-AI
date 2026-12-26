@@ -45,6 +45,7 @@ import {
 } from '../../lib/goals.js';
 import { HttpError } from '../../lib/http-client.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import { canBeAskedAgain } from '../../lib/step-approvals.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { Field } from '../kit/field.js';
@@ -984,6 +985,7 @@ function ResumeConfirm({
 }) {
   const t = useT();
   const failed = retryableStepKeys(goal);
+  const checkpoints = new Set(goal.steps.filter(canBeAskedAgain).map((step) => step.stepKey));
   // UX P2-1 on #864: resuming drops what the planner is doing for this pause.
   // UX P3-4 on #870: after a no-progress pause, what the planner does next once resumed.
   const left = Math.max(goal.budget.maxRevisions - goal.usage.plannerRounds, 0);
@@ -1060,6 +1062,9 @@ function ResumeConfirm({
             <label key={key} className="row-wrap text-small">
               <input type="checkbox" checked={retry.has(key)} onChange={() => toggle(key)} />
               <span className="mono">{key}</span>
+              {checkpoints.has(key) ? (
+                <span className="text-3">{t('检查点，再问一次', 'checkpoint: ask again')}</span>
+              ) : null}
             </label>
           ))}
         </fieldset>

@@ -8,6 +8,7 @@ import { Icon, type IconName } from '../kit/icon.js';
  *  board's rule for `--deco-*`). The words in the row say what it is. */
 const KIND_MARK: Readonly<Record<DecisionKind, { icon: IconName; deco: StatTileDeco }>> = {
   action: { icon: 'approvals', deco: 'violet' },
+  checkpoint: { icon: 'user', deco: 'violet' },
   connectionRequest: { icon: 'connections', deco: 'cyan' },
   adminProposals: { icon: 'inbox', deco: 'indigo' },
   goal: { icon: 'flag', deco: 'blue' },

@@ -28,8 +28,8 @@ export function StepKindChip({ kind, t }: { readonly kind: GoalStepKind; readonl
 /**
  * components/goals/StepKindFields (GO19): what a step without a Worker declares — an operation
  * step's call and its params, an approval step's question, who answers it and for how long it
- * waits. Read only: this version neither runs nor edits these steps. A `worker` step has nothing
- * here.
+ * waits. What the plan says only: where a checkpoint stands is `CheckpointState`. A `worker` step
+ * has nothing here.
  */
 export function StepKindFields({
   step,

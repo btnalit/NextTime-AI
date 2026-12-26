@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PermissionsProvider } from '../../hooks/usePermissions.js';
+import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
+import type { NotificationCreatedPush } from '../../lib/ws-client.js';
+import { CheckpointsTab } from './CheckpointsTab.js';
+import { stepApproval, stepApprovalCard } from './checkpoint-fixtures.test-helpers.js';
+
+afterEach(cleanup);
+
+function Tab({ http, pushes }: { readonly http: CapabilityCaller; readonly pushes: PushSource }) {
+  const [item, setItem] = useState<string | undefined>(undefined);
+  return (
+    <PermissionsProvider>
+      <CheckpointsTab
+        http={http}
+        pushes={pushes}
+        readerId="p-ada"
+        itemId={item}
+        onSelectItem={(id) => setItem(id ?? undefined)}
+      />
+    </PermissionsProvider>
+  );
+}
+
+describe('CheckpointsTab (GO19a-2)', () => {
+  it('opens the first one waiting, reads each view on its own, and closes what the last view had open', async () => {
+    const lists: Record<string, unknown[]> = {
+      to_decide: [stepApproval(), stepApproval({ id: 'cp-2', prompt: '发周报吗？' })],
+      requested: [],
+      decided: [
+        stepApproval({
+          id: 'cp-9',
+          status: 'approved',
+          mayDecide: false,
+          settledAt: '2026-12-01T07:00:00Z',
+          decidedBy: { id: 'p-ada', displayName: 'Ada' },
+        }),
+      ],
+    };
+    const listed: unknown[] = [];
+    const http: CapabilityCaller = {
+      call: vi.fn(async (name: string, params: { view: string; stepApprovalId: string }) => {
+        if (name === 'list_step_approvals') {
+          listed.push(params);
+          return { items: lists[params.view] };
+        }
+        if (name === 'get_step_approval') return stepApprovalCard({ id: params.stepApprovalId });
+        throw new Error(`unscripted ${name}`);
+      }) as unknown as CapabilityCaller['call'],
+    };
+    const created = new Set<(event: NotificationCreatedPush) => void>();
+    const pushes: PushSource = {
+      ...SILENT_PUSH_SOURCE,
+      onNotificationCreated: (handler) => {
+        created.add(handler);
+        return () => created.delete(handler);
+      },
+    };
+    render(<Tab http={http} pushes={pushes} />);
+    const rows = await screen.findAllByTestId('checkpoint-row');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('三台都换吗？'),
+      expect.stringContaining('发周报吗？'),
+    ]);
+    expect(rows[0]?.textContent).toContain('三台都换吗？ 先看过检查结果再答。');
+    expect(rows[0]?.textContent).toContain('Lin');
+    await screen.findByTestId('checkpoint-card');
+    expect(listed).toEqual([{ view: 'to_decide', limit: 50 }]);
+
+    // A checkpoint coming to wait reads the list again and does not move what is open.
+    lists.to_decide = [
+      stepApproval({ id: 'cp-0', prompt: '新来的？' }),
+      ...(lists.to_decide ?? []),
+    ];
+    act(() => {
+      for (const fn of created) {
+        fn({
+          notification: {
+            id: 'n-1',
+            kind: 'step_approval_pending',
+            subject: { type: 'step_approval', id: 'cp-0' },
+            data: {},
+            createdAt: '2026-12-01T06:00:00Z',
+            readAt: null,
+          },
+        });
+      }
+    });
+    await waitFor(() => expect(screen.getAllByTestId('checkpoint-row')).toHaveLength(3));
+    const current = screen
+      .getAllByTestId('checkpoint-row')
+      .filter((row) => row.getAttribute('aria-current') === 'true');
+    expect(current.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('三台都换吗？'),
+    ]);
+
+    fireEvent.click(screen.getByTestId('checkpoints-requested'));
+    expect((await screen.findByTestId('checkpoints-empty')).textContent).toContain(
+      '你的目标还没有问过检查点',
+    );
+    expect(screen.queryByTestId('checkpoint-card')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('checkpoints-decided'));
+    const list = await screen.findByTestId('checkpoints-list');
+    await waitFor(() => expect(within(list).getByText('已通过')).toBeTruthy());
+  });
+});

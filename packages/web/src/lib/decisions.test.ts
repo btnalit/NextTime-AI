@@ -1,8 +1,14 @@
-import type { ActionRequestWire, ConnectionRequestWire, GoalRunWire } from '@nexttime/shared';
+import type {
+  ActionRequestWire,
+  ConnectionRequestWire,
+  GoalRunWire,
+  StepApprovalWire,
+} from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
   actionDecisions,
   adminProposalDecisions,
+  checkpointDecisions,
   connectionRequestDecisions,
   decisionCounts,
   goalDecisions,
@@ -194,6 +200,51 @@ describe('lib/decisions', () => {
       3,
     );
     expect(counts).toEqual({ approvals: 4, goals: 2, total: 6 });
+  });
+
+  it('GO19a-2: a checkpoint opens where its reader decides it, and is counted once', () => {
+    const waiting = (over: Partial<StepApprovalWire>): StepApprovalWire => ({
+      id: 'cp-1',
+      status: 'pending',
+      goalRunId: null,
+      statement: '换三台的证书',
+      statementTruncated: false,
+      stepKey: 'go',
+      attempt: 1,
+      prompt: '三台都换吗？',
+      promptAuthor: 'requester',
+      requester: { id: 'p-2', displayName: 'Lin' },
+      approver: { kind: 'requester' },
+      mayDecide: true,
+      createdAt: '2026-12-01T09:00:00.000Z',
+      expiresAt: new Date(Date.now() + 30_000).toISOString(),
+      settledAt: null,
+      decidedBy: null,
+      decisionId: null,
+      rejectReason: null,
+      ...over,
+    });
+    const rows = checkpointDecisions(
+      [
+        waiting({}),
+        waiting({ id: 'cp-2', goalRunId: 'g-2', requester: { id: 'p-1', displayName: 'Ada' } }),
+      ],
+      'p-1',
+      t,
+      open,
+    );
+    expect(rows.map((row) => [row.kind, row.title, row.href])).toEqual([
+      ['checkpoint', '三台都换吗？', '#/work/approvals?tab=checkpoints&item=cp-1'],
+      ['checkpoint', '三台都换吗？', '#/work/goals/g-2'],
+    ]);
+    expect(rows[0]?.detail).toContain('Lin');
+    // Only the reader's own goal waits on them.
+    expect(rows.map((row) => row.goalRunId)).toEqual([undefined, 'g-2']);
+    expect(decisionCounts(rows, null)).toEqual({ approvals: 2, goals: 0, total: 2 });
+    // A member cannot open 审批中心: its number would be one they never see.
+    expect(decisionCounts(rows, null, false)).toEqual({ approvals: 0, goals: 2, total: 2 });
+    const shut = checkpointDecisions([waiting({})], 'p-1', t, () => false);
+    expect(shut[0]?.href).toBeNull();
   });
 
   it('sorts oldest first, rows without a time last', () => {

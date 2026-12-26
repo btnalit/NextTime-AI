@@ -230,8 +230,8 @@ function WaitingOnYou() {
         <p className="today-empty">
           <Icon name="check" size="s" />
           {t(
-            '现在没有等你决定的事。有新的审批、连接申请或目标需要你时会出现在这里。',
-            'Nothing is waiting on you. New approvals, connection requests and goals that need you show up here.',
+            '现在没有等你决定的事。有新的审批、检查点、连接申请或目标需要你时会出现在这里。',
+            'Nothing is waiting on you. New approvals, checkpoints, connection requests and goals that need you show up here.',
           )}
         </p>
       ) : (
@@ -255,7 +255,10 @@ function MyGoals({ http }: { readonly http: CapabilityCaller }) {
     { onBehalfOf: principalId, limit: GOALS_READ },
     { enabled: reads },
   );
+  // GO19a-2: a goal waiting at a checkpoint of its requester's is running, and waits on them.
+  const { items } = useDecisionsValue();
   if (!reads) return null;
+  const asking = new Set(items.flatMap((item) => item.goalRunId ?? []));
   const title = t('我的目标', 'My goals');
   if (goals.state.status === 'loading') {
     return (
@@ -295,7 +298,11 @@ function MyGoals({ http }: { readonly http: CapabilityCaller }) {
         </p>
       ) : (
         <>
-          <StatusStrip label={title} items={goalStrip(list, href, t)} testId="today-goal-strip" />
+          <StatusStrip
+            label={title}
+            items={goalStrip(list, asking, href, t)}
+            testId="today-goal-strip"
+          />
           {more !== null ? <p className="today-note">{more}</p> : null}
         </>
       )}
@@ -305,6 +312,7 @@ function MyGoals({ http }: { readonly http: CapabilityCaller }) {
 
 function goalStrip(
   goals: readonly GoalRunWire[],
+  asking: { has(goalRunId: string): boolean },
   href: string,
   t: ReturnType<typeof useT>,
 ): StatusStripItem[] {
@@ -314,7 +322,7 @@ function goalStrip(
   let done = 0;
   let ended = 0;
   for (const goal of goals) {
-    if (goalWait(goal) !== null) waiting += 1;
+    if (goalWait(goal) !== null || asking.has(goal.id)) waiting += 1;
     else if (goal.status === 'paused') paused += 1;
     else if (goal.status === 'completed') done += 1;
     else if (goal.status === 'cancelled' || goal.status === 'failed') ended += 1;

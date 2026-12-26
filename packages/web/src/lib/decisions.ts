@@ -3,6 +3,7 @@ import type {
   ConnectionRequestWire,
   GoalRunPauseReason,
   GoalRunWire,
+  StepApprovalWire,
 } from '@nexttime/shared';
 import { requestTargetText } from './connections.js';
 import { actionKindLabel } from './format.js';
@@ -12,13 +13,14 @@ import type { Translate } from './i18n.js';
 export type CanOpen = (href: string) => boolean | null;
 import { hrefs } from './router.js';
 import { labelText, statusChipStyle } from './status-tone.js';
+import { expiresInText, personName, promptLine } from './step-approvals.js';
 
 /**
  * lib/decisions: 「等你决定」 — what is waiting on the signed-in person, one list for the bell, the
  * 今天 page and the counts (console redesign decision D10, the shell board's counting table).
  *
- * - The approvals center holds three kinds — action approvals, the workspace part of admin
- *   proposals, connection requests — and its badge counts only those.
+ * - The approvals center holds four kinds — action approvals, checkpoints of goals (GO19a-2), the
+ *   workspace part of admin proposals, connection requests — and its badge counts only those.
  * - A goal's decisions (confirm a proposed goal; choose, or check a target system, when it paused
  *   for one) belong to the goal: they are in the bell and on 今天, never in the approvals center.
  * - Only what this person can act on counts: each kind comes from a read the kernel answers only
@@ -30,7 +32,12 @@ import { labelText, statusChipStyle } from './status-tone.js';
  * Pure: the hook (`hooks/useDecisions`) reads, this decides what the rows mean.
  */
 
-export type DecisionKind = 'action' | 'adminProposals' | 'connectionRequest' | 'goal';
+export type DecisionKind =
+  | 'action'
+  | 'adminProposals'
+  | 'checkpoint'
+  | 'connectionRequest'
+  | 'goal';
 
 export interface DecisionItem {
   /** Stable across reads, unique across kinds. */
@@ -45,6 +52,8 @@ export interface DecisionItem {
   readonly href: string | null;
   /** When it started waiting — `null` when the read does not say. */
   readonly since: string | null;
+  /** The reader's own goal a checkpoint holds up: the goal itself reads as running. */
+  readonly goalRunId?: string;
 }
 
 /** Why a goal waits on the person who asked for it — `null` when it does not. A pause the
@@ -157,6 +166,39 @@ export function actionDecisions(
   });
 }
 
+/** One row per checkpoint this person may decide now (`list_step_approvals{view: 'to_decide'}`):
+ *  their own goal's opens on the goal, where the steps before it are; someone else's in 审批中心. */
+export function checkpointDecisions(
+  waiting: readonly StepApprovalWire[],
+  principalId: string | null,
+  t: Translate,
+  canOpen: CanOpen,
+): DecisionItem[] {
+  return waiting.map((row) => {
+    const own = row.requester.id === principalId;
+    const inCenter = hrefs.approvalsTab('checkpoints', row.id);
+    const href =
+      own && row.goalRunId !== null
+        ? hrefs.goal(row.goalRunId)
+        : canOpen(inCenter) !== false
+          ? inCenter
+          : null;
+    const whose = own
+      ? t('你的目标', 'your goal')
+      : t(`${personName(row.requester)} 的目标`, `${personName(row.requester)}’s goal`);
+    const left = expiresInText(row.expiresAt, t);
+    return {
+      key: `checkpoint:${row.id}`,
+      kind: 'checkpoint' as const,
+      title: promptLine(row.prompt) ?? t('一个检查点', 'A checkpoint'),
+      detail: t(`检查点 · ${whose} · ${left}`, `Checkpoint · ${whose} · ${left}`),
+      href,
+      since: when(row.createdAt),
+      ...(own && row.goalRunId !== null ? { goalRunId: row.goalRunId } : {}),
+    };
+  });
+}
+
 /** One row per connection request still `requested` (owner only). */
 export function connectionRequestDecisions(
   requests: readonly ConnectionRequestWire[],
@@ -210,25 +252,29 @@ export function adminProposalDecisions(
 }
 
 export interface DecisionCounts {
-  /** What the approvals center's badge shows: action approvals, admin proposals, connection
-   *  requests. */
+  /** What the approvals center's badge shows: action approvals, checkpoints, admin proposals,
+   *  connection requests. */
   readonly approvals: number;
-  /** Goal decisions — on the bell and 今天, and on 目标. */
+  /** Goal decisions — on the bell and 今天, and on 目标; with them the checkpoints of a reader who
+   *  cannot open the approvals center. */
   readonly goals: number;
   /** The bell's number: everything. */
   readonly total: number;
 }
 
-/** Counts by where they land. Admin proposals count by their number, not their one summary row. */
+/** Counts by where they land. Admin proposals count by their number, not their one summary row; a
+ *  checkpoint counts once, in 审批中心 or — `opensApprovals` false — with the goals. */
 export function decisionCounts(
   items: readonly DecisionItem[],
   adminProposalCount: number | null,
+  opensApprovals = true,
 ): DecisionCounts {
   const proposals = adminProposalCount !== null && adminProposalCount > 0 ? adminProposalCount : 0;
-  const goals = items.filter((item) => item.kind === 'goal').length;
+  const of = (kind: DecisionKind) => items.filter((item) => item.kind === kind).length;
+  const checkpoints = of('checkpoint');
+  const goals = of('goal') + (opensApprovals ? 0 : checkpoints);
   const approvals =
-    items.filter((item) => item.kind === 'action' || item.kind === 'connectionRequest').length +
-    proposals;
+    of('action') + of('connectionRequest') + proposals + (opensApprovals ? checkpoints : 0);
   return { approvals, goals, total: approvals + goals };
 }
 

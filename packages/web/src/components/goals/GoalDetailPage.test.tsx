@@ -5,6 +5,7 @@ import type {
   GoalDetailWire,
   GoalReviewWire,
   PlanRevisionWire,
+  StepApprovalWire,
   WorkerPlanStep,
 } from '@nexttime/shared';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -14,6 +15,7 @@ import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../.
 import { HttpError } from '../../lib/http-client.js';
 import { hrefs } from '../../lib/router.js';
 import type { TaskUpdatedPush } from '../../lib/ws-client.js';
+import { stepApproval, stepApprovalCard } from '../checkpoints/checkpoint-fixtures.test-helpers.js';
 import { GoalDetailPage } from './GoalDetailPage.js';
 import { GATE_ID, WORKER_ID, goalDetail, stepRun } from './goal-fixtures.test-helpers.js';
 
@@ -2066,7 +2068,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
           id: 'sr-go',
           stepKey: 'go',
           kind: 'approval',
-          status: 'ready',
+          status: 'succeeded',
           attemptCount: 0,
           attempts: [],
         }),
@@ -2074,7 +2076,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
           id: 'sr-act',
           stepKey: 'act',
           kind: 'operation',
-          status: 'pending',
+          status: 'ready',
           attemptCount: 0,
           attempts: [],
         }),
@@ -2108,8 +2110,186 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(act.textContent).toContain('web-1');
     expect(act.textContent).not.toContain('should-not-show');
     expect(screen.queryByTestId('goal-op-revise')).toBeNull();
-    expect(document.body.textContent).toContain('步骤「go」是检查点，这个版本的平台不执行这种步骤');
+    expect(document.body.textContent).toContain(
+      '步骤「act」是操作步，这个版本的平台不执行这种步骤',
+    );
   });
+
+  describe('GO19a-2: a goal with a checkpoint', () => {
+    /** Bo's goal-1 at its checkpoint 「go」, read by `readerId`. */
+    function atCheckpoint(
+      approval: Partial<StepApprovalWire> = {},
+      over: Partial<GoalDetailWire> = {},
+      status: 'waiting' | 'failed' | 'succeeded' = 'waiting',
+    ): GoalDetailWire {
+      const base = goalDetail();
+      return goalDetail({
+        status: 'running',
+        planRevision: {
+          ...base.planRevision,
+          plan: {
+            steps: [
+              {
+                key: 'go',
+                kind: 'approval',
+                prompt: '三台都换吗？',
+                approver: { kind: 'gate', gatekeeperId: GATE_ID },
+                timeoutSeconds: 3600,
+              },
+            ],
+          },
+        },
+        steps: [
+          stepRun({
+            id: 'sr-go',
+            stepKey: 'go',
+            kind: 'approval',
+            status,
+            attemptCount: 1,
+            attempts: [],
+            failureCategory: status === 'failed' ? 'not_approved' : null,
+            approval: stepApproval({ goalRunId: 'goal-1', ...approval }),
+          }),
+        ],
+        ...over,
+      });
+    }
+
+    const reader = (id: string, role: string) => () => ({
+      id: 'ws-1',
+      name: 'Acme',
+      createdAt: '2026-01-01T00:00:00Z',
+      principalCount: 2,
+      gatekeeperCount: 1,
+      caller: { id, role, displayName: id, kind: 'human' },
+    });
+
+    function notices() {
+      const created = new Set<Parameters<PushSource['onNotificationCreated']>[0]>();
+      const pushes: PushSource = {
+        ...SILENT_PUSH_SOURCE,
+        onNotificationCreated: (handler) => {
+          created.add(handler);
+          return () => created.delete(handler);
+        },
+      };
+      const tell = (type: string, id: string) =>
+        act(() => {
+          for (const fn of created)
+            fn({ notification: { subject: { type, id } } } as Parameters<typeof fn>[0]);
+        });
+      return { pushes, tell };
+    }
+
+    it('whoever may decide answers above the overview; the page then says it is recorded', async () => {
+      let now = atCheckpoint();
+      const http = scriptedHttp({
+        ...baseHandlers(now),
+        get_goal: () => now,
+        get_workspace: reader('p-owner', 'owner'),
+        get_step_approval: () => stepApprovalCard({ goalRunId: 'goal-1' }),
+        decide_step_approval: () => {
+          const done = {
+            status: 'approved',
+            mayDecide: false,
+            decidedBy: { id: 'p-owner', displayName: 'Ada' },
+            settledAt: '2026-12-01T07:00:00Z',
+          } as const;
+          now = atCheckpoint(done, {}, 'succeeded');
+          return { stepApproval: stepApproval(done), changed: true };
+        },
+      });
+      renderPage(http);
+      const card = await screen.findByTestId('goal-checkpoint');
+      expect(card.textContent).toContain('检查点：等你决定');
+      const step = screen.getByTestId('goal-step');
+      expect(within(step).getByTestId('goal-step-checkpoint').textContent).toContain('等你决定');
+      fireEvent.click(await within(card).findByTestId('checkpoint-approve'));
+      const answer = await screen.findByTestId('checkpoint-approve-confirm');
+      fireEvent.click(within(answer).getByRole('button', { name: '同意继续' }));
+      await waitFor(() => expect(screen.queryByTestId('goal-checkpoint')).toBeNull());
+      expect(document.body.textContent).toContain('你的回答已经记下：同意继续');
+      expect(screen.getByTestId('goal-step-checkpoint-outcome').textContent).toContain(
+        '你同意继续',
+      );
+      expect(http.calls.find((call) => call.name === 'decide_step_approval')?.params).toEqual({
+        stepApprovalId: 'cp-1',
+        decision: 'approve',
+        cardDigest: 'sha256:one',
+      });
+    });
+
+    it('one who may not decide reads who it waits for, and the page follows the notice of the answer', async () => {
+      let now = atCheckpoint({ mayDecide: false });
+      const { pushes, tell } = notices();
+      const http = scriptedHttp({
+        ...baseHandlers(now),
+        get_goal: () => now,
+        get_workspace: reader('p-alice', 'operator'),
+      });
+      renderPage(http, pushes);
+      const waiting = await screen.findByTestId('goal-step-checkpoint');
+      expect(waiting.textContent).toContain('在等');
+      expect(waiting.textContent).toContain('cert-gate');
+      expect(screen.queryByTestId('goal-checkpoint')).toBeNull();
+      expect(screen.queryByTestId('checkpoint-ask-again')).toBeNull();
+
+      now = atCheckpoint(
+        {
+          status: 'rejected',
+          mayDecide: false,
+          decidedBy: { id: 'p-owner', displayName: 'Ada' },
+          settledAt: '2026-12-01T07:00:00Z',
+          rejectReason: '第三台还在用',
+        },
+        { status: 'paused', pauseReason: 'needs_decision' },
+        'failed',
+      );
+      tell('goal_run', 'goal-elsewhere');
+      expect(http.calls.filter((call) => call.name === 'get_goal')).toHaveLength(1);
+      tell('step_approval', 'cp-1');
+      const outcome = await screen.findByTestId('goal-step-checkpoint-outcome');
+      expect(outcome.textContent).toContain('Ada 不同意继续');
+      expect(outcome.textContent).toContain('第三台还在用');
+    });
+
+    it('its requester asks a checkpoint that did not pass again; nobody else is offered it', async () => {
+      const refused = atCheckpoint(
+        {
+          status: 'rejected',
+          mayDecide: false,
+          decidedBy: { id: 'p-owner', displayName: 'Ada' },
+          settledAt: '2026-12-01T07:00:00Z',
+          rejectReason: '第三台还在用',
+        },
+        { status: 'paused', pauseReason: 'needs_decision' },
+        'failed',
+      );
+      const http = scriptedHttp({
+        ...baseHandlers(refused),
+        get_workspace: reader(refused.onBehalfOf ?? '', 'operator'),
+        resume_goal: () => ({ goalRun: refused, changed: true }),
+      });
+      const view = renderPage(http);
+      fireEvent.click(await screen.findByTestId('checkpoint-ask-again'));
+      const confirm = await screen.findByTestId('checkpoint-ask-again-confirm');
+      fireEvent.click(within(confirm).getByRole('button', { name: '再问一次' }));
+      await waitFor(() =>
+        expect(http.calls.find((call) => call.name === 'resume_goal')?.params).toEqual({
+          goalRunId: 'goal-1',
+          retrySteps: ['go'],
+        }),
+      );
+      view.unmount();
+
+      renderPage(
+        scriptedHttp({ ...baseHandlers(refused), get_workspace: reader('p-owner', 'owner') }),
+      );
+      await screen.findByTestId('goal-step-checkpoint-outcome');
+      expect(screen.queryByTestId('checkpoint-ask-again')).toBeNull();
+    });
+  });
+
   it('a step’s output contract, the inputs it takes from earlier steps, its output, and its automatic rework read as sentences', async () => {
     const base = goalDetail();
     const plan = base.planRevision.plan;

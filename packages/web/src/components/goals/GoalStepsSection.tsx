@@ -58,6 +58,7 @@ import {
   stepAdmissionText,
   stepAdmissionView,
 } from '../../lib/worker-spec-detail.js';
+import { CheckpointState } from '../checkpoints/CheckpointState.js';
 import { OutputReader } from '../kit/markdown-reader.js';
 import { Notice } from '../kit/notice.js';
 import { RefChip } from '../kit/ref-chip.js';
@@ -196,6 +197,8 @@ export function GoalStepsSection({
             objectNames={objectNames}
             absenceOperations={absenceOperations}
             detail={detail}
+            viewer={viewer}
+            onDone={onDone}
             t={t}
           />
         ))}
@@ -354,6 +357,9 @@ interface StepItemProps {
   /** S11 「门确认不存在」 B-c: the run, for the platform's look before the goal's work at each of
    *  the step's absence checks; a superseded step's are not shown. */
   readonly detail?: GoalDetailWire;
+  /** GO19a-2: who reads the page, for a checkpoint that waits for them or that they may ask again. */
+  readonly viewer?: GoalViewer;
+  readonly onDone?: (outcome: GoalOperationOutcome) => void;
   readonly t: Translate;
 }
 
@@ -368,6 +374,8 @@ function StepItem({
   objectNames,
   absenceOperations,
   detail,
+  viewer,
+  onDone,
   t,
 }: StepItemProps) {
   const { planStep, run } = view;
@@ -435,6 +443,9 @@ function StepItem({
             <span className="chip chip-warn chip-s" data-testid="goal-step-held">
               {held}
             </span>
+          ) : run?.approval ? (
+            // GO19a-2: a checkpoint someone disagreed at did not pass; nothing of it failed.
+            <StatusChip machine="stepApproval" status={run.approval.status} size="s" />
           ) : run ? (
             <StatusChip machine="stepRun" status={run.status} size="s" />
           ) : (
@@ -507,12 +518,23 @@ function StepItem({
           ))
         : null}
 
-      {run?.waitingReason ? (
+      {run?.approval ? (
+        <CheckpointState
+          goal={detail}
+          run={run}
+          planStep={planStep?.kind === 'approval' ? planStep : null}
+          viewer={viewer}
+          http={http}
+          onDone={onDone}
+        />
+      ) : null}
+      {/* What a checkpoint waits for, and what came of it, is said above in full. */}
+      {run?.waitingReason && !run.approval ? (
         <span className="text-small text-warn" data-testid="goal-step-waiting">
           {stepWaitingReasonLabel(run.waitingReason, t)}
         </span>
       ) : null}
-      {failure ? (
+      {failure && !run?.approval ? (
         <span className="stack-s" data-testid="goal-step-failure">
           <span className="text-small text-danger">{failure.short}</span>
           <span className="text-small text-3">{failure.detail}</span>

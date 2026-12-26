@@ -1,0 +1,123 @@
+import {
+  type GoalDetailWire,
+  STEP_APPROVAL_STATUS_VALUES,
+  type StepRunWire,
+} from '@nexttime/shared';
+import { describe, expect, it } from 'vitest';
+import { stepApproval } from '../components/checkpoints/checkpoint-fixtures.test-helpers.js';
+import { goalDetail, stepRun } from '../components/goals/goal-fixtures.test-helpers.js';
+import type { Translate } from './i18n.js';
+import {
+  approverPhrase,
+  canBeAskedAgain,
+  checkpointsToDecide,
+  expiresInText,
+  outcomeSentence,
+} from './step-approvals.js';
+
+const zh: Translate = (text) => text;
+const en: Translate = (_text, text) => text;
+
+describe('lib/step-approvals', () => {
+  it('says who decides, from where the reader stands', () => {
+    const own = stepApproval({ approver: { kind: 'requester' } });
+    expect(approverPhrase(own, 'p-lin', zh)).toBe('你（目标的请求人）');
+    expect(approverPhrase(own, 'p-ada', zh)).toBe(['请求人', 'Lin'].join(' '));
+    expect(approverPhrase(stepApproval(), 'p-ada', zh)).toBe(
+      '请求人以外、能审批门「cert-gate」动作的人',
+    );
+    const both = stepApproval({
+      approver: {
+        kind: 'gate',
+        gatekeeperId: '01234567-89ab-cdef-0123-456789abcdef',
+        gatekeeperName: null,
+        requesterMayDecide: true,
+      },
+    });
+    expect(approverPhrase(both, 'p-ada', zh)).toMatch(
+      /^能审批门「01234567.*」动作的人（请求人也可以）$/,
+    );
+  });
+
+  it('says what came of it, never in an action’s words', () => {
+    const settled = { settledAt: '2026-12-01T07:00:00Z', rejectReason: null };
+    const lin = { id: 'p-lin', displayName: 'Lin' };
+    expect(
+      outcomeSentence({ ...settled, status: 'pending', decidedBy: null }, null, zh),
+    ).toBeNull();
+    expect(
+      outcomeSentence({ ...settled, status: 'approved', decidedBy: lin }, 'p-ada', zh),
+    ).toMatch(/^Lin 同意继续 · /);
+    expect(
+      outcomeSentence({ ...settled, status: 'rejected', decidedBy: lin }, 'p-lin', zh),
+    ).toMatch(/^你不同意继续 · /);
+    for (const status of STEP_APPROVAL_STATUS_VALUES) {
+      const decidedBy = status === 'approved' || status === 'rejected' ? lin : null;
+      const outcome = { ...settled, status, decidedBy };
+      expect(outcomeSentence(outcome, null, zh) ?? '').not.toMatch(/批准|拒绝|达成/);
+      expect(outcomeSentence(outcome, null, en) ?? '').not.toMatch(/approv|reject/i);
+    }
+  });
+
+  it('says how long it still waits', () => {
+    const now = new Date('2026-12-01T06:00:00Z').getTime();
+    expect(expiresInText('2026-12-01T06:30:00Z', zh, now)).toBe('30 分钟后到期');
+    expect(expiresInText('2026-12-01T06:00:40Z', zh, now)).toBe('马上到期');
+    expect(expiresInText('2026-12-01T05:59:59Z', zh, now)).toBe('已到期');
+  });
+
+  it('lists the checkpoints the reader may decide in the plan’s order, not a replaced one', () => {
+    const asked = (stepKey: string, over: Partial<StepRunWire> = {}) =>
+      stepRun({
+        id: `sr-${stepKey}`,
+        stepKey,
+        kind: 'approval',
+        status: 'waiting',
+        attempts: [],
+        approval: stepApproval({ id: `cp-${stepKey}`, stepKey }),
+        ...over,
+      });
+    const base = goalDetail();
+    const plan = (keys: string[]): GoalDetailWire['planRevision'] => ({
+      ...base.planRevision,
+      plan: {
+        steps: keys.map((key) => ({
+          key,
+          kind: 'approval',
+          prompt: '继续吗？',
+          approver: { kind: 'requester' },
+        })),
+      },
+    });
+    const goal = goalDetail({
+      planRevision: plan(['first', 'second', 'theirs']),
+      steps: [
+        asked('second'),
+        asked('theirs', { approval: stepApproval({ mayDecide: false }) }),
+        asked('first'),
+        asked('old', { supersededInRevision: 2 }),
+      ],
+    });
+    expect(checkpointsToDecide(goal).map((approval) => approval.id)).toEqual([
+      'cp-first',
+      'cp-second',
+    ]);
+  });
+
+  it('only a checkpoint of the plan in force that did not pass can be asked again', () => {
+    const failed: Partial<StepRunWire> = {
+      kind: 'approval',
+      status: 'failed',
+      failureCategory: 'not_approved',
+      attempts: [],
+    };
+    expect(canBeAskedAgain(stepRun(failed))).toBe(true);
+    expect(canBeAskedAgain(stepRun({ ...failed, supersededInRevision: 2 }))).toBe(false);
+    expect(canBeAskedAgain(stepRun({ ...failed, status: 'waiting', failureCategory: null }))).toBe(
+      false,
+    );
+    expect(canBeAskedAgain(stepRun({ kind: 'worker', status: 'failed', attempts: [] }))).toBe(
+      false,
+    );
+  });
+});

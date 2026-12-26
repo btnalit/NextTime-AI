@@ -5,6 +5,7 @@ import {
   type GoalPlan,
   type GoalRunStatus,
   type OutputSchema,
+  type PlanHint,
   type StepAttemptWire,
   type StepRunWire,
   type UnresolvedGoalActionWire,
@@ -1715,25 +1716,63 @@ describe('lib/goals', () => {
       pauseReason: 'needs_decision' as const,
       steps: steps.map((step, index) => stepRun({ id: `sr-${index}`, attempts: [], ...step })),
     });
-    const go = { stepKey: 'go', kind: 'approval', status: 'ready', attemptCount: 0 } as const;
-    expect(goalStateNote(paused({ status: 'succeeded' }, go), undefined, budget, zh)?.text).toBe(
-      '需要人决定：步骤「go」是检查点，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。',
-    );
     const act = { stepKey: 'act', kind: 'operation', status: 'waiting' } as const;
+    expect(goalStateNote(paused({ status: 'succeeded' }, act), undefined, budget, zh)?.text).toBe(
+      '需要人决定：步骤「act」是操作步，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。',
+    );
     expect(goalStateNote(paused(act), undefined, budget, en)?.text).toBe(
       'A person must decide: step “act” is a kind this version of the platform does not run (operation step). Resume once the platform runs a version that does, or end the goal.',
     );
     // One that is done, not reached yet or replaced is not why it paused; a failed step is.
     for (const other of [
-      { ...go, status: 'succeeded' },
-      { ...go, status: 'pending' },
-      { ...go, supersededInRevision: 2 },
+      { ...act, status: 'succeeded' },
+      { ...act, status: 'pending' },
+      { ...act, supersededInRevision: 2 },
     ] as const) {
-      expect(goalStateNote(paused(other), undefined, budget, zh)?.text).not.toContain('检查点');
+      expect(goalStateNote(paused(other), undefined, budget, zh)?.text).not.toContain('操作步');
     }
-    expect(goalStateNote(paused({ status: 'failed' }, go), undefined, budget, zh)?.text).toMatch(
+    expect(goalStateNote(paused({ status: 'failed' }, act), undefined, budget, zh)?.text).toMatch(
       /^需要人决定：验收没通过、动作被拒绝或过期/,
     );
+  });
+
+  it('GO19a-2: a run paused at a checkpoint says why — it did not pass, or nobody may decide it', () => {
+    const budget = goalBudgetRows(goalRun(), zh);
+    const base = goalDetail();
+    const paused = (steps: Partial<StepRunWire>[], hints: PlanHint[] = []) => ({
+      ...base,
+      status: 'paused' as const,
+      pauseReason: 'needs_decision' as const,
+      planRevision: { ...base.planRevision, hints },
+      steps: steps.map((step, index) => stepRun({ id: `sr-${index}`, attempts: [], ...step })),
+    });
+    const text = (goal: ReturnType<typeof paused>, readerIsRequester = true) =>
+      goalStateNote(goal, undefined, budget, zh, { readerIsRequester })?.text;
+    const refused = {
+      stepKey: 'go',
+      kind: 'approval',
+      status: 'failed',
+      failureCategory: 'not_approved',
+    } as const;
+    expect(text(paused([{ status: 'succeeded' }, refused]))).toBe(
+      '需要人决定：检查点「go」没有通过，计划停在这里。你可以在下面的「步骤」里再问一次、修订计划，或者结束目标。',
+    );
+    expect(text(paused([refused]), false)).toBe(
+      '需要人决定：检查点「go」没有通过，计划停在这里。请求人可以再问一次、修订计划，或者结束目标。',
+    );
+    // Something else failed too, or the checkpoint was replaced: not only about the checkpoint.
+    expect(text(paused([refused, { stepKey: 'write', status: 'failed' }]))).toMatch(
+      /^需要人决定：验收没通过/,
+    );
+    expect(text(paused([{ ...refused, supersededInRevision: 2 }]))).not.toContain('检查点');
+
+    const next = { stepKey: 'go', kind: 'approval', status: 'ready', attemptCount: 0 } as const;
+    const nobody = { code: 'step_approval_no_approver', stepKey: 'go' } as PlanHint;
+    expect(text(paused([next], [nobody]))).toBe(
+      '需要人决定：轮到检查点「go」，但现在没有人能决定它，原因见下面「步骤」里的说明。有人能决定之后按「继续」，也可以修订计划或结束目标。',
+    );
+    // One that is next with someone to decide it is not why the run paused.
+    expect(text(paused([next]))).not.toContain('检查点');
   });
 
   it('legacy 579: after a revision replaced the failed step, the decision pause points at no marked step', () => {
