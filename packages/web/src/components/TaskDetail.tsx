@@ -816,13 +816,23 @@ function SkillLoads({
   return (
     <span className="text-small">
       {skills.map((skill, index) => (
-        <span key={skill.skillId} title={skill.skillId} className="whitespace-nowrap">
+        <span key={skill.skillId} title={skill.skillId}>
           {index > 0 ? ', ' : null}
-          {skill.name} v{skill.version}
+          <span className="whitespace-nowrap">
+            {skill.name} v{skill.version}
+          </span>
+          <span className="text-3">{skillTextNote(skill.text, t)}</span>
         </span>
       ))}
     </span>
   );
+}
+
+/** Legacy 1238: loading a Skill shows the Worker its name and description only. */
+function skillTextNote(text: SkillLoadWire['text'], t: Translate): string {
+  if (text === 'read') return t('（读过正文）', ' (text read)');
+  if (text === 'not_read') return t('（没读正文）', ' (text not read)');
+  return t('（读没读正文未知）', ' (unknown whether the text was read)');
 }
 
 /** 运行环境 — see the component comment. One block per run; a crash retry is a second run that may

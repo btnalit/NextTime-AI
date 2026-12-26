@@ -53,6 +53,7 @@ export function toWireSkillLoads(records: readonly SkillLoadRecord[] | null | un
     skillId: record.skillId,
     version: record.version,
     name: record.name,
+    text: record.text,
   }));
 }
 

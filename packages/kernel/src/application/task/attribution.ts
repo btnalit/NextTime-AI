@@ -1,9 +1,15 @@
-import type { ObjectiveOutcome, TurnStatus, UsedAttachmentWire } from '@nexttime/shared';
+import type {
+  ObjectiveOutcome,
+  SkillTextReach,
+  TurnStatus,
+  UsedAttachmentWire,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { usedAttachmentsOf } from '../attachment/used.js';
 import type { LoadedSkillRef } from './definition-content.js';
 import { readTaskRow } from './lifecycle.js';
 import { type RunEnvironment, readRunEnvironment } from './run-fingerprint.js';
+import { skillTextReachSql } from './skill-reads.js';
 
 /**
  * application/task/attribution: S10 E1 结果归因 (docs/s10-evolution-plan-2026-10-04.md §3.1–§3.4,
@@ -49,6 +55,8 @@ export interface ObjectiveOutcomeRecord {
 
 export interface SkillLoadRecord extends LoadedSkillRef {
   readonly name: string;
+  /** Whether its text reached the Worker (`skill-reads.ts`). */
+  readonly text: SkillTextReach;
 }
 
 export interface ProcedureClaimRecord {
@@ -520,9 +528,12 @@ export async function readTaskAttributions(
       skill_id: string;
       skill_version: number;
       name: string | null;
+      text: SkillTextReach;
     }>(
-      `select w.worker_run_id, w.skill_id, w.skill_version, s.name
+      `select w.worker_run_id, w.skill_id, w.skill_version, s.name,
+              ${skillTextReachSql('w', 'r')} as text
        from worker_run_skills w
+       join worker_runs r on r.workspace_id = w.workspace_id and r.id = w.worker_run_id
        left join skills s
          on s.workspace_id = w.workspace_id and s.id = w.skill_id and s.version = w.skill_version
        where w.workspace_id = $1 and w.worker_run_id = any($2::uuid[])
@@ -535,6 +546,7 @@ export async function readTaskAttributions(
         skillId: load.skill_id,
         version: load.skill_version,
         name: load.name ?? load.skill_id,
+        text: load.text,
       });
       skillsByRun.set(load.worker_run_id, bucket);
     }

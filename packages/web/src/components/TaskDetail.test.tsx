@@ -499,7 +499,11 @@ describe('TaskDetail', () => {
             attempt: 1,
             startedAt: '2026-09-03T00:00:00.000Z',
             terminatedAt: '2026-09-03T00:01:00.000Z',
-            skills: [{ skillId: 'sk-1', version: 2, name: 'diagnose' }],
+            skills: [
+              { skillId: 'sk-1', version: 2, name: 'diagnose', text: 'read' },
+              { skillId: 'sk-2', version: 1, name: 'triage', text: 'not_read' },
+              { skillId: 'sk-3', version: 4, name: 'report', text: 'unknown' },
+            ],
           },
         ],
       });
@@ -519,7 +523,9 @@ describe('TaskDetail', () => {
       expect(screen.getByTestId('task-turn-link').getAttribute('href')).toBe('#/work/chats/chat-1');
       // The Turn's own outcome: nobody marked it yet.
       expect(within(section).getAllByText('未记录')).toHaveLength(1);
-      expect(screen.getByTestId('worker-run-skills').textContent).toBe('diagnose v2');
+      expect(screen.getByTestId('worker-run-skills').textContent).toBe(
+        'diagnose v2（读过正文）, triage v1（没读正文）, report v4（读没读正文未知）',
+      );
     });
 
     it("the Turn's outcome reads as the requester's own judgement", () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -543,6 +544,163 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     // #501 T1: the table's row-level security, as the application role of another workspace.
+    describe('which loaded Skills the run read (legacy 1238)', () => {
+      const TEXT = `# Triage\n\n${'Look at the restart count before anything else. '.repeat(8)}`;
+      const file = (name: string) => `/opt/nexttime/platform/skills/${name}/SKILL.md`;
+      const textResult = (text: string) => ({ content: [{ type: 'text', text }] });
+
+      /** Loads one published Skill per name into the run; its text names it. */
+      async function load(workerRunId: string, names: readonly string[]): Promise<void> {
+        await admin(async (client) => {
+          await client.query(
+            'update worker_runs set skills_recorded = true where workspace_id = $1 and id = $2',
+            [workspaceId, workerRunId],
+          );
+          for (const name of names) {
+            const skillId = randomUUID();
+            await client.query(
+              `insert into skills (workspace_id, id, version, status, name, description, markdown,
+                 proposed_by)
+               values ($1, $2, 1, 'published', $3, 'd', $4, $5)`,
+              [workspaceId, skillId, name, `${name}: ${TEXT}`, ownerId],
+            );
+            await client.query(
+              `insert into worker_run_skills (workspace_id, worker_run_id, skill_id, skill_version)
+               values ($1, $2, $3, 1)`,
+              [workspaceId, workerRunId, skillId],
+            );
+          }
+        });
+      }
+
+      const reach = async (taskId: string): Promise<Record<string, string>> => {
+        const task = (await dispatchCapability(
+          { pool },
+          humanCaller(ownerId, 'owner'),
+          'get_task',
+          { taskId },
+        )) as { workerRuns: { skills: { name: string; text: string }[] }[] };
+        return Object.fromEntries(
+          (task.workerRuns[0]?.skills ?? []).map((skill) => [skill.name, skill.text]),
+        );
+      };
+
+      const end = (workerRunId: string) =>
+        admin((client) =>
+          client.query(
+            `update worker_runs set status = 'terminated', terminated_at = now()
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, workerRunId],
+          ),
+        );
+
+      it('a Skill is read when a finished call showed its text; the others are unknown until the run ends, then not read', async () => {
+        const { taskId, sessionId, workerRunId } = await seedTask(requesterId);
+        const worker = handleCaller(requesterId, sessionId);
+        await load(workerRunId, ['opened', 'printed', 'named', 'missing', 'unfinished']);
+
+        await report(worker, [
+          call('r1', { name: 'read', args: { path: file('opened'), limit: 5 } }),
+          call('r2', {
+            args: { command: 'cd /opt/nexttime/platform/skills/printed && cat SKILL.md' },
+            result: textResult(`---\nname: printed\n---\n\nprinted: ${TEXT}`),
+          }),
+          call('r3', {
+            args: { command: `ls -l ${file('named')}` },
+            result: textResult(`-rw-r--r-- 1 root root 900 ${file('named')}`),
+          }),
+          call('r4', {
+            name: 'read',
+            args: { path: file('missing') },
+            outcome: 'failed',
+            result: textResult('ENOENT'),
+          }),
+          call('r5', {
+            name: 'read',
+            args: { path: file('unfinished') },
+            outcome: 'not_finished',
+            result: undefined,
+          }),
+        ]);
+        expect(await reach(taskId)).toEqual({
+          opened: 'read',
+          printed: 'read',
+          named: 'unknown',
+          missing: 'unknown',
+          unfinished: 'unknown',
+        });
+
+        // A second report naming one already read changes nothing; the run then ends.
+        await report(worker, [call('r6', { name: 'read', args: { path: file('opened') } })]);
+        const kept = await admin((client) =>
+          client.query<{ tool_call_id: string }>(
+            'select tool_call_id from worker_run_skill_reads where worker_run_id = $1 order by 1',
+            [workerRunId],
+          ),
+        );
+        expect(kept.rows.map((row) => row.tool_call_id)).toEqual(['r1', 'r2']);
+        await end(workerRunId);
+        expect(await reach(taskId)).toEqual({
+          opened: 'read',
+          printed: 'read',
+          named: 'not_read',
+          missing: 'not_read',
+          unfinished: 'not_read',
+        });
+      });
+
+      it('a run that reported no call, or as many as it keeps, is unknown', async () => {
+        const silent = await seedTask(requesterId);
+        await load(silent.workerRunId, ['silent']);
+        await end(silent.workerRunId);
+        expect(await reach(silent.taskId)).toEqual({ silent: 'unknown' });
+
+        const full = await seedTask(requesterId);
+        await load(full.workerRunId, ['full', 'late']);
+        const worker = handleCaller(requesterId, full.sessionId);
+        for (let start = 0; start < MAX_WORKER_RUN_TOOL_CALL_RECORDS; start += 50) {
+          await report(
+            worker,
+            Array.from({ length: 50 }, (_, index) => call(`c${start + index}`)),
+          );
+        }
+        // Past the bound no record is kept, yet the read happened and is.
+        const late = await report(worker, [
+          call('late', { name: 'read', args: { path: file('late') } }),
+        ]);
+        expect(late.overLimit).toBe(1);
+        await end(full.workerRunId);
+        expect(await reach(full.taskId)).toEqual({ full: 'unknown', late: 'read' });
+      });
+
+      it('the runs recorded before it are filled in from their calls, by the file they name', async () => {
+        const { taskId, sessionId, workerRunId } = await seedTask(requesterId);
+        await load(workerRunId, ['old-read', 'old-cat', 'old-failed', 'old']);
+        await report(handleCaller(requesterId, sessionId), [
+          call('o1', { name: 'read', args: { path: file('old-read') } }),
+          call('o2', { args: { command: `cat ${file('old-cat')}` } }),
+          call('o3', { name: 'read', args: { path: file('old-failed') }, outcome: 'failed' }),
+        ]);
+        await end(workerRunId);
+        const migration = readFileSync(
+          path.join(MIGRATIONS_DIR, 'worker/0016_worker_run_skill_reads.sql'),
+          'utf8',
+        );
+        await admin(async (client) => {
+          await client.query('delete from worker_run_skill_reads where worker_run_id = $1', [
+            workerRunId,
+          ]);
+          await client.query(migration);
+        });
+        expect(await reach(taskId)).toEqual({
+          'old-read': 'read',
+          'old-cat': 'read',
+          'old-failed': 'not_read',
+          old: 'not_read',
+        });
+      });
+    });
+
     it('is another workspace’s to neither read nor write', async () => {
       const { sessionId, workerRunId } = await seedTask(requesterId);
       await report(handleCaller(requesterId, sessionId), [call('call-1')]);
