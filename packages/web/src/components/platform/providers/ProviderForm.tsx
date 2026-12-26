@@ -1034,7 +1034,12 @@ export function ProviderForm({
                       `每个模型测一次对话和一次工具调用（一次至多 ${LLM_PROVIDER_PROBE_MAX_MODELS} 个），不保存任何东西。`,
                       `One chat and one tool call per model (up to ${LLM_PROVIDER_PROBE_MAX_MODELS} at a time); nothing is saved.`,
                     )
-                  : t('填写 API 密钥后可验证。', 'Enter the API key to check them.')}
+                  : urlValid
+                    ? t(
+                        '填写 API 密钥（或环境变量名）后可验证。',
+                        'Enter the API key (or an env var name) to check them.',
+                      )
+                    : t('先填 Base URL。', 'Enter the Base URL first.')}
               </span>
             </div>
           ) : null}
