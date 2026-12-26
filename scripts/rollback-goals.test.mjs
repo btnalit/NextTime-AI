@@ -168,3 +168,54 @@ test('whatever keeps the goals from being read ends in 1 with the reason', () =>
     assert.match(line, said);
   }
 });
+
+/** Runs `call` of the library with a psql that answers `has` to whether the table is there and
+ *  `rows` to anything else, and writes down the last statement. */
+function checkpoints(call, { has = 'echo t', rows = 'true' } = {}) {
+  const dir = mkdtempSync(path.join(root, 'cp-'));
+  const docker = path.join(dir, 'docker');
+  writeFileSync(
+    docker,
+    `#!/bin/sh
+sql=$(cat)
+case "$sql" in *to_regclass*) ${has} ;; *) printf '%s' "$sql" >"${dir}/sql"; ${rows} ;; esac
+`,
+  );
+  chmodSync(docker, 0o755);
+  const run = spawnSync('sh', ['-c', `. "${LIB}/rollback-goals.sh"; ${call}`], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+  });
+  let sql = '';
+  try {
+    sql = readFileSync(path.join(dir, 'sql'), 'utf8');
+  } catch {}
+  return { rc: run.status, out: run.stdout.trim(), sql };
+}
+
+test('the checkpoints left waiting are listed, none where the release has no such table', () => {
+  assert.deepEqual(checkpoints('checkpoints_waiting', { has: 'echo f' }), {
+    rc: 0,
+    out: '',
+    sql: '',
+  });
+  const two = checkpoints('checkpoints_waiting', { rows: 'echo a-1; echo a-2' });
+  assert.deepEqual([two.rc, two.out], [0, 'a-1\na-2']);
+  for (const broken of [{ has: 'exit 1' }, { rows: 'exit 1' }]) {
+    assert.equal(checkpoints('checkpoints_waiting', broken).rc, 1);
+  }
+});
+
+test('checkpoints kept waiting or held are 0; one that went anywhere else, or was not read, is 1', () => {
+  const kept = (line) => checkpoints(`checkpoints_kept 'a-1\na-2'`, { rows: line });
+  const both = kept("echo '1 held, 1 waiting'");
+  assert.deepEqual([both.rc, both.out], [0, '1 held, 1 waiting']);
+  assert.match(both.sql, /unnest\(array\['a-1','a-2'\]::uuid\[\]\)/);
+  const lost = kept("echo '1 goal paused step failed request expired, 1 waiting'");
+  assert.deepEqual([lost.rc, lost.out], [1, '1 goal paused step failed request expired, 1 waiting']);
+  const gone = kept("echo '1 gone, 1 waiting'");
+  assert.deepEqual([gone.rc, gone.out], [1, '1 gone, 1 waiting']);
+  for (const unread of ['true', 'exit 1']) {
+    assert.deepEqual([kept(unread).rc, kept(unread).out], [1, 'not read']);
+  }
+});

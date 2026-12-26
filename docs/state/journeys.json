@@ -65,11 +65,11 @@
           "covered": [
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S15" },
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S16" },
+            { "file": "scripts/lib/accept-s2-goals.sh", "has": "S17" },
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "goal_rs3_refutation" }
           ],
           "gaps": [
-            { "what": "开工前已为真的目标暂停等决定", "task": "RS2", "gate": true },
-            { "what": "审批步的目标场景（S17 起）", "task": "GO19a-2", "gate": true }
+            { "what": "开工前已为真的目标暂停等决定", "task": "RS2", "gate": true }
           ]
         },
         "real": {
