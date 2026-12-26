@@ -326,6 +326,10 @@ export function toWirePlanHint(hint: PlanHint): PlanHint {
     ...(hint.inputProblemCount !== undefined ? { inputProblemCount: hint.inputProblemCount } : {}),
     // GO19a: how long a plan's checkpoints may wait in all.
     ...(hint.waitSeconds !== undefined ? { waitSeconds: hint.waitSeconds } : {}),
+    // Legacy 1216: which of a step's bindings have no value, and why — never the value.
+    ...(hint.unavailableBindings !== undefined
+      ? { unavailableBindings: hint.unavailableBindings.map((binding) => ({ ...binding })) }
+      : {}),
     // S11 GO8b: what one trial of the step mounts — what `approve_step_trial` approves.
     ...(hint.trial !== undefined
       ? {

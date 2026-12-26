@@ -13809,7 +13809,8 @@
                   "step_output_contract_unused",
                   "step_input_mismatch",
                   "step_approval_no_approver",
-                  "approval_outlasts_budget"
+                  "approval_outlasts_budget",
+                  "step_binding_unavailable"
                 ],
                 "type": "string"
               },
@@ -13906,6 +13907,45 @@
                   "drafts"
                 ],
                 "type": "object"
+              },
+              "unavailableBindings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "source_skipped",
+                        "no_output",
+                        "nothing_selected",
+                        "value_too_long",
+                        "credential_redacted",
+                        "credential_suspected",
+                        "credential_field"
+                      ],
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "to",
+                    "from",
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
               },
               "waitSeconds": {
                 "exclusiveMinimum": 0,
@@ -33205,7 +33245,8 @@
                       "step_output_contract_unused",
                       "step_input_mismatch",
                       "step_approval_no_approver",
-                      "approval_outlasts_budget"
+                      "approval_outlasts_budget",
+                      "step_binding_unavailable"
                     ],
                     "type": "string"
                   },
@@ -33302,6 +33343,45 @@
                       "drafts"
                     ],
                     "type": "object"
+                  },
+                  "unavailableBindings": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "enum": [
+                            "source_skipped",
+                            "no_output",
+                            "nothing_selected",
+                            "value_too_long",
+                            "credential_redacted",
+                            "credential_suspected",
+                            "credential_field"
+                          ],
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "reason",
+                        "to",
+                        "from",
+                        "path"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 16,
+                    "minItems": 1,
+                    "type": "array"
                   },
                   "waitSeconds": {
                     "exclusiveMinimum": 0,
@@ -37036,7 +37116,8 @@
                   "step_output_contract_unused",
                   "step_input_mismatch",
                   "step_approval_no_approver",
-                  "approval_outlasts_budget"
+                  "approval_outlasts_budget",
+                  "step_binding_unavailable"
                 ],
                 "type": "string"
               },
@@ -37133,6 +37214,45 @@
                   "drafts"
                 ],
                 "type": "object"
+              },
+              "unavailableBindings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "source_skipped",
+                        "no_output",
+                        "nothing_selected",
+                        "value_too_long",
+                        "credential_redacted",
+                        "credential_suspected",
+                        "credential_field"
+                      ],
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "to",
+                    "from",
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
               },
               "waitSeconds": {
                 "exclusiveMinimum": 0,
@@ -79246,7 +79366,8 @@
                   "step_output_contract_unused",
                   "step_input_mismatch",
                   "step_approval_no_approver",
-                  "approval_outlasts_budget"
+                  "approval_outlasts_budget",
+                  "step_binding_unavailable"
                 ],
                 "type": "string"
               },
@@ -79343,6 +79464,45 @@
                   "drafts"
                 ],
                 "type": "object"
+              },
+              "unavailableBindings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "source_skipped",
+                        "no_output",
+                        "nothing_selected",
+                        "value_too_long",
+                        "credential_redacted",
+                        "credential_suspected",
+                        "credential_field"
+                      ],
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "to",
+                    "from",
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
               },
               "waitSeconds": {
                 "exclusiveMinimum": 0,
@@ -94044,7 +94204,8 @@
                   "step_output_contract_unused",
                   "step_input_mismatch",
                   "step_approval_no_approver",
-                  "approval_outlasts_budget"
+                  "approval_outlasts_budget",
+                  "step_binding_unavailable"
                 ],
                 "type": "string"
               },
@@ -94141,6 +94302,45 @@
                   "drafts"
                 ],
                 "type": "object"
+              },
+              "unavailableBindings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "source_skipped",
+                        "no_output",
+                        "nothing_selected",
+                        "value_too_long",
+                        "credential_redacted",
+                        "credential_suspected",
+                        "credential_field"
+                      ],
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "to",
+                    "from",
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
               },
               "waitSeconds": {
                 "exclusiveMinimum": 0,

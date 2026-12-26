@@ -571,8 +571,8 @@ function PlannerProposal({
                 `The plan is now v${result.revision} and the goal is running again.`,
               )
             : t(
-                `计划已改为第 ${result.revision} 版。目标仍然暂停：要接着执行，按「继续」。`,
-                `The plan is now v${result.revision}. The goal is still paused: resume it to go on.`,
+                `计划已改为第 ${result.revision} 版。目标仍然暂停，接下来怎么做见上面的说明。`,
+                `The plan is now v${result.revision}. The goal is still paused; the note above says what to do next.`,
               ),
       (result) =>
         result.hints
@@ -978,7 +978,7 @@ function ProposalChanges({
       })}
       {planHintLines(plan.hints, t, gateNames, 'paused').map((line) => (
         <Notice key={line.key} tone="warn" testId="goal-planner-hint">
-          {line.text}
+          <span className="wrap-anywhere">{line.text}</span>
         </Notice>
       ))}
     </div>
@@ -1102,7 +1102,7 @@ function ProposedStep({
           />
         ) : null}
         {workerStep?.bindings && workerStep.bindings.length > 0 ? (
-          <ul className="stack-s">
+          <ul className="stack-s wrap-anywhere">
             {workerStep.bindings.map((binding, index) => (
               <li key={`${binding.to}-${index}`} className="text-3">
                 {bindingSentence(binding, t)}
