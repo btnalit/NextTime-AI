@@ -1,5 +1,6 @@
 import { type Capability, getCapability, listByChannel } from '@nexttime/shared';
 import { useMemo, useState } from 'react';
+import { actionHint } from '../../lib/capability-labels.js';
 import { capabilityModeLabel } from '../../lib/catalog-pickers.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { PrincipalRow } from '../../lib/governance.js';
@@ -428,25 +429,34 @@ export function IssueServiceHandleSection({
                   {group} ({capabilities.length})
                 </summary>
                 <div className="stack-s" style={{ paddingTop: 8 }}>
-                  {capabilities.map((capability) => (
-                    <label
-                      className="checkbox"
-                      key={capability.name}
-                      title={capability.description}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={picked.has(capability.name)}
-                        onChange={() => toggle(capability.name)}
-                        disabled={submitting}
-                        data-capability={capability.name}
-                      />
-                      <span className="mono">{capability.name}</span>
-                      <span className="text-3 text-small">
-                        {capabilityModeLabel(capability.mode, t)}
-                      </span>
-                    </label>
-                  ))}
+                  {capabilities.map((capability) => {
+                    // What it does, in the reader's language (the registry's own is English).
+                    const hint = actionHint(capability.name, t);
+                    const hintId = `ish-capability-hint-${capability.name}`;
+                    return (
+                      <div key={capability.name}>
+                        <label className="checkbox">
+                          <input
+                            type="checkbox"
+                            checked={picked.has(capability.name)}
+                            onChange={() => toggle(capability.name)}
+                            disabled={submitting}
+                            data-capability={capability.name}
+                            aria-describedby={hint === null ? undefined : hintId}
+                          />
+                          <span className="mono">{capability.name}</span>
+                          <span className="text-3 text-small">
+                            {capabilityModeLabel(capability.mode, t)}
+                          </span>
+                        </label>
+                        {hint === null ? null : (
+                          <p className="checkbox-hint" id={hintId}>
+                            {hint}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </details>
             ))}

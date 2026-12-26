@@ -44040,6 +44040,33 @@
           ],
           "type": "object"
         },
+        "goalRun": {
+          "additionalProperties": false,
+          "properties": {
+            "checkKey": {
+              "type": "string"
+            },
+            "goalRunId": {
+              "type": "string"
+            },
+            "planRevision": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "round": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "stepKey": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "goalRunId",
+            "planRevision"
+          ],
+          "type": "object"
+        },
         "id": {
           "type": "string"
         },
@@ -63061,6 +63088,10 @@
         "cursor": {
           "type": "string"
         },
+        "goalRunId": {
+          "minLength": 1,
+          "type": "string"
+        },
         "limit": {
           "exclusiveMinimum": 0,
           "type": "integer"
@@ -63459,6 +63490,33 @@
                   "triggerName",
                   "triggerRunId",
                   "chatId"
+                ],
+                "type": "object"
+              },
+              "goalRun": {
+                "additionalProperties": false,
+                "properties": {
+                  "checkKey": {
+                    "type": "string"
+                  },
+                  "goalRunId": {
+                    "type": "string"
+                  },
+                  "planRevision": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "round": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "stepKey": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "goalRunId",
+                  "planRevision"
                 ],
                 "type": "object"
               },

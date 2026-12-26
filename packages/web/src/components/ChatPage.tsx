@@ -58,6 +58,7 @@ import { useComposer } from './chat/useComposer.js';
 import { useTurnAttributions } from './chat/useTurnAttributions.js';
 import { Icon } from './kit/icon.js';
 import { RouteLink } from './kit/route-link.js';
+import { StillNeeded } from './kit/still-needed.js';
 import { Button } from './ui/Button.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
 import { FollowPill } from './ui/FollowPill.js';
@@ -546,19 +547,24 @@ export function ChatPage({
                 action={
                   // Legacy 673: the same text again, under the same key — safe to press.
                   composer.resendable ? (
-                    <Button
-                      variant="secondary"
-                      size="s"
-                      disabled={wsStatus !== 'connected' || composer.busy}
-                      title={
-                        wsStatus !== 'connected'
-                          ? t('等连接恢复后再发', 'Wait for the connection to come back')
-                          : undefined
-                      }
-                      onClick={composer.resend}
-                    >
-                      {t('再发一次', 'Send again')}
-                    </Button>
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="s"
+                        disabled={wsStatus !== 'connected' || composer.busy}
+                        onClick={composer.resend}
+                      >
+                        {t('再发一次', 'Send again')}
+                      </Button>
+                      <StillNeeded
+                        reason={
+                          wsStatus !== 'connected'
+                            ? t('等连接恢复后再发', 'Wait for the connection to come back')
+                            : null
+                        }
+                        testId="composer-resend-missing"
+                      />
+                    </>
                   ) : // Legacy 335: the character is in the draft, so the page can take it out.
                   describeError(sendError).code === 'unstorable_text' &&
                     composer.hasUnstorableChar ? (

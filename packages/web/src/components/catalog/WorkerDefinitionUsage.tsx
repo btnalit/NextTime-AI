@@ -14,6 +14,7 @@ import { workerSpecFieldLabel } from '../../lib/goals.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { taskFailureText } from '../../lib/labels.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { InfoLabel } from '../kit/info-tip.js';
 import { KeyValue } from '../kit/key-value.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
@@ -336,13 +337,13 @@ function CombinationBlock({
   return (
     <div className="stack-s" data-testid={testId}>
       <div className="row-wrap">
-        <span
+        <InfoLabel
           className={combination.specRef === null ? undefined : 'wrap-anywhere'}
-          title={combinationTitle(combination, t)}
-          data-testid={`${testId}-label`}
+          tip={combinationTitle(combination, t)}
+          testId={`${testId}-label`}
         >
           {combinationLabel(combination, t)}
-        </span>
+        </InfoLabel>
         {combination.reviewSuggested ? (
           <ReviewSuggestedChip
             reason={t(

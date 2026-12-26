@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { AxeBuilder } from '@axe-core/playwright';
 import { expectControlsAligned } from '../lib/alignment.js';
 import { ADMIN_LOGIN, OWNER_API_KEY } from '../lib/auth.js';
+import { expectInfoLabelsWhole } from '../lib/info-label.js';
 import { expect, test } from '../lib/test.js';
 import { allPatterns } from './copy-patterns.js';
 import { UPDATE_BASELINE, loadJson, saveJson } from './ratchet.js';
@@ -213,6 +214,12 @@ test.describe('S8 W1-B content gates: axe + copy guard', () => {
           await page.setViewportSize({ width, height: VIEWPORT_HEIGHT });
           await expectControlsAligned(page, `${surface.id} at ${width}px`);
         }
+      });
+
+      // A phone, where a row is short enough to squeeze a label.
+      await test.step('labels that open keep their "!" inside, at 390', async () => {
+        await page.setViewportSize({ width: 390, height: VIEWPORT_HEIGHT });
+        await expectInfoLabelsWhole(page, `${surface.id} at 390px`);
       });
     });
   }

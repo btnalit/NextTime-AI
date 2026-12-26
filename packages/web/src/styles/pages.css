@@ -149,6 +149,16 @@
   font-weight: 600;
 }
 
+.chat-list-admin-new {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.chat-list-admin-new > .chat-list-admin-start {
+  flex: 1;
+}
+
 /* In a column, not a filter bar's row. */
 .chat-list-pane-header .filter-search {
   flex: none;
@@ -1516,8 +1526,8 @@
   }
 }
 
-/* C-005: 附加文件 while nothing can be uploaded — grey as a disabled button, but it keeps its
- * pointer and focus so its reason shows on hover and is read out (`aria-describedby`). */
+/* C-005: 附加文件 while nothing can be uploaded — grey as a disabled button, but it still
+ * opens: hovering, focusing or tapping it says why (`kit/info-tip` `TipPopover`). */
 .composer-attach-unavailable {
   opacity: 0.55;
   cursor: not-allowed;
@@ -2021,8 +2031,9 @@
 }
 
 /* Review of #1038 (P3-3): an audit row's 「经由 Worker · …」 never runs past the row; a long name
- * ends in an ellipsis and the chip's title carries it whole. */
+ * ends in an ellipsis and the chip opens to the whole of it. */
 .audit-acting-through {
+  min-width: 0;
   max-width: 100%;
 }
 

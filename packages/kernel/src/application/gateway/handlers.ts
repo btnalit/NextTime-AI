@@ -187,11 +187,15 @@ import {
 import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import {
   type FromTriggerView,
+  type GoalViewer,
+  type TaskGoalRunView,
+  getGoalRun,
   goalVisibleTo,
   procedureMakesGoal,
   procedureStepsAsRead,
   readFromTriggerOfStepRuns,
   readFromTriggerOfTasks,
+  readGoalRunsOfTasks,
   readGoalStepsOf,
   readRecentGoalPrecedents,
 } from '../goal/index.js';
@@ -2782,7 +2786,11 @@ function toWireWorkerRun(
  *
  *  C-006 TR4: a Task of a goal a scheduled task (Trigger) started — a step's attempt and the child
  *  Tasks it invoked alike — names that run (`fromTrigger`, `readFromTriggerOfTasks`, batched per
- *  page like the attribution); absent on every other Task. */
+ *  page like the attribution); absent on every other Task.
+ *
+ *  C-038: a Task of a goal names it and its place in it (`goalRun`, `readGoalRunsOfTasks`) for a
+ *  reader who may read that goal (`taskGoalReaderOf`); absent for any other, and on a Task of no
+ *  goal. */
 function toWireTask(
   task: TaskRow,
   workerRuns: readonly WorkerRunRow[],
@@ -2795,6 +2803,8 @@ function toWireTask(
     readonly ontologyVocabulary?: WorkerVocabulary | null;
     /** C-006 TR4: the scheduled task run its goal came from, for every reader. */
     readonly fromTrigger?: FromTriggerView;
+    /** C-038: the goal it works for, only when this reader may read that goal. */
+    readonly goalRun?: TaskGoalRunView;
     /** Legacy 967 stage 3 (W3-2): the Task it continues and its handoff, for `get_task`. */
     readonly continuationOf?: ContinuationContext;
     /** Legacy 967 stage 3 (W3-3): the Task that continues it — W3-4: for `list_tasks` too. */
@@ -2862,6 +2872,7 @@ function toWireTask(
       ? { ontologyVocabulary: toWireVocabulary(options.ontologyVocabulary) }
       : {}),
     ...(options.fromTrigger !== undefined ? { fromTrigger: { ...options.fromTrigger } } : {}),
+    ...(options.goalRun !== undefined ? { goalRun: { ...options.goalRun } } : {}),
     // Legacy 192: the handoff is the earlier Worker's report, so it reads as the result does.
     ...(options.continuationOf !== undefined
       ? { continuationOf: reported(options.continuationOf) as ContinuationContext }
@@ -2931,6 +2942,17 @@ function toWireRejectedOutput(
   };
 }
 
+/** C-038: whose goals a Task's read may name — the goal reads' own viewer (`goalViewer`), or `null`
+ *  for a Handle that holds no `get_goal`: a Worker's, the goal reviewer's and planner's included,
+ *  whose `obo` is the goal's requester but which reads no goal. */
+async function taskGoalReaderOf(
+  client: PoolClient,
+  ctx: CapabilityHandlerContext | undefined,
+): Promise<GoalViewer | null> {
+  if (ctx?.claims && !ctx.claims.scope.capabilities.includes('get_goal')) return null;
+  return goalViewer(client, ctx);
+}
+
 /** `get_task` — D-21 (review 2026-10-02, L2-11): only the workspace owner, the Task's requester
  *  and the Task's own WorkerRun Handle may read it (`taskVisibleTo`, application/task/service.ts);
  *  anyone else gets the same 404 an unknown id gets. On the handle channel the viewer is the
@@ -2951,6 +2973,10 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
     workerRuns.map((run) => run.id),
   );
   const fromTrigger = (await readFromTriggerOfTasks(client, workspaceId, [task.id])).get(task.id);
+  const goalReader = await taskGoalReaderOf(client, ctx);
+  const goalRun = goalReader
+    ? (await readGoalRunsOfTasks(client, workspaceId, goalReader, [task.id])).get(task.id)
+    : undefined;
   // Legacy 967 stage 3 (W3-2): a continuation carries what the Task it continues handed off — part
   // of this Task's own input, so whoever may read this Task reads it. W3-3d: with the execute
   // requests its chain raised — the chain is one person's (task/0021), this Task's.
@@ -2971,6 +2997,7 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
     result: toWireTask(task, workerRuns, attributions, {
       inputAsStored: ownWorker,
       ...(fromTrigger ? { fromTrigger } : {}),
+      ...(goalRun ? { goalRun } : {}),
       ...(continuationOf ? { continuationOf } : {}),
       ...(continuedBy !== undefined ? { continuedBy } : {}),
       ...(chain !== null ? { chain } : {}),
@@ -3024,10 +3051,30 @@ const getTaskToolCallsHandler: CapabilityHandler = async (client, workspaceId, p
 // S8 W1-C (leftover 48 pagination list): `limit`/`cursor` → `nextCursor`/`truncated` — no-`limit`
 // behavior unchanged (`DEFAULT_LIST_TASKS_LIMIT`, `application/task/service.ts`'s own doc
 // comment).
-const listTasksHandler: CapabilityHandler = async (client, workspaceId, params) => {
-  const { limit, cursor } = params as { limit?: number; cursor?: string };
+// C-038: `goalRunId` lists one goal's Tasks. A goal the caller may not read matches nothing — an
+// empty page, as an unknown id gives, never a 404 that tells the two apart.
+const listTasksHandler: CapabilityHandler = async (client, workspaceId, params, ctx) => {
+  const { limit, cursor, goalRunId } = params as {
+    limit?: number;
+    cursor?: string;
+    goalRunId?: string;
+  };
   const principalId = await currentPrincipalId(client);
-  const page = await listTasksForPrincipal(client, workspaceId, principalId, { limit, cursor });
+  const viewer = await goalViewer(client, ctx);
+  if (goalRunId !== undefined) {
+    const goal = await getGoalRun(client, workspaceId, goalRunId);
+    if (!goal || !goalVisibleTo(viewer, goal)) return { result: { items: [] } };
+  }
+  const page = await listTasksForPrincipal(client, workspaceId, principalId, {
+    limit,
+    cursor,
+    ...(goalRunId !== undefined
+      ? {
+          goalRunId,
+          seesEveryTask: (await taskViewerOf(client, workspaceId, ctx)).seesEveryTask,
+        }
+      : {}),
+  });
   const attributions = await readTaskAttributions(
     client,
     workspaceId,
@@ -3037,6 +3084,12 @@ const listTasksHandler: CapabilityHandler = async (client, workspaceId, params) 
   const origins = await readFromTriggerOfTasks(
     client,
     workspaceId,
+    page.items.map(({ task }) => task.id),
+  );
+  const goalRuns = await readGoalRunsOfTasks(
+    client,
+    workspaceId,
+    viewer,
     page.items.map(({ task }) => task.id),
   );
   // Legacy 967 stage 3 (W3-4): the Task that continues each one, so a reader shows a chain as one
@@ -3050,9 +3103,11 @@ const listTasksHandler: CapabilityHandler = async (client, workspaceId, params) 
     result: {
       items: page.items.map(({ task, workerRuns }) => {
         const fromTrigger = origins.get(task.id);
+        const goalRun = goalRuns.get(task.id);
         const continuedBy = successors.get(task.id);
         return toWireTask(task, workerRuns, attributions, {
           ...(fromTrigger ? { fromTrigger } : {}),
+          ...(goalRun ? { goalRun } : {}),
           ...(continuedBy !== undefined ? { continuedBy } : {}),
         });
       }),

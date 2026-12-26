@@ -133,18 +133,19 @@ export function AllowedModelsChecklist({
           <p className="field-hint">{t('目录里还没有模型。', 'No models in the catalog yet.')}</p>
         ) : (
           models.map((model) => (
-            <label className="checkbox" key={model.id}>
-              <input
-                type="checkbox"
-                checked={selected.includes(model.id)}
-                onChange={() => toggle(model.id)}
-                disabled={disabled}
-                // The status tag stays out of the checkbox's name: the name is the model id.
-                aria-label={model.id}
-              />
-              <span className="mono">{model.id}</span>
+            <div className="checkbox-with-note" key={model.id}>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(model.id)}
+                  onChange={() => toggle(model.id)}
+                  disabled={disabled}
+                />
+                <span className="mono">{model.id}</span>
+              </label>
+              {/* Beside the label, not in it: the tag opens, and the checkbox's name is the id. */}
               <ModelHealthTag model={model} />
-            </label>
+            </div>
           ))
         )}
       </div>

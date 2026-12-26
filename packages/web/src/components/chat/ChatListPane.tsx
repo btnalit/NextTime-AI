@@ -18,6 +18,7 @@ import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { FilterSearch } from '../kit/filter-bar.js';
 import { Icon } from '../kit/icon.js';
+import { InfoLabel, InfoTip } from '../kit/info-tip.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { Tabs } from '../kit/tabs.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../kit/tooltip.js';
@@ -256,18 +257,23 @@ export function ChatListPane({
           ) : null}
         </div>
         {adminAgent ? (
-          <Button
-            size="s"
-            onClick={() => void startAdminAgentChat()}
-            disabled={creating}
-            data-testid="new-admin-agent-chat"
-            title={t(
-              '和你的管理员智能体开一段对话：它在这个试验工作区里试做改动，再向你选的目标工作区提出管理员提案',
-              'Start a chat with your admin agent: it tries changes out in this trial workspace, then makes admin proposals to the target workspaces you chose',
-            )}
-          >
-            {t('新管理员对话', 'New admin agent chat')}
-          </Button>
+          <span className="chat-list-admin-new">
+            <Button
+              size="s"
+              className="chat-list-admin-start"
+              onClick={() => void startAdminAgentChat()}
+              disabled={creating}
+              data-testid="new-admin-agent-chat"
+            >
+              {t('新管理员对话', 'New admin agent chat')}
+            </Button>
+            <InfoTip topic={t('管理员对话', 'admin agent chats')}>
+              {t(
+                '和你的管理员智能体开一段对话：它在这个试验工作区里试做改动，再向你选的目标工作区提出管理员提案',
+                'Start a chat with your admin agent: it tries changes out in this trial workspace, then makes admin proposals to the target workspaces you chose',
+              )}
+            </InfoTip>
+          </span>
         ) : null}
         <FilterSearch
           label={t('搜索对话', 'Search chats')}
@@ -455,29 +461,29 @@ export function ChatListPane({
                                       {t('正在回复', 'Replying')}
                                     </span>
                                   ) : chat.hasQueuedTurn ? (
-                                    <span
+                                    <InfoLabel
                                       className="chat-row-state"
-                                      data-testid="chat-queued-chip"
-                                      title={t(
+                                      testId="chat-queued-chip"
+                                      tip={t(
                                         '智能体正在处理另一个对话，答完后自动开始',
                                         'The agent is on another chat; this one starts by itself after it',
                                       )}
                                     >
                                       <Icon name="clock" size="s" />
                                       {t('排队中', 'Waiting')}
-                                    </span>
+                                    </InfoLabel>
                                   ) : null}
                                   {chat.agentKind === 'admin_agent' ? (
-                                    <span
+                                    <InfoLabel
                                       className="chip chip-s chip-warn"
-                                      data-testid="chat-admin-agent-chip"
-                                      title={t(
+                                      testId="chat-admin-agent-chip"
+                                      tip={t(
                                         '和你的管理员智能体的对话，只有你自己看得到',
                                         'A chat with your admin agent; only you can see it',
                                       )}
                                     >
                                       {t('管理员智能体', 'Admin agent')}
-                                    </span>
+                                    </InfoLabel>
                                   ) : null}
                                 </div>
                               ) : null}

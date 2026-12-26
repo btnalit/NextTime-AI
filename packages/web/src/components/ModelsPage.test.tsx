@@ -6,6 +6,7 @@ import type { AgentPolicy } from '../lib/agent-profile.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { HttpError } from '../lib/http-client.js';
 import { ModelsPage } from './ModelsPage.js';
+import { tipOf } from './kit/info-tip.test-helpers.js';
 
 afterEach(cleanup);
 
@@ -180,7 +181,7 @@ describe('ModelsPage', () => {
     const staleRow = within(policies).getByTestId('policy-row-pol-3');
     const staleChip = within(staleRow).getByTestId('policy-auto-approve');
     expect(staleChip.textContent).toContain('已暂停');
-    expect(staleChip.getAttribute('title')).toContain('v2');
+    expect(tipOf(staleChip)).toContain('v2');
     expect(screen.getByTestId('policies-suspended').textContent).toContain('1 条');
   });
 
@@ -383,7 +384,7 @@ describe('ModelsPage', () => {
     const row = await screen.findByTestId('policy-row-pol-gone');
     const chip = within(row).getByTestId('policy-auto-approve');
     expect(chip.textContent).toContain('已不再发布');
-    expect(chip.getAttribute('title')).toContain('已不再发布');
+    expect(tipOf(chip)).toContain('已不再发布');
     expect(within(row).getByTestId('policy-edit-pol-gone').textContent).toBe('停用');
     const notice = screen.getByTestId('policies-suspended').textContent ?? '';
     expect(notice).toContain('点该行的「停用」');
@@ -540,11 +541,11 @@ describe('ModelsPage', () => {
       );
       const table = await screen.findByTestId('models-table');
       expect(within(table).getByTestId('model-priced-anthropic/claude').textContent).toBe('已设');
-      const unpriced = within(table).getByTestId('model-priced-local/a');
-      expect(unpriced.textContent).toBe('没有价格');
-      expect(unpriced.querySelector('.chip')?.getAttribute('title')).toBe(
-        '调用它算不出花费，工作区的日成本上限管不到它',
+      const unpriced = within(within(table).getByTestId('model-priced-local/a')).getByRole(
+        'button',
+        { name: '没有价格' },
       );
+      expect(tipOf(unpriced)).toBe('调用它算不出花费，工作区的日成本上限管不到它');
 
       const notice = await screen.findByTestId('quota-daily-cost-unpriced');
       expect(notice.textContent).toBe(

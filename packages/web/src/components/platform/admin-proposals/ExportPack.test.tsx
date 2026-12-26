@@ -149,7 +149,7 @@ describe('ExportPack', () => {
     fireEvent.change(screen.getByTestId('part-2-export-summary'), { target: { value: '   ' } });
     const submit = screen.getByTestId('part-2-export-submit') as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    expect(submit.title).toBe('先写一句简介');
+    expect(screen.getByTestId('part-2-export-missing').textContent).toBe('还差：一句简介');
     fireEvent.change(screen.getByTestId('part-2-export-summary'), { target: { value: 'Triage.' } });
     fireEvent.click(submit);
     await screen.findByTestId('part-2-export-result');

@@ -15,6 +15,7 @@ import { cn } from '../../lib/cn.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { Button } from '../kit/button.js';
 import { Icon } from '../kit/icon.js';
+import { TipPopover } from '../kit/info-tip.js';
 import { AttachmentThumbnail } from './AttachmentThumbnail.js';
 import type { AttachmentDraft, DraftFile } from './useAttachmentDraft.js';
 
@@ -81,27 +82,44 @@ export function AttachFileButton({
         onChange={picked}
         data-testid="composer-file-input"
       />
-      <Button
-        variant="ghost"
-        size="s"
-        className={cn('composer-attach', blocked && 'composer-attach-unavailable')}
-        aria-label={t('附加文件', 'Attach files')}
-        title={reason ?? t('附加文件', 'Attach files')}
-        disabled={disabled || reading}
-        aria-disabled={blocked || undefined}
-        aria-describedby={blocked ? reasonId : undefined}
-        onClick={() => {
-          if (!blocked) input.current?.click();
-        }}
-        data-testid="composer-attach"
-      >
-        <Icon name="paperclip" />
-      </Button>
       {blocked ? (
-        <span id={reasonId} className="visually-hidden" data-testid="composer-attach-reason">
-          {reason}
-        </span>
-      ) : null}
+        <>
+          {/* Legacy 1143: greyed but still pressable, so a tap or Enter says why. */}
+          <TipPopover
+            tip={reason}
+            trigger={(props) => (
+              <Button
+                variant="ghost"
+                size="s"
+                {...props}
+                className="composer-attach composer-attach-unavailable"
+                aria-label={t('附加文件', 'Attach files')}
+                aria-disabled
+                aria-describedby={reasonId}
+                data-testid="composer-attach"
+              >
+                <Icon name="paperclip" />
+              </Button>
+            )}
+          />
+          <span id={reasonId} className="visually-hidden" data-testid="composer-attach-reason">
+            {reason}
+          </span>
+        </>
+      ) : (
+        <Button
+          variant="ghost"
+          size="s"
+          className="composer-attach"
+          aria-label={t('附加文件', 'Attach files')}
+          title={t('附加文件', 'Attach files')}
+          disabled={disabled || reading}
+          onClick={() => input.current?.click()}
+          data-testid="composer-attach"
+        >
+          <Icon name="paperclip" />
+        </Button>
+      )}
     </>
   );
 }

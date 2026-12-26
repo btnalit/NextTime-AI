@@ -321,13 +321,6 @@ export function ProviderForm({
     (hasTypedKey ||
       (apiKeyEnv.length > 0 && !envProblem) ||
       (storedCredential && !upstreamChanged));
-  // DoD item 4: why 获取模型列表 / 验证所选模型 are grey, on hover.
-  const discoverBlockedTitle = canDiscover
-    ? undefined
-    : t(
-        '先填好接口地址和 API key（或环境变量）',
-        'Fill in the API address and an API key (or environment variable) first',
-      );
   const fingerprint = `${api}|${normalizedBase}|${authHeader}|${credentialMarker(key, apiKeyEnv)}`;
   const discovered = discovery.status === 'ready' ? discovery.result.models : null;
   const discoveredIds = useMemo(() => new Set((discovered ?? []).map((m) => m.id)), [discovered]);
@@ -886,6 +879,7 @@ export function ProviderForm({
           </span>
         </legend>
         <div className="row-wrap">
+          {/* ux-lint-allow-disabled: the status right after it says what is still missing. */}
           <Button
             variant="secondary"
             size="s"
@@ -893,7 +887,6 @@ export function ProviderForm({
             onClick={() => void discover()}
             loading={discovery.status === 'loading'}
             disabled={!canDiscover || discovery.status === 'loading'}
-            title={discoverBlockedTitle}
             data-testid="provider-discover"
           >
             {discovery.status === 'ready'
@@ -1025,12 +1018,12 @@ export function ProviderForm({
               <span className="text-small text-2">
                 {t(`已选 ${modelIds.length} 个模型`, `${modelIds.length} selected`)}
               </span>
+              {/* ux-lint-allow-disabled: the sentence right after it says what is still missing. */}
               <Button
                 variant="secondary"
                 size="s"
                 onClick={() => void probe(modelIds)}
                 disabled={!canDiscover || modelIds.some((m) => probeFor(m)?.status === 'loading')}
-                title={discoverBlockedTitle}
                 data-testid="provider-probe-selected"
               >
                 {t('验证所选模型', 'Check the picked models')}
@@ -1041,7 +1034,12 @@ export function ProviderForm({
                       `每个模型测一次对话和一次工具调用（一次至多 ${LLM_PROVIDER_PROBE_MAX_MODELS} 个），不保存任何东西。`,
                       `One chat and one tool call per model (up to ${LLM_PROVIDER_PROBE_MAX_MODELS} at a time); nothing is saved.`,
                     )
-                  : t('填写 API 密钥后可验证。', 'Enter the API key to check them.')}
+                  : urlValid
+                    ? t(
+                        '填写 API 密钥（或环境变量名）后可验证。',
+                        'Enter the API key (or an env var name) to check them.',
+                      )
+                    : t('先填 Base URL。', 'Enter the Base URL first.')}
               </span>
             </div>
           ) : null}

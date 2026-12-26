@@ -318,20 +318,18 @@ export function UserDetailPanel({
         />
       </Field>
       <Field id="ud-platform-role" label={t('平台角色', 'Platform role')}>
-        <span title={protectedAdmin ? envAdminTitle(t) : undefined}>
-          <Select
-            id="ud-platform-role"
-            value={platformRole}
-            onChange={(event) => {
-              setPlatformRole(event.target.value as PlatformRoleWire);
-              setProfileSaved(false);
-            }}
-            disabled={savingProfile || protectedAdmin}
-          >
-            <option value="user">{t('用户', 'User')}</option>
-            <option value="admin">{t('管理员', 'Admin')}</option>
-          </Select>
-        </span>
+        <Select
+          id="ud-platform-role"
+          value={platformRole}
+          onChange={(event) => {
+            setPlatformRole(event.target.value as PlatformRoleWire);
+            setProfileSaved(false);
+          }}
+          disabled={savingProfile || protectedAdmin}
+        >
+          <option value="user">{t('用户', 'User')}</option>
+          <option value="admin">{t('管理员', 'Admin')}</option>
+        </Select>
       </Field>
       <PlatformError error={profileError} title={t('无法保存', 'Could not update this user')} />
       <div className="row" style={{ justifyContent: 'flex-end' }}>
@@ -500,16 +498,17 @@ export function UserDetailPanel({
         </p>
       ) : (
         <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <span title={protectedAdmin ? envAdminTitle(t) : undefined}>
-            {/* ux-lint-allow-disabled: the wrapping span's title says the environment-configured admin cannot be disabled here. */}
-            <Button
-              variant="danger"
-              onClick={() => setConfirmingDisable(true)}
-              disabled={protectedAdmin}
-            >
-              {t('停用', 'Disable')}
-            </Button>
-          </span>
+          <StillNeeded
+            reason={protectedAdmin ? envAdminTitle(t) : undefined}
+            testId="user-disable-missing"
+          />
+          <Button
+            variant="danger"
+            onClick={() => setConfirmingDisable(true)}
+            disabled={protectedAdmin}
+          >
+            {t('停用', 'Disable')}
+          </Button>
         </div>
       )}
 

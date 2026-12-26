@@ -2,6 +2,7 @@ import { auditFailedAfterCommit } from '../../lib/audit.js';
 import { CODE_TITLES, CODE_TITLES_ZH } from '../../lib/errors.js';
 import { useT } from '../../lib/i18n.js';
 import { ownEntry } from '../../lib/own.js';
+import { InfoLabel } from '../kit/info-tip.js';
 
 /**
  * components/audit/AuditFailedAfterCommitChip (legacy 1089): 「提交后失败」 right after an audit
@@ -29,10 +30,10 @@ export function AuditFailedAfterCommitChip({
   const en = failure.code !== null ? ownEntry(CODE_TITLES, failure.code) : undefined;
   return (
     <span className="audit-refused">
-      <span
+      <InfoLabel
         className="chip chip-s chip-warn"
-        data-testid="audit-failed-after-commit"
-        title={
+        testId="audit-failed-after-commit"
+        tip={
           detailsBelow
             ? t(
                 '这次调用已经提交，之后的一步没有完成，调用方收到了错误；已经提交的改动保留。这次调用本身是下面那条更早的同名记录，错误码在下面的「负载」里。',
@@ -45,7 +46,7 @@ export function AuditFailedAfterCommitChip({
         }
       >
         {t('提交后失败', 'Failed after commit')}
-      </span>
+      </InfoLabel>
       {zh !== undefined && en !== undefined ? (
         <span
           className="text-small audit-refused-reason"

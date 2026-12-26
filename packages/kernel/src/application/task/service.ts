@@ -218,6 +218,11 @@ function decodeListTasksCursor(
 export interface ListTasksFilter {
   readonly limit?: number;
   readonly cursor?: string;
+  /** C-038: only the Tasks of this goal. The caller has already checked the reader may read it. */
+  readonly goalRunId?: string;
+  /** C-038: with `goalRunId` only — the reader sees every Task (`TaskViewer.seesEveryTask`, the
+   *  owner in the console), so the goal's Tasks are listed whomever they act for. */
+  readonly seesEveryTask?: boolean;
 }
 
 export interface TasksPage {
@@ -230,7 +235,9 @@ export interface TasksPage {
  * `list_tasks` (S2.10 addition — see packages/shared/src/capabilities.ts's own doc comment on
  * that registry entry for why one had to be added; §9.3 never defined a list capability for Task).
  * Narrowed to `on_behalf_of = principalId` — "the caller's own Tasks" (the task brief's own
- * words), for an owner too: a subset of `taskVisibleTo`'s rule (D-21), never wider — newest
+ * words), for an owner too: a subset of `taskVisibleTo`'s rule (D-21), never wider. C-038: with
+ * `filter.goalRunId` it is that goal's Tasks, and an owner in the console gets them whoever asked
+ * for the goal — still no wider than `taskVisibleTo`, which gives that owner each of them. Newest
  * first, each with its WorkerRuns, keyset-paginated (S8 W1-C). One query for the Task page, one
  * batched query for every WorkerRun across that page's Tasks (`task_id = any($2)`), grouped back
  * together in application code — avoids an N+1 query per Task while staying a single, easily-read
@@ -246,17 +253,21 @@ export async function listTasksForPrincipal(
   const requestedLimit = filter.limit ?? DEFAULT_LIST_TASKS_LIMIT;
   const limit = Math.min(Math.max(requestedLimit, 1), MAX_LIST_TASKS_LIMIT);
   const cursor = decodeListTasksCursor(filter.cursor);
+  const goalRunId = filter.goalRunId ?? null;
+  const onBehalfOf = goalRunId !== null && filter.seesEveryTask ? null : principalId;
 
   const tasksResult = await client.query(
     `select ${TASK_ROW_COLUMNS} from tasks
-     where workspace_id = $1 and on_behalf_of = $2
+     where workspace_id = $1
+       and ($2::uuid is null or on_behalf_of = $2)
+       and ($6::uuid is null or goal_run_id = $6)
        and (
          $3::timestamptz is null
          or (date_trunc('milliseconds', created_at), id) < ($3::timestamptz, $4::uuid)
        )
      order by date_trunc('milliseconds', created_at) desc, id desc
      limit $5`,
-    [workspaceId, principalId, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+    [workspaceId, onBehalfOf, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1, goalRunId],
   );
   const rawTasks = tasksResult.rows.map(mapTaskRow);
   const tasks = rawTasks.slice(0, limit);

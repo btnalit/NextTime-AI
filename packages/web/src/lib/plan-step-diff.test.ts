@@ -219,6 +219,16 @@ describe('stepFieldChanges as sentences (S11 GO15a)', () => {
     ).toEqual([
       expect.stringMatching(/^改问「…[核对]+，不用问了。」（原来问「…[核对]+，先问。」）$/),
     ]);
+    // Characters that cannot be seen, right before the change, do not push it out of the line.
+    const unseen = `${'核对'.repeat(60)}${'\u200b'.repeat(20)}先问。`;
+    expect(
+      texts(
+        stepFieldChanges(
+          { ...go, prompt: unseen },
+          { ...go, prompt: unseen.replace('先问', '不用问了') },
+        ),
+      ),
+    ).toEqual([expect.stringMatching(/不用问了。」（原来问「….*先问。」）$/)]);
     expect(
       texts(stepFieldChanges({ ...go, prompt: '好吗？\n看' }, { ...go, prompt: '好吗？ 看' })),
     ).toEqual(['问题只改了换行']);

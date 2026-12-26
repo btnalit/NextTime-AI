@@ -24,6 +24,7 @@ import { PolicyEditSheet, suspendedText } from './governance/PolicyEditSheet.js'
 import { QuotaEditSheet } from './governance/QuotaEditSheet.js';
 import { Button } from './kit/button.js';
 import { DataTable, type DataTableColumn } from './kit/data-table.js';
+import { InfoLabel } from './kit/info-tip.js';
 import { PageHeader } from './kit/page-header.js';
 import { RefChip } from './kit/ref-chip.js';
 import { DashboardCard } from './kit/section.js';
@@ -261,31 +262,23 @@ function policyColumns(
       cell: (policy) => {
         if (policy.autoApprove && policy.autoApproveConsent !== 'current') {
           return (
-            <span
+            <InfoLabel
               className="chip chip-s chip-warn"
-              title={suspendedText(policy, t)}
-              data-testid="policy-auto-approve"
-              data-consent={policy.autoApproveConsent}
+              tip={suspendedText(policy, t)}
+              testId="policy-auto-approve"
+              data={{ 'data-consent': policy.autoApproveConsent }}
             >
               {isOrphaned(policy)
                 ? t('已暂停 · 已不再发布', 'suspended · no longer published')
                 : policy.autoApproveConsent === 'not_recorded'
                   ? t('已暂停 · 待确认版本', 'suspended · version unconfirmed')
                   : t('已暂停 · 定义已变', 'suspended · definition changed')}
-            </span>
+            </InfoLabel>
           );
         }
         return (
           <span
             className={`chip chip-s ${policy.autoApprove ? 'chip-ok' : 'chip-warn'}`}
-            title={
-              policy.autoApprove && policy.operationVersion !== null
-                ? t(
-                    `对门上发布的 v${policy.operationVersion} 自动批准`,
-                    `Auto-approves v${policy.operationVersion} as published on the gate`,
-                  )
-                : undefined
-            }
             data-testid="policy-auto-approve"
             data-consent={policy.autoApproveConsent}
           >

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { InfoTip } from './info-tip.js';
+import { InfoLabel, InfoTip } from './info-tip.js';
+import { tipOf } from './info-tip.test-helpers.js';
 
 const TIP = '每次运行按创建人当时的角色签发，只会收窄。';
 
@@ -106,5 +107,55 @@ describe('kit/InfoTip', () => {
     expect(popup()).not.toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     expect(popup()).toBeNull();
+  });
+});
+
+/** Legacy 1143: what a `title` on a chip said, for a finger and a keyboard too. */
+describe('kit/InfoLabel', () => {
+  function renderLabel() {
+    render(
+      <InfoLabel tip={TIP} className="chip chip-warn" testId="mark" data={{ 'data-tone': 'warn' }}>
+        被拦下
+      </InfoLabel>,
+    );
+    return screen.getByTestId('mark');
+  }
+
+  it('is a button named by its own words alone, described by the explanation', () => {
+    const label = renderLabel();
+    expect(screen.getByRole('button', { name: '被拦下' })).toBe(label);
+    expect(label.textContent).toBe('被拦下');
+    expect(tipOf(label)).toBe(TIP);
+    expect(label.getAttribute('title')).toBeNull();
+    expect(label.classList.contains('chip-warn')).toBe(true);
+    expect(label.getAttribute('data-tone')).toBe('warn');
+  });
+
+  it('opens on a tap and on Tab, and closes on Escape', () => {
+    const label = renderLabel();
+    fireEvent.pointerDown(label, { pointerType: 'touch' });
+    fireEvent.click(label);
+    expect(popup()?.textContent).toBe(TIP);
+    fireEvent.keyDown(label, { key: 'Escape' });
+    expect(popup()).toBeNull();
+
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    act(() => {
+      label.focus();
+    });
+    expect(popup()?.textContent).toBe(TIP);
+  });
+
+  it('does not press the row it stands in', () => {
+    const open = vi.fn();
+    render(
+      // biome-ignore lint/a11y/useKeyWithClickEvents: a stand-in for a clickable table row
+      <div onClick={open}>
+        <InfoLabel tip={TIP}>未改变</InfoLabel>
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '未改变' }));
+    expect(popup()?.textContent).toBe(TIP);
+    expect(open).not.toHaveBeenCalled();
   });
 });

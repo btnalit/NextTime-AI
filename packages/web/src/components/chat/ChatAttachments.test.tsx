@@ -24,6 +24,7 @@ import {
   type WsClient,
 } from '../../lib/ws-client.js';
 import { ChatPage } from '../ChatPage.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 
 afterEach(() => {
   cleanup();
@@ -258,21 +259,23 @@ const sendButton = () => screen.getByRole('button', { name: '发送' }) as HTMLB
 describe('ChatPage files — the message box (C-005)', () => {
   // UX acceptance of #1733: grey, but it still takes the pointer and focus, so the reason shows on
   // hover and is read out with the button; pressing it opens nothing.
-  it('with attachments turned off, 附加文件 is grey and says why — on hover and to a screen reader', async () => {
+  it('with attachments turned off, 附加文件 is grey and says why — to a mouse, a tap and a screen reader', async () => {
     const fake = fakeClient();
     const http = filesHttp({ limits: limits('turned_off') });
     renderChat(fake.client, http, fakeTransport());
     await opened(fake, http);
     const attach = (await screen.findByTestId('composer-attach')) as HTMLButtonElement;
-    await waitFor(() => expect(attach.title).toBe('平台管理员还没打开对话附件。'));
+    await waitFor(() => expect(tipOf(attach)).toBe('平台管理员还没打开对话附件。'));
     expect(attach.disabled).toBe(false);
     expect(attach.getAttribute('aria-disabled')).toBe('true');
-    const describedBy = attach.getAttribute('aria-describedby') ?? '';
-    expect(document.getElementById(describedBy)?.textContent).toBe('平台管理员还没打开对话附件。');
     const input = screen.getByTestId('composer-file-input') as HTMLInputElement;
     const opensPicker = vi.spyOn(input, 'click');
     fireEvent.click(attach);
     expect(opensPicker).not.toHaveBeenCalled();
+    // Legacy 1143: the click opens the reason, so a touch screen shows it too.
+    expect(document.querySelector('[data-info-tip]')?.textContent).toBe(
+      '平台管理员还没打开对话附件。',
+    );
   });
 
   it('uploads a picked file, holds the send while it is checked, and sends it with the message once ready', async () => {
@@ -650,7 +653,10 @@ describe('ChatPage files — in the conversation (C-005)', () => {
     });
     const file = await screen.findByTestId('message-file');
     expect(within(file).queryByTestId('message-file-download')).toBeNull();
-    expect(within(file).getByTitle(/用账号登录控制台才能下载/).textContent).toBe('mine.txt');
+    expect(file.textContent).toContain('mine.txt');
+    expect(tipOf(within(file).getByRole('button', { name: '关于「mine.txt」' }))).toMatch(
+      /用账号登录控制台才能下载/,
+    );
   });
 
   it('under a Turn: 读取了 names the files its agent read, and which parts', async () => {
