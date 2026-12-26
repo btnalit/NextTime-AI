@@ -5105,6 +5105,10 @@ td .goal-row-standing {
   letter-spacing: 0;
 }
 
+.role-matrix .data-table tr:last-child th {
+  border-bottom: 0;
+}
+
 /* The five role columns are the same width, so a row's cells compare at a glance. */
 .role-matrix .data-table {
   min-width: 600px;

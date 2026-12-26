@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAskForAccess } from '../hooks/useAskForAccess.js';
 import { useCanOpen } from '../hooks/useCanOpen.js';
 import { invalidateCapability, useCapabilityList } from '../hooks/useCapability.js';
@@ -136,6 +136,7 @@ export function MembersPage({
   const [rolesOpen, setRolesOpen] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
+  const activeRef = useRef<HTMLDivElement>(null);
   /** The member whose drawer was opened by 「停用…」 in its row. */
   const [askDisableId, setAskDisableId] = useState<string | null>(null);
   /** The last role change in the table that did not go through, and whose. */
@@ -234,6 +235,11 @@ export function MembersPage({
   useEffect(() => {
     if (detailWaitsOnMore && !loadingMore && loadMoreError === null) void loadMore();
   }, [detailWaitsOnMore, loadingMore, loadMoreError, loadMore]);
+
+  /** The bar with 「改角色…」 goes when nothing is selected any more: focus goes to the checkboxes. */
+  function focusSelection(): void {
+    activeRef.current?.querySelector<HTMLElement>('input[type="checkbox"]')?.focus();
+  }
 
   const chosen = activeRows.filter(
     (row) => selected.has(row.id) && roleIsEditable(row, ownPrincipalId, lastActiveOwnerId),
@@ -390,7 +396,7 @@ export function MembersPage({
             />
           ) : null}
           {activeRows.length > 0 ? (
-            <div className="members-active">
+            <div className="members-active" ref={activeRef}>
               {chosen.length > 0 ? (
                 <div className="members-bulk-bar" data-testid="members-bulk-bar">
                   <span aria-live="polite">
@@ -399,7 +405,14 @@ export function MembersPage({
                   <Button size="s" variant="secondary" onClick={() => setBulkOpen(true)}>
                     {t('改角色…', 'Change role…')}
                   </Button>
-                  <Button size="s" variant="ghost" onClick={() => setSelected(new Set())}>
+                  <Button
+                    size="s"
+                    variant="ghost"
+                    onClick={() => {
+                      setSelected(new Set());
+                      focusSelection();
+                    }}
+                  >
                     {t('取消选择', 'Clear')}
                   </Button>
                 </div>
@@ -650,6 +663,7 @@ export function MembersPage({
           selfId={ownPrincipalId}
           activeHumanOwners={activeHumanOwners}
           onClose={() => setBulkOpen(false)}
+          onFocusLost={focusSelection}
           onChanged={updateRow}
           onForbidden={permissions.markDenied}
           onDone={(count, role) => {

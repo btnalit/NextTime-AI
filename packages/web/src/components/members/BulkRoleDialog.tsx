@@ -30,6 +30,8 @@ export interface BulkRoleDialogProps {
   readonly selfId: string | null;
   readonly activeHumanOwners: readonly PrincipalRow[] | null;
   readonly onClose: () => void;
+  /** Closed, and what had focus before it is gone. */
+  readonly onFocusLost: () => void;
   readonly onChanged: (row: PrincipalRow) => void;
   /** Every change went through: how many. */
   readonly onDone: (count: number, role: Role) => void;
@@ -50,11 +52,13 @@ export function BulkRoleDialog({
   selfId,
   activeHumanOwners,
   onClose,
+  onFocusLost,
   onChanged,
   onDone,
   onForbidden,
 }: BulkRoleDialogProps) {
   const t = useT();
+  const opener = useRef(document.activeElement);
   const [role, setRole] = useState<Role | ''>('');
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState<ReadonlyMap<string, unknown>>(new Map());
@@ -90,7 +94,15 @@ export function BulkRoleDialog({
         if (!open && !submitting) onClose();
       }}
     >
-      <DialogContent data-testid="members-bulk-role">
+      <DialogContent
+        data-testid="members-bulk-role"
+        onCloseAutoFocus={(event) => {
+          // Saved: the button that opened this went with the selection.
+          if (opener.current?.isConnected) return;
+          event.preventDefault();
+          onFocusLost();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {t(

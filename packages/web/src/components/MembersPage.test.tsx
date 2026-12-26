@@ -1102,7 +1102,9 @@ describe('MembersPage', () => {
       renderPage(http);
       fireEvent.click(await screen.findByTestId('members-pick-all'));
       expect(screen.getByTestId('members-bulk-bar').textContent).toContain('已选 2 个');
-      fireEvent.click(screen.getByRole('button', { name: '改角色…' }));
+      const open = screen.getByRole('button', { name: '改角色…' });
+      open.focus();
+      fireEvent.click(open);
       const dialog = await screen.findByTestId('members-bulk-role');
 
       fireEvent.change(within(dialog).getByLabelText('改成'), { target: { value: 'operator' } });
@@ -1129,6 +1131,9 @@ describe('MembersPage', () => {
           .map((call) => (call.params as { principalId: string }).principalId),
       ).toEqual(['p-1', 'p-2', 'p-2']);
       expect(screen.queryByTestId('members-bulk-bar')).toBeNull();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByTestId('members-pick-all')),
+      );
     });
 
     it('「停用…」 in a row opens the drawer already asking, with nothing sent', async () => {
