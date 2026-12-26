@@ -2033,6 +2033,7 @@
 /* Review of #1038 (P3-3): an audit row's 「经由 Worker · …」 never runs past the row; a long name
  * ends in an ellipsis and the chip opens to the whole of it. */
 .audit-acting-through {
+  min-width: 0;
   max-width: 100%;
 }
 
