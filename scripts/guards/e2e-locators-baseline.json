@@ -10,7 +10,6 @@
     "page.locator('.chat-row-item').first().click()": 2
   },
   "packages/web/e2e/audit.spec.ts": {
-    "page.getByTestId('audit-apply').click()": 1,
     "page.locator('#explain-node-id').fill('00000000-0000-0000-0000-000000000000')": 1,
     "page.locator('#explain-node-id').press('Escape')": 1,
     "page.selectOption('#audit-resource-type', 'workspace')": 1

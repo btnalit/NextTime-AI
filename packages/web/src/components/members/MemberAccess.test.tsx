@@ -90,6 +90,13 @@ describe('MemberAccess: what a member can do in effect', () => {
     expect(screen.queryByTestId('member-access-agent')).toBeNull();
   });
 
+  it('an owner with no grant is told that a task they start directly needs none', async () => {
+    show({ role: 'owner' });
+    await waitFor(async () =>
+      expect((await layer('grants')).textContent).toContain('所有者直接启动的任务例外'),
+    );
+  });
+
   it('an auditor uses no system, granted or not (D-07)', async () => {
     show({ role: 'auditor' }, { grants: [grant('g-1')] });
     await waitFor(async () => expect((await layer('grants')).textContent).toContain('审计员'));

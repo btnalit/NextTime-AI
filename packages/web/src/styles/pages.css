@@ -2173,22 +2173,6 @@
   }
 }
 
-/* Legacy 666 (UX P3-2 on #1035): the audit stream's filters are a grid, so a field that wraps to
- * the next row keeps a column's width instead of stretching across the whole row. The Apply button
- * keeps its own width. */
-.inline-form.audit-query-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-}
-
-.inline-form.audit-query-grid .field {
-  min-width: 0;
-}
-
-.inline-form.audit-query-grid > button {
-  justify-self: start;
-}
-
 /* Review of #1038 (P3-3): an audit row's 「经由 Worker · …」 never runs past the row; a long name
  * ends in an ellipsis and the chip opens to the whole of it. */
 .audit-acting-through {
@@ -5205,4 +5189,294 @@ td .goal-row-standing {
   gap: var(--space-1);
   margin: 0;
   padding-inline-start: var(--space-4);
+}
+
+/* ---- 审计 (console batch 9d) ------------------------------------------------------------ */
+.audit-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.audit-filters #audit-action {
+  min-width: 150px;
+}
+
+.audit-filters .filter-select select {
+  max-width: 220px;
+}
+
+/* A suggestion list that failed says so on a line of its own under the filters. */
+.audit-filter-error {
+  flex: 1 0 100%;
+  order: 1;
+}
+
+.audit-saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.audit-saved .pick-chip {
+  height: 28px;
+  font-family: var(--font-sans);
+}
+
+.audit-saved .pick-chip a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.audit-saved .pick-chip a:hover {
+  text-decoration: underline;
+}
+
+.audit-saved .pick-chip a[aria-current] {
+  font-weight: 600;
+}
+
+.audit-saved .pick-chip-remove {
+  width: 24px;
+  height: 24px;
+}
+
+.audit-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.audit-who,
+.audit-object {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.audit-who {
+  min-width: 5em;
+}
+
+.audit-what {
+  display: inline-block;
+  min-width: 7em;
+  font-weight: 500;
+}
+
+/* The whole row opens it: the button's area covers the row, under what can be pressed in it. */
+tr.audit-row {
+  position: relative;
+}
+
+.audit-open {
+  width: 28px;
+  padding: 0;
+}
+
+tr.audit-row .audit-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+tr.audit-row :is(a, button):not(.audit-open) {
+  position: relative;
+  z-index: 1;
+}
+
+.audit-open-icon {
+  transform: rotate(-90deg);
+  transition: transform var(--transition);
+}
+
+.audit-open[aria-expanded="true"] .audit-open-icon {
+  transform: none;
+}
+
+.audit-under {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-1);
+}
+
+/* On cards it follows the card's own fields. */
+li > .audit-under {
+  margin-top: var(--space-3);
+}
+
+.audit-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.audit-detail-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+}
+
+.audit-detail-facts {
+  display: flex;
+  flex: 1 1 420px;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  min-width: 0;
+}
+
+.audit-facts {
+  display: grid;
+  flex: 1 1 260px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-content: start;
+  gap: 6px var(--space-4);
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+.audit-facts dt {
+  color: var(--text-3);
+}
+
+.audit-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The copy button keeps its own tap size without making the line taller. */
+.audit-facts .audit-object button {
+  margin-block: -10px;
+}
+
+.audit-detail-links {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+
+.audit-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.audit-link:hover {
+  text-decoration: underline;
+}
+
+.audit-payload {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-payload .code-block {
+  max-height: 280px;
+  margin: 0;
+  overflow: auto;
+}
+
+.audit-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.audit-advanced > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+
+.audit-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.audit-advanced > summary .text-3 {
+  font-weight: 400;
+}
+
+.audit-advanced-icon {
+  transition: transform var(--transition);
+}
+
+.audit-advanced[open] .audit-advanced-icon {
+  transform: rotate(90deg);
+}
+
+/* The two tools of one section stand as far apart as the sections do. */
+.audit-advanced-body .stack {
+  gap: var(--space-5);
+}
+
+.audit-drawer .definition-list {
+  margin: 0;
+}
+
+/* The drawer is as narrow as a phone page whatever the window is: the chain reads downwards. */
+.audit-drawer .prov-segments {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.audit-drawer .prov-segment + .prov-segment::before {
+  top: calc(-1 * var(--space-3));
+  left: 50%;
+  width: 1px;
+  height: var(--space-3);
+}
+
+.audit-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding-top: var(--space-3);
+}
+
+.audit-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+
+.audit-history-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+}
+
+.audit-export-formats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  border: 0;
 }

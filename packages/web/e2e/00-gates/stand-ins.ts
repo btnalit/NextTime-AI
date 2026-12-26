@@ -466,3 +466,131 @@ export function taskRows(owner: string) {
     }),
   ];
 }
+
+// --- 审计 (console batch 9d) ---------------------------------------------------------------------
+
+const auditId = (n: number): string => `7c0a0000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const AUDIT_OWNER = auditId(1);
+const AUDIT_MEMBER = auditId(2);
+const AUDIT_OPERATOR = auditId(3);
+const AUDIT_SERVICE = auditId(4);
+const AUDIT_REQUEST = auditId(20);
+const AUDIT_TASK = auditId(21);
+
+const AUDIT_NAMES: Readonly<Record<string, { readonly kind: string; readonly name: string }>> = {
+  [AUDIT_OWNER]: { kind: 'principal', name: '林舟' },
+  [AUDIT_MEMBER]: { kind: 'principal', name: '周岚' },
+  [AUDIT_OPERATOR]: { kind: 'principal', name: '赵启明' },
+  [AUDIT_SERVICE]: { kind: 'principal', name: '夜间巡检' },
+  [AUDIT_REQUEST]: { kind: 'actionRequest', name: '重启 web-staging' },
+  [AUDIT_TASK]: { kind: 'task', name: '查 web-staging 为什么变慢' },
+};
+
+const auditRow = (
+  n: number,
+  minutes: number,
+  actorPrincipalId: string,
+  action: string,
+  resource: readonly [type: string, id: string],
+  actingThrough: string,
+  payload: Record<string, unknown> = {},
+  actingName: string | null = null,
+) => ({
+  id: auditId(100 + n),
+  actorPrincipalId,
+  action,
+  resourceType: resource[0],
+  resourceId: resource[1],
+  payload,
+  createdAt: before(minutes),
+  actingThrough,
+  actingSessionId: null,
+  actingName,
+});
+
+/** One record for each thing the table tells apart: a transition's status, a Worker, the entry and
+ *  admin agents, a service account, a refusal, a call that changed nothing, a hidden value. */
+const AUDIT_ROWS = [
+  auditRow(
+    1,
+    4,
+    AUDIT_OPERATOR,
+    'action_request.approve',
+    ['action_request', AUDIT_REQUEST],
+    'person',
+    {
+      event: 'approve',
+      resultingStatus: 'approved',
+      reason: '变更窗口内',
+    },
+  ),
+  auditRow(
+    2,
+    5,
+    AUDIT_MEMBER,
+    'request_action',
+    ['action_request', AUDIT_REQUEST],
+    'worker_handle',
+    {
+      params: { container: 'web-staging' },
+      redactedValues: 1,
+    },
+    '巡检',
+  ),
+  auditRow(3, 21, AUDIT_MEMBER, 'assert_fact', ['fact', auditId(30)], 'entry_agent'),
+  auditRow(4, 48, AUDIT_OWNER, 'set_principal_role', ['principal', AUDIT_OPERATOR], 'person', {
+    role: 'operator',
+  }),
+  auditRow(
+    5,
+    60,
+    AUDIT_MEMBER,
+    'grant_capability',
+    ['principal', AUDIT_MEMBER],
+    'admin_agent_session',
+    {
+      outcome: 'refused',
+      refusal: { code: 'forbidden', status: 403, reason: 'not_in_scope' },
+    },
+  ),
+  auditRow(6, 150, AUDIT_SERVICE, 'cancel_task', ['task', AUDIT_TASK], 'service_handle'),
+  auditRow(7, 1500, AUDIT_OWNER, 'set_policy', ['policy', auditId(31)], 'person', {
+    unchanged: true,
+  }),
+];
+
+/** The stack's own first screen of audit records is not the same on two runs: rows written in one
+ *  transaction tie on time, and the names in them are minted per run. */
+export async function standInAudit(page: Page): Promise<void> {
+  await standIn(page, 'audit_query', { items: AUDIT_ROWS });
+  await standInFor(page, 'resolve_refs', ({ ids }) => ({
+    items: (ids as readonly string[]).flatMap((id) => {
+      const named = AUDIT_NAMES[id];
+      return named ? [{ id, ...named }] : [];
+    }),
+  }));
+  await standIn(page, 'get_action', {
+    id: AUDIT_REQUEST,
+    status: 'executed',
+    gatekeeperId: BILLING,
+    actionKindTag: 'docker.container_restart',
+    resourceScope: 'web-staging',
+    blastRadius: 'medium',
+    awaitDecision: true,
+    params: { container: 'web-staging' },
+    onBehalfOf: AUDIT_MEMBER,
+    actorRuntime: 'worker',
+    policyDecision: 'require_approval',
+    requestedAt: before(5),
+    executingAt: before(4),
+    executedAt: before(3),
+    failedAt: null,
+    failureKind: null,
+    requesterCanApprove: false,
+    parentWorkerRunId: null,
+    approvalDecisionId: auditId(40),
+    decidedBy: AUDIT_OPERATOR,
+    decidedAt: before(4),
+    decisionReason: '变更窗口内',
+  });
+}

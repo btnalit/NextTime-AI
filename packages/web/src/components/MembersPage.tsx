@@ -21,6 +21,7 @@ import { AddMemberForm } from './AddMemberForm.js';
 import { CreatePrincipalForm } from './CreatePrincipalForm.js';
 import { PrincipalDetail } from './PrincipalDetail.js';
 import { Button } from './kit/button.js';
+import { DrawerClose } from './kit/drawer-close.js';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,7 +37,6 @@ import type { RowMenuItem } from './kit/row-menu.js';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './kit/sheet.js';
 import { SkeletonRows } from './kit/skeleton.js';
 import { BulkRoleDialog } from './members/BulkRoleDialog.js';
-import { DrawerClose } from './members/DrawerClose.js';
 import { IssueServiceHandleSection } from './members/IssueServiceHandleSection.js';
 import { MemberDrawerHeader } from './members/MemberDrawerHeader.js';
 import { MembersTable, roleIsEditable } from './members/MembersTable.js';
@@ -141,7 +141,6 @@ export function MembersPage({
   const activeRef = useRef<HTMLDivElement>(null);
   /** The member whose drawer was opened by 「停用…」 in its row. */
   const [askDisableId, setAskDisableId] = useState<string | null>(null);
-  /** Role changes in the table that did not go through, by member. */
   /** The service account whose key is on screen: created, whichever way its drawer closes. */
   const createdRef = useRef<PrincipalRow | null>(null);
   /** The new account's systems are being granted: its drawer stays until they are. */

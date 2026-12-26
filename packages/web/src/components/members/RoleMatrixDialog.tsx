@@ -8,9 +8,9 @@ import {
   type RoleMatrixRow,
   roleMatrix,
 } from '../../lib/role-matrix.js';
+import { DrawerClose } from '../kit/drawer-close.js';
 import { Icon } from '../kit/icon.js';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../kit/sheet.js';
-import { DrawerClose } from './DrawerClose.js';
 
 /**
  * components/members/RoleMatrixDialog (console redesign batch 9a, design round 4 page 6 §03): 「角色与
