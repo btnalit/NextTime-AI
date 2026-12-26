@@ -169,13 +169,16 @@ test('whatever keeps the goals from being read ends in 1 with the reason', () =>
   }
 });
 
-/** compaction_refused on an apply log holding `line`, its RESULT being `result`. */
-function refused(result, line) {
-  const log = path.join(mkdtempSync(path.join(root, 'log-')), 'apply.log');
-  writeFileSync(log, `STEP up ok\n${line}\nRESULT ${result}\n`);
+/** compaction_refused on an apply that ended `result`, its compaction having written `log` (`null`:
+ *  it was skipped and wrote none). */
+function refused(result, log) {
+  const dir = mkdtempSync(path.join(root, 'log-'));
+  const apply = path.join(dir, 'apply-v1-20261226T120512Z.log');
+  writeFileSync(apply, `STEP up ok\nRESULT ${result}\n`);
+  if (log !== null) writeFileSync(apply.replace(/\.log$/, '-compaction.log'), log);
   const run = spawnSync(
     'sh',
-    ['-c', '. "$1/rollback-goals.sh"; compaction_refused "$2" "$3"', 'sh', LIB, result, log],
+    ['-c', '. "$1/rollback-goals.sh"; compaction_refused "$2" "$3"', 'sh', LIB, result, apply],
     { encoding: 'utf8' },
   );
   return [run.status, run.stdout.trim()];
@@ -183,24 +186,21 @@ function refused(result, line) {
 
 test("a compaction that refused for the target's new keys is told from one that failed", () => {
   const degraded = 'degraded=observations-compaction';
-  const said = (exit, message) =>
-    `STEP observations-compaction exit=${exit} compact-observations: ${message} log=/logs/c.log`;
-  const refusal = said(
-    1,
-    'failed: compact-observations: refusing to run — foreign keys into observations this compaction does not check: goal_check_baselines:observation_id,workspace_id. Extend condition (a) first',
-  );
+  // As a rehearsal left it: compose writes the empty line after a command that failed.
+  const refusal =
+    'compact-observations: failed: compact-observations: refusing to run — foreign keys into observations this compaction does not check: goal_check_baselines:observation_id,workspace_id. Extend condition (a) first\n\n';
   assert.deepEqual(refused(degraded, refusal), [
     0,
     'goal_check_baselines:observation_id,workspace_id',
   ]);
-  for (const [result, line] of [
-    [degraded, said(1, 'failed: connection terminated')],
-    [degraded, 'STEP observations-compaction skipped — backup-now failed (exit=1)'],
+  for (const [result, log] of [
+    [degraded, 'compact-observations: failed: connection terminated\n\n'],
+    [degraded, null],
     ['degraded=observations-compaction,raw-secret-scrub', refusal],
     ['acceptance-failures=1 degraded=observations-compaction', refusal],
     ['ok', refusal],
   ]) {
-    assert.deepEqual(refused(result, line), [1, '']);
+    assert.deepEqual(refused(result, log), [1, '']);
   }
 });
 
