@@ -30,7 +30,7 @@ function baseCard(overrides: Partial<ActionCardData> = {}): ActionCardData {
     simulated: undefined,
     status: 'pending_approval',
     isHolder: true,
-    params: undefined,
+    params: {},
     onBehalfOf: undefined,
     actorRuntime: undefined,
     policyDecision: undefined,
@@ -426,14 +426,64 @@ describe('ActionRequestCard', () => {
     expect(alert.getAttribute('data-error-code')).toBe('invalid_params');
   });
 
-  it('redacts sensitive-looking parameter keys in the params block', () => {
+  it('redacts sensitive-looking parameters', () => {
     renderCard({
       card: baseCard({ params: { container: 'web-1', apiKey: 'sk-secret-value' } }),
     });
-    const block = document.querySelector('.params-block');
-    expect(block?.textContent).toContain('"container": "web-1"');
-    expect(block?.textContent).toContain('[redacted]');
-    expect(block?.textContent).not.toContain('sk-secret-value');
+    const params = screen.getByTestId('approval-params');
+    expect(within(params).getByRole('row', { name: 'container web-1' })).toBeTruthy();
+    expect(within(params).getByRole('row', { name: 'apiKey [redacted]' })).toBeTruthy();
+    expect(screen.getByTestId('action-request-card').textContent).not.toContain('sk-secret-value');
+  });
+
+  it('legacy 1242: a request without parameters says so and can be approved', () => {
+    const { props } = renderCard({ card: baseCard({ params: {} }) });
+    expect(screen.getByTestId('action-card-params').textContent).toContain('没有参数。');
+    fireEvent.click(screen.getByTestId('approval-approve'));
+    expect(props.onApprove).toHaveBeenCalledTimes(1);
+  });
+
+  it('legacy 1242: unread parameters turn 批准 and 总是允许 off, not 拒绝', () => {
+    const { props } = renderCard({ card: baseCard({ params: undefined }) });
+    fireEvent.click(screen.getByTestId('approval-approve'));
+    fireEvent.click(screen.getByTestId('approval-always-allow'));
+    expect(props.onApprove).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('action-card-always-allow-confirm')).toBeNull();
+    fireEvent.click(screen.getByTestId('approval-reject'));
+    expect(props.onReject).toHaveBeenCalledTimes(1);
+  });
+
+  it('legacy 1242: says nothing of unread parameters to a reader who may not decide', () => {
+    renderCard({ card: baseCard({ params: undefined }), canDecide: false });
+    expect(screen.queryByTestId('action-card-params')).toBeNull();
+  });
+
+  it('legacy 1242: shows the parameters as the approvals page does, whole', () => {
+    renderCard({
+      card: baseCard({
+        params: {
+          command: `first${'\n'.repeat(61)}  last`,
+          wide: `first${' '.repeat(4000)}last`,
+          count: '30',
+          'na\u200Bme': 'a\u202Eb',
+        },
+      }),
+    });
+    const cells = within(screen.getByTestId('approval-params'))
+      .getAllByRole('cell')
+      .map((cell) => cell.textContent);
+    expect(cells).toEqual([
+      'command',
+      'first\n（空了 60 行）\n  last',
+      'wide',
+      `${'first'}（空了 4000 个字符）${'last'}`,
+      'count',
+      '"30"',
+      'na\\u{200B}me',
+      'a\\u{202E}b',
+    ]);
+    // Never in a box that scrolls on its own.
+    expect(screen.getByTestId('action-request-card').querySelector('.code-block')).toBeNull();
   });
 
   it('shows on-behalf-of and policy when the row carries them', () => {
@@ -464,9 +514,9 @@ describe('ActionRequestCard', () => {
         suspectedSecretValues: 1,
       }),
     });
-    const params = screen.getByText(/apiKey0/).textContent ?? '';
-    expect(params).toContain('"apiKey0": "[redacted]"');
-    expect(params).toContain('"maxTokens": 4096');
+    const params = within(screen.getByTestId('approval-params'));
+    expect(params.getByRole('row', { name: 'apiKey0 [redacted]' })).toBeTruthy();
+    expect(params.getByRole('row', { name: 'maxTokens 4096' })).toBeTruthy();
     expect(screen.getByTestId('approval-credential-review').textContent).toContain('含 1 处');
     expect(screen.queryByTestId('approval-approve')).toBeNull();
     expect(screen.queryByTestId('approval-always-allow')).toBeNull();
