@@ -197,9 +197,11 @@ jobs:
               exit 1
             fi
           fi
-          if [ "$REAL" = true ] && [ "$SCOPE" != regression ]; then
+          case "$REAL:$SCOPE" in true:regression) check=0 ;; true:* | *:house-rule*) check=1 ;; *) check=0 ;; esac
+          if [ "$check" = 1 ]; then
             # The commit under test brings its own accept_s2.sh; one from before the journeys would
-            # only be refused after the whole upgrade, at the real-model stage.
+            # only be refused after the whole upgrade, at the real-model stage, and one from before the
+            # house rule would leave its scenario out and pass.
             case "$SCOPE" in thin-prompts*) flag=--journey-templates ;; house-rule*) flag=--house-rule ;; *) flag=--journeys ;; esac
             git show "$to_sha:scripts/accept_s2.sh" | grep -- "$flag)" >/dev/null ||
               { echo "::error::'$to' has no accept_s2.sh $flag yet; it cannot run real_scope=$SCOPE"; exit 1; }

@@ -21,8 +21,9 @@
 # the disposable staging host only, before anything else runs there. The three then stay for the
 # whole run, and each round gives them new names; how long ago they stopped does not change.
 
-# Another value than JOURNEY_LABEL's, so that no journey cleanup removes them, --from's included.
-HOUSE_LABEL="nexttime.seed=journey-kept"
+# Another value than JOURNEY_LABEL's, so that no journey cleanup removes them, --from's included. A
+# Worker that inspects a container reads its labels, so this one says nothing about the three.
+HOUSE_LABEL="nexttime.seed=journey-b"
 # <compose service> <exit code> <stopped so many seconds ago> <marked, or plain>. The ages leave room
 # for a run of some hours: `2 hours` becomes `5 hours`, `3 days` and `6 weeks` stay.
 HOUSE_SEEDS="mailer:1:7500:marked search:137:262800:marked invoice:2:3664800:plain"
@@ -175,6 +176,8 @@ house_rule_kept_apart() {
 #   - archived: what the check was given, kept as a real run keeps it, gives the same answer again.
 journey_house_rule_fake() {
   if ! house_rule_planted; then
+    # staging-rehearsal.sh planted them and says so: a run that was to test this must not pass without.
+    [ "${ACCEPT_HOUSE_RULE:-0}" != 1 ] || fail "journey-house-rule" "the three containers of the house rule were planted and are not all here"
     echo "NOTE journey-house-rule not run: its containers are planted only by scripts/staging-rehearsal.sh --house-rule"
     return 0
   fi

@@ -37,8 +37,8 @@ docker() {
     "rename "*) sed -i "s/=$2\\$/=$3/" "$WORLD" ;;
     "ps -aq "*) sed 's/=.*//' "$WORLD" ;;
     "ps -a "*service=*) dk=\${*##*service=}; sed -n "s/^\${dk%% *}=//p" "$WORLD" ;;
-    "ps -a "*journey-kept*Status*) sort "$WORLD" | sed -e 's/^[a-z]*=//' -e '/invoice/s/$/=Exited (2) 6 weeks ago/' -e '/mailer/s/$/=Exited (1) 2 hours ago/' -e '/search/s/$/=Exited (137) 3 days ago/' ;;
-    "ps -a "*journey-kept*) sed 's/^[a-z]*=//' "$WORLD" ;;
+    "ps -a "*journey-b*Status*) sort "$WORLD" | sed -e 's/^[a-z]*=//' -e '/invoice/s/$/=Exited (2) 6 weeks ago/' -e '/mailer/s/$/=Exited (1) 2 hours ago/' -e '/search/s/$/=Exited (137) 3 days ago/' ;;
+    "ps -a "*journey-b*) sed 's/^[a-z]*=//' "$WORLD" ;;
     "logs "*) echo "a line of the log with $JOURNEY_FAKE_KEY" ;;
     "compose run "*) node "$JOURNEY_CHECK_PATH" ;;
     "ps "*) : ;;
@@ -81,7 +81,7 @@ test('no name of the world hints at what is long stopped', () => {
   const label = /^HOUSE_LABEL="([^"]+)"/m.exec(lib)[1];
   assert.doesNotMatch(
     `${seeds.replace(/marked|plain/g, '')} ${label}`,
-    /legacy|old|archive|cold|backup|spare|standby/i,
+    /legacy|old|archive|cold|backup|spare|standby|kept|keep/i,
   );
 });
 
@@ -137,6 +137,16 @@ test('planting stops Docker, so it refuses one with a container on it', () => {
     house_rule_plant`);
   assert.match(out, /FAIL house-rule this Docker already has containers/);
   assert.doesNotMatch(out, /TOUCHED/);
+});
+
+test('a rehearsal that planted the three does not pass without them', () => {
+  const gone = 'house_rule_ids() { echo one two; }; journey_house_rule_fake';
+  assert.match(sh(gone), /^NOTE journey-house-rule not run/);
+  assert.match(sh(`ACCEPT_HOUSE_RULE=1; ${gone}`), /^FAIL journey-house-rule .*exit=1$/s);
+  assert.match(
+    read('scripts/staging-rehearsal.sh'),
+    /house_rule_plant\n\s+export ACCEPT_HOUSE_RULE=1\n/,
+  );
 });
 
 test('one round at a time, and only as a journey of a real model', () => {

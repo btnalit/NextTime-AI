@@ -295,6 +295,7 @@ if [ "$house_rule" -eq 1 ]; then
   # shellcheck source=scripts/lib/accept-s2-house-rule.sh
   . "$REPO/scripts/lib/accept-s2-house-rule.sh"
   house_rule_plant
+  export ACCEPT_HOUSE_RULE=1
   step "house-rule planted $HOUSE_STATES"
 fi
 
