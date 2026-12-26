@@ -548,13 +548,6 @@ export async function adoptRevision(
   // S11 GO13: and what its steps still to start leave out of, or do not meet in, their Workers'
   // contracts (`contract-hints.ts`) — advice; they start as the plan says.
   const contract = await planContractHints(client, workspaceId, toStart);
-  const runs = await listStepRuns(client, workspaceId, goal.id);
-  // GO19a: a checkpoint the revision kept while it waits has asked already.
-  const asked = new Set(
-    runs
-      .filter((step) => step.kind === 'approval' && step.status === 'waiting')
-      .map((step) => step.stepKey),
-  );
   const approvals = await planApprovalHints(
     client,
     workspaceId,
@@ -564,14 +557,14 @@ export async function adoptRevision(
       goalRunId: goal.id,
     },
     plan,
-    new Set(toStart.steps.map((step) => step.key).filter((key) => !asked.has(key))),
+    new Set(toStart.steps.map((step) => step.key)),
   );
   // Legacy 1216: and what they take from a step the revision kept that has ended (`bindings.ts`).
   const bindings = await planBindingHints(
     client,
     workspaceId,
     toStart.steps.filter(isWorkerPlanStep),
-    runs,
+    await listStepRuns(client, workspaceId, goal.id),
   );
   // Legacy 1074 (site 16): the gates are asked by the caller, once the run's row and its steps
   // are released with the commit (`accountHints`).

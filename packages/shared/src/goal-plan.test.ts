@@ -268,8 +268,9 @@ describe('how long the checkpoints of a plan can wait (GO19a)', () => {
     const left = new Map([['a', HOUR]]);
     expect(longestApprovalWait(line, new Set(['b']), left)).toBe(3 * HOUR);
     expect(longestApprovalWait(line, new Set(), left)).toBe(HOUR);
-    // Asked afresh, it waits as long as it may.
-    expect(longestApprovalWait(line, new Set(['a', 'b']), left)).toBe(10 * HOUR);
+    // Asked already, whatever is still to be answered.
+    expect(longestApprovalWait(line, new Set(['a', 'b']), left)).toBe(3 * HOUR);
+    expect(longestApprovalWait(line, new Set(['a', 'b']))).toBe(10 * HOUR);
   });
 
   it('ends on a plan whose steps wait for each other or for one that is not there', () => {

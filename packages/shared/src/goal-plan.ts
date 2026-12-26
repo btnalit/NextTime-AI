@@ -389,9 +389,9 @@ export function isWorkerPlanStep(step: PlanStep): step is WorkerPlanStep {
   return planStepKind(step) === 'worker';
 }
 
-/** GO19a: the most time a plan's checkpoints can still take, in seconds: those under `toAsk` when
- *  each waits as long as it may, those under `waiting` — asked already — for the seconds they have
- *  left. Those one after another on one line of dependencies are added up, those side by side are
+/** GO19a: the most time a plan's checkpoints can still take, in seconds: those under `waiting` —
+ *  asked already — for the seconds they have left, the others under `toAsk` for as long as they may
+ *  wait. Those one after another on one line of dependencies are added up, those side by side are
  *  not. Waiting counts against the goal's wall clock (I-G6). A cycle — a plan still being written may
  *  hold one — counts once. */
 export function longestApprovalWait(
@@ -409,9 +409,8 @@ export function longestApprovalWait(
     const own =
       step?.kind !== 'approval'
         ? 0
-        : toAsk.has(key)
-          ? (step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS)
-          : (waiting.get(key) ?? 0);
+        : (waiting.get(key) ??
+          (toAsk.has(key) ? (step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS) : 0));
     const seconds = Math.max(0, ...(step?.dependsOn ?? []).map(until)) + own;
     known.set(key, seconds);
     return seconds;

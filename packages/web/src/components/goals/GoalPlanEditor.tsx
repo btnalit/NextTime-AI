@@ -55,7 +55,6 @@ import {
 import { plannerWorkDropped } from '../../lib/goal-planner.js';
 import {
   confirmCheckOrigin,
-  durationText,
   goalBudgetRows,
   goalPlanSource,
   isStepAuthorityHint,
@@ -65,6 +64,7 @@ import {
   planHintText,
   stepHeldLabel,
   stepRemovalText,
+  waitPastLeftText,
 } from '../../lib/goals.js';
 import type { SkillRow } from '../../lib/governance.js';
 import { HttpError } from '../../lib/http-client.js';
@@ -1717,16 +1717,15 @@ function BudgetEditor({
       {short === null ? null : (
         <Notice tone="warn" testId="goal-plan-checkpoint-wait-over">
           <div className="row-wrap">
-            <span>
-              {t(
-                `检查点一个接一个最多可能等 ${durationText(wait, t)}，目标的用时只剩 ${durationText(short.left, t)}。等人决定也算用时，目标可能在大家决定之前就用完时间停下来。`,
-                `The checkpoints may wait up to ${durationText(wait, t)} one after another, and the goal has ${durationText(short.left, t)} left. Waiting counts as time, so the goal may run out of it before everyone has decided.`,
-              )}
-            </span>
+            <span>{waitPastLeftText(wait, short.left, t)}</span>
             <Button
               variant="secondary"
               size="s"
-              onClick={() => onChange(short.raised)}
+              onClick={() => {
+                onChange(short.raised);
+                // The button goes away with the notice: the keyboard goes on from the limit.
+                document.getElementById(`${id}-maxWallClockMinutes`)?.focus();
+              }}
               data-testid="goal-plan-raise-wall-clock"
             >
               {t(

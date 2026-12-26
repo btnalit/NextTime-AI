@@ -1955,6 +1955,11 @@ describe('checkpoints in the plan editor (GO19a-2)', () => {
     const minutes = screen.getByTestId('goal-plan-budget-maxWallClockSeconds') as HTMLInputElement;
     expect(minutes.value).toBe(String(26 * 60));
     expect(screen.queryByTestId('goal-plan-checkpoint-wait-over')).toBeNull();
+    expect(document.activeElement).toBe(minutes);
+    fireEvent.change(minutes, { target: { value: '600' } });
+    expect(screen.getByTestId('goal-plan-checkpoint-wait-over').textContent).toContain(
+      '目标的用时已经用完',
+    );
   });
 
   it('one that waits: changing it withdraws the question, and there is no work to let finish', async () => {

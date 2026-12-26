@@ -51,8 +51,9 @@ async function readTimes(
   };
 }
 
-/** The hints on `toAsk` — the keys of `plan`'s steps that have yet to ask; other kinds are passed
- *  over. `goalRunId`: of a goal already there, whose time may run and whose checkpoints may wait. */
+/** The hints on `toAsk` — the keys of `plan`'s steps that have yet to be answered; other kinds are
+ *  passed over. `goalRunId`: of a goal already there, whose time may run and whose checkpoints may
+ *  wait for an answer: those count for what they have left, under `toAsk` or not. */
 export async function planApprovalHints(
   client: PoolClient,
   workspaceId: string,

@@ -58,6 +58,7 @@ import {
   stepHintChipLabel,
   unresolvedActionText,
   unresolvedCheckErrorText,
+  waitPastLeftText,
   workerSpecCombination,
   workerSpecFields,
   workerSpecSummary,
@@ -141,11 +142,33 @@ describe('lib/goals', () => {
     };
     expect(planHintText(outlasts, zh)).toMatch(/最多可能等 4 小时，比目标的用时上限长。.*可以驳回/);
     expect(planHintText(outlasts, zh, new Map(), 'revision')).toMatch(
-      /最多可能等 4 小时，比目标还剩的用时长。.*「修订计划…」/,
+      /最多可能等 4 小时，超过目标还剩的用时。.*「修订计划…」/,
     );
     expect(planHintText(outlasts, en, new Map(), 'revision')).toContain(
       'longer than the time the goal has left',
     );
+  });
+
+  it('GO19a-2: a wait and the time that is left are given so that they can be told apart', () => {
+    const hours = (n: number) => n * 3600;
+    expect(waitPastLeftText(hours(5), hours(4), zh)).toContain(
+      '最多可能等 5 小时，目标的用时只剩 4 小时。',
+    );
+    // Five days either way, to the day.
+    expect(waitPastLeftText(hours(5 * 24 + 22), hours(5 * 24 + 12), zh)).toContain(
+      '最多可能等 5 天 22 小时，目标的用时只剩 5 天 12 小时。',
+    );
+    expect(waitPastLeftText(hours(5 * 24 + 22), hours(5 * 24), en)).toContain(
+      'up to 5 d 22 h one after another, and the goal has 5 d left.',
+    );
+    // The same to the hour.
+    const close = waitPastLeftText(hours(140) + 1800, hours(140), zh);
+    expect(close).toContain('最多可能等 5 天 20 小时，超过目标还剩的用时。');
+    expect(close).not.toContain('只剩');
+    for (const t of [zh, en])
+      expect(waitPastLeftText(hours(5), 0, t)).not.toMatch(/0 秒|0s|only|只剩/);
+    expect(waitPastLeftText(hours(5), 0, zh)).toContain('目标的用时已经用完');
+    expect(waitPastLeftText(hours(5), 0, en)).toContain('the goal has no time left');
   });
 
   it('GO19a: a checkpoint nobody may decide says who it asks, and that the requester does not count', () => {
@@ -158,14 +181,14 @@ describe('lib/goals', () => {
     const names = new Map([['g-1', '内网主机']]);
     // The requester reads this, and may be the one person who approves on that gate.
     expect(planHintText(asksGate, zh, names)).toBe(
-      '检查点「go」要由能审批门「内网主机」动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标走到这里会停下来等人处理。可以请工作区所有者给另一位成员这个权限，或者驳回，让助手改由请求人决定。',
+      '检查点「go」要由能审批门「内网主机」动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标会停在这里等人处理。可以请工作区所有者给另一位成员这个权限，或者驳回，让助手改由请求人决定。',
     );
     expect(planHintText(asksGate, en, names, 'revision')).toMatch(
       /^Checkpoint “go” is for whoever may approve actions on gate “内网主机” — not the requester, unless the plan says they may too — and there is nobody now: the goal would pause there/,
     );
     const { gatekeeperIds: _, ...asksRequester } = asksGate;
     expect(planHintText(asksRequester, zh)).toBe(
-      '检查点「go」要由请求人决定，请求人现在是停用状态：目标走到这里会停下来等人处理。',
+      '检查点「go」要由请求人决定，请求人现在是停用状态：目标会停在这里等人处理。',
     );
   });
 
