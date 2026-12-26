@@ -40,6 +40,7 @@ import {
   readGoalAcceptance,
 } from './acceptance.js';
 import { planApprovalHints } from './approval-hints.js';
+import { planBindingHints } from './bindings.js';
 import { readCancelLeftovers } from './cancelling.js';
 import { type CitedPrecedentView, readCitedPrecedents } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
@@ -666,6 +667,7 @@ async function planRevisionView(
     keys: checkedKeys,
     retried,
     live,
+    kept,
   } = await stepsToCheck(client, workspaceId, goal, revision, plan);
   // GO19: only a Worker step has a Worker to check.
   const checked = plan.steps.filter(isWorkerPlanStep).filter((step) => checkedKeys.has(step.key));
@@ -695,6 +697,7 @@ async function planRevisionView(
     const last = await readStepAttemptTask(client, workspaceId, step.id, step.attemptCount);
     if (last?.runConfig) previousAttempts.set(key, last.runConfig);
   }
+  const bindings = await planBindingHints(client, workspaceId, checked, kept);
   return {
     revision,
     plan: planAsRead(plan),
@@ -705,6 +708,8 @@ async function planRevisionView(
       ...(checked.length > 0
         ? await planContractHints(client, workspaceId, { ...plan, steps: checked })
         : []),
+      // Legacy 1216: and what they take from an earlier step that has ended (`bindings.ts`).
+      ...bindings.hints,
       // GO19a: and what the approval steps among them would run into (`approval-hints.ts`).
       ...(await planApprovalHints(
         client,
@@ -742,7 +747,10 @@ async function planRevisionView(
           )
         : []),
     ],
-    checkedStepKeys: plan.steps.map((step) => step.key).filter((key) => checkedKeys.has(key)),
+    // Not one whose bindings this read left unjudged (`bindings.ts`): it would read as admitted.
+    checkedStepKeys: plan.steps
+      .map((step) => step.key)
+      .filter((key) => checkedKeys.has(key) && !bindings.notJudged.has(key)),
     source: await planSourceOf(client, workspaceId, revision),
   };
 }
@@ -753,7 +761,8 @@ async function planRevisionView(
  *  (`pending` or `ready`) and the ones `ready` to be tried again (`retried`: checked as a later
  *  attempt is, `precheck.ts`); none otherwise. A step running,
  *  waiting or ended has no next attempt to admit. `live`: the StepRuns of a paused run's steps
- *  checked, by key (none for a proposal — its confirmation creates them).
+ *  checked, by key (none for a proposal — its confirmation creates them). `kept`: every StepRun of
+ *  a paused run that stays in force under `revision`, ended ones included.
  *
  *  S11 GO15a: a revision still proposed on a paused run and based on its revision in force — the
  *  goal planner's proposal the requester decides on (`decide.ts`; a person's revision is in force
@@ -772,20 +781,22 @@ async function stepsToCheck(
   readonly keys: ReadonlySet<string>;
   readonly retried: ReadonlySet<string>;
   readonly live: ReadonlyMap<string, StepRunRow>;
+  readonly kept: readonly StepRunRow[];
 }> {
   const retried = new Set<string>();
   const live = new Map<string, StepRunRow>();
+  const kept: StepRunRow[] = [];
   const startable = plan.steps.filter((step) => step.kind !== 'operation').map((step) => step.key);
   if (goal.status === 'proposed') {
-    return { keys: new Set(revision.revision === 1 ? startable : []), retried, live };
+    return { keys: new Set(revision.revision === 1 ? startable : []), retried, live, kept };
   }
-  if (goal.status !== 'paused') return { keys: new Set(), retried, live };
+  if (goal.status !== 'paused') return { keys: new Set(), retried, live, kept };
   const proposal =
     revision.status === 'proposed' &&
     revision.revision !== goal.currentRevision &&
     revision.basedOnRevision === goal.currentRevision;
   if (revision.revision !== goal.currentRevision && !proposal) {
-    return { keys: new Set(), retried, live };
+    return { keys: new Set(), retried, live, kept };
   }
   const fresh = new Set(proposal ? plan.steps.map((step) => step.key) : []);
   const introducedPlans = new Map<number, unknown>();
@@ -806,6 +817,7 @@ async function stepsToCheck(
       }
       fresh.delete(step.stepKey);
     }
+    kept.push(step);
     if (step.attemptCount === 0 && (step.status === 'pending' || step.status === 'ready')) {
       live.set(step.stepKey, step);
     } else if (step.attemptCount > 0 && step.status === 'ready') {
@@ -817,6 +829,7 @@ async function stepsToCheck(
     keys: new Set(startable.filter((key) => live.has(key) || fresh.has(key))),
     retried,
     live,
+    kept,
   };
 }
 

@@ -18,6 +18,9 @@ describe('toWirePlanHint', () => {
       inputProblems: [{ path: 'input.host', message: 'required, missing' }],
       inputProblemCount: 30,
       waitSeconds: 600,
+      unavailableBindings: [
+        { reason: 'nothing_selected', to: '/host', from: 'look', path: 'hosts[0]' },
+      ],
       trial: {
         specDigest: 'sha256:spec',
         drafts: [

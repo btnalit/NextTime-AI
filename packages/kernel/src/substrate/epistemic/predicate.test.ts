@@ -9,6 +9,8 @@ import {
   documentPathProblems,
   evaluatePredicate,
   lintPredicate,
+  pathVisits,
+  pathWeighsValues,
   predicateRefusalProbes,
   selectPath,
 } from './predicate.js';
@@ -511,6 +513,126 @@ describe('binding paths (S11 GO5d-1)', () => {
     ]);
     expect(bindingPathProblems('a[')[0]).toMatch(/^path "a\[" is not a JMESPath expression/);
     expect(bindingPathProblems('$.hosts[0]')[0]).toMatch(/is not a JMESPath expression/);
+  });
+
+  it('a path that repeats a part again and again is refused, and not evaluated', () => {
+    for (const path of [
+      `@${' | [@, @]'.repeat(40)}`,
+      `name${" | join('', [@, @])".repeat(20)}`,
+      `items[*]${'.[@, @]'.repeat(20)}`,
+    ]) {
+      expect(bindingPathProblems(path), path).toEqual([
+        `path "${path}" does or repeats too much on what it reads — take fewer fields, and join with a written separator`,
+      ]);
+      expect(selectPath({ name: 'web', items: [1] }, path), path).toEqual({
+        found: false,
+        error: expect.stringContaining('does or repeats too much on what it reads'),
+      });
+    }
+    const wide = `items[*].{${Array.from({ length: 30 }, (_, i) => `f${i}: f${i}`).join(', ')}}`;
+    expect(bindingPathProblems(wide)).toEqual([]);
+  });
+
+  it('refuses what grows without a place the lint sees: a constant, a nested text, one text by another', () => {
+    for (const path of [
+      `status == name${' | [@, @]'.repeat(12)}`,
+      `name${' | to_string([@])'.repeat(12)}`,
+      `${'to_string(['.repeat(12)}name${'])'.repeat(12)}`,
+      `items[*].['${'x'.repeat(300)}']${' | [@, @]'.repeat(4)}`,
+      'join(name, items)',
+      `[${Array(5).fill('contains(name, note)').join(', ')}]`,
+    ]) {
+      const [refused] = bindingPathProblems(path);
+      expect(refused, path).toContain('does or repeats too much on what it reads');
+      // A predicate's path is held to the same rule.
+      expect(lintPredicate({ path, op: 'eq', value: 'x' }), path).toEqual([refused]);
+    }
+    for (const path of [
+      "users[?state=='up' && role=='admin'].{name: name, role: role, tags: join(', ', tags)} | [0]",
+      'items[*].{id: id, hosts: hosts[*].{name: name, address: address, zone: zone}}',
+      'to_string({hosts: hosts, count: length(hosts)})',
+      'contains(names, name)',
+    ]) {
+      expect(bindingPathProblems(path), path).toEqual([]);
+    }
+  });
+
+  it('refuses what does too much on every value and repeats nothing', () => {
+    for (const path of [
+      `items[*].${'['.repeat(200)}@${']'.repeat(200)}`,
+      `items[*].${'{a: '.repeat(130)}@${'}'.repeat(130)}`,
+      `items[?${'!'.repeat(300)}@]`,
+      `[a, b, c, d] | [*].${'['.repeat(40)}@${']'.repeat(40)}`,
+      `map(&${'['.repeat(40)}@${']'.repeat(40)}, [a, b, c, d][])`,
+      `sort_by(items, &length(${'['.repeat(10)}@${']'.repeat(10)}))`,
+    ]) {
+      const [refused] = bindingPathProblems(path);
+      expect(refused, path).toContain('does or repeats too much on what it reads');
+      expect(lintPredicate({ path, op: 'eq', value: 'x' }), path).toEqual([refused]);
+      expect(selectPath({ items: [1] }, path).found, path).toBe(false);
+    }
+  });
+
+  it('pathVisits: what follows a stage goes over all that stage makes', () => {
+    for (const [path, visits] of [
+      ['a', 1],
+      ['a.b', 2],
+      ['a[*].[[@]]', 5],
+      ['{x: a, y: b}', 3],
+      ['a[?b == c].d', 7],
+      ['[a, b] | [@, @]', 9],
+      // A function goes over all of its argument, an expression over each element of it.
+      ['sort([a, b])', 5],
+      ['map(&[[@]], [a, b])', 11],
+      ['sort_by(a, &b)', 18],
+      // What an expression makes, it makes for each element of the other argument.
+      ['map(&[@, @], [a, b, c]) | [@]', 34],
+    ] as const) {
+      expect(pathVisits(path), path).toBe(visits);
+    }
+  });
+
+  it('refuses an expression handed on as a value, or taken from the data: it could be applied to itself', () => {
+    for (const path of [
+      '[&([1] && map([0], [[[0], [1][1:]], [[0], [1][1:]]])), hosts] | map([0], [@])',
+      'map(not_null(&name), items)',
+      'sort_by(items, key)',
+      '[to_string(&name), name]',
+      // Within an expression that is itself in its place.
+      'map(&map(key, @), items)',
+      'map(&join(name, @), items)',
+    ]) {
+      const [refused] = bindingPathProblems(path);
+      expect(refused, path).toContain('does or repeats too much on what it reads');
+      expect(lintPredicate({ path, op: 'eq', value: 'x' }), path).toEqual([refused]);
+      expect(pathVisits(path), path).toBe(0);
+    }
+    for (const path of ['map(&name, items)', 'max_by(items, &size).name', 'min_by(items, &size)']) {
+      expect(bindingPathProblems(path), path).toEqual([]);
+    }
+  });
+
+  it('refuses one text looked for at the start of a longer one', () => {
+    const path = `starts_with(join('', [${Array(5).fill('a').join(', ')}]), b)`;
+    expect(bindingPathProblems(path)[0]).toContain('does or repeats too much on what it reads');
+    for (const plain of ["starts_with(name, 'web')", 'starts_with(name, prefix)']) {
+      expect(bindingPathProblems(plain), plain).toEqual([]);
+    }
+  });
+
+  it('weighs a nested expression once: the check does not double at each level', () => {
+    let path = '@';
+    for (let level = 0; level < 60; level += 1) path = `map(&${path}, @)`;
+    expect(bindingPathProblems(path)).toEqual([]);
+  });
+
+  it('pathWeighsValues: a filter, a comparison or a function weighs; a plain selection does not', () => {
+    for (const path of ['a.b[0]', 'a[*].b', '*.host', '[a, b] | [0]', '{x: a}', 'a[]', '@']) {
+      expect(pathWeighsValues(path), path).toBe(false);
+    }
+    for (const path of ['a[?b]', "a == 'x'", '!a', 'a && b', 'a || b', 'length(a)', '{x: a > b}']) {
+      expect(pathWeighsValues(path), path).toBe(true);
+    }
   });
 
   it('bindingSchemaProblems follows a plain path only as far as the schema says', () => {

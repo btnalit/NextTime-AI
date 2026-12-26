@@ -809,6 +809,112 @@ test.describe('GO19: a goal with steps this version does not run (stand-in reads
   }
 });
 
+// Legacy 1216: the step a run paused at takes a value of an earlier step's output that holds a
+// suspected credential.
+const LONG_PATH = 'config.certificate_rotation.previous_fingerprint_sha256';
+const PLAN_BOUND = {
+  steps: [
+    PLAN_V1.steps[0],
+    {
+      ...PLAN_V1.steps[1],
+      bindings: [
+        { to: 'hosts', from: 'fetch', path: 'hosts' },
+        { to: 'notes', from: 'fetch', path: 'config.notes' },
+        { to: 'previous', from: 'fetch', path: LONG_PATH },
+      ],
+    },
+  ],
+};
+
+test.describe('Legacy 1216: a goal paused at a step whose input holds a suspected credential (stand-in reads)', () => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY to run this suite');
+
+  for (const width of [1440, 390] as const) {
+    test(`which step, which value, why and what to do read at ${width}`, async ({
+      page,
+    }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await answerGoalReads(page);
+      await page.route('**/api/cap/get_goal', (route) =>
+        route.fulfill(
+          answer('get_goal', {
+            ...DETAIL,
+            pauseReason: 'needs_decision',
+            planRevision: {
+              ...revision(2),
+              plan: PLAN_BOUND,
+              checkedStepKeys: ['apply'],
+              hints: [
+                {
+                  code: 'step_binding_unavailable',
+                  message: 'step apply: bindings[1] …',
+                  stepKey: 'apply',
+                  unavailableBindings: [
+                    {
+                      reason: 'credential_redacted',
+                      to: 'notes',
+                      from: 'fetch',
+                      path: 'config.notes',
+                    },
+                    {
+                      reason: 'credential_redacted',
+                      to: 'previous',
+                      from: 'fetch',
+                      path: LONG_PATH,
+                    },
+                  ],
+                },
+              ],
+            },
+            steps: [
+              DETAIL.steps[0],
+              {
+                ...DETAIL.steps[0],
+                attempts: [],
+                actions: [],
+                attemptCount: 0,
+                output: null,
+                id: 'sr-bound',
+                stepKey: 'apply',
+                status: 'ready',
+                endedAt: null,
+              },
+            ],
+          }),
+        ),
+      );
+      await page.route('**/api/cap/list_goal_unresolved_actions', (route) =>
+        route.fulfill(answer('list_goal_unresolved_actions', { items: [] })),
+      );
+      await loginAsOwner(page);
+      await page.goto(`/#/work/goals/${GOAL}`);
+
+      await expect(page.getByTestId('goal-state-note')).toContainText(
+        '步骤「apply」没有开始。它要取步骤「fetch」交回的结果，里面有疑似密钥的内容',
+        { timeout: 15_000 },
+      );
+      await expect(page.getByTestId('goal-step-hint')).toContainText(
+        '取不到步骤「fetch」输出的「config.notes」',
+      );
+      await expect(page.getByTestId('goal-step').nth(1)).toContainText('输入里有疑似密钥');
+      // UX on #1962: the note stands apart from the first step, and a long path wraps.
+      const [note, first] = await Promise.all([
+        page.getByTestId('goal-step-hint').boundingBox(),
+        page.getByTestId('goal-step').first().boundingBox(),
+      ]);
+      expect((first?.y ?? 0) - ((note?.y ?? 0) + (note?.height ?? 0))).toBeGreaterThanOrEqual(8);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow).toBe(0);
+      await page.screenshot({
+        path: testInfo.outputPath(`goal-binding-unavailable-${width}.png`),
+        fullPage: true,
+      });
+    });
+  }
+});
+
 test.describe('S11 GO6: operations on a goal (stand-in reads and operations)', () => {
   test.skip(!OWNER_API_KEY, 'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY to run this suite');
 
