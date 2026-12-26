@@ -202,14 +202,17 @@ test.describe('Journey ②: 接入一个新系统', () => {
     await ruleDrawer.getByRole('button', { name: '保存' }).click();
     // Loosening a rule for everyone is confirmed first, by typing the action's name.
     const loosen = page.getByRole('alertdialog', { name: '放宽规则' });
-    await loosen.getByTestId('confirm-typed-name').fill(EXECUTE_OP);
-    await loosen.getByTestId('confirm-acknowledge').click();
-    await loosen.getByTestId('confirm-button').click();
+    await loosen.getByRole('textbox').fill(EXECUTE_OP);
+    await loosen.getByRole('checkbox').check();
+    await loosen.getByRole('button', { name: '保存' }).click();
     await expect(ruleDrawer).toBeHidden({ timeout: 15_000 });
     const ruleHandling = page.getByTestId('policies-table').getByTestId('policy-auto-approve');
     await expect(ruleHandling).toHaveText('总是允许 · 仅 v1');
     await page.getByTestId('always-allow').getByRole('button', { name: '收回…' }).click();
-    await page.getByTestId('confirm-button').click();
+    await page
+      .getByTestId('always-allow-confirm')
+      .getByRole('button', { name: '收回', exact: true })
+      .click();
     await expect(page.getByTestId('always-allow-empty')).toBeVisible({ timeout: 15_000 });
     await page.reload();
     await expect(ruleHandling).toHaveText('逐次审批', { timeout: 15_000 });

@@ -4623,7 +4623,7 @@ html:has(.md-layout--wide .approval-footer) {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 11rem;
+  min-width: 9.5rem;
 }
 
 /* A short name stays on one line; a long one wraps after it. */
