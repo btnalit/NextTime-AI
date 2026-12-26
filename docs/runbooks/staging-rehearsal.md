@@ -102,11 +102,11 @@ sh scripts/staging-rehearsal.sh --disposable-host --from v0.42.0 --to HEAD --wor
    花费约三倍，job 超时相应从 180 放宽到 330 分钟。
    `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程、一条定时监控的整条链和一次评审校准，
    `host-accept-real-model.md` §10）、`both`（两组都跑）、`thin-prompts` / `thin-prompts-skill`（技能筛查的两组，只在比较技能时手动跑，
-   `host-accept-real-model.md` §11）、`documents`（只问对话里的三份 PDF，`host-accept-real-model.md` §12）。除 `regression` 和 `documents` 外，job 超时都放宽到 330 分钟；`extended` 只加在回归上，
+   `host-accept-real-model.md` §11）、`documents`（只问对话里的三份 PDF，`host-accept-real-model.md` §12）。除 `regression` 外，job 超时都放宽到 330 分钟；`extended` 只加在回归上，
    和不含回归的几个一起选会被 `plan` 拒绝；`to` 早于对应场景的版本，也由 `plan` 拒绝。
    job 超时按最坏情况估，不按通常情况（遗留 587）：`runs=10` 时，#899 加的三个场景每次都等到各自的时限，
    最坏约 180 分钟（goal 10 × 300 s、eval_trial 10 × 600 s、eval_draft 1800 s），`choose_goal` / `choose_goal_again`
-   最坏再加约 100 分钟（20 × 300 s，另有收尾），再加上原有场景和升级，
+   最坏再加约 100 分钟（20 × 300 s，另有收尾），三个文档问题最坏再加约 120 分钟（30 × 240 s），再加上原有场景和升级，
    会超过不带 `extended` 时的 180 分钟。通常远用不了这么久：2026-11-01 `runs=10` 那次，整个 rehearsal job
    约 57 分钟，其中真实模型阶段约 18 分钟。job 因超时被取消时，先看是哪个场景一直在等，再决定是减 `runs`
    还是勾 `extended` 换 330 分钟的上限。

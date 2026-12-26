@@ -233,8 +233,8 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     # --extended adds six scenarios × runs on top of the core ones; the journeys are four whole goals
-    # × runs.
-    timeout-minutes: ${{ (inputs.extended || inputs.real_scope == 'journeys' || inputs.real_scope == 'both' || startsWith(inputs.real_scope || '', 'thin-prompts')) && 330 || 180 }}
+    # × runs; the document questions wait 240 s each, three × runs.
+    timeout-minutes: ${{ (inputs.extended || inputs.real_scope == 'journeys' || inputs.real_scope == 'both' || inputs.real_scope == 'documents' || startsWith(inputs.real_scope || '', 'thin-prompts')) && 330 || 180 }}
     environment: ${{ inputs.real_model && 'staging-real-model' || '' }}
     steps:
       - name: Checkout (full history and tags)
