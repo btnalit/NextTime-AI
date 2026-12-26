@@ -71,6 +71,54 @@ const reads = (http: { calls: { name: string }[] }) =>
   http.calls.filter((call) => call.name === 'get_goal').length;
 
 describe('goal operations on the goal page (S11 GO6)', () => {
+  it('GO19a-2: the confirm says what each checkpoint asks, who decides it and how long it waits', async () => {
+    const base = goalDetail();
+    const http = scriptedHttp(
+      handlers(
+        goalDetail({
+          status: 'proposed',
+          currentRevision: null,
+          confirmedAt: null,
+          planRevision: {
+            ...base.planRevision,
+            plan: {
+              steps: [
+                ...base.planRevision.plan.steps,
+                {
+                  key: 'look',
+                  kind: 'approval',
+                  prompt: '对吗？',
+                  approver: { kind: 'requester' },
+                },
+                {
+                  key: 'go',
+                  kind: 'approval',
+                  prompt: '三台都换吗？\n包括 web-3。',
+                  approver: { kind: 'gate', gatekeeperId: GATE_ID },
+                  timeoutSeconds: 3600,
+                },
+              ],
+            },
+          },
+        }),
+        workspace('p-alice', 'member'),
+      ),
+    );
+    renderPage(http);
+    fireEvent.click(await screen.findByTestId('goal-op-confirm'));
+    const confirm = await screen.findByTestId('goal-op-confirm-confirm');
+    const lines = [...within(confirm).getByTestId('confirm-impact').querySelectorAll('li')].map(
+      (line) => line.textContent,
+    );
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        '检查点 look 会问「对吗？」，由你决定，最多等 24 小时',
+        '检查点 go 会问「三台都换吗？ 包括 web-3。」，由你以外、能审批门「cert-gate」动作的人决定，最多等 1 小时',
+        '检查点没有人同意，后面的步骤就不开始，目标暂停；它不批准任何动作',
+      ]),
+    );
+  });
+
   it('the requester confirms a proposal on the revision they read, and the page reads it again', async () => {
     const field = 'report';
     const http = scriptedHttp(
@@ -552,6 +600,66 @@ describe('goal operations on the goal page (S11 GO6)', () => {
         retrySteps: ['apply'],
       }),
     );
+  });
+
+  it('where only checkpoints did not pass they are asked again unless unticked; beside a failed step none is ticked', async () => {
+    const refused = stepRun({
+      id: 'sr-go',
+      stepKey: 'go',
+      kind: 'approval',
+      status: 'failed',
+      failureCategory: 'not_approved',
+      attempts: [],
+    });
+    const pausedWith = (steps: GoalDetailWire['steps']) =>
+      scriptedHttp(
+        handlers(
+          goalDetail({ status: 'paused', pauseReason: 'needs_decision', steps }),
+          workspace('p-alice', 'member'),
+          {
+            resume_goal: () => ({
+              goalRunId: 'goal-1',
+              status: 'running',
+              changed: true,
+              retriedStepRunIds: ['sr-go'],
+            }),
+          },
+        ),
+      );
+    const ticks = (dialog: HTMLElement) =>
+      within(dialog)
+        .getAllByRole('checkbox')
+        .map((box) => (box as HTMLInputElement).checked);
+    const open = async () => {
+      fireEvent.click(await screen.findByTestId('goal-op-resume'));
+      return screen.findByTestId('goal-op-resume-confirm');
+    };
+
+    const http = pausedWith([stepRun({ status: 'succeeded' }), refused]);
+    const page = renderPage(http);
+    const first = await open();
+    expect(ticks(first)).toEqual([true]);
+    fireEvent.click(within(first).getByRole('checkbox'));
+    expect(ticks(first)).toEqual([false]);
+    await discard('goal-op-resume-confirm');
+    const again = await open();
+    expect(ticks(again)).toEqual([true]);
+    fireEvent.click(within(again).getByTestId('confirm-button'));
+    await waitFor(() =>
+      expect(http.calls.find((call) => call.name === 'resume_goal')?.params).toEqual({
+        goalRunId: 'goal-1',
+        retrySteps: ['go'],
+      }),
+    );
+    page.unmount();
+
+    renderPage(
+      pausedWith([
+        stepRun({ status: 'failed', failureCategory: 'transient', attempts: [] }),
+        refused,
+      ]),
+    );
+    expect(ticks(await open())).toEqual([false, false]);
   });
 
   it('S11 GO14 (UX P3-2, P3-3 on #884): the confirm card names a step reading another’s files; resuming a handoff pause says it may pause there again', async () => {

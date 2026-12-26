@@ -1,4 +1,4 @@
-import type { GoalPlan, PlanStep, WorkerPlanStep } from '@nexttime/shared';
+import type { ApprovalPlanStep, GoalPlan, PlanStep, WorkerPlanStep } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import type { Translate } from './i18n.js';
 import {
@@ -187,16 +187,43 @@ describe('stepFieldChanges as sentences (S11 GO15a)', () => {
   });
 
   it('GO19: a step without a Worker reads as what it is, and what it was', () => {
-    const go: PlanStep = {
+    const go: ApprovalPlanStep = {
       key: 'apply',
       kind: 'approval',
       prompt: '继续吗？',
       approver: { kind: 'requester' },
     };
-    expect(texts(stepFieldChanges(go, { ...go, prompt: '真的继续吗？' }))).toEqual([
-      '检查点的内容改了',
+    // GO19a-2: a checkpoint says what changed in it, as a Worker's step does.
+    const byGate: ApprovalPlanStep = {
+      ...go,
+      prompt: '真的继续吗？',
+      approver: { kind: 'gate', gatekeeperId: GATE },
+      timeoutSeconds: 4 * 3600,
+      dependsOn: ['fetch'],
+    };
+    expect(texts(stepFieldChanges(go, byGate))).toEqual([
+      '改问「真的继续吗？」（原来问「继续吗？」）',
+      expect.stringMatching(/^改由请求人以外、能审批门「.+」动作的人决定（原来是请求人）$/),
+      '最多等 24 小时 → 4 小时',
+      `前置步骤加上 ${'fetch'}`,
     ]);
+    // A long question changed past what a line shows: both start before the change.
+    const long = `${'核对'.repeat(60)}，先问。`;
+    expect(
+      texts(
+        stepFieldChanges(
+          { ...go, prompt: long },
+          { ...go, prompt: long.replace('先问', '不用问了') },
+        ),
+      ),
+    ).toEqual([
+      expect.stringMatching(/^改问「…[核对]+，不用问了。」（原来问「…[核对]+，先问。」）$/),
+    ]);
+    expect(
+      texts(stepFieldChanges({ ...go, prompt: '好吗？\n看' }, { ...go, prompt: '好吗？ 看' })),
+    ).toEqual(['问题只改了换行']);
     expect(stepFieldChanges(go, { ...go })).toEqual([]);
+    expect(stepFieldChanges(go, { ...go, timeoutSeconds: 24 * 3600 })).toEqual([]);
     const act: PlanStep = {
       key: 'apply',
       kind: 'operation',

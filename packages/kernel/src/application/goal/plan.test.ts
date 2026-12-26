@@ -225,14 +225,9 @@ describe('a plan with steps that are not a Worker’s (GO19)', () => {
     ]);
   });
 
-  it('a revision keeps an approval step its goal has, or takes it out; it adds or changes none (GO19a)', () => {
-    const had = {
-      steps: [
-        step('a'),
-        { ...go, prompt: 'Family \u{1F468}\u200D\u{1F469}?' },
-        step('b', { dependsOn: ['go'] }),
-      ],
-    };
+  it('a revision keeps an approval step as it is stored, changes it, adds one or takes it out (GO19a)', () => {
+    const family = 'Family \u{1F468}\u200D\u{1F469}?';
+    const had = { steps: [step('a'), { ...go, prompt: family }, step('b', { dependsOn: ['go'] })] };
     const goal = planShape(had);
     const read = planAsRead(goal);
     const [a, shown, b] = read.steps as [PlanStep, PlanStep, PlanStep];
@@ -240,28 +235,29 @@ describe('a plan with steps that are not a Worker’s (GO19)', () => {
     expect(revise(a, shown, b)).toEqual(goal.steps);
     expect(revise(a, step('b'))).toEqual([step('a'), step('b')]);
 
-    const refusal = (...steps: unknown[]) => {
-      try {
-        revise(...steps);
-      } catch (err) {
-        return (err as GoalPlanValidationError).problems;
-      }
-      throw new Error('expected the revision to be refused');
-    };
-    const not = (key: string) => [
-      `step "${key}": this version does not take a new or changed approval step`,
-    ];
-    expect(refusal(a, shown, b, { ...go, key: 'more', prompt: 'Sure?' })).toEqual(not('more'));
-    expect(refusal(a, { ...shown, key: 'renamed' }, step('b'))).toEqual(not('renamed'));
-    expect(refusal({ ...go, key: 'a', dependsOn: [] }, shown, b)).toEqual(not('a'));
+    // One changed anywhere is as it was sent: nothing of what is stored comes back with it.
+    const more = { ...go, key: 'more', prompt: 'Sure?' };
+    expect(revise(a, shown, b, more).at(-1)).toEqual(more);
     for (const change of [
       { prompt: 'Say yes.' },
       { approver: { kind: 'gate', gatekeeperId, requesterMayDecide: true } },
       { timeoutSeconds: 3600 },
       { dependsOn: [] },
     ]) {
-      expect(refusal(a, { ...shown, ...change }, b), JSON.stringify(change)).toEqual(not('go'));
+      const sent = { ...shown, ...change };
+      expect(revise(a, sent, b)[1], JSON.stringify(change)).toEqual(sent);
     }
+  });
+
+  it('a revision writes no credential into a question, nor the mark of one it read (GO19a)', () => {
+    const goal = planShape({ steps: [step('a'), go] });
+    const [a, shown] = planAsRead(goal).steps as [PlanStep, PlanStep];
+    // As read, it stays what is stored; changed beside it, the mark is refused where it stands.
+    expect(reviewRevisedPlan(planShape({ steps: [a, shown] }), goal).steps[1]).toEqual(go);
+    const revise = (change: object) => () =>
+      reviewRevisedPlan(planShape({ steps: [a, { ...shown, ...change }] }), goal);
+    expect(revise({ timeoutSeconds: 3600 })).toThrow(/redacted/);
+    expect(revise({ prompt: `Use Bearer ${FAKE}?` })).toThrow(/credential/);
   });
 
   it('still finds another kind’s own problems first: the shape it is stored in is known', () => {

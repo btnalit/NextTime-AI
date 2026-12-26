@@ -714,7 +714,8 @@ test.describe('A3: a goal’s page opens with its deliverable (stand-in reads)',
   }
 });
 
-// GO19: a plan a later version stored — a checkpoint and an operation step beside a Worker's.
+// GO19: a plan a later version stored — a checkpoint this version runs, and an operation step it
+// does not.
 const PLAN_KINDS = {
   steps: [
     PLAN_V1.steps[0],
@@ -743,7 +744,7 @@ const PLAN_KINDS = {
   ],
 };
 
-test.describe('GO19: a goal with steps this version does not run (stand-in reads)', () => {
+test.describe('GO19: a goal with a kind of step this version does not run (stand-in reads)', () => {
   test.skip(!OWNER_API_KEY, 'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY to run this suite');
 
   for (const width of [1440, 390] as const) {
@@ -767,8 +768,7 @@ test.describe('GO19: a goal with steps this version does not run (stand-in reads
                 id: 'sr-go',
                 stepKey: 'go',
                 kind: 'approval',
-                status: 'ready',
-                endedAt: null,
+                status: 'succeeded',
               },
               {
                 ...DETAIL.steps[0],
@@ -776,7 +776,7 @@ test.describe('GO19: a goal with steps this version does not run (stand-in reads
                 id: 'sr-act',
                 stepKey: 'apply',
                 kind: 'operation',
-                status: 'pending',
+                status: 'ready',
                 endedAt: null,
               },
             ],
@@ -793,7 +793,7 @@ test.describe('GO19: a goal with steps this version does not run (stand-in reads
       await expect(steps).toHaveCount(3, { timeout: 15_000 });
       await expect(page.getByTestId('goal-step-kind')).toHaveText(['检查点', '操作步']);
       await expect(page.getByTestId('goal-state-note')).toContainText(
-        '步骤「go」是检查点，这个版本的平台不执行这种步骤',
+        '步骤「apply」是操作步，这个版本的平台不执行这种步骤',
       );
       await expect(steps.nth(1)).toContainText('确认现在可以换吗？');
       await expect(steps.nth(1)).toContainText('最多等 24 小时');

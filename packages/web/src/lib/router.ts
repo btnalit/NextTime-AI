@@ -91,7 +91,7 @@ export function isPackTab(tab: CatalogTab): tab is PackTab {
  *  connection requests. */
 export const SYSTEMS_TAB_VALUES = ['connected', 'available', 'requests'] as const;
 export type SystemsTab = (typeof SYSTEMS_TAB_VALUES)[number];
-export const APPROVALS_TAB_VALUES = ['actions', 'proposals', 'requests'] as const;
+export const APPROVALS_TAB_VALUES = ['actions', 'checkpoints', 'proposals', 'requests'] as const;
 export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
 
 /** 评测 Evaluation's tabs: 用例集 (S10 E3-1a; a suite's cases and 试跑 are in its detail) and
@@ -383,6 +383,10 @@ export const hrefs = {
       : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
   goals: () => '#/work/goals',
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
+  /** GO19a-2: a checkpoint by its id alone (a notification names nothing else) — opens its goal, or
+   *  审批中心 for one who may decide it but not read the goal. */
+  checkpoint: (stepApprovalId: string) =>
+    `#/work/goals?checkpoint=${encodeURIComponent(stepApprovalId)}`,
   tasks: () => '#/work/tasks',
   notifications: () => '#/work/notifications',
   task: (taskId: string) => `#/work/tasks/${encodeURIComponent(taskId)}`,
@@ -505,6 +509,14 @@ export function readNewProviderPreset(hash: string): boolean {
   const query = hash.indexOf('?');
   if (query === -1) return false;
   return new URLSearchParams(hash.slice(query + 1)).get('new') === 'provider';
+}
+
+/** The checkpoint `hrefs.checkpoint` names, if the address is one. */
+export function readCheckpoint(hash: string): string | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const id = new URLSearchParams(hash.slice(query + 1)).get('checkpoint');
+  return id !== null && id !== '' ? id : null;
 }
 
 /** The 审批中心 tab `hrefs.approvalsTab` names (the actions queue by default), and the admin

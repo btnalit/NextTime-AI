@@ -1,8 +1,8 @@
 import {
   type ApprovalPlanStep,
-  DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS,
   type GoalPlan,
   type PlanHint,
+  longestApprovalWait,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { listStepApprovalDeciders } from './step-approvals.js';
@@ -54,7 +54,7 @@ export async function planApprovalHints(
       ...(step.approver.kind === 'gate' ? { gatekeeperIds: [step.approver.gatekeeperId] } : {}),
     });
   }
-  const waitSeconds = longestWait(plan, asking);
+  const waitSeconds = longestApprovalWait(plan.steps, toAsk);
   if (waitSeconds > goal.maxWallClockSeconds) {
     hints.push({
       code: 'approval_outlasts_budget',
@@ -63,24 +63,4 @@ export async function planApprovalHints(
     });
   }
   return hints;
-}
-
-/** The most time `asking` can take when each waits as long as it may: those one after another on
- *  one line of dependencies are added up, those side by side are not. */
-function longestWait(plan: GoalPlan, asking: readonly ApprovalPlanStep[]): number {
-  const own = new Map(
-    asking.map((step) => [step.key, step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS]),
-  );
-  const steps = new Map(plan.steps.map((step) => [step.key, step]));
-  const known = new Map<string, number>();
-  // A validated plan has no cycle (`parsePlan`).
-  const until = (key: string): number => {
-    const found = known.get(key);
-    if (found !== undefined) return found;
-    const before = (steps.get(key)?.dependsOn ?? []).map(until);
-    const seconds = Math.max(0, ...before) + (own.get(key) ?? 0);
-    known.set(key, seconds);
-    return seconds;
-  };
-  return Math.max(0, ...plan.steps.map((step) => until(step.key)));
 }

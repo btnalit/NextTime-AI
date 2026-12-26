@@ -226,6 +226,13 @@ describe('notificationHref', () => {
     expect(notificationHref(sample('task_failed'), opensAll)).toBe('#/work/tasks/task-1');
     expect(notificationHref(sample('goal_failed'), opensAll)).toBe('#/work/goals/goal-2');
     expect(notificationHref(sample('budget_warning'), opensAll)).toBe('#/govern/models');
+    // GO19a-2: a checkpoint is named by its id alone; the address finds the page (`CheckpointLanding`).
+    expect(notificationHref(sample('step_approval_pending'), opensAll)).toBe(
+      '#/work/goals?checkpoint=cp-1',
+    );
+    expect(notificationHref(sample('step_approval_decided'), opensAll)).toBe(
+      '#/work/goals?checkpoint=cp-2',
+    );
   });
 
   it('a page the reader may not open is no link; one not known yet still is', () => {

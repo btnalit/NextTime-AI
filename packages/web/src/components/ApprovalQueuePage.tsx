@@ -42,6 +42,7 @@ import {
   usePrincipalDirectory,
 } from './approvals/useDirectoryNames.js';
 import { AdminProposalsTab } from './catalog/AdminProposalsTab.js';
+import { CheckpointsTab } from './checkpoints/CheckpointsTab.js';
 import { Button } from './kit/button.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
@@ -77,6 +78,12 @@ const SECTION_KIND: Readonly<
     zh: 'Worker 提出的执行类动作（批准后由门执行）',
     en: 'execute-class actions Workers propose (approving lets the Gatekeeper run them)',
   },
+  checkpoints: {
+    shortZh: '检查点',
+    shortEn: 'checkpoints',
+    zh: '目标计划里的检查点（你同意了，计划才往下走）',
+    en: 'checkpoints of goals (the plan goes on once you agree)',
+  },
   proposals: {
     shortZh: '管理员提案',
     shortEn: 'admin proposals',
@@ -106,7 +113,7 @@ export interface ApprovalQueuePageProps {
   readonly selectedId?: string;
   readonly onSelect: (actionRequestId: string | null, options?: NavigateOptions) => void;
   /** Console redesign batch 3 (D3): which of 审批中心's tabs is open — 动作 by default — and the
-   *  admin proposal open under 管理员提案 (`hrefs.approvalsTab`). */
+   *  admin proposal or checkpoint open in it (`hrefs.approvalsTab`). */
   readonly section?: ApprovalsTab;
   readonly sectionItemId?: string | null;
   readonly onSection?: (tab: ApprovalsTab, itemId?: string, options?: NavigateOptions) => void;
@@ -197,9 +204,11 @@ export function ApprovalQueuePage({
   const { pending, rows, pendingCount, forbidden, selectedRow, detailError } = queue;
 
   // D3: the tabs this reader's role reads, each with what waits in it.
+  const showsCheckpoints = can('list_step_approvals') === true;
   const showsProposals = can('list_admin_proposal_segments') === true;
   const showsRequests = can('list_connection_requests') === true;
   const requestCount = decisions.items.filter((item) => item.kind === 'connectionRequest').length;
+  const checkpointCount = decisions.items.filter((item) => item.kind === 'checkpoint').length;
   const sections: { value: ApprovalsTab; label: string; count?: number; testId: string }[] = [
     {
       value: 'actions',
@@ -207,6 +216,16 @@ export function ApprovalQueuePage({
       count: pendingCount > 0 ? pendingCount : undefined,
       testId: 'approvals-section-actions',
     },
+    ...(showsCheckpoints
+      ? [
+          {
+            value: 'checkpoints' as const,
+            label: t('检查点', 'Checkpoints'),
+            count: checkpointCount > 0 ? checkpointCount : undefined,
+            testId: 'approvals-section-checkpoints',
+          },
+        ]
+      : []),
     ...(showsProposals
       ? [
           {
@@ -297,9 +316,9 @@ export function ApprovalQueuePage({
       />
 
       {/* Console redesign batch 3 (refactor plan §4.2, D3): 审批中心 — everything waiting for the
-          reader's decision, side by side: the actions queue, the admin proposals for this
-          workspace's owner (S11 AA4e — they used to be a note pointing at 能力目录), and the
-          connection requests. Each tab shows only to a role that reads it; one tab, no strip. */}
+          reader's decision, side by side: the actions queue, the checkpoints of goals (GO19a-2),
+          the admin proposals for this workspace's owner (S11 AA4e — they used to be a note pointing
+          at 能力目录), and the connection requests. Each tab shows only to a role that reads it; one tab, no strip. */}
       {sections.length > 1 ? (
         <Tabs<ApprovalsTab>
           variant="page"
@@ -316,6 +335,16 @@ export function ApprovalQueuePage({
           itemId={sectionItemId ?? undefined}
           onSelectItem={(itemId, options) => onSection?.('proposals', itemId ?? undefined, options)}
           platformAdmin={platformAdmin}
+        />
+      ) : shownSection === 'checkpoints' ? (
+        <CheckpointsTab
+          http={http}
+          pushes={pushes}
+          readerId={principalId}
+          itemId={sectionItemId ?? undefined}
+          onSelectItem={(itemId, options) =>
+            onSection?.('checkpoints', itemId ?? undefined, options)
+          }
         />
       ) : shownSection === 'requests' ? (
         <ConnectionRequestsTab http={http} />

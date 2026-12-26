@@ -23,8 +23,10 @@ import {
   type StepDraft,
   budgetOf,
   canAddReview,
+  checkpointWait,
   draftFromDetail,
   draftProblems,
+  emptyCheckpoint,
   emptyStep,
   endedKeptSteps,
   fieldOfProblem,
@@ -45,11 +47,15 @@ import {
   stepEnded,
   supersededLiveSteps,
   taskLive,
+  wallClockWithWait,
+  withdrawnCheckpoints,
   workerChanged,
+  workerOriginal,
 } from '../../lib/goal-plan-draft.js';
 import { plannerWorkDropped } from '../../lib/goal-planner.js';
 import {
   confirmCheckOrigin,
+  durationText,
   goalBudgetRows,
   goalPlanSource,
   isStepAuthorityHint,
@@ -64,6 +70,7 @@ import type { SkillRow } from '../../lib/governance.js';
 import { HttpError } from '../../lib/http-client.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { planStepDiff, stepChangeLine } from '../../lib/plan-step-diff.js';
+import { planCheckpointSentence } from '../../lib/step-approvals.js';
 import {
   type WorkerDefinitionSummary,
   definitionVersions,
@@ -82,6 +89,7 @@ import { Select } from '../kit/select.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { Textarea } from '../kit/textarea.js';
 import { ActionChip } from './ActionChip.js';
+import { CheckpointFields } from './CheckpointFields.js';
 import { DeliverableField } from './DeliverableField.js';
 import {
   type GoalOperationOutcome,
@@ -90,6 +98,7 @@ import {
 } from './GoalOperationsBar.js';
 import { OutputContractFields } from './OutputContract.js';
 import { ReviewCheckEditor } from './ReviewCheckEditor.js';
+import { StepKindChip } from './StepKindFields.js';
 import { type SkillDirectory, StepSpecEditor } from './StepSpecEditor.js';
 
 export interface GoalPlanEditorProps {
@@ -114,9 +123,9 @@ export interface GoalPlanEditorProps {
  * removed. Checks the platform makes stay as they are (a person adds or changes those through the
  * entry agent); the requester's own confirmation is written here, and so is an independent review
  * (S11 GO18b, `ReviewCheckEditor`): steps ticked, criteria described and weighted, the line and
- * the model picked. The budget is prefilled and
- * sent only when changed; a live step this revision removes or changes is terminated unless the
- * person lets it finish and releases some of its requests.
+ * the model picked. A checkpoint is written here as well (GO19a-2, `CheckpointFields`). The budget
+ * is prefilled and sent only when changed; a live step this revision removes or changes is
+ * terminated unless the person lets it finish and releases some of its requests.
  *
  * Every problem shows on its field: the editor's own before sending (a text still holding the
  * `[redacted]` mark a read put where a credential stood is one — the original is never shown
@@ -437,7 +446,7 @@ export function GoalPlanEditor({
               }}
             />
           ))}
-          <div>
+          <div className="row-wrap">
             <Button
               variant="secondary"
               size="s"
@@ -450,6 +459,21 @@ export function GoalPlanEditor({
               data-testid="goal-plan-add-step"
             >
               {t('加一个步骤', 'Add a step')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="s"
+              onClick={() => {
+                const added = emptyCheckpoint(draft);
+                // Its key is made up: the first thing to write is what it asks.
+                focusAfterRender(() =>
+                  item(stepsRef.current, 'stepUid', added.uid)?.querySelector('textarea'),
+                );
+                change('plan', (current) => ({ ...current, steps: [...current.steps, added] }));
+              }}
+              data-testid="goal-plan-add-checkpoint"
+            >
+              {t('加一个检查点', 'Add a checkpoint')}
             </Button>
           </div>
         </section>
@@ -794,18 +818,29 @@ function impactLines(
   );
   const removals = removalsOf(draft, goal) ?? {};
   const live = new Set(supersededLiveSteps(draft, goal));
+  const withdrawn = new Set(withdrawnCheckpoints(draft, goal));
   const lines: string[] = [];
   if (diff.added.length > 0) {
     lines.push(t(`新增步骤：${diff.added.join('、')}`, `Steps added: ${diff.added.join(', ')}`));
   }
+  for (const step of plan.steps) {
+    if (step.kind === 'approval' && [...diff.added, ...diff.changed].includes(step.key)) {
+      lines.push(planCheckpointSentence(step, gateNames, t));
+    }
+  }
   for (const key of diff.removed) {
     lines.push(
-      live.has(key)
+      withdrawn.has(key)
         ? t(
-            `移除 ${key}：${stepRemovalText(removals[key], t)}`,
-            `Remove ${key}: ${stepRemovalText(removals[key], t)}`,
+            `移除 ${key}：它在等的决定会撤回`,
+            `Remove ${key}: the decision it waits for is withdrawn`,
           )
-        : t(`移除 ${key}`, `Remove ${key}`),
+        : live.has(key)
+          ? t(
+              `移除 ${key}：${stepRemovalText(removals[key], t)}`,
+              `Remove ${key}: ${stepRemovalText(removals[key], t)}`,
+            )
+          : t(`移除 ${key}`, `Remove ${key}`),
     );
   }
   for (const key of diff.changed) {
@@ -813,6 +848,17 @@ function impactLines(
     const what = change
       ? `${stepChangeLine(change, { gateNames, workerNames }, t)}${t('；', '; ')}`
       : '';
+    if (plan.steps.some((step) => step.key === key && step.kind === 'approval')) {
+      lines.push(
+        withdrawn.has(key)
+          ? t(
+              `改动 ${key}：${what}在等的决定会撤回，再按新的问`,
+              `Change ${key}: ${what}the decision it waits for is withdrawn, and it is asked again as changed`,
+            )
+          : t(`改动 ${key}：${what}按新的问`, `Change ${key}: ${what}asked as changed`),
+      );
+      continue;
+    }
     lines.push(
       live.has(key)
         ? t(
@@ -908,6 +954,8 @@ function StepEditor({
 }) {
   const t = useT();
   const id = useId();
+  const { checkpoint } = step;
+  const original = workerOriginal(step);
   const title = step.key === '' ? t('新步骤', 'New step') : step.key;
   if (step.removed) {
     return (
@@ -938,25 +986,91 @@ function StepEditor({
   );
   // S11 GO15b: its WorkerSpec is edited under 「对 Worker 的调整」 — no longer among what stays.
   const kept = [
-    step.original?.reconcile
+    original?.reconcile
       ? t(
-          `${step.original.reconcile.length} 条动作核对声明`,
-          `${step.original.reconcile.length} reconcile declaration(s)`,
+          `${original.reconcile.length} 条动作核对声明`,
+          `${original.reconcile.length} reconcile declaration(s)`,
         )
       : null,
-    step.original?.acceptance
+    original?.acceptance
       ? t(
-          `${step.original.acceptance.length} 条步骤验收检查`,
-          `${step.original.acceptance.length} step acceptance check(s)`,
+          `${original.acceptance.length} 条步骤验收检查`,
+          `${original.acceptance.length} step acceptance check(s)`,
         )
       : null,
     // S11 GO13: a step's own output contract stays — the editor only adds one to a step without.
-    step.original?.outputSchema ? t('这一步的输出约定', 'the step’s output contract') : null,
+    original?.outputSchema ? t('这一步的输出约定', 'the step’s output contract') : null,
   ].filter((part): part is string => part !== null);
   // S11 GO14 (UX P2-1 on #884): the steps whose files it may read are the ones it comes after.
-  const readable = others.filter((other) => step.dependsOn.includes(other.key));
+  // A checkpoint leaves none.
+  const readable = others.filter(
+    (other) => other.checkpoint === null && step.dependsOn.includes(other.key),
+  );
   const filesError = errorOf(`step:${step.uid}:filesFrom`);
   const inputError = errorOf(`step:${step.uid}:input`);
+  const keyField = (
+    <Field
+      id={`${id}-key`}
+      label={t('步骤名', 'Step key')}
+      required
+      hint={t(
+        '字母或数字开头，只含字母、数字、. _ -；其他步骤按这个名字依赖它。',
+        'Starts with a letter or digit; letters, digits, . _ - only. Other steps depend on it by this key.',
+      )}
+      error={errorOf(`step:${step.uid}:key`)}
+    >
+      <input
+        id={`${id}-key`}
+        className="input input-mono"
+        value={step.key}
+        onChange={(event) => onChange({ key: event.target.value })}
+        aria-invalid={errorOf(`step:${step.uid}:key`) !== null}
+        aria-describedby={describedBy(`${id}-key`, true, errorOf(`step:${step.uid}:key`) !== null)}
+        autoComplete="off"
+        spellCheck={false}
+        data-testid="goal-plan-step-key"
+      />
+    </Field>
+  );
+  const dependsField = (
+    <fieldset className="stack-s fieldset-box" data-testid="goal-plan-step-depends">
+      <legend className="text-small">{t('在这些步骤之后', 'After these steps')}</legend>
+      {others.length === 0 ? (
+        <span className="text-3 text-small">{t('没有别的步骤可选', 'No other step to pick')}</span>
+      ) : (
+        <div className="row-wrap">
+          {others.map((other) => (
+            <label key={other.uid} className="row-wrap text-small">
+              <input
+                type="checkbox"
+                checked={step.dependsOn.includes(other.key)}
+                onChange={(event) =>
+                  onChange(
+                    event.target.checked
+                      ? { dependsOn: [...step.dependsOn, other.key] }
+                      : {
+                          dependsOn: step.dependsOn.filter((dep) => dep !== other.key),
+                          // A step it no longer comes after: it cannot read its files.
+                          filesFrom: step.filesFrom.filter((key) => key !== other.key),
+                        },
+                  )
+                }
+              />
+              <span className="mono">{other.key}</span>
+              {other.removed ? (
+                <span className="text-3">{t('（已移除）', ' (removed)')}</span>
+              ) : null}
+            </label>
+          ))}
+        </div>
+      )}
+      {errorOf(`step:${step.uid}:dependsOn`) ? (
+        <p className="field-error" role="alert">
+          {errorOf(`step:${step.uid}:dependsOn`)}
+        </p>
+      ) : null}
+    </fieldset>
+  );
   return (
     <div
       className="stack-s goal-plan-step"
@@ -966,14 +1080,21 @@ function StepEditor({
     >
       <div className="row-wrap">
         {step.original === null ? (
-          <span className="text-small">{t('新步骤', 'New step')}</span>
+          <span className="text-small">
+            {checkpoint === null ? t('新步骤', 'New step') : t('新检查点', 'New checkpoint')}
+          </span>
         ) : (
           <span className="mono">{step.key}</span>
         )}
+        {checkpoint !== null && step.original !== null ? (
+          <StepKindChip kind="approval" t={t} />
+        ) : null}
         {held ? (
           <span className="chip chip-warn chip-s" data-testid="goal-plan-step-held">
             {held}
           </span>
+        ) : run?.approval ? (
+          <StatusChip machine="stepApproval" status={run.approval.status} size="s" />
         ) : run ? (
           <StatusChip machine="stepRun" status={run.status} size="s" />
         ) : null}
@@ -989,10 +1110,15 @@ function StepEditor({
       {ended ? (
         <>
           <span className="text-3 text-small">
-            {t(
-              `这一步已结束，定义不能再改（Worker ${workerName} v${step.version}）。可以移除它，记录仍然保留；要重做，加一个新名字的步骤。`,
-              `This step has ended, so it cannot change (Worker ${workerName} v${step.version}). It can be removed, its record staying; to do it again, add a step with a new key.`,
-            )}
+            {checkpoint === null
+              ? t(
+                  `这一步已结束，定义不能再改（Worker ${workerName} v${step.version}）。可以移除它，记录仍然保留；要重做，加一个新名字的步骤。`,
+                  `This step has ended, so it cannot change (Worker ${workerName} v${step.version}). It can be removed, its record staying; to do it again, add a step with a new key.`,
+                )
+              : t(
+                  '这个检查点已经有了结果，不能再改。可以移除它，记录仍然保留；要再问一次，加一个新名字的检查点。',
+                  'This checkpoint has its answer, so it cannot change. It can be removed, its record staying; to ask again, add a checkpoint with a new key.',
+                )}
           </span>
           {inputError ? (
             <p className="field-error" role="alert" data-testid="goal-plan-step-input-error">
@@ -1000,36 +1126,33 @@ function StepEditor({
             </p>
           ) : null}
         </>
+      ) : checkpoint !== null ? (
+        <>
+          {step.original === null ? keyField : null}
+          <CheckpointFields
+            id={id}
+            checkpoint={checkpoint}
+            run={run}
+            http={http}
+            promptError={errorOf(`step:${step.uid}:checkpoint.prompt`)}
+            approverError={errorOf(`step:${step.uid}:checkpoint.approver`)}
+            onChange={(next) => onChange({ checkpoint: next })}
+          />
+          {dependsField}
+          {draft.steps.some(
+            (other) => !other.removed && other.dependsOn.includes(step.key),
+          ) ? null : (
+            <span className="text-small" data-testid="goal-plan-checkpoint-holds-nothing">
+              {t(
+                '还没有步骤等它：在后面步骤的「在这些步骤之后」里勾选它，那一步才会等它通过。',
+                'No step waits for it yet: tick it under “After these steps” of a later step, and that step starts only once it has passed.',
+              )}
+            </span>
+          )}
+        </>
       ) : (
         <>
-          {step.original === null ? (
-            <Field
-              id={`${id}-key`}
-              label={t('步骤名', 'Step key')}
-              required
-              hint={t(
-                '字母或数字开头，只含字母、数字、. _ -；其他步骤按这个名字依赖它。',
-                'Starts with a letter or digit; letters, digits, . _ - only. Other steps depend on it by this key.',
-              )}
-              error={errorOf(`step:${step.uid}:key`)}
-            >
-              <input
-                id={`${id}-key`}
-                className="input input-mono"
-                value={step.key}
-                onChange={(event) => onChange({ key: event.target.value })}
-                aria-invalid={errorOf(`step:${step.uid}:key`) !== null}
-                aria-describedby={describedBy(
-                  `${id}-key`,
-                  true,
-                  errorOf(`step:${step.uid}:key`) !== null,
-                )}
-                autoComplete="off"
-                spellCheck={false}
-                data-testid="goal-plan-step-key"
-              />
-            </Field>
-          ) : null}
+          {step.original === null ? keyField : null}
           {step.original !== null ? (
             <span className="text-3 text-small" data-testid="goal-plan-step-restart">
               {taskLive(run)
@@ -1050,7 +1173,7 @@ function StepEditor({
             error={errorOf(`step:${step.uid}:worker`)}
             onChange={onChange}
           />
-          {step.original?.outputSchema === undefined ? (
+          {original?.outputSchema === undefined ? (
             <AdoptOutputContract step={step} definitions={definitions} onChange={onChange} />
           ) : null}
           <StepSpecEditor
@@ -1062,45 +1185,7 @@ function StepEditor({
             errorOf={errorOf}
             onChange={(spec) => onChange({ spec })}
           />
-          <fieldset className="stack-s fieldset-box" data-testid="goal-plan-step-depends">
-            <legend className="text-small">{t('在这些步骤之后', 'After these steps')}</legend>
-            {others.length === 0 ? (
-              <span className="text-3 text-small">
-                {t('没有别的步骤可选', 'No other step to pick')}
-              </span>
-            ) : (
-              <div className="row-wrap">
-                {others.map((other) => (
-                  <label key={other.uid} className="row-wrap text-small">
-                    <input
-                      type="checkbox"
-                      checked={step.dependsOn.includes(other.key)}
-                      onChange={(event) =>
-                        onChange(
-                          event.target.checked
-                            ? { dependsOn: [...step.dependsOn, other.key] }
-                            : {
-                                dependsOn: step.dependsOn.filter((dep) => dep !== other.key),
-                                // A step it no longer comes after: it cannot read its files.
-                                filesFrom: step.filesFrom.filter((key) => key !== other.key),
-                              },
-                        )
-                      }
-                    />
-                    <span className="mono">{other.key}</span>
-                    {other.removed ? (
-                      <span className="text-3">{t('（已移除）', ' (removed)')}</span>
-                    ) : null}
-                  </label>
-                ))}
-              </div>
-            )}
-            {errorOf(`step:${step.uid}:dependsOn`) ? (
-              <p className="field-error" role="alert">
-                {errorOf(`step:${step.uid}:dependsOn`)}
-              </p>
-            ) : null}
-          </fieldset>
+          {dependsField}
           <fieldset className="stack-s fieldset-box" data-testid="goal-plan-step-files-from">
             <legend className="text-small">
               {t('读取这些步骤留下的文件', 'Read the files left by these steps')}
@@ -1178,10 +1263,10 @@ function StepEditor({
                 'What the Worker is given. Never a credential’s value: the credentials Workers use are configured on the platform.',
               ),
               keptAsRead(
-                step.original !== null &&
-                  step.inputText === prettyInput(step.original.input) &&
+                original !== null &&
+                  step.inputText === prettyInput(original.input) &&
                   !workerChanged(step)
-                  ? shownOnly(step.original.input)
+                  ? shownOnly(original.input)
                   : null,
                 t,
               ),
@@ -1586,6 +1671,9 @@ function BudgetEditor({
       step: 'any',
     },
   ] as const;
+  // GO19a-2: waiting for a decision counts as time (`approval_outlasts_budget`).
+  const wait = checkpointWait(draft, goal);
+  const raised = wallClockWithWait(draft, wait);
   return (
     <section className="stack-s" aria-label={t('预算', 'Budget')}>
       <span className="section-title">{t('预算上限', 'Budget')}</span>
@@ -1625,6 +1713,29 @@ function BudgetEditor({
           );
         })}
       </div>
+      {raised === null ? null : (
+        <Notice tone="warn" testId="goal-plan-checkpoint-wait-over">
+          <div className="row-wrap">
+            <span>
+              {t(
+                `检查点一个接一个最多可能等 ${durationText(wait, t)}，比用时上限长。等人决定也算用时，目标可能在大家决定之前就用完时间停下来。`,
+                `The checkpoints may wait up to ${durationText(wait, t)} one after another, longer than the wall-clock limit. Waiting counts as time, so the goal may run out of it before everyone has decided.`,
+              )}
+            </span>
+            <Button
+              variant="secondary"
+              size="s"
+              onClick={() => onChange(raised)}
+              data-testid="goal-plan-raise-wall-clock"
+            >
+              {t(
+                `把用时上限加到 ${raised.maxWallClockMinutes} 分钟`,
+                `Raise the limit to ${raised.maxWallClockMinutes} minutes`,
+              )}
+            </Button>
+          </div>
+        </Notice>
+      )}
     </section>
   );
 }
@@ -1819,7 +1930,14 @@ function parseKeptRevision(raw: unknown): KeptRevision | null {
               : null,
         },
   );
-  const normalized = { ...kept, draft: { ...draft, acceptance } } as unknown as KeptRevision;
+  // GO19a-2: one kept before checkpoints were edited says nothing of them: every step is a Worker's.
+  const steps = (draft.steps as Record<string, unknown>[]).map((step) =>
+    'checkpoint' in step ? step : { ...step, checkpoint: null },
+  );
+  const normalized = {
+    ...kept,
+    draft: { ...draft, steps, acceptance },
+  } as unknown as KeptRevision;
   try {
     planOf(normalized.draft);
   } catch {

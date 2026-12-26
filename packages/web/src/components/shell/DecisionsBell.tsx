@@ -168,8 +168,8 @@ function DecisionsPane({ title, onOpen }: PaneProps) {
           </span>
           <span className="decisions-empty-sub">
             {t(
-              '有审批、连接申请或目标需要你决定时，会出现在这里。',
-              'Approvals, connection requests and goals that need you show up here.',
+              '有审批、检查点、连接申请或目标需要你决定时，会出现在这里。',
+              'Approvals, checkpoints, connection requests and goals that need you show up here.',
             )}
           </span>
         </div>
@@ -229,8 +229,8 @@ function NotificationsPane({ title, onOpen }: PaneProps) {
           <span className="decisions-empty-title">{t('还没有通知', 'No notifications yet')}</span>
           <span className="decisions-empty-sub">
             {t(
-              '你的任务失败、目标结束或暂停、动作请求有了结果、定时任务被跳过或暂停时，会出现在这里。',
-              'When your task fails, your goal ends or pauses, your action request is decided, or your scheduled task is skipped or paused, it shows up here.',
+              '你的任务失败、目标结束或暂停、检查点等你决定或有了结果、动作请求有了结果、定时任务被跳过或暂停时，会出现在这里。',
+              'When your task fails, your goal ends or pauses, a checkpoint waits for you or is decided, your action request is decided, or your scheduled task is skipped or paused, it shows up here.',
             )}
           </span>
         </div>
