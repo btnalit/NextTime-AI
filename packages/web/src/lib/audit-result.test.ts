@@ -38,6 +38,16 @@ describe('auditResult (console batch 9d)', () => {
     expect(auditResultText(waiting, zh)).toBe('待审批');
   });
 
+  it.each([
+    ['goal_run.pause', 'goal_run', 'paused', '已暂停'],
+    ['step_run.succeed', 'step_run', 'succeeded', '已完成'],
+    ['step_approval.approve', 'step_approval', 'approved', '已通过'],
+  ])('%s says where it left its goal, step or checkpoint', (action, resourceType, status, text) => {
+    const result = auditResult(row({ action, resourceType, payload: { resultingStatus: status } }));
+    expect(result).toMatchObject({ kind: 'status', status });
+    expect(auditResultText(result, zh)).toBe(text);
+  });
+
   it('a call with nothing against it is done: a dispatched call is audited after it was', () => {
     expect(auditResult(row())).toEqual({ kind: 'ok' });
     expect(auditResultText({ kind: 'ok' }, zh)).toBe('成功');

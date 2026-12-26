@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { type AuditEntry, auditHref } from '../../lib/audit.js';
 import { useT } from '../../lib/i18n.js';
 import {
+  SAVED_FILTERS_MAX,
   SAVED_FILTER_NAME_MAX,
   type SavedAuditFilter,
   loadSavedAuditFilters,
@@ -110,6 +111,8 @@ export function SaveAuditFilterButton({
   const [name, setName] = useState('');
   const trimmed = name.trim();
   const replaces = sets.some((set) => set.name === trimmed);
+  // One more than the browser keeps: the oldest gives way, and which one is said beforehand.
+  const gone = !replaces && sets.length >= SAVED_FILTERS_MAX ? sets[0] : undefined;
 
   function close(): void {
     setOpen(false);
@@ -158,7 +161,12 @@ export function SaveAuditFilterButton({
               hint={
                 replaces
                   ? t('已经有同名的，会换成现在这组。', 'One of this name exists; it is replaced.')
-                  : undefined
+                  : gone !== undefined
+                    ? t(
+                        `最多存 ${SAVED_FILTERS_MAX} 组，已经满了：保存后最早的「${gone.name}」会被删掉。`,
+                        `${SAVED_FILTERS_MAX} sets are kept at most. Saving this one deletes the oldest, “${gone.name}”.`,
+                      )
+                    : undefined
               }
             >
               <input

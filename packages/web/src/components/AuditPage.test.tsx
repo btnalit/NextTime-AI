@@ -6,6 +6,7 @@ import { PermissionsProvider } from '../hooks/usePermissions.js';
 import { type AuditEntry, type AuditRecordRow, auditHref } from '../lib/audit.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { HttpError } from '../lib/http-client.js';
+import { saveAuditFilter } from '../lib/saved-audit-filters.js';
 import { AuditPage } from './AuditPage.js';
 import {
   comboboxOptionTexts,
@@ -311,6 +312,154 @@ describe('AuditPage entry points', () => {
     );
     await waitFor(() => expect(screen.queryByTestId('audit-history')).toBeNull());
     expect(window.location.hash).toBe(auditHref({ action: 'action_request.approve' }));
+  });
+
+  it('typing in 动作 and pressing Enter takes a real action; only a whole name is offered as typed', async () => {
+    const http = scriptedHttp({
+      audit_query: () => ({ items: [auditRow()] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http);
+    const box = await screen.findByLabelText('动作');
+    openCombobox(box);
+    fireEvent.change(box, { target: { value: 'set_prin' } });
+    fireEvent.change(box, { target: { value: 'set_princ' } });
+    // It could be a whole name, so it is offered, after what it finds.
+    await waitFor(() => expect(comboboxOptionValues(box).at(-1)).toBe('set_princ'));
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() =>
+      expect(window.location.hash).toBe(auditHref({ action: 'set_principal_role' })),
+    );
+    fireEvent.change(box, { target: { value: '角色' } });
+    await waitFor(() => expect(comboboxOptionValues(box)).toContain('set_principal_role'));
+    expect(comboboxOptionValues(box)).not.toContain('角色');
+  });
+
+  it('an object without a name shows its short id; one named by a key shows the key', async () => {
+    const http = scriptedHttp({
+      audit_query: () => ({
+        items: [
+          auditRow({
+            id: 'a-1',
+            action: 'goal_run.pause',
+            resourceType: 'goal_run',
+            resourceId: '0f8c3706-1111-4222-8333-444455556666',
+            payload: { resultingStatus: 'paused' },
+          }),
+          auditRow({
+            id: 'a-2',
+            action: 'publish_operation',
+            resourceType: 'operation',
+            resourceId: null,
+            payload: { resourceRef: 'gk-1:container_restart' },
+          }),
+        ],
+      }),
+      resolve_refs: () => ({ items: [] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http);
+    const objects = await screen.findAllByTestId('audit-object');
+    expect(objects.map((object) => object.textContent)).toEqual([
+      '目标0f8c3706',
+      'Operationcontainer_restart',
+    ]);
+    expect(screen.getAllByTestId('audit-row')[0]?.textContent).toContain('已暂停');
+  });
+
+  it('an object’s history says what came of each act, leaves the reads out until asked, and says where it stops', async () => {
+    const reads = Array.from({ length: 998 }, (_, i) =>
+      auditRow({ id: `r-${i}`, action: 'get_action', payload: {} }),
+    );
+    const http = scriptedHttp({
+      get_workspace: () => ({ id: 'ws-1', name: 'Acme', caller: { id: 'p-1', role: 'owner' } }),
+      audit_query: () => ({ items: [auditRow()] }),
+      reconstruct: () => ({
+        object: null,
+        facts: [],
+        auditRecords: [
+          auditRow({
+            id: 'h-1',
+            action: 'approve_action',
+            payload: { outcome: 'refused', refusal: { code: 'forbidden', status: 403 } },
+          }),
+          auditRow({ id: 'h-2', payload: { resultingStatus: 'approved' } }),
+          ...reads,
+        ],
+      }),
+      resolve_refs: () => ({ items: [] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http, { historyOf: 'ar-1' });
+    const records = await screen.findByTestId('reconstruct-records');
+    const lines = within(records).getAllByRole('listitem');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]?.textContent).toContain('被拦下');
+    expect(lines[1]?.textContent).toContain('已批准');
+    expect(screen.getByTestId('reconstruct-capped').textContent).toContain('1000');
+    fireEvent.click(screen.getByLabelText('显示读操作（998 条）'));
+    expect(within(screen.getByTestId('reconstruct-records')).getAllByRole('listitem')).toHaveLength(
+      1000,
+    );
+  });
+
+  it('a drawer a link opened over filters keeps them for the next node, and leaves focus on the list', async () => {
+    const http = scriptedHttp({
+      audit_query: () => ({ items: [auditRow()] }),
+      explain: () => factExplain(),
+      resolve_refs: () => ({ items: [] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http, { action: 'action_request.approve', nodeId: 'fact-1' });
+    const chain = await screen.findByTestId('explain-chain');
+    const hrefs = within(chain)
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'));
+    expect(hrefs).toContain(auditHref({ action: 'action_request.approve', nodeId: 'act-1' }));
+    fireEvent.click(
+      within(screen.getByTestId('audit-provenance')).getByRole('button', { name: '关闭' }),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('audit-log')));
+  });
+
+  it('「只看这个对象的记录」 leaves focus on the narrowed list', async () => {
+    const row = auditRow({ action: 'revoke_grant', resourceType: 'capability_grant' });
+    const http = scriptedHttp({
+      audit_query: () => ({ items: [row] }),
+      resolve_refs: () => ({ items: [] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http);
+    const link = within(openRow(await screen.findByTestId('audit-row'))).getByTestId(
+      'audit-row-only',
+    );
+    link.focus();
+    window.location.hash = link.getAttribute('href') as string;
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('audit-log')));
+  });
+
+  it('a thirteenth set of filters says which one it takes the place of, before it is saved', async () => {
+    window.localStorage.clear();
+    for (let i = 1; i <= 12; i++) saveAuditFilter('p-1', `set ${i}`, { action: `a.${i}` });
+    const http = scriptedHttp({
+      get_workspace: () => ({ id: 'ws-1', name: 'Acme', caller: { id: 'p-1', role: 'owner' } }),
+      audit_query: () => ({ items: [auditRow()] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http, { actingThrough: 'person' });
+    fireEvent.click(await screen.findByTestId('audit-save-filter'));
+    const dialog = await screen.findByTestId('audit-save-filter-dialog');
+    expect(dialog.textContent).toContain('最早的「set 1」会被删掉');
+    // One of the same name takes that one's place and no other.
+    fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: 'set 5' } });
+    expect(dialog.textContent).not.toContain('set 1');
   });
 
   it('a set of filters can be kept under a name, for this account in this browser, and removed', async () => {
@@ -1172,14 +1321,18 @@ describe('AuditPage pickers', () => {
     // never its raw name, so that is what typing narrows on.
     expect(comboboxOptionTexts(box).join(' ')).not.toContain('verify_fact');
     fireEvent.change(box, { target: { value: '验证' } });
-    // What was typed stays a choice of its own, last: the audit may hold ids the list does not.
-    await waitFor(() => expect(comboboxOptionValues(box)).toEqual(['f-2', '验证']));
+    // A few letters are a search, never an id of their own: Enter takes the row they found.
+    await waitFor(() => expect(comboboxOptionValues(box)).toEqual(['f-2']));
     fireEvent.change(box, { target: { value: 'zzz' } });
-    await waitFor(() => expect(comboboxOptionValues(box)).toEqual(['zzz']));
-    fireEvent.click(await findComboboxOption(box, 'zzz'));
+    await waitFor(() => expect(comboboxOptionValues(box)).toEqual([]));
+    // A whole id is a choice though the list lacks it: the audit may hold more than the list.
+    const id = '0f8c3706-1111-4222-8333-444455556666';
+    fireEvent.change(box, { target: { value: id } });
+    await waitFor(() => expect(comboboxOptionValues(box)).toEqual([id]));
+    fireEvent.click(await findComboboxOption(box, id));
     await waitFor(() =>
       expect(logPages(http).at(-1)?.params).toEqual({
-        filter: { resourceType: 'fact', resourceId: 'zzz', excludeReads: true },
+        filter: { resourceType: 'fact', resourceId: id, excludeReads: true },
         limit: 50,
       }),
     );

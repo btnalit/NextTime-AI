@@ -5220,11 +5220,16 @@ td .goal-row-standing {
 }
 
 .audit-saved .pick-chip {
-  height: 28px;
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  padding-block: 2px;
   font-family: var(--font-sans);
 }
 
 .audit-saved .pick-chip a {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text);
   text-decoration: none;
 }
@@ -5469,7 +5474,12 @@ li > .audit-under {
 .audit-history-list li {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0 var(--space-3);
+}
+
+.audit-log:focus {
+  outline: none;
 }
 
 .audit-export-formats {

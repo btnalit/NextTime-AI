@@ -485,6 +485,17 @@ export function auditShowsReads(entry: AuditEntry): boolean {
   return entry.action !== undefined && isReadAuditAction(entry.action);
 }
 
+/** What a row names by a key rather than an id (an Operation, an ontology type, a module): the
+ *  kernel keeps the key in the payload and leaves `resourceId` empty. */
+export function auditResourceName(
+  row: Pick<AuditRecordRow, 'resourceType' | 'payload'>,
+): string | undefined {
+  const ref = row.payload?.resourceRef;
+  if (typeof ref !== 'string' || ref === '') return undefined;
+  // An Operation is `<gate id>:<name>`.
+  return row.resourceType === 'operation' ? ref.slice(ref.indexOf(':') + 1) : ref;
+}
+
 /** `entry` with nothing open over the list: what is left is the list and its filters. */
 export function auditListEntry(entry: AuditEntry): AuditEntry {
   return { ...entry, nodeId: undefined, historyOf: undefined };

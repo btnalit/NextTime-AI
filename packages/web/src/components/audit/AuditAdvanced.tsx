@@ -1,4 +1,5 @@
 import { type FormEvent, useMemo, useState } from 'react';
+import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { AuditIdPicker } from '../../lib/audit-id-picker.js';
 import {
   type ProvenanceNodeKind,
@@ -113,6 +114,7 @@ function ExplainForm({ http, onExplain }: Pick<AuditAdvancedProps, 'http' | 'onE
 
 function HistoryForm({ http, onHistory }: Pick<AuditAdvancedProps, 'http' | 'onHistory'>) {
   const t = useT();
+  const canRebuild = useRoleCan(http)('reconstruct');
   const [objectId, setObjectId] = useState('');
   // Graph Objects to pick from (`search`, member + auditor): the most recently updated ones, or
   // the ones matching what the reader types.
@@ -126,26 +128,35 @@ function HistoryForm({ http, onHistory }: Pick<AuditAdvancedProps, 'http' | 'onH
   return (
     <div className="stack-s">
       <h3 className="section-title">{t('对象的历史', 'Object history')}</h3>
-      <form className="inline-form" onSubmit={handleSubmit} data-testid="reconstruct-form">
-        <AuditIdPicker
-          http={http}
-          id="reconstruct-entity-id"
-          label={t('对象', 'Object')}
-          hint={t(
-            '从审计记录重建它的历史。输入名称可以搜索。',
-            'Its history, rebuilt from the audit records. Type a name to search.',
+      {canRebuild === false ? (
+        <p className="text-3 text-small" data-testid="audit-advanced-role">
+          {t(
+            `重建历史只有${capabilityHolders('reconstruct', t)}能做。`,
+            `Only ${capabilityHolders('reconstruct', t, 'or')} can rebuild a history.`,
           )}
-          value={objectId}
-          onChange={setObjectId}
-          source={source}
-          placeholder={t('粘贴编号，或输入名称搜索', 'Paste an id or type a name')}
-          testId="reconstruct-entity-id"
-        />
-        {/* ux-lint-allow-disabled: one field — nothing typed or picked yet. */}
-        <Button type="submit" variant="secondary" disabled={!objectId.trim()}>
-          {t('重建历史', 'Rebuild history')}
-        </Button>
-      </form>
+        </p>
+      ) : (
+        <form className="inline-form" onSubmit={handleSubmit} data-testid="reconstruct-form">
+          <AuditIdPicker
+            http={http}
+            id="reconstruct-entity-id"
+            label={t('对象', 'Object')}
+            hint={t(
+              '从审计记录重建它的历史。输入名称可以搜索。',
+              'Its history, rebuilt from the audit records. Type a name to search.',
+            )}
+            value={objectId}
+            onChange={setObjectId}
+            source={source}
+            placeholder={t('粘贴编号，或输入名称搜索', 'Paste an id or type a name')}
+            testId="reconstruct-entity-id"
+          />
+          {/* ux-lint-allow-disabled: one field — nothing typed or picked yet. */}
+          <Button type="submit" variant="secondary" disabled={!objectId.trim()}>
+            {t('重建历史', 'Rebuild history')}
+          </Button>
+        </form>
+      )}
     </div>
   );
 }

@@ -18,6 +18,7 @@ import { actionLabel } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { shortId } from '../../lib/format.js';
 import type { PrincipalRow } from '../../lib/governance.js';
+import { isUuidLike } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
 import { auditResourceTypeLabel, principalShownName, roleLabel } from '../../lib/labels.js';
 import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
@@ -170,6 +171,8 @@ export function AuditFilters({
         </FilterSelect>
         {resourceSource !== null || filter.resourceId !== undefined ? (
           <PickerFilter
+            // Another kind is another list: what was typed for the last one goes.
+            key={resourceType}
             http={http}
             id="audit-resource-id"
             label={t('哪一个', 'Which one')}
@@ -211,18 +214,22 @@ export function AuditFilters({
   );
 }
 
-/** What was typed, as a last choice of its own: the kernel matches a whole name or id, and what the
- *  list offers is not everything it may hold. */
+/** What was typed, as a last choice of its own, once it can be a whole name or id: the kernel
+ *  matches nothing less, and what the list offers is not everything it may hold. */
 function withTyped(
   options: readonly ComboboxOption[],
   typed: string,
+  whole: (text: string) => boolean,
   label: (text: string) => string,
 ): readonly ComboboxOption[] {
   const text = typed.trim();
-  return text === '' || options.some((option) => option.value === text)
+  return !whole(text) || options.some((option) => option.value === text)
     ? options
-    : [...options, { value: text, label: label(text) }];
+    : [...options, { value: text, label: label(text), last: true }];
 }
+
+/** `approve_action`, `goal_run.pause`: never a word of a label. */
+const isActionName = (text: string) => /^[a-z][a-z0-9]*([._][a-z0-9]+)+$/i.test(text);
 
 function ActionFilter({
   options,
@@ -243,7 +250,7 @@ function ActionFilter({
     <FilterField id="audit-action" label={t('动作', 'Action')}>
       <Combobox
         id="audit-action"
-        options={withTyped(known, typed, (text) =>
+        options={withTyped(known, typed, isActionName, (text) =>
           t(`动作名就是「${text}」`, `The action named “${text}”`),
         )}
         value={value}
@@ -306,7 +313,7 @@ function PickerFilter({
       <FilterField id={id} label={label}>
         <Combobox
           id={id}
-          options={withTyped(known, typed, (text) =>
+          options={withTyped(known, typed, isUuidLike, (text) =>
             t(`编号就是「${text}」`, `The one with the id “${text}”`),
           )}
           value={value}

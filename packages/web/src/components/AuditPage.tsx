@@ -97,6 +97,11 @@ export function AuditPage({ http }: AuditPageProps) {
   useFocusWhenKeyLost(ready === null ? null : String(more), (before) =>
     before === 'true' ? loaded.current : null,
   );
+  // 「只看这个对象的记录」 goes away as it is followed, and a drawer another page's link opened has
+  // nothing to hand focus back to: both leave it on the list, which stands while its rows reload.
+  const section = useRef<HTMLElement>(null);
+  const focusList = () => section.current?.focus();
+  useFocusWhenKeyLost(auditHref(list), () => section.current);
   const forbidden = audit.state.status === 'error' && isForbiddenError(audit.state.error);
 
   // Names: the member directory where the reader has it, `resolve_refs` for the rest (an auditor
@@ -196,7 +201,9 @@ export function AuditPage({ http }: AuditPageProps) {
       ) : null}
 
       <section
-        className="section"
+        ref={section}
+        tabIndex={-1}
+        className="section audit-log"
         aria-label={t('审计记录', 'Audit records')}
         data-testid="audit-log"
       >
@@ -342,14 +349,17 @@ export function AuditPage({ http }: AuditPageProps) {
       <ProvenanceDrawer
         http={http}
         nodeId={entry.nodeId}
+        list={list}
         principalNames={principals.names}
         onClose={closeDrawer}
+        onFocusLost={focusList}
       />
       <HistoryDrawer
         http={http}
         objectId={entry.nodeId === undefined ? entry.historyOf : undefined}
         nameOf={nameOf}
         onClose={closeDrawer}
+        onFocusLost={focusList}
       />
       {exporting ? (
         <AuditExportDialog

@@ -1,4 +1,4 @@
-import { type ExplainView, auditHref } from '../../lib/audit.js';
+import { type AuditEntry, type ExplainView, auditHref } from '../../lib/audit.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { useT } from '../../lib/i18n.js';
 import { decisionStatusLabel } from '../../lib/labels.js';
@@ -14,12 +14,15 @@ export function ExplainResultView({
   http,
   view,
   raw,
+  list,
   principalNames,
   canOpen,
 }: {
   readonly http: CapabilityCaller;
   readonly view: ExplainView;
   readonly raw: unknown;
+  /** The list this stands over: another node opens over the same one. */
+  readonly list: AuditEntry;
   readonly principalNames?: ReadonlyMap<string, string>;
   /** `hooks/useCanOpen`: a chip whose route the reader cannot open is not a link. */
   readonly canOpen: (href: string) => boolean | null;
@@ -71,7 +74,7 @@ export function ExplainResultView({
           // Only the two explainable segments link (an in-page re-explain); a Source id is
           // neither a Fact nor an Activity, so `explain` would answer 404 for it.
           kind === 'object' && (id === view.fact?.id || id === view.activity?.id)
-            ? auditHref({ nodeId: id })
+            ? auditHref({ ...list, nodeId: id })
             : undefined
         }
         testId="explain-chain"

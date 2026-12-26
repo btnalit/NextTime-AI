@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react';
-import { auditResult, auditTime } from '../../lib/audit-result.js';
-import { type AuditRecordRow, auditMigrationSource } from '../../lib/audit.js';
+import { auditTime } from '../../lib/audit-result.js';
+import { type AuditRecordRow, auditMigrationSource, auditResourceName } from '../../lib/audit.js';
 import { actionLabel } from '../../lib/capability-labels.js';
 import { formatRelative, shortId } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
@@ -8,13 +8,10 @@ import { auditResourceTypeLabel } from '../../lib/labels.js';
 import { Button } from '../kit/button.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { Icon } from '../kit/icon.js';
-import { StatusChip } from '../kit/status-chip.js';
 import { ActingThroughChip } from './ActingThroughChip.js';
-import { AuditFailedAfterCommitChip } from './AuditFailedAfterCommitChip.js';
 import { AuditMigrationActor } from './AuditMigrationActor.js';
 import { AuditPayloadNotes, auditPayloadNotes } from './AuditPayloadNotes.js';
-import { AuditRefusedChip } from './AuditRefusedChip.js';
-import { AuditUnchangedChip } from './AuditUnchangedChip.js';
+import { AuditResultChip } from './AuditResultChip.js';
 
 export interface AuditTableProps {
   readonly rows: readonly AuditRecordRow[];
@@ -111,12 +108,16 @@ export function AuditTable({ rows, nameOf, workspaceNames, detail }: AuditTableP
       header: t('对象', 'Object'),
       cell: (row) => {
         const type = row.resourceType ? auditResourceTypeLabel(row.resourceType, t) : null;
-        const name = row.resourceId ? nameOf(row.resourceId) : undefined;
+        const name = row.resourceId ? nameOf(row.resourceId) : auditResourceName(row);
         if (type === null && name === undefined) return <span className="text-3">—</span>;
         return (
           <span className="audit-object" data-testid="audit-object">
             {type !== null ? <span className={name ? 'text-3' : undefined}>{type}</span> : null}
-            {name !== undefined ? <span>{name}</span> : null}
+            {name !== undefined ? (
+              <span>{name}</span>
+            ) : row.resourceId ? (
+              <Name id={row.resourceId} name={undefined} />
+            ) : null}
           </span>
         );
       },
@@ -125,7 +126,7 @@ export function AuditTable({ rows, nameOf, workspaceNames, detail }: AuditTableP
       id: 'result',
       header: t('结果', 'Result'),
       priority: 'high',
-      cell: (row) => <Result row={row} />,
+      cell: (row) => <AuditResultChip row={row} />,
     },
   ];
 
@@ -189,31 +190,4 @@ function Name({ id, name }: { readonly id: string; readonly name: string | undef
       {shortId(id)}
     </span>
   );
-}
-
-function Result({ row }: { readonly row: AuditRecordRow }) {
-  const t = useT();
-  const result = auditResult(row);
-  switch (result.kind) {
-    case 'refused':
-      return <AuditRefusedChip payload={row.payload} />;
-    case 'failed_after_commit':
-      return <AuditFailedAfterCommitChip payload={row.payload} />;
-    case 'unchanged':
-      return <AuditUnchangedChip payload={row.payload} />;
-    case 'status':
-      return <StatusChip machine={result.machine} status={result.status} size="s" />;
-    case 'ok':
-      return (
-        <span className="chip chip-s chip-ok" data-testid="audit-ok">
-          {t('成功', 'Done')}
-        </span>
-      );
-    case 'none':
-      return (
-        <span className="text-3" data-testid="audit-no-result">
-          —
-        </span>
-      );
-  }
 }

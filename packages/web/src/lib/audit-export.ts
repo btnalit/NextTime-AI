@@ -1,6 +1,6 @@
 import { actingThroughLabel } from './acting-through.js';
 import { auditResult, auditResultText } from './audit-result.js';
-import { type AuditRecordRow, auditRefusal } from './audit.js';
+import { type AuditRecordRow, auditRefusal, auditResourceName } from './audit.js';
 import { actionLabel } from './capability-labels.js';
 import { auditPayloadShown } from './format.js';
 import type { Translate } from './i18n.js';
@@ -45,7 +45,7 @@ export function auditCsv(
     nameOf(row.actorPrincipalId) ?? '',
     [actingThroughLabel(row.actingThrough, t), row.actingName].filter(Boolean).join(' · '),
     actionLabel(row.action, t),
-    (row.resourceId ? nameOf(row.resourceId) : undefined) ??
+    (row.resourceId ? nameOf(row.resourceId) : auditResourceName(row)) ??
       (row.resourceType ? auditResourceTypeLabel(row.resourceType, t) : ''),
     auditResultText(auditResult(row), t),
     auditRefusal(row.payload)?.code ?? '',

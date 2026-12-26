@@ -23,6 +23,9 @@ const RESOURCE_MACHINES: Readonly<Record<string, StatusMachine>> = {
   task: 'task',
   worker_run: 'workerRun',
   connection_request: 'connectionRequest',
+  goal_run: 'goalRun',
+  step_run: 'stepRun',
+  step_approval: 'stepApproval',
 };
 
 export function auditResult(
