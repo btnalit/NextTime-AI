@@ -3073,14 +3073,22 @@ const taskCapabilities = [
     // `limit` keeps today's "every Task" behavior up to the new default (see
     // `application/task/service.ts`'s `listTasksForPrincipal` doc comment for the chosen value).
     paramsSchema: z
-      .object({ limit: z.number().int().positive().optional(), cursor: z.string().optional() })
+      .object({
+        limit: z.number().int().positive().optional(),
+        cursor: z.string().optional(),
+        // C-038: one goal's Tasks.
+        goalRunId: id.optional(),
+      })
       .strict(),
     resultSchema: listEnvelope(wire.TaskWireSchema),
     description:
       "List the caller's own Tasks (newest first), each with its WorkerRuns; keyset-paginated " +
       '(limit, cursor → nextCursor). A Task that continues another names it (continuedFrom), and ' +
       'one that is continued names the Task that continues it (continuedBy): a chain is one piece ' +
-      'of work, its last segment the one whose result stands.',
+      'of work, its last segment the one whose result stands. With goalRunId, the Tasks of that ' +
+      'goal instead (its steps’ attempts and the Tasks they started, its planner’s and its ' +
+      'reviewers’): for its requester and the workspace owner, who read each of them with ' +
+      'get_task; for anyone else the list is empty, as for an unknown goal.',
   },
   {
     name: 'cancel_task',
