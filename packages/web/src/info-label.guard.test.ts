@@ -77,19 +77,6 @@ const ELSEWHERE: Readonly<Record<string, readonly Kept[]>> = {
 
 /** Sentences still only in a `title`, by file: how many, and the pull request that takes them. */
 const PENDING: Readonly<Record<string, { readonly count: number; readonly by: string }>> = {
-  'components/kit/model-health.tsx': { count: 1, by: '1143b' },
-  'components/catalog/AdminProposalsTab.tsx': { count: 1, by: '1143b' },
-  'components/connect/ConnectSystemLauncher.tsx': { count: 1, by: '1143b' },
-  'components/members/IssueServiceHandleSection.tsx': { count: 1, by: '1143b' },
-  'components/platform/GateInstanceDetailPanel.tsx': { count: 1, by: '1143b' },
-  'components/platform/PlatformModelsPage.tsx': { count: 4, by: '1143b' },
-  'components/platform/PlatformUsersPage.tsx': { count: 2, by: '1143b' },
-  'components/platform/UserDetailPanel.tsx': { count: 2, by: '1143b' },
-  'components/platform/admin-proposals/ExportPack.tsx': { count: 1, by: '1143b' },
-  'components/platform/admin-proposals/ProposalDetail.tsx': { count: 1, by: '1143b' },
-  'components/platform/integrations/GateAddressChanges.tsx': { count: 1, by: '1143b' },
-  'components/platform/providers/ProviderForm.tsx': { count: 2, by: '1143b' },
-  'components/systems/SystemAccessCard.tsx': { count: 5, by: '1143b' },
   'components/ApprovalQueuePage.tsx': { count: 1, by: 'console-11a' },
   'components/approvals/ApprovalDetail.tsx': { count: 1, by: 'console-11a' },
 };

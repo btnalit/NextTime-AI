@@ -45,6 +45,7 @@ import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Field, describedBy } from '../kit/field.js';
 import { FilterBar, FilterSelect } from '../kit/filter-bar.js';
+import { WithInfoTip } from '../kit/info-tip.js';
 import { KeyValue } from '../kit/key-value.js';
 import { List, ListRow } from '../kit/list-row.js';
 import { MasterDetail } from '../kit/master-detail.js';
@@ -633,18 +634,18 @@ function AdminProposalSegmentDetail({
             ? [
                 {
                   key: 'source',
-                  label: t('来源名', 'Source name'),
-                  value: (
-                    <span
-                      className="mono wrap-anywhere"
-                      title={t(
+                  label: (
+                    <WithInfoTip
+                      topic={t('来源名', 'Source name')}
+                      tip={t(
                         '新建的 Skill 和 Worker 以它命名',
                         'New Skills and Workers are named under it',
                       )}
                     >
-                      {segment.proposal.sourceName}
-                    </span>
+                      {t('来源名', 'Source name')}
+                    </WithInfoTip>
                   ),
+                  value: <span className="mono wrap-anywhere">{segment.proposal.sourceName}</span>,
                 },
               ]
             : []),

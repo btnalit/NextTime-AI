@@ -287,10 +287,9 @@ describe('UserDetailPanel', () => {
   it('an environment administrator: warning notice, role select and disable button locked', () => {
     const http = scriptedHttp({});
     renderPanel(http, user({ login: 'root', platformRole: 'admin' }), { envAdmins: ['root'] });
-    expect(screen.getByTestId('user-detail-env-admin')).toBeTruthy();
+    expect(screen.getByTestId('user-detail-env-admin').textContent).toContain(ENV_ADMIN_TITLE);
     const role = screen.getByLabelText(/平台角色/);
     expect(role.hasAttribute('disabled')).toBe(true);
-    expect(role.parentElement?.getAttribute('title')).toBe(ENV_ADMIN_TITLE);
     expect(screen.getByRole('button', { name: '停用' }).hasAttribute('disabled')).toBe(true);
   });
 

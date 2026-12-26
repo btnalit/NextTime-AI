@@ -8,6 +8,7 @@ import type {
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { openRowMenu, pickRowAction } from '../kit/row-menu.test-helpers.js';
 import { PlatformModelsPage } from './PlatformModelsPage.js';
 
@@ -314,7 +315,7 @@ describe('PlatformModelsPage', () => {
     expect(within(acme).getByTestId('provider-models').textContent).toBe('3');
     const unpriced = within(acme).getByTestId('provider-models-unpriced');
     expect(unpriced.textContent).toBe('2 个没有价格');
-    expect(unpriced.getAttribute('title')).toBe(
+    expect(tipOf(unpriced)).toBe(
       'acme-2、acme-3 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。在「编辑」里每个模型下方填价格。',
     );
   });
@@ -773,7 +774,7 @@ describe('PlatformModelsPage', () => {
     const table = await screen.findByTestId('providers-table');
     const unknown = within(table).getByTestId('provider-models-unknown-context');
     expect(unknown.textContent).toBe('1 个上下文未知');
-    expect(unknown.title).toContain('acme-unknown');
+    expect(tipOf(unknown)).toContain('acme-unknown');
 
     pickRowAction(table, 'provider-actions', 'provider-open');
     const details = await screen.findByTestId('provider-detail-models');
@@ -1197,6 +1198,11 @@ describe('PlatformModelsPage', () => {
         models: ['deepseek-chat', 'deepseek-reasoner'],
       }),
     );
+    // Grey, it says what is missing: with the key typed that is the address, not the key.
+    fireEvent.change(within(form).getByTestId('provider-base-url'), { target: { value: '' } });
+    const check = within(form).getByTestId('provider-probe-selected') as HTMLButtonElement;
+    expect(check.disabled).toBe(true);
+    expect(check.parentElement?.textContent).toContain(`先填 ${'Base URL'}`);
   });
 
   it('a key the provider refused (401) is not spent on probing the suggestions', async () => {
