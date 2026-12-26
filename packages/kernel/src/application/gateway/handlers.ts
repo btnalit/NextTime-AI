@@ -2269,8 +2269,9 @@ const listActionRequestsHandler: CapabilityHandler = async (client, workspaceId,
  *  that request was made against — the one the person looked at — only: the rule records its
  *  digest, and has no say under a later revision with another definition (`policies.ts`
  *  `autoApproveConsent`; legacy 1251: the workspace-wide rule applies, else the default). The
- *  request must be on the same gate and action kind (400), visible to the caller (404, like `get_action`), and made against the definition published
- *  now (409 `version_changed` otherwise: allowing "the latest" would allow one nobody saw).
+ *  request must be on the same gate and action kind (400), visible to the caller (404, like
+ *  `get_action`), and made against the definition published now (409 `version_changed` otherwise:
+ *  allowing "the latest" would allow one nobody saw).
  *
  *  Who may tick it (legacy 218, found by the leftover-232 sweep and review #493): whoever may
  *  approve that very request — `assertMayApprove`, the gates `approve` itself applies: the
