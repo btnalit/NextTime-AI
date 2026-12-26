@@ -101,8 +101,8 @@ sh scripts/staging-rehearsal.sh --disposable-host --from v0.42.0 --to HEAD --wor
    再勾 `extended` 会加跑 `accept_s2.sh --extended` 的六个场景（`host-accept-real-model.md` §4），
    花费约三倍，job 超时相应从 180 放宽到 330 分钟。
    `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程、一条定时监控的整条链和一次评审校准，
-   `host-accept-real-model.md` §10）、`both`（两组都跑）、`documents`（只问对话里的三份 PDF，`host-accept-real-model.md` §12）、`thin-prompts` / `thin-prompts-skill`（技能筛查的两组，只在比较技能时手动跑，
-   `host-accept-real-model.md` §11）。除 `regression` 和 `documents` 外，job 超时都放宽到 330 分钟；`extended` 只加在回归上，
+   `host-accept-real-model.md` §10）、`both`（两组都跑）、`thin-prompts` / `thin-prompts-skill`（技能筛查的两组，只在比较技能时手动跑，
+   `host-accept-real-model.md` §11）、`documents`（只问对话里的三份 PDF，`host-accept-real-model.md` §12）。除 `regression` 和 `documents` 外，job 超时都放宽到 330 分钟；`extended` 只加在回归上，
    和不含回归的几个一起选会被 `plan` 拒绝；`to` 早于对应场景的版本，也由 `plan` 拒绝。
    job 超时按最坏情况估，不按通常情况（遗留 587）：`runs=10` 时，#899 加的三个场景每次都等到各自的时限，
    最坏约 180 分钟（goal 10 × 300 s、eval_trial 10 × 600 s、eval_draft 1800 s），`choose_goal` / `choose_goal_again`
