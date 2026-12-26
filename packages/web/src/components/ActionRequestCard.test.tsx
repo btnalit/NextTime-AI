@@ -27,7 +27,6 @@ function baseCard(overrides: Partial<ActionCardData> = {}): ActionCardData {
     resourceScope: 'web-1',
     blastRadius: 'medium',
     awaitDecision: false,
-    simulated: undefined,
     status: 'pending_approval',
     isHolder: true,
     params: {},
@@ -331,15 +330,6 @@ describe('ActionRequestCard', () => {
     renderCard({ card: baseCard({ awaitDecision: true }) });
     expect(document.querySelector('.action-card-blocking')).toBeTruthy();
     expect(screen.getByText(/等待你的决定/)).toBeTruthy();
-  });
-
-  it('renders the simulated block only when present', () => {
-    const { rerender, props } = renderCard();
-    expect(document.querySelector('.action-card-simulated')).toBeNull();
-    rerender(
-      <ActionRequestCard {...props} card={baseCard({ simulated: { wouldStop: 'web-1' } })} />,
-    );
-    expect(document.querySelector('.action-card-simulated')?.textContent).toContain('wouldStop');
   });
 
   it('calls onApprove with the trimmed reason and alwaysAllow: false', async () => {

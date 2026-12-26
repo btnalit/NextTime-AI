@@ -1164,7 +1164,7 @@ const PLAN_HINT: Readonly<
             'change the checkpoint under “Revise plan…”, or remove it there',
           ];
     return [
-      `检查点「${step}」要由能审批门${zh}动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标会停在这里等人处理。可以请工作区所有者给另一位成员这个权限，或者${changeZh}。`,
+      `检查点「${step}」要由能审批门${zh}动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标会停在这里等人处理。工作区所有者可以给另一位成员这个权限，或者${changeZh}。`,
       `Checkpoint “${step}” is for whoever may approve actions on gate ${en} — not the requester, unless the plan says they may too — and there is nobody now: the goal would pause there for a person. A workspace owner can give another member that right, or ${changeEn}.`,
     ];
   },
