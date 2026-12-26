@@ -79,8 +79,13 @@ export function runEnvironmentRows(
       label: t('系统提示摘要', 'System prompt digest'),
       value:
         environment.systemPromptDigest !== null ? (
-          <span className="mono" title={environment.systemPromptDigest}>
-            {shortDigest(environment.systemPromptDigest)}
+          <span className="row-wrap">
+            <span className="mono" title={environment.systemPromptDigest}>
+              {shortDigest(environment.systemPromptDigest)}
+            </span>
+            <span className="text-3 text-small">
+              {t('不含 Skill 正文', 'Skill text not included')}
+            </span>
           </span>
         ) : (
           <span className="text-3">{t('无', 'None')}</span>
@@ -92,8 +97,8 @@ export function runEnvironmentRows(
         <WithInfoTip
           topic={t('环境指纹', 'Environment fingerprint')}
           tip={t(
-            '指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示都相同。',
-            'Runs with the same fingerprint ran the same definition version, model, image, platform version and system prompt.',
+            '指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示（不含 Skill 正文）都相同。',
+            'Runs with the same fingerprint ran the same definition version, model, image, platform version and system prompt (Skill text aside).',
           )}
         >
           {t('环境指纹', 'Environment fingerprint')}

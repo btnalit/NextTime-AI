@@ -196,8 +196,8 @@ function VersionBlock({
           <div className="disclosure-body stack">
             <span className="text-3 text-small">
               {t(
-                '一个目标的运行环境，是它各步骤当前那次尝试用到的全部环境指纹；指纹完全相同的目标才分在一组。指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示都相同。',
-                'A goal’s run environments are every fingerprint its steps’ current attempts ran in; only goals with exactly the same ones share a set. Runs with the same fingerprint ran the same definition version, model, image, platform version and system prompt.',
+                '一个目标的运行环境，是它各步骤当前那次尝试用到的全部环境指纹；指纹完全相同的目标才分在一组。指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示（不含 Skill 正文）都相同。',
+                'A goal’s run environments are every fingerprint its steps’ current attempts ran in; only goals with exactly the same ones share a set. Runs with the same fingerprint ran the same definition version, model, image, platform version and system prompt (Skill text aside).',
               )}
             </span>
             {version.segments.map((segment) => {

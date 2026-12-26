@@ -371,4 +371,5 @@ export {
   listTaskToolCalls,
   storeWorkerToolCalls,
 } from './tool-calls.js';
+export { SKILL_PROMPT_MAX_CHARS, fitsInPromptAfter } from './skill-prompt.js';
 export { recordSkillReads } from './skill-reads.js';

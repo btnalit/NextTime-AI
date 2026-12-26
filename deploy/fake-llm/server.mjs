@@ -1835,11 +1835,23 @@ function ticketsProgressChatScenario(messages, tools) {
   ];
 }
 
+/** `<name>: <last line>` of every Skill whose text the kernel put in this Worker's system prompt
+ *  (packages/kernel/src/application/task/skill-prompt.ts, legacy 1238), in its order. */
+function promptSkills(messages) {
+  return messages
+    .filter((message) => message.role === 'system' || message.role === 'developer')
+    .flatMap((message) => [
+      ...toolMessageText(message).matchAll(/<skill name="([^"]+)">\n([\s\S]*?)\n<\/skill>/g),
+    ])
+    .map(([, name, text]) => `${name}: ${text.split('\n').at(-1)}`);
+}
+
 /** The Worker the admin agent tries (Turn C): one governed write — `tickets.create` on the ticket
  *  system's gate (the tool offered whose name ends `_tickets_create`), titled as its input says
  *  (`TICKET_TITLE`) — then its report. The Operation awaits a decision: the call waits for one up
  *  to the kernel's budget, and the script approves it meanwhile. The report repeats what came back
- *  and claims nothing about the ticket: the script counts the tickets itself. */
+ *  and claims nothing about the ticket: the script counts the tickets itself. It also says which
+ *  Skills' text its prompt held, each by its last line ({@link promptSkills}). */
 function ticketsCreateScenario(messages, tools) {
   const blob = JSON.stringify(messages);
   const title = extractMarker(blob, 'TICKET_TITLE') ?? 'none';
@@ -1853,7 +1865,10 @@ function ticketsCreateScenario(messages, tools) {
         name: 'report_result',
         args: {
           summary: `accept_s2: asked the helpdesk to open a ticket titled ${title}; the platform answered: ${answer.slice(0, 300)}`,
-          findings: [`tickets.create requested for ${title}`],
+          findings: [
+            `tickets.create requested for ${title}`,
+            ...promptSkills(messages).map((skill) => `skill in the prompt: ${skill}`),
+          ],
           factsToAssert: [],
           evidence: [{ kind: 'accept_s2_worker_note', content: { title } }],
           artifacts: [],

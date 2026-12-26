@@ -500,9 +500,20 @@ describe('TaskDetail', () => {
             startedAt: '2026-09-03T00:00:00.000Z',
             terminatedAt: '2026-09-03T00:01:00.000Z',
             skills: [
-              { skillId: 'sk-1', version: 2, name: 'diagnose', text: 'read' },
-              { skillId: 'sk-2', version: 1, name: 'triage', text: 'not_read' },
-              { skillId: 'sk-3', version: 4, name: 'report', text: 'unknown' },
+              ...(
+                [
+                  ['diagnose', 'in_prompt', false],
+                  ['triage', 'not_read', true],
+                  ['collect', 'read', false],
+                  ['report', 'unknown', false],
+                ] as const
+              ).map(([name, text, overPromptLimit]) => ({
+                skillId: `sk-${name}`,
+                version: 2,
+                name,
+                text,
+                overPromptLimit,
+              })),
             ],
           },
         ],
@@ -524,7 +535,31 @@ describe('TaskDetail', () => {
       // The Turn's own outcome: nobody marked it yet.
       expect(within(section).getAllByText('未记录')).toHaveLength(1);
       expect(screen.getByTestId('worker-run-skills').textContent).toBe(
-        'diagnose v2（读过正文）, triage v1（没读正文）, report v4（读没读正文未知）',
+        'diagnose v2（正文已放进系统提示）、triage v2（系统提示里放不下；没读正文）、collect v2（读过正文）、report v2（无法确定读没读正文）',
+      );
+    });
+
+    it('legacy 1238: while a run goes on, that nobody knows yet whether a text was read is not said', () => {
+      const load = { version: 2, text: 'unknown' as const };
+      renderDetail({
+        workerRuns: [
+          {
+            id: 'run-1',
+            status: 'running',
+            containerId: null,
+            depth: 1,
+            attempt: 1,
+            startedAt: '2026-09-03T00:00:00.000Z',
+            terminatedAt: null,
+            skills: [
+              { ...load, skillId: 'sk-1', name: 'report', overPromptLimit: false },
+              { ...load, skillId: 'sk-2', name: 'triage', overPromptLimit: true },
+            ],
+          },
+        ],
+      });
+      expect(screen.getByTestId('worker-run-skills').textContent).toBe(
+        'report v2、triage v2（系统提示里放不下）',
       );
     });
 

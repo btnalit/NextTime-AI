@@ -35,9 +35,9 @@ import {
  *
  *   - one block per version that has been loaded: runs, Task results, the attainment rate with its
  *     sample size, proxy outcomes apart, last used, 「建议复核」;
- *   - legacy 1238: in how many of those runs the Worker read the version's text — a run shows it
- *     the name and description only — and, beside the rate and outside it, the outcomes of Tasks
- *     whose Worker is not known to have;
+ *   - legacy 1238: in how many of those runs the version's text reached the Worker — in its system
+ *     prompt, or by opening the file when it was too long for that — and, beside the rate and
+ *     outside it, the outcomes of Tasks whose Worker is not known to have had it;
  *   - under it, the same numbers per run environment (unknown is its own segment), the review
  *     suggestion on the segment it comes from;
  *   - failed Tasks grouped by Skill version × WorkerDefinition version × failure category × what
@@ -105,8 +105,8 @@ function UsageBody({ stats, t }: { readonly stats: SkillStatsWire; readonly t: T
     <div className="stack">
       <span className="text-3 text-small" data-testid="skill-usage-attribution">
         {t(
-          '统计整个工作区。达成率是联合归因：记的是 Task 所在的对话轮、目标步骤或目标被判达成，不是这个 Skill 让它达成；只算请求人确认和平台验收检查，而且只算 Worker 读到过正文的 Task；其余的单独列出。',
-          'Counted across the workspace. Attainment is joint: it records that the conversation turn, goal step or goal a Task ran in was judged achieved, not that this Skill achieved it; only the requester’s word and the platform’s checks count, and only for Tasks whose Worker read the Skill’s text; the others are listed apart.',
+          '统计整个工作区。达成率是联合归因：记的是 Task 所在的对话轮、目标步骤或目标被判达成，不是这个 Skill 让它达成；只算请求人确认和平台验收检查，而且只算 Worker 拿到过正文的 Task（正文在它的系统提示里，或它自己打开读过）；其余的单独列出。',
+          'Counted across the workspace. Attainment is joint: it records that the conversation turn, goal step or goal a Task ran in was judged achieved, not that this Skill achieved it; only the requester’s word and the platform’s checks count, and only for Tasks whose Worker had the Skill’s text (in its system prompt, or read by opening it); the others are listed apart.',
         )}
       </span>
       {loaded.map((version) => (
@@ -152,7 +152,7 @@ function ReviewSuggested({
 }
 
 /** `runNumbers`, with whether the version's text reached the Worker (legacy 1238): the runs by it,
- *  and the judged outcomes left out of the rate for want of it. */
+ *  and the outcomes, proxy ones too, left out of the rate for want of it. */
 function skillNumbers(
   {
     usage,
@@ -165,9 +165,10 @@ function skillNumbers(
   },
   t: Translate,
 ): KeyValueItem[] {
-  const { read, notRead, unknown } = usage.text;
-  const { achieved, notAchieved, total } = outcomesWithoutText.primary;
-  const [runs, ...rest] = runNumbers(usage, outcomes, t, 'skill-usage');
+  const { inPrompt, read, notRead, unknown } = usage.text;
+  const { primary, proxy } = outcomesWithoutText;
+  const leftOut = primary.total + proxy.total > 0;
+  const [runs, ...rest] = runNumbers(usage, outcomes, t, 'skill-usage', leftOut);
   return [
     ...(runs ? [runs] : []),
     {
@@ -176,30 +177,40 @@ function skillNumbers(
       value: (
         <span data-testid="skill-usage-text">
           {t(
-            `读到 ${read} 次 · 没读 ${notRead} 次 · 无法确定 ${unknown} 次`,
-            `read in ${read} run(s) · not read in ${notRead} · unknown in ${unknown}`,
+            `放进系统提示 ${inPrompt} 次 · Worker 自己读到 ${read} 次 · 没读 ${notRead} 次 · 无法确定 ${unknown} 次`,
+            `in the system prompt of ${inPrompt} run(s) · read by the Worker in ${read} · not read in ${notRead} · unknown in ${unknown}`,
           )}
         </span>
       ),
     },
     ...rest,
-    ...(total > 0
+    ...(leftOut
       ? [
           {
             key: 'without-text',
             label: t('未计入达成率', 'Not in the rate'),
             value: (
               <span className="row-wrap" data-testid="skill-usage-without-text">
-                <span>
-                  {t(
-                    `达成 ${achieved} · 未达成 ${notAchieved}`,
-                    `${achieved} achieved · ${notAchieved} not achieved`,
-                  )}
-                </span>
+                {primary.total > 0 ? (
+                  <span>
+                    {t(
+                      `达成 ${primary.achieved} · 未达成 ${primary.notAchieved}`,
+                      `${primary.achieved} achieved · ${primary.notAchieved} not achieved`,
+                    )}
+                  </span>
+                ) : null}
+                {proxy.total > 0 ? (
+                  <span data-testid="skill-usage-without-text-proxy">
+                    {t(
+                      `代理指标：达成 ${proxy.achieved} · 未达成 ${proxy.notAchieved}`,
+                      `Proxy signals: ${proxy.achieved} achieved · ${proxy.notAchieved} not achieved`,
+                    )}
+                  </span>
+                ) : null}
                 <span className="text-3 text-small">
                   {t(
-                    'Worker 没有读正文，或无法确定读没读',
-                    'the Worker did not read the text, or it is unknown whether it did',
+                    'Worker 没有拿到正文，或无法确定',
+                    'the Worker did not have the text, or it is unknown whether it did',
                   )}
                 </span>
               </span>
@@ -322,8 +333,8 @@ function FailureGroups({
                     data-testid="skill-usage-failure-without-text"
                   >
                     {t(
-                      'Worker 没有读这个 Skill 的正文，或无法确定读没读',
-                      'The Worker did not read this Skill’s text, or it is unknown whether it did',
+                      'Worker 没有拿到这个 Skill 的正文，或无法确定',
+                      'The Worker did not have this Skill’s text, or it is unknown whether it did',
                     )}
                   </span>
                 )}

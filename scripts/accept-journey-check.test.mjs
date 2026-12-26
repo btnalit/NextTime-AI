@@ -971,7 +971,8 @@ real_journey_tokens() { echo 1/1/1/1/1; }
 run_driver() { printf 'TURN_ID=t\\nTURN_STATUS=completed\\nTOOL_CALLS=1\\nTOOL_ERRORS=0\\n'; }
 cap() { echo EXTRACTED=running; }
 GIVEN=docker-triage@1 KINDS=miss:1
-psql_ws() { case "$1" in *worker_run_skills*) echo "$GIVEN" ;; esac; }
+PLACED=in_prompt
+psql_ws() { case "$1" in *prompt_placement*) echo "$PLACED" ;; *worker_run_skills*) echo "$GIVEN" ;; esac; }
 journey_check() { JOURNEY_CHECK=fail JOURNEY_KINDS=$KINDS JOURNEY_PROBLEMS="$KINDS found" JOURNEY_TEXT=; }
 `;
 const screen = (script) => {
@@ -988,7 +989,7 @@ test('a screen in which no journey succeeds is counted to its end and passes', (
   assert.equal(lines(out, 'RUN ').length, 6, out);
   assert.equal(lines(out, 'CHECK ').length, 6, out);
   for (const line of lines(out, 'RUN '))
-    assert.match(line, /outcome=fail .*kinds=miss:1 .* skills=docker-triage@1 skill_read=unseen$/);
+    assert.match(line, /outcome=fail .*kinds=miss:1 .* skills=docker-triage@1 skill_prompt=in_prompt skill_read=unseen$/);
   assert.deepEqual(lines(out, 'WATCH').concat(lines(out, 'CALIBRATION'), lines(out, 'ADMIN')), []);
   assert.match(out, /REAL scenario=journey_logs ok=0\/2 .*skill=docker-triage@1/);
   assert.deepEqual(lines(out, 'FAIL'), []);
@@ -999,7 +1000,7 @@ test('without the screen the same results fail, and every scenario runs', () => 
   const out = screen('RUNS=1; real_journeys_step; real_journeys_summary_step');
   for (const word of ['WATCH', 'CALIBRATION', 'ADMIN'])
     assert.equal(lines(out, word).length, 1, out);
-  assert.doesNotMatch(out, /skills=|skill_read=/);
+  assert.doesNotMatch(out, /skills=|skill_prompt=|skill_read=/);
   assert.match(out, /FAIL real-summary/);
 });
 
@@ -1017,6 +1018,13 @@ test('a side whose Workers were given another Skill version is no measurement', 
   );
   assert.equal(lines(out, 'RUN ').length, 3, out);
   assert.match(out, /FAIL real-screen-skill 3 goal/);
+});
+
+test('a side whose Skill was over the prompt limit is no measurement; one started before the record is', () => {
+  const placed = (value) =>
+    lines(screen(`REAL_SCREEN=1 RUNS=1 PLACED=${value}; real_journeys_step`), 'FAIL');
+  assert.match(placed('over_limit').join(), /real-screen-skill 3 goal\(s\) .*only listed/);
+  assert.deepEqual(placed('none'), []);
 });
 
 test('a side whose Workers were given no Skill is no measurement either; a goal without a Worker is no evidence', () => {
@@ -1045,15 +1053,15 @@ test('which steps opened the Skill is read from their calls, not from their prom
   write('t2', { type: 'message', message: { role: 'system', content: `Skills: ${file}` } });
   const read = (tasks) =>
     screen(`NEXTTIME_DATA=${dir}
-      psql_ws() { case "$1" in *worker_run_skills*) echo docker-triage@1 ;; *) printf '${tasks}' ;; esac; }
+      psql_ws() { case "$1" in *prompt_placement*) echo over_limit ;; *worker_run_skills*) echo docker-triage@1 ;; *) printf '${tasks}' ;; esac; }
       real_screen_detail goal-1; echo "$REAL_SCREEN_DETAIL"`).trim();
   const row = (step, task) => `${step}|${task}|/workspace/s.jsonl\\n`;
   assert.equal(
     read(row('collect', 't1') + row('report', 't2')),
-    'skills=docker-triage@1 skill_read=collect',
+    'skills=docker-triage@1 skill_prompt=over_limit skill_read=collect',
   );
-  assert.equal(read(row('report', 't2')), 'skills=docker-triage@1 skill_read=none');
-  assert.equal(read(row('collect', 'gone')), 'skills=docker-triage@1 skill_read=unseen');
+  assert.equal(read(row('report', 't2')), 'skills=docker-triage@1 skill_prompt=over_limit skill_read=none');
+  assert.equal(read(row('collect', 'gone')), 'skills=docker-triage@1 skill_prompt=over_limit skill_read=unseen');
   rmSync(dir, { recursive: true });
 });
 
