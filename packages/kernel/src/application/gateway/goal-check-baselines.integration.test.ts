@@ -717,6 +717,8 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       const earlier = await propose([serves()]);
       await call('confirm_goal', { goalRunId: earlier, revision: 1 });
+      const warned = [{ code: 'acceptance_change_without_execution', checkKeys: ['up'] }];
+      expect((await read(earlier)).planRevision.hints).toMatchObject(warned);
       await raw(
         'update goal_runs set baselines_required = false where workspace_id = $1 and id = $2',
         [workspaceId, earlier],
@@ -727,6 +729,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         baselinesRequired: false,
         checkBaselines: [],
       });
+      // Nothing is looked at before its work, so nothing there can pause it.
+      expect((await read(earlier)).planRevision.hints).toEqual([]);
       await finishStep(earlier);
       expect((await verify(earlier, RUNNING)).goal).toMatchObject({ outcome: 'achieved' });
     });

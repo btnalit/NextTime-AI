@@ -26,17 +26,22 @@ export async function endsReported(
   return rounds.rowCount === 0;
 }
 
-/** {@link planHints} of `plan` as a revision of `goal` — but for a run that {@link endsReported},
- *  no `requester_confirm_only`: nothing is left to the requester's word there, the run is reported
- *  and judged by no one (C-006 TR3b, UX on #1721). */
+/** {@link planHints} of `plan` as a revision of `goal`, less what is not so of this run:
+ *  - one that {@link endsReported} gets no `requester_confirm_only`: nothing is left to the
+ *    requester's word there, the run is reported and judged by no one (C-006 TR3b, UX on #1721);
+ *  - one an earlier release confirmed gets no `acceptance_change_without_execution`: its checks are
+ *    not looked at before its work (RS2), so none can pause it there. */
 export async function runPlanHints(
   client: PoolClient,
   workspaceId: string,
-  goal: Pick<GoalRunRow, 'id' | 'fromTrigger' | 'readOnly'>,
+  goal: Pick<GoalRunRow, 'id' | 'fromTrigger' | 'readOnly' | 'confirmedAt' | 'baselinesRequired'>,
   plan: GoalPlan,
 ): Promise<readonly PlanHint[]> {
   const acting = await actingStepKeys(client, workspaceId, plan, { readOnly: goal.readOnly });
-  const hints = planHints(plan, { acts: acting.length > 0 });
+  const looked = goal.confirmedAt === null || goal.baselinesRequired;
+  const hints = planHints(plan, { acts: acting.length > 0 }).filter(
+    (hint) => looked || hint.code !== 'acceptance_change_without_execution',
+  );
   if (!hints.some((hint) => hint.code === 'requester_confirm_only')) return hints;
   if (!(await endsReported(client, workspaceId, goal, plan))) return hints;
   return hints.filter((hint) => hint.code !== 'requester_confirm_only');
