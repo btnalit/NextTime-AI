@@ -3400,6 +3400,10 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   border-top: 1px solid var(--border);
 }
 
+.agent-more [aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
 .today-chat-list {
   display: flex;
   flex-direction: column;
@@ -3442,6 +3446,10 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   font-size: var(--fs-12);
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
+}
+
+.today-chat-time.chat-row-state-running {
+  color: var(--info);
 }
 
 /* ── 设置 (console redesign batch 2, refactor plan §4.3) ─────────────────────────────────────────

@@ -13,8 +13,8 @@ import { type CatalogTab, hrefs } from '../../lib/router.js';
 
 /**
  * components/readiness/readiness-copy: the one place `ExecutionReadinessMissingWire.code` (and,
- * for `no_grant`, its `gateId`) turns into console copy — used by `ExecutionReadinessCard` (J1's
- * "开始使用" card, mounted on both 对话 and, since console redesign P3-5, 能力目录) and, for the
+ * for `no_grant`, its `gateId`) turns into console copy — used by `ExecutionReadinessCard`
+ * (「我的智能体」 on 今天, its only place since batch 14a) and, for the
  * per-gate reasons, `systems/SystemAccessCard`, so they never drift on wording or on which page a
  * code sends the reader to. (J1's original hint bar, `ExecutionPrerequisiteBar`, was unmounted by
  * P3-5 and deleted with leftover 98.)

@@ -369,6 +369,7 @@ function Systems({
             {expanded
               ? t('收起', 'Show fewer')
               : t(`还有 ${folded} 个用不了`, `${folded} more it cannot use`)}
+            <Icon name="chevron-down" size="s" />
           </Button>
         </div>
       ) : null}

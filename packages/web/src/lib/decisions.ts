@@ -163,7 +163,7 @@ export function actionDecisions(
 }
 
 /** An action's line with its system and the person it acts for: 「动作 · 高影响 · staging 容器 ·
- *  代表周岚」. A name that is not known is left out, never shown as an id. */
+ *  代表 周岚」. A name that is not known is left out, never shown as an id. */
 export function actionDetail(
   item: DecisionItem,
   names: {

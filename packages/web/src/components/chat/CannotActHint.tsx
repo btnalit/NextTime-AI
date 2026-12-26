@@ -18,10 +18,11 @@ import {
 export function CannotActHint({ http }: { readonly http: CapabilityCaller }) {
   const t = useT();
   // A role that may not read its readiness (an auditor) never asks, and sees no line.
-  const enabled = useRoleCan(http)('execution_readiness') === true;
-  const readiness = useExecutionReadiness(http, { enabled });
-  const health = useReadinessGateHealth(http, { enabled });
-  if (!enabled || readiness.state.status !== 'ready') return null;
+  const can = useRoleCan(http);
+  const allowed = can('execution_readiness') === true;
+  const readiness = useExecutionReadiness(http, { enabled: allowed });
+  const health = useReadinessGateHealth(http, { enabled: allowed });
+  if (!allowed || readiness.state.status !== 'ready') return null;
   const { gates, missing } = readiness.state.data;
   const noSystem = splitByUsable(gates, health).usable.length === 0;
   const noWorker = missing.some((item) => item.code === 'no_published_worker');

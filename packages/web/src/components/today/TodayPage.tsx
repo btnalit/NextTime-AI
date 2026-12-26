@@ -114,11 +114,12 @@ function TodayGreeting({ http }: { readonly http: CapabilityCaller }) {
   const name =
     workspace.state.status === 'ready' ? workspace.state.data.caller.displayName : undefined;
   const now = new Date();
-  const date = new Intl.DateTimeFormat(lang === 'en' ? 'en' : 'zh-CN', {
-    month: 'long',
-    day: 'numeric',
-    weekday: 'long',
-  }).format(now);
+  const day = { month: 'long', day: 'numeric' } as const;
+  // Chinese runs the weekday into the date; a space sets the two apart.
+  const date =
+    lang === 'en'
+      ? now.toLocaleDateString('en', { ...day, weekday: 'long' })
+      : `${now.toLocaleDateString('zh-CN', day)} ${now.toLocaleDateString('zh-CN', { weekday: 'long' })}`;
   const hello = greeting(now.getHours(), t);
   return (
     <header className="today-head">
