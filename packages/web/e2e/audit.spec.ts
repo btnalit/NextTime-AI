@@ -53,18 +53,20 @@ test.describe('audit page', () => {
     const through = page.getByLabel('经由', { exact: true });
     // Signing in and opening this page are the person's own calls: the stream has some.
     await through.selectOption({ label: '本人' });
-    const rows = page.getByTestId('audit-row');
-    const chips = rows.getByTestId('audit-acting-through');
-    await expect(rows.first()).toBeVisible({ timeout: 15_000 });
-    await expect(chips.filter({ hasNotText: /^本人$/ })).toHaveCount(0, { timeout: 15_000 });
-    expect(await chips.count()).toBeGreaterThan(0);
+    // A new filter goes through the loading rows, which hold no chip: both are asked at once.
+    const chips = page.getByTestId('audit-row').getByTestId('audit-acting-through');
+    await expect
+      .poll(async () => [...new Set(await chips.allTextContents())], { timeout: 15_000 })
+      .toEqual(['本人']);
 
     // The platform's own background work, in this workspace: only its rows, or none at all.
     await through.selectOption({ label: '平台后台任务' });
-    await expect(chips.filter({ hasText: '本人' })).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.getByTestId('audit-list').or(page.getByTestId('audit-empty'))).toBeVisible({
-      timeout: 15_000,
-    });
+    const settled = page.getByTestId('audit-list').or(page.getByTestId('audit-empty'));
+    await expect
+      .poll(async () => [await settled.count(), await chips.filter({ hasText: '本人' }).count()], {
+        timeout: 15_000,
+      })
+      .toEqual([1, 0]);
   });
 
   test('a record opens in place, and its object’s history opens over the same list', async ({
