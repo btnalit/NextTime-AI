@@ -1483,6 +1483,64 @@ async function main() {
       }
     }
 
+    // 6l-2. GO19a-2 entryGoalCheckpointChatScenario ("发起先看后写目标"): find_workers, then
+    //       propose_goal with the requester's checkpoint between two steps on that Worker.
+    {
+      const ask = { role: 'user', content: '发起先看后写目标 GOAL_NONCE=c42' };
+      const foundWorkers = [
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call_cp',
+              type: 'function',
+              function: { name: 'find_workers', arguments: '{"need":"restart"}' },
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          tool_call_id: 'call_cp',
+          content: JSON.stringify({
+            items: [
+              {
+                definitionId: '0199aaaa-0000-7000-8000-000000000042',
+                version: 3,
+                kind: 'worker',
+                name: 'ops-runner',
+              },
+            ],
+          }),
+        },
+      ];
+      {
+        const { json } = await post([ask]);
+        check(
+          'entry-goal-checkpoint-turn1',
+          toolCallOf(json)?.name === 'find_workers',
+          JSON.stringify(json.choices[0]),
+        );
+      }
+      {
+        const { json } = await post([ask, ...foundWorkers]);
+        const turn2 = toolCallOf(json);
+        const steps = turn2?.args?.plan?.steps ?? [];
+        check(
+          'entry-goal-checkpoint-turn2',
+          turn2?.name === 'propose_goal' &&
+            steps
+              .map((st) => `${st.kind ?? 'worker'}:${st.key}:${(st.dependsOn ?? []).join('+')}`)
+              .join(',') === 'worker:list:,approval:look:list,worker:write:look' &&
+            steps[1].approver.kind === 'requester' &&
+            steps[0].worker.version === 3 &&
+            !JSON.stringify(turn2.args).includes('发起先看后写目标'),
+          JSON.stringify(json.choices[0]),
+        );
+        checkToolCallAgainstRegistry('entry-goal-checkpoint-turn2', turn2);
+      }
+    }
+
     // 6m. S11 GO7a goalLedgerStepScenario: the step's Worker asks for one ledger entry under the
     //     key its input names, then reports what the platform answered.
     {

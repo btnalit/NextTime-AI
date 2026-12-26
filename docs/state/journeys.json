@@ -66,6 +66,7 @@
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S15" },
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S16" },
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S17" },
+            { "file": "scripts/lib/accept-s2-journeys.sh", "has": "journey_checkpoint_fake" },
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "goal_rs3_refutation" }
           ],
           "gaps": [
@@ -76,7 +77,11 @@
           "covered": [
             { "file": "scripts/accept_s2.sh", "has": "real_goal_run" },
             { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_journey_run" },
-            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_calibration_run" }
+            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_calibration_run" },
+            { "file": "deploy/accept-s2/journeys/checkpoint.txt" }
+          ],
+          "gaps": [
+            { "what": "用日常说法要求「先给我看过再继续」，模型自己提出检查点：场景有了（real_checkpoint_run），还没在真实模型上通过", "task": "GO19a-2", "gate": true }
           ]
         },
         "host": { "manual": "RS1：维护者提真实目标，人工抽查报告" }
