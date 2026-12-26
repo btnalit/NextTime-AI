@@ -1,3 +1,4 @@
+import { AxeBuilder } from '@axe-core/playwright';
 import type { ExecutionReadinessWire } from '@nexttime/shared';
 import type { Page } from '@playwright/test';
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
@@ -8,7 +9,8 @@ import { expect, test } from './lib/test.js';
  * e2e/today.spec.ts (batch 14a, docs/console/modules-design-2026-12-24.md §11.5 rule 3): what the
  * agent can use is said in full on 今天 alone, and a chat says one line only while it can use
  * nothing. The page and the chat are the real stack; only `execution_readiness` is a stand-in, so
- * all three states are met whatever the systems of the CI workspace are. Journey ① meets the same
+ * all three states are met whatever the systems of the CI workspace are (and `list_goals`, where a
+ * count has to have two digits). Journey ① meets the same
  * card with the kernel's own answers. Requires `WEB_E2E_BASE_URL` + `WEB_E2E_API_KEY` (owner).
  */
 
@@ -98,4 +100,42 @@ test.describe('CI smoke: what the agent can use', () => {
       await expect(page.getByTestId('today-agent')).toHaveCount(0);
     });
   }
+
+  // axe skips an element of one character, so the count reads two digits here.
+  test('today: the count of goals waiting on the person has the contrast to be read', async ({
+    page,
+  }) => {
+    const waiting = Array.from({ length: 10 }, (_, n) => ({
+      id: `stand-in-${n}`,
+      status: 'paused',
+      pauseReason: 'needs_decision',
+      pausedByAuthority: null,
+      statement: `目标 ${n}`,
+      updatedAt: '2026-12-01T00:00:00Z',
+      stepCounts: {
+        pending: 1,
+        ready: 0,
+        running: 0,
+        waiting: 0,
+        succeeded: 1,
+        failed: 0,
+        cancelled: 0,
+        skipped: 0,
+      },
+    }));
+    await page.route('**/api/cap/list_goals', (route) =>
+      route.fulfill({ json: { ok: true, result: { items: waiting } } }),
+    );
+    await page.goto('/');
+    await reachLoginForm(page);
+    await loginWithApiKey(page, API_KEY as string);
+    await clickNav(page, '今天');
+    const strip = page.getByTestId('today-goal-strip');
+    await expect(strip.locator('[data-status="waiting"]')).toContainText('10');
+    const { violations } = await new AxeBuilder({ page })
+      .include('[data-testid="today-page"]')
+      .withRules(['color-contrast'])
+      .analyze();
+    expect(violations.flatMap((violation) => violation.nodes.map((node) => node.html))).toEqual([]);
+  });
 });

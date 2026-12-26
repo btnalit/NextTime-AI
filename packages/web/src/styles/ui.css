@@ -2110,6 +2110,11 @@ a.dp-strip-link:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* On the cell's fill amber reads 4.35:1 in light. Bold at this size it is large text, which asks 3:1. */
+.dp-strip-count[data-tone] {
+  font-weight: 700;
+}
+
 .dp-strip-count[data-tone="warn"] {
   color: var(--warn);
 }
