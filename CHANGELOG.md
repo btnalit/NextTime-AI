@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.78.0](https://github.com/btnalit/NextTime-AI/compare/v0.77.0...v0.78.0) (2026-12-25)
+
+
+### Features
+
+* **kernel:** a goal can wait for a person's decision, first slice (GO19a-1) ([#1949](https://github.com/btnalit/NextTime-AI/issues/1949)) ([fac08a7](https://github.com/btnalit/NextTime-AI/commit/fac08a77673372b796d1c03d926847d8bb454fa6))
+* **loop:** a seat looks again at an R3 file that main changed under its pass ([#1952](https://github.com/btnalit/NextTime-AI/issues/1952)) ([c64c6be](https://github.com/btnalit/NextTime-AI/commit/c64c6be14b5044c7ea4a71bcd903859d20361e25))
+* **loop:** the seats' verdicts are a status on the pull request ([#1955](https://github.com/btnalit/NextTime-AI/issues/1955)) ([16e452b](https://github.com/btnalit/NextTime-AI/commit/16e452bb7ddccf4bf360d96a0e0dcc98d43b972f))
+* **runtime:** upgrade pi from 1.1.0 to 1.11.0 ([#1947](https://github.com/btnalit/NextTime-AI/issues/1947)) ([a29ffea](https://github.com/btnalit/NextTime-AI/commit/a29ffeabaa9e44314cf0a314c856a9d325d0bb63))
+* **web:** one filter bar, one table frame and row menus across the console (batch 8a) ([#1943](https://github.com/btnalit/NextTime-AI/issues/1943)) ([7f0671a](https://github.com/btnalit/NextTime-AI/commit/7f0671a73f293d91738eb649f02abe12600ed4b5))
+* **web:** the chat page's message box, header, empty chat and list as designed (batch 13c) ([#1954](https://github.com/btnalit/NextTime-AI/issues/1954)) ([be84ea4](https://github.com/btnalit/NextTime-AI/commit/be84ea43a3e632ff12974b6b1528a32e7dd11f2e))
+* **web:** the requester marks an achieved goal as not achieved, and takes it back (RS3-3) ([#1961](https://github.com/btnalit/NextTime-AI/issues/1961)) ([966232d](https://github.com/btnalit/NextTime-AI/commit/966232d3cd6091294b682290d1219fcf108a0ea2))
+
+
+### Bug Fixes
+
+* **deploy:** the platform installs on a host whose kernel has no IPv6 (legacy 1219) ([#1942](https://github.com/btnalit/NextTime-AI/issues/1942)) ([542f9d5](https://github.com/btnalit/NextTime-AI/commit/542f9d5619036be2ae5056c1f3dd16f6a0f8497a))
+* **goal:** say when a review cannot see a step its subject works from (legacy 1182) ([#1956](https://github.com/btnalit/NextTime-AI/issues/1956)) ([669490d](https://github.com/btnalit/NextTime-AI/commit/669490d6f1127c27ffcc8d232f329f8c6b69b0de))
+* **web:** the first row opens with the list, so a click right after is not undone ([#1958](https://github.com/btnalit/NextTime-AI/issues/1958)) ([c028b45](https://github.com/btnalit/NextTime-AI/commit/c028b454b9bf64e629fdd9b17a6adb4b44f3da9c))
+
 ## [0.77.0](https://github.com/btnalit/NextTime-AI/compare/v0.76.0...v0.77.0) (2026-12-25)
 
 
