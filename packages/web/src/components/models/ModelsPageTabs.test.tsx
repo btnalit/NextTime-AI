@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { RouteAccessProvider } from '../../hooks/useCanOpen.js';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { shortId } from '../../lib/format.js';
 import { HttpError } from '../../lib/http-client.js';
 import { type ModelsTab, hrefs } from '../../lib/router.js';
 import { ModelsPage } from '../ModelsPage.js';
@@ -307,6 +308,77 @@ describe('模型与配额 · 审批策略', () => {
     expect(screen.getAllByTestId(/^always-allow-row-/)).toHaveLength(3);
   });
 
+  it('重置 on 「没有符合筛选条件」 clears the filters and puts the focus in the search box', async () => {
+    const { http } = kernel('owner');
+    open(http, 'policies');
+    const search = await screen.findByTestId('policies-search');
+    fireEvent.change(search, { target: { value: 'nothing-like-it' } });
+    const again = screen.getByTestId('policies-no-match-reset');
+    again.focus();
+    fireEvent.click(again);
+    expect(ruleRows()).toHaveLength(5);
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('systems that share a name are told apart once in the filter, and by name where a rule is loosened', async () => {
+    // Ids that differ from the first character, as the short id shows only the start.
+    const [one, two] = [LAB.replace('6a', '1b'), DESK.replace('6a', '2c')] as [string, string];
+    const { http } = kernel('owner', {
+      list_policies: () => ({
+        items: [
+          { ...RESTART, gatekeeperId: one },
+          { ...ASSIGN, gatekeeperId: two },
+        ],
+      }),
+      list_operations: () => ({ items: [operation('ticket.assign', two, '指派工单')] }),
+      list_gatekeepers: () => ({
+        items: [one, two].map((id) => ({
+          id,
+          name: 'staging',
+          kind: 'docker',
+          status: 'active',
+          createdAt: DAY,
+          operationCount: 1,
+        })),
+      }),
+    });
+    open(http, 'policies');
+    await screen.findByTestId('policies-table');
+    const named = (id: string) => `staging · ${shortId(id)}`;
+    const options = within(screen.getByTestId('policies-filter-system')).getAllByRole('option');
+    await waitFor(() =>
+      expect(options.map((option) => option.textContent)).toEqual(
+        expect.arrayContaining([named(one), named(two)]),
+      ),
+    );
+    fireEvent.click(screen.getByTestId('policy-new'));
+    fireEvent.change(await screen.findByTestId('policy-edit-gate-scope'), {
+      target: { value: two },
+    });
+    const hint = screen.getByTestId('policy-edit-auto-approve-hint');
+    expect(hint.textContent).toContain(`系统「${named(two)}」`);
+    // No action picked yet: there is no version to name.
+    expect(hint.textContent).not.toMatch(/v[?\d]/);
+    const action = await screen.findByTestId('policy-edit-operation');
+    await waitFor(() => expect(action.getAttribute('aria-busy')).toBeNull());
+    fireEvent.change(action, { target: { value: 'ticket' } });
+    fireEvent.click(await within(screen.getByRole('listbox')).findByRole('option'));
+    expect(hint.textContent).toContain(`只对现在发布的 ${'v1'} 生效`);
+    fireEvent.click(screen.getByTestId('policy-edit-auto-approve'));
+    fireEvent.click(screen.getByTestId('policy-edit-submit'));
+    expect((await screen.findByTestId('policy-edit-confirm')).textContent).toContain(
+      `系统「${named(two)}」`,
+    );
+  });
+
+  it('the notice on suspended rules promises no approval that a low-impact one may not need', async () => {
+    const { http } = kernel('owner');
+    open(http, 'policies');
+    const notice = await screen.findByTestId('policies-suspended');
+    expect(notice.textContent).toContain('不再起作用，按上面的默认办法处理');
+    expect(notice.textContent).not.toContain('走审批');
+  });
+
   it('「总是允许」 lists each with its version, and says which no longer let anything through', async () => {
     const { http } = kernel('owner');
     open(http, 'policies');
@@ -426,6 +498,20 @@ describe('模型与配额 · 配额', () => {
     expect((await screen.findByTestId('quota-used')).textContent).toContain('今天已用 $0.00（0%）');
   });
 
+  it('a daily limit of $0 says every call is refused, and promises no reset', async () => {
+    const { http } = kernel('owner', {
+      list_quotas: () => ({
+        items: QUOTAS.map((quota) =>
+          quota.used === undefined ? quota : { ...quota, value: 0, used: 0 },
+        ),
+      }),
+    });
+    open(http, 'quotas');
+    const line = await screen.findByTestId('quota-used');
+    expect(line.textContent).toBe('今天已用 $0.00。上限是 $0，委派和模型调用都被拒。');
+    expect(line.dataset.level).toBe('danger');
+  });
+
   it('a saved limit keeps the spend that was read, and names who set it', async () => {
     const { http } = kernel('owner', {
       set_quota: ({ key }) => ({ key, value: 40, updatedBy: OWNER, updatedAt: DAY }),
@@ -483,6 +569,50 @@ describe('模型与配额 · 配额', () => {
 });
 
 describe('模型与配额 · 智能体策略', () => {
+  it.each(['saved', 'refused'])(
+    'the save button has the focus again once it is %s',
+    async (outcome) => {
+      let answer = (): void => {};
+      const { http } = kernel('owner', {
+        set_agent_policy: (params) =>
+          new Promise((resolve, reject) => {
+            answer = () =>
+              outcome === 'saved'
+                ? resolve({
+                    workspaceId: '4a0e0000-0000-4000-8000-000000000001',
+                    allowedModels: [],
+                    defaultModel: null,
+                    memberCanEditProfile: true,
+                    maxPromptAddendumChars: 2000,
+                    allowedSkills: [],
+                    allowedGatekeepers: [],
+                    allowMemberAutoApproveLow: true,
+                    updatedAt: DAY,
+                    updatedBy: OWNER,
+                    ...params,
+                  })
+                : reject(new HttpError('capability_error', 'boom', 'internal_error'));
+          }),
+      });
+      open(http, 'agent');
+      await screen.findByTestId('agent-policy-form');
+      fireEvent.click(screen.getByRole('checkbox', { name: '成员可以改自己的智能体配置' }));
+      const save = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement;
+      save.focus();
+      fireEvent.click(save);
+      await waitFor(() => expect(save.disabled).toBe(true));
+      // A browser drops the focus of a control that becomes disabled to <body>; jsdom leaves it there
+      // and will not blur it either, so it goes by way of a tab.
+      const tab = screen.getByRole('tab', { name: '智能体策略' });
+      tab.focus();
+      tab.blur();
+      expect(document.activeElement).toBe(document.body);
+      answer();
+      await waitFor(() => expect(save.disabled).toBe(false));
+      expect(document.activeElement).toBe(save);
+    },
+  );
+
   it('a list whose options were not read keeps what is chosen and says so', async () => {
     const { http } = kernel('owner', {
       list_models: refuse,

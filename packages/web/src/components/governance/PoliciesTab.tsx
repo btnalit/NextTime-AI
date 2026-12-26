@@ -1,5 +1,5 @@
 import type { OperationSummaryWire, PolicyWire } from '@nexttime/shared';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CapabilityListResult } from '../../hooks/useCapability.js';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
@@ -222,10 +222,11 @@ function PolicyRules({
     setSystem(ALL);
     setHandling(ALL);
   }
+  const toolbar = useRef<HTMLDivElement>(null);
 
   return (
     <div className="stack">
-      <div className="policy-toolbar">
+      <div className="policy-toolbar" ref={toolbar}>
         <FilterBar
           onReset={filtered ? reset : undefined}
           testId="policies-filter"
@@ -257,7 +258,7 @@ function PolicyRules({
             ) : null}
             {systems.map((gate) => (
               <option key={gate.id} value={gate.id}>
-                {withSameNameId(gate.name, gate.id, gatekeepers.same)}
+                {gate.name}
               </option>
             ))}
           </FilterSelect>
@@ -280,7 +281,16 @@ function PolicyRules({
         <EmptyState
           title={t('没有符合筛选条件的规则', 'No rule matches these filters')}
           action={
-            <Button variant="secondary" onClick={reset}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                reset();
+                // This button goes with the empty state: the focus moves to the search box, as it
+                // does after the bar's own 「重置」.
+                toolbar.current?.querySelector('input')?.focus();
+              }}
+              data-testid="policies-no-match-reset"
+            >
               {t('重置', 'Reset')}
             </Button>
           }
@@ -483,12 +493,12 @@ function SuspendedPoliciesNotice({
       {count > 0
         ? canReconfirm
           ? t(
-              `有 ${count} 条「总是允许」已暂停：它们允许的版本已不是系统上现在发布的版本，相关请求重新走审批。看过新版本后，点该行的「重新确认」。`,
-              `${count} “Always allow” rule(s) are suspended: the version they allow is no longer the one the system publishes, so those requests go back through approval. Once you have looked at the new version, use “Reconfirm” on the row.`,
+              `有 ${count} 条「总是允许」已暂停：它们允许的版本已不是系统上现在发布的版本，所以不再起作用，按上面的默认办法处理。看过新版本后，点该行的「重新确认」。`,
+              `${count} “Always allow” rule(s) are suspended: the version they allow is no longer the one the system publishes, so they no longer apply and the default above does. Once you have looked at the new version, use “Reconfirm” on the row.`,
             )
           : t(
-              `有 ${count} 条「总是允许」已暂停：它们允许的版本已不是系统上现在发布的版本，相关请求重新走审批。需要工作区所有者重新确认；在那个系统上有审批权的人，批准新版本的请求时也可以再选「总是允许」。`,
-              `${count} “Always allow” rule(s) are suspended: the version they allow is no longer the one the system publishes, so those requests go back through approval. The workspace owner can reconfirm them; whoever may approve on that system can also choose “Always allow” again when approving a request under the new version.`,
+              `有 ${count} 条「总是允许」已暂停：它们允许的版本已不是系统上现在发布的版本，所以不再起作用，按上面的默认办法处理。需要工作区所有者重新确认；在那个系统上有审批权的人，批准新版本的请求时也可以再选「总是允许」。`,
+              `${count} “Always allow” rule(s) are suspended: the version they allow is no longer the one the system publishes, so they no longer apply and the default above does. The workspace owner can reconfirm them; whoever may approve on that system can also choose “Always allow” again when approving a request under the new version.`,
             )
         : null}
       {count > 0 && orphaned > 0 ? ' ' : null}

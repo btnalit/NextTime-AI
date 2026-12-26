@@ -187,9 +187,15 @@ export function PolicyEditSheet({
   // on a request the kernel will 400 anyway.
   const autoApproveBlockedByBlastRadius = blastRadius === 'high';
   const workspaceWide = gateScope === ALL_GATES;
+  // With its short id when another system has the same name: the hints and the confirm name the one
+  // system whose rule is being loosened.
   const gateName = workspaceWide
     ? null
-    : (gatekeepers.find((gate) => gate.id === gateScope)?.name ?? gateScope);
+    : withSameNameId(
+        gatekeepers.find((gate) => gate.id === gateScope)?.name ?? gateScope,
+        gateScope,
+        gateSame,
+      );
   // Legacy 218: the published version an auto-approval would allow — `null` when there is none
   // to name (no longer published, or the list could not be read), which blocks turning it on. An
   // edited row uses its gate's read once it is in, and the policy list's until then.
@@ -599,9 +605,16 @@ export function PolicyEditSheet({
                             'The published version of this action could not be read, so it cannot be always allowed yet. Retry loading the list and pick it from there.',
                           )
                       : t(
-                          `选「总是允许」后，系统「${gateName}」上这个动作的新请求，不论谁发起都会被自动批准，不再进入人工审批队列。只对现在发布的 v${allowedVersion ?? '?'} 生效：以后发布新版本，请求会重新走审批，直到有人再次确认。`,
-                          `With “Always allow”, new requests for this action on “${gateName}” are approved automatically for every requester and never reach the human approval queue. It covers the v${allowedVersion ?? '?'} published now: once a new version is published, requests go back through approval until someone confirms again.`,
-                        )
+                          `选「总是允许」后，系统「${gateName}」上这个动作的新请求，不论谁发起都会被自动批准，不再进入人工审批队列。`,
+                          `With “Always allow”, new requests for this action on “${gateName}” are approved automatically for every requester and never reach the human approval queue.`,
+                        ) +
+                        // Before an action is picked there is no version to name.
+                        (allowedVersion !== null
+                          ? t(
+                              `只对现在发布的 ${version} 生效：以后发布新版本，这条就暂停，直到有人再次确认。`,
+                              ` It covers the ${version} published now: once a new version is published it is suspended until someone confirms again.`,
+                            )
+                          : '')
             }
           />
 
@@ -741,18 +754,18 @@ export function suspendedText(
   if (policy.publishedOperationVersion === null) return orphanedText(policy, t);
   if (policy.autoApproveConsent === 'not_recorded') {
     return t(
-      '这条「总是允许」是升级前写下的，没有记录当时允许的是哪个版本，所以已暂停：这个动作的请求照常走审批。选「总是允许」并保存，即对现在发布的版本重新确认。',
-      'This “Always allow” was written before the platform recorded which version it allows, so it is suspended: requests for this action go through approval as usual. Save it with “Always allow” chosen to reconfirm it for the version published now.',
+      '这条「总是允许」是升级前写下的，没有记录当时允许的是哪个版本，所以已暂停，不再起作用，这个动作按默认办法处理。选「总是允许」并保存，即对现在发布的版本重新确认。',
+      'This “Always allow” was written before the platform recorded which version it allows, so it is suspended and no longer applies; the default does. Save it with “Always allow” chosen to reconfirm it for the version published now.',
     );
   }
   if (policy.operationVersion === policy.publishedOperationVersion) {
     return t(
-      `这条「总是允许」给的是 v${policy.operationVersion}，之后这个版本的影响被调高了，所以已暂停：请求重新走审批。新的影响不是高影响时，选「总是允许」并保存，即按新的影响重新确认；高影响不能设为「总是允许」。`,
-      `This “Always allow” was given for v${policy.operationVersion}, whose blast radius has since been raised, so it is suspended: requests go back through approval. Unless the new blast radius is high, save it with “Always allow” chosen to reconfirm it at that blast radius; a high-impact action can never be always allowed.`,
+      `这条「总是允许」给的是 v${policy.operationVersion}，之后这个版本的影响被调高了，所以已暂停，不再起作用，这个动作按默认办法处理。新的影响不是高影响时，选「总是允许」并保存，即按新的影响重新确认；高影响不能设为「总是允许」。`,
+      `This “Always allow” was given for v${policy.operationVersion}, whose blast radius has since been raised, so it is suspended and no longer applies; the default does. Unless the new blast radius is high, save it with “Always allow” chosen to reconfirm it at that blast radius; a high-impact action can never be always allowed.`,
     );
   }
   return t(
-    `这条「总是允许」给的是 v${policy.operationVersion ?? '?'}，系统上现在发布的是 v${policy.publishedOperationVersion}，所以已暂停：请求重新走审批。选「总是允许」并保存，即对 v${policy.publishedOperationVersion} 重新确认。`,
-    `This “Always allow” was given for v${policy.operationVersion ?? '?'}, and the system now publishes v${policy.publishedOperationVersion}, so it is suspended: requests go back through approval. Save it with “Always allow” chosen to reconfirm it for v${policy.publishedOperationVersion}.`,
+    `这条「总是允许」给的是 v${policy.operationVersion ?? '?'}，系统上现在发布的是 v${policy.publishedOperationVersion}，所以已暂停，不再起作用，这个动作按默认办法处理。选「总是允许」并保存，即对 v${policy.publishedOperationVersion} 重新确认。`,
+    `This “Always allow” was given for v${policy.operationVersion ?? '?'}, and the system now publishes v${policy.publishedOperationVersion}, so it is suspended and no longer applies; the default does. Save it with “Always allow” chosen to reconfirm it for v${policy.publishedOperationVersion}.`,
   );
 }

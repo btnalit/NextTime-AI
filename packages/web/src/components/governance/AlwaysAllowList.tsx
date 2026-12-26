@@ -240,7 +240,7 @@ function AllowedVersion({ policy }: { readonly policy: PolicyWire }) {
               : '') +
             // A suspended rule has no say, so the default applies: approval every time, except that a
             // low-impact action may still go through on its own (`governance/policy/engine.ts`).
-            (policy.blastRadius === 'low'
+            (policy.blastRadius === 'low' || policy.blastRadius === null
               ? t('这条已暂停', 'suspended')
               : t('已回到逐次审批', 'approval every time again'))}
       </InfoLabel>

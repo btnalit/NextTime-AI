@@ -78,8 +78,9 @@ function quotaValue(row: QuotaListEntryWire, t: Translate): string {
 
 type SpendLevel = 'ok' | 'warn' | 'danger';
 
+/** Against a limit of $0 nothing is left from the start: the kernel refuses at spent ≥ limit. */
 function shareOf(used: number, limit: number): number {
-  return limit > 0 ? used / limit : used > 0 ? 1 : 0;
+  return limit > 0 ? used / limit : 1;
 }
 
 function levelOf(share: number): SpendLevel {
@@ -102,11 +103,29 @@ function SpendBar({ share, level }: { readonly share: number; readonly level: Sp
  * the limit is checked against) and `resetsAt` (the next 00:00 UTC, in the reader's zone). Against
  * a limit it is a bar and a share: from 80% a warning (the kernel writes its `BudgetWarning`
  * there), from 100% the day's delegations and model calls are refused until the reset, and the
- * line says so. Unlimited, it is the spend alone. A row the kernel sent without `used` says it was
+ * line says so. A limit of $0 is reached before anything is spent and no reset lifts it, so its
+ * line promises none. Unlimited, it is the spend alone. A row the kernel sent without `used` says it was
  * not read — never $0, which is a day with no spend.
  */
 function DailyCostUsed({ row }: { readonly row: QuotaListEntryWire }) {
   const t = useT();
+  if (row.value === 0) {
+    const spentToday = row.used === undefined ? null : formatUsd(row.used);
+    return (
+      <div className="quota-spend" data-testid="quota-used" data-level="danger">
+        <SpendBar share={1} level="danger" />
+        <p className="quota-note text-danger">
+          {spentToday !== null
+            ? t(`今天已用 ${spentToday}。`, `${spentToday} spent today. `)
+            : null}
+          {t(
+            '上限是 $0，委派和模型调用都被拒。',
+            'The limit is $0, so every delegation and model call is refused.',
+          )}
+        </p>
+      </div>
+    );
+  }
   if (row.used === undefined) {
     return (
       <p className="quota-note" data-testid="quota-used" data-level="unread">
@@ -296,17 +315,23 @@ function QuotaRow({
       </div>
       {children}
       <p className="quota-source" data-testid="quota-source">
-        {row.isDefault || row.updatedAt === null ? (
-          t('默认值', 'Default')
-        ) : row.updatedBy === null ? (
-          // No one set it: a platform upgrade kept what the workspace had before a default existed.
-          t('平台升级时沿用原来的值', 'Kept as it was by a platform upgrade')
-        ) : (
-          <>
-            <MemberName http={http} id={row.updatedBy} /> <ChangedAt at={row.updatedAt} />{' '}
-            {t('设的', 'set this')}
-          </>
-        )}
+        {row.isDefault || row.updatedAt === null
+          ? t('默认值', 'Default')
+          : row.updatedBy === null
+            ? // No one set it: a platform upgrade kept what the workspace had before a default existed.
+              t('平台升级时沿用原来的值', 'Kept as it was by a platform upgrade')
+            : t(
+                <>
+                  <MemberName http={http} id={row.updatedBy} /> <ChangedAt at={row.updatedAt} />
+                  {' 设的'}
+                </>,
+                <>
+                  {'Set by '}
+                  <MemberName http={http} id={row.updatedBy} />
+                  {', '}
+                  <ChangedAt at={row.updatedAt} />
+                </>,
+              )}
       </p>
     </li>
   );

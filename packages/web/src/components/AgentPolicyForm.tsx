@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { AgentPolicy, SetAgentPolicyParams } from '../lib/agent-profile.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { describeError } from '../lib/errors.js';
@@ -204,6 +204,17 @@ export function AgentPolicyForm({
   const [fieldErrors, setFieldErrors] = useState<Readonly<Record<string, string>>>({});
   const [submitError, setSubmitError] = useState<unknown | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Every control is disabled while it saves, and a browser drops the focus of a disabled one to
+  // <body>: once the answer is in, 「保存」 takes it back, unless the person has moved on.
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const wasSubmitting = useRef(false);
+  useEffect(() => {
+    if (wasSubmitting.current && !submitting) {
+      const focused = document.activeElement;
+      if (focused === null || focused === document.body) saveRef.current?.focus();
+    }
+    wasSubmitting.current = submitting;
+  }, [submitting]);
 
   const publishedSkills = skills.filter((s) => s.status === 'published');
   const gateSame = sameNameIds(
@@ -514,7 +525,7 @@ export function AgentPolicyForm({
                 'Saving takes effect at once for every member’s agent and is audited; a personal profile can only narrow further within it.',
               )}
             </p>
-            <Button type="submit" variant="primary" loading={submitting}>
+            <Button ref={saveRef} type="submit" variant="primary" loading={submitting}>
               {t('保存', 'Save')}
             </Button>
           </div>
