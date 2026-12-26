@@ -198,7 +198,8 @@ export function checkpointDecisions(
       key: `checkpoint:${row.id}`,
       kind: 'checkpoint' as const,
       title: promptLine(row.prompt) ?? t('一个检查点', 'A checkpoint'),
-      detail: t(`检查点 · ${whose} · ${left}`, `Checkpoint · ${whose} · ${left}`),
+      // Legacy 1235: a narrow row cuts the end off, so whose goal it is comes last.
+      detail: t(`检查点 · ${left} · ${whose}`, `Checkpoint · ${left} · ${whose}`),
       href,
       since: when(row.createdAt),
       ...(row.goalRunId !== null ? { goalRunId: row.goalRunId } : {}),

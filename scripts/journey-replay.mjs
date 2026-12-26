@@ -2,7 +2,7 @@
 // scripts/journey-replay.mjs — runs the present deploy/accept/journey-check.mjs over what the checks of
 // earlier real-model journeys were given, and counts again. For when the check itself was found to
 // have misjudged a report: nobody corrects a count by hand, the check is corrected and every kept
-// run goes through it (docs/runbooks/host-accept-real-model.md §12).
+// run goes through it (docs/runbooks/host-accept-real-model.md §13).
 //
 //   node scripts/journey-replay.mjs <dir>...
 //

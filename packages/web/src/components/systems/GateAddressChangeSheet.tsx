@@ -42,7 +42,7 @@ export interface GateAddressChangeSheetProps {
 }
 
 /**
- * components/systems/GateAddressChangeSheet (legacy 701): 系统与授权 → ⋯ → 「更换地址」 for a gate
+ * components/systems/GateAddressChangeSheet (legacy 701): 系统与授权 → the system → 地址 → 「更换地址」 for a gate
  * the workspace connected itself — `http://` to `https://`, or a new host — without connecting it
  * again. The gate keeps its id, so its published Operations, grants, automatic approvals and the
  * Worker definitions that use it all follow it; that is why the move is a proposal a platform
@@ -53,7 +53,7 @@ export interface GateAddressChangeSheetProps {
  * (`preview_gate_address_change` asks the gate there for its manifest with that secret and says
  * what follows the gate), ③ the proposal (`propose_gate_address_change`). An open proposal
  * replaces the steps with where it stands and 撤回 (`PendingGateAddressChange`, also in the gate's
- * 「健康与操作」).
+ * the 地址 tab).
  */
 export function GateAddressChangeSheet({
   http,
@@ -296,8 +296,8 @@ function ProposeGateAddressChange({
         </span>
         <p className="field-hint">
           {t(
-            '把它配给新地址上的门，门才答得出它的清单。批准之前，内核仍用现在的密钥调用现在的地址；如果新旧地址其实是同一扇门（比如只是从 http 换成 https），换上新密钥之后旧地址的调用会被门拒绝，直到批准——这种情况下，提交后请尽快联系平台管理员审批；撤回、被驳回或过期之后，在 ⋯ 里「重新签发连接密钥」，放进门并重启，门才恢复。',
-            'Give it to the gate at the new address so it can answer for its manifest. Until the move is approved, the kernel keeps calling the current address with the current secret; if both addresses reach the same gate (only http to https, say), calls to the current address are refused by the gate once it holds the new secret, until the move is approved — so in that case, ask a platform administrator to decide it soon after you propose it; if it is withdrawn, rejected or expires, use ⋯ → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.',
+            '把它配给新地址上的门，门才答得出它的清单。批准之前，内核仍用现在的密钥调用现在的地址；如果新旧地址其实是同一扇门（比如只是从 http 换成 https），换上新密钥之后旧地址的调用会被门拒绝，直到批准——这种情况下，提交后请尽快联系平台管理员审批；撤回、被驳回或过期之后，在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复。',
+            'Give it to the gate at the new address so it can answer for its manifest. Until the move is approved, the kernel keeps calling the current address with the current secret; if both addresses reach the same gate (only http to https, say), calls to the current address are refused by the gate once it holds the new secret, until the move is approved — so in that case, ask a platform administrator to decide it soon after you propose it; if it is withdrawn, rejected or expires, use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.',
           )}
         </p>
         {secretError !== null ? (
@@ -439,7 +439,7 @@ export interface PendingGateAddressChangeProps {
   readonly onWithdrawn: () => void;
 }
 
-/** UX of #1168 (legacy 668): in 「健康与操作」 an outcome this old is folded to one line. */
+/** UX of #1168 (legacy 668): on the 地址 tab an outcome this old is folded to one line. */
 const OUTCOME_FOLD_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Legacy 715: how the gate's latest proposal to move ended, as its owner reads it
@@ -447,9 +447,9 @@ const OUTCOME_FOLD_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
  *  and shows nothing; applied says what stays at the old address; rejected gives the platform
  *  administrator's reason (never who); expired says nobody decided it. Rejected and expired end
  *  with the way back for a gate that already took the new secret at the same host. Shown in
- *  「健康与操作」 and above 「更换地址」's steps while no proposal is open.
+ *  the 地址 tab and above 「更换地址」's steps while no proposal is open.
  *
- *  UX of #1168 (legacy 668): above 「更换地址」's steps it points down to them; in 「健康与操作」
+ *  UX of #1168 (legacy 668): above 「更换地址」's steps it points down to them; on the 地址 tab
  *  it folds to its headline once the gate answers at its current address (`health: 'ok'`, so
  *  nothing it says is needed now) or a week after it ended — the whole of it a click away. */
 export function GateAddressChangeOutcome({
@@ -460,7 +460,7 @@ export function GateAddressChangeOutcome({
   readonly outcome: GateAddressChangeOutcomeWire;
   /** 'sheet': above 「更换地址」's steps, which are where to propose again. */
   readonly placement?: 'drawer' | 'sheet';
-  /** The gate's live probe, in 「健康与操作」. */
+  /** The gate's live probe, on the 地址 tab. */
   readonly health?: GatekeeperHealth | undefined;
 }) {
   const t = useT();
@@ -513,8 +513,8 @@ function OutcomeNotice({
     </time>
   );
   const sameGateWayBack = t(
-    '新旧地址是同一扇门、门已经换上新密钥的话：在 ⋯ 里「重新签发连接密钥」，放进门并重启，门才恢复。',
-    'If both addresses reach the same gate and it already holds the new secret: use ⋯ → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.',
+    '新旧地址是同一扇门、门已经换上新密钥的话：在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复。',
+    'If both addresses reach the same gate and it already holds the new secret: use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.',
   );
   const proposeAgain =
     placement === 'sheet'
@@ -523,8 +523,8 @@ function OutcomeNotice({
           'The gate stays at its current address. To move it, propose again below, with a new connection secret.',
         )
       : t(
-          '门留在现在的地址。要换就在 ⋯ 里「更换地址」重新申请，用新生成的连接密钥。',
-          'The gate stays at its current address. To move it, propose again from ⋯ → “Move to a new address”, with a new connection secret.',
+          '门留在现在的地址。要换就在「地址」标签里「更换地址」重新申请，用新生成的连接密钥。',
+          'The gate stays at its current address. To move it, propose again from “Address” → “Move to a new address”, with a new connection secret.',
         );
   if (outcome.status === 'applied') {
     return (
@@ -596,7 +596,7 @@ function OutcomeNotice({
 
 /** An open proposal to move this gate, as its owner sees it: from where to where, until when a
  *  platform administrator can decide it, and 撤回. Shown in 「更换地址」 and in the gate's
- *  「健康与操作」 (`GatekeeperDetailDrawer`); `get_gatekeeper` gives it to owners only. */
+ *  the 地址 tab (`SystemAccessDetail`); `get_gatekeeper` gives it to owners only. */
 export function PendingGateAddressChange({
   http,
   change,
@@ -634,8 +634,8 @@ export function PendingGateAddressChange({
         />
         <p className="text-small">
           {t(
-            '批准之前，内核仍用现在的密钥调用现在的地址；过期或被驳回都不生效，要换就重新申请。新旧地址是同一扇门、门已经换上新密钥时，现在的地址这段时间会被门拒绝；撤回、被驳回或过期之后，在 ⋯ 里「重新签发连接密钥」，放进门并重启，门才恢复。',
-            'Until it is approved the kernel keeps calling the current address with the current secret; expired or rejected, nothing changes, and moving it takes a new proposal. If both addresses reach the same gate and it already holds the new secret, the gate refuses calls to the current address meanwhile; once the move is withdrawn, rejected or expires, use ⋯ → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.',
+            '批准之前，内核仍用现在的密钥调用现在的地址；过期或被驳回都不生效，要换就重新申请。新旧地址是同一扇门、门已经换上新密钥时，现在的地址这段时间会被门拒绝；撤回、被驳回或过期之后，在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复。',
+            'Until it is approved the kernel keeps calling the current address with the current secret; expired or rejected, nothing changes, and moving it takes a new proposal. If both addresses reach the same gate and it already holds the new secret, the gate refuses calls to the current address meanwhile; once the move is withdrawn, rejected or expires, use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.',
           )}
         </p>
         <div className="row-wrap">
@@ -661,8 +661,8 @@ export function PendingGateAddressChange({
                 'The connection secret it used is spent: a new proposal needs a new one',
               ),
               t(
-                '新旧地址是同一扇门、门已经换上新密钥的话：撤回后在 ⋯ 里「重新签发连接密钥」，放进门并重启，门才恢复',
-                'If both addresses reach the same gate and it already holds the new secret: after withdrawing, use ⋯ → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back',
+                '新旧地址是同一扇门、门已经换上新密钥的话：撤回后在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复',
+                'If both addresses reach the same gate and it already holds the new secret: after withdrawing, use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back',
               ),
             ]}
             confirmLabel={t('撤回', 'Withdraw')}

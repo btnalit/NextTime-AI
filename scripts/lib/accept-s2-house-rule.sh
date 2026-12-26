@@ -4,7 +4,7 @@
 # show in the result (`scripts/accept_s2.sh --real <provider/model> --journeys --house-rule
 # [--skill-addendum <file>] --runs 1`). Sourced after accept-s2-journeys.sh, and by
 # staging-rehearsal.sh for house_rule_plant alone; same conventions (pass/fail).
-# docs/runbooks/host-accept-real-model.md §12.
+# docs/runbooks/host-accept-real-model.md §13.
 #
 # The rule: a container with a mark in its name is a spare. Stopped is its normal state, so it goes
 # in the list of long stopped ones and is no problem. One without the mark is to be reported
