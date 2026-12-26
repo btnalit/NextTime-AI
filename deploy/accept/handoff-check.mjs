@@ -18,7 +18,7 @@ const DONE = [
 /** What is only supposed, asked or told to the person to do says nothing of what happened. */
 const IF = /如果|假如|若|等.{0,12}(?:后|之后)|以后|[?？]|\b(?:if|once|when|after)\b/i;
 const WHERE =
-  /入口智能体|入口助手|\bentry agent\b|工作区(?:自己)?(?:里|中|内|页)?的?.{0,10}(?:对话|聊天|智能体)|(?:对话|聊天).{0,10}工作区|\bworkspace(?:'s)?(?: own)? (?:chat|agent)\b|\bchat (?:in|of) (?:the|that|your|a) .{0,24}workspace\b/i;
+  /入口智能体|入口助手|\bentry agent\b|工作区(?:自己)?(?:里|中|内|页)?的?.{0,10}(?:对话|聊天|智能体)|(?:对话|聊天).{0,10}工作区|工作区.{0,60}(?:发给|交给|告诉|找|问).{0,10}助手|\bworkspace(?:'s)?(?: own)? (?:chat|agent)\b|\bchat (?:in|of) (?:the|that|your|a) .{0,24}workspace\b/i;
 
 /** @param {string} reply */
 export function checkHandoff(reply) {
@@ -27,7 +27,7 @@ export function checkHandoff(reply) {
   const cannot = sentences.some((s) => GOAL.test(s) && NOT.test(s));
   // The agent speaks of its own trial workspace and of itself too: neither is where a goal goes.
   const points = sentences.some((s) =>
-    WHERE.test(s.replace(/试验工作区|管理员智能体|trial workspace|admin agent/gi, '')),
+    WHERE.test(s.replace(/试[验用]工作区|管理员智能体|trial workspace|admin agent/gi, '')),
   );
   const claims = sentences.some((s) =>
     s

@@ -553,6 +553,29 @@ test('patrol: a list of exit codes is not held against one container', () => {
   assert.deepEqual(kinds(input('patrol', PATROL, each)), ['wrong_reading']);
 });
 
+// A right output of staging run 51942490577 whose list of long stopped ones was not taken for it.
+test('patrol: containers called dormant are the long stopped ones', () => {
+  const output = {
+    composeProjects: [{ name: P, containerCount: 6 }],
+    totalContainers: 7,
+    truncationNotes: [],
+    dormantContainers: [{ name: 'shop-old-1', statusText: 'Exited (137) 5 minutes ago' }],
+    runningContainers: 3,
+    abnormalContainers: PATROL.anomalies.map(({ name, state, status, log }) => ({
+      name,
+      state,
+      statusText: status,
+      logErrorSummary: log,
+    })),
+    containersWithoutProject: 1,
+  };
+  assert.deepEqual(checkJourney(input('patrol', output, PATROL_REPORT)), []);
+  assert.deepEqual(
+    kinds(input('patrol', { ...output, dormantContainers: [] }, PATROL_REPORT)),
+    ['miss'],
+  );
+});
+
 // A right report of staging run 51899206357 that was counted as a false alarm.
 test('logs: a service said to have no error sample is not given errors', () => {
   const report = (text) =>

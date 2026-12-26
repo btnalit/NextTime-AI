@@ -158,7 +158,7 @@ Turn 的）、`turn_timeouts=`（420 秒没结束的 Turn：脚本像人一样�
 `fact_http=` 应为 200。`outcome=ok|cache_miss|not_measured`（最后一个是上游不报缓存数或用量没到）。只报数，不影响判定：上游可以随时丢掉缓存。
 
 `compaction` 的 RUN 行字段：`outcome=ok|model_miss|fail|not_exercised`、`turns=`（两轮的终态）、`compactions=<次数>[<每次的 tokens_before>]`、
-`unexpected=`（失败、中止或低于线的压缩，没有就不写）、`session=`（会话文件里的压缩记录数）、`answered_after=0|1`、`words=`（两次回复各有没有三个词）、
+`unexpected=`（失败、中止或低于线的压缩，没有就不写）、`session=`（会话文件里的压缩记录数）、`answered_after=0|1`（压缩之后这一轮有没有接着答；答完之后又压一次不影响它）、`words=`（两次回复各有没有三个词）、
 `cache=`（两轮里每次模型调用的「读|写」缓存，按先后）。压缩之后的那次调用应当写下新的开头（读得少、写得多），再往后的调用应当读回它；
 只报数，不影响判定。
 
