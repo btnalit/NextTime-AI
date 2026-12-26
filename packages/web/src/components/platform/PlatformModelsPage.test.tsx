@@ -1202,7 +1202,7 @@ describe('PlatformModelsPage', () => {
     fireEvent.change(within(form).getByTestId('provider-base-url'), { target: { value: '' } });
     const check = within(form).getByTestId('provider-probe-selected') as HTMLButtonElement;
     expect(check.disabled).toBe(true);
-    expect(check.parentElement?.textContent).toContain('先填 Base URL');
+    expect(check.parentElement?.textContent).toContain(`先填 ${'Base URL'}`);
   });
 
   it('a key the provider refused (401) is not spent on probing the suggestions', async () => {
