@@ -273,21 +273,21 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
     await reachLoginForm(page);
 
     const wrong = await turnedDown(page, adminLogin, 'definitely-the-wrong-password');
-    // Tolerant of an account already locked by a retried run of this same test.
-    expect([401, 423]).toContain(wrong.status);
+    expect(wrong.status).toBe(401);
     for (let attempt = 1; attempt < 5; attempt++) {
       await turnedDown(page, adminLogin, 'definitely-the-wrong-password');
     }
 
     // Even the right password is refused now, and the page still says what it said at first.
     const locked = await turnedDown(page, adminLogin, currentPassword);
-    expect(locked.status).toBe(423);
+    expect(locked.status).toBe(401);
     expect(locked.says).toBe(wrong.says);
     await expect(page.getByText(BAD_CREDENTIALS_MESSAGE)).toBeVisible();
     await expect(page.getByTestId('login-refused')).toContainText('锁定几分钟');
 
     // Nor does it read any differently for a login nobody has.
     const nobody = await turnedDown(page, `nobody${Date.now().toString(36)}`, 'wrong-password');
+    expect(nobody.status).toBe(locked.status);
     expect(nobody.says).toBe(locked.says);
   });
 });

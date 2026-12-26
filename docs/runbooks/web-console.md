@@ -163,7 +163,7 @@ S3.14 起的侧栏角色徽标与"治理"导航分组显隐（第 1 批起"治�
 | 现象 | 先查 | 说明 |
 |---|---|---|
 | `admin` 登录名或密码不正确、找不到初始密码 | 平台是否已经有活跃管理员（此时密码文件已被删除、不会重生成） | 按 `host-bootstrap.md`「首次登录」读 `secrets/setup/initial-admin-password`；文件丢了用 CLI `create-platform-admin`/`set-password` 兜底 |
-| 登录页提示登录名或密码不正确 | 用户是否存在、密码是否已由管理员设置（迁移回填的用户无密码，需 `bootstrap.js set-password` 或"用户"页重置） | `POST /api/auth/login` 返回 401 `bad_credentials`；5 次失败后 423 `locked`，5 分钟 |
+| 登录页提示登录名或密码不正确 | 用户是否存在、密码是否已由管理员设置（迁移回填的用户无密码，需 `bootstrap.js set-password` 或"用户"页重置） | `POST /api/auth/login` 一律返回 401 `bad_credentials`。连续错 5 次锁 5 分钟，期间密码对了也是这个回答；到期后再连错 2 次又锁 5 分钟，登录成功后从头计数。是不是被锁，看平台审计里的「账户已锁定」（`user.login_locked`，带锁到几点、是登录还是改密码时锁的），锁着期间的尝试在内核日志里（`event: login_refused`，只有用户 id）。等到点，或由平台管理员重置密码。已登录后改密码被锁仍返回 423 `locked` |
 | 登录后页面要求先改密码 | 该用户的密码是临时密码（管理员设置 / `set-password --temporary`） | 内核在改完之前对所有工作区能力返回 403 `password_change_required` |
 | 登录后看到"你还不属于任何工作区" | 该用户没有活跃的成员资格（平台管理员默认没有业务数据权限，§7.11） | 由工作区 owner 在成员页添加，或管理员在"用户"页加成员资格 |
 | 登录页（API key 折叠项）提示"This key was not accepted" | key 是否来自本工作区的 `bootstrap add-principal` 或治理页新建的成员 | WS `authenticate` 返回 `-32001 unauthorized` |

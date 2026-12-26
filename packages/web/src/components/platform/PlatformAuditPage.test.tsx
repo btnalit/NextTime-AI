@@ -392,6 +392,36 @@ describe('PlatformAuditPage', () => {
     expect(list.textContent).not.toContain('null');
   });
 
+  it('legacy 1248: an account’s lock reads as the platform’s own act, not a host operator’s', async () => {
+    const http = scriptedHttp({
+      platform_audit_query: () => ({
+        items: [
+          row({
+            id: 'audit-login-locked',
+            action: 'user.login_locked',
+            actorUserId: null,
+            actorLogin: null,
+            actingThrough: 'system',
+            resourceType: 'user',
+            resourceId: 'u-1',
+            payload: {
+              attributedActor: false,
+              login: 'alice',
+              lockedUntil: '2026-12-26T00:05:00.000Z',
+              during: 'sign_in',
+            },
+          }),
+        ],
+      }),
+    });
+    renderPage(http);
+
+    const list = await screen.findByTestId('platform-audit-list');
+    expect(list.textContent).toContain('账户已锁定');
+    expect(list.textContent).toContain('平台（自动）');
+    expect(list.textContent).not.toContain('主机操作员');
+  });
+
   it('field-inventory §11: the action box suggests platform-scope capability names and platform lifecycle actions only', async () => {
     const http = scriptedHttp({
       list_users: () => ({ items: [] }),

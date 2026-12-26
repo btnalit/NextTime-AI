@@ -505,6 +505,8 @@ export const PLATFORM_LIFECYCLE_ACTIONS = [
   'user.identity_claimed',
   // Legacy 965: a self-service password change.
   'user.password_changed',
+  // Legacy 1248: wrong passwords locked an account; the platform's own act, no actor.
+  'user.login_locked',
   'principal.user_rebound',
   // Legacy 719: `merge_user` of a disabled user, one row per membership that is usable again.
   'platform.membership_restored',

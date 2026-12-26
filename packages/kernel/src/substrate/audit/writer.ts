@@ -24,7 +24,8 @@ export interface AuditRecordInput {
    *  detail); migration core 0036 extends the same allowance to the operator CLI's five `cli.*`
    *  identity actions (R-28 / L1-14, `cli/bootstrap.ts` `writeCliIdentityAudit`), core 0040
    *  to `cli.observations_compacted` (leftover 103, `cli/compact-observations.ts`), and core 0043
-   *  to `cli.raw_secrets_scrubbed` (legacy 183–187, `cli/scrub-raw-secrets.ts`). Any other
+   *  to `cli.raw_secrets_scrubbed` (legacy 183–187, `cli/scrub-raw-secrets.ts`), and core 0073 to
+   *  `user.login_locked` (legacy 1248, `application/identity/users.ts`). Any other
    *  actor-less platform row is still rejected by the DB constraint — this
    *  interface does not enforce that narrower shape itself, so get it exactly right at the call
    *  site or the INSERT fails. */
@@ -32,7 +33,7 @@ export interface AuditRecordInput {
   /** FK to `principals` — the acting Principal (I13: for a Handle call, its `on_behalf_of`). */
   readonly actorPrincipalId: string | null;
   /** The acting platform user, for platform rows (`workspace_id is null`) — omitted only for the
-   *  unattributed operator-CLI cases above. */
+   *  unattributed cases above. */
   readonly actorUserId?: string;
   /** The governed action name — the capability name for capability-dispatch audit rows. */
   readonly action: string;
