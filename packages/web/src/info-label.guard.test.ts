@@ -90,7 +90,6 @@ const PENDING: Readonly<Record<string, { readonly count: number; readonly by: st
   'components/platform/integrations/GateAddressChanges.tsx': { count: 1, by: '1143b' },
   'components/platform/providers/ProviderForm.tsx': { count: 2, by: '1143b' },
   'components/systems/SystemAccessCard.tsx': { count: 5, by: '1143b' },
-  'components/goals/GoalStepsSection.tsx': { count: 1, by: '1143b, after #1970' },
   'components/ApprovalQueuePage.tsx': { count: 1, by: 'console-11a' },
   'components/approvals/ApprovalDetail.tsx': { count: 1, by: 'console-11a' },
 };
