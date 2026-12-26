@@ -13,6 +13,7 @@ import {
   readGoalAcceptance,
   readGoalListFilter,
   readIntegrationsTab,
+  readModelsTab,
   readOpenAdminAgentChat,
   readSystemView,
   routeFromHash,
@@ -189,6 +190,18 @@ describe('readIntegrationsTab (legacy 380)', () => {
     expect(hrefs.platformIntegrationsTab('connectors')).toBe(hrefs.platformIntegrations());
     expect(readIntegrationsTab(hrefs.platformIntegrations())).toBeNull();
     expect(readIntegrationsTab('#/platform/integrations?tab=bogus')).toBeNull();
+  });
+});
+
+describe('readModelsTab (console redesign batch 9b)', () => {
+  it('reads the tab hrefs.modelsTab writes; 模型 keeps the old address and reads as null', () => {
+    for (const tab of ['quotas', 'policies', 'agent'] as const) {
+      expect(readModelsTab(hrefs.modelsTab(tab))).toBe(tab);
+      expect(routeFromHash(hrefs.modelsTab(tab))).toEqual({ kind: 'models' });
+    }
+    expect(hrefs.modelsTab('models')).toBe('#/govern/models');
+    expect(readModelsTab('#/govern/models')).toBeNull();
+    expect(readModelsTab('#/govern/models?tab=bogus')).toBeNull();
   });
 });
 
