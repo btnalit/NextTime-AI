@@ -22,6 +22,7 @@ import { type Locator, type Page, expect } from '@playwright/test';
  * so it stays the link's name there too, and the item shows it in a tooltip on hover and focus.
  */
 export const NAV_LABELS = [
+  '今天',
   '对话',
   '审批中心',
   '目标',

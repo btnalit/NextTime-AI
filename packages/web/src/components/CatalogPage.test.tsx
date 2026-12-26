@@ -2398,7 +2398,7 @@ describe('CatalogPage', () => {
     expect(document.activeElement?.getAttribute('role')).toBe('tab');
   });
 
-  it('legacy 245: the card and the Workers tab share one readiness read, on load and after a publish', async () => {
+  it('batch 14a: a Worker publish makes the Workers tab read readiness again, and the page has no card of its own', async () => {
     let published = false;
     const http = scriptedHttp({
       execution_readiness: () => ({ ready: true, gates: [], workers: [], missing: [] }),
@@ -2419,20 +2419,11 @@ describe('CatalogPage', () => {
         return {};
       },
     });
-    // Legacy 253: the card's separate health read (`includeGateHealth`) is not a readiness read —
-    // it is made once and not reloaded by a publish.
-    const healthReads = () =>
-      http.calls.filter(
-        (c) =>
-          c.name === 'execution_readiness' &&
-          (c.params as { includeGateHealth?: boolean } | undefined)?.includeGateHealth === true,
-      ).length;
-    const reads = () =>
-      http.calls.filter((c) => c.name === 'execution_readiness').length - healthReads();
+    const reads = () => http.calls.filter((c) => c.name === 'execution_readiness').length;
     renderPage(http, 'workers');
     const detail = await selectRow((await screen.findAllByTestId('catalog-row'))[0] as HTMLElement);
-    await screen.findByTestId('execution-readiness-body');
-    expect(reads()).toBe(1);
+    await waitFor(() => expect(reads()).toBe(1));
+    expect(screen.queryByTestId('today-agent')).toBeNull();
     fireEvent.click(within(detail).getByRole('button', { name: /^发布$/ }));
     await waitFor(() =>
       expect(http.calls.some((c) => c.name === 'publish_worker_definition')).toBe(true),
@@ -2440,7 +2431,6 @@ describe('CatalogPage', () => {
     await waitFor(() => expect(reads()).toBe(2));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(reads()).toBe(2);
-    expect(healthReads()).toBe(1);
   });
 
   // S8 W2 U2 (audit CW1): the entry definition renders in its own section with no Deprecate
@@ -3297,18 +3287,16 @@ describe('CatalogPage master-detail (console redesign P3-5)', () => {
     expect(screen.getByTestId('skills-new-draft').className).not.toContain('bg-primary');
   });
 
-  // V2: the old itemized `ExecutionPrerequisiteBar` block is gone from this page — the same
-  // quiet `ExecutionReadinessCard` the 对话 page renders (console redesign P3-3) is reused here
-  // instead of a second, differently-shaped readiness read.
-  it('renders execution readiness through the quiet ExecutionReadinessCard, not the old ExecutionPrerequisiteBar', async () => {
+  // Batch 14a (design §11.5 rule 3): what the agent can use is on 今天 alone.
+  it('says nothing about what the agent can use, and does not read it for that', async () => {
     const http = scriptedHttp({
-      execution_readiness: () => ({ ready: true, gates: [], workers: [], missing: [] }),
       list_operations: () => ({ items: [] }),
       get_operation_stats: () => ({ items: [] }),
     });
     renderPage(http);
-    await screen.findByTestId('execution-readiness-body');
-    expect(screen.queryByTestId('execution-prerequisite-bar')).toBeNull();
+    await waitFor(() => expect(http.calls.some((c) => c.name === 'list_operations')).toBe(true));
+    expect(screen.queryByTestId('today-agent')).toBeNull();
+    expect(http.calls.some((c) => c.name === 'execution_readiness')).toBe(false);
   });
 });
 

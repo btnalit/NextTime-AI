@@ -25,8 +25,8 @@
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
-| 今天 | `#/work/today`（默认落点；审计员落在审计页） | 等你决定（和铃铛同一份，D10）、我的目标的状态条、最近的对话、问一句就开新对话 | 全员；我的目标只给能确认目标的角色，等你决定只数这个角色能处理的 | `get_workspace`、`execution_readiness`、`list_goals`、`list_chats`、`new_chat`、`send_chat_message` |
-| 对话 | `#/work/chats`、`#/work/chats/<id>` | 三栏：对话列表（按今天、昨天、更早分组）加会话。会话里有内联审批卡、目标卡、工具调用；附件和模型选择在输入区里；没有消息时给三个能点的开头；列表页顶部有「执行就绪」条 | 全员 | WebSocket：`subscribe_chat`、`send_chat_message`、`new_chat`、`get_chat_history`；HTTP：`list_chats`、`rename_chat`、`archive_chat`、`stop_agent`、`execution_readiness`、`approve`、`reject` |
+| 今天 | `#/work/today`（默认落点；审计员落在审计页） | 问一句就开新对话；等你决定（和铃铛同一份，D10）；我的目标的状态条与最多 3 个没结束的目标；我的智能体（能用几个系统、哪些用不了、去哪里解决，完整的只在这一页）；最近的对话 | 全员；我的目标只给能确认目标的角色，等你决定只数这个角色能处理的，审计员没有我的智能体 | `get_workspace`、`execution_readiness`、`list_goals`、`list_gatekeepers` 与 `list_principals`（只在有动作等你决定时读，取名字）、`list_chats`、`new_chat`、`send_chat_message` |
+| 对话 | `#/work/chats`、`#/work/chats/<id>` | 三栏：对话列表（按今天、昨天、更早分组）加会话。会话里有内联审批卡、目标卡、工具调用；附件和模型选择在输入区里；没有消息时给三个能点的开头；智能体一个系统都用不了、或还没有 Worker 时，输入框上面有一行，链到今天 | 全员 | WebSocket：`subscribe_chat`、`send_chat_message`、`new_chat`、`get_chat_history`；HTTP：`list_chats`、`rename_chat`、`archive_chat`、`stop_agent`、`execution_readiness`、`approve`、`reject` |
 | 审批中心 | `#/work/approvals`、`#/work/approvals/<id>` | 动作审批队列，列表加详情；历史；「总是允许」 | 审批人 | `list_pending`、`get_action`、`approve`、`reject`、`list_action_requests`、`set_auto_approved_action_kind` |
 | 目标 | `#/work/goals`、`#/work/goals/<id>` | 目标列表；单个目标的计划、步骤（输出里的长文本可以阅读、复制、下载）、验收、预算、修订；确认、暂停、恢复、取消、修订计划 | 全员（成员只看自己的，所有者看全工作区） | `list_goals`、`get_goal`、`get_goal_revision`、`list_goal_unresolved_actions`、`confirm_goal`、`reject_goal`、`pause_goal`、`resume_goal`、`cancel_goal`、`end_goal`、`release_goal_hold`、`revise_goal`、`decide_plan_revision`、`approve_step_trial`、`confirm_goal_acceptance`、`reconcile_goal_action` |
 | 任务与定时 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |

@@ -13,8 +13,8 @@ import { type CatalogTab, hrefs } from '../../lib/router.js';
 
 /**
  * components/readiness/readiness-copy: the one place `ExecutionReadinessMissingWire.code` (and,
- * for `no_grant`, its `gateId`) turns into console copy — used by `ExecutionReadinessCard` (J1's
- * "开始使用" card, mounted on both 对话 and, since console redesign P3-5, 能力目录) and, for the
+ * for `no_grant`, its `gateId`) turns into console copy — used by `ExecutionReadinessCard`
+ * (「我的智能体」 on 今天, its only place since batch 14a) and, for the
  * per-gate reasons, `systems/SystemAccessCard`, so they never drift on wording or on which page a
  * code sends the reader to. (J1's original hint bar, `ExecutionPrerequisiteBar`, was unmounted by
  * P3-5 and deleted with leftover 98.)
@@ -170,9 +170,10 @@ function askFor(fix: Fix, reader: ReadinessReader, t: Translate): string | undef
   // Where only an owner may, the owners are named (legacy 245); where another role may too, the
   // names would leave those people out, so the roles alone are said.
   const ownerOnly = holderRoles(fix.name).length === 0 ? owners : undefined;
+  const who = capabilityHolders(fix.name, t, 'or');
   return t(
-    `这一步要${capabilityHolders(fix.name, t, 'or')}来做，请联系${ownerOnly ?? '他们'}。`,
-    `${capabilityHolders(fix.name, t, 'or')} has to do this; ask ${ownerOnly ?? 'one of them'}.`,
+    `这一步要${who}来做，请联系${ownerOnly ?? '他们'}。`,
+    `${who.charAt(0).toUpperCase()}${who.slice(1)} has to do this; ask ${ownerOnly ?? 'one of them'}.`,
   );
 }
 

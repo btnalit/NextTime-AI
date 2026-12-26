@@ -13,6 +13,9 @@ export interface DashboardCardProps extends Omit<HTMLAttributes<HTMLElement>, 't
   readonly actions?: ReactNode;
   /** Pads the body (default). Pass `false` when the body is a list that sets its own edges. */
   readonly padded?: boolean;
+  /** The rule under the title row (default). `false` when the title leads straight into a figure
+   *  the body opens with. */
+  readonly headRule?: boolean;
 }
 
 /**
@@ -31,6 +34,7 @@ export function DashboardCard({
   titleInfo,
   actions,
   padded = true,
+  headRule = true,
   className,
   children,
   ...rest
@@ -45,7 +49,12 @@ export function DashboardCard({
       {...rest}
     >
       {hasHeader ? (
-        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <header
+          className={cn(
+            'flex items-center justify-between gap-3 px-4 py-3',
+            headRule && 'border-b border-border',
+          )}
+        >
           {title !== undefined && titleInfo !== undefined ? (
             <div className="with-info-tip">
               <h2 className="text-14 font-semibold text-text">{title}</h2>
