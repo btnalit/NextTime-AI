@@ -425,6 +425,22 @@ describe('ApprovalDetail (S6-A B2 / B3 / C25)', () => {
     const stale = screen.getByTestId('approval-always-allow-stale');
     expect(stale.textContent).toMatch(/门上现在发布的是\s*v3/);
     expect(stale.textContent).toContain('工作区所有者');
+    // Batch 11a: with what will happen, not below the folded details.
+    expect(stale.closest('section')?.textContent).toContain('会发生什么');
+  });
+
+  it('batch 11a: once decided, the older definition is still named', () => {
+    renderDetail({
+      status: 'executed',
+      publishedDefinition: {
+        version: 3,
+        requestIsCurrent: false,
+        requestDigest: `sha256:${'0f'.repeat(32)}`,
+        requestVersion: 2,
+      },
+    });
+    expect(screen.queryByTestId('approval-always-allow-stale')).toBeNull();
+    expect(screen.getByTestId('approval-definition').textContent).toContain('v2');
   });
 
   it('legacy 216 ②: the page names the definition the older request was made under', () => {
@@ -714,6 +730,54 @@ describe('the new layout (batch 11a)', () => {
     ]);
     expect(JSON.parse(cells[5]?.[1] ?? '')).toEqual({ A: [1] });
     expect(screen.getByTestId('approval-detail').textContent).not.toContain('sk-secret');
+  });
+
+  it('a parameter hides nothing: unseen characters are shown, and a long blank stretch is said in words', () => {
+    renderDetail({
+      params: {
+        bidi: 'a\u202Eb',
+        spaced: 'web-1 ',
+        nested: { inner: 'x\u200By' },
+        'na\u200Bme': 'v',
+        lines: `first\n${'\n'.repeat(60)}  last`,
+        wide: `first${'\u2800'.repeat(200)}last`,
+        script: 'one\n\ntwo\n    three',
+        both: `first${'\n'.repeat(6)}${'\u2800'.repeat(200)}last`,
+      },
+    });
+    const shown = within(screen.getByTestId('approval-params'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((tr) =>
+        within(tr)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent),
+      );
+    expect(shown[0]).toEqual(['bidi', 'a\\u{202E}b']);
+    expect(shown[1]).toEqual(['spaced', '"web-1 "']);
+    expect(shown[2]?.[1]).toContain('x\\u{200B}y');
+    expect(shown[3]?.[0]).toBe('na\\u{200B}me');
+    expect(shown[4]?.[1]).toBe('first\n（空了 60 行）\n  last');
+    expect(shown[5]?.[1]).toBe(`${'first'}（空了 200 个字符）${'last'}`);
+    expect(shown[6]?.[1]).toBe('one\n\ntwo\n    three');
+    expect(shown[7]?.[1]).toBe('first\n（空了 5 行）\nlast');
+  });
+
+  it('says whose account runs it, whether that is connected, and that its requester may not approve it', () => {
+    const { unmount } = renderDetail({
+      onBehalfOfAccount: 'not_connected',
+      requesterCanApprove: false,
+    });
+    expect(screen.getByTestId('approval-identity').textContent).toMatch(/Alice.*未连接/);
+    expect(screen.getByTestId('approval-policy').parentElement?.textContent).toContain(
+      '请求人不能自己批',
+    );
+    unmount();
+    renderDetail({ onBehalfOfAccount: 'connected' });
+    expect(screen.getByTestId('approval-identity').textContent).toMatch(/Alice.*已连接/);
+    expect(screen.getByTestId('approval-policy').parentElement?.textContent).not.toContain(
+      '请求人不能自己批',
+    );
   });
 
   it('says what happens from the request, and what its own published definition says of it', () => {

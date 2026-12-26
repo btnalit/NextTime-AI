@@ -279,11 +279,12 @@ export function ApprovalDetail({
   // scope — or nothing, when it names neither.
   const object = row.target ? actionTargetText(row.target, t) : scopeLabel;
   // Legacy 216 ①: the definition the request was made under, for every approver — unless the
-  // sentence beside the always-allow choice already says it (a stale or unpublished definition).
+  // sentence on why always-allow is not offered already says it (a stale or unpublished one).
   // One that is not the definition published now is part of what is being approved, so it stands
   // with the action; the ordinary case is a technical detail.
+  const blockSaid = decidable && !ownRequestLocked ? alwaysAllowBlock : null;
   const definitionText =
-    alwaysAllowBlock === 'stale' || alwaysAllowBlock === 'unpublished'
+    blockSaid === 'stale' || blockSaid === 'unpublished'
       ? null
       : requestDefinitionText(row.publishedDefinition, t);
   const definition =
@@ -706,6 +707,21 @@ export function ApprovalDetail({
         {definition !== null && !definitionIsCurrent ? (
           <p className="text-small text-2 m-0">{definition}</p>
         ) : null}
+        {blockSaid === 'stale' &&
+        publishedVersion !== null &&
+        row.publishedDefinition !== undefined ? (
+          <p className="field-hint" data-testid="approval-always-allow-stale">
+            {alwaysAllowStaleRequestText(t, {
+              ...row.publishedDefinition,
+              version: publishedVersion,
+            })}
+          </p>
+        ) : null}
+        {blockSaid === 'unpublished' ? (
+          <p className="field-hint" data-testid="approval-always-allow-unpublished">
+            {alwaysAllowUnpublishedText(t, row.actionKindTag, gateName)}
+          </p>
+        ) : null}
         {operation !== null ? (
           <div className="text-small text-2" data-testid="approval-operation-description">
             <FailureReasonText
@@ -774,21 +790,6 @@ export function ApprovalDetail({
                   : null}
               </span>
             </label>
-          ) : null}
-          {alwaysAllowBlock === 'stale' &&
-          publishedVersion !== null &&
-          row.publishedDefinition !== undefined ? (
-            <p className="field-hint" data-testid="approval-always-allow-stale">
-              {alwaysAllowStaleRequestText(t, {
-                ...row.publishedDefinition,
-                version: publishedVersion,
-              })}
-            </p>
-          ) : null}
-          {alwaysAllowBlock === 'unpublished' ? (
-            <p className="field-hint" data-testid="approval-always-allow-unpublished">
-              {alwaysAllowUnpublishedText(t, row.actionKindTag, gateName)}
-            </p>
           ) : null}
           <p className="text-3 text-small m-0">
             {t(

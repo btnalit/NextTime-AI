@@ -1,4 +1,5 @@
 import { visibleLines, visibleText } from '@nexttime/shared';
+import type { ReactNode } from 'react';
 import { prettyJsonVisible, redactSensitive } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 
@@ -12,6 +13,37 @@ function plainString(value: string): boolean {
   } catch {
     return true;
   }
+}
+
+/** White space, and the letters that take room and show nothing. */
+const BLANK = /[\s\u115F\u1160\u2800\u3164\uFFA0]{8,}/g;
+
+/** `text` with a long blank stretch said in words, so the reader knows that more follows it. */
+function ShownText({ text }: { readonly text: string }) {
+  const t = useT();
+  const parts: ReactNode[] = [];
+  let from = 0;
+  for (const { 0: blank, index } of text.matchAll(BLANK)) {
+    const lines = blank.split('\n').length - 1;
+    if (lines < 4 && blank.length < 80) continue;
+    parts.push(
+      text.slice(from, index),
+      <span key={index} className="text-3" data-testid="approval-param-blank">
+        {lines < 4
+          ? t(`（空了 ${blank.length} 个字符）`, `(${blank.length} blank characters)`)
+          : t(`\n（空了 ${lines - 1} 行）\n`, `\n(${lines - 1} blank lines)\n`)}
+      </span>,
+    );
+    // What is left on the next line is its indent, unless that is a blank stretch of its own.
+    const indent = blank.length - blank.lastIndexOf('\n') - 1;
+    from = index + blank.length - (lines < 4 || indent >= 80 ? 0 : indent);
+  }
+  return (
+    <>
+      {parts}
+      {text.slice(from)}
+    </>
+  );
 }
 
 /**
@@ -38,9 +70,13 @@ export function ApprovalParams({ params }: { readonly params: Readonly<Record<st
               <td className="mono">{visibleText(name)}</td>
               <td className="mono">
                 <div className="approval-param-value">
-                  {typeof value === 'string' && plainString(value)
-                    ? visibleLines(value)
-                    : prettyJsonVisible(value)}
+                  <ShownText
+                    text={
+                      typeof value === 'string' && plainString(value)
+                        ? visibleLines(value)
+                        : prettyJsonVisible(value)
+                    }
+                  />
                 </div>
               </td>
             </tr>

@@ -291,6 +291,34 @@ describe('ActionRequestCard', () => {
     expect(line).not.toMatch(/批准了|拒绝了/);
   });
 
+  it('batch 11a: approved, but the 「总是允许」 rule refused: the confirm and its error stay', async () => {
+    const onApprove = vi.fn(async () => {
+      rerender(<ActionRequestCard {...props} card={baseCard({ status: 'approved' })} />);
+      throw new HttpError('capability_error', 'no rule', 'version_changed');
+    });
+    const { rerender, props } = renderCard({ onApprove });
+    fireEvent.click(screen.getByRole('button', { name: /总是允许/ }));
+    const confirm = screen.getByTestId('action-card-always-allow-confirm');
+    fireEvent.click(within(confirm).getByRole('button', { name: '批准并总是允许' }));
+    await waitFor(() => expect(onApprove).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('action-card-always-allow-confirm')).getByRole('alert'),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByTestId('action-request-card')).toBeTruthy();
+  });
+
+  it('batch 11a: approved, then taken back before it ran: the line does not say it was approved', () => {
+    renderCard({
+      card: baseCard({ status: 'withdrawn' }),
+      decision: { decidedBy: 'p-2', name: '陈默', decidedAt: null, reason: null },
+    });
+    const line = screen.getByTestId('action-card-decided');
+    expect(line.textContent).not.toMatch(/批准了|拒绝了/);
+    expect(line.querySelector('.decided-line-lapsed')).not.toBeNull();
+  });
+
   it('batch 11a: a decision whose error is still to be read keeps the card open', () => {
     renderCard({
       card: baseCard({ status: 'approved' }),

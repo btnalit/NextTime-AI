@@ -416,6 +416,44 @@ describe('待处理: order, and what a row says (batch 11a)', () => {
     );
   });
 
+  it('what was typed and ticked for one request is not there for the next one', async () => {
+    const rows = ['ar-1', 'ar-2'].map((id, index) =>
+      row({
+        id,
+        suspectedSecretValues: 1,
+        suspectedSecretPaths: ['container'],
+        requestedAt: `2026-09-03T00:0${index}:00.000Z`,
+      }),
+    );
+    const http = scriptedHttp([() => Promise.resolve(rows)]);
+    function Page() {
+      const [selectedId, setSelectedId] = useState<string | undefined>('ar-1');
+      return (
+        <ApprovalQueuePage
+          http={http}
+          pushes={SILENT_PUSH_SOURCE}
+          selectedId={selectedId}
+          onSelect={(id) => setSelectedId(id ?? undefined)}
+        />
+      );
+    }
+    render(<Page />);
+    const [, second] = await screen.findAllByTestId('approval-row');
+    fireEvent.change(screen.getByTestId('approval-reason'), { target: { value: '核对过了' } });
+    for (const tick of screen.getAllByRole('checkbox')) fireEvent.click(tick);
+    expect((screen.getByTestId('approval-approve') as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(second as HTMLElement);
+    expect(screen.getByTestId('approval-detail').getAttribute('data-action-request-id')).toBe(
+      'ar-2',
+    );
+    expect((screen.getByTestId('approval-reason') as HTMLTextAreaElement).value).toBe('');
+    for (const tick of screen.getAllByRole('checkbox')) {
+      expect((tick as HTMLInputElement).checked).toBe(false);
+    }
+    expect((screen.getByTestId('approval-approve') as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('a row says what asked for it: the scheduled task, the goal’s step, or the person', async () => {
     const http = scriptedHttp([
       () =>
