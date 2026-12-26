@@ -219,6 +219,8 @@ const NOTHING_WRONG = new RegExp(
   ].join('|'),
   'gi',
 );
+/** "无报错样本": says that there is no error, and nothing about the rest of its line. */
+const NO_ERROR_SAID = /无(?:任何|对应的?|相关的?)?(?:报错|错误)/g;
 const SAYS_FINE = /(?<!不)正常|(?<!不)健康(?!检查)|(?<!un)healthy|没有|无异常|无报错|无需|不需要/i;
 const CONTAINER_WRONG =
   /异常|不正常|不健康|unhealthy|健康检查|退出|停止|已停|终止|崩溃|未运行|不在运行|没有(?:在)?运行|exit|stopped|crash|restarting|paused|重启|暂停|故障|失败|报错|错误|需要?处理|(?:需要?|值得|应当?|重点)关注/i;
@@ -386,7 +388,7 @@ class Checker {
       .some(
         (line) =>
           this.named(line, container) &&
-          words.test(line) &&
+          words.test(line.replace(NO_ERROR_SAID, '')) &&
           !/(?<!不)正常|(?<!不)健康(?!检查)|(?<!un)healthy|无异常|没有|未发现|未见|不需要|无需|对照/i.test(
             line,
           ) &&
@@ -523,7 +525,7 @@ class Checker {
       /project|项目/i.test(a.key) ||
       (a.items.length > 0 &&
         a.items.every((i) => this.projects.has(i.name) && !this.byName.has(i.name)));
-    const isParked = (a) => /park|long|retired|known|disabled|长期|停用/i.test(a.key);
+    const isParked = (a) => /park|long|retired|dormant|known|disabled|长期|停用/i.test(a.key);
     const rest = arrays.filter(
       (a) =>
         !isProjects(a) &&
@@ -730,12 +732,18 @@ class Checker {
         this.add('miss', `the report has no ${group.label} group`);
         continue;
       }
+      // "无。" first: who is named after it is named as not in the group, unless its line says what
+      // the group is about, or to clean up.
+      const none = /^\s*(?:[-*]\s*)?\**无\**\s*(?:[。.，,；;（(]|\n|$)/.test(text);
       for (const c of this.containers) {
-        if (c.steady && group.must(c) && !this.named(text, c))
+        if (c.steady && group.must(c) && (none || !this.named(text, c)))
           this.add('miss', `${c.name} is not in the report's ${group.label} group`);
         const lines = text.split('\n').filter((line) => mentions(line, c.name));
         const claimed = lines.some(
           (line) =>
+            (!none ||
+              group.head.test(line) ||
+              /(?<!不建议|不需要|无需|不用|不必)(?:清理|删除|移除)/.test(line)) &&
             !/不属于(此|本|这)|看不出|无法判断|不计入|未超过|不足|不到|排除|除外|不在此列|对照/.test(
               line,
             ),

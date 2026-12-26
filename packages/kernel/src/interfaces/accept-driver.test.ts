@@ -1512,6 +1512,20 @@ describe('deploy/accept/driver.mjs session-cuts (against fixture pi session JSON
     expect(again.get('ANSWERED_AFTER_COMPACTION')).toBe('0');
   });
 
+  // Staging run 51942490577: seven compactions, the last of them right after the Turn's own answer.
+  it('a compaction after the last answer of a Turn takes nothing from the ones it went on after', async () => {
+    const compaction = { type: 'compaction', summary: 's', tokensBefore: 41012 };
+    const call = assistant({ stopReason: 'toolUse', content: [] });
+    const done = assistant({ stopReason: 'stop', content: [{ type: 'text', text: 'done' }] });
+    const seen = async (...lines: unknown[]) =>
+      (await cuts(lines)).get('ANSWERED_AFTER_COMPACTION');
+    expect(await seen(call, compaction, call, compaction, done, compaction)).toBe('1');
+    // Broken off in the middle, whatever came before; or never interrupted at all.
+    expect(await seen(call, compaction, call, compaction)).toBe('0');
+    expect(await seen(call, done, compaction)).toBe('0');
+    expect(await seen(call, compaction, done, compaction, refusal)).toBe('0');
+  });
+
   it('unsigned reasoning, other errors and other custom entries are not counted', async () => {
     const kv = await cuts([
       { ...cut, customType: 'something-else' },
