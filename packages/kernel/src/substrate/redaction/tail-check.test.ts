@@ -144,6 +144,12 @@ describe('tailChecked — a line whose first pair has a bare value is read to it
     [`  password: ${FAKE} (old)`, `  password: ${R}`],
     [`- password: ${FAKE} more`, `- password: ${R}`],
     [`\t- password: ${FAKE} more`, `\t- password: ${R}`],
+    // After the time a gate puts at the start of a log line (legacy 1187).
+    [`2026-01-31T08:00:00Z PGPASSWORD=${FAKE} psql`, `2026-01-31T08:00:00Z PGPASSWORD=${R}`],
+    [
+      `2026-01-31T08:00:00Z   export A_TOKEN=${FAKE} x`,
+      `2026-01-31T08:00:00Z   export A_TOKEN=${R}`,
+    ],
   ])('%s', (text, expected) => {
     expect(tailChecked(text)).toEqual({
       value: expected,
@@ -160,6 +166,8 @@ describe('tailChecked — a line whose first pair has a bare value is read to it
     [`x API_TOKEN=${FAKE} rest`, `x API_TOKEN=${R} rest`],
     [`--password ${FAKE} rest`, `--password ${R} rest`],
     [`PGPASSWORD="${FAKE}" psql`, `PGPASSWORD="${R}" psql`],
+    [`2026-01-31T08:00:00Z x A_TOKEN=${FAKE} y`, `2026-01-31T08:00:00Z x A_TOKEN=${R} y`],
+    [`2026-01-31 8:00 A_TOKEN=${FAKE} y`, `2026-01-31 8:00 A_TOKEN=${R} y`],
   ])('not when it ends there, is not its first pair, or is not bare: %s', (text, expected) => {
     expect(tailChecked(text)).toEqual({
       value: expected,
@@ -347,7 +355,13 @@ function wholly(text: string): string {
 describe('TailReader — a stream read as the whole text is (design §8, I-R3 a)', () => {
   /** A line's head longer than the eight characters a stream's value rules look back on, quoted
    *  and not, so a cut falls well before the name. */
-  const HEADS = ['', 'a long head of prose: ', 'she said "the line is ', "it's an open 'quote "];
+  const HEADS = [
+    '',
+    'a long head of prose: ',
+    'she said "the line is ',
+    "it's an open 'quote ",
+    '2026-01-31T08:00:00Z ',
+  ];
   const PAIRS = [
     `token=${FAKE}`,
     `token=${FAKE},x`,
