@@ -12,14 +12,17 @@ import { usePermissions } from './usePermissions.js';
  *
  * The third element changes the held answer in place — for a write whose answer says what changed
  * (`mark_notifications_read`), before the refresh that follows it settles.
+ * The fourth is `true` from a failed read until one succeeds: the answer held is then old, or there
+ * is none. A refusal is not a failure: the role reads nothing there.
  * `useDecisions` (「等你决定」) and `useNotifications` (the bell's 通知) read this way.
  */
 export function useRefreshingRead<T>(
   enabled: boolean,
   read: () => Promise<T>,
   capability: CapabilityName,
-): readonly [T | null, () => void, (change: (held: T) => T) => void] {
+): readonly [T | null, () => void, (change: (held: T) => T) => void, boolean] {
   const [value, setValue] = useState<T | null>(null);
+  const [failed, setFailed] = useState(false);
   const permissions = usePermissions();
   const inFlight = useRef(false);
   const again = useRef(false);
@@ -35,10 +38,13 @@ export function useRefreshingRead<T>(
         again.current = false;
         try {
           setValue(await read());
+          setFailed(false);
         } catch (err) {
           if (isForbiddenError(err)) {
             permissions.markDenied(capability);
             again.current = false;
+          } else {
+            setFailed(true);
           }
         }
       } while (again.current);
@@ -53,5 +59,5 @@ export function useRefreshingRead<T>(
     (update: (held: T) => T) => setValue((held) => (held === null ? held : update(held))),
     [],
   );
-  return [enabled ? value : null, () => void refresh(), change] as const;
+  return [enabled ? value : null, () => void refresh(), change, enabled && failed] as const;
 }

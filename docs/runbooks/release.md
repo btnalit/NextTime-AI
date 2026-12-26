@@ -287,7 +287,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **应用后**（只读，对活库）：再跑一次 `sudo sh scripts/restore-gate-check.sh`，把汇总行记进报告。没有恢复过的库里 `unknown`、`contradicted` 应为 0，原来那一批应当落进 `purged` 或 `unplaced`；`unplaced` 的完整输出存进 `docs/private/` 作基线（报告里只写数），以后恢复逐行比对，只看多出来的。`unknown` 不是 0 时把那几行交给维护者，不要重新提请求。
 - **回滚**：退回旧版本不用做别的，幂等文件格式没变。旧门写第一次时会把所有记录的时间又改成当时，再升回来之后，那之前的记录时间只会偏晚。
 
-### 3.270 同一个人几个对话同时发消息会排队（遗留 1180，迁移 core 0072，0.76.0 之后的下一版）
+### 3.270 同一个人几个对话同时发消息会排队（遗留 1180，迁移 core 0072，v0.77.0）
 
 > 主机步骤：窗口前、应用后；维护者本人：否
 
@@ -313,7 +313,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级影响**：升级后新建的工作区直接用新模板；已有的不自动变。工作区所有者在控制台「能力目录」打开入口定义，看差异、生成草稿，发布后生效。草稿会用模板替换掉工作区自己改过的提示词，改过的先看差异、在草稿里补回来。不采用也不会出错，只是提示词还说看不到步骤。
 - **回滚**：代码回退不影响已发布的入口定义。已经发布了新提示词的工作区，回退后 `find_procedures` 不再返回这些字段，要用回旧说法，按上一个版本的内容再发布一版。
 
-### 3.272 对话历史只往后加，升级后每个旧对话重写一次缓存（遗留 1191、1195，无迁移，0.76.0 之后的下一版）
+### 3.272 对话历史只往后加，升级后每个旧对话重写一次缓存（遗留 1191、1195，无迁移，v0.77.0）
 
 > 主机步骤：无；维护者本人：否
 
@@ -321,7 +321,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级影响**：旧对话直接能用，第一轮会重写一次缓存，之后稳定。
 - **回滚**：只退代码，会话文件格式不变。只退代码期间，成员权限变小不会清掉旧对话里已写的状态，需要清掉就让该成员开新对话。
 
-### 3.273 目标的计划可以写明最后交付哪份文本，已有工作区要自己采用新提示词（A3，迁移 goal 0026，0.76.0 之后的下一版）
+### 3.273 目标的计划可以写明最后交付哪份文本，已有工作区要自己采用新提示词（A3，迁移 goal 0026，v0.77.0）
 
 > 主机步骤：无；维护者本人：否
 
@@ -330,7 +330,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **应用后**（只读）：验收里 `PASS s16-deliverable-refused`、`PASS s16-deliverable` 两行都在。
 - **回滚**：只退代码，最早退到 v0.76.0；再往前的版本打不开带 `deliverable` 的目标。回退期间修订过的目标和存过新草稿的流程会丢掉这个声明，升回来后要重新写。
 
-### 3.274 模型的上下文长度从供应商读取，默认到 600,000 token 才自动压缩（遗留 1193，无迁移，0.76.0 之后的下一版）
+### 3.274 模型的上下文长度从供应商读取，默认到 600,000 token 才自动压缩（遗留 1193，无迁移，v0.77.0）
 
 > 主机步骤：应用后；维护者本人：否
 
@@ -341,6 +341,18 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   2. 「模型与供应商」里对每个供应商点一次「测试调用」，打开详情核对每个模型的长度和来源；写着「默认值」的在「编辑」里填。
   3. 运行层页点「现在重建」。它只换还在旧镜像上的容器；升级后、第 2 步之前就聊过的，容器已经是新镜像，按钮不管用，等它闲置 30 分钟自动停，下一轮起来就用新值。之后入口容器日志里有 `check=compaction_lines result=ok models=<N>`，N 是启用的供应商下的模型总数；是 0 就说明容器启动时 `models.json` 还没重写过：在控制台随便保存一个供应商，再等容器重启一次。
 - **回滚**：退代码之后要重写一次 `models.json`，再重建常驻智能体，顺序不能反；命令和核对在 `operations.md`「上下文长度与自动压缩」的最后一条。
+
+### 3.275 经 docker 门读的日志每行带时间，升级后要采用新清单（遗留 1187，无迁移，0.78.0 之后的下一版）
+
+> 主机步骤：应用后；维护者本人：是
+
+- **变了什么**：`container.logs_tail` 的每一行都以 Docker 收到它的时间开头，多了可选参数 `since`（多久以前，或带时区的时间），只返回从那时起的行。只读范围不变。
+- **升级影响**：这个 Operation 的定义变了。新的门起来后，已启用它的工作区调用 `container.logs_tail` 会被拒绝（409 `operation_definition_mismatch`），直到做完下面的步骤；其余六个 Operation 照常，新装的主机不用做。没有新的环境变量、卷和迁移。
+- **应用后**（**victor 手动**，控制台）：
+  1. 平台管理员：「平台 · 集成」打开 `gatekeeper-docker`，点「审阅并采用」。变化应当只有 `container.logs_tail` 一项。
+  2. 每个启用了它的工作区，所有者到「系统与授权」打开这个系统，点「与门公告对齐」，再到「能力目录」发布打开的那一条修订。
+  3. 核对：`gatekeeper-docker` 的详情里不再列出没对齐的工作区；让智能体读任意一个容器最近 1 小时的日志，每行以时间开头。
+- **回滚**：只退代码。旧版本的门起来后同样只有 `container.logs_tail` 被拒绝，把上面几步反过来再做一遍。
 
 ## 4. Hotfix 流程
 
@@ -457,14 +469,15 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | linkage `0007_task_no_progress_notifications`（遗留 967 阶段 3 W3-3c）：约束 `notifications_kind_subject` 多一种 kind `task_no_progress`（对象类型 `task`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0007 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现；它没有 `TaskNotContinued` 的消费者，出站行直接标为已派发 | 只需回退代码。要撤 schema（内核停着）：先删这种 kind 的行，再按 linkage 0006 重建约束，再删 `schema_migrations` 里 linkage 7 那一行（不删的话下次升级跳过 0007，旧约束拒绝这种 kind，出站行进死信） |
 | 0.74.0 | core `0071_gate_change_scope`（遗留 1153）：`gate_instances` 加列 `change_scope_announced`（jsonb）、`change_scope_allowed`（text[]），都可空、无默认、不回填 | 可逆 | 纯新增，上一版不读也不写这两列 | 只需回退代码，内核与 docker 门一起回退（§3.265）。两列留着，下次升级沿用已设的名单 |
 | 0.74.0 | governance `0050_service_session_expiry`（遗留 1139）：给没有 `expires_at` 的 active 服务会话补上名下 Handle 最晚的到期时间，只写数据、不改结构 | 可逆 | 上一版已经会读这一列，只是新开的服务会话又不写；校验 Handle 看它自己的期限，不看这一列 | 只需回退代码，补上的值留着 |
-| 0.76.0 之后的下一版 | core `0072_turn_queue`（遗留 1180）：`activities` 加列 `started_at`（默认 `now()`，旧 Turn 填成 `created_at`）和约束 `activities_queued_not_started_check`；唯一索引 `activities_one_running_turn_per_agent_uidx`、`activities_one_open_turn_per_chat_uidx`，普通索引 `activities_open_turns_idx`、`activities_turns_started_idx` | 可逆 | 上一版从不写 `queued`，插入时不点名 `started_at`；「一个智能体最多一个 `running`」只管带 `metadata.startAttempt` 的 Turn，上一版不写它，照旧可以同时有几个；「一个对话最多一个没结束的 Turn」对它就是 core 0008 已有的那条 | 只需回退代码。回退那一刻还在排队的 Turn 要用 §3.270 那条语句收尾，否则那个对话发不了消息 |
-| 0.76.0 之后的下一版 | goal `0026_class_reason_deliverable`（A3）：重定义 goal 0015 的 `goal_planning_class_reasons_valid`，原因码名单多 `approval_step_changed`、`deliverable_changed` 两个 | 可逆 | 只放宽名单，已有的行都还合格；上一版读得懂这两个码，从不写 | 只需回退代码，最早退到 v0.76.0：再往前的版本读不了带 `deliverable` 的计划，目标页打不开。要撤 schema：没有哪一轮的 `class_reasons` 用到这两个码时，按 goal 0015 原文重建函数，再删 `schema_migrations` 里 goal 26 那一行 |
-| 0.76.0 之后的下一版 | goal `0027_goal_refutations`（RS3）：新表 `goal_refutations`，带触发器 `goal_refutations_guard`、部分唯一索引 `goal_refutations_live_uidx`、索引 `goal_refutations_goal_run_idx`，按工作区的 RLS，应用角色只有 select / insert / update | 可逆 | 纯新增，不动已有表、不回填；上一版不读也不写这张表 | 只需回退代码，表留着。回退期间被标为「实际没达成」的目标又读成原来的先例极性，升回来恢复，不丢数据。要撤 schema（内核停着）：删表、删函数 `goal_refutations_guard()`，再删 `schema_migrations` 里 goal 27 那一行；写下的反证随表没了，审计里的 `goal_run.refute` 还在 |
+| 0.77.0 | core `0072_turn_queue`（遗留 1180）：`activities` 加列 `started_at`（默认 `now()`，旧 Turn 填成 `created_at`）和约束 `activities_queued_not_started_check`；唯一索引 `activities_one_running_turn_per_agent_uidx`、`activities_one_open_turn_per_chat_uidx`，普通索引 `activities_open_turns_idx`、`activities_turns_started_idx` | 可逆 | 上一版从不写 `queued`，插入时不点名 `started_at`；「一个智能体最多一个 `running`」只管带 `metadata.startAttempt` 的 Turn，上一版不写它，照旧可以同时有几个；「一个对话最多一个没结束的 Turn」对它就是 core 0008 已有的那条 | 只需回退代码。回退那一刻还在排队的 Turn 要用 §3.270 那条语句收尾，否则那个对话发不了消息 |
+| 0.77.0 | goal `0026_class_reason_deliverable`（A3）：重定义 goal 0015 的 `goal_planning_class_reasons_valid`，原因码名单多 `approval_step_changed`、`deliverable_changed` 两个 | 可逆 | 只放宽名单，已有的行都还合格；上一版读得懂这两个码，从不写 | 只需回退代码，最早退到 v0.76.0：再往前的版本读不了带 `deliverable` 的计划，目标页打不开。要撤 schema：没有哪一轮的 `class_reasons` 用到这两个码时，按 goal 0015 原文重建函数，再删 `schema_migrations` 里 goal 26 那一行 |
+| 0.77.0 | goal `0027_goal_refutations`（RS3）：新表 `goal_refutations`，带触发器 `goal_refutations_guard`、部分唯一索引 `goal_refutations_live_uidx`、索引 `goal_refutations_goal_run_idx`，按工作区的 RLS，应用角色只有 select / insert / update | 可逆 | 纯新增，不动已有表、不回填；上一版不读也不写这张表 | 只需回退代码，表留着。回退期间被标为「实际没达成」的目标又读成原来的先例极性，升回来恢复，不丢数据。要撤 schema（内核停着）：删表、删函数 `goal_refutations_guard()`，再删 `schema_migrations` 里 goal 27 那一行；写下的反证随表没了，审计里的 `goal_run.refute` 还在 |
 | 0.78.0 | goal `0028_step_approvals`（GO19a-1）：`step_runs` 加列 `kind`（默认 `worker`，插入触发器 `step_runs_kind` 按计划条目写），约束 `step_runs_waiting_reason_values` 与 `step_runs_failure_category_values`（换掉 `step_runs_failure_category_check`）按种类重述，触发器 `step_runs_approval_guard`、`step_runs_withdraw_approval`；新表 `step_approvals`（守卫 `step_approvals_guard`、RLS 策略 `step_approvals_visibility`、两个索引，应用角色只有 select / insert / update），函数 `step_approval_readable`、`step_approval_transition_allowed` | 可逆 | 上一版不读不写新列和新表，它建的步骤由触发器写上种类。Worker 步能写的等待原因与失败分类没有变。上一版的推进器到了审批步或正等着的审批步就 `paused(needs_decision)`，请求人能取消或修订；它结束那一步时触发器把没决定的询问撤回 | 只需回退代码，最早退到 v0.76.0（见 goal 0026 那一行；审批步自己要求的是 v0.75.0）。回退前先看有没有等着决定的检查点：`select goal_run_id, requester_id, expires_at from step_approvals where status = 'pending'`，有就告诉请求人，这些目标会暂停，升回来后继续；期间到期的，升级后第一次推进记成过期。要撤 schema：内核停着、且没有计划含审批步时，先撤 task 23（下面那一行，它的触发器读 `step_runs.kind`，留着的话之后给任何目标步骤建 Task 都报错），再照迁移头部的语句，再删 `schema_migrations` 里 goal 28 那一行；谁批过什么随表没了，审计 `step_approval.*` 与 Decision 还在 |
 | 0.78.0 | governance `0051_step_approval_decision_subject`（GO19a-1）：重定义 governance 0028 的 `decision_subject`，多认一种 Activity `goal.step_approval_decision`，它的 Decision 归到那个目标 | 可逆 | 只多一个分支，已有的 Decision 归属不变，不回填。归属写在 `decisions.goal_run_id` 这一列，所以上一版也按目标限制谁能读，不会落到「工作区可见」 | 只需回退代码。要撤 schema：没有这种 Activity 的 Decision 时，按 0028 原文重建函数，再删 `schema_migrations` 里 governance 51 那一行 |
 | 0.78.0 | task `0023_goal_step_tasks`（GO19a-1）：`tasks` 加插入触发器 `tasks_goal_step_kind`，不许给目标里不是 Worker 的步骤建 Task | 可逆 | 上一版只给 Worker 步建 Task | 只需回退代码。要撤 schema：删触发器与函数，再删 `schema_migrations` 里 task 23 那一行 |
 | 0.78.0 之后的下一版 | linkage `0008_step_approval_notifications`（GO19a-1）：约束 `notifications_kind_subject` 多两种 kind `step_approval_pending`、`step_approval_decided`（对象类型都是 `step_approval`） | 可逆 | 只放宽约束。上一版只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现（其间点过「全部已读」的，已经是已读）；它没有 `StepApprovalUpdated` 的消费者，那样的出站行直接标为已派发，那一次就没人收到通知，检查点本身升回来后在 `list_step_approvals` 里 | 只需回退代码。要撤 schema（内核停着）：先删这两种 kind 的行，再按 linkage 0007 重建约束，再删 `schema_migrations` 里 linkage 8 那一行（不删的话下次升级跳过 0008，旧约束拒绝这两种 kind，出站行进死信） |
-| 0.78.0 之后的下一版 | goal `0029_check_baselines`（RS2-1）：`goal_runs` 加列 `baselines_required`（默认 false，重述 goal 0023 的 `goal_runs_status_guard`，只有确认能写它）；新表 `goal_check_baselines`（守卫 `goal_check_baselines_guard`、按工作区的 RLS、三个索引，应用角色只有 select / insert / update），函数 `goal_steps_started`、`goal_check_baseline_supports`，`goal_acceptance_checks` 加触发器 `goal_acceptance_checks_baseline`（I-BL1、I-BL2） | 可逆 | 上一版不读不写新表，它确认的目标没有标记，新触发器不管它们。新版确认、基线已经看成的目标，在上一版上照常通过。基线还没看成的，在上一版上停在「运行中」不动（没有东西会再推进它），请求人暂停再继续后照样开步骤；它和回退期间修订了检查的目标一样，验收过不了，试满次数后 `paused(needs_decision)`，不会被记成达成。新表对 `observations` 的外键让上一版的观察压缩拒绝运行，退回去那次 `apply-release.sh` 的结果是 `RESULT degraded=observations-compaction`：没有删任何东西，不用补做，升回来那次照常跑；`reversibility-deltas.json` 记了这一处 | 只需回退代码，最早退到 v0.76.0（见 goal 0026 那一行；带 `intent` 的计划自己要求的是 v0.75.0）。回退前先看有没有还没看成基线的目标：`select distinct goal_run_id from goal_check_baselines where status = 'pending'`，有就等它们看完（正常几秒）再停内核。回退期间，计划里写了 `hold` 的目标暂停后不能在控制台修订（上一版的修订输入不认这个字段，只能把整条检查去掉）：等升回来再修订，或者取消。升回来后请求人按「继续」，缺的基线会补看，这时步骤已经开始过，记录里会写明。要撤 schema：内核停着、没有计划含 `intent: "hold"` 时，按迁移头部的次序删触发器、表、四个函数，重跑 goal 0023 的 `goal_runs_status_guard`，删列，再删 `schema_migrations` 里 goal 29 那一行 |
+| 0.78.0 之后的下一版 | worker `0016_worker_run_skill_reads`（遗留 1238）：新表，加一次回填 | 可逆 | 上一版不读也不写它。上一版跑过的那段时间里的运行没有这张表的行，再升回来后显示成没读；把 0016 末尾那条 `insert … on conflict do nothing` 再跑一次就补齐。要撤 schema：`drop table worker_run_skill_reads`，再删 `schema_migrations` 里 worker 16 那一行 |
+| 0.79.0 之后的下一版 | goal `0029_check_baselines`（RS2-1）：`goal_runs` 加列 `baselines_required`（默认 false，重述 goal 0023 的 `goal_runs_status_guard`，只有确认能写它）；新表 `goal_check_baselines`（守卫 `goal_check_baselines_guard`、按工作区的 RLS、三个索引，应用角色只有 select / insert / update），函数 `goal_steps_started`、`goal_check_baseline_supports`，`goal_acceptance_checks` 加触发器 `goal_acceptance_checks_baseline`（I-BL1、I-BL2） | 可逆 | 上一版不读不写新表，它确认的目标没有标记，新触发器不管它们。新版确认、基线已经看成的目标，在上一版上照常通过。基线还没看成的，在上一版上停在「运行中」不动（没有东西会再推进它），请求人暂停再继续后照样开步骤；它和回退期间修订了检查的目标一样，验收过不了，试满次数后 `paused(needs_decision)`，不会被记成达成。新表对 `observations` 的外键让上一版的观察压缩拒绝运行，退回去那次 `apply-release.sh` 的结果是 `RESULT degraded=observations-compaction`：没有删任何东西，不用补做，升回来那次照常跑；`reversibility-deltas.json` 记了这一处 | 只需回退代码，最早退到 v0.76.0（见 goal 0026 那一行；带 `intent` 的计划自己要求的是 v0.75.0）。回退前先看有没有还没看成基线的目标：`select distinct goal_run_id from goal_check_baselines where status = 'pending'`，有就等它们看完（正常几秒）再停内核。回退期间，计划里写了 `hold` 的目标暂停后不能在控制台修订（上一版的修订输入不认这个字段，只能把整条检查去掉）：等升回来再修订，或者取消。升回来后请求人按「继续」，缺的基线会补看，这时步骤已经开始过，记录里会写明。要撤 schema：内核停着、没有计划含 `intent: "hold"` 时，按迁移头部的次序删触发器、表、四个函数，重跑 goal 0023 的 `goal_runs_status_guard`，删列，再删 `schema_migrations` 里 goal 29 那一行 |
 
 **带着等人的检查点只回代码（0.78.0 之后的下一版，GO19a-2）**：不需要先清掉等人的目标。回到 v0.78.0，检查点继续等，但那一版没有地方回答，会一直等到到期；
 回到 v0.76.0，目标暂停为「需要决定」，升回来后请求人点「继续」。v0.77.0 同样不认得检查点，按同样的结果推断，没有单独走过。演练里看 `STEP rollback-checkpoints` 一行。

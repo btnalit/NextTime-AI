@@ -214,6 +214,7 @@ const PURGE_COUNT_LABELS = {
   workerDefinitionDerivations: { zh: 'Worker 定义的来历', en: 'Worker definition origins' },
   workerDefinitions: { zh: 'Worker 定义', en: 'Worker definitions' },
   workerRunSkills: { zh: 'Skill 使用记录', en: 'Skill usage records' },
+  workerRunSkillReads: { zh: 'Skill 正文读取记录', en: 'Skill text read records' },
   workspaceGateLinks: { zh: '已启用的门实例', en: 'Enabled gate instances' },
   workspaceSelfConnections: { zh: '自己接入的门', en: 'Self-connected gates' },
 } as const satisfies Readonly<Record<string, { readonly zh: string; readonly en: string }>>;

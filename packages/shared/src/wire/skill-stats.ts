@@ -17,6 +17,11 @@ import { ObjectiveOutcomeBasisSchema } from './attribution.js';
  * free text — the counts span conversations and goals the reader may not otherwise see.
  *
  *   - Usage: a WorkerRun that loaded the version counts once (a crash retry is a second run).
+ *   - Whether the version's text reached the Worker (`SkillTextReach`, legacy 1238): a run shows
+ *     its Worker the Skill's name and description, and the text once the Worker opens it. A Task
+ *     whose last run is not known to have read it is no evidence about the version: its outcomes
+ *     are `outcomesWithoutText`, never in `outcomes`, and suggest no review; its failure is in a
+ *     group of its own. An outcome subject with Tasks of both kinds counts in `outcomes` only.
  *   - Task results: a Task counts under the version its **last** run loaded, and in that run's
  *     environment.
  *   - Outcomes: each outcome subject — a Turn, a Task, a goal step's acceptance, a GoalRun — counts
@@ -70,11 +75,13 @@ export const OutcomeTallyWireSchema = z
   .strict();
 export type OutcomeTallyWire = z.infer<typeof OutcomeTallyWireSchema>;
 
-/** `runs`: WorkerRuns that loaded the version. `tasks`: by the status of the Task whose last run
+/** `runs`: WorkerRuns that loaded the version; `text`: the same runs, by whether its text reached
+ *  the Worker. `tasks`: by the status of the Task whose last run
  *  loaded it (`inProgress`: not finished yet). `lastUsedAt`: the latest such run's start. */
 export const SkillUsageWireSchema = z
   .object({
     runs: count,
+    text: z.object({ read: count, notRead: count, unknown: count }).strict(),
     tasks: z
       .object({ completed: count, failed: count, cancelled: count, inProgress: count })
       .strict(),
@@ -90,6 +97,7 @@ export const SkillStatsSegmentWireSchema = z
     environmentDigest: z.string().nullable(),
     usage: SkillUsageWireSchema,
     outcomes: OutcomeTallyWireSchema,
+    outcomesWithoutText: OutcomeTallyWireSchema,
     reviewSuggested: z.boolean(),
   })
   .strict();
@@ -103,6 +111,7 @@ export const SkillVersionStatsWireSchema = z
     status: PublishableStatusSchema,
     usage: SkillUsageWireSchema,
     outcomes: OutcomeTallyWireSchema,
+    outcomesWithoutText: OutcomeTallyWireSchema,
     reviewSuggested: z.boolean(),
     segments: z.array(SkillStatsSegmentWireSchema),
   })
@@ -110,7 +119,8 @@ export const SkillVersionStatsWireSchema = z
 export type SkillVersionStatsWire = z.infer<typeof SkillVersionStatsWireSchema>;
 
 /** Failed Tasks of one version, grouped by the WorkerDefinition version that ran them × failure
- *  category × what refused them (S10 §5.4 "确定性失败分组"). */
+ *  category × what refused them (S10 §5.4 "确定性失败分组") × whether the last run is known to have
+ *  read the version's text (`textReached`). */
 export const SkillFailureGroupWireSchema = z
   .object({
     skillVersion: z.number().int().positive(),
@@ -124,6 +134,7 @@ export const SkillFailureGroupWireSchema = z
       .strict(),
     category: TaskFailureCategorySchema,
     refusal: TaskRefusalSchema,
+    textReached: z.boolean(),
     tasks: z.number().int().positive(),
     lastFailedAt: z.string().nullable(),
   })

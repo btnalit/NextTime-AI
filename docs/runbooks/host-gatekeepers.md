@@ -221,6 +221,18 @@ GATEKEEPER_ID=<gatekeeper-uuid>
 说明原因和该找谁，原文在审批历史和审计里。待审批时看不到会不会被拒。门后面的 `docker-socket-proxy-gate` 不分容器：它按路径和
 方法放行 `/containers/*`，所以上面这些只由门的代码保证。
 
+**升级到日志带时间的版本之后（遗留 1187）**：`container.logs_tail` 多了一个参数 `since`（从什么时间起），它的定义
+因此变了。新的门起来以后，已经启用它的工作区调用 `container.logs_tail` 会被拒绝（409 `operation_definition_mismatch`），
+直到做完下面三步；其余六个 Operation 不受影响，新装的主机不用做：
+
+1. 平台管理员：「平台 · 集成」打开 `gatekeeper-docker`，点「审阅并采用」。变化应当只有 `container.logs_tail` 一项。
+2. 每个启用了它的工作区，所有者到「系统与授权」打开这个系统，点「与门公告对齐」。
+3. 同一个所有者到「能力目录」发布打开的那一条修订。
+
+采用之后，还没做完第 2、3 步的工作区列在 `gatekeeper-docker` 的详情里（「…个工作区还没对齐」），列空就是做完了。
+核对：在对话里让智能体读任意一个容器最近 1 小时的日志，每行应当以时间开头。
+把门退回旧版本时，同样三步反过来再做一遍；没做之前，同样只有 `container.logs_tail` 被拒绝。
+
 `ragflow` 门同样两步（`gateId` 换成 `gatekeeper-ragflow`）——即使 §3 提到的真实 RAGFlow 凭证未配置，
 登记 / 启用 / 发布本身不发起对 RAGFlow 的调用，只用该门自己公布的清单。
 

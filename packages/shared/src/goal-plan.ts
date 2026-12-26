@@ -389,13 +389,15 @@ export function isWorkerPlanStep(step: PlanStep): step is WorkerPlanStep {
   return planStepKind(step) === 'worker';
 }
 
-/** GO19a: the most time the checkpoints under `toAsk` can take when each waits as long as it may, in
- *  seconds: those one after another on one line of dependencies are added up, those side by side are
+/** GO19a: the most time a plan's checkpoints can still take, in seconds: those under `waiting` —
+ *  asked already — for the seconds they have left, the others under `toAsk` for as long as they may
+ *  wait. Those one after another on one line of dependencies are added up, those side by side are
  *  not. Waiting counts against the goal's wall clock (I-G6). A cycle — a plan still being written may
  *  hold one — counts once. */
 export function longestApprovalWait(
   steps: readonly PlanStep[],
   toAsk: ReadonlySet<string>,
+  waiting: ReadonlyMap<string, number> = new Map(),
 ): number {
   const byKey = new Map(steps.map((step) => [step.key, step]));
   const known = new Map<string, number>();
@@ -405,9 +407,10 @@ export function longestApprovalWait(
     known.set(key, 0);
     const step = byKey.get(key);
     const own =
-      step?.kind === 'approval' && toAsk.has(key)
-        ? (step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS)
-        : 0;
+      step?.kind !== 'approval'
+        ? 0
+        : (waiting.get(key) ??
+          (toAsk.has(key) ? (step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS) : 0));
     const seconds = Math.max(0, ...(step?.dependsOn ?? []).map(until)) + own;
     known.set(key, seconds);
     return seconds;
@@ -664,8 +667,9 @@ export type StepTrialDraftInfo = z.infer<typeof StepTrialDraftInfoSchema>;
  *     every read like the others):
  *       - `step_approval_no_approver` — nobody may decide it now (`gatekeeperIds`: the gate whose
  *         approvers it asks): the goal would pause when it gets there;
- *       - `approval_outlasts_budget` — the approval steps still to ask, one after another, may wait
- *         longer in all (`waitSeconds`) than the goal's `maxWallClockSeconds`; no `stepKey`.
+ *       - `approval_outlasts_budget` — the approval steps not answered yet, one after another, may
+ *         wait longer in all (`waitSeconds`) than what the goal has left of its
+ *         `maxWallClockSeconds`; no `stepKey`.
  *   - legacy 1216, `step_binding_unavailable` (the kernel's `planBindingHints`) — a value the step
  *     takes from an earlier step's output (`bindings`) cannot be put in its input, now that the
  *     earlier step has ended: `unavailableBindings` names each such binding and why, never the

@@ -174,7 +174,9 @@ secret 缺任何一个时，真实模型部分在 job 摘要里标 **SKIPPED** �
 `RESULT ok` / `RESULT failed-at=<step>` / `RESULT acceptance-failures=<n>` /
 `RESULT degraded=<step>[,…]` / `RESULT real-model-failures=<n>` / `RESULT rollback-restore-failed`，只有 `RESULT ok` 退出 0。
 回滚演练的行以 `STEP rollback-` 开头。`STEP rollback-code NOTE acceptance-failures=…` 只说明 `--from` 的代码回来后验收没过，不等于这一版只回代码不够：
-先看 `STEP rollback-code orphans …` 那一行（目标版本新加的服务删掉没有；WARNING 的原因在 `stack.log`），再读 `STEP rollback-code | …` 里失败的那一行，
+先看 `STEP rollback-code orphans …` 那一行（目标版本新加的服务删掉没有；WARNING 的原因在 `stack.log`）和 `STEP rollback-code docker-gate …` 那一行
+（目标版本的旅程场景替管理员采用了新的 docker 门定义，记在数据库里；只回代码之前要把 `--from` 的重新采用，否则它的门会拒绝定义变过的 Operation，
+日志里是 409 `operation_definition_mismatch`，不是代码读不了新 schema），再读 `STEP rollback-code | …` 里失败的那一行，
 确认是 `--from` 的代码读不了新 schema，才在 `release.md` §6 表里把这一版写成不可逆、回滚要恢复数据库（#1778 曾因孤儿服务的 compose 警告写错，遗留 1098）。
 当时 kernel 和 worker-supervisor 的日志在 `rollback-failed-services.log`，恢复数据库之前存下。
 `STEP rollback-code NOTE unread goals …` 是另一种：`--from` 的验收过了，但它的内核读不全留下的目标。`HTTP 500` 是计划它整个读不了，`answered without <字段>` 是读得了但丢了那个字段；

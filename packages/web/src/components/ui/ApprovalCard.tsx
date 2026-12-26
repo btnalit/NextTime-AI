@@ -40,6 +40,9 @@ export interface ApprovalCardProps {
    *  explicit confirmation, which the approvals page gives — the card says so and links there.
    *  Reject stays. */
   readonly suspectedSecretValues?: number;
+  /** Why approving has to wait (what is approved is not on the card yet): Approve and Always allow
+   *  are off and say this. Reject stays. */
+  readonly approveBlocked?: string | null;
   readonly onApprove?: (reason: string | undefined) => void | Promise<void>;
   readonly onReject?: (reason: string | undefined) => void | Promise<void>;
   /** "总是允许 Always allow this kind" — operator+ only; omit to hide. */
@@ -74,6 +77,7 @@ export function ApprovalCard({
   reasonRequired,
   approvalsHref,
   suspectedSecretValues = 0,
+  approveBlocked = null,
   onApprove,
   onReject,
   onAlwaysAllow,
@@ -89,6 +93,7 @@ export function ApprovalCard({
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   const reasonId = useId();
   const titleId = useId();
+  const blockedId = useId();
 
   async function decide(kind: 'approve' | 'reject' | 'always'): Promise<void> {
     const trimmed = reason.trim();
@@ -113,6 +118,8 @@ export function ApprovalCard({
   const needsReview = suspectedSecretValues > 0;
   const approveHere = needsReview ? undefined : onApprove;
   const alwaysAllowHere = needsReview ? undefined : onAlwaysAllow;
+  // Said only beside a button it turns off.
+  const blocked = approveHere || alwaysAllowHere ? approveBlocked : null;
   const showActions = !readOnly && (onApprove || onReject || onAlwaysAllow);
   return (
     <article
@@ -263,7 +270,8 @@ export function ApprovalCard({
               <Button
                 variant="primary"
                 loading={busy === 'approve'}
-                disabled={busy !== null && busy !== 'approve'}
+                disabled={blocked !== null || (busy !== null && busy !== 'approve')}
+                aria-describedby={blocked !== null ? blockedId : undefined}
                 onClick={() => void decide('approve')}
                 data-testid="approval-approve"
               >
@@ -285,7 +293,8 @@ export function ApprovalCard({
               <Button
                 variant="secondary"
                 loading={busy === 'always'}
-                disabled={busy !== null && busy !== 'always'}
+                disabled={blocked !== null || (busy !== null && busy !== 'always')}
+                aria-describedby={blocked !== null ? blockedId : undefined}
                 onClick={() => void decide('always')}
                 data-testid="approval-always-allow"
               >
@@ -302,6 +311,11 @@ export function ApprovalCard({
               </a>
             ) : null}
           </div>
+          {blocked !== null ? (
+            <p id={blockedId} className="field-hint" data-testid="approval-approve-blocked">
+              {blocked}
+            </p>
+          ) : null}
         </>
       ) : approvalsHref !== undefined ? (
         <a className="approval-card-link" href={approvalsHref} data-testid="approval-open-page">

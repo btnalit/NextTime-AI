@@ -24,15 +24,17 @@ import { hrefs } from '../lib/router.js';
 import {
   type TaskSummary,
   type WorkerRunSummary,
-  asResultContract,
   isCancellable,
   isTerminalTaskStatus,
   taskFinishedAt,
-  taskGoalStatement,
+  taskGoalPartText,
   taskNeed,
+  taskSubject,
+  taskTitle,
 } from '../lib/tasks.js';
 import { ProxyOutcomeNote } from './ProxyOutcomeNote.js';
 import { TaskChainLead, TaskChainSegments, useTaskChain } from './TaskChain.js';
+import { TaskResult } from './TaskResult.js';
 import { TaskToolCalls } from './TaskToolCalls.js';
 import { LinkedApprovals } from './approvals/LinkedApprovals.js';
 import { nameOf } from './approvals/useDirectoryNames.js';
@@ -47,6 +49,7 @@ import { Confirm } from './kit/confirm.js';
 import { InfoLabel } from './kit/info-tip.js';
 import { KeyValue, type KeyValueItem } from './kit/key-value.js';
 import { OutputReader } from './kit/markdown-reader.js';
+import { Notice } from './kit/notice.js';
 import { RedactedNote } from './kit/redacted-note.js';
 import { RefChip } from './kit/ref-chip.js';
 import { RouteLink } from './kit/route-link.js';
@@ -73,9 +76,10 @@ export interface TaskDetailProps {
 /**
  * components/TaskDetail (console redesign P3-4 part B, on `components/kit/*` only — no more
  * `components/ui/*` imports, following `approvals/ApprovalDetail`'s own P3-4 part A rewrite):
- * one Task — identity (`kit/ref-chip`), budget, the result contract (S2.9 shape when it matches,
- * raw JSON otherwise), WorkerRuns (`kit/table`), linked approvals, and Cancel while the shared
- * Task transition table allows it (`lib/tasks.ts` `isCancellable`). Rendered as the master-detail
+ * one Task — what was asked, the goal it works for (C-038, when the kernel names one), why it
+ * failed, what it handed back (`TaskResult`), what it did (`TaskToolCalls`), budget, WorkerRuns
+ * (`kit/table`), linked approvals,
+ * and Cancel while the shared Task transition table allows it (`lib/tasks.ts` `isCancellable`). Rendered as the master-detail
  * pane's (wide layout) / `kit/sheet`'s (narrow layout) detail content — `TasksPage` decides which.
  *
  * S6-A (C28 / B3 / B4 / §5.5): "关联审批" is `approvals/LinkedApprovals` over
@@ -117,11 +121,10 @@ export function TaskDetail({
   const t = useT();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const finished = taskFinishedAt(task);
-  const contract = asResultContract(task.result);
   const need = taskNeed(task.input);
-  // Legacy 550: a planning / review Task's input is the planner's JSON (still under 「输入」 below);
-  // the goal it works for is said under the title.
-  const goal = need ? undefined : taskGoalStatement(task);
+  const subject = taskSubject(task, t);
+  const heading = subject === undefined ? undefined : taskTitle(subject, 80);
+  const goalPart = task.goalRun ? taskGoalPartText(task.goalRun, t) : undefined;
   const budgetPct =
     task.tokenBudget && task.tokenBudget > 0
       ? Math.min(100, Math.round((task.tokensCounted / task.tokenBudget) * 100))
@@ -131,7 +134,6 @@ export function TaskDetail({
   const cacheReadPercent = task.cacheReadPermille / 10;
   const provenance = auditHref({ resourceType: 'task', resourceId: task.id });
   const canOpen = useCanOpen();
-  const attributionItems = attributionRows(task, principalNames, t);
   // Legacy 967 stage 3 (W3-4): the chain this Task is a segment of, if any.
   const chain = useTaskChain(task, http);
 
@@ -331,82 +333,121 @@ export function TaskDetail({
       ),
     });
   }
-  if (task.failureReason) {
-    overviewItems.push({
-      key: 'failure',
-      label: <span className="text-danger">{t('失败原因', 'Failure')}</span>,
-      value: (
-        <span className="stack-s" data-testid="task-detail-failure-reason">
-          <span className="text-danger">{taskFailureReasonText(task.failureReason, t).short}</span>
-          <span className="text-3">{taskFailureReasonText(task.failureReason, t).detail}</span>
-        </span>
-      ),
-    });
-  }
+  overviewItems.push({
+    key: 'id',
+    label: t('任务编号', 'Task id'),
+    value: <RefChip kind="task" id={task.id} name={t('本任务', 'This task')} size="s" />,
+  });
 
   return (
     <div className="stack" data-testid="task-detail" data-task-id={task.id}>
       <header className="stack-s">
         <div className="row-wrap">
           <StatusChip machine="task" status={task.status} size="s" />
-          <RefChip kind="task" id={task.id} name={t('本任务', 'This task')} size="s" />
-          {canCancel && isCancellable(task.status) ? (
-            <Confirm
-              tier="medium"
-              open={confirmOpen}
-              onOpenChange={setConfirmOpen}
-              anchor={
-                <Button
-                  variant="danger"
-                  size="s"
-                  onClick={() => setConfirmOpen(true)}
-                  style={{ marginLeft: 'auto' }}
-                  data-testid="task-cancel"
-                >
-                  {t('取消任务', 'Cancel task')}
-                </Button>
-              }
-              title={t('取消任务', 'Cancel task')}
-              description={t(
-                '取消后任务进入 cancelled，正在运行的 WorkerRun 会被终止；已写入的事实与审计不受影响。',
-                'The Task becomes cancelled and its running WorkerRuns are terminated; facts already written and the audit trail stay.',
-              )}
-              target={definitionName ?? task.id}
-              impact={[
-                t(`任务 ${task.id}`, `Task: ${task.id}`),
-                t(`运行中的 WorkerRun ${runningRuns}`, `Running runs: ${runningRuns}`),
-                t(`已用 Token ${tokensUsedText}`, `Tokens used: ${tokensUsedText}`),
-                t('取消后不能恢复；需要时重新委派', 'Cannot be resumed — delegate again if needed'),
-              ]}
-              confirmLabel={t('确认取消', 'Cancel task')}
-              danger
-              onConfirm={() => onCancel(task)}
-              testId="task-cancel-confirm"
-            />
-          ) : null}
-        </div>
-        <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-          <h2 className="task-detail-title">{definitionName ?? t('任务', 'Task')}</h2>
-          {canOpen(provenance) !== false ? (
-            <Button variant="secondary" size="s" asChild>
-              <a href={provenance} data-testid="task-provenance-link">
-                {t('查看溯源', 'View provenance')}
-              </a>
-            </Button>
-          ) : null}
+          <span className="row-wrap task-detail-actions">
+            {canOpen(provenance) !== false ? (
+              <Button variant="secondary" size="s" asChild>
+                <a href={provenance} data-testid="task-provenance-link">
+                  {t('查看溯源', 'View provenance')}
+                </a>
+              </Button>
+            ) : null}
+            {canCancel && isCancellable(task.status) ? (
+              <Confirm
+                tier="medium"
+                open={confirmOpen}
+                onOpenChange={setConfirmOpen}
+                anchor={
+                  <Button
+                    variant="danger"
+                    size="s"
+                    onClick={() => setConfirmOpen(true)}
+                    data-testid="task-cancel"
+                  >
+                    {t('取消任务', 'Cancel task')}
+                  </Button>
+                }
+                title={t('取消任务', 'Cancel task')}
+                description={t(
+                  '取消后任务停止，正在运行的 WorkerRun 会被终止；已执行的动作不会撤销，已写入的事实与审计不受影响。',
+                  'The Task stops and its running WorkerRuns are terminated. Actions already executed are not undone; facts already written and the audit trail stay.',
+                )}
+                target={definitionName ?? task.id}
+                impact={[
+                  t(`任务 ${task.id}`, `Task: ${task.id}`),
+                  t(`运行中的 WorkerRun ${runningRuns}`, `Running runs: ${runningRuns}`),
+                  t(`已用 Token ${tokensUsedText}`, `Tokens used: ${tokensUsedText}`),
+                  t(
+                    '取消后不能恢复；需要时重新委派',
+                    'Cannot be resumed — delegate again if needed',
+                  ),
+                ]}
+                confirmLabel={t('确认取消', 'Cancel task')}
+                danger
+                onConfirm={() => onCancel(task)}
+                testId="task-cancel-confirm"
+              />
+            ) : null}
+          </span>
         </div>
         {/* Legacy 428: free text under the same rule as a goal's statement — characters nobody
          *  can see are shown as \u{…}, line breaks kept. */}
-        {need ? <p className="pre-wrap">{visibleLines(need)}</p> : null}
-        {goal !== undefined ? (
-          <p className="pre-wrap" data-testid="task-goal-statement">
-            {t('目标：', 'Goal: ')}
-            {visibleLines(goal)}
+        <h2 className="task-detail-title">
+          {heading?.title ?? definitionName ?? t('任务', 'Task')}
+        </h2>
+        {heading?.rest ? (
+          <p className="pre-wrap" data-testid="task-subject">
+            {visibleLines(heading.rest)}
           </p>
         ) : null}
+        <span className="row-wrap text-small text-3">
+          <span>
+            {[
+              definitionName ? `${definitionName} v${task.workerDefinitionVersion}` : null,
+              goalPart,
+              `${finished ? t('用时', 'took') : t('已用时', 'elapsed')} ${formatDuration(task.createdAt, finished, t)}`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+          {/* C-038: only when the kernel names the goal. Without one the page says nothing: a Task
+           *  of no goal and one whose goal this reader may not read are not told apart. */}
+          {task.goalRun ? (
+            <RouteLink
+              href={hrefs.goal(task.goalRun.goalRunId)}
+              className="link-inline"
+              whenRefused="hide"
+              testId="task-goal-link"
+            >
+              {t('打开目标', 'Open the goal')}
+            </RouteLink>
+          ) : null}
+        </span>
         <RedactedNote value={need} testId="task-need-redacted" />
         <TaskChainLead chain={chain} taskId={task.id} />
+        {task.failureReason ? (
+          <Notice tone="danger" testId="task-detail-failure-reason">
+            <span className="stack-s">
+              <span className="font-medium">
+                {taskFailureReasonText(task.failureReason, t).short}
+              </span>
+              <span>{taskFailureReasonText(task.failureReason, t).detail}</span>
+            </span>
+          </Notice>
+        ) : null}
       </header>
+
+      <TaskResult task={task} />
+
+      {task.workerRuns.length > 0 ? (
+        <TaskToolCalls
+          http={http}
+          pushes={pushes}
+          taskId={task.id}
+          runs={task.workerRuns}
+          running={!isTerminalTaskStatus(task.status)}
+        />
+      ) : null}
 
       <section className="stack-s">
         <span className="section-title">{t('概览', 'Overview')}</span>
@@ -415,102 +456,25 @@ export function TaskDetail({
 
       <TaskChainSegments chain={chain} taskId={task.id} />
 
-      <section className="stack-s" data-testid="task-attribution">
-        <span className="section-title">{t('结果归因', 'Attribution')}</span>
-        <KeyValue items={attributionItems} />
-      </section>
-
-      {contract ? (
-        <div className="stack-s">
-          <span className="section-title">{t('结果', 'Result')}</span>
-          <p className="pre-wrap">{contract.summary}</p>
-          {contract.findings.length > 0 ? (
-            <ul className="finding-list">
-              {contract.findings.map((finding) => (
-                <li key={finding}>{finding}</li>
-              ))}
-            </ul>
-          ) : null}
-          <RedactedNote value={task.result} testId="task-result-redacted" />
-          <div className="row-wrap text-small text-3">
-            <span>
-              {contract.factsToAssert.length} {t('条事实', 'facts written')}
+      {/* A round of the platform's own planner or reviewer is delegated by no Turn. */}
+      {task.purpose === 'planning' || task.purpose === 'review' ? null : (
+        <section className="stack-s" data-testid="task-attribution">
+          <span className="section-title">{t('结果归因', 'Attribution')}</span>
+          {hasAttribution(task) ? (
+            <KeyValue items={attributionRows(task, principalNames, t)} />
+          ) : (
+            <span className="text-small">
+              <NotRecorded t={t} />
+              <span className="text-3">
+                {t(
+                  '：没有记下是哪次对话委派的，也没有人说过结果是否达成。',
+                  ': no chat is recorded as having delegated it, and nobody said whether it was achieved.',
+                )}
+              </span>
             </span>
-            <span className="meta-sep" />
-            <span>
-              {contract.evidence.length} {t('条证据', 'evidence refs')}
-            </span>
-            <span className="meta-sep" />
-            <span>
-              {contract.artifacts.length} {t('个产物', 'artifacts')}
-            </span>
-            {contract.proposedOperations.length > 0 ? (
-              <>
-                <span className="meta-sep" />
-                <span>
-                  {contract.proposedOperations.length} {t('个提议的', 'Operation proposed')}
-                </span>
-              </>
-            ) : null}
-            {contract.proposedSkill !== undefined ? (
-              <>
-                <span className="meta-sep" />
-                <span>{t('提议了一个', 'Skill proposed a Skill')}</span>
-              </>
-            ) : null}
-          </div>
-          {contract.factsToAssert.length > 0 ? (
-            <details className="disclosure">
-              <summary>{t('事实与证据', 'Facts and evidence')}</summary>
-              <div className="disclosure-body">
-                <pre className="code-block">
-                  {prettyJsonVisible({
-                    facts: contract.factsToAssert,
-                    evidence: contract.evidence,
-                  })}
-                </pre>
-              </div>
-            </details>
-          ) : null}
-          {contract.artifacts.length > 0 ? (
-            <details className="disclosure" data-testid="task-artifacts">
-              <summary>{t('产物', 'Artifacts')}</summary>
-              <div className="disclosure-body stack-s">
-                {contract.artifacts.map((artifact, index) => (
-                  <div
-                    key={`${artifact.path}-${index}`}
-                    className="stack-s"
-                    data-testid="task-artifact-row"
-                  >
-                    <div className="row-wrap text-small">
-                      <span className="mono">{artifact.path}</span>
-                      {artifact.description ? (
-                        <span className="text-3">— {artifact.description}</span>
-                      ) : null}
-                    </div>
-                    {artifact.content !== undefined ? (
-                      <pre className="code-block">{artifact.content}</pre>
-                    ) : (
-                      <p className="text-3 text-small">
-                        {t(
-                          '未随结果提交内容，容器已退出，无法再读取。',
-                          'No content was submitted with the result, and the container it ran in is gone — not retrievable.',
-                        )}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </details>
-          ) : null}
-        </div>
-      ) : task.result !== null && task.result !== undefined ? (
-        <div className="stack-s">
-          <span className="section-title">{t('结果', 'Result')}</span>
-          <pre className="code-block">{prettyJsonVisible(task.result)}</pre>
-          <RedactedNote value={task.result} testId="task-result-redacted" />
-        </div>
-      ) : null}
+          )}
+        </section>
+      )}
 
       {task.outputSchema || task.rejectedOutput || task.reworkOf ? (
         <OutputContractSection
@@ -603,15 +567,6 @@ export function TaskDetail({
             definitionId={task.workerDefinitionId}
             definitionName={definitionName}
             t={t}
-          />
-        ) : null}
-        {task.workerRuns.length > 0 ? (
-          <TaskToolCalls
-            http={http}
-            pushes={pushes}
-            taskId={task.id}
-            runs={task.workerRuns}
-            running={!isTerminalTaskStatus(task.status)}
           />
         ) : null}
       </div>
@@ -772,6 +727,12 @@ function OutcomeValue({
   );
 }
 
+/** Whether anything at all is known of what this Task came from or came to: four rows of 未记录 say
+ *  no more than one line does. */
+function hasAttribution(task: TaskSummary): boolean {
+  return Boolean(task.objectiveOutcome || task.turnId || task.turn);
+}
+
 /** S10 E1 结果归因 rows: the Task's own outcome (the delegating agent's verify step), its generating
  *  Turn, the Procedure that Turn claimed, and the requester's outcome for the Turn. */
 function attributionRows(
@@ -855,13 +816,23 @@ function SkillLoads({
   return (
     <span className="text-small">
       {skills.map((skill, index) => (
-        <span key={skill.skillId} title={skill.skillId} className="whitespace-nowrap">
+        <span key={skill.skillId} title={skill.skillId}>
           {index > 0 ? ', ' : null}
-          {skill.name} v{skill.version}
+          <span className="whitespace-nowrap">
+            {skill.name} v{skill.version}
+          </span>
+          <span className="text-3">{skillTextNote(skill.text, t)}</span>
         </span>
       ))}
     </span>
   );
+}
+
+/** Legacy 1238: loading a Skill shows the Worker its name and description only. */
+function skillTextNote(text: SkillLoadWire['text'], t: Translate): string {
+  if (text === 'read') return t('（读过正文）', ' (text read)');
+  if (text === 'not_read') return t('（没读正文）', ' (text not read)');
+  return t('（读没读正文未知）', ' (unknown whether the text was read)');
 }
 
 /** 运行环境 — see the component comment. One block per run; a crash retry is a second run that may
@@ -900,8 +871,9 @@ function RunEnvironments({
             </span>
           ) : null}
           {run.environment ? (
-            <KeyValue
-              items={runEnvironmentRows(run.environment, definitionId, definitionName, t)}
+            <RunEnvironmentRows
+              rows={runEnvironmentRows(run.environment, definitionId, definitionName, t)}
+              t={t}
             />
           ) : (
             <span className="text-small" data-testid="run-environment-not-recorded">
@@ -917,6 +889,31 @@ function RunEnvironments({
         </div>
       ))}
     </section>
+  );
+}
+
+/** The digests that only settle whether two runs are the same (`runEnvironmentRows`' keys). */
+const DIGEST_ROWS: ReadonlySet<string | undefined> = new Set(['image', 'prompt', 'environment']);
+
+function RunEnvironmentRows({
+  rows,
+  t,
+}: {
+  readonly rows: readonly KeyValueItem[];
+  readonly t: Translate;
+}) {
+  return (
+    <>
+      <KeyValue items={rows.filter((row) => !DIGEST_ROWS.has(row.key))} />
+      <details className="disclosure" data-testid="run-environment-advanced">
+        <summary>
+          {t('高级：镜像、系统提示与环境指纹', 'Advanced: image, prompt and fingerprint')}
+        </summary>
+        <div className="disclosure-body">
+          <KeyValue items={rows.filter((row) => DIGEST_ROWS.has(row.key))} />
+        </div>
+      </details>
+    </>
   );
 }
 
