@@ -5,6 +5,7 @@ import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { describeProviderHealth } from '../../lib/provider-status.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { ToastProvider } from '../ui/Toast.js';
 import { ChatModelHealthNotice, ModelSwitcher, type RunningModelHealth } from './ModelSwitcher.js';
 
@@ -297,7 +298,7 @@ describe('ModelSwitcher', () => {
     await waitFor(() =>
       expect((screen.getByTestId('chat-model-select') as HTMLSelectElement).disabled).toBe(true),
     );
-    expect(screen.getByTestId('chat-model-select').getAttribute('title')).toContain(
+    expect(tipOf(screen.getByTestId('chat-model-select'))).toContain(
       '工作区策略不允许成员修改自己的模型',
     );
     // The override never changed: the profile is what the kernel last returned.

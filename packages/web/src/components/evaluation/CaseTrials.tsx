@@ -108,22 +108,12 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
             open={startOpen}
             onOpenChange={setStartOpen}
             anchor={
+              // ux-lint-allow-disabled: the budget is being read, or the banner below says it could
+              // not be (`eval-case-trial-budget-error`) or is spent (`eval-case-trial-exhausted`).
               <Button
                 variant="secondary"
                 size="s"
                 disabled={standing === null || standing.exhausted}
-                title={
-                  standing?.exhausted && budgetData !== null
-                    ? budgetSpentText(budgetData, t)
-                    : standing === null
-                      ? budget.state.status === 'error'
-                        ? t(
-                            '读不到本月评测预算，先在下面重试',
-                            'Could not load this month’s evaluation budget; retry below',
-                          )
-                        : t('正在读取本月评测预算', 'Loading this month’s evaluation budget')
-                      : undefined
-                }
                 onClick={() => setStartOpen(true)}
                 data-testid="eval-case-trial-start"
               >

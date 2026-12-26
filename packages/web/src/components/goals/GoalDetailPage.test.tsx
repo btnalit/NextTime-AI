@@ -16,6 +16,7 @@ import { HttpError } from '../../lib/http-client.js';
 import { hrefs } from '../../lib/router.js';
 import type { TaskUpdatedPush } from '../../lib/ws-client.js';
 import { stepApproval, stepApprovalCard } from '../checkpoints/checkpoint-fixtures.test-helpers.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { GoalDetailPage } from './GoalDetailPage.js';
 import { GATE_ID, WORKER_ID, goalDetail, stepRun } from './goal-fixtures.test-helpers.js';
 
@@ -1097,7 +1098,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     );
     expect(failure.textContent).not.toContain('自动重试，');
     const attempt = screen.getByTestId('goal-step-attempt-failure');
-    expect(attempt.getAttribute('title')).toMatch(/^评测防泄漏暂停了/);
+    expect(tipOf(attempt)).toMatch(/^评测防泄漏暂停了/);
   });
 
   it('UX P2 on #1486: a goal stopped because the evaluation seal pauses the requester’s agents says so, and its step reads held back', async () => {

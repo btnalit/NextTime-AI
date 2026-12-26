@@ -5010,7 +5010,7 @@ describe('CatalogPage — reject a pending draft (E2-0b)', () => {
       await within(detail).findByTestId('skill-draft-evaluating');
       const button = (await within(detail).findByTestId(trigger)) as HTMLButtonElement;
       await waitFor(() => expect(button.disabled).toBe(true));
-      expect(button.title).toContain('评测进行中');
+      expect(within(detail).getByTestId('skill-actions-held').textContent).toContain('评测进行中');
     };
 
     const reviewer = scriptedHttp({
@@ -6083,7 +6083,7 @@ describe('CatalogPage — publish review on a Skill draft (S10 E3-3a)', () => {
     await within(detail).findByTestId('skill-publish-evidence');
     const publish = within(detail).getByTestId('skill-publish') as HTMLButtonElement;
     expect(publish.disabled).toBe(true);
-    expect(publish.title).toContain('评测进行中');
+    expect(within(detail).getByTestId('skill-actions-held').textContent).toContain('评测进行中');
   });
 });
 

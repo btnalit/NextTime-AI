@@ -14,6 +14,7 @@ import {
   openCombobox,
   pickComboboxOption,
 } from './kit/combobox.test-helpers.js';
+import { tipOf } from './kit/info-tip.test-helpers.js';
 import { ToastProvider } from './ui/Toast.js';
 
 afterEach(() => {
@@ -333,9 +334,11 @@ describe('AuditPage entry points', () => {
       renderPage(http, { actionRequestId: 'ar-1' });
       const failure = await screen.findByTestId('approval-context-failure');
       expect(failure.previousElementSibling?.textContent).toBe(label);
+      // What it means and what to do about it is written out, not left to a hover (legacy 1143).
+      expect(screen.getByTestId('approval-context-failure-message').textContent).toMatch(/。$/);
       const shown = screen.queryByTestId('approval-context-failure-reason');
       if (reason === null) {
-        expect(failure.textContent).toBe('什么都没执行，不需要处理');
+        expect(failure.firstChild?.textContent).toBe('什么都没执行，不需要处理');
         expect(shown).toBeNull();
       } else {
         expect(shown?.textContent).toBe(reason);
@@ -585,7 +588,7 @@ describe('AuditPage entry points', () => {
     expect(within(rowOf('disable_principal')).queryByTestId('audit-unchanged')).toBeNull();
     const unchanged = within(rowOf('set_principal_role')).getByTestId('audit-unchanged');
     expect(unchanged.textContent).toBe('未改变');
-    expect(unchanged.getAttribute('title')).toContain('什么也没有写');
+    expect(tipOf(unchanged)).toContain('什么也没有写');
     expect(unchanged.parentElement?.classList.contains('audit-row-title')).toBe(true);
     const refused = rowOf('rotate_api_key');
     expect(within(refused).getByTestId('audit-refused')).toBeTruthy();
@@ -625,7 +628,7 @@ describe('AuditPage entry points', () => {
     const after = rowOf('refresh_operation_governance');
     const chip = within(after).getByTestId('audit-failed-after-commit');
     expect(chip.textContent).toBe('提交后失败');
-    expect(chip.getAttribute('title')).toContain('已经提交的改动保留');
+    expect(tipOf(chip)).toContain('已经提交的改动保留');
     expect(within(after).getByTestId('audit-failed-after-commit-code').textContent).toBe(
       'manifest_changed',
     );
@@ -683,7 +686,7 @@ describe('AuditPage entry points', () => {
 
     const migration = meta(rowOf('principal.disabled_api_key_cleared'));
     expect(within(migration).getByTestId('audit-by-migration').textContent).toBe('升级时写入');
-    expect(within(migration).getByTestId('audit-by-migration').getAttribute('title')).toContain(
+    expect(tipOf(within(migration).getByTestId('audit-by-migration'))).toContain(
       '不是哪位成员的操作',
     );
     expect(within(migration).getByTestId('audit-by-migration-source').textContent).toBe(
@@ -777,7 +780,7 @@ describe('AuditPage entry points', () => {
     const chip = within(write).getByTestId('audit-refused');
     expect(chip.parentElement?.className).toBe('audit-refused');
     expect(chip.parentElement?.parentElement?.classList.contains('audit-row-title')).toBe(true);
-    expect(chip.getAttribute('title')).toContain('「负载」');
+    expect(tipOf(chip)).toContain('「负载」');
     expect(within(rowOf('list_grants')).getByTestId('audit-refused-code').textContent).toBe(
       'forbidden',
     );

@@ -55,6 +55,7 @@ import { MasterDetail } from '../kit/master-detail.js';
 import { Notice } from '../kit/notice.js';
 import { RefChip } from '../kit/ref-chip.js';
 import { StatusChip } from '../kit/status-chip.js';
+import { StillNeeded } from '../kit/still-needed.js';
 import {
   announceReadinessChange,
   useExecutionReadiness,
@@ -1219,19 +1220,25 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
         nothingYet={allRows.length === 0 && itemId === undefined}
         extra={
           canPropose ? (
-            <Button
-              variant="secondary"
-              onClick={() => openEditor({ kind: 'template' })}
-              disabled={capabilityNames.state.status !== 'ready'}
-              title={
-                capabilityNames.state.status !== 'ready'
-                  ? t('能力清单加载中，请稍候', 'Loading the capability list, please wait')
-                  : undefined
-              }
-              data-testid="workers-template-button"
-            >
-              {t('从模板创建（ops-runner）', 'Create from template (ops-runner)')}
-            </Button>
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => openEditor({ kind: 'template' })}
+                disabled={capabilityNames.state.status !== 'ready'}
+                data-testid="workers-template-button"
+              >
+                {t('从模板创建（ops-runner）', 'Create from template (ops-runner)')}
+              </Button>
+              {/* Not while it loads: that is a moment, and the line would only flash. */}
+              <StillNeeded
+                reason={
+                  capabilityNames.state.status === 'error'
+                    ? t('能力清单没有读到，刷新后再试', 'The capability list did not load; refresh')
+                    : null
+                }
+                testId="workers-template-missing"
+              />
+            </>
           ) : null
         }
       />

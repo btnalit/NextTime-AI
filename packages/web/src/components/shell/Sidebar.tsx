@@ -27,10 +27,11 @@ import {
   DropdownMenuTrigger,
 } from '../kit/dropdown-menu.js';
 import { Icon, type IconName } from '../kit/icon.js';
+import { TipPopover } from '../kit/info-tip.js';
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '../kit/sheet.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../kit/tooltip.js';
 import { DecisionsBell } from './DecisionsBell.js';
-import { ShellScope, WorkspaceScope, roleText } from './ScopeHeader.js';
+import { ShellScope, WorkspaceScope, roleText, trialWorkspaceText } from './ScopeHeader.js';
 import { useShellActions } from './shell-actions.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
 
@@ -256,21 +257,30 @@ export function SidebarContent({
 
       {/* S11 AA4c-3 (the AA4 plan F10-7): the icon rail (961–1100px, or wider once the reader
        *  collapses the sidebar, batch 6) keeps only the header's square, so a trial workspace has
-       *  one mark there — an amber flask, said in full in its title and accessible name. Hidden
+       *  one mark there — an amber flask that opens to say what that means. Hidden
        *  whenever the full sidebar shows (the header itself says 「试验」 there). */}
       {inTrialWorkspace ? (
-        <span
-          className="sidebar-rail-trial"
-          role="img"
-          aria-label={t('试验工作区', 'Trial workspace')}
-          title={t(
-            '试验工作区：管理员智能体在这里试做，结果要经人审阅、应用管理员提案后才进入正式工作区',
-            'Trial workspace: the admin agent tries things here; results reach a regular workspace only once a person reviews and applies an admin proposal',
-          )}
-          data-testid="sidebar-rail-trial"
-        >
-          <Icon name="flask" size="s" />
-        </span>
+        <>
+          <TipPopover
+            tip={trialWorkspaceText(t)}
+            side="right"
+            trigger={(props) => (
+              <button
+                type="button"
+                {...props}
+                className="sidebar-rail-trial"
+                aria-label={t('试验工作区', 'Trial workspace')}
+                aria-describedby="sidebar-rail-trial-text"
+                data-testid="sidebar-rail-trial"
+              >
+                <Icon name="flask" size="s" />
+              </button>
+            )}
+          />
+          <span id="sidebar-rail-trial-text" hidden>
+            {trialWorkspaceText(t)}
+          </span>
+        </>
       ) : null}
 
       {onSettings ? null : (

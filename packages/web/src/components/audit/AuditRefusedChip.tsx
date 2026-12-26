@@ -1,6 +1,7 @@
 import { auditRefusal } from '../../lib/audit.js';
 import { callRefusalReasonText } from '../../lib/errors.js';
 import { useT } from '../../lib/i18n.js';
+import { InfoLabel } from '../kit/info-tip.js';
 
 /**
  * components/audit/AuditRefusedChip (legacy 628): 「被拦下」 right after an audit row's action
@@ -29,10 +30,10 @@ export function AuditRefusedChip({
   const reasonText = callRefusalReasonText(refusal.reason ?? refusal.code ?? '', t);
   return (
     <span className="audit-refused">
-      <span
+      <InfoLabel
         className="chip chip-s chip-danger"
-        data-testid="audit-refused"
-        title={
+        testId="audit-refused"
+        tip={
           detailsBelow
             ? t(
                 '这次调用被拦下了，没有生效；原因在下面的「负载」里。',
@@ -45,7 +46,7 @@ export function AuditRefusedChip({
         }
       >
         {t('被拦下', 'Refused')}
-      </span>
+      </InfoLabel>
       {reasonText !== null ? (
         <span className="text-small audit-refused-reason" data-testid="audit-refused-reason">
           {reasonText}

@@ -16,6 +16,7 @@ import { type Translate, useT } from '../../lib/i18n.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { Icon } from '../kit/icon.js';
+import { InfoTip } from '../kit/info-tip.js';
 import {
   Sheet,
   SheetClose,
@@ -139,21 +140,24 @@ function FileName({
     );
   }
   // Not ready, the state beside it says why; ready but no link, this sign-in cannot download.
-  const title = !mine
-    ? t(
-        `${attachment.filename}（只有上传人能下载）`,
-        `${attachment.filename} (only its uploader can download it)`,
-      )
+  const why = !mine
+    ? t('只有上传人能下载', 'Only its uploader can download it')
     : attachment.status === 'ready'
-      ? t(
-          `${attachment.filename}（用账号登录控制台才能下载）`,
-          `${attachment.filename} (sign in to the console with an account to download it)`,
-        )
-      : attachment.filename;
-  return (
-    <span className="message-file-name" title={title}>
+      ? t('用账号登录控制台才能下载', 'Sign in to the console with an account to download it')
+      : null;
+  const name = (
+    <span className="message-file-name" title={attachment.filename}>
       {attachment.filename}
     </span>
+  );
+  if (why === null) return name;
+  return (
+    <>
+      {name}
+      <InfoTip topic={attachment.filename} className="message-file-why">
+        {why}
+      </InfoTip>
+    </>
   );
 }
 

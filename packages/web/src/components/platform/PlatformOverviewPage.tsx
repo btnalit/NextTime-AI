@@ -23,6 +23,7 @@ import { AuditRefusedChip } from '../audit/AuditRefusedChip.js';
 import { AuditUnchangedChip } from '../audit/AuditUnchangedChip.js';
 import { Meter, StatTile, type StatTileDeco } from '../kit/data-panel.js';
 import { EmptyState as KitEmptyState } from '../kit/empty-state.js';
+import { InfoLabel } from '../kit/info-tip.js';
 import { KeyValue } from '../kit/key-value.js';
 import { PageHeader } from '../kit/page-header.js';
 import { DashboardCard } from '../kit/section.js';
@@ -525,13 +526,25 @@ function PlatformOverviewBody({
         <div className="row-wrap" data-testid="platform-health">
           {health.map((entry) => {
             // Legacy sweep (console batch, 2026-10-16): the status reads as the `serviceHealth`
-            // machine's label; the service's own `detail` stays as the tooltip.
+            // machine's label; the service's own `detail` opens from the chip.
             const statusLabel = labelText(statusChipStyle('serviceHealth', entry.status), t);
+            if (entry.detail) {
+              return (
+                <InfoLabel
+                  key={entry.service}
+                  className={`chip ${HEALTH_CHIP_CLASS[entry.status]}`}
+                  tip={entry.detail}
+                  testId="platform-health-chip"
+                  data={{ 'data-status': entry.status }}
+                >
+                  {entry.service}: {statusLabel}
+                </InfoLabel>
+              );
+            }
             return (
               <span
                 key={entry.service}
                 className={`chip ${HEALTH_CHIP_CLASS[entry.status]}`}
-                title={entry.detail ?? statusLabel}
                 data-testid="platform-health-chip"
                 data-status={entry.status}
               >

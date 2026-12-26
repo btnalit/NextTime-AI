@@ -209,11 +209,6 @@ export function Composer({
                 variant="primary"
                 className="composer-send p-0"
                 aria-label={t('发送', 'Send')}
-                title={
-                  fileDraft.waiting
-                    ? t('等文件检查完再发送', 'Wait until the files are checked')
-                    : undefined
-                }
                 disabled={
                   waiting ||
                   composer.busy ||

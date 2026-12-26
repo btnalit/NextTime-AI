@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { WorkerDefinitionUsageSection } from './WorkerDefinitionUsage.js';
 
 afterEach(() => {
@@ -238,7 +239,7 @@ describe('WorkerDefinitionUsageSection (S11 GO16a)', () => {
     const a = screen.getByTestId(`worker-usage-version-2-combination-${REF_A}`);
     const aLabel = within(a).getByTestId(`worker-usage-version-2-combination-${REF_A}-label`);
     expect(aLabel.textContent).toBe(`调整了 Skill、能力范围 · 编号 ${REF_A}`);
-    expect(aLabel.getAttribute('title')).toBe(
+    expect(tipOf(aLabel)).toBe(
       '编号只用来区分不同的调整：编号相同就是同一份调整，不论来自哪个目标。',
     );
     // Its review comes from its own outcomes, and says so.
@@ -250,9 +251,9 @@ describe('WorkerDefinitionUsageSection (S11 GO16a)', () => {
     // Ran only in goals the reader cannot see: the number is the page's own, and says so.
     const b = screen.getByTestId(`worker-usage-version-2-combination-${REF_B}-label`);
     expect(b.textContent).toBe('步骤调整（调整了什么读不到） · 编号 #1');
-    expect(b.getAttribute('title')).toContain('编号只在这一页有效');
-    expect(b.getAttribute('title')).toContain('平台不猜');
-    expect(aLabel.getAttribute('title')).not.toContain('这一页');
+    expect(tipOf(b)).toContain('编号只在这一页有效');
+    expect(tipOf(b)).toContain('平台不猜');
+    expect(tipOf(aLabel)).not.toContain('这一页');
 
     const asDefined = screen.getByTestId('worker-usage-version-2-combination-as-defined');
     expect(

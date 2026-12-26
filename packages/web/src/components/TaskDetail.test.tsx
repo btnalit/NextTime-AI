@@ -475,7 +475,9 @@ describe('TaskDetail', () => {
         ],
       });
       const block = screen.getByTestId('run-environment');
-      expect(within(block).getByText('运行时默认（Worker 定义和请求人都没指定）')).toBeTruthy();
+      expect(
+        within(block).getByText('平台模型配置里的默认模型（Worker 定义和请求人都没指定）'),
+      ).toBeTruthy();
       expect(within(block).getByTestId('run-environment-image').textContent).toMatch(/^未上报/);
       expect(within(block).getByTestId('run-environment-digest').textContent).toMatch(/^无法确定/);
     });

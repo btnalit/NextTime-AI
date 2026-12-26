@@ -151,23 +151,16 @@ function StatusBody({
           {data.health.map((entry) => (
             // ui-audit ST2: the service name reads first, the chip second — a name-then-status
             // order matches every other status listing in the console (e.g. the workspaces
-            // table's own 状态 column). `title` still carries the kernel's own `detail` for a
-            // hover, but that alone left "未知" unexplained (nothing forces a hover) — see
-            // `EgressProxyUnknownNote` below for the one case ST2 named explicitly.
-            <span
-              key={entry.service}
-              className="row"
-              // Design review P3-8: with no detail, the tooltip is the chip's own words, never
-              // the raw status (`degraded`).
-              title={entry.detail ?? labelText(statusChipStyle('serviceHealth', entry.status), t)}
-              data-testid="status-health-entry"
-            >
+            // table's own 状态 column). The kernel's own `detail` opens from the chip (legacy 1143);
+            // `EgressProxyUnknownNote` below writes out the one case ST2 named explicitly.
+            <span key={entry.service} className="row" data-testid="status-health-entry">
               <span className="text-small">{entry.service}</span>
               <StatusChip
                 machine="serviceHealth"
                 status={entry.status}
                 size="s"
                 testId="status-health-chip"
+                tip={entry.detail}
               />
               {entry.service === 'egress-proxy' && entry.status === 'unknown' ? (
                 <EgressProxyUnknownNote />

@@ -1,6 +1,7 @@
 import type { RunEnvironmentWire } from '@nexttime/shared';
 import { shortDigest, shortId } from '../lib/format.js';
 import type { Translate } from '../lib/i18n.js';
+import { WithInfoTip } from './kit/info-tip.js';
 import type { KeyValueItem } from './kit/key-value.js';
 
 /**
@@ -36,16 +37,10 @@ export function runEnvironmentRows(
         environment.model !== null ? (
           <span className="mono">{environment.model}</span>
         ) : (
-          <span
-            className="text-3"
-            title={t(
-              'Worker 定义和请求人都没有指定模型，用的是平台模型配置里的默认模型。',
-              'Neither the Worker definition nor the requester named a model: the default in the platform’s model configuration.',
-            )}
-          >
+          <span className="text-3">
             {t(
-              '运行时默认（Worker 定义和请求人都没指定）',
-              'Runtime default (neither the Worker definition nor the requester named one)',
+              '平台模型配置里的默认模型（Worker 定义和请求人都没指定）',
+              'The default in the platform’s model configuration (neither the Worker definition nor the requester named one)',
             )}
           </span>
         ),
@@ -93,15 +88,22 @@ export function runEnvironmentRows(
     },
     {
       key: 'environment',
-      label: t('环境指纹', 'Environment fingerprint'),
+      label: (
+        <WithInfoTip
+          topic={t('环境指纹', 'Environment fingerprint')}
+          tip={t(
+            '指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示都相同。',
+            'Runs with the same fingerprint ran the same definition version, model, image, platform version and system prompt.',
+          )}
+        >
+          {t('环境指纹', 'Environment fingerprint')}
+        </WithInfoTip>
+      ),
       value:
         environment.environmentDigest !== null ? (
           <span
             className="mono"
-            title={t(
-              `${environment.environmentDigest}\n指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示都相同。`,
-              `${environment.environmentDigest}\nRuns with the same fingerprint ran the same definition version, model, image, platform version and system prompt.`,
-            )}
+            title={environment.environmentDigest}
             data-testid="run-environment-digest"
           >
             {shortDigest(environment.environmentDigest)}
