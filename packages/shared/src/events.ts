@@ -5,6 +5,7 @@ import {
   EpistemicStatusSchema,
   GoalRunStatusSchema,
   LlmRefusalScopeSchema,
+  StepApprovalStatusSchema,
   StepRunStatusSchema,
   TaskNotContinuedReasonSchema,
   TaskStatusSchema,
@@ -58,6 +59,7 @@ export const PLATFORM_EVENT_NAMES = [
   'TriggerUpdated',
   'TaskHandoffReported',
   'TaskNotContinued',
+  'StepApprovalUpdated',
 ] as const;
 
 export type PlatformEventName = (typeof PLATFORM_EVENT_NAMES)[number];
@@ -242,13 +244,16 @@ const TaskNotContinuedEvent = z.object({
  *  only: what a consumer (the console, a milestone message) shows is read back from the row under
  *  the reader's own RLS, never carried in the outbox. `change` (S11 GO5e-2, `GoalRunChange`) says
  *  which change it was — `status` alone does not tell a confirmation from a resume, or a hold from
- *  the pause it took over; absent on an event written before it. */
+ *  the pause it took over; absent on an event written before it. `actorPrincipalId` (GO19a): on a
+ *  `pause` a person's act made — their own pause, or their no to a checkpoint, which is not on the
+ *  row (`goal_runs.paused_by` is a person's pause alone); absent when the advancer paused it. */
 const GoalRunUpdatedEvent = z.object({
   type: z.literal('GoalRunUpdated'),
   workspaceId: z.string(),
   goalRunId: z.string(),
   status: GoalRunStatusSchema,
   change: z.enum(GOAL_RUN_CHANGE_VALUES).optional(),
+  actorPrincipalId: z.string().optional(),
 });
 
 /** S11 GO2: every StepRun transition, same shape and rules as {@link GoalRunUpdatedEvent}. */
@@ -258,6 +263,18 @@ const StepRunUpdatedEvent = z.object({
   goalRunId: z.string(),
   stepRunId: z.string(),
   status: StepRunStatusSchema,
+});
+
+/** GO19a: a StepApproval made (`pending`) or settled — written by `application/goal` in the
+ *  transaction that writes the row, with its audit record. Ids and the status only: the question,
+ *  who may decide it and what they said are read back from the row. */
+const StepApprovalUpdatedEvent = z.object({
+  type: z.literal('StepApprovalUpdated'),
+  workspaceId: z.string(),
+  goalRunId: z.string(),
+  stepRunId: z.string(),
+  stepApprovalId: z.string(),
+  status: StepApprovalStatusSchema,
 });
 
 /**
@@ -480,6 +497,7 @@ export const PlatformEventSchema = z.discriminatedUnion('type', [
   BudgetWarningEvent,
   TaskHandoffReportedEvent,
   TaskNotContinuedEvent,
+  StepApprovalUpdatedEvent,
   GoalRunUpdatedEvent,
   StepRunUpdatedEvent,
   TriggerUpdatedDomainEvent,

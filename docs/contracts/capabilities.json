@@ -13807,7 +13807,9 @@
                   "step_worker_unavailable",
                   "step_skill_version_unavailable",
                   "step_output_contract_unused",
-                  "step_input_mismatch"
+                  "step_input_mismatch",
+                  "step_approval_no_approver",
+                  "approval_outlasts_budget"
                 ],
                 "type": "string"
               },
@@ -13904,6 +13906,10 @@
                   "drafts"
                 ],
                 "type": "object"
+              },
+              "waitSeconds": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
               }
             },
             "required": [
@@ -13969,6 +13975,247 @@
         "hints",
         "decision",
         "resumed"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "goal",
+    "minRole": "member",
+    "mode": "execute",
+    "name": "decide_step_approval",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "cardDigest": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "approve",
+            "reject"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "stepApprovalId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stepApprovalId",
+        "decision",
+        "cardDigest"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "stepApproval": {
+          "additionalProperties": false,
+          "properties": {
+            "approver": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "requester",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "gatekeeperId": {
+                      "type": "string"
+                    },
+                    "gatekeeperName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "kind": {
+                      "const": "gate",
+                      "type": "string"
+                    },
+                    "requesterMayDecide": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "gatekeeperId",
+                    "gatekeeperName",
+                    "requesterMayDecide"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "attempt": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "decidedBy": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "displayName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "displayName"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "decisionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expiresAt": {
+              "type": "string"
+            },
+            "goalRunId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "mayDecide": {
+              "type": "boolean"
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "promptAuthor": {
+              "enum": [
+                "requester",
+                "entry_agent",
+                "planner"
+              ],
+              "type": "string"
+            },
+            "rejectReason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "requester": {
+              "additionalProperties": false,
+              "properties": {
+                "displayName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "displayName"
+              ],
+              "type": "object"
+            },
+            "settledAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "statement": {
+              "type": "string"
+            },
+            "statementTruncated": {
+              "type": "boolean"
+            },
+            "status": {
+              "enum": [
+                "pending",
+                "approved",
+                "rejected",
+                "expired",
+                "withdrawn"
+              ],
+              "type": "string"
+            },
+            "stepKey": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "goalRunId",
+            "statement",
+            "statementTruncated",
+            "stepKey",
+            "attempt",
+            "prompt",
+            "promptAuthor",
+            "requester",
+            "approver",
+            "mayDecide",
+            "createdAt",
+            "expiresAt",
+            "settledAt",
+            "decidedBy",
+            "decisionId",
+            "rejectReason"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "stepApproval",
+        "changed"
       ],
       "type": "object"
     },
@@ -32956,7 +33203,9 @@
                       "step_worker_unavailable",
                       "step_skill_version_unavailable",
                       "step_output_contract_unused",
-                      "step_input_mismatch"
+                      "step_input_mismatch",
+                      "step_approval_no_approver",
+                      "approval_outlasts_budget"
                     ],
                     "type": "string"
                   },
@@ -33053,6 +33302,10 @@
                       "drafts"
                     ],
                     "type": "object"
+                  },
+                  "waitSeconds": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -35963,6 +36216,192 @@
                 },
                 "type": "array"
               },
+              "approval": {
+                "additionalProperties": false,
+                "properties": {
+                  "approver": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "requester",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "gatekeeperId": {
+                            "type": "string"
+                          },
+                          "gatekeeperName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "kind": {
+                            "const": "gate",
+                            "type": "string"
+                          },
+                          "requesterMayDecide": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "gatekeeperId",
+                          "gatekeeperName",
+                          "requesterMayDecide"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "attempt": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "decidedBy": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "displayName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "displayName"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "decisionId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "expiresAt": {
+                    "type": "string"
+                  },
+                  "goalRunId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "mayDecide": {
+                    "type": "boolean"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "promptAuthor": {
+                    "enum": [
+                      "requester",
+                      "entry_agent",
+                      "planner"
+                    ],
+                    "type": "string"
+                  },
+                  "rejectReason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "requester": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "displayName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "displayName"
+                    ],
+                    "type": "object"
+                  },
+                  "settledAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "statement": {
+                    "type": "string"
+                  },
+                  "statementTruncated": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "approved",
+                      "rejected",
+                      "expired",
+                      "withdrawn"
+                    ],
+                    "type": "string"
+                  },
+                  "stepKey": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "goalRunId",
+                  "statement",
+                  "statementTruncated",
+                  "stepKey",
+                  "attempt",
+                  "prompt",
+                  "promptAuthor",
+                  "requester",
+                  "approver",
+                  "mayDecide",
+                  "createdAt",
+                  "expiresAt",
+                  "settledAt",
+                  "decidedBy",
+                  "decisionId",
+                  "rejectReason"
+                ],
+                "type": "object"
+              },
               "attemptCount": {
                 "minimum": 0,
                 "type": "integer"
@@ -36595,7 +37034,9 @@
                   "step_worker_unavailable",
                   "step_skill_version_unavailable",
                   "step_output_contract_unused",
-                  "step_input_mismatch"
+                  "step_input_mismatch",
+                  "step_approval_no_approver",
+                  "approval_outlasts_budget"
                 ],
                 "type": "string"
               },
@@ -36692,6 +37133,10 @@
                   "drafts"
                 ],
                 "type": "object"
+              },
+              "waitSeconds": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
               }
             },
             "required": [
@@ -42733,6 +43178,335 @@
           "type": "null"
         }
       ]
+    },
+    "sideEffects": false
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "goal",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "get_step_approval",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "stepApprovalId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stepApprovalId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "approver": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "requester",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "gatekeeperId": {
+                  "type": "string"
+                },
+                "gatekeeperName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "gate",
+                  "type": "string"
+                },
+                "requesterMayDecide": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "gatekeeperId",
+                "gatekeeperName",
+                "requesterMayDecide"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "attempt": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "cardDigest": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "decidedBy": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "displayName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "displayName"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deciderCount": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decisionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "goalRunId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "mayDecide": {
+          "type": "boolean"
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "decidedBy": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "displayName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "displayName"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rejectReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "settledAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "rejected",
+                    "expired",
+                    "withdrawn"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "settledAt",
+                "decidedBy",
+                "rejectReason"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "promptAuthor": {
+          "enum": [
+            "requester",
+            "entry_agent",
+            "planner"
+          ],
+          "type": "string"
+        },
+        "rejectReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requester": {
+          "additionalProperties": false,
+          "properties": {
+            "displayName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "displayName"
+          ],
+          "type": "object"
+        },
+        "settledAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "statement": {
+          "type": "string"
+        },
+        "statementTruncated": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+            "expired",
+            "withdrawn"
+          ],
+          "type": "string"
+        },
+        "stepKey": {
+          "type": "string"
+        },
+        "upstream": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "output": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": {},
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stepKey": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "stepKey",
+                  "output"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "goalRunId",
+        "statement",
+        "statementTruncated",
+        "stepKey",
+        "attempt",
+        "prompt",
+        "promptAuthor",
+        "requester",
+        "approver",
+        "mayDecide",
+        "createdAt",
+        "expiresAt",
+        "settledAt",
+        "decidedBy",
+        "decisionId",
+        "rejectReason",
+        "previous",
+        "upstream",
+        "deciderCount",
+        "cardDigest"
+      ],
+      "type": "object"
     },
     "sideEffects": false
   },
@@ -54899,7 +55673,9 @@
                 "trigger_run_skipped",
                 "trigger_run_failed",
                 "goal_awaiting_confirmation",
-                "task_no_progress"
+                "task_no_progress",
+                "step_approval_pending",
+                "step_approval_decided"
               ],
               "type": "string"
             },
@@ -54917,7 +55693,9 @@
                   "trigger_run_skipped",
                   "trigger_run_failed",
                   "goal_awaiting_confirmation",
-                  "task_no_progress"
+                  "task_no_progress",
+                  "step_approval_pending",
+                  "step_approval_decided"
                 ],
                 "type": "string"
               },
@@ -55678,6 +56456,122 @@
                       },
                       "type": {
                         "const": "task",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "id"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "id",
+                  "createdAt",
+                  "readAt",
+                  "kind",
+                  "subject",
+                  "data"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "additionalProperties": false,
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "step_approval_pending",
+                    "type": "string"
+                  },
+                  "readAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "subject": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "step_approval",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "id"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "id",
+                  "createdAt",
+                  "readAt",
+                  "kind",
+                  "subject",
+                  "data"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "status": {
+                        "enum": [
+                          "approved",
+                          "rejected",
+                          "expired"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ],
+                    "type": "object"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "step_approval_decided",
+                    "type": "string"
+                  },
+                  "readAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "subject": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "step_approval",
                         "type": "string"
                       }
                     },
@@ -61777,6 +62671,243 @@
               "description",
               "applicable",
               "proposedBy"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "truncated": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "goal",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "list_step_approvals",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "view": {
+          "enum": [
+            "to_decide",
+            "requested",
+            "decided"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "approver": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "requester",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "gatekeeperId": {
+                        "type": "string"
+                      },
+                      "gatekeeperName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "kind": {
+                        "const": "gate",
+                        "type": "string"
+                      },
+                      "requesterMayDecide": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "gatekeeperId",
+                      "gatekeeperName",
+                      "requesterMayDecide"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "attempt": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "decidedBy": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "displayName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "displayName"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "decisionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "expiresAt": {
+                "type": "string"
+              },
+              "goalRunId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "mayDecide": {
+                "type": "boolean"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "promptAuthor": {
+                "enum": [
+                  "requester",
+                  "entry_agent",
+                  "planner"
+                ],
+                "type": "string"
+              },
+              "rejectReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "requester": {
+                "additionalProperties": false,
+                "properties": {
+                  "displayName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "displayName"
+                ],
+                "type": "object"
+              },
+              "settledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "statement": {
+                "type": "string"
+              },
+              "statementTruncated": {
+                "type": "boolean"
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "expired",
+                  "withdrawn"
+                ],
+                "type": "string"
+              },
+              "stepKey": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "goalRunId",
+              "statement",
+              "statementTruncated",
+              "stepKey",
+              "attempt",
+              "prompt",
+              "promptAuthor",
+              "requester",
+              "approver",
+              "mayDecide",
+              "createdAt",
+              "expiresAt",
+              "settledAt",
+              "decidedBy",
+              "decisionId",
+              "rejectReason"
             ],
             "type": "object"
           },
@@ -78113,7 +79244,9 @@
                   "step_worker_unavailable",
                   "step_skill_version_unavailable",
                   "step_output_contract_unused",
-                  "step_input_mismatch"
+                  "step_input_mismatch",
+                  "step_approval_no_approver",
+                  "approval_outlasts_budget"
                 ],
                 "type": "string"
               },
@@ -78210,6 +79343,10 @@
                   "drafts"
                 ],
                 "type": "object"
+              },
+              "waitSeconds": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
               }
             },
             "required": [
@@ -92905,7 +94042,9 @@
                   "step_worker_unavailable",
                   "step_skill_version_unavailable",
                   "step_output_contract_unused",
-                  "step_input_mismatch"
+                  "step_input_mismatch",
+                  "step_approval_no_approver",
+                  "approval_outlasts_budget"
                 ],
                 "type": "string"
               },
@@ -93002,6 +94141,10 @@
                   "drafts"
                 ],
                 "type": "object"
+              },
+              "waitSeconds": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
               }
             },
             "required": [

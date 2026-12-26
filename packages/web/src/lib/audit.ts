@@ -86,7 +86,8 @@ export function isEmptyEntry(entry: AuditEntry): boolean {
  * (`eval-handlers.ts`); E3-1b: `eval_case` (`get_eval_case`); E3-2a: `eval_run` (a run's start
  * and reads, and each trial's end); E3-2b: `draft_evaluation` (its start, stages, verdict, reads
  * and cancel); E3-2c: `eval_seal_hold` (a pause's opening and release); C-006 TR2: `trigger` (a
- * scheduled task's reads and changes, `application/trigger`).
+ * scheduled task's reads and changes, `application/trigger`); GO19a: `step_approval` (a goal's
+ * checkpoint, `application/goal/step-approvals.ts`).
  */
 export const AUDIT_RESOURCE_TYPES = [
   'action_request',
@@ -122,6 +123,7 @@ export const AUDIT_RESOURCE_TYPES = [
   'session',
   'skill',
   'source',
+  'step_approval',
   'step_run',
   'task',
   'trigger',
@@ -246,6 +248,13 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'step_run.supersede',
   'step_run.cancel',
   'step_run.skip',
+  // GO19a: a checkpoint of a goal — made when its step gets there, then answered, run out of time
+  // or withdrawn with its step (`step-approvals.ts`).
+  'step_approval.create',
+  'step_approval.approve',
+  'step_approval.reject',
+  'step_approval.expire',
+  'step_approval.withdraw',
   'plan_revision.accept',
   'plan_revision.reject',
   // C-006 TR2: a person's changes to a scheduled task (`application/trigger/service.ts`).

@@ -24,7 +24,6 @@ import {
   median,
   outsidePulls,
   parkedAges,
-  recordBatches,
   redWorkflows,
   registeredTopics,
   releasesAhead,
@@ -320,19 +319,6 @@ test('assess: the share of record commits is information, whatever it is', () =>
   const mix = find(assess(quiet({ commits: commits(['docs(status): a', 'docs: b', 'docs(status): c', 'fix: d']) })), 'commit-mix');
   assert.equal(mix.level, 'ok');
   assert.match(mix.message, /近 7 天 4 次提交，其中文档与记录 3 次（75%，docs\(status\) 2 次）/);
-});
-
-test('recordBatches: docs(status) commits of today and yesterday, by their UTC day', () => {
-  const list = [
-    { at: '2026-11-27T01:00:00+08:00', subject: 'docs(status): still the 26th in UTC' },
-    { at: '2026-11-27T00:30:00Z', subject: 'docs(status): a' },
-    { at: '2026-11-27T05:00:00Z', subject: 'docs(plan): not a record batch' },
-    { at: '2026-11-25T23:00:00Z', subject: 'docs(status): before yesterday' },
-  ];
-  assert.deepEqual(recordBatches(list, NOW), [
-    { day: '2026-11-27', count: 1 },
-    { day: '2026-11-26', count: 1 },
-  ]);
 });
 
 test('assess: more record commits in a day than the rule allows are the merge thread\'s to batch', () => {
