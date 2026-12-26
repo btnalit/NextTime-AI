@@ -953,6 +953,20 @@ test('a side whose Workers were given another Skill version is no measurement', 
   assert.match(out, /FAIL real-screen-skill 3 goal/);
 });
 
+test('a side whose Workers were given no Skill is no measurement either; a goal without a Worker is no evidence', () => {
+  const given = (value) =>
+    screen(`REAL_SCREEN=1 RUNS=1 GIVEN=${value}; real_journeys_step; real_screen_summary_step`);
+  for (const value of ['none', 'docker-triage@1,none']) {
+    const out = given(value);
+    assert.equal(lines(out, 'RUN ').length, 3, out);
+    assert.match(out, new RegExp(`skills=${value} `));
+    assert.match(out, /FAIL real-screen-skill 3 goal/);
+  }
+  const out = given('');
+  assert.match(out, /skills=not_run /);
+  assert.deepEqual(lines(out, 'FAIL'), []);
+});
+
 test('which steps opened the Skill is read from their calls, not from their prompt', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'screen-'));
   const write = (task, line) => {

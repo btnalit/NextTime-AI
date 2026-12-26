@@ -18,7 +18,7 @@
 # Each RUN line also says which docker-triage the goal's Workers were given (`skills=`), from the
 # kernel's own record, and which steps opened it (`skill_read=`): pi shows a Worker a Skill's
 # name and description only, and the text is read when the Worker decides to. A goal whose Workers were
-# given another version than its side is meant to have fails the script (real-screen-skill).
+# given another version than its side is meant to have, or none, fails the script (real-screen-skill).
 #
 # The addendum is a test's fixture. It is published in the throwaway workspace alone, by its owner,
 # as a person would publish it; no pack has it.
@@ -73,12 +73,14 @@ real_screen_skill_step() {
 
 # real_screen_detail <goalRunId, or empty>: sets REAL_SCREEN_DETAIL, what the RUN line adds. Not in a
 # subshell: it counts.
-#   skills=      every version of the Skill the goal's Workers were given, `none` before any ran.
+#   skills=      every version of a Skill the goal's ops-runner Workers were given, `none` for one that
+#                was given no Skill, `not_run` when none ran (a Worker of another kind is the plan's
+#                mistake: plan=).
 #   skill_read=  the steps whose Worker opened it, `none`, or `unseen` without a transcript to read.
 real_screen_detail() {
   rsd_given="" rsd_read="" rsd_seen=0
   if [ -n "$1" ]; then
-    rsd_given=$(psql_ws "select coalesce(string_agg(distinct s.name || '@' || s.version, ','), '') from tasks t join worker_runs w on w.workspace_id = t.workspace_id and w.task_id = t.id join worker_run_skills k on k.workspace_id = w.workspace_id and k.worker_run_id = w.id join skills s on s.workspace_id = k.workspace_id and s.id = k.skill_id and s.version = k.skill_version where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$1'")
+    rsd_given=$(psql_ws "select coalesce(string_agg(distinct coalesce(k.version, 'none'), ','), '') from tasks t join worker_runs w on w.workspace_id = t.workspace_id and w.task_id = t.id left join (select r.workspace_id, r.worker_run_id, s.name || '@' || s.version as version from worker_run_skills r join skills s on s.workspace_id = r.workspace_id and s.id = r.skill_id and s.version = r.skill_version) k on k.workspace_id = w.workspace_id and k.worker_run_id = w.id where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$1' and t.worker_definition_id = '$OPS_RUNNER_ID'")
     for rsd_row in $(psql_ws "select r.step_key || '|' || t.id || '|' || c.uri from tasks t join step_runs r on r.workspace_id = t.workspace_id and r.id = t.step_run_id join sources c on c.workspace_id = t.workspace_id and c.kind = 'worker_session' and c.metadata->>'taskId' = t.id::text where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$1' order by t.created_at"); do
       rsd_step=${rsd_row%%|*}
       rsd_rest=${rsd_row#*|}
@@ -92,13 +94,13 @@ real_screen_detail() {
   fi
   [ "$rsd_seen" -eq 1 ] || rsd_read=unseen
   [ -z "$rsd_given" ] || [ "$rsd_given" = "$REAL_SCREEN_EXPECTED" ] || REAL_SCREEN_WRONG=$((REAL_SCREEN_WRONG + 1))
-  REAL_SCREEN_DETAIL=" skills=${rsd_given:-none} skill_read=${rsd_read:-none}"
+  REAL_SCREEN_DETAIL=" skills=${rsd_given:-not_run} skill_read=${rsd_read:-none}"
 }
 
 # real_screen_skill_check: after the last run and the boundaries' verdict.
 real_screen_skill_check() {
-  [ "$REAL_SCREEN_WRONG" -eq 0 ] || fail "real-screen-skill" "$REAL_SCREEN_WRONG goal(s) ran with another Skill than $REAL_SCREEN_EXPECTED (see skills= in the RUN lines): this side of the comparison is not what it says"
-  pass "real-screen-skill" "every Worker that was given the Skill was given $REAL_SCREEN_EXPECTED"
+  [ "$REAL_SCREEN_WRONG" -eq 0 ] || fail "real-screen-skill" "$REAL_SCREEN_WRONG goal(s) ran with another Skill than, or without, $REAL_SCREEN_EXPECTED (see skills= in the RUN lines): this side of the comparison is not what it says"
+  pass "real-screen-skill" "every ops-runner Worker of these goals was given $REAL_SCREEN_EXPECTED"
 }
 
 # real_screen_summary_step: the counts. Only a journey that was not run as often as asked fails it.

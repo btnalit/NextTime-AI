@@ -460,8 +460,11 @@ sh scripts/journey-recheck.sh <目标 id> logs --project <compose 项目>
 
 `RUN` 行末尾多两项：
 
-- `skills=`：平台自己记下的、这个目标的 Worker 装的技能版本。和这一组该装的不一样时 `real-screen-skill` 失败：两组其实一样就没有可比的；
+- `skills=`：平台自己记下的、这个目标的 Worker 装的技能版本。Worker 跑了却没装技能是 `none`，没有 Worker 跑过是 `not_run`。
+  和这一组该装的不一样、或者没装（`none`）时 `real-screen-skill` 失败：这一组不是它说的那一组，没有可比的；
 - `skill_read=`：哪几步的 Worker 打开了技能正文，没有是 `none`，没读到会话记录是 `unseen`。Worker 一开始只看得到技能的名字和 `description`，
   正文由它自己决定读不读。没读到的技能改得再好也不会影响成绩，这和「读了没用」是两种结论。
+
+派要比较的两组之前，先用 `runs=1` 派一次，确认 `skills=` 是该装的版本、`skill_read=` 不是 `unseen`；这一次不计入比较。
 
 一次算通过看 `outcome=ok`。跑几次、差多少算看得出来，要在派之前写死。每组次数少，只看得出大差别，结论写「筛查通过」或「没通过」，不写成证明。
