@@ -9,6 +9,7 @@ import { Icon, type IconName } from '../kit/icon.js';
  *  one 审批中心 gives it. The words in the row say both, so colour never carries either alone. */
 const KIND_MARK: Readonly<Record<DecisionKind, { icon: IconName; deco: StatTileDeco | Tone }>> = {
   action: { icon: 'approvals', deco: 'neutral' },
+  checkpoint: { icon: 'user', deco: 'warn' },
   connectionRequest: { icon: 'connections', deco: 'info' },
   adminProposals: { icon: 'inbox', deco: 'info' },
   goal: { icon: 'flag', deco: 'warn' },

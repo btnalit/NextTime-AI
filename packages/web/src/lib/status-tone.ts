@@ -31,6 +31,7 @@ import type {
   PublishableStatus,
   Role,
   SkillPublishCandidateState,
+  StepApprovalStatus,
   StepRunStatus,
   TaskStatus,
   TriggerRevisionStatus,
@@ -75,6 +76,7 @@ import {
   PlatformUpdateFeedStatusWireSchema,
   ROLE_VALUES,
   SKILL_PUBLISH_CANDIDATE_STATE_VALUES,
+  STEP_APPROVAL_STATUS_VALUES,
   STEP_RUN_STATUS_VALUES,
   ServiceHealthWireSchema,
   TASK_STATUS_VALUES,
@@ -175,6 +177,7 @@ export type StatusMachine =
   | 'packInstall'
   | 'goalRun'
   | 'stepRun'
+  | 'stepApproval'
   | 'goalCheck'
   | 'planRevision'
   | 'planningRound'
@@ -559,6 +562,16 @@ export const STEP_RUN_TONES: Readonly<Record<StepRunStatus, ChipStyle>> = {
   skipped: { tone: 'neutral', label: { zh: '已跳过', en: 'Skipped' } },
 };
 
+/** GO19a: a checkpoint of a goal (`StepApprovalWire.status`). It lets a plan go on and approves no
+ *  action, so neither 「批准」 nor 「拒绝」 is said (UX seat on #1959). */
+export const STEP_APPROVAL_TONES: Readonly<Record<StepApprovalStatus, ChipStyle>> = {
+  pending: { tone: 'warn', label: { zh: '等人决定', en: 'Waiting for a decision' }, live: true },
+  approved: { tone: 'ok', label: { zh: '已通过', en: 'Passed' } },
+  rejected: { tone: 'danger', label: { zh: '没有通过', en: 'Did not pass' } },
+  expired: { tone: 'neutral', label: { zh: '已过期', en: 'Expired' } },
+  withdrawn: { tone: 'neutral', label: { zh: '已撤回', en: 'Withdrawn' } },
+};
+
 /** S11 GO6: one acceptance check of a goal or a step (`GoalAcceptanceCheckWire.status`). */
 export const GOAL_CHECK_TONES: Readonly<Record<GoalCheckDisplayStatus, ChipStyle>> = {
   pending: { tone: 'warn', label: { zh: '验收中', en: 'Pending' }, live: true },
@@ -744,6 +757,7 @@ const MACHINES: Readonly<
   packInstall: { values: PACK_INSTALL_STATUS_VALUES, tones: PACK_INSTALL_TONES },
   goalRun: { values: GOAL_RUN_DISPLAY_VALUES, tones: GOAL_RUN_TONES },
   stepRun: { values: STEP_RUN_STATUS_VALUES, tones: STEP_RUN_TONES },
+  stepApproval: { values: STEP_APPROVAL_STATUS_VALUES, tones: STEP_APPROVAL_TONES },
   goalCheck: { values: GOAL_CHECK_DISPLAY_VALUES, tones: GOAL_CHECK_TONES },
   planRevision: { values: PLAN_REVISION_STATUS_VALUES, tones: PLAN_REVISION_TONES },
   planningRound: { values: PLANNING_ROUND_STATUS_VALUES, tones: PLANNING_ROUND_TONES },

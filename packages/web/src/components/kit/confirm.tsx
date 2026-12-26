@@ -66,6 +66,9 @@ export interface ConfirmProps {
   /** `medium`/`irreversible`: keeps the confirm button disabled while a field the caller collects
    *  in `children` is still incomplete (e.g. a required, audited reason). */
   readonly confirmDisabled?: boolean;
+  /** `medium` only: which edge of the trigger it lines up with, `end` by default. `start` for a
+   *  trigger at the left of its content, where `end` puts the confirm over the sidebar. */
+  readonly align?: 'start' | 'end';
   readonly testId?: string;
   /** `low` only: pushes the after-the-fact toast. `kit/confirm` carries no toast system of its
    *  own (S8 risk ① — a new `components/kit/*` file may not import `components/ui/*`); the caller
@@ -84,7 +87,7 @@ export interface ConfirmProps {
  *
  * - `low`: fires `onConfirm` the moment `open` flips true, then `notify`s success (with `undo`)
  *   or failure, then closes. No visible surface of its own — `anchor` is rendered plain.
- * - `medium`: a Radix `Popover` anchored to `anchor` (`side="bottom" align="end"`, an 8px offset;
+ * - `medium`: a Radix `Popover` anchored to `anchor` (`side="bottom"`, `align`, an 8px offset;
  *   Popper repositions on collision; a body too tall for above or below moves beside the trigger
  *   when there is room). `modal` — focus moves onto the confirm button on open, or onto 取消
  *   when `danger` or `confirmDisabled` (`onOpenAutoFocus`, overridden: Radix's own default
@@ -395,6 +398,7 @@ function MediumTier({
   confirmDisabled = false,
   testId,
   errorOverrides,
+  align = 'end',
 }: ConfirmProps) {
   const t = useT();
   const resolvedConfirmLabel = confirmLabel ?? t('确认', 'Confirm');
@@ -456,7 +460,7 @@ function MediumTier({
             ref={contentRef}
             aria-labelledby={titleId}
             side={beside ?? 'bottom'}
-            align={beside === null ? 'end' : 'center'}
+            align={beside === null ? align : 'center'}
             sideOffset={SIDE_OFFSET}
             collisionPadding={COLLISION_PADDING}
             data-testid={testId}

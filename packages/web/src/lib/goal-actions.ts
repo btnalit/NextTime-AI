@@ -5,7 +5,6 @@ import type {
   PlanRevisionSummaryWire,
   UnresolvedGoalActionWire,
 } from '@nexttime/shared';
-import { isWorkerPlanStep } from '@nexttime/shared';
 import { runningPlanningRound } from './goal-planner.js';
 import { type ObjectNames, planCheckSentence, roundCheckSentence } from './goals.js';
 import type { Translate } from './i18n.js';
@@ -113,7 +112,7 @@ export function goalOperations(
   } = {};
   const open = { disabledReason: null };
   // GO19: what a later version put in the plan, this one shows but neither starts nor edits.
-  const runsEveryStep = detail.planRevision.plan.steps.every(isWorkerPlanStep);
+  const runsEveryStep = detail.planRevision.plan.steps.every((step) => step.kind !== 'operation');
 
   switch (detail.status) {
     case 'proposed':
@@ -122,8 +121,8 @@ export function goalOperations(
           ? open
           : {
               disabledReason: t(
-                '计划里有这个版本的平台不执行的步骤（操作步或检查点）：等平台升级后再确认，或者拒绝它。',
-                'The plan has a step this version of the platform does not run (an operation step or a checkpoint): confirm it once the platform is upgraded, or reject it.',
+                '计划里有这个版本的平台不执行的操作步：等平台升级后再确认，或者驳回它。',
+                'The plan has an operation step, which this version of the platform does not run: confirm it once the platform is upgraded, or reject it.',
               ),
             };
       }

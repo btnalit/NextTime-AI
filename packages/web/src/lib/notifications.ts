@@ -280,9 +280,8 @@ function subjectHref(notification: NotificationWire): string | null {
   switch (notification.subject.type) {
     case 'action_request':
       return hrefs.approval(notification.subject.id);
-    // GO19a-2 gives a checkpoint its page; until then no goal can have one.
     case 'step_approval':
-      return null;
+      return hrefs.checkpoint(notification.subject.id);
     case 'task':
       return hrefs.task(notification.subject.id);
     case 'goal_run':

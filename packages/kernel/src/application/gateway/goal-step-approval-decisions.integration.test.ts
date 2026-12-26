@@ -532,6 +532,31 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(digests.size).toBe(3);
       });
 
+      it('a question its requester rewrote is theirs, whoever proposed the goal; one they kept is not', async () => {
+        const kept = ask({ key: 'also', prompt: 'And the backup?' });
+        const { goalRunId } = await propose([ask(), kept]);
+        await raw(
+          'update goal_runs set originated_in_turn_id = $3 where workspace_id = $1 and id = $2',
+          [workspaceId, goalRunId, randomUUID()],
+        );
+        await call('confirm_goal', { goalRunId, revision: 1 }, human(requesterId));
+        await call('pause_goal', { goalRunId }, human(requesterId));
+        await call(
+          'revise_goal',
+          { goalRunId, basedOnRevision: 1, plan: { steps: [ask({ prompt: 'Both now?' }), kept] } },
+          human(requesterId),
+        );
+        await call('resume_goal', { goalRunId }, human(requesterId));
+        await advance(goalRunId);
+        const { items } = await list(requesterId, { view: 'requested' });
+        expect(new Map(items.map((item) => [item.prompt, item.promptAuthor]))).toEqual(
+          new Map([
+            ['Both now?', 'requester'],
+            ['And the backup?', 'entry_agent'],
+          ]),
+        );
+      });
+
       it('is not there for anyone else: another member, one whose grant is for their agent, one who may approve elsewhere', async () => {
         const other = await person('member');
         const holder = await person('member');

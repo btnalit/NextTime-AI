@@ -260,7 +260,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
             problems: [
               'schedule.expression: this expression matches no date (like 30 February)',
               'budget: above the workspace limit',
-              "Procedure step 2 is an operation step — a goal's plan runs Workers and checks their work, so a Procedure with an operation step makes no plan",
+              'Procedure step 2 is an operation step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an operation step makes no plan',
               'something the form does not place',
             ],
           });

@@ -473,7 +473,7 @@ describe('triggerFormProblem (#1718 UX P2)', () => {
   it('words what making a goal of the Procedure was refused for, and keeps the kernel’s text only where it names an id', () => {
     expect(
       triggerFormProblem(
-        "Procedure step 2 is an operation step — a goal's plan runs Workers and checks their work, so a Procedure with an operation step makes no plan",
+        'Procedure step 2 is an operation step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an operation step makes no plan',
         zh,
       ),
     ).toEqual({
@@ -482,7 +482,7 @@ describe('triggerFormProblem (#1718 UX P2)', () => {
     });
     expect(
       triggerFormProblem(
-        "Procedure step 1 is an approval step — a goal's plan runs Workers and checks their work, so a Procedure with an approval step makes no plan",
+        'Procedure step 1 is an approval step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an approval step makes no plan',
         zh,
       ).text,
     ).toBe('这个流程的第 1 步是审批步骤：这种流程只能由人照着做，建不成目标，不能定时运行');

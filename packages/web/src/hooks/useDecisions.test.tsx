@@ -16,11 +16,12 @@ afterEach(cleanup);
 type Answers = Record<string, () => unknown>;
 
 /** Answers by capability name; `get_workspace` is left unread unless scripted, so the role is
- *  learned from 403s. */
-function scriptedCaller(answers: Answers): CapabilityCaller & {
+ *  learned from 403s. No checkpoint waits unless the test says so. */
+function scriptedCaller(scripted: Answers): CapabilityCaller & {
   readonly calls: { name: string; params: unknown }[];
 } {
   const calls: { name: string; params: unknown }[] = [];
+  const answers: Answers = { list_step_approvals: () => ({ items: [] }), ...scripted };
   return {
     calls,
     call: vi.fn(async (name: string, params?: unknown) => {
@@ -288,5 +289,82 @@ describe('useDecisions', () => {
     goals = { items: [] };
     act(() => source.read({ ids: ['n-1'] }));
     await waitFor(() => expect(result.current.counts.goals).toBe(0));
+  });
+
+  it('GO19a-2: a checkpoint the reader may decide joins the same list — in 审批中心’s count, or with the goals for one who cannot open it', async () => {
+    const checkpoint = (id: string, requester: string, goalRunId: string | null) => ({
+      id,
+      status: 'pending',
+      goalRunId,
+      prompt: '三台都换吗？',
+      requester: { id: requester, displayName: 'Lin' },
+      createdAt: '2026-12-01T06:00:00Z',
+      expiresAt: '2026-12-02T06:00:00Z',
+    });
+    const reader = (role: string, waiting: () => unknown) =>
+      scriptedCaller({
+        get_workspace: () => ({
+          id: 'ws-1',
+          name: 'Acme',
+          createdAt: '2026-01-01T00:00:00Z',
+          principalCount: 2,
+          gatekeeperCount: 0,
+          caller: { id: 'p-1', role, displayName: 'Ada', kind: 'human' },
+        }),
+        list_pending: () => ({ items: [] }),
+        list_connection_requests: () => ({ items: [] }),
+        list_goals: () => ({ items: [] }),
+        list_step_approvals: waiting,
+      });
+
+    let waiting: unknown = { items: [] };
+    const operator = reader('operator', () => waiting);
+    const source = pushes();
+    const shown = renderHook(() => useDecisions(operator, source, 'p-1', null), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(shown.result.current.ready).toBe(true));
+    expect(operator.calls.find((c) => c.name === 'list_step_approvals')?.params).toEqual({
+      view: 'to_decide',
+      limit: 50,
+    });
+    waiting = { items: [checkpoint('cp-1', 'p-2', null)] };
+    const pendingNotice = {
+      id: 'n-1',
+      kind: 'step_approval_pending' as const,
+      subject: { type: 'step_approval' as const, id: 'cp-1' },
+      data: {},
+      createdAt: '2026-12-01T06:00:00Z',
+      readAt: null,
+    };
+    act(() => source.created({ notification: pendingNotice }));
+    await waitFor(() =>
+      expect(shown.result.current.counts).toEqual({ approvals: 1, goals: 0, total: 1 }),
+    );
+    expect(shown.result.current.items[0]?.href).toBe('#/work/approvals?tab=checkpoints&item=cp-1');
+    // Someone else decided it: the notice is marked read, and the row goes.
+    waiting = { items: [] };
+    act(() => source.read({ ids: ['n-1'] }));
+    await waitFor(() => expect(shown.result.current.counts.total).toBe(0));
+    shown.unmount();
+
+    const member = reader('member', () => ({ items: [checkpoint('cp-2', 'p-1', 'g-9')] }));
+    const own = renderHook(() => useDecisions(member, SILENT_PUSH_SOURCE, 'p-1', null), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() =>
+      expect(own.result.current.counts).toEqual({ approvals: 0, goals: 1, total: 1 }),
+    );
+    expect(own.result.current.items[0]?.href).toBe('#/work/goals/g-9');
+    own.unmount();
+
+    // An auditor decides nothing, and is not asked about it.
+    const auditor = reader('auditor', () => ({ items: [] }));
+    renderHook(() => useDecisions(auditor, SILENT_PUSH_SOURCE, 'p-1', null), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(auditor.calls.some((c) => c.name === 'get_workspace')).toBe(true));
+    await act(async () => undefined);
+    expect(auditor.calls.some((c) => c.name === 'list_step_approvals')).toBe(false);
   });
 });

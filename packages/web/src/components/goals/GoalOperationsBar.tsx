@@ -46,6 +46,7 @@ import {
 } from '../../lib/goals.js';
 import { HttpError } from '../../lib/http-client.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import { canBeAskedAgain, planCheckpointSentence } from '../../lib/step-approvals.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { Field } from '../kit/field.js';
@@ -206,6 +207,9 @@ export function GoalOperationsBar({
 
   if (ops.confirm && can('confirm_goal') !== false) {
     const budget = goalBudgetRows(goal, t);
+    const checkpoints = goal.planRevision.plan.steps.flatMap((step) =>
+      step.kind === 'approval' ? [step] : [],
+    );
     // Legacy 454: a plan made from a Procedure — what it was started with, and which acceptance
     // check will come back to the requester and why.
     const source = goalPlanSource(goal.revisions);
@@ -255,6 +259,16 @@ export function GoalOperationsBar({
                   t(
                     `最后交给你读的：${deliverableName(goal.planRevision.plan.deliverable, t)}`,
                     `What you get to read: ${deliverableName(goal.planRevision.plan.deliverable, t)}`,
+                  ),
+                ]
+              : []),
+            // GO19a-2: where the goal stops for a person, each with who and for how long.
+            ...checkpoints.map((step) => planCheckpointSentence(step, gateNames, t)),
+            ...(checkpoints.length > 0
+              ? [
+                  t(
+                    '检查点没有人同意，后面的步骤就不开始，目标暂停；它不批准任何动作',
+                    'Without a yes at a checkpoint, the steps after it do not start and the goal pauses; it approves no action',
                   ),
                 ]
               : []),
@@ -985,6 +999,7 @@ function ResumeConfirm({
 }) {
   const t = useT();
   const failed = retryableStepKeys(goal);
+  const checkpoints = new Set(goal.steps.filter(canBeAskedAgain).map((step) => step.stepKey));
   // UX P2-1 on #864: resuming drops what the planner is doing for this pause.
   // UX P3-4 on #870: after a no-progress pause, what the planner does next once resumed.
   const left = Math.max(goal.budget.maxRevisions - goal.usage.plannerRounds, 0);
@@ -1034,20 +1049,17 @@ function ResumeConfirm({
         ]
       : []),
   ];
-  const [retry, setRetry] = useState<ReadonlySet<string>>(new Set());
-  const toggle = (key: string) =>
-    setRetry((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  // What the person ticked or unticked. Where only checkpoints did not pass, resuming without asking
+  // again stops at them at once, so they start ticked (UX seat on #1970).
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const askAgain = failed.every((key) => checkpoints.has(key));
+  const retried = (key: string) => chosen.get(key) ?? askAgain;
   return (
     <Confirm
       tier="medium"
       {...control}
       onOpenChange={(next) => {
-        if (!next) setRetry(new Set());
+        if (!next) setChosen(new Map());
         control.onOpenChange(next);
       }}
       title={t('继续这个目标', 'Resume this goal')}
@@ -1057,7 +1069,7 @@ function ResumeConfirm({
       )}
       {...(dropped.length > 0 ? { impact: dropped } : {})}
       confirmLabel={t('继续', 'Resume')}
-      onConfirm={() => onResume(failed.filter((key) => retry.has(key)))}
+      onConfirm={() => onResume(failed.filter(retried))}
     >
       {failed.length > 0 ? (
         <fieldset className="stack-s fieldset-box" data-testid="goal-op-resume-retry">
@@ -1069,8 +1081,15 @@ function ResumeConfirm({
           </legend>
           {failed.map((key) => (
             <label key={key} className="row-wrap text-small">
-              <input type="checkbox" checked={retry.has(key)} onChange={() => toggle(key)} />
+              <input
+                type="checkbox"
+                checked={retried(key)}
+                onChange={(event) => setChosen(new Map(chosen).set(key, event.target.checked))}
+              />
               <span className="mono">{key}</span>
+              {checkpoints.has(key) ? (
+                <span className="text-3">{t('检查点，再问一次', 'checkpoint: ask again')}</span>
+              ) : null}
             </label>
           ))}
         </fieldset>

@@ -1298,7 +1298,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await facts()).toBe(before);
     });
 
-    it('GO19a: a planner report that puts a checkpoint in the plan is refused, and nothing is stored', async () => {
+    it('GO19a: a planner may propose a checkpoint; it is asked once the requester accepts it', async () => {
       const requester = await newPrincipal('member');
       const { goalRunId } = await failedForPerson(requester);
       const [round] = await rounds(goalRunId);
@@ -1306,19 +1306,22 @@ describe.runIf(DATABASE_URL !== undefined)(
       const task = await plannerTask(round.id);
       const plan = reroute(await getGoal(goalRunId, requester));
       const go = { key: 'go', kind: 'approval', prompt: 'Go on?', approver: { kind: 'requester' } };
-      const refused = await refusal(
-        report(task.id, {
-          decision: 'revise',
-          plan: { ...plan, steps: [go, ...plan.steps] },
-          reason: 'Ask first.',
-        }),
-      );
-      expect(refused).toMatchObject({ status: 400 });
-      expect(JSON.stringify(refused.details)).toContain(
-        'this version does not take a new or changed approval step',
-      );
-      expect(await rounds(goalRunId)).toMatchObject([{ status: 'running', revision: null }]);
-      expect((await plannerTask(round.id)).status).toBe('running');
+      await report(task.id, {
+        decision: 'revise',
+        plan: { ...plan, steps: [go, ...plan.steps] },
+        reason: 'Ask first.',
+      });
+      await advanceOnce(goalRunId, requester);
+      expect(await rounds(goalRunId)).toMatchObject([{ status: 'proposed', revision: 2 }]);
+      const steps = async () =>
+        (await getGoal(goalRunId, requester)).steps.filter((step) => step.stepKey === 'go');
+      expect(await steps()).toEqual([]);
+      await call(human(requester), 'decide_plan_revision', {
+        goalRunId,
+        revision: 2,
+        decision: 'accept',
+      });
+      expect(await steps()).toMatchObject([{ kind: 'approval', introducedInRevision: 2 }]);
     });
 
     it('a rejected proposal stays rejected: no accepting it after, no new round for the same failure', async () => {
@@ -1631,6 +1634,25 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await liveStep(goalRunId, 'later')).attempt_count).toBe(1);
       expect((await liveStep(goalRunId, 'renew')).attempt_count).toBe(1);
       expect((await liveStep(goalRunId, 'renew')).id).not.toBe(renew.id);
+    });
+
+    it('GO19a: a revision that puts a checkpoint in the plan is major, never the platform’s to adopt', async () => {
+      const requester = await newPrincipal('member');
+      const { goalRunId } = await failedRunning(requester);
+      const plan = reroute(await getGoal(goalRunId, requester));
+      const go = { key: 'go', kind: 'approval', prompt: 'Go on?', approver: { kind: 'requester' } };
+      await report((await plannerTask((await onlyRound(goalRunId)).id)).id, {
+        decision: 'revise',
+        plan: { ...plan, steps: [go, ...plan.steps] },
+        reason: 'Ask first.',
+      });
+      await advanceOnce(goalRunId, requester);
+      expect(await onlyRound(goalRunId)).toMatchObject({
+        status: 'proposed',
+        revision_class: 'major',
+        class_reasons: [{ code: 'approval_step_changed', stepKey: 'go' }],
+      });
+      expect(await goalRow(goalRunId)).toMatchObject({ status: 'paused', current_revision: 1 });
     });
 
     it('a major revision pauses the run for the requester, who decides it on the same card', async () => {
