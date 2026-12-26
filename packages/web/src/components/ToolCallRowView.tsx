@@ -1,5 +1,6 @@
 import {
   type AvailableGateInstanceWire,
+  type OperationMode,
   type ToolCallOutcome,
   visibleText,
 } from '@nexttime/shared';
@@ -19,7 +20,6 @@ import type { CapabilityCaller } from '../lib/clients.js';
 import { carriesGateReason, definitionMismatchStep, gateReasonNextStep } from '../lib/errors.js';
 import {
   formatDateTimeSecondsRange,
-  formatDuration,
   formatStepDuration,
   formatStepsDuration,
   formatTimeSecondsDated,
@@ -32,6 +32,7 @@ import { transportKindLabel } from '../lib/labels.js';
 import { hrefs } from '../lib/router.js';
 import type { ToolCallRow } from '../lib/streaming-reducer.js';
 import { type MadeResource, madeResourceOf } from '../lib/tool-call-made.js';
+import { toolCallMode } from '../lib/tool-call-mode.js';
 import { type ToolCallRecord, previewDisplayText } from '../lib/tool-call-record.js';
 import { toolLabel, toolTarget } from '../lib/tool-labels.js';
 import { useGatekeeperDirectory } from './approvals/useDirectoryNames.js';
@@ -243,6 +244,7 @@ function StepSummary({
   action,
   aside,
   showName = false,
+  mode = null,
 }: {
   readonly name: string | null;
   readonly args: unknown;
@@ -251,6 +253,8 @@ function StepSummary({
   readonly aside?: ReactNode;
   /** The tool's own name beside its label, where a reader looks for it (the audit page). */
   readonly showName?: boolean;
+  /** Whether it read from a gate or asked it to act, where the page says which. */
+  readonly mode?: OperationMode | null;
 }) {
   const t = useT();
   const label = name === null ? null : toolLabel(name, t);
@@ -290,6 +294,15 @@ function StepSummary({
           </span>
         ) : null}
       </span>
+      {mode === null ? null : (
+        <span
+          className={`chip chip-s ${mode === 'observe' ? 'chip-observe' : 'chip-warn'}`}
+          data-testid="tool-call-mode"
+          data-mode={mode}
+        >
+          {mode === 'observe' ? t('只读', 'Read-only') : t('执行', 'Execute')}
+        </span>
+      )}
       {name === null ? (
         <span className="tool-call-label">{t('（未知工具）', '(unknown tool)')}</span>
       ) : label === null ? (
@@ -470,12 +483,15 @@ export function PersistedToolCallRowView({
   record,
   http,
   dated = false,
+  showMode = false,
 }: {
   readonly record: ToolCallRecord;
   readonly http?: CapabilityCaller;
   /** The start carries its date unless it is today (legacy 255: the audit page, where a Turn may
    *  be days old or cross midnight); the chat, read beside its own messages, shows the clock alone. */
   readonly dated?: boolean;
+  /** Mark a gate's call as a read or an act (`lib/tool-call-mode`): a Task's page. */
+  readonly showMode?: boolean;
 }) {
   const t = useT();
   const action = actionOutcomeOfRecord(record);
@@ -494,6 +510,7 @@ export function PersistedToolCallRowView({
         state={record.outcome}
         action={action}
         showName={dated}
+        mode={showMode ? toolCallMode(record) : null}
         aside={
           record.startedAt && (dated || record.endedAt) ? (
             // Legacy 164 ③: most calls start and end within one minute — how long it took (and,
@@ -504,13 +521,18 @@ export function PersistedToolCallRowView({
               data-testid="tool-call-time"
               title={formatDateTimeSecondsRange(record.startedAt, record.endedAt)}
             >
-              {dated ? formatTimeSecondsDated(record.startedAt) : null}
-              {dated && record.endedAt
-                ? t(
-                    ` · 用时 ${formatDuration(record.startedAt, record.endedAt, t)}`,
-                    ` · took ${formatDuration(record.startedAt, record.endedAt, t)}`,
-                  )
-                : null}
+              {dated ? <span>{formatTimeSecondsDated(record.startedAt)}</span> : null}
+              {dated && record.endedAt ? (
+                <>
+                  <span className="tool-call-time-sep"> · </span>
+                  <span>
+                    {t(
+                      `用时 ${formatStepDuration(record.startedAt, record.endedAt, t)}`,
+                      `took ${formatStepDuration(record.startedAt, record.endedAt, t)}`,
+                    )}
+                  </span>
+                </>
+              ) : null}
               {!dated && record.endedAt
                 ? formatStepDuration(record.startedAt, record.endedAt, t)
                 : null}

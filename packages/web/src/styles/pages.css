@@ -984,6 +984,19 @@
   color: var(--text-3);
 }
 
+/* A phone has no room for a tool's name beside both: when it started goes over how long it took. */
+@media (max-width: 480px) {
+  .tool-call-time {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  .tool-call-time-sep {
+    display: none;
+  }
+}
+
 .tool-call-detail {
   display: flex;
   flex-direction: column;
@@ -4085,17 +4098,41 @@ td .goal-row-standing {
   justify-content: space-between;
 }
 
+.review-scores-head > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .review-scores-score {
   flex-shrink: 0;
   font-weight: 600;
 }
 
-/* Console batch 11d: the check a link to the goal's 验收 came for. */
+/* A field's name keeps to its share of the row however long it is; what the field is goes under
+ * its value. */
+.task-output-short {
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+}
+
+.task-output-short dt {
+  overflow-wrap: anywhere;
+}
+
+.task-output-says {
+  display: block;
+}
+
+/* Console batch 11d: the check a link to the goal's 验收 came for. An edge, not a tint: on a tint
+ * the dark theme's chips fall under 4.5:1. */
 .goal-check-aimed {
-  margin-inline: calc(var(--space-2) * -1);
-  padding: var(--space-2);
-  border-radius: var(--radius-m);
-  background: var(--accent-soft);
+  padding-block: var(--space-1);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid var(--accent);
+}
+
+/* While it has the focus ring, that marks it. */
+.goal-check-aimed:focus-visible {
+  border-inline-start-color: transparent;
 }
 
 .goal-acceptance-body:focus {

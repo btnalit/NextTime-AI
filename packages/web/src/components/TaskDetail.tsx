@@ -11,7 +11,6 @@ import { useCanOpen } from '../hooks/useCanOpen.js';
 import { auditHref } from '../lib/audit.js';
 import type { CapabilityCaller, PushSource } from '../lib/clients.js';
 import {
-  excerpt,
   formatDateTime,
   formatDuration,
   formatRelative,
@@ -31,6 +30,7 @@ import {
   taskGoalPartText,
   taskNeed,
   taskSubject,
+  taskTitle,
 } from '../lib/tasks.js';
 import { ProxyOutcomeNote } from './ProxyOutcomeNote.js';
 import { TaskChainLead, TaskChainSegments, useTaskChain } from './TaskChain.js';
@@ -77,7 +77,8 @@ export interface TaskDetailProps {
  * components/TaskDetail (console redesign P3-4 part B, on `components/kit/*` only — no more
  * `components/ui/*` imports, following `approvals/ApprovalDetail`'s own P3-4 part A rewrite):
  * one Task — what was asked, the goal it works for (C-038, when the kernel names one), why it
- * failed, what it handed back (`TaskResult`), budget, WorkerRuns (`kit/table`), linked approvals,
+ * failed, what it handed back (`TaskResult`), what it did (`TaskToolCalls`), budget, WorkerRuns
+ * (`kit/table`), linked approvals,
  * and Cancel while the shared Task transition table allows it (`lib/tasks.ts` `isCancellable`). Rendered as the master-detail
  * pane's (wide layout) / `kit/sheet`'s (narrow layout) detail content — `TasksPage` decides which.
  *
@@ -122,7 +123,7 @@ export function TaskDetail({
   const finished = taskFinishedAt(task);
   const need = taskNeed(task.input);
   const subject = taskSubject(task, t);
-  const title = subject === undefined ? undefined : excerpt(firstLine(subject), 80);
+  const heading = subject === undefined ? undefined : taskTitle(subject, 80);
   const goalPart = task.goalRun ? taskGoalPartText(task.goalRun, t) : undefined;
   const budgetPct =
     task.tokenBudget && task.tokenBudget > 0
@@ -391,10 +392,12 @@ export function TaskDetail({
         </div>
         {/* Legacy 428: free text under the same rule as a goal's statement — characters nobody
          *  can see are shown as \u{…}, line breaks kept. */}
-        <h2 className="task-detail-title">{title ?? definitionName ?? t('任务', 'Task')}</h2>
-        {subject !== undefined && subject !== title ? (
+        <h2 className="task-detail-title">
+          {heading?.title ?? definitionName ?? t('任务', 'Task')}
+        </h2>
+        {heading?.rest ? (
           <p className="pre-wrap" data-testid="task-subject">
-            {visibleLines(subject)}
+            {visibleLines(heading.rest)}
           </p>
         ) : null}
         <span className="row-wrap text-small text-3">
@@ -435,6 +438,16 @@ export function TaskDetail({
       </header>
 
       <TaskResult task={task} />
+
+      {task.workerRuns.length > 0 ? (
+        <TaskToolCalls
+          http={http}
+          pushes={pushes}
+          taskId={task.id}
+          runs={task.workerRuns}
+          running={!isTerminalTaskStatus(task.status)}
+        />
+      ) : null}
 
       <section className="stack-s">
         <span className="section-title">{t('概览', 'Overview')}</span>
@@ -556,15 +569,6 @@ export function TaskDetail({
             t={t}
           />
         ) : null}
-        {task.workerRuns.length > 0 ? (
-          <TaskToolCalls
-            http={http}
-            pushes={pushes}
-            taskId={task.id}
-            runs={task.workerRuns}
-            running={!isTerminalTaskStatus(task.status)}
-          />
-        ) : null}
       </div>
 
       <div className="stack-s">
@@ -582,8 +586,6 @@ export function TaskDetail({
 }
 
 type Translate = ReturnType<typeof useT>;
-
-const firstLine = (text: string): string => text.split('\n', 1)[0] ?? '';
 
 /** 输出约定 of a goal step's attempt — see the component comment. */
 function OutputContractSection({

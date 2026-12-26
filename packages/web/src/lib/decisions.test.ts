@@ -290,8 +290,11 @@ describe('lib/decisions', () => {
       ['checkpoint', '三台都换吗？', '#/work/goals/g-2'],
     ]);
     expect(rows[0]?.detail).toContain('Lin');
-    // Only the reader's own goal waits on them.
+    // A goal the reader may open waits on them, whoever asked for it; one they may not is not named.
     expect(rows.map((row) => row.goalRunId)).toEqual([undefined, 'g-2']);
+    const others = checkpointDecisions([waiting({ goalRunId: 'g-3' })], 'p-1', t, open);
+    expect(others[0]?.goalRunId).toBe('g-3');
+    expect(others[0]?.href).toBe('#/work/approvals?tab=checkpoints&item=cp-1');
     expect(decisionCounts(rows, null)).toEqual({ approvals: 2, goals: 0, total: 2 });
     // A member cannot open 审批中心: its number would be one they never see.
     expect(decisionCounts(rows, null, false)).toEqual({ approvals: 0, goals: 2, total: 2 });

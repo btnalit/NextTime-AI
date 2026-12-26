@@ -21,7 +21,7 @@ import { RouteLink } from './kit/route-link.js';
  * components/TaskResult (console batch 11b): what a Task handed back, first thing on its page.
  *
  *   - Any Task: its summary and findings, then the `output` a goal step asked for — short fields
- *     by name with what the step said they are, a report as the document it is
+ *     by name, what the step said each is under its value, a report as the document it is
  *     (`kit/markdown-reader`) — and what else came with it (facts, evidence, artifacts,
  *     proposals), of which only what there is.
  *   - A review Task: each criterion with the score and the reason the reviewer gave, its comment,
@@ -156,11 +156,22 @@ function TaskOutput({
       {short.length > 0 ? (
         <KeyValue
           testId="task-output-short"
-          items={short.map(([name, value]) => ({
-            key: name,
-            label: schema?.properties?.[name]?.description ?? <span className="mono">{name}</span>,
-            value: shortFieldText(value, t),
-          }))}
+          className="task-output-short"
+          items={short.map(([name, value]) => {
+            const description = schema?.properties?.[name]?.description;
+            return {
+              key: name,
+              label: <span className="mono">{name}</span>,
+              value: (
+                <>
+                  {shortFieldText(value, t)}
+                  {description === undefined ? null : (
+                    <span className="text-3 text-small task-output-says">{description}</span>
+                  )}
+                </>
+              ),
+            };
+          })}
         />
       ) : null}
       {rest.length > 0 || fields.length === 0 ? (

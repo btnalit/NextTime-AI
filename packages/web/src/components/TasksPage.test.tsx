@@ -608,6 +608,50 @@ describe('TasksPage: a goal planner’s or reviewer’s Task (legacy 550, 551)',
     expect(screen.queryByTestId('task-row-goal-part')).toBeNull();
   });
 
+  it('UX on #1984: a row says the first line of a request, and its Worker when nothing was asked in words', async () => {
+    const http = scriptedHttp({
+      list_tasks: () => ({
+        items: [
+          task({ id: 'task-lines', input: { need: 'restart web\nthen check it' } }),
+          task({ id: 'task-fields', input: { site: 'main' } }),
+        ],
+      }),
+      list_worker_definitions: () => ({
+        items: [
+          {
+            id: 'wd-1',
+            version: 1,
+            kind: 'worker',
+            status: 'published',
+            definition: { name: 'Restarter' },
+          },
+        ],
+      }),
+      list_action_requests: () => ({ items: [] }),
+      resolve_refs: () => ({ items: [] }),
+    });
+    render(
+      <PermissionsProvider>
+        <ToastProvider>
+          <TasksPage
+            http={http}
+            pushes={SILENT_PUSH_SOURCE}
+            onSelect={vi.fn()}
+            onOpenApproval={vi.fn()}
+          />
+        </ToastProvider>
+      </PermissionsProvider>,
+    );
+    const rows = await screen.findAllByTestId('task-row');
+    const lead = (row: HTMLElement | undefined) =>
+      row?.querySelector('.task-row-subject')?.textContent;
+    expect(lead(rows[0])).toBe('restart web');
+    await waitFor(() => expect(lead(rows[1])).toBe('Restarter'));
+    expect(rows[1]?.textContent).not.toContain('site');
+    // Named once: its second line starts with the version.
+    expect(rows[1]?.querySelector('.task-row-meta')?.textContent).toMatch(/^v1/);
+  });
+
   it('a goal’s Task says which part of the goal it works on (C-038)', async () => {
     const goalRun = { goalRunId: 'goal-1', planRevision: 1 };
     const http = scriptedHttp({

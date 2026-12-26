@@ -111,14 +111,13 @@ describe('TaskToolCalls', () => {
       'run-a-call-1',
       'run-a-call-2',
     ]);
-    expect(screen.getByTestId('task-tool-calls-count').textContent).toContain('共 2 个');
-    const count = screen.getByTestId('task-tool-calls-count').textContent ?? '';
-    expect(count).toContain('这是 Worker 自己报告的调用，不是门的执行记录');
-    expect(count).toContain('超长的参数和结果已截断');
+    const said = screen.getByTestId('task-tool-calls').textContent ?? '';
+    expect(said).toContain('Worker 自己报告的，不是门的执行记录');
+    expect(said).toContain('超长的参数和结果已截断');
     // UX review on #1537: where the gates' side is, said rather than linked to the task's audit
     // filter (which holds none of the Worker's gate calls); Chinese sentences take no space.
-    expect(count).toContain('「关联审批」');
-    expect(count).not.toContain('。 ');
+    expect(said).toContain('「关联审批」');
+    expect(said).not.toContain('。 ');
     expect(screen.queryByRole('link')).toBeNull();
     const disclosure = screen.getByTestId('task-tool-calls-disclosure') as HTMLDetailsElement;
     expect(disclosure.open).toBe(true);
@@ -126,6 +125,51 @@ describe('TaskToolCalls', () => {
     expect(screen.queryByTestId('task-tool-calls-run-title')).toBeNull();
     expect(screen.queryByTestId('task-tool-calls-refresh')).toBeNull();
     expect(screen.queryByTestId('task-tool-calls-load-more')).toBeNull();
+  });
+
+  it('UX on #1984: a gate’s call says whether it read or asked to act, and takes a part of a second', async () => {
+    const answer = (text: string) => ({
+      result: { text, totalChars: text.length, truncated: false },
+    });
+    const { http } = httpAnswering(() => ({
+      taskId: 'task-1',
+      items: [
+        call('run-a', 1, {
+          name: 'metrics_container_memory',
+          startedAt: '2026-11-17T12:00:05.000Z',
+          endedAt: '2026-11-17T12:00:05.800Z',
+          ...answer('{"status":"ok","data":{"mb":512},"observedFactCount":1}'),
+        }),
+        call('run-a', 2, {
+          name: 'docker_restart',
+          ...answer('{"id":"ar-1","status":"executed"}'),
+        }),
+        call('run-a', 3, {
+          name: 'docker_restart',
+          ...answer('{"diff":"none"}\n\npending approval, actionRequestId ar-2 — wait'),
+        }),
+        // Its record does not tell: the runtime's own tool, and a gate's call that failed.
+        call('run-a', 4, { name: 'bash', ...answer('{"status":"ok","data":1}') }),
+        call('run-a', 5, {
+          name: 'docker_restart',
+          outcome: 'failed',
+          ...answer('{"status":"ok","data":1}'),
+        }),
+      ],
+    }));
+    renderCalls(http);
+    await screen.findByTestId('task-tool-calls-list');
+    const rows = screen.getAllByTestId('tool-call-record');
+    expect(rows.map((row) => within(row).queryByTestId('tool-call-mode')?.textContent)).toEqual([
+      '只读',
+      '执行',
+      '执行',
+      undefined,
+      undefined,
+    ]);
+    expect(within(rows[0] as HTMLElement).getByTestId('tool-call-time').textContent).toMatch(
+      /用时 0\.8 秒$/,
+    );
   });
 
   it('groups the calls under each run, with its attempt, when the Task has more than one run', async () => {
@@ -153,9 +197,10 @@ describe('TaskToolCalls', () => {
         : { taskId: 'task-1', items: [call('run-b', 2)] },
     );
     renderCalls(http, { runs: [run('run-a'), run('run-b', 2)] });
-    expect((await screen.findByTestId('task-tool-calls-count')).textContent).toContain(
-      '已显示 2 个，还有更多',
-    );
+    const summary = async () =>
+      (await screen.findByTestId('task-tool-calls-disclosure')).querySelector('summary')
+        ?.textContent;
+    expect(await summary()).toBe('调用列表（已显示 2 个，还有更多）');
     fireEvent.click(screen.getByTestId('task-tool-calls-load-more'));
     await waitFor(() => expect(screen.queryByTestId('task-tool-calls-load-more')).toBeNull());
     expect(calls[1]).toEqual({
@@ -165,7 +210,7 @@ describe('TaskToolCalls', () => {
     const groups = screen.getAllByTestId('task-tool-calls-run');
     expect(groups).toHaveLength(2);
     expect(within(groups[1] as HTMLElement).getAllByTestId('tool-call-record')).toHaveLength(2);
-    expect(screen.getByTestId('task-tool-calls-count').textContent).toContain('共 3 个');
+    expect(await summary()).toBe('调用列表（3 个）');
   });
 
   it('says a run that holds the kernel’s cap kept no later calls', async () => {
@@ -193,7 +238,6 @@ describe('TaskToolCalls', () => {
     fireEvent.click(screen.getByTestId('task-tool-calls-refresh'));
     await screen.findByTestId('task-tool-calls-list');
     expect(calls.length).toBeGreaterThanOrEqual(3);
-    expect(screen.getByTestId('task-tool-calls-count').textContent).toContain('任务还在运行');
     expect(screen.getByTestId('task-tool-calls-refresh')).toBeTruthy();
   });
 
@@ -230,9 +274,9 @@ describe('TaskToolCalls', () => {
   it('reads in English', async () => {
     const { http } = httpAnswering(() => ({ taskId: 'task-1', items: [call('run-a', 1)] }));
     renderCalls(http, { lang: 'en', running: true });
-    const count = await screen.findByTestId('task-tool-calls-count');
-    expect(count.textContent).toContain('1 call(s).');
-    expect(count.textContent).toContain('Reported by the Worker');
+    const disclosure = await screen.findByTestId('task-tool-calls-disclosure');
+    expect(disclosure.querySelector('summary')?.textContent).toBe('Calls (1)');
+    expect(screen.getByText(/^Its own report, not a record/)).toBeTruthy();
     expect(screen.getByText('Tool calls the Worker reported')).toBeTruthy();
     expect(screen.getByTestId('task-tool-calls-refresh').textContent).toBe('Refresh');
   });

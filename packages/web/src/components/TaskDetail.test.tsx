@@ -84,11 +84,35 @@ function renderDetail(
 /** TaskDetail.test.tsx (C22, console-completion-plan §2b; S6-A B3 / B4 / C28 / §5.5). */
 describe('TaskDetail', () => {
   it('shows the need with characters nobody can see written out, its line breaks kept (legacy 428)', async () => {
-    renderDetail({ input: { need: 'restart\u200bweb\nthen check' } });
+    renderDetail({ input: { need: 'restart\u200bweb\nthen\u200bcheck\nand report' } });
+    // UX on #1984: the title has said the first line; below it is what the title left out.
     expect((await screen.findByTestId('task-subject')).textContent).toBe(
-      'restart\\u{200B}web\nthen check',
+      'then\\u{200B}check\nand report',
     );
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('restart\\u{200B}web');
+  });
+
+  it('says the whole need under a title that had to cut its first line, and nothing under one that said it all', () => {
+    const long = `restart ${'web '.repeat(30)}`.trim();
+    renderDetail({ input: { need: long } });
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toMatch(/…$/);
+    expect(screen.getByTestId('task-subject').textContent).toBe(long);
+    cleanup();
+    renderDetail({ input: { need: 'restart web' } });
+    expect(screen.queryByTestId('task-subject')).toBeNull();
+  });
+
+  it('UX on #1984: what the Worker did comes after the result and before 概览', async () => {
+    const http = scriptedHttp({
+      list_action_requests: () => ({ items: [] }),
+      get_task_tool_calls: () => ({ taskId: 'task-1', items: [] }),
+    });
+    renderDetail({ status: 'completed', result: { summary: 'done' } }, http);
+    const calls = await screen.findByTestId('task-tool-calls');
+    const precedes = (a: Element, b: Element) =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(precedes(screen.getByTestId('task-result'), calls)).toBe(true);
+    expect(precedes(calls, screen.getByText('概览'))).toBe(true);
   });
 
   it('renders the definition and on-behalf-of as named chips, the budget bar, and the provenance links', () => {
@@ -187,12 +211,15 @@ describe('TaskDetail', () => {
     );
   });
 
-  it('shows the output a goal step asked for: short fields under what the step called them, a report as a document', async () => {
+  it('shows the output a goal step asked for: short fields by name with what the step said they are, a report as a document', async () => {
+    // A plan's own words for a field run to a sentence: as the row's label they left its value no
+    // width (UX P2 on #1984).
+    const says = '这份巡检报告的标题，写清楚是哪一个月、哪几个机房，给值班的人一眼看懂用';
     renderDetail({
       status: 'completed',
       outputSchema: {
         type: 'object',
-        properties: { title: { type: 'string', description: '报告标题' } },
+        properties: { title: { type: 'string', description: says } },
       },
       result: {
         summary: 'written',
@@ -202,12 +229,12 @@ describe('TaskDetail', () => {
     const output = screen.getByTestId('task-output');
     const short = within(output).getByTestId('task-output-short');
     expect([...short.querySelectorAll('dt')].map((item) => item.textContent)).toEqual([
-      '报告标题',
+      'title',
       'hosts',
       'ok',
     ]);
     expect([...short.querySelectorAll('dd')].map((item) => item.textContent)).toEqual([
-      '巡检报告',
+      `巡检报告${says}`,
       '3',
       '是',
     ]);

@@ -16,8 +16,9 @@ import {
   TASK_EDGES,
   TASK_TRANSITIONS,
   canTransition,
+  visibleText,
 } from '@nexttime/shared';
-import { shortId } from './format.js';
+import { excerpt, shortId } from './format.js';
 import type { Translate } from './i18n.js';
 import { workerDefinitionKindLabel } from './labels.js';
 
@@ -460,6 +461,15 @@ export function taskSubject(
   return task.purpose === 'review'
     ? t(`评审：${goal}`, `Review: ${goal}`)
     : t(`规划：${goal}`, `Planning: ${goal}`);
+}
+
+/** {@link taskSubject} as a title — its first line, cut at `max` — and what the title leaves out of
+ *  it: the lines after the first, or all of it once the first line itself was cut. */
+export function taskTitle(subject: string, max: number): { title: string; rest: string | null } {
+  const [first = '', ...lines] = subject.trim().split(/\r?\n/);
+  const title = excerpt(first, max) ?? '';
+  const rest = visibleText(first) === title ? lines.join('\n').trim() : subject;
+  return { title, rest: rest === '' ? null : rest };
 }
 
 /** Which part of its goal a Task works on; `undefined` for a planning round, which its subject

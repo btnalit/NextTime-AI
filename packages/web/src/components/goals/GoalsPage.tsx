@@ -85,7 +85,7 @@ function useGoalListFilter(): readonly [GoalListFilter, (next: GoalListFilter) =
  * whole history) and filters on the client.
  *
  * 等我决定 is what 今天 and the bell say waits for this reader: their own goals (`goalWait`) and
- * those held at a checkpoint of theirs (`useDecisionsValue`). 我的 / 全工作区 is offered to a reader
+ * any goal held at a checkpoint they may answer (`useDecisionsValue`), someone else's included. 我的 / 全工作区 is offered to a reader
  * who sees other people's goals and can have some of their own (an owner), the requester filter
  * when the goals shown have more than one requester; its options are those requesters, never a
  * typed id. No goal pushes exist yet: while a goal is open a Task update re-reads the list, a
@@ -128,7 +128,7 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
   const offersScope = hasOwn && allRows.some((goal) => !mine(goal));
   const atCheckpoint = new Set(decisions.flatMap((item) => item.goalRunId ?? []));
   const waitsOnReader = (goal: GoalRunWire) =>
-    mine(goal) && (goalWait(goal) !== null || atCheckpoint.has(goal.id));
+    (mine(goal) && goalWait(goal) !== null) || atCheckpoint.has(goal.id);
 
   const inScope =
     offersScope && filter.scope === 'mine' ? allRows.filter((goal) => mine(goal)) : allRows;
@@ -374,10 +374,10 @@ function goalColumns(
               )}
             </span>
           ) : goal.turnId !== null ? (
-            <span className="text-3">
-              {' · '}
-              {t('对话', 'Chat')}
-            </span>
+            <>
+              {' '}
+              <span className="text-3 goal-row-nowrap">· {t('对话', 'Chat')}</span>
+            </>
           ) : null}
         </span>
       ),

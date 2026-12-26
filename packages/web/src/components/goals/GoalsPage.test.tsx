@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Decisions, DecisionsProvider } from '../../hooks/useDecisions.js';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { GoalsPage } from './GoalsPage.js';
@@ -222,6 +223,46 @@ describe('GoalsPage (S11 GO6)', () => {
     expect(statements()).toEqual(['mine, to confirm', 'mine, running', 'mine, held']);
     expect(screen.queryByTestId('goals-requester-filter')).toBeNull();
     expect(window.location.hash).toBe('#/work/goals?scope=mine');
+  });
+
+  it('UX on #1984: someone else’s goal held at a checkpoint the reader may answer waits on them, as the bell counts it', async () => {
+    const http = scriptedHttp({
+      list_goals: () => ({
+        items: [
+          goalRun({ id: 'g1', statement: 'mine, running' }),
+          goalRun({ id: 'g2', onBehalfOf: 'p-bob', statement: 'bob’s, at a checkpoint' }),
+          goalRun({ id: 'g3', onBehalfOf: 'p-bob', statement: 'bob’s, running' }),
+        ],
+      }),
+      list_principals: () => PRINCIPALS,
+      get_workspace: caller('p-alice', 'owner'),
+    });
+    const checkpoint = {
+      key: 'checkpoint:cp-1',
+      kind: 'checkpoint' as const,
+      title: '',
+      detail: '',
+      href: null,
+      since: null,
+      goalRunId: 'g2',
+    };
+    const decisions: Decisions = {
+      items: [checkpoint],
+      counts: { approvals: 1, goals: 0, total: 1 },
+      actionCount: null,
+      ready: true,
+      applies: true,
+    };
+    render(
+      <PermissionsProvider>
+        <DecisionsProvider value={decisions}>
+          <GoalsPage http={http} pushes={SILENT_PUSH_SOURCE} onOpen={vi.fn()} />
+        </DecisionsProvider>
+      </PermissionsProvider>,
+    );
+    fireEvent.click(await screen.findByTestId('goals-status-waiting'));
+    expect(statements()).toEqual(['bob’s, at a checkpoint']);
+    expect(screen.getAllByTestId('goal-row-waits')).toHaveLength(1);
   });
 
   it('11b: the filter in the address is the one shown, and a link followed from here changes it', async () => {

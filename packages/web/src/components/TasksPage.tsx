@@ -17,6 +17,7 @@ import {
   taskFinishedAt,
   taskGoalPartText,
   taskSubject,
+  taskTitle,
 } from '../lib/tasks.js';
 import { TaskDetail } from './TaskDetail.js';
 import { usePrincipalNames } from './approvals/useDirectoryNames.js';
@@ -382,8 +383,12 @@ function TasksList({
           // Legacy 551: a planning / review Task's definition reads 「目标规划器」/「目标评审器」.
           const name = taskDefinitionName(definitionRows, task, t);
           // Legacy 550: a planning / review Task's input is the planner's JSON, not a request —
-          // its row names the goal it works for instead.
-          const subject = taskSubject(task, t) ?? excerpt(task.input, 100);
+          // its row names the goal it works for instead. One that says neither leads with its
+          // Worker, as its own page does.
+          const subject = taskSubject(task, t);
+          const worker = (
+            <>{name ?? <span data-volatile="">{shortId(task.workerDefinitionId)}</span>}</>
+          );
           const goalPart = task.goalRun ? taskGoalPartText(task.goalRun, t) : undefined;
           return (
             <ListRow
@@ -395,16 +400,14 @@ function TasksList({
               <span className="task-row-head">
                 <StatusChip machine="task" status={task.status} size="s" />
                 <span className="truncate task-row-subject">
-                  {subject ? excerpt(subject, 90) : t('（无目标描述）', '(no objective given)')}
+                  {subject === undefined ? worker : taskTitle(subject, 90).title}
                 </span>
                 <time className="text-3" title={formatDateTime(task.createdAt)}>
                   {formatRelative(task.createdAt, t)}
                 </time>
               </span>
               <span className="row-wrap task-row-meta text-3 text-small">
-                <span className="truncate">
-                  {name ?? <span data-volatile="">{shortId(task.workerDefinitionId)}</span>}
-                </span>
+                {subject === undefined ? null : <span className="truncate">{worker}</span>}
                 <span>v{task.workerDefinitionVersion}</span>
                 {definitionDeprecated(
                   definitionRows,
