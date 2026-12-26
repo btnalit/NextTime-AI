@@ -222,7 +222,7 @@ docker compose restart kernel agent-host worker-supervisor llm-proxy egress-prox
 
 **自连门的连接密钥随之全部失效**（R-01，维护者决定 D-01）：经 `create_connection` 接入的自连门不持
 `gate_token`，持的是从它派生的、每个连接一把的连接密钥——换 `gate_token` 后内核派生出的值全变了，
-每个自连门都会 401，直到它的 owner 在控制台 **系统与授权 → ⋯ → 重新签发连接密钥**（或
+每个自连门都会 401，直到它的 owner 在控制台 **系统与授权 → 该系统 →「连接密钥」→ 重新签发连接密钥**（或
 `rotate_connection_secret`）并把新密钥写进门的 `GATE_KERNEL_TOKEN_FILE`。轮换前用
 `docs/runbooks/release.md` §3.5 第 1 步的查询列出受影响的门，提前通知 owner。
 
