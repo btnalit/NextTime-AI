@@ -9,6 +9,13 @@
 
 export const TOOL_RESULT_NOTE_SEPARATOR = '\n\n';
 
+/** The longest text a model is shown of one gate tool's result, note line included, unless its
+ *  container sets another. The kernel's own copies of such a result are kept to the same length, so
+ *  neither holds less than a result the model read whole: the tool call's record
+ *  (`TOOL_CALL_RESULT_PREVIEW_CHARS`) and the Observation of a Worker's gate call
+ *  (`application/task/gate-observation.ts`, legacy 1218). */
+export const DEFAULT_GATE_TOOL_RESULT_MAX_CHARS = 16_000;
+
 /** `text` split at its note line: the JSON text before it, and the note (`undefined` when there is
  *  none — the whole text is then `json`). */
 export function splitToolResultNote(text: string): { json: string; note: string | undefined } {

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_GATE_TOOL_RESULT_MAX_CHARS,
   TOOL_CALL_MESSAGE_KIND,
   type ToolCallMessageContent,
   type ToolCallOutcome,
@@ -69,7 +70,7 @@ function tallied<T extends Scrubbed<unknown>>(tally: TailTally, scrubbed: T): T 
 /** Characters of a call's arguments kept in its record. */
 export const TOOL_CALL_ARGS_PREVIEW_CHARS = 4_000;
 /** Characters of a call's result kept in its record. */
-export const TOOL_CALL_RESULT_PREVIEW_CHARS = 16_000;
+export const TOOL_CALL_RESULT_PREVIEW_CHARS = DEFAULT_GATE_TOOL_RESULT_MAX_CHARS;
 /** Read past a preview's length before cutting it — longer than any secret replaced whole (a PEM
  *  RSA-4096 private key is ~3.3k characters, a Handle well under 2k), so replacements before the
  *  cut rarely leave the preview short. */

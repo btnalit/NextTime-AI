@@ -1,4 +1,4 @@
-import { sliceKeepingPairs } from '@nexttime/shared';
+import { DEFAULT_GATE_TOOL_RESULT_MAX_CHARS, sliceKeepingPairs } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
   namesASecretField,
@@ -63,6 +63,13 @@ import { getOrCreateWorkerRunSource } from './worker-run-source.js';
  * never ends in the start of a secret, and `truncated` is set though the copy is shorter than the
  * cut.
  *
+ * **Not less than the Worker read (legacy 1218).** The cut is the length a Worker is shown of one
+ * result (`DEFAULT_GATE_TOOL_RESULT_MAX_CHARS`; half of it until then), so a result it read whole
+ * is kept whole, and what it concluded can be checked against this row. Past that length the two
+ * differ: this keeps the start of the result, while the Worker is shown a prefix of each list and
+ * both ends of each long string — that text is in the run's own tool-call record
+ * (`tool-calls.ts`), kept to the same length.
+ *
  * **Marked as kept (legacy 817).** `content.payloadRedacted: true` says the payload is that copy.
  * Legacy 237 and the marker reach a release together, so on a deployment a row without it was
  * written before legacy 237, with the result as the gate sent it; `gatePayloadKeptRaw` tells the
@@ -70,7 +77,7 @@ import { getOrCreateWorkerRunSource } from './worker-run-source.js';
  */
 
 export const GATE_OBSERVATION_ACTIVITY_KIND = 'worker_gate_call';
-const GATE_OBSERVATION_PAYLOAD_MAX_CHARS = 8_000;
+const GATE_OBSERVATION_PAYLOAD_MAX_CHARS = DEFAULT_GATE_TOOL_RESULT_MAX_CHARS;
 /** Characters of a result read (keys and values): what is kept plus a margin longer than any secret
  *  replaced whole (a PEM RSA-4096 private key is ~3.3k characters) — the margin
  *  application/chat/tool-call-record.ts's `SECRET_MARGIN_CHARS` reads a tool call's result by. */
@@ -140,7 +147,7 @@ export function keptGatePayload(payload: unknown): {
  * legacy 817). A row marked `payloadRedacted` holds that rule's copy and is never counted. Any
  * other row was written before legacy 237: a payload kept whole is judged by the rule itself
  * (`redactSuspectedSecrets` with `secretFields`); one stored cut, as text (`truncated`: the
- * serialized result cut at `GATE_OBSERVATION_PAYLOAD_MAX_CHARS`), by the same field rule over its
+ * serialized result cut at the 8,000 characters kept then), by the same field rule over its
  * JSON text — its escaped strings scrubbed decoded too (legacy 916) — and then the value patterns
  * over all of it — as a stored tool call's result is
  * (application/chat/tool-call-record.ts `rescrubStoredToolCallResult`). Over text the patterns
