@@ -473,6 +473,10 @@ begin
     raise exception 'goal_check_baselines: when the first attempt was made never changes';
   end if;
 
+  -- A fact check's baseline is older than its round by this time alone (I-BL1).
+  if new.status <> 'pending' and new.settled_at is distinct from now() then
+    raise exception 'goal_check_baselines: a baseline settles now, not at a time its writer names';
+  end if;
   if new.status in ('satisfied', 'unsatisfied', 'unavailable') then
     if goal.status is distinct from 'running' then
       raise exception 'goal_check_baselines: a baseline settles while its goal run is running';

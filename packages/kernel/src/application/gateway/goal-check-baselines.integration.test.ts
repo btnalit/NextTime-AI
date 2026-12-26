@@ -6,6 +6,7 @@ import {
   GoalDetailWireSchema,
   type GoalPlan,
   type Operation,
+  ProposeTriggerResultWireSchema,
   type Role,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
@@ -37,8 +38,15 @@ import {
   runCheckBaseline,
 } from '../goal/index.js';
 import { validatePlan } from '../goal/plan.js';
+import { readPlatformSettings, updatePlatformSettings } from '../platform/index.js';
 import { completeTaskWithResult } from '../task/index.js';
-import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
+import {
+  proposeProcedure,
+  proposeWorkerDefinition,
+  publishProcedure,
+  publishWorkerDefinition,
+} from '../worker/index.js';
+import { withAdminClient } from './auth.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
@@ -690,6 +698,13 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await refused({ steps: [narrowed], acceptance })).toBeNull();
       const widened = work('look', { spec: { capabilities: ['request_action'] } });
       expect(await refused({ steps: [widened], acceptance })).toHaveLength(1);
+      // Saying how an action of its is checked says it acts, whatever it holds.
+      const { check } = serves();
+      const action = { gatekeeperId, operation: 'svc.restart', params: {} };
+      const reconciled = work('renew', { reconcile: [{ action, check }] });
+      expect(await refused({ steps: [reconciled], acceptance })).toEqual(
+        expect.arrayContaining([expect.stringContaining('step "renew" can act')]),
+      );
       expect(await refused({ ...plan, acceptance: [...acceptance, serves('new')] })).toBeNull();
       // A definition that is not there for the requester: that alone, not what it declares.
       const other = await person('member');
@@ -730,6 +745,104 @@ describe.runIf(DATABASE_URL !== undefined)(
       await call('resume_goal', { goalRunId });
       expect((await look(goalRunId, RUNNING)).goal).toMatchObject({ status: 'running' });
       expect(await tasks(goalRunId)).toHaveLength(1);
+    });
+
+    it('a scheduled task whose runs only observe takes a plan of hold checks also where an agent proposes it, where it is confirmed and run, and where its goal is revised', async () => {
+      requesterId = await person('builder');
+      await raw(
+        `insert into capability_grants (workspace_id, principal_id, resource_type, resource_id, granted_by)
+         values ($1, $2, 'gatekeeper', $3, $4)`,
+        [workspaceId, requesterId, gatekeeperId, ownerId],
+      );
+      const asBuilder = async <T>(name: string, params: Record<string, unknown>) => {
+        const human = caller(requesterId);
+        if (human.channel !== 'human') throw new Error('not a person');
+        const builder: ResolvedCaller = {
+          ...human,
+          principal: { ...human.principal, role: 'builder' },
+        };
+        return (await dispatchCapability({ pool }, builder, name, params)) as T;
+      };
+      const at = Math.floor(Date.now() / 1000);
+      const agent: ResolvedCaller = {
+        channel: 'handle',
+        claims: {
+          ws: workspaceId,
+          sid: randomUUID(),
+          obo: requesterId,
+          scope: { capabilities: ['propose_trigger'], resources: {} },
+          jti: randomUUID(),
+          iat: at,
+          exp: at + 600,
+        },
+      };
+      const procedure = await admin(async (client) => {
+        const { id, version } = await proposeProcedure(client, workspaceId, ownerId, {
+          origin: 'human',
+          name: 'Is the site up?',
+          description: 'Looks at the site.',
+          steps: [
+            { kind: 'worker', ...actor, key: 'look', input: 'Look at the site.' },
+            { kind: 'verify', description: 'The site is up.', check: serves('up', HOLD) },
+          ],
+        } as unknown as Parameters<typeof proposeProcedure>[3]);
+        await publishProcedure(client, workspaceId, ownerId, id);
+        return { procedureId: id, version };
+      });
+      const task = (extra: Record<string, unknown> = {}) => ({
+        name: 'Is the site up?',
+        schedule: { kind: 'cron', expression: '0 3 * * *', timezone: 'UTC' },
+        action: { kind: 'procedure', ...procedure },
+        budget: BUDGET,
+        ...extra,
+      });
+      const REFUSED = {
+        status: 400,
+        message: expect.stringContaining('every check the platform makes says intent "hold"'),
+      };
+      const kept = (await withAdminClient(pool, readPlatformSettings)).settings;
+      const setPlatform = (patch: Parameters<typeof updatePlatformSettings>[1]) =>
+        withAdminClient(pool, (client) => updatePlatformSettings(client, patch, null));
+      await setPlatform({ triggersEnabled: true });
+      try {
+        await raw(
+          `insert into quotas (workspace_id, key, value, updated_by)
+           values ($1, 'task.daily_cost_budget_usd', '10'::jsonb, $2)`,
+          [workspaceId, ownerId],
+        );
+        const proposing = (extra: Record<string, unknown> = {}) =>
+          dispatchCapability({ pool }, agent, 'propose_trigger', task(extra));
+        expect(await refusal(proposing())).toMatchObject(REFUSED);
+
+        const proposed = ProposeTriggerResultWireSchema.parse(await proposing({ readOnly: true }));
+        const triggerId = proposed.trigger.id;
+        await asBuilder('confirm_trigger', { triggerId, revision: 1 });
+        await asBuilder('run_trigger_now', { triggerId });
+        const [run] = await raw<{ goal_run_id: string | null }>(
+          'select goal_run_id from trigger_runs where workspace_id = $1 and trigger_id = $2',
+          [workspaceId, triggerId],
+        );
+        const goalRunId = run?.goal_run_id;
+        if (!goalRunId) throw new Error('the run started no goal');
+        await advance(goalRunId);
+        expect((await look(goalRunId, STOPPED)).goal).toMatchObject(PAUSED);
+        expect(await tasks(goalRunId)).toEqual([]);
+
+        // None of its steps can act, so it may go on with hold checks alone.
+        const steps = [work('look', { worker: actor })];
+        const gone = serves('up', {}, 'gone');
+        await revise(goalRunId, 1, [gone], steps);
+        await call('resume_goal', { goalRunId });
+        expect((await look(goalRunId, { state: 'gone' })).goal).toMatchObject(PAUSED);
+        expect(await baselines(goalRunId)).toMatchObject([{ take: 2, holdMayBeDeclared: true }]);
+        expect(await pauseDetail(goalRunId)).toContain('intent "hold"');
+        await revise(goalRunId, 2, [{ ...gone, ...HOLD }], steps);
+        await call('resume_goal', { goalRunId });
+        expect(await advance(goalRunId)).toMatchObject({ status: 'running' });
+        expect(await tasks(goalRunId)).toHaveLength(1);
+      } finally {
+        await setPlatform({ triggersEnabled: kept.triggersEnabled });
+      }
     });
 
     it('a revision that only says hold keeps what was seen; one that changes the check has it looked at anew, and says when work had begun', async () => {
@@ -953,6 +1066,27 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect((await verify(goalRunId, null)).goal).toMatchObject({ outcome: 'achieved' });
       });
 
+      it('it settles on a Fact of the Link it names, and as held only on one that may be evidence', async () => {
+        const settle = (goalRunId: string, status: string, fact: string) =>
+          write(
+            `update goal_check_baselines set status = $3, settled_at = now(), attempts = 1,
+                    first_attempt_at = now(), after_steps_started = false, fact_id = $4,
+                    fact_confirmed_at = now()
+              where workspace_id = $1 and goal_run_id = $2`,
+            [workspaceId, goalRunId, status, fact],
+          );
+        const own = await recordFact(443, await source(requesterId), requesterId);
+        const goalRunId = await start([runsOn()]);
+        await expect(settle(goalRunId, 'satisfied', own)).rejects.toThrow(
+          /only on a Fact that may serve as evidence/,
+        );
+        ends = { service: await object('test.rs2.Service'), host: ends.host };
+        const elsewhere = await recordFact(80);
+        await expect(settle(goalRunId, 'unsatisfied', elsewhere)).rejects.toThrow(
+          /rests on a Fact of the Link its check names/,
+        );
+      });
+
       it('it passes only on a baseline that settled before its round opened (I-BL1)', async () => {
         const goalRunId = await start([runsOn()]);
         await look(goalRunId, null);
@@ -1084,6 +1218,41 @@ describe.runIf(DATABASE_URL !== undefined)(
         await expect(
           set(settled('unsatisfied', own.observation_id, true), own.check_key),
         ).rejects.toThrow(/whether a step had started/);
+        await call('pause_goal', { goalRunId });
+        await raw(
+          `update goal_check_baselines set status = 'pending', settled_at = null
+            where workspace_id = $1 and goal_run_id = $2 and check_key = $3`,
+          [workspaceId, goalRunId, own.check_key],
+        );
+        await expect(
+          set(settled('unsatisfied', own.observation_id), own.check_key),
+        ).rejects.toThrow(/settles while its goal run is running/);
+        await raw(
+          `update goal_runs set status = 'running', pause_reason = null, paused_by = null,
+                  paused_by_authority = null where workspace_id = $1 and id = $2`,
+          [workspaceId, goalRunId],
+        );
+        // Another take's Observation is not its own.
+        const takeIs = (take: number) =>
+          raw(
+            `update goal_check_baselines set take = $4
+              where workspace_id = $1 and goal_run_id = $2 and check_key = $3`,
+            [workspaceId, goalRunId, own.check_key, take],
+          );
+        await takeIs(2);
+        await expect(
+          set(settled('unsatisfied', own.observation_id), own.check_key),
+        ).rejects.toThrow(/settles on an Observation of its own take/);
+        await takeIs(1);
+        await expect(
+          set(
+            settled('unsatisfied', own.observation_id).replace(
+              'now()',
+              "now() - interval '1 hour'",
+            ),
+            own.check_key,
+          ),
+        ).rejects.toThrow(/settles now/);
         await expect(set('take = 5', own.check_key)).rejects.toThrow(/never changes/);
         await expect(set('attempts = 0', own.check_key)).rejects.toThrow(/attempts only grow/);
         await set(settled('unsatisfied', own.observation_id), own.check_key);
@@ -1131,6 +1300,20 @@ describe.runIf(DATABASE_URL !== undefined)(
         };
 
         const change = await passedAgain({}, STOPPED);
+        // A take that was superseded says nothing: the one that settled before it counts.
+        await raw(
+          `insert into goal_check_baselines (workspace_id, goal_run_id, check_key, take, kind,
+             observation_check, status, settled_at)
+           select workspace_id, goal_run_id, check_key, take + 1, kind, observation_check,
+                  'superseded', now()
+             from goal_check_baselines where workspace_id = $1 and goal_run_id = $2`,
+          [workspaceId, change.goalRunId],
+        );
+        await change.pass();
+        await raw(
+          'delete from goal_check_baselines where workspace_id = $1 and goal_run_id = $2 and take = 2',
+          [workspaceId, change.goalRunId],
+        );
         await setBaseline(change.goalRunId, `status = 'satisfied'`);
         await expect(change.pass()).rejects.toThrow(/I-BL1/);
         await setBaseline(

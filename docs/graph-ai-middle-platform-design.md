@@ -433,7 +433,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | 三样：`request_action` 入口锁住 StepRun 检查；取消或修订步骤的同一事务里把它未开始的请求改成 `withdrawn`；数据库不许已撤回的请求再动。执行那一侧不另查 |
 | I-AB1 | 「不存在」检查只能在比基线更晚的观察上通过，且基线看到过它在 | 数据库触发器加 I-G5 检查器 |
 
-检查基线（出处：`pre-work-baseline-design-2026-12-23.md` §3.3）：期望变化的检查，只有同一条检查最新的已结算基线是「不成立」、且早于证据时才能通过（I-BL1）；要求保持的，那条基线要是「成立」（I-BL2）——由 `goal_acceptance_checks_baseline` 触发器守，I-G5 检查器有一条计数；计划里有能动手的步骤、又有目标级平台检查时，至少一条检查期望变化，提出、修订、从流程生成时都查（I-BL3，`validatePlan`）；没有任何一步开始过的目标不能以 `achieved` 结束，审批步不算开始过（I-BL4，`endGoalRun`）；目标取不取基线（`goal_runs.baselines_required`）只由确认写一次，早先版本确认的目标没有这个标记，前两条不管它们（I-BL5，`goal_runs_status_guard`）。
+检查基线（出处：`pre-work-baseline-design-2026-12-23.md` §3.3）：期望变化的检查，只有同一条检查最新的已结算基线是「不成立」、且早于证据时才能通过（I-BL1）；要求保持的，那条基线要是「成立」（I-BL2）——由 `goal_acceptance_checks_baseline` 触发器守，I-G5 检查器有一条计数；计划里有能动手的步骤、又有目标级平台检查时，至少一条检查期望变化，提出、修订、从流程生成时都查（I-BL3，`validatePlan`）；没有任何一步开始过的目标不能由人用 `end_goal` 以 `achieved` 结束，审批步不算开始过；只有检查点的计划，检查通过或请求人确认后照常达成（I-BL4，`endGoalRun`）；目标取不取基线（`goal_runs.baselines_required`）只由确认写一次，早先版本确认的目标没有这个标记，前两条不管它们（I-BL5，`goal_runs_status_guard`）。
 
 审批步（出处：`procedure-steps-in-goals-design-2026-12-22.md` §6）：只有 Worker 步有 Task，`step_runs.kind` 由触发器按计划条目写、之后不可变，给别的步骤建 Task 由数据库拒绝（I-G10）；审批步只随它这次尝试的 StepApproval 动：批准才成功，被拒或到期才失败，决定的必须是当时有权的在用成员，凭本人写明这个目标的 Decision，到期时间过了不再收（I-G15）——由 `step_approvals_guard`、`step_runs_approval_guard`、`step_runs_withdraw_approval` 三个触发器守，巡检各有计数。谁持有那个门的范围由决定那一刻的能力判断（I14），数据库不重算。
 
