@@ -307,7 +307,9 @@ function StepSummary({
       </span>
       {mode === null ? null : (
         <span
-          className={`chip chip-s ${mode === 'observe' ? 'chip-observe' : 'chip-warn'}`}
+          className={`chip chip-s ${mode === 'observe' ? 'chip-observe' : 'chip-warn'}${
+            handedIn ? ' tool-call-mode-told' : ''
+          }`}
           data-testid="tool-call-mode"
           data-mode={mode}
         >

@@ -984,15 +984,23 @@
   color: var(--text-3);
 }
 
-/* A phone has no room for a tool's name beside both: when it started goes over how long it took. */
-@media (max-width: 480px) {
+/* A list of calls on a Task's page or the audit page, by its own width: a narrow detail pane is as
+ * short of room as a phone. */
+.tool-calls:not(.tool-timeline) {
+  container-type: inline-size;
+}
+
+/* No room for a tool's name beside both: when it started goes over how long it took. */
+@container (max-width: 480px) {
   .tool-call-time {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
   }
 
-  .tool-call-time-sep {
+  /* …nor for 执行 where 已提交审批 already says it was an act. */
+  .tool-call-time-sep,
+  .tool-call-mode-told {
     display: none;
   }
 }
