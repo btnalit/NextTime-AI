@@ -187,6 +187,7 @@ describe('ChatPage inline approval card (C8)', () => {
       // Legacy 218 (#592): "总是允许" is offered once the row says this request is current.
       get_action: () => ({
         id: 'ar-1',
+        params: { container: 'web-1' },
         onBehalfOf: 'someone-else',
         requesterCanApprove: null,
         publishedDefinition: { version: 1, requestIsCurrent: true },
@@ -238,6 +239,7 @@ describe('ChatPage inline approval card (C8)', () => {
     const http = scriptedHttp({
       get_action: () => ({
         id: 'ar-1',
+        params: { container: 'web-1' },
         onBehalfOf: 'someone-else',
         requesterCanApprove: null,
         publishedDefinition: { version: 1, requestIsCurrent: true },
@@ -254,6 +256,88 @@ describe('ChatPage inline approval card (C8)', () => {
     await waitFor(() => expect(within(card).getByTestId('approval-policy')).toBeTruthy());
   });
 
+  it('legacy 1242: the card shows the parameters of the request, read from its row and masked', async () => {
+    const fake = fakeClient();
+    let answer: (row: unknown) => void = () => undefined;
+    const http = scriptedHttp({
+      get_action: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    renderChat(fake.client, http);
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(pendingCardMessage(1, 'ar-1'));
+      fake.caughtUp();
+    });
+    const card = await screen.findByTestId('action-request-card');
+    expect(within(card).getByTestId('action-card-params').textContent).toContain('正在读取');
+    expect(within(card).getByRole<HTMLButtonElement>('button', { name: '批准' }).disabled).toBe(
+      true,
+    );
+    await waitFor(() => expect(http.calls.some((call) => call.name === 'get_action')).toBe(true));
+    await act(async () =>
+      answer({
+        id: 'ar-1',
+        onBehalfOf: 'someone-else',
+        requesterCanApprove: null,
+        params: { container: 'web-1', apiKey: 'sk-secret-value' },
+      }),
+    );
+    const params = await within(card).findByTestId('approval-params');
+    expect(within(params).getByRole('row', { name: 'container web-1' })).toBeTruthy();
+    expect(within(params).getByRole('row', { name: 'apiKey [redacted]' })).toBeTruthy();
+    expect(card.textContent).not.toContain('sk-secret-value');
+    expect(card.textContent).not.toContain('正在读取');
+  });
+
+  it('legacy 1242: approving waits for the parameters; a failed read offers 重试, and 拒绝 stays', async () => {
+    const fake = fakeClient();
+    let reads = 0;
+    const http = scriptedHttp({
+      get_action: () => {
+        reads += 1;
+        if (reads === 1) throw new Error('no answer');
+        return {
+          id: 'ar-1',
+          onBehalfOf: 'someone-else',
+          requesterCanApprove: null,
+          publishedDefinition: { version: 1, requestIsCurrent: true },
+          params: { container: 'web-1' },
+        };
+      },
+      approve: () => ({ status: 'approved' }),
+    });
+    renderChat(fake.client, http);
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(pendingCardMessage(1, 'ar-1'));
+      fake.caughtUp();
+    });
+    const card = await screen.findByTestId('action-request-card');
+    const button = (name: string) =>
+      within(card).getByRole<HTMLButtonElement>('button', { name: new RegExp(`^${name}`) });
+    expect(button('批准').disabled).toBe(true);
+    const retry = await within(card).findByRole('button', { name: '重试' });
+    expect(within(card).getByText(/没有读到这次请求的参数/)).toBeTruthy();
+    expect(button('批准').disabled).toBe(true);
+    const why = document.getElementById(button('批准').getAttribute('aria-describedby') ?? '');
+    expect(why?.textContent).toContain('看到参数之后才能批准');
+    expect(button('拒绝').disabled).toBe(false);
+    expect(within(card).getByTestId('approval-open-page')).toBeTruthy();
+    fireEvent.click(button('批准'));
+    expect(http.decisions()).toEqual([]);
+
+    fireEvent.click(retry);
+    expect(document.activeElement).toBe(within(card).getByTestId('action-card-params'));
+    const params = await within(card).findByTestId('approval-params');
+    expect(within(params).getByRole('row', { name: 'container web-1' })).toBeTruthy();
+    expect(within(card).queryByTestId('approval-approve-blocked')).toBeNull();
+    fireEvent.click(button('批准'));
+    await waitFor(() => expect(http.decisions().map((call) => call.name)).toEqual(['approve']));
+  });
+
   it('batch 11a: once decided, the card is one line with who decided it and why, read from its row', async () => {
     const fake = fakeClient();
     let status = 'pending_approval';
@@ -264,6 +348,7 @@ describe('ChatPage inline approval card (C8)', () => {
       },
       get_action: () => ({
         id: 'ar-1',
+        params: { container: 'web-1' },
         status,
         onBehalfOf: 'someone-else',
         requesterCanApprove: null,
@@ -301,6 +386,7 @@ describe('ChatPage inline approval card (C8)', () => {
     const http = scriptedHttp({
       get_action: () => ({
         id: 'ar-1',
+        params: { container: 'web-1' },
         onBehalfOf: 'someone-else',
         requesterCanApprove: null,
         publishedDefinition: { version: 1, requestIsCurrent: true },
@@ -324,6 +410,7 @@ describe('ChatPage inline approval card (C8)', () => {
     const http = scriptedHttp({
       get_action: () => ({
         id: 'ar-1',
+        params: { container: 'web-1' },
         onBehalfOf: 'someone-else',
         requesterCanApprove: null,
         publishedDefinition: { version: 1, requestIsCurrent: true },
@@ -352,6 +439,7 @@ describe('ChatPage inline approval card (C8)', () => {
       },
       get_action: () => ({
         id: 'ar-1',
+        params: { container: 'web-1' },
         requesterCanApprove: null,
         publishedDefinition: { version: 1, requestIsCurrent: true },
       }),
@@ -376,6 +464,7 @@ describe('ChatPage inline approval card (C8)', () => {
       approve: () => {
         throw new Error('reason_required');
       },
+      get_action: () => ({ id: 'ar-1', params: {}, requesterCanApprove: null }),
     });
     renderChat(fake.client, http);
     await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
@@ -387,6 +476,7 @@ describe('ChatPage inline approval card (C8)', () => {
     fireEvent.change(within(card).getByTestId('approval-reason'), {
       target: { value: 'planned maintenance' },
     });
+    await within(card).findByText('没有参数。');
     fireEvent.click(within(card).getByRole('button', { name: /批准/ }));
     await waitFor(() => expect(http.decisions()).toHaveLength(1));
     expect(http.decisions()[0]?.params).toEqual({

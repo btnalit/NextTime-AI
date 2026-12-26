@@ -244,6 +244,7 @@ type CardGovernance = Pick<
   | 'publishedDefinition'
   | 'policyDecision'
   | 'onBehalfOfAccount'
+  | 'params'
 > &
   Pick<ActionRequestDecisionFields, 'decidedBy' | 'decidedAt' | 'decisionReason'>;
 
@@ -267,6 +268,8 @@ function useSeen(ref: { readonly current: HTMLElement | null }): boolean {
  * #592): a persisted `system.action_pending` message carries neither the self-approval rule nor
  * the published definition, so without the row the card would offer decisions or "总是允许" the
  * kernel must refuse. One read per decidable card; until it lands "总是允许" is simply not offered.
+ * The request's parameters come from the row too (legacy 1242): the card can be approved once they
+ * are on it, and offers to read again when they could not be read.
  *
  * A decided card reads the same row for who decided it and why (batch 11a), once it comes into
  * view — a long conversation does not ask for every request it ever held — and again when its
@@ -277,17 +280,21 @@ function ChatActionCard({
   card,
   ...rest
 }: ActionRequestCardProps & { readonly http: CapabilityCaller }) {
-  const canGetAction = useRoleCan(http)('get_action') === true;
+  const roleGetsAction = useRoleCan(http)('get_action');
+  const canGetAction = roleGetsAction === true;
   const root = useRef<HTMLDivElement>(null);
   const seen = useSeen(root);
   const pending = isDecidable(card.status);
   const wanted = card.isHolder && canGetAction && (pending ? rest.canDecide : seen);
   const [governance, setGovernance] = useState<CardGovernance | null>(null);
+  const [unreadable, setUnreadable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const id = card.actionRequestId;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `card.status` is a trigger — the row read while the request was pending says nothing of its decision.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `card.status` and `attempt` are triggers — the row read while the request was pending says nothing of its decision, and 「重试」 reads again.
   useEffect(() => {
     if (!wanted) return;
     let live = true;
+    setUnreadable(false);
     http
       .call<ActionRequestRowLike & ActionRequestDecisionFields>('get_action', {
         actionRequestId: id,
@@ -304,6 +311,7 @@ function ChatActionCard({
             : {}),
           ...(row.policyDecision ? { policyDecision: row.policyDecision } : {}),
           ...(row.onBehalfOfAccount ? { onBehalfOfAccount: row.onBehalfOfAccount } : {}),
+          params: row.params,
           decidedBy: row.decidedBy,
           decidedAt: row.decidedAt,
           decisionReason: row.decisionReason,
@@ -311,11 +319,13 @@ function ChatActionCard({
       })
       // Unreadable: the card keeps its decisions, offers no "总是允许", and links to the page; a
       // decided one says how it ended without saying who decided.
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setUnreadable(true);
+      });
     return () => {
       live = false;
     };
-  }, [http, id, wanted, card.status]);
+  }, [http, id, wanted, card.status, attempt]);
   const decidedBy = pending ? null : (governance?.decidedBy ?? null);
   // The gate is named only where the request's scope is the gate itself.
   const wholeGate =
@@ -329,6 +339,10 @@ function ChatActionCard({
     <ActionRequestCard
       {...rest}
       rootRef={root}
+      paramsReading={
+        wanted ? governance === null && !unreadable : rest.canDecide && roleGetsAction === null
+      }
+      onRetryParams={wanted ? () => setAttempt((n) => n + 1) : undefined}
       gatekeeperName={wholeGate ? (names.get(card.gatekeeperId)?.name ?? null) : null}
       decision={
         decidedBy !== null
@@ -344,6 +358,7 @@ function ChatActionCard({
         governance
           ? {
               ...card,
+              params: governance.params ?? card.params,
               onBehalfOf: governance.onBehalfOf ?? card.onBehalfOf,
               ...(governance.requesterCanApprove !== undefined
                 ? { requesterCanApprove: governance.requesterCanApprove }

@@ -1905,10 +1905,6 @@
   margin-right: auto;
 }
 
-.params-block {
-  max-height: 320px;
-}
-
 .params-redacted {
   color: var(--warn);
 }
