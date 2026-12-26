@@ -9,6 +9,7 @@ import {
   GoalRunWireSchema,
   PlanRevisionWireSchema,
   type Role,
+  TaskWireSchema,
   UnresolvedGoalActionWireSchema,
   isWorkerPlanStep,
   listEnvelope,
@@ -795,6 +796,128 @@ describe.runIf(DATABASE_URL !== undefined)(
         await expect(
           call(human(otherMemberId, 'member'), 'list_goal_unresolved_actions', { goalRunId }),
         ).rejects.toBeInstanceOf(GoalRunNotFoundError);
+      });
+    });
+
+    describe('C-038: a Task names the goal it works for', () => {
+      const getTask = async (caller: ResolvedCaller, taskId: string) =>
+        TaskWireSchema.parse(await call(caller, 'get_task', { taskId }));
+      const listTasks = async (caller: ResolvedCaller, params: Record<string, unknown>) =>
+        listEnvelope(TaskWireSchema).parse(await call(caller, 'list_tasks', params));
+      const idsOf = (page: { items: readonly { id: string }[] }) =>
+        page.items.map((item) => item.id);
+
+      /** A running goal of `by`, the Task of its first step, and a child Task that step's Worker
+       *  started (as `invoke_worker` stores one: the same goal and step, no attempt number). */
+      async function goalWithTasks(by: string) {
+        const goalRunId = await startGoal(by);
+        await advanceOnce(goalRunId, by);
+        const [attempt] = await raw<{ id: string }>(
+          'select id from tasks where workspace_id = $1 and goal_run_id = $2',
+          [workspaceId, goalRunId],
+        );
+        if (!attempt) throw new Error('step a has no Task');
+        const [child] = await raw<{ id: string }>(
+          `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
+                              worker_definition_version, input, goal_run_id, step_run_id,
+                              plan_revision, created_at)
+           select workspace_id, 'completed', on_behalf_of, worker_definition_id,
+                  worker_definition_version, '{}'::jsonb, goal_run_id, step_run_id, plan_revision,
+                  created_at + interval '1 second'
+             from tasks where workspace_id = $1 and id = $2
+           returning id`,
+          [workspaceId, attempt.id],
+        );
+        if (!child) throw new Error('no child Task');
+        return { goalRunId, attemptId: attempt.id, childId: child.id };
+      }
+
+      it('a step’s attempt and the child Task its Worker started name the goal, the revision and the step — to the requester, the owner in the console and the requester’s entry agent', async () => {
+        const { goalRunId, attemptId, childId } = await goalWithTasks(requesterId);
+        const expected = { goalRunId, planRevision: 1, stepKey: 'a' };
+        const entry = handleCaller(workspaceId, requesterId, {
+          capabilities: ['get_task', 'get_goal'],
+          resources: {},
+        });
+        for (const caller of [human(requesterId, 'member'), human(ownerId, 'owner'), entry]) {
+          expect((await getTask(caller, attemptId)).goalRun).toEqual(expected);
+          expect((await getTask(caller, childId)).goalRun).toEqual(expected);
+        }
+        const listed = await listTasks(human(requesterId, 'member'), { limit: 2 });
+        expect(listed.items.map((item) => item.goalRun)).toEqual([expected, expected]);
+      });
+
+      it('a Handle that holds no goal read — a Worker’s — gets the Task without it', async () => {
+        const { attemptId } = await goalWithTasks(requesterId);
+        const [run] = await raw<{ session_id: string }>(
+          'select session_id from worker_runs where workspace_id = $1 and task_id = $2',
+          [workspaceId, attemptId],
+        );
+        const worker = handleCaller(workspaceId, requesterId, {
+          capabilities: ['get_task'],
+          resources: {},
+        });
+        if (worker.channel !== 'handle' || !run) throw new Error('no Worker Handle');
+        const own = { ...worker, claims: { ...worker.claims, sid: run.session_id } };
+        for (const caller of [worker, own]) {
+          const task = await getTask(caller, attemptId);
+          expect(task.id).toBe(attemptId);
+          expect(task).not.toHaveProperty('goalRun');
+        }
+      });
+
+      it('a reader of the Task who may not read its goal gets it without the goal, as a Task of none reads', async () => {
+        const { goalRunId, attemptId } = await goalWithTasks(requesterId);
+        // No write path makes one: a goal's Tasks act for its requester. Were that ever not so, the
+        // goal's own rule decides.
+        await raw('update goal_runs set on_behalf_of = $3 where workspace_id = $1 and id = $2', [
+          workspaceId,
+          goalRunId,
+          otherMemberId,
+        ]);
+        const requester = human(requesterId, 'member');
+        expect(await getTask(requester, attemptId)).not.toHaveProperty('goalRun');
+        const listed = await listTasks(requester, {});
+        expect(listed.items.find((item) => item.id === attemptId)).not.toHaveProperty('goalRun');
+        expect(await listTasks(requester, { goalRunId })).toEqual({ items: [] });
+        // …nor does its requester read a Task that does not act for them.
+        expect(await listTasks(human(otherMemberId, 'member'), { goalRunId })).toEqual({
+          items: [],
+        });
+        expect((await getTask(human(ownerId, 'owner'), attemptId)).goalRun?.goalRunId).toBe(
+          goalRunId,
+        );
+      });
+
+      it('list_tasks by goal: that goal’s Tasks for its requester and the owner, by page; an empty list for anyone else, as for an unknown goal', async () => {
+        // Their own person: each running attempt here holds one of the requester's Task slots.
+        const by = await newPrincipal('member');
+        const { goalRunId, attemptId, childId } = await goalWithTasks(by);
+        const other = await goalWithTasks(by);
+        for (const caller of [human(by, 'member'), human(ownerId, 'owner')]) {
+          expect(idsOf(await listTasks(caller, { goalRunId }))).toEqual([childId, attemptId]);
+        }
+        const first = await listTasks(human(ownerId, 'owner'), { goalRunId, limit: 1 });
+        expect(idsOf(first)).toEqual([childId]);
+        const second = await listTasks(human(ownerId, 'owner'), {
+          goalRunId,
+          limit: 1,
+          cursor: first.nextCursor,
+        });
+        expect(idsOf(second)).toEqual([attemptId]);
+        expect(second.nextCursor).toBeUndefined();
+
+        for (const caller of [human(otherMemberId, 'member'), human(auditorId, 'auditor')]) {
+          expect(await listTasks(caller, { goalRunId })).toEqual({ items: [] });
+        }
+        expect(await listTasks(human(by, 'member'), { goalRunId: randomUUID() })).toEqual({
+          items: [],
+        });
+
+        // Without it the list is the caller's own Tasks, the owner's too.
+        expect(idsOf(await listTasks(human(ownerId, 'owner'), {}))).not.toContain(attemptId);
+        const mine = idsOf(await listTasks(human(by, 'member'), {}));
+        expect(mine).toEqual(expect.arrayContaining([attemptId, childId, other.attemptId]));
       });
     });
   },
