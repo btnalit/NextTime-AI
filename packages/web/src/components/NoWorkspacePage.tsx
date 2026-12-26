@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { WireUser } from '../lib/auth-api.js';
 import { useT } from '../lib/i18n.js';
 import { useCopy } from './kit/copy-text-button.js';
@@ -28,13 +28,13 @@ export function NoWorkspacePage({ user, onOpenAccount, onLogout }: NoWorkspacePa
   // line saying so stays, since following it takes longer than the button's own word is up.
   const loginText = useRef<HTMLElement>(null);
   const [selectedInstead, setSelectedInstead] = useState(false);
-  useEffect(() => {
-    if (outcome === null) return;
-    setSelectedInstead(outcome === 'refused');
-    if (outcome === 'refused' && loginText.current) {
+  async function copyLogin(): Promise<void> {
+    const refused = (await copy(user.login)) === 'refused';
+    setSelectedInstead(refused);
+    if (refused && loginText.current) {
       document.getSelection()?.selectAllChildren(loginText.current);
     }
-  }, [outcome]);
+  }
   return (
     <main className="login-screen">
       <Card className="login-card" padded={false}>
@@ -66,7 +66,7 @@ export function NoWorkspacePage({ user, onOpenAccount, onLogout }: NoWorkspacePa
           </div>
           <Button
             icon={outcome === 'copied' ? 'check' : 'copy'}
-            onClick={() => void copy(user.login)}
+            onClick={() => void copyLogin()}
             data-testid="copy-login"
           >
             {outcome === 'copied' ? t('已复制', 'Copied') : t('复制我的登录名', 'Copy my login')}

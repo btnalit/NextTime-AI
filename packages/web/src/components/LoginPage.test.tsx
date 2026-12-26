@@ -89,7 +89,7 @@ describe('LoginPage: password login', () => {
     const locked = (await refusedWith(423, 'locked')).container.innerHTML;
     expect(locked).toBe(wrong);
     expect(locked).toContain('登录名或密码不正确，或账户暂时锁定');
-    expect(locked).toContain('请平台管理员重置密码');
+    expect(locked).toContain('请平台管理员重置');
     expect(locked).not.toContain('kernel says');
   });
 
@@ -129,6 +129,7 @@ describe('LoginPage: password login', () => {
     fireEvent.click(screen.getByRole('button', { name: '登录' }));
 
     expect(await screen.findByText(/控制台会话尚未配置签名密钥/)).toBeTruthy();
+    expect(screen.getByText('请联系平台管理员。')).toBeTruthy();
   });
 });
 

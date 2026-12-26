@@ -284,7 +284,7 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
     expect(locked.status).toBe(423);
     expect(locked.says).toBe(wrong.says);
     await expect(page.getByText(BAD_CREDENTIALS_MESSAGE)).toBeVisible();
-    await expect(page.getByTestId('login-refused')).toContainText('过几分钟再来');
+    await expect(page.getByTestId('login-refused')).toContainText('锁定几分钟');
 
     // Nor does it read any differently for a login nobody has.
     const nobody = await turnedDown(page, `nobody${Date.now().toString(36)}`, 'wrong-password');

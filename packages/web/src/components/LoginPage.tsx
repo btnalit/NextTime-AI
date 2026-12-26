@@ -54,8 +54,8 @@ function refusalOf(err: unknown, t: Translate): Refusal | null {
           'Wrong login or password, or the account is locked for now',
         ),
         body: t(
-          '连续输错多次会锁定几分钟，这期间密码对了也登不上。核对后再试；还是不行就过几分钟再来，或请平台管理员重置密码。',
-          'Several wrong tries in a row lock an account for a few minutes, even for the right password. Check both and try again; if that fails, wait a few minutes or ask a platform administrator to reset the password.',
+          '请核对后再试。连续输错多次会锁定几分钟，期间密码对了也登不上；忘了密码请平台管理员重置。',
+          'Check both and try again. Several wrong tries in a row lock an account for a few minutes, even for the right password. If you forgot it, ask a platform administrator to reset it.',
         ),
       };
     case 'disabled':
@@ -72,6 +72,7 @@ function refusalOf(err: unknown, t: Translate): Refusal | null {
           '控制台会话尚未配置签名密钥，暂时无法使用密码登录',
           'The console has no session signing key yet, so password sign-in is unavailable',
         ),
+        body: t('请联系平台管理员。', 'Contact a platform administrator.'),
       };
     default:
       return null;

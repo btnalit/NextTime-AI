@@ -52,5 +52,10 @@ describe('NoWorkspacePage', () => {
     fireEvent.click(screen.getByRole('button', { name: '复制我的登录名' }));
     expect(await screen.findByText(/浏览器不允许自动复制/)).toBeTruthy();
     await waitFor(() => expect(document.getSelection()?.toString()).toBe('e2e-admin'));
+
+    // Clicking elsewhere drops the selection; the line above still says the login is selected.
+    document.getSelection()?.removeAllRanges();
+    fireEvent.click(screen.getByRole('button', { name: '复制我的登录名' }));
+    await waitFor(() => expect(document.getSelection()?.toString()).toBe('e2e-admin'));
   });
 });

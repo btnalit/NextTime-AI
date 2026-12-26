@@ -86,6 +86,10 @@ describe('ChangePasswordPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /更改密码/ }));
 
     expect(await screen.findByText(/当前密码不正确/)).toBeTruthy();
+    // The fields were disabled while the answer was awaited; the next try is typed straight away.
+    const current = screen.getByLabelText(/当前密码/) as HTMLInputElement;
+    expect(document.activeElement).toBe(current);
+    expect([current.selectionStart, current.selectionEnd]).toEqual([0, 'wrong'.length]);
   });
 
   it('shows the mapped Chinese copy for weak_password and keeps the kernel text secondary', async () => {
@@ -111,6 +115,7 @@ describe('ChangePasswordPage', () => {
 
     expect(await screen.findByText('密码不满足平台的最短长度要求')).toBeTruthy();
     expect(screen.getByText('password must be at least 12 characters')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText(/^新密码/));
   });
 
   it('P1-2: a new password under 8 characters is refused on the field before any request, and 还差 says what is left', () => {
