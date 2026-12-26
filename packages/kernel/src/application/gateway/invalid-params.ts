@@ -33,9 +33,12 @@ function placeOf(path: readonly PropertyKey[]): string {
     .join('.');
 }
 
+/** RS2: why a check that takes no `intent` is refused for saying one. */
+const INTENT_MISPLACED =
+  'only the goal’s own observe_predicate and fact_predicate checks take an intent — leave intent out';
+
 /** RS2 (docs/pre-work-baseline-design-2026-12-23.md §5.1): why a plan is refused for a check that says
- *  its `intent`, and where; `undefined` for any other params problem. A goal reads with the `intent`
- *  a later version stored, so its requester may send back one this version does not take. */
+ *  an `intent` it does not take, and where; `undefined` for any other params problem. */
 export function checkIntentReason(issues: readonly z.core.$ZodIssue[]): string | undefined {
   const issue = issues.find(
     (candidate) =>
@@ -43,9 +46,7 @@ export function checkIntentReason(issues: readonly z.core.$ZodIssue[]): string |
       candidate.keys.includes('intent') &&
       candidate.path.at(-2) === 'acceptance',
   );
-  return issue === undefined
-    ? undefined
-    : `${placeOf(issue.path)}: this version does not take an intent — leave intent out`;
+  return issue === undefined ? undefined : `${placeOf(issue.path)}: ${INTENT_MISPLACED}`;
 }
 
 /**

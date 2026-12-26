@@ -82,6 +82,7 @@ import {
   requesterAllowedModels,
 } from '../task/index.js';
 import { type DraftViewer, classifySkillRefs, getWorkerDefinition } from '../worker/index.js';
+import { actingStepKeys } from './plan-acts.js';
 
 /**
  * application/goal/plan (S11 GO2; plan §4.3, I-G3): what a step of a plan is, and the checks a plan
@@ -176,6 +177,11 @@ import { type DraftViewer, classifySkillRefs, getWorkerDefinition } from '../wor
  *     requester and takes as evidence only a Fact observed since the round opened and not by the
  *     goal's own doing (`fact-check.ts`, goal/0007). A gate's observed Facts carry no properties,
  *     so on those only the Fact being there can be checked;
+ *   RS2: the goal's own `observe_predicate` and `fact_predicate` checks say their `intent` —
+ *   `change` (left out): it does not hold before the work and holds after it; `hold`: it holds
+ *   before and still does after. The platform looks before any step starts (`check-baselines.ts`).
+ *   A plan that can act has a check that expects a change ({@link holdOnlyProblems}, I-BL3);
+ *   `observe_absent` always is one;
  *   - `requester_confirm` — `prompt` is what the requester is asked to confirm; asked once every
  *     check the platform makes passed. At most one, and no prompt that looks like it carries a
  *     credential;
@@ -279,11 +285,16 @@ export function kindNotRun(step: PlanStep): string {
   return `step "${step.key}": this version does not run ${planStepKind(step)} steps`;
 }
 
+/** RS2: `check` but for its `intent`. */
+function withoutIntent<T extends object>(check: T): T {
+  if (!('intent' in check)) return check;
+  const { intent, ...rest } = check;
+  return rest as T;
+}
+
 /** RS2: a check that says `change` is the check that says no `intent`, and is stored as it. */
 function withoutDefaultIntent(check: AcceptanceCheck): AcceptanceCheck {
-  if (!('intent' in check) || check.intent !== 'change') return check;
-  const { intent, ...rest } = check;
-  return rest;
+  return 'intent' in check && check.intent === 'change' ? withoutIntent(check) : check;
 }
 
 /** {@link planShape}, then the plan's size, step kinds, step graph and declarations — no database.
@@ -291,8 +302,7 @@ function withoutDefaultIntent(check: AcceptanceCheck): AcceptanceCheck {
  *
  *  Every plan a revision stores is what this returns, so no stored Worker step says its `kind`,
  *  though it may be submitted with one (GO19, design §12): the version before GO19 could not read
- *  it. The goal planner's report is the one submitted plan whose schema lets a check say its
- *  `intent` (RS2). */
+ *  it. No stored check says `intent: 'change'` either (RS2): it is what one that says none is. */
 export function parsePlan(plan: unknown): RunnablePlan {
   const shaped = planShape(plan);
   const problems: string[] = [];
@@ -482,9 +492,32 @@ export function factSelectorProblems(fact: FactCheck): readonly string[] {
 }
 
 /** The hints a valid plan carries — for the confirmation card (GO6), recorded with the revision's
- *  validation (`PlanHint`, `@nexttime/shared`). */
-export function planHints(plan: GoalPlan): readonly PlanHint[] {
-  return [...decidedByHints(plan), ...reviewInputHints(plan)];
+ *  validation (`PlanHint`, `@nexttime/shared`). `acts`: a step of it can act (`plan-acts.ts`). */
+export function planHints(
+  plan: GoalPlan,
+  { acts }: { readonly acts: boolean },
+): readonly PlanHint[] {
+  return [
+    ...decidedByHints(plan).map((hint) => (acts ? { ...hint, planActs: true } : hint)),
+    ...(acts ? [] : changeWithoutExecutionHints(plan)),
+    ...reviewInputHints(plan),
+  ];
+}
+
+/** RS2 (§5.3): the goal's own checks that expect a change of a plan in which no step can act. */
+function changeWithoutExecutionHints(plan: GoalPlan): readonly PlanHint[] {
+  const checkKeys = (plan.acceptance ?? [])
+    .filter((check) => check.kind === 'observe_predicate' || check.kind === 'fact_predicate')
+    .filter((check) => check.intent !== 'hold')
+    .map((check) => check.key);
+  if (checkKeys.length === 0) return [];
+  return [
+    {
+      code: 'acceptance_change_without_execution',
+      checkKeys,
+      message: `no step of the plan can act on anything outside the platform, but ${checkKeys.map((key) => `acceptance check "${key}"`).join(', ')} must not hold before the work and must hold after it: if one holds already, the goal pauses before its first step — a goal that only looks says intent "hold" on the checks that hold already`,
+    },
+  ];
 }
 
 /** Legacy 1182: the steps whose output or files a reviewed step works from and that review does not
@@ -557,6 +590,27 @@ function decidedByHints(plan: GoalPlan): readonly PlanHint[] {
  *  kinds). */
 export function isPlatformAcceptanceCheck(kind: GoalAcceptanceCheckKind): boolean {
   return kind === 'observe_predicate' || kind === 'observe_absent' || kind === 'fact_predicate';
+}
+
+/** RS2 (§5.3): whether the platform makes checks of the goal's own and each says `hold`: they would
+ *  come out the same had the goal done nothing. */
+export function expectsNoChange(acceptance: readonly AcceptanceCheck[]): boolean {
+  const made = acceptance.filter((check) => isPlatformAcceptanceCheck(check.kind));
+  return made.length > 0 && made.every((check) => 'intent' in check && check.intent === 'hold');
+}
+
+/** RS2 (§5.3, I-BL3): why a plan whose `acting` steps can act is refused when each check the platform
+ *  makes says `hold`, at the first of them. */
+function holdOnlyProblems(
+  acceptance: readonly AcceptanceCheck[],
+  acting: readonly string[],
+): readonly string[] {
+  if (acting.length === 0 || !expectsNoChange(acceptance)) return [];
+  const index = acceptance.findIndex((check) => isPlatformAcceptanceCheck(check.kind));
+  const steps = acting.map((key) => `step "${key}"`).join(', ');
+  return [
+    `acceptance[${index}] "${acceptance[index]?.key}": every check the platform makes says intent "hold", so none can tell whether the work was done, and ${steps} can act on something outside the platform — add a check that does not hold yet and that the work makes hold (one without intent), or, if ${acting.length === 1 ? 'that step only looks' : 'those steps only look'}, give ${acting.length === 1 ? 'it' : 'them'} spec.capabilities that execute nothing`,
+  ];
 }
 
 /** The key and prompt of the implicit `requester_confirm` of a plan without acceptance checks. */
@@ -1106,35 +1160,26 @@ function byKey<T extends { readonly key: string }>(
   );
 }
 
-/** Acceptance checks sent, each a call matched by key with the stored one. */
+/** Acceptance checks sent, each a call matched by key with the stored one. What a check says of the
+ *  time before the work (RS2, `intent`) is no part of the call: it is as sent, whatever the rest. */
 function reviewChecks<T extends { readonly key: string }>(
   sent: readonly T[],
   stored: Stored<T>,
 ): Reviewed<T[]> {
   const reviewed = sent.map((check) => {
     const match = stored.get(check.key);
-    return reviewCall(check, match?.shown, match?.original);
+    const call = reviewCall(
+      withoutIntent(check),
+      match && withoutIntent(match.shown),
+      match && withoutIntent(match.original),
+    );
+    const intent = 'intent' in check ? { intent: check.intent } : {};
+    return { value: { ...call.value, ...intent }, written: { ...call.written, ...intent } };
   });
   return {
     value: reviewed.map((check) => check.value),
     written: reviewed.map((check) => check.written),
   };
-}
-
-/** RS2 (docs/pre-work-baseline-design-2026-12-23.md §5.1): the reviewed checks of a revision that say
- *  `hold` where the check they are of, in `stored`, does not — another key, kind or call counts as
- *  another check. This version does not act on it, so a revision may keep what a later version
- *  stored and not say it anew. Only the goal planner's report can: `propose_goal` and `revise_goal`
- *  take no `intent`. */
-function newHoldProblems(reviewed: readonly AcceptanceCheck[], stored: GoalPlan): string[] {
-  const before = new Map((stored.acceptance ?? []).map((check) => [check.key, check]));
-  return reviewed.flatMap((check, index) =>
-    'intent' in check && check.intent === 'hold' && !isDeepStrictEqual(check, before.get(check.key))
-      ? [
-          `acceptance[${index}] "${check.key}": this version does not take intent "hold" — leave intent out`,
-        ]
-      : [],
-  );
 }
 
 /** A step sent against the stored step of its key: each of its calls on its own. A step that is not
@@ -1228,8 +1273,8 @@ function reviewStep(
  *   Worker; a `[redacted]` left in a changed call is refused at its place. A step's `outputSchema`
  *   and its `bindings` are each one call too (GO5d-1), and so is its WorkerSpec (GO8a).
  *
- * Fields outside the calls (`dependsOn`, `nested`, `maxAttempts`) are as sent and decide nothing
- * here. Then {@link refusePlanCredentials} checks only what this writer wrote, at its place in the
+ * Fields outside the calls (`dependsOn`, `nested`, `maxAttempts`, RS2 a check's `intent`) are as
+ * sent and decide nothing here. Then {@link refusePlanCredentials} checks only what this writer wrote, at its place in the
  * submitted plan. Nothing stored is revealed, and nothing moves between keys. Returns the plan to
  * validate, compare with the revisions before it (`samePlanEntry`) and store. The requester
  * revises, and — S11 GO9a — the goal planner proposes for them (`planner.ts`): it reads the plan as
@@ -1239,8 +1284,6 @@ function reviewStep(
  * stored value given back in a new context would carry it there.
  *
  * A3: the plan's `deliverable` is one call too.
- *
- * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}).
  */
 export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPlan {
   const read = planAsRead(stored);
@@ -1250,8 +1293,6 @@ export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPl
     submitted.acceptance === undefined
       ? undefined
       : reviewChecks(submitted.acceptance, byKey(stored.acceptance, read.acceptance));
-  const problems = newHoldProblems(acceptance?.value ?? [], stored);
-  if (problems.length > 0) throw new GoalPlanValidationError(problems);
   const deliverable =
     submitted.deliverable === undefined
       ? undefined
@@ -1301,6 +1342,12 @@ export interface PlanReferenceSources {
   readonly modelCatalog?: () => Promise<ReadonlySet<string>>;
 }
 
+export interface PlanValidationOptions extends PlanReferenceSources {
+  /** The steps of the run only observe, whatever they declare (`GoalRunRow.readOnly`, I-T3). Left
+   *  out: they may act. */
+  readonly readOnly?: boolean;
+}
+
 /** {@link parsePlan}, then every approval step's gate must be there, and every other step's worker a
  *  published `kind='worker'` version in the
  *  workspace — what `invoke_worker` would accept today. `requester` (legacy 492): the goal's
@@ -1309,14 +1356,19 @@ export interface PlanReferenceSources {
  *
  *  S11 GO8a: a step's WorkerSpec names only what is there ({@link workerSpecProblems}) — what the
  *  requester may hold of it, and whether its Skills are published, is its admission's
- *  (`application/task/step-attempt.ts`): hints on the confirmation card, a pause when it starts. */
+ *  (`application/task/step-attempt.ts`): hints on the confirmation card, a pause when it starts.
+ *
+ *  RS2 (I-BL3): a plan that can act has a check that expects a change among those the platform makes
+ *  ({@link holdOnlyProblems}). One with no such check at all is taken: whoever confirms it decides,
+ *  and its hints say so. */
 export async function validatePlan(
   client: PoolClient,
   workspaceId: string,
   plan: unknown,
   requester: string,
-  sources: PlanReferenceSources = {},
+  options: PlanValidationOptions = {},
 ): Promise<RunnablePlan> {
+  const { readOnly = false, ...sources } = options;
   const parsed = parsePlan(plan);
   const problems: string[] = [];
   let viewer: DraftViewer | null | undefined;
@@ -1395,6 +1447,12 @@ export async function validatePlan(
         : await acceptanceReferenceProblems(client, workspaceId, requester, check);
     for (const problem of found) problems.push(`${where}: ${problem}`);
   }
+  problems.push(
+    ...holdOnlyProblems(
+      parsed.acceptance ?? [],
+      await actingStepKeys(client, workspaceId, parsed, { readOnly }),
+    ),
+  );
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
   return parsed;
 }

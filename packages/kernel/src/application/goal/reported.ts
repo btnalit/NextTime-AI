@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { actingStepKeys } from './plan-acts.js';
 import { type GoalPlan, type PlanHint, declaresNoAcceptance, planHints } from './plan.js';
 import type { GoalRunRow } from './types.js';
 
@@ -34,7 +35,8 @@ export async function runPlanHints(
   goal: Pick<GoalRunRow, 'id' | 'fromTrigger' | 'readOnly'>,
   plan: GoalPlan,
 ): Promise<readonly PlanHint[]> {
-  const hints = planHints(plan);
+  const acting = await actingStepKeys(client, workspaceId, plan, { readOnly: goal.readOnly });
+  const hints = planHints(plan, { acts: acting.length > 0 });
   if (!hints.some((hint) => hint.code === 'requester_confirm_only')) return hints;
   if (!(await endsReported(client, workspaceId, goal, plan))) return hints;
   return hints.filter((hint) => hint.code !== 'requester_confirm_only');

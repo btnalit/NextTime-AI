@@ -133,7 +133,8 @@ trigger_switch_off() {
 # trigger_procedure <nonce>: alice proposes and publishes the Procedure the Trigger starts. Sets
 # TRIGGER_PROCEDURE_ID.
 trigger_procedure() {
-  check=$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')
+  # The run is read-only, so its plan cannot act and a check that holds already is enough (RS2).
+  check=$(goal_stock_check_json)
   procedure="{\"name\":\"accept-s2-trigger-$1\",\"description\":\"accept_s2 scheduled task $1: one ops-runner step looks and reports; the platform reads the test stock API.\",\"steps\":[{\"kind\":\"worker\",\"definitionId\":\"$OPS_RUNNER_ID\",\"version\":$OPS_RUNNER_VERSION,\"key\":\"report\",\"input\":\"ACCEPT_S2_SCENARIO=scheduled_look GOAL_NONCE=trigger-$1 STEP=report\"},{\"kind\":\"verify\",\"description\":\"the test stock API shows NXT\",\"check\":$check}]}"
   out=$(cap "$ALICE_KEY" propose_procedure "{\"procedure\":$procedure}" "[d.result.id, d.result.version, d.result.status, d.result.draftDigest].join(',')")
   status=$(parse_kv "$out" HTTP_STATUS)

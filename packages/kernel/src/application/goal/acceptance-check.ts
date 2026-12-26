@@ -16,6 +16,7 @@ import {
   supersedePendingStepAcceptanceChecks,
 } from './acceptance-checks.js';
 import { markGoalRunDue } from './advancer.js';
+import { NO_MATCHING_BASELINE, checkBaselineAllows } from './check-baselines.js';
 import { judgeFact, prepareFactCheck, readFactEvidence } from './fact-check.js';
 import {
   type PlatformObservationAnswer,
@@ -63,6 +64,10 @@ import { lockGoalRun } from './service.js';
  *     (`never_seen_present`) without a call: its absence now could not show this goal removed it.
  *     The advance takes the baselines before any step starts, so this is the backstop the database
  *     holds the check to anyway.
+ *   - **no matching baseline** (RS2, I-BL1, I-BL2) — one of the goal's own `observe_predicate` and
+ *     `fact_predicate` checks, in a run that takes baselines (`check-baselines.ts`), whose baseline
+ *     is not as the check expects is `unavailable` (`no_matching_baseline`) without a call. The same
+ *     kind of backstop: the advance starts no step until every baseline is.
  *
  * **When.** Only while the run is `verifying` and the row is in its latest round: a move out of
  * `verifying` supersedes the round's pending rows in that transaction (`moves.ts`), so a paused,
@@ -318,6 +323,18 @@ export async function runAcceptanceCheck(
     });
   }
 
+  // RS2 (I-BL1, I-BL2): a goal's own check whose baseline is not as it expects proves nothing.
+  if (
+    due.stepRunId === null &&
+    !(claimed.observationCheck && expectsAbsence(claimed.observationCheck))
+  ) {
+    const allowed = await withWorkspace(deps.pool, context, (client) =>
+      checkBaselineAllows(client, due.workspaceId, due.goalRunId, claimed.checkKey),
+    );
+    if (!allowed) {
+      return settle(deps, due, claimed, { kind: 'unavailable', code: NO_MATCHING_BASELINE });
+    }
+  }
   if (!claimed.observationCheck) return settle(deps, due, claimed, { kind: 'fact' });
   const check = claimed.observationCheck;
   // S11 「门确认不存在」 B-c (I-AB1): an absence the run never saw the thing before proves nothing
@@ -684,6 +701,6 @@ async function judgeFactCheck(
 }
 
 /** The `last_error` of an attempt that observed without the predicate holding. */
-function unmetCode(outcome: PredicateOutcome): string {
+export function unmetCode(outcome: PredicateOutcome): string {
   return outcome === 'undetermined' ? 'predicate_undetermined' : 'predicate_unsatisfied';
 }

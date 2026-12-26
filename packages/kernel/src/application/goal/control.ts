@@ -4,6 +4,7 @@ import { listStepActionOutcomes, withdrawStepActions } from '../../governance/ap
 import { listStepLiveTasks } from '../task/index.js';
 import { ensureAbsenceBaselines, requiredAbsenceChecks } from './absence-baselines.js';
 import { GOAL_CANCELLED_WITHDRAW_REASON } from './cancelling.js';
+import { declaredBaselineChecks, ensureCheckBaselines } from './check-baselines.js';
 import { actionDisposition, stepActionEffect } from './disposition.js';
 import { type GoalMoveActor, moveGoalRun, moveStepRun } from './moves.js';
 import { samePlanEntry } from './plan.js';
@@ -269,15 +270,16 @@ export async function resumeGoalRun(
   });
   // S11 GO9a: the run leaves the pause its planning was for (I-PL4).
   await closePlanning(client, workspaceId, goal.id, input.actor.principalId, 'run_left');
-  await retakeAbsenceBaselines(client, goal, input.actor.principalId);
+  await retakeBaselines(client, goal, input.actor.principalId);
   return { status, changed: true, retriedStepRunIds: retried };
 }
 
 /** S11 「门确认不存在」 B-c (F-b): a resume looks again at what the run's absence checks want gone,
- *  where the last look did not see it (`never_seen_present`, `unavailable`) — and takes every
- *  baseline the run's stop superseded. A plan that cannot be read is left to the advance, which
- *  pauses the run for it. */
-async function retakeAbsenceBaselines(
+ *  where the last look did not see it (`never_seen_present`, `unavailable`) — RS2: and at the
+ *  goal's other checks whose baseline is not as they expect — and takes every baseline the run's
+ *  stop superseded. A plan that cannot be read is left to the advance, which pauses the run for
+ *  it. */
+async function retakeBaselines(
   client: PoolClient,
   goal: GoalRunRow,
   actorPrincipalId: string,
@@ -288,13 +290,23 @@ async function retakeAbsenceBaselines(
     plan?.plan,
     await lockStepRuns(client, goal.workspaceId, goal.id),
   );
-  if (!checks || checks.length === 0) return;
-  await ensureAbsenceBaselines(client, goal.workspaceId, {
-    goalRunId: goal.id,
-    checks,
-    retake: true,
-    actorPrincipalId,
-  });
+  if (checks && checks.length > 0) {
+    await ensureAbsenceBaselines(client, goal.workspaceId, {
+      goalRunId: goal.id,
+      checks,
+      retake: true,
+      actorPrincipalId,
+    });
+  }
+  const own = goal.baselinesRequired ? declaredBaselineChecks(plan?.plan) : null;
+  if (own && own.length > 0) {
+    await ensureCheckBaselines(client, goal.workspaceId, {
+      goalRunId: goal.id,
+      checks: own,
+      retake: true,
+      actorPrincipalId,
+    });
+  }
 }
 
 /** A person's retry runs no new attempt beside a request that may still run (I-G4) or a Task of the

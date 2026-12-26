@@ -941,6 +941,9 @@ async function main() {
             acceptance?.kind === 'observe_predicate' &&
             acceptance.check.gatekeeperId === GATE_ID &&
             acceptance.check.operation === 'stock.get' &&
+            // RS2: what it reads holds before the work, so it says so, and the step cannot act.
+            acceptance.intent === 'hold' &&
+            step.spec?.capabilities?.length === 0 &&
             turn3.args.idempotencyKey === 'accept-s2-goal-n42',
           JSON.stringify(json.choices[0]),
         );
@@ -1429,8 +1432,10 @@ async function main() {
               (st) =>
                 st.worker.definitionId === WORKER_ID &&
                 st.worker.version === 2 &&
+                st.spec?.capabilities?.length === 0 &&
                 st.input === `ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=d42 STEP=${st.key}`,
             ) &&
+            turn3.args.plan.acceptance?.[0]?.intent === 'hold' &&
             turn3.args.plan.acceptance?.[0]?.check?.gatekeeperId === GATE_ID &&
             turn3.args.idempotencyKey === 'accept-s2-goal-dag-d42',
           JSON.stringify(json.choices[0]),

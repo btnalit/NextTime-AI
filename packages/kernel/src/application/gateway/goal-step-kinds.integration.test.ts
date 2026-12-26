@@ -28,7 +28,7 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * and retries nothing; and nobody can propose, revise into or confirm one. An `approval` step runs
  * (GO19a, `goal-step-approvals.integration.test.ts`); here it is read, and still refused from a
  * person.
- * A stored check's `intent` (RS2) reads and runs as if it said none.
+ * A stored check's `intent` (RS2) reads as it is stored, and only the goal's own checks take one.
  *
  * Every run this file moves is left with no `next_tick_at`, so no advancer of another file claims
  * it.
@@ -464,7 +464,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await stepRow(goalRunId, 'go')).toMatchObject({ status: 'pending' });
     });
 
-    it('RS2: a goal whose checks say an intent reads as stored, runs and may be cancelled; a revision a person sends says none', async () => {
+    it('RS2: a goal whose checks say an intent reads as stored; a step’s check that says one is refused, naming it', async () => {
       const goalRunId = await startStored([fetchStep()]);
       const served = ACT.acceptance[0];
       await raw(
@@ -483,14 +483,18 @@ describe.runIf(DATABASE_URL !== undefined)(
       ).toEqual(plan);
 
       const sent = { goalRunId, basedOnRevision: 1, reason: 'again' };
-      const refused = await refusal(call('revise_goal', { ...sent, plan }));
+      const [first] = plan.steps;
+      const misplaced = {
+        ...plan,
+        steps: [{ ...first, acceptance: [{ ...served, intent: 'hold' }] }],
+      };
+      const refused = await refusal(call('revise_goal', { ...sent, plan: misplaced }));
       expect(refused).toMatchObject({
         status: 400,
         code: 'invalid_params',
         message:
-          'invalid params for capability "revise_goal": plan.acceptance.0: this version does not take an intent — leave intent out',
+          'invalid params for capability "revise_goal": plan.steps.0.acceptance.0: only the goal’s own observe_predicate and fact_predicate checks take an intent — leave intent out',
       });
-      expect(await advance(goalRunId)).toMatchObject({ status: 'running' });
       await call('cancel_goal', { goalRunId });
       expect((await call<GoalDetailWire>('get_goal', { goalRunId })).planRevision.plan).toEqual(
         plan,

@@ -84,6 +84,7 @@ import {
   registerGoalWakeConsumer,
   runAbsenceBaselineTick,
   runAcceptanceCheckTick,
+  runCheckBaselineTick,
   runGoalAdvancerTick,
   runGoalFilesKeepTick,
   runReconcileCheckTick,
@@ -1414,11 +1415,17 @@ export function createBackgroundServices(
           goalAcceptanceCheckTimer = setInterval(() => {
             if (goalAcceptanceCheckRunning) return;
             goalAcceptanceCheckRunning = true;
-            // S11 「门确认不存在」 B-c: the absence checks' baselines first, under the same options —
-            // a run waits on them before any step starts.
+            // S11 「门确认不存在」 B-c, RS2: the baselines first, under the same options — a run waits
+            // on them before any step starts.
             runAbsenceBaselineTick(acceptanceCheckDeps, {
               onError: (err) => onGoalAdvancerError(err),
             })
+              .catch(onGoalAdvancerError)
+              .then(() =>
+                runCheckBaselineTick(acceptanceCheckDeps, {
+                  onError: (err) => onGoalAdvancerError(err),
+                }),
+              )
               .catch(onGoalAdvancerError)
               .then(() =>
                 runAcceptanceCheckTick(acceptanceCheckDeps, {

@@ -356,6 +356,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
           ],
           steps: [],
           absenceBaselines: [],
+          baselinesRequired: true,
+          checkBaselines: [],
           overriddenChecks: [],
         },
       });
@@ -1767,6 +1769,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
             settledAt: '2026-10-29T00:03:00.000Z',
           }),
         ],
+        baselinesRequired: true,
+        checkBaselines: [],
       },
     });
     renderPage(scriptedHttp({ ...baseHandlers(detail), list_operations: () => ({ items: [] }) }));
@@ -1857,6 +1861,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
             settledAt: '2026-10-29T00:01:00.000Z',
           },
         ],
+        baselinesRequired: true,
+        checkBaselines: [],
       },
     });
     renderPage(scriptedHttp({ ...baseHandlers(detail), list_operations: () => ({ items: [] }) }));
@@ -1940,6 +1946,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
             settledAt: null,
           }),
         ],
+        baselinesRequired: true,
+        checkBaselines: [],
       },
     });
     renderPage(scriptedHttp({ ...baseHandlers(detail), list_operations: () => ({ items: [] }) }));

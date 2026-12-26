@@ -157,7 +157,7 @@ describe('a plan checked by reviews (S11 GO18, independent review N4)', () => {
   it('reviews alone: the round is the reviews, and the plan says the goal is achieved on a model’s scores', () => {
     const reviewsOnly = { ...PLAN, acceptance: [REVIEW] };
     expect(roundAcceptance(reviewsOnly, STATEMENT)).toEqual([REVIEW]);
-    expect(planHints(reviewsOnly)).toEqual([
+    expect(planHints(reviewsOnly, { acts: false })).toEqual([
       { code: 'review_only', message: expect.stringContaining('on a model’s scores alone') },
     ]);
   });
@@ -165,17 +165,17 @@ describe('a plan checked by reviews (S11 GO18, independent review N4)', () => {
   it('with a confirmation, it is achieved when the reviews pass and the requester confirms; with a check the platform makes, no hint', () => {
     const confirmed = { ...PLAN, acceptance: [REVIEW, asked] };
     expect(roundAcceptance(confirmed, STATEMENT)).toEqual([REVIEW, asked]);
-    expect(planHints(confirmed)).toEqual([
+    expect(planHints(confirmed, { acts: false })).toEqual([
       {
         code: 'review_and_confirm',
         message: expect.stringContaining('its reviews pass and the requester then confirms it'),
       },
     ]);
-    expect(planHints({ ...PLAN, acceptance: [asked] }).map((hint) => hint.code)).toEqual([
-      'requester_confirm_only',
-    ]);
+    expect(
+      planHints({ ...PLAN, acceptance: [asked] }, { acts: false }).map((hint) => hint.code),
+    ).toEqual(['requester_confirm_only']);
     expect(roundAcceptance(PLAN, STATEMENT)).toEqual([OBSERVE, REVIEW]);
-    expect(planHints(PLAN)).toEqual([]);
+    expect(planHints(PLAN, { acts: true })).toEqual([]);
   });
 });
 

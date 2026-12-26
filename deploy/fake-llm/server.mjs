@@ -658,6 +658,9 @@ function entryGoalChatScenario(messages) {
                       definitionId: workerMatch.definitionId,
                       version: workerMatch.version,
                     },
+                    // RS2: it only reports; able to act, the plan would need a check that does
+                    // not hold yet (I-BL3).
+                    spec: { capabilities: [] },
                     input: `ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=${nonce}`,
                   },
                 ],
@@ -671,6 +674,8 @@ function entryGoalChatScenario(messages) {
                       params: {},
                       expect: { path: 'symbol', op: 'eq', value: 'NXT' },
                     },
+                    // RS2: it holds before the work, and is to hold after it.
+                    intent: 'hold',
                   },
                 ],
               },
@@ -845,6 +850,9 @@ function entryGoalDagChatScenario(messages) {
   const step = (key, dependsOn) => ({
     key,
     worker: { definitionId: workerMatch.definitionId, version: workerMatch.version },
+    // RS2: the step only reports. Without this it could act (the definition declares
+    // `request_action`), and such a plan needs a check that does not hold yet (I-BL3).
+    spec: { capabilities: [] },
     input: `ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=${nonce} STEP=${key}`,
     ...(dependsOn ? { dependsOn } : {}),
   });
@@ -874,6 +882,8 @@ function entryGoalDagChatScenario(messages) {
                       params: {},
                       expect: { path: 'symbol', op: 'eq', value: 'NXT' },
                     },
+                    // RS2: it holds before the work, and is to hold after it.
+                    intent: 'hold',
                   },
                 ],
               },
