@@ -242,13 +242,61 @@ describe('ActionRequestCard', () => {
       'executed',
     );
     expect(screen.getByTestId('action-outcome').textContent).toContain('已执行');
-    // The deep link stays available on a decided card.
+    // The deep link stays available on a decided card, once it is opened (batch 11a).
+    fireEvent.click(screen.getByRole('button', { name: /^查看/ }));
     expect(screen.getByTestId('approval-open-page')).toBeTruthy();
   });
 
   it('reads 已拒绝', () => {
     renderCard({ card: baseCard({ status: 'rejected' }) });
     expect(screen.getByTestId('action-outcome').textContent).toContain('已拒绝');
+  });
+
+  it('batch 11a: decided, it is one line that says who, what, when and why; 查看 opens the card as it was', () => {
+    renderCard({
+      card: baseCard({ status: 'rejected', params: { container: 'web-1' } }),
+      decision: {
+        decidedBy: 'p-2',
+        name: '许一然',
+        decidedAt: '2026-09-03T00:05:00.000Z',
+        reason: '先在演练环境试',
+      },
+    });
+    expect(screen.getByTestId('action-card-decided').textContent).toContain(
+      '许一然 拒绝了「docker container restart web-1」：先在演练环境试',
+    );
+    expect(screen.queryByTestId('action-request-card')).toBeNull();
+    const toggle = screen.getByTestId('action-card-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const card = screen.getByTestId('action-request-card');
+    expect(card.textContent).toContain('Restart the web-1 container.');
+    expect(within(card).getByTestId('action-card-decision').textContent).toContain(
+      '先在演练环境试',
+    );
+    expect(document.querySelectorAll('.action-card-status')).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId('action-request-card')).toBeNull();
+  });
+
+  it('batch 11a: an approved action that then failed still reads as approved; an expired one names nobody', () => {
+    const decision = { decidedBy: 'p-2', name: '陈默', decidedAt: null, reason: null };
+    const { unmount } = renderCard({ card: baseCard({ status: 'failed' }), decision });
+    expect(screen.getByTestId('action-card-decided').textContent).toContain('陈默 批准了「');
+    unmount();
+    renderCard({ card: baseCard({ status: 'expired' }) });
+    const line = screen.getByTestId('action-card-decided').textContent;
+    expect(line).toContain('「docker container restart web-1」');
+    expect(line).not.toMatch(/批准了|拒绝了/);
+  });
+
+  it('batch 11a: a decision whose error is still to be read keeps the card open', () => {
+    renderCard({
+      card: baseCard({ status: 'approved' }),
+      error: new HttpError('capability_error', 'no rule', 'version_changed'),
+    });
+    expect(screen.getByTestId('action-request-card')).toBeTruthy();
   });
 
   it('applies the blocking style and notice when awaitDecision is true and still pending', () => {

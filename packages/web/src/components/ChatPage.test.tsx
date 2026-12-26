@@ -200,6 +200,8 @@ describe('ChatPage inline approval card (C8)', () => {
     });
 
     const card = await screen.findByTestId('action-request-card');
+    // Batch 11a: the card inside folds away once decided; the wrapper stays.
+    const wrapper = card.closest('.action-card') as HTMLElement;
     fireEvent.click(await within(card).findByRole('button', { name: /总是允许/ }));
     // R-20 / D-15: the rule outlives this request and covers every requester — confirmed first.
     const confirm = await screen.findByTestId('action-card-always-allow-confirm');
@@ -223,8 +225,7 @@ describe('ChatPage inline approval card (C8)', () => {
     // here), no more always-glued zh/en text.
     await screen.findByText(/对所有发起人自动批准/);
     // The card left `pending_approval` in place (the `approve` result's status) — the outcome
-    // line sits beside the shared card inside the `.action-card` wrapper.
-    const wrapper = card.closest('.action-card') as HTMLElement;
+    // is in the line the `.action-card` wrapper folded to.
     await waitFor(() =>
       expect(within(wrapper).getByTestId('action-outcome').getAttribute('data-status')).toBe(
         'approved',
@@ -251,6 +252,48 @@ describe('ChatPage inline approval card (C8)', () => {
     });
     const card = await screen.findByTestId('action-request-card');
     await waitFor(() => expect(within(card).getByTestId('approval-policy')).toBeTruthy());
+  });
+
+  it('batch 11a: once decided, the card is one line with who decided it and why, read from its row', async () => {
+    const fake = fakeClient();
+    let status = 'pending_approval';
+    const http = scriptedHttp({
+      reject: () => {
+        status = 'rejected';
+        return { status };
+      },
+      get_action: () => ({
+        id: 'ar-1',
+        status,
+        onBehalfOf: 'someone-else',
+        requesterCanApprove: null,
+        publishedDefinition: { version: 1, requestIsCurrent: true },
+        ...(status === 'rejected'
+          ? {
+              decidedBy: 'p-9',
+              decidedAt: '2026-09-03T00:05:00.000Z',
+              decisionReason: '先在演练环境试',
+            }
+          : {}),
+      }),
+      resolve_refs: () => ({
+        items: [{ id: 'p-9', kind: 'principal', name: '许一然', typeName: 'human' }],
+      }),
+    });
+    renderChat(fake.client, http);
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(pendingCardMessage(1, 'ar-1'));
+      fake.caughtUp();
+    });
+    const card = await screen.findByTestId('action-request-card');
+    fireEvent.click(within(card).getByRole('button', { name: /拒绝/ }));
+    const line = await screen.findByTestId('action-card-decided');
+    await waitFor(() => expect(line.textContent).toContain('许一然 拒绝了「'));
+    expect(line.textContent).toContain('先在演练环境试');
+    expect(screen.queryByTestId('action-request-card')).toBeNull();
+    // The button that was pressed went with the card: the keyboard stays with the line.
+    expect(document.activeElement).toBe(within(line).getByTestId('action-card-toggle'));
   });
 
   it('legacy 513: the card says the requester has not connected their own account on the gate, read from its row (UX acceptance of #821)', async () => {

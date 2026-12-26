@@ -655,7 +655,10 @@ describe('ApprovalDetail (S6-A B2 / B3 / C25)', () => {
     expect(screen.getByTestId('credential-review-paths').textContent).toBe('tokenapiKey');
     const approve = screen.getByTestId('approval-approve') as HTMLButtonElement;
     expect(approve.disabled).toBe(true);
-    expect(approve.getAttribute('title')).toBe('先勾选「已核对凭据」');
+    // Batch 11a: said on the page, not only on hover.
+    expect(screen.getByTestId('approval-still-needed').textContent).toBe(
+      '还差：核对疑似凭据并勾选',
+    );
     fireEvent.click(screen.getByTestId('credential-review-confirm'));
     fireEvent.click(approve);
     await waitFor(() =>
@@ -679,6 +682,97 @@ describe('ApprovalDetail (S6-A B2 / B3 / C25)', () => {
     );
     expect(screen.getByTestId('credential-review').getAttribute('data-count')).toBe('1');
     expect(screen.queryByTestId('approval-decision-error')).toBeNull();
+  });
+});
+
+describe('the new layout (batch 11a)', () => {
+  it('parameters are a table: names and values, masked, with a string told apart from what it looks like', () => {
+    renderDetail({
+      params: {
+        container: 'web-1',
+        timeout: 30,
+        asText: '30',
+        empty: '',
+        apiKey: 'sk-secret',
+        env: { A: [1] },
+      },
+    });
+    const cells = within(screen.getByTestId('approval-params'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((tr) =>
+        within(tr)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent),
+      );
+    expect(cells.slice(0, 5)).toEqual([
+      ['container', 'web-1'],
+      ['timeout', '30'],
+      ['asText', '"30"'],
+      ['empty', '""'],
+      ['apiKey', '[redacted]'],
+    ]);
+    expect(JSON.parse(cells[5]?.[1] ?? '')).toEqual({ A: [1] });
+    expect(screen.getByTestId('approval-detail').textContent).not.toContain('sk-secret');
+  });
+
+  it('says what happens from the request, and what its own published definition says of it', () => {
+    const { unmount } = renderDetail({}, { operation: { version: 2, text: '停掉再启动' } });
+    expect(screen.getByTestId('approval-sentence').textContent).toBe(
+      '在 docker-prod 上执行「docker container restart」，对象是 web-1。',
+    );
+    const said = screen.getByTestId('approval-operation-description').textContent;
+    expect(said).toContain('停掉再启动');
+    expect(said).toContain('v2');
+    unmount();
+    renderDetail();
+    expect(screen.queryByTestId('approval-operation-description')).toBeNull();
+  });
+
+  it('a definition that is not the published one stays in view; the current one is a technical detail', () => {
+    const { unmount } = renderDetail({
+      blastRadius: 'high',
+      publishedDefinition: { version: 3, requestIsCurrent: false },
+    });
+    const technical = () => screen.getByTestId('approval-technical');
+    expect(technical().contains(screen.getByTestId('approval-definition'))).toBe(false);
+    unmount();
+    renderDetail({ blastRadius: 'high' });
+    expect(technical().contains(screen.getByTestId('approval-definition'))).toBe(true);
+  });
+
+  it('high impact without a reason: the footer says so, and pressing 批准 goes to the reason', () => {
+    const { onApprove } = renderDetail({ blastRadius: 'high' });
+    expect(screen.getByTestId('approval-still-needed').textContent).toBe('还差：填写理由');
+    fireEvent.click(screen.getByTestId('approval-approve'));
+    expect(document.activeElement).toBe(screen.getByTestId('approval-reason'));
+    expect(onApprove).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId('approval-reason'), { target: { value: '演练过' } });
+    expect(screen.queryByTestId('approval-still-needed')).toBeNull();
+  });
+
+  it('rejecting offers the common reasons, one press each, and takes one back', async () => {
+    const { onReject } = renderDetail();
+    fireEvent.click(screen.getByTestId('approval-reject'));
+    const choice = () => screen.getByRole('button', { name: '先在演练环境试' });
+    fireEvent.click(choice());
+    expect(choice().getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('approval-confirm-reason').textContent).toBe('先在演练环境试');
+    fireEvent.click(choice());
+    expect(screen.getByTestId('approval-confirm-reason').textContent).toBe('（无）');
+    fireEvent.click(choice());
+    fireEvent.click(screen.getByRole('button', { name: '确认拒绝' }));
+    await waitFor(() =>
+      expect(onReject).toHaveBeenCalledWith({ actionRequestId: 'ar-1', reason: '先在演练环境试' }),
+    );
+  });
+
+  it('a reason the reader typed is not replaced by a common one', () => {
+    renderDetail();
+    fireEvent.change(screen.getByTestId('approval-reason'), { target: { value: '自己写的' } });
+    fireEvent.click(screen.getByTestId('approval-reject'));
+    expect(screen.queryByTestId('approval-quick-reasons')).toBeNull();
+    expect(screen.getByTestId('approval-confirm-reason').textContent).toBe('自己写的');
   });
 });
 

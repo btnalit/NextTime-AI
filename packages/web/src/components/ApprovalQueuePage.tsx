@@ -13,7 +13,15 @@ import { useDecisionsValue } from '../hooks/useDecisions.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
+import {
+  HISTORY_DECISIONS,
+  type HistoryDecision,
+  type PendingSort,
+  decisionHolds,
+  historyDecisionText,
+} from '../lib/approval-lists.js';
 import type { CapabilityCaller, PushSource } from '../lib/clients.js';
+import { waitedText } from '../lib/decisions.js';
 import { isForbiddenError } from '../lib/errors.js';
 import {
   actionKindLabel,
@@ -22,9 +30,8 @@ import {
   formatRelative,
   shortId,
 } from '../lib/format.js';
-import type { ActionRequestRow } from '../lib/governance.js';
+import type { ActionRequestRow, GatekeeperListRow } from '../lib/governance.js';
 import { type Translate, useT } from '../lib/i18n.js';
-import { actorRuntimeLabel } from '../lib/labels.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { capabilityHolders } from '../lib/role-holders.js';
 import type { NavigateOptions } from '../lib/router.js';
@@ -41,6 +48,10 @@ import {
   useGatekeeperDirectory,
   usePrincipalDirectory,
 } from './approvals/useDirectoryNames.js';
+import {
+  type OperationDescription,
+  useOperationDescription,
+} from './approvals/useOperationDescription.js';
 import { AdminProposalsTab } from './catalog/AdminProposalsTab.js';
 import { CheckpointsTab } from './checkpoints/CheckpointsTab.js';
 import { Button } from './kit/button.js';
@@ -123,6 +134,7 @@ export interface ApprovalQueuePageProps {
 
 type Filter = 'pending' | 'history';
 type HistoryStatusFilter = 'all' | ActionRequestStatus;
+type HistoryDecisionFilter = 'all' | HistoryDecision;
 /** Legacy 331: the history narrowed to one kind of failure (`list_action_requests{failureKind}`). */
 type HistoryFailureFilter = 'all' | ActionRequestFailureKind;
 
@@ -139,20 +151,6 @@ function failureKindOptionText(kind: ActionRequestFailureKind, t: Translate): st
 }
 
 const HISTORY_PAGE_SIZE = 50;
-
-/** "等待 N 分钟" / "等待 N 小时" / "等待 N 天" — a pending row's own elapsed-wait framing (distinct
- *  from `formatRelative`'s "N 分钟前", which reads as "in the past" rather than "still waiting"). */
-function waitingLabel(iso: string | undefined, t: Translate): string {
-  if (!iso) return t('刚刚提出', 'Just requested');
-  const ms = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(ms) || ms < 60_000) return t('刚刚提出', 'Just requested');
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 60) return t(`等待 ${minutes} 分钟`, `Waiting ${minutes}m`);
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return t(`等待 ${hours} 小时`, `Waiting ${hours}h`);
-  const days = Math.floor(hours / 24);
-  return t(`等待 ${days} 天`, `Waiting ${days}d`);
-}
 
 /**
  * components/ApprovalQueuePage: 审批中心 Approvals — the caller's own I14-scoped queue
@@ -193,6 +191,7 @@ export function ApprovalQueuePage({
     [principals.same, gatekeepers.same],
   );
   const [filter, setFilter] = useState<Filter>('pending');
+  const [sort, setSort] = useState<PendingSort>('waited');
   const history = useApprovalHistory(http, filter === 'history');
   // A request is on one of the two lists: the open one goes with the list it was picked from.
   const showList = (next: Filter) => {
@@ -200,8 +199,9 @@ export function ApprovalQueuePage({
     setFilter(next);
     if (selectedId !== undefined) onSelect(null, { replace: true });
   };
-  const queue = useApprovalQueue({ http, pushes, selectedId, permissions, toast, t });
+  const queue = useApprovalQueue({ http, pushes, selectedId, sort, permissions, toast, t });
   const { pending, rows, pendingCount, forbidden, selectedRow, detailError } = queue;
+  const operation = useOperationDescription(http, selectedRow);
 
   // D3: the tabs this reader's role reads, each with what waits in it.
   const showsCheckpoints = can('list_step_approvals') === true;
@@ -272,6 +272,8 @@ export function ApprovalQueuePage({
       detailError={detailError}
       principalNames={principalNames}
       gatekeeperNames={gatekeeperNames}
+      sameNames={sameNames}
+      operation={operation}
       canAlwaysAllow={can('set_auto_approved_action_kind') !== false}
       callerPrincipalId={principalId}
       callerIsOwner={role.kind === 'known' && role.role === 'owner'}
@@ -350,7 +352,7 @@ export function ApprovalQueuePage({
         <ConnectionRequestsTab http={http} />
       ) : (
         <>
-          <div className="page-toolbar">
+          <div className="approvals-toolbar">
             <Tabs<Filter>
               ariaLabel="Filter approvals"
               value={filter}
@@ -360,16 +362,37 @@ export function ApprovalQueuePage({
                 { value: 'history', label: t('历史', 'History') },
               ]}
             />
+            {filter === 'pending' && rows.length > 0 ? (
+              <>
+                <FilterSelect
+                  label={t('排序', 'Sort')}
+                  value={sort}
+                  onChange={(value) => setSort(value as PendingSort)}
+                  data-testid="approvals-sort"
+                >
+                  <option value="waited">{t('等得最久', 'Waiting longest')}</option>
+                  <option value="impact">{t('影响最大', 'Widest impact')}</option>
+                </FilterSelect>
+                <p className="approvals-expiry" data-testid="approvals-expiry">
+                  {t(
+                    '没处理的请求到了策略规定的时间会自动过期，不会被执行。',
+                    'A request nobody handles expires after the time the policy sets, and never runs.',
+                  )}
+                </p>
+              </>
+            ) : null}
+            {/* A role that may not read the history gets no filters for a list it cannot see
+                (#559 acceptance P3). */}
+            {filter === 'history' && !history.forbidden ? (
+              <ApprovalHistoryFilters
+                history={history}
+                systems={gatekeepers.rows ?? []}
+                sameNames={sameNames}
+              />
+            ) : null}
           </div>
 
           <MasterDetail
-            // A role that may not read the history gets no filters for a list it cannot see
-            // (#559 acceptance P3).
-            filters={
-              filter === 'history' && !history.forbidden ? (
-                <ApprovalHistoryFilters history={history} />
-              ) : undefined
-            }
             autoSelect={{
               firstId: filter === 'pending' ? rows[0]?.id : history.rows[0]?.id,
               selectedId,
@@ -405,16 +428,6 @@ export function ApprovalQueuePage({
                 />
               )
             }
-            footer={
-              filter === 'pending' && rows.length > 0 ? (
-                <div className="md-pane-footer">
-                  {t(
-                    '未处理的请求会在策略规定时间后自动过期，不会被执行。',
-                    'Unhandled requests automatically expire after a policy-defined window and are never executed.',
-                  )}
-                </div>
-              ) : undefined
-            }
             detail={
               (
                 filter === 'pending'
@@ -444,6 +457,8 @@ interface ApprovalDetailContentProps {
   readonly detailError: unknown | null;
   readonly principalNames: ReadonlyMap<string, string>;
   readonly gatekeeperNames: ReadonlyMap<string, string>;
+  readonly sameNames: ReadonlySet<string>;
+  readonly operation: OperationDescription | null;
   readonly callerPrincipalId: string | null;
   readonly callerIsOwner: boolean;
   readonly canAlwaysAllow: boolean;
@@ -465,6 +480,8 @@ function ApprovalDetailContent({
   detailError,
   principalNames,
   gatekeeperNames,
+  sameNames,
+  operation,
   canAlwaysAllow,
   callerPrincipalId,
   callerIsOwner,
@@ -481,6 +498,8 @@ function ApprovalDetailContent({
         row={selectedRow}
         principalNames={principalNames}
         gatekeeperNames={gatekeeperNames}
+        sameNames={sameNames}
+        operation={operation}
         canAlwaysAllow={canAlwaysAllow}
         callerPrincipalId={callerPrincipalId}
         callerIsOwner={callerIsOwner}
@@ -582,89 +601,111 @@ function PendingList({
       {pending.state.refreshError ? (
         <ErrorBanner error={pending.state.refreshError} onRetry={() => void pending.reload()} />
       ) : null}
-      <List ariaLabel="Approval requests" testId="approvals-list">
-        {rows.map((row) => {
-          const gateName = nameOf(gatekeeperNames, row.gatekeeperId) ?? shortId(row.gatekeeperId);
-          const scopeLabel = resourceScopeLabel(row, gatekeeperNames);
-          const principalName = row.onBehalfOf
-            ? (nameOf(principalNames, row.onBehalfOf) ?? shortId(row.onBehalfOf))
-            : null;
-          return (
-            <ListRow
-              key={row.id}
-              testId="approval-row"
-              selected={row.id === selectedId}
-              onSelect={() => onSelect(row.id)}
-              accent={
-                row.blastRadius === 'high'
-                  ? 'danger'
-                  : row.blastRadius === 'medium'
-                    ? 'warn'
-                    : undefined
-              }
-            >
-              <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                <StatusChip
-                  machine="blastRadius"
-                  status={row.blastRadius}
-                  size="s"
-                  testId="approval-row-impact"
-                />
-                <time className="text-3" title={formatDateTime(row.requestedAt)}>
-                  {waitingLabel(row.requestedAt, t)}
-                </time>
-              </span>
-              {/* `data-gatekeeper-id`: how a test finds a gate-scoped row now that its scope is no
-                  longer printed as text (L8a-10) — an attribute, never visible copy. */}
-              <span className="wrap-anywhere" data-gatekeeper-id={row.gatekeeperId}>
-                <span>{gateName}</span>
-                <SameNameId id={row.gatekeeperId} same={sameNames} />
-                <span className="meta-sep" />
-                <span title={actionKindRaw(row.actionKindTag)}>
-                  {actionKindLabel(row.actionKindTag)}
+      <List ariaLabel="Approval requests" testId="approvals-list" className={LIST_CLASS}>
+        {rows.map((row) => (
+          <ListRow
+            key={row.id}
+            testId="approval-row"
+            selected={row.id === selectedId}
+            onSelect={() => onSelect(row.id)}
+            className={rowClass(row.id === selectedId)}
+          >
+            <span className="approval-row-line">
+              <RowName row={row} gatekeeperNames={gatekeeperNames} />
+              <time className="approval-row-time" title={formatDateTime(row.requestedAt)}>
+                {waitedText(row.requestedAt ?? '', t)}
+              </time>
+            </span>
+            <span className="approval-row-line">
+              <RowOrigin
+                row={row}
+                principalNames={principalNames}
+                gatekeeperNames={gatekeeperNames}
+                sameNames={sameNames}
+              />
+              {/* What it means, and which fields, the request's own page says (`CredentialReview`):
+                  the row is one button, with nothing inside it to open. */}
+              {row.suspectedSecretValues !== undefined && row.suspectedSecretValues > 0 ? (
+                <span className="chip chip-warn chip-s" data-testid="approval-row-credentials">
+                  {t('含凭据', 'Credentials')}
                 </span>
-                {scopeLabel ? (
-                  <>
-                    {' → '}
-                    <span className="mono">{scopeLabel}</span>
-                  </>
-                ) : null}
-              </span>
-              <span className="row-wrap text-3">
-                {row.actorRuntime ? (
-                  <>
-                    <span>{t('提出者', 'Proposed by')}</span>
-                    <span className="tag">{actorRuntimeLabel(row.actorRuntime, t)}</span>
-                  </>
-                ) : null}
-                {principalName ? (
-                  <>
-                    <span>{t('代表', 'on behalf of')}</span>
-                    <span className="truncate">{principalName}</span>
-                    {row.onBehalfOf ? <SameNameId id={row.onBehalfOf} same={sameNames} /> : null}
-                  </>
-                ) : null}
-                {row.awaitDecision && row.status === 'pending_approval' ? (
-                  <span className="chip chip-warn chip-s">{t('阻塞中', 'Blocking')}</span>
-                ) : null}
-                {row.suspectedSecretValues !== undefined && row.suspectedSecretValues > 0 ? (
-                  <span
-                    className="chip chip-warn chip-s"
-                    data-testid="approval-row-credentials"
-                    title={t(
-                      `参数里有 ${row.suspectedSecretValues} 处疑似凭据，批准前需要核对确认`,
-                      `${row.suspectedSecretValues} suspected credential value(s) in the parameters; approving needs a confirmation`,
-                    )}
-                  >
-                    {t('含凭据', 'Credentials')}
-                  </span>
-                ) : null}
-              </span>
-            </ListRow>
-          );
-        })}
+              ) : null}
+              <StatusChip
+                machine="blastRadius"
+                status={row.blastRadius}
+                size="s"
+                testId="approval-row-impact"
+              />
+            </span>
+          </ListRow>
+        ))}
       </List>
     </div>
+  );
+}
+
+/** The rows of both lists: apart from each other, the open one a card with an outline. */
+const LIST_CLASS = 'approval-list [&>li]:border-b-0';
+
+function rowClass(selected: boolean): string {
+  return `rounded-m border border-l px-3 ${
+    selected ? 'border-text border-l-text bg-surface-1 shadow-raised' : 'border-transparent'
+  }`;
+}
+
+/** A row's name: what the action does, and on what — the words its own page is titled with. */
+function RowName({
+  row,
+  gatekeeperNames,
+}: {
+  readonly row: ActionRequestRow;
+  readonly gatekeeperNames: ReadonlyMap<string, string>;
+}) {
+  const scope = resourceScopeLabel(row, gatekeeperNames);
+  return (
+    <span className="approval-row-name">
+      {actionKindLabel(row.actionKindTag)}
+      {scope ? ` ${scope}` : ''}
+    </span>
+  );
+}
+
+/** A row's second line: the system, and what asked — the scheduled task or the goal's step when one
+ *  did, else the person it is for. */
+function RowOrigin({
+  row,
+  principalNames,
+  gatekeeperNames,
+  sameNames,
+}: {
+  readonly row: ActionRequestRow;
+  readonly principalNames: ReadonlyMap<string, string>;
+  readonly gatekeeperNames: ReadonlyMap<string, string>;
+  readonly sameNames: ReadonlySet<string>;
+}) {
+  const t = useT();
+  const { fromTrigger, fromGoalStep, onBehalfOf } = row;
+  return (
+    // `data-gatekeeper-id`: how a test finds a gate-scoped row now that its scope is no longer
+    // printed as text (L8a-10) — an attribute, never visible copy.
+    <span className="approval-row-origin" data-gatekeeper-id={row.gatekeeperId}>
+      {nameOf(gatekeeperNames, row.gatekeeperId) ?? shortId(row.gatekeeperId)}
+      <SameNameId id={row.gatekeeperId} same={sameNames} />
+      {fromTrigger ? (
+        t(` · 定时任务「${fromTrigger.triggerName}」`, ` · scheduled “${fromTrigger.triggerName}”`)
+      ) : fromGoalStep ? (
+        t(
+          ` · 目标「${fromGoalStep.statement}」的步骤 ${fromGoalStep.stepKey}`,
+          ` · step ${fromGoalStep.stepKey} of “${fromGoalStep.statement}”`,
+        )
+      ) : onBehalfOf ? (
+        <>
+          {t(' · 代表 ', ' · for ')}
+          {nameOf(principalNames, onBehalfOf) ?? shortId(onBehalfOf)}
+          <SameNameId id={onBehalfOf} same={sameNames} />
+        </>
+      ) : null}
+    </span>
   );
 }
 
@@ -675,17 +716,25 @@ type ApprovalHistory = ReturnType<typeof useApprovalHistory>;
 function useApprovalHistory(http: CapabilityCaller, enabled: boolean) {
   const [status, setStatus] = useState<HistoryStatusFilter>('all');
   const [failure, setFailure] = useState<HistoryFailureFilter>('all');
+  const [decision, setDecision] = useState<HistoryDecisionFilter>('all');
+  const [system, setSystem] = useState('all');
   const params = useMemo(() => {
     const next: Record<string, unknown> = { limit: HISTORY_PAGE_SIZE };
     if (status !== 'all') next.status = status;
+    else if (decision !== 'all') next.status = HISTORY_DECISIONS[decision];
     if (failure !== 'all') next.failureKind = failure;
+    if (system !== 'all') next.gatekeeperId = system;
     return next;
-  }, [status, failure]);
+  }, [status, failure, decision, system]);
   const list = useCapabilityList<ActionRequestRow>(http, 'list_action_requests', params, {
     enabled,
   });
-  const filterKey = `${status} ${failure}`;
+  const filterKey = `${decision} ${system} ${status} ${failure}`;
   return {
+    decision,
+    setDecision,
+    system,
+    setSystem,
     status,
     setStatus,
     failure,
@@ -698,9 +747,18 @@ function useApprovalHistory(http: CapabilityCaller, enabled: boolean) {
   };
 }
 
-function ApprovalHistoryFilters({ history }: { readonly history: ApprovalHistory }) {
+function ApprovalHistoryFilters({
+  history,
+  systems,
+  sameNames,
+}: {
+  readonly history: ApprovalHistory;
+  readonly systems: readonly GatekeeperListRow[];
+  readonly sameNames: ReadonlySet<string>;
+}) {
   const t = useT();
-  const { status, setStatus, failure, setFailure, list } = history;
+  const { decision, setDecision, system, setSystem, status, setStatus, failure, setFailure, list } =
+    history;
   // A failure kind is only on a failed or compensated row: any other status with a kind is an
   // empty list, so choosing a kind clears such a status rather than leaving a dead combination.
   const canFail = (value: HistoryStatusFilter) =>
@@ -710,14 +768,52 @@ function ApprovalHistoryFilters({ history }: { readonly history: ApprovalHistory
     <FilterBar
       testId="approval-history-toolbar"
       onReset={
-        status !== 'all' || failure !== 'all'
+        decision !== 'all' || system !== 'all' || status !== 'all' || failure !== 'all'
           ? () => {
+              setDecision('all');
+              setSystem('all');
               setStatus('all');
               setFailure('all');
             }
           : undefined
       }
     >
+      {/* A decision, a status and a failure kind all narrow the status: choosing one lets go of
+          another it can never be true with, so no combination is an empty list by construction. */}
+      <FilterSelect
+        id="approval-history-decision"
+        label={t('决定', 'Decision')}
+        value={decision}
+        onChange={(value) => {
+          const next = value as HistoryDecisionFilter;
+          setDecision(next);
+          if (next === 'all') return;
+          if (status !== 'all' && !decisionHolds(next, status)) setStatus('all');
+          if (next !== 'allowed') setFailure('all');
+        }}
+        data-testid="approval-history-decision"
+      >
+        <option value="all">{t('全部', 'Any')}</option>
+        {(Object.keys(HISTORY_DECISIONS) as HistoryDecision[]).map((value) => (
+          <option key={value} value={value}>
+            {historyDecisionText(value, t)}
+          </option>
+        ))}
+      </FilterSelect>
+      <FilterSelect
+        id="approval-history-system"
+        label={t('系统', 'System')}
+        value={system}
+        onChange={setSystem}
+        data-testid="approval-history-system"
+      >
+        <option value="all">{t('全部', 'Any')}</option>
+        {systems.map((row) => (
+          <option key={row.id} value={row.id}>
+            {sameNames.has(row.id) ? `${row.name} · ${shortId(row.id)}` : row.name}
+          </option>
+        ))}
+      </FilterSelect>
       <FilterSelect
         id="approval-history-status"
         label={t('状态', 'Status')}
@@ -726,6 +822,9 @@ function ApprovalHistoryFilters({ history }: { readonly history: ApprovalHistory
           const next = value as HistoryStatusFilter;
           setStatus(next);
           if (!canFail(next)) setFailure('all');
+          if (next !== 'all' && decision !== 'all' && !decisionHolds(decision, next)) {
+            setDecision('all');
+          }
         }}
       >
         <option value="all">{t('全部', 'All statuses')}</option>
@@ -742,7 +841,9 @@ function ApprovalHistoryFilters({ history }: { readonly history: ApprovalHistory
         onChange={(value) => {
           const next = value as HistoryFailureFilter;
           setFailure(next);
-          if (next !== 'all' && !canFail(status)) setStatus('all');
+          if (next === 'all') return;
+          if (!canFail(status)) setStatus('all');
+          if (decision !== 'allowed') setDecision('all');
         }}
         data-testid="approval-history-failure-kind"
       >
@@ -835,81 +936,48 @@ function ApprovalHistoryTab({
           {list.state.refreshError ? (
             <ErrorBanner error={list.state.refreshError} onRetry={() => void list.reload()} />
           ) : null}
-          <List ariaLabel="Approval history" testId="approval-history-list">
+          <List ariaLabel="Approval history" testId="approval-history-list" className={LIST_CLASS}>
             {rows.map((row) => {
               const decidedBy = row.decidedBy ?? null;
-              const gateName =
-                nameOf(gatekeeperNames, row.gatekeeperId) ?? shortId(row.gatekeeperId);
-              const scopeLabel = resourceScopeLabel(row, gatekeeperNames);
-              const principalName = row.onBehalfOf
-                ? (nameOf(principalNames, row.onBehalfOf) ?? shortId(row.onBehalfOf))
-                : null;
               return (
                 <ListRow
                   key={row.id}
                   testId="approval-history-row"
                   selected={row.id === selectedId}
                   onSelect={() => onSelect(row.id)}
-                  accent={
-                    row.blastRadius === 'high'
-                      ? 'danger'
-                      : row.blastRadius === 'medium'
-                        ? 'warn'
-                        : undefined
-                  }
+                  className={rowClass(row.id === selectedId)}
                 >
-                  <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                    <span className="row-wrap">
-                      <StatusChip
-                        machine="blastRadius"
-                        status={row.blastRadius}
-                        size="s"
-                        testId="approval-row-impact"
-                      />
-                      <StatusChip
-                        machine="actionRequest"
-                        status={row.status}
-                        size="s"
-                        testId="approval-row-status"
-                      />
-                    </span>
-                    <time className="text-3" title={formatDateTime(row.requestedAt)}>
+                  <span className="approval-row-line">
+                    <RowName row={row} gatekeeperNames={gatekeeperNames} />
+                    <time
+                      className="approval-row-time"
+                      title={formatDateTime(row.decidedAt ?? row.requestedAt)}
+                    >
                       {formatRelative(row.decidedAt ?? row.requestedAt, t)}
                     </time>
                   </span>
+                  <span className="approval-row-line">
+                    <RowOrigin
+                      row={row}
+                      principalNames={principalNames}
+                      gatekeeperNames={gatekeeperNames}
+                      sameNames={sameNames}
+                    />
+                    <StatusChip
+                      machine="actionRequest"
+                      status={row.status}
+                      size="s"
+                      testId="approval-row-status"
+                    />
+                    <StatusChip
+                      machine="blastRadius"
+                      status={row.blastRadius}
+                      size="s"
+                      testId="approval-row-impact"
+                    />
+                  </span>
                   <ActionWaitingLine row={row} testId="approval-history-waiting" />
                   <ActionFailureLine row={row} testId="approval-history-failure" />
-                  <span className="wrap-anywhere" data-gatekeeper-id={row.gatekeeperId}>
-                    <span>{gateName}</span>
-                    <SameNameId id={row.gatekeeperId} same={sameNames} />
-                    <span className="meta-sep" />
-                    <span title={actionKindRaw(row.actionKindTag)}>
-                      {actionKindLabel(row.actionKindTag)}
-                    </span>
-                    {scopeLabel ? (
-                      <>
-                        {' → '}
-                        <span className="mono">{scopeLabel}</span>
-                      </>
-                    ) : null}
-                  </span>
-                  <span className="row-wrap text-3">
-                    {row.actorRuntime ? (
-                      <>
-                        <span>{t('提出者', 'Proposed by')}</span>
-                        <span className="tag">{actorRuntimeLabel(row.actorRuntime, t)}</span>
-                      </>
-                    ) : null}
-                    {principalName ? (
-                      <>
-                        <span>{t('代表', 'on behalf of')}</span>
-                        <span className="truncate">{principalName}</span>
-                        {row.onBehalfOf ? (
-                          <SameNameId id={row.onBehalfOf} same={sameNames} />
-                        ) : null}
-                      </>
-                    ) : null}
-                  </span>
                   {decidedBy ? (
                     <span className="row-wrap text-3">
                       <span>{t('决定', 'decided by')}</span>
