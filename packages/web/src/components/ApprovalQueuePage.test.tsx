@@ -536,7 +536,9 @@ describe('ApprovalHistoryTab (list_action_requests, S5.5 leftover 21)', () => {
     });
     expect(value('决定')).toBe('all');
 
-    fireEvent.click(screen.getByRole('button', { name: '重置' }));
+    fireEvent.click(
+      within(screen.getByTestId('approval-history-toolbar')).getByRole('button', { name: '重置' }),
+    );
     await waitFor(() => expect(asked[asked.length - 1]).not.toHaveProperty('gatekeeperId'));
     expect(asked[asked.length - 1]).not.toHaveProperty('status');
   });
@@ -579,6 +581,25 @@ describe('ApprovalHistoryTab (list_action_requests, S5.5 leftover 21)', () => {
     act(() => answer());
     await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith('ar-2', { replace: true }));
     expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it('a history the filters leave empty says so, and 重置 brings it back (UX review of #1985)', async () => {
+    const http = scriptedHttp([() => Promise.resolve([])], {
+      list_action_requests: (params) =>
+        Promise.resolve({
+          items: (params as { status?: unknown }).status ? [] : [row({ status: 'approved' })],
+        }),
+    });
+    render(<ApprovalQueuePage http={http} pushes={SILENT_PUSH_SOURCE} onSelect={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: /历史/ }));
+    await screen.findByTestId('approval-history-row');
+    fireEvent.change(screen.getByLabelText('决定'), { target: { value: 'rejected' } });
+    const empty = await screen.findByTestId('approval-history-filter-empty');
+    expect(empty.textContent).toContain('没有符合筛选的审批');
+    expect(screen.queryByTestId('approval-history-empty')).toBeNull();
+    fireEvent.click(within(empty).getByRole('button', { name: '重置' }));
+    await screen.findByTestId('approval-history-row');
+    expect(document.activeElement).toBe(screen.getByLabelText('决定'));
   });
 
   it('loads on first switch to History, shows rows, and re-fetches with the selected status on filter change', async () => {

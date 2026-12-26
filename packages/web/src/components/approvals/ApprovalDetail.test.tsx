@@ -633,6 +633,38 @@ describe('ApprovalDetail (S6-A B2 / B3 / C25)', () => {
     expect(screen.getByTestId('approval-decision').textContent).toContain('无人工决定');
   });
 
+  it.each([
+    ['auto_approved', '按策略自动批准'],
+    ['denied', '被策略否决'],
+    ['expired', '过期了'],
+    ['withdrawn', '已撤回'],
+  ] as const)(
+    '%s: says which way it ended without a person, and not what will happen',
+    (status, why) => {
+      renderDetail({ status, decidedBy: null });
+      expect(screen.getByTestId('approval-decision').textContent).toBe(`无人工决定：${why}`);
+      expect(screen.queryByRole('heading', { name: '会发生什么' })).toBeNull();
+      expect(screen.getByRole('heading', { name: '请求做什么' })).toBeTruthy();
+    },
+  );
+
+  it('batch 11a: deciding takes the buttons away, and focus goes to what was decided', () => {
+    const props = {
+      principalNames: new Map<string, string>(),
+      gatekeeperNames: new Map<string, string>(),
+      canAlwaysAllow: false,
+      onApprove: vi.fn(async () => undefined),
+      onReject: vi.fn(async () => undefined),
+      error: null,
+      pending: null,
+      onPendingChange: vi.fn(),
+    };
+    const { rerender } = render(<ApprovalDetail {...props} row={row()} />);
+    screen.getByTestId('approval-approve').focus();
+    rerender(<ApprovalDetail {...props} row={row({ status: 'approved' })} />);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '决定与结果' }));
+  });
+
   it('links to the audit page with the request id and, when decided, the decision node', () => {
     const { unmount } = renderDetail();
     expect(screen.getByTestId('approval-provenance-link').getAttribute('href')).toBe(

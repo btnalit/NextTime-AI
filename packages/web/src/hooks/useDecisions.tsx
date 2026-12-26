@@ -37,6 +37,8 @@ export interface Decisions {
   /** Action requests pending this person's approval — 审批中心's badge until the approvals center
    *  takes in the other two kinds (batch 3); `null` for a role that does not read the queue. */
   readonly actionCount: number | null;
+  /** What the goals page's link counts; `null` while the goals have not been read. */
+  readonly goalCount: number | null;
   /** `false` until every read this person makes has answered or failed once. */
   readonly ready: boolean;
   /** Part of it could not be read (legacy 1232): `items` and the counts may leave something out,
@@ -201,9 +203,11 @@ export function useDecisions(
       (!readsRequests || requests !== null || requestsFailed) &&
       (!readsGoals || goals !== null || goalsFailed) &&
       (!readsCheckpoints || checkpoints !== null || checkpointsFailed);
+    const counts = decisionCounts(items, adminProposalCount, canOpen(hrefs.approvals()) !== false);
     return {
       items,
-      counts: decisionCounts(items, adminProposalCount, canOpen(hrefs.approvals()) !== false),
+      counts,
+      goalCount: readsGoals && goals === null ? null : counts.goals,
       actionCount: readsQueue && pending !== null ? decidable.length : null,
       ready,
       incomplete: pendingFailed || requestsFailed || goalsFailed || checkpointsFailed,
@@ -240,6 +244,7 @@ const EMPTY: Decisions = {
   items: [],
   counts: { approvals: 0, goals: 0, total: 0 },
   actionCount: null,
+  goalCount: null,
   ready: false,
   incomplete: false,
   refresh: () => {},

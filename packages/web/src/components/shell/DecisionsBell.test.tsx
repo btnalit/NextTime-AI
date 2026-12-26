@@ -27,6 +27,7 @@ function decisions(over: Partial<Decisions> = {}): Decisions {
     items,
     counts: { approvals: items.length, goals: 0, total: items.length },
     actionCount: items.length,
+    goalCount: 0,
     ready: true,
     incomplete: false,
     refresh: vi.fn(),
@@ -88,6 +89,7 @@ describe('DecisionsBell', () => {
         items: [row(1), row(2, { kind: 'goal', key: 'goal:2', href: '#/work/goals/2' })],
         counts: { approvals: 1, goals: 1, total: 2 },
         actionCount: 1,
+        goalCount: 1,
       }),
     );
     const bell = screen.getByRole('button', { name: /^等你决定：2 件$/ });
@@ -154,6 +156,12 @@ describe('DecisionsBell', () => {
     expect(note.textContent).toContain('没读到');
     fireEvent.click(within(note).getByRole('button', { name: '重试' }));
     expect(value.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('the goals link is left out while the goals have not been read', () => {
+    renderBell(decisions({ incomplete: true, goalCount: null }));
+    const links = within(openBell()).getAllByRole('link');
+    expect(links.map((link) => link.textContent)).toEqual(['审批中心0']);
   });
 
   it('a row the reader cannot open stays as text', () => {

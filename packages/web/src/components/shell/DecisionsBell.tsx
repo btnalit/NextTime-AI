@@ -142,7 +142,7 @@ interface PaneProps {
 function DecisionsPane({ title, onOpen }: PaneProps) {
   const t = useT();
   const canOpen = useCanOpen();
-  const { items, counts, actionCount, ready, incomplete } = useDecisionsValue();
+  const { items, counts, actionCount, goalCount, ready, incomplete } = useDecisionsValue();
   const total = counts.total;
   const shown = items.slice(0, BELL_ROWS);
   const more = items.length - shown.length;
@@ -190,10 +190,10 @@ function DecisionsPane({ title, onOpen }: PaneProps) {
             <b>{counts.approvals}</b>
           </a>
         ) : null}
-        {canOpen(goalsHref) !== false ? (
+        {goalCount !== null && canOpen(goalsHref) !== false ? (
           <a href={goalsHref} onClick={onOpen}>
             {t('目标', 'Goals')}
-            <b>{counts.goals}</b>
+            <b>{goalCount}</b>
           </a>
         ) : null}
       </div>

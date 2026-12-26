@@ -1,7 +1,7 @@
 import { visibleLines } from '@nexttime/shared';
 import { useId, useRef, useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
-import { useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
+import { useFocusWhenKeyLost, useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
 import { isDecidable } from '../../lib/action-card.js';
 import {
   alwaysAllowOffer,
@@ -9,6 +9,7 @@ import {
   alwaysAllowUnpublishedText,
   requestDefinitionText,
 } from '../../lib/always-allow.js';
+import { decisionHolds } from '../../lib/approval-lists.js';
 import { auditHref } from '../../lib/audit.js';
 import { credentialReviewCount, credentialReviewPaths } from '../../lib/credential-review.js';
 import { DECISION_REASON_MAX_LENGTH, decisionReasonCountText } from '../../lib/decision-reason.js';
@@ -161,6 +162,12 @@ export function ApprovalDetail({
   const reasonId = useId();
 
   const decidable = isDecidable(row.status);
+  // Deciding takes the buttons away: focus goes to what was decided, once a confirm has closed —
+  // and, when the kernel refuses and the request waits again, to the banner that says why.
+  const decisionRef = useRef<HTMLHeadingElement>(null);
+  useFocusWhenKeyLost(pending !== null ? null : decidable ? 'waiting' : 'over', (before) =>
+    before === 'waiting' ? decisionRef.current : submitErrorRef.current,
+  );
   const blocking = row.awaitDecision && decidable;
   // Dead-end sweep of #592: the kernel refuses both decisions from the requester themselves when
   // the policy says requesters may not approve (`requesterCanApprove === false`; a high blast
@@ -518,7 +525,7 @@ export function ApprovalDetail({
           {decidable ? (
             // A pending request's state is that it waits: how long says it.
             <time
-              className="text-3 text-small"
+              className="text-3 text-small whitespace-nowrap"
               title={formatDateTime(row.requestedAt)}
               data-testid="approval-status"
               data-status={row.status}
@@ -614,7 +621,9 @@ export function ApprovalDetail({
 
       {!decidable ? (
         <section className="approval-section">
-          <h3 className="approval-section-title">{t('决定与结果', 'Decision and result')}</h3>
+          <h3 ref={decisionRef} tabIndex={-1} className="approval-section-title">
+            {t('决定与结果', 'Decision and result')}
+          </h3>
           <div className="stack-s" data-testid="approval-decision">
             {decided ? (
               <span className="row-wrap">
@@ -632,12 +641,7 @@ export function ApprovalDetail({
                 ) : null}
               </span>
             ) : (
-              <span className="text-3">
-                {t(
-                  '无人工决定（自动 / 策略 / 过期）',
-                  'No human decision (auto / policy / expiry)',
-                )}
-              </span>
+              <span className="text-3">{noPersonDecided(row, t)}</span>
             )}
             {decisionReason ? (
               <span className="pre-wrap" data-testid="approval-decision-reason">
@@ -675,7 +679,11 @@ export function ApprovalDetail({
       ) : null}
 
       <section className="approval-section">
-        <h3 className="approval-section-title">{t('会发生什么', 'What happens')}</h3>
+        <h3 className="approval-section-title">
+          {decisionHolds('undecided', row.status)
+            ? t('会发生什么', 'What happens')
+            : t('请求做什么', 'What was requested')}
+        </h3>
         <p className="approval-sentence" data-testid="approval-sentence">
           {object
             ? t(
@@ -1078,24 +1086,48 @@ function QuickReasons({
   ];
   if (reason !== undefined && !reasons.includes(reason)) return null;
   return (
-    <fieldset
-      className="approval-quick-reasons"
-      aria-label={t('常用理由', 'Common reasons')}
-      data-testid="approval-quick-reasons"
-    >
-      {reasons.map((text) => (
-        <Button
-          key={text}
-          size="s"
-          aria-pressed={reason === text}
-          onClick={() => onChange(reason === text ? undefined : text)}
-        >
-          {reason === text ? <Icon name="check" size="s" /> : null}
-          {text}
-        </Button>
-      ))}
-    </fieldset>
+    <>
+      <fieldset
+        className="approval-quick-reasons"
+        aria-label={t('常用理由', 'Common reasons')}
+        data-testid="approval-quick-reasons"
+      >
+        {reasons.map((text) => (
+          <Button
+            key={text}
+            size="s"
+            aria-pressed={reason === text}
+            onClick={() => onChange(reason === text ? undefined : text)}
+          >
+            {reason === text ? <Icon name="check" size="s" /> : null}
+            {text}
+          </Button>
+        ))}
+      </fieldset>
+      <p className="text-3 text-small m-0">
+        {t(
+          '想自己写理由，先取消，写在「理由」里再拒绝。',
+          'To give your own reason, cancel, write it under “Reason”, then reject.',
+        )}
+      </p>
+    </>
   );
+}
+
+/** Why no person is named as having decided `row`. */
+function noPersonDecided(row: ActionRequestRow, t: Translate): string {
+  switch (row.status) {
+    case 'denied':
+      return t('无人工决定：被策略否决', 'No human decision: denied by policy');
+    case 'expired':
+      return t('无人工决定：过期了', 'No human decision: it expired');
+    case 'withdrawn':
+      return t('无人工决定：已撤回', 'No human decision: it was withdrawn');
+    default:
+      return row.status === 'auto_approved' || row.policyDecision === 'allow'
+        ? t('无人工决定：按策略自动批准', 'No human decision: auto-approved by policy')
+        : t('没有人工决定的记录', 'No human decision on record');
+  }
 }
 
 /** S11 GO12: the statuses in which a request still holds back the requests behind it. */

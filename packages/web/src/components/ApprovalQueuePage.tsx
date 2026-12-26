@@ -741,6 +741,16 @@ function useApprovalHistory(http: CapabilityCaller, enabled: boolean) {
     filterKey,
     answered: useAnsweredFilter(filterKey, list.state),
     setFailure,
+    /** Lets go of every filter; `null` when none is set. */
+    reset:
+      decision === 'all' && system === 'all' && status === 'all' && failure === 'all'
+        ? null
+        : () => {
+            setDecision('all');
+            setSystem('all');
+            setStatus('all');
+            setFailure('all');
+          },
     list,
     rows: list.state.status === 'ready' ? list.state.data.items : [],
     forbidden: list.state.status === 'error' && isForbiddenError(list.state.error),
@@ -765,19 +775,7 @@ function ApprovalHistoryFilters({
     value === 'all' || value === 'failed' || value === 'compensated';
   const refreshing = list.state.status === 'ready' && list.state.refreshing;
   return (
-    <FilterBar
-      testId="approval-history-toolbar"
-      onReset={
-        decision !== 'all' || system !== 'all' || status !== 'all' || failure !== 'all'
-          ? () => {
-              setDecision('all');
-              setSystem('all');
-              setStatus('all');
-              setFailure('all');
-            }
-          : undefined
-      }
-    >
+    <FilterBar testId="approval-history-toolbar" onReset={history.reset ?? undefined}>
       {/* A decision, a status and a failure kind all narrow the status: choosing one lets go of
           another it can never be true with, so no combination is an empty list by construction. */}
       <FilterSelect
@@ -893,7 +891,7 @@ function ApprovalHistoryTab({
 }: ApprovalHistoryTabProps) {
   const t = useT();
   const ask = useAskForAccess(http);
-  const { list, rows, forbidden } = history;
+  const { list, rows, forbidden, reset } = history;
   const nextCursor = list.state.status === 'ready' ? list.state.data.nextCursor : undefined;
 
   return (
@@ -922,6 +920,24 @@ function ApprovalHistoryTab({
             testId="approval-history-error"
           />
         )
+      ) : rows.length === 0 && reset !== null ? (
+        <EmptyState
+          title={t('没有符合筛选的审批', 'No approvals match these filters')}
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => {
+                reset();
+                // The button goes away with the filters it cleared: back to the first of them, as
+                // the bar's own 「重置」 does.
+                document.getElementById('approval-history-decision')?.focus();
+              }}
+            >
+              {t('重置', 'Reset')}
+            </Button>
+          }
+          testId="approval-history-filter-empty"
+        />
       ) : rows.length === 0 ? (
         <EmptyState
           title={t('还没有审批历史', 'No approval history yet')}

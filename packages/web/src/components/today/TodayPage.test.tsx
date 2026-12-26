@@ -67,6 +67,7 @@ const NOTHING_WAITS: Decisions = {
   items: [],
   counts: { approvals: 0, goals: 0, total: 0 },
   actionCount: 0,
+  goalCount: 0,
   ready: true,
   incomplete: false,
   refresh: () => {},

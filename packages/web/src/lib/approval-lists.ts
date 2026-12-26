@@ -56,7 +56,7 @@ export function historyDecisionText(decision: HistoryDecision, t: Translate): st
     case 'rejected':
       return t('被人拒绝', 'Rejected by a person');
     case 'denied':
-      return t('被策略禁止', 'Denied by policy');
+      return t('被策略否决', 'Denied by policy');
     case 'lapsed':
       return t('过期或撤回', 'Expired or withdrawn');
     case 'undecided':
@@ -64,6 +64,6 @@ export function historyDecisionText(decision: HistoryDecision, t: Translate): st
   }
 }
 
-export function decisionHolds(decision: HistoryDecision, status: ActionRequestStatus): boolean {
-  return HISTORY_DECISIONS[decision].includes(status);
+export function decisionHolds(decision: HistoryDecision, status: string): boolean {
+  return (HISTORY_DECISIONS[decision] as readonly string[]).includes(status);
 }
