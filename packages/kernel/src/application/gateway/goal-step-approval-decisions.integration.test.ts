@@ -255,14 +255,14 @@ describe.runIf(DATABASE_URL !== undefined)(
     }
 
     /** One advance of the run, which is then due to no advancer. */
-    async function advance(goalRunId: string) {
+    async function advance(goalRunId: string, by = requesterId) {
       const report = await advanceGoalRun(
         {
           pool,
           taskRuntime: { pool, privateKey, supervisorClient: supervisor },
           options: { retryBackoffMs: () => 0 },
         },
-        { workspaceId, goalRunId, requesterId },
+        { workspaceId, goalRunId, requesterId: by },
       );
       await raw('update goal_runs set next_tick_at = null where workspace_id = $1 and id = $2', [
         workspaceId,
@@ -1180,6 +1180,48 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(paused.planRevision?.checkedStepKeys).toEqual(['go']);
       });
 
+      it('that nobody may decide one any more, when a revision keeps it while it waits', async () => {
+        const otherGate = await newGate('go19a-left');
+        const once = await person('operator');
+        await grantGate(once, otherGate);
+        const steps = [ask({ approver: gate({ gatekeeperId: otherGate }) })];
+        // The owner's own goal: besides them, only `once` may approve on this gate.
+        const { goalRunId } = await as(ownerId, (client) =>
+          createGoalRun(client, workspaceId, {
+            requesterId: ownerId,
+            proposedBy: ownerId,
+            statement: 'renew the certificate',
+            plan: { steps } as GoalPlan,
+            budget: BUDGET,
+          }),
+        );
+        await call('confirm_goal', { goalRunId, revision: 1 }, human(ownerId));
+        await advance(goalRunId, ownerId);
+        const id = await asked(goalRunId);
+        await call('pause_goal', { goalRunId }, human(ownerId));
+        const revise = async (basedOnRevision: number) =>
+          checkpointHints(
+            (
+              await as(ownerId, (client) =>
+                reviseGoalRun(client, workspaceId, {
+                  goalRunId,
+                  actor: { principalId: ownerId, role: 'owner' },
+                  basedOnRevision,
+                  plan: {
+                    steps: [...steps, work(`more-${basedOnRevision}`)],
+                  } as unknown as GoalPlan,
+                }),
+              )
+            ).hints,
+          );
+        expect(await revise(1)).toEqual([]);
+        await revokeGrants(once);
+        expect(await revise(2)).toMatchObject([
+          { code: 'step_approval_no_approver', stepKey: 'go', gatekeeperIds: [otherGate] },
+        ]);
+        expect(await card(id, ownerId)).toMatchObject({ status: 'pending' });
+      });
+
       it('that they may wait longer than the goal has: one after another adds up, side by side does not', async () => {
         const wait = (key: string, timeoutSeconds: number, dependsOn: string[] = []) =>
           ask({ key, timeoutSeconds, dependsOn });
@@ -1218,6 +1260,163 @@ describe.runIf(DATABASE_URL !== undefined)(
         const { planRevision } = await detail(goalRunId);
         expect(checkpointHints(planRevision?.hints)).toEqual([]);
         expect(planRevision?.checkedStepKeys).toEqual(['go']);
+      });
+
+      it('against what the goal has left: its time runs, and one that waits counts for the rest of its own', async () => {
+        const HOUR = 3600;
+        const steps = [
+          ask({ timeoutSeconds: 8 * HOUR }),
+          work('replace', { dependsOn: ['go'] }),
+          ask({ key: 'later', timeoutSeconds: 3 * HOUR, dependsOn: ['replace'] }),
+        ];
+        const budget = { ...BUDGET, maxRevisions: 9, maxWallClockSeconds: 24 * HOUR };
+        const { goalRunId } = await propose(steps, { maxWallClockSeconds: 24 * HOUR });
+        await call('confirm_goal', { goalRunId, revision: 1 }, human(requesterId));
+        await advance(goalRunId);
+        const id = await asked(goalRunId);
+        /** `go` was asked seven hours ago, so it may wait for one more; the goal has run `minutes`. */
+        const ran = async (minutes: number) => {
+          await raw(
+            `update goal_runs set confirmed_at = now() - make_interval(mins => $3)
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, goalRunId, minutes],
+          );
+          await raw(
+            `update step_approvals set created_at = now() - interval '7 hours',
+                    expires_at = now() + interval '1 hour' where workspace_id = $1 and id = $2`,
+            [workspaceId, id],
+          );
+        };
+        const read = async () => checkpointHints((await detail(goalRunId)).planRevision?.hints);
+        const revise = async (basedOnRevision: number, next: readonly object[]) =>
+          checkpointHints(
+            (
+              await as(requesterId, (client) =>
+                reviseGoalRun(client, workspaceId, {
+                  goalRunId,
+                  actor: { principalId: requesterId, role: 'member' },
+                  basedOnRevision,
+                  plan: { steps: next } as unknown as GoalPlan,
+                  budget,
+                }),
+              )
+            ).hints,
+          );
+        const outlasts = (seconds: number) => [
+          {
+            code: 'approval_outlasts_budget',
+            // Asked for a moment after the clock was set.
+            waitSeconds: expect.toSatisfy((n: number) => n > seconds - 60 && n <= seconds),
+          },
+        ];
+
+        await ran(20 * 60 + 10);
+        expect(await read()).toEqual([]); // running
+        await call('pause_goal', { goalRunId }, human(requesterId));
+        // One hour and three, with ten minutes less than four left.
+        expect(await read()).toMatchObject(outlasts(4 * HOUR));
+        const more = [...steps, work('more')];
+        expect(await revise(1, more)).toMatchObject(outlasts(4 * HOUR));
+        await ran(20 * 60 - 10);
+        expect(await read()).toEqual([]);
+        expect(await revise(2, [...more, work('more-2')])).toEqual([]);
+        // The one that waits is enough on its own.
+        await ran(23 * 60 + 10);
+        expect(await revise(3, steps.slice(0, 2))).toMatchObject(outlasts(HOUR));
+        expect(await read()).toMatchObject(outlasts(HOUR));
+        // Asked afresh, it waits as long as it may.
+        expect(
+          await revise(4, [
+            ask({ timeoutSeconds: 8 * HOUR, prompt: 'And now?' }),
+            work('replace', { dependsOn: ['go'] }),
+          ]),
+        ).toMatchObject(outlasts(8 * HOUR));
+      });
+
+      it('counts one a proposal changes while it waits as asked afresh, as accepting it does', async () => {
+        const HOUR = 3600;
+        const { goalRunId } = await propose([ask({ timeoutSeconds: 8 * HOUR })], {
+          maxWallClockSeconds: 24 * HOUR,
+        });
+        await call('confirm_goal', { goalRunId, revision: 1 }, human(requesterId));
+        await advance(goalRunId);
+        await raw(
+          `update step_approvals set created_at = now() - interval '7 hours',
+                  expires_at = now() + interval '1 hour' where workspace_id = $1 and goal_run_id = $2`,
+          [workspaceId, goalRunId],
+        );
+        const ran = (minutes: number) =>
+          raw(
+            `update goal_runs set confirmed_at = now() - make_interval(mins => $3)
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, goalRunId, minutes],
+          );
+        const read = async () => checkpointHints((await detail(goalRunId)).planRevision?.hints);
+        const proposal = async (steps: readonly object[]) => {
+          await raw(
+            `insert into plan_revisions (workspace_id, goal_run_id, revision, based_on_revision, plan, proposed_by)
+             values ($1, $2, 2, 1, $3::jsonb, $4)
+             on conflict (workspace_id, goal_run_id, revision) do update set plan = excluded.plan`,
+            [workspaceId, goalRunId, JSON.stringify({ steps }), ownerId],
+          );
+          const revision = await call<GoalDetailWire['planRevision']>(
+            'get_goal_revision',
+            { goalRunId, revision: 2 },
+            human(requesterId),
+          );
+          return checkpointHints(revision?.hints);
+        };
+
+        await ran(23 * 60 + 30);
+        expect(await read()).toEqual([]); // running: nothing is hinted
+        await call('pause_goal', { goalRunId }, human(requesterId));
+        expect(await read()).toMatchObject([
+          { message: expect.stringMatching(/the goal has 1[78]\d\d left of its 86400:/) },
+        ]);
+        // Four hours left, and `go` waits for one more: kept, it is in time.
+        await ran(20 * 60);
+        expect(await read()).toEqual([]);
+        expect(await proposal([ask({ timeoutSeconds: 8 * HOUR }), work('more')])).toEqual([]);
+        expect(
+          await proposal([ask({ timeoutSeconds: 8 * HOUR, prompt: 'And now?' })]),
+        ).toMatchObject([{ code: 'approval_outlasts_budget', waitSeconds: 8 * HOUR }]);
+      });
+
+      it('counts what waits in this goal alone, on its own too, and nothing once all have answered', async () => {
+        const HOUR = 3600;
+        /** A paused goal whose only step, `go`, may wait for `left` more hours; it has two left. */
+        const paused = async (left: number) => {
+          const { goalRunId } = await propose([ask({ timeoutSeconds: 8 * HOUR })], {
+            maxWallClockSeconds: 24 * HOUR,
+          });
+          await call('confirm_goal', { goalRunId, revision: 1 }, human(requesterId));
+          await advance(goalRunId);
+          await raw(
+            `update step_approvals set created_at = now() - interval '7 hours',
+                    expires_at = now() + make_interval(hours => $3)
+              where workspace_id = $1 and goal_run_id = $2`,
+            [workspaceId, goalRunId, left],
+          );
+          await call('pause_goal', { goalRunId }, human(requesterId));
+          await ran(goalRunId, 22);
+          return goalRunId;
+        };
+        const ran = (goalRunId: string, hours: number) =>
+          raw(
+            `update goal_runs set confirmed_at = now() - make_interval(hours => $3)
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, goalRunId, hours],
+          );
+        const read = async (goalRunId: string) =>
+          checkpointHints((await detail(goalRunId)).planRevision?.hints).map((hint) => hint.code);
+        // One requester, one step key: each goal is held against its own question's time.
+        const [soon, late] = [await paused(1), await paused(5)];
+        expect(await read(soon)).toEqual([]);
+        expect(await read(late)).toEqual(['approval_outlasts_budget']);
+        // Past its time with nothing left to wait for.
+        await decide(await asked(soon), 'approve');
+        await ran(soon, 30);
+        expect(await read(soon)).toEqual([]);
       });
     });
 
@@ -1381,7 +1580,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           )
         ).hints.filter((hint) => hint.code === 'approval_outlasts_budget');
       // The one that was passed (its 5,000 s) waits for nobody any more.
-      expect(await revise(1, 2000)).toEqual([]);
+      expect(await revise(1, 2060)).toEqual([]);
       expect(await revise(2, 1999)).toMatchObject([{ waitSeconds: 2000 }]);
     });
 

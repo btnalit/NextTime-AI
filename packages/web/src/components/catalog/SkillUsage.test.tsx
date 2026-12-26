@@ -29,6 +29,7 @@ function workspaceAs(role: string) {
 function usage(patch: Partial<SkillUsageWire> = {}): SkillUsageWire {
   return {
     runs: 0,
+    text: { read: 0, notRead: 0, unknown: 0 },
     tasks: { completed: 0, failed: 0, cancelled: 0, inProgress: 0 },
     lastUsedAt: null,
     ...patch,
@@ -71,6 +72,7 @@ function stats(patch: Partial<SkillStatsWire> = {}): SkillStatsWire {
         status: 'draft',
         usage: usage(),
         outcomes: tally([0, 0]),
+        outcomesWithoutText: tally([0, 0]),
         reviewSuggested: false,
         segments: [],
       },
@@ -83,18 +85,21 @@ function stats(patch: Partial<SkillStatsWire> = {}): SkillStatsWire {
           lastUsedAt: RECENT,
         }),
         outcomes: tally([1, 2], [0, 1]),
+        outcomesWithoutText: tally([0, 0]),
         reviewSuggested: true,
         segments: [
           {
             environmentDigest: null,
             usage: usage({ runs: 1, lastUsedAt: RECENT }),
             outcomes: tally([0, 0]),
+            outcomesWithoutText: tally([0, 0]),
             reviewSuggested: false,
           },
           {
             environmentDigest: ENV_A,
             usage: usage({ runs: 7, lastUsedAt: RECENT }),
             outcomes: tally([1, 3]),
+            outcomesWithoutText: tally([0, 0]),
             reviewSuggested: true,
           },
         ],
@@ -104,12 +109,14 @@ function stats(patch: Partial<SkillStatsWire> = {}): SkillStatsWire {
         status: 'deprecated',
         usage: usage({ runs: 2, tasks: { ...usage().tasks, completed: 1 }, lastUsedAt: RECENT }),
         outcomes: tally([1, 0], [1, 0]),
+        outcomesWithoutText: tally([0, 0]),
         reviewSuggested: false,
         segments: [
           {
             environmentDigest: ENV_A,
             usage: usage({ runs: 2, lastUsedAt: RECENT }),
             outcomes: tally([1, 0], [1, 0]),
+            outcomesWithoutText: tally([0, 0]),
             reviewSuggested: false,
           },
         ],
@@ -121,6 +128,7 @@ function stats(patch: Partial<SkillStatsWire> = {}): SkillStatsWire {
         workerDefinition: { id: WORKER, version: 1, name: 'fixer' },
         category: 'limit_reached',
         refusal: 'none',
+        textReached: true,
         tasks: 2,
         lastFailedAt: RECENT,
       },
@@ -129,6 +137,7 @@ function stats(patch: Partial<SkillStatsWire> = {}): SkillStatsWire {
         workerDefinition: { id: WORKER, version: 1, name: null },
         category: 'worker_error',
         refusal: 'denied',
+        textReached: true,
         tasks: 1,
         lastFailedAt: RECENT,
       },
@@ -210,6 +219,7 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
       status,
       usage: usage(),
       outcomes: tally([0, 0]),
+      outcomesWithoutText: tally([0, 0]),
       reviewSuggested: false,
       segments: [],
     });
@@ -282,6 +292,37 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
     expect(groups[1]?.textContent).toContain('有操作被策略拒绝');
   });
 
+  it('legacy 1238: how many runs read the text, and what the rate leaves out for want of it', async () => {
+    const [draft, published] = stats().versions;
+    if (!draft || !published) throw new Error('two versions expected');
+    const [group] = stats().failureGroups;
+    if (!group) throw new Error('a failure group expected');
+    show(
+      scriptedHttp('builder', () =>
+        stats({
+          versions: [
+            {
+              ...published,
+              usage: { ...published.usage, text: { read: 1, notRead: 6, unknown: 1 } },
+              outcomesWithoutText: tally([2, 3]),
+              segments: [],
+            },
+          ],
+          failureGroups: [{ ...group, textReached: false }],
+        }),
+      ),
+    );
+    const block = await screen.findByTestId('skill-usage-version-2');
+    expect(within(block).getByTestId('skill-usage-text').textContent).toBe(
+      '读到 1 次 · 没读 6 次 · 无法确定 1 次',
+    );
+    expect(within(block).getByTestId('skill-usage-without-text').textContent).toContain(
+      '达成 2 · 未达成 3',
+    );
+    expect(within(block).getByTestId('skill-usage-attainment').textContent).toBe('33%（1 / 3）');
+    expect(screen.getByTestId('skill-usage-failure-without-text')).toBeTruthy();
+  });
+
   it('says so when no run has loaded any version, and when nothing failed', async () => {
     show(
       scriptedHttp('builder', () =>
@@ -292,6 +333,7 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
               status: 'published',
               usage: usage(),
               outcomes: tally([0, 0]),
+              outcomesWithoutText: tally([0, 0]),
               reviewSuggested: false,
               segments: [],
             },

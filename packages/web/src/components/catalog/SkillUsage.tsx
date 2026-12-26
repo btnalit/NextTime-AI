@@ -1,7 +1,9 @@
 import type {
+  OutcomeTallyWire,
   SkillFailureGroupWire,
   SkillStatsSegmentWire,
   SkillStatsWire,
+  SkillUsageWire,
   SkillVersionStatsWire,
 } from '@nexttime/shared';
 import { useCapability } from '../../hooks/useCapability.js';
@@ -12,7 +14,7 @@ import { formatRelative } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { taskFailureText } from '../../lib/labels.js';
 import { ErrorBanner } from '../kit/error-banner.js';
-import { KeyValue } from '../kit/key-value.js';
+import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import {
@@ -33,6 +35,9 @@ import {
  *
  *   - one block per version that has been loaded: runs, Task results, the attainment rate with its
  *     sample size, proxy outcomes apart, last used, 「建议复核」;
+ *   - legacy 1238: in how many of those runs the Worker read the version's text — a run shows it
+ *     the name and description only — and, beside the rate and outside it, the outcomes of Tasks
+ *     whose Worker is not known to have;
  *   - under it, the same numbers per run environment (unknown is its own segment), the review
  *     suggestion on the segment it comes from;
  *   - failed Tasks grouped by Skill version × WorkerDefinition version × failure category × what
@@ -100,8 +105,8 @@ function UsageBody({ stats, t }: { readonly stats: SkillStatsWire; readonly t: T
     <div className="stack">
       <span className="text-3 text-small" data-testid="skill-usage-attribution">
         {t(
-          '统计整个工作区。达成率是联合归因：记的是 Task 所在的对话轮、目标步骤或目标被判达成，不是这个 Skill 让它达成；只算请求人确认和平台验收检查。',
-          'Counted across the workspace. Attainment is joint: it records that the conversation turn, goal step or goal a Task ran in was judged achieved, not that this Skill achieved it; only the requester’s word and the platform’s checks count.',
+          '统计整个工作区。达成率是联合归因：记的是 Task 所在的对话轮、目标步骤或目标被判达成，不是这个 Skill 让它达成；只算请求人确认和平台验收检查，而且只算 Worker 读到过正文的 Task；其余的单独列出。',
+          'Counted across the workspace. Attainment is joint: it records that the conversation turn, goal step or goal a Task ran in was judged achieved, not that this Skill achieved it; only the requester’s word and the platform’s checks count, and only for Tasks whose Worker read the Skill’s text; the others are listed apart.',
         )}
       </span>
       {loaded.map((version) => (
@@ -146,6 +151,65 @@ function ReviewSuggested({
   );
 }
 
+/** `runNumbers`, with whether the version's text reached the Worker (legacy 1238): the runs by it,
+ *  and the judged outcomes left out of the rate for want of it. */
+function skillNumbers(
+  {
+    usage,
+    outcomes,
+    outcomesWithoutText,
+  }: {
+    readonly usage: SkillUsageWire;
+    readonly outcomes: OutcomeTallyWire;
+    readonly outcomesWithoutText: OutcomeTallyWire;
+  },
+  t: Translate,
+): KeyValueItem[] {
+  const { read, notRead, unknown } = usage.text;
+  const { achieved, notAchieved, total } = outcomesWithoutText.primary;
+  const [runs, ...rest] = runNumbers(usage, outcomes, t, 'skill-usage');
+  return [
+    ...(runs ? [runs] : []),
+    {
+      key: 'text',
+      label: t('正文', 'Skill text'),
+      value: (
+        <span data-testid="skill-usage-text">
+          {t(
+            `读到 ${read} 次 · 没读 ${notRead} 次 · 无法确定 ${unknown} 次`,
+            `read in ${read} run(s) · not read in ${notRead} · unknown in ${unknown}`,
+          )}
+        </span>
+      ),
+    },
+    ...rest,
+    ...(total > 0
+      ? [
+          {
+            key: 'without-text',
+            label: t('未计入达成率', 'Not in the rate'),
+            value: (
+              <span className="row-wrap" data-testid="skill-usage-without-text">
+                <span>
+                  {t(
+                    `达成 ${achieved} · 未达成 ${notAchieved}`,
+                    `${achieved} achieved · ${notAchieved} not achieved`,
+                  )}
+                </span>
+                <span className="text-3 text-small">
+                  {t(
+                    'Worker 没有读正文，或无法确定读没读',
+                    'the Worker did not read the text, or it is unknown whether it did',
+                  )}
+                </span>
+              </span>
+            ),
+          },
+        ]
+      : []),
+  ];
+}
+
 function VersionBlock({
   version,
   reviewStreak,
@@ -165,10 +229,7 @@ function VersionBlock({
           <ReviewSuggested reviewStreak={reviewStreak} t={t} testId={`${testId}-review`} />
         ) : null}
       </div>
-      <KeyValue
-        items={runNumbers(version.usage, version.outcomes, t, 'skill-usage')}
-        testId={`${testId}-numbers`}
-      />
+      <KeyValue items={skillNumbers(version, t)} testId={`${testId}-numbers`} />
       {version.segments.length > 0 ? (
         <details
           className="disclosure"
@@ -218,7 +279,7 @@ function SegmentBlock({
           <ReviewSuggested reviewStreak={reviewStreak} t={t} testId={`${testId}-review`} />
         ) : null}
       </div>
-      <KeyValue items={runNumbers(segment.usage, segment.outcomes, t, 'skill-usage')} />
+      <KeyValue items={skillNumbers(segment, t)} />
     </div>
   );
 }
@@ -244,7 +305,7 @@ function FailureGroups({
             const workerName = worker.name ?? t('未命名的定义', 'Unnamed definition');
             return (
               <li
-                key={`${group.skillVersion}:${worker.id}:${worker.version}:${group.category}:${group.refusal}`}
+                key={`${group.skillVersion}:${worker.id}:${worker.version}:${group.category}:${group.refusal}:${group.textReached}`}
                 className="stack-s"
                 data-testid="skill-usage-failure-group"
               >
@@ -255,6 +316,17 @@ function FailureGroups({
                   )}
                 </span>
                 <span className="text-3 text-small">{taskFailureText(group, t)}</span>
+                {group.textReached ? null : (
+                  <span
+                    className="text-3 text-small"
+                    data-testid="skill-usage-failure-without-text"
+                  >
+                    {t(
+                      'Worker 没有读这个 Skill 的正文，或无法确定读没读',
+                      'The Worker did not read this Skill’s text, or it is unknown whether it did',
+                    )}
+                  </span>
+                )}
               </li>
             );
           })}
