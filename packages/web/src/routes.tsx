@@ -458,6 +458,7 @@ export function Routed({
         <TodayPage
           http={session.http}
           client={session.ws}
+          pushes={session.ws}
           onOpenChat={(id) => navigate(hrefs.chat(id))}
           trialWorkspace={adminAgentHere}
         />

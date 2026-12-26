@@ -10,13 +10,14 @@ import {
 } from 'react';
 import { useCapability } from '../../hooks/useCapability.js';
 import { useDecisionsValue } from '../../hooks/useDecisions.js';
+import { useGoalRefresh } from '../../hooks/useGoalRefresh.js';
 import { useMediaQuery } from '../../hooks/useMediaQuery.js';
 import { useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { type ChatSummary, chatTitle, isArchived } from '../../lib/chat-lifecycle.js';
 import { chatDayLabel, chatListTime, groupChatsByDay } from '../../lib/chat-list.js';
-import type { CapabilityCaller } from '../../lib/clients.js';
+import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { type DecisionItem, goalWait, namedDetail } from '../../lib/decisions.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { goalPauseReasonLabel, goalStepProgress, isTerminalGoalStatus } from '../../lib/goals.js';
@@ -45,6 +46,9 @@ const RECENT_CHATS = 5;
 const GOALS_READ = 200;
 /** How many of the goals still open are listed under the strip. */
 const OPEN_GOALS = 3;
+/** How often 我的目标 is read again while one of them is open: a goal moved from elsewhere pushes
+ *  nothing (legacy 1236). */
+const GOALS_REFRESH_MS = 30_000;
 /** How many decisions 等你决定 lists before 「还有 N 件」: a long list would push 我的智能体, which
  *  a chat links to, off the first screen. */
 const DECISIONS_SHOWN = 5;
@@ -58,6 +62,7 @@ export interface TodayPageProps {
   readonly http: CapabilityCaller;
   /** `session.ws` — the chat-group calls (`list_chats`, `new_chat`, `send_chat_message`). */
   readonly client: CapabilityCaller;
+  readonly pushes: PushSource;
   readonly onOpenChat: (chatId: string) => void;
   /** A platform administrator in a trial workspace — the agent's card says so (legacy 624). */
   readonly trialWorkspace?: boolean;
@@ -71,10 +76,16 @@ export interface TodayPageProps {
  * In one column the agent's card comes second, so the page is built in that order rather than
  * moved there by CSS: what is read and tabbed through is what is seen.
  */
-export function TodayPage({ http, client, onOpenChat, trialWorkspace = false }: TodayPageProps) {
+export function TodayPage({
+  http,
+  client,
+  pushes,
+  onOpenChat,
+  trialWorkspace = false,
+}: TodayPageProps) {
   const oneColumn = useMediaQuery(ONE_COLUMN_QUERY);
   const waiting = <WaitingOnYou http={http} />;
-  const goals = <MyGoals http={http} />;
+  const goals = <MyGoals http={http} pushes={pushes} />;
   const agent = <ExecutionReadinessCard http={http} trialWorkspace={trialWorkspace} />;
   const chats = <RecentChats client={client} />;
   return (
@@ -330,7 +341,13 @@ function NamedDecisions({
  *  still open. Only for a role
  *  that can confirm a goal: an auditor reads goals but never has one of its own to confirm (D9, and
  *  the empty state's next step — ask in a chat, then confirm — would be a dead end for it). */
-function MyGoals({ http }: { readonly http: CapabilityCaller }) {
+function MyGoals({
+  http,
+  pushes,
+}: {
+  readonly http: CapabilityCaller;
+  readonly pushes: PushSource;
+}) {
   const t = useT();
   const { principalId } = useWorkspaceIdentity(http);
   const can = useRoleCan(http);
@@ -341,6 +358,12 @@ function MyGoals({ http }: { readonly http: CapabilityCaller }) {
     { onBehalfOf: principalId, limit: GOALS_READ },
     { enabled: reads },
   );
+  useGoalRefresh(pushes, goals.reload, {
+    anyOpen:
+      goals.state.status === 'ready' &&
+      goals.state.data.items.some((goal) => !isTerminalGoalStatus(goal.status)),
+    everyMs: GOALS_REFRESH_MS,
+  });
   // GO19a-2: a goal waiting at a checkpoint of its requester's is running, and waits on them.
   const { items } = useDecisionsValue();
   if (!reads) return null;
