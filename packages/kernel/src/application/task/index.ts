@@ -371,3 +371,4 @@ export {
   listTaskToolCalls,
   storeWorkerToolCalls,
 } from './tool-calls.js';
+export { recordSkillReads } from './skill-reads.js';

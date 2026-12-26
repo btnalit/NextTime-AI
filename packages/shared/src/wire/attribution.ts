@@ -34,13 +34,23 @@ export const ObjectiveOutcomeWireSchema = z
   .strict();
 export type ObjectiveOutcomeWire = z.infer<typeof ObjectiveOutcomeWireSchema>;
 
+/** Whether a loaded Skill's text reached the Worker (legacy 1238). A run shows its Worker each
+ *  Skill's name and description; the text only once the Worker opens it. `read`: a tool call its
+ *  runtime reported showed it. `not_read`: the run ended and none of the calls it reported did.
+ *  `unknown`: it has not ended, or its calls are not all on record. */
+export const SKILL_TEXT_REACH_VALUES = ['read', 'not_read', 'unknown'] as const;
+export const SkillTextReachSchema = z.enum(SKILL_TEXT_REACH_VALUES);
+export type SkillTextReach = z.infer<typeof SkillTextReachSchema>;
+
 /** A Skill version a WorkerRun loaded (`worker_run_skills`, recorded by the kernel when it created
- *  the run — authoritative). `name` is the Skill's own name at that version. */
+ *  the run — authoritative). `name` is the Skill's own name at that version. `text`: whether its
+ *  text reached the Worker — from the runtime's account of its run, not the kernel's own. */
 export const SkillLoadWireSchema = z
   .object({
     skillId: z.string(),
     version: z.number().int().positive(),
     name: z.string(),
+    text: SkillTextReachSchema,
   })
   .strict();
 export type SkillLoadWire = z.infer<typeof SkillLoadWireSchema>;
