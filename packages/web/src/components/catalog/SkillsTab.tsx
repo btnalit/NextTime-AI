@@ -651,6 +651,7 @@ export function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
           onRefresh={refresh}
           refreshing={skills.state.refreshing}
           testId="skills-new-draft"
+          nothingYet={rows.length === 0 && itemId === undefined}
         />
         <DraftExpiryNote testId="skills-draft-expiry-note" />
         {rows.length === 0 ? (

@@ -218,9 +218,10 @@
             { "file": "packages/web/src/narrow-tables.guard.test.ts" },
             { "file": "packages/web/e2e/00-gates/content.spec.ts", "has": "expectControlsAligned" },
             { "file": "packages/web/src/table-headers.guard.test.ts" },
+            { "file": "packages/web/src/table-actions.guard.test.ts" },
+            { "file": "packages/web/src/page-descriptions.guard.test.ts" },
             { "file": "packages/web/e2e/00-gates/content.spec.ts", "has": "flat colour: page, primary button, active navigation item" }
-          ],
-          "gaps": [{ "what": "表格操作列守卫", "task": "console-8" }]
+          ]
         },
         "staging": { "na": "外观不随部署变，web-e2e 已对真实内核跑" },
         "real": { "na": "不经过模型" },

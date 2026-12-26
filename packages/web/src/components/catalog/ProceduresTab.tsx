@@ -630,6 +630,7 @@ export function ProceduresTab({ http, itemId, onSelectItem }: CatalogTabProps) {
           onRefresh={refresh}
           refreshing={procedures.state.refreshing}
           testId="procedures-new-draft"
+          nothingYet={rows.length === 0 && itemId === undefined}
         />
         <DraftExpiryNote testId="procedures-draft-expiry-note" />
         {rows.length === 0 ? (

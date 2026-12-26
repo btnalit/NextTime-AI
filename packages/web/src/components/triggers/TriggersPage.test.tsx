@@ -144,7 +144,7 @@ describe('TriggersPage (S11 TR2b)', () => {
       ),
     );
     // A builder sees only their own, and is told so (#1718 UX P3-4).
-    expect(screen.getByText(/你只能看到自己建的。$/)).toBeTruthy();
+    expect(screen.getByText(/你只能看到自己建的。$/, { selector: 'summary *' })).toBeTruthy();
     expect(screen.getByTestId('trigger-new')).toBeTruthy();
     cleanup();
 

@@ -106,15 +106,18 @@ export function NotificationsPage({ http, pushes }: NotificationsPageProps) {
   const refreshing = list.state.status === 'ready' && list.state.refreshing;
   const filtered = subject !== 'all' || unreadOnly;
   const unread = bell.ready ? bell.unread : null;
-  const header = (primaryAction?: ReactNode, actions?: ReactNode) => (
+  const header = (actions?: ReactNode) => (
     <PageHeader
       breadcrumb={breadcrumbFor('notifications', t)}
       title={t('通知', 'Notifications')}
       description={t(
+        '和你有关的进展：任务、目标、审批和预算。只有你自己看得到。',
+        'News that concerns you: tasks, goals, approvals and budgets. Only you see it.',
+      )}
+      more={t(
         '与你有关的事：你的任务失败、目标结束或暂停、动作请求有了结果或等你审批、目标的检查点有了结果或等你决定、定时任务被跳过或暂停，以及工作区的预算提醒。只有你看得到自己的通知。',
         'What concerns you: your task failed, your goal ended or paused, an action request was decided or awaits your approval, a goal’s checkpoint was decided or awaits your decision, your scheduled task was skipped or paused, or the workspace neared its budget. Only you see your notifications.',
       )}
-      primaryAction={primaryAction}
       actions={actions}
     />
   );
@@ -140,26 +143,30 @@ export function NotificationsPage({ http, pushes }: NotificationsPageProps) {
   return (
     <div className="page notifications-page">
       {header(
-        // The bell's: every one of the reader's notifications, whatever this page shows. Under a
-        // subject it would mark the other subjects' too, so it is offered only on 全部
-        // (UX on #1719; the kernel marks by ids or up to the newest, not by kind).
-        unread !== null && unread > 0 && subject === 'all' ? (
+        <>
+          {/* The bell's: every one of the reader's notifications, whatever this page shows. Under a
+              subject it would mark the other subjects' too, so it is offered only on 全部 (UX on
+              #1719; the kernel marks by ids or up to the newest, not by kind). It comes and goes
+              with new notifications and cannot be undone: it stands before 刷新, never in the place
+              刷新 had. */}
+          {unread !== null && unread > 0 && subject === 'all' ? (
+            <Button
+              variant="secondary"
+              onClick={bell.markAllRead}
+              data-testid="notifications-page-mark-all"
+            >
+              {t('全部标为已读', 'Mark all read')}
+            </Button>
+          ) : null}
           <Button
-            variant="secondary"
-            onClick={bell.markAllRead}
-            data-testid="notifications-page-mark-all"
+            variant="ghost"
+            aria-busy={refreshing}
+            disabled={refreshing}
+            onClick={() => void list.reload()}
           >
-            {t('全部标为已读', 'Mark all read')}
+            {t('刷新', 'Refresh')}
           </Button>
-        ) : undefined,
-        <Button
-          variant="ghost"
-          aria-busy={refreshing}
-          disabled={refreshing}
-          onClick={() => void list.reload()}
-        >
-          {t('刷新', 'Refresh')}
-        </Button>,
+        </>,
       )}
 
       <div className="page-toolbar row-wrap">
