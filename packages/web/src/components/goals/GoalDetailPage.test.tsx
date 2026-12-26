@@ -2381,7 +2381,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       tell('goal_run', 'goal-1');
       await waitFor(() => expect(tone()).toBe('warn'));
       expect(screen.getByTestId('goal-checkpoint-waits').textContent).toContain(
-        '现在没有这样的人，到期后目标会停下来。可以请工作区所有者给一位成员这个权限，或者先暂停目标',
+        '现在没有这样的人，到期后目标会停下来。工作区所有者可以给一位成员这个权限，或者先暂停目标',
       );
     });
 

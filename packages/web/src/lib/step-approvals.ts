@@ -225,15 +225,16 @@ export function checkpointsToDecide(
     .flatMap((step) => (step.approval ? [step.approval] : []));
 }
 
-/** The checkpoints of `detail` that wait for someone other than its reader, in the plan's order. */
-export function checkpointsOfOthers(detail: GoalDetailWire): StepApprovalWire[] {
-  const order = new Map(detail.planRevision.plan.steps.map((step, index) => [step.key, index]));
-  return detail.steps
-    .flatMap(({ approval, supersededInRevision }) =>
-      approval && supersededInRevision === null ? [approval] : [],
-    )
-    .filter((approval) => approval.status === 'pending' && !approval.mayDecide)
-    .sort((a, b) => (order.get(a.stepKey) ?? 0) - (order.get(b.stepKey) ?? 0));
+/** The checkpoints of `detail` that wait for someone other than its reader, the first to run out
+ *  first, as everywhere else they are listed. */
+export function checkpointsOfOthers(detail: GoalDetailWire): readonly StepApprovalWire[] {
+  return soonestFirst(
+    detail.steps
+      .flatMap(({ approval, supersededInRevision }) =>
+        approval && supersededInRevision === null ? [approval] : [],
+      )
+      .filter((approval) => approval.status === 'pending' && !approval.mayDecide),
+  );
 }
 
 /** Whom a checkpoint waits for: 「检查点在等…决定」, with `stepKey` naming which one. */
@@ -269,7 +270,7 @@ export function nobodyDecidesText(
       ? ['或者先暂停目标', 'pause the goal']
       : ['或者由请求人先暂停目标', 'have the requester pause the goal'];
   return t(
-    `现在没有这样的人，到期后目标会停下来。可以请工作区所有者给一位成员这个权限，${zh}，再在「修订计划…」里改掉或移除这个检查点。`,
+    `现在没有这样的人，到期后目标会停下来。工作区所有者可以给一位成员这个权限，${zh}，再在「修订计划…」里改掉或移除这个检查点。`,
     `There is nobody like that now, so the goal stops once its time runs out. A workspace owner can give a member that right; or ${en}, then change or remove the checkpoint under “Revise plan…”.`,
   );
 }

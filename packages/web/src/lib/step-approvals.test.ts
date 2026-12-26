@@ -139,12 +139,13 @@ describe('lib/step-approvals', () => {
     const goal = goalDetail({
       steps: [
         step(held('waits')),
+        step(held('sooner', { expiresAt: new Date(Date.now() + 60_000).toISOString() })),
         step(held('mine', { mayDecide: true })),
         step(held('passed', { status: 'approved' })),
         step(held('replaced'), { supersededInRevision: 2 }),
       ],
     });
-    expect(checkpointsOfOthers(goal).map((approval) => approval.id)).toEqual(['waits']);
+    expect(checkpointsOfOthers(goal).map((approval) => approval.id)).toEqual(['sooner', 'waits']);
 
     const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
     const byGoal = goalsWaitingOnOthers([

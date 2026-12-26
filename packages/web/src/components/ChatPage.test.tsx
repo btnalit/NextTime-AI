@@ -281,6 +281,8 @@ describe('ChatPage inline approval card (C8)', () => {
     // The notice sets its children side by side: with more than one, each is a narrow column.
     const notice = link.closest('.notice');
     expect(notice?.children).toHaveLength(1);
+    // In a sentence colour alone does not tell a link from the words beside it.
+    expect(link.classList.contains('link-inline')).toBe(true);
     expect(notice?.textContent).toMatch(/含 1 处疑似凭据。.*去审批页核对$/);
   });
 

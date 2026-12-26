@@ -261,7 +261,11 @@ export function ApprovalCard({
                 )}
                 {sentenceGap(t)}
                 {approvalsHref !== undefined ? (
-                  <a href={approvalsHref} data-testid="approval-review-on-page">
+                  <a
+                    className="link-inline"
+                    href={approvalsHref}
+                    data-testid="approval-review-on-page"
+                  >
                     {t('去审批页核对', 'Review on the approvals page')}
                   </a>
                 ) : null}
