@@ -256,6 +256,36 @@ describe('ChatPage inline approval card (C8)', () => {
     await waitFor(() => expect(within(card).getByTestId('approval-policy')).toBeTruthy());
   });
 
+  it('legacy 1247: what a suspected credential asks for reads as one paragraph, link included', async () => {
+    const fake = fakeClient();
+    const http = scriptedHttp({
+      get_action: () => ({
+        id: 'ar-1',
+        params: { note: 'x' },
+        onBehalfOf: 'someone-else',
+        requesterCanApprove: null,
+        publishedDefinition: { version: 1, requestIsCurrent: true },
+      }),
+    });
+    renderChat(fake.client, http);
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      const message = pendingCardMessage(1, 'ar-1');
+      fake.deliver({
+        ...message,
+        content: { ...(message.content as object), suspectedSecretValues: 1 },
+      });
+      fake.caughtUp();
+    });
+    const link = await screen.findByTestId('approval-review-on-page');
+    // The notice sets its children side by side: with more than one, each is a narrow column.
+    const notice = link.closest('.notice');
+    expect(notice?.children).toHaveLength(1);
+    // In a sentence colour alone does not tell a link from the words beside it.
+    expect(link.classList.contains('link-inline')).toBe(true);
+    expect(notice?.textContent).toMatch(/含 1 处疑似凭据。.*去审批页核对$/);
+  });
+
   it('legacy 1242: the card shows the parameters of the request, read from its row and masked', async () => {
     const fake = fakeClient();
     let answer: (row: unknown) => void = () => undefined;
@@ -336,6 +366,25 @@ describe('ChatPage inline approval card (C8)', () => {
     expect(within(card).queryByTestId('approval-approve-blocked')).toBeNull();
     fireEvent.click(button('批准'));
     await waitFor(() => expect(http.decisions().map((call) => call.name)).toEqual(['approve']));
+  });
+
+  it('legacy 1242: a row that says nothing of its parameters is not one without parameters', async () => {
+    const fake = fakeClient();
+    const http = scriptedHttp({
+      get_action: () => ({ id: 'ar-1', onBehalfOf: 'someone-else', requesterCanApprove: null }),
+    });
+    renderChat(fake.client, http);
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(pendingCardMessage(1, 'ar-1'));
+      fake.caughtUp();
+    });
+    const card = await screen.findByTestId('action-request-card');
+    expect(await within(card).findByTestId('action-card-params-failed')).toBeTruthy();
+    expect(within(card).queryByText('没有参数。')).toBeNull();
+    expect(within(card).getByRole<HTMLButtonElement>('button', { name: '批准' }).disabled).toBe(
+      true,
+    );
   });
 
   it('batch 11a: once decided, the card is one line with who decided it and why, read from its row', async () => {
