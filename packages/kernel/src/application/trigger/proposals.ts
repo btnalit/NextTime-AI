@@ -188,7 +188,7 @@ export async function proposeTrigger(
       workspaceId,
       person.principalId,
       definition.action,
-      input,
+      { ...input, readOnly: definition.readOnly ?? false },
     );
   } else {
     budget = promptBudget(definition.budget, settings.triggerPromptBudget);

@@ -1176,6 +1176,8 @@ describe('the planner when the goal’s acceptance did not pass (S11 GO10b)', ()
         ],
         steps: [],
         absenceBaselines: [],
+        baselinesRequired: true,
+        checkBaselines: [],
         overriddenChecks: [],
       } as unknown as GoalDetailWire['acceptance'],
       ...overrides,
@@ -1262,6 +1264,8 @@ describe('the planner when the goal’s acceptance did not pass (S11 GO10b)', ()
         ],
         steps: [],
         absenceBaselines: [],
+        baselinesRequired: true,
+        checkBaselines: [],
         overriddenChecks: [],
       } as unknown as GoalDetailWire['acceptance'],
     });
