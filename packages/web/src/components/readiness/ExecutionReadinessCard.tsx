@@ -6,13 +6,13 @@ import type {
 import { type ReactNode, useMemo, useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { useT } from '../../lib/i18n.js';
+import { useLang, useT } from '../../lib/i18n.js';
 import { executionReadinessMissingCodeLabel } from '../../lib/labels.js';
 import { hrefs } from '../../lib/router.js';
 import { sameNameIds } from '../../lib/same-name.js';
-import { Button } from '../kit/button.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Icon } from '../kit/icon.js';
+import { MoreToggle } from '../kit/more-toggle.js';
 import { SameNameId } from '../kit/same-name-id.js';
 import { DashboardCard } from '../kit/section.js';
 import { SkeletonRows } from '../kit/skeleton.js';
@@ -168,6 +168,7 @@ function Row({
   readonly 'data-status'?: string;
   readonly 'data-health'?: string | undefined;
 }) {
+  const { lang } = useLang();
   return (
     <li className="agent-row" {...data}>
       {mark}
@@ -177,7 +178,8 @@ function Row({
         {text}
         {href === undefined && ask !== undefined ? (
           <>
-            {' '}
+            {/* A Chinese full stop carries its own space. */}
+            {lang === 'en' ? ' ' : null}
             <FixHint href={undefined} label={undefined} ask={ask} />
           </>
         ) : null}
@@ -358,20 +360,12 @@ function Systems({
         </ul>
       ) : null}
       {folded > 0 ? (
-        <div className="agent-more">
-          <Button
-            variant="ghost"
-            size="s"
-            onClick={() => setExpanded((value) => !value)}
-            aria-expanded={expanded}
-            data-testid="execution-readiness-toggle"
-          >
-            {expanded
-              ? t('收起', 'Show fewer')
-              : t(`还有 ${folded} 个用不了`, `${folded} more it cannot use`)}
-            <Icon name="chevron-down" size="s" />
-          </Button>
-        </div>
+        <MoreToggle
+          expanded={expanded}
+          onChange={setExpanded}
+          more={t(`还有 ${folded} 个用不了`, `${folded} more it cannot use`)}
+          testId="execution-readiness-toggle"
+        />
       ) : null}
     </>
   );

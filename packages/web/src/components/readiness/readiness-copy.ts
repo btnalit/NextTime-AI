@@ -170,9 +170,10 @@ function askFor(fix: Fix, reader: ReadinessReader, t: Translate): string | undef
   // Where only an owner may, the owners are named (legacy 245); where another role may too, the
   // names would leave those people out, so the roles alone are said.
   const ownerOnly = holderRoles(fix.name).length === 0 ? owners : undefined;
+  const who = capabilityHolders(fix.name, t, 'or');
   return t(
-    `这一步要${capabilityHolders(fix.name, t, 'or')}来做，请联系${ownerOnly ?? '他们'}。`,
-    `${capabilityHolders(fix.name, t, 'or')} has to do this; ask ${ownerOnly ?? 'one of them'}.`,
+    `这一步要${who}来做，请联系${ownerOnly ?? '他们'}。`,
+    `${who.charAt(0).toUpperCase()}${who.slice(1)} has to do this; ask ${ownerOnly ?? 'one of them'}.`,
   );
 }
 

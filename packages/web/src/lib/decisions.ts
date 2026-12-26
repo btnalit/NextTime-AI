@@ -49,8 +49,10 @@ export interface DecisionItem {
   /** An action request's impact, which its mark's colour repeats. */
   readonly impact?: BlastRadius;
   /** The system an action request acts on and whom it acts for: ids, for a page that names them
-   *  ({@link actionDetail}). */
+   *  ({@link namedDetail}). */
   readonly target?: { readonly gatekeeperId: string; readonly onBehalfOf: string };
+  /** Who asked for a connection: an id, for a page that names it ({@link namedDetail}). */
+  readonly requestedBy?: string;
 }
 
 /** Why a goal waits on the person who asked for it — `null` when it does not. A pause the
@@ -162,9 +164,10 @@ export function actionDecisions(
   });
 }
 
-/** An action's line with its system and the person it acts for: 「动作 · 高影响 · staging 容器 ·
- *  代表 周岚」. A name that is not known is left out, never shown as an id. */
-export function actionDetail(
+/** A row's line with the names its ids stand for — an action's system and the person it acts for
+ *  (「动作 · 高影响 · staging 容器 · 代表 周岚」), a connection's requester (「连接申请 · 周岚」).
+ *  A name that is not known is left out, never shown as an id. */
+export function namedDetail(
   item: DecisionItem,
   names: {
     readonly systems: ReadonlyMap<string, string>;
@@ -172,6 +175,10 @@ export function actionDetail(
   },
   t: Translate,
 ): string {
+  if (item.requestedBy !== undefined) {
+    const requester = names.people.get(item.requestedBy);
+    return requester !== undefined ? `${item.detail} · ${requester}` : item.detail;
+  }
   if (item.target === undefined) return item.detail;
   const system = names.systems.get(item.target.gatekeeperId);
   const person = names.people.get(item.target.onBehalfOf);
@@ -223,6 +230,8 @@ export function connectionRequestDecisions(
         detail: t('连接申请', 'Connection request'),
         href: canOpen(href) !== false ? href : null,
         since: when(request.requestedAt),
+        // One the admin agent made carries its administrator's id: that person did not ask.
+        ...(request.adminAgentSessionId === undefined ? { requestedBy: request.requestedBy } : {}),
       };
     });
 }

@@ -17,7 +17,7 @@ import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { type ChatSummary, chatTitle, isArchived } from '../../lib/chat-lifecycle.js';
 import { chatDayLabel, chatListTime, groupChatsByDay } from '../../lib/chat-list.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { type DecisionItem, actionDetail, goalWait } from '../../lib/decisions.js';
+import { type DecisionItem, goalWait, namedDetail } from '../../lib/decisions.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { goalPauseReasonLabel, goalStepProgress, isTerminalGoalStatus } from '../../lib/goals.js';
 import type { WorkspaceInfo } from '../../lib/governance.js';
@@ -31,6 +31,7 @@ import { Button } from '../kit/button.js';
 import { StatusStrip, type StatusStripItem } from '../kit/data-panel.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Icon } from '../kit/icon.js';
+import { MoreToggle } from '../kit/more-toggle.js';
 import { RouteLink } from '../kit/route-link.js';
 import { DashboardCard } from '../kit/section.js';
 import { SkeletonRows } from '../kit/skeleton.js';
@@ -43,6 +44,9 @@ const RECENT_CHATS = 5;
 const GOALS_READ = 200;
 /** How many of the goals still open are listed under the strip. */
 const OPEN_GOALS = 3;
+/** How many decisions 等你决定 lists before 「还有 N 件」: a long list would push 我的智能体, which
+ *  a chat links to, off the first screen. */
+const DECISIONS_SHOWN = 5;
 /** How often 最近对话 is read again while one of its chats is being answered (as `ChatListPane`). */
 const OPEN_TURN_REFRESH_MS = 5_000;
 /** Below this the right column's cards go under the left one's (design §11.6). */
@@ -241,12 +245,16 @@ function AskBox({
   );
 }
 
-/** 「等你决定」 in full — the bell's list, from the same read. */
+/** 「等你决定」 — the bell's list, from the same read: the first few, the rest one press away. */
 function WaitingOnYou({ http }: { readonly http: CapabilityCaller }) {
   const t = useT();
   const { items, counts, ready, applies } = useDecisionsValue();
+  const [expanded, setExpanded] = useState(false);
   if (!applies) return null;
   const title = t('等你决定', 'Waiting on you');
+  const shown = expanded ? items : items.slice(0, DECISIONS_SHOWN);
+  // From the title's count: admin proposals are one row, the last, that stands for several.
+  const folded = counts.total - DECISIONS_SHOWN;
   return (
     <DashboardCard
       title={
@@ -275,16 +283,28 @@ function WaitingOnYou({ http }: { readonly http: CapabilityCaller }) {
             'Nothing is waiting on you. New approvals, connection requests and goals that need you show up here.',
           )}
         </p>
-      ) : items.some((item) => item.target !== undefined) ? (
-        <NamedDecisions http={http} items={items} label={title} />
       ) : (
-        <DecisionList items={items} label={title} testId="today-decision-list" />
+        <>
+          {items.some((item) => item.target !== undefined || item.requestedBy !== undefined) ? (
+            <NamedDecisions http={http} items={shown} label={title} />
+          ) : (
+            <DecisionList items={shown} label={title} testId="today-decision-list" />
+          )}
+          {items.length > DECISIONS_SHOWN ? (
+            <MoreToggle
+              expanded={expanded}
+              onChange={setExpanded}
+              more={t(`还有 ${folded} 件`, `${folded} more`)}
+              testId="today-decisions-toggle"
+            />
+          ) : null}
+        </>
       )}
     </DashboardCard>
   );
 }
 
-/** The list once an action is in it: only then are the names of its system and requester read. */
+/** The list once an action or a connection request is in it: only then are the names read. */
 function NamedDecisions({
   http,
   items,
@@ -298,7 +318,7 @@ function NamedDecisions({
   const systems = useGatekeeperDirectory(http).names;
   const people = usePrincipalNames(http);
   const named = useMemo(
-    () => items.map((item) => ({ ...item, detail: actionDetail(item, { systems, people }, t) })),
+    () => items.map((item) => ({ ...item, detail: namedDetail(item, { systems, people }, t) })),
     [items, systems, people, t],
   );
   return <DecisionList items={named} label={label} testId="today-decision-list" />;

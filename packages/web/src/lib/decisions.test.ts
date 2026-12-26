@@ -2,12 +2,12 @@ import type { ActionRequestWire, ConnectionRequestWire, GoalRunWire } from '@nex
 import { describe, expect, it } from 'vitest';
 import {
   actionDecisions,
-  actionDetail,
   adminProposalDecisions,
   connectionRequestDecisions,
   decisionCounts,
   goalDecisions,
   goalWait,
+  namedDetail,
   sortDecisions,
   waitedText,
   waitsOnSomeoneElse,
@@ -127,9 +127,27 @@ describe('lib/decisions', () => {
     if (row === undefined) throw new Error('no row');
     const systems = new Map([['g-1', '工单系统']]);
     const people = new Map([['p-1', '周岚']]);
-    expect(actionDetail(row, { systems, people }, t)).toBe('动作 · 高影响 · 工单系统 · 代表 周岚');
-    expect(actionDetail(row, { systems, people: new Map() }, t)).toBe('动作 · 高影响 · 工单系统');
-    expect(actionDetail(row, { systems: new Map(), people: new Map() }, t)).toBe('动作 · 高影响');
+    expect(namedDetail(row, { systems, people }, t)).toBe('动作 · 高影响 · 工单系统 · 代表 周岚');
+    expect(namedDetail(row, { systems, people: new Map() }, t)).toBe('动作 · 高影响 · 工单系统');
+    expect(namedDetail(row, { systems: new Map(), people: new Map() }, t)).toBe('动作 · 高影响');
+  });
+
+  it('a connection request names who asked, unless the admin agent did', () => {
+    const request = { status: 'requested', target: 'https://tickets.example', requestedBy: 'p-1' };
+    const [asked, byAgent] = connectionRequestDecisions(
+      [
+        { ...request, id: 'a' },
+        { ...request, id: 'b', adminAgentSessionId: 's-1' },
+      ] as unknown as ConnectionRequestWire[],
+      t,
+      open,
+    );
+    if (asked === undefined || byAgent === undefined) throw new Error('no row');
+    const systems = new Map<string, string>();
+    const people = new Map([['p-1', '周岚']]);
+    expect(namedDetail(asked, { systems, people }, t)).toBe('连接申请 · 周岚');
+    expect(namedDetail(asked, { systems, people: new Map() }, t)).toBe('连接申请');
+    expect(namedDetail(byAgent, { systems, people }, t)).toBe('连接申请');
   });
 
   it('says how long a row has waited', () => {

@@ -26,7 +26,7 @@ export interface DecisionListProps {
 /**
  * components/decisions/DecisionList: 「等你决定」 rows — what to decide, which kind of decision and
  * how long it has waited, oldest first (`lib/decisions`). The bell shows the first few; 今天
- * shows them all. A row the reader cannot open where it is decided stays as text.
+ * folds what is past its first five. A row the reader cannot open where it is decided stays as text.
  */
 export function DecisionList({ items, label, onOpen, testId }: DecisionListProps) {
   const t = useT();

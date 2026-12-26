@@ -209,6 +209,35 @@ describe('TodayPage', () => {
     expect(quiet.http.calls.some((c) => c.name === 'list_gatekeepers')).toBe(false);
   });
 
+  it('folds what waits past the first five, counting each admin proposal', () => {
+    const items = Array.from({ length: 7 }, (_, n) => ({
+      key: `k-${n}`,
+      kind: n === 6 ? ('adminProposals' as const) : ('goal' as const),
+      title: `t-${n}`,
+      detail: '',
+      href: null,
+      since: null,
+    }));
+    renderToday({
+      decisions: { ...NOTHING_WAITS, items, counts: { approvals: 3, goals: 6, total: 9 } },
+    });
+    expect(screen.getAllByTestId('decision-row')).toHaveLength(5);
+    const toggle = screen.getByTestId('today-decisions-toggle');
+    expect(toggle.textContent).toBe('还有 4 件');
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId('decision-row')).toHaveLength(7);
+    expect(toggle.textContent).toBe('收起');
+    cleanup();
+    renderToday({
+      decisions: {
+        ...NOTHING_WAITS,
+        items: items.slice(0, 5),
+        counts: { approvals: 0, goals: 5, total: 5 },
+      },
+    });
+    expect(screen.queryByTestId('today-decisions-toggle')).toBeNull();
+  });
+
   it('in one column the agent’s card comes second, in the document as on screen', async () => {
     const order = () =>
       ['today-decisions', 'today-agent', 'today-goals', 'today-chats']

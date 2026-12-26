@@ -399,6 +399,7 @@ describe('ExecutionReadinessCard', () => {
     expect(missing.querySelector('a')).toBeNull();
     // Audit P1-4: reads need no grant — the no-grant line says it is about writes.
     expect(missing.textContent).toContain('写操作授权（只读操作不需要授权');
+    expect(missing.textContent).toContain('。这一步要工作区所有者来做');
   });
 
   it('legacy 245: an ask only an owner answers names the owners, one without a name as 「所有者」', async () => {

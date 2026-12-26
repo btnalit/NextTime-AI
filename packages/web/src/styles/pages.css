@@ -3413,12 +3413,12 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   overflow-wrap: anywhere;
 }
 
-.agent-more {
+.more-toggle {
   padding: 6px var(--space-2);
   border-top: 1px solid var(--border);
 }
 
-.agent-more [aria-expanded="true"] svg {
+.more-toggle [aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
 
