@@ -582,6 +582,7 @@ function ConnectionStep({
   const [creating, setCreating] = useState(false);
   /** The last keystroke in the GATE_ID field was normalized (capitals, `_`, …) — said under it. */
   const [gateIdAdjusted, setGateIdAdjusted] = useState(false);
+  const gateIdInput = useRef<HTMLInputElement>(null);
   const showCreateForm = path === 'hosted' && isAdmin && creating;
   // Review N2 of #567: platform-side only — a non-administrator's catalog never lists such an
   // instance, so nothing is read for them.
@@ -607,8 +608,8 @@ function ConnectionStep({
             hint={
               <>
                 {t(
-                  '可选：填了以后下面清单里的占位符会替换成它，自注册后自动选中。2–64 位小写字母、数字或连字符，以字母或数字开头；大写、下划线、空格和点会自动转换。',
-                  'Optional — fills the placeholders below and auto-selects the gate once it announces. Lowercase letters, digits and hyphens, 2–64 characters, starting with a letter or digit; capitals, underscores, spaces and dots are converted for you.',
+                  '先填它：下面的命令和文件要用到这个名字，填好才能复制；门自注册后也按它自动选中。2–64 位小写字母、数字或连字符，以字母或数字开头；大写、下划线、空格和点会自动转换。',
+                  'Fill this in first: the commands and files below use the name and can be copied once it is there, and the gate is selected by it when it announces. Lowercase letters, digits and hyphens, 2–64 characters, starting with a letter or digit; capitals, underscores, spaces and dots are converted for you.',
                 )}
                 {gateIdAdjusted && intendedGateId.length > 0 ? (
                   <span data-testid="launcher-intended-gate-id-adjusted">
@@ -621,8 +622,8 @@ function ConnectionStep({
             error={
               intendedGateIdProblem === 'format'
                 ? t(
-                    '至少需要 2 个字符：小写字母、数字或连字符，以字母或数字开头，例如 gatekeeper-ops-host。',
-                    'Needs at least 2 characters — lowercase letters, digits or hyphens, starting with a letter or digit, e.g. gatekeeper-ops-host.',
+                    '至少需要 2 个字符：小写字母、数字或连字符；开头和 gatekeeper- 后面的第一个字符要是字母或数字，例如 gatekeeper-ops-host。',
+                    'Needs at least 2 characters — lowercase letters, digits or hyphens; the first one, and the first behind gatekeeper-, must be a letter or digit, e.g. gatekeeper-ops-host.',
                   )
                 : intendedGateIdProblem === 'taken'
                   ? t(
@@ -639,6 +640,7 @@ function ConnectionStep({
           >
             <Input
               id="launcher-intended-gate-id"
+              ref={gateIdInput}
               // The launcher's other choices take effect step by step; a typed GATE_ID is the one
               // thing to lose on a stray Escape (legacy 497 rule, #794 UX P3-1).
               data-discard-guard
@@ -662,6 +664,8 @@ function ConnectionStep({
                   onClick={() => {
                     setGateIdAdjusted(false);
                     onIntendedGateId(suggestedId);
+                    // The button goes away with the empty field: the focus goes to what it filled.
+                    gateIdInput.current?.focus();
                   }}
                   data-testid="launcher-intended-gate-id-suggest"
                 >

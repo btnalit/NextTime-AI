@@ -137,10 +137,14 @@ services:
 | 检出目录里的 `docker-compose.override.yml` | 指向上面那个文件的链接，git 忽略它。compose 在检出目录里自动把它和 `docker-compose.yml` 合在一起，所有命令（包括 `apply-release.sh`）不用加参数 |
 | 清单、ssh 命令策略 | `<NEXTTIME_DATA>/config/gatekeepers/<system>/`，只读挂给门 |
 | 门自己的数据 | `<NEXTTIME_DATA>/gatekeepers/<system>/`，属主 `10001:10001` |
-| 私钥、`known_hosts`、令牌 | `<NEXTTIME_DATA>/secrets/<system>/`，`root:10001`，目录 0750、文件 0640，只读挂给门；不进文件备份 |
+| 私钥、`known_hosts`、令牌 | `<NEXTTIME_DATA>/secrets/gatekeepers/<system>/`（平台自己的密钥目录也在 `secrets/` 下，门的单放一层，不会重名），`root:10001`，目录 0750、文件 0640，只读挂给门；不进文件备份 |
 
 - 建链接（§4b 的准备命令里已有）：`ln -s <NEXTTIME_DATA>/config/docker-compose.override.yml docker-compose.override.yml`。
   检出目录里原来就有一个真文件时，先把它移到 `config/` 下再建链接。
+- **令牌、密码不要写进叠加文件**（`environment:` 也不行）：`config/` 只读挂给内核，也进每晚的文件备份。门的凭证只放
+  `secrets/gatekeepers/<system>/`，叠加文件里写它在容器里的路径。
+- 链接丢了，或它指的文件不在，compose 当作没有叠加文件，不报错，本机的门会在下一次 `up` 时不在栈里。换一份检出、
+  或在新主机上恢复备份之后，重建链接再用下面的命令核对。
 - `.env` 里设了 `COMPOSE_FILE` 时 compose 不再自动读叠加文件，要在那一行末尾加上 `:docker-compose.override.yml`。
 - 几个门写在同一个文件的 `services:` 下，一个门一段。不要写平台自己的服务名（`gatekeeper-docker` 等）：那是改平台的
   服务，不是加一个门。
@@ -563,7 +567,7 @@ curl -s https://<host>:8443/api/cap/deprecate_operation \
 # 这里不删任何 Workspace/图数据，只是停止/移除这一个门容器与它的 compose 服务定义）：
 docker compose stop gatekeeper-<system>
 docker compose rm -f gatekeeper-<system>
-# 然后从叠加文件（§4.1）里删掉这个服务块，再删 <NEXTTIME_DATA> 下 config/gatekeepers/<system>、secrets/<system>
+# 然后从叠加文件（§4.1）里删掉这个服务块，再删 <NEXTTIME_DATA> 下 config/gatekeepers/<system>、secrets/gatekeepers/<system>
 ```
 门实例本身在图里留下的 Gatekeeper/Operation 对象、已产生的 Fact/ActionRequest/AuditRecord 均不会
 被这几步删除——design §12"审计 append-only"，这是刻意的。

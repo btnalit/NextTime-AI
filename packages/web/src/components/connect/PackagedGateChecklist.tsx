@@ -19,27 +19,48 @@ export interface PackagedGateChecklistProps {
   readonly testId?: string;
 }
 
-/** One block to copy: what it is and where it goes, then the text. */
+/** One block to copy: what it is and where it goes, then the text. Commands wrap; a file keeps its
+ *  lines, so it scrolls sideways and takes the keyboard focus to do it. No copy button while the
+ *  text still holds the `<system>` placeholder: a shell reads it as a redirection, and the rest of
+ *  the commands, run as root, would make directories of that name. */
 function CopyBlock({
   caption,
   label,
   value,
+  form,
+  placeholder,
   testId,
 }: {
   readonly caption: React.ReactNode;
   readonly label: string;
   readonly value: string;
+  readonly form: 'commands' | 'file';
+  readonly placeholder: boolean;
   readonly testId: string;
 }) {
   return (
     <div className="stack-s">
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
         <span className="wrap-anywhere">{caption}</span>
-        <CopyButton value={value} label={label} />
+        {placeholder ? null : <CopyButton value={value} label={label} />}
       </div>
-      <pre className="code-block" data-testid={testId}>
-        {value}
-      </pre>
+      {form === 'commands' ? (
+        <pre className="code-block pre-wrap" data-testid={testId}>
+          {value}
+        </pre>
+      ) : (
+        <pre
+          className="code-block"
+          // biome-ignore lint/a11y/useSemanticElements: the file's text is a <pre>; as a region it can be named and scrolled from the keyboard
+          role="region"
+          aria-label={label.trim()}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls sideways
+          tabIndex={0}
+          data-testid={testId}
+        >
+          {value}
+        </pre>
+      )}
     </div>
   );
 }
@@ -105,13 +126,13 @@ export function PackagedGateChecklist({
             <>
               选一个稳定的 <code>GATE_ID</code>（2–64
               位小写字母、数字或连字符，以字母或数字开头，例如 <code>gatekeeper-ops-host</code>
-              ），填在上面的框里，清单会跟着换。接入包用去掉 <code>gatekeeper-</code>{' '}
+              ），填在上面的框里，下面的步骤会跟着换。接入包用去掉 <code>gatekeeper-</code>{' '}
               的那一段作名字，所以不要只写 <code>{kind}</code> 这个通用名。
             </>,
             <>
               Pick a stable <code>GATE_ID</code> (2–64 lowercase letters, digits or hyphens,
               starting with a letter or digit, e.g. <code>gatekeeper-ops-host</code>) and type it
-              into the field above; the list follows it. The connector is named after the part
+              into the field above; the steps below follow it. The connector is named after the part
               behind <code>gatekeeper-</code>, so never use the generic <code>{kind}</code> alone.
             </>,
           )}
@@ -137,27 +158,28 @@ export function PackagedGateChecklist({
                     <>
                       建目录和密钥。先把 <code>&lt;target-host&gt;</code>{' '}
                       换成目标地址。命令会打印目标机器的主机指纹和门的公钥：指纹与目标机器上看到的核对一致，公钥加到你准备给门用的那个账户上。私钥只留在主机的{' '}
-                      <code>secrets/{system}/</code>，只读挂给门，不进内核、不进仓库。
+                      <code>secrets/gatekeepers/{system}/</code>，只读挂给门，不进内核、不进仓库。
                     </>,
                     <>
                       Create the directories and the key. Replace <code>&lt;target-host&gt;</code>{' '}
                       first. The commands print the target's host fingerprint and the gate's public
                       key: compare the fingerprint with what the target itself shows, and add the
                       public key to the account the gate will use. The private key stays in{' '}
-                      <code>secrets/{system}/</code> on the host, mounted read-only into the gate —
-                      never in the kernel, never in the repository.
+                      <code>secrets/gatekeepers/{system}/</code> on the host, mounted read-only into
+                      the gate — never in the kernel, never in the repository.
                     </>,
                   )
                 : t(
                     <>
-                      建目录。目标命令需要的凭证只放主机的 <code>secrets/{system}/</code>
+                      建目录。目标命令需要的凭证只放主机的{' '}
+                      <code>secrets/gatekeepers/{system}/</code>
                       ，只读挂给门，不进内核、不进仓库；放好后把这一段再跑一次。
                     </>,
                     <>
                       Create the directories. Credentials the target command needs live only in{' '}
-                      <code>secrets/{system}/</code> on the host, mounted read-only into the gate —
-                      never in the kernel, never in the repository; run this block again once they
-                      are there.
+                      <code>secrets/gatekeepers/{system}/</code> on the host, mounted read-only into
+                      the gate — never in the kernel, never in the repository; run this block again
+                      once they are there.
                     </>,
                   )}
             </span>
@@ -165,6 +187,8 @@ export function PackagedGateChecklist({
               caption={t('在检出目录里用 root 执行', 'Run as root in the checkout')}
               label={t('准备命令', 'the preparation commands')}
               value={deployment.prepare}
+              form="commands"
+              placeholder={placeholder}
               testId="packaged-gate-prepare"
             />
           </div>
@@ -174,7 +198,7 @@ export function PackagedGateChecklist({
             <span>
               {t(
                 <>
-                  写清单：门能做的每一个操作。先用这一条只读的把门接通，再按{' '}
+                  写操作清单：门能做的每一个操作。先用这一条只读的把门接通，再按{' '}
                   <code>docs/runbooks/add-gatekeeper.md</code> 第 6 节加你要的。
                   {ssh ? '目标不是 Linux 时，把命令换成它自己的只读命令。' : ''}
                 </>,
@@ -193,6 +217,8 @@ export function PackagedGateChecklist({
                 caption={<code>{manifest.path}</code>}
                 label={t('操作清单', 'the manifest')}
                 value={manifest.content}
+                form="file"
+                placeholder={placeholder}
                 testId="packaged-gate-manifest"
               />
             ) : null}
@@ -204,8 +230,8 @@ export function PackagedGateChecklist({
               <span>
                 {t(
                   <>
-                    写命令策略：哪些命令算只读。清单里每一条只读命令都要有一条 <code>observe</code>{' '}
-                    规则匹配它，没有匹配到的，门按「未分类」拒绝执行。
+                    写命令策略：哪些命令算只读。操作清单里每一条只读命令都要有一条{' '}
+                    <code>observe</code> 规则匹配它，没有匹配到的，门按「未分类」拒绝执行。
                   </>,
                   <>
                     Write the command policy: which commands count as reads. Every read-only command
@@ -218,6 +244,8 @@ export function PackagedGateChecklist({
                 caption={<code>{policy.path}</code>}
                 label={t('命令策略', 'the command policy')}
                 value={policy.content}
+                form="file"
+                placeholder={placeholder}
                 testId="packaged-gate-policy"
               />
             </div>
@@ -259,13 +287,15 @@ export function PackagedGateChecklist({
                 caption={<code>{compose.path}</code>}
                 label={t(' compose 片段', 'the compose block')}
                 value={compose.content}
+                form="file"
+                placeholder={placeholder}
                 testId="packaged-gate-compose"
               />
             ) : null}
             {ssh ? null : (
               <span className="text-2">
                 {t(
-                  '这个镜像里只有 Node 和基本的系统命令。清单要用别的命令时，换成你自己以它为底做好的镜像。',
+                  '这个镜像里只有 Node 和基本的系统命令。操作清单要用别的命令时，换成你自己以它为底做好的镜像。',
                   'This image holds Node and the basic system commands only. If the manifest needs another command, use an image of your own made from it.',
                 )}
               </span>
@@ -284,6 +314,8 @@ export function PackagedGateChecklist({
               caption={t('在检出目录里用 root 执行', 'Run as root in the checkout')}
               label={t('启动命令', 'the start commands')}
               value={deployment.start}
+              form="commands"
+              placeholder={placeholder}
               testId="packaged-gate-start"
             />
           </div>
@@ -299,7 +331,7 @@ export function PackagedGateChecklist({
               Once it shows up under Platform → Integrations, an administrator{' '}
               <strong>enables</strong> it (its connector <code>{system}</code> is{' '}
               <strong>platform-preset</strong> from the start), and a workspace owner can enable it
-              on Systems.
+              on Systems &amp; access.
             </>,
           )}
         </li>

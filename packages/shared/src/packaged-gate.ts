@@ -18,7 +18,9 @@ import { PLATFORM_STATE_GATE_ID_PATTERN } from './wire/platform-state.js';
  *     nothing is built on the host and an upgrade moves the gate with the platform.
  *
  * Only placeholders and file paths, never a credential: the key is made on the host, in
- * `secrets/<system>/`, and is read by the gate alone.
+ * `secrets/gatekeepers/<system>/`, and is read by the gate alone. That directory is the gates' own:
+ * directly under `secrets/`, a system could have the name of one the platform keeps (`setup`,
+ * `llm-provider-keys`), and its gate would be given what is in there.
  */
 
 export type PackagedGateKind = 'ssh' | 'cli';
@@ -31,8 +33,8 @@ export const BUILT_IN_GATE_SERVICES: readonly string[] = [
 ];
 
 /** Why a `GATE_ID` cannot name a new packaged gate: `format` breaks the kernel's rule, `taken` is
- *  one of the platform's own gates, `generic` leaves a transport kind as the connector name, which
- *  the kernel refuses (`connector_not_packaged`). */
+ *  one of the platform's own gates, `generic` names no system — nothing behind `gatekeeper-`, or a
+ *  transport kind, which the kernel refuses as a connector name (`connector_not_packaged`). */
 export type PackagedGateIdProblem = 'format' | 'taken' | 'generic';
 
 function systemOf(gateId: string): string {
@@ -41,6 +43,7 @@ function systemOf(gateId: string): string {
 
 export function packagedGateIdProblem(gateId: string): PackagedGateIdProblem | undefined {
   const system = systemOf(gateId);
+  if (system === '' && gateId !== '') return 'generic';
   if (!PLATFORM_STATE_GATE_ID_PATTERN.test(gateId) || !/^[a-z0-9]/.test(system)) return 'format';
   if (BUILT_IN_GATE_SERVICES.includes(`gatekeeper-${system}`)) return 'taken';
   if (isGenericConnector(system)) return 'generic';
@@ -111,8 +114,8 @@ export function packagedGateDeployment(options: {
     '      - { source: internal_gate_to_kernel, target: internal_token }',
     '    environment:',
     `      GATE_TRANSPORT_KIND: ${kind}`,
-    `      GATE_ID: ${gateId}`,
-    `      GATE_CONNECTOR: ${system}`,
+    `      GATE_ID: "${gateId}"`,
+    `      GATE_CONNECTOR: "${system}"`,
     `      GATE_SERVICE_NAME: ${service}`,
     '      KERNEL_URL: http://kernel:8080',
     '      GATE_PORT: "8090"',
@@ -131,7 +134,7 @@ export function packagedGateDeployment(options: {
     '    volumes:',
     `      - "\${NEXTTIME_DATA}/gatekeepers/${system}:/data/gate"`,
     `      - "\${NEXTTIME_DATA}/config/gatekeepers/${system}:/data/config:ro"`,
-    `      - "\${NEXTTIME_DATA}/secrets/${system}:/data/secrets:ro"`,
+    `      - "\${NEXTTIME_DATA}/secrets/gatekeepers/${system}:/data/secrets:ro"`,
     '    networks: [control]',
     '    restart: unless-stopped',
     '    read_only: true',
@@ -142,21 +145,24 @@ export function packagedGateDeployment(options: {
     '',
   ].join('\n');
 
-  const secrets = `"$D/secrets/${system}"`;
   const prepare = [
     DATA_DIR_LINE,
+    `S="$D/secrets/gatekeepers/${system}"`,
     ...(ssh ? ["HOST='<target-host>'; PORT=22"] : []),
-    `mkdir -p "$D/config/gatekeepers/${system}" "$D/gatekeepers/${system}" ${secrets}`,
+    `mkdir -p "$D/config/gatekeepers/${system}" "$D/gatekeepers/${system}" "$S"`,
     ...(ssh
       ? [
-          `[ -e "$D/secrets/${system}/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C ${service} -f "$D/secrets/${system}/id_ed25519"`,
-          `ssh-keyscan -p "$PORT" "$HOST" >"$D/secrets/${system}/known_hosts"`,
-          `ssh-keygen -lf "$D/secrets/${system}/known_hosts"`,
-          `cat "$D/secrets/${system}/id_ed25519.pub"`,
+          `[ -e "$S/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C ${service} -f "$S/id_ed25519"`,
+          // Read beside the file, then moved over it: a target that does not answer now must not
+          // empty the known_hosts of a gate that works.
+          `ssh-keyscan -p "$PORT" "$HOST" >"$S/known_hosts.new"`,
+          `[ -s "$S/known_hosts.new" ] && mv -f "$S/known_hosts.new" "$S/known_hosts" || echo "no host key from $HOST"`,
+          `ssh-keygen -lf "$S/known_hosts"`,
+          `cat "$S/id_ed25519.pub"`,
         ]
       : []),
     `chown 10001:10001 "$D/gatekeepers/${system}"`,
-    `chown -R root:10001 ${secrets}; chmod -R u=rwX,g=rX,o= ${secrets}`,
+    `chown -R root:10001 "$S"; chmod -R u=rwX,g=rX,o= "$S"`,
     '[ -e docker-compose.override.yml ] || ln -sf "$D/config/docker-compose.override.yml" docker-compose.override.yml',
   ].join('\n');
 

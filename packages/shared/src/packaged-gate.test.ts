@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   BUILT_IN_GATE_SERVICES,
@@ -21,11 +24,11 @@ describe('packagedGateIdProblem (legacy 1185)', () => {
     ['', 'format'],
     ['g', 'format'],
     ['Ops', 'format'],
-    ['gatekeeper-', 'format'],
     ['gatekeeper--ops', 'format'],
     ['gatekeeper-docker', 'taken'],
     ['docker', 'taken'],
     ['ragflow', 'taken'],
+    ['gatekeeper-', 'generic'],
     ['gatekeeper-ssh', 'generic'],
     ['cli', 'generic'],
   ])('refuses %j as %s', (gateId, problem) => {
@@ -59,7 +62,7 @@ describe('packagedGateDeployment (legacy 1185)', () => {
     for (const gateId of ['', 'gatekeeper-docker', 'gatekeeper-ssh']) {
       const compose = contentOf(packagedGateDeployment({ kind: 'ssh', gateId }), 'compose');
       expect(compose).toContain('  gatekeeper-<system>:\n');
-      expect(compose).toContain('GATE_ID: <gate-id>\n');
+      expect(compose).toContain('GATE_ID: "<gate-id>"\n');
       expect(compose).not.toContain('docker');
     }
   });
@@ -69,6 +72,32 @@ describe('packagedGateDeployment (legacy 1185)', () => {
     expect(contentOf(cli, 'compose')).not.toContain('GATE_SSH_');
   });
 
+  it('run again while the target does not answer, keeps the host key a working gate uses', () => {
+    const root = mkdtempSync(join(tmpdir(), 'packaged-gate-'));
+    writeFileSync(join(root, '.env'), `NEXTTIME_DATA=${root}/data\n`);
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'ssh-keyscan'), '#!/bin/sh\ncat "$SCAN"\n', { mode: 0o755 });
+    for (const tool of ['ssh-keygen', 'chown'])
+      writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
+    const prepare = (scan: string) => {
+      writeFileSync(join(root, 'scan'), scan);
+      return execFileSync('sh', ['-c', `${ssh.prepare}\n:`], {
+        cwd: root,
+        env: { PATH: `${bin}:${process.env.PATH}`, SCAN: join(root, 'scan') },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    };
+    const knownHosts = () =>
+      readFileSync(join(root, 'data/secrets/gatekeepers/ops-host/known_hosts'), 'utf8');
+
+    expect(prepare('host ssh-ed25519 first\n')).not.toContain('no host key');
+    expect(knownHosts()).toBe('host ssh-ed25519 first\n');
+    expect(prepare('')).toContain('no host key from');
+    expect(knownHosts()).toBe('host ssh-ed25519 first\n');
+  });
+
   it('builds nothing, changes no tracked file and mounts what it reads read-only', () => {
     for (const deployment of [ssh, cli]) {
       const compose = contentOf(deployment, 'compose');
@@ -76,7 +105,7 @@ describe('packagedGateDeployment (legacy 1185)', () => {
       expect(compose).not.toContain('build:');
       expect(compose).not.toContain('./deploy');
       expect(compose).toContain('config/gatekeepers/ops-host:/data/config:ro');
-      expect(compose).toContain('secrets/ops-host:/data/secrets:ro');
+      expect(compose).toContain('/secrets/gatekeepers/ops-host:/data/secrets:ro');
       expect(deployment.start).toContain('up -d --no-build --force-recreate gatekeeper-ops-host');
     }
   });
@@ -86,6 +115,30 @@ describe('packagedGateDeployment (legacy 1185)', () => {
     for (const line of ['read_only: true', 'cap_drop: [ALL]', 'no-new-privileges:true']) {
       expect(block).toContain(line);
       expect(contentOf(ssh, 'compose')).toContain(line);
+    }
+  });
+
+  it('keeps a name YAML would read as a number, a date or nothing', () => {
+    for (const system of ['0123', '1e3', '2026-12-26', 'null']) {
+      const compose = contentOf(
+        packagedGateDeployment({ kind: 'ssh', gateId: `gatekeeper-${system}` }),
+        'compose',
+      );
+      expect(compose).toContain(`      GATE_ID: "gatekeeper-${system}"\n`);
+      expect(compose).toContain(`      GATE_CONNECTOR: "${system}"\n`);
+    }
+  });
+
+  it('gives a gate no directory of secrets the platform keeps itself, whatever its name', () => {
+    const own = [...COMPOSE.matchAll(/\}\/secrets\/([a-z0-9-]+):\//g)].map((m) => m[1] ?? '');
+    expect(own.sort()).toEqual(['gatekeeper-ragflow', 'llm-provider-keys', 'setup']);
+    for (const system of own) {
+      const deployment = packagedGateDeployment({ kind: 'ssh', gateId: `gatekeeper-${system}` });
+      expect(deployment.system).toBe(system);
+      for (const text of [deployment.prepare, contentOf(deployment, 'compose')]) {
+        expect(text).toContain(`/secrets/gatekeepers/${system}`);
+        expect(text).not.toContain(`/secrets/${system}`);
+      }
     }
   });
 

@@ -31,7 +31,8 @@
 # yet — this drill does not edit one a person wrote.
 #
 # Confidentiality (repo is public): API keys are held in shell variables and printed only through
-# redact(); the private key is made by the list's own command and never leaves secrets/<system>/.
+# redact(); the private key is made by the list's own command and never leaves
+# secrets/gatekeepers/<system>/.
 
 set -u
 
@@ -102,7 +103,7 @@ cleanup() {
   docker rm -f "$TARGET" >/dev/null 2>&1
   system=${GATE_ID#gatekeeper-}
   rm -f "$OVERRIDE_LINK" "$OVERRIDE_FILE"
-  rm -rf "$NEXTTIME_DATA/config/gatekeepers/$system" "$NEXTTIME_DATA/gatekeepers/$system" "$NEXTTIME_DATA/secrets/$system"
+  rm -rf "$NEXTTIME_DATA/config/gatekeepers/$system" "$NEXTTIME_DATA/gatekeepers/$system" "$NEXTTIME_DATA/secrets/gatekeepers/$system"
   sed -i "s|^\(COMPOSE_FILE=.*\):$OVERRIDE_LINK\$|\1|" .env
   echo "cleanup: gate, files and test sshd removed; the workspace and the gate instance row stay"
 }
@@ -128,7 +129,11 @@ preflight_step() {
     fail preflight "the kernel image has no packagedGateDeployment for $GATE_ID — a release from before legacy 1185?"
   tree_before=$(git status --porcelain 2>/dev/null)
   # From here on what is at these paths is this run's own.
-  [ "$KEEP" -eq 1 ] || trap cleanup EXIT
+  if [ "$KEEP" -ne 1 ]; then
+    trap cleanup EXIT
+    # dash runs an EXIT trap on a signal only where the signal ends in an `exit`.
+    trap 'exit 130' INT TERM HUP PIPE
+  fi
   pass preflight "postgres, kernel running; no override file yet; the list comes from the kernel image"
 }
 
