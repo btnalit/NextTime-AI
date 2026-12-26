@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.80.0](https://github.com/btnalit/NextTime-AI/compare/v0.79.0...v0.80.0) (2026-12-26)
+
+
+### Features
+
+* **task:** put the text of the Skills a WorkerDefinition names into the Worker's system prompt (legacy 1238) ([#1988](https://github.com/btnalit/NextTime-AI/issues/1988)) ([3e2dd8d](https://github.com/btnalit/NextTime-AI/commit/3e2dd8df13725462f561d892d6c149c05e99c9a2))
+* **web:** sign-in pages as designed (console-11c) ([#1990](https://github.com/btnalit/NextTime-AI/issues/1990)) ([a703e5c](https://github.com/btnalit/NextTime-AI/commit/a703e5c5c78776adcbab05915a87078024425e01))
+* **web:** systems & access as designed (console-9c) ([#1993](https://github.com/btnalit/NextTime-AI/issues/1993)) ([752e3ee](https://github.com/btnalit/NextTime-AI/commit/752e3ee6411bd1fa5ccdf1bbff9db93fb289ffe6))
+
+
+### Bug Fixes
+
+* **staging:** right answers of real-model runs no longer read as failures ([#1979](https://github.com/btnalit/NextTime-AI/issues/1979)) ([f43a466](https://github.com/btnalit/NextTime-AI/commit/f43a46643b8121fc4f73f89934720be9926ff0ed))
+
 ## [0.79.0](https://github.com/btnalit/NextTime-AI/compare/v0.78.0...v0.79.0) (2026-12-26)
 
 
