@@ -32,6 +32,7 @@ import { List, ListRow } from '../kit/list-row.js';
 import { MasterDetail, nothingToPick } from '../kit/master-detail.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
+import { StillNeeded } from '../kit/still-needed.js';
 // `useToast` stays on `components/ui/Toast` — `App.tsx` mounts that provider (not `kit/toast`'s
 // own, separate context), so `kit/toast`'s hook would make this page's publish/deprecate/discard
 // toasts a silent no-op (same reason `ApprovalQueuePage.tsx`/`TasksPage.tsx` keep it).
@@ -339,11 +340,11 @@ function SkillDetailView({
           </Button>
         ) : null}
         {canPublish && row.status === 'draft' ? (
+          // ux-lint-allow-disabled: the line at the end of this row says why (`skill-actions-held`).
           <Button
             variant="primary"
             size="s"
             disabled={busy || credentialReview.blocked || publishHeld !== undefined}
-            title={publishHeld}
             aria-busy={busy || undefined}
             onClick={startPublish}
             data-testid="skill-publish"
@@ -363,7 +364,7 @@ function SkillDetailView({
         {canDiscard && row.status === 'draft' ? (
           <DiscardDraftConfirm
             busy={busy}
-            heldReason={heldReason}
+            held={heldReason !== undefined}
             target={row.name}
             onConfirm={onDiscard}
             testId={`skill-discard-confirm-${row.id}`}
@@ -373,12 +374,16 @@ function SkillDetailView({
           <RejectDraftConfirm
             kind="skill"
             busy={busy}
-            heldReason={heldReason}
+            held={heldReason !== undefined}
             target={`${row.name} v${row.version}`}
             inUseVersion={inUseVersion}
             onConfirm={onReject}
             testId={`skill-reject-confirm-${row.id}`}
           />
+        ) : null}
+        {/* Not while the evidence is only being read: that is a moment. */}
+        {row.status === 'draft' && (beingEvaluated || evidence.state.status === 'error') ? (
+          <StillNeeded reason={heldReason ?? publishHeld} testId="skill-actions-held" />
         ) : null}
       </div>
       {reviewing && evidenceData !== undefined ? (

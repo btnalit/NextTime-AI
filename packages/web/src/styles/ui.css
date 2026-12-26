@@ -580,6 +580,53 @@ tr[aria-current="true"] .chip:not(.chip-unknown) {
   gap: var(--space-1);
 }
 
+/* A short label that opens to say more (`kit/info-tip` `InfoLabel`, legacy 1143): the label's own
+ * look, which its class brings, plus the "!" at its end. The hit area is 24px high (WCAG 2.2
+ * target size) around a 22px chip or a line of text; rows keep 2px between wrapped lines, so two of
+ * them never overlap. It does not shrink, or the "!" leaves its box: only a label whose text ends
+ * in an ellipsis may (`.audit-acting-through` says so itself). */
+.info-label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  text-align: start;
+  cursor: help;
+}
+
+/* A label that is not a chip starts where its text would; a chip's or tag's own padding wins. */
+:where(.info-label) {
+  padding: 0;
+}
+
+.info-label::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: max(100%, 24px);
+  transform: translateY(-50%);
+}
+
+.info-label > svg:last-child {
+  flex-shrink: 0;
+}
+
+.info-label.chip:hover,
+.info-label.chip[aria-expanded="true"] {
+  border-color: currentColor;
+}
+
+/* Under an option's name in a checklist: what choosing it does. */
+.checkbox-hint {
+  margin: 0;
+  /* Under the name, past the 13px box and its 8px gap. */
+  padding-inline-start: 21px;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
 .field-hint {
   font-size: var(--fs-13);
   color: var(--text-3);
@@ -1052,6 +1099,12 @@ tr:hover > td.table-actions-pinned::before {
 .pick-chip-unknown {
   border-style: dashed;
   border-color: var(--border-strong);
+}
+
+.pick-chip-note {
+  margin-inline-start: 6px;
+  font-family: var(--font-sans);
+  color: var(--text-3);
 }
 
 .pick-chip-remove {

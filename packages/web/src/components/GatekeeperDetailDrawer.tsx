@@ -5,6 +5,7 @@ import { actionKindRaw, actionKindTagText, formatDateTime, formatRelative } from
 import type { GatekeeperDetail, GatekeeperDetailOperation } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
 import { gateOwnedParamsText } from './connect/GateOwnedParams.js';
+import { InfoLabel } from './kit/info-tip.js';
 import { RedactedNote } from './kit/redacted-note.js';
 import {
   GateAddressChangeOutcome,
@@ -260,16 +261,16 @@ export function GatekeeperDetailDrawer({
               {operation.status === 'draft' &&
               operation.gateOwnedParams &&
               operation.gateOwnedParams.length > 0 ? (
-                <span
+                <InfoLabel
                   className="chip chip-s chip-warn"
-                  title={t(
+                  tip={t(
                     `声明了只能由门自己设置的参数：${gateOwnedParamsText(operation.gateOwnedParams, t)}`,
                     `Declares params only the gate sets: ${gateOwnedParamsText(operation.gateOwnedParams, t)}`,
                   )}
-                  data-testid={`gatekeeper-op-held-${operation.name}`}
+                  testId={`gatekeeper-op-held-${operation.name}`}
                 >
                   {t('发布不了', 'Cannot be published')}
-                </span>
+                </InfoLabel>
               ) : null}
               {/* S8 W1-A11 (audit L3): mode through the shared StatusChip machine, not a bare tag. */}
               {operation.mode ? (

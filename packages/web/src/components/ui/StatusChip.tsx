@@ -1,5 +1,6 @@
 import { useT } from '../../lib/i18n.js';
 import { type StatusMachine, labelText, statusChipStyle } from '../../lib/status-tone.js';
+import { InfoLabel } from '../kit/info-tip.js';
 
 export interface StatusChipProps {
   readonly machine: StatusMachine;
@@ -9,6 +10,8 @@ export interface StatusChipProps {
   readonly className?: string;
   /** `data-testid` for the chip element (S6-A0 / C17: the platform pages' tests key on it). */
   readonly testId?: string;
+  /** Why it stands so: the chip then opens to say it (`InfoLabel`; not inside another control). */
+  readonly tip?: string | null;
 }
 
 /**
@@ -18,7 +21,14 @@ export interface StatusChipProps {
  * string — visible, never mis-styled. Every chip shows its label text; the colour is never the
  * only carrier of meaning (§5.9 principle 2).
  */
-export function StatusChip({ machine, status, size = 'm', className, testId }: StatusChipProps) {
+export function StatusChip({
+  machine,
+  status,
+  size = 'm',
+  className,
+  testId,
+  tip,
+}: StatusChipProps) {
   const t = useT();
   const style = statusChipStyle(machine, status);
   const text = labelText(style, t);
@@ -32,6 +42,18 @@ export function StatusChip({ machine, status, size = 'm', className, testId }: S
   ]
     .filter(Boolean)
     .join(' ');
+  if (tip) {
+    return (
+      <InfoLabel
+        className={classes}
+        testId={testId}
+        data={{ 'data-status': status, 'data-tone': style.tone }}
+        tip={tip}
+      >
+        {text}
+      </InfoLabel>
+    );
+  }
   return (
     <span
       className={classes}

@@ -133,7 +133,14 @@ function liveItems(live: GoalRefutationWire, http: CapabilityCaller, t: Translat
     {
       key: 'cause',
       label: t('原因', 'Cause'),
-      value: <span title={cause.hint}>{cause.label}</span>,
+      value: (
+        <span className="stack-s">
+          <span>{cause.label}</span>
+          <span className="text-3 text-small" data-testid="goal-refutation-cause-hint">
+            {cause.hint}
+          </span>
+        </span>
+      ),
     },
     {
       key: 'reason',

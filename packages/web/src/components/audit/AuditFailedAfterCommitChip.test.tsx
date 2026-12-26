@@ -2,6 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LangProvider } from '../../lib/i18n.js';
+import { tipOf } from '../kit/info-tip.test-helpers.js';
 import { AuditFailedAfterCommitChip } from './AuditFailedAfterCommitChip.js';
 
 afterEach(() => {
@@ -24,14 +25,14 @@ function chip(code: string, detailsBelow?: boolean) {
 describe('AuditFailedAfterCommitChip', () => {
   it('points down to the call’s own row: the lists put the newest first (P3-1)', () => {
     render(chip('internal_error'));
-    const title = screen.getByTestId('audit-failed-after-commit').getAttribute('title') ?? '';
-    expect(title).toContain('下面那条更早的同名记录');
-    expect(title).not.toContain('上一条');
+    const tip = tipOf(screen.getByTestId('audit-failed-after-commit'));
+    expect(tip).toContain('下面那条更早的同名记录');
+    expect(tip).not.toContain('上一条');
     cleanup();
 
     localStorage.setItem('nexttime.lang', 'en');
     render(chip('internal_error'));
-    const en = screen.getByTestId('audit-failed-after-commit').getAttribute('title') ?? '';
+    const en = tipOf(screen.getByTestId('audit-failed-after-commit'));
     expect(en).toContain('the earlier row of the same action below it');
     expect(en).not.toContain('row before');
   });
@@ -60,15 +61,13 @@ describe('AuditFailedAfterCommitChip', () => {
 
   it('does not send the reader to “View all” for a code it already shows (P3-2)', () => {
     render(chip('internal_error', false));
-    const title = screen.getByTestId('audit-failed-after-commit').getAttribute('title') ?? '';
-    expect(title).toContain('已经提交的改动保留');
-    expect(title).not.toContain('查看全部');
+    const tip = tipOf(screen.getByTestId('audit-failed-after-commit'));
+    expect(tip).toContain('已经提交的改动保留');
+    expect(tip).not.toContain('查看全部');
     cleanup();
 
     localStorage.setItem('nexttime.lang', 'en');
     render(chip('internal_error', false));
-    expect(
-      screen.getByTestId('audit-failed-after-commit').getAttribute('title') ?? '',
-    ).not.toContain('View all');
+    expect(tipOf(screen.getByTestId('audit-failed-after-commit'))).not.toContain('View all');
   });
 });

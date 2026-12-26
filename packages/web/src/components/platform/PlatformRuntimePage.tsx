@@ -386,18 +386,12 @@ function RuntimeBody({
         open={activatingImageId === image.id}
         onOpenChange={(open) => setActivatingImageId(open ? image.id : null)}
         anchor={
+          // ux-lint-allow-disabled: the row says why under the image's name (不在允许清单、起不了容器).
           <Button
             variant="ghost"
             size="s"
             onClick={() => setActivatingImageId(image.id)}
             disabled={!image.allowed || incompatible}
-            title={
-              incompatible
-                ? t(INCOMPATIBLE_IMAGE_REASON.zh, INCOMPATIBLE_IMAGE_REASON.en)
-                : image.allowed
-                  ? undefined
-                  : t('未在 WORKER_IMAGE_ALLOWLIST 中', 'Not in WORKER_IMAGE_ALLOWLIST')
-            }
             data-testid="runtime-image-activate"
           >
             {t('设为活动', 'Set active')}
@@ -429,7 +423,7 @@ function RuntimeBody({
           checked={selected.has(resident.principalId)}
           onChange={() => onToggleSelected(resident.principalId)}
           disabled={!resident.needsRebuild}
-          title={
+          aria-label={
             resident.needsRebuild
               ? t('选中以单独重建', 'Select to rebuild individually')
               : t('已是最新，无需选中', 'Already up to date')
@@ -458,13 +452,10 @@ function RuntimeBody({
             {t('运行中', 'Running')}
           </span>
         ) : (
-          // Legacy sweep (console batch, 2026-10-16): the tooltip names Docker's own state in words.
-          <span
-            className="chip chip-neutral"
-            title={containerStateLabel(resident.status, t)}
-            data-testid="runtime-resident-exited"
-          >
-            {t('已退出', 'Exited')}
+          // Docker's own state in words (已退出, 已创建, 已暂停…): not every one that is not running
+          // has exited.
+          <span className="chip chip-neutral" data-testid="runtime-resident-exited">
+            {containerStateLabel(resident.status, t)}
           </span>
         ),
     },
@@ -631,14 +622,6 @@ function RuntimeBody({
                   size="s"
                   onClick={() => setRollbackOpen(true)}
                   disabled={!canRollBack}
-                  title={
-                    canRollBack
-                      ? undefined
-                      : t(
-                          '只知道一个（或零个）镜像，没有可回滚到的不同值。',
-                          'Only one (or zero) images are known — nothing different to roll back to.',
-                        )
-                  }
                   data-testid="runtime-rollback"
                 >
                   {t('回滚到上一个镜像', 'Roll back')}
@@ -727,16 +710,6 @@ function RuntimeBody({
                   onClick={() => setRollOpen(true)}
                   loading={rolling}
                   disabled={needsRebuildCount === 0 || activeIncompatible}
-                  title={
-                    activeIncompatible
-                      ? t(
-                          '活动镜像起不了容器，先换一个活动镜像',
-                          'The active image cannot start containers — switch it first',
-                        )
-                      : needsRebuildCount === 0
-                        ? t('没有需要重建的入口容器', 'No entry container needs a rebuild')
-                        : undefined
-                  }
                   data-testid="runtime-roll-entry-containers"
                 >
                   {selected.size > 0
