@@ -41,7 +41,6 @@ import {
 import { Button } from './kit/button.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
-import { Icon } from './kit/icon.js';
 import { Notice } from './kit/notice.js';
 import { PageHeader } from './kit/page-header.js';
 import { useResolveRefs } from './kit/ref-chip.js';
