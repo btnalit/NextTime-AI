@@ -23,7 +23,11 @@ import { generateEphemeralHandleKeyPair } from '../../governance/capability/inde
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { advanceGoalRun } from '../goal/advance.js';
 import { createGoalRun } from '../goal/index.js';
-import { RunConfigSnapshotSchema, workerSpecDigest } from '../task/index.js';
+import {
+  RunConfigSnapshotSchema,
+  SKILL_PROMPT_MAX_CHARS,
+  workerSpecDigest,
+} from '../task/index.js';
 import { failTaskAndReapWorkerRuns } from '../task/lifecycle.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { dispatchCapability } from './dispatch.js';
@@ -496,6 +500,20 @@ describe.runIf(DATABASE_URL !== undefined)(
     // -------------------------------------------------------------------------------------------
 
     describe('one trial of a paused step', () => {
+      it('a draft with no room in the prompt is named to the Worker and in the run’s audit, which is all that says so (legacy 1238)', async () => {
+        const draft = await seedDraft(builderId, { markdown: 'x'.repeat(SKILL_PROMPT_MAX_CHARS) });
+        const { step } = await trialStartedThenLost(draft);
+        const [first] = await attemptTasks(step.id);
+        const spawn = spawnOf(first?.id as string);
+        expect(spawn.systemPrompt).toContain(`read its SKILL.md: ${draft.name}.`);
+        const audit = await raw<{ names: unknown }>(
+          `select payload -> 'skillsOverPromptLimit' as names from audit_records
+            where workspace_id = $1 and action = 'worker_run.provision' and resource_id = $2`,
+          [workspaceId, spawn.workerRunId],
+        );
+        expect(audit).toEqual([{ names: [draft.name] }]);
+      });
+
       it('the requester approves; resuming starts the step with the draft mounted; a retry mounts the same; a discard stops the next', async () => {
         const draft = await seedDraft(builderId);
         const goalRunId = await pausedAtDraft(builderId, [{ key: 'a', skills: [draft.name] }]);
@@ -584,6 +602,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         // The draft is mounted inline, never recorded as a published Skill the run loaded.
         expect(snapshot.skills).toEqual([]);
         expect(spawnOf(first.id).skillsInline?.map((mount) => mount.name)).toEqual([draft.name]);
+        expect(spawnOf(first.id).systemPrompt).toContain(`<skill name="${draft.name}">`);
         detail = await getGoal(goalRunId, builderId);
         expect(detail.trialApprovals).toEqual([
           expect.objectContaining({ state: 'used', usedByTaskId: first.id }),
@@ -813,6 +832,27 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('when: a proposed or paused run, before the step has started', () => {
+      it('one too long for the prompt is named in the audit row of its run, a name that looks like a credential masked (legacy 1238)', async () => {
+        const secret = `ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'}`;
+        const draft = await seedDraft(builderId, { name: secret, markdown: 'x'.repeat(33_000) });
+        const goalRunId = await pausedAtDraft(builderId, [{ key: 'a', skills: [draft.id] }]);
+        await approve(human(builderId), goalRunId, await trialOf(goalRunId, builderId), {
+          credentialsReviewed: true,
+        });
+        await call(human(builderId), 'resume_goal', { goalRunId });
+        await advanceOnce(goalRunId, builderId);
+        const provisioned = await raw<{ payload: unknown }>(
+          `select a.payload from audit_records a
+             join worker_runs r on r.workspace_id = a.workspace_id and r.id = a.resource_id
+             join tasks t on t.workspace_id = r.workspace_id and t.id = r.task_id
+            where a.workspace_id = $1 and a.action = 'worker_run.provision' and t.goal_run_id = $2`,
+          [workspaceId, goalRunId],
+        );
+        expect(provisioned).toEqual([
+          { payload: expect.objectContaining({ skillsOverPromptLimit: ['[redacted]'] }) },
+        ]);
+      });
+
       it('a running run is 409; so is a step whose attempt started', async () => {
         const draft = await seedDraft(builderId);
         const proposed = await proposeGoal(builderId, [{ key: 'a', skills: [draft.name] }]);

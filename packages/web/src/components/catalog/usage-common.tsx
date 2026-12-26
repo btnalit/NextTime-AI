@@ -14,13 +14,16 @@ function percent(rate: number): string {
 
 /** The attainment rate with its sample — 「33%（1 / 3）」 — or that there is no outcome yet. RS3:
  *  beside it, how many of those outcomes are goals their requester marked as not achieved after
- *  they ended; nothing when there are none. */
+ *  they ended; nothing when there are none. `leftOut`: outcomes exist, listed apart, that the rate
+ *  does not count — with none that it does, the words must not say there are no outcomes. */
 export function AttainmentValue({
   outcomes: { primary, refuted },
+  leftOut = false,
   t,
   testId,
 }: {
   readonly outcomes: Pick<OutcomeTallyWire, 'primary' | 'refuted'>;
+  readonly leftOut?: boolean;
   readonly t: Translate;
   readonly testId: string;
 }) {
@@ -42,7 +45,11 @@ export function AttainmentValue({
       ) : null}
     </span>
   ) : (
-    <span className="text-3">{t('还没有结果', 'No outcomes yet')}</span>
+    <span className="text-3">
+      {leftOut
+        ? t('没有可计入的结果', 'No outcomes that count')
+        : t('还没有结果', 'No outcomes yet')}
+    </span>
   );
 }
 
@@ -81,8 +88,8 @@ export function EnvironmentNote({ t, testId }: { readonly t: Translate; readonly
   return (
     <span className="text-3 text-small" data-testid={testId}>
       {t(
-        '指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示都相同。',
-        'Runs with the same fingerprint ran the same definition version, model, image, platform version and system prompt.',
+        '指纹相同的运行，定义版本、模型、镜像、平台版本和系统提示（不含 Skill 正文）都相同。',
+        'Runs with the same fingerprint ran the same definition version, model, image, platform version and system prompt (Skill text aside).',
       )}
     </span>
   );
@@ -127,6 +134,7 @@ export function runNumbers(
   outcomes: OutcomeTallyWire,
   t: Translate,
   testIdPrefix: string,
+  leftOut = false,
 ): KeyValueItem[] {
   const { completed, failed, cancelled, inProgress } = usage.tasks;
   const { primary, proxy } = outcomes;
@@ -150,7 +158,14 @@ export function runNumbers(
     {
       key: 'attainment',
       label: t('达成率', 'Attainment'),
-      value: <AttainmentValue outcomes={outcomes} t={t} testId={`${testIdPrefix}-attainment`} />,
+      value: (
+        <AttainmentValue
+          outcomes={outcomes}
+          leftOut={leftOut}
+          t={t}
+          testId={`${testIdPrefix}-attainment`}
+        />
+      ),
     },
   ];
   if (proxy.total > 0) {

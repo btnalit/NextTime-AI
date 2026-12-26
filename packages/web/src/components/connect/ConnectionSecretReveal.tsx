@@ -19,7 +19,7 @@ export interface ConnectionSecretRevealProps {
  * when connecting a gate a workspace runs itself. The platform gate token never goes to such a gate;
  * the owner puts this value in the gate's `GATE_KERNEL_TOKEN_FILE` and (re)starts it. Rendered by
  * the 直接注册门 form (`mint_connection_secret`, before the gate is first called) and after
- * `rotate_connection_secret` (系统与授权 → ⋯). The value lives only in the caller's component state;
+ * `rotate_connection_secret` (系统与授权 → 连接密钥). The value lives only in the caller's component state;
  * the console never reads it back from the kernel.
  */
 export function ConnectionSecretReveal({ secret, mintedFor, testId }: ConnectionSecretRevealProps) {

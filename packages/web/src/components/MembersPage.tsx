@@ -64,8 +64,7 @@ type DrawerState =
  *  trigger only needs `kit/button`'s bare label slot, not `components/ui/Icon` (which would add a
  *  fresh `components/ui/*` import this already-migrated page has no other reason to carry — see
  *  `scripts/guards/legacy-ui-importers.json`). Hand-rolled the same way `kit/ref-chip`/`kit/toast`
- *  draw their own icons rather than importing the legacy set (the exact precedent
- *  `systems/SystemAccessCard.tsx`'s own `MoreIcon` set). */
+ *  draw their own icons rather than importing the legacy set. */
 function MoreIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

@@ -543,7 +543,6 @@ describe.runIf(DATABASE_URL !== undefined)(
       }
     });
 
-    // #501 T1: the table's row-level security, as the application role of another workspace.
     describe('which loaded Skills the run read (legacy 1238)', () => {
       const TEXT = `# Triage\n\n${'Look at the restart count before anything else. '.repeat(8)}`;
       const file = (name: string) => `/opt/nexttime/platform/skills/${name}/SKILL.md`;
@@ -597,7 +596,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       it('a Skill is read when a finished call showed its text; the others are unknown until the run ends, then not read', async () => {
         const { taskId, sessionId, workerRunId } = await seedTask(requesterId);
         const worker = handleCaller(requesterId, sessionId);
-        await load(workerRunId, ['opened', 'printed', 'named', 'missing', 'unfinished']);
+        await load(workerRunId, ['opened', 'printed', 'exited', 'named', 'missing', 'unfinished']);
 
         await report(worker, [
           call('r1', { name: 'read', args: { path: file('opened'), limit: 5 } }),
@@ -621,10 +620,17 @@ describe.runIf(DATABASE_URL !== undefined)(
             outcome: 'not_finished',
             result: undefined,
           }),
+          // The command after `cat` failed the call; its answer still holds what `cat` printed.
+          call('r7', {
+            args: { command: `cat ${file('exited')}; ls /no/such/place` },
+            outcome: 'failed',
+            result: textResult(`exited: ${TEXT}\n\nCommand exited with code 2`),
+          }),
         ]);
         expect(await reach(taskId)).toEqual({
           opened: 'read',
           printed: 'read',
+          exited: 'read',
           named: 'unknown',
           missing: 'unknown',
           unfinished: 'unknown',
@@ -638,11 +644,12 @@ describe.runIf(DATABASE_URL !== undefined)(
             [workerRunId],
           ),
         );
-        expect(kept.rows.map((row) => row.tool_call_id)).toEqual(['r1', 'r2']);
+        expect(kept.rows.map((row) => row.tool_call_id)).toEqual(['r1', 'r2', 'r7']);
         await end(workerRunId);
         expect(await reach(taskId)).toEqual({
           opened: 'read',
           printed: 'read',
+          exited: 'read',
           named: 'not_read',
           missing: 'not_read',
           unfinished: 'not_read',
@@ -699,8 +706,81 @@ describe.runIf(DATABASE_URL !== undefined)(
           old: 'not_read',
         });
       });
+
+      it('a read is recorded whatever the call’s id is, and only for the Skill whose file it is', async () => {
+        const { taskId, sessionId, workerRunId } = await seedTask(requesterId);
+        const worker = handleCaller(requesterId, sessionId);
+        await load(workerRunId, ['taken', 'escaped', 'triage']);
+        // The Worker's shell holds the same Handle: an id it reported first hides no later read.
+        await report(worker, [call('t1')]);
+        await report(worker, [
+          call('t1', { name: 'read', args: { path: file('taken') } }),
+          call('t\u0000', { name: 'read', args: { path: file('escaped') } }),
+          call('t2', { name: 'read', args: { path: file('my-triage') } }),
+        ]);
+        expect(await reach(taskId)).toEqual({ taken: 'read', escaped: 'read', triage: 'unknown' });
+      });
+
+      it('get_task says which Skill had no room in the prompt', async () => {
+        const { taskId, workerRunId } = await seedTask(requesterId);
+        await load(workerRunId, ['fitted', 'too-long']);
+        await admin((client) =>
+          client.query(
+            `update worker_run_skills w
+                set prompt_placement = case s.name when 'too-long' then 'over_limit' else 'in_prompt' end
+               from skills s
+              where s.workspace_id = w.workspace_id and s.id = w.skill_id and w.worker_run_id = $1`,
+            [workerRunId],
+          ),
+        );
+        const task = (await dispatchCapability(
+          { pool },
+          humanCaller(ownerId, 'owner'),
+          'get_task',
+          { taskId },
+        )) as { workerRuns: { skills: { name: string; overPromptLimit: boolean }[] }[] };
+        expect(
+          task.workerRuns[0]?.skills.map((skill) => [skill.name, skill.overPromptLimit]),
+        ).toEqual([
+          ['fitted', false],
+          ['too-long', true],
+        ]);
+      });
+
+      it('is written once, and another workspace’s to neither read nor write', async () => {
+        const { sessionId, workerRunId } = await seedTask(requesterId);
+        await load(workerRunId, ['kept', 'unread']);
+        await report(handleCaller(requesterId, sessionId), [
+          call('k1', { name: 'read', args: { path: file('kept') } }),
+        ]);
+        const as = (inWorkspace: string, statement: string) =>
+          withWorkspace(pool, { workspaceId: inWorkspace, principalId: ownerId }, (client) =>
+            client.query(statement),
+          );
+        const mine = `where worker_run_id = '${workerRunId}'`;
+        for (const statement of [
+          `update worker_run_skill_reads set tool_call_id = 'x' ${mine}`,
+          `delete from worker_run_skill_reads ${mine}`,
+        ]) {
+          await expect(as(workspaceId, statement)).rejects.toThrow(/permission denied/);
+        }
+        const other = randomUUID();
+        const seen = await as(other, `select 1 from worker_run_skill_reads ${mine}`);
+        expect(seen.rowCount).toBe(0);
+        const unread = await admin((client) =>
+          client.query<{ id: string }>(`select id from skills where name = 'unread'`),
+        );
+        await expect(
+          as(
+            other,
+            `insert into worker_run_skill_reads (workspace_id, worker_run_id, skill_id, tool_call_id)
+             values ('${workspaceId}', '${workerRunId}', '${unread.rows[0]?.id}', 'planted')`,
+          ),
+        ).rejects.toThrow(/row-level security/);
+      });
     });
 
+    // #501 T1: the table's row-level security, as the application role of another workspace.
     it('is another workspace’s to neither read nor write', async () => {
       const { sessionId, workerRunId } = await seedTask(requesterId);
       await report(handleCaller(requesterId, sessionId), [call('call-1')]);
