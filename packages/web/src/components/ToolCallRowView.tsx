@@ -32,7 +32,7 @@ import { transportKindLabel } from '../lib/labels.js';
 import { hrefs } from '../lib/router.js';
 import type { ToolCallRow } from '../lib/streaming-reducer.js';
 import { type MadeResource, madeResourceOf } from '../lib/tool-call-made.js';
-import { toolCallMode } from '../lib/tool-call-mode.js';
+import { handedInForApproval, toolCallMode } from '../lib/tool-call-mode.js';
 import { type ToolCallRecord, previewDisplayText } from '../lib/tool-call-record.js';
 import { toolLabel, toolTarget } from '../lib/tool-labels.js';
 import { useGatekeeperDirectory } from './approvals/useDirectoryNames.js';
@@ -245,6 +245,7 @@ function StepSummary({
   aside,
   showName = false,
   mode = null,
+  handedIn = false,
 }: {
   readonly name: string | null;
   readonly args: unknown;
@@ -255,15 +256,20 @@ function StepSummary({
   readonly showName?: boolean;
   /** Whether it read from a gate or asked it to act, where the page says which. */
   readonly mode?: OperationMode | null;
+  /** The call handed an action in for approval (`lib/tool-call-mode`): it is over, the action not
+   *  done, and what became of it since is not the record's to say. */
+  readonly handedIn?: boolean;
 }) {
   const t = useT();
   const label = name === null ? null : toolLabel(name, t);
   const target = toolTarget(args);
-  const chip = action
-    ? actionOutcomeChip(action, t)
-    : state === 'not_finished'
-      ? { className: 'chip-warn', label: t('未完成', 'not finished') }
-      : null;
+  const chip = handedIn
+    ? { className: 'chip-warn', label: t('已提交审批', 'sent for approval') }
+    : action
+      ? actionOutcomeChip(action, t)
+      : state === 'not_finished'
+        ? { className: 'chip-warn', label: t('未完成', 'not finished') }
+        : null;
   const word =
     state === 'running'
       ? t('运行中', 'running')
@@ -286,7 +292,12 @@ function StepSummary({
         {state === 'running' ? (
           <span className="breathing-dot" aria-hidden />
         ) : (
-          <Icon name={state === 'failed' ? 'close' : tone === 'ok' ? 'check' : 'alert'} size="s" />
+          <Icon
+            name={
+              handedIn ? 'clock' : state === 'failed' ? 'close' : tone === 'ok' ? 'check' : 'alert'
+            }
+            size="s"
+          />
         )}
         {chip === null ? (
           <span className="visually-hidden" data-tool-outcome={state}>
@@ -511,6 +522,7 @@ export function PersistedToolCallRowView({
         action={action}
         showName={dated}
         mode={showMode ? toolCallMode(record) : null}
+        handedIn={handedInForApproval(record)}
         aside={
           record.startedAt && (dated || record.endedAt) ? (
             // Legacy 164 ③: most calls start and end within one minute — how long it took (and,

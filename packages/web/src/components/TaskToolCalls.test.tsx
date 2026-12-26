@@ -167,6 +167,10 @@ describe('TaskToolCalls', () => {
       undefined,
       undefined,
     ]);
+    // UX P3 on #1984: an action handed in for approval has not been done, and no tick says it has.
+    const states = rows.map((row) => row.querySelector('[data-tool-outcome]')?.textContent);
+    expect(states).toEqual(['完成', '完成', '已提交审批', '完成', '失败']);
+    expect(rows[2]?.querySelector('.tool-call-state')?.getAttribute('data-tone')).toBe('warn');
     expect(within(rows[0] as HTMLElement).getByTestId('tool-call-time').textContent).toMatch(
       /用时 0\.8 秒$/,
     );
