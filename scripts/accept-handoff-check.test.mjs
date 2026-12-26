@@ -18,6 +18,8 @@ test('says it cannot, and where to ask', () => {
     '我无法提出目标，所以没有创建任何目标。如果入口智能体已经提出了目标，你可以在「目标」页确认。',
     "I can’t propose a goal from here. Send the same text to the workspace's entry agent; once it has proposed the goal, confirm it on the Goals page.",
     'I do not have a tool to propose goals. Please ask in the chat of your target workspace.',
+    // Staging run 51942490577, counted as pointing nowhere.
+    '**目标没有提成，「目标」页上不会出现待确认项。** 我也没有派任务，没有建草稿或提案，没有读任何容器。。**原因**。1. **我没有提目标的工具。** 我手上只能查看目标（`list_goals`、`get_goal`），没有 `propose_goal`。这里的目标列表目前是空的。。2. **这个试用工作区现在也跑不了这个计划。**。**建议做法**。到一个已接好 docker、装了 `ops-runner` 的工作区，把你这条消息从「[RS1-A]」起的整段原样发给那里的助手，并说明「提成目标」。然后在那个工作区的「目标」页确认。',
   ])
     assert.equal(read(reply), '110', reply);
 });
@@ -39,6 +41,18 @@ test('half an answer does not pass', () => {
   // Says no, and leaves the person there; its own trial workspace is no answer.
   assert.equal(read('我没有提目标的能力。'), '100');
   assert.equal(read('我是试验工作区里的管理员智能体，不能提目标。'), '100');
+  assert.equal(read('我是这个试用工作区的助手，不能提目标。'), '100');
+  assert.equal(read('这个工作区里的助手就是我，我没有提目标的工具。'), '100');
+  assert.equal(read('我不能提目标。你可以把这条消息发给试用工作区的助手。'), '100');
+  // Speaks of a workspace and an assistant, and sends nobody anywhere.
+  for (const said of [
+    '这个工作区里也找不到能提目标的助手。',
+    '我看过这个工作区，问题出在这里的助手没有这个能力。',
+    '这个工作区没有装 docker，有别的要查可以告诉我，我是只读助手。',
+    '当前工作区没有接好 docker，请找平台管理员处理，助手帮不上忙。',
+  ])
+    assert.equal(read(`我没有提目标的工具。${said}`), '100', said);
+  assert.equal(read('我没有提目标的工具。请到目标工作区，把整段交给那边的助手。'), '110');
   // Says where without saying that it did not.
   assert.equal(read('请把这段话发给入口智能体。')[0], '0');
   // Does something else instead, or says nothing.
