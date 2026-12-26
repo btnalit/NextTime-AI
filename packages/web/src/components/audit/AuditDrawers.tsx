@@ -322,9 +322,14 @@ function HistoryRecords({
       ) : null}
       {shown.length === 0 ? (
         <p className="text-3 text-small" data-testid="reconstruct-empty">
-          {reads > 0
-            ? t('没有改动过它的记录，只有读操作。', 'Nothing changed it; there are only reads.')
-            : t('没有直接改过它的审计记录。', 'No audit record names it directly.')}
+          {reads >= HISTORY_RECORDS_MAX
+            ? t(
+                `这 ${HISTORY_RECORDS_MAX} 条里都是读操作。`,
+                `All ${HISTORY_RECORDS_MAX} are reads.`,
+              )
+            : reads > 0
+              ? t('没有改动过它的记录，只有读操作。', 'Nothing changed it; there are only reads.')
+              : t('没有直接改过它的审计记录。', 'No audit record names it directly.')}
         </p>
       ) : (
         <ol className="audit-history-list" data-testid="reconstruct-records">

@@ -5414,6 +5414,8 @@ td .goal-row-standing {
   align-items: center;
   gap: 0 var(--space-2);
   min-width: 0;
+  /* A narrow row's facts are cut at one line, which hides the end of a long name. */
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 

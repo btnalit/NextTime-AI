@@ -406,6 +406,30 @@ describe('AuditPage entry points', () => {
     );
   });
 
+  it('a history of nothing but reads says nothing changed it only when it holds every record', async () => {
+    const open = async (count: number) => {
+      const http = scriptedHttp({
+        audit_query: () => ({ items: [auditRow()] }),
+        reconstruct: () => ({
+          object: null,
+          facts: [],
+          auditRecords: Array.from({ length: count }, (_, i) =>
+            auditRow({ id: `r-${i}`, action: 'get_action', payload: {} }),
+          ),
+        }),
+        resolve_refs: () => ({ items: [] }),
+        list_principals: principalsPage,
+        list_gatekeepers: () => ({ items: [] }),
+      });
+      renderPage(http, { historyOf: 'ar-1' });
+      const text = (await screen.findByTestId('reconstruct-empty')).textContent;
+      cleanup();
+      return text;
+    };
+    expect(await open(3)).toBe('没有改动过它的记录，只有读操作。');
+    expect(await open(1000)).toBe('这 1000 条里都是读操作。');
+  });
+
   it('a drawer a link opened over filters keeps them for the next node, and leaves focus on the list', async () => {
     const http = scriptedHttp({
       audit_query: () => ({ items: [auditRow()] }),
