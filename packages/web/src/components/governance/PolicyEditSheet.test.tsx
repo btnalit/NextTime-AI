@@ -162,6 +162,25 @@ describe('PolicyEditSheet — R-20 / D-15 rule scope', () => {
     );
   });
 
+  it('「逐次审批」 pressed while a high impact forces it stays chosen once the impact is lower again', async () => {
+    renderSheet(
+      savedPolicy({
+        gatekeeperId: 'gk-lab',
+        blastRadius: 'medium',
+        autoApprove: true,
+        operationVersion: 1,
+        publishedOperationVersion: 1,
+      }),
+    );
+    const impact = screen.getByRole('combobox', { name: '影响级别' });
+    const eachTime = screen.getByTestId('policy-edit-each-time') as HTMLInputElement;
+    fireEvent.change(impact, { target: { value: 'high' } });
+    expect(eachTime.checked).toBe(true);
+    fireEvent.click(eachTime);
+    fireEvent.change(impact, { target: { value: 'medium' } });
+    expect(eachTime.checked).toBe(true);
+  });
+
   it('editing a gate rule keeps its gate (read-only) and sends it back', async () => {
     const { call } = renderSheet(
       savedPolicy({
@@ -423,6 +442,16 @@ describe('PolicyEditSheet — legacy 218: "always allow" names the version it al
         },
       }),
     );
+  });
+
+  it('letting the requester approve is a loosening', async () => {
+    renderSheet(savedPolicy({ gatekeeperId: 'gk-lab', blastRadius: 'medium' }));
+    const requester = screen.getByRole('radiogroup', { name: '请求人自批' });
+    fireEvent.click(within(requester).getByRole('radio', { name: '允许' }));
+    fireEvent.click(screen.getByTestId('policy-edit-submit'));
+    const confirm = await screen.findByTestId('policy-edit-confirm');
+    expect(confirm.textContent).toMatch(/放宽规则/);
+    expect(within(confirm).getByTestId('confirm-typed-name')).toBeTruthy();
   });
 
   it('back to the default from 「不允许」 is a loosening and sends null; untouched, nothing is sent (#493 review of #592)', async () => {

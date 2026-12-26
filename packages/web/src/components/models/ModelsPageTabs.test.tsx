@@ -254,14 +254,15 @@ describe('模型与配额 · 标签', () => {
     expect(screen.queryByTestId(/^policy-edit-/)).toBeNull();
     expect(screen.getByTestId('always-allow-table')).toBeTruthy();
     expect(screen.queryByTestId(/^always-allow-take-back-/)).toBeNull();
+    // Nor a way to the audit log, which an operator cannot open.
+    expect(screen.getByTestId('recent-change')).toBeTruthy();
+    expect(screen.queryByText('在审计里看全部')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: '配额' }));
     await screen.findByTestId('quotas-list');
     expect(screen.queryByTestId(/^quota-edit-/)).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: '智能体策略' }));
     await screen.findByTestId('agent-policy-readonly');
     expect(screen.queryByTestId('agent-policy-form')).toBeNull();
-    // Nor a way to the audit log, which an operator cannot open.
-    expect(screen.queryByTestId('recent-change-audit')).toBeNull();
     expect(called('get_llm_usage_daily')).toEqual([]);
   });
 });
@@ -358,6 +359,12 @@ describe('模型与配额 · 审批策略', () => {
         expect.arrayContaining([named(one), named(two)]),
       ),
     );
+    // And the confirm of 「收回」 names the one it is about.
+    fireEvent.click(screen.getByTestId(`always-allow-take-back-${ASSIGN.id}`));
+    const takeBack = await screen.findByTestId('always-allow-confirm');
+    expect(takeBack.textContent).toContain(`「${named(two)}」`);
+    fireEvent.click(within(takeBack).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByTestId('always-allow-confirm')).toBeNull());
     fireEvent.click(screen.getByTestId('policy-new'));
     fireEvent.change(await screen.findByTestId('policy-edit-gate-scope'), {
       target: { value: two },
@@ -402,6 +409,13 @@ describe('模型与配额 · 审批策略', () => {
 
   it.each([
     ['published at low impact now', () => [operation('volume.replace', LAB, '', 'low')]],
+    [
+      'published at low impact, with a draft at medium beside it',
+      () => [
+        operation('volume.replace', LAB, '', 'low'),
+        { ...operation('volume.replace', LAB, ''), version: 3, status: 'draft' as const },
+      ],
+    ],
     ['not read', refuse],
   ])('a suspended rule given at medium impact is not said to ask: %s', async (_case, items) => {
     const { http, called } = kernel('owner', {

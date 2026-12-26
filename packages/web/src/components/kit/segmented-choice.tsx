@@ -82,6 +82,9 @@ export function SegmentedChoice<V extends string>({
                 value={option.value}
                 checked={chosen}
                 onChange={() => onChange(option.value)}
+                // A radio that is already on fires no `change`. The caller may be showing a value it
+                // forces for now; pressing it says the person wants that one, so it is told.
+                onClick={chosen ? () => onChange(option.value) : undefined}
                 disabled={off}
                 data-testid={option.testId}
               />

@@ -256,6 +256,7 @@ describe('ModelsPage', () => {
     expect(screen.queryByTestId('policies-tab')).toBeNull();
     expect(screen.getByTestId('models-tab-models').getAttribute('aria-selected')).toBe('true');
     expect(http.calls.map((call) => call.name)).not.toContain('list_quotas');
+    expect(http.calls.map((call) => call.name)).not.toContain('list_policies');
   });
 
   it('a member sees a read-only AgentPolicy summary, not the editable form', async () => {
