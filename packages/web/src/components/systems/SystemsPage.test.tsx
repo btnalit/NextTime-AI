@@ -1047,6 +1047,23 @@ describe('SystemsPage', () => {
     expect(within(detail).queryByTestId('gatekeeper-publish-manifest')).toBeNull();
   });
 
+  it('a refused revoke says so in the confirm, which stays open, and the row stays', async () => {
+    const http = scriptedHttp({
+      execution_readiness: () => readiness({ principalId: 'p-self', gates: [gate()] }),
+      list_principals: () => ({ items: [principal()] }),
+      list_grants: () => ({ items: [grant()] }),
+      revoke_capability: () => Promise.reject(new HttpError('network', 'offline')),
+    });
+    renderPage(http);
+    const detail = await systemDetail();
+    fireEvent.click(await within(detail).findByTestId('gatekeeper-revoke-grant-1'));
+    const confirm = await screen.findByTestId('gatekeeper-revoke-confirm-grant-1');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    expect(await within(confirm).findByRole('alert')).toBeTruthy();
+    expect(screen.getByTestId('gatekeeper-revoke-confirm-grant-1')).toBe(confirm);
+    expect(within(detail).getByTestId('system-access-row').textContent).toContain('Bob');
+  });
+
   it('a member whose access could not be read is said to be unread, with 重试, not unusable', async () => {
     let fail = true;
     const http = scriptedHttp({
@@ -1196,6 +1213,8 @@ describe('SystemsPage', () => {
       within(await systemDetail()).getByRole('heading', { level: 2 }).textContent;
     expect(await title()).toBe('Docker');
     const search = screen.getByTestId('systems-search');
+    // As with a mouse: the box is in the list pane, and a click there picks no system.
+    fireEvent.click(search);
     fireEvent.change(search, { target: { value: 'graf' } });
     await waitFor(async () => expect(await title()).toBe('Grafana'));
     expect(screen.getAllByTestId('gatekeeper-card')).toHaveLength(1);
@@ -1205,6 +1224,40 @@ describe('SystemsPage', () => {
     fireEvent.change(search, { target: { value: 'dock' } });
     await waitFor(() => expect(screen.getAllByTestId('gatekeeper-card')).toHaveLength(1));
     expect(await title()).toBe('CRM');
+  });
+
+  it('UX of #1993: 「稍后」 after enabling under 「可启用」, where the system has no row, puts the focus on the current tab', async () => {
+    let enabled = false;
+    const http = scriptedHttp({
+      execution_readiness: () => readiness({ gates: [gate()] }),
+      list_available_gate_instances: () => ({
+        items: [{ ...LINKED_STOCK_INSTANCE, gatekeeperId: enabled ? 'gk-9' : null }],
+      }),
+      preview_gate_instance_enable: () => ({
+        ...driftPreview(true),
+        operationsAlreadyPresent: [],
+      }),
+      enable_gate_instance: () => {
+        enabled = true;
+        return {
+          gateId: 'stock',
+          gatekeeperId: 'gk-9',
+          publishedOperationNames: [],
+          skippedOperationNames: [],
+          linkedExisting: false,
+          completedConnectionRequestIds: [],
+        };
+      },
+    });
+    renderPage(http);
+    fireEvent.click(await screen.findByRole('tab', { name: /^可启用/ }));
+    fireEvent.click(await screen.findByTestId('enable-gate-stock'));
+    const confirm = await screen.findByTestId('enable-gate-stock-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    const next = await screen.findByTestId('systems-next-step');
+    fireEvent.click(within(next).getByRole('button', { name: '稍后' }));
+    expect(screen.queryByTestId('systems-next-step')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: /^可启用/ }));
   });
 
   it('UX of #1993: a system the platform suspended can be requested by no one, its reads included', async () => {

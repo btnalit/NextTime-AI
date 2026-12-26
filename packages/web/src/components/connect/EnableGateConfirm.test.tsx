@@ -104,6 +104,30 @@ describe('EnableGateConfirm', () => {
     expect(onEnabled.mock.calls[0]?.[0]).toMatchObject({ gatekeeperId: 'gk-1' });
   });
 
+  it('a refused enable is not told to the page, also once the confirm is given up', async () => {
+    const onEnabled = vi.fn();
+    const http = scriptedHttp({
+      preview_gate_instance_enable: () => emptyPreview(),
+      enable_gate_instance: () => Promise.reject(new HttpError('network', 'offline')),
+    });
+    render(
+      <EnableGateConfirm
+        http={http}
+        gateId="gate-1"
+        gateDisplayName="Docker"
+        onEnabled={onEnabled}
+        testId="enable"
+      />,
+    );
+    fireEvent.click(screen.getByTestId('enable'));
+    const confirm = await screen.findByTestId('enable-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await within(confirm).findByRole('alert');
+    fireEvent.click(within(confirm).getByTestId('confirm-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('enable-confirm')).toBeNull());
+    expect(onEnabled).not.toHaveBeenCalled();
+  });
+
   it('while the preview is read the trigger keeps the focus, reads once however often it is pressed, and nothing can be confirmed', async () => {
     let answer: (value: unknown) => void = () => undefined;
     const http = scriptedHttp({

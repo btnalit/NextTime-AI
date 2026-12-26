@@ -261,7 +261,7 @@ export function MasterDetail({
 
 /** `autoSelect`'s three moves: open the first row in the wide layout; follow the reader's filter to
  *  the new first row; and let go of the row when the window becomes narrow, where it would open as a
- *  sheet over the list. A row the reader picked (a click in the list), or one they have used the
+ *  sheet over the list. A row the reader picked (a click in the list, its search box aside), or one they have used the
  *  detail of (focus or a press inside it), is theirs and stays. */
 function useAutoSelect(
   autoSelect: AutoSelect | undefined,
@@ -305,10 +305,16 @@ function useAutoSelect(
     };
     detailHost.addEventListener('pointerdown', used);
     detailHost.addEventListener('focusin', used);
+    // A page may keep its search box in the list pane (`kit/filter-bar`): a click there is the start
+    // of filtering, not a row picked.
+    const picked = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('.filter-search')) return;
+      used();
+    };
     const list = listPane.current;
-    list?.addEventListener('click', used);
+    list?.addEventListener('click', picked);
     return () => {
-      list?.removeEventListener('click', used);
+      list?.removeEventListener('click', picked);
       detailHost.removeEventListener('pointerdown', used);
       detailHost.removeEventListener('focusin', used);
     };

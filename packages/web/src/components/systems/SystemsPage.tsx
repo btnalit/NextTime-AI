@@ -153,6 +153,15 @@ function findSystemRow(gatekeeperId: string): HTMLElement | undefined {
   );
 }
 
+/** Where focus goes for a system: its row, or the page's current tab while no row of it is shown
+ *  (「可启用」 has none, nor a search that leaves it out). */
+function focusTargetOf(gatekeeperId: string): HTMLElement | null {
+  return (
+    findSystemRow(gatekeeperId) ??
+    document.querySelector<HTMLElement>('.systems-page [role="tab"][aria-selected="true"]')
+  );
+}
+
 /** The 待启用的平台实例 section, scrolled to from the empty state when it has rows (audit P1-16). */
 const AVAILABLE_SECTION_ID = 'systems-available-instances';
 
@@ -655,11 +664,11 @@ export function SystemsPage({
   function focusFoundRow(event: Event): void {
     const gatekeeperId = focusRowOnClose.current;
     focusRowOnClose.current = null;
-    const row = gatekeeperId === null ? undefined : findSystemRow(gatekeeperId);
-    if (!row) return;
+    const target = gatekeeperId === null ? null : focusTargetOf(gatekeeperId);
+    if (target === null) return;
     event.preventDefault();
-    row.focus({ preventScroll: true });
-    row.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   }
 
   async function cancelRequest(row: ConnectionRequestRow): Promise<void> {
@@ -971,7 +980,7 @@ export function SystemsPage({
                 variant="ghost"
                 size="s"
                 onClick={() => {
-                  findSystemRow(justEnabled.id)?.focus();
+                  focusTargetOf(justEnabled.id)?.focus();
                   setJustEnabled(null);
                 }}
               >
