@@ -5,7 +5,7 @@ import {
   type QuotaListEntryWire,
   getCapability,
 } from '@nexttime/shared';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RouteAccessProvider } from '../../hooks/useCanOpen.js';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -84,13 +84,18 @@ const REPLACE = rule(5, {
   autoApproveConsent: 'definition_changed',
 });
 
-function operation(name: string, gatekeeperId: string, description: string): OperationSummaryWire {
+function operation(
+  name: string,
+  gatekeeperId: string,
+  description: string,
+  blastRadius: OperationSummaryWire['blastRadius'] = 'medium',
+): OperationSummaryWire {
   return {
     gatekeeperId,
     name,
     description,
     mode: 'execute',
-    blastRadius: 'medium',
+    blastRadius,
     autoApprovable: false,
     version: 1,
     status: 'published',
@@ -155,7 +160,9 @@ function kernel(role: string, handlers: Handlers = {}) {
     list_operations: () => ({
       items: [
         operation('container.restart', LAB, '重启容器'),
-        operation('ticket.assign', DESK, '指派工单'),
+        operation('ticket.assign', DESK, '指派工单', 'low'),
+        // Nothing described: its impact is still read.
+        operation('volume.replace', LAB, ''),
       ],
     }),
     get_eval_budget: () => ({
@@ -389,8 +396,24 @@ describe('模型与配额 · 审批策略', () => {
     expect(version(RESTART.id)).toBe(`v3当前 ${'v3'}`);
     // A low-impact action may go through by default, so its suspended rule is not said to ask.
     expect(version(ASSIGN.id)).toContain('v1已有 v2，这条已暂停');
-    expect(version(REPLACE.id)).toContain('v1已有 v2，已回到逐次审批');
+    await waitFor(() => expect(version(REPLACE.id)).toContain('v1已有 v2，已回到逐次审批'));
     expect(screen.getByTestId('always-allow-count').textContent).toContain('3 条');
+  });
+
+  it.each([
+    ['published at low impact now', () => [operation('volume.replace', LAB, '', 'low')]],
+    ['not read', refuse],
+  ])('a suspended rule given at medium impact is not said to ask: %s', async (_case, items) => {
+    const { http, called } = kernel('owner', {
+      list_operations: async () => ({ items: await items() }),
+    });
+    open(http, 'policies');
+    const row = await screen.findByTestId(`always-allow-row-${REPLACE.id}`);
+    await waitFor(() => expect(called('list_operations').length).toBeGreaterThan(0));
+    await act(async () => {});
+    expect(within(row).getByTestId('always-allow-version').textContent).toContain(
+      'v1已有 v2，这条已暂停',
+    );
   });
 
   it('收回 asks first, writes the same rule as 逐次审批 keeping its impact, and moves the focus on', async () => {

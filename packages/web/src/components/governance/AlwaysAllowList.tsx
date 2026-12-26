@@ -1,4 +1,4 @@
-import type { PolicyWire } from '@nexttime/shared';
+import type { BlastRadius, PolicyWire } from '@nexttime/shared';
 import { useEffect, useRef, useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -14,7 +14,7 @@ import { InfoLabel } from '../kit/info-tip.js';
 import { DashboardCard } from '../kit/section.js';
 import { ChangedBy, SystemName } from './PlainNames.js';
 import { suspendedText } from './PolicyEditSheet.js';
-import { type ActionDescriptions, RuleAction } from './RuleAction.js';
+import { type ActionDescriptions, type PublishedImpact, RuleAction } from './RuleAction.js';
 import { isOrphaned, isSuspended } from './policy-rules.js';
 
 export interface AlwaysAllowListProps {
@@ -24,6 +24,7 @@ export interface AlwaysAllowListProps {
   readonly policies: readonly PolicyWire[];
   readonly gatekeepers: GatekeeperDirectory;
   readonly describe: ActionDescriptions;
+  readonly impactNow: PublishedImpact;
   readonly onSaved: (policy: PolicyWire) => void;
 }
 
@@ -39,6 +40,7 @@ export function AlwaysAllowList({
   policies,
   gatekeepers,
   describe,
+  impactNow,
   onSaved,
 }: AlwaysAllowListProps) {
   const t = useT();
@@ -114,7 +116,12 @@ export function AlwaysAllowList({
     {
       id: 'version',
       header: t('版本', 'Version'),
-      cell: (policy) => <AllowedVersion policy={policy} />,
+      cell: (policy) => (
+        <AllowedVersion
+          policy={policy}
+          impactNow={impactNow(policy.gatekeeperId, policy.actionKindTag)}
+        />
+      ),
     },
     {
       id: 'setBy',
@@ -203,7 +210,13 @@ export function AlwaysAllowList({
 }
 
 /** 「v3 · 当前 v3」, or the version it was given for and why that no longer lets anything through. */
-function AllowedVersion({ policy }: { readonly policy: PolicyWire }) {
+function AllowedVersion({
+  policy,
+  impactNow,
+}: {
+  readonly policy: PolicyWire;
+  readonly impactNow: BlastRadius | undefined;
+}) {
   const t = useT();
   const given =
     policy.operationVersion === null
@@ -239,10 +252,12 @@ function AllowedVersion({ policy }: { readonly policy: PolicyWire }) {
                 )
               : '') +
             // A suspended rule has no say, so the default applies: approval every time, except that a
-            // low-impact action may still go through on its own (`governance/policy/engine.ts`).
-            (policy.blastRadius === 'low' || policy.blastRadius === null
-              ? t('这条已暂停', 'suspended')
-              : t('已回到逐次审批', 'approval every time again'))}
+            // low-impact action may still go through on its own (`governance/policy/engine.ts`). The
+            // impact that counts is the published version's, not the one this rule was given with;
+            // where that is not read, the rule is only said to be suspended.
+            (impactNow === 'medium' || impactNow === 'high'
+              ? t('已回到逐次审批', 'approval every time again')
+              : t('这条已暂停', 'suspended'))}
       </InfoLabel>
     </span>
   );

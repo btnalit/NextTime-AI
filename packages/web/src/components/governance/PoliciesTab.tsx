@@ -24,7 +24,12 @@ import { AlwaysAllowList } from './AlwaysAllowList.js';
 import { ChangedBy, SystemName } from './PlainNames.js';
 import { PolicyEditSheet, suspendedText } from './PolicyEditSheet.js';
 import { RecentChange } from './RecentChange.js';
-import { type ActionDescriptions, RuleAction, actionDescriptions } from './RuleAction.js';
+import {
+  type ActionDescriptions,
+  RuleAction,
+  actionDescriptions,
+  publishedImpact,
+} from './RuleAction.js';
 import {
   type PolicyHandling,
   isOrphaned,
@@ -66,9 +71,8 @@ export function PoliciesTab({ http, policies, gatekeepers, onSaved }: PoliciesTa
     {},
     { autoLoadAll: true },
   );
-  const describe = actionDescriptions(
-    operations.state.status === 'ready' ? operations.state.data.items : undefined,
-  );
+  const published = operations.state.status === 'ready' ? operations.state.data.items : undefined;
+  const describe = actionDescriptions(published);
 
   const state = policies.state;
   const newRule = canSet ? (
@@ -151,6 +155,7 @@ export function PoliciesTab({ http, policies, gatekeepers, onSaved }: PoliciesTa
             policies={state.data.items}
             gatekeepers={gatekeepers}
             describe={describe}
+            impactNow={publishedImpact(published)}
             onSaved={onSaved}
           />
           <LastRuleChange http={http} items={state.data.items} />

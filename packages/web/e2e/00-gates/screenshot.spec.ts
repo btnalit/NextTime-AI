@@ -254,6 +254,8 @@ test.describe('S8 W1-B screenshot gate', () => {
     await page.goto('/#/govern/models?tab=policies');
     await expect(page.getByTestId('policies-table')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('always-allow-count')).toContainText('3 条');
+    // Said once the published actions, a read of their own, are in.
+    await expect(page.getByTestId('always-allow-table')).toContainText('已回到逐次审批');
     // The setter's name comes from a read of its own; until then the row shows a short id.
     await expect(page.getByTestId('recent-change')).toContainText('owner');
     await captureWidths(page, 'state-approval-rules');

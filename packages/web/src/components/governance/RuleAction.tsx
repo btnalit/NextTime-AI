@@ -1,4 +1,4 @@
-import type { OperationSummaryWire } from '@nexttime/shared';
+import type { BlastRadius, OperationSummaryWire } from '@nexttime/shared';
 import { actionKindTagText } from '../../lib/format.js';
 
 /** What an action does, by the system it is on (`list_operations`' own descriptions). */
@@ -23,6 +23,23 @@ export function actionDescriptions(
     gatekeeperId === null
       ? byName.get(actionKindTag)
       : byGate.get(`${gatekeeperId}\n${actionKindTag}`);
+}
+
+/** The impact of the version a system publishes now; `undefined` while it is not read. */
+export type PublishedImpact = (
+  gatekeeperId: string | null,
+  actionKindTag: string,
+) => BlastRadius | undefined;
+
+export function publishedImpact(
+  operations: readonly OperationSummaryWire[] | undefined,
+): PublishedImpact {
+  const byGate = new Map<string, BlastRadius>();
+  for (const operation of operations ?? []) {
+    if (operation.status !== 'published' || operation.blastRadius === null) continue;
+    byGate.set(`${operation.gatekeeperId}\n${operation.name}`, operation.blastRadius);
+  }
+  return (gatekeeperId, actionKindTag) => byGate.get(`${gatekeeperId}\n${actionKindTag}`);
 }
 
 /** An action as a rule names it: its exact name, and under it what the system says it does. */
