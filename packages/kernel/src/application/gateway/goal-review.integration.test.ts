@@ -28,6 +28,7 @@ import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { checkIG5 } from '../../substrate/audit/goal-invariant-checks.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { advanceGoalRun } from '../goal/advance.js';
+import { takeCheckBaselines } from '../goal/fake-check-baselines.js';
 import { createGoalRun, listDueAcceptanceChecks, runAcceptanceCheck } from '../goal/index.js';
 import { REVIEW_SEALED, sameModelOf } from '../goal/review.js';
 import { REVIEWER_HANDLE_CAPABILITIES, STEP_ATTEMPT_PAUSED_DETAIL } from '../task/index.js';
@@ -250,6 +251,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         ...(planner ? { planner } : {}),
       });
       await advanceOnce(goalRunId, requesterId);
+      if ((await takeCheckBaselines(pool, goalRunId)).length > 0) {
+        await advanceOnce(goalRunId, requesterId);
+      }
       return goalRunId;
     }
 
