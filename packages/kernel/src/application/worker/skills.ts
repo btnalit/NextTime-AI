@@ -878,7 +878,10 @@ export async function resolvePublishedSkills(
      order by id, version desc`,
     [workspaceId, refs],
   );
-  return result.rows.map(mapRow);
+  // In the order `refs` names them: a run's prompt takes their text in this order (legacy 1238).
+  const place = (row: SkillDbRow) =>
+    refs.findIndex((ref) => ref === row.name || ref === String(row.id));
+  return result.rows.sort((a, b) => place(a) - place(b)).map(mapRow);
 }
 
 /** S11 GO8a: what a WorkerSpec's Skill references (names or ids, as a WorkerDefinition names them)

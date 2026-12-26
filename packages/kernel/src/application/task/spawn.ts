@@ -42,6 +42,7 @@ import {
   toRunRuntimeReport,
 } from './run-fingerprint.js';
 import type { TaskRuntimeDeps } from './runtime.js';
+import { placeSkillsInPrompt } from './skill-prompt.js';
 import { recordWorkerRunTransition } from './transition-log.js';
 import {
   type TaskRow,
@@ -83,7 +84,8 @@ export interface SpawnWorkerRunInput {
   readonly model?: string;
   /** P-A2: the composed Worker system prompt (WorkerDefinition `systemPrompt` + platform
    *  `instanceInstructions`, `application/platform`'s `composeSystemPrompt`) — resolved by the
-   *  callers (`invoke.ts`, `lifecycle.ts`), forwarded verbatim to `/task/spawn`. */
+   *  callers (`invoke.ts`, `lifecycle.ts`), forwarded to `/task/spawn` with the text of the Skills
+   *  below after it (`skill-prompt.ts`, legacy 1238). */
   readonly systemPrompt?: string;
   /** The WorkerDefinition's own human-readable `definition.name` (packages/shared/src/
    *  worker-definition.ts), or the WorkerDefinition id when it declared none — passed to
@@ -104,7 +106,9 @@ export interface SpawnWorkerRunInput {
   /** S10 E1: the Skill versions `skillsInline` was rendered from (`definition-content.ts`'s
    *  `resolveSkillsInline`, same caller-resolved convention). Written to `worker_run_skills` in the
    *  transaction that creates the WorkerRun, which is also marked `skills_recorded` — so a run's
-   *  Skill record exists exactly when the run does. Omitted = none loaded (still recorded). */
+   *  Skill record exists exactly when the run does. Omitted = none loaded (still recorded). The
+   *  n-th is the n-th of `skillsInline`; a draft, which no run may name here, is mounted after
+   *  them. */
   readonly loadedSkills?: readonly LoadedSkillRef[];
   /** feat/egress-definition-lists: the invoked WorkerDefinition's own `egressDeny`
    *  (`definition-content.ts`'s `WorkerDefinitionContentShape`), resolved by the caller
@@ -163,7 +167,9 @@ export async function spawnWorkerRun(
   const durationLimitSec = input.task.durationLimitSec ?? 3600;
 
   // S11 W1a (run-fingerprint.ts): the kernel's half of what this run runs with — from exactly what
-  // is forwarded to the supervisor below, recorded with the run itself.
+  // is forwarded to the supervisor below, recorded with the run itself. The prompt is taken without
+  // the Skills' text: which Skill versions a run loaded is recorded apart (`worker_run_skills`) and
+  // is not part of its environment, or no two versions of a Skill could be compared in one.
   const runSpec = buildRunSpec({
     definitionId: input.task.workerDefinitionId,
     definitionVersion: input.task.workerDefinitionVersion,
@@ -171,6 +177,7 @@ export async function spawnWorkerRun(
     image: input.image,
     systemPrompt: input.systemPrompt,
   });
+  const prompt = placeSkillsInPrompt(input.systemPrompt, input.skillsInline ?? []);
 
   const created = await withWorkspace(
     deps.pool,
@@ -270,14 +277,17 @@ export async function spawnWorkerRun(
       const loadedSkills = input.loadedSkills ?? [];
       if (loadedSkills.length > 0) {
         await client.query(
-          `insert into worker_run_skills (workspace_id, worker_run_id, skill_id, skill_version)
-           select $1, $2, s.skill_id, s.skill_version
-           from unnest($3::uuid[], $4::int[]) as s(skill_id, skill_version)`,
+          `insert into worker_run_skills
+             (workspace_id, worker_run_id, skill_id, skill_version, prompt_placement)
+           select $1, $2, s.skill_id, s.skill_version, s.prompt_placement
+           from unnest($3::uuid[], $4::int[], $5::text[])
+             as s(skill_id, skill_version, prompt_placement)`,
           [
             workspaceId,
             workerRun.id,
             loadedSkills.map((skill) => skill.skillId),
             loadedSkills.map((skill) => skill.version),
+            loadedSkills.map((_, index) => prompt.placements[index] ?? null),
           ],
         );
       }
@@ -288,6 +298,16 @@ export async function spawnWorkerRun(
         workerRunId: workerRun.id,
         taskId: input.task.id,
         resultingStatus: 'provisioning',
+        // Legacy 1238: by name, so a draft on trial, which has no `worker_run_skills` row, is here.
+        ...(prompt.placements.includes('over_limit')
+          ? {
+              extraAuditPayload: {
+                skillsOverPromptLimit: (input.skillsInline ?? [])
+                  .filter((_, index) => prompt.placements[index] === 'over_limit')
+                  .map((skill) => skill.name),
+              },
+            }
+          : {}),
       });
 
       const activity = await startActivity(client, workspaceId, {
@@ -384,7 +404,7 @@ export async function spawnWorkerRun(
         ...(input.task.purpose === 'review' || input.task.purpose === 'planning'
           ? { builtinTools: 'read_only' as const }
           : {}),
-        systemPrompt: input.systemPrompt,
+        systemPrompt: prompt.systemPrompt,
         image: input.image,
         ...(input.goalRunId !== undefined ? { goalRunId: input.goalRunId } : {}),
         ...(input.upstream && input.upstream.length > 0 ? { upstream: input.upstream } : {}),

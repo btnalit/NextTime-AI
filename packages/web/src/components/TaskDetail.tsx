@@ -572,7 +572,7 @@ export function TaskDetail({
                       {run.attempt}
                     </td>
                     <td data-testid="worker-run-skills" data-label="Skill">
-                      <SkillLoads skills={run.skills} t={t} />
+                      <SkillLoads skills={run.skills} ended={run.terminatedAt !== null} t={t} />
                     </td>
                     <td data-label={t('开始', 'Started')}>
                       <time title={formatDateTime(run.startedAt)}>
@@ -845,9 +845,11 @@ function attributionRows(
 
 function SkillLoads({
   skills,
+  ended,
   t,
 }: {
   readonly skills: readonly SkillLoadWire[] | null | undefined;
+  readonly ended: boolean;
   readonly t: Translate;
 }) {
   if (skills === null || skills === undefined) return <NotRecorded t={t} />;
@@ -856,22 +858,39 @@ function SkillLoads({
     <span className="text-small">
       {skills.map((skill, index) => (
         <span key={skill.skillId} title={skill.skillId}>
-          {index > 0 ? ', ' : null}
-          <span className="whitespace-nowrap">
+          {index > 0 ? t('、', ', ') : null}
+          <span className="wrap-anywhere">
             {skill.name} v{skill.version}
           </span>
-          <span className="text-3">{skillTextNote(skill.text, t)}</span>
+          <span className="text-3">{skillTextNote(skill, ended, t)}</span>
         </span>
       ))}
     </span>
   );
 }
 
-/** Legacy 1238: loading a Skill shows the Worker its name and description only. */
-function skillTextNote(text: SkillLoadWire['text'], t: Translate): string {
-  if (text === 'read') return t('（读过正文）', ' (text read)');
-  if (text === 'not_read') return t('（没读正文）', ' (text not read)');
-  return t('（读没读正文未知）', ' (unknown whether the text was read)');
+/** Legacy 1238: whether the Skill's text reached the Worker, and why it was not in its prompt. Not
+ *  known is worth saying only of a run that has ended: before that it is not known yet. */
+function skillTextNote(
+  { text, overPromptLimit }: Pick<SkillLoadWire, 'text' | 'overPromptLimit'>,
+  ended: boolean,
+  t: Translate,
+): string {
+  if (text === 'in_prompt') return t('（正文已放进系统提示）', ' (text in the system prompt)');
+  const reach =
+    text === 'read'
+      ? t('读过正文', 'text read')
+      : text === 'not_read'
+        ? t('没读正文', 'text not read')
+        : ended
+          ? t('无法确定读没读正文', 'unknown whether the text was read')
+          : null;
+  const reasons = [
+    overPromptLimit ? t('系统提示里放不下', 'no room in the system prompt') : null,
+    reach,
+  ].filter((reason) => reason !== null);
+  if (reasons.length === 0) return '';
+  return t(`（${reasons.join('；')}）`, ` (${reasons.join('; ')})`);
 }
 
 /** 运行环境 — see the component comment. One block per run; a crash retry is a second run that may

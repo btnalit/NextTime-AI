@@ -16,8 +16,9 @@
 # are the same code and as strict.
 #
 # Each RUN line also says which docker-triage the goal's Workers were given (`skills=`), from the
-# kernel's own record, and which steps opened it (`skill_read=`): pi shows a Worker a Skill's
-# name and description only, and the text is read when the Worker decides to. A goal whose Workers were
+# kernel's own record, whether its text was in their system prompt (`skill_prompt=`, the same record,
+# legacy 1238), and which steps opened the file (`skill_read=`): without the first, a Worker sees a
+# Skill's name and description only, and reads the text when it decides to. A goal whose Workers were
 # given another version than its side is meant to have, or none, fails the script (real-screen-skill).
 #
 # The addendum is a test's fixture. It is published in the throwaway workspace alone, by its owner,
@@ -76,10 +77,14 @@ real_screen_skill_step() {
 #   skills=      every version of a Skill the goal's ops-runner Workers were given, `none` for one that
 #                was given no Skill, `not_run` when none ran (a Worker of another kind is the plan's
 #                mistake: plan=).
+#   skill_prompt= `in_prompt`, or `over_limit` when it was too long and only listed; `none` for a Worker
+#                given no Skill or started by a kernel from before that record; `not_run` as above.
 #   skill_read=  the steps whose Worker opened it, `none`, or `unseen` without a transcript to read.
 real_screen_detail() {
-  rsd_given="" rsd_read="" rsd_seen=0
+  rsd_given="" rsd_prompt="" rsd_read="" rsd_seen=0
   if [ -n "$1" ]; then
+    # to_jsonb: the column is not there in a kernel from before worker/0017.
+    rsd_prompt=$(psql_ws "select coalesce(string_agg(distinct coalesce(to_jsonb(r)->>'prompt_placement', 'none'), ','), '') from tasks t join worker_runs w on w.workspace_id = t.workspace_id and w.task_id = t.id left join worker_run_skills r on r.workspace_id = w.workspace_id and r.worker_run_id = w.id where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$1' and t.worker_definition_id = '$OPS_RUNNER_ID'")
     rsd_given=$(psql_ws "select coalesce(string_agg(distinct coalesce(k.version, 'none'), ','), '') from tasks t join worker_runs w on w.workspace_id = t.workspace_id and w.task_id = t.id left join (select r.workspace_id, r.worker_run_id, s.name || '@' || s.version as version from worker_run_skills r join skills s on s.workspace_id = r.workspace_id and s.id = r.skill_id and s.version = r.skill_version) k on k.workspace_id = w.workspace_id and k.worker_run_id = w.id where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$1' and t.worker_definition_id = '$OPS_RUNNER_ID'")
     for rsd_row in $(psql_ws "select r.step_key || '|' || t.id || '|' || c.uri from tasks t join step_runs r on r.workspace_id = t.workspace_id and r.id = t.step_run_id join sources c on c.workspace_id = t.workspace_id and c.kind = 'worker_session' and c.metadata->>'taskId' = t.id::text where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$1' order by t.created_at"); do
       rsd_step=${rsd_row%%|*}
@@ -94,7 +99,7 @@ real_screen_detail() {
   fi
   [ "$rsd_seen" -eq 1 ] || rsd_read=unseen
   [ -z "$rsd_given" ] || [ "$rsd_given" = "$REAL_SCREEN_EXPECTED" ] || REAL_SCREEN_WRONG=$((REAL_SCREEN_WRONG + 1))
-  REAL_SCREEN_DETAIL=" skills=${rsd_given:-not_run} skill_read=${rsd_read:-none}"
+  REAL_SCREEN_DETAIL=" skills=${rsd_given:-not_run} skill_prompt=${rsd_prompt:-not_run} skill_read=${rsd_read:-none}"
 }
 
 # real_screen_skill_check: after the last run and the boundaries' verdict.

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CapabilityScope, HandleClaims, Role } from '@nexttime/shared';
+import { decodeJwt } from 'jose';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -39,6 +40,7 @@ import {
 import { invokeWorker } from './invoke.js';
 import { reactToSupervisorStatus, readTaskRow } from './lifecycle.js';
 import type { TaskRuntimeDeps } from './runtime.js';
+import { SKILL_PROMPT_MAX_CHARS } from './skill-prompt.js';
 
 /**
  * application/task/attribution.integration.test: DB-gated (real Postgres; auto-skip without
@@ -386,6 +388,149 @@ describe.runIf(DATABASE_URL !== undefined)(
           return readTaskAttributions(client, workspaceId, [task], [spawned.workerRunId]);
         });
         expect(attributions.skillsByRun.get(spawned.workerRunId)).toEqual([]);
+      });
+    });
+
+    describe('the text of the Skills a WorkerDefinition names, in the Worker’s system prompt (legacy 1238)', () => {
+      async function publishedSkill(markdown: string, name = 'skill'): Promise<string> {
+        const skill = await inTx(ownerId, (client) =>
+          proposeSkill(client, workspaceId, ownerId, {
+            origin: 'human',
+            name: `${name}-${randomUUID().slice(0, 8)}`,
+            description: `When to use ${name}.`,
+            markdown,
+          }),
+        );
+        await inTx(ownerId, (client) => publishSkill(client, workspaceId, ownerId, skill.id));
+        return skill.name;
+      }
+
+      async function publishedDefinition(skills: readonly string[]): Promise<string> {
+        const definition = await inTx(ownerId, (client) =>
+          proposeWorkerDefinition(client, workspaceId, ownerId, {
+            origin: 'human',
+            kind: 'worker',
+            definition: { systemPrompt: 'You diagnose.', skills: [...skills] },
+          }),
+        );
+        await inTx(ownerId, (client) =>
+          publishWorkerDefinition(client, workspaceId, ownerId, {
+            definitionId: definition.id,
+            version: definition.version,
+          }),
+        );
+        return definition.id;
+      }
+
+      async function runOf(definitionId: string) {
+        const supervisorClient = new FakeTaskSupervisorClient();
+        const spawned = await invokeWorker(
+          workspaceId,
+          { principalId: ownerId, channel: 'handle', claims: await entryClaims(ownerId, 'owner') },
+          { definitionId, version: 1, input: {}, wait: false },
+          deps(supervisorClient),
+        );
+        const spawn = supervisorClient.spawnCalls[0];
+        if (!spawn) throw new Error('no Worker was started');
+        const loads = await inTx(ownerId, async (client) => {
+          const task = await readTaskRow(client, workspaceId, spawned.taskId);
+          if (!task) throw new Error('task missing');
+          const read = await readTaskAttributions(client, workspaceId, [task], [spawn.workerRunId]);
+          return read.skillsByRun.get(spawn.workerRunId) ?? [];
+        });
+        const run = await inTx(ownerId, (client) =>
+          client.query<{ run_spec: { systemPromptDigest: string }; audited: unknown }>(
+            `select r.run_spec, (
+               select a.payload -> 'skillsOverPromptLimit' from audit_records a
+                where a.workspace_id = r.workspace_id and a.resource_id = r.id
+                  and a.action = 'worker_run.provision') as audited
+               from worker_runs r where r.workspace_id = $1 and r.id = $2`,
+            [workspaceId, spawn.workerRunId],
+          ),
+        );
+        return { spawn, loads, row: run.rows[0] };
+      }
+
+      it('holds a named Skill’s text at the version fixed for the run, records that, and no other Skill’s', async () => {
+        const named = await publishedSkill('Check the certificate first.', 'named');
+        const unnamed = await publishedSkill('Never mention this one.', 'unnamed');
+        const { spawn, loads, row } = await runOf(await publishedDefinition([named]));
+
+        expect(spawn.systemPrompt?.startsWith('You diagnose.')).toBe(true);
+        expect(spawn.systemPrompt).toContain('Check the certificate first.');
+        expect(spawn.systemPrompt).not.toContain('Never mention this one.');
+        expect(spawn.systemPrompt).not.toContain(unnamed);
+        expect(loads).toEqual([
+          expect.objectContaining({
+            name: named,
+            version: 1,
+            text: 'in_prompt',
+            overPromptLimit: false,
+          }),
+        ]);
+        expect(row?.audited).toBeNull();
+      });
+
+      it('leaves out one over the limit, never cut, says so to the Worker and records it', async () => {
+        const long = await publishedSkill(`Begins here. ${'x'.repeat(SKILL_PROMPT_MAX_CHARS)}`);
+        const short = await publishedSkill('Say what you saw.');
+        const { spawn, loads, row } = await runOf(await publishedDefinition([long, short]));
+
+        expect(spawn.systemPrompt).not.toContain('Begins here.');
+        expect(spawn.systemPrompt).toContain(`read its SKILL.md: ${long}.`);
+        expect(spawn.systemPrompt).toContain('Say what you saw.');
+        // Its file is still there to read, whole.
+        expect(
+          spawn.skillsInline?.find((mount) => mount.name === long)?.files['SKILL.md'],
+        ).toContain('x'.repeat(SKILL_PROMPT_MAX_CHARS));
+        expect(new Map(loads.map((load) => [load.name, load]))).toEqual(
+          new Map([
+            [long, expect.objectContaining({ text: 'unknown', overPromptLimit: true })],
+            [short, expect.objectContaining({ text: 'in_prompt', overPromptLimit: false })],
+          ]),
+        );
+        expect(row?.audited).toEqual([long]);
+      });
+
+      it('takes the Skills in the order the WorkerDefinition names them, byte for byte the same each run', async () => {
+        const names = [
+          await publishedSkill('Look first.', 'a'),
+          await publishedSkill('Then ask.', 'b'),
+        ];
+        const definitionId = await publishedDefinition(names);
+        const first = await runOf(definitionId);
+        const second = await runOf(definitionId);
+        // Both orders, so neither the ids' order nor the names' passes for the definition's.
+        const reversed = await runOf(await publishedDefinition([...names].reverse()));
+
+        expect(first.spawn.skillsInline?.map((mount) => mount.name)).toEqual(names);
+        expect(reversed.spawn.skillsInline?.map((mount) => mount.name)).toEqual(
+          [...names].reverse(),
+        );
+        expect(first.spawn.workerRunId).not.toBe(second.spawn.workerRunId);
+        expect(second.spawn.systemPrompt).toBe(first.spawn.systemPrompt);
+      });
+
+      it('changes nothing else a Worker is started with: tools, Handle scope and recorded environment as without Skills', async () => {
+        const withSkill = await runOf(await publishedDefinition([await publishedSkill('Look.')]));
+        const without = await runOf(await publishedDefinition([]));
+
+        const scopeOf = (spawn: TaskSpawnInput) => decodeJwt(spawn.capabilityHandle).scope;
+        expect(scopeOf(withSkill.spawn)).toEqual(scopeOf(without.spawn));
+        const rest = ({
+          taskId: _task,
+          workerRunId: _run,
+          capabilityHandle: _handle,
+          systemPrompt: _prompt,
+          skillsInline: _skills,
+          ...others
+        }: TaskSpawnInput) => others;
+        expect(rest(withSkill.spawn)).toEqual(rest(without.spawn));
+        // The prompt's digest is the definition's prompt alone: a Skill version is not environment.
+        expect(without.spawn.systemPrompt).toBe('You diagnose.');
+        expect(withSkill.row?.run_spec.systemPromptDigest).toBe(
+          without.row?.run_spec.systemPromptDigest,
+        );
       });
     });
 

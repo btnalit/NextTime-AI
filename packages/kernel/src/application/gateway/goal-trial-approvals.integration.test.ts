@@ -584,6 +584,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         // The draft is mounted inline, never recorded as a published Skill the run loaded.
         expect(snapshot.skills).toEqual([]);
         expect(spawnOf(first.id).skillsInline?.map((mount) => mount.name)).toEqual([draft.name]);
+        expect(spawnOf(first.id).systemPrompt).toContain(`<skill name="${draft.name}">`);
         detail = await getGoal(goalRunId, builderId);
         expect(detail.trialApprovals).toEqual([
           expect.objectContaining({ state: 'used', usedByTaskId: first.id }),
