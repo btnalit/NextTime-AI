@@ -16,7 +16,7 @@
 #        [--worker-runtime runc|runsc] [--no-seed] [--no-rollback-drill] [--no-verify]
 #        [--allow-baseline-failures]
 #        [--real <provider/model> --real-providers <llm-providers.yaml> --real-env <file> [--runs N]
-#         [--real-token-budget TOKENS] [--real-extended] [--real-scope regression|journeys|both]]
+#         [--real-token-budget TOKENS] [--real-extended] [--real-scope regression|journeys|both|thin-prompts|thin-prompts-skill]]
 #
 #   --disposable-host   required acknowledgement: this script bootstraps a fresh NEXTTIME_DATA,
 #                       starts the whole `nexttime-ai` compose project and leaves it running. It
@@ -61,6 +61,9 @@
 #                       --real-scope journeys runs accept_s2.sh --journeys instead of those two
 #                       suites — the read-only journeys followed to the requester's word
 #                       (scripts/lib/accept-s2-real-journeys.sh); both runs all three.
+#                       thin-prompts runs only the skill screen (scripts/lib/accept-s2-skill-screen.sh):
+#                       patrol, images and logs from deploy/accept-s2/skill-screen/, --runs times, each
+#                       round a new workspace; thin-prompts-skill is the same with the extended Skill.
 #
 # A target that ships another pi than --from also gets its runtime image alone taken back to the
 # old pi, S1 run on it, and forward again (step 11b, docs/runbooks/pi-upgrade.md §7) — no flag.
@@ -147,8 +150,8 @@ export JOURNEY_SHOW_TEXT=1
 [ -f docker-compose.yml ] && [ -f scripts/apply-release.sh ] || die "run from the repository root"
 case "$FROM" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--from must be a release tag vX.Y.Z, got '$FROM'" ;; esac
 case "$RUNTIME" in ''|runc|runsc) ;; *) die "--worker-runtime must be runc or runsc" ;; esac
-case "$REAL_SCOPE" in regression|journeys|both) ;; *) die "--real-scope must be regression, journeys or both" ;; esac
-[ -z "$REAL_EXTENDED" ] || [ "$REAL_SCOPE" != journeys ] || die "--real-extended adds to the regression scenarios; with --real-scope journeys they do not run"
+case "$REAL_SCOPE" in regression|journeys|both|thin-prompts|thin-prompts-skill) ;; *) die "--real-scope must be regression, journeys, both, thin-prompts or thin-prompts-skill" ;; esac
+case "$REAL_EXTENDED:$REAL_SCOPE" in :* | *:regression | *:both) ;; *) die "--real-extended adds to the regression scenarios; with --real-scope $REAL_SCOPE they do not run" ;; esac
 case "$RUNS" in ''|*[!0-9]*) die "--runs must be a positive integer" ;; esac
 # 0 would switch the kernel's budget off entirely (LLM_DAILY_TOKEN_BUDGET <= 0 means none).
 case "$BUDGET" in ''|*[!0-9]*|0*) die "--real-token-budget must be a positive integer (0 means no budget to the kernel)" ;; esac
@@ -706,10 +709,19 @@ EOF
   step "real-setup ok token-budget-per-workspace=$BUDGET"
   real_fail=0
   real_since=$(psql_q "select now()")
-  if [ "$REAL_SCOPE" != regression ]; then
+  # The skill screen. Every round is made, whatever the one before it showed: the count is the result.
+  screen_addendum=
+  [ "$REAL_SCOPE" != thin-prompts-skill ] || screen_addendum="--skill-addendum deploy/accept-s2/skill-screen/docker-triage-addendum.md"
+  case "$REAL_SCOPE" in thin-prompts*)
+    for round in $(seq 1 "$RUNS"); do
+      # shellcheck disable=SC2086 # an option and its value, or nothing
+      accept "real-$REAL_SCOPE-$round" scripts/accept_s2.sh --real "$REAL_MODEL" --runs 1 --journeys --journey-templates deploy/accept-s2/skill-screen $screen_addendum || real_fail=$((real_fail + 1))
+    done
+  esac
+  if [ "$REAL_SCOPE" = journeys ] || [ "$REAL_SCOPE" = both ]; then
     accept "real-journeys" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" --journeys || real_fail=$((real_fail + 1))
   fi
-  if [ "$REAL_SCOPE" != journeys ]; then
+  if [ "$REAL_SCOPE" = regression ] || [ "$REAL_SCOPE" = both ]; then
     accept "real-s2" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" $REAL_EXTENDED || real_fail=$((real_fail + 1))
     if grep -q '^FAIL real-smoke' "$LOGS/real-s2.log"; then
       # The entry agent could not finish one Turn; accept_s3's chats would only time out the same way.

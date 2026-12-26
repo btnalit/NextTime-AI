@@ -3,6 +3,7 @@ import {
   type BindingUnavailableReason,
   OUTPUT_MAX_CHARS,
   type PlanHint,
+  SECRET_FIELD_MASK,
   type StepBinding,
   type UnavailableBinding,
   type WorkerPlanStep,
@@ -10,8 +11,9 @@ import {
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
+  type SuspectedSecrets,
   findSuspectedSecrets,
-  redactedPathsIn,
+  redactedValuesIn,
   shownFreeText,
 } from '../../governance/redaction/index.js';
 import { pathVisits, pathWeighsValues, selectPath } from '../../substrate/epistemic/index.js';
@@ -31,18 +33,30 @@ import type { StepRunRow } from './types.js';
  * values again. A binding that finds no value — the step it takes from was skipped, or reported no
  * output, or its path selects nothing (JMESPath's `null`) — stops the attempt from starting; so
  * does a value that the credential review counts where it would sit in the input (the call-argument
- * rule a written input is held to when the plan is accepted, `refusePlanCredentials`; a value
- * redacted when its step reported it included), and a value that comes from a field of the output
- * named for a credential (legacy 192, `takesFromSecretField`: where it would sit in the input, only
- * the name it is given there is left to judge by) or says something of one (`weighsSecretField`).
- * The advancer then pauses the run for a person (`needs_decision`), naming the binding and never
- * the value: the step's Worker would otherwise start without its input, or carry a credential no
- * plan may. Legacy 1216: a read of the paused run says so to the requester
+ * rule a written input is held to when the plan is accepted, `refusePlanCredentials`), a value
+ * redacted whole when its step reported it (`takesRedactedWhole`), and a value that comes from a
+ * field of the output named for a credential (legacy 192, `takesFromSecretField`: where it would sit
+ * in the input, only the name it is given there is left to judge by) or says something of one
+ * (`weighsSecretField`). The advancer then pauses the run for a person (`needs_decision`), naming
+ * the binding and never the value: the step's Worker would otherwise start without its input, or
+ * carry a credential no plan may. Legacy 1216: a read of the paused run says so to the requester
  * ({@link planBindingHints}).
+ *
+ * Legacy 1215: text in which a credential was redacted, and which says more than that (a log with an
+ * `Authorization: [redacted]` line), is bound as it is: the credential is gone from it and a Worker
+ * reads the rest. The audit of the step's start names where (`redactedInput`). Of a Worker step
+ * only — the params of an operation go to an external system as they are, and would write the mark
+ * there as if it were the value.
  */
 
 export type AssembledInput =
-  | { readonly kind: 'ready'; readonly input: unknown }
+  | {
+      readonly kind: 'ready';
+      readonly input: unknown;
+      /** Legacy 1215: the redacted values the text of `input` holds, how many and where; absent when
+       *  it holds none. */
+      readonly redacted?: Pick<SuspectedSecrets, 'count' | 'paths'>;
+    }
   /** Why the attempt cannot start — the pause's detail, naming the binding, never a value. */
   | { readonly kind: 'blocked'; readonly detail: string };
 
@@ -71,6 +85,8 @@ interface StepOutput {
    * the same whatever the value is.
    */
   readonly weighsSecretField: (path: string) => boolean;
+  /** Legacy 1215: a copy with every value redacted whole made another ({@link takesRedactedWhole}). */
+  readonly altered: () => unknown;
 }
 
 function stepOutput(output: unknown): StepOutput {
@@ -103,6 +119,7 @@ function stepOutput(output: unknown): StepOutput {
     return copy;
   };
   let copy: { readonly value: unknown } | null = null;
+  let altered: { readonly value: unknown } | null = null;
   return {
     output,
     takes: (path) => {
@@ -117,6 +134,10 @@ function stepOutput(output: unknown): StepOutput {
       read = false;
       selectPath(copy.value, path);
       return read;
+    },
+    altered: () => {
+      altered ??= { value: alteredWhereRedacted(output) };
+      return altered.value;
     },
   };
 }
@@ -147,6 +168,65 @@ function jsonChars(value: unknown, max: number): number {
     chars += jsonChars(inner, max - chars);
   }
   return chars;
+}
+
+/** Whether `text` says anything apart from the marks a scrub left in it. */
+const saysMore = (text: string): boolean =>
+  /[\p{L}\p{N}]/u.test(text.replaceAll(SECRET_FIELD_MASK, ''));
+
+function parsedJsonText(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a string of an output, or a value inside it where the string is JSON text (legacy 1172),
+ *  was redacted whole: nothing is left of it, or of a field name, but the mark. An explicit stack:
+ *  the depth of JSON text is its author's. */
+function redactedWhole(text: string): boolean {
+  const left: unknown[] = [text];
+  while (left.length > 0) {
+    const next = left.pop();
+    if (typeof next === 'string') {
+      if (!next.includes(SECRET_FIELD_MASK)) continue;
+      if (!saysMore(next)) return true;
+      left.push(parsedJsonText(next));
+    } else if (next !== null && typeof next === 'object') {
+      for (const [key, inner] of Object.entries(next)) {
+        if (key.includes(SECRET_FIELD_MASK)) return true;
+        left.push(inner);
+      }
+    }
+  }
+  return false;
+}
+
+/** `value` with each string {@link redactedWhole} finds, and each field name with a mark in it, made
+ *  another. */
+function alteredWhereRedacted(value: unknown): unknown {
+  if (typeof value === 'string') return redactedWhole(value) ? `${value}?` : value;
+  if (Array.isArray(value)) return value.map(alteredWhereRedacted);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, inner]) => [
+      key.includes(SECRET_FIELD_MASK) ? `${key}?` : key,
+      alteredWhereRedacted(inner),
+    ]),
+  );
+}
+
+/**
+ * Whether what `path` selects of an output takes a value redacted whole when its step reported it
+ * (legacy 1215), so that the next step would not get what the binding is there for: the same path
+ * over a copy with every such value altered (`StepOutput.altered`) selects something else — judged
+ * as {@link takesFromSecretField} judges, so a value put into a longer text on the way
+ * (`join(' ', ['key', apiKey])`) is judged alike.
+ */
+function takesRedactedWhole(altered: unknown, path: string, selected: unknown): boolean {
+  const other = selectPath(altered, path);
+  return !other.found || !isDeepStrictEqual(other.value, selected);
 }
 
 /** `target` with `value` at the dotted `to`, the objects on the way made (or copied) as needed.
@@ -260,7 +340,10 @@ async function takeValue(
   // call-argument rule counts what it would not count bare.
   const placed = placeAt({}, binding.to.split('.'), selected.value);
   const suspected = findSuspectedSecrets(placed, { secretFields: true }).count;
-  if (redactedPathsIn(selected.value).length > 0) {
+  if (
+    redactedValuesIn(selected.value).count > 0 &&
+    takesRedactedWhole(output.altered(), binding.path, selected.value)
+  ) {
     return none(
       'credential_redacted',
       `the value was redacted as a suspected credential when step ${binding.from} reported it — ${refused}`,
@@ -296,7 +379,8 @@ export async function assembleStepInput(
     }
     input = placeAt(input, binding.to.split('.'), taken.value);
   }
-  return { kind: 'ready', input };
+  const redacted = redactedValuesIn(input);
+  return { kind: 'ready', input, ...(redacted.count > 0 ? { redacted } : {}) };
 }
 
 /** How much one read judges, as {@link Judging} counts it (about 0.2 s of the kernel's event loop):
