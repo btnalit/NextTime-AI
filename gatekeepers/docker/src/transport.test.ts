@@ -12,7 +12,7 @@ import {
   operationDefinitionDigest,
 } from '@nexttime/gatekeeper-base';
 import type { Operation } from '@nexttime/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDockerClient } from './docker-client.js';
 import {
   type FakeContainerSeed,
@@ -92,10 +92,81 @@ describe('docker gate transport (via GatekeeperBase, fake dockerode)', () => {
     ]);
   });
 
-  it('container.logs_tail observes tailed log text', async () => {
-    const { gate } = buildGate([{ id: 'c1', name: 'web', image: 'nginx:latest', running: true }]);
+  it('container.logs_tail observes tailed log text, with when it was read and how many lines it holds', async () => {
+    const { gate, client } = buildGate([
+      { id: 'c1', name: 'web', image: 'nginx:latest', running: true },
+    ]);
+    const before = Date.now();
     const result = await gate.observe('container.logs_tail', { id: 'c1', tail: 50 });
-    expect(result.data).toMatchObject({ id: 'c1', tail: 50 });
+    expect(result.data).toEqual({
+      id: 'c1',
+      tail: 50,
+      readAt: expect.any(String),
+      lines: 1,
+      text: '2026-12-25T07:00:00Z fake logs for web (tail=50)\n',
+    });
+    const readAt = Date.parse((result.data as { readAt: string }).readAt);
+    expect(readAt).toBeGreaterThanOrEqual(before);
+    expect(readAt).toBeLessThanOrEqual(Date.now());
+    expect(client.logsSince).toEqual([undefined]);
+  });
+
+  describe('container.logs_tail since (legacy 1187)', () => {
+    const NOW = new Date('2026-12-25T07:30:00.500Z');
+    const seeds = [{ id: 'c1', name: 'web', image: 'nginx:latest', running: true }];
+    beforeEach(() => {
+      vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ['90s', '2026-12-25T07:28:30.500Z'],
+      ['30m', '2026-12-25T07:00:00.500Z'],
+      ['24h', '2026-12-24T07:30:00.500Z'],
+      ['7d', '2026-12-18T07:30:00.500Z'],
+      ['999999d', '1970-01-01T00:00:00.000Z'],
+      ['2026-12-25T07:00:00Z', '2026-12-25T07:00:00.000Z'],
+      ['2026-12-25T07:00Z', '2026-12-25T07:00:00.000Z'],
+      ['2026-12-24T23:00:00-08:00', '2026-12-25T07:00:00.000Z'],
+      ['2026-12-25T07:00:00.123456789Z', '2026-12-25T07:00:00.123Z'],
+    ])('reads from %s on: %s', async (since, instant) => {
+      const { gate, client } = buildGate(seeds);
+      const result = await gate.observe('container.logs_tail', { id: 'c1', since });
+      expect(client.logsSince).toEqual([new Date(instant)]);
+      expect(result.data).toMatchObject({ tail: 200, since: instant, readAt: NOW.toISOString() });
+    });
+
+    it.each([
+      [
+        'later than now, which Docker would answer with no line',
+        '2026-12-25T08:00:00Z',
+        /later than now \(it is 2026-12-25T07:30:00\.500Z here\)/,
+      ],
+      ['a time that does not exist', '2026-13-25T08:00:00Z', /is not a time/],
+      ['a day that does not exist', '2026-02-30T08:00:00Z', /is not a time/],
+    ])('refuses one that is %s', async (_what, since, message) => {
+      const { gate, client } = buildGate(seeds);
+      for (const call of ['observe', 'simulate'] as const) {
+        await expect(gate[call]('container.logs_tail', { id: 'c1', since })).rejects.toMatchObject({
+          name: 'OperationRefusedError',
+          message: expect.stringMatching(message),
+        });
+      }
+      expect(client.logsTailCalls).toEqual([]);
+    });
+
+    it.each(['yesterday', '1h30m', '2026-12-25', '2026-12-25T07:00:00', '1798183998', '-1h', ''])(
+      'the declared parameters take no since %j: it says no single moment',
+      async (since) => {
+        const { gate, client } = buildGate(seeds);
+        await expect(gate.observe('container.logs_tail', { id: 'c1', since })).rejects.toThrow(
+          /params_schema/,
+        );
+        expect(client.logsTailCalls).toEqual([]);
+      },
+    );
   });
 
   it('simulate container.restart describes and lists the container that would be affected', async () => {
@@ -721,6 +792,54 @@ describe('docker gate refuses an id that is not a container reference (legacy 19
       const inspected = await gate.observe('container.inspect', { id: 'web' });
       expect(inspected.observedFacts.map((f) => f.identity)).toEqual([{ id: WEB.id }]);
       expect(seen).toEqual(['GET /containers/web/json']);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('with the real client, container.logs_tail asks the Engine for times, and for the lines since the instant (legacy 1187)', async () => {
+    const seen: URL[] = [];
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://engine');
+      if (url.pathname.endsWith('/logs')) {
+        seen.push(url);
+        res.end('2026-12-25T07:33:15.607538022Z tty line\r\n');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ Id: WEB.id, Name: '/web', Config: { Labels: {} } }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const client = createDockerClient({ connection: { kind: 'tcp', host: '127.0.0.1', port } });
+      const gate = new GatekeeperBase({
+        manifest: MANIFEST,
+        transport: createDockerTransport(client, OPEN_CHANGE_SCOPE),
+        credentialResolver: { resolve: async () => ({}) },
+        idempotencyStore: new InMemoryIdempotencyStore(),
+      });
+      const since = '2026-01-01T08:00:00.25+08:00';
+      const read = await gate.observe('container.logs_tail', { id: 'web', tail: 40, since });
+      await gate.observe('container.logs_tail', { id: 'web' });
+      expect(read.data).toMatchObject({
+        since: '2026-01-01T00:00:00.250Z',
+        lines: 1,
+        text: '2026-12-25T07:33:15Z tty line\r\n',
+      });
+      expect(seen.map((url) => url.pathname)).toEqual([
+        `/containers/${WEB.id}/logs`,
+        `/containers/${WEB.id}/logs`,
+      ]);
+      const [asked, unbounded] = seen.map((url) => Object.fromEntries(url.searchParams));
+      expect(asked).toMatchObject({ tail: '40', since: '1767225600.250', timestamps: 'true' });
+      expect(unbounded).toMatchObject({
+        tail: '200',
+        timestamps: 'true',
+        stdout: 'true',
+        stderr: 'true',
+      });
+      expect(unbounded).not.toHaveProperty('since');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

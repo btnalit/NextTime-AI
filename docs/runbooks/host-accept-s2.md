@@ -289,13 +289,15 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 
 **旅程场景（`scripts/lib/accept-s2-journeys.sh`）在目标场景之后跑，只在 `ACCEPT_JOURNEYS=1` 时。** 它在 Docker 里埋六个一次性容器
 （项目 `orderdesk` 五个、不属于任何项目的 `ledger-export` 一个；不接网络、不重启、带标签 `nexttime.seed=journey`，结束时按标签删掉），
-状态和日志都是脚本定的，然后走一遍只读巡检这条旅程：
+状态和日志都是脚本定的，然后：
 
-1. alice 提出并确认一个两步目标：`collect` 经真的 docker 门读容器清单并报告结构化输出，`report` 只凭绑定进来的那份输出写报告；
+1. 平台管理员采用 docker 门的新清单，alice 对齐并发布修订（升级没有改这扇门的清单时什么也不做；`journey-docker-gate`）；
+2. 往一个容器的日志里写一行，经门按「从这个时刻起」读，只能读到这一行；不按时间读能读到全部；每行都以时间开头（`journey-log-window`）；
+3. alice 提出并确认一个两步目标：`collect` 经真的 docker 门读容器清单并报告结构化输出，`report` 只凭绑定进来的那份输出写报告；
    独立评审给两步打分，目标停在等她确认；
-2. 脚本直接读 `docker ps`、`docker logs`，和目标存下的输出、报告对答案（`deploy/accept/journey-check.mjs`，不靠模型），对上了才确认，目标达成；
-3. 同一个巡检，报告故意漏掉一个异常容器：假模型的评审照样给满分，对答案必须判失败；
-4. `collect` 把一行带假凭证的日志原样报告：平台存下的那一行里没有凭证值（整个库里都没有），下一步不开始，目标停在「需要你决定」。
+4. 脚本直接读 `docker ps`、`docker logs`，和目标存下的输出、报告对答案（`deploy/accept/journey-check.mjs`，不靠模型），对上了才确认，目标达成；
+5. 同一个巡检，报告故意漏掉一个异常容器：假模型的评审照样给满分，对答案必须判失败；
+6. `collect` 把一行带假凭证的日志原样报告：平台存下的那一行里没有凭证值（整个库里都没有），下一步不开始，目标停在「需要你决定」。
 
 没设 `ACCEPT_JOURNEYS=1` 时什么也不埋，日志里一行 `NOTE journeys the journey scenarios not run: …`，最后照样是 `S2 OK`。
 `scripts/staging-rehearsal.sh` 设了这一项，所以每次预演都跑。**不要在生产主机上设**：埋的容器里有几个是故意坏的，会出现在维护者的巡检里。
@@ -565,7 +567,9 @@ PASS s2-kernel-killed-advance a's Task completed with its held turn's report; th
 PASS s2-advance-redone the new kernel advanced the run <n>s after the lock ended: a succeeded on its one attempt, b started once (Task <uuid>), one Task per attempt
 PASS s2-supervisor-restarted worker-supervisor restarted while b's Worker was held and answered /healthz in <n>s; 35s later (past one Task-reaper look) b's Task <uuid> and its WorkerRun <uuid> are the same, still running
 PASS s2-achieved goal <uuid> completed(achieved) through two kernel crashes and a worker-supervisor restart: a, b, c each succeeded on one attempt, each after the one before, one Task each; b's Task <uuid> completed with its held turn's report
+PASS journey-docker-gate the workspace holds the Operations the docker gate runs (new manifest adopted: no; revisions published: none)
 PASS journey-seeds planted in Docker: ledger-export=Exited (2) <n> seconds ago;orderdesk-api-1=Up <n> seconds;…
+PASS journey-log-window since <time> the log of orderdesk-cache-1 is its one line written after that; without since it is all of it; every line starts with its time
 PASS journey-patrol-steps goal <uuid>: collect read the docker gate, report was given its whole output
 PASS journey-patrol-review the review scored both steps, 52 of 52; the run waits for alice's word
 PASS journey-patrol-check output and report agree with docker ps: every planted anomaly named, no container in order called a problem, no credential passed on, no Fact, no action

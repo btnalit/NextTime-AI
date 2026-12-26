@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { demuxDockerLogBuffer, parseDockerConnection } from './docker-client.js';
+import { parseDockerConnection, timedLogText } from './docker-client.js';
 
 /**
  * Docker's `container.logs()` for a non-TTY container multiplexes stdout/stderr with an 8-byte
@@ -15,29 +15,84 @@ function frame(streamType: number, text: string): Buffer {
   return Buffer.concat([header, payload]);
 }
 
-describe('demuxDockerLogBuffer', () => {
-  it('demultiplexes stdout/stderr frames into concatenated payload text, in order', () => {
-    const buf = Buffer.concat([frame(1, 'line one\n'), frame(2, 'line two\n')]);
-    expect(demuxDockerLogBuffer(buf)).toBe('line one\nline two\n');
+// The bytes are what Docker 29 answered `GET /containers/<id>/logs?timestamps=true` with, shortened.
+describe('timedLogText (legacy 1187)', () => {
+  const T1 = '2026-12-25T07:33:15.607538022Z';
+  const T2 = '2026-12-25T07:33:18.819976948Z';
+
+  it('puts stdout and stderr together in order, each line starting with its time to the second', () => {
+    const buf = Buffer.concat([
+      frame(2, `${T1} err1\n`),
+      frame(1, `${T2} second\n`),
+      frame(1, `${T2.replace('19976948', '20008213')} \n`),
+    ]);
+    expect(timedLogText(buf)).toEqual({
+      text: '2026-12-25T07:33:15Z err1\n2026-12-25T07:33:18Z second\n2026-12-25T07:33:18Z \n',
+      lines: 3,
+    });
   });
 
-  it('returns raw text unchanged for a non-framed buffer (e.g. a Tty:true container)', () => {
-    const raw = Buffer.from('plain tty output\n', 'utf8');
-    expect(demuxDockerLogBuffer(raw)).toBe('plain tty output\n');
+  it('a line Docker split into messages of one time is one line, its time at its start alone', () => {
+    const buf = Buffer.concat([
+      frame(1, `${T1} ${'L'.repeat(16_384)}`),
+      frame(1, `${T1} ${'L'.repeat(16_384)}`),
+      frame(1, `${T1} end\n`),
+      frame(1, `${T2} next\n`),
+    ]);
+    expect(timedLogText(buf)).toEqual({
+      text: `2026-12-25T07:33:15Z ${'L'.repeat(32_768)}end\n2026-12-25T07:33:18Z next\n`,
+      // Counted as `tail` counts them: `tail: 4` is what returns these.
+      lines: 4,
+    });
   });
 
-  it('returns an empty string for an empty buffer', () => {
-    expect(demuxDockerLogBuffer(Buffer.alloc(0))).toBe('');
+  it('a message left without a line break does not swallow the next one: that starts a line of its own', () => {
+    const buf = Buffer.concat([frame(2, `${T1} panic`), frame(1, `${T2} starting\n`)]);
+    expect(timedLogText(buf)).toEqual({
+      text: '2026-12-25T07:33:15Z panic\n2026-12-25T07:33:18Z starting\n',
+      lines: 2,
+    });
+  });
+
+  it('keeps a time the service wrote itself, after Docker’s, as it is', () => {
+    const own = '2026-12-24T05:00:07.123456789Z ERROR E2207';
+    expect(timedLogText(frame(1, `${T1} ${own}\n`)).text).toBe(`2026-12-25T07:33:15Z ${own}\n`);
+  });
+
+  it('writes the time in UTC, whatever zone Docker gave it in', () => {
+    const buf = frame(1, '2026-12-25T15:33:15.607538022+08:00 zoned\n');
+    expect(timedLogText(buf).text).toBe('2026-12-25T07:33:15Z zoned\n');
+  });
+
+  it('reads a non-framed buffer (a Tty:true container) line by line', () => {
+    const raw = Buffer.from(`${T1} tty1\r\n${T2} tty2\r\n`, 'utf8');
+    expect(timedLogText(raw)).toEqual({
+      text: '2026-12-25T07:33:15Z tty1\r\n2026-12-25T07:33:18Z tty2\r\n',
+      lines: 2,
+    });
+  });
+
+  it('puts the pieces of a long line together without frames too: no time stands inside a value', () => {
+    const raw = Buffer.from(`${T1} ${'L'.repeat(16_384)}${T1} end\r\n${T2} next\r\n`, 'utf8');
+    expect(timedLogText(raw)).toEqual({
+      text: `2026-12-25T07:33:15Z ${'L'.repeat(16_384)}end\r\n2026-12-25T07:33:18Z next\r\n`,
+      lines: 3,
+    });
+  });
+
+  it('is empty for an empty buffer', () => {
+    expect(timedLogText(Buffer.alloc(0))).toEqual({ text: '', lines: 0 });
   });
 
   it('drops a truncated trailing frame rather than throwing', () => {
     // A complete first frame followed by a second frame whose header claims more payload bytes
     // than are actually present (as if the stream were cut mid-frame) — the complete frame is
     // still returned; the truncated one is silently dropped, not partially emitted.
-    const complete = frame(1, 'ok\n');
-    const truncatedSecond = frame(1, 'partial-payload').subarray(0, 10);
-    const buf = Buffer.concat([complete, truncatedSecond]);
-    expect(demuxDockerLogBuffer(buf)).toBe('ok\n');
+    const complete = frame(1, `${T1} ok\n`);
+    const truncatedSecond = frame(1, `${T2} partial-payload`).subarray(0, 10);
+    expect(timedLogText(Buffer.concat([complete, truncatedSecond])).text).toBe(
+      '2026-12-25T07:33:15Z ok\n',
+    );
   });
 });
 
