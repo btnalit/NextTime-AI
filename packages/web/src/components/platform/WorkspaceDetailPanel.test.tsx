@@ -10,6 +10,11 @@ afterEach(cleanup);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The 用量 row's read, on every panel here: only the test about it scripts its own. */
+const DEFAULTS: Record<string, () => unknown> = {
+  platform_llm_usage_daily: () => ({ groups: [] }),
+};
+
 function scriptedHttp(
   handlers: Record<string, (params: unknown) => unknown | Promise<unknown>>,
 ): CapabilityCaller & { readonly calls: { readonly name: string; readonly params: unknown }[] } {
@@ -18,7 +23,7 @@ function scriptedHttp(
     calls,
     call: vi.fn(async (name: string, params?: unknown) => {
       calls.push({ name, params });
-      const handler = handlers[name];
+      const handler = name in handlers ? handlers[name] : DEFAULTS[name];
       if (!handler) throw new Error(`unscripted capability ${name}`);
       return handler(params);
     }) as CapabilityCaller['call'],
@@ -80,10 +85,11 @@ describe('WorkspaceDetailPanel', () => {
     const http = scriptedHttp({ list_users: () => ({ items: [] }) });
     renderPanel(http, workspace());
     const detail = screen.getByTestId('workspace-detail');
-    expect(within(detail).getByTestId('workspace-detail-status').textContent).toBe('活跃');
+    expect(within(detail).getByTestId('workspace-detail-status').textContent).toBe('启用');
     expect(within(detail).getByTestId('workspace-detail-purpose').textContent).toBe('常规');
     expect(within(detail).queryByTestId('workspace-detail-purpose-note')).toBeNull();
-    expect(within(detail).getByTestId('workspace-detail-lifecycle').textContent).toBe('—');
+    // In use and not temporary: nothing about purging it.
+    expect(within(detail).queryByTestId('workspace-detail-lifecycle')).toBeNull();
     expect(within(detail).getByTestId('workspace-owner-chip').textContent).toBe('alice');
     expect(within(detail).queryByTestId('workspace-purge')).toBeNull();
     expect(within(detail).queryByTestId('workspace-purge-retention')).toBeNull();
@@ -232,7 +238,8 @@ describe('WorkspaceDetailPanel', () => {
     });
     const { unmount } = renderPanel(http, recent);
     expect(screen.getByTestId('workspace-status-toggle').textContent).toContain('启用');
-    expect(screen.getByTestId('workspace-disabled-at').textContent).toContain('6 天后可清除');
+    expect(screen.getByTestId('workspace-detail-status').textContent).toBe('停用 1 天');
+    expect(screen.getByTestId('workspace-purge-when').textContent).toBe('再过 6 天才能清除');
     expect(screen.queryByTestId('workspace-purge')).toBeNull();
     expect(screen.getByTestId('workspace-purge-retention')).toBeTruthy();
     unmount();
@@ -241,10 +248,52 @@ describe('WorkspaceDetailPanel', () => {
       http,
       workspace({ status: 'disabled', disabledAt: null, purgeable: true }),
     );
-    expect(screen.getByTestId('workspace-disabled-at').textContent).toContain('禁用于迁移前');
+    // No record of when it was disabled: the plain status, and it can go.
+    expect(screen.getByTestId('workspace-detail-status').textContent).toBe('已停用');
+    expect(screen.getByTestId('workspace-purge-when').textContent).toBe('可以清除了');
     expect(screen.getByTestId('workspace-purge-section')).toBeTruthy();
     fireEvent.click(screen.getByTestId('workspace-purge'));
     expect(onPurge).toHaveBeenCalledTimes(1);
+  });
+
+  it('用量: its own cost and calls, and what the read could not say', async () => {
+    const own = {
+      kind: 'workspace',
+      workspaceId: 'ws-2',
+      costUsd: 1.5,
+      calls: 1200,
+      unpricedCalls: 0,
+    };
+    const shown = async (answer: () => unknown, text: string) => {
+      const { unmount } = renderPanel(
+        scriptedHttp({
+          list_users: () => ({ items: [] }),
+          platform_llm_usage_daily: answer,
+        }),
+        workspace(),
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId('workspace-detail-usage').textContent).toBe(text),
+      );
+      unmount();
+    };
+    await shown(() => ({ groups: [own] }), '$1.50 · 1,200 次调用');
+    await shown(
+      () => ({ groups: [{ ...own, unpricedCalls: 3 }] }),
+      '$1.50 · 1,200 次调用（3 次没有价格，没算进去）',
+    );
+    await shown(() => ({ groups: [] }), '没有模型调用');
+    // The read names 20 workspaces and adds the rest up: one of the rest is not $0.
+    await shown(
+      () => ({
+        groups: [
+          { ...own, workspaceId: 'ws-1' },
+          { ...own, kind: 'others' },
+        ],
+      }),
+      '不在花费最多的 20 个工作区里',
+    );
+    await shown(() => Promise.reject(new HttpError('capability_error', 'down')), '没读到');
   });
 
   it('the config switch renders only when the page hands one in', () => {

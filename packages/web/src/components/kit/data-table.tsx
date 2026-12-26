@@ -210,6 +210,8 @@ export function DataTable<T>({
     return {
       tabIndex: 0,
       onClick: (event) => {
+        // React hands a click in the row's open menu (a portal on the body) to the row as well.
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (isInteractiveTarget(event.target)) return;
         onRowClick(row);
       },

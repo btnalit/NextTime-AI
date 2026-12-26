@@ -92,13 +92,38 @@ describe('UserDetailPanel', () => {
     const { onOpenMemberships } = renderPanel(http, user());
     const detail = screen.getByTestId('user-detail');
     expect(within(detail).getByText('alice')).toBeTruthy();
-    expect(within(detail).getByTestId('user-detail-status').textContent).toBe('活跃');
+    expect(within(detail).getByTestId('user-detail-status').textContent).toBe('正常');
     expect((screen.getByLabelText(/每日调用上限/) as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText(/每月 token 预算/) as HTMLInputElement).value).toBe('5000');
     fireEvent.click(screen.getByRole('button', { name: /管理成员资格 \(1\)/ }));
     expect(onOpenMemberships).toHaveBeenCalledTimes(1);
     // A user with a password has no merge section.
     expect(screen.queryByLabelText(/合并到/)).toBeNull();
+  });
+
+  it.each([
+    ['budget', '每日调用上限'],
+    ['password', '重置密码'],
+    ['merge', '合并到'],
+  ] as const)('opened from the menu at %s, that part has focus', async (start, label) => {
+    renderPanel(scriptedHttp({ list_users: () => ({ items: [] }) }), user({ hasPassword: false }), {
+      start,
+    });
+    const field = screen.getByLabelText(new RegExp(label));
+    await waitFor(() => expect(document.activeElement).toBe(field));
+  });
+
+  it('opened at 停用 for a workspace’s only owner: the reason has focus, nothing is asked', async () => {
+    const owner = { userId: 'u-1', login: 'alice', displayName: 'Alice', principalId: 'p-1' };
+    const http = scriptedHttp({
+      list_workspaces: () => ({ items: [{ id: 'ws-1', name: 'Acme', owners: [owner] }] }),
+    });
+    renderPanel(http, user(), { start: 'disable' });
+    await screen.findByTestId('user-sole-owner-no-disable');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('user-status-section')),
+    );
+    expect(screen.queryByTestId('user-disable-confirm')).toBeNull();
   });
 
   it('profile: only the changed fields go to update_user', async () => {

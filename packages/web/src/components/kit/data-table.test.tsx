@@ -2,6 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DataTable, type DataTableColumn } from './data-table.js';
+import { RowMenu } from './row-menu.js';
+import { pickRowAction } from './row-menu.test-helpers.js';
 
 afterEach(() => {
   cleanup();
@@ -175,6 +177,30 @@ describe('kit/DataTable', () => {
 
     fireEvent.click(rowA);
     expect(onRowClick).toHaveBeenCalledWith(ROWS[0]);
+  });
+
+  it('picking an item in the row’s 「⋯」 menu does not open the row as well', () => {
+    mockMatchMedia(false);
+    const onRowClick = vi.fn();
+    render(
+      <DataTable
+        columns={COLUMNS}
+        rowActions={(row) => (
+          <RowMenu
+            rowName={row.id}
+            items={[{ id: 'x', label: '启用', onSelect: vi.fn(), testId: 'item' }]}
+            testId="menu"
+          />
+        )}
+        data={ROWS}
+        getRowId={(row) => row.id}
+        ariaLabel="Test rows"
+        onRowClick={onRowClick}
+        rowTestId={(row) => `row-${row.id}`}
+      />,
+    );
+    pickRowAction(screen.getByTestId('row-a'), 'menu', 'item');
+    expect(onRowClick).not.toHaveBeenCalled();
   });
 
   it('renders an empty table body for an empty data array without throwing', () => {

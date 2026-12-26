@@ -48,7 +48,7 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'That account already has a password — it cannot be merged',
   },
   last_admin: {
-    zh: '不能停用或降级最后一个活跃管理员',
+    zh: '平台至少要留一位启用的平台管理员，不能停用或降级最后一位',
     en: 'The last active administrator cannot be disabled or demoted',
   },
   // C10 (console-completion-plan §2b): the kernel split "you cannot disable yourself" out of

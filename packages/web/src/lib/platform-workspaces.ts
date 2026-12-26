@@ -42,6 +42,13 @@ export function purgeRetention(
   return { purgeableAt, daysRemaining: Math.ceil((purgeableAt - now) / DAY_MS) };
 }
 
+/** Whole days since `disabledAt`; `null` when the platform has no record of when that was. */
+export function daysDisabled(disabledAt: string | null, now: number = Date.now()): number | null {
+  if (disabledAt === null) return null;
+  const since = now - new Date(disabledAt).getTime();
+  return Number.isNaN(since) ? null : Math.max(0, Math.floor(since / DAY_MS));
+}
+
 type LifecycleRow = Pick<PlatformWorkspaceWire, 'status' | 'purpose' | 'expiresAt'>;
 
 /** An ephemeral workspace whose `expiresAt` has passed — purgeable whatever its status (the S5.3

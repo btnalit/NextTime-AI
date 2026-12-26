@@ -4,11 +4,11 @@ import {
   type ResetUserPasswordResultWire,
   type UserWire,
 } from '@nexttime/shared';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { type Translate, sentenceGap, useT } from '../../lib/i18n.js';
-import { roleLabel } from '../../lib/labels.js';
+import { platformRoleLabel, roleLabel } from '../../lib/labels.js';
 import { nameOverflow, nameTooLongText } from '../../lib/name-input.js';
 import { passwordLengthProblem } from '../../lib/password-rule.js';
 import { envAdminTitle } from '../../lib/platform-errors.js';
@@ -26,11 +26,27 @@ import { StatusChip } from '../ui/StatusChip.js';
 import { PlatformError } from './PlatformError.js';
 import { UserPicker } from './UserPicker.js';
 
+/** The part of the drawer the row's 「⋯」 asked for. */
+export type UserDetailStart = 'budget' | 'password' | 'merge' | 'disable';
+
+/** What has focus when the drawer opens at that part. */
+const START_FOCUS: Readonly<Record<UserDetailStart, string>> = {
+  budget: '#ud-daily-call-limit',
+  password: '#ud-password',
+  merge: '#ud-merge-target',
+  disable: '[data-testid="user-disable-cancel"]',
+};
+
+/** 「停用…」 on a user who cannot be disabled: the reason, in place of the question. */
+const STATUS_SECTION = '[data-testid="user-status-section"]';
+
 export interface UserDetailPanelProps {
   readonly http: CapabilityCaller;
   readonly user: UserWire;
   /** `NEXTTIME_PLATFORM_ADMINS` logins (design §6.6) — never disabled, never demoted. */
   readonly envAdmins: readonly string[];
+  /** Opened from the row's menu: this part is in view with focus, and 「停用…」 is asked at once. */
+  readonly start?: UserDetailStart;
   /** This row is the signed-in user — the kernel refuses `self_disable`, so no 「停用」 is offered
    *  (console legacy sweep 2026-10-16: a button that is always refused is not shown). */
   readonly isSelf?: boolean;
@@ -85,6 +101,7 @@ function budgetInput(value: number | null): string {
 export function UserDetailPanel({
   http,
   user,
+  start,
   envAdmins,
   isSelf = false,
   onChanged,
@@ -94,6 +111,7 @@ export function UserDetailPanel({
 }: UserDetailPanelProps) {
   const t = useT();
   const protectedAdmin = envAdmins.includes(user.login);
+  const root = useRef<HTMLDivElement>(null);
 
   const [displayName, setDisplayName] = useState(user.displayName);
   const [platformRole, setPlatformRole] = useState<PlatformRoleWire>(user.platformRole);
@@ -118,7 +136,27 @@ export function UserDetailPanel({
   const [confirmingDisable, setConfirmingDisable] = useState(false);
   // Legacy 353 (#614), same class: disabling a workspace's only owner is refused (`last_owner`,
   // `assertNotLastHumanOwnerAnywhere`) — said instead of offering it.
-  const soleOwned = soleOwnedWorkspaces(useActiveWorkspaces(http), user.id);
+  const activeWorkspaces = useActiveWorkspaces(http);
+  const soleOwned = soleOwnedWorkspaces(activeWorkspaces, user.id);
+  const canDisable =
+    user.status === 'active' && !isSelf && !protectedAdmin && soleOwned.length === 0;
+  // Whether this user can be disabled is known once the workspaces are read: 「停用…」 waits for it.
+  const startReady =
+    start !== undefined && (start !== 'disable' || activeWorkspaces.state.status !== 'loading');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the drawer opens at a part.
+  useEffect(() => {
+    if (!startReady || start === undefined) return;
+    if (start === 'disable' && canDisable) setConfirmingDisable(true);
+    // After the drawer's own focus on its first control, and after the question is on screen.
+    const timer = setTimeout(() => {
+      const target =
+        root.current?.querySelector<HTMLElement>(START_FOCUS[start]) ??
+        root.current?.querySelector<HTMLElement>(STATUS_SECTION);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView?.({ block: 'center' });
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [startReady]);
   const [changingStatus, setChangingStatus] = useState(false);
   const [statusError, setStatusError] = useState<unknown | null>(null);
 
@@ -256,7 +294,7 @@ export function UserDetailPanel({
   }
 
   return (
-    <div className="stack" data-testid="user-detail">
+    <div className="stack" data-testid="user-detail" ref={root}>
       <dl className="definition-list">
         <dt>{t('登录名', 'Login')}</dt>
         <dd className="mono">{user.login}</dd>
@@ -327,8 +365,8 @@ export function UserDetailPanel({
           }}
           disabled={savingProfile || protectedAdmin}
         >
-          <option value="user">{t('用户', 'User')}</option>
-          <option value="admin">{t('管理员', 'Admin')}</option>
+          <option value="user">{platformRoleLabel('user', t)}</option>
+          <option value="admin">{platformRoleLabel('admin', t)}</option>
         </Select>
       </Field>
       <PlatformError error={profileError} title={t('无法保存', 'Could not update this user')} />
@@ -450,67 +488,76 @@ export function UserDetailPanel({
 
       <div className="divider" />
 
-      <PlatformError error={statusError} title={t('无法修改状态', 'Could not change the status')} />
-      {user.status === 'disabled' ? (
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <Button
-            variant="secondary"
-            onClick={() => void setStatus('active')}
-            loading={changingStatus}
-          >
-            {t('启用', 'Enable')}
-          </Button>
-        </div>
-      ) : confirmingDisable ? (
-        <div className="stack-s" data-testid="user-disable-confirm">
-          <Notice tone="warn">
-            {t(
-              '停用会立即吊销该用户的全部控制台会话和各工作区会话；对话与上下文保留。',
-              'Disabling revokes every console and workspace session immediately; conversations and context are kept.',
-            )}
-          </Notice>
+      <div className="stack-s" data-testid="user-status-section" tabIndex={-1}>
+        <PlatformError
+          error={statusError}
+          title={t('无法修改状态', 'Could not change the status')}
+        />
+        {user.status === 'disabled' ? (
           <div className="row" style={{ justifyContent: 'flex-end' }}>
-            <Button variant="ghost" onClick={() => setConfirmingDisable(false)}>
-              {t('取消', 'Cancel')}
-            </Button>
             <Button
-              variant="danger"
-              onClick={() => void setStatus('disabled')}
+              variant="secondary"
+              onClick={() => void setStatus('active')}
               loading={changingStatus}
             >
-              {t('确认停用', 'Confirm disable')}
+              {t('启用', 'Enable')}
             </Button>
           </div>
-        </div>
-      ) : soleOwned.length > 0 ? (
-        <p className="text-3 text-small" data-testid="user-sole-owner-no-disable">
-          {t(
-            `这位用户是${soleOwned.map((ws) => `「${ws.name}」`).join('、')}唯一的所有者，不能停用；先让另一位用户成为${soleOwned.length === 1 ? '这个工作区' : '这些工作区'}的所有者。`,
-            `This user is the only owner of ${soleOwned.map((ws) => `“${ws.name}”`).join(', ')}, so they cannot be disabled — make another user an owner of ${soleOwned.length === 1 ? 'that workspace' : 'those workspaces'} first.`,
-          )}
-        </p>
-      ) : isSelf ? (
-        <p className="text-3 text-small" data-testid="user-self-no-disable">
-          {t(
-            '这是你自己的账户，不能在这里停用；需要停用时请另一位管理员来操作。',
-            'This is your own account, so it cannot be disabled here — ask another administrator.',
-          )}
-        </p>
-      ) : (
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <StillNeeded
-            reason={protectedAdmin ? envAdminTitle(t) : undefined}
-            testId="user-disable-missing"
-          />
-          <Button
-            variant="danger"
-            onClick={() => setConfirmingDisable(true)}
-            disabled={protectedAdmin}
-          >
-            {t('停用', 'Disable')}
-          </Button>
-        </div>
-      )}
+        ) : confirmingDisable ? (
+          <div className="stack-s" data-testid="user-disable-confirm">
+            <Notice tone="warn">
+              {t(
+                '停用会立即吊销该用户的全部控制台会话和各工作区会话；对话与上下文保留。',
+                'Disabling revokes every console and workspace session immediately; conversations and context are kept.',
+              )}
+            </Notice>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <Button
+                variant="ghost"
+                onClick={() => setConfirmingDisable(false)}
+                data-testid="user-disable-cancel"
+              >
+                {t('取消', 'Cancel')}
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => void setStatus('disabled')}
+                loading={changingStatus}
+              >
+                {t('确认停用', 'Confirm disable')}
+              </Button>
+            </div>
+          </div>
+        ) : soleOwned.length > 0 ? (
+          <p className="text-3 text-small" data-testid="user-sole-owner-no-disable">
+            {t(
+              `这位用户是${soleOwned.map((ws) => `「${ws.name}」`).join('、')}唯一的所有者，不能停用；先让另一位用户成为${soleOwned.length === 1 ? '这个工作区' : '这些工作区'}的所有者。`,
+              `This user is the only owner of ${soleOwned.map((ws) => `“${ws.name}”`).join(', ')}, so they cannot be disabled — make another user an owner of ${soleOwned.length === 1 ? 'that workspace' : 'those workspaces'} first.`,
+            )}
+          </p>
+        ) : isSelf ? (
+          <p className="text-3 text-small" data-testid="user-self-no-disable">
+            {t(
+              '这是你自己的账户，不能在这里停用；需要停用时请另一位管理员来操作。',
+              'This is your own account, so it cannot be disabled here — ask another administrator.',
+            )}
+          </p>
+        ) : (
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <StillNeeded
+              reason={protectedAdmin ? envAdminTitle(t) : undefined}
+              testId="user-disable-missing"
+            />
+            <Button
+              variant="danger"
+              onClick={() => setConfirmingDisable(true)}
+              disabled={protectedAdmin}
+            >
+              {t('停用', 'Disable')}
+            </Button>
+          </div>
+        )}
+      </div>
 
       {user.hasPassword ? null : (
         <>

@@ -7,7 +7,7 @@ import type { WireMembership } from '../../lib/auth-api.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { pickComboboxOption } from '../kit/combobox.test-helpers.js';
-import { pickRowAction } from '../kit/row-menu.test-helpers.js';
+import { openRowMenu, pickRowAction } from '../kit/row-menu.test-helpers.js';
 import { ToastProvider } from '../ui/Toast.js';
 import { PlatformWorkspacesPage } from './PlatformWorkspacesPage.js';
 
@@ -115,31 +115,70 @@ function baseHandlers(workspaces: readonly PlatformWorkspaceWire[]) {
 }
 
 describe('PlatformWorkspacesPage', () => {
-  it('legacy 599: at a narrow width the pinned name carries the purpose; wide it stays its own column only', async () => {
-    const narrow = (matches: boolean) =>
-      vi.stubGlobal(
-        'matchMedia',
-        vi.fn(() => ({
-          matches,
-          media: '',
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-        })),
-      );
+  it('what a workspace is for stands by its name, on the ones that are not ordinary', async () => {
+    renderPage(
+      scriptedHttp(
+        baseHandlers([
+          workspace(),
+          workspace({ id: 'ws-2', name: 'Lab', purpose: 'admin_trial', isDefault: false }),
+        ]),
+      ),
+    );
+    const trial = await screen.findByTestId('workspace-row-ws-2');
+    const purpose = within(trial).getByTestId('workspace-purpose');
+    expect(purpose.getAttribute('data-status')).toBe('admin_trial');
+    expect(purpose.closest('td')).toBe(trial.querySelector('td'));
+    expect(
+      within(screen.getByTestId('workspace-row-ws-1')).queryByTestId('workspace-purpose'),
+    ).toBeNull();
+  });
 
-    narrow(true);
-    renderPage(scriptedHttp(baseHandlers([workspace({ purpose: 'admin_trial' })])));
-    const pinned = await screen.findByTestId('workspace-purpose-pinned');
-    expect(pinned.getAttribute('data-status')).toBe('admin_trial');
-    // In the name cell (the first cell of the row), right under the name.
-    expect(pinned.closest('td')).toBe(screen.getByTestId('workspace-row-ws-1').querySelector('td'));
-    cleanup();
+  it('two workspaces with one name carry their short id', async () => {
+    renderPage(
+      scriptedHttp(
+        baseHandlers([
+          workspace({ id: 'aaaa1111-0000', name: 'Lab', isDefault: false }),
+          workspace({ id: 'bbbb2222-0000', name: 'Lab', isDefault: false }),
+          workspace(),
+        ]),
+      ),
+    );
+    const twin = await screen.findByTestId('workspace-row-aaaa1111-0000');
+    expect(twin.querySelector('td')?.textContent).toContain('aaaa1111');
+    expect(within(twin).getByRole('button', { name: /配置 Lab.*aaaa1111/ })).toBeTruthy();
+    expect(screen.getByTestId('workspace-row-ws-1').querySelector('td')?.textContent).toBe(
+      'Acme默认',
+    );
+  });
 
-    narrow(false);
-    renderPage(scriptedHttp(baseHandlers([workspace({ purpose: 'admin_trial' })])));
-    await screen.findByTestId('workspace-row-ws-1');
-    expect(screen.queryByTestId('workspace-purpose-pinned')).toBeNull();
-    expect(screen.getByTestId('workspace-purpose').getAttribute('data-status')).toBe('admin_trial');
+  it('a workspace disabled too recently says when it can be purged, in its row and in its menu', async () => {
+    renderPage(
+      scriptedHttp(
+        baseHandlers([
+          workspace({
+            id: 'ws-2',
+            name: 'Old',
+            status: 'disabled',
+            isDefault: false,
+            disabledAt: new Date(Date.now() - 2 * DAY_MS).toISOString(),
+          }),
+        ]),
+      ),
+    );
+    const row = await screen.findByTestId('workspace-row-ws-2');
+    expect(within(row).getByTestId('workspace-status').textContent).toBe('停用 2 天');
+    expect(within(row).getByTestId('workspace-purge-when').textContent).toBe('再过 5 天才能清除');
+    expect(screen.getByTestId('workspaces-purge-rule').textContent).toContain('停用满 7 天');
+
+    const purge = within(openRowMenu(row, 'workspace-actions')).getByTestId('workspace-purge');
+    expect(purge.getAttribute('aria-disabled')).toBe('true');
+    expect(purge.textContent).toContain('停用满 7 天才能清除，还差 5 天');
+    fireEvent.keyDown(purge, { key: 'Escape' });
+
+    fireEvent.click(row);
+    const detail = await screen.findByTestId('workspace-detail');
+    expect(within(detail).queryByTestId('workspace-purge')).toBeNull();
+    expect(within(detail).getByTestId('workspace-purge-retention')).toBeTruthy();
   });
 
   it('lists workspaces with the default badge, entry-model fallback and owner logins', async () => {
@@ -169,21 +208,20 @@ describe('PlatformWorkspacesPage', () => {
     expect(within(second).queryByTestId('workspace-default-badge')).toBeNull();
 
     // S6-A0 / C17: the row status is the shared workspaceStatus StatusChip (bilingual, raw value on
-    // `data-status` for e2e); purpose is a column of its own.
+    // `data-status` for e2e).
     const firstStatus = within(first).getByTestId('workspace-status');
-    expect(firstStatus.textContent).toBe('活跃');
+    expect(firstStatus.textContent).toBe('启用');
     expect(firstStatus.getAttribute('data-status')).toBe('active');
     expect(within(second).getByTestId('workspace-status').textContent).toBe('已停用');
-    expect(within(first).getByTestId('workspace-purpose').textContent).toBe('常规');
 
     // `entryModel: null` reads as the platform default; `allowedModels: []` as "all".
     expect(first.textContent).toContain('平台默认');
-    expect(first.textContent).toContain('全部');
+    expect(first.textContent).toContain('全部模型可选');
     expect(second.textContent).toContain('openai/gpt-4o');
-    expect(second.textContent).toContain('2 个');
+    expect(second.textContent).toContain('2 个模型可选');
 
-    expect(within(first).getByTestId('workspace-owner-chip').textContent).toBe('alice');
-    expect(within(second).queryByTestId('workspace-owner-chip')).toBeNull();
+    expect(within(first).getByTestId('workspace-owner-login').textContent).toBe('alice');
+    expect(within(second).queryByTestId('workspace-owner-login')).toBeNull();
 
     // A1: the default view asks the kernel to hide disabled and expired ephemeral workspaces.
     expect(http.calls.find((call) => call.name === 'list_workspaces')?.params).toEqual({
@@ -243,7 +281,7 @@ describe('PlatformWorkspacesPage', () => {
     // The created row is on screen and its drawer opened on top of it.
     const detail = await screen.findByTestId('workspace-detail');
     // S6-A0 / C17: the detail panel renders status through the shared workspaceStatus StatusChip.
-    expect(within(detail).getByTestId('workspace-detail-status').textContent).toBe('活跃');
+    expect(within(detail).getByTestId('workspace-detail-status').textContent).toBe('启用');
     await waitFor(() => expect(listCalls).toBeGreaterThanOrEqual(2));
     expect(screen.getByTestId('workspace-row-ws-2')).toBeTruthy();
   });
@@ -570,8 +608,10 @@ describe('PlatformWorkspacesPage', () => {
     fireEvent.change(screen.getByLabelText(/状态/), { target: { value: 'disabled' } });
     await screen.findByTestId('workspace-row-ws-2');
     expect(http.calls.at(-1)?.params).toEqual({ status: 'disabled', includeExpired: false });
-    // 禁用于 … · 可清除: disabled 10 days ago, past the 7-day retention.
-    expect(screen.getByTestId('workspace-disabled-at').textContent).toContain('可清除');
+    // Disabled 10 days ago, past the 7-day retention.
+    const old = screen.getByTestId('workspace-row-ws-2');
+    expect(within(old).getByTestId('workspace-status').textContent).toBe('停用 10 天');
+    expect(within(old).getByTestId('workspace-purge-when').textContent).toBe('可以清除了');
 
     fireEvent.change(screen.getByLabelText(/状态/), { target: { value: 'all' } });
     fireEvent.change(screen.getByLabelText(/用途/), { target: { value: 'ephemeral' } });
@@ -611,7 +651,7 @@ describe('PlatformWorkspacesPage', () => {
       (screen.getByTestId('platform-workspaces-residue-only') as HTMLInputElement).checked,
     ).toBe(true);
     // disabledAt null (pre-0030) reads as purgeable now.
-    expect(screen.getByTestId('workspace-disabled-at').textContent).toContain('可清除');
+    expect(screen.getByTestId('workspace-purge-when').textContent).toBe('可以清除了');
   });
 
   it('A1: the residue preset also applies on a hashchange while the page is mounted', async () => {
@@ -779,27 +819,6 @@ describe('PlatformWorkspacesPage', () => {
     expect(window.location.hash).toBe('#/platform/workspaces');
     expect(within(detail).queryByTestId('workspace-detail-admin-agent-link')).toBeNull();
     window.location.hash = '';
-  });
-
-  it('A1: a disabled workspace inside retention shows the days left and no purge entry', async () => {
-    const recent = workspace({
-      id: 'ws-2',
-      name: 'Recent',
-      status: 'disabled',
-      isDefault: false,
-      disabledAt: new Date(Date.now() - 2 * DAY_MS).toISOString(),
-      purgeable: false,
-    });
-    const http = scriptedHttp(baseHandlers([recent]));
-    renderPage(http);
-    const row = await screen.findByTestId('workspace-row-ws-2');
-    expect(within(row).getByTestId('workspace-disabled-at').textContent).toContain('5 天后可清除');
-    expect(within(row).queryByTestId('workspace-purge')).toBeNull();
-
-    fireEvent.click(row);
-    const detail = await screen.findByTestId('workspace-detail');
-    expect(within(detail).queryByTestId('workspace-purge')).toBeNull();
-    expect(within(detail).getByTestId('workspace-purge-retention')).toBeTruthy();
   });
 
   it('A1: the platform default workspace never offers purge, even if the kernel flags it purgeable', async () => {

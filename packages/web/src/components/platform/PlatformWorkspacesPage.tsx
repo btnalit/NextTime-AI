@@ -6,19 +6,25 @@ import type {
 } from '@nexttime/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { invalidateCapability, useCapabilityList } from '../../hooks/useCapability.js';
-import { NARROW_TABLE_QUERY, useMediaQuery } from '../../hooks/useMediaQuery.js';
 import type { WireMembership } from '../../lib/auth-api.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { ModelRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
-import { isResidueWorkspace, readResiduePreset } from '../../lib/platform-workspaces.js';
+import {
+  WORKSPACE_PURGE_RETENTION_DAYS,
+  isResidueWorkspace,
+  purgeRetention,
+  readResiduePreset,
+} from '../../lib/platform-workspaces.js';
 import { hrefs, navigate, readCreateWorkspacePreset } from '../../lib/router.js';
+import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { FilterBar, FilterCheckbox, FilterSelect } from '../kit/filter-bar.js';
 import { FirstOfMany } from '../kit/first-of-many.js';
 import { PageHeader } from '../kit/page-header.js';
-import { RowMenu } from '../kit/row-menu.js';
+import { RowMenu, type RowMenuItem } from '../kit/row-menu.js';
+import { SameNameId } from '../kit/same-name-id.js';
 import { Button } from '../ui/Button.js';
 import { Drawer } from '../ui/Drawer.js';
 import { EmptyState } from '../ui/EmptyState.js';
@@ -28,7 +34,11 @@ import { StatusChip } from '../ui/StatusChip.js';
 import { useToast } from '../ui/Toast.js';
 import { CreateWorkspaceForm } from './CreateWorkspaceForm.js';
 import { PurgeWorkspaceDrawer } from './PurgeWorkspaceDrawer.js';
-import { WorkspaceDetailPanel, WorkspaceLifecycle } from './WorkspaceDetailPanel.js';
+import {
+  WorkspaceDetailPanel,
+  WorkspaceLifecycle,
+  WorkspaceStatusChip,
+} from './WorkspaceDetailPanel.js';
 
 export interface PlatformWorkspacesPageProps {
   readonly http: CapabilityCaller;
@@ -145,7 +155,6 @@ export function PlatformWorkspacesPage({
   currentUserId,
 }: PlatformWorkspacesPageProps) {
   const t = useT();
-  const narrow = useMediaQuery(NARROW_TABLE_QUERY);
   const toast = useToast();
   // S11 AA4c-3: `?create=admin_trial` (the 管理员智能体 page's 新建试验工作区) opens 新建工作区 on
   // 试验 — at mount, or on a `hashchange` while the page is already open.
@@ -194,6 +203,15 @@ export function PlatformWorkspacesPage({
   const rows = useMemo(
     () => (filters.residueOnly ? loaded.filter((row) => isResidueWorkspace(row)) : loaded),
     [loaded, filters.residueOnly],
+  );
+  const same = useMemo(
+    () =>
+      sameNameIds(
+        loaded,
+        (row) => row.id,
+        (row) => row.name,
+      ),
+    [loaded],
   );
   const catalog = models.state.status === 'ready' ? models.state.data.items : [];
 
@@ -277,6 +295,32 @@ export function PlatformWorkspacesPage({
     setFilters((current) => ({ ...current, residueOnly: false, ...patch }));
   }
 
+  /** 「清除…」 is in the menu of every disabled workspace; one still too early says how long. */
+  function rowMenu(workspace: PlatformWorkspaceWire): readonly RowMenuItem[] {
+    const { daysRemaining } = purgeRetention(workspace.disabledAt);
+    return [
+      {
+        id: 'configure',
+        label: t('配置', 'Configure'),
+        onSelect: () => setPanel({ kind: 'workspace', workspaceId: workspace.id }),
+      },
+      {
+        id: 'purge',
+        label: t('清除…', 'Purge…'),
+        danger: workspace.purgeable,
+        disabled: !workspace.purgeable,
+        note: workspace.purgeable
+          ? undefined
+          : t(
+              `停用满 ${WORKSPACE_PURGE_RETENTION_DAYS} 天才能清除，还差 ${daysRemaining} 天`,
+              `Only once disabled for ${WORKSPACE_PURGE_RETENTION_DAYS} days: ${daysRemaining} to go`,
+            ),
+        onSelect: () => setPanel({ kind: 'purge', workspaceId: workspace.id }),
+        testId: 'workspace-purge',
+      },
+    ];
+  }
+
   const filtered =
     filters.residueOnly ||
     filters.status !== 'all' ||
@@ -289,8 +333,8 @@ export function PlatformWorkspacesPage({
         breadcrumb={breadcrumbFor('platformWorkspaces', t)}
         title={t('工作区', 'Workspaces')}
         description={t(
-          '每个工作区是一张共享图：给谁用、agent 可用哪些模型、由谁配置。',
-          'Each workspace is one shared graph: who it is for, which models its agents may use, and who configures it.',
+          '每个工作区给一组人用：能用哪些模型、由谁配置。',
+          'Each workspace serves one group of people: the models it may use and who configures it.',
         )}
         actions={
           <Button
@@ -319,7 +363,7 @@ export function PlatformWorkspacesPage({
           value={filters.status}
           onChange={(value) => patchFilters({ status: value as StatusFilter })}
         >
-          <option value="active">{t('活跃', 'Active')}</option>
+          <option value="active">{t('启用', 'Enabled')}</option>
           <option value="disabled">{t('已停用', 'Disabled')}</option>
           <option value="all">{t('全部', 'All')}</option>
         </FilterSelect>
@@ -358,7 +402,11 @@ export function PlatformWorkspacesPage({
       ) : null}
 
       {workspaces.state.status === 'loading' ? (
-        <SkeletonRows count={4} label="Loading workspaces" testId="platform-workspaces-loading" />
+        <SkeletonRows
+          count={4}
+          label={t('正在加载工作区…', 'Loading workspaces')}
+          testId="platform-workspaces-loading"
+        />
       ) : workspaces.state.status === 'error' ? (
         <ErrorBanner
           error={workspaces.state.error}
@@ -386,33 +434,23 @@ export function PlatformWorkspacesPage({
         />
       ) : (
         <DataTable
-          columns={workspaceColumns(t, narrow)}
+          columns={workspaceColumns(t, same)}
           rowActions={(workspace) =>
-            workspace.purgeable && !workspace.isDefault ? (
+            !workspace.isDefault && (workspace.purgeable || workspace.status === 'disabled') ? (
               <RowMenu
-                rowName={workspace.name}
+                rowName={withSameNameId(workspace.name, workspace.id, same)}
                 testId="workspace-actions"
-                items={[
-                  {
-                    id: 'configure',
-                    label: t('配置', 'Configure'),
-                    onSelect: () => setPanel({ kind: 'workspace', workspaceId: workspace.id }),
-                  },
-                  {
-                    id: 'purge',
-                    label: t('清除', 'Purge'),
-                    danger: true,
-                    onSelect: () => setPanel({ kind: 'purge', workspaceId: workspace.id }),
-                    testId: 'workspace-purge',
-                  },
-                ]}
+                items={rowMenu(workspace)}
               />
             ) : (
               <Button
                 variant="ghost"
                 size="s"
                 onClick={() => setPanel({ kind: 'workspace', workspaceId: workspace.id })}
-                aria-label={t(`配置 ${workspace.name}`, `Configure ${workspace.name}`)}
+                aria-label={t(
+                  `配置 ${withSameNameId(workspace.name, workspace.id, same)}`,
+                  `Configure ${withSameNameId(workspace.name, workspace.id, same)}`,
+                )}
               >
                 {t('配置', 'Configure')}
               </Button>
@@ -420,18 +458,21 @@ export function PlatformWorkspacesPage({
           }
           data={rows}
           getRowId={(row) => row.id}
-          ariaLabel="Workspaces"
-          // S8 W4-C (ui-audit PW3 "1280 表格溢出，'配置 Configure' 被截"): eight columns squeezed
-          // the actions column at 1280 — `layout="sticky"` (same fix as the users table / the
-          // providers table) pins name/status and the row's actions, and scrolls purpose/lifecycle/models/owners
-          // underneath instead.
-          layout="sticky"
+          ariaLabel={t('工作区', 'Workspaces')}
           testId="platform-workspaces-table"
           onRowClick={(row) => setPanel({ kind: 'workspace', workspaceId: row.id })}
           rowTestId={(row) => `workspace-row-${row.id}`}
           rowDataAttrs={(row) => ({ 'data-workspace-id': row.id })}
         />
       )}
+      {rows.some((row) => isResidueWorkspace(row)) ? (
+        <p className="text-3 text-small" data-testid="workspaces-purge-rule">
+          {t(
+            `只能清除停用满 ${WORKSPACE_PURGE_RETENTION_DAYS} 天的工作区，和已到期的临时工作区。清除前要键入工作区名确认，清除后不能恢复。`,
+            `Only a workspace disabled for ${WORKSPACE_PURGE_RETENTION_DAYS} days, or a temporary one past its expiry, can be purged. You retype its name to confirm, and it cannot be brought back.`,
+          )}
+        </p>
+      ) : null}
 
       <Drawer
         open={panel.kind === 'create'}
@@ -501,98 +542,58 @@ export function PlatformWorkspacesPage({
 }
 
 /**
- * S8 W1-A4 (audit S3): column definitions for the responsive `DataTable`. The whole row still
- * opens the drawer (`DataTable`'s `onRowClick`); the 配置 Configure / 清除 Purge buttons no longer
- * need a manual `stopPropagation` — `DataTable` never fires `onRowClick` for a click that lands on
- * a nested `<button>` (the same guard `ui/DataList`'s `DataRow` used), so the previous "make it
- * idempotent with onOpen for Configure, stop it for Purge" split collapses into one shared rule.
+ * The table's columns (console redesign batch 10a, design round 4 page 7). What a workspace is for
+ * is a tag by its name, on the ones that are not ordinary; when it can be purged stands under its
+ * status. The rest is in the drawer the row opens.
  */
 function workspaceColumns(
   t: Translate,
-  narrow: boolean,
+  same: ReadonlySet<string>,
 ): readonly DataTableColumn<PlatformWorkspaceWire>[] {
   return [
     {
       id: 'name',
-      header: t('名称', 'Name'),
+      header: t('工作区', 'Workspace'),
       priority: 'primary',
-      // Legacy 599: at ≤ 768px only this column stays pinned, and at a phone's width the purpose
-      // column sits past status and the actions — out of view until the table is scrolled
-      // sideways. Purpose is how residue and trial workspaces are told apart, so the pinned name
-      // carries it under the name there; the purpose column itself stays for wider screens.
-      cell: (workspace) =>
-        narrow ? (
-          <span className="workspace-name-cell">
-            <span className="truncate">{workspace.name}</span>
+      cellClassName: 'account-cell',
+      cell: (workspace) => (
+        <span className="account-line">
+          <span className="account-name">
+            <span data-testid="workspace-name">{workspace.name}</span>
+            <SameNameId id={workspace.id} same={same} />
+          </span>
+          {workspace.isDefault ? (
+            <span className="tag" data-testid="workspace-default-badge">
+              {t('默认', 'Default')}
+            </span>
+          ) : null}
+          {workspace.purpose === 'standard' ? null : (
             <StatusChip
               machine="workspacePurpose"
               status={workspace.purpose}
               size="s"
-              testId="workspace-purpose-pinned"
+              testId="workspace-purpose"
             />
-          </span>
-        ) : (
-          <span className="truncate">{workspace.name}</span>
-        ),
+          )}
+        </span>
+      ),
     },
     {
       id: 'status',
       header: t('状态', 'Status'),
       priority: 'high',
       cell: (workspace) => (
-        <span className="row">
-          <StatusChip
-            machine="workspaceStatus"
-            status={workspace.status}
-            size="s"
-            testId="workspace-status"
-          />
-          {workspace.isDefault ? (
-            <span className="tag" data-testid="workspace-default-badge">
-              {t('默认', 'Default')}
-            </span>
-          ) : null}
+        <span className="workspace-status-cell">
+          <WorkspaceStatusChip workspace={workspace} testId="workspace-status" />
+          <WorkspaceLifecycle workspace={workspace} />
         </span>
       ),
     },
     {
-      id: 'purpose',
-      header: t('用途', 'Purpose'),
-      cell: (workspace) => (
-        <StatusChip
-          machine="workspacePurpose"
-          status={workspace.purpose}
-          size="s"
-          testId="workspace-purpose"
-        />
-      ),
-    },
-    {
-      id: 'lifecycle',
-      header: t('生命周期', 'Lifecycle'),
-      cell: (workspace) => <WorkspaceLifecycle workspace={workspace} />,
-    },
-    {
-      id: 'entryModel',
-      header: t('入口模型', 'Entry model'),
-      cellClassName: 'mono',
-      cell: (workspace) =>
-        workspace.entryModel ?? <span className="text-3">{t('平台默认', 'Platform default')}</span>,
-    },
-    {
-      id: 'allowedModels',
-      header: t('允许的模型', 'Allowed models'),
-      cell: (workspace) =>
-        workspace.allowedModels.length === 0 ? (
-          <span className="text-3">{t('全部', 'All')}</span>
-        ) : (
-          t(`${workspace.allowedModels.length} 个`, `${workspace.allowedModels.length}`)
-        ),
-    },
-    {
       id: 'memberCount',
-      header: t('成员数', 'Members'),
-      cellClassName: 'mono',
+      header: t('成员', 'Members'),
+      headerClassName: 'whitespace-nowrap',
+      cellClassName: 'tabular-nums',
       cell: (workspace) => workspace.memberCount,
     },
     {
@@ -603,16 +604,32 @@ function workspaceColumns(
           items={workspace.owners}
           text={(owner) => owner.login}
           render={(owner) => (
-            <span
-              className="chip chip-s chip-info max-w-full"
-              title={owner.displayName}
-              data-testid="workspace-owner-chip"
-              data-volatile=""
-            >
-              <span className="truncate">{owner.login}</span>
+            <span title={owner.displayName} data-testid="workspace-owner-login" data-volatile="">
+              {owner.login}
             </span>
           )}
         />
+      ),
+    },
+    {
+      id: 'models',
+      header: t('模型', 'Models'),
+      cell: (workspace) => (
+        <span className="workspace-models-cell">
+          {workspace.entryModel === null ? (
+            <span>{t('平台默认', 'Platform default')}</span>
+          ) : (
+            <span className="mono">{workspace.entryModel}</span>
+          )}
+          <span className="text-3 text-small">
+            {workspace.allowedModels.length === 0
+              ? t('全部模型可选', 'Every model allowed')
+              : t(
+                  `${workspace.allowedModels.length} 个模型可选`,
+                  `${workspace.allowedModels.length} ${workspace.allowedModels.length === 1 ? 'model' : 'models'} allowed`,
+                )}
+          </span>
+        </span>
       ),
     },
   ];

@@ -7,6 +7,7 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { envAdminTitle } from '../../lib/platform-errors.js';
 import { tipOf } from '../kit/info-tip.test-helpers.js';
+import { openRowMenu, pickRowAction } from '../kit/row-menu.test-helpers.js';
 import { ToastProvider } from '../ui/Toast.js';
 import { PlatformUsersPage } from './PlatformUsersPage.js';
 
@@ -15,6 +16,11 @@ afterEach(cleanup);
 /** `PlatformUsersPage` renders under the default `LangProvider` context (zh-CN, no explicit
  *  provider in this file's `renderPage`) — `envAdminTitle`'s zh half is what the DOM carries. */
 const ENV_ADMIN_TITLE = envAdminTitle((zh) => zh);
+
+/** The header's counts, on every page here: only the test about them scripts its own. */
+const DEFAULTS: Record<string, () => unknown> = {
+  platform_overview: () => ({ counts: { users: 2, pendingActivationUsers: 1 } }),
+};
 
 /** A `CapabilityCaller` whose named answers are scripted; unscripted names throw loudly instead
  *  of silently resolving `undefined` (the convention every page test in this package uses). */
@@ -26,7 +32,7 @@ function scriptedHttp(
     calls,
     call: vi.fn(async (name: string, params?: unknown) => {
       calls.push({ name, params });
-      const handler = handlers[name];
+      const handler = name in handlers ? handlers[name] : DEFAULTS[name];
       if (!handler) throw new Error(`unscripted capability ${name}`);
       return handler(params);
     }) as CapabilityCaller['call'],
@@ -149,19 +155,20 @@ describe('PlatformUsersPage', () => {
 
     const statuses = within(table).getAllByTestId('platform-user-status');
     // S6-A0 / C17: rendered through the shared userStatus StatusChip (bilingual labels).
-    expect(statuses[0]?.textContent).toBe('活跃');
+    expect(statuses[0]?.textContent).toBe('正常');
     expect(statuses[1]?.textContent).toBe('待激活');
 
-    const chips = within(table).getAllByTestId('platform-user-workspace-chip');
-    // S8 W1-A10: the role half is bilingual via roleLabel() now; default zh-CN renders zh.
-    expect(chips[0]?.textContent).toBe('Acme@成员');
-    expect(chips[1]?.textContent).toBe('Beta@操作员（已移出）');
+    const workspaces = within(table).getAllByTestId('platform-user-workspace');
+    expect(workspaces[0]?.textContent).toBe('Acme · 成员');
     // A disabled membership is greyed rather than hidden, and says so.
-    expect(chips[1]?.className).toContain('chip-neutral');
+    expect(workspaces[1]?.textContent).toBe('Beta · 操作员（已移出）');
+    expect(workspaces[1]?.className).toContain('text-3');
 
-    // `null` budgets fall back to the platform default, a set one shows the number.
+    // One 账户 column: the name, then the login it signs in with.
+    expect(rows[1]?.querySelector('td')?.textContent).toBe('Legacy keylegacy');
+    // A limit that is not set follows the platform's, a set one shows the number.
     expect(rows[0]?.textContent).toContain('默认');
-    expect(rows[1]?.textContent).toContain('20');
+    expect(rows[1]?.textContent).toContain('20 次 / 天');
     expect(rows[1]?.textContent).toContain('从未');
 
     // A6: the default view hides acceptance residue.
@@ -171,7 +178,7 @@ describe('PlatformUsersPage', () => {
     });
   });
 
-  it('管理 is the row’s own action, pinned at its end under a header only a screen reader hears', async () => {
+  it('the row’s 「⋯」 is its last cell, under a header only a screen reader hears', async () => {
     const http = scriptedHttp({
       list_users: () => ({ items: [user()] }),
       get_platform_settings: () => settings(),
@@ -179,11 +186,141 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
 
     const table = await screen.findByTestId('platform-users-table');
-    const manage = within(table).getByRole('button', { name: /^管理 / });
-    expect(manage.closest('td')?.className).toContain('table-actions-pinned');
-    expect(manage.closest('td')).toBe(manage.closest('tr')?.lastElementChild);
+    const menu = within(table).getByTestId('platform-user-menu');
+    expect(menu.closest('td')).toBe(menu.closest('tr')?.lastElementChild);
     const header = within(table).getByRole('columnheader', { name: '操作' });
     expect(header.querySelector('.visually-hidden')).not.toBeNull();
+  });
+
+  it('the header counts the accounts and the ones pending; unread, it says what the page is', async () => {
+    const base = {
+      list_users: () => ({ items: [user()] }),
+      get_platform_settings: () => settings(),
+    };
+    const { unmount } = renderPage(scriptedHttp(base));
+    expect(await screen.findByText('2 个账户 · 1 个待激活')).toBeTruthy();
+    unmount();
+
+    renderPage(
+      scriptedHttp({
+        ...base,
+        platform_overview: () => Promise.reject(new HttpError('capability_error', 'down')),
+      }),
+    );
+    await screen.findByTestId('platform-users-table');
+    expect(screen.getByText('谁能登录、属于哪些工作区、预算多少。')).toBeTruthy();
+  });
+
+  it('平台角色 reads every page and narrows here, since list_users cannot filter by it', async () => {
+    const admin = user({ id: 'u-9', login: 'root', displayName: 'Root', platformRole: 'admin' });
+    const http = scriptedHttp({
+      list_users: (params) =>
+        (params as { cursor?: string }).cursor === undefined
+          ? { items: [user()], nextCursor: 'c-2' }
+          : { items: [admin] },
+      get_platform_settings: () => settings(),
+    });
+    renderPage(http);
+    await screen.findByTestId('platform-users-table');
+    fireEvent.change(screen.getByLabelText('平台角色'), { target: { value: 'admin' } });
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByTestId('platform-user-row').map((row) => row.getAttribute('data-login')),
+      ).toEqual(['root']),
+    );
+    expect(http.calls.filter((call) => call.name === 'list_users').slice(1)).toEqual([
+      { name: 'list_users', params: { limit: 200, hideResidual: true } },
+      { name: 'list_users', params: { limit: 200, hideResidual: true, cursor: 'c-2' } },
+    ]);
+
+    // 重置 clears it with the rest.
+    fireEvent.click(screen.getByRole('button', { name: /重置/ }));
+    await waitFor(() =>
+      expect((screen.getByLabelText('平台角色') as HTMLSelectElement).value).toBe('all'),
+    );
+  });
+
+  it('平台角色: a page that could not be read is said, never passed off as 「没有匹配」', async () => {
+    renderPage(
+      scriptedHttp({
+        list_users: (params) =>
+          (params as { cursor?: string }).cursor === undefined
+            ? { items: [user()], nextCursor: 'c-2' }
+            : Promise.reject(new HttpError('capability_error', 'down')),
+        get_platform_settings: () => settings(),
+      }),
+    );
+    await screen.findByTestId('platform-users-table');
+    fireEvent.change(screen.getByLabelText('平台角色'), { target: { value: 'admin' } });
+    const error = await screen.findByTestId('platform-users-load-more-error');
+    expect(error.textContent).toContain('只在前 1 个账户里筛选了平台角色，其余的没读到');
+    expect(screen.queryByTestId('platform-users-empty')).toBeNull();
+    expect(screen.getByRole('button', { name: '加载更多' })).toBeTruthy();
+  });
+
+  it('「⋯」 names what can be done to the account, and what never can with why', async () => {
+    const root = user({ id: 'u-root', login: 'root', displayName: 'Root', platformRole: 'admin' });
+    const pending = user({ id: 'u-3', login: 'new', displayName: 'New', hasPassword: false });
+    renderPage(
+      scriptedHttp({
+        list_users: () => ({ items: [user(), root, pending] }),
+        get_platform_settings: () => settings({ envAdmins: ['root'] }),
+      }),
+    );
+    await screen.findByTestId('platform-users-table');
+    await screen.findByTestId('platform-user-env-admin');
+    const [alice, env, fresh] = screen.getAllByTestId('platform-user-row') as HTMLElement[];
+    const names = (row: HTMLElement | undefined) => {
+      const menu = openRowMenu(row as HTMLElement, 'platform-user-menu');
+      const items = within(menu).getAllByRole('menuitem');
+      const seen = items.map((item) => item.textContent ?? '');
+      const last = items.at(-1) as HTMLElement;
+      const refused = last.getAttribute('aria-disabled') === 'true';
+      fireEvent.keyDown(menu, { key: 'Escape' });
+      return { seen, refused };
+    };
+    expect(names(alice)).toEqual({
+      seen: ['打开详情', '成员资格', '个人预算', '重置密码', '停用…'],
+      refused: false,
+    });
+    // Only an account nobody has signed in to can be merged away.
+    expect(names(fresh).seen).toContain('合并到另一个账户…');
+    const refused = names(env);
+    expect(refused.refused).toBe(true);
+    expect(refused.seen.at(-1)).toContain(ENV_ADMIN_TITLE);
+  });
+
+  it('「停用…」 in the menu opens the drawer at its question; 启用 acts at once', async () => {
+    const gone = user({ id: 'u-2', login: 'bob', displayName: 'Bob', status: 'disabled' });
+    const http = scriptedHttp({
+      list_users: () => ({ items: [user(), gone] }),
+      get_platform_settings: () => settings(),
+      list_workspaces: () => ({ items: [] }),
+      set_user_status: (params) => {
+        expect(params).toEqual({ userId: 'u-2', status: 'active' });
+        return { ...gone, status: 'active' };
+      },
+    });
+    renderPage(http);
+    await screen.findByTestId('platform-users-table');
+    const [alice, bob] = screen.getAllByTestId('platform-user-row') as HTMLElement[];
+
+    pickRowAction(bob as HTMLElement, 'platform-user-menu', 'platform-user-enable');
+    expect(await screen.findByText('已启用 Bob')).toBeTruthy();
+    await waitFor(() =>
+      expect(within(bob as HTMLElement).getByTestId('platform-user-status').textContent).toBe(
+        '正常',
+      ),
+    );
+    expect(screen.queryByTestId('user-detail')).toBeNull();
+
+    pickRowAction(alice as HTMLElement, 'platform-user-menu', 'platform-user-disable');
+    await screen.findByTestId('user-disable-confirm');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('user-disable-cancel')),
+    );
+    expect(http.calls.filter((call) => call.name === 'set_user_status')).toHaveLength(1);
   });
 
   it('legacy 596: a membership of a trial workspace reads 「（试验）」 in the 工作区 column', async () => {
@@ -218,10 +355,9 @@ describe('PlatformUsersPage', () => {
     });
     renderPage(http);
     const table = await screen.findByTestId('platform-users-table');
-    const chip = within(table).getByTestId('platform-user-workspace-chip');
-    expect(chip.textContent).toBe('Acme@成员');
+    expect(within(table).getByTestId('platform-user-workspace').textContent).toBe('Acme · 成员');
     expect(within(table).getByTestId('platform-user-workspace-more').title).toBe(
-      'UX914 试验区（试验）@所有者',
+      'UX914 试验区（试验） · 所有者',
     );
   });
 
@@ -246,11 +382,11 @@ describe('PlatformUsersPage', () => {
     });
     renderPage(http);
     const table = await screen.findByTestId('platform-users-table');
-    expect(within(table).getAllByTestId('platform-user-workspace-chip')).toHaveLength(1);
+    expect(within(table).getAllByTestId('platform-user-workspace')).toHaveLength(1);
     const more = within(table).getByTestId('platform-user-workspace-more');
     expect(more.querySelector('[aria-hidden]')?.textContent).toBe('+4');
     expect(more.querySelector('.visually-hidden')?.textContent).toBe(
-      '另有 B@成员、C@成员、D@成员、E@成员（已移出）',
+      '另有 B · 成员、C · 成员、D · 成员、E · 成员（已移出）',
     );
   });
 
@@ -399,7 +535,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
+    fireEvent.click(screen.getByTestId('platform-user-row'));
     const drawer = await screen.findByTestId('user-detail');
 
     fireEvent.click(within(drawer).getByRole('button', { name: '停用' }));
@@ -423,14 +559,14 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
+    fireEvent.click(screen.getByTestId('platform-user-row'));
     const drawer = await screen.findByTestId('user-detail');
     fireEvent.change(within(drawer).getByLabelText(/平台角色/), {
       target: { value: 'user' },
     });
     fireEvent.click(within(drawer).getByRole('button', { name: '保存' }));
 
-    await within(drawer).findByText(/最后一个活跃管理员/);
+    await within(drawer).findByText(/至少要留一位/);
   });
 
   it('an environment administrator cannot be disabled or demoted', async () => {
@@ -443,7 +579,7 @@ describe('PlatformUsersPage', () => {
     await screen.findByTestId('platform-users-table');
     expect(tipOf(screen.getByTestId('platform-user-env-admin'))).toBe(ENV_ADMIN_TITLE);
 
-    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
+    fireEvent.click(screen.getByTestId('platform-user-row'));
     const drawer = await screen.findByTestId('user-detail');
     await within(drawer).findByTestId('user-detail-env-admin');
 
@@ -515,7 +651,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getAllByRole('button', { name: /^管理 / })[1] as HTMLElement);
+    fireEvent.click(screen.getAllByTestId('platform-user-row')[1] as HTMLElement);
     const detail = await screen.findByTestId('user-detail');
     fireEvent.click(within(detail).getByRole('button', { name: /管理成员资格/ }));
 
@@ -550,7 +686,7 @@ describe('PlatformUsersPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-users-table');
 
-    fireEvent.click(screen.getByRole('button', { name: /^管理 / }));
+    fireEvent.click(screen.getByTestId('platform-user-row'));
     const drawer = await screen.findByTestId('user-detail');
     fireEvent.click(within(drawer).getByRole('button', { name: '停用' }));
     fireEvent.click(within(drawer).getByRole('button', { name: '确认停用' }));
@@ -559,7 +695,7 @@ describe('PlatformUsersPage', () => {
     expect(error.closest('[data-error-code]')?.getAttribute('data-error-code')).toBe(
       'self_disable',
     );
-    expect(within(drawer).getByTestId('user-detail-status').textContent).toBe('活跃');
+    expect(within(drawer).getByTestId('user-detail-status').textContent).toBe('正常');
   });
 
   it('A6: 清理待激活用户', async () => {
