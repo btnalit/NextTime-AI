@@ -1194,6 +1194,46 @@ describe.runIf(DATABASE_URL !== undefined)(
           },
         );
 
+        it('"always allow" does not write down a self-approval "allowed" that only the every-system rule said', async () => {
+          const kind = await arrange({
+            impact: 'medium',
+            gateRule: 'none',
+            everySystem: { requesterCanApprove: true },
+          });
+          await dispatchCapability({ pool }, owner(), 'set_auto_approved_action_kind', {
+            gatekeeperId: gateId,
+            actionKindTag: kind,
+            actionRequestId: (await request(kind)).id,
+          });
+          expect(await ruleFor(kind)).toMatchObject({
+            autoApprove: true,
+            requesterCanApprove: null,
+          });
+          // Nobody said anything for this system, so a later refusal for every system reaches it.
+          await dispatchCapability({ pool }, owner(), 'set_policy', {
+            policy: { actionKindTag: kind, autoApprove: false, requesterCanApprove: false },
+          });
+          expect((await request(kind)).requesterCanApprove).toBe(false);
+        });
+
+        it('"always allow" keeps the self-approval "allowed" this rule says itself', async () => {
+          const kind = await arrange({
+            impact: 'medium',
+            gateRule: 'taken back',
+            everySystem: { requesterCanApprove: false },
+            gateRequesterCanApprove: true,
+          });
+          await dispatchCapability({ pool }, owner(), 'set_auto_approved_action_kind', {
+            gatekeeperId: gateId,
+            actionKindTag: kind,
+            actionRequestId: (await request(kind)).id,
+          });
+          expect(await ruleFor(kind)).toMatchObject({
+            autoApprove: true,
+            requesterCanApprove: true,
+          });
+        });
+
         it('the requester is refused by approve and by "always allow", on a request made before too', async () => {
           const kind = await arrange({ impact: 'medium', gateRule: 'suspended' });
           const before = await request(kind);

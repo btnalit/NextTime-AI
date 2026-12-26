@@ -409,9 +409,11 @@ export interface SetAutoApprovedActionKindInput {
   readonly allows: AllowedDefinition;
 }
 
-/** Writes the gate-scoped auto-approval rule. A `requesterCanApprove` already in force for this
+/** Writes the gate-scoped auto-approval rule. A `requesterCanApprove: false` in force for this
  *  gate and kind (the gate row's, else the workspace-wide row's) is carried over, so turning
- *  auto-approval on never silently drops that narrowing. */
+ *  auto-approval on never silently drops that narrowing. Only a `false`: a workspace-wide `true` is
+ *  not written down as this rule's own word, or a later workspace-wide `false` would not reach it
+ *  (legacy 1251); the gate row's own `true` stays, as an omitted value keeps it. */
 export async function setAutoApprovedActionKind(
   client: PoolClient,
   workspaceId: string,
@@ -428,7 +430,7 @@ export async function setAutoApprovedActionKind(
     actionKind: input.actionKind,
     blastRadius: input.blastRadius,
     autoApprove: true,
-    requesterCanApprove: existing?.requesterCanApprove ?? undefined,
+    requesterCanApprove: existing?.requesterCanApprove === false ? false : undefined,
     setBy: input.setBy,
     allows: input.allows,
   });
