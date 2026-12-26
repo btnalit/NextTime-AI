@@ -1,7 +1,11 @@
 import { type BlastRadius, BlastRadiusSchema } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { type WorkspacePolicyInput, assertPolicyWriteAllowed } from './engine.js';
+import {
+  type PolicyEvaluationInput,
+  type WorkspacePolicyInput,
+  assertPolicyWriteAllowed,
+} from './engine.js';
 
 /**
  * governance/policy/policies: reads and writes the workspace's policy rules — the DB-touching half
@@ -115,20 +119,30 @@ export async function readGatekeeperPolicy(
 }
 
 /**
- * The rule that applies to an ActionRequest for `actionKind` on `gatekeeperId`: the gate-scoped
- * row if one exists (the most specific consent wins, whole row), else the workspace-wide row, else
- * `null` ("use the compiled-in default" — `engine.ts`).
+ * The rules an ActionRequest for `actionKind` on `gatekeeperId` is judged by.
+ *
+ * `rule` is the one that applies: the gate-scoped row if one exists (the most specific consent
+ * wins), else the workspace-wide row, else `null` ("use the compiled-in default" — `engine.ts`).
+ * `everyGateRule` is the workspace-wide row standing behind a gate-scoped `rule`: it decides what
+ * that one leaves open (legacy 1251, `PolicyEvaluationInput.everyGatePolicy`). `null` when there is
+ * none, or when it is `rule` itself.
  */
+export interface EffectivePolicy {
+  readonly rule: PolicyRow | null;
+  readonly everyGateRule: PolicyRow | null;
+}
+
 export async function readEffectivePolicy(
   client: PoolClient,
   workspaceId: string,
   gatekeeperId: string,
   actionKind: string,
-): Promise<PolicyRow | null> {
-  return (
-    (await readGatekeeperPolicy(client, workspaceId, gatekeeperId, actionKind)) ??
-    (await readWorkspacePolicy(client, workspaceId, actionKind))
-  );
+): Promise<EffectivePolicy> {
+  const gateRule = await readGatekeeperPolicy(client, workspaceId, gatekeeperId, actionKind);
+  const everyGateRule = await readWorkspacePolicy(client, workspaceId, actionKind);
+  return gateRule
+    ? { rule: gateRule, everyGateRule }
+    : { rule: everyGateRule, everyGateRule: null };
 }
 
 const BLAST_RADIUS_RANK: Record<BlastRadius, number> = { low: 0, medium: 1, high: 2 };
@@ -169,16 +183,23 @@ export function autoApproveConsent(
   return 'current';
 }
 
-/** A rule row as `evaluate()`'s `workspacePolicy` input, for a request made against `request`. */
-export function toPolicyEvaluationInput(
-  row: PolicyRow,
-  request: DefinitionInForce,
-): WorkspacePolicyInput {
+function toWorkspacePolicyInput(row: PolicyRow, request: DefinitionInForce): WorkspacePolicyInput {
   return {
     scope: row.gatekeeperId === null ? 'workspace' : 'gatekeeper',
     autoApprove: row.autoApprove,
     requesterCanApprove: row.requesterCanApprove,
     allowsThisDefinition: autoApproveConsent(row, request) === 'current',
+  };
+}
+
+/** The rules in force as `evaluate()`'s two rule inputs, for a request made against `request`. */
+export function toPolicyEvaluationInput(
+  { rule, everyGateRule }: EffectivePolicy,
+  request: DefinitionInForce,
+): Pick<PolicyEvaluationInput, 'workspacePolicy' | 'everyGatePolicy'> {
+  return {
+    workspacePolicy: rule ? toWorkspacePolicyInput(rule, request) : undefined,
+    everyGatePolicy: everyGateRule ? toWorkspacePolicyInput(everyGateRule, request) : undefined,
   };
 }
 
@@ -272,8 +293,8 @@ export interface SetPolicyInput {
   readonly actionKind: string;
   readonly blastRadius?: BlastRadius;
   readonly autoApprove: boolean;
-  /** Omitted: an existing row keeps its value (a new row gets `null`); `null`: clear it, so the
-   *  compiled-in default applies (`engine.ts` `resolveRequesterCanApprove`). */
+  /** Omitted: an existing row keeps its value (a new row gets `null`); `null`: clear it, so this
+   *  rule does not say (`engine.ts` `ruleRequesterCanApprove`). */
   readonly requesterCanApprove?: boolean | null;
   readonly setBy: string;
   /** Legacy 218: required for a gate-scoped rule with `autoApprove: true` — the definition the
@@ -396,7 +417,7 @@ export async function setAutoApprovedActionKind(
   workspaceId: string,
   input: SetAutoApprovedActionKindInput,
 ): Promise<PolicyRow> {
-  const existing = await readEffectivePolicy(
+  const { rule: existing } = await readEffectivePolicy(
     client,
     workspaceId,
     input.gatekeeperId,

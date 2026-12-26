@@ -152,6 +152,7 @@ import {
   parseSetPolicyPayload,
   readEffectivePolicy,
   readGatekeeperPolicy,
+  ruleRequesterCanApprove,
   setAutoApprovedActionKind,
   setPolicy,
 } from '../../governance/policy/index.js';
@@ -2310,8 +2311,13 @@ const setAutoApprovedActionKindHandler: CapabilityHandler = async (client, works
   // An "always allow" outlives this request: the self-approval narrowing in force now applies too,
   // even if it was set after the request was made (its own snapshot is what `approve` reads).
   if (caller.id === request.onBehalfOf) {
-    const rule = await readEffectivePolicy(client, workspaceId, gatekeeperId, actionKindTag);
-    if (rule?.requesterCanApprove === false) {
+    const { rule, everyGateRule } = await readEffectivePolicy(
+      client,
+      workspaceId,
+      gatekeeperId,
+      actionKindTag,
+    );
+    if (ruleRequesterCanApprove(rule ?? undefined, everyGateRule ?? undefined) === false) {
       throw new SelfApprovalNotAllowedError(request.id, caller.id);
     }
   }
