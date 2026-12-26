@@ -103,7 +103,7 @@ const PURGE_WORKSPACE_REASON_LABELS: Readonly<
     zh: `已停用满 ${WORKSPACE_PURGE_RETENTION_DAYS} 天`,
     en: `Disabled for ${WORKSPACE_PURGE_RETENTION_DAYS}+ days`,
   },
-  ephemeral_expired: { zh: '临时工作区已到期', en: 'Ephemeral workspace past its expiry' },
+  ephemeral_expired: { zh: '临时工作区已到期', en: 'Temporary workspace past its expiry' },
 };
 
 /** `PurgeWorkspaceResultWire.counts` keys — the workspace-scoped tables, camel-cased by the kernel

@@ -97,7 +97,7 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
   // verbatim.
   workspace_active: {
     zh: '该工作区仍在启用中，先停用（停用满 7 天后可清除）或等临时工作区到期',
-    en: 'The workspace is still active — disable it first (purgeable 7 days later), or wait for an ephemeral one to expire',
+    en: 'The workspace is still active — disable it first (purgeable 7 days later), or wait for a temporary one to expire',
   },
   retention_not_elapsed: {
     zh: '停用未满 7 天，还不能清除',

@@ -4,8 +4,9 @@ import type {
   WorkspacePurposeWire,
   WorkspaceStatusWire,
 } from '@nexttime/shared';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { invalidateCapability, useCapabilityList } from '../../hooks/useCapability.js';
+import { byData, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import type { WireMembership } from '../../lib/auth-api.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { ModelRow } from '../../lib/governance.js';
@@ -195,6 +196,8 @@ export function PlatformWorkspacesPage({
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  const page = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
   const params = useMemo(() => listParams(filters), [filters]);
   const workspaces = useCapabilityList<PlatformWorkspaceWire>(http, 'list_workspaces', params);
   const models = useCapabilityList<ModelRow>(http, 'list_platform_models');
@@ -273,6 +276,12 @@ export function PlatformWorkspacesPage({
       items: data.items.filter((row) => row.id !== result.workspaceId),
     }));
     setPanel({ kind: 'closed' });
+    // Its row is gone, and with it every control that led here.
+    focusAfterRender(() => {
+      const title = page.current?.querySelector('h1');
+      title?.setAttribute('tabindex', '-1');
+      return title;
+    });
     const users =
       result.purgedUsers.length > 0
         ? t(
@@ -328,7 +337,7 @@ export function PlatformWorkspacesPage({
     !filters.includeExpired;
 
   return (
-    <div className="page" data-testid="platform-workspaces-page">
+    <div className="page" data-testid="platform-workspaces-page" ref={page}>
       <PageHeader
         breadcrumb={breadcrumbFor('platformWorkspaces', t)}
         title={t('工作区', 'Workspaces')}
@@ -375,11 +384,11 @@ export function PlatformWorkspacesPage({
         >
           <option value="all">{t('全部', 'All')}</option>
           <option value="standard">{t('常规', 'standard')}</option>
-          <option value="ephemeral">{t('临时', 'ephemeral')}</option>
+          <option value="ephemeral">{t('临时', 'temporary')}</option>
           <option value="admin_trial">{t('试验', 'trial')}</option>
         </FilterSelect>
         <FilterCheckbox
-          label={t('含已到期的临时工作区', 'Include expired ephemeral')}
+          label={t('含已到期的临时工作区', 'Include expired temporary')}
           checked={filters.includeExpired}
           onChange={(checked) => patchFilters({ includeExpired: checked })}
           data-testid="platform-workspaces-include-expired"
@@ -426,7 +435,7 @@ export function PlatformWorkspacesPage({
             filtered
               ? t(
                   '默认视图隐藏已停用与已到期的临时工作区；改上面的筛选可查看。',
-                  'The default view hides disabled and expired ephemeral workspaces — widen the filters above.',
+                  'The default view hides disabled and expired temporary workspaces — widen the filters above.',
                 )
               : undefined
           }
@@ -500,7 +509,20 @@ export function PlatformWorkspacesPage({
 
       <Drawer
         open={panel.kind === 'workspace' && openWorkspace !== undefined}
-        onClose={() => setPanel({ kind: 'closed' })}
+        onClose={() => {
+          setPanel({ kind: 'closed' });
+          // 停用 in the drawer turned the row's 「配置」, which had opened it, into 「⋯」.
+          focusAfterRender(() =>
+            document.activeElement === document.body && openWorkspace !== undefined
+              ? byData(
+                  page.current,
+                  'tr',
+                  'workspaceId',
+                  openWorkspace.id,
+                )?.querySelector<HTMLElement>('button')
+              : null,
+          );
+        }}
         title={openWorkspace?.name ?? t('工作区', 'Workspace')}
         subtitle={openWorkspace ? <span className="mono">{openWorkspace.id}</span> : undefined}
         testId="workspace-drawer"
@@ -533,6 +555,7 @@ export function PlatformWorkspacesPage({
           key={openWorkspace.id}
           http={http}
           workspace={openWorkspace}
+          sameName={same.has(openWorkspace.id)}
           onClose={() => setPanel({ kind: 'workspace', workspaceId: openWorkspace.id })}
           onPurged={handlePurged}
         />

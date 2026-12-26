@@ -4,8 +4,9 @@ import type {
   PlatformWorkspaceWire,
   UserMembershipWire,
 } from '@nexttime/shared';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useCapability } from '../../hooks/useCapability.js';
+import { useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import type { ModelRow } from '../../lib/governance.js';
@@ -128,6 +129,14 @@ export function WorkspaceDetailPanel({
   const [confirmingDisable, setConfirmingDisable] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
   const [statusError, setStatusError] = useState<unknown | null>(null);
+  // Every button of the status section goes away with what it does: focus left with it goes to the section.
+  const statusSection = useRef<HTMLElement>(null);
+  const cancelDisable = useRef<HTMLButtonElement>(null);
+  const focusAfterRender = useFocusAfterRender();
+  const focusStatusSection = () =>
+    focusAfterRender(() =>
+      document.activeElement === document.body ? statusSection.current : null,
+    );
 
   const [ownerUserId, setOwnerUserId] = useState('');
   const [delegating, setDelegating] = useState(false);
@@ -207,6 +216,7 @@ export function WorkspaceDetailPanel({
       setStatusError(err);
     } finally {
       setChangingStatus(false);
+      focusStatusSection();
     }
   }
 
@@ -335,7 +345,14 @@ export function WorkspaceDetailPanel({
               )}
             </RouteLink>
           ) : null}
-          {onOpenWorkspaceConfig ? (
+          {workspace.status === 'disabled' ? (
+            <Notice testId="workspace-disabled-no-entry">
+              {t(
+                '工作区停用期间谁都进不去。启用后，它的成员才能再打开它的配置页。',
+                'Nobody can enter a disabled workspace. Once it is enabled again, its members can open its configuration pages.',
+              )}
+            </Notice>
+          ) : onOpenWorkspaceConfig ? (
             <Button
               variant="secondary"
               size="s"
@@ -436,6 +453,12 @@ export function WorkspaceDetailPanel({
             disabled={savingAllowed || !modelsReady}
             testId="workspace-allowed-models"
           />
+          <p className="field-hint" data-testid="workspace-allowed-models-effect">
+            {t(
+              '选了范围外模型的成员，下一轮回到上面的入口模型。',
+              'A member who picked a model outside this list goes back to the entry model above on their next turn.',
+            )}
+          </p>
           <PlatformError
             error={allowedError}
             title={t('无法设置允许的模型', 'Could not set the allowed models')}
@@ -461,7 +484,7 @@ export function WorkspaceDetailPanel({
             id="wd-delegate-owner"
             label={t('委托所有者', 'Delegate an owner')}
             hint={t(
-              '该用户将以所有者身份加入这个工作区，并在「管理 → 工作区配置」里看到它。已经是成员的会就地升为所有者。',
+              '该用户将以所有者身份加入这个工作区，之后能用「切换工作区」进去。已经是成员的会就地升为所有者。',
               'The user joins this workspace as an owner; an existing member is promoted in place.',
             )}
             value={ownerUserId}
@@ -503,65 +526,83 @@ export function WorkspaceDetailPanel({
 
           <div className="divider" />
 
-          <PlatformError
-            error={statusError}
-            title={t('无法修改状态', 'Could not change the status')}
-          />
-          {workspace.status === 'disabled' ? (
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <Button
-                variant="secondary"
-                onClick={() => void setStatus('active')}
-                loading={changingStatus}
-                data-testid="workspace-status-toggle"
-              >
-                {t('启用', 'Enable')}
-              </Button>
-            </div>
-          ) : confirmingDisable ? (
-            <div className="stack-s" data-testid="workspace-disable-confirm">
-              <Notice tone="warn">
-                {t(
-                  '该工作区所有会话立即失效、成员登录后不可见、数据保留。',
-                  "Every session in it dies immediately, it disappears from its members' logins, and the data is kept.",
-                )}
-              </Notice>
+          <section
+            ref={statusSection}
+            className="stack-s"
+            aria-label={t('工作区状态', 'Workspace status')}
+            data-testid="workspace-status-section"
+            tabIndex={-1}
+          >
+            <PlatformError
+              error={statusError}
+              title={t('无法修改状态', 'Could not change the status')}
+            />
+            {workspace.status === 'disabled' ? (
               <div className="row" style={{ justifyContent: 'flex-end' }}>
-                <Button variant="ghost" onClick={() => setConfirmingDisable(false)}>
-                  {t('取消', 'Cancel')}
-                </Button>
                 <Button
-                  variant="danger"
-                  onClick={() => void setStatus('disabled')}
+                  variant="secondary"
+                  onClick={() => void setStatus('active')}
                   loading={changingStatus}
-                >
-                  {t('确认停用', 'Confirm disable')}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <>
-              {workspace.isDefault ? (
-                <Notice testId="workspace-default-undisablable">
-                  {t(
-                    '这是平台默认工作区，不能停用；先把默认工作区指到别处。',
-                    'This is the platform default workspace — point the default at another workspace before disabling it.',
-                  )}
-                </Notice>
-              ) : null}
-              <div className="row" style={{ justifyContent: 'flex-end' }}>
-                {/* ux-lint-allow-disabled: the Notice right above says the default workspace cannot be disabled. */}
-                <Button
-                  variant="danger"
-                  onClick={() => setConfirmingDisable(true)}
-                  disabled={workspace.isDefault}
                   data-testid="workspace-status-toggle"
                 >
-                  {t('停用', 'Disable')}
+                  {t('启用', 'Enable')}
                 </Button>
               </div>
-            </>
-          )}
+            ) : confirmingDisable ? (
+              <div className="stack-s" data-testid="workspace-disable-confirm">
+                <Notice tone="warn">
+                  {t(
+                    '该工作区所有会话立即失效、成员登录后不可见、数据保留。',
+                    "Every session in it dies immediately, it disappears from its members' logins, and the data is kept.",
+                  )}
+                </Notice>
+                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  <Button
+                    ref={cancelDisable}
+                    variant="ghost"
+                    onClick={() => {
+                      setConfirmingDisable(false);
+                      focusStatusSection();
+                    }}
+                  >
+                    {t('取消', 'Cancel')}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onClick={() => void setStatus('disabled')}
+                    loading={changingStatus}
+                  >
+                    {t('确认停用', 'Confirm disable')}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {workspace.isDefault ? (
+                  <Notice testId="workspace-default-undisablable">
+                    {t(
+                      '这是平台默认工作区，不能停用；先把默认工作区指到别处。',
+                      'This is the platform default workspace — point the default at another workspace before disabling it.',
+                    )}
+                  </Notice>
+                ) : null}
+                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  {/* ux-lint-allow-disabled: the Notice right above says the default workspace cannot be disabled. */}
+                  <Button
+                    variant="danger"
+                    onClick={() => {
+                      setConfirmingDisable(true);
+                      focusAfterRender(() => cancelDisable.current);
+                    }}
+                    disabled={workspace.isDefault}
+                    data-testid="workspace-status-toggle"
+                  >
+                    {t('停用', 'Disable')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </section>
 
           {workspace.purgeable && !workspace.isDefault ? (
             <>

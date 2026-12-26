@@ -903,6 +903,7 @@ describe('PlatformWorkspacesPage', () => {
     const confirm = await screen.findByTestId('purge-workspace-confirm');
     expect(screen.queryByTestId('purge-workspace-drawer')).toBeNull();
     expect(within(confirm).getByTestId('confirm-target').textContent).toBe('accept-s3-old');
+    expect(confirm.textContent).toContain('不能恢复，平台审计里的记录保留');
     expect(within(confirm).getByTestId('confirm-impact').textContent).toContain('45 行数据');
     expect(within(confirm).getByTestId('confirm-impact').textContent).toContain('collector');
     const button = within(confirm).getByTestId('confirm-button');
@@ -927,7 +928,83 @@ describe('PlatformWorkspacesPage', () => {
     const toast = await screen.findByTestId('toast');
     expect(toast.textContent).toContain('accept-s3-old');
     expect(toast.textContent).toContain('45 行');
+    // The row that led here is gone: focus goes to the page's title, not to nothing.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
     expect(http.calls.filter((call) => call.name === 'list_workspaces')).toHaveLength(1);
+  });
+
+  it('purging one of two workspaces with the same name says which, and has its short id retyped', async () => {
+    const twin = (id: string, status: 'active' | 'disabled') =>
+      workspace({
+        id,
+        name: 'Twin',
+        status,
+        isDefault: false,
+        disabledAt: null,
+        purgeable: status === 'disabled',
+      });
+    const http = scriptedHttp({
+      ...baseHandlers([
+        twin('84287faf-0000-4000-8000-000000000001', 'disabled'),
+        twin('5b1c0000-0000-4000-8000-000000000002', 'active'),
+      ]),
+      purge_workspace: () => ({
+        workspaceId: '84287faf-0000-4000-8000-000000000001',
+        name: 'Twin',
+        purpose: 'standard',
+        status: 'disabled',
+        reason: 'disabled_retention_elapsed',
+        executed: false,
+        counts: {},
+        totalRows: 0,
+        activeHandles: 0,
+        warnings: [],
+        purgedUsers: [],
+        principalIds: [],
+        taskIds: [],
+      }),
+    });
+    renderPage(http);
+    const row = await screen.findByTestId('workspace-row-84287faf-0000-4000-8000-000000000001');
+    pickRowAction(row, 'workspace-actions', 'workspace-purge');
+    const drawer = await screen.findByTestId('purge-workspace-drawer');
+    expect(within(drawer).getByTestId('purge-workspace-id').textContent).toBe('84287faf');
+    await within(drawer).findByTestId('purge-preview-reason');
+    fireEvent.click(within(drawer).getByTestId('purge-workspace-continue'));
+
+    const confirm = await screen.findByTestId('purge-workspace-confirm');
+    expect(within(confirm).getByTestId('confirm-target').textContent).toBe('Twin 84287faf');
+    fireEvent.click(within(confirm).getByTestId('confirm-acknowledge'));
+    const typed = within(confirm).getByTestId('confirm-typed-name');
+    fireEvent.change(typed, { target: { value: 'Twin' } });
+    expect(within(confirm).getByTestId('confirm-button').hasAttribute('disabled')).toBe(true);
+    fireEvent.change(typed, { target: { value: 'Twin 84287faf' } });
+    expect(within(confirm).getByTestId('confirm-button').hasAttribute('disabled')).toBe(false);
+  });
+
+  it('closing the drawer of a workspace just disabled puts focus on its row’s 「⋯」', async () => {
+    const beta = workspace({ id: 'ws-2', name: 'Beta', isDefault: false });
+    renderPage(
+      scriptedHttp({
+        ...baseHandlers([beta]),
+        set_workspace_status: () => ({
+          ...beta,
+          status: 'disabled',
+          disabledAt: new Date().toISOString(),
+        }),
+      }),
+    );
+    const row = await screen.findByTestId('workspace-row-ws-2');
+    const configure = within(row).getByRole('button', { name: `配置 ${beta.name}` });
+    configure.focus();
+    fireEvent.click(configure);
+    const detail = await screen.findByTestId('workspace-detail');
+    fireEvent.click(within(detail).getByTestId('workspace-status-toggle'));
+    fireEvent.click(within(detail).getByRole('button', { name: '确认停用' }));
+    const menu = await within(row).findByTestId('workspace-actions');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('workspace-detail')).toBeNull());
+    expect(document.activeElement).toBe(menu);
   });
 
   it('A1: cancelling the irreversible step returns to the preview; the detail panel offers the same entry', async () => {

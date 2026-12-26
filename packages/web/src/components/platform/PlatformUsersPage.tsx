@@ -15,7 +15,7 @@ import {
 } from '../../hooks/useCapability.js';
 import { useDebounced } from '../../lib/audit-id-picker.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { presentError } from '../../lib/errors.js';
+import { errorToast } from '../../lib/errors.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { platformRoleLabel, roleLabel, workspaceNameWithPurpose } from '../../lib/labels.js';
@@ -216,10 +216,12 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
         key: `enable-user:${user.id}`,
       });
     } catch (error) {
+      const known = platformErrorMessage(error, t);
       toast.push({
         tone: 'danger',
         title: t(`没能启用 ${user.displayName}`, `Could not enable ${user.displayName}`),
-        description: platformErrorMessage(error, t) ?? presentError(error, t).message,
+        ...errorToast(error, t),
+        ...(known === null ? {} : { description: known }),
         key: `enable-user:${user.id}`,
       });
     } finally {
@@ -422,6 +424,18 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
         />
       )}
 
+      {rows.length > 0 &&
+      roleFilter !== 'all' &&
+      nextCursor !== undefined &&
+      users.loadMoreError === null ? (
+        <output className="text-3 text-small" data-testid="platform-users-still-reading">
+          {t(
+            `还在读其余账户，已读 ${loaded.length} 个`,
+            `Reading the other accounts, ${loaded.length} so far`,
+          )}
+        </output>
+      ) : null}
+
       {users.state.status === 'ready' &&
       nextCursor !== undefined &&
       (roleFilter === 'all' || users.loadMoreError !== null) ? (
@@ -536,13 +550,13 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
   );
 }
 
-function membershipLabel(membership: UserWire['memberships'][number], t: Translate): string {
-  return `${workspaceNameWithPurpose(membership.workspaceName, membership.workspacePurpose, t)} · ${roleLabel(membership.role, t)}`;
+function membershipWorkspace(membership: UserWire['memberships'][number], t: Translate): string {
+  return workspaceNameWithPurpose(membership.workspaceName, membership.workspacePurpose, t);
 }
 
-/** 「（已移出）」 for a workspace the user was removed from: grey alone does not say it. */
-function removedSuffix(membership: UserWire['memberships'][number], t: Translate): string {
-  return membership.disabled ? t('（已移出）', ' (removed)') : '';
+/** The role, and 「（已移出）」 where the user was removed: grey alone does not say it. */
+function membershipRole(membership: UserWire['memberships'][number], t: Translate): string {
+  return ` · ${roleLabel(membership.role, t)}${membership.disabled ? t('（已移出）', ' (removed)') : ''}`;
 }
 
 /** The user's own limits on calls and tokens, a line each; one that is not set follows the
@@ -616,18 +630,21 @@ function userColumns(
       cell: (user) => (
         <FirstOfMany
           items={user.memberships}
-          text={(membership) => `${membershipLabel(membership, t)}${removedSuffix(membership, t)}`}
+          text={(membership) =>
+            `${membershipWorkspace(membership, t)}${membershipRole(membership, t)}`
+          }
           render={(membership) => (
             <span
-              className={`flex max-w-full ${membership.disabled ? 'text-3' : ''}`}
-              title={membershipLabel(membership, t)}
+              className={`flex max-w-full max-sm:flex-wrap ${membership.disabled ? 'text-3' : ''}`}
+              title={`${membershipWorkspace(membership, t)}${membershipRole(membership, t)}`}
               data-testid="platform-user-workspace"
             >
-              <span className="truncate">{membershipLabel(membership, t)}</span>
-              {/* Outside the ellipsis: a long workspace name must not cut it off. */}
-              {membership.disabled ? (
-                <span className="shrink-0 whitespace-pre">{removedSuffix(membership, t)}</span>
-              ) : null}
+              <span className="truncate">{membershipWorkspace(membership, t)}</span>
+              {/* Outside the ellipsis: a long workspace name must not cut the role off. On a phone it
+                  may take a line of its own. */}
+              <span className="shrink-0 whitespace-pre max-sm:shrink max-sm:whitespace-pre-wrap">
+                {membershipRole(membership, t)}
+              </span>
             </span>
           )}
           moreTestId="platform-user-workspace-more"

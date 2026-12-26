@@ -316,11 +316,18 @@ describe('UserDetailPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '停用' }));
     expect(screen.getByTestId('user-disable-confirm')).toBeTruthy();
     expect(http.calls.filter((c) => c.name === 'set_user_status')).toHaveLength(0);
+    // Each button goes away with what it does: focus stays in the section.
+    expect(document.activeElement).toBe(screen.getByTestId('user-disable-cancel'));
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(screen.queryByTestId('user-disable-confirm')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('user-status-section'));
     fireEvent.click(screen.getByRole('button', { name: '停用' }));
+    screen.getByRole('button', { name: '确认停用' }).focus();
     fireEvent.click(screen.getByRole('button', { name: '确认停用' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledWith({ ...row, status: 'disabled' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('user-status-section')),
+    );
     unmount();
 
     const enabled = renderPanel(http, { ...row, status: 'disabled' });

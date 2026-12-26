@@ -282,7 +282,7 @@ export const WORKSPACE_STATUS_TONES: Readonly<Record<WorkspaceStatusWire, ChipSt
  *  production only through a ChangePlan a person applies — amber, "pending a human". */
 export const WORKSPACE_PURPOSE_TONES: Readonly<Record<WorkspacePurposeWire, ChipStyle>> = {
   standard: { tone: 'info', label: { zh: '常规', en: 'standard' } },
-  ephemeral: { tone: 'neutral', label: { zh: '临时', en: 'ephemeral' } },
+  ephemeral: { tone: 'neutral', label: { zh: '临时', en: 'temporary' } },
   admin_trial: { tone: 'warn', label: { zh: '试验', en: 'trial' } },
 };
 

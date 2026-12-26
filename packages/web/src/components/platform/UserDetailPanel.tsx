@@ -5,6 +5,7 @@ import {
   type UserWire,
 } from '@nexttime/shared';
 import { useEffect, useRef, useState } from 'react';
+import { useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { type Translate, sentenceGap, useT } from '../../lib/i18n.js';
@@ -29,12 +30,15 @@ import { UserPicker } from './UserPicker.js';
 /** The part of the drawer the row's 「⋯」 asked for. */
 export type UserDetailStart = 'budget' | 'password' | 'merge' | 'disable';
 
+/** 取消, in the question 「停用…」 asks. */
+const DISABLE_CANCEL = '[data-testid="user-disable-cancel"]';
+
 /** What has focus when the drawer opens at that part. */
 const START_FOCUS: Readonly<Record<UserDetailStart, string>> = {
   budget: '#ud-daily-call-limit',
   password: '#ud-password',
   merge: '#ud-merge-target',
-  disable: '[data-testid="user-disable-cancel"]',
+  disable: DISABLE_CANCEL,
 };
 
 /** 「停用…」 on a user who cannot be disabled: the reason, in place of the question. */
@@ -112,6 +116,14 @@ export function UserDetailPanel({
   const t = useT();
   const protectedAdmin = envAdmins.includes(user.login);
   const root = useRef<HTMLDivElement>(null);
+  // Every button of the status section goes away with what it does: focus left with it goes to the section.
+  const focusAfterRender = useFocusAfterRender();
+  const focusStatusSection = () =>
+    focusAfterRender(() =>
+      document.activeElement === document.body
+        ? root.current?.querySelector<HTMLElement>(STATUS_SECTION)
+        : null,
+    );
 
   const [displayName, setDisplayName] = useState(user.displayName);
   const [platformRole, setPlatformRole] = useState<PlatformRoleWire>(user.platformRole);
@@ -284,6 +296,7 @@ export function UserDetailPanel({
       setStatusError(err);
     } finally {
       setChangingStatus(false);
+      focusStatusSection();
     }
   }
 
@@ -505,7 +518,12 @@ export function UserDetailPanel({
 
       <div className="divider" />
 
-      <div className="stack-s" data-testid="user-status-section" tabIndex={-1}>
+      <section
+        className="stack-s"
+        aria-label={t('账户状态', 'Account status')}
+        data-testid="user-status-section"
+        tabIndex={-1}
+      >
         <PlatformError
           error={statusError}
           title={t('无法修改状态', 'Could not change the status')}
@@ -531,7 +549,10 @@ export function UserDetailPanel({
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <Button
                 variant="ghost"
-                onClick={() => setConfirmingDisable(false)}
+                onClick={() => {
+                  setConfirmingDisable(false);
+                  focusStatusSection();
+                }}
                 data-testid="user-disable-cancel"
               >
                 {t('取消', 'Cancel')}
@@ -567,14 +588,17 @@ export function UserDetailPanel({
             />
             <Button
               variant="danger"
-              onClick={() => setConfirmingDisable(true)}
+              onClick={() => {
+                setConfirmingDisable(true);
+                focusAfterRender(() => root.current?.querySelector<HTMLElement>(DISABLE_CANCEL));
+              }}
               disabled={protectedAdmin}
             >
               {t('停用', 'Disable')}
             </Button>
           </div>
         )}
-      </div>
+      </section>
 
       {user.hasPassword ? null : (
         <>

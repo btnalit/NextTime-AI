@@ -230,6 +230,36 @@ describe('WorkspaceDetailPanel', () => {
     );
   });
 
+  it('停用: focus goes to 取消, then stays in the status section once its buttons are gone', async () => {
+    const http = scriptedHttp({
+      list_users: () => ({ items: [] }),
+      set_workspace_status: () => workspace({ status: 'disabled' }),
+    });
+    renderPanel(http, workspace());
+    const disable = screen.getByTestId('workspace-status-toggle');
+    disable.focus();
+    fireEvent.click(disable);
+    const cancel = screen.getByRole('button', { name: '取消' });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    expect(document.activeElement).toBe(screen.getByTestId('workspace-status-section'));
+
+    fireEvent.click(screen.getByTestId('workspace-status-toggle'));
+    const confirm = screen.getByRole('button', { name: '确认停用' });
+    confirm.focus();
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('workspace-status-section')),
+    );
+  });
+
+  it('允许的模型 says what a member outside the list gets', () => {
+    renderPanel(scriptedHttp({ list_users: () => ({ items: [] }) }), workspace());
+    expect(screen.getByTestId('workspace-allowed-models-effect').textContent).toContain(
+      '下一轮回到上面的入口模型',
+    );
+  });
+
   it('a disabled workspace shows 启用', () => {
     const http = scriptedHttp({ list_users: () => ({ items: [] }) });
     const recent = workspace({
@@ -242,6 +272,9 @@ describe('WorkspaceDetailPanel', () => {
     expect(screen.getByTestId('workspace-purge-when').textContent).toBe('再过 6 天才能清除');
     expect(screen.queryByTestId('workspace-purge')).toBeNull();
     expect(screen.getByTestId('workspace-purge-retention')).toBeTruthy();
+    // Being an owner is not what is missing: nobody gets in while it is disabled.
+    expect(screen.queryByTestId('workspace-no-membership')).toBeNull();
+    expect(screen.getByTestId('workspace-disabled-no-entry').textContent).toContain('启用后');
     unmount();
 
     const { onPurge } = renderPanel(

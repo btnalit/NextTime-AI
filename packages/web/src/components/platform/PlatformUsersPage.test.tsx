@@ -334,14 +334,48 @@ describe('PlatformUsersPage', () => {
       scriptedHttp({
         list_users: () => ({ items: [gone] }),
         get_platform_settings: () => settings(),
-        set_user_status: () => Promise.reject(new HttpError('capability_error', 'down')),
+        set_user_status: () => Promise.reject(new HttpError('capability_error', 'pool exhausted')),
       }),
     );
     await screen.findByTestId('platform-users-table');
     const row = screen.getByTestId('platform-user-row');
     pickRowAction(row, 'platform-user-menu', 'platform-user-enable');
     expect(await screen.findByText('没能启用 Bob')).toBeTruthy();
+    // What the kernel said is in the toast, not pointed at somewhere it is not.
+    const toast = screen.getByTestId('toast');
+    expect(toast.textContent).toContain('pool exhausted');
     expect(within(row).getByTestId('platform-user-status').textContent).toBe('已停用');
+  });
+
+  it('a long workspace name does not cut the role off', async () => {
+    const name = '平台可靠性与变更管理（华东二区生产环境）';
+    const at = (disabled: boolean) => ({
+      workspaceId: 'ws-1',
+      workspaceName: name,
+      workspacePurpose: 'standard' as const,
+      workspaceStatus: 'active' as const,
+      principalId: 'p-1',
+      role: 'operator' as const,
+      disabled,
+    });
+    renderPage(
+      scriptedHttp({
+        list_users: () => ({
+          items: [
+            user({ memberships: [at(false)] }),
+            user({ id: 'u-2', login: 'bob', memberships: [at(true)] }),
+          ],
+        }),
+        get_platform_settings: () => settings(),
+      }),
+    );
+    await screen.findByTestId('platform-users-table');
+    const cells = screen.getAllByTestId('platform-user-workspace');
+    expect(cells.map((cell) => cell.querySelector('.truncate')?.textContent)).toEqual([name, name]);
+    expect(cells.map((cell) => cell.querySelector('.shrink-0')?.textContent)).toEqual([
+      ' · 操作员',
+      ' · 操作员（已移出）',
+    ]);
   });
 
   it('legacy 596: a membership of a trial workspace reads 「（试验）」 in the 工作区 column', async () => {
