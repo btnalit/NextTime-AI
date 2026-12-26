@@ -425,8 +425,8 @@ export function ActionRequestCard({
           `Approve and always allow ${actionKindTagText(card.actionKindTag)}`,
         )}
         description={t(
-          `批准这次请求，并写入一条自动批准规则：今后此门上的 ${actionKindTagText(card.actionKindTag)} 不论谁发起都直接执行，不再进入审批。规则只对这次请求所依据的定义有效：以后发布新版本会重新走审批；如果这之后门上已经发布了新版本，规则不会写入。其他门上的同名动作不受影响；规则可在「模型与配额 → 策略」中关闭。`,
-          `Approves this request and writes an auto-approval rule: from now on ${actionKindTagText(card.actionKindTag)} on this gate runs without approval for every requester. The rule covers only the definition this request was made under: a later version goes back through approval, and if one has been published since, no rule is written. The same name on other gates is not affected; turn the rule off under Models & Quotas → Policies.`,
+          `批准这次请求，并写入一条自动批准规则：今后此门上的 ${actionKindTagText(card.actionKindTag)} 不论谁发起都直接执行，不再进入审批。规则只对这次请求所依据的定义有效：以后发布新版本会重新走审批；如果这之后门上已经发布了新版本，规则不会写入。其他门上的同名动作不受影响；规则可在「模型与配额 → 审批策略」中关闭。`,
+          `Approves this request and writes an auto-approval rule: from now on ${actionKindTagText(card.actionKindTag)} on this gate runs without approval for every requester. The rule covers only the definition this request was made under: a later version goes back through approval, and if one has been published since, no rule is written. The same name on other gates is not affected; turn the rule off under Models & Quotas → Approval rules.`,
         )}
         target={actionKindTagText(card.actionKindTag)}
         impact={[

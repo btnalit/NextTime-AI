@@ -115,6 +115,36 @@ describe('kit/discard-guard in kit/sheet (legacy 497)', () => {
     expect(screen.queryByTestId('discard-confirm')).toBeNull();
   });
 
+  it('asks before Escape while a secret shown once is on it, though nothing was edited', async () => {
+    function Shown() {
+      const [open, setOpen] = useState(true);
+      const [copied, setCopied] = useState(false);
+      return (
+        <Sheet open={open} onOpenChange={setOpen}>
+          <SheetContent data-testid="sheet">
+            <SheetTitle>Key</SheetTitle>
+            {copied ? null : (
+              <div data-shown-once="">
+                <button type="button" onClick={() => setCopied(true)}>
+                  copied
+                </button>
+              </div>
+            )}
+          </SheetContent>
+        </Sheet>
+      );
+    }
+    render(<Shown />);
+    fireEvent.keyDown(screen.getByTestId('sheet'), { key: 'Escape' });
+    expect((await screen.findByTestId('discard-confirm')).textContent).toContain('只显示这一次');
+    fireEvent.click(screen.getByTestId('discard-confirm-keep'));
+    await waitFor(() => expect(screen.queryByTestId('discard-confirm')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'copied' }));
+    fireEvent.keyDown(screen.getByTestId('sheet'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('sheet')).toBeNull());
+  });
+
   it('hands focus back to the plain button that opened the sheet, not <body> (#794 UX P3-3)', async () => {
     function Page() {
       const [open, setOpen] = useState(false);

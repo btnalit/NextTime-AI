@@ -287,7 +287,8 @@ function subjectHref(notification: NotificationWire): string | null {
     case 'goal_run':
       return hrefs.goal(notification.subject.id);
     case 'workspace':
-      return hrefs.models();
+      // The one workspace notification is the daily-cost warning: 配额 holds the limit and the spend.
+      return hrefs.modelsTab('quotas');
     case 'trigger':
       return hrefs.trigger(notification.subject.id);
   }

@@ -120,7 +120,7 @@ describe('PolicyEditSheet — R-20 / D-15 rule scope', () => {
 
     fireEvent.click(screen.getByTestId('policy-edit-submit'));
     const confirm = await screen.findByTestId('policy-edit-confirm');
-    expect(confirm.textContent).toContain('所有门上的同名动作');
+    expect(confirm.textContent).toContain('所有系统上的同名动作');
     fireEvent.click(screen.getByTestId('confirm-button'));
     await waitFor(() =>
       expect(call).toHaveBeenCalledWith('set_policy', {
@@ -162,6 +162,25 @@ describe('PolicyEditSheet — R-20 / D-15 rule scope', () => {
     );
   });
 
+  it('「逐次审批」 pressed while a high impact forces it stays chosen once the impact is lower again', async () => {
+    renderSheet(
+      savedPolicy({
+        gatekeeperId: 'gk-lab',
+        blastRadius: 'medium',
+        autoApprove: true,
+        operationVersion: 1,
+        publishedOperationVersion: 1,
+      }),
+    );
+    const impact = screen.getByRole('combobox', { name: '影响级别' });
+    const eachTime = screen.getByTestId('policy-edit-each-time') as HTMLInputElement;
+    fireEvent.change(impact, { target: { value: 'high' } });
+    expect(eachTime.checked).toBe(true);
+    fireEvent.click(eachTime);
+    fireEvent.change(impact, { target: { value: 'medium' } });
+    expect(eachTime.checked).toBe(true);
+  });
+
   it('editing a gate rule keeps its gate (read-only) and sends it back', async () => {
     const { call } = renderSheet(
       savedPolicy({
@@ -174,7 +193,7 @@ describe('PolicyEditSheet — R-20 / D-15 rule scope', () => {
     const scope = screen.getByTestId('policy-edit-gate-scope') as HTMLSelectElement;
     expect(scope.value).toBe('gk-lab');
     expect(scope.disabled).toBe(true);
-    fireEvent.click(screen.getByTestId('policy-edit-auto-approve'));
+    fireEvent.click(screen.getByRole('radio', { name: '逐次审批' }));
     fireEvent.click(screen.getByTestId('policy-edit-submit'));
     await screen.findByTestId('policy-edit-confirm');
     fireEvent.click(screen.getByTestId('confirm-button'));
@@ -204,7 +223,7 @@ describe('PolicyEditSheet — the action kind is picked from the gate’s publis
     expect((screen.getByTestId('policy-edit-blast-radius') as HTMLSelectElement).value).toBe(
       'high',
     );
-    expect(screen.getByText(/已按 Operation「docker.prune」声明的影响预填/)).toBeTruthy();
+    expect(screen.getByText(/已按动作「docker.prune」声明的影响预填/)).toBeTruthy();
     // A high-impact Operation can never be auto-approved (I8).
     expect((screen.getByTestId('policy-edit-auto-approve') as HTMLInputElement).disabled).toBe(
       true,
@@ -397,13 +416,13 @@ describe('PolicyEditSheet — legacy 218: "always allow" names the version it al
       '已经没有发布',
     );
     const notice = screen.getByTestId('policy-edit-suspended');
-    expect(notice.textContent).toContain('门上已不再发布');
+    expect(notice.textContent).toContain('系统上已不再发布');
     expect(screen.queryByTestId('policy-edit-view-operation')).toBeNull();
     // Loosening is not on offer: the kernel accepts only a tightening here.
-    const yes = screen.getByRole('option', { name: '是' }) as HTMLOptionElement;
+    const yes = screen.getByRole('radio', { name: '允许' }) as HTMLInputElement;
     expect(yes.disabled).toBe(true);
-    // Back to the default from 「否」 loosens as well (#493 review of #592), and says why.
-    const inherit = screen.getByRole('option', { name: '（工作区默认）' }) as HTMLOptionElement;
+    // Back to the default from 「不允许」 loosens as well (#493 review of #592), and says why.
+    const inherit = screen.getByRole('radio', { name: '跟随默认' }) as HTMLInputElement;
     expect(inherit.disabled).toBe(true);
     expect(document.body.textContent).toContain('这条规则只能收紧');
 
@@ -425,14 +444,25 @@ describe('PolicyEditSheet — legacy 218: "always allow" names the version it al
     );
   });
 
-  it('back to the workspace default from 「否」 is a loosening and sends null; untouched, nothing is sent (#493 review of #592)', async () => {
+  it('letting the requester approve is a loosening', async () => {
+    renderSheet(savedPolicy({ gatekeeperId: 'gk-lab', blastRadius: 'medium' }));
+    const requester = screen.getByRole('radiogroup', { name: '请求人自批' });
+    fireEvent.click(within(requester).getByRole('radio', { name: '允许' }));
+    fireEvent.click(screen.getByTestId('policy-edit-submit'));
+    const confirm = await screen.findByTestId('policy-edit-confirm');
+    expect(confirm.textContent).toMatch(/放宽规则/);
+    expect(within(confirm).getByTestId('confirm-typed-name')).toBeTruthy();
+  });
+
+  it('back to the default from 「不允许」 is a loosening and sends null; untouched, nothing is sent (#493 review of #592)', async () => {
     const { call } = renderSheet(
       savedPolicy({ gatekeeperId: 'gk-lab', blastRadius: 'medium', requesterCanApprove: false }),
     );
-    fireEvent.change(screen.getByLabelText('申请人可自批'), { target: { value: '__inherit__' } });
+    const requester = screen.getByRole('radiogroup', { name: '请求人自批' });
+    fireEvent.click(within(requester).getByRole('radio', { name: '跟随默认' }));
     fireEvent.click(screen.getByTestId('policy-edit-submit'));
     const confirm = await screen.findByTestId('policy-edit-confirm');
-    expect(confirm.textContent).toMatch(/放松策略/);
+    expect(confirm.textContent).toMatch(/放宽规则/);
     fireEvent.change(screen.getByTestId('confirm-typed-name'), {
       target: { value: 'docker.restart' },
     });

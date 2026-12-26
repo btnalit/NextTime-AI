@@ -328,7 +328,29 @@ export const SURFACES: readonly Surface[] = [
     labelZh: '模型与配额',
     hash: '#/govern/models',
     role: 'owner',
-    ready: (page) => heading(page, '模型与配额'), // ModelsPage.tsx
+    ready: (page) => page.getByTestId('model-scope'), // models/ModelsTab.tsx
+  },
+  {
+    id: 'models-quotas',
+    labelZh: '模型与配额 · 配额',
+    hash: '#/govern/models?tab=quotas',
+    role: 'owner',
+    ready: (page) => page.getByTestId('quota-eval-used'), // governance/QuotasTab.tsx, its last read
+  },
+  {
+    // No rule in the CI workspace: `state: approval rules` has them.
+    id: 'models-policies',
+    labelZh: '模型与配额 · 审批策略',
+    hash: '#/govern/models?tab=policies',
+    role: 'owner',
+    ready: (page) => page.getByTestId('policies-empty').or(page.getByTestId('policies-table')),
+  },
+  {
+    id: 'models-agent',
+    labelZh: '模型与配额 · 智能体策略',
+    hash: '#/govern/models?tab=agent',
+    role: 'owner',
+    ready: (page) => page.getByTestId('agent-policy-form'), // AgentPolicyForm.tsx
   },
   {
     id: 'audit',

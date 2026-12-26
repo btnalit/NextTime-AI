@@ -7,6 +7,7 @@
 #   sh scripts/journey-prompt.sh images
 #   sh scripts/journey-prompt.sh logs LOG_PROJECT=<compose project> LAST_CHANGE=<from - to, or 无> [NO_LOGS=<containers>]
 #   sh scripts/journey-prompt.sh watch AT=<HH:MM> [PARKED=<containers>]
+#   sh scripts/journey-prompt.sh checkpoint
 #
 #   A value with a space needs quotes around the whole item: 'LAST_CHANGE=12-25 06:00 - 06:40 UTC'
 #
@@ -22,14 +23,14 @@ set -eu
 cd "$(dirname "$0")/.."
 
 usage() {
-  sed -n '6,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '6,16p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 1
 }
 
 [ "$#" -ge 1 ] || usage
 journey=$1
 case "$1" in
-  patrol | images | logs | watch) shift ;;
+  patrol | images | logs | watch | checkpoint) shift ;;
   *) usage ;;
 esac
 

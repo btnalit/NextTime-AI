@@ -500,7 +500,8 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
         timeout: 15_000,
       });
       await createDrawer.locator('#cp-name').fill(`ci-fixture-svc-${suffix}`);
-      await createDrawer.getByRole('button', { name: '创建' }).click();
+      await createDrawer.getByRole('button', { name: '下一步', exact: true }).click();
+      await createDrawer.getByRole('button', { name: '创建', exact: true }).click();
       await expect(createDrawer.getByTestId('create-principal-key')).toBeVisible({
         timeout: 15_000,
       });
