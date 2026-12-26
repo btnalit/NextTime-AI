@@ -186,8 +186,10 @@
         },
         "staging": { "covered": [{ "file": "scripts/lib/accept-s2-documents.sh" }, { "file": "scripts/lib/accept-s2-images.sh" }] },
         "real": {
-          "covered": [{ "file": "scripts/accept_s2.sh", "has": "real_image_step" }],
-          "gaps": [{ "what": "文档附件在真实模型下的预演（AT3）还没跑", "task": "at3-real" }]
+          "covered": [
+            { "file": "scripts/accept_s2.sh", "has": "real_image_step" },
+            { "file": "scripts/lib/accept-s2-documents.sh", "has": "real_doc_step" }
+          ]
         },
         "host": { "gaps": [{ "what": "主机上没跑过", "accepted": "由 staging 代替（计划 2026-12-23 第 4.1 节）" }] }
       }
