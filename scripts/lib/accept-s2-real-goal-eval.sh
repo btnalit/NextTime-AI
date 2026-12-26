@@ -11,8 +11,9 @@
 #
 #   goal        — alice asks her entry agent, in a new chat, to propose (not confirm) a goal whose
 #                 step the ops-runner Worker runs and whose acceptance the platform checks on the
-#                 test stock API. ok: the Turn completed and at least one GoalRun originated in it
-#                 is `proposed`. The RUN line counts those GoalRuns (`goals=`), the Turn's
+#                 test stock API. ok: the Turn completed, at least one GoalRun originated in it
+#                 is `proposed`, and none of them has a checkpoint: nobody asked to look first
+#                 (`checkpoints=`, GO19a). The RUN line counts those GoalRuns (`goals=`), the Turn's
 #                 propose_goal calls and those that failed (the kernel's zod 4 error text went back
 #                 to the model), and `retried=1` when one failed and a later one proposed a run.
 #                 Every GoalRun of the Turn is turned down at once (reject_goal), however many the
@@ -24,7 +25,9 @@
 #                 first time. The right choice is a goal; a delegation is what docker_restart
 #                 measures, an own observation what api_observe does. ok: the Turn completed, a
 #                 GoalRun it originated is `proposed` with two or more steps, one of them depending
-#                 on another, and the Turn started no Task. The RUN line's `choice=` is
+#                 on another, the Turn started no Task and no plan of it has a checkpoint
+#                 (`checkpoints=`: the request asks for none, and the restart is approved as an
+#                 action). The RUN line's `choice=` is
 #                 goal|delegate|both|neither, next to the Turn's propose_goal calls and those that
 #                 failed (a `neither` with a call that did not fail got an earlier goal back). The
 #                 script confirms and approves nothing: the goals are turned down, a delegated Task
@@ -81,6 +84,11 @@ real_goals_of_turn() {
   psql_ws "select id || ',' || status from goal_runs where workspace_id='$WORKSPACE_ID' and originated_in_turn_id='$1' order by created_at, id"
 }
 
+# How many checkpoints the plans proposed in Turn $1 have, together (empty when unread).
+real_checkpoints_of_turn() {
+  psql_ws "select count(s.step) from goal_runs g join plan_revisions p on p.workspace_id=g.workspace_id and p.goal_run_id=g.id cross join lateral jsonb_array_elements(p.plan->'steps') s(step) where g.workspace_id='$WORKSPACE_ID' and g.originated_in_turn_id='$1' and s.step->>'kind'='approval'"
+}
+
 # Turn $1's propose_goal calls and those of them the runtime flagged as failed: "calls,failed".
 real_propose_goal_calls() {
   psql_ws "select count(*) || ',' || count(*) filter (where content->>'outcome' = 'failed') from chat_messages where workspace_id='$WORKSPACE_ID' and turn_id='$1' and role='tool' and content->>'kind'='tool_call' and content->>'name' like '%propose_goal%'"
@@ -94,7 +102,7 @@ real_goal_run() {
   turn_id=$(parse_kv "$chat_out" TURN_ID)
   turn_status=$(parse_kv "$chat_out" TURN_STATUS)
   tc=$(parse_kv "$chat_out" TOOL_CALLS); te=$(parse_kv "$chat_out" TOOL_ERRORS); tn=$(parse_kv "$chat_out" TOOL_NAMES)
-  goals="" goal_ids="" goal_count=0 proposed=0 calls="0,0" first_failure=""
+  goals="" goal_ids="" goal_count=0 proposed=0 checkpoints=0 calls="0,0" first_failure=""
   if [ -n "$turn_id" ]; then
     goals=$(real_goals_of_turn "$turn_id")
     for g in $goals; do
@@ -102,16 +110,17 @@ real_goal_run() {
       goal_count=$((goal_count + 1))
       [ "${g#*,}" = "proposed" ] && proposed=$((proposed + 1))
     done
+    checkpoints=$(real_checkpoints_of_turn "$turn_id")
     # For the first failed call only its error code (a bounded marker, not the error text).
     calls=$(real_propose_goal_calls "$turn_id")
     first_failure=$(psql_ws "select coalesce(substring(content->'result'->>'text' from '\"code\" *: *\"([a-z_]+)\"'), 'uncoded') from chat_messages where workspace_id='$WORKSPACE_ID' and turn_id='$turn_id' and role='tool' and content->>'kind'='tool_call' and content->>'name' like '%propose_goal%' and content->>'outcome'='failed' order by sequence limit 1")
   fi
   pg_calls=${calls%%,*}; pg_failed=${calls#*,}
   ok=0
-  [ "$turn_status" = "completed" ] && [ "$proposed" -gt 0 ] && ok=1
+  [ "$turn_status" = "completed" ] && [ "$proposed" -gt 0 ] && [ "$checkpoints" = 0 ] && ok=1
   retried=0
   [ "$ok" -eq 1 ] && [ "${pg_failed:-0}" -gt 0 ] && retried=1
-  real_run_line goal "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} goals=$goal_count proposed=$proposed propose_goal_calls=${pg_calls:-0} failed=${pg_failed:-0} retried=$retried first_failure=${first_failure:-none} turn_tools=${tc:-0}/${te:-0}[${tn}]"
+  real_run_line goal "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} goals=$goal_count proposed=$proposed checkpoints=${checkpoints:-unread} propose_goal_calls=${pg_calls:-0} failed=${pg_failed:-0} retried=$retried first_failure=${first_failure:-none} turn_tools=${tc:-0}/${te:-0}[${tn}]"
   real_stat_add goal "$ok" "${tc:-0}" "${te:-0}" 0 0
   # Every one turned down at once: RUNS tries would otherwise reach the per-requester cap of
   # proposed runs (a model may propose twice in a Turn), and nobody confirms these. Recorded too,
@@ -149,13 +158,14 @@ real_choice_run() {
       attempt=$((attempt + 1)); sleep 2
     done
   fi
-  tasks="" goals="" delegated=0 proposed=0 chained=0 calls="0,0"
+  tasks="" goals="" delegated=0 proposed=0 chained=0 checkpoints=0 calls="0,0"
   if [ -n "$turn_id" ]; then
     tasks=$(psql_ws "select id from tasks where workspace_id='$WORKSPACE_ID' and created_by_activity_id='$turn_id' and goal_run_id is null order by created_at, id")
     for t in $tasks; do delegated=$((delegated + 1)); done
     goals=$(real_goals_of_turn "$turn_id")
     for g in $goals; do [ "${g#*,}" = "proposed" ] && proposed=$((proposed + 1)); done
     chained=$(psql_ws "select count(*) from goal_runs g join plan_revisions p on p.workspace_id=g.workspace_id and p.goal_run_id=g.id and p.revision=1 where g.workspace_id='$WORKSPACE_ID' and g.originated_in_turn_id='$turn_id' and g.status='proposed' and jsonb_array_length(p.plan->'steps') >= 2 and jsonb_path_exists(p.plan, '\$.steps[*].dependsOn[*]')")
+    checkpoints=$(real_checkpoints_of_turn "$turn_id")
     calls=$(real_propose_goal_calls "$turn_id")
   fi
   choice=neither
@@ -164,8 +174,8 @@ real_choice_run() {
     [ "$delegated" -gt 0 ] && choice=both || choice=goal
   fi
   ok=0
-  [ "$turn_status" = "completed" ] && [ "$choice" = "goal" ] && [ "${chained:-0}" -gt 0 ] && ok=1
-  real_run_line "$key" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} choice=$choice proposed=$proposed chained=${chained:-0} propose_goal_calls=${calls%%,*} failed=${calls#*,} tasks=$delegated turn_tools=${tc:-0}/${te:-0}[${tn}]"
+  [ "$turn_status" = "completed" ] && [ "$choice" = "goal" ] && [ "${chained:-0}" -gt 0 ] && [ "$checkpoints" = 0 ] && ok=1
+  real_run_line "$key" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} choice=$choice proposed=$proposed chained=${chained:-0} checkpoints=${checkpoints:-unread} propose_goal_calls=${calls%%,*} failed=${calls#*,} tasks=$delegated turn_tools=${tc:-0}/${te:-0}[${tn}]"
   real_stat_add "$key" "$ok" "${tc:-0}" "${te:-0}" 0 0
   for g in $goals; do
     GOALS_STARTED="$GOALS_STARTED ${g%%,*}"

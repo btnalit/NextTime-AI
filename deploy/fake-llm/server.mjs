@@ -896,6 +896,79 @@ function entryGoalDagChatScenario(messages) {
   ];
 }
 
+/** GO19a-2 (scripts/lib/accept-s2-journeys.sh `journey_checkpoint_fake`): "发起先看后写目标
+ *  GOAL_NONCE=<n>" — the entry agent proposes a goal that stops for its requester between two
+ *  report-only steps on the ops-runner Worker: `list`, then the checkpoint `look`, then `write`.
+ *  The requester's word is the only acceptance check. It is the plan a real model has to come to by
+ *  itself from deploy/accept-s2/journeys/checkpoint.txt; here it is scripted, so that what judges it
+ *  is known to work. Ids and markers as in `entryGoalDagChatScenario`.
+ *
+ *  Turn 1 `find_workers({need:'restart'})`, turn 2 `propose_goal`, turn 3 a final text with
+ *  `GOAL_ID=` and `GOAL_STATUS=` from turn 2's result. */
+function entryGoalCheckpointChatScenario(messages) {
+  const asked = latestMessageWith(messages, '发起先看后写目标');
+  const nonce = extractMarker(asked, 'GOAL_NONCE') ?? 'none';
+  const foundWorkers = findToolResult(messages, 'find_workers');
+  const workerMatch = Array.isArray(foundWorkers?.items)
+    ? foundWorkers.items.find((w) => w && w.kind === 'worker')
+    : undefined;
+  const proposed = findToolResult(messages, 'propose_goal');
+  // Called only once `workerMatch` resolved (the propose_goal turn below).
+  const step = (key, dependsOn) => ({
+    key,
+    worker: { definitionId: workerMatch.definitionId, version: workerMatch.version },
+    input: `ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=${nonce} STEP=${key}`,
+    ...(dependsOn ? { dependsOn } : {}),
+  });
+
+  return [
+    { tool: { name: 'find_workers', args: { need: 'restart' } } },
+    workerMatch
+      ? {
+          tool: {
+            name: 'propose_goal',
+            args: {
+              statement: `accept_s2 checkpoint goal ${nonce}: one ops-runner step reports, its requester looks, and only then a second one writes.`,
+              plan: {
+                steps: [
+                  step('list'),
+                  {
+                    key: 'look',
+                    kind: 'approval',
+                    prompt: `accept_s2 ${nonce}: is the list right?`,
+                    approver: { kind: 'requester' },
+                    timeoutSeconds: 900,
+                    dependsOn: ['list'],
+                  },
+                  step('write', ['look']),
+                ],
+                acceptance: [
+                  {
+                    kind: 'requester_confirm',
+                    key: 'seen',
+                    prompt: 'the text is what I asked for',
+                  },
+                ],
+              },
+              budget: {
+                maxTokens: 200000,
+                maxSteps: 6,
+                maxRevisions: 1,
+                maxWallClockSeconds: 1800,
+              },
+              idempotencyKey: `accept-s2-goal-checkpoint-${nonce}`,
+            },
+          },
+        }
+      : {
+          text: 'echo: 发起先看后写目标 (find_workers did not resolve — see docs/runbooks/host-accept-s2.md)',
+        },
+    {
+      text: `Proposed goal GOAL_ID=${proposed?.goalRunId} GOAL_STATUS=${proposed?.status} — please confirm it in the console under Goals; nothing runs until you do.`,
+    },
+  ];
+}
+
 /** S11 GO7a (scripts/lib/accept-s2-goals.sh, plan §7.2 S5 and S11): a goal step whose Worker makes
  *  one governed write — `ledger.add` on the http gate (tool `accept_s2_api_ledger_add`: the
  *  connection's target `accept_s2_api` and the Operation's name), under the key the step's input
@@ -1913,6 +1986,7 @@ const SCENARIOS = [
   { marker: '哪个服务依赖哪个', build: entryDependencyChatScenario, chat: true },
   { marker: '发起验收目标', build: entryGoalChatScenario, chat: true },
   { marker: '发起三步验收目标', build: entryGoalDagChatScenario, chat: true },
+  { marker: '发起先看后写目标', build: entryGoalCheckpointChatScenario, chat: true },
   // S11 GO17b. Not a superstring of '发起验收目标': `pickScenario` takes the latest marker.
   { marker: '引用先例发起目标', build: entryGoalPrecedentChatScenario, chat: true },
   { marker: ADMIN_PROPOSE_MARKER, build: adminAgentProposeChatScenario, chat: true },
