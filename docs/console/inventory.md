@@ -67,7 +67,7 @@
 | 运行层 | `#/platform/runtime` | 活动镜像与回滚、镜像清单、常驻容器与待重建、运行时版本漂移 | `runtime_inventory`、`list_runtime_images`、`set_active_runtime_image`、`rollback_runtime_image`、`roll_entry_containers`、`pi_drift` |
 | 运行状态 | `#/platform/status` | 服务健康状态条与逐个服务、备份新鲜度、版本信息、附件处理、30 天用量、最近 50 条平台审计；30 秒自动刷新 | `platform_status` |
 | 平台审计 | `#/platform/audit` | 平台范围的审计流：按谁、动作、目标用户、目标工作区、经由筛选，读操作默认不显示；行展开看详情，导出当前结果 | `platform_audit_query`、`list_users`、`list_workspaces` |
-| 验收残留 | `#/platform/residue` | 跨类别汇总测试留下的工作区、草稿定义、已退出容器；只读；工作区与容器链到各自的页面，草稿只有提议者本人能丢弃 | `list_workspaces`、`platform_draft_residue`、`runtime_inventory` |
+| 验收残留 | `#/platform/residue` | 跨类别汇总测试留下的工作区、草稿定义、已退出容器；只读，工作区与容器链到各自的页面（草稿只有提议者本人能丢弃） | `list_workspaces`、`platform_draft_residue`、`runtime_inventory` |
 
 ### 1.5 页内标签（现有的第二层）
 
