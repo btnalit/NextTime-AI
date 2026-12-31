@@ -324,6 +324,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test-kernel != 'false' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       # Every part's result is worth having, as with --no-bail below.
       fail-fast: false
@@ -388,6 +389,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test-web != 'false' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       # On a pull request, only the files .github/ci-inputs.json lists for this job.
       - name: Checkout
@@ -417,6 +419,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test-packages != 'false' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     # For the restart target tests below (the same image as test-kernel's).
     services:
       postgres:
