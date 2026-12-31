@@ -127,10 +127,11 @@ function prepared(
   };
 }
 
-/** A verification records whether a gate is confirmed healthy, in the three values it has had since
- *  S11 P1-E. The record is stored and the previous release refuses to read any other value, so a
- *  gate that refuses some of its own Operations (legacy 1185) is recorded as it was before it said
- *  so: not confirmed. The gate's own page says which Operations. */
+/** What a verification records of a gate, in the three values it has had since S11 P1-E: the record
+ *  is stored, and the previous release refuses to read any other value. A gate that refuses some of
+ *  its own Operations (legacy 1185) is recorded `unreachable`, which here means "not confirmed
+ *  usable": before the gate said so it was recorded `ok`, so a change that runs through one now
+ *  fails its verification. The gate's own page says which Operations, and what to change. */
 function verifiedHealth(health: GatekeeperHealth): RequirementGateCheck['health'] {
   return health === 'misconfigured' ? 'unreachable' : health;
 }

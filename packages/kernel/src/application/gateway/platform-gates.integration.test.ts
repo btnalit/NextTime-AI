@@ -4745,6 +4745,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await shown()).toEqual({ health: 'ok' });
         await announce(refusing);
         expect(await shown()).toEqual(misconfigured);
+        // Its policy was changed and now refuses another one: the names are the latest it said.
+        await announce({ ...partialBody, unusableOperations: [EXECUTE_OP.name] });
+        expect(await shown()).toEqual({ ...misconfigured, unusableOperations: [EXECUTE_OP.name] });
+        await announce(refusing);
+        expect(await shown()).toEqual(misconfigured);
         const instance = await callAsAdmin<GateInstanceWire>('get_gate_instance', {
           gateId: PARTIAL_GATE,
         });
@@ -4789,6 +4794,16 @@ describe.runIf(DATABASE_URL !== undefined)(
           health: 'misconfigured',
           unusableOperations: [EXECUTE_OP.name],
         });
+
+        // As in a heartbeat, a name it does not list does not count.
+        answerHealth({
+          status: 'degraded',
+          unusableOperations: ['not.listed', EXECUTE_OP.name],
+        });
+        expect(await test()).toMatchObject({ unusableOperations: [EXECUTE_OP.name] });
+        answerHealth({ status: 'degraded', unusableOperations: ['not.listed'] });
+        expect(await test()).toMatchObject({ health: 'ok', describedOperationCount: 2 });
+        expect(await shown()).toEqual({ health: 'ok' });
 
         answerHealth({ status: 'degraded', detail: 'slow' });
         expect(await test()).toMatchObject({

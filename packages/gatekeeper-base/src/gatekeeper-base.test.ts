@@ -530,6 +530,18 @@ describe('GatekeeperBase', () => {
       unusableOperations: ['host.uptime'],
       checksOperationDigest: true,
     });
+    // A target that is down stays down.
+    const down = new GatekeeperBase({
+      manifest: [],
+      transport: {
+        ...fakeTransport(),
+        health: async () => ({ status: 'down' }),
+        unusableOperations: () => ['host.uptime'],
+      },
+      credentialResolver: { resolve: async () => ({}) },
+      idempotencyStore: new InMemoryIdempotencyStore(),
+    });
+    await expect(down.health()).resolves.toMatchObject({ status: 'down' });
   });
 });
 

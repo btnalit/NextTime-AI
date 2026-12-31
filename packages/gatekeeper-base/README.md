@@ -324,8 +324,10 @@ A gate that lists Operations its policy can never let run says so: a warning in 
 It reports only what is certain from the policy alone: a command with placeholders counts only when
 no rule could allow it, whatever the values are.
 
-The file is checked when the gate starts. A rule with an unknown `mode` or `blastRadius`, or a
-`pattern` that is not a regular expression, stops the start with the rule's number and field.
+The file is checked when the gate starts. A rule with an unknown `mode` or `blastRadius`, a `pattern`
+that is empty or not a regular expression, or an `autoApprovable` that is not a boolean stops the
+start with the rule's number and field; a file that cannot be read or is not JSON stops it with the
+variable's name. What the file holds is never logged.
 
 A value that starts with `[` is read as the JSON itself. Write each `pattern` for the whole command
 (`^uptime$`). The deployment the console shows, with a policy that fits its sample manifest, is

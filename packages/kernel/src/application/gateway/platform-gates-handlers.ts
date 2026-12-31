@@ -390,7 +390,17 @@ export const testGateInstanceHandler: CapabilityHandler = async (client, _worksp
       }
       try {
         const described = await describeGateOperations(platformGateTarget(instance.endpoint));
-        return { probe, describedOperationCount: operationsOf(described.operations).length };
+        const listed = operationsOf(described.operations);
+        // As a heartbeat's: a name it does not list does not count.
+        const unusableOperations = probe.unusableOperations.filter((name) =>
+          listed.some((operation) => operation.name === name),
+        );
+        const health =
+          probe.health === 'misconfigured' && unusableOperations.length === 0 ? 'ok' : probe.health;
+        return {
+          probe: { ...probe, health, unusableOperations },
+          describedOperationCount: listed.length,
+        };
       } catch {
         return { probe, describedOperationCount: null };
       }

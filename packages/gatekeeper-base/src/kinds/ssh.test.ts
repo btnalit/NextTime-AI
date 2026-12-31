@@ -1186,6 +1186,25 @@ describe('legacy 1185: Operations the policy refuses whatever their params are',
     ).toEqual([]);
   });
 
+  it('names a command that depends on its params exactly while no rule within its declared blast radius could let it run', () => {
+    const rule = (mode: 'observe' | 'execute', blastRadius: 'low' | 'medium' | 'high') => ({
+      ...observeLow('^x a$'),
+      mode,
+      blastRadius,
+    });
+    const named = (over: Partial<Operation>, ...table: SshPolicyRule[]) =>
+      transport(table).unusableOperations([op('p', { template: 'x {a}', ...over })]).length > 0;
+    // A read needs a read rule, and one within what it declares.
+    expect(named({}, rule('execute', 'low'))).toBe(true);
+    expect(named({}, rule('observe', 'medium'))).toBe(true);
+    expect(named({ blast_radius: 'medium' }, rule('observe', 'medium'))).toBe(false);
+    // A low change needs any rule within low; a medium one needs none.
+    const change = { mode: 'execute' as const };
+    expect(named({ ...change, blast_radius: 'low' }, rule('execute', 'medium'))).toBe(true);
+    expect(named({ ...change, blast_radius: 'low' }, rule('execute', 'low'))).toBe(false);
+    expect(named({ ...change, blast_radius: 'medium' })).toBe(false);
+  });
+
   it('holds a change only to its declared blast radius: unmatched is medium', () => {
     const change = { mode: 'execute' as const, template: 'systemctl restart app' };
     const ops = [

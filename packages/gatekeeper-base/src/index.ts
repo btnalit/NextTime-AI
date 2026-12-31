@@ -296,9 +296,17 @@ export function parseSshPort(raw: string | undefined): number | undefined {
 export async function loadSshPolicyTable(raw: string | undefined): Promise<SshPolicyRule[]> {
   if (!raw) return [];
   const trimmed = raw.trim();
-  const table: unknown = JSON.parse(
-    trimmed.startsWith('[') ? trimmed : await readFile(raw, 'utf8'),
-  );
+  let table: unknown;
+  try {
+    table = JSON.parse(trimmed.startsWith('[') ? trimmed : await readFile(raw, 'utf8'));
+  } catch (err) {
+    // Which variable, and only that: Node's own message may repeat what the file holds.
+    const problem =
+      err instanceof SyntaxError
+        ? 'not valid JSON'
+        : `the file could not be read (${(err as NodeJS.ErrnoException).code ?? 'unknown'})`;
+    throw new Error(`GATE_SSH_POLICY_FILE: ${problem}`);
+  }
   const parsed = SshPolicyTableSchema.safeParse(table);
   if (parsed.success) return parsed.data;
   const problems = parsed.error.issues.map((issue) => {
