@@ -9,6 +9,7 @@ import {
 } from '../lib/auth.js';
 import { settleForCapture } from '../lib/determinism.js';
 import { test } from '../lib/test.js';
+import { standInAudit } from './stand-ins.js';
 
 /**
  * e2e/00-gates/surfaces.ts: the enumerated set of console routes S8 W1-B's three CI gates
@@ -54,6 +55,9 @@ export interface Surface {
   /** Parts of this surface that differ from run to run on the CI stack's own data and are
    *  masked in its screenshot, on top of the base `MASK_SELECTORS`. */
   readonly masks?: readonly string[];
+  /** Reads answered for its screenshot only (`stand-ins.ts`), where the stack's own data puts
+   *  other rows on the first screen every run; `content.spec.ts` checks the real ones. */
+  readonly standIns?: (page: Page) => Promise<void>;
 }
 
 function heading(page: Page, name: string): Locator {
@@ -357,7 +361,10 @@ export const SURFACES: readonly Surface[] = [
     labelZh: '审计',
     hash: '#/govern/audit',
     role: 'owner',
-    ready: (page) => heading(page, '审计'), // AuditPage.tsx
+    // AuditPage.tsx: its records, or on a stack nobody has changed anything on, that there are none
+    // (the content gate reads the real log; the screenshot gate always has rows, `standIns`).
+    ready: (page) => page.getByTestId('audit-row').or(page.getByTestId('audit-empty')).first(),
+    standIns: standInAudit,
   },
 
   // --- the platform shell (admin only, lib/nav.ts) --------------------------------------------

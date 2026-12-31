@@ -23,6 +23,7 @@ import {
   connectionRequests,
   goalRows,
   standIn,
+  standInAudit,
   standInFor,
   taskRows,
 } from './stand-ins.js';
@@ -72,6 +73,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     test(surface.id, async ({ page }) => {
       test.slow();
       await freezeClock(page);
+      await surface.standIns?.(page);
       await goToSurface(page, surface);
       await captureWidths(page, surface.id, surface.masks);
     });
@@ -213,6 +215,21 @@ test.describe('S8 W1-B screenshot gate', () => {
     await page.goto('/#/work/approvals?tab=requests');
     await expect(page.getByTestId('approvals-request-row')).toHaveCount(2, { timeout: 20_000 });
     await captureWidths(page, 'state-connection-requests');
+  });
+
+  // Console batch 9d: 审计 with a record open: how the request was decided and carried out, its raw
+  // payload, and where to go from it.
+  test('state: an audit record open', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    await standInAudit(page);
+    await loginAsOwner(page);
+    await page.goto('/#/govern/audit');
+    const record = page.getByTestId('audit-row').first();
+    await expect(record).toContainText('重启 web-staging', { timeout: 20_000 });
+    await record.getByRole('button', { name: '「动作请求已批准」的详情' }).click();
+    await expect(page.getByTestId('audit-row-detail')).toContainText('docker.container_restart');
+    await captureWidths(page, 'state-audit-record');
   });
 
   // Console batch 9c: 系统与授权 with a system open on 「授权」 — who is granted, whether it works for

@@ -450,6 +450,60 @@ function ReaddedNote({ entry }: { readonly entry: DetachedMembership }) {
   );
 }
 
+/** What `AuditPayloadNotes` has to say about a payload, or `null` for nothing: a table draws the
+ *  line under a row only when there is one (batch 9d). */
+export function auditPayloadNotes(payload: unknown, action: string | undefined) {
+  const record = asRecord(payload);
+  if (record === undefined) return null;
+  const review = asRecord(record.credentialReview);
+  const reviewed = review !== undefined ? countAt(review, 'suspectedSecretValues') : undefined;
+  const redacted = countAt(record, 'redactedValues');
+  const revokedHandles = countAt(record, 'revokedHandleCount');
+  const withheld = namesAt(record, 'withheldParams');
+  const sealed = sealNote(record);
+  const breaker = breakerNote(record);
+  const merge = mergeNote(record);
+  const readded = action !== undefined && READDED_ACTIONS.has(action) ? detachedAt(record) : [];
+  const createFailed = createFailedNote(record, action);
+  const notContinued = notContinuedNote(record, action);
+  const retryWithheld = retryWithheldNote(record, action);
+  // Looked for in what the page shows below.
+  const { params, ...rest } = auditPayloadShown(record) as Record<string, unknown>;
+  const masked = showsRedaction(rest) || (redacted === undefined && showsRedaction(params));
+  if (
+    reviewed === undefined &&
+    redacted === undefined &&
+    revokedHandles === undefined &&
+    withheld === undefined &&
+    sealed === undefined &&
+    breaker === undefined &&
+    merge === undefined &&
+    readded.length === 0 &&
+    createFailed === undefined &&
+    notContinued === undefined &&
+    retryWithheld === undefined &&
+    !masked
+  ) {
+    return null;
+  }
+  return {
+    record,
+    review,
+    reviewed,
+    redacted,
+    revokedHandles,
+    withheld,
+    sealed,
+    breaker,
+    merge,
+    readded,
+    createFailed,
+    notContinued,
+    retryWithheld,
+    masked,
+  };
+}
+
 /**
  * What an audit row's payload says about credentials, in words above the raw payload (legacy 159,
  * 178): the kernel's `credentialReview` (a person confirmed N suspected credentials — or, for a
@@ -485,39 +539,24 @@ export function AuditPayloadNotes({
   readonly workspaceNames?: ReadonlyMap<string, string>;
 }) {
   const t = useT();
-  const record = asRecord(payload);
-  if (record === undefined) return null;
-  const review = asRecord(record.credentialReview);
-  const reviewed = review !== undefined ? countAt(review, 'suspectedSecretValues') : undefined;
-  const redacted = countAt(record, 'redactedValues');
-  const revokedHandles = countAt(record, 'revokedHandleCount');
-  const withheld = namesAt(record, 'withheldParams');
-  const sealed = sealNote(record);
-  const breaker = breakerNote(record);
-  const merge = mergeNote(record);
-  const readded = action !== undefined && READDED_ACTIONS.has(action) ? detachedAt(record) : [];
-  const createFailed = createFailedNote(record, action);
-  const notContinued = notContinuedNote(record, action);
-  const retryWithheld = retryWithheldNote(record, action);
-  // Looked for in what the page shows below.
-  const { params, ...rest } = auditPayloadShown(record) as Record<string, unknown>;
-  const masked = showsRedaction(rest) || (redacted === undefined && showsRedaction(params));
-  if (
-    reviewed === undefined &&
-    redacted === undefined &&
-    revokedHandles === undefined &&
-    withheld === undefined &&
-    sealed === undefined &&
-    breaker === undefined &&
-    merge === undefined &&
-    readded.length === 0 &&
-    createFailed === undefined &&
-    notContinued === undefined &&
-    retryWithheld === undefined &&
-    !masked
-  ) {
-    return null;
-  }
+  const notes = auditPayloadNotes(payload, action);
+  if (notes === null) return null;
+  const {
+    record,
+    review,
+    reviewed,
+    redacted,
+    revokedHandles,
+    withheld,
+    sealed,
+    breaker,
+    merge,
+    readded,
+    createFailed,
+    notContinued,
+    retryWithheld,
+    masked,
+  } = notes;
   return (
     <ul
       className="m-0 flex list-none flex-col gap-0.5 p-0 text-13 text-text-2"

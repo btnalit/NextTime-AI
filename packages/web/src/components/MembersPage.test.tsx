@@ -671,6 +671,8 @@ describe('MembersPage', () => {
 
     const confirm = await screen.findByTestId('principal-owner-confirm');
     expect(confirm.getAttribute('data-tier')).toBe('irreversible');
+    // And nothing lighter beside it that would do the same with one press.
+    expect(screen.queryByTestId('principal-role-confirm')).toBeNull();
     expect(confirm.textContent).toContain('管理成员');
     expect(within(confirm).getByTestId('confirm-target').textContent).toBe('CI runner');
 
@@ -806,6 +808,7 @@ describe('MembersPage', () => {
     fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'operator' } });
     const confirm = await screen.findByTestId('principal-role-confirm');
     expect(confirm.textContent).toContain('把你自己改为操作员');
+    expect(confirm.textContent).toContain('把角色改回来也不恢复');
     expect(confirm.textContent).toContain('管理成员与凭证');
     expect(confirm.textContent).not.toContain('批准或驳回动作请求');
     expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(false);

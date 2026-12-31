@@ -181,6 +181,8 @@ secret 缺任何一个时，真实模型部分在 job 摘要里标 **SKIPPED** �
 当时 kernel 和 worker-supervisor 的日志在 `rollback-failed-services.log`，恢复数据库之前存下。
 `STEP rollback-code NOTE unread goals …` 是另一种：`--from` 的验收过了，但它的内核读不全留下的目标。`HTTP 500` 是计划它整个读不了，`answered without <字段>` 是读得了但丢了那个字段；
 两种多半说明 `--from` 早于这一版的回滚底线，500 的原因在 `rollback-unread-kernel.log`（恢复数据库会换掉容器，所以当场存下内核日志）。`ok` 那一行列出的字段里没有这一版新写的那个，说明目标版本的验收没有留下它，`ok` 就没有证明到它。
+`ok` 行尾有时多一句「observation compaction refuses to run on this schema」：目标版本给 `observations` 加了外键，`--from` 的观察压缩不认得就拒绝运行，什么都没删，
+那一句后面列的就是那些外键。`--from` 的 `RESULT` 因此是 `degraded=observations-compaction`，演练认得这一种，照样让它的内核读目标；别的 `degraded` 仍记 `NOTE`，不读。
 `degraded` 是 `apply-release.sh` 的结果原样转出：版本已应用并在运行，但某个不致命的步骤没做完（如
 BACKUP_NOW 失败导致 raw-secret-scrub 跳过、scrub 中途失败），该步骤的 `STEP` 行写了要重跑的命令；预演里出现
 它同样算失败。`STEP apply | …` 是 `apply-release.sh` 自己日志里的行。完整日志在 artifact `staging-logs`（保留 7 天）：

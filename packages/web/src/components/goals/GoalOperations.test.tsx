@@ -955,6 +955,8 @@ describe('goal operations on the goal page (S11 GO6)', () => {
         ],
         steps: [],
         absenceBaselines: [],
+        baselinesRequired: true,
+        checkBaselines: [],
         overriddenChecks: [],
       },
     });
