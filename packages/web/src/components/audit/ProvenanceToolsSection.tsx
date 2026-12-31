@@ -18,7 +18,7 @@ import { decisionNotFoundText, noVisibleDecisionsText } from '../../lib/decision
 import { actionKindTagText, formatDateTime, formatRelative } from '../../lib/format.js';
 import { auditHrefForNode } from '../../lib/graph-route.js';
 import { isoToLocalInput, localInputToIso } from '../../lib/graph-view.js';
-import { useLang, useT } from '../../lib/i18n.js';
+import { useT } from '../../lib/i18n.js';
 import { decisionStatusLabel } from '../../lib/labels.js';
 import { capabilityHolders } from '../../lib/role-holders.js';
 import { hrefs } from '../../lib/router.js';
@@ -66,7 +66,7 @@ const LIST_IDLE: DecisionListState = { busy: false, error: null, items: null, la
  * "旅程④推理链" — `query_decisions`/`causal_chain`/`decision_impact`/`find_precedents` had a real
  * handler each (S3.2) but no console surface at all; the entry agent's own `find_*` equivalents
  * are Handle-channel and invisible here). Two tools, reusing `explain`'s own "click a chain link
- * to re-run it here" pattern (`auditHrefForNode` — the same href `ExplainSection`'s own chain
+ * to re-run it here" pattern (`auditHrefForNode` — the same href `ExplainResultView`'s own chain
  * links use) rather than inventing a second navigation model:
  *
  *   - **因果链与影响 Causal chain & impact**: one id, tagged Fact or Decision — `causal_chain`
@@ -79,19 +79,11 @@ const LIST_IDLE: DecisionListState = { busy: false, error: null, items: null, la
  *     `query_decisions` (plain chronological query) into one shared Decision list.
  */
 export function ProvenanceToolsSection({ http }: ProvenanceToolsSectionProps) {
-  const t = useT();
   return (
-    <section
-      className="section"
-      aria-labelledby="provenance-tools-title"
-      data-testid="provenance-tools-section"
-    >
-      <div className="section-header">
-        <h2 id="provenance-tools-title">{t('推理链工具', 'Reasoning-chain tools')}</h2>
-      </div>
+    <div className="stack" data-testid="provenance-tools-section">
       <CausalChainTool http={http} />
       <PrecedentsTool http={http} />
-    </section>
+    </div>
   );
 }
 
@@ -135,7 +127,7 @@ function CausalChainTool({ http }: { readonly http: CapabilityCaller }) {
       >
         <Select
           id="causal-chain-kind"
-          label={t('节点类型', 'Node kind')}
+          label={t('起点是哪种记录', 'Kind of the first record')}
           value={kind}
           onChange={(event) => setKind(event.target.value as 'fact' | 'decision')}
         >
@@ -145,7 +137,7 @@ function CausalChainTool({ http }: { readonly http: CapabilityCaller }) {
         <AuditIdPicker
           http={http}
           id="causal-chain-node-id"
-          label={t('起点 ID', 'Start node id')}
+          label={t('从哪一条开始', 'Start at')}
           value={nodeId}
           onChange={setNodeId}
           source={source}
@@ -156,7 +148,6 @@ function CausalChainTool({ http }: { readonly http: CapabilityCaller }) {
           disabled={state.busy}
           testId="causal-chain-node-id"
         />
-        {/* Secondary: 审计's one primary is 解释 above (visual spec V7). */}
         {/* ux-lint-allow-disabled: one field — nothing typed or picked yet. */}
         <Button type="submit" variant="secondary" disabled={!nodeId.trim() || state.busy}>
           {t('追溯', 'Trace')}
@@ -258,25 +249,32 @@ function CausalChainTool({ http }: { readonly http: CapabilityCaller }) {
   );
 }
 
+/** A typed day, or day and time, as an ISO instant; `undefined` for nothing and for anything else. */
+function sinceToIso(text: string): string | undefined {
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?$/.exec(text.trim());
+  return match ? localInputToIso(`${match[1]}T${match[2] ?? '00:00'}`) : undefined;
+}
+
 function PrecedentsTool({ http }: { readonly http: CapabilityCaller }) {
   const t = useT();
-  const { lang } = useLang();
   const [objectId, setObjectId] = useState('');
   const [actionKindTag, setActionKindTag] = useState('');
-  // A `datetime-local` value (reader's zone); `query_decisions` gets it as an ISO instant.
+  // `2026-12-01` or `2026-12-01 09:00` in the reader's zone; `query_decisions` gets an ISO instant.
+  // A text box: a native date control shows `mm/dd/yyyy` in the browser's language, not the page's.
   const [since, setSince] = useState('');
   const [state, setState] = useState<DecisionListState>(LIST_IDLE);
   const errorRef = useFocusWhenLost<HTMLDivElement>(state.error);
   const resultRef = useFocusWhenLost<HTMLUListElement>(state.items);
   const objects = useMemo(() => objectSource(t), [t]);
   const operations = useMemo(() => operationNameSource(), []);
-  const sinceIso = localInputToIso(since);
+  const sinceIso = sinceToIso(since);
+  const sinceInvalid = since.trim() !== '' && sinceIso === undefined;
   // `find_precedents` answers nothing without an Object or an action kind (kernel
   // `findPrecedents`), so the button waits for one of them.
   const canFindPrecedents = objectId.trim() !== '' || actionKindTag.trim() !== '';
 
   function applyPreset(ms: number): void {
-    setSince(isoToLocalInput(new Date(Date.now() - ms).toISOString()));
+    setSince(isoToLocalInput(new Date(Date.now() - ms).toISOString()).replace('T', ' '));
   }
 
   async function run(mode: 'precedents' | 'query'): Promise<void> {
@@ -325,7 +323,7 @@ function PrecedentsTool({ http }: { readonly http: CapabilityCaller }) {
         <AuditIdPicker
           http={http}
           id="precedents-object-id"
-          label={t('对象 ID', 'Object id')}
+          label={t('对象', 'Object')}
           value={objectId}
           onChange={setObjectId}
           source={objects}
@@ -347,17 +345,26 @@ function PrecedentsTool({ http }: { readonly http: CapabilityCaller }) {
         <Field
           id="precedents-since"
           label={t('起始时间', 'Since')}
-          hint={t('仅用于“查询决定”。', 'Used by "Query decisions" only.')}
+          hint={t('只用于「查询决定」。', 'Used by “Query decisions” only.')}
+          error={
+            sinceInvalid
+              ? t(
+                  '写成 2026-12-01 或 2026-12-01 09:00 的样子',
+                  'Write it like 2026-12-01 or 2026-12-01 09:00',
+                )
+              : undefined
+          }
         >
           <input
             id="precedents-since"
-            type="datetime-local"
-            lang={lang}
+            type="text"
             className="input"
+            placeholder="2026-12-01 09:00"
             value={since}
             onChange={(event) => setSince(event.target.value)}
             disabled={state.busy}
-            aria-describedby={describedBy('precedents-since', true, false)}
+            aria-describedby={describedBy('precedents-since', true, sinceInvalid)}
+            aria-invalid={sinceInvalid || undefined}
             data-testid="precedents-since"
           />
           <div className="row-wrap">
@@ -393,7 +400,9 @@ function PrecedentsTool({ http }: { readonly http: CapabilityCaller }) {
           type="button"
           variant="secondary"
           disabled={state.busy}
-          onClick={() => void run('query')}
+          onClick={() => {
+            if (!sinceInvalid) void run('query');
+          }}
         >
           {t('查询决定', 'Query decisions')}
         </Button>

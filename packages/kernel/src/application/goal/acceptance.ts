@@ -30,9 +30,17 @@ import {
   readCurrentAcceptanceRound,
 } from './acceptance-checks.js';
 import { markGoalRunDue } from './advancer.js';
+import {
+  type JudgedCheckBaseline,
+  currentCheckBaselines,
+  declaredBaselineChecks,
+  heldAlready,
+  holdMayBeDeclared,
+  workStarted,
+} from './check-baselines.js';
 import { actionDisposition } from './disposition.js';
 import { moveGoalRun, moveStepRun } from './moves.js';
-import { isPlatformAcceptanceCheck, roundAcceptance } from './plan.js';
+import { GoalPlanSchema, isPlatformAcceptanceCheck, roundAcceptance } from './plan.js';
 import { closePlanning, listPlanningRounds } from './planning-rounds.js';
 import { getGoalRun, getPlanRevision, listStepRuns, lockStepRuns } from './reads.js';
 import {
@@ -68,7 +76,8 @@ import type { GoalControlActor, GoalRunRow } from './types.js';
  *   - {@link endGoalRun}: the requester ends the run with an outcome, on their word (`requester`
  *     basis, their Decision on the run): `not_achieved` from `verifying` or `paused` (S6: "按未达成
  *     结束"); `achieved` from `paused` only — the round's own way to `achieved` is the confirmation
- *     above, and a verifying run is still checking. An `achieved` that overrides checks — a round
+ *     above, and a verifying run is still checking — and only once a step that does work has
+ *     started (RS2, I-BL4: a run that did nothing achieved nothing). An `achieved` that overrides checks — a round
  *     that did not pass on the current plan, or none run on it at all — is never silent: the
  *     Decision, the transition's audit row and {@link readGoalAcceptance} name every overridden
  *     check with its evidence (the Observation it rests on, what went wrong). Nothing of the run
@@ -324,6 +333,11 @@ export async function endGoalRun(
   }
   const note = normalizeNote(input.note);
   const steps = await lockStepRuns(client, workspaceId, goal.id);
+  if (input.outcome === 'achieved' && !workStarted(steps)) {
+    throw new GoalRunStateError(
+      `goal run ${goal.id}: none of its steps has started, so it achieved nothing; cancel it, or end it as not achieved`,
+    );
+  }
   const busy = steps.find((step) => step.status === 'running' || step.status === 'waiting');
   if (busy) {
     throw new GoalRunStateError(
@@ -509,6 +523,13 @@ export interface StepAcceptanceView {
   readonly rounds: readonly StepAcceptanceRoundView[];
 }
 
+/** RS2: the baseline a check goes by, as a person reads it. */
+export interface CheckBaselineView extends JudgedCheckBaseline {
+  readonly look: number;
+  /** {@link holdMayBeDeclared}, on a paused run's check that held already; `null` otherwise. */
+  readonly holdMayBeDeclared: boolean | null;
+}
+
 export interface GoalAcceptanceView {
   readonly goalRunId: string;
   readonly status: GoalRunStatus;
@@ -520,6 +541,10 @@ export interface GoalAcceptanceView {
    *  goal's, then its steps' in plan order — the latest take of the call the plan makes, with which
    *  look with that call it is; a check without one has none listed. */
   readonly absenceBaselines: readonly AbsenceBaselineLook[];
+  /** RS2 (I-BL5): the platform looks at the goal's own other checks before its work. */
+  readonly baselinesRequired: boolean;
+  /** RS2: the baseline each of those checks of the plan in force goes by, the same way. */
+  readonly checkBaselines: readonly CheckBaselineView[];
   /** What a completed run's outcome rests on — `null` until it completes. */
   readonly outcome: {
     readonly outcome: ObjectiveOutcome;
@@ -585,6 +610,7 @@ export async function readGoalAcceptance(
     absenceChecks.length > 0
       ? await currentAbsenceBaselines(client, workspaceId, goalRunId, absenceChecks)
       : new Map<string, AbsenceBaselineLook>();
+  const checkBaselines = await readCheckBaselines(client, workspaceId, goal, inForce?.plan);
   return {
     goalRunId: goal.id,
     status: goal.status,
@@ -597,6 +623,8 @@ export async function readGoalAcceptance(
     ),
     steps,
     absenceBaselines: [...baselines.values()],
+    baselinesRequired: goal.baselinesRequired,
+    checkBaselines,
     outcome:
       goal.status === 'completed' && goal.outcome && goal.outcomeBasis
         ? {
@@ -607,6 +635,26 @@ export async function readGoalAcceptance(
           }
         : null,
   };
+}
+
+async function readCheckBaselines(
+  client: PoolClient,
+  workspaceId: string,
+  goal: GoalRunRow,
+  planInForce: unknown,
+): Promise<readonly CheckBaselineView[]> {
+  const plan = goal.baselinesRequired ? GoalPlanSchema.safeParse(planInForce).data : undefined;
+  if (!plan) return [];
+  const checks = declaredBaselineChecks(plan) ?? [];
+  const baselines = await currentCheckBaselines(client, workspaceId, goal.id, checks);
+  const holdMay =
+    goal.status === 'paused'
+      ? await holdMayBeDeclared(client, workspaceId, plan, { readOnly: goal.readOnly }, baselines)
+      : null;
+  return baselines.map((entry) => ({
+    ...entry,
+    holdMayBeDeclared: heldAlready(entry) ? holdMay : null,
+  }));
 }
 
 function stepAcceptanceState(

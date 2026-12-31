@@ -6,8 +6,8 @@ import { formatDateTime, formatRelative } from '../../lib/format.js';
 import type { PrincipalRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { memberKindLabel, roleLabel } from '../../lib/labels.js';
+import { DrawerClose } from '../kit/drawer-close.js';
 import { SheetDescription, SheetHeader, SheetTitle } from '../kit/sheet.js';
-import { DrawerClose } from './DrawerClose.js';
 
 /**
  * components/members/MemberDrawerHeader (console redesign batch 9a, design round 4 page 6 §01): who

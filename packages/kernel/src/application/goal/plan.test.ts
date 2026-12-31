@@ -625,14 +625,36 @@ describe('parsePlan — acceptance checks (S11 GO4a)', () => {
 
   it('a plan without an observation carries the requester_confirm_only hint; one with any carries none', () => {
     const confirmOnly = parsePlan({ steps: [step('a')], acceptance: [confirm('report')] });
-    expect(planHints(parsePlan({ steps: [step('a')] }))).toEqual([
+    const hint = {
+      code: 'requester_confirm_only',
+      message: expect.stringContaining('only when the requester'),
+    };
+    expect(planHints(parsePlan({ steps: [step('a')] }), { acts: false })).toEqual([hint]);
+    // RS2: nothing is looked at before a step of it acts, and the hint says so.
+    expect(planHints(confirmOnly, { acts: true })).toEqual([{ ...hint, planActs: true }]);
+    expect(
+      planHints(parsePlan({ steps: [step('a')], acceptance: [observe('up')] }), { acts: true }),
+    ).toEqual([]);
+  });
+
+  it('a plan that only looks names the checks that expect a change (RS2)', () => {
+    const plan = parsePlan({
+      steps: [step('a')],
+      acceptance: [
+        observe('up'),
+        { ...observe('still'), intent: 'hold' },
+        observe('new'),
+        confirm('report'),
+      ],
+    });
+    expect(planHints(plan, { acts: false })).toEqual([
       {
-        code: 'requester_confirm_only',
-        message: expect.stringContaining('only when the requester'),
+        code: 'acceptance_change_without_execution',
+        checkKeys: ['up', 'new'],
+        message: expect.stringContaining('acceptance check "up", acceptance check "new"'),
       },
     ]);
-    expect(planHints(confirmOnly).map((hint) => hint.code)).toEqual(['requester_confirm_only']);
-    expect(planHints(parsePlan({ steps: [step('a')], acceptance: [observe('up')] }))).toEqual([]);
+    expect(planHints(plan, { acts: true })).toEqual([]);
   });
 
   it('a review that leaves out a step its subject works from says which, whatever else the plan checks (legacy 1182)', () => {
@@ -655,7 +677,7 @@ describe('parsePlan — acceptance checks (S11 GO4a)', () => {
       passAt: 60,
     });
     const unseen = (acceptance: unknown[]) =>
-      planHints(parsePlan({ steps, acceptance }))
+      planHints(parsePlan({ steps, acceptance }), { acts: false })
         .filter((hint) => hint.code === 'review_input_unseen')
         .map((hint) => hint.stepKey);
     expect(unseen([review('r', ['report'])])).toEqual(['collect', 'files']);
@@ -798,7 +820,9 @@ describe('parsePlan — acceptance checks on a Fact of the graph (S11 GO4c)', ()
     ]);
     expect(workerSteps(plan)[0]?.acceptance).toEqual([fact('runs')]);
     // A Fact the platform judges is a check it makes: the goal is not achieved on a word alone.
-    expect(planHints(parsePlan({ steps: [step('a')], acceptance: [fact('runs')] }))).toEqual([]);
+    expect(
+      planHints(parsePlan({ steps: [step('a')], acceptance: [fact('runs')] }), { acts: true }),
+    ).toEqual([]);
     expect(
       roundAcceptance({ steps: [step('a')], acceptance: [fact('runs')] }, 'ship the report'),
     ).toEqual([fact('runs')]);
@@ -1262,8 +1286,7 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
     });
   });
 
-  // RS2: only the goal planner's report can say one — propose_goal and revise_goal take none.
-  describe("a check's intent", () => {
+  describe("a check's intent (RS2)", () => {
     const observe = (key: string, extra: Record<string, unknown> = {}, state = 'running') => ({
       kind: 'observe_predicate',
       key,
@@ -1279,29 +1302,28 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
     const withChecks = (...acceptance: object[]) => planShape({ steps: [step('a')], acceptance });
     const held = withChecks(observe('up', hold), observe('new'));
 
-    it('keeps `hold` on a check left as a later version stored it', () => {
+    it('is as sent, and the call it is said of stays as stored when that is as read', () => {
       expect(reviewRevisedPlan(planAsRead(held), held)).toEqual(held);
       expect(parsePlan(held).acceptance).toEqual(held.acceptance);
+      const [up, added] = planAsRead(held).acceptance as unknown as [{ intent?: string }, object];
+      const { intent: _dropped, ...changes } = up;
+      const swapped = planShape({
+        steps: [step('a')],
+        acceptance: [changes, { ...added, ...hold }],
+      });
+      // The masked password of each is not what the writer wrote, so it is not refused.
+      expect(reviewRevisedPlan(swapped, held).acceptance).toEqual([
+        observe('up'),
+        observe('new', hold),
+      ]);
     });
 
-    it('refuses `hold` said anew: on another key, a check that said none, or a changed one', () => {
-      let refused: unknown;
-      try {
-        reviewRevisedPlan(
-          withChecks(observe('up', hold, 'stopped'), observe('new', hold), observe('more', hold)),
-          held,
-        );
-      } catch (err) {
-        refused = err;
-      }
-      expect(refused).toBeInstanceOf(GoalPlanValidationError);
-      const said = (index: number, key: string) =>
-        `acceptance[${index}] "${key}": this version does not take intent "hold" — leave intent out`;
-      expect((refused as GoalPlanValidationError).problems).toEqual([
-        said(0, 'up'),
-        said(1, 'new'),
-        said(2, 'more'),
-      ]);
+    it('does not carry a masked value into a call that changed with it', () => {
+      const [up] = planAsRead(held).acceptance as unknown as [{ check: object }];
+      const changed = { ...up, check: { ...up.check, operation: 'svc.other' } };
+      expect(() => reviewRevisedPlan(withChecks(changed), held)).toThrow(
+        RedactedTextSubmittedError,
+      );
     });
 
     it('takes `change` as none said, and stores none', () => {
