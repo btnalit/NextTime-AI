@@ -191,6 +191,7 @@ test.describe('batch C: an open console page across a kernel restart, an outage 
     // the page to sign-in, and the box goes with it.
     const draft = `resilience-expired-${Date.now()}`;
     await page.getByPlaceholder('输入消息…').fill(draft);
+    await expect(page.getByRole('button', { name: '发送' })).toBeEnabled();
 
     await run(EXPIRE_SESSIONS as string, OWNER_LOGIN as string);
 

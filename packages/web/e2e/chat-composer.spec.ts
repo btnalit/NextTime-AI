@@ -68,9 +68,12 @@ test('on a phone the title and the menu are in the top bar, and the box is one r
   await expect(page.locator('.chat-header')).toHaveCount(0);
   for (const name of ['附加文件', '发送', '返回对话列表', '更多操作']) {
     const button = page.getByRole('button', { name });
-    const size = await button.boundingBox();
-    expect(size?.height).toBeGreaterThanOrEqual(40);
-    expect(size?.width).toBeGreaterThanOrEqual(40);
+    // A new chat is still reading what may be attached: a button can be drawn again while measured.
+    await expect(async () => {
+      const size = await button.boundingBox();
+      expect(size?.height).toBeGreaterThanOrEqual(40);
+      expect(size?.width).toBeGreaterThanOrEqual(40);
+    }).toPass({ timeout: 15_000 });
   }
   await expectNoSidewaysScroll(page);
 
