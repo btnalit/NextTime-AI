@@ -82,7 +82,7 @@ import {
 } from './guards/loop-ledger.mjs';
 import { SOFT_FAIL_STATE, readSoftFails } from './guards/soft-fail.mjs';
 import { STAGE_STATE, lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
-import { counted, isReleasePull, latestVerdicts, trustedBodies } from './pr-gate.mjs';
+import { counted, isReleasePull, latestVerdicts, trustedBodies, verdictLines } from './pr-gate.mjs';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -161,6 +161,34 @@ export function registeredTopics(...texts) {
 /** Topics written on two or more pull requests that no ledger row carries yet. */
 export function repeatedTopics(topics, registered) {
   return topics.filter((t) => t.pulls.length >= 2 && !registered.has(t.topic));
+}
+
+/**
+ * How often the seats were asked about each pull request, from `comments` as reviewNoteTopics takes
+ * them (verdict lines that count for the gate: the owner's): a Map of pull request number to
+ * `{ heads, again, most }`. `heads` is how many heads the seats judged, each seat's counted apart;
+ * `again` is how many of those were not a seat's first, so the seat was asked once more after a
+ * push; `most` is the most heads one seat judged. Every one of them is a seat read into the pull
+ * request anew (dev-loop §3). A head is told apart by its first 7 characters, the fewest a line may give.
+ */
+export function reviewRounds(comments) {
+  const seats = new Map(); // pull -> seat -> heads
+  for (const c of comments) {
+    if (!Number.isInteger(c.pull)) continue;
+    for (const { seat, head } of verdictLines([c], counted)) {
+      if (!seats.has(c.pull)) seats.set(c.pull, new Map());
+      const of = seats.get(c.pull);
+      if (!of.has(seat)) of.set(seat, new Set());
+      of.get(seat).add(head.slice(0, 7));
+    }
+  }
+  return new Map(
+    [...seats].map(([pull, of]) => {
+      const sizes = [...of.values()].map((heads) => heads.size);
+      const heads = sizes.reduce((a, b) => a + b, 0);
+      return [pull, { heads, again: heads - sizes.length, most: Math.max(...sizes) }];
+    }),
+  );
 }
 
 /** Counts of the rows that are still open work, by level and by P3 tier. */
@@ -775,6 +803,55 @@ function assessEscapes(input, add) {
 }
 
 /**
+ * A reading beside the three numbers, not a fourth: how often the seats had to judge the pull
+ * requests merged in the last `goals.speedDays` days, against the days before. Every head a seat
+ * judges after its first is a whole seat woken again, which is where the loop's tokens go when
+ * nothing new is decided (2026-12-31: 4 in 10 verdicts of three weeks were given again after a
+ * pass, and none of those turned into a block). It only reports. Pull requests without a verdict
+ * (documents, records) are not in it; one whose first verdict is older than
+ * `cadence.reviewNoteWindowDays` is counted short.
+ */
+function assessRounds(input, add) {
+  if (input.reviewRounds === undefined && !input.noteTopicsUnread) return; // GitHub was not asked
+  const days = input.cfg.goals.speedDays;
+  const [now, before] = windows(input.now, days);
+  const reach = input.mergedPullsReach ?? -Infinity;
+  const unread = input.noteTopicsUnread
+    ? '读不到 PR 评论'
+    : input.noteTopicsTruncated
+      ? 'PR 评论没读全'
+      : input.mergedPulls === undefined
+        ? '读不到近来合入的 PR'
+        : reach > now.from
+          ? `读到的已关闭 PR 只到 ${utcDay(reach)}，不够近 ${days} 天`
+          : undefined;
+  if (unread !== undefined) {
+    add('review-rounds', 'no-sample', '协调线程', `评审轮数：${unread}，这次没算`);
+    return;
+  }
+  const of = (window) => {
+    const judged = input.mergedPulls.filter((p) => within(Date.parse(p.merged_at), window)).flatMap((p) => (input.reviewRounds.has(p.number) ? [input.reviewRounds.get(p.number)] : []));
+    const sum = (pick) => judged.reduce((total, r) => total + pick(r), 0);
+    return { pulls: judged.length, heads: sum((r) => r.heads), again: sum((r) => r.again), third: judged.filter((r) => r.most >= 3).length };
+  };
+  const per = ({ pulls, again }) => (again / pulls).toFixed(1);
+  const [last, earlier] = [of(now), reach > before.from ? undefined : of(before)];
+  add(
+    'review-rounds',
+    'ok',
+    '协调线程',
+    (last.pulls > 0
+      ? `评审轮数：近 ${days} 天合入的 ${last.pulls} 个有裁定的 PR，席位一共看了 ${last.heads} 个 head，其中 ${last.again} 个是换了 head 之后重看（每个 PR ${per(last)} 次），同一席位看到第三个 head 的 PR ${last.third} 个；`
+      : `评审轮数：近 ${days} 天合入的 PR 里没有带裁定的；`) +
+      (earlier === undefined
+        ? `前 ${days} 天无样本：读到的已关闭 PR 只到 ${utcDay(reach)}`
+        : earlier.pulls > 0
+          ? `前 ${days} 天 ${earlier.pulls} 个 PR，重看 ${earlier.again} 个（每个 PR ${per(earlier)} 次），第三个 head 的 ${earlier.third} 个`
+          : `前 ${days} 天没有带裁定的`),
+  );
+}
+
+/**
  * The loop's three numbers (dev-loop §7), reported every day beside a window to compare with. They
  * only report: no line is drawn yet. `items` is stageProgress, undefined when the stage cannot be used.
  */
@@ -1235,6 +1312,7 @@ export function assess(input) {
   // A gap names a task of the stage, so without a usable stage there is nothing to judge it by.
   if (items) assessJourneys(input, items, add);
   assessGoals(input, items, add);
+  assessRounds(input, add);
 
   // 6. Optional readings.
   if (input.memoryIndexSize !== undefined) {
@@ -1497,6 +1575,7 @@ function collectTopics(cfg, now) {
   const { comments, truncated } = pullComments(repoSlug(), since);
   return {
     noteTopics: reviewNoteTopics(comments),
+    reviewRounds: reviewRounds(comments),
     noteTopicsTruncated: truncated,
     registeredTopics: registeredTopics(...[STATUS, STATUS_HISTORY].map((f) => (fileSize(f) === undefined ? '' : readRepoFile(f)))),
   };

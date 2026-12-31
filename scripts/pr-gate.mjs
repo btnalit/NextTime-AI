@@ -29,8 +29,9 @@
 // (docs/runbooks/dev-loop.md §2.1). All the seats post as the owner, so a verdict is bookkeeping
 // against a missed review, not authentication. The latest counted line of a seat counts. It covers
 // the head while every later commit of the pull request only merges the base branch in
-// (isBaseMerge); any other push needs a new verdict. So does such a merge when the base changed,
-// beside the pull request, a file the seat answers for at risk R3 (changedOnBothSides).
+// (isBaseMerge) or changes no file that routes to the seat (outsideSeat); any other push needs a
+// new verdict of that seat. So does such a merge when the base changed, beside the pull request, a
+// file the seat answers for at risk R3 (changedOnBothSides).
 //
 // `ref` says what the verdict was judged against: the id of an input in docs/state/stage.json (a
 // design draft, a round of findings), or one of the map's `verdictRef.plain` (`dod`: the usability
@@ -118,19 +119,29 @@ export function unreadVerdicts(comments, counts = () => true) {
 }
 
 /**
+ * Every verdict line in `comments`, in the order they stand, as `{ seat, head, verdict, ref, at }`.
+ * An entry is a body or `{ at, body, association }` (trustedBodies); `counts(entry)` drops one
+ * whose lines do not count (counted). Without it every line counts. `ref` is there only when the
+ * line has one, `at` only when the entry has one. The one place that reads a line: the gate takes
+ * each seat's latest (latestVerdicts), the patrol counts how often a seat was asked (loop-health).
+ */
+export function verdictLines(comments, counts = () => true) {
+  const out = [];
+  for (const entry of comments) {
+    const { at, body } = typeof entry === 'string' || entry == null ? { body: entry } : entry;
+    if (!counts(entry)) continue;
+    for (const m of (body ?? '').matchAll(VERDICT)) out.push({ seat: m[1], head: m[2], verdict: m[3], ...(m[4] && { ref: m[4] }), ...(at && { at }) });
+  }
+  return out;
+}
+
+/**
  * The latest verdict of each seat as `{ head, verdict, ref, at }`, from comments in the order they
- * were posted. An entry is a body or `{ at, body, association }` (trustedBodies); `counts(entry)`
- * drops one whose lines do not count (counted). Without it every line counts.
- * `ref` is there only when the line has one, `at` only when the entry has one.
+ * were posted (verdictLines).
  */
 export function latestVerdicts(comments, counts = () => true) {
   const out = new Map();
-  for (const entry of comments) {
-    const { at, body } = typeof entry === 'string' || entry == null ? { body: entry } : entry;
-    for (const m of (body ?? '').matchAll(VERDICT)) {
-      if (counts(entry)) out.set(m[1], { head: m[2], verdict: m[3], ...(m[4] && { ref: m[4] }), ...(at && { at }) });
-    }
-  }
+  for (const { seat, ...verdict } of verdictLines(comments, counts)) out.set(seat, verdict);
   return out;
 }
 
@@ -157,13 +168,54 @@ export function checkProblems(runs, required, mustSucceed = []) {
 /**
  * Whether a verdict given on `verdictHead` still covers the pull request's head: it does when
  * every commit after it only merges the base branch in (the steward's update-branch before a
- * merge). `commits` is the pull request's own commits, oldest first: `[{ sha, parents: [sha…] }]`;
+ * merge), or changes nothing the seat answers for (`isOutside(commit)`, outsideSeat). `commits`
+ * is the pull request's own commits, oldest first: `[{ sha, parents: [sha…] }]`;
  * `isBaseMerge(commit)` says whether a commit is such a merge (main() asks GitHub through
  * baseMergeTester: two parents, the second on the base branch, and bringsOnly both ways).
+ * Without `isOutside` every other commit after the verdict asks for a new one.
  */
-export function verdictCovers(verdictHead, commits, isBaseMerge) {
+export function verdictCovers(verdictHead, commits, isBaseMerge, isOutside = () => false) {
   const at = commits.findIndex((c) => c.sha.startsWith(verdictHead));
-  return at >= 0 && commits.slice(at + 1).every((c) => isBaseMerge(c));
+  return at >= 0 && commits.slice(at + 1).every((c) => isBaseMerge(c) || isOutside(c));
+}
+
+/**
+ * The files of `changed` that `seat` answers for: the ones whose rule in `map` names it. A file
+ * routes by its own path, so this is what the map would ask the seat about had these files come in
+ * a pull request of their own.
+ */
+export function filesOfSeat(map, seat, changed) {
+  return route(map, changed).groups.filter((g) => g.seats.includes(seat)).flatMap((g) => g.files);
+}
+
+/**
+ * `isOutside` for verdictCovers: whether commit `c`, pushed after `seat` passed, leaves that pass
+ * standing. It does when it is a plain commit (one parent) whose every changed file routes to
+ * other seats or to none: every change to a file is still passed by each seat the file routes to,
+ * at a head that has it; a seat is only not asked again about files that were never its own
+ * (dev-loop §3; of 337 verdicts given again after a pass in three weeks, 144 were for such commits
+ * and none turned a pass into a block). `changedBy(c)` lists what `c` changed, with the old name of
+ * a renamed file, or undefined when nobody has the list whole; `always` are the seats a label asks
+ * for whatever the files are (labelSeats), which look at every head. A merge is never outside: a
+ * clean one of the base is isBaseMerge's, and what any other one changed by hand is not known.
+ */
+export function outsideSeat({ seat, map, changedBy, always = [] }) {
+  return (c) => {
+    if (c.parents.length !== 1 || always.includes(seat)) return false;
+    const changed = changedBy(c);
+    return changed !== undefined && filesOfSeat(map, seat, changed).length === 0;
+  };
+}
+
+/**
+ * What the plain commit `c` changed, for outsideSeat: the files that differ from its parent, and
+ * for a renamed file its old name too, which may be the one a seat answers for. `compare` and
+ * `runGit` as in baseSide; undefined when the list may be cut short (filesOf).
+ */
+export function changedBy(compare, { sha, parents: [parent] }, runGit) {
+  const r = compare(parent, sha);
+  const files = filesOf(r, sha, runGit);
+  return files && [...new Set([...files, ...(r.files ?? []).flatMap((f) => (f.previous_filename ? [f.previous_filename] : []))])];
 }
 
 const CI = '.github/workflows/ci.yml';
@@ -200,7 +252,8 @@ export function onlyAddsChecks(patch) {
  * asked about: `ownPatch(file)` is the pull request's change to a file, as GitHub's patch text.
  */
 export function changedOnBothSides({ seat, verdictHead, commits, files, map, baseSide, ownPatch }) {
-  const later = commits.slice(commits.findIndex((c) => c.sha.startsWith(verdictHead)) + 1);
+  // Since outsideSeat a plain commit may follow the verdict too; only a merge brings the base in.
+  const later = commits.slice(commits.findIndex((c) => c.sha.startsWith(verdictHead)) + 1).filter((c) => c.parents.length === 2);
   return later.flatMap((c) => {
     const { files: theirs, from, to, patch } = baseSide(c);
     const both = theirs.filter((f) => files.includes(f) && !(f === CI && onlyAddsChecks(patch(f)) && onlyAddsChecks(ownPatch(f))));
@@ -386,13 +439,31 @@ function recordProblems({ commits, now, max, overCap }) {
 }
 
 /**
- * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, baseSide, ownPatch,
- * comments, map, stage, steward, records, labels }. `records` is what recordProblems reads, asked
- * only of the steward's records. `labels` are the labels the PR has or ever had
- * (prLabels); without it, its current ones. `stage` is the base's docs/state/stage.json, undefined
- * when it has none.
+ * What to tell a seat whose pass no longer covers the head, after "has later changes": the files of
+ * its own that the commits since changed, so that it looks at those and not at the whole pull
+ * request again. Empty when that is not the reason, or cannot be said: a merge that is not a clean
+ * one of the base, a list nobody has whole, a seat a label asks for.
  */
-export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, ownPatch, comments, map, stage, steward, records, labels }) {
+function laterChanges({ seat, verdictHead, commits, isBaseMerge, changedBy, map, always }) {
+  const at = commits.findIndex((c) => c.sha.startsWith(verdictHead));
+  if (at < 0 || always.includes(seat)) return '';
+  const later = commits.slice(at + 1).filter((c) => !isBaseMerge(c));
+  if (later.some((c) => c.parents.length !== 1)) return '';
+  const lists = later.map((c) => changedBy(c));
+  if (lists.includes(undefined)) return '';
+  const own = [...new Set(lists.flatMap((changed) => filesOfSeat(map, seat, changed)))];
+  return own.length > 0 ? ` to ${own.slice(0, 5).join(', ')}${own.length > 5 ? ` and ${own.length - 5} more` : ''}` : '';
+}
+
+/**
+ * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, baseSide, changedBy,
+ * ownPatch, comments, map, stage, steward, records, labels }. `records` is what recordProblems
+ * reads, asked only of the steward's records. `labels` are the labels the PR has or ever had
+ * (prLabels); without it, its current ones. `stage` is the base's docs/state/stage.json, undefined
+ * when it has none. `changedBy(commit)` lists what a plain commit changed (changedBy); without it
+ * no list is known, and every commit after a verdict asks for a new one.
+ */
+export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, changedBy = () => undefined, ownPatch, comments, map, stage, steward, records, labels }) {
   const routed = route(map, files, labels ?? (pr.labels ?? []).map((l) => l.name));
   const needsUx = routed.seats.includes('ux');
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
@@ -402,6 +473,7 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, b
   const uncounted = latestVerdicts(comments);
   const missing = [];
   const waiting = []; // those of `missing` whose seat has not answered: nothing is wrong yet (statusOf)
+  const standing = []; // passes of an earlier head that still count, and why: the gate's output is the record of it
   // Every verdict is checked against the commits after it; one the gate did not read is never
   // passed by default.
   const unread = typeof pr.commits === 'number' && commits.length !== pr.commits;
@@ -413,9 +485,11 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, b
       missing.push(`${seat}: ${line}`);
     } else if (v.verdict !== 'pass') missing.push(`${seat}: ${v.verdict}`);
     else if (unread) missing.push(`${seat}: the gate read ${commits.length} of the pull request's ${pr.commits} commits, so it cannot check what came after ${v.head}`);
-    else if (!verdictCovers(v.head, commits, isBaseMerge)) {
-      missing.push(`${seat}: passed ${v.head}, but the head ${pr.head.sha.slice(0, 8)} has later changes`);
+    else if (!verdictCovers(v.head, commits, isBaseMerge, outsideSeat({ seat, map, changedBy, always: routed.labelSeats }))) {
+      missing.push(`${seat}: passed ${v.head}, but the head ${pr.head.sha.slice(0, 8)} has later changes${laterChanges({ seat, verdictHead: v.head, commits, isBaseMerge, changedBy, map, always: routed.labelSeats })}`);
     } else {
+      const plain = commits.slice(commits.findIndex((c) => c.sha.startsWith(v.head)) + 1).filter((c) => c.parents.length === 1);
+      if (plain.length > 0) standing.push(`${seat}'s pass of ${v.head} stands: ${plain.length} later commit(s) change no file it answers for`);
       for (const both of changedOnBothSides({ seat, verdictHead: v.head, commits, files, map, baseSide, ownPatch })) {
         missing.push(`${seat}: ${pr.base.ref} changed ${both.files.join(', ')} after your pass (commits ${both.from.slice(0, 8)}..${both.to.slice(0, 8)}) — look at the merged file and give a verdict on ${pr.head.sha.slice(0, 8)}`);
       }
@@ -431,7 +505,7 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, b
     if (map.seats[seat] === undefined) missing.push(`${seat}: a verdict (${verdict}) for a seat that ${REVIEW_MAP} does not have — correct the comment`);
   }
   if (routed.risk === undefined) missing.push('no changed files');
-  checks.push({ ...check('reviews', missing, `${routed.risk}: ${routed.seats.join(', ') || 'no seat required'}`), waiting });
+  checks.push({ ...check('reviews', missing, [`${routed.risk}: ${routed.seats.join(', ') || 'no seat required'}`, ...standing].join('; ')), waiting });
 
   const stewardProblems = [];
   if (routed.stewardOnly.length > 0 && !steward) stewardProblems.push(`touches ${routed.stewardOnly.join(', ')} — only the steward's record PR does (--steward)`);
@@ -633,6 +707,7 @@ function judge({ mode, slug, pr, flags, names, overCap }) {
       // when the base is not behind it.
       isBaseMerge: baseMergeTester(compare, pr.base.ref, git),
       baseSide: (c) => baseSide(compare, c, git),
+      changedBy: (c) => changedBy(compare, c, git),
       ownPatch: (file) => changes.find((f) => f.filename === file)?.patch,
       // A seat may answer in a comment or in a review body; the latest of either counts.
       comments: trustedBodies([

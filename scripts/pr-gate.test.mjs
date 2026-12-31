@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { LOOP_STATE, REPO_ROOT } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, route } from './review-route.mjs';
-import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, baseSide, bringsOnly, checkProblems, compareCommits, counted, filesOf, freezeProblems, gateSourceCheck, isRecordPull, isVersionOnly, latestVerdicts, mergeChecks, once, only, onlyAddsChecks, releaseChecks, render, statusOf, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers } from './pr-gate.mjs';
+import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, baseSide, bringsOnly, changedBy, checkProblems, compareCommits, counted, filesOf, filesOfSeat, freezeProblems, gateSourceCheck, isRecordPull, isVersionOnly, latestVerdicts, mergeChecks, once, only, onlyAddsChecks, outsideSeat, releaseChecks, render, statusOf, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -205,6 +205,113 @@ test('verdictCovers: the head itself, or only merges of main after it', () => {
   // A merge of some other branch is a change like any other.
   const other = [...commits.slice(0, 2), { sha: 'ccccccc3', parents: ['bbbbbbb2', 'feature1'] }];
   assert.equal(verdictCovers('bbbbbbb', other, isBaseMerge), false);
+});
+
+test('verdictCovers: a later commit that is outside the seat leaves its pass standing', () => {
+  const isBaseMerge = (c) => c.parents.length === 2 && c.parents[1].startsWith('main');
+  const commits = [
+    { sha: 'aaaaaaa1', parents: ['p0'] },
+    { sha: 'bbbbbbb2', parents: ['aaaaaaa1'] },
+    { sha: 'ccccccc3', parents: ['bbbbbbb2', 'main1'] },
+    { sha: 'ddddddd4', parents: ['ccccccc3'] },
+  ];
+  const outside = (...shas) => (c) => shas.includes(c.sha);
+  assert.equal(verdictCovers('aaaaaaa', commits, isBaseMerge, outside('bbbbbbb2', 'ddddddd4')), true);
+  // One commit that is the seat's own is enough to ask again, wherever it comes.
+  assert.equal(verdictCovers('aaaaaaa', commits, isBaseMerge, outside('bbbbbbb2')), false);
+  assert.equal(verdictCovers('aaaaaaa', commits, isBaseMerge, outside('ddddddd4')), false);
+  // Nobody said what is outside: as before, every plain commit asks.
+  assert.equal(verdictCovers('ccccccc', commits, isBaseMerge), false);
+});
+
+test('filesOfSeat: the files whose own rule names the seat', () => {
+  const changed = ['packages/kernel/src/redaction/a.ts', 'packages/kernel/src/a.ts', 'packages/web/src/a.tsx', 'docs/x.md', 'tool.sh'];
+  assert.deepEqual(filesOfSeat(MAP, 'credentials', changed), ['packages/kernel/src/redaction/a.ts']);
+  assert.deepEqual(filesOfSeat(MAP, 'kernel', changed).sort(), ['packages/kernel/src/a.ts', 'packages/kernel/src/redaction/a.ts', 'tool.sh']); // the default rule is the kernel's
+  assert.deepEqual(filesOfSeat(MAP, 'ux', changed), ['packages/web/src/a.tsx']);
+  assert.deepEqual(filesOfSeat(MAP, 'ux', ['docs/x.md']), []);
+});
+
+test('outsideSeat: a plain commit none of whose files routes to the seat', () => {
+  const lists = { docs: ['docs/x.md'], web: ['packages/web/src/a.tsx', 'docs/x.md'], kernel: ['docs/x.md', 'packages/kernel/src/a.ts'], empty: [], cut: undefined };
+  const changedBy = (c) => lists[c.sha];
+  const plain = (sha) => ({ sha, parents: ['p'] });
+  const kernel = outsideSeat({ seat: 'kernel', map: MAP, changedBy });
+  assert.equal(kernel(plain('docs')), true);
+  assert.equal(kernel(plain('web')), true); // the ux seat's, which has to pass it
+  assert.equal(kernel(plain('kernel')), false);
+  assert.equal(outsideSeat({ seat: 'ux', map: MAP, changedBy })(plain('web')), false);
+  // A list nobody has whole says nothing; a merge is never outside, whatever its files.
+  assert.equal(kernel(plain('cut')), false);
+  assert.equal(kernel({ sha: 'docs', parents: ['p', 'q'] }), false);
+  assert.equal(kernel({ sha: 'docs', parents: ['p', 'q', 'r'] }), false);
+  // A seat a label asks for looks at every head: its reason is not a file.
+  assert.equal(outsideSeat({ seat: 'kernel', map: MAP, changedBy, always: ['kernel'] })(plain('docs')), false);
+  assert.equal(outsideSeat({ seat: 'ux', map: MAP, changedBy, always: ['kernel'] })(plain('docs')), true);
+});
+
+test('changedBy: what a plain commit changed, with the name a file was renamed from', () => {
+  const asked = [];
+  const compare = (a, b) => {
+    asked.push(`${a}...${b}`);
+    return { merge_base_commit: { sha: a }, files: [{ filename: 'docs/new.md', previous_filename: 'packages/kernel/src/old.ts' }, { filename: 'docs/x.md' }] };
+  };
+  assert.deepEqual(changedBy(compare, { sha: 'c1', parents: ['p0'] }), ['docs/new.md', 'docs/x.md', 'packages/kernel/src/old.ts']);
+  assert.deepEqual(asked, ['p0...c1']);
+  // The file moved out of the kernel: the old name is still the kernel seat's.
+  const moved = outsideSeat({ seat: 'kernel', map: MAP, changedBy: (c) => changedBy(compare, c) });
+  assert.equal(moved({ sha: 'c1', parents: ['p0'] }), false);
+  // A list at the compare API's cap that git cannot complete is not known (filesOf).
+  const many = () => ({ merge_base_commit: { sha: 'p0' }, files: Array.from({ length: 300 }, (_, i) => ({ filename: `docs/${i}.md` })) });
+  assert.equal(changedBy(many, { sha: 'c1', parents: ['p0'] }, () => undefined), undefined);
+  assert.deepEqual(changedBy(many, { sha: 'c1', parents: ['p0'] }, () => 'docs/a.md\0docs/b.md\0'), ['docs/a.md', 'docs/b.md']);
+});
+
+test('mergeChecks: a seat is not asked again about a commit that changed none of its files', () => {
+  const REDACTION = 'packages/kernel/src/redaction/a.ts'; // R3, credentials and kernel
+  const KERNEL = 'packages/kernel/src/a.ts'; // R1, kernel
+  const commits = [{ sha: '1111111aaaa', parents: ['p0'] }, { sha: '2222222bbbb', parents: ['1111111aaaa'] }, { sha: HEAD, parents: ['2222222bbbb', 'main1'] }];
+  const reviews = ({ later, files = [REDACTION, KERNEL, ...later], comments = [verdict('credentials', '1111111'), verdict('kernel', '1111111')], ...over }) =>
+    merge({ files, commits, comments, changedBy: (c) => ({ '2222222bbbb': later })[c.sha], ...over }).find((c) => c.name === 'reviews');
+
+  // The fix after both passes touched only the kernel's file: credentials is not asked, kernel is, and is told where to look.
+  const fix = reviews({ later: [KERNEL] });
+  assert.equal(fix.ok, false);
+  assert.equal(fix.detail, `kernel: passed 1111111, but the head ${HEAD.slice(0, 8)} has later changes to ${KERNEL}`);
+  const again = reviews({ later: [KERNEL], comments: [verdict('credentials', '1111111'), verdict('kernel', '2222222')] });
+  assert.equal(again.ok, true);
+  // The gate's output is the record of a pass that was carried over.
+  assert.equal(again.detail, "R3: kernel, credentials; credentials's pass of 1111111 stands: 1 later commit(s) change no file it answers for");
+  // A file both seats answer for asks both.
+  assert.match(reviews({ later: [REDACTION] }).detail, /^kernel: passed 1111111.*; credentials: passed 1111111/);
+  // Docs route to no seat: both passes stand.
+  assert.equal(reviews({ later: ['docs/x.md'] }).ok, true);
+  // A commit that brings in another seat's file: that seat has no verdict yet, the others are not asked again.
+  const web = reviews({ later: ['packages/web/src/a.tsx'], runs: [...GREEN, run('web-e2e')] });
+  assert.equal(web.detail, 'ux: no verdict');
+  // What the commit changed is not known: nothing is carried over.
+  assert.match(reviews({ later: undefined, files: [REDACTION, KERNEL] }).detail, /^kernel: passed 1111111, but the head abcdef12 has later changes; credentials: passed 1111111, but the head abcdef12 has later changes$/);
+  // A block is not a pass to carry over.
+  assert.equal(reviews({ later: ['docs/x.md'], comments: [verdict('credentials', '1111111', 'block'), verdict('kernel', '1111111')] }).detail, 'credentials: block');
+  // A seat that a label asks for looks at every head, whatever the files.
+  const labelled = reviews({ later: ['docs/x.md'], files: ['docs/x.md', 'docs/y.md'], comments: [verdict('kernel', '1111111')], labels: ['ratchet-raise'] });
+  assert.equal(labelled.detail, `kernel: passed 1111111, but the head ${HEAD.slice(0, 8)} has later changes`);
+});
+
+test('mergeChecks: main merged in after a carried-over pass is still looked at for the seat\'s R3 files', () => {
+  const REDACTION = 'packages/kernel/src/redaction/a.ts';
+  const commits = [{ sha: '1111111aaaa', parents: ['p0'] }, { sha: '2222222bbbb', parents: ['1111111aaaa'] }, { sha: HEAD, parents: ['2222222bbbb', 'main1'] }];
+  const reviews = (brought) =>
+    merge({
+      files: [REDACTION, 'docs/x.md'],
+      commits,
+      changedBy: () => ['docs/x.md'],
+      // Asked of the merge only: a plain commit has no second parent to compare with.
+      baseSide: ({ parents }) => (assert.equal(parents.length, 2), { files: brought, from: 'fork', to: parents[1] }),
+      comments: [verdict('credentials', '1111111'), verdict('kernel', '1111111')],
+    }).find((c) => c.name === 'reviews');
+  assert.equal(reviews(['docs/of-main.md']).ok, true);
+  assert.match(reviews([REDACTION]).detail, /^kernel: main changed .* after your pass/);
 });
 
 test('checkProblems: required checks must have run; nothing failed or still running', () => {
@@ -915,6 +1022,28 @@ test('--status: writes what the seats said on the head it judged, without readin
   // Its token may not read them, and its own run is one of them.
   assert.deepEqual(read.filter((endpoint) => endpoint.includes('check-runs')), []);
   assert.equal(writeStatus({ ...ANSWERS, 'repos/o/r/issues/7/comments': [] }).posted.state, 'pending');
+});
+
+test('--status: a pass stands over a later commit that GitHub shows to change none of the seat\'s files', () => {
+  const FIRST = '1111111111111111111111111111111111111111';
+  const answers = (changed) => ({
+    ...ANSWERS,
+    'repos/o/r/pulls/7': { ...PULL, commits: 2, changed_files: 2 },
+    'repos/o/r/pulls/7/files': [{ filename: 'packages/kernel/src/a.ts' }, { filename: 'docs/x.md' }],
+    [`repos/o/r/compare/ba5e...${HEAD}`]: { total_commits: 2, commits: [{ sha: FIRST, parents: [{ sha: 'ba5e' }] }, { sha: HEAD, parents: [{ sha: FIRST }] }] },
+    'repos/o/r/issues/7/comments': [comment(line('kernel', FIRST))],
+    ...(changed && { [`repos/o/r/compare/${FIRST}...${HEAD}`]: { merge_base_commit: { sha: FIRST }, files: changed } }),
+  });
+  const docs = writeStatus(answers([{ filename: 'docs/x.md' }]));
+  assert.equal(docs.code, 0, docs.stderr);
+  assert.equal(docs.posted.state, 'success');
+  assert.match(docs.posted.description, /^R1: kernel; kernel's pass of 1{40} stands: 1 later commit\(s\) change no file it answers for/);
+  const own = writeStatus(answers([{ filename: 'docs/x.md' }, { filename: 'packages/kernel/src/a.ts' }])).posted;
+  assert.deepEqual([own.state, own.description], ['failure', `kernel: passed ${FIRST}, but the head ${HEAD.slice(0, 8)} has later changes to packages/kernel/src/a.ts`]);
+  // The file left the kernel in that commit: its old name is the one the seat passed.
+  assert.equal(writeStatus(answers([{ filename: 'docs/a.md', previous_filename: 'packages/kernel/src/a.ts' }])).posted.state, 'failure');
+  // What the commit changed cannot be read: an error, not a pass that stands.
+  assert.equal(writeStatus(answers(undefined)).posted.state, 'error');
 });
 
 test('--status: what cannot be read is an error, never a pass', () => {
