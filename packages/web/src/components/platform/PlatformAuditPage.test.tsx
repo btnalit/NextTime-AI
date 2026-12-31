@@ -100,6 +100,27 @@ describe('PlatformAuditPage', () => {
     expect(list.textContent).not.toContain('user:u-2');
   });
 
+  it('a row says whether an account or a workspace was turned off or on', async () => {
+    const status = (id: string, action: string, to: string) =>
+      row({ id, action, payload: { params: { status: to } } });
+    renderPage(
+      scriptedHttp({
+        platform_audit_query: () => ({
+          items: [
+            status('a-1', 'set_user_status', 'disabled'),
+            status('a-2', 'set_user_status', 'active'),
+            status('a-3', 'set_workspace_status', 'disabled'),
+            row({ id: 'a-4', action: 'set_workspace_status', payload: {} }),
+          ],
+        }),
+      }),
+    );
+    const list = await screen.findByTestId('platform-audit-list');
+    expect(
+      Array.from(list.querySelectorAll('.audit-what')).map((cell) => cell.textContent),
+    ).toEqual(['停用用户', '启用用户', '停用工作区', '停用或启用工作区']);
+  });
+
   it('a chosen action asks again at once with only the filters set, and is in the address', async () => {
     const http = scriptedHttp({
       platform_audit_query: () => ({ items: [] }),

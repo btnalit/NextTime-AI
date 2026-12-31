@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { auditTime } from '../../lib/audit-result.js';
 import { type AuditRecordRow, auditMigrationSource, auditResourceName } from '../../lib/audit.js';
-import { actionLabel } from '../../lib/capability-labels.js';
+import { recordActionLabel } from '../../lib/capability-labels.js';
 import { formatRelative, shortId } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { auditResourceTypeLabel } from '../../lib/labels.js';
@@ -109,7 +109,7 @@ export function AuditTable({
       id: 'what',
       header: t('做了什么', 'What'),
       priority: 'primary',
-      cell: (row) => <span className="audit-what">{actionLabel(row.action, t)}</span>,
+      cell: (row) => <span className="audit-what">{recordActionLabel(row, t)}</span>,
     },
     {
       id: 'object',
@@ -149,7 +149,7 @@ export function AuditTable({
       rowDataAttrs={(row) => ({ 'data-action': row.action })}
       rowClassName={(row) => (open.has(row.id) ? 'audit-row audit-row-open' : 'audit-row')}
       rowActions={(row) => {
-        const label = actionLabel(row.action, t);
+        const label = recordActionLabel(row, t);
         return (
           <Button
             variant="ghost"
