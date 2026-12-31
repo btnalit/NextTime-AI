@@ -162,6 +162,8 @@ OAuth 2.0 或 JWT Bearer 认证；工具含 `search_metadata`（`query` / `entit
 | I-E4 | **评测对人透明、对 agent 封闭**：用例、夹具、判定规则、阈值、每次评测的逐用例得分、环境指纹、成本与判定推导，在 human 通道对工作区的人全部可查（维护者 2026-10-04："不能是黑盒"）；Handle 通道只能看到自己草稿的**判定与通过计数**，看不到用例 id、内容与判定规则（防止 agent 针对规则优化）。**现状（2026-12-22）**：Handle 通道只看得到自己草稿在 `dev` 上的判定，**没有通过计数**（`get_skill_draft_verdicts` 只回版本、草稿摘要、dev 判定），与 §5.5「封闭」一条一致，以那条为准 | 只给读能力分投影挡不住通用读（`search` / `explain` 读得到图里的 Observation 与私有 Source），所以评测细节**不进图谱**：存专用 `eval_*` 表、只由 human 通道能力读；图谱只有摘要 Observation；阈值与用例的改动写审计 |
 | I-N1 | **非进化不变量**：平台代码、内核、门与采集器镜像、迁移**永不**因经验改变；Policy / Grant / 自动批准规则**永不**因经验**自动**改变——经验可以产出调整提议（E5），发布仍只经人 | 无任何写这些对象的 agent 能力；提议走现有 human 通道；见 §5.7 |
 
+**I-N1 的范围说明（维护者 2026-12-31 定，原文不改）**：工作区程序（`agent-authored-programs-design-2026-12-31.md`，方案，未实现）不属于 I-N1 列举的任何一类，它是经人发布的工作区对象，不进内核进程、不进镜像；解释执行它的程序运行器与解释器属于平台代码，同受 I-N1 约束；「由程序发起」不能成为自动批准规则的条件。
+
 ### 3.4 状态机
 
 - **PackInstallation**（每个工作区 × 包族一行；**现状（2026-12-22）**：没有这一行，安装是一段工作区变更，状态机是 ChangeSegment 的 `applied → verified | verification_failed → rolled_back`，验证能力叫 `verify_change_segment`，没有 `verify_pack`，也没有卸载或 `deprecated`；安装状态由组件推导，见 §3.1）：`planned → applied`（**单事务**：数据层组件全是内核库写，可原子发布，
@@ -289,6 +291,7 @@ OAuth 2.0 或 JWT Bearer 认证；工具含 `search_metadata`（`query` / `entit
 | 先例召回（GO17） | 跨目标 | 平台 | 只引用完整记录与证据，正例只取 `verified_by_check` 且未被覆盖的；只取请求人自己发起的目标（GO17a 收窄：owner 也一样，比 GO5a / 遗留 421 的可见性谓词更窄） | GO17a 读出（`find_goal_precedents`、入口上下文、规划器输入），读时算、不存；「引用了哪个」的记录在 GO17b |
 | 入口 agent 的持久工作目录 | 永久（按用户） | 入口 agent（bash / write） | **白名单启动**：pi 的全部资源发现关闭（上下文文件、扩展、skills、提示模板、MCP），`settings.json` 由平台整份写入，平台扩展、已发布 Skill、入口提示显式传入；U2 建成前守卫先放 e2e / CI 测试，U2 建成后并入 | 已有（遗留 422 由 #698 关闭）；2026-10-23 写本表时 pi 每次启动仍会加载其中的 `AGENTS.md`、扩展与 `mcp.json` |
 | 入口 agent 的个人记忆（E4） | 跨会话（按用户） | 受审扩展 | 平台显式加载的固定版本扩展，不进图谱 | 推迟 |
+| 工作区程序 | 永久 | 只能经人发布；agent 只能写私有草稿 | I-PG3（发布只走人、绑定源码与操作面摘要）、I-PG4（平台在固件门上评测，留出用例对起草方封闭） | 方案，未实现（`agent-authored-programs-design-2026-12-31.md`） |
 
 原则（victor 2026-10-23）：平台只用 pi 的核心 runtime，外层一律由平台自己包装；平台扩展充分利用 pi 的扩展机制，但一律显式传入。
 同时成立的不变量：**进化对象的任何变化都不能改变动作的审批边界**——ActionRequest、Policy、Operation 分类在内核里，Skill 正文怎么写都改不了；
@@ -416,9 +419,11 @@ WorkerDefinition 的 `capabilities` 本身就是授权，所以由人发布、�
   `auto_approvable` 或沉淀 Procedure——只产提议，由 owner 决定（呼应"只在关键点设门"）。这与 I-N1 不冲突：I-N1 禁止的是
   治理规则**自动**改变，E5 产出的是待人审阅的提议。
 - **E6 本体缺口提议**：持续出现、无法映射到现有类型的观察聚类，产出 `propose_ontology_change` 草稿（hermes 的"未匹配信号"）。
-- **明确不做**（I-N1）：代码 / prompt 的自修改与自动合入；agent 改 Policy / Grant；评测结果自动发布；未经人工的记忆晋升为
+- **明确不做**（I-N1）：平台代码与 prompt 的自修改；任何对象的自动发布与自动合入；agent 改 Policy / Grant；评测结果自动发布；未经人工的记忆晋升为
   工作区事实。对入口 agent，"prompt 不自修改"由启动参数保证（白名单启动，§5.2 持久化边界表，遗留 422），不靠它不去写；E4 的扩展也按同一
   原则由平台显式加载。
+  第一项原文是「代码 / prompt 的自修改与自动合入」，维护者 2026-12-31 收窄为上面的写法：agent 起草、平台评测、人发布的工作区程序不在其内，
+  方案见 `agent-authored-programs-design-2026-12-31.md`（未实现）。平台代码这一层照旧，W5 的决策门不变。
 
 ## 6. 线 P：能力包（Pack Contract v1）
 

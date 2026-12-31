@@ -315,6 +315,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | 一组变更按授权分段应用 | 变更计划（ChangePlan）的核心：干跑计划 + `ChangeSegment` + `ChangeItem`。代码里没有叫 ChangePlan 的类型或表，这个词只指这套核心 | 变更计划 | 一段只属于一个授权主体。来源目前两种：能力包安装、管理员提案 |
 | 管理员 Agent 交给人的一份提案 | `AdminProposal`、`AdminProposalSegment` | 管理员提案 | 它是变更计划的一种来源，不是另一套应用机制：工作区段被应用时记成一条 ChangeSegment，平台段记在平台自己的段表里（§5.10.5） |
 | 代码改动提议 | 尚无（`ChangeProposal` 只是方案里的名字，W5 的决策门没过） | — | 不要和上两行混用 |
+| agent 起草、人发布、不经模型执行的一段确定性逻辑 | 尚无（方案 `agent-authored-programs-design-2026-12-31.md` 里叫 Program、ProgramVersion、ProgramRun，未实现） | 程序 | 不是平台代码，也不是上一行的代码改动提议；不叫「工具」（已指 pi 内置工具、门工具、MCP 工具）。不能充当验收检查 |
 | 平台管理员的 agent | 会话种类 `admin_agent`、`ChatAgentKind`；能力上限是内核常量 `ADMIN_AGENT_CEILING_CAPABILITIES` | 管理员 Agent | 不是新的 Principal 种类：主体是那位管理员本人，靠会话种类区分 |
 | 管理员 Agent 试东西的地方 | `workspaces.purpose = 'admin_trial'`、`AdminAgentTrialWorkspaceWire` | 试验工作区 | 普通工作区，没有特权；不是 2026-09 否决的「平台工作区」 |
 | 可装卸的一组内容 | 能力包：`packs/<name>/<version>/pack.yaml`，线上 `Pack*`、`PackInstallStatus` | 能力包 | 「领域包」仍指一个本体族文件，是能力包的一种组件；「模块」是只含一个本体组件的能力包 |
@@ -338,6 +339,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
 | I-BL1–I-BL5 | 验收检查的开工前基线（I-AB1 是它在「不存在」检查上的特例，编号不动）；§5.10.4 有摘要 | `pre-work-baseline-design-2026-12-23.md` |
 | I-OC1–I-OC10 | 读数对照检查：一步报告的读数与平台自己的一次观察对照（方案，未实现） | `reading-compare-check-design-2026-12-31.md` §4.3 |
+| I-PG1–I-PG8 | agent 起草的工作区程序：无环境权限、权限不放大、发布只走人、起草方不当裁判、无状态可重放、自动动作只减不增、血缘完整、总量有上限（方案，未实现） | `agent-authored-programs-design-2026-12-31.md` §6.2 |
 | I-T1–I-T10 | 定时任务 | `console-backend-followup-design-2026-12-03.md` §5.7 |
 | I-T11–I-T18 | 定时任务的公网主机清单（方案，未实现） | `trigger-public-hosts-design-2026-12-22.md` |
 | I-NT1–I-NT5 | 站内通知：只有收件人能读写（I-NT1）；一个来源事件对一个收件人至多一行（I-NT2）；不含自由文本（I-NT3）；写入后只能标为已读（I-NT4）；不通知引起这次变化的本人（I-NT5） | 迁移 `linkage/0004_notifications.sql` 的头注释，那里写作 I-N1–I-N5 |
