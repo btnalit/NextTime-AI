@@ -19,7 +19,8 @@
 - `packages/shared/src/goal-plan.ts`：存下来的计划的宽 schema 认得这种检查；`StepAcceptanceCheckSchema` 现在是 Worker 步和操作步共用的，分开，操作步写不出它；提议用的 schema 照旧拒收。
 - `packages/shared/src/procedure.ts`：流程模板里 Worker 步带 `acceptance` 读得懂、发布时拒收（D7）。
 - `packages/kernel/src/application/goal/plan.ts`：`paramsMappers` 与 `acceptanceReferenceProblems` 认得新种类。
-- `advance.ts` 阶段 A 与 `acceptance-check.ts`：声明了它的步骤不判、不放行，目标 `paused(needs_decision)`，原因写明这个版本不做这种检查。
+- 内核照第 7 节那张四行的表做，只做读法目标不会自己停下来（内核席位在 main 上量过）：在等的步骤由 `markReconcileDue` 叫醒后暂停；执行器查步骤检查的那段按种类过滤；恢复时开轮之前就暂停；没开始的步骤在开工前停。
+  原因写明这个版本不做这种检查。I-G5 检查器对这种行写成「不判」。
 
 ## 4. 会踩的坑
 
@@ -27,11 +28,12 @@
 - 协调线程如果想给带容差的 `within` 留口子（D2），要在这一片定稿前说，放进宽 schema；合入后再加又是一次底线。开 PR 前问一句。
 - `paramsMappers` 现在只认 `observe_predicate` 和 `observe_absent`：不改的话 `observe.params` 会原样出现在 `get_goal` 里。凭据席位要一条测试。
 - `docs/contracts/capabilities.json` 会变，`pnpm contract:check` 要过；`packages/web/e2e` 的替身跟着补。
+- 内核席位的试验代码在项目共享文件夹 `dev-loop/kernel-seat/oc-design/`（`oc0-rollback.body.ts` 四个场景，有说明），可以直接改成这一片的测试。
 - 标题里写 `(OC-0)`，不要带 `OC-1`，否则巡检以为后一片也有人做了。
 
 ## 5. 怎么验收
 
-- 单元与集成测试：存着这种检查的计划读得出来（含已结束的目标）、`get_goal` 里参数是遮过的；提议、修订、规划器报告、流程发布四个入口都拒收；直接写进库的这种步骤走到验收时目标暂停、检查行不动。
+- 单元与集成测试：存着这种检查的计划读得出来（含已结束的目标）、`get_goal` 里参数是遮过的；提议、修订、规划器报告、流程发布四个入口都拒收；第 10 节场景 h 的四种情形各一条（目标暂停后等待中的检查行会作废，是预期）。
 - 回滚演练的字段清单里这时不会有这一项（还没有版本产生它），是预期。
 - 席位以 `review-route` 为准；路由没给凭据席位也请它看（它在 #2010 上要求的）。
 
