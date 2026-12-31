@@ -17,7 +17,7 @@
 
 1. 每次 push 到 `main`，`release-please.yml` 跑一次 `googleapis/release-please-action`。
 2. 它扫描自上一个 tag 以来的所有 commit，按 conventional commits 前缀分类（`feat:` → Features，
-   `fix:` → Bug Fixes，`feat!:`/`BREAKING CHANGE:` → 触发 major——本仓库 commit 已经在用
+   `fix:` → Bug Fixes，`feat!:`/`BREAKING CHANGE:` → 1.0.0 之前只升 minor（`release-please-config.json` 的 `bump-minor-pre-major`），之后触发 major——本仓库 commit 已经在用
    `feat/fix/docs/chore(scope): ...` 前缀，见 `git log`），据此算出下一个版本号，然后**开一个
    标题形如 `chore: release X.Y.Z` 的 PR**（没有就开，有就更新到最新累积状态——同一个 PR 会随着
    `main` 上新 commit 不断 force-push 更新，不会开出第二个）。这个 PR 本身改两处：根

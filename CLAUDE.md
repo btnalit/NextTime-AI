@@ -48,7 +48,8 @@
 
 - 主机别名、内网 IP 与网段、数据目录与检出路径、密钥、Handle / token、外部系统的 ID 只存在
   gitignored 的 `docs/private/` 与主机 `.env` / `secrets/`；不写进任何入库文件、commit
-  message、PR 描述、issue。
+  message、PR 描述、issue。新增的行、提交信息、PR 标题与正文由 CI 和 `review-gate` 状态查（`dev-loop.md` §5），但那是推送之后；
+  评论和 issue 没有东西查。推送前、贴正文前自己跑 `node scripts/guards/red-line.mjs [--text <文件>]`。
 - 三条设计底线不可降级：agent / kernel 进程不持凭证；触及有凭证、内部或有状态系统的动作
   必经审批；隔离与审计只增不减。
 

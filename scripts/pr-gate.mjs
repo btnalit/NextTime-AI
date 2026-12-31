@@ -14,6 +14,9 @@
 //       a commit status of that name (statusOf) and exits 0 once it is written, or when the pull
 //       request is not against the default branch and gets none:
 //       .github/workflows/review-gate.yml does it for the seats' verdicts, on every push and verdict
+//       comment. For release-please's own pull request that status is made of RELEASE_STATUS instead.
+//   node scripts/pr-gate.mjs audit
+//       the RELEASE_AUDITS alone, printing what they find: CI's `quality` job runs it on a release PR.
 //   node scripts/pr-gate.mjs release <PR> [--skip-audit]
 //       a release-please PR · required checks green · not behind main · the hand-written notes
 //       are in the body · no open legacy row marked 「发版前必须关闭」 · every dependency tree that
@@ -47,6 +50,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { claimsOf } from './claims.mjs';
+import { loadWords, redLine } from './guards/red-line.mjs';
 import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, git, isOpenRow, isRecordSubject, isReleaseBlocker, parseLegacyTable, readRepoFile, recordBatches, utcDay } from './guards/loop-ledger.mjs';
 import { STAGE_STATE, queueItems } from './guards/stage-ledger.mjs';
 import { REVIEW_MAP, pathsOf, prLabels, pullChanges, repoSlug, route } from './review-route.mjs';
@@ -312,6 +316,7 @@ export const GATE_SOURCES = [
   'scripts/guards/loop-ledger.mjs',
   'scripts/guards/stage-ledger.mjs',
   'scripts/guards/staging-paths.mjs',
+  'scripts/guards/red-line.mjs',
 ];
 
 /**
@@ -383,6 +388,23 @@ export function baseMergeTester(compare, baseRef, runGit = () => undefined) {
 }
 
 const check = (name, problems, pass) => ({ name, ok: problems.length === 0, problems, detail: problems.length === 0 ? pass : problems.join('; ') });
+
+/**
+ * The pull request's title and body against the public repository's red line (scripts/guards/red-line.mjs):
+ * internal addresses, and the private `words` where this run was given the list. The `guards` job reads
+ * what the commits add and say; the title and body change without a push, so they are read here, on
+ * every edit (review-gate.yml).
+ */
+function publicText(pr, words) {
+  const found = redLine(
+    [
+      { where: 'the title', text: pr.title ?? '', kind: 'text' },
+      { where: 'the body', text: pr.body ?? '', kind: 'text' },
+    ],
+    words,
+  );
+  return check('public-text', found, `title and body clean (${words.length > 0 ? `addresses, ${words.length} private words` : 'addresses only: no word list'})`);
+}
 
 function commonChecks(pr, runs, behindBy, required, mustSucceed) {
   return [
@@ -465,7 +487,7 @@ function laterChanges({ seat, verdictHead, commits, isBaseMerge, changedBy, map,
  * when it has none. `changedBy(commit)` lists what a plain commit changed (changedBy); without it
  * no list is known, and every commit after a verdict asks for a new one.
  */
-export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, changedBy = () => undefined, ownPatch, comments, map, stage, steward, records, labels }) {
+export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, changedBy = () => undefined, ownPatch, comments, map, stage, steward, records, labels, words = [] }) {
   const routed = route(map, files, labels ?? (pr.labels ?? []).map((l) => l.name));
   const needsUx = routed.seats.includes('ux');
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
@@ -525,6 +547,7 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, b
       needsHandoff ? 'the body says what to record' : 'not needed',
     ),
   );
+  checks.push(publicText(pr, words));
   return checks;
 }
 
@@ -568,23 +591,33 @@ export const RELEASE_AUDITS = [
   { dir: 'deploy/worker-runtime/pi', command: ['npm', 'audit', '--package-lock-only', '--audit-level', 'high'] },
 ];
 
-function runReleaseAudits() {
+/** `show` lets the audits print: CI's `quality` runs them on a release PR (`pr-gate.mjs audit`), and its log is where the advisory is read. */
+function runReleaseAudits({ show = false } = {}) {
   const failed = RELEASE_AUDITS.flatMap(({ dir, command: [cmd, ...args] }) => {
-    const run = spawnSync(cmd, args, { cwd: join(REPO_ROOT, dir), encoding: 'utf8' });
+    const run = spawnSync(cmd, args, { cwd: join(REPO_ROOT, dir), encoding: 'utf8', ...(show && { stdio: 'inherit' }) });
     return run.status === 0 ? [] : [`${[cmd, ...args].join(' ')} in ${dir} exited ${run.status ?? run.error?.message}`];
   });
   return { ok: failed.length === 0, detail: failed.join('; ') };
 }
 
-/** Release checks. `input`: { pr, runs, behindBy, statusMd, audit, freeze?, merged? }. */
-export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, merged }) {
+/**
+ * Of the release checks, the ones the `review-gate` status of a release PR is made of. What is left
+ * out GitHub holds itself once the status is required: the required checks and "not behind" by branch
+ * protection, the audits by the `quality` job, which runs them on a release PR (ci.yml).
+ */
+export const RELEASE_STATUS = ['release-pr', 'notes', 'blockers', 'freeze', 'public-text'];
+
+/** Release checks. `input`: { pr, runs, behindBy, statusMd, audit, freeze?, merged?, words? }. */
+export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, merged, words = [] }) {
   const isRelease = /^chore\(main\): release \d+\.\d+\.\d+$/.test(pr.title) && pr.head.ref.startsWith('release-please--');
   const checks = [
     check('release-pr', isRelease ? [] : [`"${pr.title}" on ${pr.head.ref} is not a release-please PR`], pr.title),
     ...commonChecks(pr, runs, behindBy, REQUIRED_CHECKS, REQUIRED_CHECKS),
   ];
   const absent = NOTES.filter((n) => !(pr.body ?? '').includes(n));
-  checks.push(check('notes', absent.map((n) => `no 「${n}」 in the body`), 'hand-written notes are in the body'));
+  // Waiting, not wrong: the notes go in last, right before the merge (release.md §2), and until then the status is pending.
+  const noNotes = absent.map((n) => `no 「${n}」 in the body`);
+  checks.push({ ...check('notes', noNotes, 'hand-written notes are in the body'), waiting: noNotes });
   const rows = parseLegacyTable(statusMd);
   const blockers = rows.filter(isReleaseBlocker).map((r) => r.id);
   checks.push(check('blockers', blockers.length > 0 ? [`open legacy marked 「发版前必须关闭」: ${blockers.join(', ')}`] : [], 'no open release blocker'));
@@ -592,6 +625,7 @@ export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, mer
   const frozen = freezeProblems({ freeze, version, merged, rows });
   checks.push(check('freeze', frozen.problems, frozen.detail));
   checks.push(check('audit', audit.ok ? [] : [audit.detail], 'pnpm audit and the pi runtime\'s npm audit: no high or critical advisory'));
+  checks.push(publicText(pr, words));
   return checks;
 }
 
@@ -732,11 +766,14 @@ function judge({ mode, slug, pr, flags, names, overCap }) {
       },
       // A label ever put on the PR counts, so taking ratchet-raise off after CI cannot drop host-ci.
       labels: prLabels(slug, number),
+      words: wants('public-text') ? loadWords().words : [],
     });
   } else {
     const audit = flags.includes('--skip-audit')
       ? { ok: false, detail: 'skipped (--skip-audit): run the RELEASE_AUDITS before merging' }
-      : runReleaseAudits();
+      : wants('audit')
+        ? runReleaseAudits()
+        : { ok: false, detail: 'not asked for' };
     // The base's freeze, like the base's legacy table: what main says this release needs.
     const freeze = JSON.parse(fromBase(LOOP_STATE)).release?.freeze;
     const merged = new Map(
@@ -752,6 +789,7 @@ function judge({ mode, slug, pr, flags, names, overCap }) {
       audit,
       freeze,
       merged,
+      words: wants('public-text') ? loadWords().words : [],
     });
   }
   if (wants('gate-source')) {
@@ -762,13 +800,16 @@ function judge({ mode, slug, pr, flags, names, overCap }) {
   return names === undefined ? checks : only(checks, names);
 }
 
-/** The commit status of pull request `pr`; `read()` gives the checks it is made of. What cannot be read has not passed. */
+/**
+ * The commit status of pull request `pr`; `read(mode, names)` gives the checks it is made of. What
+ * cannot be read has not passed. release-please's own pull request, while it only ships a version, asks
+ * no seat: its status is whether it may be released (RELEASE_STATUS), so that a release without its
+ * notes, over an open blocker or past a freeze cannot be merged by forgetting `pr-gate.mjs release`.
+ */
 function readStatus(slug, pr, read) {
   try {
-    if (isReleasePull(pr) && isVersionOnly(pr, pullChanges(slug, pr.number))) {
-      return { state: 'success', description: 'release PR: no seat required, pr-gate release decides' };
-    }
-    const checks = pr.draft ? [] : read();
+    const release = isReleasePull(pr) && isVersionOnly(pr, pullChanges(slug, pr.number));
+    const checks = pr.draft ? [] : release ? read('release', RELEASE_STATUS) : read();
     if (checks.length > 0) console.log(render(checks));
     return statusOf(pr, checks);
   } catch (err) {
@@ -779,17 +820,22 @@ function readStatus(slug, pr, read) {
 
 function main() {
   const [mode, number, ...flags] = process.argv.slice(2);
+  if (mode === 'audit' && number === undefined) {
+    const audit = runReleaseAudits({ show: true });
+    console.log(audit.ok ? 'RESULT ok' : `RESULT failed=audit — ${audit.detail}`);
+    process.exit(audit.ok ? 0 : 1);
+  }
   const value = (name) => (flags.includes(name) ? flags[flags.indexOf(name) + 1] ?? '' : undefined);
   const names = value('--only')?.split(',');
   const context = value('--status');
   const overCap = value('--over-record-cap')?.replace(/\s+/g, ' ').trim();
   if (!['merge', 'release'].includes(mode) || !/^\d+$/.test(number ?? '') || context === '' || (context !== undefined && mode !== 'merge') || overCap === '' || overCap?.startsWith('--')) {
-    console.error('usage: pr-gate.mjs merge <PR> [--steward [--over-record-cap "<reason>"]] [--only <check,…>] [--status <context>] | pr-gate.mjs release <PR> [--skip-audit]');
+    console.error('usage: pr-gate.mjs merge <PR> [--steward [--over-record-cap "<reason>"]] [--only <check,…>] [--status <context>] | pr-gate.mjs release <PR> [--skip-audit] | pr-gate.mjs audit');
     process.exit(2);
   }
   const slug = repoSlug();
   const pr = JSON.parse(gh(`repos/${slug}/pulls/${number}`));
-  const read = () => judge({ mode, slug, pr, flags, names, overCap });
+  const read = (as = mode, of = names) => judge({ mode: as, slug, pr, flags, names: of, overCap });
   if (context === undefined) {
     const checks = read();
     console.log(render(checks));
