@@ -19,8 +19,8 @@
 - `packages/shared/src/goal-plan.ts`：存下来的计划的宽 schema 认得这种检查；`StepAcceptanceCheckSchema` 现在是 Worker 步和操作步共用的，分开，操作步写不出它；提议用的 schema 照旧拒收。
 - `packages/shared/src/procedure.ts`：流程模板里 Worker 步带 `acceptance` 读得懂、发布时拒收（D7）。
 - `packages/kernel/src/application/goal/plan.ts`：`paramsMappers` 与 `acceptanceReferenceProblems` 认得新种类。
-- 内核照第 7 节那张四行的表做，只做读法目标不会自己停下来（内核席位在 main 上量过）：在等的步骤由 `markReconcileDue` 叫醒后暂停；执行器查步骤检查的那段按种类过滤；恢复时开轮之前就暂停；没开始的步骤在开工前停。
-  原因写明这个版本不做这种检查。I-G5 检查器对这种行写成「不判」。
+- 内核照第 7 节那张四行的表做，只做读法目标不会自己停下来（内核席位在 main 上量过）：在等的步骤由 `advancer.ts` 的 `markReconcileDue` 叫醒后暂停；`acceptance-check.ts` 的 `listDueAcceptanceChecks` 里步骤检查那段按种类过滤；恢复时在 `acceptance-checks.ts` 的 `openStepAcceptanceRound` 之前就暂停；没开始的步骤在开工前停。
+  原因写明这个版本不做这种检查。I-G5 检查器（`substrate/audit/goal-invariant-checks.ts`）对这种行写成「不判」。
 
 ## 4. 会踩的坑
 
@@ -34,7 +34,7 @@
 ## 5. 怎么验收
 
 - 单元与集成测试：存着这种检查的计划读得出来（含已结束的目标）、`get_goal` 里参数是遮过的；提议、修订、规划器报告、流程发布四个入口都拒收；第 10 节场景 h 的四种情形各一条（目标暂停后等待中的检查行会作废，是预期）。
-- 回滚演练的字段清单里这时不会有这一项（还没有版本产生它），是预期。
+- 回滚演练日志的那一行不会出现这一项：它只列目标级检查，让它列出步骤级的是 OC-1 的事。
 - 席位以 `review-route` 为准；路由没给凭据席位也请它看（它在 #2010 上要求的）。
 
 ## 6. 要谁定的事
