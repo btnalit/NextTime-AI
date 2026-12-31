@@ -152,6 +152,7 @@ import {
   parseSetPolicyPayload,
   readEffectivePolicy,
   readGatekeeperPolicy,
+  ruleRequesterCanApprove,
   setAutoApprovedActionKind,
   setPolicy,
 } from '../../governance/policy/index.js';
@@ -2266,10 +2267,11 @@ const listActionRequestsHandler: CapabilityHandler = async (client, workspaceId,
  *
  *  Legacy 218: it is ticked on one ActionRequest (`actionRequestId`), and allows the definition
  *  that request was made against — the one the person looked at — only: the rule records its
- *  digest, and a later revision with another definition goes back through approval
- *  (`policies.ts` `autoApproveConsent`). The request must be on the same gate and action kind
- *  (400), visible to the caller (404, like `get_action`), and made against the definition published
- *  now (409 `version_changed` otherwise: allowing "the latest" would allow one nobody saw).
+ *  digest, and has no say under a later revision with another definition (`policies.ts`
+ *  `autoApproveConsent`; legacy 1251: the workspace-wide rule applies, else the default). The
+ *  request must be on the same gate and action kind (400), visible to the caller (404, like
+ *  `get_action`), and made against the definition published now (409 `version_changed` otherwise:
+ *  allowing "the latest" would allow one nobody saw).
  *
  *  Who may tick it (legacy 218, found by the leftover-232 sweep and review #493): whoever may
  *  approve that very request — `assertMayApprove`, the gates `approve` itself applies: the
@@ -2310,8 +2312,13 @@ const setAutoApprovedActionKindHandler: CapabilityHandler = async (client, works
   // An "always allow" outlives this request: the self-approval narrowing in force now applies too,
   // even if it was set after the request was made (its own snapshot is what `approve` reads).
   if (caller.id === request.onBehalfOf) {
-    const rule = await readEffectivePolicy(client, workspaceId, gatekeeperId, actionKindTag);
-    if (rule?.requesterCanApprove === false) {
+    const { rule, everyGateRule } = await readEffectivePolicy(
+      client,
+      workspaceId,
+      gatekeeperId,
+      actionKindTag,
+    );
+    if (ruleRequesterCanApprove(rule ?? undefined, everyGateRule ?? undefined) === false) {
       throw new SelfApprovalNotAllowedError(request.id, caller.id);
     }
   }
@@ -2378,7 +2385,7 @@ async function definitionInForce(client: PoolClient, workspaceId: string, row: P
  *  workspace-wide any string became a row in the policy list every member reads. A gate-scoped
  *  `autoApprove: true` allows one published definition — the `operationVersion` the caller looked
  *  at (400 without it, 409 `version_changed` when another version is published now). The rule
- *  records that version's digest; a revision published later goes back through approval. */
+ *  records that version's digest and has no say under a revision published later. */
 const setPolicyHandler: CapabilityHandler = async (client, workspaceId, params) => {
   const { policy } = params as { policy: unknown };
   const payload = parseSetPolicyPayload(policy);

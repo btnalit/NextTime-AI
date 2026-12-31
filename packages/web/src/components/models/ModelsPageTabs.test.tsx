@@ -389,7 +389,10 @@ describe('模型与配额 · 审批策略', () => {
     const { http } = kernel('owner');
     open(http, 'policies');
     const notice = await screen.findByTestId('policies-suspended');
-    expect(notice.textContent).toContain('不再起作用，按上面的默认办法处理');
+    // Legacy 1251: the rule for every system comes before the default.
+    expect(notice.textContent).toContain(
+      '不再起作用。有针对所有系统的规则就按那条处理，没有就按上面的默认办法',
+    );
     expect(notice.textContent).not.toContain('走审批');
   });
 

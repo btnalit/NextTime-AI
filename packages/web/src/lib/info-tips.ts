@@ -34,8 +34,8 @@ export const INFO_TIPS = {
   },
   requesterSelfApprove: {
     topic: { zh: '请求人自批', en: 'Requester may approve' },
-    zh: '默认：请求人能批自己的中、低影响请求，高影响要别人批；选「不允许」就都要别人批。',
-    en: 'By default a requester may approve their own request below high impact; “Not allowed” always takes someone else.',
+    zh: '默认：中、低影响能自批，高影响不能；针对所有系统的规则写了「不允许」时也不能。',
+    en: 'By default a requester may approve their own request below high impact, unless the rule for every system says “Not allowed”.',
   },
   modelNarrowing: {
     topic: { zh: '模型', en: 'Model' },
