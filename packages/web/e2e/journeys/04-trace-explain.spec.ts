@@ -26,7 +26,7 @@ import {
  *     `components/chat/MessageReferences.test.tsx`（单测更快、更聚焦——同一件事在这里再用一次真实
  *     Turn 走一遍不会带来新的置信度，只会重复"发一条不带 id 的消息"这一步的等待时间）。
  *   - 错: 引用的 Fact 已被上位事实取代（superseded）/失效（invalidated）——explain 要如实说明。已由
- *     `AuditPage.test.tsx`/`ExplainSection`/`ProvenanceChain` 自身的单测覆盖（渲染
+ *     `AuditPage.test.tsx`/`ProvenanceChain` 自身的单测覆盖（渲染
  *     `invalidatedAt`/`invalidationReason`）；这里不重复造一个失效 Fact 的夹具。
  *   - 无权限: auditor 以下角色能不能看到 explain 里的敏感字段——`audit.spec.ts` 已覆盖（审计页本身
  *     已经做了 redact）。
@@ -199,11 +199,9 @@ test.describe('Journey ④: 追溯"agent 为什么这么说"', () => {
     const referenceLink = referenceChip.locator('a');
     await expect(referenceLink).toHaveAttribute('href', `#/govern/audit?nodeId=${factId}`);
 
-    // --- 2. 点击引用，进入审计页的 explain --------------------------------------------------------
+    // --- 2. 点击引用，进入审计页，溯源抽屉直接打开 ------------------------------------------------
     await referenceLink.click();
-    await expect(page.getByRole('heading', { level: 1, name: /审计/ })).toBeVisible({
-      timeout: 15_000,
-    });
+    await expect(page.getByRole('dialog', { name: '溯源' })).toBeVisible({ timeout: 15_000 });
 
     // --- 3. 看到完整来源链：Fact → Activity → Source ---------------------------------------------
     const chain = page.getByTestId('explain-chain');
@@ -225,5 +223,10 @@ test.describe('Journey ④: 追溯"agent 为什么这么说"', () => {
     const scrollWidth = await chain.evaluate((el) => el.scrollWidth);
     const clientWidth = await chain.evaluate((el) => el.clientWidth);
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
+
+    // --- 关上抽屉，下面是审计列表 -------------------------------------------------------------------
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { level: 1, name: /审计/ })).toBeVisible();
+    await expect(page.getByTestId('audit-row').first()).toBeVisible({ timeout: 15_000 });
   });
 });

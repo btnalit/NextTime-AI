@@ -27,7 +27,7 @@ export interface MembersTableProps {
   readonly onOpen: (row: PrincipalRow) => void;
   readonly rowMenu?: (row: PrincipalRow) => readonly RowMenuItem[];
   readonly onChanged: (row: PrincipalRow) => void;
-  /** Role changes that did not go through, by member: said in that member's row. */
+  /** A role change refused because the member was disabled meanwhile; the page says so. */
   readonly onRoleRefused: (error: unknown, row: PrincipalRow) => void;
   readonly onForbidden: (capabilityName: CapabilityName) => void;
   readonly onStale: () => void;

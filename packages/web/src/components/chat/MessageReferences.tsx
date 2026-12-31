@@ -23,7 +23,7 @@ interface ResolvedReference {
   readonly typeName: string | undefined;
 }
 
-/** A short label for the chip — the same fields `ProvenanceChain`/`ExplainSection` already use to
+/** A short label for the chip — the same fields `ProvenanceChain`/`ExplainResultView` already use to
  *  name a Fact/Decision, so a reference chip here and the same node's own segment on the audit page
  *  read consistently. An Activity has no such field to fall back on — before console redesign P3-2
  *  this rendered the raw wire `activity.kind` (e.g. "agent_turn") as the chip's name, plus

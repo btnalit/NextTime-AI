@@ -1,5 +1,5 @@
 import { visibleLines } from '@nexttime/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
 import { failureReading } from '../../lib/action-outcome.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -10,6 +10,7 @@ import { policyDecisionLabel } from '../../lib/labels.js';
 import { hrefs } from '../../lib/router.js';
 import { FailureReasonText } from '../approvals/ActionFailure.js';
 import { nameOf, resourceScopeLabel } from '../approvals/useDirectoryNames.js';
+import { Button } from '../kit/button.js';
 import { RedactedNote } from '../kit/redacted-note.js';
 import { ApprovalCard } from '../ui/ApprovalCard.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
@@ -21,32 +22,28 @@ export interface ApprovalContextProps {
   readonly actionRequestId: string;
   readonly principalNames?: ReadonlyMap<string, string>;
   readonly gatekeeperNames?: ReadonlyMap<string, string>;
-  /** Fires once the request is loaded — the page hands its `approvalDecisionId` to the explain
-   *  section (a decided request's provenance root). */
-  readonly onLoaded: (row: ActionRequestRow) => void;
+  /** Opens 溯源 on the request's decision (`approvalDecisionId`), once it has one. */
+  readonly onExplain: (nodeId: string) => void;
 }
 
 /**
  * components/audit/ApprovalContext (S6-A A4 — docs/console-completion-plan.md §5.5 "从 …
  * 审批详情 … 加'查看溯源'链接"): the audit page opened from an approval — the request itself
  * (`get_action`, read-only `ui/ApprovalCard`, no decision controls here) with its human decision
- * and its WorkerRun, so the reader sees what was approved next to the audit rows and the
- * decision's provenance chain the other two sections load for it.
+ * and its WorkerRun, so the reader sees what was approved above the audit rows about it; the
+ * decision's provenance opens from here.
  */
 export function ApprovalContext({
   http,
   actionRequestId,
   principalNames,
   gatekeeperNames,
-  onLoaded,
+  onExplain,
 }: ApprovalContextProps) {
   const t = useT();
   const canOpen = useCanOpen();
   const [row, setRow] = useState<ActionRequestRow | null>(null);
   const [error, setError] = useState<unknown | null>(null);
-  // Read at load time only — a fresh `onLoaded` closure per render must not re-fetch.
-  const onLoadedRef = useRef(onLoaded);
-  onLoadedRef.current = onLoaded;
 
   useEffect(() => {
     let cancelled = false;
@@ -57,7 +54,6 @@ export function ApprovalContext({
       .then((loaded) => {
         if (cancelled) return;
         setRow(loaded);
-        onLoadedRef.current(loaded);
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err);
@@ -79,6 +75,17 @@ export function ApprovalContext({
     >
       <div className="section-header">
         <h2 id="approval-context-title">{t('审批上下文', 'Approval context')}</h2>
+        {row?.approvalDecisionId ? (
+          <Button
+            size="s"
+            onClick={() => {
+              if (row.approvalDecisionId) onExplain(row.approvalDecisionId);
+            }}
+            data-testid="approval-context-explain"
+          >
+            {t('看这次决定的溯源', 'Provenance of this decision')}
+          </Button>
+        ) : null}
       </div>
       {error !== null ? (
         <ErrorBanner

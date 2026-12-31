@@ -79,10 +79,8 @@
             { "file": "scripts/accept_s2.sh", "has": "real_goal_run" },
             { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_journey_run" },
             { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_calibration_run" },
+            { "file": "scripts/lib/accept-s2-real-journeys.sh", "has": "real_checkpoint_run" },
             { "file": "deploy/accept-s2/journeys/checkpoint.txt" }
-          ],
-          "gaps": [
-            { "what": "用日常说法要求「先给我看过再继续」，模型自己提出检查点：场景有了（real_checkpoint_run），还没在真实模型上通过", "task": "GO19a-2", "gate": true }
           ]
         },
         "host": { "manual": "RS1：维护者提真实目标，人工抽查报告" }
@@ -189,8 +187,10 @@
         },
         "staging": { "covered": [{ "file": "scripts/lib/accept-s2-documents.sh" }, { "file": "scripts/lib/accept-s2-images.sh" }] },
         "real": {
-          "covered": [{ "file": "scripts/accept_s2.sh", "has": "real_image_step" }],
-          "gaps": [{ "what": "文档附件在真实模型下的预演（AT3）还没跑", "task": "at3-real" }]
+          "covered": [
+            { "file": "scripts/accept_s2.sh", "has": "real_image_step" },
+            { "file": "scripts/lib/accept-s2-documents.sh", "has": "real_doc_step" }
+          ]
         },
         "host": { "gaps": [{ "what": "主机上没跑过", "accepted": "由 staging 代替（计划 2026-12-23 第 4.1 节）" }] }
       }
