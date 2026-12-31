@@ -79,19 +79,57 @@ describe('resourceIdSource', () => {
     expect(shown[1]).toBe('未命名 Worker 定义 / Worker 定义');
   });
 
-  it('maps an Operation to the `${gatekeeperId}:${name}` id the kernel audits it under, named by its gate', async () => {
+  it('offers nothing to filter by for a kind the audit names by a key: its rows hold no id', () => {
+    expect(resourceIdSource('ontology_type', t)).toBeNull();
+    expect(resourceIdSource('module', t)).toBeNull();
+  });
+
+  it('a task reads as the Worker it was given to, its status beside it, two alike told apart', async () => {
     const http = caller({
-      list_operations: (params) => {
-        expect(params).toEqual({ q: 'restart' });
-        return { items: [{ gatekeeperId: 'gk-1', name: 'restart', status: 'published' }] };
-      },
-      list_gatekeepers: () => ({ items: [{ id: 'gk-1', name: 'docker-prod' }] }),
+      list_tasks: () => ({
+        items: ['aaaaaaaa-1', 'bbbbbbbb-2', 'cccccccc-3'].map((id) => ({
+          id,
+          status: 'completed',
+          createdAt: '2026-09-03T00:00:00.000Z',
+        })),
+      }),
+      resolve_refs: () => ({
+        items: [
+          { id: 'aaaaaaaa-1', kind: 'task', name: 'ops-runner' },
+          { id: 'bbbbbbbb-2', kind: 'task', name: 'ops-runner' },
+        ],
+      }),
     });
-    const options = await resourceIdSource('operation', t)?.load(http, ' restart ');
-    expect(options).toEqual([
-      // Legacy sweep (console batch, 2026-10-16): the status reads as its label.
-      { id: 'gk-1:restart', label: 'restart', detail: 'docker-prod · 已发布' },
+    const options = await resourceIdSource('task', t)?.load(http, '');
+    expect(options?.map((option) => option.label)).toEqual([
+      'ops-runner · aaaaaaaa',
+      'ops-runner · bbbbbbbb',
+      `任务 ${'cccccccc'}`,
     ]);
+    expect(options?.[0]?.detail).toContain('已完成');
+  });
+
+  it('a goal reads as what it asks for; one the reader cannot list, as a goal by its short id', async () => {
+    const row = (resourceId: string, action: string) => ({
+      id: `a-${resourceId}`,
+      action,
+      resourceType: 'goal_run',
+      resourceId,
+      payload: {},
+      createdAt: '2026-09-03T00:00:00.000Z',
+    });
+    const http = caller({
+      audit_query: () => ({
+        items: [row('aaaaaaaa-1', 'goal_run.pause'), row('bbbbbbbb-2', 'get_goal')],
+      }),
+      list_goals: () => ({ items: [{ id: 'aaaaaaaa-1', statement: '把日志轮转配好' }] }),
+    });
+    const options = await resourceIdSource('goal_run', t)?.load(http, '');
+    expect(options?.map((option) => option.label)).toEqual([
+      '把日志轮转配好',
+      `目标 ${'bbbbbbbb'}`,
+    ]);
+    expect(options?.[0]?.detail).toContain('目标已暂停');
   });
 
   it('legacy sweep: a Decision picker option shows its status as a label, never the raw value', async () => {
@@ -147,14 +185,6 @@ describe('resourceIdSource', () => {
     expect(labels[2]).toBe('restart web');
   });
 
-  it('maps an ontology type to its name (the kernel’s resourceId for it)', async () => {
-    const http = caller({
-      list_types: () => ({ items: [{ kind: 'object', name: 'Host', description: '' }] }),
-    });
-    const options = await resourceIdSource('ontology_type', t)?.load(http, '');
-    expect(options).toEqual([{ id: 'Host', label: 'Host', detail: '对象' }]);
-  });
-
   it('legacy 247 (review #501 on #661): a masked connection-request address is labelled as hidden, never as `[redacted]`', async () => {
     const http = caller({
       list_connection_requests: () => ({
@@ -195,8 +225,10 @@ describe('resourceIdSource', () => {
       resolve_refs: () => ({ items: [] }),
     });
     const options = await provenanceNodeSource('fact', t).load(http, '');
+    // It is what it is, not what was last done to it: the box shows the label once picked.
+    expect(options.map((o) => [o.id, o.label])).toEqual([['f-1', `事实 ${'f-1'}`]]);
     // Legacy sweep (console batch, 2026-10-16): the action reads as its label, not the raw name.
-    expect(options.map((o) => [o.id, o.label])).toEqual([['f-1', '验证事实']]);
+    expect(options[0]?.detail).toMatch(/^验证事实 · /);
   });
 });
 
@@ -229,7 +261,7 @@ describe('legacy 153 ②: candidate labels in the console’s words, not the ont
     ]);
   });
 
-  it('a gate reads its transport, an ontology type its kind, in words', async () => {
+  it('a gate reads its transport in words', async () => {
     const gates = await resourceIdSource('gatekeeper', t)?.load(
       caller({
         list_gatekeepers: () => ({
@@ -239,11 +271,6 @@ describe('legacy 153 ②: candidate labels in the console’s words, not the ont
       '',
     );
     expect(gates?.[0]?.detail).not.toBe('cli');
-    const types = await resourceIdSource('ontology_type', t)?.load(
-      caller({ list_types: () => ({ items: [{ kind: 'object', name: 'Server' }] }) }),
-      '',
-    );
-    expect(types?.[0]?.detail).toBe('对象');
   });
 });
 
