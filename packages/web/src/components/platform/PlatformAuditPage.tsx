@@ -60,7 +60,7 @@ const USER_SEARCH_DEBOUNCE_MS = 250;
  *
  * S8 W4-A (ui-audit AU1 "平台审计页停止要求裸 UUID 输入", copy-guard baseline: 2 UUID entries):
  * the actor filter is a `<select>` over `list_users` (degrades to a raw-id text input only when
- * that call is refused/fails, same convention `AuditLogSection`'s own actor filter already uses);
+ * that call is refused/fails, same convention the audit page's own actor filter already uses);
  * each row's own actor resolves through the same `list_users` result before falling back to
  * `formatAuditActor`'s `shortId`-truncated id (there is no `resolve_refs` kind for a platform
  * user, so a `RefChip` cannot self-resolve one) — never a bare full UUID. `resourceId` in the row
@@ -69,7 +69,7 @@ const USER_SEARCH_DEBOUNCE_MS = 250;
  * S8 W4-A (ui-audit PA1 "见 S11"): the subtitle used to claim "every platform-scope write", but
  * `platform_audit_query`'s stream is the same `workspace_id is null` table every platform-scope
  * capability dispatch audits itself under, reads included — same "default hides pure reads, a
- * toggle shows them" fix `AuditLogSection`'s own S11 fix applies; the subtitle now says what the
+ * toggle shows them" fix the audit page's own S11 fix applies; the subtitle now says what the
  * stream actually is. Legacy 669: the reads are left out by the kernel (`excludeReads`), before
  * paging, not here after it.
  */
@@ -91,7 +91,7 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
   const audit = useCapabilityList<PlatformAuditRecordWire>(http, 'platform_audit_query', params);
 
   // S8 W4-A (ui-audit AU1 "平台审计页停止要求裸 UUID 输入"): a `<select>` over `list_users` when
-  // readable — same degrade-to-text-input convention `AuditLogSection`'s own actor filter already
+  // readable — same degrade-to-text-input convention the audit page's own actor filter already
   // uses when `list_principals` is refused (`principalsUnavailable`).
   // Field-inventory §11: the actor `<select>` used to hold only `list_users`'s first page (50).
   // Typing in the search box re-asks `list_users{query}` (login or display name, kernel-side), so

@@ -20,6 +20,8 @@ export interface ComboboxOption {
   readonly label: string;
   readonly secondary?: string;
   readonly disabled?: boolean;
+  /** Stands after every other match, however well it matches: what was typed, offered as it is. */
+  readonly last?: boolean;
 }
 
 export interface ComboboxProps {
@@ -70,10 +72,13 @@ export function filterComboboxOptions(
   if (q === '') return options;
   const starts: ComboboxOption[] = [];
   const contains: ComboboxOption[] = [];
+  const last: ComboboxOption[] = [];
   for (const option of options) {
     const label = option.label.toLowerCase();
     const value = option.value.toLowerCase();
-    if (label.startsWith(q) || value.startsWith(q)) starts.push(option);
+    if (option.last) {
+      if (label.includes(q) || value.includes(q)) last.push(option);
+    } else if (label.startsWith(q) || value.startsWith(q)) starts.push(option);
     else if (
       label.includes(q) ||
       value.includes(q) ||
@@ -82,7 +87,7 @@ export function filterComboboxOptions(
       contains.push(option);
     }
   }
-  return [...starts, ...contains];
+  return [...starts, ...contains, ...last];
 }
 
 /**
