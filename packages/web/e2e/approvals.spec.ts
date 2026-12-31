@@ -175,9 +175,14 @@ test.describe('S2.10 acceptance: approval card -> approve -> status update', () 
     );
     await expect(chatCard.getByRole('button', { name: '批准' })).toHaveCount(0);
     // Batch 11a: decided, the card is one line that says who decided; 查看 opens it as it was.
-    // Who decided is read once the line is on screen.
-    await chatCard.scrollIntoViewIfNeeded();
-    await expect(chatCard.getByTestId('action-card-decided')).toContainText('批准了');
+    // Who decided is read once the line is on screen. The chat opens at its end and stays there
+    // while the cards below still fill in, which can take one scroll back.
+    await expect(async () => {
+      await chatCard.scrollIntoViewIfNeeded();
+      await expect(chatCard.getByTestId('action-card-decided')).toContainText('批准了', {
+        timeout: 1_000,
+      });
+    }).toPass({ timeout: 15_000 });
     await expect(chatCard.getByTestId('action-request-card')).toHaveCount(0);
     await chatCard.getByRole('button', { name: /^查看/ }).click();
     await expect(chatCard.getByTestId('action-request-card')).toBeVisible();
