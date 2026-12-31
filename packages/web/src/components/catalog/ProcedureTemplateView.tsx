@@ -1,9 +1,10 @@
 import {
   type ProcedureBinding,
   type ProcedureStep,
-  type StepAcceptanceCheck,
+  type ProcedureVerifyStep,
   visibleText,
 } from '@nexttime/shared';
+import { checkIntent, checkIntentMeaning, isIntentCheck } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { actionKindTagText, prettyJsonVisible } from '../../lib/format.js';
 import { factCheckObjectIds, planCheckSentence } from '../../lib/goals.js';
@@ -15,11 +16,13 @@ import {
   procedureBindingIssue,
   procedureBindingSentence,
   procedureDependencySentence,
+  procedureHoldsOnlyText,
   procedureNoPlanReason,
   procedurePlanPlaces,
   procedureWorkersByKey,
 } from '../../lib/procedure-template.js';
 import { useGatekeeperNames } from '../approvals/useDirectoryNames.js';
+import { CheckIntentTag } from '../goals/CheckBaseline.js';
 import { OutputContractExplanation, OutputContractFields } from '../goals/OutputContract.js';
 import { useObjectLabels } from '../graph/useObjectLabels.js';
 import { Notice } from '../kit/notice.js';
@@ -75,6 +78,7 @@ export function ProcedureTemplateView({
     return step?.kind === 'worker' && (step.bindings ?? []).some((b) => issueOf(b, place) !== null);
   });
   const draft = status === 'draft';
+  const holdsOnly = procedureHoldsOnlyText(steps, t);
   return (
     <div className="stack-s procedure-template" data-testid="procedure-template">
       <span className="section-title">{t('步骤', 'Steps')}</span>
@@ -105,6 +109,11 @@ export function ProcedureTemplateView({
               )}
         </span>
       )}
+      {holdsOnly !== null ? (
+        <Notice tone="warn" testId="procedure-holds-only">
+          {holdsOnly}
+        </Notice>
+      ) : null}
       {hasIssue ? (
         <Notice tone="warn" testId="procedure-template-issues">
           {draft && inUseVersion !== undefined
@@ -281,7 +290,7 @@ function VerifyCheckLine({
   t,
 }: {
   readonly http: CapabilityCaller;
-  readonly check: StepAcceptanceCheck;
+  readonly check: NonNullable<ProcedureVerifyStep['check']>;
   readonly t: Translate;
 }) {
   const gateNames = useGatekeeperNames(http);
@@ -289,12 +298,22 @@ function VerifyCheckLine({
     http,
     check.kind === 'fact_predicate' ? factCheckObjectIds(check.fact) : [],
   );
+  const intent = checkIntent(check);
   return (
-    <span className="text-small" data-testid="procedure-template-check">
-      <span className="text-3">
-        {t('在目标里由平台检查：', 'In a goal, the platform checks: ')}
+    <>
+      <span className="text-small" data-testid="procedure-template-check">
+        <span className="text-3">
+          {t('在目标里由平台检查：', 'In a goal, the platform checks: ')}
+        </span>
+        {planCheckSentence(check, gateNames, t, objectNames)}
       </span>
-      {planCheckSentence(check, gateNames, t, objectNames)}
-    </span>
+      {/* RS2: an absence check says what it asks of the time before the work in its own sentence. */}
+      {intent !== null && isIntentCheck(check) ? (
+        <span className="row-wrap text-small text-3" data-testid="procedure-template-check-intent">
+          <CheckIntentTag intent={intent} />
+          {checkIntentMeaning(intent, t)}
+        </span>
+      ) : null}
+    </>
   );
 }

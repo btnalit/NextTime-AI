@@ -1,6 +1,11 @@
 import type { AuditRecordWire, GoalDetailWire, PlanStep } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
-import { GATE_ID, goalDetail, stepRun } from '../components/goals/goal-fixtures.test-helpers.js';
+import {
+  GATE_ID,
+  goalDetail,
+  idleStep,
+  stepRun,
+} from '../components/goals/goal-fixtures.test-helpers.js';
 import {
   goalOperations,
   holdPlacedAt,
@@ -135,6 +140,30 @@ describe('lib/goal-actions', () => {
     });
     expect(goalOperations(verifying, ALICE, zh).end).toEqual({
       achieved: false,
+      nothingStarted: false,
+      disabledReason: null,
+    });
+  });
+
+  it('RS2 (I-BL4): a paused goal whose work never started cannot end as achieved; a checkpoint is no work', () => {
+    const end = (steps: GoalDetailWire['steps']) =>
+      goalOperations(
+        goalDetail({ status: 'paused', pauseReason: 'needs_decision', steps }),
+        ALICE,
+        zh,
+      ).end;
+    expect(end([idleStep()])).toEqual({
+      achieved: false,
+      nothingStarted: true,
+      disabledReason: null,
+    });
+    const asked = stepRun({ stepKey: 'look', kind: 'approval', status: 'succeeded' });
+    expect(end([asked, idleStep()])?.nothingStarted).toBe(true);
+    // A step a revision replaced did its work all the same.
+    const replaced = stepRun({ stepKey: 'old', status: 'superseded', supersededInRevision: 2 });
+    expect(end([replaced, idleStep()])).toEqual({
+      achieved: true,
+      nothingStarted: false,
       disabledReason: null,
     });
   });
