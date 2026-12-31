@@ -352,6 +352,8 @@ describe('PolicyEditSheet — legacy 218: "always allow" names the version it al
     const notice = screen.getByTestId('policy-edit-suspended');
     expect(notice.textContent).toContain('v1');
     expect(notice.textContent).toContain('v2');
+    // Legacy 1251: what applies meanwhile.
+    expect(notice.textContent).toContain('有针对所有系统的规则就按那条处理，没有就按默认办法');
     // UX acceptance of #592 (P2-2): the version to reconfirm is one click away.
     const view = (await screen.findByTestId('policy-edit-view-operation')) as HTMLAnchorElement;
     expect(view.textContent).toContain('v2');
@@ -443,6 +445,21 @@ describe('PolicyEditSheet — legacy 218: "always allow" names the version it al
       }),
     );
   });
+
+  it.each([
+    ['one system', 'gk-lab', true],
+    ['every system', null, false],
+  ])(
+    'a rule for %s left at the default says whether a refusal for every system still applies (legacy 1251)',
+    async (_scope, gatekeeperId, said) => {
+      renderSheet(savedPolicy({ gatekeeperId, blastRadius: 'medium', requesterCanApprove: null }));
+      const sheet = await screen.findByTestId('policy-edit-sheet');
+      expect(sheet.textContent).toContain('能不能批准自己的请求');
+      expect(
+        sheet.textContent?.includes('如果针对所有系统的规则写了「不允许」，这里也不允许'),
+      ).toBe(said);
+    },
+  );
 
   it('letting the requester approve is a loosening', async () => {
     renderSheet(savedPolicy({ gatekeeperId: 'gk-lab', blastRadius: 'medium' }));

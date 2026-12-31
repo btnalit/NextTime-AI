@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { GoalDetailWire, WorkerPlanStep } from '@nexttime/shared';
+import type { AcceptanceCheck, GoalDetailWire, WorkerPlanStep } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -7,7 +7,13 @@ import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js'
 import { HttpError } from '../../lib/http-client.js';
 import { hrefs } from '../../lib/router.js';
 import { GoalDetailPage } from './GoalDetailPage.js';
-import { GATE_ID, goalDetail, stepRun } from './goal-fixtures.test-helpers.js';
+import {
+  GATE_ID,
+  checkBaseline,
+  goalDetail,
+  idleStep,
+  stepRun,
+} from './goal-fixtures.test-helpers.js';
 
 afterEach(cleanup);
 
@@ -169,6 +175,108 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     expect((await screen.findByTestId('goal-op-done')).textContent).toBe(
       '目标已确认，开始执行。步骤失败、需要你决定，或验收没通过时，目标规划器会先提一个修订给你看。',
     );
+  });
+
+  it('RS2: a goal that went on and is read paused again no longer says it goes on: it stopped on what the platform saw of its checks', async () => {
+    const paused = (updatedAt: string) =>
+      goalDetail({
+        status: 'paused',
+        pauseReason: 'needs_decision',
+        updatedAt,
+        steps: [idleStep()],
+        acceptance: { ...goalDetail().acceptance, checkBaselines: [checkBaseline()] },
+      });
+    let detail = paused('2026-10-20T00:01:00.000Z');
+    const http = scriptedHttp({
+      ...handlers(detail, workspace('p-alice', 'member'), {
+        resume_goal: () => {
+          detail = goalDetail({ status: 'running', updatedAt: '2026-10-20T00:02:00.000Z' });
+          return {
+            goalRunId: 'goal-1',
+            status: 'running',
+            changed: true,
+            retriedStepRunIds: [],
+          };
+        },
+      }),
+      get_goal: () => detail,
+    });
+    renderPage(http);
+    fireEvent.click(await screen.findByTestId('goal-op-resume'));
+    fireEvent.click(
+      within(await screen.findByTestId('goal-op-resume-confirm')).getByTestId('confirm-button'),
+    );
+    await waitFor(() => expect(screen.getByTestId('goal-op-done').textContent).toBe('目标已继续'));
+    // The platform looked again, and the page reads the goal again moments later.
+    detail = paused('2026-10-20T00:03:00.000Z');
+    expect(
+      (await screen.findByTestId('goal-op-stopped', {}, { timeout: 5_000 })).textContent,
+    ).toMatch(/^目标停下了：平台先看了验收检查，和计划说的对不上/);
+    expect(screen.queryByTestId('goal-op-done')).toBeNull();
+  });
+
+  it('RS2: the confirmation card lists each check the platform looks at first, with what it asks of that time', async () => {
+    const base = goalDetail();
+    const [certs] = base.planRevision.plan.acceptance as [AcceptanceCheck];
+    const http = scriptedHttp(
+      handlers(
+        goalDetail({
+          status: 'proposed',
+          currentRevision: null,
+          confirmedAt: null,
+          planRevision: {
+            ...base.planRevision,
+            plan: {
+              ...base.planRevision.plan,
+              acceptance: [
+                certs,
+                { ...certs, key: 'site-up', intent: 'hold' } as AcceptanceCheck,
+                { kind: 'requester_confirm', key: 'ok', prompt: '对吗？' },
+              ],
+            },
+          },
+        }),
+        workspace('p-alice', 'member'),
+      ),
+    );
+    renderPage(http);
+    fireEvent.click(await screen.findByTestId('goal-op-confirm'));
+    const confirm = await screen.findByTestId('goal-op-confirm-confirm');
+    const basis = within(confirm).getByTestId('goal-confirm-intent');
+    expect(basis.textContent).toContain('目标就一步都不做，停下来等你决定');
+    const checks = within(basis).getAllByTestId('goal-confirm-intent-check');
+    expect(checks).toHaveLength(2);
+    expect(checks[0]?.textContent).toMatch(
+      /^certs期望变化开工前应当还不成立，做完才成立.*cert-gate/,
+    );
+    expect(checks[1]?.textContent).toMatch(/^site-up要求保持开工前就应当成立，做完仍然成立/);
+  });
+
+  it('RS2: paused on what a check showed before the first step — resuming looks again; ending as achieved is closed', async () => {
+    const http = scriptedHttp(
+      handlers(
+        goalDetail({
+          status: 'paused',
+          pauseReason: 'needs_decision',
+          steps: [stepRun({ status: 'pending', attemptCount: 0, attempts: [] })],
+          acceptance: { ...goalDetail().acceptance, checkBaselines: [checkBaseline()] },
+        }),
+        workspace('p-alice', 'member'),
+      ),
+    );
+    renderPage(http);
+    fireEvent.click(await screen.findByTestId('goal-op-resume'));
+    const resume = await screen.findByTestId('goal-op-resume-confirm');
+    expect(within(resume).getByTestId('confirm-impact').textContent).toContain(
+      '平台先重新看一次没对上的验收检查',
+    );
+    fireEvent.click(within(resume).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByTestId('goal-op-resume-confirm')).toBeNull());
+    fireEvent.click(screen.getByTestId('goal-op-end'));
+    const end = await screen.findByTestId('goal-op-end-confirm');
+    const outcomes = within(end).getByTestId('goal-op-end-outcome') as HTMLSelectElement;
+    expect([...outcomes.options].map((option) => option.value)).toEqual(['not_achieved']);
+    expect(end.textContent).toContain('还没有步骤做过事，不能记为达成。');
   });
 
   it('the confirmation card lists each absence check with what its “not there” rests on (S11 「门确认不存在」 B)', async () => {

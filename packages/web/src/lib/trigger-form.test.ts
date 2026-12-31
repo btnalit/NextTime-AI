@@ -507,6 +507,16 @@ describe('triggerFormProblem (#1718 UX P2)', () => {
       '流程的步骤 fetch 要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来',
     );
     expect(triggerFormProblem(missing, zh).text).not.toContain('0000');
+    // RS2 (I-BL3): it acts, and every check says it holds already.
+    const holdOnly = triggerFormProblem(
+      'acceptance[0] "up": every check the platform makes says intent "hold", so none can tell whether the work was done, and step "restart" can act on something outside the platform — give one that expects a change',
+      zh,
+      { stepNumbers: new Map([['restart', 1]]) },
+    );
+    expect(holdOnly.raw).toBeNull();
+    expect(holdOnly.text).toMatch(
+      /^这个流程现在不能这样定时运行：平台做的检查每一条都是「要求保持」，第 1 步却会动手.*或者勾选「每次运行只能观察」。$/,
+    );
     expect(triggerFormProblem('something new', zh)).toEqual({
       text: '这个流程现在建不成目标',
       raw: 'something new',

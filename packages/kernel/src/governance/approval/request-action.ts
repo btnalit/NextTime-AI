@@ -475,8 +475,8 @@ export async function requestAction(
     }
   }
 
-  // R-20 / D-15: the rule for this gate's action kind, else the workspace-wide one.
-  const policyRow = await readEffectivePolicy(
+  // R-20 / D-15: the rule for this gate's action kind, and the workspace-wide one.
+  const policy = await readEffectivePolicy(
     client,
     workspaceId,
     input.gatekeeperId,
@@ -490,12 +490,10 @@ export async function requestAction(
     paramsCarrySuspectedSecrets:
       countSuspectedSecrets(input.params ?? {}, { secretFields: true }) > 0,
     // Legacy 218: an "always allow" applies only to the definition it was given for.
-    workspacePolicy: policyRow
-      ? toPolicyEvaluationInput(policyRow, {
-          operationDigest: input.operationDigest,
-          blastRadius: input.blastRadius,
-        })
-      : undefined,
+    ...toPolicyEvaluationInput(policy, {
+      operationDigest: input.operationDigest,
+      blastRadius: input.blastRadius,
+    }),
     requesterScope: input.requesterScope,
     principalAutoApproveLowEnabled: input.principalAutoApproveLowEnabled,
   });

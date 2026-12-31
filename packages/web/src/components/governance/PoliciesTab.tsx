@@ -498,12 +498,12 @@ function SuspendedPoliciesNotice({
       {count > 0
         ? canReconfirm
           ? t(
-              `有 ${count} 条「总是允许」已暂停：它们允许的版本已不是系统上现在发布的版本，所以不再起作用，按上面的默认办法处理。看过新版本后，点该行的「重新确认」。`,
-              `${count} “Always allow” rule(s) are suspended: the version they allow is no longer the one the system publishes, so they no longer apply and the default above does. Once you have looked at the new version, use “Reconfirm” on the row.`,
+              `有 ${count} 条「总是允许」已暂停：它们允许的版本已不是系统上现在发布的版本，所以不再起作用。有针对所有系统的规则就按那条处理，没有就按上面的默认办法。看过新版本后，点该行的「重新确认」。`,
+              `${count} “Always allow” rule(s) are suspended: the version they allow is no longer the one the system publishes, so they no longer apply. The rule for every system does, or the default above where there is none. Once you have looked at the new version, use “Reconfirm” on the row.`,
             )
           : t(
-              `有 ${count} 条「总是允许」已暂停：它们允许的版本已不是系统上现在发布的版本，所以不再起作用，按上面的默认办法处理。需要工作区所有者重新确认；在那个系统上有审批权的人，批准新版本的请求时也可以再选「总是允许」。`,
-              `${count} “Always allow” rule(s) are suspended: the version they allow is no longer the one the system publishes, so they no longer apply and the default above does. The workspace owner can reconfirm them; whoever may approve on that system can also choose “Always allow” again when approving a request under the new version.`,
+              `有 ${count} 条「总是允许」已暂停：它们允许的版本已不是系统上现在发布的版本，所以不再起作用。有针对所有系统的规则就按那条处理，没有就按上面的默认办法。需要工作区所有者重新确认；在那个系统上有审批权的人，批准新版本的请求时也可以再选「总是允许」。`,
+              `${count} “Always allow” rule(s) are suspended: the version they allow is no longer the one the system publishes, so they no longer apply. The rule for every system does, or the default above where there is none. The workspace owner can reconfirm them; whoever may approve on that system can also choose “Always allow” again when approving a request under the new version.`,
             )
         : null}
       {count > 0 && orphaned > 0 ? ' ' : null}
