@@ -28,6 +28,7 @@
 | [`s10-evolution-plan-2026-10-04.md`](s10-evolution-plan-2026-10-04.md) | S10 方案与 11 项决定（可升级运行时、受治理的自进化、能力包 / Pack Contract v1）；剩余工作由全局推进计划排序 |
 | [`admin-agent-packs-design-2026-11-06.md`](admin-agent-packs-design-2026-11-06.md) | S11 AA5g：管理员智能体看见并提议安装能力包 |
 | [`pre-work-baseline-design-2026-12-23.md`](pre-work-baseline-design-2026-12-23.md) | RS2 开工前基线推广的方案（未实现）：验收检查分期望变化与要求保持，平台在第一步之前先看一次，不符就暂停；附一页「读数对照类检查」 |
+| [`reading-compare-check-design-2026-12-31.md`](reading-compare-check-design-2026-12-31.md) | 读数对照检查的方案（未实现；协调线程 2026-12-31 定了排进车道 A 的 OC-0 到 OC-3，可撤回）：采集那一步报告的数量或名单，由平台自己经门看一次来对；只做步骤级，展开开工前基线方案的附录 A |
 | [`wire-contract-conventions.md`](wire-contract-conventions.md)、[`contracts/`](contracts/) | 线上契约与语义约定，`pnpm contract:check` 校验快照 |
 | [`kernel-transactions.md`](kernel-transactions.md) | 内核事务里等外部调用的规则（遗留 1074）：A、B 两档与改法、守卫怎么查、登记的调用点 |
 | [`console-usability-dod.md`](console-usability-dod.md) | 控制台可用性完成标准（11 条） |
