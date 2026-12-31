@@ -22,7 +22,7 @@
 | `#/settings/connections` | 设置 · 连接：我在各系统上的账户（本工作区从平台启用的系统，逐个「录入我的凭证」）；接 Claude Code / MCP（所有者签发自己的 Handle） | 设置 |
 | `#/settings/security` | 设置 · 安全：密码、绑定 API key、会话凭证（列出与撤销）、这台浏览器登出 / 清除密钥 | 设置 |
 | `#/govern/members[/<id>]` | 成员（尾段打开这个成员的抽屉） | 管理 |
-| `#/govern/members/<id>/agent` | 某位成员的智能体（第 5 批：所有者从成员抽屉的「智能体」一节进入，和我的智能体同一个表单；只给所有者，服务凭证与已停用成员不显示表单） | 管理（高亮「成员」） |
+| `#/govern/members/<id>/agent` | 某位成员的智能体（第 5 批：所有者从成员抽屉的「实际能做什么」进入，和我的智能体同一个表单；只给所有者，服务凭证与已停用成员不显示表单） | 管理（高亮「成员」） |
 | `#/govern/access` | 访问（Grant 矩阵）；已并入系统与授权，旧地址渲染同一页 | 管理（同「系统与授权」） |
 | `#/govern/systems[/<gatekeeperId>][?tab=available\|requests]` | 系统与授权（原 Connections 页；健康与 Operation 详情抽屉新增；第 5 批起分成已接入、可启用、连接申请三个标签，不带 `tab` 是已接入） | 管理 |
 | `#/govern/catalog[/<tab>]` | 能力目录（operations/workers/skills/procedures 四个 tab，四类定义） | 能力 |
