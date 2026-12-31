@@ -8,7 +8,7 @@
  * doc comment for the exact rules. `policies.ts` is the DB-touching half: reads/writes the
  * workspace-wide `policies` table (migrations/governance/0002_policy.sql) and the gate-scoped
  * `gatekeeper_policies` table (0016_auto_approval_scope.sql, R-20 / D-15) that supply
- * `evaluate()`'s `workspacePolicy` input and back the `set_policy` /
+ * `evaluate()`'s `workspacePolicy` / `everyGatePolicy` inputs and back the `set_policy` /
  * `set_auto_approved_action_kind` capabilities.
  *
  * This module owns its own tables/migrations and exposes only this service interface — it must not

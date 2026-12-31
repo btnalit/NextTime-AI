@@ -407,3 +407,75 @@ describe('evaluate — legacy 218: "always allow" applies to the definition it w
     expect(result.reason).toBe('workspace_policy_disables_auto_approve');
   });
 });
+
+describe('evaluate — legacy 1251: the workspace-wide rule behind a gate-scoped one', () => {
+  const everyGateAsks = { scope: 'workspace' as const, autoApprove: false };
+  const allowRule = { scope: 'gatekeeper' as const, autoApprove: true };
+  const suspended = { ...allowRule, allowsThisDefinition: false };
+
+  it.each(['low', 'medium'] as const)(
+    'decides a %s Operation while the gate-scoped "always allow" is suspended',
+    (blastRadius) => {
+      const result = evaluate(
+        baseInput({ blastRadius, workspacePolicy: suspended, everyGatePolicy: everyGateAsks }),
+      );
+      expect(result.decision).toBe('require_approval');
+      expect(result.reason).toBe('workspace_policy_disables_auto_approve');
+    },
+  );
+
+  it('does not reach under a gate-scoped rule that applies', () => {
+    const result = evaluate(
+      baseInput({
+        blastRadius: 'medium',
+        workspacePolicy: allowRule,
+        everyGatePolicy: everyGateAsks,
+      }),
+    );
+    expect(result.decision).toBe('allow');
+  });
+
+  it('never turns auto-approval on (R-20 / D-15)', () => {
+    const result = evaluate(
+      baseInput({
+        blastRadius: 'medium',
+        workspacePolicy: suspended,
+        everyGatePolicy: { scope: 'workspace', autoApprove: true },
+      }),
+    );
+    expect(result.decision).toBe('require_approval');
+    expect(result.reason).toBe('auto_approve_rule_for_another_definition');
+  });
+
+  // gate-scoped rule | workspace-wide rule | low, medium | high
+  it.each([
+    [null, false, false, false],
+    [null, null, true, false],
+    [null, true, true, false],
+    [true, false, true, true],
+    [false, true, false, false],
+  ])(
+    'requesterCanApprove: %s on the gate over %s for every gate → %s, at high %s',
+    (gate, everyGate, belowHigh, atHigh) => {
+      for (const rule of [
+        allowRule,
+        suspended,
+        { scope: 'gatekeeper' as const, autoApprove: false },
+      ]) {
+        const asked = (blastRadius: 'low' | 'medium' | 'high') =>
+          evaluate(
+            baseInput({
+              blastRadius,
+              workspacePolicy: { ...rule, requesterCanApprove: gate },
+              everyGatePolicy: { ...everyGateAsks, requesterCanApprove: everyGate },
+            }),
+          ).requesterCanApprove;
+        expect([asked('low'), asked('medium'), asked('high')]).toEqual([
+          belowHigh,
+          belowHigh,
+          atHigh,
+        ]);
+      }
+    },
+  );
+});
