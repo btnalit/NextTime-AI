@@ -288,6 +288,11 @@ export function roleLabel(role: string, t: Translate): string {
   return labelText(statusChipStyle('role', role), t);
 }
 
+/** What an account may do on the platform itself, as the words the users page uses for it. */
+export function platformRoleLabel(role: string, t: Translate): string {
+  return labelText(statusChipStyle('platformRole', role), t);
+}
+
 /** A workspace's name with its `purpose` spelled out where it is not the ordinary one — 「（试验）」
  *  for a trial workspace (`admin_trial`, S11 AA3a), 「（临时）」 for an `ephemeral` one — for an
  *  `<option>` or a chip that cannot hold a `StatusChip`. One rule for every place that lists a

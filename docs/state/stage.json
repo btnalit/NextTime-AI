@@ -208,7 +208,8 @@
         { "id": "loop-lanes", "what": "删去按账户分的两条车道的规则与巡检项（维护者 2026-12-23 定：协作者账户不再使用）", "needs": ["loop-journeys"], "mergedIn": 1937 },
         { "id": "loop-goals", "what": "效率、质量、完成度各一个数，巡检每天报并带上一个窗口的对照；遗留行记「发现于」哪一层", "needs": ["loop-journeys"], "mergedIn": 1944 },
         { "id": "loop-remerge", "what": "席位通过之后 main 改了同一个 R3 文件的，这个席位对新 head 再给一次裁定", "needs": ["loop-journeys"], "mergedIn": 1952 },
-        { "id": "loop-review-check", "what": "席位裁定写成 PR 上的状态 `review-gate`，巡检列出没过它就合入的 PR；先不设为必过，稳定跑一周后由协调线程请维护者在分支保护里加上（诊断 docs/retrospective-2026-12-23-dev-loop.md 整改清单第 6 条）", "needs": ["loop-remerge"], "mergedIn": 1955 }
+        { "id": "loop-review-check", "what": "席位裁定写成 PR 上的状态 `review-gate`，巡检列出没过它就合入的 PR；先不设为必过，稳定跑一周后由协调线程请维护者在分支保护里加上（诊断 docs/retrospective-2026-12-23-dev-loop.md 整改清单第 6 条）", "needs": ["loop-remerge"], "mergedIn": 1955 },
+        { "id": "loop-review-rounds", "what": "席位通过之后的提交没改到它管的文件的，合并门不再要它重给裁定；裁定说的是这个 head 能不能照现在的样子合入；巡检报评审轮数（维护者 2026-12-31 要：借鉴 pi-agent-suite 的做法，门槛和三个目标不变，少花 token）", "needs": ["loop-review-check"] }
       ]
     }
   }

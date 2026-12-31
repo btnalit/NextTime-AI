@@ -8,7 +8,7 @@ import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
 import { auditHref } from '../lib/audit.js';
 import type { CapabilityCaller } from '../lib/clients.js';
-import { isForbiddenError, presentError } from '../lib/errors.js';
+import { errorToast, isForbiddenError } from '../lib/errors.js';
 import type { PrincipalRow } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
 import { infoTip } from '../lib/info-tips.js';
@@ -322,7 +322,7 @@ export function MembersPage({
       toast.push({
         tone: 'danger',
         title: t(`没能修改「${name}」的角色`, `Could not change the role of ${name}`),
-        description: presentError(error, t).message,
+        ...errorToast(error, t),
       });
     },
     onForbidden: permissions.markDenied,

@@ -12,6 +12,10 @@ import {
   serviceHandleMaxTtlSeconds,
 } from './members/IssueServiceHandleSection.js';
 
+/** The toasts, caught at the hook: this file may not import the legacy provider the app mounts. */
+const pushToast = vi.fn(() => 0);
+vi.mock('./ui/Toast.js', () => ({ useToast: () => ({ push: pushToast, dismiss: vi.fn() }) }));
+
 afterEach(cleanup);
 
 function principal(overrides: Partial<PrincipalRow> = {}): PrincipalRow {
@@ -1158,6 +1162,13 @@ describe('MembersPage', () => {
       fireEvent.click(within(confirm).getByRole('button', { name: '改为成员' }));
       const summary = await screen.findByText('已停用的成员（1）');
       await waitFor(() => expect(document.activeElement).toBe(summary));
+      // The confirm went with the row: the toast is where the refusal is read.
+      expect(pushToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '没能修改「Bob」的角色',
+          description: '这个成员已停用，角色和 API key 都不能再改，什么也没有改。',
+        }),
+      );
     });
 
     it('two members of one name: the picker and its confirm say which, as the list does', async () => {

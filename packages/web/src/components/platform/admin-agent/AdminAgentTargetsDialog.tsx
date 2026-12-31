@@ -216,7 +216,7 @@ export function AdminAgentTargetsDialog({
             <p className="text-3" data-testid="admin-agent-targets-none">
               {t(
                 '平台上还没有可以选的常规工作区（试验和临时工作区不能当目标）。',
-                'The platform has no regular workspace to choose yet (trial and ephemeral workspaces cannot be targets).',
+                'The platform has no regular workspace to choose yet (trial and temporary workspaces cannot be targets).',
               )}
             </p>
           ) : (
