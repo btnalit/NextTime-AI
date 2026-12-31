@@ -246,7 +246,7 @@
         },
         "staging": { "covered": [{ "file": "scripts/staging-rehearsal.sh", "has": "worker-runtime" }] },
         "real": { "covered": [{ "file": "scripts/accept_s2.sh", "has": "real_scenarios_step" }] },
-        "host": { "gaps": [{ "what": "pi 1.11.0 的主机一侧随下一个上机版本", "task": "pi-1.11.0" }] }
+        "host": { "gaps": [{ "what": "pi 1.11.0 的主机一侧随下一个上机版本，由那次主机升级验证", "task": "host-next" }] }
       }
     },
     {
