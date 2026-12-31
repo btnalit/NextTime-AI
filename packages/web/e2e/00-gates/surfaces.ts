@@ -9,7 +9,7 @@ import {
 } from '../lib/auth.js';
 import { settleForCapture } from '../lib/determinism.js';
 import { test } from '../lib/test.js';
-import { standInAudit } from './stand-ins.js';
+import { standInAudit, standInPlatformAudit } from './stand-ins.js';
 
 /**
  * e2e/00-gates/surfaces.ts: the enumerated set of console routes S8 W1-B's three CI gates
@@ -467,15 +467,11 @@ export const SURFACES: readonly Surface[] = [
     labelZh: '平台 · 平台审计',
     hash: '#/platform/audit',
     role: 'admin',
-    ready: (page) => heading(page, '平台审计'), // PlatformAuditPage.tsx
-    // Legacy 669: with the reads left out by the kernel, the first screen is the stack's own
-    // writes — ids minted for this run (a model management token's), and rows written in one
-    // transaction, whose order ties on a random id. Their text is masked; the rows' layout
-    // is still compared.
-    masks: [
-      '[data-testid="platform-audit-row"] .data-row-title',
-      '[data-testid="platform-audit-row"] .data-row-meta',
-    ],
+    // PlatformAuditPage.tsx: as 审计 above, the content gate reads the real log and the screenshot
+    // gate the same made-up rows every run.
+    ready: (page) =>
+      page.getByTestId('platform-audit-row').or(page.getByTestId('platform-audit-empty')).first(),
+    standIns: standInPlatformAudit,
   },
   {
     id: 'platform-residue',

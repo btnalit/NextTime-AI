@@ -1,5 +1,5 @@
 import type { PlatformSettingsWire } from '@nexttime/shared';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   invalidateCapability,
   useCapability,
@@ -8,6 +8,7 @@ import {
 import type { CapabilityCaller } from '../../../lib/clients.js';
 import type { ModelRow } from '../../../lib/governance.js';
 import { useT } from '../../../lib/i18n.js';
+import { Button } from '../../kit/button.js';
 import { ModelHealthNote, ModelOption, withModelHealthNote } from '../../kit/model-health.js';
 import { Select } from '../../kit/select.js';
 import { Card } from '../../ui/Card.js';
@@ -46,7 +47,12 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
   const [error, setError] = useState<unknown | null>(null);
   const [saved, setSaved] = useState(false);
 
-  async function handleChange(value: string): Promise<void> {
+  // What is picked and not saved yet. Batch 10c: picking used to save at once, and an arrow key on
+  // the closed list picks.
+  const [picked, setPicked] = useState<string | null>(null);
+  const select = useRef<HTMLSelectElement>(null);
+
+  async function save(value: string): Promise<void> {
     const model = value === PI_DEFAULT ? null : value;
     setSubmitting(true);
     setError(null);
@@ -55,7 +61,10 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
       const next = await http.call<PlatformSettingsWire>('set_platform_default_model', { model });
       invalidateCapability(http, 'get_platform_settings');
       settings.mutate(() => next);
+      setPicked(null);
       setSaved(true);
+      // 「保存」 goes once there is nothing to save.
+      select.current?.focus();
     } catch (err) {
       setError(err);
     } finally {
@@ -66,10 +75,13 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
   const catalog = models.state.status === 'ready' ? models.state.data.items : [];
   const currentDefault =
     settings.state.status === 'ready' ? settings.state.data.defaultEntryModel : null;
+  const current = currentDefault ?? PI_DEFAULT;
+  const chosen = picked ?? current;
+  const changed = chosen !== current;
 
   return (
     <Card title={t('平台默认入口模型', 'Platform default entry model')}>
-      <div className="stack-s">
+      <div className="stack-s max-w-xl">
         <p className="text-3 text-small">
           {t(
             '新建的工作区（没指定入口模型时）和新用户的智能体默认用这个模型；选「运行时自带的默认模型」则不指定。',
@@ -93,14 +105,19 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
           <Select
             id="platform-default-model"
             label={t('默认入口模型', 'Default model')}
-            value={settings.state.data.defaultEntryModel ?? PI_DEFAULT}
-            onChange={(event) => void handleChange(event.target.value)}
+            ref={select}
+            value={chosen}
+            onChange={(event) => {
+              setPicked(event.target.value);
+              setSaved(false);
+              setError(null);
+            }}
             disabled={submitting}
             aria-describedby={withModelHealthNote(
               undefined,
               'platform-default-model-health',
               catalog,
-              currentDefault,
+              chosen,
             )}
             data-testid="platform-default-model-select"
           >
@@ -108,18 +125,41 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
               {t('运行时自带的默认模型', "The runtime's own default")}
             </option>
             {catalog.map((model) => (
-              <ModelOption key={model.id} model={model} selected={model.id === currentDefault} />
+              <ModelOption key={model.id} model={model} selected={model.id === chosen} />
             ))}
           </Select>
         )}
         {settings.state.status === 'ready' ? (
           <ModelHealthNote
             models={catalog}
-            selectedId={currentDefault}
+            selectedId={chosen}
             canFix
             testId="platform-default-model-health"
             id="platform-default-model-health"
           />
+        ) : null}
+        {changed ? (
+          <div className="row">
+            <Button
+              variant="secondary"
+              onClick={() => void save(chosen)}
+              disabled={submitting}
+              data-testid="platform-default-model-save"
+            >
+              {submitting ? t('保存中…', 'Saving…') : t('保存', 'Save')}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setPicked(null);
+                setError(null);
+                select.current?.focus();
+              }}
+              disabled={submitting}
+            >
+              {t('不改了', 'Leave as is')}
+            </Button>
+          </div>
         ) : null}
         {saved ? (
           <Notice testId="platform-default-model-saved">{t('已保存', 'Saved')}</Notice>

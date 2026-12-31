@@ -129,7 +129,7 @@ async function ensureOwnedWorkspaceSelected(page: Page): Promise<void> {
  *  `integrations.spec.ts`'s own helper of the same name and shape (console redesign UX inversion,
  *  production incident 2026-09-26: checked means "the agent may call it", the opposite of this
  *  helper's own `disabled` parameter; newly disabling one opens a confirm). Assumes the connector's
- *  row is already expanded. */
+ *  drawer is open. */
 async function setOperationDisabled(
   page: Page,
   connectorName: string,
@@ -141,15 +141,20 @@ async function setOperationDisabled(
   const checkbox = list.getByLabel(operationName, { exact: true });
   await expect(checkbox).toBeVisible({ timeout: 15_000 });
   const alreadyAllowed = await checkbox.isChecked();
-  if (alreadyAllowed === !disabled) return;
-  await checkbox.click();
-  await list.getByRole('button', { name: /保存/ }).click();
-  if (disabled) {
-    const confirm = page.getByTestId(`connector-deny-list-confirm-${connectorName}`);
-    await expect(confirm).toBeVisible({ timeout: 15_000 });
-    await confirm.getByRole('button', { name: /停用/ }).click();
+  if (alreadyAllowed !== !disabled) {
+    await checkbox.click();
+    await list.getByRole('button', { name: /保存/ }).click();
+    if (disabled) {
+      const confirm = page.getByTestId(`connector-deny-list-confirm-${connectorName}`);
+      await expect(confirm).toBeVisible({ timeout: 15_000 });
+      await confirm.getByRole('button', { name: /停用/ }).click();
+      await expect(confirm).toBeHidden({ timeout: 15_000 });
+    }
+    await expect(checkbox).toBeChecked({ checked: !disabled, timeout: 15_000 });
   }
-  await expect(checkbox).toBeChecked({ checked: !disabled, timeout: 15_000 });
+  // The list is in the connector's drawer, over the navigation the test goes on with.
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
 }
 
 /**
@@ -362,10 +367,10 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     const connectorRow = page.getByTestId(`connector-row-${CONNECTOR}`);
     await expect(connectorRow).toBeVisible({ timeout: 15_000 });
     await expect(connectorRow).toContainText('门宿主');
-    await expect(page.getByTestId(`connector-mode-${CONNECTOR}`)).toHaveValue('platform_preset', {
+    await expect(page.getByTestId(`connector-mode-${CONNECTOR}`)).toHaveText('平台预置', {
       timeout: 15_000,
     });
-    await expect(page.getByTestId(`connector-mode-${GENERIC_CONNECTOR}`)).toHaveValue('self_serve');
+    await expect(page.getByTestId(`connector-mode-${GENERIC_CONNECTOR}`)).toHaveText('自助');
 
     // --- 系统与授权 Systems & access: enable it from the platform catalog (idempotent — a retry
     //     that already enabled it just finds the "本工作区已启用 Enabled here" link with no button left). ---
@@ -451,8 +456,8 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
       await page.getByTestId('integrations-tab-connectors').click();
       const connectorRow = page.getByTestId(`connector-row-${CONNECTOR}`);
       await expect(connectorRow).toBeVisible({ timeout: 15_000 });
-      // Fresh mount ⇒ always collapsed (`ConnectorsTab` unmounts on every tab switch) — expand it.
-      await connectorRow.getByRole('button', { name: /展开/ }).click();
+      await connectorRow.getByRole('button', { name: /的操作$/ }).click();
+      await page.getByRole('menuitem', { name: '允许调用的操作' }).click();
     }
 
     async function catalogHasOperation(name: string): Promise<boolean> {

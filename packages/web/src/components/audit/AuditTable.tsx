@@ -21,6 +21,8 @@ export interface AuditTableProps {
   readonly workspaceNames: ReadonlyMap<string, string>;
   /** What an open row shows (`AuditRowDetail`). */
   readonly detail: (row: AuditRecordRow) => ReactNode;
+  /** Test ids: `<prefix>-list` and `<prefix>-row`; 平台审计's are its own (batch 10c). */
+  readonly idPrefix?: string;
 }
 
 /**
@@ -28,7 +30,13 @@ export interface AuditTableProps {
  * table: when, who, through what, what they did, to what, and what came of it. A row's notes
  * (`AuditPayloadNotes`) stand under it without opening anything; opening it shows the rest.
  */
-export function AuditTable({ rows, nameOf, workspaceNames, detail }: AuditTableProps) {
+export function AuditTable({
+  rows,
+  nameOf,
+  workspaceNames,
+  detail,
+  idPrefix = 'audit',
+}: AuditTableProps) {
   const t = useT();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
@@ -136,8 +144,8 @@ export function AuditTable({ rows, nameOf, workspaceNames, detail }: AuditTableP
       data={rows}
       getRowId={(row) => row.id}
       ariaLabel={t('审计记录', 'Audit records')}
-      testId="audit-list"
-      rowTestId={() => 'audit-row'}
+      testId={`${idPrefix}-list`}
+      rowTestId={() => `${idPrefix}-row`}
       rowDataAttrs={(row) => ({ 'data-action': row.action })}
       rowClassName={(row) => (open.has(row.id) ? 'audit-row audit-row-open' : 'audit-row')}
       rowActions={(row) => {

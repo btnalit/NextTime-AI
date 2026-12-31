@@ -27,6 +27,7 @@ import {
 } from '../../lib/provider-limits.js';
 import { providerStatus } from '../../lib/provider-status.js';
 import { hrefs, readNewProviderPreset, readProviderPreset } from '../../lib/router.js';
+import { sameNameIds } from '../../lib/same-name.js';
 import { Confirm } from '../kit/confirm.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { DrawerSection, DrawerSections } from '../kit/drawer-section.js';
@@ -35,6 +36,7 @@ import { InlineError } from '../kit/inline-error.js';
 import { ModelHealthTag } from '../kit/model-health.js';
 import { PageHeader } from '../kit/page-header.js';
 import { RowMenu } from '../kit/row-menu.js';
+import { SameNameId } from '../kit/same-name-id.js';
 import { DashboardCard } from '../kit/section.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import { Button } from '../ui/Button.js';
@@ -372,7 +374,7 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
           .filter(contextWindowUnknown)
           .map(({ modelId }) => modelId);
         return (
-          <span className="row-wrap">
+          <span className="flex flex-col items-start gap-1">
             <InfoLabel
               className={`chip chip-s chip-${status.tone}`}
               testId="provider-enabled-chip"
@@ -408,16 +410,15 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
       },
     },
     {
-      id: 'api',
-      header: 'API',
-      cellClassName: 'text-small',
-      cell: (provider) => t(API_LABEL[provider.api].zh, API_LABEL[provider.api].en),
-    },
-    {
       id: 'baseUrl',
-      header: 'Base URL',
-      cellClassName: 'mono text-small',
-      cell: (provider) => provider.upstreamBaseUrl,
+      header: t('接口地址', 'Base URL'),
+      cellClassName: 'text-small',
+      cell: (provider) => (
+        <>
+          <span className="mono">{provider.upstreamBaseUrl}</span>
+          <div className="text-3">{t(API_LABEL[provider.api].zh, API_LABEL[provider.api].en)}</div>
+        </>
+      ),
     },
     {
       id: 'models',
@@ -501,8 +502,12 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
         breadcrumb={breadcrumbFor('platformModels', t)}
         title={t('模型与供应商', 'Models & providers')}
         description={t(
-          '模型代理里配置的供应商：名称、API 种类、Base URL、鉴权头、密钥、模型清单和是否启用；「测试调用」会做一次对话和一次工具调用。工作区只能从这里列出的模型里选。',
-          'The providers llm-proxy routes to; workspaces only pick from this projection.',
+          '智能体用的模型从哪里来；工作区只能从这里列出的模型里选。',
+          'Where the agents’ models come from; workspaces pick only from the models listed here.',
+        )}
+        more={t(
+          '模型代理里配置的供应商：名称、API 种类、接口地址、鉴权头、密钥、模型清单和是否启用；「测试调用」会做一次对话和一次工具调用。密钥只能写入和更换，保存后哪里都不再显示。',
+          'The providers llm-proxy routes to: name, kind of API, base URL, auth header, key, models and whether each is enabled. Test makes one completion and one tool call. A key can be set and replaced; once saved it is shown nowhere.',
         )}
         primaryAction={
           // ux-lint-allow-disabled: the notice under this header says why, and what fixes it.
@@ -545,8 +550,6 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
           )}
         </Notice>
       ) : null}
-
-      <DefaultModelControl http={http} />
 
       <section className="section" aria-labelledby="providers-title">
         <div className="section-header">
@@ -609,6 +612,8 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
           />
         )}
       </section>
+
+      <DefaultModelControl http={http} />
 
       <WorkspaceModelMatrix
         http={http}
@@ -764,10 +769,60 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
                 onUpdated={replaceRow}
               />
             </DrawerSection>
+
+            <DrawerSection title={t('哪些工作区能用', 'Workspaces that may use it')}>
+              <ProviderWorkspaces http={http} provider={drawerProvider} />
+            </DrawerSection>
           </DrawerSections>
         ) : null}
       </Drawer>
     </div>
+  );
+}
+
+/** Batch 10c (design round 4 page 7): the workspaces whose allowed models reach this provider. An
+ *  empty list allows every model. What a workspace may use, not what it called: the page has no
+ *  read of use by provider. */
+function ProviderWorkspaces({
+  http,
+  provider,
+}: { readonly http: CapabilityCaller; readonly provider: LlmProviderWire }) {
+  const t = useT();
+  const workspaces = useCapabilityList<PlatformWorkspaceWire>(http, 'list_workspaces', {
+    status: 'active',
+    includeExpired: false,
+  });
+  if (workspaces.state.status === 'loading') {
+    return <SkeletonRows count={1} label={t('正在加载工作区…', 'Loading workspaces')} />;
+  }
+  if (workspaces.state.status === 'error') {
+    return (
+      <ErrorBanner
+        error={workspaces.state.error}
+        title={t('无法加载工作区列表', 'Could not load the workspace list')}
+        onRetry={() => void workspaces.reload()}
+        testId="provider-workspaces-error"
+      />
+    );
+  }
+  const names = workspaces.state.data.items
+    .filter(
+      ({ allowedModels }) =>
+        allowedModels.length === 0 ||
+        provider.models.some((model) => allowedModels.includes(`${provider.id}/${model.id}`)),
+    )
+    .map((workspace) => workspace.name);
+  return (
+    <p className="m-0 text-small" data-testid="provider-workspaces">
+      {!provider.enabled
+        ? t(
+            '停用期间哪个工作区都用不了；启用后按各工作区允许的模型。',
+            'No workspace while it is disabled; once enabled, by each workspace’s allowed models.',
+          )
+        : names.length === 0
+          ? t('没有工作区允许它的模型。', 'No workspace allows its models.')
+          : t(`${names.length} 个：${names.join('、')}`, `${names.length}: ${names.join(', ')}`)}
+    </p>
   );
 }
 
@@ -922,13 +977,23 @@ function WorkspaceModelMatrix({
   const modelRows = models.state.status === 'ready' ? models.state.data.items : [];
 
   const columns = useMemo<readonly DataTableColumn<PlatformWorkspaceWire>[]>(() => {
+    const same = sameNameIds(
+      workspaceRows,
+      (row) => row.id,
+      (row) => row.name,
+    );
     const base: DataTableColumn<PlatformWorkspaceWire>[] = [
       {
         id: 'workspace',
         header: t('工作区', 'Workspace'),
         priority: 'primary',
         width: 200,
-        cell: (workspace) => <span className="truncate">{workspace.name}</span>,
+        cell: (workspace) => (
+          <span className="flex min-w-0 whitespace-pre">
+            <span className="truncate">{workspace.name}</span>
+            <SameNameId id={workspace.id} same={same} />
+          </span>
+        ),
       },
       {
         id: 'allowed',
@@ -962,11 +1027,11 @@ function WorkspaceModelMatrix({
       });
     }
     return base;
-  }, [modelRows, t]);
+  }, [modelRows, workspaceRows, t]);
 
   return (
     <DashboardCard
-      title={t('工作区 × 模型矩阵', 'Workspace × model matrix')}
+      title={t('每个工作区能用哪些模型', 'Which models each workspace may use')}
       padded={false}
       data-testid="workspace-model-matrix"
     >
@@ -1022,7 +1087,7 @@ function WorkspaceModelMatrix({
           columns={columns}
           data={workspaceRows}
           getRowId={(workspace) => workspace.id}
-          ariaLabel={t('工作区 × 模型矩阵', 'Workspace × model matrix')}
+          ariaLabel={t('每个工作区能用哪些模型', 'Which models each workspace may use')}
           layout="sticky"
           frame="none"
           testId="workspace-model-matrix-table"

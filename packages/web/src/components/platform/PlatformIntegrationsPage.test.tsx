@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
+import { openRowMenu, pickRowAction } from '../kit/row-menu.test-helpers.js';
 import { PlatformIntegrationsPage } from './PlatformIntegrationsPage.js';
 
 afterEach(() => {
@@ -271,9 +272,9 @@ describe('PlatformIntegrationsPage', () => {
     expect(screen.getByTestId('new-gate-instance').className).not.toContain('btn-primary');
   });
 
-  // S8 W1-A7 (audit S13/PI1): the select no longer applies on change — it opens a medium confirm
-  // next to itself, and `set_connector_mode` only fires once that confirm is confirmed.
-  it('changing the mode opens a medium confirm next to the select; set_connector_mode fires only on confirm', async () => {
+  // S8 W1-A7 (audit S13/PI1), batch 10c: picking a mode in the row's 「⋯」 opens a medium confirm
+  // there, and `set_connector_mode` only fires once that confirm is confirmed.
+  it('picking another mode in the row menu opens a medium confirm; set_connector_mode fires only on confirm', async () => {
     const updated = connector({ mode: 'platform_preset' });
     const http = scriptedHttp({
       list_connectors: () => ({ items: [connector()] }),
@@ -286,8 +287,7 @@ describe('PlatformIntegrationsPage', () => {
 
     const table = await screen.findByTestId('connectors-table');
     const row = within(table).getByTestId('connector-row-docker');
-    const select = within(row).getByTestId('connector-mode-docker') as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: 'platform_preset' } });
+    pickRowAction(row, 'connector-menu-docker', 'connector-set-platform_preset');
 
     expect(http.calls.some((call) => call.name === 'set_connector_mode')).toBe(false);
     const confirm = await screen.findByTestId('connector-mode-confirm-docker');
@@ -297,7 +297,9 @@ describe('PlatformIntegrationsPage', () => {
     await waitFor(() =>
       expect(http.calls.some((call) => call.name === 'set_connector_mode')).toBe(true),
     );
-    await waitFor(() => expect(select.value).toBe('platform_preset'));
+    await waitFor(() =>
+      expect(within(row).getByTestId('connector-mode-docker').textContent).toBe('平台预置'),
+    );
   });
 
   // UX acceptance of #538 (out of scope there): an enabled instance of a connector that is not a
@@ -336,8 +338,7 @@ describe('PlatformIntegrationsPage', () => {
     await waitFor(() =>
       expect(http.calls.some((call) => call.name === 'list_gate_instances')).toBe(true),
     );
-    const select = within(table).getByTestId('connector-mode-docker') as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: 'self_serve' } });
+    pickRowAction(table, 'connector-menu-docker', 'connector-set-self_serve');
     const confirm = await screen.findByTestId('connector-mode-confirm-docker');
     await waitFor(() =>
       expect(confirm.textContent).toContain(
@@ -445,14 +446,10 @@ describe('PlatformIntegrationsPage', () => {
     expect(within(system).getByText('—')).toBeTruthy();
     expect(within(generic).queryByText('—')).toBeNull();
 
-    fireEvent.change(within(system).getByTestId('connector-mode-widgets'), {
-      target: { value: 'platform_preset' },
-    });
+    pickRowAction(system, 'connector-menu-widgets', 'connector-set-platform_preset');
     const confirm = await screen.findByTestId('connector-mode-confirm-widgets');
     expect(confirm.textContent).not.toContain('不能再自己连这一类系统');
-    fireEvent.change(within(generic).getByTestId('connector-mode-mcp'), {
-      target: { value: 'platform_preset' },
-    });
+    pickRowAction(generic, 'connector-menu-mcp', 'connector-set-platform_preset');
     const genericConfirm = await screen.findByTestId('connector-mode-confirm-mcp');
     expect(genericConfirm.textContent).toContain('不能再自己连这一类系统');
     // S11 AA5b: the trial-workspace exception (AA5a-1) is said where presetting ends self-connect.
@@ -492,17 +489,12 @@ describe('PlatformIntegrationsPage', () => {
     renderPage(http);
 
     const table = await screen.findByTestId('connectors-table');
-    // `.table-scroll` (styles/pages.css) is the box with `overflow-x: auto` + `min-width: 0` — the
-    // second is what actually lets the first take effect instead of the table's own
-    // `min-width: 720px` growing every flex-column ancestor up to `.page` and scrolling the whole
-    // viewport (the same chain `.code-block`'s own comment documents). jsdom does not compute real
-    // layout, so this asserts the containment box is the table's immediate scroll ancestor rather
-    // than measuring pixels.
-    expect(table.parentElement?.className).toBe('table-scroll');
-    expect(table.closest('.page')?.querySelector('.table-scroll')).toBe(table.parentElement);
+    // jsdom does not compute layout, so this asserts the scrolling box is the table's immediate
+    // ancestor rather than measuring pixels.
+    expect(table.parentElement?.className).toContain('overflow-x-auto');
   });
 
-  it('cancelling the mode confirm restores the previous value without calling set_connector_mode', async () => {
+  it('cancelling the mode confirm leaves the mode as it was without calling set_connector_mode', async () => {
     const http = scriptedHttp({
       list_connectors: () => ({ items: [connector({ mode: 'self_serve' })] }),
     });
@@ -510,15 +502,47 @@ describe('PlatformIntegrationsPage', () => {
 
     const table = await screen.findByTestId('connectors-table');
     const row = within(table).getByTestId('connector-row-docker');
-    const select = within(row).getByTestId('connector-mode-docker') as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: 'platform_preset' } });
-    expect(select.value).toBe('platform_preset');
+    pickRowAction(row, 'connector-menu-docker', 'connector-set-platform_preset');
+    const mode = within(row).getByTestId('connector-mode-docker');
+    expect(mode.textContent).toBe('自助');
 
     const confirm = await screen.findByTestId('connector-mode-confirm-docker');
     fireEvent.click(within(confirm).getByTestId('confirm-cancel'));
 
-    await waitFor(() => expect(select.value).toBe('self_serve'));
+    await waitFor(() => expect(screen.queryByTestId('connector-mode-confirm-docker')).toBeNull());
+    expect(mode.textContent).toBe('自助');
     expect(http.calls.some((call) => call.name === 'set_connector_mode')).toBe(false);
+  });
+
+  it('batch 10c: the row menu offers the two modes it is not in, and says why a kind cannot be a preset', async () => {
+    const http = scriptedHttp({
+      list_connectors: () => ({
+        items: [connector({ name: 'cli', packaged: false, mode: 'self_serve' })],
+      }),
+    });
+    renderPage(http);
+    const menu = openRowMenu(await screen.findByTestId('connectors-table'), 'connector-menu-cli');
+    expect(within(menu).queryByTestId('connector-set-self_serve')).toBeNull();
+    expect(within(menu).getByTestId('connector-set-disabled')).toBeTruthy();
+    const preset = within(menu).getByTestId('connector-set-platform_preset');
+    expect(preset.getAttribute('aria-disabled')).toBe('true');
+    expect(preset.textContent).toContain('平台没有这一类的门宿主');
+  });
+
+  it('batch 10c: a refused revoke stays in its confirm and keeps the row', async () => {
+    const http = scriptedHttp({
+      list_external_runtimes: () => ({ items: [runtime()] }),
+      revoke_external_runtime: () => {
+        throw new HttpError('capability_error', 'boom', 'internal');
+      },
+    });
+    renderPage(http);
+    fireEvent.click(screen.getByTestId('integrations-tab-runtimes'));
+    fireEvent.click(await screen.findByTestId('external-runtime-revoke-sess-1'));
+    const confirm = await screen.findByTestId('external-runtime-revoke-confirm-sess-1');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await waitFor(() => expect(within(confirm).getByRole('alert')).toBeTruthy());
+    expect(screen.getByTestId('external-runtime-row-sess-1')).toBeTruthy();
   });
 
   it('R-41: disabling a connector in use says existing workspaces keep calling it; without the opt-in only the mode changes', async () => {
@@ -533,9 +557,7 @@ describe('PlatformIntegrationsPage', () => {
 
     const table = await screen.findByTestId('connectors-table');
     const row = within(table).getByTestId('connector-row-docker');
-    fireEvent.change(within(row).getByTestId('connector-mode-docker'), {
-      target: { value: 'disabled' },
-    });
+    pickRowAction(row, 'connector-menu-docker', 'connector-set-disabled');
 
     const confirm = await screen.findByTestId('connector-mode-confirm-docker');
     expect(confirm.getAttribute('data-tier')).toBe('medium');
@@ -613,9 +635,7 @@ describe('PlatformIntegrationsPage', () => {
 
     const table = await screen.findByTestId('connectors-table');
     const row = within(table).getByTestId('connector-row-docker');
-    fireEvent.change(within(row).getByTestId('connector-mode-docker'), {
-      target: { value: 'disabled' },
-    });
+    pickRowAction(row, 'connector-menu-docker', 'connector-set-disabled');
     const confirm = await screen.findByTestId('connector-mode-confirm-docker');
     fireEvent.click(within(confirm).getByTestId('connector-mode-deny-all-checkbox-docker'));
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
@@ -634,9 +654,7 @@ describe('PlatformIntegrationsPage', () => {
 
     const table = await screen.findByTestId('connectors-table');
     const row = within(table).getByTestId('connector-row-docker');
-    fireEvent.change(within(row).getByTestId('connector-mode-docker'), {
-      target: { value: 'disabled' },
-    });
+    pickRowAction(row, 'connector-menu-docker', 'connector-set-disabled');
 
     const confirm = await screen.findByTestId('connector-mode-confirm-docker');
     expect(confirm.getAttribute('data-tier')).toBe('medium');
@@ -665,7 +683,7 @@ describe('PlatformIntegrationsPage', () => {
 
     const table = await screen.findByTestId('connectors-table');
     const row = within(table).getByTestId('connector-row-docker');
-    fireEvent.click(within(row).getByRole('button', { name: /展开/ }));
+    fireEvent.click(row);
 
     const denyList = await screen.findByTestId('connector-disabled-ops-docker');
     // The union includes the live instance's own Operation plus the already-disabled name that no
@@ -706,7 +724,7 @@ describe('PlatformIntegrationsPage', () => {
     renderPage(http);
 
     const table = await screen.findByTestId('connectors-table');
-    fireEvent.click(within(table).getByRole('button', { name: /展开/ }));
+    pickRowAction(table, 'connector-menu-docker', 'connector-open');
     const denyList = await screen.findByTestId('connector-disabled-ops-docker');
     expect(within(denyList).getByTestId('connector-ops-count-docker').textContent).toContain(
       '允许 1 / 2',
@@ -746,7 +764,7 @@ describe('PlatformIntegrationsPage', () => {
 
     const table = await screen.findByTestId('connectors-table');
     const row = within(table).getByTestId('connector-row-docker');
-    fireEvent.click(within(row).getByRole('button', { name: /展开/ }));
+    fireEvent.click(row);
 
     const denyList = await screen.findByTestId('connector-disabled-ops-docker');
     const checkbox = within(denyList).getByLabelText('container_restart') as HTMLInputElement;
@@ -1567,12 +1585,18 @@ describe('PlatformIntegrationsPage', () => {
     fireEvent.click(screen.getByTestId('integrations-tab-runtimes'));
     const table = await screen.findByTestId('external-runtimes-table');
     fireEvent.click(within(table).getByTestId('external-runtime-revoke-sess-1'));
-    fireEvent.click(within(table).getByRole('button', { name: '确认吊销' }));
+    const confirm = await screen.findByTestId('external-runtime-revoke-confirm-sess-1');
+    expect(http.calls.some((call) => call.name === 'revoke_external_runtime')).toBe(false);
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
 
     await waitFor(() =>
       expect(http.calls.some((call) => call.name === 'revoke_external_runtime')).toBe(true),
     );
     await waitFor(() => expect(screen.queryByTestId('external-runtime-row-sess-1')).toBeNull());
+    // The row took its 「吊销」 with it: focus is on the tab, not lost to the page.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('integrations-tab-runtimes')),
+    );
   });
 
   it('legacy 904: each runtime shows its session’s short id and note; two sharing 8 digits show more', async () => {

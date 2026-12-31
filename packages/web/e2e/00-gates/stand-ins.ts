@@ -669,3 +669,80 @@ export async function standInAudit(page: Page): Promise<void> {
     decisionReason: '变更窗口内',
   });
 }
+
+// --- 平台审计 (console batch 10c) ------------------------------------------------------------------
+
+const PLATFORM_ADMIN = auditId(5);
+const PLATFORM_MEMBER = auditId(6);
+const PLATFORM_WORKSPACE = auditId(7);
+
+const platformRow = (
+  n: number,
+  minutes: number,
+  action: string,
+  resource: readonly [type: string, id: string],
+  actingThrough: string,
+  payload: Record<string, unknown> = {},
+  actor: string | null = PLATFORM_ADMIN,
+) => ({
+  id: auditId(200 + n),
+  action,
+  actorUserId: actor,
+  actorLogin: actor === null ? null : 'linzhou',
+  resourceType: resource[0],
+  resourceId: resource[1],
+  payload,
+  createdAt: before(minutes),
+  actingThrough,
+  actingSessionId: null,
+});
+
+/** A person's change, one the admin agent was refused, one that changed nothing, the platform's
+ *  own, and a purge run on the host by nobody who signed. */
+const PLATFORM_AUDIT_ROWS = [
+  platformRow(1, 4, 'create_user', ['user', PLATFORM_MEMBER], 'person', { login: 'zhoulan' }),
+  platformRow(2, 9, 'add_membership', ['user', PLATFORM_MEMBER], 'person', {
+    workspaceId: PLATFORM_WORKSPACE,
+    role: 'member',
+  }),
+  platformRow(3, 40, 'set_user_status', ['user', PLATFORM_MEMBER], 'admin_agent_session', {
+    outcome: 'refused',
+    refusal: { code: 'forbidden', status: 403 },
+  }),
+  platformRow(4, 65, 'set_membership_role', ['user', PLATFORM_MEMBER], 'person', {
+    unchanged: true,
+  }),
+  platformRow(5, 200, 'workspace.created', ['workspace', PLATFORM_WORKSPACE], 'system'),
+  platformRow(
+    6,
+    1500,
+    'platform.workspace_purged',
+    ['workspace', auditId(8)],
+    'system',
+    { attributedActor: false },
+    null,
+  ),
+];
+
+/** The same as `standInAudit`, for the platform's own stream and the user directory its names and
+ *  filters come from. */
+export async function standInPlatformAudit(page: Page): Promise<void> {
+  const user = (id: string, login: string, displayName: string) => ({
+    id,
+    login,
+    displayName,
+    platformRole: id === PLATFORM_ADMIN ? 'admin' : 'user',
+    status: 'active',
+    hasPassword: true,
+    mustChangePassword: false,
+    dailyCallLimit: null,
+    monthlyTokenBudget: null,
+    lastLoginAt: null,
+    createdAt: before(9 * 24 * 60),
+    memberships: [],
+  });
+  await standIn(page, 'platform_audit_query', { items: PLATFORM_AUDIT_ROWS });
+  await standIn(page, 'list_users', {
+    items: [user(PLATFORM_ADMIN, 'linzhou', '林舟'), user(PLATFORM_MEMBER, 'zhoulan', '周岚')],
+  });
+}

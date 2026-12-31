@@ -127,7 +127,7 @@ async function ensureOwnedWorkspaceSelected(page: Page): Promise<void> {
  *  list; only the checkbox's rendered sense flipped), the opposite of this helper's own `disabled`
  *  parameter. Newly disabling an Operation (checked → unchecked) opens a confirm naming what would
  *  newly stop working (`useConnectorDenyList`'s own `newlyDisabled` gate) — re-checking one back on
- *  needs none. Assumes the connector's row is already expanded. */
+ *  needs none. Assumes the connector's drawer is open. */
 async function setOperationDisabled(
   page: Page,
   connectorName: string,
@@ -139,15 +139,20 @@ async function setOperationDisabled(
   const checkbox = list.getByLabel(operationName, { exact: true });
   await expect(checkbox).toBeVisible({ timeout: 15_000 });
   const alreadyAllowed = await checkbox.isChecked();
-  if (alreadyAllowed === !disabled) return;
-  await checkbox.click();
-  await list.getByRole('button', { name: /保存/ }).click();
-  if (disabled) {
-    const confirm = page.getByTestId(`connector-deny-list-confirm-${connectorName}`);
-    await expect(confirm).toBeVisible({ timeout: 15_000 });
-    await confirm.getByRole('button', { name: /停用/ }).click();
+  if (alreadyAllowed !== !disabled) {
+    await checkbox.click();
+    await list.getByRole('button', { name: /保存/ }).click();
+    if (disabled) {
+      const confirm = page.getByTestId(`connector-deny-list-confirm-${connectorName}`);
+      await expect(confirm).toBeVisible({ timeout: 15_000 });
+      await confirm.getByRole('button', { name: /停用/ }).click();
+      await expect(confirm).toBeHidden({ timeout: 15_000 });
+    }
+    await expect(checkbox).toBeChecked({ checked: !disabled, timeout: 15_000 });
   }
-  await expect(checkbox).toBeChecked({ checked: !disabled, timeout: 15_000 });
+  // The list is in the connector's drawer, over the navigation the test goes on with.
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
 }
 
 test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
@@ -174,7 +179,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     const fixtureRow = page.getByTestId(`connector-row-${CONNECTOR}`);
     await expect(fixtureRow).toBeVisible({ timeout: 15_000 });
     await expect(fixtureRow).toContainText('预置');
-    await expect(page.getByTestId(`connector-mode-${CONNECTOR}`)).toHaveValue('platform_preset');
+    await expect(page.getByTestId(`connector-mode-${CONNECTOR}`)).toHaveText('平台预置');
     await expect(page.getByTestId('connector-row-http')).toBeVisible();
 
     // --- 门实例 Gate instances -----------------------------------------------------------------
@@ -350,8 +355,8 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
       await page.getByTestId('integrations-tab-connectors').click();
       const row = page.getByTestId(`connector-row-${CONNECTOR}`);
       await expect(row).toBeVisible({ timeout: 15_000 });
-      // Fresh mount ⇒ always collapsed — expand it.
-      await row.getByRole('button', { name: /展开/ }).click();
+      await row.getByRole('button', { name: /的操作$/ }).click();
+      await page.getByRole('menuitem', { name: '允许调用的操作' }).click();
     }
 
     async function catalogHasOperation(name: string): Promise<boolean> {
@@ -559,7 +564,10 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     const runtimeRow = page.getByTestId(`external-runtime-row-${sessionId}`);
     await expect(runtimeRow).toBeVisible({ timeout: 15_000 });
     await runtimeRow.getByTestId(`external-runtime-revoke-${sessionId}`).click();
-    await runtimeRow.getByRole('button', { name: /确认吊销/ }).click();
+    await page
+      .getByTestId(`external-runtime-revoke-confirm-${sessionId}`)
+      .getByRole('button', { name: /吊销/ })
+      .click();
     await expect(runtimeRow).toBeHidden({ timeout: 15_000 });
 
     await signOut(page);

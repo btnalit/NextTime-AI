@@ -151,7 +151,7 @@ describe('PlatformRuntimePage', () => {
     const drift = await screen.findByTestId('pi-drift-body');
     // S8 W1-A10: the pi-drift chip is a StatusChip now (bilingual label; default zh-CN renders
     // '一致') — `data-status` still carries the raw wire value.
-    const driftStatus = within(drift).getByTestId('pi-drift-status');
+    const driftStatus = screen.getByTestId('pi-drift-status');
     expect(driftStatus.getAttribute('data-status')).toBe('consistent');
     expect(driftStatus.textContent).toBe('一致');
   });
@@ -260,9 +260,9 @@ describe('PlatformRuntimePage', () => {
     });
     renderPage(http);
 
-    expect((await screen.findByTestId('pi-runtime-residents')).textContent).toContain(
-      '3 个，其中 2 个',
-    );
+    const residents = await screen.findByTestId('pi-runtime-residents');
+    expect(residents.textContent).toContain('3 个');
+    expect(residents.textContent).toContain('2 个还在旧镜像上');
     fireEvent.click(screen.getByTestId('pi-runtime-upgrade'));
     const confirm = await screen.findByTestId('pi-runtime-upgrade-confirm');
     expect(confirm.textContent).toContain('pi 0.87.1');
@@ -649,7 +649,7 @@ describe('PlatformRuntimePage', () => {
       renderPage(http);
       const row = await screen.findByTestId('pi-runtime-upstream');
       await waitFor(() => expect(http.calls.some((c) => c.name === 'platform_updates')).toBe(true));
-      expect(row.textContent).toBe('—');
+      expect(within(row).getByTestId('pi-runtime-upstream-value').textContent).toBe('—');
       expect(screen.getByTestId('pi-drift-body')).toBeTruthy();
       expect(screen.queryByTestId('pi-drift-error')).toBeNull();
     });

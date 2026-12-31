@@ -7,14 +7,18 @@ import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
+import { containerStateLabel } from '../../lib/labels.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { isResidueWorkspace, residueWorkspacesHref } from '../../lib/platform-workspaces.js';
+import { hrefs } from '../../lib/router.js';
+import { Wells } from '../kit/data-panel.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Notice } from '../kit/notice.js';
 import { PageHeader } from '../kit/page-header.js';
+import { RefChip } from '../kit/ref-chip.js';
+import { RouteLink } from '../kit/route-link.js';
 import { DashboardCard } from '../kit/section.js';
-import { StatusChip } from '../kit/status-chip.js';
 
 export interface PlatformResiduePageProps {
   readonly http: CapabilityCaller;
@@ -56,6 +60,12 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
       ? runtime.state.data.residentContainers.filter((row) => !row.running)
       : [];
 
+  const workspaceNames = new Map(
+    workspaces.state.status === 'ready'
+      ? workspaces.state.data.items.map((row) => [row.id, row.name] as const)
+      : [],
+  );
+
   const workspaceColumns: readonly DataTableColumn<PlatformWorkspaceWire>[] = [
     {
       id: 'name',
@@ -71,19 +81,6 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
         workspace.status === 'disabled'
           ? t('已停用', 'Disabled')
           : t('临时工作区已到期', 'Temporary workspace expired'),
-    },
-    {
-      id: 'status',
-      header: t('状态', 'Status'),
-      priority: 'high',
-      cell: (workspace) => (
-        <StatusChip
-          machine="workspaceStatus"
-          status={workspace.status}
-          size="s"
-          testId="residue-workspace-status"
-        />
-      ),
     },
   ];
 
@@ -102,7 +99,7 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
       id: 'status',
       header: t('状态', 'Status'),
       priority: 'high',
-      cell: (container) => container.status,
+      cell: (container) => containerStateLabel(container.status, t),
     },
     {
       id: 'lastTouched',
@@ -119,8 +116,14 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
     {
       id: 'workspace',
       header: t('工作区', 'Workspace'),
-      cellClassName: 'mono text-small',
-      cell: (container) => container.workspaceId.slice(0, 8),
+      cell: (container) => (
+        <RefChip
+          kind="workspace"
+          id={container.workspaceId}
+          name={workspaceNames.get(container.workspaceId)}
+          size="s"
+        />
+      ),
     },
   ];
 
@@ -130,8 +133,12 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
         breadcrumb={breadcrumbFor('platformResidue', t)}
         title={t('验收残留', 'Acceptance residue')}
         description={t(
-          '一次验收或试用之后留下的东西：过期或已停用的工作区、还没人认领的草稿、已退出的入口容器。',
-          'What a run of acceptance or trial testing leaves behind: expired or disabled workspaces, unclaimed drafts, exited entry containers.',
+          '验收或试用留下的东西，汇总在这里，到各自的地方清理。',
+          'What acceptance and trial runs leave behind, counted here and cleaned up where each lives.',
+        )}
+        more={t(
+          '过期或已停用的工作区、还没人认领的草稿、已退出的入口容器。这一页只读，不直接删除。',
+          'Expired or disabled workspaces, unclaimed drafts, and exited entry containers. This page only reads; nothing is deleted from it.',
         )}
       />
 
@@ -185,17 +192,24 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
             testId="residue-drafts-error"
           />
         ) : (
-          <>
-            <dl className="definition-list" data-testid="residue-drafts-counts">
-              <dt>{t('Worker 定义', 'Worker definitions')}</dt>
-              <dd className="mono">{drafts.state.data.workerDefinitions}</dd>
-              <dt>Skill</dt>
-              <dd className="mono">{drafts.state.data.skills}</dd>
-              <dt>{t('流程', 'Procedures')}</dt>
-              <dd className="mono">{drafts.state.data.procedures}</dd>
-              <dt>{t('合计', 'Total')}</dt>
-              <dd className="mono">{drafts.state.data.total}</dd>
-            </dl>
+          <div className="stack">
+            <Wells
+              testId="residue-drafts-counts"
+              items={[
+                { key: 'total', label: t('合计', 'Total'), value: drafts.state.data.total },
+                {
+                  key: 'workers',
+                  label: t('Worker 定义', 'Worker definitions'),
+                  value: drafts.state.data.workerDefinitions,
+                },
+                { key: 'skills', label: 'Skill', value: drafts.state.data.skills },
+                {
+                  key: 'procedures',
+                  label: t('流程', 'Procedures'),
+                  value: drafts.state.data.procedures,
+                },
+              ]}
+            />
             <p className="text-3 text-small">
               {drafts.state.data.expiryThresholdDays > 0
                 ? t(
@@ -207,12 +221,17 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
                     'Counts only — a draft’s content is visible only to its own proposer. Automatic cleanup is currently disabled; a draft can only be discarded by its own proposer.',
                   )}
             </p>
-          </>
+          </div>
         )}
       </DashboardCard>
 
       <DashboardCard
         title={t('已退出的入口容器', 'Exited entry containers')}
+        actions={
+          <RouteLink href={hrefs.platformRuntime()} testId="residue-open-runtime">
+            {t('去运行层看', 'See Runtime')}
+          </RouteLink>
+        }
         data-testid="residue-containers-card"
       >
         {runtime.state.status === 'loading' ? (
@@ -231,7 +250,7 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
             {t('没有已退出的入口容器', 'No exited entry containers')}
           </Notice>
         ) : (
-          <>
+          <div className="stack">
             <DataTable
               columns={containerColumns}
               frame="none"
@@ -256,7 +275,7 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
                 'A container is reclaimed as soon as its own workspace is purged; one whose workspace is still active has no separate reclaim action yet.',
               )}
             </p>
-          </>
+          </div>
         )}
       </DashboardCard>
     </div>

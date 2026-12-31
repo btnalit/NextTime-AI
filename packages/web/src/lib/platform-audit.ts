@@ -1,0 +1,72 @@
+import { type AuditRecordRow, isReadAuditAction } from './audit.js';
+import { hrefs } from './router.js';
+
+/** What 平台审计 is filtered by, as its address carries it: `platform_audit_query`'s own params,
+ *  plus whether the reads are asked for. */
+export interface PlatformAuditEntry {
+  readonly actorUserId?: string;
+  readonly action?: string;
+  readonly targetUserId?: string;
+  readonly targetWorkspaceId?: string;
+  readonly actingThrough?: string;
+  /** `1` shows the reads, `0` hides them; unset follows the action asked for. */
+  readonly reads?: string;
+}
+
+const KEYS = [
+  'actorUserId',
+  'action',
+  'targetUserId',
+  'targetWorkspaceId',
+  'actingThrough',
+  'reads',
+] as const satisfies readonly (keyof PlatformAuditEntry)[];
+
+export function platformAuditHref(entry: PlatformAuditEntry): string {
+  const params = new URLSearchParams();
+  for (const key of KEYS) {
+    const value = entry[key];
+    if (value !== undefined && value !== '') params.set(key, value);
+  }
+  const query = params.toString();
+  return query === '' ? hrefs.platformAudit() : `${hrefs.platformAudit()}?${query}`;
+}
+
+/** Inverse of `platformAuditHref`; empty for any other hash. */
+export function platformAuditEntryFromHash(hash: string): PlatformAuditEntry {
+  if (!isPlatformAuditHash(hash)) return {};
+  const params = new URLSearchParams(hash.split('?')[1] ?? '');
+  const entry: { -readonly [K in keyof PlatformAuditEntry]: PlatformAuditEntry[K] } = {};
+  for (const key of KEYS) {
+    const value = params.get(key);
+    if (value !== null && value !== '') entry[key] = value;
+  }
+  return entry;
+}
+
+export function isPlatformAuditHash(hash: string): boolean {
+  return hash.split('?')[0] === hrefs.platformAudit();
+}
+
+/** Reads are hidden until asked for; asking for a read by its name asks for it. */
+export function platformAuditShowsReads(entry: PlatformAuditEntry): boolean {
+  if (entry.reads !== undefined) return entry.reads === '1';
+  return entry.action !== undefined && isReadAuditAction(entry.action);
+}
+
+/** `platform_audit_query`'s filter params. */
+export function platformAuditFilter({
+  reads: _reads,
+  ...filter
+}: PlatformAuditEntry): Omit<PlatformAuditEntry, 'reads'> {
+  return filter;
+}
+
+/** A platform row as the audit table reads one: its actor is a platform user, not a Principal, and
+ *  `''` when it has none (an operator's command on the host). */
+export function platformAuditRow(
+  row: Omit<AuditRecordRow, 'actorPrincipalId'> & { readonly actorUserId: string | null },
+): AuditRecordRow {
+  const { actorUserId, ...rest } = row;
+  return { ...rest, actorPrincipalId: actorUserId ?? '' };
+}

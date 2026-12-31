@@ -1626,7 +1626,7 @@ describe('PlatformModelsPage', () => {
       ).toEqual(['__pi_default__', 'anthropic/claude-sonnet-5', 'anthropic/claude-haiku-5']);
     });
 
-    it('picking a model calls set_platform_default_model and shows Saved', async () => {
+    it('picking a model saves nothing; 保存 calls set_platform_default_model and shows Saved', async () => {
       const calls: unknown[] = [];
       const http = scriptedHttp({
         get_platform_settings: () => platformSettings(),
@@ -1649,6 +1649,8 @@ describe('PlatformModelsPage', () => {
         'platform-default-model-select',
       )) as HTMLSelectElement;
       fireEvent.change(select, { target: { value: 'anthropic/claude-sonnet-5' } });
+      expect(calls).toEqual([]);
+      fireEvent.click(screen.getByTestId('platform-default-model-save'));
 
       await screen.findByTestId('platform-default-model-saved');
       expect(calls).toEqual([{ model: 'anthropic/claude-sonnet-5' }]);
@@ -1678,6 +1680,8 @@ describe('PlatformModelsPage', () => {
         'platform-default-model-select',
       )) as HTMLSelectElement;
       fireEvent.change(select, { target: { value: '__pi_default__' } });
+      expect(calls).toEqual([]);
+      fireEvent.click(screen.getByTestId('platform-default-model-save'));
 
       await screen.findByTestId('platform-default-model-saved');
       expect(calls).toEqual([{ model: null }]);
@@ -1704,10 +1708,16 @@ describe('PlatformModelsPage', () => {
         'platform-default-model-select',
       )) as HTMLSelectElement;
       fireEvent.change(select, { target: { value: 'anthropic/claude-sonnet-5' } });
+      fireEvent.click(screen.getByTestId('platform-default-model-save'));
 
       const error = await screen.findByTestId('platform-default-model-error');
       expect(error.textContent).toContain('not in the llm-proxy catalog');
       expect(screen.queryByTestId('platform-default-model-saved')).toBeNull();
+      // The refused choice stays, to be saved again or left.
+      expect(select.value).toBe('anthropic/claude-sonnet-5');
+      fireEvent.click(screen.getByRole('button', { name: '不改了' }));
+      expect(select.value).toBe('__pi_default__');
+      expect(screen.queryByTestId('platform-default-model-save')).toBeNull();
     });
   });
 });
