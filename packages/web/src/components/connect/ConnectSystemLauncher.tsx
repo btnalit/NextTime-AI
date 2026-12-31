@@ -1706,10 +1706,16 @@ function AgentUsabilityResult({
     // Legacy 1185: never 「已经可以直接调用」 a count of Operations the gate refuses some of.
     outcome = (
       <Notice tone="warn" testId="launcher-agent-usability-misconfigured">
-        {t(
-          '接入与授权已经就绪；门自己不放行的那些操作，要等它的配置改好，你的智能体才能用。',
-          'Access and grants are in place; your agent can use the operations the gate itself refuses once its configuration is corrected.',
-        )}
+        <span>
+          {t(
+            '接入与授权已经就绪；门自己不放行的那些操作，要等它的配置改好，你的智能体才能用。',
+            'Access and grants are in place; your agent can use the operations the gate itself refuses once its configuration is corrected.',
+          )}
+          {sentenceGap(t)}
+          <RouteLink href={hrefs.gatekeeper(linkedGatekeeperId)}>
+            {t('看是哪些操作', 'See which operations')}
+          </RouteLink>
+        </span>
       </Notice>
     );
   } else if (gateRow.status === 'direct') {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { type GateInstanceWire, SECRET_FIELD_MASK } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -74,14 +75,24 @@ function gateInstance(overrides: Partial<GateInstanceWire> = {}): GateInstanceWi
 function renderPanel(http: CapabilityCaller, instance: GateInstanceWire) {
   const onChanged = vi.fn();
   const onDeleted = vi.fn();
-  const view = render(
-    <PermissionsProvider>
+  /** The page keeps the row a change answered with. */
+  function Page() {
+    const [row, setRow] = useState(instance);
+    return (
       <GateInstanceDetailPanel
         http={http}
-        instance={instance}
-        onChanged={onChanged}
+        instance={row}
+        onChanged={(changed) => {
+          onChanged(changed);
+          setRow(changed);
+        }}
         onDeleted={onDeleted}
       />
+    );
+  }
+  const view = render(
+    <PermissionsProvider>
+      <Page />
     </PermissionsProvider>,
   );
   return { ...view, onChanged, onDeleted };
@@ -216,7 +227,7 @@ describe('GateInstanceDetailPanel', () => {
     const names = () =>
       screen.queryAllByTestId('gate-instance-unusable-operations-name').map((n) => n.textContent);
     const all = Array.from({ length: 10 }, (_, i) => `host.op_${i}`);
-    renderPanel(
+    const { onChanged } = renderPanel(
       http,
       gateInstance({
         transportKind: 'ssh',
@@ -229,11 +240,18 @@ describe('GateInstanceDetailPanel', () => {
     expect(names()).toEqual(all.slice(0, 8));
     const notice = screen.getByTestId('gate-instance-unusable-operations');
     expect(notice.textContent).toContain('不放行下面 10 个操作');
-    expect(notice.textContent).toContain('另有 2 个');
+    // The rest unfold: each needs a rule of its own.
+    const more = screen.getByTestId('gate-instance-unusable-operations-more');
+    expect(more.textContent).toBe('另有 2 个');
+    fireEvent.click(more);
+    expect(names()).toEqual(all);
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(more);
+    expect(names()).toEqual(all.slice(0, 8));
     expect(notice.textContent).toContain('GATE_SSH_POLICY_FILE');
     expect(notice.textContent).toContain('其余操作不受影响');
 
-    // One rule added: the test's answer replaces the last heartbeat's.
+    // One rule added: the test's answer replaces the last heartbeat's, on the row too.
     fireEvent.click(screen.getByTestId('gate-instance-test'));
     expect(await screen.findByTestId('gate-instance-test-misconfigured')).toBeTruthy();
     expect(names()).toEqual(['host.disk']);
@@ -244,6 +262,11 @@ describe('GateInstanceDetailPanel', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('gate-instance-unusable-operations')).toBeNull(),
     );
+    expect(screen.getByTestId('gate-instance-detail-health').textContent).toBe('健康');
+    expect(onChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ gateId: 'gate-1', health: 'ok', operationCount: 12 }),
+    );
+    expect(onChanged.mock.lastCall?.[0].unusableOperations).toBeUndefined();
   });
 
   it('hosted + shared: shows the definition, the 5-minute token button and delete; delete posts delete_gate_instance', async () => {

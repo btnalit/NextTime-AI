@@ -1,5 +1,6 @@
 import type { ExecutionReadinessGateWire, ExecutionReadinessWire } from '@nexttime/shared';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import type { GateRefusal } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
 import { InfoLabel } from '../kit/info-tip.js';
@@ -88,13 +89,41 @@ export function downNow(
 
 /** Legacy 1185: an access that reads usable on a gate whose own configuration refuses some of its
  *  Operations — never 「可直接调用」 alone. The detail above the tabs names them. */
-function ExceptRefused({ health }: { readonly health: string | undefined }) {
+function ExceptRefused({ refusal }: { readonly refusal: GateRefusal | undefined }) {
   const t = useT();
-  return health === 'misconfigured' ? (
+  return refusal !== undefined ? (
     <span className="text-3 text-small">
       {t('门自己不放行的操作除外', 'except the operations the gate itself refuses')}
     </span>
   ) : null;
+}
+
+/** Legacy 1185: the refusal when it leaves nothing of an access that reads usable — all of the
+ *  gate's Operations, or the reads that make it `direct`. Its writes may still go through then, so
+ *  the chip says which part is unusable. */
+export function refusedNow(
+  status: ExecutionReadinessGateWire['status'],
+  refusal: GateRefusal | undefined,
+): 'all' | 'reads' | undefined {
+  if (status === 'unreachable') return undefined;
+  if (refusal === 'all') return 'all';
+  return refusal === 'reads' && status === 'direct' ? 'reads' : undefined;
+}
+
+function refusedLabel(refused: 'all' | 'reads', t: Translate): string {
+  return refused === 'all' ? t('用不了', 'Unusable') : t('只读用不了', 'Reads unusable');
+}
+
+function refusedText(refused: 'all' | 'reads', t: Translate): string {
+  return refused === 'all'
+    ? t(
+        '门自己的配置不放行它的任何操作，每次调用都会被拒绝；授权解决不了。',
+        'The gate’s own configuration refuses every one of its operations; no grant changes that.',
+      )
+    : t(
+        '门自己的配置不放行它的任何只读操作，每次调用都会被拒绝。',
+        'The gate’s own configuration refuses every one of its reads.',
+      );
 }
 
 /** The reader's own: the chip, then why not and who can fix it — written out, with a link where it
@@ -103,30 +132,37 @@ function ExceptRefused({ health }: { readonly health: string | undefined }) {
 export function MyReachability({
   gate,
   health,
+  refusal,
   reader,
 }: {
   readonly gate: ExecutionReadinessGateWire;
   readonly health: string | undefined;
+  /** Legacy 1185: what the gate's own configuration refuses of it. */
+  readonly refusal: GateRefusal | undefined;
   readonly reader: ReadinessReader;
 }) {
   const t = useT();
   const href = gate.reason !== undefined ? gateReasonHref(gate.reason, reader) : undefined;
   // Legacy 872: a gate that is down now reads 「用不了」 here too, as on the readiness strip.
   const down = downNow(gate.status, health);
-  const shown = down ? 'unreachable' : gate.status;
+  const refused = refusedNow(gate.status, refusal);
+  const shown = down || refused ? 'unreachable' : gate.status;
+  const label = refused ? refusedLabel(refused, t) : gateStatusLabel(shown, t);
   return (
     <div className="row-wrap" data-testid="system-access-my-reachability">
       <span
         className={`chip chip-s ${GATE_STATUS_TONE[shown]}`}
         data-testid="gatekeeper-reachability"
         data-status={gate.status}
-        data-health={down?.health}
+        data-health={down?.health ?? (refused ? health : undefined)}
       >
         {/* Legacy 245 e: whose it is, so it never reads as a member's or the system's own. */}
-        {t(`你：${gateStatusLabel(shown, t)}`, `You: ${gateStatusLabel(shown, t)}`)}
+        {t(`你：${label}`, `You: ${label}`)}
       </span>
       {down ? (
         <span className="text-3 text-small">{gateDownText(down.health, down.status, t)}</span>
+      ) : refused ? (
+        <span className="text-3 text-small">{refusedText(refused, t)}</span>
       ) : gate.status === 'unreachable' ? (
         <>
           <span className="text-3 text-small">
@@ -141,7 +177,7 @@ export function MyReachability({
           ) : null}
         </>
       ) : (
-        <ExceptRefused health={health} />
+        <ExceptRefused refusal={refusal} />
       )}
     </div>
   );
@@ -156,6 +192,7 @@ export function MemberReachability({
   pending,
   gateId,
   health,
+  refusal,
   isSelf,
 }: {
   readonly http: CapabilityCaller;
@@ -165,6 +202,8 @@ export function MemberReachability({
   /** Legacy 872: the gate's own health — a gate that is down fails every member's calls, whatever
    *  their access reads. */
   readonly health: string | undefined;
+  /** Legacy 1185: what the gate's own configuration refuses of it, for every member alike. */
+  readonly refusal: GateRefusal | undefined;
   readonly isSelf: boolean;
 }) {
   const t = useT();
@@ -174,6 +213,7 @@ export function MemberReachability({
   // setting only they change gets no link to the reader's own page.
   const about: ReasonSubject = isSelf ? 'me' : 'them';
   const down = gateStatus !== undefined ? downNow(gateStatus.status, health) : undefined;
+  const refused = gateStatus !== undefined ? refusedNow(gateStatus.status, refusal) : undefined;
   return (
     <span className="access-reach" data-testid="system-access-reachability">
       {readiness === undefined ? (
@@ -193,10 +233,17 @@ export function MemberReachability({
             {gateDownText(down.health, down.status, t, about)}
           </span>
         </>
+      ) : refused ? (
+        <>
+          <span className="chip chip-warn chip-s" data-health={health}>
+            {refusedLabel(refused, t)}
+          </span>
+          <span className="text-3 text-small">{refusedText(refused, t)}</span>
+        </>
       ) : gateStatus.status === 'direct' ? (
         <>
           <span className="chip chip-ok chip-s">{t('可直接调用', 'Callable directly')}</span>
-          <ExceptRefused health={health} />
+          <ExceptRefused refusal={refusal} />
         </>
       ) : gateStatus.status === 'via_worker' ? (
         <>
@@ -209,7 +256,7 @@ export function MemberReachability({
           >
             {t('需委派', 'Via a Worker')}
           </InfoLabel>
-          <ExceptRefused health={health} />
+          <ExceptRefused refusal={refusal} />
         </>
       ) : (
         <>

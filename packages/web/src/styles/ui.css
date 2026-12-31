@@ -238,6 +238,16 @@ tr[aria-current="true"] .chip:not(.chip-unknown) {
   white-space: nowrap;
 }
 
+/* A tag whose text can be longer than its container: an Operation name may have 128 characters. */
+.tag-wrap {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--tag-h);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* ---- Card ---------------------------------------------------------------------------- */
 .card {
   background: var(--surface-1);

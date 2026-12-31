@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import type { ExecutionReadinessGateWire } from '@nexttime/shared';
+import type {
+  ExecutionReadinessGateWire,
+  ExecutionReadinessWire,
+  OperationSummaryWire,
+} from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -176,6 +180,118 @@ describe('SystemAccessDetail', () => {
     answer = { health: 'ok' };
     fireEvent.click(screen.getByTestId('system-test-connection'));
     await waitFor(() => expect(screen.queryByTestId('system-unusable-operations')).toBeNull());
+  });
+
+  describe('legacy 1185: a gate whose own configuration refuses its reads', () => {
+    const OPERATIONS = [
+      { name: 'host.uptime', status: 'published', mode: 'observe' },
+      { name: 'host.disk', status: 'published', mode: 'observe' },
+      { name: 'host.disk', status: 'deprecated', mode: 'observe' },
+      { name: 'host.restart', status: 'published', mode: 'execute' },
+      { name: 'host.wipe', status: 'draft', mode: 'execute' },
+    ];
+    const operation = (name: string, mode: 'observe' | 'execute'): OperationSummaryWire => ({
+      gatekeeperId: 'gk-1',
+      name,
+      mode,
+      status: 'published',
+      version: 1,
+      blastRadius: 'low',
+      autoApprovable: false,
+    });
+    const reachability = (status: 'direct' | 'via_worker') =>
+      ({ gates: [{ ...readinessGate(NO_COUNTS), status }] }) as unknown as ExecutionReadinessWire;
+
+    function renderRefusing(
+      unusableOperations: readonly string[],
+      props: Partial<SystemAccessDetailProps> = {},
+    ) {
+      const http = callerReturning(() =>
+        gateWith({ health: 'misconfigured', unusableOperations, operations: OPERATIONS }),
+      );
+      renderDetail(http, {
+        initialView: 'access',
+        counts: { ...NO_COUNTS, observeOperationCount: 2, executeOperationCount: 1 },
+        props: {
+          operations: {
+            status: 'ready',
+            data: [
+              operation('host.uptime', 'observe'),
+              operation('host.disk', 'observe'),
+              operation('host.restart', 'execute'),
+            ],
+            refreshing: false,
+            refreshError: null,
+          },
+          ...props,
+        },
+      });
+      return screen.findByTestId('system-unusable-operations');
+    }
+    const mine = () => screen.getByTestId('gatekeeper-reachability');
+
+    it.each([
+      [['host.uptime', 'host.disk'], '你：只读用不了', '任何只读操作'],
+      [['host.uptime', 'host.disk', 'host.restart'], '你：用不了', '任何操作'],
+    ] as const)(
+      '%j refused: %s, and no grant is said to give reads',
+      async (refused, chip, why) => {
+        await renderRefusing(refused);
+        expect(mine().textContent).toBe(chip);
+        expect(mine().className).toContain('chip-warn');
+        const line = screen.getByTestId('system-access-my-reachability').textContent;
+        expect(line).toContain(why);
+        expect(line).not.toContain('除外');
+        const empty = screen.getByTestId('system-access-empty').textContent;
+        expect(empty).toContain('现在用不了这个系统');
+        expect(empty).not.toContain('只能用这个系统的只读操作');
+
+        fireEvent.click(screen.getByTestId('system-access-by-action'));
+        const who = screen
+          .getAllByTestId('system-access-action-row')
+          .find((row) => row.getAttribute('data-operation') === 'host.uptime');
+        expect(who?.textContent).toContain('门自己的配置不放行它');
+        expect(who?.textContent).not.toContain('成员都可以');
+      },
+    );
+
+    it('one read left: still callable, except what the gate refuses', async () => {
+      await renderRefusing(['host.uptime', 'host.restart']);
+      expect(mine().textContent).toBe('你：可直接调用');
+      expect(screen.getByTestId('system-access-my-reachability').textContent).toContain('除外');
+      expect(screen.getByTestId('system-access-empty').textContent).toContain(
+        '只能用这个系统的只读操作',
+      );
+    });
+
+    it.each([
+      ['direct', '只读用不了'],
+      ['via_worker', '需委派'],
+    ] as const)('a member whose access reads %s, every read refused: %s', async (status, chip) => {
+      await renderRefusing(['host.uptime', 'host.disk'], {
+        directory: {
+          status: 'ready',
+          rows: [
+            {
+              grantId: 'g-1',
+              principalId: 'p-2',
+              principalName: 'Lin',
+              grantedBy: 'p-owner',
+              createdAt: '2026-09-01T00:00:00.000Z',
+            },
+          ],
+        },
+        members: {
+          byPrincipal: new Map([['p-2', reachability(status)]]),
+          failed: new Set(),
+          loading: false,
+          retry: () => undefined,
+        },
+      });
+      const row = screen.getByTestId('system-access-reachability');
+      expect(row.querySelector('.chip')?.textContent).toContain(chip);
+      expect(row.textContent).not.toContain('可直接调用');
+    });
   });
 
   describe('legacy 215: whether the gate checks the definition the platform approved', () => {

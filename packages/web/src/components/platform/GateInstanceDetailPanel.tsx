@@ -44,7 +44,7 @@ import {
 interface GateInstanceTestResult {
   readonly gateId: string;
   readonly health: GateInstanceWire['health'];
-  readonly unusableOperations?: readonly string[];
+  readonly unusableOperations?: GateInstanceWire['unusableOperations'];
   readonly describedOperationCount: number | null;
   readonly checkedAt: string;
 }
@@ -124,6 +124,8 @@ export function GateInstanceDetailPanel({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<GateInstanceTestResult | null>(null);
   const [testError, setTestError] = useState<unknown | null>(null);
+  const currentInstance = useRef(instance);
+  currentInstance.current = instance;
 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -190,9 +192,18 @@ export function GateInstanceDetailPanel({
     setTesting(true);
     setTestError(null);
     try {
-      setTestResult(
-        await http.call<GateInstanceTestResult>('test_gate_instance', { gateId: instance.gateId }),
-      );
+      const result = await http.call<GateInstanceTestResult>('test_gate_instance', {
+        gateId: instance.gateId,
+      });
+      setTestResult(result);
+      // The kernel stored what the test found: this drawer and the list behind it say the same
+      // (legacy 1185). Onto the row as it is now — a rename may have come back meanwhile.
+      onChanged({
+        ...currentInstance.current,
+        health: result.health,
+        unusableOperations: result.unusableOperations,
+        lastCheckedAt: result.checkedAt,
+      });
     } catch (err) {
       setTestError(err);
     } finally {
@@ -221,10 +232,9 @@ export function GateInstanceDetailPanel({
       {instance.hosted && instance.definition ? (
         <HostedNextSteps instance={instance} credentialMode={instance.definition.credentialMode} />
       ) : null}
-      {/* What the last test found, else the last heartbeat (legacy 1185). */}
       <UnusableOperationsNotice
-        health={(testResult ?? instance).health}
-        operations={(testResult ?? instance).unusableOperations}
+        health={instance.health}
+        operations={instance.unusableOperations}
         operationCount={instance.operationCount}
         transportKind={instance.transportKind}
         reader="keeper"

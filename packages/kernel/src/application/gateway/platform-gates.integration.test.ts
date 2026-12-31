@@ -4773,7 +4773,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       it('platform_status counts it as degraded, not as up', async () => {
         const status = await callAsAdmin<PlatformStatusWire>('platform_status');
         expect(status.health.filter((entry) => entry.service === 'gate:Partial fixture')).toEqual([
-          expect.objectContaining({ status: 'degraded' }),
+          expect.objectContaining({
+            status: 'degraded',
+            // Why, as far as a status line says it: the instance names the Operations.
+            detail: expect.stringMatching(/^health=misconfigured; refusedOperations=1\/2; trust=/),
+          }),
         ]);
       });
 
@@ -4801,9 +4805,10 @@ describe.runIf(DATABASE_URL !== undefined)(
           unusableOperations: ['not.listed', EXECUTE_OP.name],
         });
         expect(await test()).toMatchObject({ unusableOperations: [EXECUTE_OP.name] });
+        // None left: it still said it is not well, as when it names none.
         answerHealth({ status: 'degraded', unusableOperations: ['not.listed'] });
-        expect(await test()).toMatchObject({ health: 'ok', describedOperationCount: 2 });
-        expect(await shown()).toEqual({ health: 'ok' });
+        expect(await test()).toMatchObject({ health: 'unreachable' });
+        expect(await shown()).toEqual({ health: 'unreachable' });
 
         answerHealth({ status: 'degraded', detail: 'slow' });
         expect(await test()).toMatchObject({

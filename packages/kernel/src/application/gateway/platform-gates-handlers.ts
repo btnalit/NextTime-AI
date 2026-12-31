@@ -391,14 +391,18 @@ export const testGateInstanceHandler: CapabilityHandler = async (client, _worksp
       try {
         const described = await describeGateOperations(platformGateTarget(instance.endpoint));
         const listed = operationsOf(described.operations);
-        // As a heartbeat's: a name it does not list does not count.
+        // As a heartbeat's: a name it does not list does not count. A `degraded` with no name left
+        // is what `probeGatekeeper` makes of one that names none — the gate never said it is well.
         const unusableOperations = probe.unusableOperations.filter((name) =>
           listed.some((operation) => operation.name === name),
         );
-        const health =
-          probe.health === 'misconfigured' && unusableOperations.length === 0 ? 'ok' : probe.health;
+        const noneLeft = probe.health === 'misconfigured' && unusableOperations.length === 0;
         return {
-          probe: { ...probe, health, unusableOperations },
+          probe: {
+            ...probe,
+            unusableOperations,
+            health: noneLeft ? ('unreachable' as const) : probe.health,
+          },
           describedOperationCount: listed.length,
         };
       } catch {

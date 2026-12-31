@@ -1,6 +1,8 @@
 import type { GateHealthWire } from '@nexttime/shared';
 import { visibleText } from '@nexttime/shared';
+import { useState } from 'react';
 import { type Translate, sentenceGap, useT } from '../../lib/i18n.js';
+import { Button } from '../kit/button.js';
 import { Icon } from '../kit/icon.js';
 import { Notice } from '../kit/notice.js';
 
@@ -14,7 +16,7 @@ import { Notice } from '../kit/notice.js';
  * `keeper` can go and change it (a platform administrator); `member` has to ask.
  */
 
-/** More names than this are counted, not listed. */
+/** More names than this are folded: whoever writes the missing rules needs every one. */
 const NAMES_SHOWN = 8;
 
 export interface UnusableOperationsNoticeProps {
@@ -59,9 +61,10 @@ export function UnusableOperationsNotice({
   testId = 'gate-unusable-operations',
 }: UnusableOperationsNoticeProps) {
   const t = useT();
+  const [expanded, setExpanded] = useState(false);
   if (health !== 'misconfigured') return null;
-  const shown = operations.slice(0, NAMES_SHOWN);
-  const more = operations.length - shown.length;
+  const folded = operations.length - NAMES_SHOWN;
+  const shown = expanded ? operations : operations.slice(0, NAMES_SHOWN);
   return (
     <Notice tone="warn" icon={<Icon name="alert" size="s" />} testId={testId}>
       <div className="stack-s">
@@ -79,11 +82,21 @@ export function UnusableOperationsNotice({
         {shown.length > 0 ? (
           <span className="row-wrap">
             {shown.map((name) => (
-              <span key={name} className="tag mono" data-testid={`${testId}-name`}>
+              <span key={name} className="tag tag-wrap mono" data-testid={`${testId}-name`}>
                 {visibleText(name)}
               </span>
             ))}
-            {more > 0 ? <span>{t(`另有 ${more} 个`, `and ${more} more`)}</span> : null}
+            {folded > 0 ? (
+              <Button
+                variant="secondary"
+                size="s"
+                onClick={() => setExpanded(!expanded)}
+                aria-expanded={expanded}
+                data-testid={`${testId}-more`}
+              >
+                {expanded ? t('收起', 'Show fewer') : t(`另有 ${folded} 个`, `${folded} more`)}
+              </Button>
+            ) : null}
           </span>
         ) : null}
         <span>
