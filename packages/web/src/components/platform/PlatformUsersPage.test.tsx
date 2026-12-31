@@ -347,6 +347,25 @@ describe('PlatformUsersPage', () => {
     expect(within(row).getByTestId('platform-user-status').textContent).toBe('已停用');
   });
 
+  it('启用 refused for a reason the console words: the toast says it in those words', async () => {
+    const gone = user({ id: 'u-2', login: 'bob', displayName: 'Bob', status: 'disabled' });
+    renderPage(
+      scriptedHttp({
+        list_users: () => ({ items: [gone] }),
+        get_platform_settings: () => settings(),
+        set_user_status: () =>
+          Promise.reject(new HttpError('capability_error', 'no such user', 'user_not_found')),
+      }),
+    );
+    await screen.findByTestId('platform-users-table');
+    pickRowAction(
+      screen.getByTestId('platform-user-row'),
+      'platform-user-menu',
+      'platform-user-enable',
+    );
+    expect((await screen.findByTestId('toast')).textContent).toContain('找不到该用户');
+  });
+
   it('a long workspace name does not cut the role off', async () => {
     const name = '平台可靠性与变更管理（华东二区生产环境）';
     const at = (disabled: boolean) => ({
