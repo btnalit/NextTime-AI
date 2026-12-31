@@ -29,13 +29,12 @@ import {
   actionFailureLabel,
   bindingSentence,
   checkKindLabel,
-  factCheckSentence,
   filesFromSentence,
   goalFirstAttemptAt,
   goalSteps,
   isStepAuthorityHint,
   isStepContractHint,
-  observationSentence,
+  planCheckSentence,
   planHintKey,
   planHintText,
   reconcileAbsenceCheckOf,
@@ -595,15 +594,7 @@ function StepItem({
                       <StatusChip machine="goalCheck" status={latest.status} size="s" />
                     ) : null}
                     <span className="text-3 text-small">{checkKindLabel(check.kind, t)}</span>
-                    <span>
-                      {check.kind === 'fact_predicate'
-                        ? factCheckSentence(check.fact, t, objectNames)
-                        : observationSentence(
-                            check.check,
-                            gateNames.get(check.check.gatekeeperId) ?? null,
-                            t,
-                          )}
-                    </span>
+                    <span>{planCheckSentence(check, gateNames, t, objectNames)}</span>
                     {check.kind === 'observe_absent' && absenceOperations ? (
                       <AbsenceBasis
                         http={http}

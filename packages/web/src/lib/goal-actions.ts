@@ -1,9 +1,11 @@
-import type {
-  AuditRecordWire,
-  GoalAcceptanceCheckWire,
-  GoalDetailWire,
-  PlanRevisionSummaryWire,
-  UnresolvedGoalActionWire,
+import {
+  type AuditRecordWire,
+  type GoalAcceptanceCheckWire,
+  type GoalDetailWire,
+  type PlanRevisionSummaryWire,
+  type UnresolvedGoalActionWire,
+  isStepCheckMade,
+  stepAcceptance,
 } from '@nexttime/shared';
 import { goalWorkStarted } from './check-baselines.js';
 import { runningPlanningRound } from './goal-planner.js';
@@ -114,19 +116,29 @@ export function goalOperations(
   } = {};
   const open = { disabledReason: null };
   // GO19: what a later version put in the plan, this one shows but neither starts nor edits.
-  const runsEveryStep = detail.planRevision.plan.steps.every((step) => step.kind !== 'operation');
+  const { steps } = detail.planRevision.plan;
+  const runsEveryStep = steps.every((step) => step.kind !== 'operation');
+  // OC-0: so with an acceptance check only a later version makes.
+  const makesEveryCheck = steps.flatMap(stepAcceptance).every(isStepCheckMade);
 
   switch (detail.status) {
     case 'proposed':
       if (requester) {
-        ops.confirm = runsEveryStep
-          ? open
-          : {
+        ops.confirm = !runsEveryStep
+          ? {
               disabledReason: t(
                 '计划里有这个版本的平台不执行的操作步：等平台升级后再确认，或者驳回它。',
                 'The plan has an operation step, which this version of the platform does not run: confirm it once the platform is upgraded, or reject it.',
               ),
-            };
+            }
+          : !makesEveryCheck
+            ? {
+                disabledReason: t(
+                  '计划里有这个版本的平台不做的读数对照检查：等平台升级后再确认，或者驳回它。',
+                  'The plan has a check that compares readings, which this version of the platform does not make: confirm it once the platform is upgraded, or reject it.',
+                ),
+              }
+            : open;
       }
       if (stopper) ops.reject = open;
       break;
@@ -155,8 +167,8 @@ export function goalOperations(
             }
           : open;
       }
-      // Nor does the plan editor hold such a step.
-      if (requester && runsEveryStep) ops.revise = open;
+      // Nor does the plan editor hold such a step, or send such a check.
+      if (requester && runsEveryStep && makesEveryCheck) ops.revise = open;
       if (owner && !requester && !held) ops.hold = open;
       if (owner && held) ops.release = open;
       if (stopper) ops.cancel = open;

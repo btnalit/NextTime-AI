@@ -22,6 +22,7 @@ import type {
   ObjectiveOutcome,
   ObservationAbsenceCheck,
   ObservationCheck,
+  ObserveCompareCheck,
   OutputJsonValue,
   OutputSchema,
   OutputSchemaType,
@@ -41,6 +42,7 @@ import type {
   UnresolvedGoalActionWire,
   WorkerPlanStep,
   WorkerSpec,
+  WorkerStepAcceptanceCheck,
 } from '@nexttime/shared';
 import {
   CACHE_READ_PERMILLE,
@@ -48,6 +50,7 @@ import {
   type EvaluationStartRefusal,
   GOAL_PLANNER_NO_PROGRESS_LIMIT,
   PLAN_HINT_ADMISSION,
+  isStepCheckMade,
   isWorkerPlanStep,
   stepAcceptance,
   visibleText,
@@ -737,6 +740,7 @@ const CHECK_KIND: Readonly<Record<GoalAcceptanceCheckKind, readonly [string, str
   fact_predicate: ['事实判定', 'Fact check'],
   requester_confirm: ['请求人确认', 'Requester confirms'],
   review: ['独立评审', 'Independent review'],
+  observe_compare: ['读数对照', 'Reading comparison'],
 };
 
 /** Legacy 454: the Procedure a goal's plan was made from — revision 1's, the only one that can be
@@ -1824,7 +1828,7 @@ export function observationSentence(
 
 /** Two checks of one operation differ only in their params, so a sentence names them —
  *  secret-named fields masked, though the kernel has masked them already. */
-function observeParamsText(check: ObservationCheck | ObservationAbsenceCheck): string | null {
+function observeParamsText(check: Pick<ObservationAbsenceCheck, 'params'>): string | null {
   return check.params && Object.keys(check.params).length > 0
     ? visibleText(clipMiddle(JSON.stringify(redactSensitive(check.params)), OBSERVE_PARAMS_MAX))
     : null;
@@ -1991,9 +1995,27 @@ export function factCheckSentence(
   );
 }
 
+/** OC-0: a reading-compare check as a sentence — the value the platform takes from its own look, and
+ *  the one the step reports. */
+function compareSentence(
+  { reading, observe, relation }: ObserveCompareCheck,
+  gateName: string | null,
+  t: Translate,
+): string {
+  const gate = gateName ?? shortId(observe.gatekeeperId);
+  const params = observeParamsText(observe);
+  const seen = visibleText(observe.path);
+  const reported = visibleText(reading.path);
+  const same = relation === 'same_set';
+  return t(
+    `在门「${gate}」上${params === null ? '' : `以参数 ${params} `}观察 ${observe.operation}，取 ${seen}，要和这一步报告的 ${reported} ${same ? '是同一组' : '相等'}`,
+    `Observe ${observe.operation}${params === null ? '' : ` with ${params}`} on gate “${gate}”: its ${seen} must ${same ? 'be the same set as' : 'equal'} the ${reported} the step reports`,
+  );
+}
+
 /** A check of the plan as a sentence; `gateNames` names the gatekeepers known so far. */
 export function planCheckSentence(
-  check: AcceptanceCheck,
+  check: AcceptanceCheck | WorkerStepAcceptanceCheck,
   gateNames: ReadonlyMap<string, string>,
   t: Translate,
   objectNames: ObjectNames = NO_NAMES,
@@ -2004,6 +2026,8 @@ export function planCheckSentence(
       return observationSentence(check.check, gateNames.get(check.check.gatekeeperId) ?? null, t);
     case 'fact_predicate':
       return factCheckSentence(check.fact, t, objectNames);
+    case 'observe_compare':
+      return compareSentence(check, gateNames.get(check.observe.gatekeeperId) ?? null, t);
     case 'requester_confirm':
       return check.prompt;
     // S11 GO18: what the review scores and its line; its criteria are on the goal's detail. The
@@ -2907,11 +2931,11 @@ export function stepHeldLabel(
     : t('没有开始（被拦下）', 'Not started (held back)');
 }
 
-/** GO19: a plan a later version made may hold a step this version does not run (`operation`): the
- *  run pauses when it gets there — at the first such step its earlier ones let start, or that was
- *  under way. `null` when none is. */
+/** GO19: a plan a later version made may hold a step this version does not run (`operation`), or one
+ *  with an acceptance check it does not make (OC-0): the run pauses when it gets there — at the
+ *  first such step its earlier ones let start, or that was under way. `null` when none is. */
 function unsupportedStepPauseText(
-  goal: Partial<Pick<GoalDetailWire, 'steps'>>,
+  goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
   t: Translate,
 ): string | null {
   const step = goal.steps?.find(
@@ -2920,7 +2944,25 @@ function unsupportedStepPauseText(
       run.supersededInRevision === null &&
       (run.status === 'ready' || run.status === 'running' || run.status === 'waiting'),
   );
-  if (!step) return null;
+  if (!step) {
+    // One whose Worker still runs has not come to its checks.
+    const unchecked = goal.planRevision?.plan.steps.find(
+      (entry) =>
+        stepAcceptance(entry).some((check) => !isStepCheckMade(check)) &&
+        goal.steps?.some(
+          (run) =>
+            run.stepKey === entry.key &&
+            run.supersededInRevision === null &&
+            (run.status === 'ready' || run.status === 'waiting'),
+        ),
+    );
+    return unchecked === undefined
+      ? null
+      : t(
+          `需要人决定：步骤「${unchecked.key}」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者结束目标。`,
+          `A person must decide: step “${unchecked.key}” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or end the goal.`,
+        );
+  }
   const [zh, en] = STEP_KIND[step.kind];
   return t(
     `需要人决定：步骤「${step.stepKey}」是${zh}，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。`,
