@@ -572,6 +572,65 @@ describe('ProcedureEditor (S6-A A2)', () => {
     });
   });
 
+  it('RS2: what a check asks of the time before the work is chosen; 期望变化 is sent as saying none, and a stored 要求保持 is kept', async () => {
+    const { caller, calls } = http({
+      propose_procedure: () => ({ id: 'pr-7', version: 1, status: 'draft', name: 'Look' }),
+    });
+    const observe = (key: string, intent?: 'hold') => ({
+      kind: 'verify',
+      description: key,
+      check: {
+        kind: 'observe_predicate',
+        key,
+        check: {
+          gatekeeperId: '5f0c1a52-8a2e-4f3b-9c61-0d2b7e4a9f10',
+          operation: 'cert.status',
+          expect: { path: 'state', op: 'eq', value: 'valid' },
+        },
+        ...(intent ? { intent } : {}),
+      },
+    });
+    const worker = { kind: 'worker', definitionId: 'wd-1', version: 2 };
+    render(
+      <ProcedureEditor
+        http={caller}
+        copyOf={{
+          id: 'pr-1',
+          version: 3,
+          status: 'published',
+          name: 'Look',
+          description: 'Look at it',
+          steps: [worker, observe('a', 'hold'), observe('b'), observe('c', 'hold')] as never,
+        }}
+        onProposed={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    );
+    const rows = await screen.findAllByTestId('procedure-step');
+    const intentOf = (index: number) =>
+      within(rows[index] as HTMLElement).getByTestId(
+        'procedure-step-check-intent',
+      ) as HTMLSelectElement;
+    expect([1, 2, 3].map((index) => intentOf(index).value)).toEqual(['hold', 'change', 'hold']);
+    expect(screen.queryByTestId('procedure-holds-only')).toBeNull();
+    fireEvent.change(intentOf(2), { target: { value: 'hold' } });
+    expect(screen.getByTestId('procedure-holds-only').textContent).toContain(
+      '用这个流程提目标会被拒绝',
+    );
+    fireEvent.change(intentOf(1), { target: { value: 'change' } });
+    expect(screen.queryByTestId('procedure-holds-only')).toBeNull();
+    expect((rows[2] as HTMLElement).textContent).toContain('开工前就应当成立，做完仍然成立');
+    fireEvent.click(screen.getByTestId('procedure-submit'));
+    await screen.findByTestId('draft-proposed');
+    expect(
+      (
+        calls.find((call) => call.name === 'propose_procedure')?.params as {
+          procedure: { steps: unknown[] };
+        }
+      ).procedure.steps,
+    ).toEqual([worker, observe('a'), observe('b', 'hold'), observe('c', 'hold')]);
+  });
+
   it('S11 GO13: a worker step without an output contract can adopt its Worker version’s, field by field, in one press', async () => {
     const { caller, calls } = http({
       propose_procedure: () => ({ id: 'pr-6', version: 1, status: 'draft', name: 'Scan' }),

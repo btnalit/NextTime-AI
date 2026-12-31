@@ -15,7 +15,11 @@ import { DISPLAY_NAME_MAX_LENGTH, type Role, type WorkspacePurposeWire } from '@
 import type { PoolClient } from 'pg';
 import type { PoolLike } from '../../adapters/db/pool.js';
 import { lockAuthoritiesForChange } from '../../governance/capability/index.js';
-import { writeAudit } from '../../substrate/audit/index.js';
+import {
+  SYSTEM_ACTING_CONTEXT,
+  runWithActingContext,
+  writeAudit,
+} from '../../substrate/audit/index.js';
 import { withAdminClient } from '../gateway/auth.js';
 import { freeMembershipSlot } from './memberships.js';
 import {
@@ -554,15 +558,24 @@ export async function updateUserDisplayName(
 
 export const LOGIN_MAX_FAILURES = 5;
 export const LOGIN_LOCK_MINUTES = 5;
+/** How many wrong passwords in a row lock the login again once a lock has run out (legacy 1248), so
+ *  one slip after the wait does not. A right password starts the count over at
+ *  {@link LOGIN_MAX_FAILURES}. */
+export const LOGIN_TRIES_AFTER_LOCK = 2;
+
+/** What the password was given for; the `user.login_locked` row says which. */
+export type PasswordUse = 'sign_in' | 'password_change';
 
 export type PasswordCheck =
   | { readonly ok: true; readonly user: UserRow }
-  | { readonly ok: false; readonly reason: 'bad_credentials' | 'locked' | 'disabled' };
+  | { readonly ok: false; readonly reason: 'bad_credentials' | 'disabled' }
+  /** Refused by a lock that was there already. For the caller's log: whose it is. */
+  | { readonly ok: false; readonly reason: 'locked'; readonly userId: string };
 
 /**
  * Verifies a login + password with the S4.1 throttle: 5 consecutive failures lock the login for
- * 5 minutes; a success resets the counter. Unknown logins take the same code path length as
- * wrong passwords (a dummy hash verification) so timing does not reveal which logins exist.
+ * 5 minutes; a success resets the counter. Unknown and locked logins do the work a wrong password
+ * does (a dummy hash verification).
  *
  * Review 2026-10-02 R-43: every attempt first *reserves* its place in the count — one guarded
  * `UPDATE … RETURNING` that increments `failed_login_count`, locks the login when the increment
@@ -571,43 +584,68 @@ export type PasswordCheck =
  * lock after the one before it, so N parallel wrong passwords get exactly `LOGIN_MAX_FAILURES`
  * guesses, never N (reading "not locked" first and incrementing after the slow hash let every
  * parallel request through). A verified password gives the reservation back.
+ *
+ * Legacy 1248: the first attempt after a lock has run out takes the lock off the row and counts on
+ * from where {@link LOGIN_TRIES_AFTER_LOCK} attempts are left. A lock is audited once, when the
+ * attempt that set it turns out wrong ({@link auditLoginLock}).
  */
 export async function checkPassword(
   pool: PoolLike,
   login: string,
   password: string,
+  use: PasswordUse,
 ): Promise<PasswordCheck> {
   const normalized = login.trim().toLowerCase();
-  const row = await withAdminClient(pool, async (client) => {
-    const result = await client.query<UserDbRow & { password_hash: string }>(
+  const attempt = await withAdminClient(pool, async (client) => {
+    const reserved = await client.query<
+      UserDbRow & { password_hash: string; locked_until: Date | null }
+    >(
       `update users
-          set failed_login_count = failed_login_count + 1,
-              locked_until = case when failed_login_count + 1 >= $2
+          set failed_login_count = case when locked_until is null
+                                        then failed_login_count + 1 else $4 end,
+              locked_until = case when (case when locked_until is null
+                                             then failed_login_count + 1 else $4 end) >= $2
                                   then now() + make_interval(mins => $3) else null end,
               updated_at = now()
         where login = $1 and password_hash is not null
           and (locked_until is null or locked_until <= now())
-        returning ${USER_COLUMNS}, password_hash`,
-      [normalized, LOGIN_MAX_FAILURES, LOGIN_LOCK_MINUTES],
+        returning ${USER_COLUMNS}, password_hash, locked_until`,
+      [
+        normalized,
+        LOGIN_MAX_FAILURES,
+        LOGIN_LOCK_MINUTES,
+        LOGIN_MAX_FAILURES - LOGIN_TRIES_AFTER_LOCK + 1,
+      ],
     );
-    return result.rows[0];
+    const row = reserved.rows[0];
+    if (row) return { row };
+    // Locked, unknown, or never given a password.
+    const locked = await client.query<{ id: string }>(
+      `select id from users
+        where login = $1 and password_hash is not null and locked_until > now()`,
+      [normalized],
+    );
+    return { lockedUserId: locked.rows[0]?.id };
   });
-  if (!row) {
-    // Locked, unknown, or never given a password: only the first is worth saying.
-    const locked = await withAdminClient(pool, async (client) => {
-      const result = await client.query(
-        `select 1 from users
-          where login = $1 and password_hash is not null and locked_until > now()`,
-        [normalized],
-      );
-      return (result.rowCount ?? 0) > 0;
-    });
-    if (locked) return { ok: false, reason: 'locked' };
-    await verifyPassword(password, DUMMY_HASH); // equalize timing
+  if (attempt.row === undefined) {
+    await verifyPassword(password, DUMMY_HASH);
+    return attempt.lockedUserId === undefined
+      ? { ok: false, reason: 'bad_credentials' }
+      : { ok: false, reason: 'locked', userId: attempt.lockedUserId };
+  }
+  const { row } = attempt;
+  const verified = await verifyPassword(password, row.password_hash);
+  if (!verified) {
+    if (row.locked_until !== null) {
+      await auditLoginLock(pool, {
+        userId: row.id,
+        login: row.login,
+        lockedUntil: row.locked_until,
+        during: use,
+      });
+    }
     return { ok: false, reason: 'bad_credentials' };
   }
-  const verified = await verifyPassword(password, row.password_hash);
-  if (!verified) return { ok: false, reason: 'bad_credentials' };
   await withAdminClient(pool, (client) =>
     client.query('update users set failed_login_count = 0, locked_until = null where id = $1', [
       row.id,
@@ -617,8 +655,53 @@ export async function checkPassword(
   return { ok: true, user: mapUser(row) };
 }
 
-// A real scrypt hash of a random value, used only to keep the unknown-login path as slow as the
-// known-login path. Generated once per process.
+/**
+ * Legacy 1248: the platform audit row of a lock, at most one per lock. The platform is what locks
+ * the account, so the row acts through `system` whatever route it is written in, and it names no
+ * actor: whoever typed the passwords is not known to be the account's own person (migration core
+ * 0073 admits the shape). The lock is committed before this and stands whatever becomes of the row:
+ * a failure here is logged and changes neither it nor the answer.
+ */
+async function auditLoginLock(
+  pool: PoolLike,
+  lock: {
+    readonly userId: string;
+    readonly login: string;
+    readonly lockedUntil: Date;
+    readonly during: PasswordUse;
+  },
+): Promise<void> {
+  try {
+    await runWithActingContext(SYSTEM_ACTING_CONTEXT, () =>
+      withAdminClient(pool, (client) =>
+        writeAudit(client, {
+          workspaceId: null,
+          actorPrincipalId: null,
+          action: 'user.login_locked',
+          resourceType: 'user',
+          resourceId: lock.userId,
+          payload: {
+            attributedActor: false,
+            login: lock.login,
+            lockedUntil: lock.lockedUntil.toISOString(),
+            during: lock.during,
+          },
+        }),
+      ),
+    );
+  } catch (auditErr) {
+    const detail = auditErr instanceof Error ? auditErr.message : String(auditErr);
+    console.error(
+      `[kernel] audit of a login lock (user ${lock.userId}) could not be written: ${detail}`.replace(
+        /\n|\r/g,
+        '',
+      ),
+    );
+  }
+}
+
+// A real scrypt hash of a random value, used only to keep the unknown-login and locked paths as slow
+// as the known-login path. Generated once per process.
 let dummyHashPromise: Promise<string> | undefined;
 const DUMMY_HASH_PLACEHOLDER =
   'scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';

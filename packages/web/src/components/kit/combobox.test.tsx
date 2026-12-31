@@ -454,6 +454,18 @@ describe('filterComboboxOptions', () => {
     );
     expect(ranked.map((option) => option.value)).toEqual(['restart', 'a.restart']);
   });
+
+  it('a `last` option stands after the others, though it starts with what was typed', () => {
+    const ranked = filterComboboxOptions(
+      [
+        { value: 'rest.art', label: 'rest.art', last: true },
+        { value: 'a.rest.art', label: 'a.rest.art' },
+      ],
+      'rest.art',
+    );
+    expect(ranked.map((option) => option.value)).toEqual(['a.rest.art', 'rest.art']);
+    expect(filterComboboxOptions(ranked, 'other')).toEqual([]);
+  });
 });
 
 describe('kit/ComboboxChips', () => {

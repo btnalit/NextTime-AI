@@ -227,6 +227,32 @@ function retryWithheldNote(
   };
 }
 
+/** Legacy 1248 (UX on #1998): whose account a `user.login_locked` row locked, until when, and where
+ *  the wrong passwords were typed (`during`). The row has no actor, so nothing else on it says who.
+ *  A `during` this console does not know is left out. */
+function loginLockedNote(
+  record: Readonly<Record<string, unknown>>,
+  action: string | undefined,
+): { readonly zh: string; readonly en: string } | undefined {
+  if (action !== 'user.login_locked') return undefined;
+  const { login, lockedUntil, during } = record;
+  if (typeof login !== 'string' || typeof lockedUntil !== 'string') return undefined;
+  const until = formatDateTime(lockedUntil);
+  const where =
+    during === 'sign_in'
+      ? { zh: '，登录时连续输错密码', en: ', after wrong passwords at sign-in' }
+      : during === 'password_change'
+        ? {
+            zh: '，改密码时连续输错当前密码',
+            en: ', after wrong current passwords while changing the password',
+          }
+        : { zh: '', en: '' };
+  return {
+    zh: `锁的是 ${login}，到 ${until}${where.zh}。`,
+    en: `Locked ${login} until ${until}${where.en}.`,
+  };
+}
+
 /** Legacy 719 (`merge_user`, `platform.membership_restored`): the merge deletes the source user
  *  row, so the two logins are what still say whose memberships these were; the workspace's name,
  *  when the row is about one; the removed memberships that no longer belong to any account —
@@ -450,6 +476,63 @@ function ReaddedNote({ entry }: { readonly entry: DetachedMembership }) {
   );
 }
 
+/** What `AuditPayloadNotes` has to say about a payload, or `null` for nothing: a table draws the
+ *  line under a row only when there is one (batch 9d). */
+export function auditPayloadNotes(payload: unknown, action: string | undefined) {
+  const record = asRecord(payload);
+  if (record === undefined) return null;
+  const review = asRecord(record.credentialReview);
+  const reviewed = review !== undefined ? countAt(review, 'suspectedSecretValues') : undefined;
+  const redacted = countAt(record, 'redactedValues');
+  const revokedHandles = countAt(record, 'revokedHandleCount');
+  const withheld = namesAt(record, 'withheldParams');
+  const sealed = sealNote(record);
+  const breaker = breakerNote(record);
+  const merge = mergeNote(record);
+  const readded = action !== undefined && READDED_ACTIONS.has(action) ? detachedAt(record) : [];
+  const createFailed = createFailedNote(record, action);
+  const notContinued = notContinuedNote(record, action);
+  const retryWithheld = retryWithheldNote(record, action);
+  const loginLocked = loginLockedNote(record, action);
+  // Looked for in what the page shows below.
+  const { params, ...rest } = auditPayloadShown(record) as Record<string, unknown>;
+  const masked = showsRedaction(rest) || (redacted === undefined && showsRedaction(params));
+  if (
+    reviewed === undefined &&
+    redacted === undefined &&
+    revokedHandles === undefined &&
+    withheld === undefined &&
+    sealed === undefined &&
+    breaker === undefined &&
+    merge === undefined &&
+    readded.length === 0 &&
+    createFailed === undefined &&
+    notContinued === undefined &&
+    retryWithheld === undefined &&
+    loginLocked === undefined &&
+    !masked
+  ) {
+    return null;
+  }
+  return {
+    record,
+    review,
+    reviewed,
+    redacted,
+    revokedHandles,
+    withheld,
+    sealed,
+    breaker,
+    merge,
+    readded,
+    createFailed,
+    notContinued,
+    retryWithheld,
+    loginLocked,
+    masked,
+  };
+}
+
 /**
  * What an audit row's payload says about credentials, in words above the raw payload (legacy 159,
  * 178): the kernel's `credentialReview` (a person confirmed N suspected credentials — or, for a
@@ -469,7 +552,8 @@ function ReaddedNote({ entry }: { readonly entry: DetachedMembership }) {
  * accounts and the removed memberships it let go of; on a row that gave a person a membership where
  * a removed one of theirs was (`action`), that the removed one stays behind with its drafts and
  * goals. Legacy 735: and, on a `workspace.create_failed` row, why no workspace was made. Legacy 967
- * stage 3: and, on a `task.not_continued` row, why its Task was not carried on.
+ * stage 3: and, on a `task.not_continued` row, why its Task was not carried on. Legacy 1248: and, on
+ * a `user.login_locked` row, whose account it was, until when, and where the passwords were typed.
  * Renders nothing when the payload has none of them.
  */
 export function AuditPayloadNotes({
@@ -485,39 +569,25 @@ export function AuditPayloadNotes({
   readonly workspaceNames?: ReadonlyMap<string, string>;
 }) {
   const t = useT();
-  const record = asRecord(payload);
-  if (record === undefined) return null;
-  const review = asRecord(record.credentialReview);
-  const reviewed = review !== undefined ? countAt(review, 'suspectedSecretValues') : undefined;
-  const redacted = countAt(record, 'redactedValues');
-  const revokedHandles = countAt(record, 'revokedHandleCount');
-  const withheld = namesAt(record, 'withheldParams');
-  const sealed = sealNote(record);
-  const breaker = breakerNote(record);
-  const merge = mergeNote(record);
-  const readded = action !== undefined && READDED_ACTIONS.has(action) ? detachedAt(record) : [];
-  const createFailed = createFailedNote(record, action);
-  const notContinued = notContinuedNote(record, action);
-  const retryWithheld = retryWithheldNote(record, action);
-  // Looked for in what the page shows below.
-  const { params, ...rest } = auditPayloadShown(record) as Record<string, unknown>;
-  const masked = showsRedaction(rest) || (redacted === undefined && showsRedaction(params));
-  if (
-    reviewed === undefined &&
-    redacted === undefined &&
-    revokedHandles === undefined &&
-    withheld === undefined &&
-    sealed === undefined &&
-    breaker === undefined &&
-    merge === undefined &&
-    readded.length === 0 &&
-    createFailed === undefined &&
-    notContinued === undefined &&
-    retryWithheld === undefined &&
-    !masked
-  ) {
-    return null;
-  }
+  const notes = auditPayloadNotes(payload, action);
+  if (notes === null) return null;
+  const {
+    record,
+    review,
+    reviewed,
+    redacted,
+    revokedHandles,
+    withheld,
+    sealed,
+    breaker,
+    merge,
+    readded,
+    createFailed,
+    notContinued,
+    retryWithheld,
+    loginLocked,
+    masked,
+  } = notes;
   return (
     <ul
       className="m-0 flex list-none flex-col gap-0.5 p-0 text-13 text-text-2"
@@ -580,6 +650,9 @@ export function AuditPayloadNotes({
       ) : null}
       {retryWithheld !== undefined ? (
         <li data-testid="audit-retry-withheld">{t(retryWithheld.zh, retryWithheld.en)}</li>
+      ) : null}
+      {loginLocked !== undefined ? (
+        <li data-testid="audit-login-locked">{t(loginLocked.zh, loginLocked.en)}</li>
       ) : null}
       {readded.length > 0 ? (
         <li data-testid="audit-readded">

@@ -69,7 +69,8 @@ export const SessionKindSchema = asEnum(SESSION_KIND_VALUES);
  *   - `service_handle`: an external runtime's service Handle (session kind `service`);
  *   - `member_handle`: a Handle a member issued to their own client (`issue_handle`, session kind
  *     `mcp_session`) — a client acting for the person, not the person by hand;
- *   - `system`: the kernel's own background work (the scheduled loops), with no caller;
+ *   - `system`: the kernel's own work, with no caller answerable for it: the scheduled loops, and
+ *     locking an account after wrong passwords (legacy 1248);
  *   - `trigger` (C-006, TR1 contract): a person's scheduled task (Trigger) starting a run for them
  *     — the act of the platform's scheduler, answerable to the Trigger's creator (I-T9). No
  *     session: the row's payload names the Trigger and the TriggerRun (`fromTrigger`), and a read
@@ -906,6 +907,31 @@ export const GOAL_ABSENCE_BASELINE_STATUS_VALUES = [
 ] as const;
 export type GoalAbsenceBaselineStatus = (typeof GOAL_ABSENCE_BASELINE_STATUS_VALUES)[number];
 export const GoalAbsenceBaselineStatusSchema = asEnum(GOAL_ABSENCE_BASELINE_STATUS_VALUES);
+
+/**
+ * RS2 (docs/pre-work-baseline-design-2026-12-23.md §4, goal/0029): what the platform's look at one of
+ * the goal's own checks (`observe_predicate`, `fact_predicate`) came to, made before the goal's
+ * work by the rule the check itself is judged by:
+ *   - `pending` (还没看): not looked at yet, or tried again;
+ *   - `satisfied` (成立): the check held;
+ *   - `unsatisfied` (不成立): it did not, or it could not be judged — there was no Fact, or the
+ *     answer has nothing the predicate reads (`last_error` says which);
+ *   - `unavailable` (没看成): the look was refused or not answered by the last try, or a Fact holds
+ *     that is no evidence;
+ *   - `superseded` (已作废): the run stopped running before it settled, or the plan in force no
+ *     longer makes that check.
+ * Only `pending` moves, once. Whether what was seen is what the check expects is not a status: it is
+ * worked out from the check's `intent`, which a revision may change (`checkBaselineVerdict`).
+ */
+export const GOAL_CHECK_BASELINE_STATUS_VALUES = [
+  'pending',
+  'satisfied',
+  'unsatisfied',
+  'unavailable',
+  'superseded',
+] as const;
+export type GoalCheckBaselineStatus = (typeof GOAL_CHECK_BASELINE_STATUS_VALUES)[number];
+export const GoalCheckBaselineStatusSchema = asEnum(GOAL_CHECK_BASELINE_STATUS_VALUES);
 
 /**
  * PlanRevision status: `proposed → accepted | rejected`. A revision's content never changes; which

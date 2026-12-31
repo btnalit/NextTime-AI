@@ -19,15 +19,15 @@ import {
  * 凭证的会话凭证，给它改角色、轮换 API key、停用它（遗留 657，缺口 G5：控制台写操作走真实内核；遗留 168）
  *
  * 步骤:
- *   1. 平台管理员在「用户」里找到一个还不属于任何工作区的用户，点「管理 → 管理成员资格」，把他加入这条
+ *   1. 平台管理员在「用户」里找到一个还不属于任何工作区的用户，在那一行的「⋯ → 成员资格」里，把他加入这条
  *      旅程的全新工作区，角色保持默认的成员（`add_membership`）。
  *   2. 在这一条成员资格上把角色改成运维（`set_membership_role`）。
  *   3. 点「移出」再「确认移出」（`remove_membership`）——成员资格留着、标为已移出。
- *   4a. 工作区所有者在「成员」的「服务账号的会话凭证」里找到这个服务凭证的会话，撤销它
+ *   4a. 工作区所有者在「成员」里打开这个服务账号，在「API key 与会话凭证」里找到它的会话，撤销它
  *      （`list_handles`、`revoke_handle`，遗留 168）。
- *   4. 打开这个服务凭证，把角色从成员改成运维、保存（`set_principal_role`）。
+ *   4. 把它的角色从成员改成运维，确认后保存（`set_principal_role`）。
  *   5. 「轮换 API key」，新 key 只显示一次（`rotate_api_key`）。
- *   6. 「停用成员」再「确认停用」（`disable_principal`）。
+ *   6. 「停用…」再「确认停用」（`disable_principal`）。
  * 状态覆盖:
  *   - 空: 第 1 步之前——这个用户的成员资格抽屉说还不属于任何工作区。
  *   - 错: 跳过——重复加入（already_member）、移出或降级唯一的所有者（last_owner）、给人签发 API key、
@@ -134,15 +134,12 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     });
     expect(user.memberships).toEqual([]);
 
-    // --- 1. 用户 → 管理 → 管理成员资格：加入这条旅程的工作区，角色保持成员 --------------------------
+    // --- 1. 用户 → 这一行的「⋯」→ 成员资格：加入这条旅程的工作区，角色保持成员 --------------------------
     await goToByLabel(page, '用户');
     await page.getByRole('searchbox', { name: /搜索/ }).fill(MEMBER_LOGIN);
     const userRow = page.getByTestId('platform-user-row').filter({ hasText: MEMBER_LOGIN });
-    await userRow.getByRole('button', { name: /^管理 / }).click({ timeout: 15_000 });
-    await page
-      .getByTestId('user-drawer')
-      .getByRole('button', { name: /管理成员资格/ })
-      .click();
+    await userRow.getByRole('button', { name: /的操作$/ }).click({ timeout: 15_000 });
+    await page.getByRole('menuitem', { name: '成员资格' }).click();
     const memberships = page.getByTestId('user-memberships-drawer');
     await expect(memberships.getByTestId('user-memberships-empty')).toBeVisible();
     await memberships
@@ -209,7 +206,12 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
 
     await goToByLabel(page, '成员');
 
-    // --- 4a. 服务账号的会话凭证：这个服务凭证的会话，撤销（遗留 168） -----------------------------
+    // --- 4a. 这个服务账号自己的抽屉里：它的会话，撤销（遗留 168） ----------------------------------
+    await page
+      .getByRole('table', { name: '成员', exact: true })
+      .getByRole('button', { name: new RegExp(`${SERVICE_NAME}.*创建于`) })
+      .click({ timeout: 15_000 });
+    const drawer = page.getByTestId('principal-drawer');
     const serviceHandles = page.getByTestId('handles-service');
     const handleSession = serviceHandles.getByTestId(`handle-session-${issued.sessionId}`);
     await expect(handleSession).toContainText(SERVICE_NAME, { timeout: 15_000 });
@@ -236,17 +238,9 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     expect(liveHandles.some((row) => row.sessionId === issued.sessionId)).toBe(false);
     expect((await graphOverviewWithHandle(page, issued.handle)).status()).toBe(401);
 
-    await page
-      .getByRole('list', { name: 'Members', exact: true })
-      .getByRole('button')
-      .filter({ hasText: SERVICE_NAME })
-      .click({ timeout: 15_000 });
-    const drawer = page.getByTestId('principal-drawer');
     const role = drawer.getByRole('combobox', { name: '角色', exact: true });
     await expect(role).toHaveValue('member');
     await role.selectOption('operator');
-    const save = drawer.getByRole('button', { name: '保存', exact: true });
-    await save.click();
     // Member → operator is a move up a rank, so the drawer asks first and lists what the
     // credential gains (design review P1-8); nothing is saved until it is confirmed.
     const roleConfirm = page.getByTestId('principal-role-confirm');
@@ -255,15 +249,20 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     expect(await listedPrincipal(page, service.principal.id)).toMatchObject({ role: 'member' });
     await roleConfirm.getByRole('button', { name: '改为操作员', exact: true }).click();
     await expect(roleConfirm).toHaveCount(0, { timeout: 15_000 });
-    // Saved: the picked role is the principal's role now, so 保存 has nothing left to save.
-    await expect(save).toBeDisabled({ timeout: 15_000 });
+    await expect(role).toHaveValue('operator');
+    await expect(drawer.getByTestId('member-access')).toContainText('角色：操作员');
     expect(await listedPrincipal(page, service.principal.id)).toMatchObject({
       role: 'operator',
       disabledAt: null,
     });
 
     // --- 5. 轮换 API key：新 key 只显示一次，旧 key 立即失效 ---------------------------------------
-    await drawer.getByRole('button', { name: '轮换 API key', exact: true }).click();
+    await drawer.getByRole('button', { name: '轮换 API key…', exact: true }).click();
+    // The old key dies at once, so the drawer asks first; until then it still works.
+    const rotateConfirm = page.getByTestId('rotate-api-key-confirm');
+    await expect(rotateConfirm).toContainText('旧 key 立即失效');
+    expect((await getWorkspaceWithKey(page, oldKey)).status()).toBe(200);
+    await rotateConfirm.getByRole('button', { name: '轮换', exact: true }).click();
     const rotated = drawer.getByTestId('rotated-api-key');
     await expect(rotated).toBeVisible({ timeout: 15_000 });
     // The key is the only `.mono` text in the shown-once box (`PrincipalDetail`); it has no test id.
@@ -280,8 +279,8 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     await drawer.getByRole('button', { name: '我已复制', exact: true }).click();
     await expect(rotated).toBeHidden();
 
-    // --- 6. 停用成员 → 确认停用 ------------------------------------------------------------------
-    await drawer.getByRole('button', { name: '停用成员', exact: true }).click();
+    // --- 6. 停用… → 确认停用 ---------------------------------------------------------------------
+    await drawer.getByRole('button', { name: '停用…', exact: true }).click();
     await drawer.getByRole('button', { name: '确认停用', exact: true }).click();
     await expect(drawer.getByTestId('principal-status')).toHaveAttribute(
       'data-status',

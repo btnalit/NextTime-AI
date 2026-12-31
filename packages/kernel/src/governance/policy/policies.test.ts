@@ -73,14 +73,37 @@ describe('autoApproveConsent', () => {
     );
   });
 
-  it('feeds evaluate() through toPolicyEvaluationInput', () => {
-    expect(
-      toPolicyEvaluationInput(rule(), { operationDigest: DIGEST_V2, blastRadius: 'medium' }),
-    ).toEqual({
-      scope: 'gatekeeper',
-      autoApprove: true,
-      requesterCanApprove: null,
-      allowsThisDefinition: false,
+  it('feeds evaluate() through toPolicyEvaluationInput, with the workspace-wide rule behind it', () => {
+    const request = { operationDigest: DIGEST_V2, blastRadius: 'medium' as const };
+    const everyGateRule = rule({
+      gatekeeperId: null,
+      autoApprove: false,
+      requesterCanApprove: false,
+      operationDigest: null,
+      operationVersion: null,
+    });
+    const everyGate = {
+      scope: 'workspace',
+      autoApprove: false,
+      requesterCanApprove: false,
+      allowsThisDefinition: true,
+    };
+    expect(toPolicyEvaluationInput({ rule: rule(), everyGateRule }, request)).toEqual({
+      workspacePolicy: {
+        scope: 'gatekeeper',
+        autoApprove: true,
+        requesterCanApprove: null,
+        allowsThisDefinition: false,
+      },
+      everyGatePolicy: everyGate,
+    });
+    expect(toPolicyEvaluationInput({ rule: everyGateRule, everyGateRule: null }, request)).toEqual({
+      workspacePolicy: everyGate,
+      everyGatePolicy: undefined,
+    });
+    expect(toPolicyEvaluationInput({ rule: null, everyGateRule: null }, request)).toEqual({
+      workspacePolicy: undefined,
+      everyGatePolicy: undefined,
     });
   });
 });

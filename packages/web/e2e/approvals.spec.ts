@@ -175,9 +175,14 @@ test.describe('S2.10 acceptance: approval card -> approve -> status update', () 
     );
     await expect(chatCard.getByRole('button', { name: '批准' })).toHaveCount(0);
     // Batch 11a: decided, the card is one line that says who decided; 查看 opens it as it was.
-    // Who decided is read once the line is on screen.
-    await chatCard.scrollIntoViewIfNeeded();
-    await expect(chatCard.getByTestId('action-card-decided')).toContainText('批准了');
+    // Who decided is read once the line is on screen. The chat opens at its end and stays there
+    // while the cards below still fill in, which can take one scroll back.
+    await expect(async () => {
+      await chatCard.scrollIntoViewIfNeeded();
+      await expect(chatCard.getByTestId('action-card-decided')).toContainText('批准了', {
+        timeout: 1_000,
+      });
+    }).toPass({ timeout: 15_000 });
     await expect(chatCard.getByTestId('action-request-card')).toHaveCount(0);
     await chatCard.getByRole('button', { name: /^查看/ }).click();
     await expect(chatCard.getByTestId('action-request-card')).toBeVisible();
@@ -350,9 +355,9 @@ test.describe('legacy 317: 「总是允许」 is offered on a request made under
     expect(actionBody.ok).toBe(true);
     expect(actionBody.result?.status).toMatch(/^(approved|executing|executed|failed)$/);
 
-    // --- and the rule is where the console says it can be turned off (模型与配额 → 策略): this
+    // --- and the rule is where the console says it can be turned off (模型与配额 → 审批策略): this
     //     gate's action kind, auto-approved for v1, the consent current ---
-    await page.goto('/#/govern/models');
+    await page.goto('/#/govern/models?tab=policies');
     const policyRow = page
       .getByTestId('policies-table')
       .locator('[data-testid^="policy-row-"]')
@@ -363,7 +368,7 @@ test.describe('legacy 317: 「总是允许」 is offered on a request made under
     await expect(policyRow.getByTestId('policy-action-kind')).toHaveText(ALWAYS_ALLOW_ACTION_KIND);
     const autoApprove = policyRow.getByTestId('policy-auto-approve');
     await expect(autoApprove).toHaveAttribute('data-consent', 'current');
-    await expect(autoApprove).toHaveText('自动批准 · v1');
+    await expect(autoApprove).toHaveText('总是允许 · 仅 v1');
   });
 });
 

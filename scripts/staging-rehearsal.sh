@@ -16,7 +16,7 @@
 #        [--worker-runtime runc|runsc] [--no-seed] [--no-rollback-drill] [--no-verify]
 #        [--allow-baseline-failures]
 #        [--real <provider/model> --real-providers <llm-providers.yaml> --real-env <file> [--runs N]
-#         [--real-token-budget TOKENS] [--real-extended] [--real-scope regression|journeys|both|thin-prompts|thin-prompts-skill]]
+#         [--real-token-budget TOKENS] [--real-extended] [--real-scope regression|journeys|both|documents|thin-prompts|thin-prompts-skill]]
 #
 #   --disposable-host   required acknowledgement: this script bootstraps a fresh NEXTTIME_DATA,
 #                       starts the whole `nexttime-ai` compose project and leaves it running. It
@@ -61,6 +61,8 @@
 #                       --real-scope journeys runs accept_s2.sh --journeys instead of those two
 #                       suites — the read-only journeys followed to the requester's word
 #                       (scripts/lib/accept-s2-real-journeys.sh); both runs all three.
+#                       documents runs only the questions about a PDF sent in a chat
+#                       (accept_s2.sh --documents, scripts/lib/accept-s2-documents.sh).
 #                       thin-prompts runs only the skill screen (scripts/lib/accept-s2-skill-screen.sh):
 #                       patrol, images and logs from deploy/accept-s2/skill-screen/, --runs times, each
 #                       round a new workspace; thin-prompts-skill is the same with the extended Skill.
@@ -114,8 +116,9 @@ done
 # (docs/runbooks/host-accept-s2.md). It reaches accept_s2 through the target's apply-release.sh.
 export ACCEPT_DISRUPTIVE="${ACCEPT_DISRUPTIVE:-1}"
 # GO19a: S17 then leaves one goal waiting for a person's answer at a checkpoint, for the apply and
-# the rollback drill to run over (checkpoints_waiting / checkpoints_kept). A host that stays leaves it
-# off: there S17 cancels that goal.
+# the rollback drill to run over (checkpoints_waiting / checkpoints_kept), and S18 (RS2) one paused
+# before its first step, for the rollback drill (goals_held / goals_kept_held). A host that stays
+# leaves it off: there S17 cancels its goal and S18 leaves none.
 export ACCEPT_LEAVE_CHECKPOINT="${ACCEPT_LEAVE_CHECKPOINT:-1}"
 # S11 AA4d (AA4 plan F9): the target's accept_s2 runs its admin agent scenario — real pi in the
 # admin container proposing once — only while the kernel has ADMIN_AGENT_ENABLED on, and with this
@@ -154,7 +157,7 @@ export JOURNEY_SHOW_TEXT=1
 [ -f docker-compose.yml ] && [ -f scripts/apply-release.sh ] || die "run from the repository root"
 case "$FROM" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--from must be a release tag vX.Y.Z, got '$FROM'" ;; esac
 case "$RUNTIME" in ''|runc|runsc) ;; *) die "--worker-runtime must be runc or runsc" ;; esac
-case "$REAL_SCOPE" in regression|journeys|both|thin-prompts|thin-prompts-skill) ;; *) die "--real-scope must be regression, journeys, both, thin-prompts or thin-prompts-skill" ;; esac
+case "$REAL_SCOPE" in regression|journeys|both|documents|thin-prompts|thin-prompts-skill) ;; *) die "--real-scope must be regression, journeys, both, documents, thin-prompts or thin-prompts-skill" ;; esac
 case "$REAL_EXTENDED:$REAL_SCOPE" in :* | *:regression | *:both) ;; *) die "--real-extended adds to the regression scenarios; with --real-scope $REAL_SCOPE they do not run" ;; esac
 case "$RUNS" in ''|*[!0-9]*) die "--runs must be a positive integer" ;; esac
 # 0 would switch the kernel's budget off entirely (LLM_DAILY_TOKEN_BUDGET <= 0 means none).
@@ -416,7 +419,7 @@ accept() {
   # job log; the full per-run log is in the uploaded artifact.
   # A journey's RUN and CHECK lines are printed whatever the outcome: the check's answer beside the
   # review's score is the result. So are `reask`'s (not_exercised is neither a pass nor a failure), `next_turn`'s and `compaction`'s.
-  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn|compaction|admin_goal) ' "$log" | head -n 60 | sed 's/^/STEP   /'
+  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn|compaction|admin_goal|doc_[a-z]+) ' "$log" | head -n 60 | sed 's/^/STEP   /'
   # accept_s2's real-smoke diagnostics (the dead entry container's state and output, redacted).
   grep '^DIAG ' "$log" | head -n 90 | sed 's/^/STEP   /'
   [ "$rc" -eq 0 ] && [ "$nfail" -eq 0 ]
@@ -752,6 +755,9 @@ EOF
   if [ "$REAL_SCOPE" = journeys ] || [ "$REAL_SCOPE" = both ]; then
     accept "real-journeys" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" --journeys || real_fail=$((real_fail + 1))
   fi
+  if [ "$REAL_SCOPE" = documents ]; then
+    accept "real-documents" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" --documents || real_fail=$((real_fail + 1))
+  fi
   if [ "$REAL_SCOPE" = regression ] || [ "$REAL_SCOPE" = both ]; then
     accept "real-s2" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" $REAL_EXTENDED || real_fail=$((real_fail + 1))
     if grep -q '^FAIL real-smoke' "$LOGS/real-s2.log"; then
@@ -866,6 +872,7 @@ if [ "$rollback_drill" -eq 1 ]; then
   [ -n "$rb_dump" ] || fail rollback-dump "no pre-upgrade dump of the $TO_TAG apply in $D/backups/pre-upgrade"
   step "rollback-drill start $TO_TAG -> $FROM, recovery point $(basename "$rb_dump")"
   rb_checkpoints=$(checkpoints_waiting "$LOGS/stack.log") || fail rollback-code "cannot list the checkpoints $TO_TAG's acceptance left; see $LOGS/stack.log"
+  rb_held=$(goals_held "$LOGS/stack.log") || fail rollback-code "cannot list the goals $TO_TAG's acceptance left paused before their first step; see $LOGS/stack.log"
   rb_script="$WORK/apply-release-$FROM.sh"
   git show "$FROM:scripts/apply-release.sh" >"$rb_script" || fail rollback-code "git show $FROM:scripts/apply-release.sh"
   # Prefetched first, like any apply (release.md §3). A --from too old to prefetch, or whose
@@ -927,14 +934,21 @@ if [ "$rollback_drill" -eq 1 ]; then
   rb_result=$(sed -n 's/^RESULT //p' "$rb_log" | tail -n 1)
   rb_on_from=0
   [ "$(git describe --tags --exact-match HEAD 2>/dev/null)" = "$FROM" ] && rb_on_from=1
+  # Not left undone but refused, for keys the target's schema added: --from is back and passed, so
+  # its kernel reads the goals as after an ok, and the line says what else was found.
+  rb_refused=
+  if rb_keys=$(compaction_refused "$rb_result" "$rb_log"); then
+    rb_result=ok
+    rb_refused="; $FROM's observation compaction refuses to run on this schema and deleted nothing — foreign keys it does not check: $rb_keys"
+  fi
   case "$rb_result" in
     ok)
       if rb_goals=$(rollback_goals_read "$REPO/scripts/lib/rollback-goals-read.mjs" "$LOGS/stack.log"); then
-        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals"
+        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals$rb_refused"
       else
         # Now, not with the logs collected at the end: the restore below starts another container.
         docker compose logs --no-color --no-log-prefix kernel >"$LOGS/rollback-unread-kernel.log" 2>&1 || true
-        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log"
+        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log$rb_refused"
       fi ;;
     acceptance-failures=*)
       # Now, for the same reason: --from's own acceptance ran, and says less than the services do.
@@ -966,12 +980,27 @@ if [ "$rollback_drill" -eq 1 ]; then
   fi
   # GO19a: the goals waiting for a person when the code went back. --from's kernel has advanced them
   # all through its own acceptance by now.
-  if [ -z "$rb_checkpoints" ]; then
+  if [ -z "$rb_checkpoints" ] && acceptance_left s17-waiting "${apply_log%.log}-s2.log"; then
+    rb_kept="rollback-checkpoints NOTE $TO_TAG's acceptance left a goal waiting at one, and none was found: nothing was shown (checkpoints_waiting, scripts/lib/rollback-goals.sh)"
+  elif [ -z "$rb_checkpoints" ]; then
     rb_kept="rollback-checkpoints none — $TO_TAG's acceptance left no goal waiting at one"
   elif rb_kept=$(checkpoints_kept "$rb_checkpoints" "$LOGS/stack.log"); then
     rb_kept="rollback-checkpoints ok — under $FROM, of those left waiting: $rb_kept"
   else
     rb_kept="rollback-checkpoints NOTE under $FROM, of those left waiting: $rb_kept — read release.md §6 for this release before calling a code-only rollback safe with goals waiting"
+  fi
+  step "$rb_kept"
+  echo "$rb_kept" >>"$LOGS/rollback-summary.txt"
+  # RS2: a goal one of whose checks did not stand as it said must not begin its work under a kernel
+  # that never looks at them.
+  if [ -z "$rb_held" ] && acceptance_left s18-left "${apply_log%.log}-s2.log"; then
+    rb_kept="rollback-held NOTE $TO_TAG's acceptance left a goal paused before its first step, and none was found: nothing was shown (goals_held, scripts/lib/rollback-goals.sh)"
+  elif [ -z "$rb_held" ]; then
+    rb_kept="rollback-held none — $TO_TAG's acceptance left no goal paused before its first step"
+  elif rb_kept=$(goals_kept_held "$rb_held" "$LOGS/stack.log"); then
+    rb_kept="rollback-held ok — under $FROM, of those its checks had stopped before the first step: $rb_kept"
+  else
+    rb_kept="rollback-held NOTE under $FROM, of those its checks had stopped before the first step: $rb_kept — read release.md §6 for this release before calling a code-only rollback safe with goals paused"
   fi
   step "$rb_kept"
   echo "$rb_kept" >>"$LOGS/rollback-summary.txt"

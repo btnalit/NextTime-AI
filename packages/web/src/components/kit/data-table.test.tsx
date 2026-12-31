@@ -2,6 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DataTable, type DataTableColumn } from './data-table.js';
+import { RowMenu } from './row-menu.js';
+import { pickRowAction } from './row-menu.test-helpers.js';
 
 afterEach(() => {
   cleanup();
@@ -177,6 +179,30 @@ describe('kit/DataTable', () => {
     expect(onRowClick).toHaveBeenCalledWith(ROWS[0]);
   });
 
+  it('picking an item in the row’s 「⋯」 menu does not open the row as well', () => {
+    mockMatchMedia(false);
+    const onRowClick = vi.fn();
+    render(
+      <DataTable
+        columns={COLUMNS}
+        rowActions={(row) => (
+          <RowMenu
+            rowName={row.id}
+            items={[{ id: 'x', label: '启用', onSelect: vi.fn(), testId: 'item' }]}
+            testId="menu"
+          />
+        )}
+        data={ROWS}
+        getRowId={(row) => row.id}
+        ariaLabel="Test rows"
+        onRowClick={onRowClick}
+        rowTestId={(row) => `row-${row.id}`}
+      />,
+    );
+    pickRowAction(screen.getByTestId('row-a'), 'menu', 'item');
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+
   it('renders an empty table body for an empty data array without throwing', () => {
     mockMatchMedia(false);
     render(
@@ -238,5 +264,63 @@ describe('kit/DataTable', () => {
     expect(container.querySelector('.table-frame')).not.toBeNull();
     rerender(table('none'));
     expect(container.querySelector('.table-frame')).toBeNull();
+  });
+
+  it('rowDetail stands under its row and as wide as the table; a row without one adds nothing (9d)', () => {
+    mockMatchMedia(false);
+    render(
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        getRowId={(row) => row.id}
+        ariaLabel="Test rows"
+        rowTestId={() => 'row'}
+        rowActions={() => <button type="button">打开</button>}
+        rowDetail={(row) => (row.id === 'a' ? <p data-testid="detail">more</p> : null)}
+      />,
+    );
+    const detail = screen.getByTestId('detail');
+    const cell = detail.closest('td') as HTMLTableCellElement;
+    expect(cell.colSpan).toBe(COLUMNS.length + 1);
+    expect(cell.closest('tr')?.previousElementSibling).toBe(screen.getAllByTestId('row')[0]);
+    // The header, two rows, one detail.
+    expect(screen.getAllByRole('row')).toHaveLength(4);
+  });
+
+  it('a row that gains a detail keeps focus on its own control', () => {
+    mockMatchMedia(false);
+    const table = (open: boolean) => (
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        getRowId={(row) => row.id}
+        ariaLabel="Test rows"
+        rowActions={(row) => <button type="button">{`open ${row.id}`}</button>}
+        rowDetail={(row) => (open && row.id === 'a' ? <p data-testid="detail">more</p> : null)}
+      />
+    );
+    const { rerender } = render(table(false));
+    const button = screen.getByRole('button', { name: 'open a' });
+    button.focus();
+    rerender(table(true));
+    expect(screen.getByTestId('detail')).toBeTruthy();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('rowDetail closes the card in card mode', () => {
+    mockMatchMedia(true);
+    render(
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        getRowId={(row) => row.id}
+        ariaLabel="Test rows"
+        rowTestId={() => 'row'}
+        rowDetail={(row) => (row.id === 'a' ? <p data-testid="detail">more</p> : null)}
+      />,
+    );
+    const [first, second] = screen.getAllByTestId('row') as [HTMLElement, HTMLElement];
+    expect(within(first).getByTestId('detail')).toBeTruthy();
+    expect(within(second).queryByTestId('detail')).toBeNull();
   });
 });

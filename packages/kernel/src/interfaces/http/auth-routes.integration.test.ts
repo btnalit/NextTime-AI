@@ -5,7 +5,7 @@ import { DISPLAY_NAME_MAX_LENGTH, LOGIN_MAX_LENGTH, maskSecretFields } from '@ne
 import { generateKeyPair } from 'jose';
 import type { CryptoKey } from 'jose';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
 import {
@@ -16,7 +16,9 @@ import {
 } from '../../application/gateway/auth.js';
 import {
   CONSOLE_SESSION_COOKIE,
+  LOGIN_LOCK_MINUTES,
   LOGIN_MAX_FAILURES,
+  LOGIN_TRIES_AFTER_LOCK,
   checkPassword,
   createUser,
   findUserByLogin,
@@ -26,6 +28,19 @@ import { readPlatformSettings, updatePlatformSettings } from '../../application/
 import { addPrincipal, createWorkspace } from '../../cli/bootstrap.js';
 import { HANDLE_SIGNING_ALG, issueHandle } from '../../governance/capability/index.js';
 import { createServer } from '../../index.js';
+
+// The real password module, with its verification counted (legacy 1248).
+const { verified } = vi.hoisted(() => ({ verified: { count: 0 } }));
+vi.mock('../../application/identity/password.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../application/identity/password.js')>();
+  return {
+    ...actual,
+    verifyPassword: (password: string, encoded: string) => {
+      verified.count += 1;
+      return actual.verifyPassword(password, encoded);
+    },
+  };
+});
 
 /**
  * interfaces/http/auth-routes.integration.test: the console login surface (S4.1) exercised as
@@ -126,6 +141,40 @@ describe.runIf(DATABASE_URL !== undefined)(
       return cookieValue(setCookieHeader(response.headers));
     }
 
+    function signIn(app: ReturnType<typeof createServer>, login: string, password: string) {
+      return app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: CSRF_HEADERS,
+        payload: { login, password },
+      });
+    }
+
+    /** The `user.login_locked` rows about `login`'s account (legacy 1248), oldest first. */
+    async function lockRows(login: string) {
+      const result = await withAdminClient(pool, (client) =>
+        client.query<{
+          user_id: string;
+          workspace_id: string | null;
+          actor_principal_id: string | null;
+          actor_user_id: string | null;
+          acting_through: string | null;
+          acting_session_id: string | null;
+          resource_type: string;
+          resource_id: string;
+          payload: Record<string, unknown>;
+        }>(
+          `select u.id as user_id, a.workspace_id, a.actor_principal_id, a.actor_user_id,
+                  a.acting_through, a.acting_session_id, a.resource_type, a.resource_id, a.payload
+             from audit_records a join users u on u.id::text = a.resource_id::text
+            where a.action = 'user.login_locked' and u.login = $1
+            order by a.created_at`,
+          [login],
+        ),
+      );
+      return result.rows;
+    }
+
     /** `createWorkspace`/`addPrincipal` (cli/bootstrap.ts) already wire `ensureUserForHumanPrincipal`
      *  — every Principal they create is linked to a passwordless user (its derived login, returned
      *  as `ownerLogin`/`login`) — so a console-authenticated member fixture only needs a password. */
@@ -194,25 +243,17 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       });
 
-      it('5 bad passwords lock the account; even the right password then → 423 locked', async () => {
+      it('5 bad passwords lock the account; even the right password is then refused, 401 bad_credentials', async () => {
         const app = appWithKeys();
         for (let i = 0; i < 4; i++) {
-          const response = await app.inject({
-            method: 'POST',
-            url: '/api/auth/login',
-            headers: CSRF_HEADERS,
-            payload: { login, password: 'still-wrong' },
-          });
+          const response = await signIn(app, login, 'still-wrong');
           expect(response.statusCode).toBe(401);
         }
-        const response = await app.inject({
-          method: 'POST',
-          url: '/api/auth/login',
-          headers: CSRF_HEADERS,
-          payload: { login, password },
-        });
-        expect(response.statusCode).toBe(423);
-        expect(response.json()).toMatchObject({ ok: false, error: { code: 'locked' } });
+        const response = await signIn(app, login, password);
+        expect(response.statusCode).toBe(401);
+        expect(response.headers['set-cookie']).toBeUndefined();
+        expect(response.json()).toMatchObject({ ok: false, error: { code: 'bad_credentials' } });
+        expect(await lockRows(login)).toHaveLength(1);
       });
 
       it('setUserPassword resets the lock; a good login now succeeds with a cookie', async () => {
@@ -251,7 +292,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
         const results = await Promise.all(
           Array.from({ length: attempts }, (_, i) =>
-            checkPassword(pool, parallelLogin, `wrong-password-${i}`),
+            checkPassword(pool, parallelLogin, `wrong-password-${i}`, 'sign_in'),
           ),
         );
 
@@ -262,11 +303,221 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(reasons.filter((reason) => reason === 'locked')).toHaveLength(
           attempts - LOGIN_MAX_FAILURES,
         );
-        expect(await checkPassword(pool, parallelLogin, password)).toEqual({
+        expect(await checkPassword(pool, parallelLogin, password, 'sign_in')).toMatchObject({
           ok: false,
           reason: 'locked',
         });
+        // One lock, one row, however many attempts met it.
+        expect(await lockRows(parallelLogin)).toHaveLength(1);
       }, 30_000);
+
+      // Legacy 1248: one answer for every sign-in that is turned down.
+      describe('a sign-in that is turned down (legacy 1248)', () => {
+        async function newLogin(): Promise<string> {
+          const name = `l1248-${randomUUID().slice(0, 8)}`;
+          await createUser(pool, { login: name, displayName: 'Legacy 1248', password });
+          return name;
+        }
+
+        async function fail(login: string, times: number): Promise<void> {
+          for (let i = 0; i < times; i++) {
+            expect(await checkPassword(pool, login, `wrong-password-${i}`, 'sign_in')).toEqual({
+              ok: false,
+              reason: 'bad_credentials',
+            });
+          }
+        }
+
+        /** The lock's minutes have passed. */
+        async function runOut(login: string): Promise<void> {
+          const updated = await withAdminClient(pool, (client) =>
+            client.query(
+              `update users set locked_until = now() - interval '1 second'
+                where login = $1 and locked_until > now()`,
+              [login],
+            ),
+          );
+          expect(updated.rowCount).toBe(1);
+        }
+
+        it('reads the same and does the same work: a wrong password, a login nobody has, a locked account', async () => {
+          const app = appWithKeys();
+          const open = await newLogin();
+          const locked = await newLogin();
+          await fail(locked, LOGIN_MAX_FAILURES);
+
+          const answers = [];
+          for (const [name, given] of [
+            [open, 'wrong-password'],
+            [`nobody-${randomUUID().slice(0, 8)}`, 'wrong-password'],
+            [locked, 'wrong-password'],
+            [locked, password],
+          ] as const) {
+            verified.count = 0;
+            const response = await signIn(app, name, given);
+            expect(verified.count).toBe(1);
+            // Each request has its own time and correlation id.
+            const { date: _date, 'x-correlation-id': _id, ...headers } = response.headers;
+            answers.push({ status: response.statusCode, headers, body: response.body });
+          }
+          expect(answers[0]).toMatchObject({ status: 401 });
+          expect(JSON.parse(answers[0]?.body ?? '')).toMatchObject({
+            error: { code: 'bad_credentials' },
+          });
+          for (const answer of answers.slice(1)) expect(answer).toEqual(answers[0]);
+        }, 30_000);
+
+        it('the lock is one platform audit row naming the account and no actor; attempts refused by it add none', async () => {
+          const name = await newLogin();
+          const before = Date.now();
+          await fail(name, LOGIN_MAX_FAILURES - 1);
+          expect(await lockRows(name)).toEqual([]);
+          await fail(name, 1);
+          await checkPassword(pool, name, 'wrong-password', 'sign_in');
+          await checkPassword(pool, name, password, 'sign_in');
+
+          const rows = await lockRows(name);
+          expect(rows).toHaveLength(1);
+          const [row] = rows;
+          expect(row).toMatchObject({
+            workspace_id: null,
+            actor_principal_id: null,
+            // Whoever typed the passwords is not signed in: not the account's own person.
+            actor_user_id: null,
+            acting_through: 'system',
+            acting_session_id: null,
+            resource_type: 'user',
+            resource_id: row?.user_id,
+          });
+          expect(Object.keys(row?.payload ?? {}).sort()).toEqual([
+            'attributedActor',
+            'during',
+            'lockedUntil',
+            'login',
+          ]);
+          expect(row?.payload).toMatchObject({
+            login: name,
+            attributedActor: false,
+            during: 'sign_in',
+          });
+          const lockedUntil = Date.parse(String(row?.payload.lockedUntil));
+          expect(lockedUntil).toBeGreaterThanOrEqual(before + LOGIN_LOCK_MINUTES * 60_000);
+          expect(lockedUntil).toBeLessThanOrEqual(Date.now() + LOGIN_LOCK_MINUTES * 60_000 + 1000);
+          expect(maskSecretFields(row?.payload)).toEqual(row?.payload);
+        }, 30_000);
+
+        it('the right password as the last try left is no lock: signed in, no row', async () => {
+          const name = await newLogin();
+          await fail(name, LOGIN_MAX_FAILURES - 1);
+          expect((await signIn(appWithKeys(), name, password)).statusCode).toBe(200);
+          expect(await lockRows(name)).toEqual([]);
+        }, 30_000);
+
+        it('a row that cannot be written changes neither the lock nor the answer, and is logged', async () => {
+          const name = await newLogin();
+          await fail(name, LOGIN_MAX_FAILURES - 1);
+          const failing = createServer({
+            pool: poolFailingOn(pool, 'insert into audit_records'),
+            loadHandlePublicKey: async () => publicKey,
+            loadHandlePrivateKey: async () => privateKey,
+          });
+          const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+          try {
+            const response = await signIn(failing, name, 'wrong-password');
+            expect(response.statusCode).toBe(401);
+            expect(response.json()).toMatchObject({ error: { code: 'bad_credentials' } });
+            expect(logged).toHaveBeenCalledWith(
+              expect.stringContaining('audit of a login lock (user '),
+            );
+          } finally {
+            logged.mockRestore();
+          }
+          expect(await lockRows(name)).toEqual([]);
+          expect(await checkPassword(pool, name, password, 'sign_in')).toMatchObject({
+            reason: 'locked',
+          });
+        }, 30_000);
+
+        it('the log says an attempt met a lock and whose account it is, never what was typed', async () => {
+          const name = await newLogin();
+          await fail(name, LOGIN_MAX_FAILURES);
+          const lines: string[] = [];
+          const logged = createServer(
+            {
+              pool,
+              loadHandlePublicKey: async () => publicKey,
+              loadHandlePrivateKey: async () => privateKey,
+            },
+            { logger: { level: 'info', stream: { write: (line: string) => lines.push(line) } } },
+          );
+          try {
+            await signIn(logged, name, 'typed-by-somebody');
+            await signIn(logged, `nobody-${name}`, 'typed-by-somebody');
+          } finally {
+            await logged.close();
+          }
+          const user = await findUserByLogin(pool, name);
+          const refused = lines
+            .map((line) => JSON.parse(line) as Record<string, unknown>)
+            .filter((entry) => entry.event === 'login_refused');
+          expect(refused).toHaveLength(1);
+          expect(refused[0]).toMatchObject({
+            route: '/api/auth/login',
+            reason: 'locked',
+            userId: user?.id,
+          });
+          expect(lines.join('')).not.toContain('typed-by-somebody');
+          expect(lines.join('')).not.toContain(`nobody-${name}`);
+        }, 30_000);
+
+        it(`a lock that has run out leaves ${LOGIN_TRIES_AFTER_LOCK} tries: the right password gets in after a slip`, async () => {
+          const name = await newLogin();
+          await fail(name, LOGIN_MAX_FAILURES);
+          await runOut(name);
+          await fail(name, LOGIN_TRIES_AFTER_LOCK - 1);
+          expect(await checkPassword(pool, name, password, 'sign_in')).toMatchObject({ ok: true });
+          expect(await lockRows(name)).toHaveLength(1);
+        }, 30_000);
+
+        it(`a lock that has run out leaves ${LOGIN_TRIES_AFTER_LOCK} tries: using them up locks the account again, another row`, async () => {
+          const name = await newLogin();
+          await fail(name, LOGIN_MAX_FAILURES);
+          for (const locks of [2, 3]) {
+            await runOut(name);
+            await fail(name, LOGIN_TRIES_AFTER_LOCK);
+            expect(await checkPassword(pool, name, password, 'sign_in')).toMatchObject({
+              reason: 'locked',
+            });
+            expect(await lockRows(name)).toHaveLength(locks);
+          }
+        }, 30_000);
+
+        it(`parallel attempts on a lock that has run out get ${LOGIN_TRIES_AFTER_LOCK} tries between them`, async () => {
+          const name = await newLogin();
+          await fail(name, LOGIN_MAX_FAILURES);
+          await runOut(name);
+          const results = await Promise.all(
+            Array.from({ length: 12 }, (_, i) =>
+              checkPassword(pool, name, `parallel-wrong-${i}`, 'sign_in'),
+            ),
+          );
+          expect(
+            results.filter((result) => !result.ok && result.reason === 'bad_credentials'),
+          ).toHaveLength(LOGIN_TRIES_AFTER_LOCK);
+          expect(await lockRows(name)).toHaveLength(2);
+        }, 30_000);
+
+        it('a sign-in starts the count over, before any lock and after one has run out', async () => {
+          const name = await newLogin();
+          await fail(name, LOGIN_MAX_FAILURES - 1);
+          expect(await checkPassword(pool, name, password, 'sign_in')).toMatchObject({ ok: true });
+          await fail(name, LOGIN_MAX_FAILURES);
+          await runOut(name);
+          expect(await checkPassword(pool, name, password, 'sign_in')).toMatchObject({ ok: true });
+          await fail(name, LOGIN_MAX_FAILURES - 1);
+          expect(await checkPassword(pool, name, password, 'sign_in')).toMatchObject({ ok: true });
+        }, 30_000);
+      });
     });
 
     // ---- POST /api/auth/bind-api-key (R-28) -----------------------------------------------------
@@ -1653,6 +1904,14 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(locked.json()).toMatchObject({ ok: false, error: { code: 'locked' } });
         // Legacy 965: a refused change changed nothing and writes no row (the lockout counts it).
         expect(await passwordChangedRows(user)).toEqual([]);
+        // Legacy 1248: the lock is the same event here, so the same row.
+        const [lock, ...others] = await lockRows(user);
+        expect(others).toEqual([]);
+        expect(lock).toMatchObject({
+          actor_user_id: null,
+          acting_through: 'system',
+          payload: { during: 'password_change' },
+        });
       }, 30_000);
     });
 

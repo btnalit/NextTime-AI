@@ -6,8 +6,8 @@ import type {
   ConnectionRequestWire,
   DecisionWire,
   GatekeeperSummaryWire,
+  GoalRunWire,
   ObjectWire,
-  OntologyTypeWire,
   OperationSummaryWire,
   PrincipalWire,
   ProcedureSummaryWire,
@@ -21,13 +21,13 @@ import { actionLabel } from './capability-labels.js';
 import type { CapabilityCaller } from './clients.js';
 import { addressText, gateEnableRequestText } from './connections.js';
 import { noVisibleRecentDecisionsText } from './decision-visibility.js';
-import { actionKindLabel, actionKindTagText, formatRelative, shortId } from './format.js';
+import { actionKindLabel, actionKindTagText, excerpt, formatRelative, shortId } from './format.js';
 import { objectDisplayName } from './graph-view.js';
 import type { Translate } from './i18n.js';
 import {
+  auditResourceTypeLabel,
   decisionStatusLabel,
   objectTypeLabel,
-  ontologyTypeKindLabel,
   principalShownName,
   roleLabel,
   transportKindLabel,
@@ -129,9 +129,21 @@ function statusText(machine: StatusMachine, status: string, t: Translate): strin
   return labelText(statusChipStyle(machine, status), t);
 }
 
+/** What the goals the caller can list ask for (`list_goals`: every goal for the owner, their own
+ *  for anyone else). A goal not among them, or a failed read, stays unnamed. */
+async function goalNames(http: CapabilityCaller): Promise<ReadonlyMap<string, string>> {
+  try {
+    const page = await http.call<Page<GoalRunWire>>('list_goals', { limit: PICKER_LIMIT });
+    return new Map(page.items.map((goal) => [goal.id, excerpt(goal.statement, 60) ?? '']));
+  } catch {
+    return new Map();
+  }
+}
+
 /** Ids of `resourceType` that appear in the newest audit rows (`audit_query`, auditor), newest
- *  first, labelled with the action that touched them (`actionLabel`, never the raw name) — and
- *  with a name when `resolve_refs` knows the kind (principal, chat, task, …). */
+ *  first: each by its name when `resolve_refs` (or, for a goal, `list_goals`) gives one, else by
+ *  its kind and short id, since the box shows the label once it is picked. What last touched it
+ *  (`actionLabel`, never the raw name) is the detail. */
 export function auditRecentSource(resourceType: string, t: Translate): PickerSource {
   return {
     key: `audit_query:resource:${resourceType}`,
@@ -142,24 +154,20 @@ export function auditRecentSource(resourceType: string, t: Translate): PickerSou
         limit: AUDIT_SCAN_LIMIT,
       });
       const rows = page.items.filter((row) => row.resourceId);
-      const names = await resolveNames(
-        http,
-        [...new Set(rows.map((row) => row.resourceId ?? ''))],
-        t,
-      );
-      return dedupe(
-        rows.map((row) => {
-          const id = row.resourceId ?? '';
-          const name = names.get(id);
-          const action = actionLabel(row.action, t);
-          return {
-            id,
-            label: name ?? action,
-            detail: name
-              ? `${action} · ${formatRelative(row.createdAt, t)}`
-              : formatRelative(row.createdAt, t),
-          };
-        }),
+      const ids = [...new Set(rows.map((row) => row.resourceId ?? ''))];
+      const names =
+        resourceType === 'goal_run' ? await goalNames(http) : await resolveNames(http, ids, t);
+      return withSameNameIds(
+        dedupe(
+          rows.map((row) => {
+            const id = row.resourceId ?? '';
+            return {
+              id,
+              label: names.get(id) || `${auditResourceTypeLabel(resourceType, t)} ${shortId(id)}`,
+              detail: `${actionLabel(row.action, t)} · ${formatRelative(row.createdAt, t)}`,
+            };
+          }),
+        ),
       );
     },
   };
@@ -366,24 +374,6 @@ const RESOURCE_SOURCES: Readonly<Record<string, SourceFactory>> = {
     'q',
     withSameNameIds,
   ),
-  operation: (t) => ({
-    key: 'list_operations:ids',
-    searchable: true,
-    load: async (http, query) => {
-      const [page, gates] = await Promise.all([
-        http.call<Page<OperationSummaryWire>>('list_operations', withQuery({}, 'q', query)),
-        gatekeeperNames(http),
-      ]);
-      // The kernel audits an Operation as `${gatekeeperId}:${name}`.
-      return dedupe(
-        page.items.map((op) => ({
-          id: `${op.gatekeeperId}:${op.name}`,
-          label: op.name,
-          detail: `${gates.get(op.gatekeeperId) ?? t('未知门', 'Unknown gate')} · ${statusText('publishable', op.status, t)}`,
-        })),
-      );
-    },
-  }),
   principal: listSource<PrincipalWire>(
     'list_principals',
     { limit: PICKER_LIMIT },
@@ -436,19 +426,21 @@ const RESOURCE_SOURCES: Readonly<Record<string, SourceFactory>> = {
       label: request.actionKindTag,
       detail: statusText('actionRequest', request.status, t),
     }),
+    undefined,
+    withSameNameIds,
   ),
-  chat: listSource<ChatWire>('list_chats', { includeArchived: true }, (chat, t) => ({
-    id: chat.id,
-    label: chat.title ?? t('未命名对话', 'Untitled chat'),
-    detail: formatRelative(chat.lastActivityAt, t),
-  })),
+  chat: listSource<ChatWire>(
+    'list_chats',
+    { includeArchived: true },
+    (chat, t) => ({
+      id: chat.id,
+      label: chat.title ?? t('未命名对话', 'Untitled chat'),
+      detail: formatRelative(chat.lastActivityAt, t),
+    }),
+    undefined,
+    withSameNameIds,
+  ),
   object: (t) => objectSource(t),
-  ontology_type: listSource<OntologyTypeWire>('list_types', {}, (type, t) => ({
-    // The kernel audits an ontology type by its name.
-    id: type.name,
-    label: type.name,
-    detail: ontologyTypeKindLabel(type.kind, t),
-  })),
   connection_request: listSource<ConnectionRequestWire>(
     'list_connection_requests',
     {},
@@ -464,18 +456,39 @@ const RESOURCE_SOURCES: Readonly<Record<string, SourceFactory>> = {
       detail: statusText('connectionRequest', request.status, t),
     }),
   ),
-  task: listSource<TaskWire>('list_tasks', { limit: PICKER_LIMIT }, (task, t) => ({
-    id: task.id,
-    label: statusText('task', task.status, t),
-    detail: formatRelative(task.createdAt, t),
-  })),
+  task: (t) => ({
+    key: 'list_tasks:named',
+    searchable: false,
+    load: async (http) => {
+      const page = await http.call<Page<TaskWire>>('list_tasks', { limit: PICKER_LIMIT });
+      const names = await resolveNames(
+        http,
+        page.items.map((task) => task.id),
+        t,
+      );
+      return withSameNameIds(
+        dedupe(
+          page.items.map((task) => ({
+            id: task.id,
+            // The Worker it was given to: a Task has no name of its own.
+            label: names.get(task.id) ?? `${auditResourceTypeLabel('task', t)} ${shortId(task.id)}`,
+            detail: `${statusText('task', task.status, t)} · ${formatRelative(task.createdAt, t)}`,
+          })),
+        ),
+      );
+    },
+  }),
   decision: (t) => decisionSource(t),
 };
 
+/** Kinds named by a key, not an id: the kernel records the key in the payload (`resourceRef`) and
+ *  leaves the row's `resourceId` empty, so there is nothing to filter one of them by. */
+const KEYED_RESOURCE_TYPES: ReadonlySet<string> = new Set(['module', 'ontology_type']);
+
 /** The audit filter's resource-id candidates for `resourceType` — its list capability with the
- *  audit log as the fallback, or the audit log alone. `null` until a type is chosen. */
+ *  audit log as the fallback, or the audit log alone. `null` until a type with ids is chosen. */
 export function resourceIdSource(resourceType: string, t: Translate): PickerSource | null {
-  if (resourceType.trim() === '') return null;
+  if (resourceType.trim() === '' || KEYED_RESOURCE_TYPES.has(resourceType)) return null;
   const recent = auditRecentSource(resourceType, t);
   const factory = ownEntry(RESOURCE_SOURCES, resourceType);
   return factory ? { ...factory(t), fallback: recent } : recent;
@@ -505,6 +518,8 @@ export const PLATFORM_LIFECYCLE_ACTIONS = [
   'user.identity_claimed',
   // Legacy 965: a self-service password change.
   'user.password_changed',
+  // Legacy 1248: wrong passwords locked an account; the platform's own act, no actor.
+  'user.login_locked',
   'principal.user_rebound',
   // Legacy 719: `merge_user` of a disabled user, one row per membership that is usable again.
   'platform.membership_restored',

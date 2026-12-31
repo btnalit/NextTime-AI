@@ -2,7 +2,8 @@
 # docs/goal-orchestration-and-admin-agent-plan-2026-10-16.md §7.2, S13 — the goal planner of
 # GO9a/GO9b (legacy 549) — S14 — files between a goal's steps (GO14) — S15 — a quality goal
 # judged by an independent review (GO18) — S16 — the deliverable a plan declares (A3) — S17 — a plan
-# that stops for a person (GO19a) — and RS3 — an achieved goal its requester refutes afterwards — run by scripts/accept_s2.sh in its
+# that stops for a person (GO19a) — S18 — a goal whose checks do not stand as it says before its
+# work (RS2) — and RS3 — an achieved goal its requester refutes afterwards — run by scripts/accept_s2.sh in its
 # fake-provider path after step 9 (which covers proposing from chat, confirming, the platform's
 # acceptance and S3's idempotent propose/confirm). Sourced by accept_s2.sh right after
 # accept-common.sh; POSIX sh, same conventions (pass/fail, cap, parse_kv, no temp file, no jq).
@@ -36,15 +37,15 @@
 # Every goal proposed here is recorded in GOALS_STARTED, and cleanup_step ends whichever is still
 # live (proposed: rejected; running, paused or verifying: cancelled — alice is the owner, so bob's
 # too) before the gates go, the same way it ends step 9's, and revokes any gate S17 or S9 granted bob
-# and did not get to revoke itself. One goal is left on purpose, and only with
-# ACCEPT_LEAVE_CHECKPOINT=1: S17's, waiting for a person. Before any of that — with --keep too — it starts again a service S2
+# and did not get to revoke itself. Two goals are left on purpose, and only with
+# ACCEPT_LEAVE_CHECKPOINT=1: S17's, waiting for a person, and S18's, paused before its first step. Before any of that — with --keep too — it starts again a service S2
 # left down, ends every row lock still held and releases every held turn (goal_cleanup_live_work).
 #
 # Order (`goal_scenarios_step`): S6's goal and the reverse half of S4 start first and wait in the
 # background on checks that fail on purpose — the platform retries an unmet acceptance check
 # (GOAL_ACCEPTANCE_CHECK_MAX_ATTEMPTS / _MAX_DURATION_MS) and an unmet reconcile check
 # (GOAL_RECONCILE_CHECK_MAX_ATTEMPTS / _MAX_DURATION_MS) with backoff, by default 5 attempts within
-# about 7.5 minutes, before it pauses the run — while S1, S11, S13, S14, S15, S16, S17, S5, S4, S7,
+# about 7.5 minutes, before it pauses the run — while S1, S11, S13, S14, S15, S16, S17, S18, S5, S4, S7,
 # S9, S10, S12 and S8 run one after the other (S12 only with ACCEPT_DISRUPTIVE=1); S6 and the reverse
 # S4 are finished next, then RS3 (it needs the goal S6 ended as not achieved), and S2 (also only
 # with ACCEPT_DISRUPTIVE=1) runs last, alone: the kernel's restarts would drop a background goal's
@@ -148,11 +149,39 @@ goal_step_json() {
     "$1" "$OPS_RUNNER_ID" "$OPS_RUNNER_VERSION" "$2" "${3:+,$3}"
 }
 
+# goal_checkpoint_decide <api key> <step approval id> <approve|reject> [reason]: answers what a
+# checkpoint asks, by the card as read; the answer's blob is left in `out`.
+goal_checkpoint_decide() {
+  gcd_card=$(parse_kv "$(cap "$1" get_step_approval "{\"stepApprovalId\":\"$2\"}" "d.result.cardDigest")" EXTRACTED)
+  out=$(cap "$1" decide_step_approval "{\"stepApprovalId\":\"$2\",\"decision\":\"$3\",\"cardDigest\":\"$gcd_card\"${4:+,\"reason\":\"$4\"}}" "[d.result.changed, d.result.stepApproval.status].join(',')")
+}
+
 # goal_observe_check_json <key> <operation> <paramsJson> <path> <value JSON>: an observe_predicate
 # acceptance check on the http gate, `<path> eq <value>`.
+# A sixth argument is the check's intent. Before a goal's first step the platform makes each of the
+# goal's own such checks once (RS2): without an intent it must not hold yet, with `hold` it must hold
+# already — otherwise the goal pauses there.
 goal_observe_check_json() {
-  printf '{"kind":"observe_predicate","key":"%s","check":{"gatekeeperId":"%s","operation":"%s","params":%s,"expect":{"path":"%s","op":"eq","value":%s}}}' \
-    "$1" "$GATEKEEPER_ID_HTTP" "$2" "$3" "$4" "$5"
+  printf '{"kind":"observe_predicate","key":"%s","check":{"gatekeeperId":"%s","operation":"%s","params":%s,"expect":{"path":"%s","op":"eq","value":%s}}%s}' \
+    "$1" "$GATEKEEPER_ID_HTTP" "$2" "$3" "$4" "$5" "${6:+,\"intent\":\"$6\"}"
+}
+
+# goal_stock_check_json: the test stock API shows its one symbol — before the work and after it.
+goal_stock_check_json() {
+  goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"' hold
+}
+
+# goal_ledger_check_json <ledger key>: the test ledger holds one entry under <ledger key>, which it
+# does not before the work. A goal with a step that can act needs a check like it (I-BL3).
+goal_ledger_check_json() {
+  goal_observe_check_json ledger-entry ledger.get "{\"key\":\"$1\"}" count 1
+}
+
+# goal_report_step_json <key> <input> [extra JSON members]: goal_step_json for a step that only
+# reports. The ops-runner definition declares `request_action`, so its steps count as able to act
+# (I-BL3); this one leaves that out, and a plan of such steps may have checks that all say `hold`.
+goal_report_step_json() {
+  goal_step_json "$1" "$2" "\"spec\":{\"capabilities\":[]}${3:+,$3}"
 }
 
 # ledger_count <key>: how many writes the fixture's ledger holds under <key> — alice observing
@@ -161,6 +190,12 @@ ledger_count() {
   out=$(cap "$ALICE_KEY" observe_operation "{\"gatekeeperId\":\"$GATEKEEPER_ID_HTTP\",\"operation\":\"ledger.get\",\"params\":{\"key\":\"$1\"}}" "String((d.result.data || {}).count)")
   [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || { echo "observe_operation(ledger.get) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"; return 0; }
   parse_kv "$out" EXTRACTED
+}
+
+# ledger_add_by_hand <key>: one entry under <key>, made at the fixture itself (its own token, inside
+# its container) — somebody changing the system without the platform.
+ledger_add_by_hand() {
+  compose_accept --profile accept-s2 exec -T accept-s2-openapi node -e "fetch('http://127.0.0.1:8080/ledger/' + process.argv[1], {method: 'POST', headers: {authorization: 'Bearer ' + process.env.ACCEPT_S2_API_TOKEN}}).then((r) => r.json()).then((d) => console.log(d.count))" "$1" </dev/null 2>/dev/null
 }
 
 # goal_tasks <goalRunId>: the run's Task rows.
@@ -322,7 +357,7 @@ goal_s11_reject() {
   n=$(real_token)
   key="s11-$n"
   # maxAttempts 2: the step has an attempt left, and still must not use it on its own.
-  goal_propose_confirm s11 "{\"statement\":\"accept_s2 S11 $n: one ops-runner step asks to add an entry to the test ledger; the approver refuses it.\",\"plan\":{\"steps\":[$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=$key" '"maxAttempts":2')],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s11-$n\"}"
+  goal_propose_confirm s11 "{\"statement\":\"accept_s2 S11 $n: one ops-runner step asks to add an entry to the test ledger; the approver refuses it.\",\"plan\":{\"steps\":[$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=$key" '"maxAttempts":2')],\"acceptance\":[$(goal_stock_check_json),$(goal_ledger_check_json "$key")]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s11-$n\"}"
   S11_GOAL_ID=$GOAL_RUN_ID
   pass "s11-confirmed" "alice proposed and confirmed goal $S11_GOAL_ID (one step writing to the test ledger under $key)"
 
@@ -378,6 +413,9 @@ goal_s11_reject() {
 #   - S13b, leave `apply_minor`: the run never pauses; an autonomous round asks the planner, the
 #     platform adopts its revision for alice (acceptedBy platform), and the goal reaches done with
 #     nobody acting after the refusal.
+# The goal's check is an entry under `<key>-by-hand`, which somebody makes at the ledger itself while
+# the write waits: a goal with a step that can act needs a check that does not hold before its work
+# (I-BL3), and neither step makes it hold here.
 # Both check the planner's Task (purpose planning, observing nothing, on the goal, completed),
 # the step's two Tasks (ops-runner's refused write, then report-runner's report) and that the
 # ledger holds nothing under the step's key: the gate never ran the refused write.
@@ -445,7 +483,7 @@ goal_planner_tasks() {
 goal_s13_refused() {
   n=$(real_token)
   S13_KEY="$1-$n"
-  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S13 $n ($2): one ops-runner step asks to add an entry to the test ledger; the approver refuses it and the goal planner finds another way.\",\"plan\":{\"steps\":[$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=$S13_KEY" '"maxAttempts":1')],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$n\"}" "" "\"planner\":\"$2\""
+  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S13 $n ($2): one ops-runner step asks to add an entry to the test ledger; the approver refuses it, somebody adds one by hand, and the goal planner finds another way.\",\"plan\":{\"steps\":[$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=$S13_KEY" '"maxAttempts":1')],\"acceptance\":[$(goal_stock_check_json),$(goal_ledger_check_json "$S13_KEY-by-hand")]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$n\"}" "" "\"planner\":\"$2\""
   S13_GOAL_ID=$GOAL_RUN_ID
   leave=$(goal_get "$S13_GOAL_ID" "String(d.result.planner)")
   [ "$leave" = "$2" ] || goal_fail "$1-confirmed" "$S13_GOAL_ID" "goal $S13_GOAL_ID reads planner '$leave', expected '$2'"
@@ -456,6 +494,8 @@ goal_s13_refused() {
     || goal_fail "$1-pending" "$S13_GOAL_ID" "the step's write did not reach pending_approval within 180s (last '$GOAL_WAIT_VALUE')"
   [ "$GOAL_WAIT_VALUE" = "running,pending_approval" ] || goal_fail "$1-pending" "$S13_GOAL_ID" "goal $S13_GOAL_ID reads '$GOAL_WAIT_VALUE', expected running with one write pending approval"
   ar_id=$(goal_get "$S13_GOAL_ID" "d.result.steps.find((x) => x.stepKey === 'write').actions[0].actionRequestId")
+  by_hand=$(ledger_add_by_hand "$S13_KEY-by-hand")
+  [ "$by_hand" = "1" ] || goal_fail "$1-rejected" "$S13_GOAL_ID" "adding the entry by hand answered '$by_hand', expected 1"
   out=$(cap "$ALICE_KEY" reject "{\"actionRequestId\":\"$ar_id\",\"reason\":\"accept_s2 S13: refused on purpose\"}" "d.result.status")
   status=$(parse_kv "$out" HTTP_STATUS)
   [ "$status" = "200" ] || goal_fail "$1-rejected" "$S13_GOAL_ID" "reject HTTP $status: $(parse_kv "$out" BODY)"
@@ -538,7 +578,7 @@ goal_s5_approval() {
   key="s5-$n"
   write=$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=$key" "\"acceptance\":[$(goal_observe_check_json ledger-one ledger.get "{\"key\":\"$key\"}" count 1)]")
   after=$(goal_step_json after "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=after" '"dependsOn":["write"]')
-  goal_propose_confirm s5 "{\"statement\":\"accept_s2 S5 $n: one ops-runner step adds an entry to the test ledger once approved; another step runs after it.\",\"plan\":{\"steps\":[$write,$after],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s5-$n\"}"
+  goal_propose_confirm s5 "{\"statement\":\"accept_s2 S5 $n: one ops-runner step adds an entry to the test ledger once approved; another step runs after it.\",\"plan\":{\"steps\":[$write,$after],\"acceptance\":[$(goal_stock_check_json),$(goal_ledger_check_json "$key")]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s5-$n\"}"
   S5_GOAL_ID=$GOAL_RUN_ID
   pass "s5-confirmed" "alice proposed and confirmed goal $S5_GOAL_ID (write to the test ledger under $key, then a step after it)"
 
@@ -590,7 +630,7 @@ goal_s4_reconcile_json() {
 # is reconciled against `count` eq <count>, waits for the write to be pending and approves it while
 # its Worker still waits, then waits for the write to end. Sets GOAL_RUN_ID and S4_WRITE_AR.
 goal_s4_write() {
-  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S4 $(real_token): one ops-runner step adds an entry to the test ledger; the answer to the write is lost on the way back.\",\"plan\":{\"steps\":[$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=$2" "$(goal_s4_reconcile_json "$2" "$3")")],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$2\"}"
+  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S4 $(real_token): one ops-runner step adds an entry to the test ledger; the answer to the write is lost on the way back.\",\"plan\":{\"steps\":[$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=$2" "$(goal_s4_reconcile_json "$2" "$3")")],\"acceptance\":[$(goal_stock_check_json),$(goal_ledger_check_json "$2")]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$2\"}"
   s4_id=$GOAL_RUN_ID
   s4_expr="(() => { const s = d.result.steps.find((x) => x.stepKey === 'write'); return [d.result.status, s ? s.actions.map((a) => a.status).join('+') : ''].join(','); })()"
   goal_wait "$s4_id" 180 "$s4_expr" '*pending_approval*' 'paused,*' 'completed,*' 'cancelled,*' 'failed,*' \
@@ -700,7 +740,7 @@ goal_s7_cancel_drain() {
   a1=$(goal_step_json a1 "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=s7a1-$n")
   a2=$(goal_step_json a2 "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=s7a2-$n")
   later=$(goal_step_json later "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=later" '"dependsOn":["a1","a2"]')
-  goal_propose_confirm s7 "{\"statement\":\"accept_s2 S7 $n: two ops-runner steps each ask to add an entry to the test ledger, a third runs after both; the requester cancels with both writes still queued at the gate.\",\"plan\":{\"steps\":[$a1,$a2,$later],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s7-$n\"}"
+  goal_propose_confirm s7 "{\"statement\":\"accept_s2 S7 $n: two ops-runner steps each ask to add an entry to the test ledger, a third runs after both; the requester cancels with both writes still queued at the gate.\",\"plan\":{\"steps\":[$a1,$a2,$later],\"acceptance\":[$(goal_stock_check_json),$(goal_ledger_check_json "s7a1-$n")]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s7-$n\"}"
   S7_GOAL_ID=$GOAL_RUN_ID
   # Both Workers wait for a decision up to the kernel's await budget, then exit; their steps then
   # wait(approval) on their pending writes.
@@ -716,7 +756,7 @@ goal_s7_cancel_drain() {
   s7_queued=${s7_order#* }
   goal_s7_approve "s7-queued" "$S7_GOAL_ID" "$s7_queued"
 
-  goal_propose_confirm s7b "{\"statement\":\"accept_s2 S7 $n (another goal): one ops-runner step asks to add an entry to the test ledger behind the first goal's writes.\",\"plan\":{\"steps\":[$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=s7b-$n")],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s7b-$n\"}"
+  goal_propose_confirm s7b "{\"statement\":\"accept_s2 S7 $n (another goal): one ops-runner step asks to add an entry to the test ledger behind the first goal's writes.\",\"plan\":{\"steps\":[$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=s7b-$n")],\"acceptance\":[$(goal_stock_check_json),$(goal_ledger_check_json "s7b-$n")]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s7b-$n\"}"
   S7B_GOAL_ID=$GOAL_RUN_ID
   b_expr="(() => { const s = d.result.steps.find((x) => x.stepKey === 'write'); return [d.result.status, s.status, s.waitingReason || '', s.actions.map((a) => a.status).join('+')].join(','); })()"
   goal_wait "$S7B_GOAL_ID" 180 "$b_expr" 'running,waiting,approval,pending_approval' 'paused,*' 'completed,*' 'cancelled,*' 'failed,*' \
@@ -792,8 +832,9 @@ goal_s7_cancel_drain() {
 # a's write is a docker one, not a ledger one: an action runs on behalf of its goal's requester,
 # and the http gate is connected `connected_account` with alice's token alone — a write there for
 # bob is refused by the gate (credential_unavailable), as it should be. The docker gate takes no
-# per-person credential. The goal's acceptance check (stock.get, the same http gate) never runs:
-# the run pauses before it, and bob cancels it.
+# per-person credential. So the goal's acceptance is bob's own word: the platform could not look
+# through the http gate for him before the work, and the goal would stop there (RS2). It never comes
+# to that word: the run pauses before it, and bob cancels it.
 
 S9_GRANTS=""
 
@@ -810,7 +851,7 @@ goal_s9_authority_lost() {
   done
   write=$(goal_step_json a "ACCEPT_S2_SCENARIO=docker_restart CONTAINER_ID=$RESTART_TARGET_ID")
   after=$(goal_step_json b "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=b" '"dependsOn":["a"]')
-  goal_propose_confirm s9 "{\"statement\":\"accept_s2 S9 $n: one ops-runner step restarts the accept-s2 test container once approved; another runs after it, unless the requester has lost a gate it needs.\",\"plan\":{\"steps\":[$write,$after],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s9-$n\"}" "$BOB_KEY"
+  goal_propose_confirm s9 "{\"statement\":\"accept_s2 S9 $n: one ops-runner step restarts the accept-s2 test container once approved; another runs after it, unless the requester has lost a gate it needs.\",\"plan\":{\"steps\":[$write,$after],\"acceptance\":[{\"kind\":\"requester_confirm\",\"key\":\"seen\",\"prompt\":\"the container restarted\"}]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s9-$n\"}" "$BOB_KEY"
   S9_GOAL_ID=$GOAL_RUN_ID
   pass "s9-confirmed" "alice granted bob the ssh, http and docker gates the ops-runner Worker declares; bob proposed and confirmed goal $S9_GOAL_ID (a restarts the test container through the docker gate, b after a)"
 
@@ -868,7 +909,7 @@ goal_s10_budget() {
   key="s10-$n"
   write=$(goal_step_json a "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=$key")
   after=$(goal_step_json b "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=b" '"dependsOn":["a"]')
-  goal_propose_confirm s10 "{\"statement\":\"accept_s2 S10 $n: a goal allowed one token; its first step's Worker spends more than that.\",\"plan\":{\"steps\":[$write,$after],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":{\"maxTokens\":1,\"maxSteps\":6,\"maxRevisions\":1,\"maxWallClockSeconds\":1800},\"idempotencyKey\":\"accept-s2-goal-s10-$n\"}"
+  goal_propose_confirm s10 "{\"statement\":\"accept_s2 S10 $n: a goal allowed one token; its first step's Worker spends more than that.\",\"plan\":{\"steps\":[$write,$after],\"acceptance\":[$(goal_stock_check_json),$(goal_ledger_check_json "$key")]},\"budget\":{\"maxTokens\":1,\"maxSteps\":6,\"maxRevisions\":1,\"maxWallClockSeconds\":1800},\"idempotencyKey\":\"accept-s2-goal-s10-$n\"}"
   S10_GOAL_ID=$GOAL_RUN_ID
   pass "s10-confirmed" "alice proposed and confirmed goal $S10_GOAL_ID with maxTokens 1 (a writes to the test ledger under $key, b after a)"
 
@@ -1171,10 +1212,10 @@ goal_s12_lost_wake() {
   n=$(real_token)
   hold="s12-$n-a"
   lock="s12-$n"
-  a=$(goal_step_json a "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=a HOLD=$hold")
-  b=$(goal_step_json b "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=b" '"dependsOn":["a"]')
+  a=$(goal_report_step_json a "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=a HOLD=$hold")
+  b=$(goal_report_step_json b "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=b" '"dependsOn":["a"]')
   GOAL_HOLDS="$GOAL_HOLDS $hold"
-  goal_propose_confirm s12 "{\"statement\":\"accept_s2 S12 $n: two ops-runner steps report one after the other; the wake for the first one's end is lost on purpose.\",\"plan\":{\"steps\":[$a,$b],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s12-$n\"}"
+  goal_propose_confirm s12 "{\"statement\":\"accept_s2 S12 $n: two ops-runner steps report one after the other; the wake for the first one's end is lost on purpose.\",\"plan\":{\"steps\":[$a,$b],\"acceptance\":[$(goal_stock_check_json)]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s12-$n\"}"
   S12_GOAL_ID=$GOAL_RUN_ID
   pass "s12-confirmed" "alice proposed and confirmed goal $S12_GOAL_ID (a, held at fake-llm until released, then b after a)"
 
@@ -1269,7 +1310,7 @@ goal_s8_start() {
   a=$(goal_step_json a "ACCEPT_S2_SCENARIO=goal_three_writes LEDGER_KEY=$S8_KEY HOLD=$S8_HOLD")
   b=$(goal_step_json b "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$S8_NONCE STEP=b" '"dependsOn":["a"]')
   GOAL_HOLDS="$GOAL_HOLDS $S8_HOLD"
-  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S8 $S8_NONCE ($1): one ops-runner step asks for three test-ledger entries, another runs after it; the plan is revised while the first one runs.\",\"plan\":{\"steps\":[$a,$b],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$S8_NONCE\"}"
+  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S8 $S8_NONCE ($1): one ops-runner step asks for three test-ledger entries, another runs after it; the plan is revised while the first one runs.\",\"plan\":{\"steps\":[$a,$b],\"acceptance\":[$(goal_stock_check_json),$(goal_ledger_check_json "$S8_KEY-1")]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$S8_NONCE\"}"
   S8_GOAL_ID=$GOAL_RUN_ID
   pass "$1-confirmed" "alice proposed and confirmed goal $S8_GOAL_ID (a asks for $S8_KEY-1, -2, -3; b after a)"
 
@@ -1294,8 +1335,8 @@ goal_s8_start() {
 # and b dropped. Leaves revise_goal's answer — revision, how many StepRuns it superseded and
 # created, the requests it withdrew and released (sorted) — in S8_REVISED.
 goal_s8_revise() {
-  c=$(goal_step_json c "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$S8_NONCE STEP=c")
-  out=$(cap "$ALICE_KEY" revise_goal "{\"goalRunId\":\"$S8_GOAL_ID\",\"basedOnRevision\":1,\"plan\":{\"steps\":[$c],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"reason\":\"accept_s2 S8: a and b dropped while a runs\"${2:+,\"removals\":$2}}" \
+  c=$(goal_report_step_json c "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$S8_NONCE STEP=c")
+  out=$(cap "$ALICE_KEY" revise_goal "{\"goalRunId\":\"$S8_GOAL_ID\",\"basedOnRevision\":1,\"plan\":{\"steps\":[$c],\"acceptance\":[$(goal_stock_check_json)]},\"reason\":\"accept_s2 S8: a and b dropped while a runs\"${2:+,\"removals\":$2}}" \
     "[d.result.revision, d.result.supersededStepRunIds.length, d.result.createdStepRunIds.length, d.result.withdrawnActionRequestIds.slice().sort().join('+'), d.result.releasedActionRequestIds.slice().sort().join('+')].join(',')")
   [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || goal_fail "$1-revised" "$S8_GOAL_ID" "revise_goal HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
   S8_REVISED=$(parse_kv "$out" EXTRACTED)
@@ -1425,11 +1466,11 @@ goal_s2_restarts() {
   hold_a="s2-$n-a"
   hold_b="s2-$n-b"
   lock="s2-$n-b"
-  a=$(goal_step_json a "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=a HOLD=$hold_a")
-  b=$(goal_step_json b "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=b HOLD=$hold_b" '"dependsOn":["a"]')
-  c=$(goal_step_json c "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=c" '"dependsOn":["b"]')
+  a=$(goal_report_step_json a "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=a HOLD=$hold_a")
+  b=$(goal_report_step_json b "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=b HOLD=$hold_b" '"dependsOn":["a"]')
+  c=$(goal_report_step_json c "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=c" '"dependsOn":["b"]')
   GOAL_HOLDS="$GOAL_HOLDS $hold_a $hold_b"
-  goal_propose_confirm s2 "{\"statement\":\"accept_s2 S2 $n: three ops-runner steps report one after the other while the kernel is killed twice and worker-supervisor restarted.\",\"plan\":{\"steps\":[$a,$b,$c],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s2-$n\"}"
+  goal_propose_confirm s2 "{\"statement\":\"accept_s2 S2 $n: three ops-runner steps report one after the other while the kernel is killed twice and worker-supervisor restarted.\",\"plan\":{\"steps\":[$a,$b,$c],\"acceptance\":[$(goal_stock_check_json)]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s2-$n\"}"
   S2_GOAL_ID=$GOAL_RUN_ID
   pass "s2-confirmed" "alice proposed and confirmed goal $S2_GOAL_ID (a, b, c in turn; a and b held at fake-llm until released)"
 
@@ -1553,9 +1594,9 @@ goal_s14_handoff() {
   token="s14-$n"
   # The mark is named HANDOFF_MARK, not …_TOKEN: a plan input reading `X_TOKEN=<value>` is refused
   # as a suspected credential (credentials_in_text), as it should be.
-  a=$(goal_step_json a "ACCEPT_S2_SCENARIO=goal_handoff HANDOFF_ROLE=write HANDOFF_MARK=$token")
-  b=$(goal_step_json b "ACCEPT_S2_SCENARIO=goal_handoff HANDOFF_ROLE=read" '"dependsOn":["a"],"filesFrom":["a"]')
-  goal_propose_confirm s14 "{\"statement\":\"accept_s2 S14 $n: one ops-runner step leaves a file for the next, which reads it from the earlier step's handoff directory.\",\"plan\":{\"steps\":[$a,$b],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s14-$n\"}"
+  a=$(goal_report_step_json a "ACCEPT_S2_SCENARIO=goal_handoff HANDOFF_ROLE=write HANDOFF_MARK=$token")
+  b=$(goal_report_step_json b "ACCEPT_S2_SCENARIO=goal_handoff HANDOFF_ROLE=read" '"dependsOn":["a"],"filesFrom":["a"]')
+  goal_propose_confirm s14 "{\"statement\":\"accept_s2 S14 $n: one ops-runner step leaves a file for the next, which reads it from the earlier step's handoff directory.\",\"plan\":{\"steps\":[$a,$b],\"acceptance\":[$(goal_stock_check_json)]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s14-$n\"}"
   S14_GOAL_ID=$GOAL_RUN_ID
   goal_wait "$S14_GOAL_ID" 360 "$GOAL_END_EXPR" 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' \
     || goal_fail "s14-handoff" "$S14_GOAL_ID" "goal $S14_GOAL_ID did not settle within 360s (last '$GOAL_WAIT_VALUE')"
@@ -1637,8 +1678,8 @@ goal_s15_review_json() {
 goal_s15_propose() {
   n=$(real_token)
   schema='{"type":"object","properties":{"report":{"type":"string","minLength":1}},"required":["report"],"additionalProperties":false}'
-  step=$(goal_step_json report "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n GOAL_REPORT=$n" "\"outputSchema\":$schema")
-  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S15 $n ($1): one ops-runner step writes a report; the platform observes the stock API and an independent review scores the report.\",\"plan\":{\"steps\":[$step],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"'),$(goal_s15_review_json '["report"]' "$2" "$3")]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$n\"}" "" "${4:-}"
+  step=$(goal_report_step_json report "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n GOAL_REPORT=$n" "\"outputSchema\":$schema")
+  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S15 $n ($1): one ops-runner step writes a report; the platform observes the stock API and an independent review scores the report.\",\"plan\":{\"steps\":[$step],\"acceptance\":[$(goal_stock_check_json),$(goal_s15_review_json '["report"]' "$2" "$3")]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$n\"}" "" "${4:-}"
 }
 
 # goal_s15_reviewers <goal id>: the run's reviewer Tasks, oldest first, each as
@@ -1698,9 +1739,9 @@ S16_DELIVERABLE_EXPR="(() => { const at = d.result.planRevision.plan.deliverable
 # goal_s16_params <nonce> <field>: propose_goal's params, `<field>` of step `report` the deliverable.
 goal_s16_params() {
   schema='{"type":"object","properties":{"report":{"type":"string","minLength":1}},"required":["report"],"additionalProperties":false}'
-  gather=$(goal_step_json gather "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$1")
-  report=$(goal_step_json report "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$1 GOAL_REPORT=$1" "\"dependsOn\":[\"gather\"],\"outputSchema\":$schema")
-  printf '%s' "{\"statement\":\"accept_s2 S16 $1: two ops-runner steps, the second writes the report the goal hands its requester.\",\"plan\":{\"steps\":[$gather,$report],\"deliverable\":{\"step\":\"report\",\"field\":\"$2\"},\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s16-$1-$2\"}"
+  gather=$(goal_report_step_json gather "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$1")
+  report=$(goal_report_step_json report "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$1 GOAL_REPORT=$1" "\"dependsOn\":[\"gather\"],\"outputSchema\":$schema")
+  printf '%s' "{\"statement\":\"accept_s2 S16 $1: two ops-runner steps, the second writes the report the goal hands its requester.\",\"plan\":{\"steps\":[$gather,$report],\"deliverable\":{\"step\":\"report\",\"field\":\"$2\"},\"acceptance\":[$(goal_stock_check_json)]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s16-$1-$2\"}"
 }
 
 goal_s16_deliverable() {
@@ -1766,11 +1807,9 @@ goal_s17_reaches() {
   S17_APPROVAL_ID=$(goal_get "$2" "d.result.steps.find((x) => x.stepKey === 'ready').approval.id")
 }
 
-# goal_s17_decide <api key> <decision> [reason]: answers S17_APPROVAL_ID by the card as read; the
-# answer's blob is left in `out`.
+# goal_s17_decide <api key> <decision> [reason]: answers S17_APPROVAL_ID.
 goal_s17_decide() {
-  card=$(parse_kv "$(cap "$1" get_step_approval "{\"stepApprovalId\":\"$S17_APPROVAL_ID\"}" "d.result.cardDigest")" EXTRACTED)
-  out=$(cap "$1" decide_step_approval "{\"stepApprovalId\":\"$S17_APPROVAL_ID\",\"decision\":\"$2\",\"cardDigest\":\"$card\"${3:+,\"reason\":\"$3\"}}" "[d.result.changed, d.result.stepApproval.status].join(',')")
+  goal_checkpoint_decide "$1" "$S17_APPROVAL_ID" "$2" "${3:-}"
 }
 
 goal_s17_checkpoint() {
@@ -1841,6 +1880,104 @@ goal_s17_checkpoint() {
   pass "s17-waiting" "alice's goal $S17_WAITING_ID waited at a checkpoint of her own; cancelled, its request is withdrawn"
 }
 
+# --- S18: the platform looks at a goal's checks before its work (RS2) ----------------------------
+#
+# docs/pre-work-baseline-design-2026-12-23.md §9. Before a goal's first step the platform makes each
+# of the goal's own checks once; one that does not stand as its `intent` says pauses the goal there:
+#   - `s18-refused`: a step that can act with checks that all say `hold` is no goal at all — the
+#     refusal names the step and the way out, and the same plan with that step only reporting runs
+#     to achieved;
+#   - `s18-held`: a check that expects a change holds already. No step and no Task starts, the goal
+#     cannot be ended as achieved, and cancelled it is nobody's precedent;
+#   - `s18-restored`: a check that says `hold` does not hold. Somebody makes it hold and alice
+#     resumes: only that check is looked at again, the step's write runs once approved, and the goal
+#     is achieved on an Observation later than the one it was looked at with before the work.
+# With ACCEPT_LEAVE_CHECKPOINT=1 one more goal like `s18-held`'s is left paused for the rollback
+# drill to run over (goals_held / goals_kept_held, scripts/lib/rollback-goals.sh).
+S18_LOOKS_EXPR="d.result.acceptance.checkBaselines.map((b) => [b.checkKey, b.intent, b.status, b.verdict, b.afterStepsStarted, b.look].join(':')).sort().join(',')"
+S18_STAND_EXPR="[d.result.status, d.result.pauseReason || '', d.result.steps.map((s) => s.attempts.length).join('+'), $S18_LOOKS_EXPR].join('|')"
+
+# goal_s18_held_already <name> <nonce>: proposes and confirms a goal that only reports and whose one
+# check, the stock API's symbol, expects a change that is there already; it pauses before its step.
+goal_s18_held_already() {
+  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S18 $2: one ops-runner step reports; what the goal is to bring about is so already.\",\"plan\":{\"steps\":[$(goal_report_step_json report "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$2 STEP=report")],\"acceptance\":[$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$2\"}"
+  goal_wait "$GOAL_RUN_ID" 90 "$S18_STAND_EXPR" 'paused|*' 'completed|*' 'cancelled|*' 'failed|*' \
+    || goal_fail "$1" "$GOAL_RUN_ID" "goal $GOAL_RUN_ID did not pause within 90s of its confirmation (last '$GOAL_WAIT_VALUE')"
+  tasks=$(goal_tasks "$GOAL_RUN_ID")
+  [ "$GOAL_WAIT_VALUE|$tasks" = "paused|needs_decision|0|stock-visible:change:satisfied:not_as_expected:false:1|0" ] \
+    || goal_fail "$1" "$GOAL_RUN_ID" "goal $GOAL_RUN_ID reads '$GOAL_WAIT_VALUE' with $tasks Task(s), expected it paused needs_decision on a check that held already, no attempt and no Task"
+}
+
+goal_s18_baseline() {
+  n=$(real_token)
+  acts="{\"statement\":\"accept_s2 S18 $n: one ops-runner step; the test stock API shows NXT before and after.\",\"plan\":{\"steps\":[$(goal_step_json report "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=report")],\"acceptance\":[$(goal_stock_check_json)]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s18-refused-$n\"}"
+  out=$(cap "$ALICE_KEY" propose_goal "$acts" "")
+  body=$(parse_kv "$out" BODY)
+  case "$(parse_kv "$out" HTTP_STATUS) $body" in
+    "400 "*invalid_params*'step \"report\"'*spec.capabilities*) : ;;
+    *) fail "s18-refused" "a plan whose step can act and whose one check says hold answered HTTP $(parse_kv "$out" HTTP_STATUS), expected 400 invalid_params naming step \"report\" and spec.capabilities: $body" ;;
+  esac
+  goal_propose_confirm s18-refused "{\"statement\":\"accept_s2 S18 $n: one ops-runner step; the test stock API shows NXT before and after.\",\"plan\":{\"steps\":[$(goal_report_step_json report "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n STEP=report")],\"acceptance\":[$(goal_stock_check_json)]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s18-refused-$n\"}"
+  S18_GOAL_ID=$GOAL_RUN_ID
+  goal_wait "$S18_GOAL_ID" 240 "$GOAL_END_EXPR" 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "s18-refused" "$S18_GOAL_ID" "goal $S18_GOAL_ID did not settle within 240s (last '$GOAL_WAIT_VALUE')"
+  looks=$(goal_get "$S18_GOAL_ID" "$S18_LOOKS_EXPR")
+  [ "$GOAL_WAIT_VALUE|$looks" = "completed,achieved,verified_by_check,|stock-visible:hold:satisfied:as_expected:false:1" ] \
+    || goal_fail "s18-refused" "$S18_GOAL_ID" "goal $S18_GOAL_ID ended '$GOAL_WAIT_VALUE' with looks '$looks', expected achieved by its check, which held before the work as it said"
+  pass "s18-refused" "a step that can act with only a hold check is refused, naming the step and spec.capabilities; only reporting, the same plan became goal $S18_GOAL_ID and was achieved"
+
+  n=$(real_token)
+  goal_s18_held_already s18-held "$n"
+  S18_GOAL_ID=$GOAL_RUN_ID
+  out=$(cap "$ALICE_KEY" end_goal "{\"goalRunId\":\"$S18_GOAL_ID\",\"outcome\":\"achieved\",\"note\":\"accept_s2 S18: it was so already\"}" "")
+  body=$(parse_kv "$out" BODY)
+  case "$(parse_kv "$out" HTTP_STATUS) $body" in
+    "409 "*'none of its steps has started'*) : ;;
+    *) goal_fail "s18-held" "$S18_GOAL_ID" "ending a goal of which no step started as achieved answered HTTP $(parse_kv "$out" HTTP_STATUS), expected 409 because none of its steps has started: $body" ;;
+  esac
+  out=$(cap "$ALICE_KEY" cancel_goal "{\"goalRunId\":\"$S18_GOAL_ID\"}" "d.result.status")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || goal_fail "s18-held" "$S18_GOAL_ID" "cancel_goal HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_wait "$S18_GOAL_ID" 60 "$GOAL_END_EXPR" 'cancelled,,,*' \
+    || goal_fail "s18-held" "$S18_GOAL_ID" "goal $S18_GOAL_ID reads '$GOAL_WAIT_VALUE' 60s after cancel_goal, expected cancelled with no outcome"
+  out=$(cap "$ALICE_KEY" find_goal_precedents "{\"workerDefinitionIds\":[\"$OPS_RUNNER_ID\"]}" "[d.result.items.length > 0, d.result.items.some((p) => p.goalRunId === '$S18_GOAL_ID')].join(',')")
+  [ "$(parse_kv "$out" EXTRACTED)" = "true,false" ] || goal_fail "s18-held" "$S18_GOAL_ID" "alice's precedents by the ops-runner read '$(parse_kv "$out" EXTRACTED)' (any, this goal), expected true,false: $(parse_kv "$out" BODY)"
+  pass "s18-held" "goal $S18_GOAL_ID paused before its first step, no Task made, on a check that held already; it cannot be ended as achieved, none of its steps having started (409), and cancelled it has no outcome and is no precedent"
+
+  n=$(real_token)
+  key="s18-$n"
+  before=$(goal_observe_check_json ledger-before ledger.get "{\"key\":\"$key-before\"}" count 1 hold)
+  goal_propose_confirm s18-restored "{\"statement\":\"accept_s2 S18 $n: one ops-runner step adds an entry to the test ledger, where another one has to stay.\",\"plan\":{\"steps\":[$(goal_step_json write "ACCEPT_S2_SCENARIO=goal_ledger LEDGER_KEY=$key")],\"acceptance\":[$(goal_ledger_check_json "$key"),$before]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-s18-restored-$n\"}"
+  S18_GOAL_ID=$GOAL_RUN_ID
+  goal_wait "$S18_GOAL_ID" 90 "$S18_STAND_EXPR" 'paused|*' 'completed|*' 'cancelled|*' 'failed|*' \
+    || goal_fail "s18-restored" "$S18_GOAL_ID" "goal $S18_GOAL_ID did not pause within 90s of its confirmation (last '$GOAL_WAIT_VALUE')"
+  [ "$GOAL_WAIT_VALUE" = "paused|needs_decision|0|ledger-before:hold:unsatisfied:not_as_expected:false:1,ledger-entry:change:unsatisfied:as_expected:false:1" ] \
+    || goal_fail "s18-restored" "$S18_GOAL_ID" "goal $S18_GOAL_ID reads '$GOAL_WAIT_VALUE', expected it paused needs_decision, no attempt, on the entry that has to be there and is not"
+  by_hand=$(ledger_add_by_hand "$key-before")
+  [ "$by_hand" = "1" ] || goal_fail "s18-restored" "$S18_GOAL_ID" "adding the entry by hand answered '$by_hand', expected 1"
+  out=$(cap "$ALICE_KEY" resume_goal "{\"goalRunId\":\"$S18_GOAL_ID\"}" "d.result.status")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || goal_fail "s18-restored" "$S18_GOAL_ID" "resume_goal HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_wait "$S18_GOAL_ID" 240 "[d.result.status, d.result.steps[0].actions.map((a) => a.status).join('+')].join(',')" 'running,pending_approval' 'paused,*' 'completed,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "s18-restored" "$S18_GOAL_ID" "the write did not reach pending_approval within 240s of resume_goal (last '$GOAL_WAIT_VALUE')"
+  looks=$(goal_get "$S18_GOAL_ID" "$S18_LOOKS_EXPR")
+  [ "$GOAL_WAIT_VALUE|$looks" = "running,pending_approval|ledger-before:hold:satisfied:as_expected:false:2,ledger-entry:change:unsatisfied:as_expected:false:1" ] \
+    || goal_fail "s18-restored" "$S18_GOAL_ID" "resumed, goal $S18_GOAL_ID reads '$GOAL_WAIT_VALUE' with looks '$looks', expected its write waiting for approval, and only the entry that had to be there looked at again"
+  ar_id=$(goal_get "$S18_GOAL_ID" "d.result.steps[0].actions[0].actionRequestId")
+  out=$(cap "$ALICE_KEY" approve "{\"actionRequestId\":\"$ar_id\"}" "d.result.status")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || goal_fail "s18-restored" "$S18_GOAL_ID" "approve HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_wait "$S18_GOAL_ID" 300 "$GOAL_END_EXPR" 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "s18-restored" "$S18_GOAL_ID" "goal $S18_GOAL_ID did not settle within 300s of the approval (last '$GOAL_WAIT_VALUE')"
+  order=$(goal_get "$S18_GOAL_ID" "(() => { const a = d.result.acceptance; const at = (o) => o.checks.find((c) => c.checkKey === 'ledger-entry'); const seen = a.checkBaselines.find((b) => b.checkKey === 'ledger-entry'); const last = at(a.rounds[a.rounds.length - 1]); return [last.status, seen.observationId !== null && last.observationId !== null && seen.observationId !== last.observationId, Date.parse(seen.settledAt) < Date.parse(d.result.steps[0].attempts[0].createdAt)].join(','); })()")
+  [ "$GOAL_WAIT_VALUE|$order" = "completed,achieved,verified_by_check,|passed,true,true" ] \
+    || goal_fail "s18-restored" "$S18_GOAL_ID" "goal $S18_GOAL_ID ended '$GOAL_WAIT_VALUE', its check '$order' (status, on another Observation than the look before, that look before the step), expected achieved by its checks and passed,true,true"
+  pass "s18-restored" "goal $S18_GOAL_ID paused on an entry that had to be there; put there and resumed, only that check was looked at again, the approved write ran and the goal was achieved, its check having not held before the step"
+
+  [ "$ACCEPT_LEAVE_CHECKPOINT" = 1 ] || return 0
+  s18_started=$GOALS_STARTED
+  goal_s18_held_already s18-left "$(real_token)"
+  GOALS_STARTED=$s18_started
+  pass "s18-left" "alice's goal $GOAL_RUN_ID stands paused before its first step, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)"
+}
+
 # --- RS3: the requester says afterwards that an achieved goal was not ---------------------------
 #
 # docs/goal-refutation-design-2026-12-23.md §8. A Procedure of the scenario's own, so its counts are
@@ -1882,8 +2019,10 @@ goal_rs3_refutation() {
   n=$(real_token)
   RS3_NONCE=$n
   RS3_PROCEDURE_NAME="accept-s2-refuted-$n"
-  check=$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')
-  out=$(cap "$ALICE_KEY" propose_procedure "{\"procedure\":{\"name\":\"$RS3_PROCEDURE_NAME\",\"description\":\"accept_s2 RS3 $n: one ops-runner step reports; the platform reads the test stock API.\",\"steps\":[{\"kind\":\"worker\",\"definitionId\":\"$OPS_RUNNER_ID\",\"version\":$OPS_RUNNER_VERSION,\"key\":\"report\",\"input\":\"ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n\"},{\"kind\":\"verify\",\"description\":\"the test stock API shows NXT\",\"check\":$check}]}}" "[d.result.id, d.result.draftDigest].join(',')")
+  # A Procedure's worker step takes no spec, so its Worker is the one that cannot act.
+  goal_s13_report_runner
+  check=$(goal_stock_check_json)
+  out=$(cap "$ALICE_KEY" propose_procedure "{\"procedure\":{\"name\":\"$RS3_PROCEDURE_NAME\",\"description\":\"accept_s2 RS3 $n: one report-runner step reports; the platform reads the test stock API.\",\"steps\":[{\"kind\":\"worker\",\"definitionId\":\"$REPORT_RUNNER_ID\",\"version\":$REPORT_RUNNER_VERSION,\"key\":\"report\",\"input\":\"ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$n\"},{\"kind\":\"verify\",\"description\":\"the test stock API shows NXT\",\"check\":$check}]}}" "[d.result.id, d.result.draftDigest].join(',')")
   status=$(parse_kv "$out" HTTP_STATUS)
   [ "$status" = "200" ] || fail "rs3-achieved" "propose_procedure HTTP $status: $(parse_kv "$out" BODY)"
   proposed=$(parse_kv "$out" EXTRACTED)
@@ -1949,6 +2088,7 @@ goal_scenarios_step() {
   goal_s15_review
   goal_s16_deliverable
   goal_s17_checkpoint
+  goal_s18_baseline
   goal_s5_approval
   goal_s4_seen
   goal_s7_cancel_drain

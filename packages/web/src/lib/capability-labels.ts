@@ -2674,6 +2674,14 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       'Before the goal’s work, the platform looked with an absence check’s call, recording that the thing was there, was already not there, or could not be looked at.',
   },
+  'goal_run.check_baseline': {
+    zh: '先看验收检查成不成立',
+    en: 'Check baseline looked at',
+    zhHint:
+      '目标开始做之前，平台用验收检查同一条规则先看一次，记下它当时成立、不成立，或者没看成。',
+    enHint:
+      'Before the goal’s work, the platform looked at an acceptance check by its own rule, recording that it held, did not hold, or could not be looked at.',
+  },
   'step_run.create': {
     zh: '目标步骤已建立',
     en: 'Goal step created',
@@ -3097,6 +3105,15 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
       '用户自己改了登录密码：这个人的其他控制台会话、各工作区成员身份的 API key 与入口凭证随之吊销，正在运行的 Worker 不受影响。',
     enHint:
       "A user changed their own password: their other console sessions and every membership's API key and Handles were revoked; running Workers kept theirs.",
+  },
+  // Legacy 1248: `checkPassword` (`application/identity/users.ts`).
+  'user.login_locked': {
+    zh: '账户已锁定',
+    en: 'Account locked',
+    zhHint:
+      '连续输错密码，这个账户暂时不能登录，到负载里写的时间自动解除；平台管理员重置密码可以提前解除。平台不知道是谁输的，所以没有操作人。',
+    enHint:
+      'Wrong passwords in a row locked this account until the time in the payload; a platform administrator resetting the password ends it sooner. Nobody is named: the platform does not know who typed them.',
   },
   'principal.user_rebound': {
     zh: '成员身份已转移',

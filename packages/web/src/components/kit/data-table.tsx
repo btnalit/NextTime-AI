@@ -77,6 +77,9 @@ export interface DataTableProps<T> {
    * (`table-actions.guard.test.ts`).
    */
   readonly rowActions?: (row: T) => ReactNode;
+  /** More about a row, under it and as wide as the table (the card's end in card mode): what its
+   *  own 「展开」 opened, or a note too long for a cell. `null` for a row with nothing. */
+  readonly rowDetail?: (row: T) => ReactNode;
   /** `'card'` (default) — the table sits in a card of its own. `'none'` — it is already inside one
    *  (a `DashboardCard`), so it draws no second outline. */
   readonly frame?: 'card' | 'none';
@@ -157,6 +160,7 @@ export function DataTable<T>({
   ariaLabel,
   layout = 'card',
   rowActions,
+  rowDetail,
   frame = 'card',
   onRowClick,
   rowClassName,
@@ -210,6 +214,8 @@ export function DataTable<T>({
     return {
       tabIndex: 0,
       onClick: (event) => {
+        // React hands a click in the row's open menu (a portal on the body) to the row as well.
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (isInteractiveTarget(event.target)) return;
         onRowClick(row);
       },
@@ -304,6 +310,7 @@ export function DataTable<T>({
                   ))}
                 </dl>
               ) : null}
+              {rowDetail?.(row) ?? null}
             </li>
           );
         })}
@@ -363,10 +370,15 @@ export function DataTable<T>({
         {rows.map((row) => {
           const id = getRowId(row);
           const props = rowProps(row);
-          return (
+          const detail = rowDetail?.(row) ?? null;
+          const rowElement = (
             <TableRow
               key={id}
-              className={cn(onRowClick && 'cursor-pointer', rowClassName?.(row))}
+              className={cn(
+                onRowClick && 'cursor-pointer',
+                detail !== null && 'border-b-0',
+                rowClassName?.(row),
+              )}
               data-testid={rowTestId?.(row)}
               {...rowDataAttrs?.(row)}
               {...props}
@@ -404,6 +416,24 @@ export function DataTable<T>({
                 </TableCell>
               ) : null}
             </TableRow>
+          );
+          if (rowDetail === undefined) return rowElement;
+          // One shape with a detail and without: a row that opens is not made anew, so focus stays
+          // on the control in it that opened it.
+          return (
+            <Fragment key={id}>
+              {rowElement}
+              {detail !== null ? (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell
+                    colSpan={columns.length + (rowActions ? 1 : 0)}
+                    className="whitespace-normal pt-0"
+                  >
+                    {detail}
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </Fragment>
           );
         })}
       </TableBody>

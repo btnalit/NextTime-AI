@@ -13,6 +13,7 @@ import { citedPrecedentProblems } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
 import { type PlanSource, planFromProcedure, refuseProcedureParameters } from './from-procedure.js';
 import { moveGoalRun } from './moves.js';
+import { actingStepKeys } from './plan-acts.js';
 import {
   type GoalPlan,
   GoalPlanValidationError,
@@ -56,7 +57,9 @@ import type { GoalControlActor, GoalRunBudget, GoalRunRow } from './types.js';
  *     WorkerDefinition may have been deprecated since), revision 1 is accepted, then adopted
  *     (`current_revision`, I-G3 — accept first, the guard adopts accepted revisions only), the run
  *     moves to `running` and is due at once (`next_tick_at`), and every step of the plan gets its
- *     StepRun, `pending`, under that revision with no attempts (I-G1, I-G2). A confirmation sent
+ *     StepRun, `pending`, under that revision with no attempts (I-G1, I-G2). RS2 (I-BL5): the same
+ *     update has the platform look at the goal's own checks before its work
+ *     (`baselines_required`, `check-baselines.ts`). A confirmation sent
  *     again once that revision is accepted changes nothing (`changed: false`, scenario S3): the
  *     state is the idempotency key — revision 1 is decided once, by the requester.
  *   - {@link rejectGoalRun}: the requester, or a workspace owner (who may stop anything in the
@@ -284,6 +287,8 @@ async function replayProposal(
   if (!parsed.success) {
     throw new Error(`createGoalRun: goal run ${run.goalRunId}'s proposal no longer parses`);
   }
+  // Only `propose_goal` names a key, and only a scheduled task's run is read-only.
+  const acting = await actingStepKeys(client, workspaceId, parsed.data, { readOnly: false });
   const contract =
     run.status === 'proposed' ? await planContractHints(client, workspaceId, parsed.data) : [];
   const approvals =
@@ -308,7 +313,12 @@ async function replayProposal(
     goalRunId: run.goalRunId,
     planRevisionId: stored.id,
     plan: parsed.data,
-    hints: [...planHints(parsed.data), ...contract, ...approvals, ...(authority?.hints ?? [])],
+    hints: [
+      ...planHints(parsed.data, { acts: acting.length > 0 }),
+      ...contract,
+      ...approvals,
+      ...(authority?.hints ?? []),
+    ],
     accountHints: authority?.accountHints ?? null,
     status: run.status,
     changed: false,
@@ -381,10 +391,13 @@ export async function createGoalRun(
     written = made.plan;
     source = made.source;
   }
+  const readOnly = input.fromTrigger?.readOnly ?? false;
   const plan = await validatePlan(client, workspaceId, written, input.requesterId, {
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
+    readOnly,
   });
-  const hints = planHints(plan);
+  const acting = await actingStepKeys(client, workspaceId, plan, { readOnly });
+  const hints = planHints(plan, { acts: acting.length > 0 });
   if (input.idempotencyKey !== undefined) {
     await client.query('SAVEPOINT create_goal_run_insert');
     try {
@@ -583,6 +596,7 @@ export async function confirmGoalRun(
   }
   const plan = await validatePlan(client, workspaceId, stored.plan, goal.onBehalfOf, {
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
+    readOnly: goal.readOnly,
   });
 
   await client.query(
@@ -605,7 +619,7 @@ export async function confirmGoalRun(
   await client.query(
     `update goal_runs
         set status = 'running', current_revision = 1, confirmed_at = now(), updated_at = now(),
-            next_tick_at = now()
+            next_tick_at = now(), baselines_required = true
       where workspace_id = $1 and id = $2`,
     [workspaceId, goal.id],
   );
