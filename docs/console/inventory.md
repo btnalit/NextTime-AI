@@ -55,7 +55,7 @@
 
 | 导航名 | 地址 | 做什么 | 主要接口 |
 | --- | --- | --- | --- |
-| 概览 | `#/platform/overview` | 需要人处理的事项（含验收残留）、四个指标块、服务健康状态条与版本、最近平台改动、近 30 天费用、开始使用、图谱新鲜度、费用趋势、更新提醒；「刷新」 | `platform_overview`、`platform_status`、`platform_updates`、`platform_llm_usage_daily`、`list_workspaces`、`list_gate_instances` |
+| 概览 | `#/platform/overview` | 需要人处理的事项（含验收残留）、四个指标块、服务健康状态条与版本、最近平台改动、近 30 天费用、开始使用、图谱新鲜度、费用趋势、更新提醒；「刷新」 | `platform_overview`、`platform_status`、`platform_updates`、`platform_llm_usage_daily`、`list_workspaces`、`list_gate_instances`、`list_connectors` |
 | 工作区 | `#/platform/workspaces`（参数 `residue`、`create`） | 建工作区、改名、停用与启用、可用模型、委派所有者、近 30 天用量、清除 | `list_workspaces`、`platform_llm_usage_daily`、`create_workspace`、`update_workspace`、`set_workspace_status`、`set_allowed_models`、`add_membership`、`set_membership_role`、`purge_workspace`、`list_platform_models` |
 | 用户 | `#/platform/users` | 用户目录，可按状态和平台角色筛选：建用户、停用、重置密码、个人预算、管理成员资格、合并、清理待激活用户 | `list_users`、`platform_overview`（账户数）、`create_user`、`update_user`、`set_user_status`、`reset_user_password`、`set_user_budget`、`add_membership`、`set_membership_role`、`remove_membership`、`merge_user`、`purge_user` |
 | 集成 | `#/platform/integrations`、`#/platform/integrations/<门实例 id>`（参数 `tab`、`preset`） | 4 个标签：连接器目录、门实例、自己接入的门、外部运行时；「接入一个系统」向导 | `list_connectors`、`set_connector_mode`、`list_gate_instances`、`create_gate_instance`、`update_gate_instance`、`test_gate_instance`、`confirm_gate_manifest`、`issue_gate_host_token`、`suspend_self_connection`、`resume_self_connection`、`approve_gate_address_change`、`list_external_runtimes`、`revoke_external_runtime` |

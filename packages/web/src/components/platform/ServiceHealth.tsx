@@ -1,4 +1,4 @@
-import type { ServiceHealthWire } from '@nexttime/shared';
+import type { GateInstanceWire, ServiceHealthWire } from '@nexttime/shared';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { StatusStrip } from '../kit/data-panel.js';
@@ -8,10 +8,27 @@ const ORDER = ['ok', 'degraded', 'down', 'unknown'] as const;
 
 const GATE_PREFIX = 'gate:';
 
+export function isGateService(service: string): boolean {
+  return service.startsWith(GATE_PREFIX);
+}
+
+/** The gate a `gate:` row is about, by the name it shows. */
+export function gateNameOf(service: string): string {
+  return service.slice(GATE_PREFIX.length);
+}
+
+/** What `platform_status` calls this gate's row. */
+export function gateServiceName(gate: Pick<GateInstanceWire, 'gateId' | 'displayName'>): string {
+  return `${GATE_PREFIX}${gate.displayName || gate.gateId}`;
+}
+
+/** A cell names this many services; the rest are a number, and all are listed on 运行状态. */
+const NAMED = 3;
+
 /** `platform_status` lists a gate's process as `gate:<its name>`; the console says 「门 <name>」. */
 export function serviceName(service: string, t: Translate): string {
-  if (!service.startsWith(GATE_PREFIX)) return service;
-  const name = service.slice(GATE_PREFIX.length);
+  if (!isGateService(service)) return service;
+  const name = gateNameOf(service);
   return t(`门 ${name}`, `Gate ${name}`);
 }
 
@@ -33,6 +50,11 @@ export function ServiceHealthStrip({
     const services = health.filter((entry) => entry.status === status);
     if (status === 'unknown' && services.length === 0) return [];
     const style = statusChipStyle('serviceHealth', status);
+    const names = services
+      .slice(0, NAMED)
+      .map((entry) => serviceName(entry.service, t))
+      .join(t('、', ', '));
+    const more = services.length - NAMED;
     return [
       {
         key: status,
@@ -42,7 +64,10 @@ export function ServiceHealthStrip({
         ...(status === 'ok' || services.length === 0
           ? {}
           : {
-              sub: services.map((entry) => serviceName(entry.service, t)).join(t('、', ', ')),
+              sub:
+                more > 0
+                  ? t(`${names} 等 ${services.length} 个`, `${names} and ${more} more`)
+                  : names,
             }),
       },
     ];

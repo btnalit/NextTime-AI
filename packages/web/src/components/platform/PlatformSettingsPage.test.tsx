@@ -152,12 +152,30 @@ describe('PlatformSettingsPage', () => {
     fireEvent.click(within(form).getByRole('button', { name: '保存' }));
 
     const saved = await screen.findByTestId('platform-settings-saved');
-    expect(saved.textContent).toContain('版本 4');
+    // By 保存, where the reader is, and focused: the form was replaced by one of the saved row.
+    expect(saved.textContent).toBe('已保存，版本 4');
+    expect(saved.parentElement).toBe(screen.getByRole('button', { name: '保存' }).parentElement);
+    expect(document.activeElement).toBe(saved);
     expect(http.calls.filter((call) => call.name === 'update_platform_settings')).toHaveLength(1);
     // Re-seeded from the saved row, so a second save sends nothing at all.
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await screen.findByTestId('platform-settings-unchanged');
+    expect(screen.queryByTestId('platform-settings-saved')).toBeNull();
     expect(http.calls.filter((call) => call.name === 'update_platform_settings')).toHaveLength(1);
+  });
+
+  it('「已保存」 goes as soon as something is changed again', async () => {
+    const http = scriptedHttp({
+      get_platform_settings: () => settings(),
+      list_workspaces: () => ({ items: [] }),
+      update_platform_settings: () => settings({ siteName: 'Ops', version: 4 }),
+    });
+    renderPage(http);
+    fireEvent.change(await screen.findByLabelText(/站点名/), { target: { value: 'Ops' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await screen.findByTestId('platform-settings-saved');
+    fireEvent.click(screen.getByRole('checkbox', { name: '允许定时任务' }));
+    expect(screen.queryByTestId('platform-settings-saved')).toBeNull();
   });
 
   it('clears a nullable field by emptying its box', async () => {
@@ -217,6 +235,9 @@ describe('PlatformSettingsPage', () => {
 
     const error = await screen.findByTestId('platform-settings-save-error');
     expect(error.textContent).toContain('该工作区已停用');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: '保存' })),
+    );
     await waitFor(() => expect(screen.queryByTestId('platform-settings-saved')).toBeNull());
   });
 

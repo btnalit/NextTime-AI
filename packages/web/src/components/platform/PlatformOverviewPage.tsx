@@ -4,6 +4,7 @@ import type {
   PlatformStatusWire,
   PlatformWorkspaceWire,
 } from '@nexttime/shared';
+import { useRef, useState } from 'react';
 import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
 import type { Resource } from '../../hooks/useResource.js';
 import { attachmentProcessingText } from '../../lib/attachments.js';
@@ -29,12 +30,12 @@ import { UsageTrend } from '../usage/UsageTrend.js';
 import { awaitingWorkspaceCount, awaitingWorkspacesTitle } from './AwaitingWorkspaces.js';
 import { changesBlocked, changesBlockedTitle } from './GateChangeScope.js';
 import { PlatformChangeMeta, PlatformChangeTitle } from './PlatformChangeRow.js';
-import { ServiceHealthStrip } from './ServiceHealth.js';
+import { ServiceHealthStrip, gateNameOf, gateServiceName, isGateService } from './ServiceHealth.js';
 import { UpdateReminder } from './UpdateReminder.js';
 import {
   hiddenFromWorkspaces,
   hiddenInstanceTitle,
-  useConnectorsByName,
+  useConnectorsRead,
 } from './integrations/connector-visibility.js';
 
 export interface PlatformOverviewPageProps {
@@ -223,7 +224,7 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
   // Audit P0-4: gate instances discovered but never enabled are a decision only an administrator
   // can make, so they belong in 需要人处理 — and so does (UX acceptance of #538) an instance whose
   // new manifest waits to be adopted, since its gate may already refuse calls because of it. One
-  // unfiltered read for both; like `list_workspaces` above, a failure just leaves them out.
+  // unfiltered read for both; like `list_workspaces` above, a failure leaves them out, and 需要人处理 says what was not read.
   const gateInstances = useCapabilityList<GateInstanceWire>(
     http,
     'list_gate_instances',
@@ -237,7 +238,7 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
   const lostGates = allGates.filter((gate) => gate.status === 'lost');
   // UX acceptance of #538 (out of scope there): an enabled instance whose connector is not
   // platform preset is in no workspace's catalog — a decision only an administrator can make.
-  const connectors = useConnectorsByName(http);
+  const { read: connectorsRead, byName: connectors } = useConnectorsRead(http);
   const hiddenGates = allGates.filter((gate) => hiddenFromWorkspaces(gate, connectors) !== null);
   // Legacy 223: an adopted manifest some workspaces have not aligned with yet.
   const awaitingGates = allGates.filter((gate) => awaitingWorkspaceCount(gate) > 0);
@@ -276,6 +277,7 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
               void workspaces.reload();
               void status.reload();
               void gateInstances.reload();
+              void connectorsRead.reload();
             }}
             loading={overview.state.status === 'ready' && overview.state.refreshing}
             data-testid="platform-overview-refresh"
@@ -312,7 +314,15 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
           hiddenGates={hiddenGates}
           awaitingGates={awaitingGates}
           changesBlockedGates={changesBlockedGates}
+          allGates={allGates}
           nonResidueWorkspaceCount={nonResidueWorkspaceCount}
+          attentionReads={[
+            readOf(t('平台概览', 'the overview'), overview),
+            readOf(t('各项服务的状态', 'service status'), status),
+            readOf(t('门实例', 'gatekeepers'), gateInstances),
+            readOf(t('接入包', 'connectors'), connectorsRead),
+            readOf(t('工作区', 'workspaces'), workspaces),
+          ]}
           onKeyBound={(result) => {
             onKeyBound?.(result);
             void overview.reload();
@@ -324,6 +334,22 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
 }
 
 const RECENT_AUDIT_LIMIT = 5;
+
+/** One of the reads 需要人处理 is put together from. A refresh that failed counts as not read: the
+ *  rows on show are from before it. */
+interface AttentionRead {
+  readonly name: string;
+  readonly status: 'loading' | 'failed' | 'read';
+  readonly reload: () => Promise<void>;
+}
+
+function readOf<T>(name: string, { state, reload }: Pick<Resource<T>, 'state' | 'reload'>) {
+  const failed =
+    state.status === 'error' || (state.status === 'ready' && state.refreshError !== null);
+  const status = failed ? 'failed' : state.status === 'loading' ? 'loading' : 'read';
+  return { name, status, reload } satisfies AttentionRead;
+}
+
 const ALL_GATE_INSTANCES: Readonly<Record<string, unknown>> = {};
 
 function PlatformOverviewBody({
@@ -339,6 +365,8 @@ function PlatformOverviewBody({
   hiddenGates,
   awaitingGates,
   changesBlockedGates,
+  allGates,
+  attentionReads,
   nonResidueWorkspaceCount,
   onKeyBound,
 }: {
@@ -362,6 +390,9 @@ function PlatformOverviewBody({
   readonly awaitingGates: readonly GateInstanceWire[];
   /** Legacy 1153: gate instances refusing every change until their change scope is set. */
   readonly changesBlockedGates: readonly GateInstanceWire[];
+  readonly allGates: readonly GateInstanceWire[];
+  /** What 需要人处理 was read from: 「没有」 is said only once all of it has been. */
+  readonly attentionReads: readonly AttentionRead[];
   /** ui-audit O3 — `undefined` while `list_workspaces` is still loading; falls back to the
    *  kernel's raw `counts.workspaces` for that one frame (see this file's own module doc
    *  comment). */
@@ -389,12 +420,13 @@ function PlatformOverviewBody({
     hiddenGates,
     awaitingGates,
     changesBlockedGates,
+    allGates,
     t,
   );
   const recentAudit = data.recentAudit.slice(0, RECENT_AUDIT_LIMIT);
   return (
     <>
-      <AttentionPanel items={attentionItems} />
+      <AttentionPanel items={attentionItems} reads={attentionReads} />
 
       <div className="platform-tiles" data-testid="platform-counts">
         <CountTile
@@ -469,37 +501,101 @@ function PlatformOverviewBody({
 }
 
 /** 需要人处理, one tinted box at the top (design page 10 §04): each item a line with its own way
- *  there, because they go to different pages. One quiet line when there is nothing. */
-function AttentionPanel({ items }: { readonly items: readonly AttentionItem[] }) {
+ *  there, because they go to different pages. One quiet line when there is nothing — said only once
+ *  everything it is put together from has been read; until then, or when a part could not be read,
+ *  it says that instead. */
+function AttentionPanel({
+  items,
+  reads,
+}: {
+  readonly items: readonly AttentionItem[];
+  readonly reads: readonly AttentionRead[];
+}) {
   const t = useT();
-  if (items.length === 0) {
-    return (
-      <p className="attention-clear" data-testid="platform-attention-empty">
-        <Icon name="check" size="s" />
-        {t('没有需要人工处理的事项', 'Nothing needs attention right now')}
-      </p>
-    );
+  const region = useRef<HTMLElement>(null);
+  /** The names being read again after 重试: the line stays put, with a busy button, until all of
+   *  them have answered. */
+  const [retrying, setRetrying] = useState<readonly string[] | null>(null);
+  const failed = reads.filter((read) => read.status === 'failed');
+  const missing = retrying ?? failed.map((read) => read.name);
+  const loading = reads.some((read) => read.status === 'loading');
+
+  async function retry(): Promise<void> {
+    setRetrying(missing);
+    await Promise.all(failed.map((read) => read.reload()));
+    setRetrying(null);
+    // The button pressed is gone or was disabled meanwhile: what came of it takes the focus.
+    region.current?.focus();
   }
+
+  const names = missing.join(t('、', ', '));
+  const notRead =
+    missing.length > 0 ? (
+      <div className="attention-unread" data-testid="platform-attention-unread">
+        <p>
+          <Icon name="alert" size="s" />
+          <span>
+            {items.length === 0
+              ? t(
+                  `没读到：${names}。还不能说有没有要处理的事。`,
+                  `Could not read: ${names}. Whether anything needs attention is not known yet.`,
+                )
+              : t(
+                  `没读到：${names}。上面的清单可能不全。`,
+                  `Could not read: ${names}. The list above may be incomplete.`,
+                )}
+          </span>
+        </p>
+        <Button size="s" loading={retrying !== null} onClick={() => void retry()}>
+          {t('重试', 'Retry')}
+        </Button>
+      </div>
+    ) : loading ? (
+      <p className="attention-clear" data-testid="platform-attention-loading">
+        <Icon name="clock" size="s" />
+        {items.length === 0
+          ? t('正在读取有没有要处理的事…', 'Checking whether anything needs attention…')
+          : t('还在读取，清单可能不全…', 'Still reading; the list may be incomplete…')}
+      </p>
+    ) : null;
+
   return (
-    <section className="attention-panel" aria-labelledby="platform-attention-title">
-      <h2 id="platform-attention-title" className="attention-title">
-        <Icon name="alert" />
-        {t(`需要人处理 · ${items.length} 项`, `Needs attention · ${items.length}`)}
-      </h2>
-      <ul data-testid="platform-attention-items">
-        {items.map((item) => (
-          <li key={item.key} data-testid="platform-attention-item">
-            <span id={`attention-${item.key}`}>{item.title}</span>
-            <a
-              href={item.href}
-              id={`attention-go-${item.key}`}
-              aria-labelledby={`attention-go-${item.key} attention-${item.key}`}
-            >
-              {t('前往', 'Go')}
-            </a>
-          </li>
-        ))}
-      </ul>
+    <section
+      ref={region}
+      tabIndex={-1}
+      aria-label={t('需要人处理', 'Needs attention')}
+      className="attention"
+      data-testid="platform-attention"
+    >
+      {items.length > 0 ? (
+        <div className="attention-panel">
+          <h2 className="attention-title">
+            <Icon name="alert" />
+            {t(`需要人处理 · ${items.length} 项`, `Needs attention · ${items.length}`)}
+          </h2>
+          <ul data-testid="platform-attention-items">
+            {items.map((item) => (
+              <li key={item.key} data-testid="platform-attention-item">
+                <span id={`attention-${item.key}`}>{item.title}</span>
+                <a
+                  href={item.href}
+                  id={`attention-go-${item.key}`}
+                  aria-labelledby={`attention-go-${item.key} attention-${item.key}`}
+                >
+                  {t('前往', 'Go')}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {notRead ??
+        (items.length === 0 ? (
+          <p className="attention-clear" data-testid="platform-attention-empty">
+            <Icon name="check" size="s" />
+            {t('没有需要人工处理的事项', 'Nothing needs attention right now')}
+          </p>
+        ) : null)}
     </section>
   );
 }
@@ -813,6 +909,7 @@ function buildAttentionItems(
   hiddenGates: readonly GateInstanceWire[],
   awaitingGates: readonly GateInstanceWire[],
   changesBlockedGates: readonly GateInstanceWire[],
+  allGates: readonly GateInstanceWire[],
   t: Translate,
 ): readonly AttentionItem[] {
   const items: AttentionItem[] = [];
@@ -882,10 +979,29 @@ function buildAttentionItems(
   // degraded or down llm-proxy is listed whatever the files say.
   const healthUnreadable = data.providerHealthFile !== 'ok' && data.counts.modelsConfigured > 0;
   const catalogUnreadable = data.modelsCatalog === 'unreadable';
-  for (const entry of health) {
-    // A gate that went offline is listed as itself, above.
-    if (entry.service.startsWith('gate:')) continue;
+  for (const [index, entry] of health.entries()) {
     if (entry.status !== 'degraded' && entry.status !== 'down') continue;
+    if (isGateService(entry.service)) {
+      // The row carries the gate's name only, and two gates may share one.
+      const named = allGates.filter((gate) => gateServiceName(gate) === entry.service);
+      const others = named.filter((gate) => gate.status !== 'lost');
+      // A gate that went offline is listed as itself, above.
+      if (named.length > 0 && others.length === 0) continue;
+      const [only] = others;
+      const name = gateNameOf(entry.service);
+      items.push({
+        key: `health-${entry.service}-${index}`,
+        title:
+          entry.status === 'down'
+            ? t(`门实例「${name}」不可用`, `Gate instance "${name}" is down`)
+            : t(`门实例「${name}」降级`, `Gate instance "${name}" is degraded`),
+        href:
+          only !== undefined && others.length === 1
+            ? hrefs.platformGateInstance(only.gateId)
+            : hrefs.platformStatus(),
+      });
+      continue;
+    }
     items.push({
       key: `health-${entry.service}`,
       title:

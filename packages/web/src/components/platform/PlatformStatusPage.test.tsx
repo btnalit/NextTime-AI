@@ -244,6 +244,28 @@ describe('PlatformStatusPage', () => {
     expect(list.textContent).toContain('admin');
   });
 
+  it('最近平台改动 shows the newest ten; the rest are under 查看全部', async () => {
+    const recentAudit = Array.from({ length: 14 }, (_, index) => ({
+      id: `a-${index}`,
+      action: 'set_user_status',
+      actorUserId: 'u-1',
+      actorLogin: 'admin',
+      resourceType: 'user',
+      resourceId: null,
+      payload: { params: { status: 'disabled' } },
+      createdAt: '2026-09-22T00:00:00.000Z',
+      actingThrough: null,
+      actingSessionId: null,
+    }));
+    renderPage(scriptedHttp({ platform_status: () => status({ recentAudit }) }));
+    await screen.findByTestId('status-audit-list');
+    expect(screen.getAllByTestId('status-audit-row')).toHaveLength(10);
+    expect(screen.getAllByTestId('status-audit-row')[0]?.textContent).toContain('停用用户');
+    expect(screen.getByRole('link', { name: '查看全部' }).getAttribute('href')).toBe(
+      '#/platform/audit',
+    );
+  });
+
   it('legacy 628: a refused recent change says 被拦下 with its code; a successful one does not', async () => {
     const base = {
       id: 'a-1',

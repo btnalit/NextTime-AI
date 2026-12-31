@@ -7,7 +7,7 @@ import {
   TRIGGER_ACTIVE_LIMIT_CEILING,
   TRIGGER_MIN_INTERVAL_FLOOR_MINUTES,
 } from '@nexttime/shared';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   invalidateCapability,
   useCapability,
@@ -25,6 +25,7 @@ import { StillNeeded } from '../kit/still-needed.js';
 import { Button } from '../ui/Button.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
 import { Field, Input, Select, Textarea } from '../ui/Field.js';
+import { Icon } from '../ui/Icon.js';
 import { Notice } from '../ui/Notice.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 import { PlatformError } from './PlatformError.js';
@@ -71,12 +72,6 @@ export function PlatformSettingsPage({ http }: PlatformSettingsPageProps) {
         )}
       />
 
-      {savedVersion !== null ? (
-        <Notice testId="platform-settings-saved">
-          {t('已保存', 'Saved')} — {t('版本', 'version')} {savedVersion}。
-        </Notice>
-      ) : null}
-
       {settings.state.status === 'loading' ? (
         <SkeletonRows
           count={5}
@@ -95,6 +90,7 @@ export function PlatformSettingsPage({ http }: PlatformSettingsPageProps) {
           key={settings.state.data.version}
           http={http}
           initial={settings.state.data}
+          justSaved={savedVersion === settings.state.data.version}
           onSaved={(next) => {
             invalidateCapability(http, 'get_platform_settings');
             settings.mutate(() => next);
@@ -225,10 +221,13 @@ function boundedCount(raw: string, min: number, max: number): number | undefined
 function PlatformSettingsForm({
   http,
   initial,
+  justSaved,
   onSaved,
 }: {
   readonly http: CapabilityCaller;
   readonly initial: PlatformSettingsWire;
+  /** This form took the place of the one just saved: it says so by 保存, and takes the focus. */
+  readonly justSaved: boolean;
   readonly onSaved: (next: PlatformSettingsWire) => void;
 }) {
   const t = useT();
@@ -244,6 +243,19 @@ function PlatformSettingsForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [nothingToSave, setNothingToSave] = useState(false);
+  const [showSaved, setShowSaved] = useState(justSaved);
+  const savedNote = useRef<HTMLParagraphElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const focusSavedNote = useRef(justSaved);
+  useEffect(() => {
+    if (!focusSavedNote.current) return;
+    focusSavedNote.current = false;
+    savedNote.current?.focus();
+  }, []);
+  // 保存 is disabled while the save is on its way, which takes the focus off it.
+  useEffect(() => {
+    if (error !== null) saveButton.current?.focus();
+  }, [error]);
 
   // S8 W1-A6 (audit S10): the default-workspace picker's own data source — every workspace,
   // regardless of status, so a currently-set (possibly disabled) id is still shown by name.
@@ -380,6 +392,7 @@ function PlatformSettingsForm({
     event.preventDefault();
     if (!valid || submitting) return;
     const patch = buildPatch();
+    setShowSaved(false);
     if (Object.keys(patch).length === 0) {
       setNothingToSave(true);
       return;
@@ -399,6 +412,7 @@ function PlatformSettingsForm({
     <form
       className="stack"
       onSubmit={(event) => void handleSubmit(event)}
+      onChange={() => setShowSaved(false)}
       noValidate
       data-testid="platform-settings-form"
     >
@@ -620,7 +634,7 @@ function PlatformSettingsForm({
               <Field
                 id="ps-password-min-length"
                 label={t('密码最短长度', 'Password minimum length')}
-                hint="8–128。"
+                hint={t('8–128。', '8–128.')}
                 error={
                   passwordMinLengthValid
                     ? null
@@ -975,8 +989,25 @@ function PlatformSettingsForm({
           ) : null}
 
           <div className="row" style={{ justifyContent: 'flex-end' }}>
+            {showSaved ? (
+              <p
+                ref={savedNote}
+                tabIndex={-1}
+                className="settings-saved"
+                data-testid="platform-settings-saved"
+              >
+                <Icon name="check" size="s" />
+                {t(`已保存，版本 ${initial.version}`, `Saved, version ${initial.version}`)}
+              </p>
+            ) : null}
             <StillNeeded items={missing} hidden={submitting} testId="platform-settings-missing" />
-            <Button type="submit" variant="primary" loading={submitting} disabled={!valid}>
+            <Button
+              ref={saveButton}
+              type="submit"
+              variant="primary"
+              loading={submitting}
+              disabled={!valid}
+            >
               {t('保存', 'Save')}
             </Button>
           </div>

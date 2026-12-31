@@ -5,7 +5,7 @@ import type {
   PlatformStatusWire,
   PlatformWorkspaceWire,
 } from '@nexttime/shared';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -62,6 +62,8 @@ function scriptedHttp(
   const merged: Record<string, (params: unknown) => unknown | Promise<unknown>> = {
     platform_status: () => defaultStatus(),
     platform_llm_usage_daily: () => emptyPlatformUsage(),
+    list_gate_instances: () => ({ items: [] }),
+    list_connectors: () => ({ items: [] }),
     ...handlers,
   };
   return {
@@ -918,6 +920,162 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     expect(screen.queryByRole('heading', { name: /需要人处理/ })).toBeNull();
   });
 
+  const ATTENTION_READS = [
+    ['platform_status', '各项服务的状态'],
+    ['list_gate_instances', '门实例'],
+    ['list_connectors', '接入包'],
+    ['list_workspaces', '工作区'],
+  ] as const;
+  for (const [read, name] of ATTENTION_READS) {
+    it(`需要人处理: while ${read} is on its way or has failed, never 「没有」; 重试 reads it again and takes the focus`, async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      let fail: (error: unknown) => void = () => undefined;
+      const good = { platform_status: defaultStatus(), list_workspaces: { items: [] } } as Record<
+        string,
+        unknown
+      >;
+      const http = scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => ({ items: [] }),
+        [read]: () =>
+          new Promise((resolve, reject) => {
+            answer = resolve;
+            fail = reject;
+          }),
+      });
+      renderPage(http);
+      await screen.findByTestId('platform-attention-loading');
+      expect(screen.queryByTestId('platform-attention-empty')).toBeNull();
+
+      await act(async () => fail(new HttpError('network', 'boom')));
+      const unread = await screen.findByTestId('platform-attention-unread');
+      expect(unread.textContent).toContain(`没读到：${name}。还不能说有没有要处理的事。`);
+      expect(screen.queryByTestId('platform-attention-empty')).toBeNull();
+
+      const reads = http.calls.filter((call) => call.name === read).length;
+      fireEvent.click(within(unread).getByRole('button', { name: '重试' }));
+      await waitFor(() =>
+        expect(http.calls.filter((call) => call.name === read)).toHaveLength(reads + 1),
+      );
+      // Still there, busy, until the answer is in.
+      expect(screen.getByTestId('platform-attention-unread').textContent).toContain(name);
+      await act(async () => answer(good[read] ?? { items: [] }));
+      await screen.findByTestId('platform-attention-empty');
+      expect(screen.queryByTestId('platform-attention-unread')).toBeNull();
+      expect(document.activeElement).toBe(screen.getByTestId('platform-attention'));
+    });
+  }
+
+  it('需要人处理: with items listed and a part not read, says the list may be incomplete', async () => {
+    renderPage(
+      scriptedHttp({
+        platform_overview: () =>
+          overview({ counts: { ...overview().counts, pendingActivationUsers: 2 } }),
+        list_workspaces: () => Promise.reject(new HttpError('network', 'boom')),
+        list_gate_instances: () => Promise.reject(new HttpError('network', 'boom')),
+      }),
+    );
+    await screen.findByTestId('platform-attention-items');
+    expect((await screen.findByTestId('platform-attention-unread')).textContent).toContain(
+      '没读到：门实例、工作区。上面的清单可能不全。',
+    );
+  });
+
+  it('需要人处理: a refresh that fails takes 「没有」 back', async () => {
+    let broken = false;
+    renderPage(
+      scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => ({ items: [] }),
+        list_gate_instances: () =>
+          broken ? Promise.reject(new HttpError('network', 'boom')) : { items: [] },
+      }),
+    );
+    await screen.findByTestId('platform-attention-empty');
+    broken = true;
+    fireEvent.click(screen.getByTestId('platform-overview-refresh'));
+    await screen.findByTestId('platform-attention-unread');
+    expect(screen.queryByTestId('platform-attention-empty')).toBeNull();
+  });
+
+  it('需要人处理: a gate that is unavailable or degraded is listed, one already listed as offline is not listed twice', async () => {
+    const gate = (gateId: string, displayName: string, status = 'enabled') => ({
+      gateId,
+      displayName,
+      status,
+      pendingManifest: null,
+    });
+    renderPage(
+      scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => ({ items: [] }),
+        platform_status: () => ({
+          ...defaultStatus(),
+          health: [
+            { service: 'gate:Monitor', status: 'down' },
+            { service: 'gate:Tickets', status: 'degraded' },
+            { service: 'gate:Docker prod', status: 'down' },
+            { service: 'gate:Twin', status: 'down' },
+            { service: 'gate:Twin', status: 'down' },
+            { service: 'gate:Fine', status: 'ok' },
+          ],
+        }),
+        list_gate_instances: () => ({
+          items: [
+            gate('g-1', 'Monitor'),
+            gate('g-2', 'Tickets'),
+            gate('g-3', 'Docker prod', 'lost'),
+            gate('g-4', 'Twin'),
+            gate('g-5', 'Twin'),
+            gate('g-6', 'Fine'),
+          ],
+        }),
+      }),
+    );
+    await screen.findByText('门实例「Monitor」不可用');
+    const rows = screen
+      .getAllByTestId('platform-attention-item')
+      .map((row) => [row.querySelector('span')?.textContent, row.querySelector('a')?.hash]);
+    expect(rows).toEqual([
+      ['门实例「Docker prod」离线，先恢复它的门进程', '#/platform/integrations/g-3'],
+      ['门实例「Monitor」不可用', '#/platform/integrations/g-1'],
+      ['门实例「Tickets」降级', '#/platform/integrations/g-2'],
+      ['门实例「Twin」不可用', '#/platform/status'],
+      ['门实例「Twin」不可用', '#/platform/status'],
+    ]);
+    // The strip names three and counts the rest.
+    expect(healthCell('down')).toBe('4不可用门 Monitor、门 Docker prod、门 Twin 等 4 个');
+  });
+
+  it('最近平台改动 says whether an account or a workspace was turned off or on', async () => {
+    const [base] = overview().recentAudit;
+    const row = (id: string, action: string, status: string) => ({
+      ...base,
+      id,
+      action,
+      payload: { params: { status } },
+    });
+    renderPage(
+      scriptedHttp({
+        platform_overview: () =>
+          overview({
+            recentAudit: [
+              row('1', 'set_user_status', 'disabled'),
+              row('2', 'set_user_status', 'active'),
+              row('3', 'set_workspace_status', 'disabled'),
+              row('4', 'set_workspace_status', 'active'),
+              { ...row('5', 'set_user_status', ''), payload: {} },
+            ] as PlatformOverviewWire['recentAudit'],
+          }),
+        list_workspaces: () => ({ items: [] }),
+      }),
+    );
+    const list = await screen.findByTestId('platform-overview-audit');
+    expect(
+      Array.from(list.querySelectorAll('li')).map((li) => li.textContent?.split('admin')[0]),
+    ).toEqual(['停用用户', '启用用户', '停用工作区', '启用工作区', '停用或启用用户']);
+  });
+
   it('batch 10b: four tiles in the design’s order, the lists behind users and workspaces one click away; models and gates sit with the version', async () => {
     renderPage(
       scriptedHttp({
@@ -976,6 +1134,7 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
       'platform_status',
       'list_workspaces',
       'list_gate_instances',
+      'list_connectors',
     ];
     const before = names.map(reads);
     fireEvent.click(screen.getByTestId('platform-overview-refresh'));

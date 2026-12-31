@@ -35,13 +35,16 @@ export interface PlatformStatusPageProps {
  *  a service health flip). */
 const AUTO_REFRESH_MS = 30_000;
 
+/** The newest changes; the rest are under 「查看全部」. */
+const RECENT_CHANGES = 10;
+
 /**
  * components/platform/PlatformStatusPage: 运行状态 Status (`#/platform/status`, admin, read-only
  * — design doc §6.7) — `platform_status`: service health (kernel/postgres probed in-process;
  * llm-proxy/worker-supervisor via a 2s healthz probe; egress-proxy always `unknown`, loopback-only
  * by design; each `list_gate_instances` gate's last-checked health, not re-probed here), the
  * backup's freshness (D-28: the backup service's `last-success` marker — `BackupCard`), a 30-day
- * cross-workspace llm_usage rollup, and the last 50 platform audit rows (the rows
+ * cross-workspace llm_usage rollup, and the newest platform changes (the rows
  * 概览 draws, `PlatformChangeRow.tsx`).
  *
  * Auto-refreshes every 30s while the tab is visible (design §9 P-C's own acceptance line) — paused
@@ -220,7 +223,7 @@ function StatusBody({
               ariaLabel={t('最近平台改动', 'Recent platform changes')}
               testId="status-audit-list"
             >
-              {data.recentAudit.map((row) => (
+              {data.recentAudit.slice(0, RECENT_CHANGES).map((row) => (
                 <DataRow
                   key={row.id}
                   testId="status-audit-row"
