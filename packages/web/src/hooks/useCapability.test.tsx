@@ -493,4 +493,72 @@ describe('useCapabilityList', () => {
     expect(result.current.state.status === 'ready' && result.current.state.data.items).toEqual([1]);
     expect(caller.calls).toHaveLength(1);
   });
+
+  it('a filter changed while a page is on its way: that page never joins the new list', async () => {
+    let answerOldPage: (page: unknown) => void = () => {};
+    const calls: unknown[] = [];
+    const caller = {
+      call: (_name: string, params?: unknown): Promise<unknown> => {
+        calls.push(params);
+        const { filter, cursor } = params as { filter: string; cursor?: string };
+        if (cursor === undefined) {
+          return Promise.resolve({ items: [`${filter}-1`], nextCursor: `${filter}-c` });
+        }
+        return filter === 'a'
+          ? new Promise<unknown>((resolve) => {
+              answerOldPage = resolve;
+            })
+          : Promise.resolve({ items: [`${filter}-2`] });
+      },
+    } as CapabilityCaller;
+    const { result, rerender } = renderHook(
+      ({ filter }: { filter: string }) =>
+        useCapabilityList<string>(caller, 'list_users', { filter }, { autoLoadAll: true }),
+      { wrapper: PermissionsProvider, initialProps: { filter: 'a' } },
+    );
+    await waitFor(() => expect(calls).toHaveLength(2));
+    rerender({ filter: 'b' });
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    answerOldPage({ items: ['a-2'] });
+    await waitFor(() =>
+      expect(result.current.state.status === 'ready' && result.current.state.data).toEqual({
+        items: ['b-1', 'b-2'],
+      }),
+    );
+    // Nor is the new list asked for with the old one's cursor.
+    expect(calls.slice(2)).toEqual([{ filter: 'b' }, { filter: 'b', cursor: 'b-c' }]);
+  });
+
+  it('turning autoLoadAll on with new params asks for the new list only, and drops the old error', async () => {
+    const calls: unknown[] = [];
+    const caller = {
+      call: (_name: string, params?: unknown): Promise<unknown> => {
+        calls.push(params);
+        const { limit, cursor } = params as { limit: number; cursor?: string };
+        if (cursor === undefined)
+          return Promise.resolve({ items: [limit], nextCursor: `c${limit}` });
+        return limit === 1
+          ? Promise.reject(new Error('kernel unavailable'))
+          : Promise.resolve({ items: [limit + 1] });
+      },
+    } as CapabilityCaller;
+    const { result, rerender } = renderHook(
+      ({ limit }: { limit: number }) =>
+        useCapabilityList<number>(caller, 'list_users', { limit }, { autoLoadAll: limit > 1 }),
+      { wrapper: PermissionsProvider, initialProps: { limit: 1 } },
+    );
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    expect(result.current.loadMoreError).not.toBeNull();
+    rerender({ limit: 5 });
+    await waitFor(() =>
+      expect(result.current.state.status === 'ready' && result.current.state.data.items).toEqual([
+        5, 6,
+      ]),
+    );
+    expect(result.current.loadMoreError).toBeNull();
+    expect(calls.slice(2)).toEqual([{ limit: 5 }, { limit: 5, cursor: 'c5' }]);
+  });
 });

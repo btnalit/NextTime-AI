@@ -92,13 +92,38 @@ describe('UserDetailPanel', () => {
     const { onOpenMemberships } = renderPanel(http, user());
     const detail = screen.getByTestId('user-detail');
     expect(within(detail).getByText('alice')).toBeTruthy();
-    expect(within(detail).getByTestId('user-detail-status').textContent).toBe('活跃');
+    expect(within(detail).getByTestId('user-detail-status').textContent).toBe('正常');
     expect((screen.getByLabelText(/每日调用上限/) as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText(/每月 token 预算/) as HTMLInputElement).value).toBe('5000');
     fireEvent.click(screen.getByRole('button', { name: /管理成员资格 \(1\)/ }));
     expect(onOpenMemberships).toHaveBeenCalledTimes(1);
     // A user with a password has no merge section.
     expect(screen.queryByLabelText(/合并到/)).toBeNull();
+  });
+
+  it.each([
+    ['budget', '每日调用上限'],
+    ['password', '重置密码'],
+    ['merge', '合并到'],
+  ] as const)('opened from the menu at %s, that part has focus', async (start, label) => {
+    renderPanel(scriptedHttp({ list_users: () => ({ items: [] }) }), user({ hasPassword: false }), {
+      start,
+    });
+    const field = screen.getByLabelText(new RegExp(label));
+    await waitFor(() => expect(document.activeElement).toBe(field));
+  });
+
+  it('opened at 停用 for a workspace’s only owner: the reason has focus, nothing is asked', async () => {
+    const owner = { userId: 'u-1', login: 'alice', displayName: 'Alice', principalId: 'p-1' };
+    const http = scriptedHttp({
+      list_workspaces: () => ({ items: [{ id: 'ws-1', name: 'Acme', owners: [owner] }] }),
+    });
+    renderPanel(http, user(), { start: 'disable' });
+    await screen.findByTestId('user-sole-owner-no-disable');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('user-status-section')),
+    );
+    expect(screen.queryByTestId('user-disable-confirm')).toBeNull();
   });
 
   it('profile: only the changed fields go to update_user', async () => {
@@ -214,6 +239,43 @@ describe('UserDetailPanel', () => {
     expect((screen.getByLabelText(/重置密码/) as HTMLInputElement).value).toBe('');
   });
 
+  it('reset password on your own account: only with a password you typed, since it signs you out', async () => {
+    const http = scriptedHttp({
+      reset_user_password: () => ({ userId: 'u-1', temporaryPassword: 'chosen-by-me-1' }),
+    });
+    renderPanel(http, user(), { isSelf: true, envAdmins: ['alice'] });
+    const reset = screen.getByRole('button', { name: '重置密码' }) as HTMLButtonElement;
+    expect(reset.disabled).toBe(true);
+    expect(screen.getByTestId('user-reset-missing').textContent).toContain('填写新密码');
+    expect(screen.getByText(/重置后你会立即退出登录/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/重置密码/), { target: { value: 'chosen-by-me-1' } });
+    fireEvent.click(reset);
+    await waitFor(() =>
+      expect(http.calls.filter((call) => call.name === 'reset_user_password')).toEqual([
+        { name: 'reset_user_password', params: { userId: 'u-1', password: 'chosen-by-me-1' } },
+      ]),
+    );
+  });
+
+  it('reset password: an environment administrator’s is theirs alone (the kernel’s protected_admin)', () => {
+    renderPanel(scriptedHttp({}), user(), { envAdmins: ['alice'] });
+    const reset = screen.getByRole('button', { name: '重置密码' }) as HTMLButtonElement;
+    expect(reset.disabled).toBe(true);
+    expect(screen.getByTestId('user-reset-missing').textContent).toBe(ENV_ADMIN_TITLE);
+  });
+
+  it.each([
+    ['your own account', { isSelf: true }],
+    ['an environment administrator', { envAdmins: ['alice'] }],
+  ])('opened at the disable part on %s: nothing is asked', async (_who, overrides) => {
+    const http = scriptedHttp({ list_workspaces: () => ({ items: [] }) });
+    renderPanel(http, user(), { start: 'disable', ...overrides });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('user-status-section')),
+    );
+    expect(screen.queryByTestId('user-disable-confirm')).toBeNull();
+  });
+
   it('console sweep: your own account offers no 「停用」 (the kernel refuses self_disable) and says why', () => {
     const http = scriptedHttp({});
     renderPanel(http, user(), { isSelf: true });
@@ -254,11 +316,18 @@ describe('UserDetailPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '停用' }));
     expect(screen.getByTestId('user-disable-confirm')).toBeTruthy();
     expect(http.calls.filter((c) => c.name === 'set_user_status')).toHaveLength(0);
+    // Each button goes away with what it does: focus stays in the section.
+    expect(document.activeElement).toBe(screen.getByTestId('user-disable-cancel'));
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(screen.queryByTestId('user-disable-confirm')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('user-status-section'));
     fireEvent.click(screen.getByRole('button', { name: '停用' }));
+    screen.getByRole('button', { name: '确认停用' }).focus();
     fireEvent.click(screen.getByRole('button', { name: '确认停用' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledWith({ ...row, status: 'disabled' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('user-status-section')),
+    );
     unmount();
 
     const enabled = renderPanel(http, { ...row, status: 'disabled' });
