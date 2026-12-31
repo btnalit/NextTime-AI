@@ -28,7 +28,7 @@
 - 协调线程如果想给带容差的 `within` 留口子（D2），要在这一片定稿前说，放进宽 schema；合入后再加又是一次底线。开 PR 前问一句。
 - `paramsMappers` 现在只认 `observe_predicate` 和 `observe_absent`：不改的话 `observe.params` 会原样出现在 `get_goal` 里。凭据席位要一条测试。
 - `docs/contracts/capabilities.json` 会变，`pnpm contract:check` 要过；`packages/web/e2e` 的替身跟着补。
-- 内核席位的试验代码在项目共享文件夹 `dev-loop/kernel-seat/oc-design/`（`oc0-rollback.body.ts` 四个场景，有说明），可以直接改成这一片的测试。
+- 内核席位的试验代码在项目共享文件夹 `dev-loop/kernel-seat/oc-design/`（`oc0-rollback.body.ts` 四个场景，有说明），可以直接改成这一片的测试；文件不在了就以第 7 节那张表为准。
 - 标题里写 `(OC-0)`，不要带 `OC-1`，否则巡检以为后一片也有人做了。
 
 ## 5. 怎么验收
