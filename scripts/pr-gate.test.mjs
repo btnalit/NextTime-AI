@@ -261,6 +261,9 @@ test('changedBy: what a plain commit changed, with the name a file was renamed f
   // The file moved out of the kernel: the old name is still the kernel seat's.
   const moved = outsideSeat({ seat: 'kernel', map: MAP, changedBy: (c) => changedBy(compare, c) });
   assert.equal(moved({ sha: 'c1', parents: ['p0'] }), false);
+  // An answer of the compare API without its list is not a commit that changed nothing: the seat is asked.
+  assert.equal(changedBy(() => ({}), { sha: 'c1', parents: ['p0'] }), undefined);
+  assert.equal(outsideSeat({ seat: 'kernel', map: MAP, changedBy: (c) => changedBy(() => ({}), c) })({ sha: 'c1', parents: ['p0'] }), false);
   // A list at the compare API's cap that git cannot complete is not known (filesOf).
   const many = () => ({ merge_base_commit: { sha: 'p0' }, files: Array.from({ length: 300 }, (_, i) => ({ filename: `docs/${i}.md` })) });
   assert.equal(changedBy(many, { sha: 'c1', parents: ['p0'] }, () => undefined), undefined);
@@ -803,7 +806,10 @@ test('filesOf: a list at the compare API\'s cap is read from git, or is not know
   const never = () => assert.fail('GitHub had the whole list');
   assert.deepEqual(filesOf(listed(2), 'b', never), ['f0.ts', 'f1.ts']);
   assert.equal(filesOf(listed(299), 'b', never).length, 299);
-  assert.deepEqual(filesOf({}, 'b', never), []);
+  assert.deepEqual(filesOf({ files: [] }, 'b', never), []);
+  // An answer without a list is not known, which is not the same as nothing changed.
+  assert.equal(filesOf({}, 'b', never), undefined);
+  assert.equal(filesOf({ files: null }, 'b', never), undefined);
 
   // `answers` by command: what each call of it gives, in turn.
   const asked = [];

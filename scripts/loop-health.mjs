@@ -170,6 +170,8 @@ export function repeatedTopics(topics, registered) {
  * `again` is how many of those were not a seat's first, so the seat was asked once more after a
  * push; `most` is the most heads one seat judged. Every one of them is a seat read into the pull
  * request anew (dev-loop §3). A head is told apart by its first 7 characters, the fewest a line may give.
+ * A verdict written in the body of a review is not among `comments`, though the gate reads it: the
+ * seats write theirs in comments, and one that did not would be counted short here.
  */
 export function reviewRounds(comments) {
   const seats = new Map(); // pull -> seat -> heads

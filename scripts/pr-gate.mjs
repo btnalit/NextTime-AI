@@ -331,15 +331,17 @@ export function gateSourceCheck(drift, baseRef) {
 const COMPARE_FILES = 300;
 
 /**
- * The files of `r`, GitHub's compare of something with `b`, or `undefined` when the list may be cut
- * and git cannot complete it. Main merged into a branch that waited half a day brought 348 files:
+ * The files of `r`, GitHub's compare of something with `b`, or `undefined` when the answer has no
+ * list, or the list may be cut and git cannot complete it. Main merged into a branch that waited half a day brought 348 files:
  * the gate could not tell, and both seats wrote their verdict again on a merge that held nothing of
  * the author's (#1912, legacy 1203). `runGit(args)` is loop-ledger's `git`, undefined when a command fails.
  * The span starts at GitHub's own merge base, so a shallow checkout cannot pick another; without
  * rename detection a renamed file is listed under both names.
  */
 export function filesOf(r, b, runGit) {
-  const listed = (r.files ?? []).map((f) => f.filename);
+  // An answer without the list is not one that lists nothing: outsideSeat would let a pass stand over it.
+  if (!Array.isArray(r.files)) return undefined;
+  const listed = r.files.map((f) => f.filename);
   if (listed.length < COMPARE_FILES) return listed;
   const from = r.merge_base_commit.sha;
   const diff = () => runGit(['diff', '--name-only', '--no-renames', '-z', from, b]);
