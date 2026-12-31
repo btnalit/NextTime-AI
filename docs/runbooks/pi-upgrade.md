@@ -479,7 +479,7 @@ Skill 没有教过旧写法；带上下文行的 `grep` 改由 ripgrep 给出上
 | `semver` | 7.8.5 | 7.8.6（GHSA-rfgr-cjwv-66j6，版本范围解析的 ReDoS，moderate） | **两处都有** | `grep -l 'SEMVER_SPEC_VERSION'`；仍是 7.8.5，要能控制传给它的范围字符串才能触发，最坏是单个 Worker 容器内的 CPU |
 | `ws` | 传递依赖，镜像的锁文件解析到 8.23.4 | 8.23.4（四条 DoS，high，GHSA-8862-65x6-997w 等） | 只在根目录，管内核与 agent-host | `grep -l '_headIndex'` 找不到，内联的早于 8.23.4；pi 只拿它往外连，最坏是单个 Worker 容器内的 CPU 与内存 |
 | `undici` | 8.12.4 | 8.12.2（4 条 high） | 1.11.0 起不需要 | `grep -l 'node_modules/undici/'` |
-| `minimatch`（连同 `@isaacs/nonrecursive-glob-match`） | 11.0.13（1.1.x） | 11.0.25（1.1.11；GHSA-p9q2-3w37-w9wr、69rp-mmxg-f33g、x3pc-7mcg-p4r2，DoS，moderate） | **两处都有** | `grep -l 'GLOBSTAR'`；内联的仍是 11.0.13，最坏是单个 Worker 容器内的 CPU 与内存 |
+| `minimatch`（连同 `@isaacs/nonrecursive-glob-match`） | 11.0.13（1.1.x） | 11.0.25（1.1.11；GHSA-p9q2-3w37-w9wr、69rp-mmxg-f33g、x3pc-7mcg-p4r2，DoS，moderate） | **两处都有**；11.0.31 起自带打包的 brace-expansion 和 glob-match，这两个包以后出公告，要抬 minimatch 本身 | `grep -l 'GLOBSTAR'`；内联的仍是 11.0.13，最坏是单个 Worker 容器内的 CPU 与内存 |
 | `cross-spawn` | 7.1.2 | 7.1.0（Windows 上起批处理文件的命令注入） | 1.11.0 起不需要 | 镜像（Linux）上不出现 |
 
 每次升级 pi：对照新版 `package.json` 的精确版本与这张表的下限，已经不低于下限的删掉对应的 override，再按最后一列看 bundle。

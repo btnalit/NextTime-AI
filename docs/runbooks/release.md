@@ -354,6 +354,33 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   3. 核对：`gatekeeper-docker` 的详情里不再列出没对齐的工作区；让智能体读任意一个容器最近 1 小时的日志，每行以时间开头。
 - **回滚**：只退代码。旧版本的门起来后同样只有 `container.logs_tail` 被拒绝，把上面几步反过来再做一遍。
 
+### 3.276 目标先看一次自己的检查再动手，已启用的定时任务升级前要先看一遍（RS2，迁移 goal 0029，0.79.0 之后的下一版）
+
+> 主机步骤：窗口前；维护者本人：是
+
+- **变了什么**：目标自己的平台检查，在第一步之前先看一次。检查没写意图就按「期望变化」算，开工前已经成立，目标就停下等请求人。
+- **升级前**（只读）：升级前发布的流程都没写意图。用这样的流程跑的定时任务，如果检查的是「服务正常」这类本来就成立的状态，升级后第一次到点就会停在第一步之前，那个目标没人处理，之后每次到点都会因重叠跳过。先列出来：
+
+  ```bash
+  docker compose exec -T postgres psql -U nexttime -d nexttime -v ON_ERROR_STOP=1 <<'SQL'
+  begin transaction read only;
+  select t.workspace_id, t.id as trigger_id, t.status, t.next_run_at, r.procedure_id, r.procedure_version, r.read_only,
+         count(*) as checks_expecting_a_change
+  from triggers t
+  join trigger_revisions r on r.workspace_id = t.workspace_id and r.trigger_id = t.id and r.revision = t.revision
+  join procedures p on p.workspace_id = r.workspace_id and p.id = r.procedure_id and p.version = r.procedure_version
+  cross join lateral jsonb_path_query(p.steps, '$[*] ? (@.kind == "verify").check ? (@.kind == "observe_predicate" || @.kind == "fact_predicate")') c
+  where t.status in ('active', 'paused') and coalesce(c ->> 'intent', 'change') <> 'hold'
+  group by 1, 2, 3, 4, 5, 6, 7 order by t.next_run_at nulls last;
+  rollback;
+  SQL
+  ```
+
+  每一行看它检查的是不是本来就成立的状态：是的话，升级后由流程的作者把那条检查改成「要求保持」、发布新版本，再让定时任务改用新版本；改好之前可以先暂停这个定时任务。检查的是做完才会变的状态，不用动。结果里有工作区、定时任务和流程的 id，只记进 `docs/private/`，公开报告只写条数。还在等人确认的定时任务不在结果里：激活前看一眼它用的流程，检查的是不是本来就成立的状态。
+- **升级影响**：已有工作区的入口智能体要由所有者按新模板生成草稿、看过差异、发布后，才会恰当地写意图，步骤和 §3.271 一样。不发布也能用，只是它提的只读目标更容易停在第一步之前。升级前已确认的目标照老规矩走完。
+- **应用后**（只读）：验收里 `PASS s18-refused`、`PASS s18-held`、`PASS s18-restored` 三行都在。
+- **回滚**：见 §6 goal 0029 一行，最早退到 v0.76.0。带「要求保持」的暂停目标等升回来再修订，或者取消。因为检查停在第一步之前的目标，回退期间别按「继续」：旧版本不看检查就直接开始步骤。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
