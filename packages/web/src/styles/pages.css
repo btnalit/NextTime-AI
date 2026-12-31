@@ -3456,6 +3456,13 @@ html:has(.md-layout--wide .approval-footer) {
   padding: 0;
 }
 
+/* RS2: what can be done about a pause, a choice each — prose, so bulleted. */
+.goal-page .goal-ways {
+  list-style: disc;
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+}
+
 /* S11 GO5d-2 (UX acceptance of #722): a Procedure's steps on its catalog page are numbered cards
    (each carries its number) and their lines sentences — no list indent in a narrow drawer. */
 .procedure-template ul,

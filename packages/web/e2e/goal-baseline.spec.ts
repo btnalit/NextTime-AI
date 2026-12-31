@@ -111,7 +111,6 @@ test.describe('RS2: a goal whose check holds before the work', () => {
     const confirm = page.getByRole('dialog', { name: '确认这个目标' });
     await expect(confirm).toContainText('site-running');
     await expect(confirm).toContainText('开工前应当还不成立，做完才成立');
-    await confirm.getByRole('radio', { name: /不用目标规划器/ }).check();
     await confirm.getByRole('button', { name: '确认并开始', exact: true }).click();
     await reaches('paused');
     const paused = await readGoal();
@@ -120,9 +119,31 @@ test.describe('RS2: a goal whose check holds before the work', () => {
 
     const look = page.getByTestId('goal-check-baseline');
     await expect(look).toContainText('开工前平台看过：已经成立。', { timeout: 15_000 });
-    await expect(page.getByText('需要人决定：平台在开工前先看了验收检查')).toContainText(
-      '在「修订计划…」里把「site-running」改成「要求保持」',
+    const note = page.getByTestId('goal-state-note');
+    await expect(note).toContainText('需要人决定：平台在开工前先看了验收检查');
+    await expect(note.getByRole('listitem').first()).toHaveText(
+      '只是要确认现状的话，在「修订计划…」里把「site-running」改成「要求保持」',
     );
+    // The planner the confirm card offers by default opens no round for this pause, and the page
+    // no longer says that the goal is starting.
+    await expect(note).toContainText('目标规划器不处理这种暂停，要你来决定。');
+    const said = page.getByRole('status').filter({ hasText: /^目标/ });
+    await expect(said).toHaveText(/^目标停下了：平台先看了验收检查，和计划说的对不上/);
+
+    // Resumed as it is, the platform looks once more and the goal stops again.
+    const resume = async () => {
+      await page.getByRole('button', { name: '继续', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: '继续这个目标' })
+        .getByRole('button', { name: '继续', exact: true })
+        .click();
+    };
+    await resume();
+    await expect(look).toContainText('开工前平台看过（第 2 次看）：已经成立。', {
+      timeout: 30_000,
+    });
+    await reaches('paused');
+    await expect(said).toHaveText(/^目标停下了：/);
 
     // 2. The requester says the check has to stay so; the revision names that change.
     await page.getByRole('button', { name: '修订计划…', exact: true }).click();
@@ -138,11 +159,7 @@ test.describe('RS2: a goal whose check holds before the work', () => {
     });
 
     // 3. Resumed, the platform looks again; the step runs and the goal is achieved.
-    await page.getByRole('button', { name: '继续', exact: true }).click();
-    await page
-      .getByRole('dialog', { name: '继续这个目标' })
-      .getByRole('button', { name: '继续', exact: true })
-      .click();
+    await resume();
     await reaches('completed');
     const done = await readGoal();
     expect(done).toMatchObject({ outcome: 'achieved', outcomeBasis: 'verified_by_check' });

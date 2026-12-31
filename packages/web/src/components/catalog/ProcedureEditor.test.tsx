@@ -612,8 +612,13 @@ describe('ProcedureEditor (S6-A A2)', () => {
         'procedure-step-check-intent',
       ) as HTMLSelectElement;
     expect([1, 2, 3].map((index) => intentOf(index).value)).toEqual(['hold', 'change', 'hold']);
-    fireEvent.change(intentOf(1), { target: { value: 'change' } });
+    expect(screen.queryByTestId('procedure-holds-only')).toBeNull();
     fireEvent.change(intentOf(2), { target: { value: 'hold' } });
+    expect(screen.getByTestId('procedure-holds-only').textContent).toContain(
+      '用这个流程提目标会被拒绝',
+    );
+    fireEvent.change(intentOf(1), { target: { value: 'change' } });
+    expect(screen.queryByTestId('procedure-holds-only')).toBeNull();
     expect((rows[2] as HTMLElement).textContent).toContain('开工前就应当成立，做完仍然成立');
     fireEvent.click(screen.getByTestId('procedure-submit'));
     await screen.findByTestId('draft-proposed');

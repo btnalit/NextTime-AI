@@ -163,7 +163,7 @@ describe('ProcedureTemplateView (S11 GO5d-2)', () => {
         ...(intent ? { intent } : {}),
       },
     });
-    render(
+    const { rerender } = render(
       <ProcedureTemplateView
         http={http()}
         status="published"
@@ -179,6 +179,19 @@ describe('ProcedureTemplateView (S11 GO5d-2)', () => {
     expect(
       screen.getAllByTestId('procedure-template-check-intent').map((line) => line.textContent),
     ).toEqual(['期望变化开工前应当还不成立，做完才成立', '要求保持开工前就应当成立，做完仍然成立']);
+    expect(screen.queryByTestId('procedure-holds-only')).toBeNull();
+    // With nothing but 要求保持 a goal of it is refused once a step can act, which publishing lets by.
+    rerender(
+      <ProcedureTemplateView
+        http={http()}
+        status="published"
+        steps={[worker, observe('up', 'hold'), { kind: 'verify', description: 'ok' }]}
+        parameters={null}
+      />,
+    );
+    expect(screen.getByTestId('procedure-holds-only').textContent).toMatch(
+      /有步骤会动手的话，用这个流程提目标会被拒绝，只能给勾选了「每次运行只能观察」的定时任务用/,
+    );
   });
 
   it('a draft is a template once published, and a binding the page can tell is wrong is marked where it is read', () => {

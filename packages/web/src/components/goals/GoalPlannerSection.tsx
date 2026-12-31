@@ -580,6 +580,7 @@ function PlannerProposal({
         result.hints
           .filter((hint) => isStepAuthorityHint(hint) || isStepContractHint(hint))
           .map((hint) => planHintText(hint, t, gateNames, 'revision')),
+      { goesOn: (result) => result.decision !== 'reject' && result.resumed },
     );
   const openProps = (decision: Decision) => ({
     open: open === decision,

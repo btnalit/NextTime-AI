@@ -53,7 +53,7 @@ import {
   visibleText,
 } from '@nexttime/shared';
 import { actionLabel } from './capability-labels.js';
-import { baselinePauseText } from './check-baselines.js';
+import { baselinePause } from './check-baselines.js';
 import { clipMiddle, redactSensitive, shortId } from './format.js';
 import {
   currentPlanningConclusion,
@@ -2268,6 +2268,8 @@ export interface GoalStateNote {
    *  reported run's results are (`chatId`, `null` if it has none). The page makes it a link for
    *  whoever may open that conversation: the requester, who made the task (UX on #1721). */
   readonly chat?: { readonly chatId: string | null; readonly text: string };
+  /** What can be done about it, a line each under the text. */
+  readonly ways?: readonly string[];
 }
 
 /** S11 GO10b: the goal's verification round a planning round was for, when it was for one (the
@@ -2300,6 +2302,7 @@ export function goalStateNote(
         | 'revisions'
         | 'planningRounds'
         | 'requesterAgentsPaused'
+        | 'planner'
       >
     >,
   unresolved: readonly UnresolvedGoalActionWire[] | undefined,
@@ -2399,6 +2402,7 @@ function pausedNote(
         | 'revisions'
         | 'planningRounds'
         | 'requesterAgentsPaused'
+        | 'planner'
       >
     >,
   unresolved: readonly UnresolvedGoalActionWire[] | undefined,
@@ -2659,17 +2663,19 @@ function pausedNote(
         (baseline) => baseline.status === 'never_seen_present' || baseline.status === 'unavailable',
       );
       // RS2: what the platform saw of the goal's own checks is not what the plan says of them.
-      const baselines = baselinePauseText(goal, t, toRequester);
+      const baselines = baselinePause(goal, t, toRequester);
       if (baselines !== null) {
-        return {
-          tone: 'warn',
-          text: absenceUnseen
-            ? `${baselines}${t(
-                '另外，某条“不存在”检查要删的东西也没看到它在（或者没能看），见下面标出的检查。',
-                ' Besides, what an absence check removes was not seen there (or could not be looked for); see the checks marked below.',
-              )}`
-            : baselines,
-        };
+        const besides = absenceUnseen
+          ? t(
+              '另外，某条“不存在”检查要删的东西也没看到它在（或者没能看），见下面标出的检查。',
+              ' Besides, what an absence check removes was not seen there (or could not be looked for); see the checks marked below.',
+            )
+          : '';
+        const can = t(
+          `${toRequester ? '你' : '请求人'}可以：`,
+          ` ${toRequester ? 'You' : 'The requester'} can:`,
+        );
+        return { tone: 'warn', text: `${baselines.why}${besides}${can}`, ways: baselines.ways };
       }
       if (absenceUnseen) {
         return {

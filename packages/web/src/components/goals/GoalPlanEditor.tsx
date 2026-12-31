@@ -2,7 +2,6 @@ import {
   ACCEPTANCE_CHECK_INTENT_VALUES,
   type AcceptanceCheck,
   type AcceptanceCheckIntent,
-  type GoalCheckBaselineWire,
   type GoalDetailWire,
   MAX_REVISION_REASON_CHARS,
   MAX_STEP_ATTEMPTS,
@@ -18,7 +17,6 @@ import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { workerContractOf } from '../../lib/catalog.js';
 import {
-  checkBaselineOf,
   checkIntentLabel,
   checkIntentMeaning,
   holdOnlyProblemText,
@@ -43,6 +41,7 @@ import {
   fieldOfProblem,
   fieldOfRefusal,
   hasRequesterConfirm,
+  holdRefusedAt,
   intentDraftOf,
   isConfirmDraft,
   liveRuns,
@@ -230,6 +229,10 @@ export function GoalPlanEditor({
       skillDirectory.state.status === 'ready' && skillDirectory.state.data.nextCursor === undefined,
     loading: specOpened && skillDirectory.state.status === 'loading',
   };
+  // RS2: saying 「要求保持」 of every check gets nowhere — the kernel says so only of a plan that acts.
+  const planActs = goal.acceptance.checkBaselines.some(
+    (baseline) => baseline.holdMayBeDeclared === false,
+  );
   // Sent, or refused because the goal moved on: either way the editor closes, and so does its draft.
   const run = useOperationDone((outcome) => {
     formDraft.forget();
@@ -541,7 +544,7 @@ export function GoalPlanEditor({
                   : confirmCheckOrigin(goalPlanSource(goal.revisions), check.key, t)
               }
               looked={goal.acceptance.baselinesRequired}
-              baseline={checkBaselineOf(goal, check.key)}
+              holdRefused={planActs ? holdRefusedAt(draft.acceptance, check.uid) : null}
               errorOf={errorOf}
               onChange={(patch) => changeCheck(check.uid, patch)}
               onRemove={() => {
@@ -1522,7 +1525,7 @@ function CheckEditor({
   objectNames,
   origin,
   looked,
-  baseline,
+  holdRefused,
   errorOf,
   onChange,
   onRemove,
@@ -1539,7 +1542,8 @@ function CheckEditor({
   /** RS2: whether the platform looks at the goal's checks before the work — not on a goal an earlier
    *  release confirmed, where what a check says of that time changes nothing. */
   readonly looked: boolean;
-  readonly baseline: GoalCheckBaselineWire | undefined;
+  /** What saying 「要求保持」 comes to, where the kernel says the plan acts (`holdRefusedAt`). */
+  readonly holdRefused: ReturnType<typeof holdRefusedAt>;
   readonly errorOf: (key: FieldKey) => string | null;
   readonly onChange: (patch: Partial<CheckDraft>) => void;
   readonly onRemove: () => void;
@@ -1606,11 +1610,16 @@ function CheckEditor({
               `${checkIntentMeaning(check.intent, t)}。`,
               `It ${checkIntentMeaning(check.intent, t)}.`,
             ),
-            // The kernel worked out that saying 「要求保持」 gets nowhere (`holdMayBeDeclared`).
-            baseline?.holdMayBeDeclared === false
+            holdRefused === 'if_set'
               ? t(
                   '这个计划会动手，没有别的检查期望变化，所以改成「要求保持」会被拒绝。',
                   ' This plan can act and no other check expects a change, so “Must stay so” would be refused.',
+                )
+              : '',
+            holdRefused === 'now'
+              ? t(
+                  '这个计划会动手，现在没有一条检查期望变化，这样提交会被拒绝。',
+                  ' This plan can act and no check expects a change now, so submitting it like this is refused.',
                 )
               : '',
           ].join('')}

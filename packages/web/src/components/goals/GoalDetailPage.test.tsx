@@ -2191,7 +2191,12 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       expect(runs).toContain('还不成立（图谱里没有这条事实），和计划说的一样');
       expect(blind).toContain('开工前平台看过：没看成，门认为参数不对。所以目标一步都没有开始。');
       // The way out is said once, in the page's note, not under each check.
-      const note = screen.getByTestId('goal-state-note').textContent;
+      const noted = screen.getByTestId('goal-state-note');
+      expect(noted.textContent).toContain('请求人可以：');
+      expect(within(noted).getAllByRole('listitem').at(0)?.textContent).toBe(
+        '先让「stays」恢复成立，再按「继续」重新看一次',
+      );
+      const note = noted.textContent;
       expect(note).toContain('「done」已经成立');
       expect(note).toContain('「stays」不成立');
       expect(note).toContain('「blind」没看成');

@@ -7,7 +7,13 @@ import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js'
 import { HttpError } from '../../lib/http-client.js';
 import { hrefs } from '../../lib/router.js';
 import { GoalDetailPage } from './GoalDetailPage.js';
-import { GATE_ID, checkBaseline, goalDetail, stepRun } from './goal-fixtures.test-helpers.js';
+import {
+  GATE_ID,
+  checkBaseline,
+  goalDetail,
+  idleStep,
+  stepRun,
+} from './goal-fixtures.test-helpers.js';
 
 afterEach(cleanup);
 
@@ -169,6 +175,44 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     expect((await screen.findByTestId('goal-op-done')).textContent).toBe(
       '目标已确认，开始执行。步骤失败、需要你决定，或验收没通过时，目标规划器会先提一个修订给你看。',
     );
+  });
+
+  it('RS2: a goal that went on and is read paused again no longer says it goes on: it stopped on what the platform saw of its checks', async () => {
+    const paused = (updatedAt: string) =>
+      goalDetail({
+        status: 'paused',
+        pauseReason: 'needs_decision',
+        updatedAt,
+        steps: [idleStep()],
+        acceptance: { ...goalDetail().acceptance, checkBaselines: [checkBaseline()] },
+      });
+    let detail = paused('2026-10-20T00:01:00.000Z');
+    const http = scriptedHttp({
+      ...handlers(detail, workspace('p-alice', 'member'), {
+        resume_goal: () => {
+          detail = goalDetail({ status: 'running', updatedAt: '2026-10-20T00:02:00.000Z' });
+          return {
+            goalRunId: 'goal-1',
+            status: 'running',
+            changed: true,
+            retriedStepRunIds: [],
+          };
+        },
+      }),
+      get_goal: () => detail,
+    });
+    renderPage(http);
+    fireEvent.click(await screen.findByTestId('goal-op-resume'));
+    fireEvent.click(
+      within(await screen.findByTestId('goal-op-resume-confirm')).getByTestId('confirm-button'),
+    );
+    await waitFor(() => expect(screen.getByTestId('goal-op-done').textContent).toBe('目标已继续'));
+    // The platform looked again, and the page reads the goal again moments later.
+    detail = paused('2026-10-20T00:03:00.000Z');
+    expect(
+      (await screen.findByTestId('goal-op-stopped', {}, { timeout: 5_000 })).textContent,
+    ).toMatch(/^目标停下了：平台先看了验收检查，和计划说的对不上/);
+    expect(screen.queryByTestId('goal-op-done')).toBeNull();
   });
 
   it('RS2: the confirmation card lists each check the platform looks at first, with what it asks of that time', async () => {

@@ -113,6 +113,9 @@ export type GoalOperationOutcome =
       /** The control that was pressed goes away with what it did (a mark made or taken back), so
        *  once the goal is read again the page moves focus to the message. */
       readonly takesFocus?: boolean;
+      /** It set the goal going, from the goal as given: once the goal is read paused again, the
+       *  message no longer says where it stands. */
+      readonly wentOnFrom?: GoalMark;
     }
   | {
       readonly kind: 'stale';
@@ -343,6 +346,8 @@ export function GoalOperationsBar({
                         'Goal confirmed: it is starting. When a step fails, the goal planner looks for another way first; minor revisions are adopted by the platform on your leave, any other waits for your decision.',
                       )
                     : t('目标已确认，开始执行', 'Goal confirmed: it is starting'),
+              undefined,
+              { goesOn: () => true },
             )
           }
         >
@@ -473,6 +478,8 @@ export function GoalOperationsBar({
                       `Goal resumed, retrying ${result.retriedStepRunIds.length} steps`,
                     )
                   : t('目标已继续', 'Goal resumed'),
+              undefined,
+              { goesOn: () => true },
             )
           }
         />
@@ -732,9 +739,12 @@ export function useOperationDone(onDone: (outcome: GoalOperationOutcome) => void
       notes?: (result: R) => readonly string[],
       {
         takesFocus = false,
+        goesOn,
         staleMessage,
       }: {
         readonly takesFocus?: boolean;
+        /** Whether what it did set the goal going (`wentOnFrom`). */
+        readonly goesOn?: (result: R) => boolean;
         readonly staleMessage?: string;
       } = {},
     ): Promise<void> => {
@@ -749,7 +759,13 @@ export function useOperationDone(onDone: (outcome: GoalOperationOutcome) => void
       }
       onDone(
         result.changed
-          ? { kind: 'done', message: done(result), notes: notes?.(result) ?? [], takesFocus }
+          ? {
+              kind: 'done',
+              message: done(result),
+              notes: notes?.(result) ?? [],
+              takesFocus,
+              ...(goesOn?.(result) ? { wentOnFrom: { status, updatedAt } } : {}),
+            }
           : {
               kind: 'done',
               message: t('它已经是这样了，没有变化', 'Already so: nothing changed'),

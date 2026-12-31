@@ -32,7 +32,12 @@ import {
   validateOutput,
 } from '@nexttime/shared';
 import { workerContractOf } from './catalog.js';
-import { type IntentCheck, holdOnlyProblemText, isIntentCheck } from './check-baselines.js';
+import {
+  type IntentCheck,
+  checkIntent,
+  holdOnlyProblemText,
+  isIntentCheck,
+} from './check-baselines.js';
 import { createUidCounter } from './client-uids.js';
 import {
   type CheckpointDraft,
@@ -289,6 +294,25 @@ export const DEFAULT_REVIEW_PASS_AT = 75;
 /** RS2: what a check of the plan in force says of the time before the work, as the editor holds it. */
 export function intentDraftOf(check: AcceptanceCheck): AcceptanceCheckIntent | null {
   return isIntentCheck(check) ? (check.intent ?? 'change') : null;
+}
+
+/** RS2 (I-BL3): what 「要求保持」 of the check `uid` comes to where the plan acts, as the draft stands
+ *  now: nothing while another check kept in it expects a change; otherwise the revision is refused —
+ *  already, or once this one says so too. `null` for a check that says no intent. */
+export function holdRefusedAt(
+  acceptance: readonly CheckDraft[],
+  uid: string,
+): 'now' | 'if_set' | null {
+  const own = acceptance.find((check) => check.uid === uid);
+  if (own === undefined || own.removed || own.intent === null) return null;
+  const others = acceptance.some(
+    (check) =>
+      check.uid !== uid &&
+      !check.removed &&
+      (check.intent ?? (check.original && checkIntent(check.original))) === 'change',
+  );
+  if (others) return null;
+  return own.intent === 'hold' ? 'now' : 'if_set';
 }
 
 /** RS2: a check of the plan with the intent the draft says — the plan's own object when that is what

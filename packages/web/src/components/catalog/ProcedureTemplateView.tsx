@@ -16,6 +16,7 @@ import {
   procedureBindingIssue,
   procedureBindingSentence,
   procedureDependencySentence,
+  procedureHoldsOnlyText,
   procedureNoPlanReason,
   procedurePlanPlaces,
   procedureWorkersByKey,
@@ -77,6 +78,7 @@ export function ProcedureTemplateView({
     return step?.kind === 'worker' && (step.bindings ?? []).some((b) => issueOf(b, place) !== null);
   });
   const draft = status === 'draft';
+  const holdsOnly = procedureHoldsOnlyText(steps, t);
   return (
     <div className="stack-s procedure-template" data-testid="procedure-template">
       <span className="section-title">{t('步骤', 'Steps')}</span>
@@ -107,6 +109,11 @@ export function ProcedureTemplateView({
               )}
         </span>
       )}
+      {holdsOnly !== null ? (
+        <Notice tone="warn" testId="procedure-holds-only">
+          {holdsOnly}
+        </Notice>
+      ) : null}
       {hasIssue ? (
         <Notice tone="warn" testId="procedure-template-issues">
           {draft && inUseVersion !== undefined

@@ -172,13 +172,14 @@ function named(baselines: readonly GoalCheckBaselineWire[]): readonly [string, s
   ];
 }
 
-/** Why a goal paused on what the platform saw of its checks, and what its requester can do now —
+/** Why a goal paused on what the platform saw of its checks — the planner opens no round for that,
+ *  so a goal whose requester let it propose says so — and each thing its requester can do now.
  *  `null` when every look is as its check expects. */
-export function baselinePauseText(
-  goal: Partial<Pick<GoalDetailWire, 'acceptance' | 'steps'>>,
+export function baselinePause(
+  goal: Partial<Pick<GoalDetailWire, 'acceptance' | 'steps' | 'planner'>>,
   t: Translate,
   toRequester: boolean,
-): string | null {
+): { readonly why: string; readonly ways: readonly string[] } | null {
   const off = unexpectedBaselines(goal);
   if (off.length === 0) return null;
   const held = off.filter((b) => b.verdict === 'not_as_expected' && b.intent === 'change');
@@ -215,7 +216,7 @@ export function baselinePauseText(
     ways.push(
       t(
         `先让${named(lost)[0]}恢复成立，再按「继续」重新看一次`,
-        `make ${named(lost)[1]} hold again, then Resume to look once more`,
+        `Make ${named(lost)[1]} hold again, then Resume to look once more`,
       ),
     );
   }
@@ -226,7 +227,7 @@ export function baselinePauseText(
     ways.push(
       t(
         `只是要确认现状的话，在「修订计划…」里把${zh}改成「要求保持」`,
-        `if the goal only confirms how things are, set ${en} to “Must stay so” under “Revise plan…”`,
+        `If the goal only confirms how things are, set ${en} to “Must stay so” under “Revise plan…”`,
       ),
     );
   }
@@ -234,25 +235,30 @@ export function baselinePauseText(
   ways.push(
     t(
       `在「修订计划…」里移除${off.length === 1 ? '这条检查' : '不对的检查'}`,
-      `remove the ${off.length === 1 ? 'check' : 'checks that are wrong'} under “Revise plan…”`,
+      `Remove the ${off.length === 1 ? 'check' : 'checks that are wrong'} under “Revise plan…”`,
     ),
   );
   if (lost.length === 0) {
     ways.push(t('按「继续」重新看一次', 'Resume to look once more'));
   }
   if (goal.steps !== undefined && goalWorkStarted({ steps: goal.steps })) {
-    ways.push(t('用「结束目标…」按自己的判断结束', 'end it on your own word under “End goal…”'));
+    ways.push(t('用「结束目标…」按自己的判断结束', 'End it on your own word under “End goal…”'));
   }
   // The assistant proposes goals; it revises none, and the editor writes no check the platform makes.
   ways.push(
     t(
       '取消目标，检查本身写错了就在对话里让助手重新提一个',
-      'cancel the goal, and have the assistant propose it again in a chat if the check itself is wrong',
+      'Cancel the goal, and have the assistant propose it again in a chat if the check itself is wrong',
     ),
   );
 
-  return t(
-    `需要人决定：平台在${afterWork ? '目标往下做之前' : '开工前'}先看了验收检查，${saw.join('；')}。所以目标${afterWork ? '没有往下做' : '一步都还没做'}。${toRequester ? '你' : '请求人'}可以：${ways.join('；')}。`,
-    `A person must decide: the platform looked at the acceptance checks before ${afterWork ? 'the goal went on' : 'any work'}: ${saw.join('; ')}. So the goal ${afterWork ? 'did not go on' : 'has not started a step'}. ${toRequester ? 'You' : 'The requester'} can: ${ways.join('; ')}.`,
+  const why = t(
+    `需要人决定：平台在${afterWork ? '目标往下做之前' : '开工前'}先看了验收检查，${saw.join('；')}。所以目标${afterWork ? '没有往下做' : '一步都还没做'}。`,
+    `A person must decide: the platform looked at the acceptance checks before ${afterWork ? 'the goal went on' : 'any work'}: ${saw.join('; ')}. So the goal ${afterWork ? 'did not go on' : 'has not started a step'}.`,
   );
+  const noPlanner = t(
+    `目标规划器不处理这种暂停，要${toRequester ? '你' : '请求人'}来决定。`,
+    ` The goal planner does not look at a pause like this: ${toRequester ? 'it is yours to decide' : 'its requester decides'}.`,
+  );
+  return { why: goal.planner ? `${why}${noPlanner}` : why, ways };
 }

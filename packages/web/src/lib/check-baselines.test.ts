@@ -13,7 +13,7 @@ import {
   stepRun,
 } from '../components/goals/goal-fixtures.test-helpers.js';
 import {
-  baselinePauseText,
+  baselinePause,
   baselineReason,
   baselinesUnrecorded,
   checkIntent,
@@ -48,6 +48,12 @@ function paused(
     steps,
     acceptance: { ...goalDetail().acceptance, checkBaselines: [...checkBaselines] },
   });
+}
+
+/** Why it paused and what can be done, as the page writes them: the ways a line each. */
+function pauseText(...args: Parameters<typeof baselinePause>): string | null {
+  const pause = baselinePause(...args);
+  return pause === null ? null : [pause.why, ...pause.ways].join('\n');
 }
 
 const plan = (...acceptance: AcceptanceCheck[]): GoalPlan => ({
@@ -131,48 +137,58 @@ describe('lib/check-baselines', () => {
         baseline({ checkKey: 'c', status: 'superseded', verdict: 'pending' }),
       ];
       expect(unexpectedBaselines(paused(fine))).toEqual([]);
-      expect(baselinePauseText(paused(fine), zh, true)).toBeNull();
-      expect(baselinePauseText({}, zh, true)).toBeNull();
+      expect(pauseText(paused(fine), zh, true)).toBeNull();
+      expect(pauseText({}, zh, true)).toBeNull();
     });
 
     it('a check that holds already: 「要求保持」 is offered only where the kernel says it gets anywhere', () => {
-      const open = baselinePauseText(paused([baseline({ holdMayBeDeclared: true })]), zh, true);
+      const open = pauseText(paused([baseline({ holdMayBeDeclared: true })]), zh, true);
       expect(open).toBe(
-        '需要人决定：平台在开工前先看了验收检查，「certs」已经成立，计划却期望由这个目标带来这个变化。所以目标一步都还没做。你可以：只是要确认现状的话，在「修订计划…」里把「certs」改成「要求保持」；在「修订计划…」里移除这条检查；按「继续」重新看一次；取消目标，检查本身写错了就在对话里让助手重新提一个。',
+        [
+          '需要人决定：平台在开工前先看了验收检查，「certs」已经成立，计划却期望由这个目标带来这个变化。所以目标一步都还没做。',
+          '只是要确认现状的话，在「修订计划…」里把「certs」改成「要求保持」',
+          '在「修订计划…」里移除这条检查',
+          '按「继续」重新看一次',
+          '取消目标，检查本身写错了就在对话里让助手重新提一个',
+        ].join('\n'),
       );
       for (const holdMayBeDeclared of [false, null]) {
-        const text = baselinePauseText(paused([baseline({ holdMayBeDeclared })]), zh, true);
+        const text = pauseText(paused([baseline({ holdMayBeDeclared })]), zh, true);
         expect(text).not.toContain('要求保持');
         expect(text).toContain('移除这条检查');
       }
     });
 
     it('a check that was to stay so and does not: put it right first, or leave the check out', () => {
-      const text = baselinePauseText(
+      const pause = baselinePause(
         paused([baseline({ intent: 'hold', status: 'unsatisfied' })]),
         zh,
         false,
       );
-      expect(text).toContain('「certs」不成立，计划却要求它一直保持');
-      expect(text).toContain(
-        '请求人可以：先让「certs」恢复成立，再按「继续」重新看一次；在「修订计划…」里移除这条检查；取消目标，检查本身写错了就在对话里让助手重新提一个。',
-      );
+      expect(pause?.why).toContain('「certs」不成立，计划却要求它一直保持');
+      expect(pause?.ways).toEqual([
+        '先让「certs」恢复成立，再按「继续」重新看一次',
+        '在「修订计划…」里移除这条检查',
+        '取消目标，检查本身写错了就在对话里让助手重新提一个',
+      ]);
     });
 
     it('a check it could not look at: one that is wrong does not come out by looking again, so it can be changed too', () => {
-      const text = baselinePauseText(
+      const pause = baselinePause(
         paused([baseline({ status: 'unavailable', verdict: 'not_seen' })]),
         zh,
         true,
       );
-      expect(text).toContain('「certs」没看成');
-      expect(text).toContain(
-        '你可以：在「修订计划…」里移除这条检查；按「继续」重新看一次；取消目标，检查本身写错了就在对话里让助手重新提一个。',
-      );
+      expect(pause?.why).toContain('「certs」没看成');
+      expect(pause?.ways).toEqual([
+        '在「修订计划…」里移除这条检查',
+        '按「继续」重新看一次',
+        '取消目标，检查本身写错了就在对话里让助手重新提一个',
+      ]);
     });
 
     it('a look taken once steps had started is not called before the work, and ending is open', () => {
-      const text = baselinePauseText(
+      const text = pauseText(
         paused([baseline({ afterStepsStarted: true })], [stepRun({ status: 'succeeded' })]),
         zh,
         true,
@@ -183,8 +199,21 @@ describe('lib/check-baselines', () => {
       expect(text).toContain('用「结束目标…」按自己的判断结束');
     });
 
+    it('a goal whose requester let the planner propose says that it will not: no round opens for this pause', () => {
+      const detail = paused([baseline()]);
+      expect(pauseText(detail, zh, true)).not.toContain('目标规划器');
+      const planned = { ...detail, planner: 'propose' as const };
+      expect(baselinePause(planned, zh, true)?.why).toMatch(
+        /一步都还没做。目标规划器不处理这种暂停，要你来决定。$/,
+      );
+      expect(baselinePause(planned, zh, false)?.why).toMatch(/要请求人来决定。$/);
+      expect(baselinePause({ ...planned, planner: 'apply_minor' }, en, true)?.why).toMatch(
+        /started a step\. The goal planner does not look at a pause like this: it is yours to decide\.$/,
+      );
+    });
+
     it('several at once, in English: each kind on its own', () => {
-      const text = baselinePauseText(
+      const text = pauseText(
         paused([
           baseline({ checkKey: 'a' }),
           baseline({ checkKey: 'b' }),
@@ -197,7 +226,7 @@ describe('lib/check-baselines', () => {
       expect(text).toContain('“a”, “b” already hold, though the plan expects this goal');
       expect(text).toContain('“c” does not hold, though the plan requires it to stay so');
       expect(text).toContain('“d” could not be looked at');
-      expect(text).toContain('remove the checks that are wrong under “Revise plan…”');
+      expect(text).toContain('Remove the checks that are wrong under “Revise plan…”');
       expect(text).not.toContain('End goal…');
     });
   });

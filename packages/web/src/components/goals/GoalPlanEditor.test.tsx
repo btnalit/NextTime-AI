@@ -983,6 +983,49 @@ describe('the plan editor on the goal page (S11 GO6, revise_goal)', () => {
       await waitFor(() => expect(screen.queryByTestId('goal-plan-acceptance-problem')).toBeNull());
     });
 
+    it('of two checks that both hold already, one can say 要求保持: only the last that expects a change is warned of', async () => {
+      const detail = held({ holdMayBeDeclared: false });
+      const [certs] = detail.planRevision.plan.acceptance as [AcceptanceCheck];
+      const http = scriptedHttp(
+        handlers(
+          {
+            ...detail,
+            planRevision: {
+              ...detail.planRevision,
+              plan: {
+                ...detail.planRevision.plan,
+                acceptance: [certs, { ...certs, key: 'site' } as AcceptanceCheck],
+              },
+            },
+          },
+          workspace('p-alice', 'member'),
+        ),
+      );
+      renderPage(http);
+      await openEditor();
+      const checks = screen.getAllByTestId('goal-plan-check') as [HTMLElement, HTMLElement];
+      const warned = () =>
+        checks.map((check) => /这个计划会动手，[^。]*。/.exec(check.textContent ?? '')?.[0]);
+      const say = (index: 0 | 1, value: 'change' | 'hold') =>
+        fireEvent.change(within(checks[index]).getByTestId('goal-plan-check-intent'), {
+          target: { value },
+        });
+      expect(warned()).toEqual([undefined, undefined]);
+      say(0, 'hold');
+      expect(warned()).toEqual([
+        undefined,
+        '这个计划会动手，没有别的检查期望变化，所以改成「要求保持」会被拒绝。',
+      ]);
+      say(1, 'hold');
+      const refused = '这个计划会动手，现在没有一条检查期望变化，这样提交会被拒绝。';
+      expect(warned()).toEqual([refused, refused]);
+      say(0, 'change');
+      expect(warned()).toEqual([
+        '这个计划会动手，没有别的检查期望变化，所以改成「要求保持」会被拒绝。',
+        undefined,
+      ]);
+    });
+
     it('is not asked on a goal an earlier release confirmed: nothing was looked at, nor will be', async () => {
       const detail = paused();
       const http = scriptedHttp(
