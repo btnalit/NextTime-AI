@@ -1,5 +1,5 @@
 import type { PlatformSettingsWire } from '@nexttime/shared';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   invalidateCapability,
   useCapability,
@@ -51,6 +51,11 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
   // the closed list picks.
   const [picked, setPicked] = useState<string | null>(null);
   const select = useRef<HTMLSelectElement>(null);
+  // 「保存」 goes once there is nothing to save. After the commit: until then the select is disabled
+  // and takes no focus.
+  useEffect(() => {
+    if (saved) select.current?.focus();
+  }, [saved]);
 
   async function save(value: string): Promise<void> {
     const model = value === PI_DEFAULT ? null : value;
@@ -63,8 +68,6 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
       settings.mutate(() => next);
       setPicked(null);
       setSaved(true);
-      // 「保存」 goes once there is nothing to save.
-      select.current?.focus();
     } catch (err) {
       setError(err);
     } finally {

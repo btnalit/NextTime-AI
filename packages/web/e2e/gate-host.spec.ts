@@ -447,6 +447,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     await expect(trustToggle).toHaveText('撤销 vetted', { timeout: 15_000 });
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
+    await expect(row.getByTestId('gate-instance-vetted-badge')).toBeVisible();
 
     async function expandDenyList(): Promise<void> {
       await clickNav(page, '集成');

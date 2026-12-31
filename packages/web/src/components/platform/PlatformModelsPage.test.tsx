@@ -1654,6 +1654,8 @@ describe('PlatformModelsPage', () => {
 
       await screen.findByTestId('platform-default-model-saved');
       expect(calls).toEqual([{ model: 'anthropic/claude-sonnet-5' }]);
+      // 「保存」 is gone: the focus is on what it saved, not lost.
+      expect(document.activeElement).toBe(select);
     });
 
     it('picking 运行时自带的默认模型', async () => {

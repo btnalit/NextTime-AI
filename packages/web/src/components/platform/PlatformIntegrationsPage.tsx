@@ -528,7 +528,8 @@ function connectorColumns(
 }
 
 /** One connector row's 「⋯」: what it lets agents call, and the two modes it is not in. Batch 10c:
- *  the mode was a native select in the row, which a stray arrow key changed. */
+ *  the mode was a native select in the row; a menu item says what it does. Either way the switch is
+ *  asked about first, and 取消 has the focus: Enter held on the item would confirm it. */
 function ConnectorActions({
   http,
   connector,
@@ -602,6 +603,7 @@ function ConnectorActions({
       ]}
       confirmLabel={t('切换', 'Switch')}
       danger={mode.pendingMode === 'disabled'}
+      focusCancel
       onConfirm={() => (mode.pendingMode ? mode.changeMode(mode.pendingMode) : undefined)}
       testId={`connector-mode-confirm-${connector.name}`}
     >
@@ -661,6 +663,8 @@ function ConnectorDenyList({
     <div
       className="stack-s"
       data-testid={`connector-disabled-ops-${connector.name}`}
+      // Closing the drawer now would drop them, and look like they had been saved.
+      data-unsaved={denyList.dirty ? '' : undefined}
       style={{ padding: '8px 0' }}
     >
       <strong>{t('允许调用的操作', 'Operations agents may call')}</strong>
@@ -920,6 +924,12 @@ function gateInstanceColumns(
             {instance.hosted ? (
               <span className="tag" data-testid="gate-hosted-badge">
                 {t('宿主', 'hosted')}
+              </span>
+            ) : null}
+            {/* Its non-destructive, idempotent operations may run with no one approving them. */}
+            {instance.trust === 'vetted' ? (
+              <span className="tag" data-testid="gate-instance-vetted-badge">
+                vetted
               </span>
             ) : null}
             {/* Legacy K (UX acceptance of #538): a held manifest is visible from the

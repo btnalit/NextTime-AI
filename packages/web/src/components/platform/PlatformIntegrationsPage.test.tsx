@@ -292,6 +292,10 @@ describe('PlatformIntegrationsPage', () => {
     expect(http.calls.some((call) => call.name === 'set_connector_mode')).toBe(false);
     const confirm = await screen.findByTestId('connector-mode-confirm-docker');
     expect(confirm.getAttribute('data-tier')).toBe('medium');
+    // Enter held on the menu item would press what has the focus here.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(confirm).getByTestId('confirm-cancel')),
+    );
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
 
     await waitFor(() =>
@@ -746,6 +750,36 @@ describe('PlatformIntegrationsPage', () => {
     );
   });
 
+  it('closing the operations drawer with unsaved changes asks first, also when a filter hides them; a saved one just closes', async () => {
+    const http = scriptedHttp({
+      list_connectors: () => ({ items: [connector({ disabledOperations: ['old_op'] })] }),
+      list_gate_instances: () => ({ items: [gateInstance()] }),
+      set_connector_mode: () => connector({ disabledOperations: [] }),
+    });
+    renderPage(http);
+    const table = await screen.findByTestId('connectors-table');
+    fireEvent.click(within(table).getByTestId('connector-row-docker'));
+    const denyList = await screen.findByTestId('connector-disabled-ops-docker');
+    await within(denyList).findByLabelText('container_restart');
+
+    fireEvent.click(within(denyList).getByTestId('connector-ops-allow-all-docker'));
+    fireEvent.change(within(denyList).getByTestId('connector-ops-filter-docker'), {
+      target: { value: 'nothing-like-it' },
+    });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    const ask = await screen.findByTestId('discard-confirm');
+    expect(ask.textContent).toContain('放弃未保存的内容？');
+    fireEvent.click(within(ask).getByTestId('discard-confirm-keep'));
+    await waitFor(() => expect(screen.queryByTestId('discard-confirm')).toBeNull());
+    expect(screen.getByTestId('connector-drawer')).toBeTruthy();
+
+    fireEvent.click(within(denyList).getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(denyList.hasAttribute('data-unsaved')).toBe(false));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('connector-drawer')).toBeNull());
+    expect(screen.queryByTestId('discard-confirm')).toBeNull();
+  });
+
   it('re-checking an already-disabled operation (re-enabling it) saves directly, no confirm needed', async () => {
     const c = connector({ disabledOperations: ['container_restart'] });
     const updated = connector({ disabledOperations: [] });
@@ -987,6 +1021,24 @@ describe('PlatformIntegrationsPage', () => {
     const row = within(table).getByTestId('gate-instance-row-gate-hosted-1');
     expect(within(row).getByTestId('gate-hosted-badge')).toBeTruthy();
     expect(within(row).getByTestId('gate-instance-status').textContent).toContain('等待宿主接管');
+  });
+
+  it('the list says which instances are vetted: their operations may be approved automatically', async () => {
+    renderPage(
+      scriptedHttp({
+        list_gate_instances: () => ({
+          items: [
+            gateInstance({ gateId: 'gate-1', trust: 'vetted' }),
+            gateInstance({ gateId: 'gate-2', trust: 'byo' }),
+          ],
+        }),
+      }),
+    );
+    fireEvent.click(screen.getByTestId('integrations-tab-instances'));
+    const table = await screen.findByTestId('gate-instances-table');
+    const row = (id: string) => within(within(table).getByTestId(`gate-instance-row-${id}`));
+    expect(row('gate-1').getByTestId('gate-instance-vetted-badge').textContent).toBe('vetted');
+    expect(row('gate-2').queryByTestId('gate-instance-vetted-badge')).toBeNull();
   });
 
   // C12 (S6-A0): an http instance can no longer be submitted without a manifest source, so the
