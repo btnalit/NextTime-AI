@@ -5,6 +5,7 @@ import {
   visibleLines,
 } from '@nexttime/shared';
 import { useState } from 'react';
+import { intentChangeLines } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { excerpt, formatDateTime, formatRelative } from '../../lib/format.js';
 import { deliverableChange } from '../../lib/goal-deliverable.js';
@@ -247,6 +248,8 @@ type DiffState =
       readonly diff: PlanDiff;
       /** S11 GO15a: what changed in each step the revision redefined. */
       readonly steps: readonly StepChange[];
+      /** RS2: what changed in what the checks say of the time before the work. */
+      readonly intents: readonly string[];
       /** A3: what changed about the goal's deliverable, in words — `null`: nothing. */
       readonly deliverable: string | null;
     };
@@ -283,6 +286,7 @@ function RevisionDiff({
         status: 'ready',
         diff: planDiff(before.plan, after.plan),
         steps: planStepDiff(before.plan, after.plan),
+        intents: intentChangeLines(before.plan, after.plan, t),
         deliverable: deliverableChange(before.plan, after.plan, t),
       });
     } catch (error) {
@@ -305,6 +309,7 @@ function RevisionDiff({
           <DiffBody
             diff={state.diff}
             steps={state.steps}
+            intents={state.intents}
             deliverable={state.deliverable}
             http={http}
             gateNames={gateNames}
@@ -327,6 +332,7 @@ function RevisionDiff({
 function DiffBody({
   diff,
   steps,
+  intents,
   deliverable,
   http,
   gateNames,
@@ -334,6 +340,7 @@ function DiffBody({
 }: {
   readonly diff: PlanDiff;
   readonly steps: readonly StepChange[];
+  readonly intents: readonly string[];
   readonly deliverable: string | null;
   readonly http: CapabilityCaller;
   readonly gateNames: ReadonlyMap<string, string>;
@@ -384,6 +391,11 @@ function DiffBody({
       {diff.acceptanceChanged ? (
         <li>{t('目标的验收检查改了。', 'The goal’s acceptance checks changed.')}</li>
       ) : null}
+      {intents.map((line) => (
+        <li key={line} data-diff="intent">
+          {line}
+        </li>
+      ))}
       {deliverable !== null ? <li data-diff="deliverable">{deliverable}</li> : null}
     </ul>
   );

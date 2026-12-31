@@ -170,7 +170,7 @@ function AskAgain({
                 `Goal resumed; checkpoint “${run.stepKey}” is asked again`,
               ),
             undefined,
-            { takesFocus: true },
+            { takesFocus: true, goesOn: () => true },
           )
         }
         testId="checkpoint-ask-again-confirm"

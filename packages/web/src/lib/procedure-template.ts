@@ -7,6 +7,7 @@ import {
   type StepBinding,
   StepOutputSchemaSchema,
 } from '@nexttime/shared';
+import { checkIntent } from './check-baselines.js';
 import { bindingSentence } from './goals.js';
 import type { Translate } from './i18n.js';
 
@@ -100,6 +101,26 @@ export function procedureNoPlanReason(
     return 'manual_step';
   }
   return steps.some((step) => step?.kind === 'worker') ? null : 'no_worker';
+}
+
+/** RS2 (I-BL3): what to know of a Procedure that makes a goal plan whose every check the platform
+ *  makes says 「要求保持」 — a goal is refused then if a step of it can act, which publishing does not
+ *  check: only a scheduled task whose runs may only observe takes it. `null` when some check expects
+ *  a change, there is none, or a step does not parse (yet). */
+export function procedureHoldsOnlyText(
+  steps: readonly (ProcedureStep | null)[],
+  t: Translate,
+): string | null {
+  if (procedureNoPlanReason(steps) !== null || steps.includes(null)) return null;
+  const intents = steps.flatMap((step) => {
+    const intent = step?.kind === 'verify' && step.check ? checkIntent(step.check) : null;
+    return intent === null ? [] : [intent];
+  });
+  if (intents.length === 0 || intents.includes('change')) return null;
+  return t(
+    '平台做的检查每一条都是「要求保持」。有步骤会动手的话，用这个流程提目标会被拒绝，只能给勾选了「每次运行只能观察」的定时任务用；要能提目标，至少要有一条「期望变化」的检查。',
+    'Every check the platform makes says “Must stay so”. If a step can act, making a goal from this Procedure is refused, and only a scheduled task with “Each run may only observe” ticked can use it; for a goal, at least one check has to say “Expects a change”.',
+  );
 }
 
 type WorkerStep = Extract<ProcedureStep, { kind: 'worker' }>;

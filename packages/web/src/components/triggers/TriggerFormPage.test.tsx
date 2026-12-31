@@ -90,6 +90,11 @@ describe('TriggerFormPage (S11 TR2b)', () => {
       '不能直接访问公网',
     );
 
+    // RS2: a run that waits for a person takes the times after it with it.
+    expect(screen.getByTestId('trigger-form-paused-run').textContent).toMatch(
+      /之后每个时间点都会跳过，直到你处理完那一次；开工前的检查和流程写的不一样，也会让它停在第一步之前。$/,
+    );
+
     fireEvent.change(screen.getByTestId('trigger-form-name'), { target: { value: '每日巡检' } });
     await waitFor(() =>
       expect(

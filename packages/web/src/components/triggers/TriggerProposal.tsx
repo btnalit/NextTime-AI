@@ -16,6 +16,7 @@ import {
   budgetText,
   formatInZone,
   mayDecideProposal,
+  pausedRunText,
   proposalChanges,
   proposalWaiting,
   readOnlyText,
@@ -317,6 +318,7 @@ export function TriggerProposalActions({
                   `这一版取代正在生效的第 ${trigger.revision ?? ''} 版，从下一个时间点起按它运行；已经发起的目标不受影响`,
                   `It replaces revision ${trigger.revision ?? ''}, in force now, from its next time; a goal already started is not affected`,
                 ),
+            pausedRunText(proposal.action.kind, t),
             t(
               '每次运行都不能直接访问公网，只能通过门访问已连接的系统',
               'No run can reach the public internet directly; it reaches connected systems only through their gates',
