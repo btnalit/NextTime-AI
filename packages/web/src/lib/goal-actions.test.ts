@@ -64,10 +64,14 @@ describe('lib/goal-actions', () => {
     expect(goalOperations(withStep(go, proposal), ALICE, zh).confirm?.disabledReason).toBeNull();
     const paused = { status: 'paused', pauseReason: 'needs_decision' } as const;
     expect(ops(withStep(go, paused), ALICE)).toContain('revise');
-    const stopped = ops(withStep(act, paused), ALICE);
-    expect(stopped).not.toContain('revise');
+    const stopped = withStep(act, paused);
+    // Shown, and why it waits: what the page says elsewhere sends its requester to it.
+    expect(goalOperations(stopped, ALICE, zh).revise?.disabledReason).toMatch(
+      /^计划里有这个版本的平台不执行的操作步，编辑器装不下它/,
+    );
+    expect(ops(stopped, OWNER)).not.toContain('revise');
     // What is left to its requester: resume after an upgrade, or stop it.
-    expect(stopped).toEqual(expect.arrayContaining(['resume', 'cancel']));
+    expect(ops(stopped, ALICE)).toEqual(expect.arrayContaining(['resume', 'cancel']));
   });
 
   it('OC-0: a plan whose step has a check this version does not make is neither confirmed nor revised here', () => {
@@ -97,10 +101,13 @@ describe('lib/goal-actions', () => {
       /^计划里有这个版本的平台不做的读数对照检查/,
     );
     const paused = { status: 'paused', pauseReason: 'needs_decision' } as const;
-    expect(ops(goalDetail(paused), ALICE)).toContain('revise');
-    const stopped = ops(withCheck(paused), ALICE);
-    expect(stopped).not.toContain('revise');
-    expect(stopped).toEqual(expect.arrayContaining(['resume', 'cancel']));
+    expect(goalOperations(goalDetail(paused), ALICE, zh).revise?.disabledReason).toBeNull();
+    const stopped = withCheck(paused);
+    expect(goalOperations(stopped, ALICE, zh).revise?.disabledReason).toMatch(
+      /^计划里有这个版本的平台不做的读数对照检查，编辑器装不下它/,
+    );
+    expect(ops(stopped, OWNER)).not.toContain('revise');
+    expect(ops(stopped, ALICE)).toEqual(expect.arrayContaining(['resume', 'cancel']));
   });
 
   it('RS3: an achieved goal: its requester alone marks it as not achieved, and takes the mark back', () => {

@@ -847,12 +847,13 @@ const PLAN_COMPARE = {
         {
           kind: 'observe_compare',
           key: 'as_reported',
-          reading: { path: 'expiring[].host' },
+          // Two paths with nowhere to break but inside a word.
+          reading: { path: 'services[].status.loadBalancer.ingress[].hostname' },
           observe: {
             gatekeeperId: GATE,
             operation: 'cert.list',
             params: { withinDays: 30 },
-            path: 'certificates[?daysLeft < `30`].host',
+            path: 'data.result[0].status.loadBalancer.ingress[].hostname',
           },
           relation: 'same_set',
         },
@@ -868,10 +869,14 @@ test.describe('OC-0: a goal with a check this version does not make (stand-in re
     test(`the check and why the run stopped read at ${width}`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
       await answerGoalReads(page);
-      await page.route('**/api/cap/get_goal', (route) =>
-        route.fulfill(
+      const owner = (await signedInOwner(page)).id;
+      await page.route('**/api/cap/get_goal', async (route) => {
+        const ownerId = await owner;
+        NAMES[ownerId] = { kind: 'principal', name: 'owner' };
+        await route.fulfill(
           answer('get_goal', {
             ...DETAIL,
+            onBehalfOf: ownerId,
             pauseReason: 'needs_decision',
             planRevision: { ...revision(2), plan: PLAN_COMPARE },
             steps: [
@@ -883,8 +888,8 @@ test.describe('OC-0: a goal with a check this version does not make (stand-in re
               },
             ],
           }),
-        ),
-      );
+        );
+      });
       await page.route('**/api/cap/list_goal_unresolved_actions', (route) =>
         route.fulfill(answer('list_goal_unresolved_actions', { items: [] })),
       );
@@ -901,7 +906,17 @@ test.describe('OC-0: a goal with a check this version does not make (stand-in re
       await expect(step).toContainText(
         '在门「cert-gate」上以参数 {"withinDays":30} 观察 cert.list',
       );
-      await expect(step).toContainText('要和这一步报告的 expiring[].host 是同一组');
+      await expect(step).toContainText(
+        '要和这一步报告的 services[].status.loadBalancer.ingress[].hostname 是同一组',
+      );
+      await expect(step).toContainText('等平台升级后再验收');
+      await expect(step).not.toContainText('平台正在验收这一步');
+      // Shown and waiting, with why: what the page says elsewhere sends its requester to it.
+      await expect(page.getByTestId('goal-op-revise')).toBeDisabled();
+      await expect(page.locator('#goal-op-revise-wait')).toContainText('编辑器装不下它');
+      // The check's sentence breaks inside a path rather than widening the page.
+      await step.getByText('这一步的验收检查').click();
+      await expect(step.getByTestId('goal-step-check').last()).toBeVisible();
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );

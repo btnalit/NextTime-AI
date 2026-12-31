@@ -425,7 +425,9 @@ function acceptanceShapeProblems(
     }
     // GO18: a review's own rules are `reviewShapeProblems`'s.
     if (check.kind === 'review') return;
-    // OC-0: refused whole ({@link checksNotMade}).
+    // OC-0: refused whole ({@link checksNotMade}). The version that makes it (OC-1) judges its two
+    // paths here — their length in `lintBudget`, and the credential rule by name (I-OC5); no type
+    // asks for that.
     if (check.kind === 'observe_compare') return;
     if (check.kind === 'fact_predicate') {
       for (const problem of factSelectorProblems(check.fact)) problems.push(`${where}: ${problem}`);

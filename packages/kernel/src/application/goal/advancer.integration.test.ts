@@ -7672,6 +7672,46 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(await isDue(goalRunId)).toBe(false);
         });
 
+        it('the scan is not woken by a pending check this version makes, nor by one whose step no longer waits on its checks', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId, a } = await verifyingStep(requester);
+          await completeStep(a.id, requester);
+          await advance(goalRunId, requester);
+          const wakes = async () => {
+            await nextTickInAnHour(goalRunId);
+            await markReconcileDue(pool);
+            return isDue(goalRunId);
+          };
+          const pendingIs = (kind: string, observation: object | null, fact: object | null) =>
+            raw(
+              `update step_acceptance_checks set kind = $3, observation_check = $4, fact_check = $5
+                where workspace_id = $1 and goal_run_id = $2`,
+              [
+                workspaceId,
+                goalRunId,
+                kind,
+                observation && JSON.stringify(observation),
+                fact && JSON.stringify(fact),
+              ],
+            );
+          const { expect: _, ...absence } = observe().check;
+          for (const [kind, observation, fact] of [
+            ['observe_predicate', observe().check, null],
+            ['observe_absent', absence, null],
+            ['fact_predicate', null, {}],
+          ] as const) {
+            await pendingIs(kind, observation, fact);
+            expect(await wakes(), kind).toBe(false);
+          }
+          await pendingIs('observe_compare', null, null);
+          expect(await wakes()).toBe(true);
+          await raw(
+            "update step_runs set waiting_reason = 'reconcile' where workspace_id = $1 and id = $2",
+            [workspaceId, a.id],
+          );
+          expect(await wakes()).toBe(false);
+        });
+
         it('resumed here, the run pauses again before a round is opened, and its requester can leave it', async () => {
           const requester = await newPrincipal();
           const { goalRunId } = await rolledBack(requester);

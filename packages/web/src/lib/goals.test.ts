@@ -2019,6 +2019,49 @@ describe('lib/goals', () => {
     }
     const made = { kind: 'observe_absent', key: 'gone', check: compare.observe };
     expect(note(paused({ status: 'waiting' }, [made]))).not.toContain('读数对照');
+
+    // Failed itself: said before its requester tries it again, which would only stop there.
+    expect(note(paused({ status: 'failed' }))).toBe(
+      '需要人决定：步骤「fetch」失败了，它的验收里有读数对照检查，这个版本的平台不做这种检查，现在重试只会再停在这里。平台升级到能做它的版本后按「继续」重试，或者结束目标。',
+    );
+    expect(note(paused({ status: 'failed' }, [made]))).not.toContain('读数对照');
+    // Beside one that can be tried again here, the steps marked below are what there is to decide.
+    const one = paused({ status: 'failed' });
+    const beside = { ...one, steps: [...one.steps, stepRun({ stepKey: 'go', status: 'failed' })] };
+    expect(note(beside)).not.toContain('读数对照');
+  });
+
+  it('GO19, OC-0: a proposal this version cannot start says so first, not that it waits to be confirmed', () => {
+    const budget = goalBudgetRows(goalRun(), zh);
+    const base = goalDetail({ status: 'proposed', currentRevision: null });
+    const note = (steps: readonly object[], readerIsRequester: boolean) =>
+      goalStateNote(
+        { ...base, planRevision: { ...base.planRevision, plan: { steps } as GoalPlan } },
+        undefined,
+        budget,
+        zh,
+        { readerIsRequester },
+      )?.text;
+    const worker = { key: 'fetch', worker: { definitionId: 'w', version: 1 } };
+    const act = {
+      key: 'act',
+      kind: 'operation',
+      operation: { gatekeeperId: GATE_ID, name: 'cert.replace' },
+    };
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'expiring' },
+      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+      relation: 'equals',
+    };
+    expect(note([worker], true)).toBe('等你确认计划、验收检查和预算；确认之后才开始。');
+    expect(note([worker, act], true)).toBe(
+      '计划里有这个版本的平台不执行的操作步：等平台升级后你才能确认，现在只能驳回。',
+    );
+    expect(note([{ ...worker, acceptance: [compare] }], false)).toBe(
+      '计划里有这个版本的平台不做的读数对照检查：等平台升级后请求人才能确认，现在只能驳回。',
+    );
   });
 
   it('GO19a-2: a run paused at a checkpoint says why — it did not pass, or nobody may decide it', () => {

@@ -7,6 +7,7 @@ import type {
 } from '@nexttime/shared';
 import {
   DEFAULT_MAX_ATTEMPTS,
+  isStepCheckMade,
   isWorkerPlanStep,
   planStepKind,
   stepAcceptance,
@@ -386,6 +387,9 @@ function StepItem({
   // A step a revision replaced has no entry here: what it was is on its StepRun.
   const kind = planStep ? planStepKind(planStep) : (run?.kind ?? 'worker');
   const checks = planStep ? stepAcceptance(planStep) : [];
+  // OC-0: a step waiting on a check only a later version makes is not being verified by this one.
+  const waitsForUpgrade =
+    run?.waitingReason === 'acceptance' && checks.some((check) => !isStepCheckMade(check));
   // A checkpoint is asked again by its requester alone: no limit counts its attempts.
   const maxAttempts =
     kind === 'approval'
@@ -533,7 +537,12 @@ function StepItem({
       {/* What a checkpoint waits for, and what came of it, is said above in full. */}
       {run?.waitingReason && !run.approval ? (
         <span className="text-small text-warn" data-testid="goal-step-waiting">
-          {stepWaitingReasonLabel(run.waitingReason, t)}
+          {waitsForUpgrade
+            ? t(
+                '这一步的验收里有这个版本的平台不做的读数对照检查：等平台升级后再验收',
+                'This step is checked by comparing readings, which this version of the platform does not do: it is checked once the platform is upgraded',
+              )
+            : stepWaitingReasonLabel(run.waitingReason, t)}
         </span>
       ) : null}
       {failure && !run?.approval ? (
@@ -542,7 +551,7 @@ function StepItem({
           <span className="text-small text-3">{failure.detail}</span>
         </span>
       ) : null}
-      {acceptance?.state ? (
+      {acceptance?.state && !(waitsForUpgrade && acceptance.state === 'verifying') ? (
         <span
           className={`text-small ${acceptance.state === 'passed' ? 'text-3' : 'text-warn'}`}
           data-testid="goal-step-acceptance"
@@ -590,11 +599,13 @@ function StepItem({
                   ?.checks.find((candidate) => candidate.checkKey === check.key);
                 return (
                   <li key={check.key} className="row-wrap" data-testid="goal-step-check">
-                    {latest ? (
+                    {latest && (latest.status !== 'pending' || isStepCheckMade(check)) ? (
                       <StatusChip machine="goalCheck" status={latest.status} size="s" />
                     ) : null}
                     <span className="text-3 text-small">{checkKindLabel(check.kind, t)}</span>
-                    <span>{planCheckSentence(check, gateNames, t, objectNames)}</span>
+                    <span className="wrap-anywhere">
+                      {planCheckSentence(check, gateNames, t, objectNames)}
+                    </span>
                     {check.kind === 'observe_absent' && absenceOperations ? (
                       <AbsenceBasis
                         http={http}

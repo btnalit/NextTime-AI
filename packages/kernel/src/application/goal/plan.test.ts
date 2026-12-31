@@ -339,12 +339,14 @@ describe('a plan whose worker step compares readings (OC-0)', () => {
     };
     let error: unknown;
     try {
-      refusePlanCredentials(planShape({ steps: [step('a', { acceptance: [withSecrets] })] }));
+      refusePlanCredentials(
+        planShape({ steps: [step('a', { acceptance: [predicate, withSecrets] })] }),
+      );
     } catch (err) {
       error = err;
     }
     expect(error).toBeInstanceOf(TextCarriesCredentialsError);
-    const check = 'plan.steps.0.acceptance.0';
+    const check = 'plan.steps.0.acceptance.1';
     expect((error as TextCarriesCredentialsError).details).toMatchObject({
       suspectedSecretPaths: [`${check}.observe.params.password`, `${check}.reading.path`],
     });
