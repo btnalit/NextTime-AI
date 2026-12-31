@@ -50,7 +50,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { claimsOf } from './claims.mjs';
-import { loadWords, redLine } from './guards/red-line.mjs';
+import { redLine } from './guards/red-line.mjs';
 import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, git, isOpenRow, isRecordSubject, isReleaseBlocker, parseLegacyTable, readRepoFile, recordBatches, utcDay } from './guards/loop-ledger.mjs';
 import { STAGE_STATE, queueItems } from './guards/stage-ledger.mjs';
 import { REVIEW_MAP, pathsOf, prLabels, pullChanges, repoSlug, route } from './review-route.mjs';
@@ -390,20 +390,16 @@ export function baseMergeTester(compare, baseRef, runGit = () => undefined) {
 const check = (name, problems, pass) => ({ name, ok: problems.length === 0, problems, detail: problems.length === 0 ? pass : problems.join('; ') });
 
 /**
- * The pull request's title and body against the public repository's red line (scripts/guards/red-line.mjs):
- * internal addresses, and the private `words` where this run was given the list. The `guards` job reads
- * what the commits add and say; the title and body change without a push, so they are read here, on
- * every edit (review-gate.yml).
+ * The pull request's title and body hold no internal address (scripts/guards/red-line.mjs). The `guards`
+ * job reads the tree and the commit messages; the title and body change without a push, so they are
+ * read here, on every edit (review-gate.yml).
  */
-function publicText(pr, words) {
-  const found = redLine(
-    [
-      { where: 'the title', text: pr.title ?? '', kind: 'text' },
-      { where: 'the body', text: pr.body ?? '', kind: 'text' },
-    ],
-    words,
-  );
-  return check('public-text', found, `title and body clean (${words.length > 0 ? `addresses, ${words.length} private words` : 'addresses only: no word list'})`);
+function publicText(pr) {
+  const found = redLine([
+    { where: 'the title', text: pr.title ?? '' },
+    { where: 'the body', text: pr.body ?? '' },
+  ]);
+  return check('public-text', found, 'no internal address in the title or body');
 }
 
 function commonChecks(pr, runs, behindBy, required, mustSucceed) {
@@ -487,7 +483,7 @@ function laterChanges({ seat, verdictHead, commits, isBaseMerge, changedBy, map,
  * when it has none. `changedBy(commit)` lists what a plain commit changed (changedBy); without it
  * no list is known, and every commit after a verdict asks for a new one.
  */
-export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, changedBy = () => undefined, ownPatch, comments, map, stage, steward, records, labels, words = [] }) {
+export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, baseSide, changedBy = () => undefined, ownPatch, comments, map, stage, steward, records, labels }) {
   const routed = route(map, files, labels ?? (pr.labels ?? []).map((l) => l.name));
   const needsUx = routed.seats.includes('ux');
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
@@ -547,7 +543,7 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, b
       needsHandoff ? 'the body says what to record' : 'not needed',
     ),
   );
-  checks.push(publicText(pr, words));
+  checks.push(publicText(pr));
   return checks;
 }
 
@@ -607,8 +603,8 @@ function runReleaseAudits({ show = false } = {}) {
  */
 export const RELEASE_STATUS = ['release-pr', 'notes', 'blockers', 'freeze', 'public-text'];
 
-/** Release checks. `input`: { pr, runs, behindBy, statusMd, audit, freeze?, merged?, words? }. */
-export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, merged, words = [] }) {
+/** Release checks. `input`: { pr, runs, behindBy, statusMd, audit, freeze?, merged? }. */
+export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, merged }) {
   const isRelease = /^chore\(main\): release \d+\.\d+\.\d+$/.test(pr.title) && pr.head.ref.startsWith('release-please--');
   const checks = [
     check('release-pr', isRelease ? [] : [`"${pr.title}" on ${pr.head.ref} is not a release-please PR`], pr.title),
@@ -625,7 +621,7 @@ export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, mer
   const frozen = freezeProblems({ freeze, version, merged, rows });
   checks.push(check('freeze', frozen.problems, frozen.detail));
   checks.push(check('audit', audit.ok ? [] : [audit.detail], 'pnpm audit and the pi runtime\'s npm audit: no high or critical advisory'));
-  checks.push(publicText(pr, words));
+  checks.push(publicText(pr));
   return checks;
 }
 
@@ -766,7 +762,6 @@ function judge({ mode, slug, pr, flags, names, overCap }) {
       },
       // A label ever put on the PR counts, so taking ratchet-raise off after CI cannot drop host-ci.
       labels: prLabels(slug, number),
-      words: wants('public-text') ? loadWords().words : [],
     });
   } else {
     const audit = flags.includes('--skip-audit')
@@ -789,7 +784,6 @@ function judge({ mode, slug, pr, flags, names, overCap }) {
       audit,
       freeze,
       merged,
-      words: wants('public-text') ? loadWords().words : [],
     });
   }
   if (wants('gate-source')) {

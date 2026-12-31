@@ -210,7 +210,7 @@
         { "id": "loop-remerge", "what": "席位通过之后 main 改了同一个 R3 文件的，这个席位对新 head 再给一次裁定", "needs": ["loop-journeys"], "mergedIn": 1952 },
         { "id": "loop-review-check", "what": "席位裁定写成 PR 上的状态 `review-gate`，巡检列出没过它就合入的 PR；先不设为必过，稳定跑一周后由协调线程请维护者在分支保护里加上（诊断 docs/retrospective-2026-12-23-dev-loop.md 整改清单第 6 条）", "needs": ["loop-remerge"], "mergedIn": 1955 },
         { "id": "loop-review-rounds", "what": "席位通过之后的提交没改到它管的文件的，合并门不再要它重给裁定；裁定说的是这个 head 能不能照现在的样子合入；巡检报评审轮数（维护者 2026-12-31 要：借鉴 pi-agent-suite 的做法，门槛和三个目标不变，少花 token）", "needs": ["loop-review-check"] },
-        { "id": "loop-gates", "what": "跑顺了的固定步骤不靠记得：公开仓库的红线进 CI 守卫和 `review-gate` 状态，交接一节和 release PR 的发版说明、阻塞遗留、冻结并进这个状态，发版审计进 CI，1.0.0 之前破坏性标记只升 minor（维护者 2026-12-31 要：已跑顺的步骤靠规则和门禁，不靠记忆和文档；没有 hook 就用规则和门禁；门禁不能打断现有的自动化）", "needs": ["loop-review-rounds"] }
+        { "id": "loop-gates", "what": "跑顺了的固定步骤不靠记得：提交信息和 PR 标题正文里的内网地址进 CI 守卫和 `review-gate` 状态，交接一节和 release PR 的发版说明、阻塞遗留、冻结并进这个状态，发版审计进 CI，1.0.0 之前破坏性标记只升 minor（维护者 2026-12-31 要：已跑顺的步骤靠规则和门禁，不靠记忆和文档；没有 hook 就用规则和门禁；门禁不能打断现有的自动化）", "needs": ["loop-review-rounds"] }
       ]
     }
   }

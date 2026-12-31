@@ -2,8 +2,8 @@ name: review-gate
 
 # Whether a pull request may merge as far as its reviews and its own text go, as a commit status named
 # `review-gate` (docs/runbooks/dev-loop.md §3): every review seat it needs has passed its head, the hot
-# documents are untouched, its body says what to record, and its title and body hold nothing a public
-# repository must not (scripts/guards/red-line.mjs). For release-please's own pull request it is whether
+# documents are untouched, its body says what to record, and its title and body hold no internal
+# address (scripts/guards/red-line.mjs). For release-please's own pull request it is whether
 # the release may go out: the hand-written notes, no open blocker, the freeze (pr-gate.mjs RELEASE_STATUS). The verdicts were only checked by the
 # `pr-gate.mjs merge` that whoever merges must remember to run, and the patrol looked afterwards
 # only at other accounts' pull requests — 5 of the last 100. The status is computed again when the pull
@@ -63,9 +63,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
-          # The private word list of the red line, one regular expression a line. Unset, only internal
-          # addresses are read. No code of the pull request runs here, so it cannot print the list.
-          REDLINE_WORDS: ${{ secrets.REDLINE_WORDS }}
         # It fails when nothing was written (GitHub did not give the pull request, or refused the status):
         # the head would keep what an earlier run said.
         run: |

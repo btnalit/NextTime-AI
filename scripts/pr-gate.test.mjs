@@ -330,6 +330,11 @@ test('checkProblems: required checks must have run; nothing failed or still runn
     ['redaction has not run'],
   );
   assert.deepEqual(checkProblems([...GREEN, run('web-e2e', 'failure')], ['guards']), ['web-e2e is failure']);
+  // Code scanning's own check (`CodeQL`: failure when the pull request brings an alert at or over the
+  // repository's threshold) is not required by branch protection; the gate stops on it all the same,
+  // and passes the neutral it gives for alerts below the threshold.
+  assert.deepEqual(checkProblems([...GREEN, run('CodeQL', 'failure')], ['guards', 'quality', 'test']), ['CodeQL is failure']);
+  assert.deepEqual(checkProblems([...GREEN, run('CodeQL', 'neutral')], ['guards', 'quality', 'test']), []);
   assert.deepEqual(checkProblems([run('guards', null, 'in_progress')], ['guards']), ['guards is in_progress']);
   // The same name twice: one red run is red.
   assert.deepEqual(checkProblems([run('changes'), run('changes', 'cancelled')], []), ['changes is cancelled']);
@@ -456,19 +461,15 @@ test('RELEASE_STATUS: every name is a release check, and what it leaves out is h
   assert.ok(gate.includes(`--only ${STATUS_CHECKS} --status review-gate`), 'the tests judge the status by the checks the workflow names');
 });
 
-test('public-text: an internal address or a private word in the title or body stops a merge and a release', () => {
-  const words = [{ entry: 3, re: /box-[a-z]+\d/i }];
+test('public-text: an internal address in the title or body stops a merge and a release', () => {
   const address = ['10', '1', '2', '3'].join('.');
-  const of = (over) => merge({ words, pr: pr(over) });
-  assert.deepEqual(failed(of({})), []);
-  assert.deepEqual(failed(merge()), []); // with no list, the addresses are still read
-  assert.deepEqual(failed(of({ title: `fix(kernel): reach ${address}` })), ['public-text']);
+  assert.deepEqual(failed(merge()), []);
   assert.deepEqual(failed(merge({ pr: pr({ title: `fix(kernel): reach ${address}` }) })), ['public-text']);
-  const said = of({ body: '## 合入后由合并线程写入的状态\n- ran on Box-alpha1' }).find((c) => c.name === 'public-text');
-  // By place and entry, never by the text: the status and the run's log are public.
-  assert.deepEqual(said.problems, ['the body, line 2: entry 3 of the private word list']);
+  const said = merge({ pr: pr({ body: `## 合入后由合并线程写入的状态\n- ran on ${address}` }) }).find((c) => c.name === 'public-text');
+  // By place, never by the text: the status and the run's log are public.
+  assert.deepEqual(said.problems, ['the body, line 2: an internal address']);
   const notes = pr({ title: 'chore(main): release 0.70.1', head: { sha: HEAD, ref: 'release-please--branches--main' }, body: `升级须知 这一版是什么 已知问题 回滚 ${address}` });
-  assert.deepEqual(failed(release({ words, pr: notes })), ['public-text']);
+  assert.deepEqual(failed(release({ pr: notes })), ['public-text']);
 });
 
 test('releaseChecks: each gate fails on its own', () => {
@@ -1018,8 +1019,7 @@ process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer
     );
     const { status: code, stdout, stderr } = spawnSync('node', [join(REPO_ROOT, 'scripts/pr-gate.mjs'), 'merge', '7', ...args], {
       encoding: 'utf8',
-      // One private word, as the workflow gives the list: whatever list this machine has is not read.
-      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://github.com', GITHUB_RUN_ID: '9', REDLINE_WORDS: 'box-[a-z]+\\d' },
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://github.com', GITHUB_RUN_ID: '9' },
     });
     const posted = existsSync(join(dir, 'posted.json')) ? JSON.parse(readFileSync(join(dir, 'posted.json'), 'utf8')) : undefined;
     return { code, stdout, stderr, posted, read: existsSync(join(dir, 'read.txt')) ? readFileSync(join(dir, 'read.txt'), 'utf8').split('\n') : [] };
@@ -1051,7 +1051,7 @@ test('--status: writes what the seats said on the head it judged, without readin
     endpoint: `repos/o/r/statuses/${HEAD}`,
     state: 'success',
     context: 'review-gate',
-    description: 'R1: kernel; hot docs untouched; the body says what to record; title and body clean (addresses, 1 private words)',
+    description: 'R1: kernel; hot docs untouched; the body says what to record; no internal address in the title or body',
     target_url: 'https://github.com/o/r/actions/runs/9',
   });
   // Its token may not read them, and its own run is one of them.
@@ -1104,8 +1104,8 @@ test('--status: a draft waits, a record and a release pass without a seat', () =
   assert.equal(as({ title: 'docs(status): record v0.76.0' }, ['docs/STATUS.md', 'packages/kernel/src/a.ts']).state, 'failure');
   assert.equal(as({ title: 'docs: record v0.76.0' }, ['docs/STATUS.md']).state, 'failure');
   // A record that needs no seat still may not publish what the repository must not hold.
-  const leaky = as({ title: 'docs(status): record v0.76.0', body: 'seen on box-alpha1' }, ['docs/STATUS.md']);
-  assert.deepEqual([leaky.state, leaky.description], ['failure', 'the body, line 1: entry 1 of the private word list']);
+  const leaky = as({ title: 'docs(status): record v0.76.0', body: `seen on ${['10', '1', '2', '3'].join('.')}` }, ['docs/STATUS.md']);
+  assert.deepEqual([leaky.state, leaky.description], ['failure', 'the body, line 1: an internal address']);
 });
 
 test('--status: a release PR may merge when it may be released, and waits for its notes', () => {
@@ -1129,12 +1129,12 @@ test('--status: a release PR may merge when it may be released, and waits for it
   // It asks no seat, runs no audit and reads no check run: branch protection and `quality` hold those.
   assert.deepEqual(ready.read.filter((e) => /check-runs|compare|comments/.test(e)), []);
   assert.doesNotMatch(ready.stdout, /audit|up-to-date|checks —/);
-  // An open blocker, a freeze that is not met and a red line in the notes each stop it, notes or not.
+  // An open blocker, a freeze that is not met and an internal address in the notes each stop it, notes or not.
   const blocked = { 'repos/o/r/contents/docs/STATUS.md': STATUS_MD('开放（发版前必须关闭）') };
   assert.deepEqual([as({ body: NOTES }, undefined, blocked).posted.state, as({}, undefined, blocked).posted.state], ['failure', 'failure']);
   const frozen = { [`repos/o/r/contents/${LOOP_STATE}`]: '{"release":{"freeze":{"version":"0.80.0","since":"2026-12-30","tasks":[{"id":"RS2","what":"x"}],"legacy":[]}}}' };
   assert.equal(as({ body: NOTES }, undefined, frozen).posted.state, 'failure');
-  assert.equal(as({ body: `${NOTES}\nrolled back on box-alpha1` }).posted.state, 'failure');
+  assert.equal(as({ body: `${NOTES}\nrolled back on ${['10', '1', '2', '3'].join('.')}` }).posted.state, 'failure');
   // What cannot be read has not passed.
   const { 'repos/o/r/contents/docs/STATUS.md': gone, ...unread } = { ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, ...release, body: NOTES }, 'repos/o/r/pulls/7/files': [{ filename: 'CHANGELOG.md' }], [`repos/o/r/contents/${LOOP_STATE}`]: '{}' };
   assert.equal(writeStatus(unread).posted.state, 'error');

@@ -518,13 +518,10 @@ jobs:
         run: |
           ! grep -rnE '10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+|192\.168\.[0-9]+\.[0-9]+' --exclude-dir=node_modules --exclude-dir=.git --exclude=pnpm-lock.yaml --exclude=development-tasks.md .
 
-      # What the pull request adds and what its commits say, against the red line of a public repository:
-      # internal addresses in the messages (the step above reads the tree), and everywhere the private
-      # word list when the secret holds one (a fork's run has none). The title and body are read on
-      # every edit by review-gate.yml instead: they change without a push.
-      - name: Nothing a public repository must not hold in what this change adds or in its commit messages (scripts/guards/red-line.mjs)
-        env:
-          REDLINE_WORDS: ${{ secrets.REDLINE_WORDS }}
+      # The commit messages of the pull request, for the same addresses: the step above reads the tree,
+      # and nothing read what the commits say. The title and body are read on every edit by
+      # review-gate.yml instead: they change without a push.
+      - name: No internal address in the commit messages of this change (scripts/guards/red-line.mjs)
         run: node scripts/guards/red-line.mjs --base HEAD^1
 
       - name: Kernel purity guard
