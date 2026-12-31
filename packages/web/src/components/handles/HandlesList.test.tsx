@@ -65,7 +65,11 @@ function show(
   localStorage.setItem('nexttime.lang', lang);
   return render(
     <LangProvider>
-      <HandlesList http={http} scope={scope} revision={revision} />
+      {scope === 'service' ? (
+        <HandlesList http={http} scope="service" serviceAccountId={SERVICE.onBehalfOf} />
+      ) : (
+        <HandlesList http={http} scope="self" revision={revision} />
+      )}
     </LangProvider>,
   );
 }
@@ -122,12 +126,14 @@ describe('HandlesList', () => {
     expect(screen.getByTestId('handles-self').textContent).not.toContain('eyJ');
   });
 
-  it('for an owner’s service scope, lists only service accounts’ sessions, named', async () => {
-    const { http } = scriptedHttp(() => ({ items: [ENTRY, MCP_A, SERVICE] }));
+  it('for a service account, lists only its own sessions, named', async () => {
+    const other = handle({ ...SERVICE, sessionId: 'session-other', onBehalfOf: 'another-account' });
+    const { http } = scriptedHttp(() => ({ items: [ENTRY, MCP_A, other, SERVICE] }));
     show(http, 'service');
     const row = await screen.findByTestId('handle-session-session-service');
     expect(row.textContent).toContain('服务账号会话');
     expect(row.textContent).toContain(' · ci-bot');
+    expect(screen.queryByTestId('handle-session-session-other')).toBeNull();
     expect(screen.queryByTestId('handle-session-session-mcp')).toBeNull();
     expect(screen.queryByTestId('handle-session-session-entry')).toBeNull();
   });
@@ -230,7 +236,7 @@ describe('HandlesList', () => {
     cleanup();
     show(scriptedHttp(() => ({ items: [] })).http, 'service');
     expect((await screen.findByTestId('handles-service-empty')).textContent).toBe(
-      '服务账号现在没有有效的会话凭证。',
+      '这个服务账号现在没有有效的会话凭证。',
     );
   });
 

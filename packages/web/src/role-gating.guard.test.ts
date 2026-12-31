@@ -814,9 +814,8 @@ interface AllowedNames {
  *  (and the platform audit page, which uses only its static suggestions) reach (review of #554,
  *  P3-3). Only ever shrinks. */
 const AUDIT_PICKER_IMPORTERS: Readonly<Record<string, string>> = {
-  'components/AuditPage.tsx': 'the audit route',
-  'components/audit/AuditLogSection.tsx': 'the audit route',
-  'components/audit/ExplainSection.tsx': 'the audit route',
+  'components/audit/AuditAdvanced.tsx': 'the audit route',
+  'components/audit/AuditFilters.tsx': 'the audit route',
   'components/audit/ProvenanceToolsSection.tsx': 'the audit route',
   'components/platform/PlatformAuditPage.tsx': 'only the static platformAuditActionSuggestions()',
   'lib/audit-id-picker.tsx': 'the picker component: types and optionMatches, no loader',
@@ -840,12 +839,20 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
     why: "MembersPage's add-member button, behind canManage (create_principal)",
   },
   'components/CreatePrincipalForm.tsx': {
-    names: ['create_principal'],
-    why: "MembersPage's header menu, behind canManage",
+    names: ['create_principal', 'grant_capability'],
+    why: "MembersPage's header menu, behind canManage (both are an owner's)",
   },
   'components/PrincipalDetail.tsx': {
-    names: ['disable_principal', 'rotate_api_key', 'set_principal_role'],
+    names: ['disable_principal', 'rotate_api_key'],
     why: 'MembersPage hands it canManage; the page needs list_principals',
+  },
+  'components/members/RolePicker.tsx': {
+    names: ['set_principal_role'],
+    why: 'MembersTable draws it for an `editable` row and PrincipalDetail for canManage, both MembersPage’s canManage',
+  },
+  'components/members/BulkRoleDialog.tsx': {
+    names: ['set_principal_role'],
+    why: "opened from MembersPage's selection, which only canManage may make",
   },
   'components/members/IssueServiceHandleSection.tsx': {
     names: ['issue_service_handle'],
@@ -893,7 +900,7 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   },
   'components/connect/RefreshOperationGovernanceConfirm.tsx': {
     names: ['refresh_operation_governance'],
-    why: "SystemAccessCard's canManage; the catalog's GateOwnedParamsNotice mounts it only when can('refresh_operation_governance') !== false",
+    why: "SystemAccessDetail's canManage; the catalog's GateOwnedParamsNotice mounts it only when can('refresh_operation_governance') !== false",
   },
   'components/account/IssueOwnHandleSection.tsx': {
     names: ['issue_handle'],
@@ -921,9 +928,9 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   },
   'components/systems/SystemsPage.tsx': {
     names: ['cancel_connection_request', 'revoke_capability'],
-    why: 'revoke via SystemAccessCard canRevoke (canManage); cancel inside the requests section (canRequest)',
+    why: 'revoke via SystemAccessGrants canManage; cancel inside the requests section (canRequest)',
   },
-  'components/systems/SystemAccessCard.tsx': {
+  'components/systems/SystemAccessDetail.tsx': {
     names: ['publish_manifest', 'rotate_connection_secret'],
     why: 'SystemsPage hands it canPublish / canManage',
   },
@@ -933,7 +940,7 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
       'propose_gate_address_change',
       'withdraw_gate_address_change',
     ],
-    why: "legacy 701: SystemAccessCard opens the move-address sheet behind canRotateSecret (canManage); its withdraw also shows in GatekeeperDetailDrawer, only when get_gatekeeper gave pendingAddressChange, which the kernel gives an owner only (withdraw's role)",
+    why: "legacy 701: SystemAccessDetail's address tab, behind canManage, opens the move-address sheet; its withdraw shows there too, only when get_gatekeeper gave pendingAddressChange, which the kernel gives an owner only (withdraw's role)",
   },
   'components/approvals/useApprovalQueue.ts': {
     names: ['approve', 'reject', 'set_auto_approved_action_kind'],
@@ -966,7 +973,7 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
 const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   'components/systems/GateAddressChangeSheet.tsx': {
     names: ['preview_gate_address_change'],
-    why: 'legacy 701: run from 更换地址, which SystemAccessCard opens behind canRotateSecret (canManage)',
+    why: 'legacy 701: run from the move-address sheet, which SystemAccessDetail opens on its address tab, behind canManage',
   },
   'components/ApprovalQueuePage.tsx': {
     names: ['list_action_requests'],
@@ -981,13 +988,16 @@ const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
     why: 'the members route, gated on list_principals by the route table',
   },
   'components/AuditPage.tsx': {
-    names: ['reconstruct'],
-    why: 'the audit route, gated on audit_query by the route table (reconstruct: the same roles)',
+    names: ['audit_query'],
+    why: 'the audit route, gated on audit_query by the route table',
   },
-  'components/audit/AuditLogSection.tsx': { names: ['audit_query'], why: 'AuditPage, as above' },
-  'components/audit/ExplainSection.tsx': {
-    names: ['export_prov'],
-    why: 'AuditPage, as above (export_prov: the same roles)',
+  'components/audit/AuditDrawers.tsx': {
+    names: ['reconstruct'],
+    why: 'AuditPage, as above (reconstruct: the same roles)',
+  },
+  'components/audit/AuditRowDetail.tsx': {
+    names: ['export_prov', 'get_action'],
+    why: "AuditPage, as above (export_prov: the same roles); the request is read only when can('get_action')",
   },
   'components/audit/ApprovalContext.tsx': {
     names: ['get_action'],
@@ -1007,7 +1017,7 @@ const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   },
   'components/connect/RefreshOperationGovernanceConfirm.tsx': {
     names: ['preview_gate_instance_enable', 'preview_gatekeeper_resync'],
-    why: "SystemAccessCard's canManage; the catalog's GateOwnedParamsNotice mounts it only after list_available_gate_instances (=== true) found the gate linked, or (legacy 214) found it not linked — a gate the workspace connected itself",
+    why: "SystemAccessDetail's canManage; the catalog's GateOwnedParamsNotice mounts it only after list_available_gate_instances (=== true) found the gate linked, or (legacy 214) found it not linked — a gate the workspace connected itself",
   },
   'components/readiness/useExecutionReadiness.ts': {
     names: ['execution_readiness'],
@@ -1050,8 +1060,11 @@ const ROUTE_LINK_ALLOWED: Readonly<Record<string, string>> = {
   'routes.tsx':
     'in-page navigation on a route the reader already opened (approvals, platform integrations), ' +
     'and the platform-only landing redirect',
-  'components/audit/ExplainSection.tsx':
-    'an in-page re-explain on the audit route, which its reader already opened',
+  'components/AuditPage.tsx':
+    'its own filters and drawers in its own URL, on the route its reader already opened (batch 9d)',
+  'components/audit/ExplainResultView.tsx': 'an in-page re-explain on the audit route, as above',
+  'components/audit/SavedAuditFilters.tsx': 'the audit page as filtered now, on that page',
+  'lib/saved-audit-filters.ts': 'the audit page’s own filters, kept as its address',
   'session/useSessionMachine.ts':
     'lands a platform-only session (an administrator, no workspace) on the platform overview',
 };

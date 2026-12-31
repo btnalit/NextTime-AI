@@ -15,7 +15,7 @@ import { type CatalogTab, hrefs } from '../../lib/router.js';
  * components/readiness/readiness-copy: the one place `ExecutionReadinessMissingWire.code` (and,
  * for `no_grant`, its `gateId`) turns into console copy — used by `ExecutionReadinessCard`
  * (「我的智能体」 on 今天, its only place since batch 14a) and, for the
- * per-gate reasons, `systems/SystemAccessCard`, so they never drift on wording or on which page a
+ * per-gate reasons, `systems/SystemAccessReachability`, so they never drift on wording or on which page a
  * code sends the reader to. (J1's original hint bar, `ExecutionPrerequisiteBar`, was unmounted by
  * P3-5 and deleted with leftover 98.)
  * `missing.code` itself is never rendered — every caller goes through `missingCauseText` /
@@ -407,7 +407,7 @@ function missingDestination(
     case 'excluded_by_profile':
       return hrefs.agent();
     case 'excluded_by_policy':
-      return hrefs.models();
+      return hrefs.modelsTab('agent');
     case 'disabled_by_platform':
       return undefined;
     // The system's own drawer says which Operations and whose step it is.
@@ -535,7 +535,7 @@ export function gateReasonText(
     // Legacy 675: the gate's own drawer says when and why (`platformSuspension`).
     case 'suspended_by_platform':
       return t(
-        '门被平台暂停：对它的每次调用都被拒绝，暂停原因在门详情里。工作区里解除不了，要请平台管理员恢复。',
+        '门被平台暂停：对它的每次调用都被拒绝，原因写在「系统与授权」里。工作区里解除不了，要请平台管理员恢复。',
         'The gate is suspended by the platform: every call to it is refused, and its details say why. Nothing in this workspace lifts it; ask a platform administrator to resume it.',
       );
     case 'definition_mismatch':
@@ -584,7 +584,7 @@ function gateReasonDestination(
     case 'not_granted':
       return hrefs.access();
     case 'excluded_by_policy':
-      return hrefs.models();
+      return hrefs.modelsTab('agent');
     case 'excluded_by_profile':
       return hrefs.agent();
     case 'no_worker':

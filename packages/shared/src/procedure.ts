@@ -145,7 +145,7 @@ export type ProcedureStep = z.infer<typeof ProcedureStepSchema>;
 
 /** GO19: a step as `propose_procedure` takes it — without what an `operation` or `approval` step
  *  would say of a goal's plan, which this version does not act on: such a Procedure still makes no
- *  plan (the kernel's `from-procedure.ts`); nor, of a `verify` step's check, its `intent` (RS2).
+ *  plan (the kernel's `from-procedure.ts`).
  *  {@link ProcedureStepSchema} knows those fields, so a Procedure a later version stored still
  *  reads. */
 export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
@@ -157,8 +157,7 @@ export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
   }),
   ProcedureWorkerStepSchema,
   ProcedureApprovalStepSchema.pick({ kind: true, description: true }),
-  // RS2: a check says no `intent` yet, as in a submitted plan (`goal-plan.ts`).
-  ProcedureVerifyStepSchema.extend({ check: StepAcceptanceCheckSchema.optional() }),
+  ProcedureVerifyStepSchema,
 ]);
 
 /** Propose-time content (permissive — see this module's doc comment). */

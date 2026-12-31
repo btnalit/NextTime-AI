@@ -15,7 +15,12 @@ import {
   validateOutput,
 } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
-import { goalDetail, goalRun, stepRun } from '../components/goals/goal-fixtures.test-helpers.js';
+import {
+  checkBaseline,
+  goalDetail,
+  goalRun,
+  stepRun,
+} from '../components/goals/goal-fixtures.test-helpers.js';
 import {
   type GoalMilestone,
   absenceOperationKey,
@@ -181,7 +186,7 @@ describe('lib/goals', () => {
     const names = new Map([['g-1', '内网主机']]);
     // The requester reads this, and may be the one person who approves on that gate.
     expect(planHintText(asksGate, zh, names)).toBe(
-      '检查点「go」要由能审批门「内网主机」动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标会停在这里等人处理。可以请工作区所有者给另一位成员这个权限，或者驳回，让助手改由请求人决定。',
+      '检查点「go」要由能审批门「内网主机」动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标会停在这里等人处理。工作区所有者可以给另一位成员这个权限，或者驳回，让助手改由请求人决定。',
     );
     expect(planHintText(asksGate, en, names, 'revision')).toMatch(
       /^Checkpoint “go” is for whoever may approve actions on gate “内网主机” — not the requester, unless the plan says they may too — and there is nobody now: the goal would pause there/,
@@ -1742,6 +1747,8 @@ describe('lib/goals', () => {
           rounds: [{ round: 1, planRevision: 1, openedAt: '2026-10-20T00:04:00.000Z', checks: [] }],
           steps: [],
           absenceBaselines: [],
+          baselinesRequired: true,
+          checkBaselines: [],
           overriddenChecks: [],
         } as unknown as GoalDetailWire['acceptance'],
       });
@@ -1831,6 +1838,8 @@ describe('lib/goals', () => {
       rounds: [],
       steps: [],
       absenceBaselines: [look(status)],
+      baselinesRequired: true,
+      checkBaselines: [],
       overriddenChecks: [],
     });
     for (const status of ['never_seen_present', 'unavailable'] as const) {
@@ -1841,6 +1850,44 @@ describe('lib/goals', () => {
     for (const read of [goal, { ...goal, acceptance: acceptance('seen_present') }]) {
       expect(goalStateNote(read, undefined, budget, zh)?.text).toMatch(/^需要人决定：验收没通过/);
     }
+  });
+
+  it('RS2: a decision pause on the goal’s own checks names them and what to do, and an absence check beside them too', () => {
+    const goal = goalDetail({
+      status: 'paused',
+      pauseReason: 'needs_decision',
+      steps: [stepRun({ status: 'pending', attemptCount: 0, attempts: [] })],
+      acceptance: { ...goalDetail().acceptance, checkBaselines: [checkBaseline()] },
+    });
+    const note = goalStateNote(goal, undefined, goalBudgetRows(goal, zh), zh, {
+      readerIsRequester: true,
+    });
+    expect(note?.tone).toBe('warn');
+    expect(note?.text).toMatch(/^需要人决定：平台在开工前先看了验收检查，「certs」已经成立/);
+    const gone = {
+      ...goal,
+      acceptance: {
+        ...goal.acceptance,
+        absenceBaselines: [
+          {
+            stepKey: null,
+            checkKey: 'gone',
+            take: 1,
+            look: 1,
+            status: 'never_seen_present' as const,
+            attempts: 1,
+            lastError: null,
+            observationId: null,
+            createdAt: '2026-10-20T00:00:00.000Z',
+            settledAt: '2026-10-20T00:01:00.000Z',
+          },
+        ],
+      },
+    };
+    expect(
+      goalStateNote(gone, undefined, goalBudgetRows(gone, zh), zh, { readerIsRequester: true })
+        ?.text,
+    ).toMatch(/「certs」已经成立.*另外，某条“不存在”检查要删的东西也没看到它在/);
   });
 
   it('when the run’s first attempt started — of any step, superseded ones too — or null before any (#786 review #501)', () => {
@@ -1875,6 +1922,8 @@ describe('lib/goals', () => {
         rounds: [round(status)],
         steps: [],
         absenceBaselines: [],
+        baselinesRequired: true,
+        checkBaselines: [],
         overriddenChecks: [],
       }) as unknown as GoalDetailWire['acceptance'];
     for (const status of ['failed', 'unavailable'] as const) {
@@ -2192,6 +2241,43 @@ describe('lib/goals', () => {
     expect(isStepContractHint(hint('collect'))).toBe(false);
   });
 
+  it('RS2: a plan that cannot act, with checks that expect a change, says when the goal would stop — and, on a proposal, what to ask for', () => {
+    const hint = (...checkKeys: string[]) => ({
+      code: 'acceptance_change_without_execution' as const,
+      checkKeys,
+      message: 'm',
+    });
+    expect(planHintText(hint('up'), zh)).toBe(
+      '这个计划的步骤都不能动手，验收检查「up」却期望目标带来变化：平台会在开工前先看一次，已经成立的话，目标在第一步之前就停下。只是要确认现状的话，可以驳回，让助手把它写成「要求保持」。',
+    );
+    // One that holds already is enough to stop the goal.
+    expect(planHintText(hint('up', 'open'), zh)).toContain('先看一次，有一条已经成立的话，目标');
+    expect(planHintText(hint('up', 'open'), en)).toMatch(
+      /acceptance checks “up”, “open” expect the goal.* if any of them holds already\..*has them say “must stay so”\.$/,
+    );
+    // A plan in force may have steps behind it: nothing is said of the time before the work.
+    expect(planHintText(hint('up'), zh, new Map(), 'revision')).toBe(
+      '这个计划的步骤都不能动手，验收检查「up」却期望目标带来变化：平台会先看一次，已经成立的话，目标会停下来，等请求人决定。',
+    );
+    expect(planHintText(hint('up'), en, new Map(), 'revision')).toMatch(
+      /the platform looks first: if it holds already, the goal stops for the requester to decide\.$/,
+    );
+    expect(isStepAuthorityHint(hint('up'))).toBe(false);
+  });
+
+  it('RS2: a plan that can act with no check the platform makes says nothing is looked at first; one that only looks does not', () => {
+    for (const code of ['requester_confirm_only', 'review_only', 'review_and_confirm'] as const) {
+      const only = planHintText({ code, message: 'm' }, zh);
+      expect(planHintText({ code, message: 'm', planActs: false }, zh)).toBe(only);
+      expect(planHintText({ code, message: 'm', planActs: true }, zh)).toBe(
+        `${only}它会动手，平台不在开工前核对现状。`,
+      );
+      expect(planHintText({ code, message: 'm', planActs: true }, en)).toMatch(
+        /\. Its steps can act, and the platform does not check how things are before the work\.$/,
+      );
+    }
+  });
+
   it('S11 GO18 (UX acceptance of #1102): a plan reviewed and then confirmed says both decide; the review row does not repeat its label', () => {
     const both = planHintText({ code: 'review_and_confirm', message: 'm' }, zh);
     expect(both).toBe(
@@ -2286,6 +2372,9 @@ describe('lib/goals', () => {
     // #786 UX P3: inside a sentence that already says the try failed, only why.
     expect(checkErrorReason('gate_timeout', en)).toBe('code gate_timeout');
     expect(checkErrorReason('gate_unreachable', zh)).toBe('连不上门');
+    // A gate's refusal, inside the sentence that says the look went nowhere (RS2).
+    expect(checkErrorReason('invalid_params', zh)).toBe('门认为参数不对');
+    expect(checkErrorReason('invalid_params', en)).toBe('the gate found the parameters invalid');
     expect(checkErrorLabel('gate_unreachable', zh)).toBe('连不上门');
   });
 });

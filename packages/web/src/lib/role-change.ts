@@ -17,11 +17,14 @@ import type { Translate } from './i18n.js';
  *   what they gain and lose.
  * - The reader changing their own role (only an owner edits roles, so it is always a step down):
  *   `medium`, listing what they lose — they cannot change it back themselves.
- * - Everything else (only taking powers away): saved straight away, with an undo in the toast —
- *   unless undoing it would itself be `irreversible` (`PrincipalDetail`).
+ * - Everything else (only taking powers away): `undoable` — a `medium` confirm too, and once saved an
+ *   undo in the toast, unless undoing it would itself be `irreversible` (`members/RolePicker`). It
+ *   was saved straight away while a 「保存」 button stood behind the picker; now that picking is the
+ *   act, one arrow key in a closed list would do it (credentials review of batch 9a). The undo puts
+ *   the role back, not what the change ended ({@link roleChangeEnds}).
  */
 
-export type RoleChangeTier = 'direct' | 'medium' | 'irreversible';
+export type RoleChangeTier = 'undoable' | 'medium' | 'irreversible';
 
 export function roleChangeTier(
   kind: string,
@@ -29,11 +32,22 @@ export function roleChangeTier(
   to: Role,
   isSelf: boolean,
 ): RoleChangeTier {
-  if (from === to) return 'direct';
+  if (from === to) return 'undoable';
   if (kind === 'service' && to === 'owner') return 'irreversible';
   if (gainedPowers(from, to).length > 0) return 'medium';
   if (isSelf) return 'medium';
-  return 'direct';
+  return 'undoable';
+}
+
+/** What a change that takes something away ends at once and for good (kernel `applyRoleChange`):
+ *  the running Tasks and the keys that hold more than the new role covers. `null` when it takes
+ *  nothing away. */
+export function roleChangeEnds(from: Role, to: Role, t: Translate): string | null {
+  if (roleLosses(from, to, t).length === 0) return null;
+  return t(
+    '超出新角色的运行中任务和会话凭证立即结束，把角色改回来也不恢复',
+    'Running tasks and Handles that hold more than the new role end at once, and putting the role back does not bring them back',
+  );
 }
 
 interface Power {

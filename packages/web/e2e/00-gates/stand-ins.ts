@@ -45,7 +45,7 @@ export function before(minutes: number): string {
 // --- 能力目录 · Operation ------------------------------------------------------------------------
 
 /** Two gates share the name 「orders」: the rows and the system filter add each one's short id. */
-const ORDERS_EU = '6a0e0000-0000-4000-8000-0000000000a1';
+export const ORDERS_EU = '6a0e0000-0000-4000-8000-0000000000a1';
 const ORDERS_US = '6a0e0000-0000-4000-8000-0000000000b2';
 const BILLING = '6a0e0000-0000-4000-8000-0000000000c3';
 
@@ -122,6 +122,170 @@ export function connectionRequests(requestedBy: string) {
       completedAt: null,
     },
   ];
+}
+
+// --- 模型与配额 · 审批策略 -------------------------------------------------------------------------
+
+/** Six rules set by the signed-in owner: each impact, each handling, one for every system, one
+ *  「总是允许」 whose action has a newer version and one whose action is no longer published. */
+export function approvalRules(setBy: string) {
+  const rule = (n: number, overrides: Record<string, unknown>) => ({
+    id: `6b0e0000-0000-4000-8000-0000000000e${n}`,
+    gatekeeperId: BILLING,
+    actionKindTag: 'invoice.sync',
+    blastRadius: 'medium',
+    autoApprove: false,
+    requesterCanApprove: null,
+    setBy,
+    createdAt: before(n * 24 * 60),
+    updatedAt: before(n * 24 * 60),
+    operationVersion: null,
+    publishedOperationVersion: 1,
+    autoApproveConsent: 'current',
+    ...overrides,
+  });
+  return [
+    rule(1, { autoApprove: true, operationVersion: 1 }),
+    rule(2, {
+      actionKindTag: 'payment.cancel',
+      blastRadius: 'high',
+      requesterCanApprove: false,
+    }),
+    rule(3, {
+      gatekeeperId: null,
+      actionKindTag: 'refund.cancel',
+      blastRadius: 'high',
+      requesterCanApprove: false,
+      publishedOperationVersion: null,
+    }),
+    rule(4, {
+      gatekeeperId: ORDERS_EU,
+      actionKindTag: 'order.sync',
+      autoApprove: true,
+      operationVersion: 1,
+      publishedOperationVersion: 2,
+      autoApproveConsent: 'definition_changed',
+    }),
+    rule(5, {
+      actionKindTag: 'ledger.export',
+      blastRadius: 'low',
+      autoApprove: true,
+      operationVersion: 2,
+      publishedOperationVersion: null,
+      autoApproveConsent: 'definition_changed',
+    }),
+    rule(6, {
+      gatekeeperId: ORDERS_EU,
+      actionKindTag: 'shipment.retry',
+      requesterCanApprove: true,
+    }),
+  ];
+}
+
+/** The published actions beside those rules. `OPERATIONS` has no `order.sync` on `ORDERS_EU`, and
+ *  the page judges the suspended rule by the impact of the version published there now; that
+ *  system describes nothing, so the row shows the action's name alone. */
+export const APPROVAL_OPERATIONS = [
+  ...OPERATIONS,
+  {
+    gatekeeperId: ORDERS_EU,
+    name: 'order.sync',
+    description: '',
+    mode: 'execute',
+    blastRadius: 'medium',
+    autoApprovable: false,
+    version: 2,
+    status: 'published',
+  },
+];
+
+// --- 系统与授权 · 已接入 --------------------------------------------------------------------------
+
+/** Four more, so the list is long enough to have its search box. */
+const MORE_SYSTEMS = ['crm', 'ledger', 'shipping', 'warehouse'].map((name, i) => ({
+  id: `6a0e0000-0000-4000-8000-0000000000d${i}`,
+  name,
+}));
+
+/** What the console reads for six connected systems, `orders` granted to the signed-in owner. */
+export function connectedSystems(owner: string) {
+  const reach = (gateId: string, name: string, granted: boolean) => ({
+    gateId,
+    name,
+    granted,
+    publishedOperationCount: 5,
+    observeOperationCount: 2,
+    executeOperationCount: 3,
+    disabledOperations: [],
+    definitionMismatch: [],
+    excludedByPolicy: false,
+    excludedByProfile: false,
+    inEntryScope: true,
+    workerDefinitionIds: [],
+    ...(granted ? { status: 'direct' } : { status: 'unreachable', reason: 'not_granted' }),
+  });
+  const operations = [ORDERS_EU, BILLING].flatMap((gatekeeperId) =>
+    VERBS.map((verb) => ({
+      gatekeeperId,
+      name: `${gatekeeperId === BILLING ? 'invoice' : 'order'}.${verb.key}`,
+      description: `${verb.zh}${gatekeeperId === BILLING ? '发票' : '订单'}`,
+      mode: verb.mode,
+      blastRadius: verb.blastRadius,
+      autoApprovable: verb.mode === 'observe',
+      version: 1,
+      status: 'published',
+      origin: 'import',
+    })),
+  );
+  const gatekeepers = [
+    ...GATEKEEPERS.filter((gate) => gate.id !== ORDERS_US),
+    ...MORE_SYSTEMS.map((system) => ({
+      ...system,
+      kind: 'http',
+      status: 'active',
+      createdAt: before(6 * 24 * 60),
+      operationCount: 5,
+    })),
+  ];
+  return {
+    readiness: {
+      principalId: owner,
+      ready: true,
+      missing: [],
+      gates: [
+        reach(ORDERS_EU, 'orders', true),
+        reach(BILLING, 'billing', false),
+        ...MORE_SYSTEMS.map(({ id, name }) => reach(id, name, false)),
+      ],
+      workers: [],
+    },
+    operations,
+    gatekeepers,
+    grants: [
+      {
+        id: '6c0e0000-0000-4000-8000-0000000000e1',
+        principalId: owner,
+        resourceType: 'gatekeeper',
+        resourceId: ORDERS_EU,
+        scope: {},
+        status: 'active',
+        grantedBy: owner,
+        createdAt: before(3 * 24 * 60),
+        revokedAt: null,
+        expiresAt: null,
+      },
+    ],
+    gatekeeper: (gatekeeperId: unknown) => {
+      const gate = gatekeepers.find((row) => row.id === gatekeeperId);
+      if (!gate) throw new Error(`no gate ${String(gatekeeperId)}`);
+      return {
+        ...gate,
+        operationDigestCheck: 'declared',
+        health: 'ok',
+        operations: operations.filter((operation) => operation.gatekeeperId === gate.id),
+      };
+    },
+  };
 }
 
 // --- 图谱 · 一个对象的邻居 ------------------------------------------------------------------------
@@ -376,4 +540,132 @@ export function taskRows(owner: string) {
       input: { need: '看看上联链路今天有没有再抖动' },
     }),
   ];
+}
+
+// --- 审计 (console batch 9d) ---------------------------------------------------------------------
+
+const auditId = (n: number): string => `7c0a0000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const AUDIT_OWNER = auditId(1);
+const AUDIT_MEMBER = auditId(2);
+const AUDIT_OPERATOR = auditId(3);
+const AUDIT_SERVICE = auditId(4);
+const AUDIT_REQUEST = auditId(20);
+const AUDIT_TASK = auditId(21);
+
+const AUDIT_NAMES: Readonly<Record<string, { readonly kind: string; readonly name: string }>> = {
+  [AUDIT_OWNER]: { kind: 'principal', name: '林舟' },
+  [AUDIT_MEMBER]: { kind: 'principal', name: '周岚' },
+  [AUDIT_OPERATOR]: { kind: 'principal', name: '赵启明' },
+  [AUDIT_SERVICE]: { kind: 'principal', name: '夜间巡检' },
+  [AUDIT_REQUEST]: { kind: 'actionRequest', name: '重启 web-staging' },
+  [AUDIT_TASK]: { kind: 'task', name: '查 web-staging 为什么变慢' },
+};
+
+const auditRow = (
+  n: number,
+  minutes: number,
+  actorPrincipalId: string,
+  action: string,
+  resource: readonly [type: string, id: string],
+  actingThrough: string,
+  payload: Record<string, unknown> = {},
+  actingName: string | null = null,
+) => ({
+  id: auditId(100 + n),
+  actorPrincipalId,
+  action,
+  resourceType: resource[0],
+  resourceId: resource[1],
+  payload,
+  createdAt: before(minutes),
+  actingThrough,
+  actingSessionId: null,
+  actingName,
+});
+
+/** One record for each thing the table tells apart: a transition's status, a Worker, the entry and
+ *  admin agents, a service account, a refusal, a call that changed nothing, a hidden value. */
+const AUDIT_ROWS = [
+  auditRow(
+    1,
+    4,
+    AUDIT_OPERATOR,
+    'action_request.approve',
+    ['action_request', AUDIT_REQUEST],
+    'person',
+    {
+      event: 'approve',
+      resultingStatus: 'approved',
+      reason: '变更窗口内',
+    },
+  ),
+  auditRow(
+    2,
+    5,
+    AUDIT_MEMBER,
+    'request_action',
+    ['action_request', AUDIT_REQUEST],
+    'worker_handle',
+    {
+      params: { container: 'web-staging' },
+      redactedValues: 1,
+    },
+    '巡检',
+  ),
+  auditRow(3, 21, AUDIT_MEMBER, 'assert_fact', ['fact', auditId(30)], 'entry_agent'),
+  auditRow(4, 48, AUDIT_OWNER, 'set_principal_role', ['principal', AUDIT_OPERATOR], 'person', {
+    role: 'operator',
+  }),
+  auditRow(
+    5,
+    60,
+    AUDIT_MEMBER,
+    'grant_capability',
+    ['principal', AUDIT_MEMBER],
+    'admin_agent_session',
+    {
+      outcome: 'refused',
+      refusal: { code: 'forbidden', status: 403, reason: 'not_in_scope' },
+    },
+  ),
+  auditRow(6, 150, AUDIT_SERVICE, 'cancel_task', ['task', AUDIT_TASK], 'service_handle'),
+  auditRow(7, 1500, AUDIT_OWNER, 'set_policy', ['policy', auditId(31)], 'person', {
+    unchanged: true,
+  }),
+];
+
+/** The stack's own first screen of audit records is not the same on two runs: rows written in one
+ *  transaction tie on time, and the names in them are minted per run. */
+export async function standInAudit(page: Page): Promise<void> {
+  await standIn(page, 'audit_query', { items: AUDIT_ROWS });
+  await standInFor(page, 'resolve_refs', ({ ids }) => ({
+    items: (ids as readonly string[]).flatMap((id) => {
+      const named = AUDIT_NAMES[id];
+      return named ? [{ id, ...named }] : [];
+    }),
+  }));
+  await standIn(page, 'get_action', {
+    id: AUDIT_REQUEST,
+    status: 'executed',
+    gatekeeperId: BILLING,
+    actionKindTag: 'docker.container_restart',
+    resourceScope: 'web-staging',
+    blastRadius: 'medium',
+    awaitDecision: true,
+    params: { container: 'web-staging' },
+    onBehalfOf: AUDIT_MEMBER,
+    actorRuntime: 'worker',
+    policyDecision: 'require_approval',
+    requestedAt: before(5),
+    executingAt: before(4),
+    executedAt: before(3),
+    failedAt: null,
+    failureKind: null,
+    requesterCanApprove: false,
+    parentWorkerRunId: null,
+    approvalDecisionId: auditId(40),
+    decidedBy: AUDIT_OPERATOR,
+    decidedAt: before(4),
+    decisionReason: '变更窗口内',
+  });
 }

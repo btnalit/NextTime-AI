@@ -62,14 +62,16 @@ test.describe('CI smoke: governance surface', () => {
     await expect(page.getByTestId('member-row').first()).toBeVisible();
 
     // P-A1: "Add member" now adds an existing platform user by login (`add_member`); the API-key
-    // Principal this test creates comes from the relabelled service-credential form.
-    // Console redesign P3-1 (V7): 服务凭证 moved behind the header's "更多操作" overflow menu.
+    // Principal this test creates comes from the service-account form.
+    // Console redesign P3-1 (V7): 「新建服务账号」 sits behind the header's "更多操作" overflow menu.
     await page.getByTestId('members-header-menu').click();
     await page.getByTestId('members-service-credential-trigger').click();
     const drawer = page.getByTestId('create-principal-drawer');
     await expect(drawer).toBeVisible();
     await drawer.locator('#cp-name').fill(`ci-e2e-member-${Date.now()}`);
-    await drawer.getByRole('button', { name: '创建' }).click();
+    // Batch 9a: name and role, then the systems it may use (none here), then the key.
+    await drawer.getByRole('button', { name: '下一步', exact: true }).click();
+    await drawer.getByRole('button', { name: '创建', exact: true }).click();
 
     // Shown exactly once (CreatePrincipalForm.tsx) — must be non-empty before the drawer closes.
     const createdKey = page.getByTestId('created-api-key');

@@ -36,7 +36,8 @@
 ## 风险级与评审
 
 <!-- CI 绿后贴 `node scripts/review-route.mjs --base origin/main` 的前两行（risk、seats），并直接找这些席位评审
-     （docs/runbooks/dev-loop.md §3）。席位在 PR 评论里给裁定行；合并线程合并前跑 `node scripts/pr-gate.mjs merge <PR>`。 -->
+     （docs/runbooks/dev-loop.md §3）。席位在 PR 评论里给裁定行；合并线程合并前跑 `node scripts/pr-gate.mjs merge <PR>`。
+     席位的意见攒齐了一轮改完，推完只找 `review-gate` 状态里还缺的席位；都通过之后不再推提交。 -->
 
 ## 主机验收记录（如适用）
 

@@ -27,6 +27,13 @@ export interface AuditEntry {
   readonly actorPrincipalId?: string;
   readonly action?: string;
   readonly actionRequestId?: string;
+  /** Batch 9d: the filters stand in the address too, so a filtered list can be linked to and kept
+   *  (`lib/saved-audit-filters.ts`). `actingThrough` is the filter of that name; `reads` is '1'
+   *  with the reads listed and '0' with them left out, absent for the default. */
+  readonly actingThrough?: string;
+  readonly reads?: string;
+  /** The object whose history is open (`reconstruct`). */
+  readonly historyOf?: string;
 }
 
 const ENTRY_KEYS = [
@@ -36,6 +43,9 @@ const ENTRY_KEYS = [
   'actorPrincipalId',
   'action',
   'actionRequestId',
+  'actingThrough',
+  'reads',
+  'historyOf',
 ] as const satisfies readonly (keyof AuditEntry)[];
 
 /** `#/govern/audit?nodeId=…` — the audit page's deep link. The route itself is `hrefs.audit()`
@@ -235,6 +245,7 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'goal_run.step_acceptance_round',
   'goal_run.step_acceptance_check',
   'goal_run.absence_baseline',
+  'goal_run.check_baseline',
   'step_run.create',
   'step_run.unblock',
   'step_run.start',
@@ -460,11 +471,35 @@ export function auditFilterFromEntry(entry: AuditEntry): AuditFilter {
   if (entry.action) filter.action = entry.action;
   if (entry.resourceType) filter.resourceType = entry.resourceType;
   if (entry.resourceId) filter.resourceId = entry.resourceId;
+  if (entry.actingThrough) filter.actingThrough = entry.actingThrough;
   if (entry.actionRequestId && !entry.resourceId) {
     filter.resourceType = 'action_request';
     filter.resourceId = entry.actionRequestId;
   }
   return filter;
+}
+
+/** Whether the list shows the reads: as asked, else only when the action asked for is one itself
+ *  (#501 on #1040, P3-1) — never an empty page that says nothing matched while the rows are there. */
+export function auditShowsReads(entry: AuditEntry): boolean {
+  if (entry.reads !== undefined) return entry.reads === '1';
+  return entry.action !== undefined && isReadAuditAction(entry.action);
+}
+
+/** What a row names by a key rather than an id (an Operation, an ontology type, a module): the
+ *  kernel keeps the key in the payload and leaves `resourceId` empty. */
+export function auditResourceName(
+  row: Pick<AuditRecordRow, 'resourceType' | 'payload'>,
+): string | undefined {
+  const ref = row.payload?.resourceRef;
+  if (typeof ref !== 'string' || ref === '') return undefined;
+  // An Operation is `<gate id>:<name>`.
+  return row.resourceType === 'operation' ? ref.slice(ref.indexOf(':') + 1) : ref;
+}
+
+/** `entry` with nothing open over the list: what is left is the list and its filters. */
+export function auditListEntry(entry: AuditEntry): AuditEntry {
+  return { ...entry, nodeId: undefined, historyOf: undefined };
 }
 
 export function isEmptyFilter(filter: AuditFilter): boolean {

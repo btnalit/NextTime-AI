@@ -2073,26 +2073,26 @@
   flex-direction: column;
 }
 
-/* S8 W2-U1 (audit SY4 "操作 chip 截断"): a fixed 220px grid column truncated long dotted Operation
- * names (`container.rest…`) illegibly. Chips now size to their own content and wrap — `flex-wrap`
- * instead of a fixed-width grid — with the `title` attribute on `.op-item` still the full-name
- * fallback for the rare name that still overflows a narrow viewport. */
+/* 系统与授权 → 动作 (batch 9c): one action per line, its name in full and what sets it apart on the
+ * right; a long dotted name (`container.rest…`) wraps instead of being cut. */
 .gatekeeper-ops {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .op-item {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-m);
-  background: var(--surface-2);
+  min-height: 36px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
   font-size: var(--fs-13);
-  max-width: 100%;
+}
+
+.op-item > .op-name {
+  margin-right: auto;
 }
 
 .op-name {
@@ -2171,22 +2171,6 @@
   .inline-form > .checkbox input {
     margin-top: 3px;
   }
-}
-
-/* Legacy 666 (UX P3-2 on #1035): the audit stream's filters are a grid, so a field that wraps to
- * the next row keeps a column's width instead of stretching across the whole row. The Apply button
- * keeps its own width. */
-.inline-form.audit-query-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-}
-
-.inline-form.audit-query-grid .field {
-  min-width: 0;
-}
-
-.inline-form.audit-query-grid > button {
-  justify-self: start;
 }
 
 /* Review of #1038 (P3-3): an audit row's 「经由 Worker · …」 never runs past the row; a long name
@@ -2522,38 +2506,263 @@
   overflow-wrap: anywhere;
 }
 
-/* ---- Systems & access (console redesign P3-3, V5): one row per system — the artboard's list
- * has more per-row content (kind chip, ops summary, who-can-use, reachability, two actions) than
- * `.data-row`'s other sitewide consumers, so this list wraps rather than truncating at 768px. */
-.systems-list .data-row {
-  flex-wrap: wrap;
-  row-gap: var(--space-2);
+/* ---- 系统与授权 (batch 9c, round-4 design): the systems of the workspace as a list, the open one
+ * beside it. The list stands on the page, as 审批中心's does. */
+.systems-page .md-layout--wide:has(.systems-list) {
+  grid-template-columns: 300px minmax(0, 1fr);
+  align-items: start;
 }
 
-.systems-list .data-row-trailing {
-  flex-wrap: wrap;
-}
-
-/* Legacy 456 (UX P2 on #733): a notice that belongs to the row sits under it, full width, at
- * every width. */
-.systems-list .data-row-full {
-  flex-basis: 100%;
-}
-
-/* Legacy 350 (UX of #612, again in the re-check of #628): at phone width the trailing block
- * (who can use, reachability, actions) stayed on the first line and squeezed the system's name
- * and gate summary into a one-character column. Below 640px it takes its own line under them,
- * the same wrap the graph's Fact rows use. */
-@media (max-width: 640px) {
-  .systems-list .data-row-main {
-    flex-basis: 100%;
+/* The narrowest window that shows both panes: 「授权」's table still fits beside the list, in English
+ * too, with its revoke buttons in view. */
+@media (max-width: 1279px) {
+  .systems-page .md-layout--wide:has(.systems-list) {
+    grid-template-columns: 260px minmax(0, 1fr);
   }
 
-  .systems-list .data-row-trailing {
-    flex-basis: 100%;
-    flex-shrink: 1;
-    min-width: 0;
+  .system-detail .access-granted-head {
+    white-space: normal;
   }
+
+  .system-detail .access-approver {
+    height: auto;
+    min-height: var(--tag-h);
+    white-space: normal;
+  }
+}
+
+.systems-page .md-list-pane:has(.systems-list) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  overflow: visible;
+}
+
+.systems-page .md-list-pane:has(.systems-list) > .md-pane-body {
+  padding: 0;
+  overflow: visible;
+}
+
+.systems-page .md-detail-pane .md-pane-body {
+  padding: 20px 24px 24px;
+}
+
+.systems-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* A search that finds nothing closes the detail; the list keeps its width instead of jumping. */
+@media (min-width: 1180px) {
+  .systems-list {
+    max-width: 300px;
+  }
+}
+
+/* The box's basis is a width in a filter bar; in this column it would be a height. */
+.systems-list .filter-search {
+  flex: none;
+  width: 100%;
+}
+
+.systems-rows {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
+}
+
+/* Legacy 1240: the name gives way first and is cut with "…"; the marks have a line of their own
+ * that wraps, so nothing is pushed out of the row at any width or in either language. */
+.systems-row-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.systems-row-line > .chip {
+  flex-shrink: 0;
+}
+
+.systems-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.systems-row-meta {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.systems-row-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.systems-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--fs-13);
+}
+
+.systems-waiting-title {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.systems-waiting-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.systems-waiting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-l);
+}
+
+.system-detail,
+.system-detail-head {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.system-detail {
+  gap: var(--space-4);
+}
+
+.system-detail-head {
+  gap: var(--space-2);
+}
+
+.system-detail-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.system-detail-top > button {
+  flex-shrink: 0;
+}
+
+.system-detail-title {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-19);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+}
+
+.system-detail-meta,
+.system-detail-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--text-3);
+  font-size: var(--fs-13);
+}
+
+/* 动作: the parts under the list (Workers, the gate's manifest) are sections of their own. */
+.system-actions > section {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.access-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.access-toolbar-hint {
+  flex: 1 1 240px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.access-reach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  white-space: normal;
+}
+
+.access-who {
+  white-space: normal;
+}
+
+.access-member {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: 500;
+}
+
+/* A long name breaks between words; `anywhere` would let the column shrink to one letter. */
+.access-member-name {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.access-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--surface-4);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.access-granted-head,
+.access-granted > * {
+  white-space: nowrap;
+}
+
+.access-granted {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+
+.access-drafts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
 }
 
 /* ---- Master-detail (console redesign P3-4): 审批中心 (V6, part A) + 任务 (part B) -----------------
@@ -3245,6 +3454,13 @@ html:has(.md-layout--wide .approval-footer) {
 .goal-page ol {
   list-style: none;
   padding: 0;
+}
+
+/* RS2: what can be done about a pause, a choice each — prose, so bulleted. */
+.goal-page .goal-ways {
+  list-style: disc;
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
 }
 
 /* S11 GO5d-2 (UX acceptance of #722): a Procedure's steps on its catalog page are numbered cards
@@ -4255,155 +4471,310 @@ html:has(.md-layout--wide .approval-footer) {
   padding-top: var(--space-3);
 }
 
-/* Console redesign batch 5 (refactor plan §4.5): 模型与配额's "where models come from" chain —
- * four layers, widest first, joined by a rail between their numbers; the layers shown on this
- * page carry an accent number and a 「本页」 tag. Stacks into a vertical rail at ≤768px. */
-.model-scope {
+/* Console redesign batch 9b: 模型与配额 (design 7cf6e227). One tab's parts, a card's gap apart. */
+.models-tab {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--space-4);
+  min-width: 0;
+}
+
+/* 模型 · the layers a model is chosen in, widest first: a number, the layer, what it allows now and
+ * where it is set. The reader's own layer is the one filled. */
+.model-scope {
   border: 1px solid var(--border);
   border-radius: var(--radius-l);
   background: var(--surface-1);
-}
-
-.model-scope-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-}
-
-.model-scope-title {
-  margin: 0;
-  color: var(--text);
-  font-size: var(--fs-14);
-  font-weight: 600;
-}
-
-.model-scope-lead {
-  margin: 0;
-  color: var(--text-3);
-  font-size: var(--fs-12);
+  overflow: hidden;
 }
 
 .model-scope-steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .model-scope-step {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
 }
 
-/* The rail: from just past this step's number to the next step's number. */
-.model-scope-step:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 11px;
-  left: 30px;
-  right: calc(var(--space-2) - var(--space-4));
-  height: 1px;
-  background: var(--border-strong);
+.model-scope-step[data-mine] {
+  background: var(--surface-3);
 }
 
 .model-scope-index {
+  grid-row: span 2;
+  align-self: start;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--border-strong);
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
-  background: var(--surface-1);
-  color: var(--text-2);
+  background: var(--text);
+  color: var(--surface-1);
   font-size: var(--fs-12);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.model-scope-step[data-here] .model-scope-index {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-.model-scope-text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
+.model-scope-step[data-mine] .model-scope-index {
+  background: var(--primary);
+  color: var(--text-on-primary);
 }
 
 .model-scope-label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  /* The 「本页」 tag's height, so a title with and without it sits on the same line. */
-  min-height: 20px;
   color: var(--text);
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: 600;
-  line-height: var(--lh-tight);
 }
 
-.model-scope-here {
-  padding: 0 var(--space-2);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: var(--fs-12);
-  font-weight: 500;
-  line-height: 20px;
-}
-
-.model-scope-sub {
+.model-scope-now {
+  grid-column: 2;
   color: var(--text-2);
-  font-size: var(--fs-12);
-  line-height: var(--lh-tight);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
 }
 
 .model-scope-links {
+  grid-column: 3;
+  grid-row: 1 / span 2;
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--space-1) var(--space-3);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
+}
+
+.model-scope-foot {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-2);
+  font-size: var(--fs-13);
 }
 
 @media (max-width: 768px) {
-  .model-scope-steps {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
+  .model-scope-links {
+    grid-column: 2;
+    grid-row: auto;
+    justify-content: flex-start;
   }
 
-  .model-scope-step {
-    flex-direction: row;
-    gap: var(--space-3);
+  .model-scope-links:empty {
+    display: none;
   }
 
   .model-scope-index {
-    flex: none;
+    grid-row: span 3;
   }
+}
 
-  /* The rail turns vertical: down from this number to the next. */
-  .model-scope-step:not(:last-child)::after {
-    top: 26px;
-    bottom: calc(var(--space-1) - var(--space-3));
-    left: 11px;
-    right: auto;
-    width: 1px;
-    height: auto;
+/* The last line of a tab: who changed it last. */
+.recent-change {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.recent-change > .icon {
+  flex: none;
+  transform: translateY(2px);
+  color: var(--text-3);
+}
+
+.recent-change-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 审批策略 · the filters, and 新增规则 at the row's right end (its own row on a phone). */
+.policy-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-3);
+}
+
+.policy-toolbar > .filter-bar {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+/* An action in a rule: its exact name, and what its system says it does in at most two lines. */
+/* A dotted action name may break anywhere, so its column would shrink to a letter without this. */
+.rule-action {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 9.5rem;
+}
+
+/* A short name stays on one line; a long one wraps after it. */
+.system-name {
+  display: inline-block;
+  min-width: 4.5rem;
+}
+
+.policy-requester-head,
+.policy-requester {
+  white-space: nowrap;
+}
+
+.rule-action-name {
+  overflow-wrap: anywhere;
+}
+
+.rule-action-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+
+.changed-by,
+.allowed-version {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
+}
+
+.changed-by > time {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* The list takes the focus once a rule is taken back, not the reader's next Tab stop. */
+.always-allow:focus-visible {
+  border-radius: var(--radius-l);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 配额 · two cards, side by side where there is room. */
+.quota-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-4);
+}
+
+@media (max-width: 1100px) {
+  .quota-cards {
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.quota-rows {
+  margin: 0;
+  padding: 0 var(--space-4);
+  list-style: none;
+}
+
+.quota-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+}
+
+.quota-row + .quota-row {
+  border-top: 1px solid var(--border);
+}
+
+.quota-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 28px;
+}
+
+.quota-name {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text);
+  font-size: var(--fs-14);
+  overflow-wrap: anywhere;
+}
+
+/* The limit and its 修改 stay together: on a phone they go to the next line as one. */
+.quota-limit {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  font-size: var(--fs-13);
+}
+
+.quota-value {
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-spend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.quota-bar {
+  width: 100%;
+}
+
+.quota-note,
+.quota-source {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.quota-source {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+/* 智能体策略 · a tick box with what it does under it, and the form's own last row. */
+.checkbox-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-policy-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+}
+
+.agent-policy-foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.agent-policy-foot-row > p {
+  flex: 1 1 280px;
+  margin: 0;
 }
 
 /* Legacy 1104: a model's price, folded under its row in the provider form. */
@@ -4616,4 +4987,670 @@ td .goal-row-standing {
 
 .goal-acceptance-body:focus {
   outline: none;
+}
+
+/* ---- 成员 (console batch 9a) ------------------------------------------------------------ */
+.members-active {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.members-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+  font-size: var(--fs-13);
+}
+
+.members-pick-all,
+.members-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.members-pick,
+.members-pick-all input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.members-open {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.members-open:hover .members-name-text {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.members-open .access-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.members-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  white-space: normal;
+}
+
+.members-name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
+  min-width: 0;
+}
+
+.members-name-text {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.members-role-fixed {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}
+
+.members-status {
+  white-space: nowrap;
+}
+
+.members-bulk-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  list-style: none;
+}
+
+.members-bulk-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) 0;
+  font-size: var(--fs-13);
+}
+
+.members-bulk-list > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.members-bulk-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.members-bulk-change {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.members-bulk-skip,
+.members-bulk-effect {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.members-bulk-effect {
+  display: block;
+}
+
+.members-bulk-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ok);
+  font-size: var(--fs-12);
+}
+
+/* A drawer's title with its 「×」 at the far end. */
+.drawer-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.drawer-close {
+  flex: none;
+  min-width: 32px;
+  min-height: 32px;
+  margin: -4px -4px 0 auto;
+  padding: 0;
+}
+
+.member-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.member-head-avatar {
+  width: 32px;
+  height: 32px;
+}
+
+.member-head-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Facts in one line, a dot between them; a wrapped line starts without one's own space. */
+.member-head-facts > * + *::before {
+  content: "·";
+  margin: 0 var(--space-1);
+}
+
+.member-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+/* Why a layer could not be read takes a line of its own under what it is. */
+.member-access-failed .field-error {
+  flex-basis: 100%;
+}
+
+.member-access {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  list-style: none;
+  counter-reset: member-access;
+}
+
+.member-access-layer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3) var(--space-3) var(--space-3) 40px;
+  counter-increment: member-access;
+}
+
+.member-access-layer + .member-access-layer {
+  border-top: 1px solid var(--border);
+}
+
+.member-access-layer::before {
+  content: counter(member-access);
+  position: absolute;
+  inset-block-start: var(--space-3);
+  inset-inline-start: 12px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.member-access-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.member-access-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-2);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.member-access-body button.link-inline {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.member-access-failed,
+.member-access-systems {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.member-drawer-end {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.role-matrix {
+  overflow-x: auto;
+}
+
+.role-matrix .data-table th {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.role-matrix .data-table tr:last-child th {
+  border-bottom: 0;
+}
+
+/* The five role columns are the same width, so a row's cells compare at a glance. */
+.role-matrix .data-table {
+  min-width: 600px;
+  table-layout: fixed;
+}
+
+.role-matrix th:first-child {
+  width: 34%;
+}
+
+.role-matrix .data-table .role-matrix-name {
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+/* On a phone the roles scroll under the names. */
+.role-matrix :is(th:first-child, .role-matrix-name) {
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--surface-1);
+}
+
+.role-matrix .role-matrix-capability .role-matrix-name {
+  background: var(--surface-2);
+}
+
+.role-matrix-name > span {
+  display: block;
+}
+
+.role-matrix-name .mono {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.role-matrix-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.role-matrix-capability {
+  background: var(--surface-2);
+}
+
+.role-matrix .data-table .role-matrix-capability .role-matrix-name {
+  padding-inline-start: 34px;
+}
+
+.role-matrix-part {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+}
+
+.role-matrix-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}
+
+/* ---- 审计 (console batch 9d) ------------------------------------------------------------ */
+.audit-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.audit-filters #audit-action {
+  min-width: 150px;
+}
+
+.audit-filters .filter-select select {
+  max-width: 220px;
+}
+
+/* A suggestion list that failed says so on a line of its own under the filters. */
+.audit-filter-error {
+  flex: 1 0 100%;
+  order: 1;
+}
+
+.audit-saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.audit-saved .pick-chip {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  padding-block: 2px;
+  font-family: var(--font-sans);
+}
+
+.audit-saved .pick-chip a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.audit-saved .pick-chip a:hover {
+  text-decoration: underline;
+}
+
+.audit-saved .pick-chip a[aria-current] {
+  font-weight: 600;
+}
+
+.audit-saved .pick-chip-remove {
+  width: 24px;
+  height: 24px;
+}
+
+.audit-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.audit-who,
+.audit-object {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  /* A narrow row's facts are cut at one line, which hides the end of a long name. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.audit-who {
+  min-width: 5em;
+}
+
+.audit-what {
+  display: inline-block;
+  min-width: 7em;
+  font-weight: 500;
+}
+
+/* The whole row opens it: the button's area covers the row, under what can be pressed in it. */
+tr.audit-row {
+  position: relative;
+}
+
+.audit-open {
+  width: 28px;
+  padding: 0;
+}
+
+tr.audit-row .audit-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+tr.audit-row :is(a, button):not(.audit-open) {
+  position: relative;
+  z-index: 1;
+}
+
+.audit-open-icon {
+  transform: rotate(-90deg);
+  transition: transform var(--transition);
+}
+
+.audit-open[aria-expanded="true"] .audit-open-icon {
+  transform: none;
+}
+
+.audit-under {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-1);
+}
+
+/* On cards it follows the card's own fields. */
+li > .audit-under {
+  margin-top: var(--space-3);
+}
+
+.audit-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.audit-detail-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+}
+
+.audit-detail-facts {
+  display: flex;
+  flex: 1 1 420px;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  min-width: 0;
+}
+
+.audit-facts {
+  display: grid;
+  flex: 1 1 260px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-content: start;
+  gap: 6px var(--space-4);
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+.audit-facts dt {
+  color: var(--text-3);
+}
+
+.audit-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The copy button keeps its own tap size without making the line taller. */
+.audit-facts .audit-object button {
+  margin-block: -10px;
+}
+
+.audit-detail-links {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+
+.audit-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.audit-link:hover {
+  text-decoration: underline;
+}
+
+.audit-payload {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-payload .code-block {
+  max-height: 280px;
+  margin: 0;
+  overflow: auto;
+}
+
+.audit-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.audit-advanced > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+
+.audit-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.audit-advanced > summary .text-3 {
+  font-weight: 400;
+}
+
+.audit-advanced-icon {
+  transition: transform var(--transition);
+}
+
+.audit-advanced[open] .audit-advanced-icon {
+  transform: rotate(90deg);
+}
+
+/* The two tools of one section stand as far apart as the sections do. */
+.audit-advanced-body .stack {
+  gap: var(--space-5);
+}
+
+.audit-drawer .definition-list {
+  margin: 0;
+}
+
+/* The drawer is as narrow as a phone page whatever the window is: the chain reads downwards. */
+.audit-drawer .prov-segments {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.audit-drawer .prov-segment + .prov-segment::before {
+  top: calc(-1 * var(--space-3));
+  left: 50%;
+  width: 1px;
+  height: var(--space-3);
+}
+
+.audit-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding-top: var(--space-3);
+}
+
+.audit-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+
+.audit-history-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+}
+
+.audit-log:focus {
+  outline: none;
+}
+
+.audit-export-formats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  border: 0;
 }

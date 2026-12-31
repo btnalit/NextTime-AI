@@ -206,14 +206,15 @@ describe('where a conversation is compacted', () => {
   });
 
   it('compacts in the middle of a Turn, which goes on to its answer', async () => {
-    // Three results of about 12,000 tokens each, under a line of 40,000.
+    // Three results of about 12,000 tokens each, on top of the tools' 16,000: two stay under the line
+    // and the third goes over it, with thousands to spare either way for a longer tool description.
     kernel.setHandler('get_object', () => ({
       ok: true as const,
       result: { id: 'obj-1', note: 'n'.repeat(48_000) },
     }));
     await open([LOOK, LOOK, LOOK, { text: 'done' }, { text: 'next' }], 1_000_000, {
       counts: true,
-      compaction: platformSettings(1_000_000, 40_000),
+      compaction: platformSettings(1_000_000, 46_000),
     });
     expect(await ask()).toBe(true);
     expect(requests()).toMatch(/^\.{3}S+\.$/);

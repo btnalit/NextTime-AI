@@ -191,7 +191,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         client.query(
           `insert into skills (workspace_id, id, version, status, name, description, markdown,
              proposed_by, published_by, published_at)
-           values ($1, $2, $3, $4, $5, 'a skill', '# Do it', $6, $7, $8)`,
+           values ($1, $2, $3, $4, $5, 'a skill', '# Do it, v' || $3::int, $6, $7, $8)`,
           [
             workspaceId,
             id,
@@ -551,9 +551,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         const call = spawnOf(first.id);
         expect(call.model).toBe('p/m1');
         expect(call.skillsInline?.map((mount) => mount.name)).toEqual([skill.name]);
-        expect(call.systemPrompt).toBe(
-          `${BASE_PROMPT}\n\n${STEP_INSTRUCTIONS_MARKER}\n${spec.instructions}\n\n${stepFilesSection([])}`,
-        );
+        // The composed prompt, then the Skill's text (legacy 1238).
+        const composed = `${BASE_PROMPT}\n\n${STEP_INSTRUCTIONS_MARKER}\n${spec.instructions}\n\n${stepFilesSection([])}`;
+        expect(call.systemPrompt?.startsWith(`${composed}\n\n`)).toBe(true);
+        expect(call.systemPrompt?.slice(composed.length)).toContain(`<skill name="${skill.name}">`);
         const sessionScope = await admin(async (client) => {
           const run = await client.query<{ session_id: string }>(
             'select session_id from worker_runs where workspace_id = $1 and task_id = $2',
@@ -576,6 +577,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           spec: { digest: workerSpecDigest(spec) },
         });
         expect(retried.observe_scope).toEqual([gate]);
+        expect(spawnOf(retried.id).systemPrompt).toBe(call.systemPrompt);
       });
 
       it('a Skill with a published version and a newer draft is published: no hint, the published one mounts', async () => {

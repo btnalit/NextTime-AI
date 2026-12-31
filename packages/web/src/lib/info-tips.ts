@@ -33,9 +33,9 @@ export const INFO_TIPS = {
     en: 'The action is made for this person; the gate runs it with a shared credential or their own connected account, never one the agent holds.',
   },
   requesterSelfApprove: {
-    topic: { zh: '申请人可自批', en: 'Requester may approve' },
-    zh: '工作区默认：发起人可以批自己的非高影响请求；选「否」就必须由别人批。',
-    en: 'By default a requester may approve their own request below high impact; choose No to require someone else.',
+    topic: { zh: '请求人自批', en: 'Requester may approve' },
+    zh: '默认：中、低影响能自批，高影响不能；针对所有系统的规则写了「不允许」时也不能。',
+    en: 'By default a requester may approve their own request below high impact, unless the rule for every system says “Not allowed”.',
   },
   modelNarrowing: {
     topic: { zh: '模型', en: 'Model' },

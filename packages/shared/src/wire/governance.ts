@@ -245,8 +245,9 @@ export const PolicyWireSchema = z
     // `publishedOperationVersion` is the version published on the gate now (`null` for a
     // workspace-wide rule or when none is). `autoApproveConsent` says whether the rule applies:
     // `current` (or not an "always allow"), `definition_changed` (another definition was
-    // published since, or its blast radius went up — calls go back through approval until a
-    // person allows the current one), `not_recorded` (no definition on file — likewise suspended).
+    // published since, or its blast radius went up — suspended until a person allows the current
+    // one: the workspace-wide rule for the action kind applies, else the default, legacy 1251),
+    // `not_recorded` (no definition on file — likewise suspended).
     operationVersion: z.number().int().positive().nullable(),
     publishedOperationVersion: z.number().int().positive().nullable(),
     autoApproveConsent: AutoApproveConsentSchema,

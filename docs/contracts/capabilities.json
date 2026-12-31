@@ -13789,12 +13789,20 @@
                 },
                 "type": "array"
               },
+              "checkKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "code": {
                 "enum": [
                   "requester_confirm_only",
                   "review_only",
                   "review_and_confirm",
                   "review_input_unseen",
+                  "acceptance_change_without_execution",
                   "requester_cannot_start_workers",
                   "step_gate_not_held",
                   "step_capability_not_held",
@@ -13851,6 +13859,9 @@
               },
               "model": {
                 "type": "string"
+              },
+              "planActs": {
+                "type": "boolean"
               },
               "skillRefs": {
                 "items": {
@@ -31321,6 +31332,129 @@
               },
               "type": "array"
             },
+            "baselinesRequired": {
+              "type": "boolean"
+            },
+            "checkBaselines": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "afterStepsStarted": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "attempts": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "checkKey": {
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "factConfirmedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "factId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "holdMayBeDeclared": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "intent": {
+                    "enum": [
+                      "change",
+                      "hold"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "observe_predicate",
+                      "fact_predicate"
+                    ],
+                    "type": "string"
+                  },
+                  "lastError": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "look": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "observationId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "settledAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "satisfied",
+                      "unsatisfied",
+                      "unavailable",
+                      "superseded"
+                    ],
+                    "type": "string"
+                  },
+                  "take": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "verdict": {
+                    "enum": [
+                      "pending",
+                      "as_expected",
+                      "not_as_expected",
+                      "not_seen"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checkKey",
+                  "kind",
+                  "intent",
+                  "take",
+                  "look",
+                  "status",
+                  "verdict",
+                  "afterStepsStarted",
+                  "attempts",
+                  "lastError",
+                  "observationId",
+                  "factId",
+                  "factConfirmedAt",
+                  "holdMayBeDeclared",
+                  "createdAt",
+                  "settledAt"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "overriddenChecks": {
               "items": {
                 "additionalProperties": false,
@@ -32820,6 +32954,8 @@
             "rounds",
             "steps",
             "absenceBaselines",
+            "baselinesRequired",
+            "checkBaselines",
             "overriddenChecks"
           ],
           "type": "object"
@@ -33225,12 +33361,20 @@
                     },
                     "type": "array"
                   },
+                  "checkKeys": {
+                    "items": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "code": {
                     "enum": [
                       "requester_confirm_only",
                       "review_only",
                       "review_and_confirm",
                       "review_input_unseen",
+                      "acceptance_change_without_execution",
                       "requester_cannot_start_workers",
                       "step_gate_not_held",
                       "step_capability_not_held",
@@ -33287,6 +33431,9 @@
                   },
                   "model": {
                     "type": "string"
+                  },
+                  "planActs": {
+                    "type": "boolean"
                   },
                   "skillRefs": {
                     "items": {
@@ -37096,12 +37243,20 @@
                 },
                 "type": "array"
               },
+              "checkKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "code": {
                 "enum": [
                   "requester_confirm_only",
                   "review_only",
                   "review_and_confirm",
                   "review_input_unseen",
+                  "acceptance_change_without_execution",
                   "requester_cannot_start_workers",
                   "step_gate_not_held",
                   "step_capability_not_held",
@@ -37158,6 +37313,9 @@
               },
               "model": {
                 "type": "string"
+              },
+              "planActs": {
+                "type": "boolean"
               },
               "skillRefs": {
                 "items": {
@@ -43436,6 +43594,10 @@
                             "text": {
                               "additionalProperties": false,
                               "properties": {
+                                "inPrompt": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
                                 "notRead": {
                                   "minimum": 0,
                                   "type": "integer"
@@ -43450,6 +43612,7 @@
                                 }
                               },
                               "required": [
+                                "inPrompt",
                                 "read",
                                 "notRead",
                                 "unknown"
@@ -43529,6 +43692,10 @@
                       "text": {
                         "additionalProperties": false,
                         "properties": {
+                          "inPrompt": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "notRead": {
                             "minimum": 0,
                             "type": "integer"
@@ -43543,6 +43710,7 @@
                           }
                         },
                         "required": [
+                          "inPrompt",
                           "read",
                           "notRead",
                           "unknown"
@@ -45148,11 +45316,15 @@
                         "name": {
                           "type": "string"
                         },
+                        "overPromptLimit": {
+                          "type": "boolean"
+                        },
                         "skillId": {
                           "type": "string"
                         },
                         "text": {
                           "enum": [
+                            "in_prompt",
                             "read",
                             "not_read",
                             "unknown"
@@ -45168,7 +45340,8 @@
                         "skillId",
                         "version",
                         "name",
-                        "text"
+                        "text",
+                        "overPromptLimit"
                       ],
                       "type": "object"
                     },
@@ -64610,11 +64783,15 @@
                               "name": {
                                 "type": "string"
                               },
+                              "overPromptLimit": {
+                                "type": "boolean"
+                              },
                               "skillId": {
                                 "type": "string"
                               },
                               "text": {
                                 "enum": [
+                                  "in_prompt",
                                   "read",
                                   "not_read",
                                   "unknown"
@@ -64630,7 +64807,8 @@
                               "skillId",
                               "version",
                               "name",
-                              "text"
+                              "text",
+                              "overPromptLimit"
                             ],
                             "type": "object"
                           },
@@ -78483,6 +78661,13 @@
                         ],
                         "type": "object"
                       },
+                      "intent": {
+                        "enum": [
+                          "change",
+                          "hold"
+                        ],
+                        "type": "string"
+                      },
                       "key": {
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                         "type": "string"
@@ -78723,6 +78908,13 @@
                           "target"
                         ],
                         "type": "object"
+                      },
+                      "intent": {
+                        "enum": [
+                          "change",
+                          "hold"
+                        ],
+                        "type": "string"
                       },
                       "key": {
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -79798,12 +79990,20 @@
                 },
                 "type": "array"
               },
+              "checkKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "code": {
                 "enum": [
                   "requester_confirm_only",
                   "review_only",
                   "review_and_confirm",
                   "review_input_unseen",
+                  "acceptance_change_without_execution",
                   "requester_cannot_start_workers",
                   "step_gate_not_held",
                   "step_capability_not_held",
@@ -79860,6 +80060,9 @@
               },
               "model": {
                 "type": "string"
+              },
+              "planActs": {
+                "type": "boolean"
               },
               "skillRefs": {
                 "items": {
@@ -93380,6 +93583,13 @@
                         ],
                         "type": "object"
                       },
+                      "intent": {
+                        "enum": [
+                          "change",
+                          "hold"
+                        ],
+                        "type": "string"
+                      },
                       "key": {
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                         "type": "string"
@@ -93620,6 +93830,13 @@
                           "target"
                         ],
                         "type": "object"
+                      },
+                      "intent": {
+                        "enum": [
+                          "change",
+                          "hold"
+                        ],
+                        "type": "string"
                       },
                       "key": {
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -94720,12 +94937,20 @@
                 },
                 "type": "array"
               },
+              "checkKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "code": {
                 "enum": [
                   "requester_confirm_only",
                   "review_only",
                   "review_and_confirm",
                   "review_input_unseen",
+                  "acceptance_change_without_execution",
                   "requester_cannot_start_workers",
                   "step_gate_not_held",
                   "step_capability_not_held",
@@ -94782,6 +95007,9 @@
               },
               "model": {
                 "type": "string"
+              },
+              "planActs": {
+                "type": "boolean"
               },
               "skillRefs": {
                 "items": {

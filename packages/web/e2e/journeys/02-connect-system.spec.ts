@@ -1,5 +1,6 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
 import { navLink, signOut } from '../lib/nav.js';
+import { openSystem } from '../lib/systems.js';
 import { expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -182,6 +183,40 @@ test.describe('Journey ②: 接入一个新系统', () => {
     await expect(catalogList.getByText(OBSERVE_OP, { exact: true })).toHaveCount(1);
     await expect(catalogList.getByText(EXECUTE_OP, { exact: true })).toHaveCount(1);
 
+    // --- 给刚发布的动作一条审批规则：总是允许，再收回（第 9b 批，模型与配额 · 审批策略）--------
+    // The real `set_policy` both times, on a real gate: 「总是允许」 names the published version, and
+    // taking it back keeps the rule, which then asks every time.
+    await goToByLabel(page, '模型与配额');
+    await page.getByRole('tab', { name: '审批策略' }).click();
+    await page.getByTestId('policies-empty').getByRole('button', { name: '新增规则' }).click();
+    const ruleDrawer = page.getByTestId('policy-edit-sheet');
+    await ruleDrawer
+      .getByRole('combobox', { name: '适用范围' })
+      .selectOption({ label: GATE_DISPLAY_NAME });
+    await ruleDrawer.getByRole('combobox', { name: /动作/ }).click();
+    await page.getByRole('option', { name: EXECUTE_OP }).click();
+    // The radio itself is visually hidden; a person presses its label.
+    const handling = ruleDrawer.getByRole('radiogroup', { name: '处理方式' });
+    await handling.getByText('总是允许 · 仅 v1', { exact: true }).click();
+    await expect(handling.getByRole('radio', { name: '总是允许 · 仅 v1' })).toBeChecked();
+    await ruleDrawer.getByRole('button', { name: '保存' }).click();
+    // Loosening a rule for everyone is confirmed first, by typing the action's name.
+    const loosen = page.getByRole('alertdialog', { name: '放宽规则' });
+    await loosen.getByRole('textbox').fill(EXECUTE_OP);
+    await loosen.getByRole('checkbox').check();
+    await loosen.getByRole('button', { name: '保存' }).click();
+    await expect(ruleDrawer).toBeHidden({ timeout: 15_000 });
+    const ruleHandling = page.getByTestId('policies-table').getByTestId('policy-auto-approve');
+    await expect(ruleHandling).toHaveText('总是允许 · 仅 v1');
+    await page.getByTestId('always-allow').getByRole('button', { name: '收回…' }).click();
+    await page
+      .getByTestId('always-allow-confirm')
+      .getByRole('button', { name: '收回', exact: true })
+      .click();
+    await expect(page.getByTestId('always-allow-empty')).toBeVisible({ timeout: 15_000 });
+    await page.reload();
+    await expect(ruleHandling).toHaveText('逐次审批', { timeout: 15_000 });
+
     // --- 错: 门运行的定义变了（治理字段没变）——对齐打开修订草稿，并说清发布前门会拒绝调用 -------
     // The real preview, with EXECUTE_OP's definition flagged as changed; the refresh answers what
     // the kernel answers for that case (see this file's header).
@@ -253,21 +288,18 @@ test.describe('Journey ②: 接入一个新系统', () => {
     await goToByLabel(page, '系统与授权');
     const gateCard = page.getByTestId('gatekeeper-card').filter({ hasText: GATE_DISPLAY_NAME });
     await expect(gateCard).toHaveCount(1, { timeout: 15_000 });
-    await gateCard.getByTestId('system-access-summary').click();
-    const accessDrawer = page.getByTestId('system-access-drawer');
-    const alignButton = accessDrawer.getByTestId('system-governance-refresh');
+    const system = await openSystem(page, GATE_DISPLAY_NAME, '动作');
+    const alignButton = system.getByTestId('system-governance-refresh');
     await expect(alignButton).toBeVisible({ timeout: 15_000 });
     await alignButton.click();
 
     // Never 「已一致」 while the gate refuses the call: it says the platform admin adopts first.
-    const awaitingAdoption = accessDrawer.getByTestId(
-      'system-governance-refresh-awaiting-adoption',
-    );
+    const awaitingAdoption = system.getByTestId('system-governance-refresh-awaiting-adoption');
     await expect(awaitingAdoption).toBeVisible({ timeout: 15_000 });
     await expect(awaitingAdoption).toContainText('平台管理员还没采用');
     await expect(awaitingAdoption).toContainText(EXECUTE_OP);
     await expect(awaitingAdoption).toContainText('请平台管理员在「集成」里采用门的新清单');
-    await expect(accessDrawer.getByTestId('system-governance-refresh-aligned')).toHaveCount(0);
+    await expect(system.getByTestId('system-governance-refresh-aligned')).toHaveCount(0);
     await expect(page.getByTestId('system-governance-refresh-confirm')).toHaveCount(0);
     await page.screenshot({ path: 'test-results/review/k-awaiting-adoption.png' });
 
@@ -277,7 +309,7 @@ test.describe('Journey ②: 接入一个新系统', () => {
 
     const alignConfirm = page.getByTestId('system-governance-refresh-confirm');
     await expect(alignConfirm).toBeVisible({ timeout: 15_000 });
-    await expect(accessDrawer.getByTestId('system-governance-refresh-aligned')).toHaveCount(0);
+    await expect(system.getByTestId('system-governance-refresh-aligned')).toHaveCount(0);
     const redefined = alignConfirm.getByTestId('system-governance-refresh-redefined');
     await expect(redefined).toContainText(EXECUTE_OP);
     await expect(redefined).toContainText('门会拒绝对它们的调用');
@@ -289,7 +321,7 @@ test.describe('Journey ②: 接入一个新系统', () => {
     await expect(alignConfirm.getByTestId('confirm-button')).toBeInViewport({ ratio: 1 });
 
     await alignConfirm.getByTestId('confirm-button').click();
-    const alignResult = accessDrawer.getByTestId('system-governance-refresh-result');
+    const alignResult = system.getByTestId('system-governance-refresh-result');
     await expect(alignResult).toBeVisible({ timeout: 15_000 });
     expect(refreshParams?.operationNames).toEqual([EXECUTE_OP]);
     await expect(alignResult.getByTestId('system-governance-refresh-drafts')).toContainText(
@@ -311,12 +343,8 @@ test.describe('Journey ②: 接入一个新系统', () => {
     // Now it is capped to the space it has and scrolls itself.
     tallConfirm = true;
     await goToByLabel(page, '系统与授权');
-    await page
-      .getByTestId('gatekeeper-card')
-      .filter({ hasText: GATE_DISPLAY_NAME })
-      .getByTestId('system-access-summary')
-      .click();
-    await page.getByTestId('system-access-drawer').getByTestId('system-governance-refresh').click();
+    const reopened = await openSystem(page, GATE_DISPLAY_NAME, '动作');
+    await reopened.getByRole('button', { name: '与门公告对齐', exact: true }).click();
     const tall = page.getByTestId('system-governance-refresh-confirm');
     await expect(tall).toBeVisible({ timeout: 15_000 });
     const viewport = page.viewportSize();

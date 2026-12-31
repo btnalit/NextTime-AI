@@ -57,6 +57,8 @@ export interface SkillLoadRecord extends LoadedSkillRef {
   readonly name: string;
   /** Whether its text reached the Worker (`skill-reads.ts`). */
   readonly text: SkillTextReach;
+  /** Too long for the run's system prompt with the others, so left out of it (`skill-prompt.ts`). */
+  readonly overPromptLimit: boolean;
 }
 
 export interface ProcedureClaimRecord {
@@ -529,9 +531,11 @@ export async function readTaskAttributions(
       skill_version: number;
       name: string | null;
       text: SkillTextReach;
+      over_prompt_limit: boolean;
     }>(
       `select w.worker_run_id, w.skill_id, w.skill_version, s.name,
-              ${skillTextReachSql('w', 'r')} as text
+              ${skillTextReachSql('w', 'r')} as text,
+              coalesce(w.prompt_placement = 'over_limit', false) as over_prompt_limit
        from worker_run_skills w
        join worker_runs r on r.workspace_id = w.workspace_id and r.id = w.worker_run_id
        left join skills s
@@ -547,6 +551,7 @@ export async function readTaskAttributions(
         version: load.skill_version,
         name: load.name ?? load.skill_id,
         text: load.text,
+        overPromptLimit: load.over_prompt_limit,
       });
       skillsByRun.set(load.worker_run_id, bucket);
     }
