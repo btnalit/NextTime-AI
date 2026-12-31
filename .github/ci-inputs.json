@@ -1,0 +1,131 @@
+{
+  "about": "Which files each job of ci.yml and e2e.yml reads. scripts/ci-plan.mjs runs a job on a pull request only when one of its files changed, and the job's checkout holds only these files: a file missing here makes the job red on the pull request that starts to read it. Patterns are git's sparse-checkout (non-cone) patterns; a later one wins. `code` is everything but documentation, and what a job without `reads` depends on. `everyJob` is added to every `reads`, `never` is taken out of it last. A change to a file in `whole` runs every job on the whole repository, as a push to main does (it is the file every release pull request changes). `sums` are the jobs that sum up others for a required check.",
+  "code": ["/*", "!/docs/", "/docs/contracts/", "!/*.md", "!/.github/*.md", "!README.md"],
+  "everyJob": [
+    "/package.json",
+    "/pnpm-lock.yaml",
+    "/pnpm-workspace.yaml",
+    "/.gitattributes",
+    "/tsconfig.base.json",
+    "/.github/ci-inputs.json",
+    "/scripts/ci-plan.mjs"
+  ],
+  "never": ["!README.md"],
+  "whole": ["/.release-please-manifest.json"],
+  "workflows": {
+    "ci.yml": {
+      "jobs": {
+        "quality": {},
+        "test-kernel": {
+          "reads": [
+            "/vitest.base.ts",
+            "/packages/kernel/",
+            "/packages/shared/",
+            "/packages/gatekeeper-base/",
+            "/ontology/",
+            "/packs/",
+            "/connectors/",
+            "/pi.version",
+            "/deploy/accept/driver.mjs",
+            "/docs/contracts/capability-matrix.yaml",
+            "/scripts/restore-gate-check.sh"
+          ]
+        },
+        "test-web": {
+          "reads": [
+            "/vitest.base.ts",
+            "/packages/web/",
+            "!/packages/web/e2e/",
+            "/packages/shared/",
+            "/packages/kernel/migrations/",
+            "/docs/contracts/capability-matrix.yaml",
+            "/ontology/ops-runner.yaml"
+          ]
+        },
+        "test-packages": {
+          "reads": [
+            "/vitest.base.ts",
+            "/packages/*/",
+            "!/packages/kernel/",
+            "!/packages/web/",
+            "/gatekeepers/",
+            "/collectors/",
+            "/packages/kernel/src/substrate/redaction/",
+            "/packages/web/src/lib/provider-form.ts",
+            "/connectors/ragflow/",
+            "/ontology/ops-assets-v*.yaml",
+            "/config/llm-providers*.yaml",
+            "/deploy/accept-s2/openapi-fixture/",
+            "/deploy/accept-s2/tickets-gate-manifest.json",
+            "/deploy/fake-llm/",
+            "/deploy/worker-runtime/",
+            "/scripts/restart-target.test.mjs",
+            "/scripts/accept_s2.sh",
+            "/scripts/demo.sh",
+            "/scripts/lib/"
+          ]
+        },
+        "redaction": {
+          "reads": [
+            "/.release-please-manifest.json",
+            "/packages/shared/",
+            "/packages/kernel/package.json",
+            "/packages/kernel/tsconfig.json",
+            "/packages/kernel/src/application/chat/tool-call-record.ts",
+            "/packages/kernel/src/governance/redaction/",
+            "/packages/kernel/src/substrate/redaction/",
+            "/packages/kernel/test/redaction-fuzz/"
+          ]
+        }
+      },
+      "sums": {
+        "test": ["test-kernel", "test-web", "test-packages"]
+      }
+    },
+    "e2e.yml": {
+      "jobs": {
+        "web-e2e-part": {
+          "reads": [
+            "/.dockerignore",
+            "/docker-compose.yml",
+            "/packages/*/package.json",
+            "/gatekeepers/*/package.json",
+            "/collectors/*/package.json",
+            "/packages/attachment-parser/",
+            "/packages/gatekeeper-base/",
+            "/packages/kernel/",
+            "/packages/llm-proxy/",
+            "/packages/shared/",
+            "/packages/web/",
+            "!/packages/kernel/src/**/*.test.ts",
+            "!/packages/kernel/test/",
+            "/ontology/",
+            "/packs/",
+            "/connectors/",
+            "/pi.version",
+            "/config/llm-providers.fake.example.yaml",
+            "/deploy/accept-s2/mcp/",
+            "/deploy/caddy/",
+            "/deploy/ci/",
+            "/docs/contracts/capability-matrix.yaml",
+            "/design-system/",
+            "/explorer/",
+            "/scripts/accept_s1.sh",
+            "/scripts/check-caddy-log-redaction.sh",
+            "/scripts/derive-internal-tokens.sh",
+            "/scripts/e2e-budget.sh",
+            "/scripts/gen-handle-keys.sh",
+            "/scripts/host-bootstrap.sh",
+            "/scripts/host-env-init.sh",
+            "/scripts/guards/capability-matrix.mjs",
+            "/scripts/guards/e2e-locators-baseline.json",
+            "/scripts/lib/accept-common.sh"
+          ]
+        }
+      },
+      "sums": {
+        "web-e2e": ["web-e2e-part"]
+      }
+    }
+  }
+}

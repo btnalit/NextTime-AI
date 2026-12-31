@@ -314,6 +314,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 一天合入的记录 PR 不超过 `cadence.recordBatchesPerDayMax` 个，除非带理由放行（§6） | 同上 | 同上 |
 | 席位通过之后并进来的 main 改了 PR 也改的 R3 文件时，这个文件的席位对新 head 再给过一次（§3 第 3 条） | `scripts/pr-gate.mjs merge` | 合并线程，每次合并前 |
 | 席位通过之后的普通提交改到归它的文件时，它对新 head 再给过一次；没改到的沿用原来的通过，输出里写明（§3 第 3 条） | `scripts/pr-gate.mjs merge` | 合并前，以及 `review-gate` 状态 |
+| PR 上哪些检查可以不跑：一个作业只在它读的文件都没改时跳过，检出里只有它列出的文件；main 与发版跑全套（`docs/testing.md` §4b） | `scripts/ci-plan.mjs`、`.github/ci-inputs.json`，两个工作流的写法由 `scripts/ci-plan.test.mjs` 查 | `ci.yml`、`e2e.yml` 的 `changes` 作业、CI `quality` |
 | 开工前有没有开放 PR 认领了同一个遗留号或 C-号 | `scripts/claims.mjs` | 作者开工前 |
 | 队列项的一页交接（`brief`）是仓库里的文件、不超过 6,000 字；合入的项不再带它，去掉字段的 PR 也删掉了文件（§2.2） | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | PR 每次推送、转 ready、改标题正文或标签，和每条裁定之后，席位的裁定与热文档两项算成 head 上的状态 `review-gate`（§3） | `scripts/pr-gate.mjs merge --only reviews,steward-only --status review-gate` | GitHub Actions `.github/workflows/review-gate.yml`，跑 main 上的脚本；还不是必过检查 |

@@ -20,39 +20,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Docs-only pull requests and pushes (every path under docs/ except docs/contracts/, a top-level
-  # *.md, a README.md or .github/*.md — scripts/ci-docs-only.sh) skip quality and test: nothing
-  # they run reads those files. guards always runs — it scans docs too (gitleaks, internal IP
-  # literals). A skipped job counts as passed for a required
-  # check, so quality / test skip only on a definite code=false (scripts/ci-docs-only.sh fails open)
-  # and still run when this job itself fails.
+  # Which of the jobs below this change needs (scripts/ci-plan.mjs, .github/ci-inputs.json). A pull
+  # request runs the jobs that read a file it changes, and none of them when it is documentation
+  # only; a push to main and a release pull request run them all. guards always runs: it scans docs
+  # too (gitleaks, internal IP literals). A skipped job counts as passed for a required check, so a
+  # job skips only on an output that says `false`, and still runs when this job itself fails.
   changes:
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # on main: which push was last green
     outputs:
-      code: ${{ steps.detect.outputs.code }}
+      quality: ${{ steps.plan.outputs.quality }}
+      test-kernel: ${{ steps.plan.outputs.test-kernel }}
+      test-kernel-files: ${{ steps.plan.outputs.test-kernel-files }}
+      test-web: ${{ steps.plan.outputs.test-web }}
+      test-web-files: ${{ steps.plan.outputs.test-web-files }}
+      test-packages: ${{ steps.plan.outputs.test-packages }}
+      test-packages-files: ${{ steps.plan.outputs.test-packages-files }}
+      redaction: ${{ steps.plan.outputs.redaction }}
+      redaction-files: ${{ steps.plan.outputs.redaction-files }}
+      test: ${{ steps.plan.outputs.test }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The merge commit and its first parent, the base it is compared with.
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: Docs-only change?
-        id: detect
+      - name: Which jobs does this change need?
+        id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.event.after }}
+          BASE_REF: ${{ github.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
-        run: sh scripts/ci-docs-only.sh
+        run: node scripts/ci-plan.mjs ci.yml
 
   quality:
     name: quality
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.quality != 'false' }}
     runs-on: ubuntu-latest
     # pull-requests: read — the ratchet step reads the PR's labels at run time (a job-level block
     # replaces the workflow's, so contents: read is restated).
@@ -155,8 +166,8 @@ jobs:
       - name: CSS token guard (S6-A0, docs/console-completion-plan.md §5.9 — no colour / px font-size literals outside tokens.css)
         run: node scripts/guards/css-tokens.mjs
 
-      - name: Docs-only change detector tests (scripts/ci-docs-only.sh)
-        run: node --test scripts/ci-docs-only.test.mjs
+      - name: Job plan tests (scripts/ci-plan.mjs, .github/ci-inputs.json — a job skips only when none of its files changed)
+        run: node --test scripts/ci-plan.test.mjs
 
       - name: Host apply RESULT line tests (scripts/apply-release.sh — a skipped or failed step is never "RESULT ok")
         run: node --test scripts/apply-release-result.test.mjs
@@ -305,12 +316,13 @@ jobs:
   # (weekly maintenance 2026-12-24: one job took 18 minutes at the median, about 15 of them the
   # kernel's test files, which run one at a time because they share a database —
   # packages/kernel/vitest.config.ts). `test-kernel` runs those files in two parts, each on its own
-  # runner with its own Postgres and still one file at a time; `test-packages` runs every other
-  # package. `test`, the required check, passes only when all of them did.
+  # runner with its own Postgres and still one file at a time; `test-web` runs the console's, the
+  # longest of the rest, and `test-packages` every other package's. `test`, the required check, passes
+  # only when all the parts the change needs did.
   test-kernel:
     name: test-kernel (${{ matrix.shard }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.test-kernel != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       # Every part's result is worth having, as with --no-bail below.
@@ -343,8 +355,12 @@ jobs:
       # self-check stays opt-in (unset in production, dispatch.ts's own module doc comment).
       KERNEL_VALIDATE_RESULTS: '1'
     steps:
+      # On a pull request, only the files .github/ci-inputs.json lists for this job.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ${{ needs.changes.outputs.test-kernel-files }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup pnpm and Node 22
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
@@ -367,10 +383,39 @@ jobs:
           TMPDIR: /dev/shm
         run: pnpm --filter @nexttime/kernel exec vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
+  test-web:
+    name: test-web
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test-web != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      # On a pull request, only the files .github/ci-inputs.json lists for this job.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ${{ needs.changes.outputs.test-web-files }}
+          sparse-checkout-cone-mode: false
+
+      - name: Setup pnpm and Node 22
+        uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
+        with:
+          runtime: node@22
+          cache: true
+          install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test
+        # TMPDIR: as in test-kernel.
+        env:
+          TMPDIR: /dev/shm
+        run: pnpm --filter @nexttime/web test
+
   test-packages:
     name: test-packages
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.test-packages != 'false' }}
     runs-on: ubuntu-latest
     # For the restart target tests below (the same image as test-kernel's).
     services:
@@ -394,8 +439,12 @@ jobs:
       # self-check stays opt-in (unset in production, dispatch.ts's own module doc comment).
       KERNEL_VALIDATE_RESULTS: '1'
     steps:
+      # On a pull request, only the files .github/ci-inputs.json lists for this job.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ${{ needs.changes.outputs.test-packages-files }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup pnpm and Node 22
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
@@ -431,26 +480,35 @@ jobs:
         # TMPDIR: as in test-kernel.
         env:
           TMPDIR: /dev/shm
-        run: pnpm --no-bail -r --filter '!@nexttime/kernel' test
+        run: pnpm --no-bail -r --filter '!@nexttime/kernel' --filter '!@nexttime/web' test
 
   test:
     name: test
-    needs: [changes, test-kernel, test-packages]
-    # A required check that is skipped counts as passed, so this job skips only on a definite
-    # docs-only change: when a part failed or ran out of time it runs, and fails. When the whole run
+    needs: [changes, test-kernel, test-web, test-packages]
+    # A required check that is skipped counts as passed, so this job skips only when the plan says no
+    # part is needed: when a part failed or ran out of time it runs, and fails. When the whole run
     # is cancelled (a newer push) it ends cancelled like the others, which is not a pass; `always()`
     # would report a failure there, for every push that overtakes a run.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every part passed
+      # A part this change does not need is skipped; any other result than those two fails.
+      - name: Every part this change needs passed
         env:
-          KERNEL: ${{ needs.test-kernel.result }}
-          PACKAGES: ${{ needs.test-packages.result }}
+          KERNEL: ${{ needs.changes.outputs.test-kernel }} ${{ needs.test-kernel.result }}
+          WEB: ${{ needs.changes.outputs.test-web }} ${{ needs.test-web.result }}
+          PACKAGES: ${{ needs.changes.outputs.test-packages }} ${{ needs.test-packages.result }}
         run: |
-          echo "test-kernel: $KERNEL, test-packages: $PACKAGES"
-          test "$KERNEL" = success && test "$PACKAGES" = success
+          failed=0
+          for part in "test-kernel $KERNEL" "test-web $WEB" "test-packages $PACKAGES"; do
+            echo "$part"
+            case "$part" in
+              *' false skipped' | *' success') ;;
+              *) failed=1 ;;
+            esac
+          done
+          exit "$failed"
 
   redaction:
     name: redaction
@@ -462,12 +520,16 @@ jobs:
     # Its own job beside `test`, which it does not need (no Postgres): about four minutes, off
     # `test`'s path (review #488 on #1619). pr-gate.mjs holds a merge on any check run not green.
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.redaction != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # On a pull request, only the files .github/ci-inputs.json lists for this job.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ${{ needs.changes.outputs.redaction-files }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup pnpm and Node 22
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
