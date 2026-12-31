@@ -94,7 +94,7 @@ function workspace(overrides: Partial<PlatformWorkspaceWire> = {}): PlatformWork
 }
 
 describe('PlatformSettingsPage', () => {
-  it('seeds the form, shows the read-only environment administrators and the version footer', async () => {
+  it('seeds the form, shows the read-only environment administrators and the version', async () => {
     const http = scriptedHttp({
       get_platform_settings: () => settings(),
       // S8 W1-A6: the default-workspace picker loads `list_workspaces`; these tests do not
@@ -112,7 +112,13 @@ describe('PlatformSettingsPage', () => {
       '模型与供应商',
     );
     expect(screen.getByTestId('platform-settings-env-admins').textContent).toContain('root');
-    expect(screen.getByTestId('platform-settings-footer').textContent).toContain('版本 3');
+    // Design page 7 §02: at the top, before the fields.
+    const version = screen.getByTestId('platform-settings-version');
+    expect(version.textContent).toMatch(/^版本 3 · /);
+    expect(
+      version.compareDocumentPosition(screen.getByLabelText(/站点名/)) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it('warns that the instance instructions reach every agent system prompt', async () => {
