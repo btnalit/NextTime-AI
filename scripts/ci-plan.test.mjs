@@ -62,11 +62,14 @@ test('every job runs for what they all read, and for a release', () => {
 
 test('a workflow change runs the jobs it changes', () => {
   const ci = ['.github/workflows/ci.yml'];
-  const swap = (from, to) => ({ 'ci.yml': (t) => { assert.ok(t.includes(from), from); return t.replace(from, to); } });
+  const swap = (from, to, workflow = 'ci.yml') => ({ [workflow]: (t) => { assert.ok(t.includes(from), from); return t.replace(from, to); } });
   assert.deepEqual(runs(ci, { edit: swap('      - name: Lint\n', '      - name: One more\n        run: node x.mjs\n\n      - name: Lint\n') }), ['quality']);
   assert.deepEqual(runs(ci, { edit: swap('run: pnpm --filter @nexttime/web test', 'run: "true"') }), ['quality', 'test-web', 'test']);
   assert.deepEqual(runs(ci, { edit: swap('permissions:\n  contents: read\n', 'permissions: {}\n') }), ALL.slice(0, 6));
   assert.deepEqual(runs(ci, { edit: swap('run: node scripts/ci-plan.mjs ci.yml', 'run: "true"') }), ALL.slice(0, 6));
+  // A summary runs only with its parts: a change to it runs them, or it would pass as skipped.
+  assert.deepEqual(runs(ci, { edit: swap('    name: test\n', '    name: test\n    env: {}\n') }), ALL.filter((j) => !['redaction', 'web-e2e-part', 'web-e2e'].includes(j)));
+  assert.deepEqual(runs(['.github/workflows/e2e.yml'], { edit: swap('test "$PARTS" = success', 'true', 'e2e.yml') }), ['quality', 'web-e2e-part', 'web-e2e']);
   // Comments between the jobs are nobody's.
   assert.deepEqual(runs(ci, { edit: swap('\n  quality:\n', '\n  # A remark.\n  quality:\n') }), ['quality']);
 });
@@ -92,6 +95,10 @@ test('what a run is compared with', () => {
   assert.equal(baseOf(push, git, api({ workflow_runs: [{ head_sha: sha }] })).base, sha);
   assert.ok(calls.at(-1).endsWith(`origin ${sha}`));
   assert.deepEqual(Object.keys(baseOf(push, git, api({ workflow_runs: [] }))), ['whole']);
+  // GitHub not answering is no reason for a red main.
+  const down = () => { throw new Error('HTTP 502'); };
+  assert.deepEqual(Object.keys(baseOf(push, git, down)), ['whole']);
+  assert.deepEqual(Object.keys(baseOf(push, down, api({ workflow_runs: [{ head_sha: sha }] }))), ['whole']);
 });
 
 test('the jobs of a workflow are read apart', () => {

@@ -98,10 +98,12 @@ export function plan({ inputs, workflow, changed, before, after, whole }) {
     }
     const files = job.reads === undefined ? [] : patternsOf(inputs, job);
     const hits = job.reads === undefined ? code : matching(files, changed);
+    // A summary has nothing to sum up unless its parts run, so a change to it is a change to them.
+    const summaries = Object.keys(sums).filter((s) => sums[s].includes(name));
     const own =
       was.head !== is.head
         ? `${workflow} changed outside its jobs`
-        : ['changes', name].filter((j) => was.jobs[j] !== is.jobs[j]).map((j) => `${workflow} changed its job ${j}`)[0];
+        : ['changes', name, ...summaries].filter((j) => was.jobs[j] !== is.jobs[j]).map((j) => `${workflow} changed its job ${j}`)[0];
     const reason = own ?? (hits.length > 0 ? `${hits[0]}${hits.length > 1 ? ` and ${hits.length - 1} more` : ''}` : undefined);
     out[name] = reason === undefined ? { run: false, why: 'none of its files changed' } : { run: true, why: reason, files };
   }
@@ -135,12 +137,19 @@ export function baseOf(env, run = git, api = (path) => execFileSync('gh', ['api'
   if (env.EVENT_NAME !== 'push') return { whole: `event ${env.EVENT_NAME}` };
   // Not the commit before this push: its run may have been cancelled by this one, or be red, and a
   // documentation commit on top would then leave main green with code nobody ran.
-  const runs = JSON.parse(
-    api(`repos/${env.GITHUB_REPOSITORY}/actions/workflows/${env.WORKFLOW}/runs?branch=${env.DEFAULT_BRANCH}&event=push&status=success&per_page=1`),
-  );
-  const green = runs.workflow_runs?.[0]?.head_sha;
-  if (!/^[0-9a-f]{40}$/.test(green ?? '')) return { whole: 'no green run on main to compare with' };
-  run(['fetch', '--quiet', '--no-tags', '--depth=1', 'origin', green]);
+  let green;
+  try {
+    const runs = JSON.parse(
+      api(`repos/${env.GITHUB_REPOSITORY}/actions/workflows/${env.WORKFLOW}/runs?branch=${env.DEFAULT_BRANCH}&event=push&status=success&per_page=1`),
+    );
+    green = runs.workflow_runs?.[0]?.head_sha;
+    if (!/^[0-9a-f]{40}$/.test(green ?? '')) return { whole: 'no green run on main to compare with' };
+    run(['fetch', '--quiet', '--no-tags', '--depth=1', 'origin', green]);
+  } catch (e) {
+    // GitHub did not answer: everything runs, and main is not red for it.
+    console.error(e.message);
+    return { whole: 'could not read the last green push' };
+  }
   return { base: green, whole: `differs from ${green.slice(0, 8)}, the last green push` };
 }
 
