@@ -49,15 +49,15 @@
 | 能力包 | `#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]`（第 4b 批之前是能力目录的两个标签，地址不变） | 2 个标签：可安装、安装历史，见 1.5 | 读：全员；安装、升级、撤销：所有者 | 见 1.5 |
 | 评测 | `#/govern/evaluation/<suites\|drafts>[/<id>]` | 用例集与用例、试跑、月度评测预算、草稿评测、评测封存暂停的解除 | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
 | 模型与配额 | `#/govern/models`（`?tab=quotas`、`policies`、`agent`） | 四个标签：模型（三层「谁能选什么」加平台接入的模型，只读）、配额（花费与存储、任务两张卡，日成本和评测预算带已用；用量趋势只给所有者）、审批策略（规则表、「总是允许」清单与收回）、智能体策略；每个标签底部一行「最近变更」 | 模型、智能体策略：全员可看；配额、审批策略：运维及以上可看；修改：所有者，其他人看不到修改入口 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
-| 审计 | `#/govern/audit`（参数 `nodeId`、`resourceType`、`resourceId`、`actionRequestId`） | 溯源、审批上下文、重建、审计流与导出 | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
+| 审计 | `#/govern/audit`（筛选参数 `actorPrincipalId`、`action`、`resourceType`、`resourceId`、`actingThrough`、`reads`、`actionRequestId`；抽屉参数 `nodeId`、`historyOf`） | 一排筛选加审计记录表格，行展开看审批上下文和原始负载；溯源、对象的历史在抽屉里；「高级」里按编号查溯源和历史、追因果、找先例；导出当前结果；保存筛选（只在这个浏览器） | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
 
 ### 1.4 平台管理外壳（13 项，作用于全平台，只有平台管理员；分组见 1 节开头）
 
 | 导航名 | 地址 | 做什么 | 主要接口 |
 | --- | --- | --- | --- |
 | 概览 | `#/platform/overview` | 需要人处理的事项、运行与规模计数、服务健康、版本与更新提醒、开始使用清单、最近平台改动、近 30 天费用、验收残留横幅 | `platform_overview`、`platform_updates`、`list_workspaces` |
-| 工作区 | `#/platform/workspaces`（参数 `residue`、`create`） | 建工作区、改名、停用与启用、可用模型、委派所有者、清除 | `list_workspaces`、`create_workspace`、`update_workspace`、`set_workspace_status`、`set_allowed_models`、`add_membership`、`set_membership_role`、`purge_workspace`、`list_platform_models` |
-| 用户 | `#/platform/users` | 用户目录：建用户、停用、重置密码、个人预算、管理成员资格、合并、清理待激活用户 | `list_users`、`create_user`、`update_user`、`set_user_status`、`reset_user_password`、`set_user_budget`、`add_membership`、`set_membership_role`、`remove_membership`、`merge_user`、`purge_user` |
+| 工作区 | `#/platform/workspaces`（参数 `residue`、`create`） | 建工作区、改名、停用与启用、可用模型、委派所有者、近 30 天用量、清除 | `list_workspaces`、`platform_llm_usage_daily`、`create_workspace`、`update_workspace`、`set_workspace_status`、`set_allowed_models`、`add_membership`、`set_membership_role`、`purge_workspace`、`list_platform_models` |
+| 用户 | `#/platform/users` | 用户目录，可按状态和平台角色筛选：建用户、停用、重置密码、个人预算、管理成员资格、合并、清理待激活用户 | `list_users`、`platform_overview`（账户数）、`create_user`、`update_user`、`set_user_status`、`reset_user_password`、`set_user_budget`、`add_membership`、`set_membership_role`、`remove_membership`、`merge_user`、`purge_user` |
 | 集成 | `#/platform/integrations`、`#/platform/integrations/<门实例 id>`（参数 `tab`、`preset`） | 4 个标签：连接器目录、门实例、自己接入的门、外部运行时；「接入一个系统」向导 | `list_connectors`、`set_connector_mode`、`list_gate_instances`、`create_gate_instance`、`update_gate_instance`、`test_gate_instance`、`confirm_gate_manifest`、`issue_gate_host_token`、`suspend_self_connection`、`resume_self_connection`、`approve_gate_address_change`、`list_external_runtimes`、`revoke_external_runtime` |
 | 管理员智能体 | `#/platform/admin-agent[/<试验工作区 id>[/targets]]` | 管理员智能体在每个试验工作区能否启动及原因、目标工作区、会话、停止、打开管理员对话 | `get_admin_agent_status`、`set_admin_agent_targets`、`stop_admin_agent` |
 | 管理员提案 | `#/platform/admin-proposals[/<id>]`、`#/platform/admin-proposals/records[/<id>]` | 2 个标签：提案（平台部分的审阅、应用、驳回、撤回）、平台变更记录（含撤销） | `list_admin_proposals`、`preview_platform_segment`、`apply_platform_segment`、`reject_platform_segment`、`withdraw_admin_proposal`、`list_platform_change_segments`、`roll_back_platform_change_segment`、`export_admin_proposal_pack` |

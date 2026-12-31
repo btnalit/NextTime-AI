@@ -1,4 +1,6 @@
 import {
+  type AcceptanceCheckIntent,
+  AcceptanceCheckIntentSchema,
   MAX_DECLARED_TOKEN_BUDGET,
   type OutputSchema,
   type ProcedureStep,
@@ -397,6 +399,9 @@ export interface ProcedureStepForm {
   // S11 GO5d-2 / legacy 453: a `verify` step's check.
   readonly checkKind: ProcedureCheckKind;
   readonly checkKey: string;
+  /** RS2: what an `observe_predicate` or `fact_predicate` check says of the time before the goal's
+   *  work. */
+  readonly checkIntent: AcceptanceCheckIntent;
   readonly checkGatekeeperId: string;
   readonly checkOperation: string;
   /** JSON texts; `''`: absent. */
@@ -437,6 +442,7 @@ export const EMPTY_STEP: ProcedureStepForm = {
   outputSchema: null,
   checkKind: 'none',
   checkKey: '',
+  checkIntent: 'change',
   checkGatekeeperId: '',
   checkOperation: '',
   checkParamsText: '',
@@ -610,9 +616,11 @@ function checkFormFrom(check: unknown): Partial<ProcedureStepForm> {
   if (isRecord(check) && (check.key === undefined || typeof check.key === 'string')) {
     const key = typeof check.key === 'string' ? check.key : '';
     const observed = check.check;
+    const intent = AcceptanceCheckIntentSchema.optional().safeParse(check.intent);
     if (
       check.kind === 'observe_predicate' &&
-      shaped(['kind', 'key', 'check'], check) &&
+      shaped(['kind', 'key', 'check', 'intent'], check) &&
+      intent.success &&
       (observed === undefined ||
         (isRecord(observed) &&
           shaped(['gatekeeperId', 'operation', 'params', 'expect'], observed) &&
@@ -623,6 +631,7 @@ function checkFormFrom(check: unknown): Partial<ProcedureStepForm> {
       return {
         checkKind: 'observe_predicate',
         checkKey: key,
+        checkIntent: intent.data ?? 'change',
         checkGatekeeperId: typeof fields.gatekeeperId === 'string' ? fields.gatekeeperId : '',
         checkOperation: typeof fields.operation === 'string' ? fields.operation : '',
         checkParamsText: jsonText(fields.params),
@@ -647,10 +656,15 @@ function checkFormFrom(check: unknown): Partial<ProcedureStepForm> {
         checkParamsText: jsonText(fields.params),
       };
     }
-    if (check.kind === 'fact_predicate' && shaped(['kind', 'key', 'fact'], check)) {
+    if (
+      check.kind === 'fact_predicate' &&
+      shaped(['kind', 'key', 'fact', 'intent'], check) &&
+      intent.success
+    ) {
       return {
         checkKind: 'fact_predicate',
         checkKey: key,
+        checkIntent: intent.data ?? 'change',
         checkFact: factCheckDraftFrom(check.fact),
       };
     }
@@ -720,6 +734,8 @@ export function schemaValue(draft: SchemaDraft): unknown {
 
 function checkToWire(step: ProcedureStepForm): Record<string, unknown> {
   const key = step.checkKey.trim();
+  // `change` is the check that says none (the kernel stores it so).
+  const intent = step.checkIntent === 'hold' ? { intent: 'hold' } : {};
   switch (step.checkKind) {
     case 'none':
       return {};
@@ -730,6 +746,7 @@ function checkToWire(step: ProcedureStepForm): Record<string, unknown> {
         check: {
           kind: 'observe_predicate',
           key,
+          ...intent,
           check: {
             gatekeeperId: step.checkGatekeeperId.trim(),
             operation: step.checkOperation.trim(),
@@ -761,6 +778,7 @@ function checkToWire(step: ProcedureStepForm): Record<string, unknown> {
         check: {
           kind: 'fact_predicate',
           key,
+          ...intent,
           ...(factCheckFromDraft(step.checkFact) !== undefined
             ? { fact: factCheckFromDraft(step.checkFact) }
             : {}),

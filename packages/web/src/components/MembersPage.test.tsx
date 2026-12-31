@@ -12,6 +12,10 @@ import {
   serviceHandleMaxTtlSeconds,
 } from './members/IssueServiceHandleSection.js';
 
+/** The toasts, caught at the hook: this file may not import the legacy provider the app mounts. */
+const pushToast = vi.fn(() => 0);
+vi.mock('./ui/Toast.js', () => ({ useToast: () => ({ push: pushToast, dismiss: vi.fn() }) }));
+
 afterEach(cleanup);
 
 function principal(overrides: Partial<PrincipalRow> = {}): PrincipalRow {
@@ -671,6 +675,8 @@ describe('MembersPage', () => {
 
     const confirm = await screen.findByTestId('principal-owner-confirm');
     expect(confirm.getAttribute('data-tier')).toBe('irreversible');
+    // And nothing lighter beside it that would do the same with one press.
+    expect(screen.queryByTestId('principal-role-confirm')).toBeNull();
     expect(confirm.textContent).toContain('管理成员');
     expect(within(confirm).getByTestId('confirm-target').textContent).toBe('CI runner');
 
@@ -806,6 +812,7 @@ describe('MembersPage', () => {
     fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'operator' } });
     const confirm = await screen.findByTestId('principal-role-confirm');
     expect(confirm.textContent).toContain('把你自己改为操作员');
+    expect(confirm.textContent).toContain('把角色改回来也不恢复');
     expect(confirm.textContent).toContain('管理成员与凭证');
     expect(confirm.textContent).not.toContain('批准或驳回动作请求');
     expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(false);
@@ -1155,6 +1162,13 @@ describe('MembersPage', () => {
       fireEvent.click(within(confirm).getByRole('button', { name: '改为成员' }));
       const summary = await screen.findByText('已停用的成员（1）');
       await waitFor(() => expect(document.activeElement).toBe(summary));
+      // The confirm went with the row: the toast is where the refusal is read.
+      expect(pushToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '没能修改「Bob」的角色',
+          description: '这个成员已停用，角色和 API key 都不能再改，什么也没有改。',
+        }),
+      );
     });
 
     it('two members of one name: the picker and its confirm say which, as the list does', async () => {

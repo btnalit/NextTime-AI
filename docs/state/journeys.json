@@ -58,7 +58,8 @@
             { "file": "packages/web/e2e/journeys/11-goal-hold.spec.ts" },
             { "file": "packages/web/e2e/journeys/25-refute-goal.spec.ts" },
             { "file": "packages/web/e2e/journeys/26-goal-checkpoint.spec.ts" },
-            { "file": "packages/web/e2e/goal-detail.spec.ts" }
+            { "file": "packages/web/e2e/goal-detail.spec.ts" },
+            { "file": "packages/web/e2e/goal-baseline.spec.ts" }
           ]
         },
         "staging": {
@@ -67,10 +68,8 @@
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S16" },
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "S17" },
             { "file": "scripts/lib/accept-s2-journeys.sh", "has": "journey_checkpoint_fake" },
+            { "file": "scripts/lib/accept-s2-goals.sh", "has": "goal_s18_held_already" },
             { "file": "scripts/lib/accept-s2-goals.sh", "has": "goal_rs3_refutation" }
-          ],
-          "gaps": [
-            { "what": "开工前已为真的目标暂停等决定", "task": "RS2", "gate": true }
           ]
         },
         "real": {
@@ -166,8 +165,11 @@
           ]
         },
         "staging": {
-          "covered": [{ "file": "scripts/drill-add-gatekeeper.sh" }, { "file": "scripts/accept_s4.sh" }],
-          "gaps": [{ "what": "照向导自己给的清单接入一个假的 SSH 系统，第一次只读调用必须成功", "task": "遗留 1185", "gate": true }]
+          "covered": [
+            { "file": "scripts/drill-add-gatekeeper.sh" },
+            { "file": "scripts/drill-connect-ssh.sh", "has": "first-read" },
+            { "file": "scripts/accept_s4.sh" }
+          ]
         },
         "real": { "na": "接入由人照向导做，不经过模型" },
         "host": { "manual": "维护者照向导接入自己的系统（2026-12-23 网络设备没接上）" }
@@ -186,8 +188,10 @@
         },
         "staging": { "covered": [{ "file": "scripts/lib/accept-s2-documents.sh" }, { "file": "scripts/lib/accept-s2-images.sh" }] },
         "real": {
-          "covered": [{ "file": "scripts/accept_s2.sh", "has": "real_image_step" }],
-          "gaps": [{ "what": "文档附件在真实模型下的预演（AT3）还没跑", "task": "at3-real" }]
+          "covered": [
+            { "file": "scripts/accept_s2.sh", "has": "real_image_step" },
+            { "file": "scripts/lib/accept-s2-documents.sh", "has": "real_doc_step" }
+          ]
         },
         "host": { "gaps": [{ "what": "主机上没跑过", "accepted": "由 staging 代替（计划 2026-12-23 第 4.1 节）" }] }
       }
@@ -244,7 +248,7 @@
         },
         "staging": { "covered": [{ "file": "scripts/staging-rehearsal.sh", "has": "worker-runtime" }] },
         "real": { "covered": [{ "file": "scripts/accept_s2.sh", "has": "real_scenarios_step" }] },
-        "host": { "gaps": [{ "what": "pi 1.11.0 的主机一侧随下一个上机版本", "task": "pi-1.11.0" }] }
+        "host": { "gaps": [{ "what": "pi 1.11.0 的主机一侧随下一个上机版本，由那次主机升级验证", "task": "host-next" }] }
       }
     },
     {

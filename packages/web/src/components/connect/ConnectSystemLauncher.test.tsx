@@ -5,6 +5,7 @@ import type {
   ExecutionReadinessWire,
   GateInstanceWire,
 } from '@nexttime/shared';
+import { packagedGateDeployment } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -731,7 +732,7 @@ describe('ConnectSystemLauncher — packaged path (ssh / cli)', () => {
     const checklist = await screen.findByTestId('launcher-packaged-checklist');
     expect(screen.queryByTestId('create-gate-instance-form')).toBeNull();
     const compose = within(checklist).getByTestId('packaged-gate-compose');
-    expect(compose.textContent).toContain('GATE_ID: <gate-id>');
+    expect(compose.textContent).toContain('GATE_ID: "<gate-id>"');
     expect(compose.textContent).toContain('GATE_TRANSPORT_KIND: ssh');
     // R-03: a packaged gate mounts the gates' own announce credential, never the root.
     expect(compose.textContent).toContain(
@@ -739,20 +740,36 @@ describe('ConnectSystemLauncher — packaged path (ssh / cli)', () => {
     );
     expect(compose.textContent).not.toContain('[gate_token, internal_token]');
     expect(compose.textContent).toContain('KERNEL_URL: http://kernel:8080');
-    expect(compose.textContent).toContain('${NEXTTIME_DATA}/secrets/<system>:/data/secrets:ro');
+    expect(compose.textContent).toContain(
+      '${NEXTTIME_DATA}/secrets/gatekeepers/<system>:/data/secrets:ro',
+    );
     expect(within(checklist).getByTestId('packaged-gate-notice').textContent).toContain('未启用');
     expect(within(checklist).getByTestId('packaged-gate-steps').textContent).toContain(
-      '不要用 ssh 这个通用名',
+      '不要只写 ssh 这个通用名',
     );
+    // Legacy 1185: the list is the whole deployment — every file and command the rehearsal follows
+    // (scripts/drill-connect-ssh.sh), the ssh command policy included.
+    const deployment = packagedGateDeployment({ kind: 'ssh', gateId: '' });
+    expect(deployment.files.map((file) => file.id)).toEqual(['manifest', 'policy', 'compose']);
+    for (const file of deployment.files) {
+      expect(within(checklist).getByTestId(`packaged-gate-${file.id}`).textContent).toBe(
+        file.content,
+      );
+      expect(checklist.textContent).toContain(file.path);
+    }
+    expect(within(checklist).getByTestId('packaged-gate-prepare').textContent).toBe(
+      deployment.prepare,
+    );
+    expect(within(checklist).getByTestId('packaged-gate-start').textContent).toBe(deployment.start);
 
     fireEvent.change(screen.getByLabelText(/它的/), {
       target: { value: 'gatekeeper-ops-host' },
     });
     expect(within(checklist).getByTestId('packaged-gate-compose').textContent).toContain(
-      'GATE_ID: gatekeeper-ops-host',
+      'GATE_ID: "gatekeeper-ops-host"',
     );
     expect(within(checklist).getByTestId('packaged-gate-compose').textContent).toContain(
-      'GATE_CONNECTOR: ops-host',
+      'GATE_CONNECTOR: "ops-host"',
     );
     expect(within(checklist).getByTestId('packaged-gate-compose').textContent).toContain(
       '  gatekeeper-ops-host:',
@@ -786,10 +803,20 @@ describe('ConnectSystemLauncher — packaged path (ssh / cli)', () => {
     expect(steps).not.toContain('^[a-z0-9]');
 
     const input = screen.getByLabelText(/它的/) as HTMLInputElement;
+    // Nothing to copy while the commands hold placeholders: run as root they would make
+    // directories named `<system>`.
+    const copyButtons = () => within(checklist).queryAllByRole('button', { name: /^复制/ });
+    expect(copyButtons()).toEqual([]);
     // field-inventory #9: an empty field offers a ready id, filled only on a click.
     expect(input.value).toBe('');
     fireEvent.click(screen.getByTestId('launcher-intended-gate-id-suggest'));
-    expect(input.value).toBe('gatekeeper-cli');
+    expect(input.value).toBe('gatekeeper-cli-1');
+    expect(document.activeElement).toBe(input);
+    expect(copyButtons()).toHaveLength(4);
+    // A file keeps its long lines: it can be scrolled from the keyboard.
+    for (const file of ['manifest', 'compose'])
+      expect(within(checklist).getByTestId(`packaged-gate-${file}`).tabIndex).toBe(0);
+    expect(within(checklist).queryByTestId('packaged-gate-policy')).toBeNull();
     expect(screen.queryByTestId('launcher-intended-gate-id-suggest')).toBeNull();
     fireEvent.change(input, { target: { value: 'Gatekeeper_Ops Host' } });
     expect(input.value).toBe('gatekeeper-ops-host');
@@ -797,7 +824,7 @@ describe('ConnectSystemLauncher — packaged path (ssh / cli)', () => {
       'gatekeeper-ops-host',
     );
     expect(within(checklist).getByTestId('packaged-gate-compose').textContent).toContain(
-      'GATE_ID: gatekeeper-ops-host',
+      'GATE_ID: "gatekeeper-ops-host"',
     );
 
     // Still too short after normalization: the error says what a valid id looks like.
@@ -805,10 +832,23 @@ describe('ConnectSystemLauncher — packaged path (ssh / cli)', () => {
     expect(input.value).toBe('g');
     expect(screen.getByText(/至少需要 2 个字符/)).toBeTruthy();
 
+    // Ids that cannot name a new packaged gate say why, and never reach the list.
+    fireEvent.change(input, { target: { value: 'gatekeeper-docker' } });
+    expect(screen.getByText(/平台自带的门/)).toBeTruthy();
+    expect(within(checklist).getByTestId('packaged-gate-compose').textContent).toContain(
+      'GATE_ID: "<gate-id>"',
+    );
+    expect(copyButtons()).toEqual([]);
+    // On the way to a full id: what is missing is the system's name, not a character.
+    fireEvent.change(input, { target: { value: 'gatekeeper-' } });
+    expect(screen.getByText(/要带上系统的名字/)).toBeTruthy();
+    fireEvent.change(input, { target: { value: 'gatekeeper-ssh' } });
+    expect(screen.getByText(/只写通用名的门登记不上/)).toBeTruthy();
+
     fireEvent.change(input, { target: { value: 'gatekeeper-ops-host' } });
     fireEvent.click(within(checklist).getByRole('button', { name: /compose 片段/ }));
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    expect(writeText.mock.calls[0]?.[0]).toContain('GATE_ID: gatekeeper-ops-host');
+    expect(writeText.mock.calls[0]?.[0]).toContain('GATE_ID: "gatekeeper-ops-host"');
   });
 
   it('a non-admin on the workspace page is told the gate only appears after an administrator enables + presets it', async () => {

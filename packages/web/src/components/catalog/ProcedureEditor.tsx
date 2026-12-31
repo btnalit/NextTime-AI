@@ -33,6 +33,7 @@ import { type ParamProblem, paramProblemText } from '../../lib/operation-params.
 import {
   parsedProcedureParameters,
   parsedProcedureSteps,
+  procedureHoldsOnlyText,
   procedurePlanPlaces,
 } from '../../lib/procedure-template.js';
 import { hrefs } from '../../lib/router.js';
@@ -189,6 +190,7 @@ export function ProcedureEditor({
       parameters: parsedProcedureParameters(content.parameters),
     };
   }, [content]);
+  const holdsOnly = procedureHoldsOnlyText(context.parsed, t);
 
   function updateStep(index: number, patch: Partial<ProcedureStepForm>): void {
     setForm((prev) => ({
@@ -780,6 +782,11 @@ export function ProcedureEditor({
               );
             })}
           </div>
+          {holdsOnly !== null ? (
+            <Notice tone="warn" testId="procedure-holds-only">
+              {holdsOnly}
+            </Notice>
+          ) : null}
           {form.parameters ? (
             <SchemaFieldsEditor
               id="procedure-parameters"

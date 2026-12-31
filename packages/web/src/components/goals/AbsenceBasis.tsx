@@ -318,7 +318,7 @@ export function AbsenceChecksBasis({
           'Before confirming, check each one’s params: they must name exactly the thing this goal removes. Before the first step starts the platform makes the same call; if the gate says it is not there already, the goal pauses for you rather than letting the check pass with nothing removed.',
         )}
       </span>
-      <ul className="stack-s">
+      <ul className="stack-s m-0 p-0 list-none">
         {checks.map((ref) => (
           <li
             key={`${ref.stepKey ?? ''}/${ref.key}`}

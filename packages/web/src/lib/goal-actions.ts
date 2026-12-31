@@ -5,6 +5,7 @@ import type {
   PlanRevisionSummaryWire,
   UnresolvedGoalActionWire,
 } from '@nexttime/shared';
+import { goalWorkStarted } from './check-baselines.js';
 import { runningPlanningRound } from './goal-planner.js';
 import { type ObjectNames, planCheckSentence, roundCheckSentence } from './goals.js';
 import type { Translate } from './i18n.js';
@@ -47,8 +48,9 @@ export interface GoalOperations {
   readonly revise?: GoalOperation;
   readonly cancel?: GoalOperation;
   readonly release?: GoalOperation;
-  /** `achieved`: whether ending as achieved is open (from paused only). */
-  readonly end?: GoalOperation & { readonly achieved: boolean };
+  /** `achieved`: whether ending as achieved is open — from paused only, and (RS2, I-BL4) only once a
+   *  step that does work has started; `nothingStarted`: it is not, for that reason alone. */
+  readonly end?: GoalOperation & { readonly achieved: boolean; readonly nothingStarted: boolean };
   /** The requester's confirmation of the current round's `requester_confirm` check. */
   readonly confirmAcceptance?: GoalOperation & { readonly check: GoalAcceptanceCheckWire };
   /** RS3: the requester saying, after the goal ended achieved, that it was not. */
@@ -176,8 +178,10 @@ export function goalOperations(
     // UX P2-5 on #864: the planner's Task is the goal's too — the kernel refuses to end it while
     // that runs, and says so.
     const planning = runningPlanningRound(detail);
+    const started = goalWorkStarted(detail);
     ops.end = {
-      achieved: detail.status === 'paused',
+      achieved: detail.status === 'paused' && started,
+      nothingStarted: detail.status === 'paused' && !started,
       disabledReason:
         live.length > 0
           ? t(

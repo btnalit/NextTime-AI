@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useMediaQuery } from '../../hooks/useMediaQuery.js';
+import { useAddressMoved } from '../../hooks/useRenderedPath.js';
 import { useT } from '../../lib/i18n.js';
 import { Button } from './button.js';
 import { GuardedCloseProvider, useDiscardGuard } from './discard-guard.js';
@@ -262,7 +263,8 @@ export function MasterDetail({
 /** `autoSelect`'s three moves: open the first row in the wide layout; follow the reader's filter to
  *  the new first row; and let go of the row when the window becomes narrow, where it would open as a
  *  sheet over the list. A row the reader picked (a click in the list, its search box aside), or one they have used the
- *  detail of (focus or a press inside it), is theirs and stays. */
+ *  detail of (focus or a press inside it), is theirs and stays. So does wherever they have just
+ *  gone: none of the three writes the address while it has moved on from the page on screen. */
 function useAutoSelect(
   autoSelect: AutoSelect | undefined,
   narrowViewport: boolean,
@@ -275,27 +277,30 @@ function useAutoSelect(
   select.current = autoSelect?.select;
   const firstId = autoSelect?.firstId;
   const selectedId = autoSelect?.selectedId;
+  const addressMoved = useAddressMoved();
   // In the same commit as the list: run later, it would undo a click on another row that comes in between.
   useLayoutEffect(() => {
     if (narrowViewport || selectedId !== undefined || firstId === undefined) return;
+    if (addressMoved()) return;
     opened.current = firstId;
     select.current?.(firstId, { replace: true });
-  }, [narrowViewport, selectedId, firstId]);
+  }, [narrowViewport, selectedId, firstId, addressMoved]);
   const filterKey = autoSelect?.filter?.key;
   const answered = autoSelect?.filter?.answered ?? true;
   const followed = useRef(filterKey);
   useEffect(() => {
-    if (followed.current === filterKey || !answered) return;
+    if (followed.current === filterKey || !answered || addressMoved()) return;
     followed.current = filterKey;
     if (selectedId === undefined || opened.current !== selectedId || firstId === selectedId) return;
     opened.current = firstId;
     select.current?.(firstId ?? null, { replace: true });
-  }, [filterKey, answered, selectedId, firstId]);
+  }, [filterKey, answered, selectedId, firstId, addressMoved]);
   useEffect(() => {
     if (!narrowLayout || selectedId === undefined || opened.current !== selectedId) return;
+    if (addressMoved()) return;
     opened.current = undefined;
     select.current?.(null, { replace: true });
-  }, [narrowLayout, selectedId]);
+  }, [narrowLayout, selectedId, addressMoved]);
   // Listened for on the host itself: the detail is portaled there, so its React events never pass
   // through the pane around it.
   useEffect(() => {

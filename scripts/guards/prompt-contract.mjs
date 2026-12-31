@@ -454,6 +454,11 @@ export const ALLOWED_NON_TOOL_WORDS = {
     'parameters',
     'steps',
     'stepsOmitted',
+    // A capability a Worker may declare, named so the agent leaves it out of a step that only looks
+    // (RS2) — the entry agent never holds it.
+    'request_action',
+    // RS2: on a baseline of `get_goal`'s `acceptance`, why the platform's look got no answer.
+    'lastError',
   ]),
   'ontology/admin-agent.yaml': new Set([
     // S11 AA4c-2: the code `propose_admin_proposal` refuses an unchosen target with, named so the

@@ -747,6 +747,40 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await tasks(goalRunId)).toHaveLength(1);
     });
 
+    it('work that leaves the state as it was: "no longer the value read before" is refused alone, taken beside a check on the state, and met only once the value moved', async () => {
+      const upSince = (hour: number) => ({
+        state: 'running',
+        status: `Up since 2026-12-26T${hour}:00:00Z`,
+      });
+      const moved = { path: 'status', op: 'ne', value: upSince(10).status };
+      const restarted = (expect: object) => ({
+        kind: 'observe_predicate',
+        key: 'restarted',
+        check: { gatekeeperId, operation: 'svc.status', params: { name: 'web' }, expect },
+      });
+      const alone = {
+        status: 400,
+        message: expect.stringContaining('without the observation showing the target'),
+      };
+      expect(await refusal(propose([restarted(moved)]))).toMatchObject(alone);
+      expect(
+        await refusal(propose([restarted({ all: [{ path: 'status', op: 'exists' }, moved] })])),
+      ).toMatchObject(alone);
+
+      const goalRunId = await start([
+        restarted({ all: [{ path: 'state', op: 'eq', value: 'running' }, moved] }),
+      ]);
+      expect(await look(goalRunId, upSince(10))).toMatchObject({
+        outcomes: ['unsatisfied'],
+        goal: { status: 'running' },
+      });
+      expect(await finishStep(goalRunId)).toMatchObject({ status: 'verifying' });
+      expect(await verify(goalRunId, upSince(11))).toMatchObject({
+        outcomes: ['passed'],
+        goal: { status: 'completed', outcome: 'achieved' },
+      });
+    });
+
     it('a scheduled task whose runs only observe takes a plan of hold checks also where an agent proposes it, where it is confirmed and run, and where its goal is revised', async () => {
       requesterId = await person('builder');
       await raw(

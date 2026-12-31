@@ -54,6 +54,7 @@ import {
   cronInWords,
   formatInZone,
   knownTimeZones,
+  pausedRunText,
   scheduleProblemText,
   triggerErrors,
 } from '../../lib/triggers.js';
@@ -1141,6 +1142,12 @@ function TriggerForm({
                 data-testid="trigger-form-failures"
               />
             </Field>
+            <p className="text-small text-3" data-testid="trigger-form-paused-run">
+              {t(
+                `${pausedRunText(values.actionKind, t)}。`,
+                `${pausedRunText(values.actionKind, t)}.`,
+              )}
+            </p>
           </div>
         </FormCardSection>
 
