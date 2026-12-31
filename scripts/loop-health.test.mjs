@@ -31,6 +31,7 @@ import {
   renderTopics,
   repeatedTopics,
   reviewNoteTopics,
+  reviewRounds,
   saveActs,
   softJobRun,
   softJobsFailed,
@@ -215,7 +216,7 @@ test('assess: a quiet week has nothing to act on', () => {
     findings.filter((f) => f.level !== 'ok'),
     [],
   );
-  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 12/);
+  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 13/);
 });
 
 test('assess: host lag acts on the release count or on days with a release waiting', () => {
@@ -997,6 +998,33 @@ test('assess: a stage file that fails its guard is the merge thread\'s to repair
   assert.equal(find(assess(quiet({ stage: null })), 'stage').level, 'act');
 });
 
+test('assess: an item that waits too long for a real-model run is the coordinator\'s to dispatch, merged or not', () => {
+  // NOW is 2026-11-27T06:00Z, so 2026-11-13 is 14 days ago and 2026-11-14 is 13.
+  const waiting = (days = {}) =>
+    staged((s) => {
+      for (const [id, since] of Object.entries(days)) {
+        for (const item of s.lanes.A.queue) if (item.id === id) Object.assign(item, { awaitsReal: { since, round: `${id} 那一轮` } });
+      }
+      s.lanes.A.queue.find((i) => i.id === 'GO19-0').mergedIn = 1893;
+    });
+  const keys = (findings) => findings.map((f) => f.key).filter((key) => key.startsWith('awaits-real'));
+  const none = assess(quiet({ stage: waiting() }));
+  assert.deepEqual(keys(none), ['awaits-real']);
+  assert.deepEqual([find(none, 'awaits-real').level, find(none, 'awaits-real').message], ['ok', '队列里没有记着在等真实模型跑一次的任务']);
+
+  const findings = assess(quiet({ stage: waiting({ 'GO19-0': '2026-11-13', RS3: '2026-11-14' }) }));
+  assert.deepEqual(keys(findings).sort(), ['awaits-real', 'awaits-real:GO19-0']);
+  const late = find(findings, 'awaits-real:GO19-0');
+  assert.deepEqual([late.level, late.owner], ['act', '协调线程']);
+  assert.equal(late.message, 'GO19-0 等真实模型跑一次，已经 14 天（从 2026-11-13 起）；等的是：GO19-0 那一轮');
+  assert.match(late.action, /派这一轮.*删掉 docs\/state\/stage\.json 里这一项的 awaitsReal/);
+  assert.equal(find(findings, 'awaits-real').message, '等真实模型跑一次、还不到 14 天的：RS3（13 天，等RS3 那一轮）');
+
+  // The days come from loop.json; with every one late there is no line of young ones.
+  const sooner = assess(quiet({ cfg: { ...cfg, cadence: { ...cfg.cadence, awaitsRealDays: 13 } }, stage: waiting({ RS3: '2026-11-14' }) }));
+  assert.deepEqual(keys(sooner), ['awaits-real:RS3']);
+});
+
 // --- the journeys (docs/state/journeys.json) ---
 
 /** SMALL_JOURNEYS with these gaps of the chat journey at staging, over the stage's queue items. */
@@ -1239,6 +1267,59 @@ test('goal-speed: what the list does not reach back to is no sample, not 0', () 
   assert.match(line({}, []).message, /合入 0 个队列项，代码 PR 从开到合入的中位时间 没有样本/);
   assert.equal(line({ mergedPulls: undefined, mergedPullsUnread: true }).level, 'no-sample');
   assert.equal(find(assess(quiet({ stage: STAGE })), 'goal-speed'), undefined); // not asked for
+});
+
+const said = (pull, seat, head, verdict = 'pass', association = 'OWNER') => ({ pull, association, body: `看过了\n<!-- review-verdict seat=${seat} head=${head} verdict=${verdict} -->` });
+
+test('reviewRounds: the heads each seat judged on a pull request, and how many were not its first', () => {
+  const rounds = reviewRounds([
+    said(7, 'kernel', 'aaaaaaa1'),
+    said(7, 'kernel', 'bbbbbbb2'),
+    said(7, 'kernel', 'bbbbbbb2222222'), // the same head written longer, or said twice, is one
+    said(7, 'kernel', 'ccccccc3', 'block'),
+    said(7, 'credentials', 'aaaaaaa1'),
+    said(8, 'ux', 'ddddddd4'),
+    said(8, 'ux', 'eeeeeee5', 'pass', 'COLLABORATOR'), // not a line the gate counts
+    said(NaN, 'ux', 'fffffff6'), // a comment on an issue
+    { pull: 9, association: 'OWNER', body: 'no verdict here' },
+  ]);
+  assert.deepEqual([...rounds], [
+    [7, { heads: 4, again: 2, most: 3 }],
+    [8, { heads: 1, again: 0, most: 1 }],
+  ]);
+});
+
+test('review-rounds: how often the seats looked again, beside the days before, on one line', () => {
+  const merged = [
+    mergedAt(7, 'feat(goal): a', '2026-11-26T00:00:00Z'),
+    mergedAt(8, 'fix(web): b', '2026-11-21T00:00:00Z'),
+    mergedAt(9, 'docs: no seat', '2026-11-25T00:00:00Z'), // no verdict: not in the count
+    mergedAt(10, 'fix(kernel): earlier', '2026-11-15T00:00:00Z'),
+  ];
+  const rounds = new Map([
+    [7, { heads: 4, again: 2, most: 3 }],
+    [8, { heads: 1, again: 0, most: 1 }],
+    [10, { heads: 5, again: 3, most: 2 }],
+    [11, { heads: 9, again: 8, most: 9 }], // still open
+  ]);
+  const line = (over, pulls = merged) => find(withPulls([], pulls, { reviewRounds: rounds, ...over }), 'review-rounds');
+  assert.deepEqual([line().level, line().owner, line().action], ['ok', '协调线程', '']);
+  assert.equal(
+    line().message,
+    '评审轮数：近 7 天合入的 2 个有裁定的 PR，席位一共看了 5 个 head，其中 2 个是换了 head 之后重看（每个 PR 1.0 次），同一席位看到第三个 head 的 PR 1 个；前 7 天 1 个 PR，重看 3 个（每个 PR 3.0 次），第三个 head 的 0 个',
+  );
+  assert.match(line({}, [merged[3]]).message, /^评审轮数：近 7 天合入的 PR 里没有带裁定的；前 7 天 1 个 PR/);
+  assert.match(line({}, [merged[0]]).message, /；前 7 天没有带裁定的$/);
+  assert.match(line({ mergedPullsReach: Date.parse('2026-11-15T00:00:00Z') }).message, /；前 7 天无样本：读到的已关闭 PR 只到 2026-11-15$/);
+  // What was not read is no sample, never a small number.
+  const none = (over) => [line(over).level, line(over).message];
+  assert.deepEqual(none({ mergedPullsReach: Date.parse('2026-11-21T00:00:00Z') }), ['no-sample', '评审轮数：读到的已关闭 PR 只到 2026-11-21，不够近 7 天，这次没算']);
+  assert.deepEqual(none({ reviewRounds: undefined, noteTopicsUnread: true }), ['no-sample', '评审轮数：读不到 PR 评论，这次没算']);
+  assert.deepEqual(none({ noteTopicsTruncated: true }), ['no-sample', '评审轮数：PR 评论没读全，这次没算']);
+  assert.deepEqual(none({ mergedPulls: undefined, mergedPullsUnread: true }), ['no-sample', '评审轮数：读不到近来合入的 PR，这次没算']);
+  // Without --github nothing is said.
+  assert.equal(find(assess(quiet({ stage: STAGE })), 'review-rounds'), undefined);
+  assert.equal(line({ reviewRounds: undefined }), undefined);
 });
 
 test('goal-done: exits met and input rows whose every task is merged, of all that was promised', () => {
