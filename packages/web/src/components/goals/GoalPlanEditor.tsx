@@ -1,4 +1,7 @@
 import {
+  ACCEPTANCE_CHECK_INTENT_VALUES,
+  type AcceptanceCheck,
+  type AcceptanceCheckIntent,
   type GoalDetailWire,
   MAX_REVISION_REASON_CHARS,
   MAX_STEP_ATTEMPTS,
@@ -13,6 +16,12 @@ import { useFormDraft } from '../../hooks/useFormDraft.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { workerContractOf } from '../../lib/catalog.js';
+import {
+  checkIntentLabel,
+  checkIntentMeaning,
+  holdOnlyProblemText,
+  intentChangeLines,
+} from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { deliverableChange } from '../../lib/goal-deliverable.js';
 import {
@@ -32,6 +41,8 @@ import {
   fieldOfProblem,
   fieldOfRefusal,
   hasRequesterConfirm,
+  holdRefusedAt,
+  intentDraftOf,
   isConfirmDraft,
   liveRuns,
   originalPrompt,
@@ -218,6 +229,10 @@ export function GoalPlanEditor({
       skillDirectory.state.status === 'ready' && skillDirectory.state.data.nextCursor === undefined,
     loading: specOpened && skillDirectory.state.status === 'loading',
   };
+  // RS2: saying 「要求保持」 of every check gets nowhere — the kernel says so only of a plan that acts.
+  const planActs = goal.acceptance.checkBaselines.some(
+    (baseline) => baseline.holdMayBeDeclared === false,
+  );
   // Sent, or refused because the goal moved on: either way the editor closes, and so does its draft.
   const run = useOperationDone((outcome) => {
     formDraft.forget();
@@ -235,9 +250,11 @@ export function GoalPlanEditor({
     setRefused((current) => {
       const left = new Map(
         [...current].filter(
-          // The plan as a whole, and which text of it is the deliverable, hang on any of its parts.
+          // The plan as a whole, what its checks say together, and which text of it is the
+          // deliverable, hang on any of its parts.
           ([key]) =>
             key !== 'plan' &&
+            key !== 'acceptance' &&
             key !== 'deliverable' &&
             key !== scope &&
             !key.startsWith(`${scope}:`),
@@ -526,6 +543,8 @@ export function GoalPlanEditor({
                   ? null
                   : confirmCheckOrigin(goalPlanSource(goal.revisions), check.key, t)
               }
+              looked={goal.acceptance.baselinesRequired}
+              holdRefused={planActs ? holdRefusedAt(draft.acceptance, check.uid) : null}
               errorOf={errorOf}
               onChange={(patch) => changeCheck(check.uid, patch)}
               onRemove={() => {
@@ -563,10 +582,15 @@ export function GoalPlanEditor({
               }}
             />
           ))}
+          {errorOf('acceptance') ? (
+            <Notice tone="danger" testId="goal-plan-acceptance-problem">
+              {errorOf('acceptance')}
+            </Notice>
+          ) : null}
           <span className="text-3 text-small">
             {t(
-              '平台观察和图谱事实这两类检查要在对话里让入口智能体加或改；这里可以移除它们，写请求人确认，或者加、改独立评审。',
-              'Checks the platform observes or judges on the graph are added or changed by the entry agent in a chat; here they can be removed, the requester’s confirmation written, and independent reviews added or changed.',
+              '平台观察和图谱事实这两类检查，这里可以改开工前的要求、移除，改不了查什么；要换成别的检查，取消这个目标，在对话里让入口智能体重新提一个。请求人确认和独立评审可以在这里加、改。',
+              'Of the checks the platform observes or judges on the graph you can change here what they ask of the time before the work, or remove them, but not what they look at; for another check, cancel this goal and have the entry agent propose it again in a chat. The requester’s confirmation and independent reviews are written here.',
             )}
           </span>
           <div className="row-wrap">
@@ -729,7 +753,8 @@ function refusalFields(
     for (const problem of error.details.problems) {
       if (typeof problem !== 'string') continue;
       const at = fieldOfProblem(problem, draft);
-      fields.set(at, fields.has(at) ? `${fields.get(at)}；${problem}` : problem);
+      const text = holdOnlyProblemText(problem, t) ?? problem;
+      fields.set(at, fields.has(at) ? `${fields.get(at)}；${text}` : text);
     }
     return fields.size > 0 ? fields : null;
   }
@@ -872,6 +897,7 @@ function impactLines(
     );
   }
   if (diff.acceptanceChanged) lines.push(t('验收检查有改动', 'The acceptance checks change'));
+  lines.push(...intentChangeLines(goal.planRevision.plan, plan, t));
   const deliverable = deliverableChange(goal.planRevision.plan, plan, t);
   if (deliverable !== null) lines.push(deliverable);
   // S11 GO13 (UX on #880): what the revision does with its Workers' contracts, and the two hints
@@ -1498,6 +1524,8 @@ function CheckEditor({
   gateNames,
   objectNames,
   origin,
+  looked,
+  holdRefused,
   errorOf,
   onChange,
   onRemove,
@@ -1511,6 +1539,11 @@ function CheckEditor({
   readonly objectNames: ReadonlyMap<string, string> | undefined;
   /** Legacy 454: the Procedure steps a requester's confirmation came from, when it did. */
   readonly origin: string | null;
+  /** RS2: whether the platform looks at the goal's checks before the work — not on a goal an earlier
+   *  release confirmed, where what a check says of that time changes nothing. */
+  readonly looked: boolean;
+  /** What saying 「要求保持」 comes to, where the kernel says the plan acts (`holdRefusedAt`). */
+  readonly holdRefused: ReturnType<typeof holdRefusedAt>;
   readonly errorOf: (key: FieldKey) => string | null;
   readonly onChange: (patch: Partial<CheckDraft>) => void;
   readonly onRemove: () => void;
@@ -1568,6 +1601,48 @@ function CheckEditor({
         </Button>
       </div>
       {checkError ? <Notice tone="danger">{checkError}</Notice> : null}
+      {check.intent !== null && looked ? (
+        <Field
+          id={`${id}-intent`}
+          label={t('开工前的要求', 'Before the work')}
+          hint={[
+            t(
+              `${checkIntentMeaning(check.intent, t)}。`,
+              `It ${checkIntentMeaning(check.intent, t)}.`,
+            ),
+            holdRefused === 'if_set'
+              ? t(
+                  '这个计划会动手，没有别的检查期望变化，所以改成「要求保持」会被拒绝。',
+                  ' This plan can act and no other check expects a change, so “Must stay so” would be refused.',
+                )
+              : '',
+            holdRefused === 'now'
+              ? t(
+                  '这个计划会动手，现在没有一条检查期望变化，这样提交会被拒绝。',
+                  ' This plan can act and no check expects a change now, so submitting it like this is refused.',
+                )
+              : '',
+          ].join('')}
+        >
+          <Select
+            id={`${id}-intent`}
+            aria-label={t(
+              `检查 ${check.key} 开工前的要求`,
+              `What ${check.key} asks before the work`,
+            )}
+            className="select-fit"
+            value={check.intent}
+            onChange={(event) => onChange({ intent: event.target.value as AcceptanceCheckIntent })}
+            data-testid="goal-plan-check-intent"
+          >
+            {ACCEPTANCE_CHECK_INTENT_VALUES.map((intent) => (
+              <option key={intent} value={intent}>
+                {checkIntentLabel(intent, t)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      ) : null}
       {isConfirm ? (
         <Field
           id={`${id}-prompt`}
@@ -1918,18 +1993,16 @@ function parseKeptRevision(raw: unknown): KeptRevision | null {
     typeof draft.removals !== 'object'
   )
     return null;
-  // S11 GO18b: a draft kept by a console before reviews were edited holds no `review`.
-  const acceptance = (draft.acceptance as Record<string, unknown>[]).map((check) =>
-    'review' in check
-      ? check
-      : {
-          ...check,
-          review:
-            (check.original as { kind?: unknown } | null)?.kind === 'review'
-              ? reviewDraftOf(check.original as Parameters<typeof reviewDraftOf>[0])
-              : null,
-        },
-  );
+  // S11 GO18b: a draft kept by a console before reviews were edited holds no `review`; RS2: nor, by
+  // one before that, an `intent` — both read off the check as the plan has it.
+  const acceptance = (draft.acceptance as Record<string, unknown>[]).map((check) => {
+    const original = check.original as AcceptanceCheck | null;
+    return {
+      review: original?.kind === 'review' ? reviewDraftOf(original) : null,
+      intent: original ? intentDraftOf(original) : null,
+      ...check,
+    };
+  });
   // GO19a-2: one kept before checkpoints were edited says nothing of them: every step is a Worker's.
   const steps = (draft.steps as Record<string, unknown>[]).map((step) =>
     'checkpoint' in step ? step : { ...step, checkpoint: null },

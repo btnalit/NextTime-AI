@@ -10,6 +10,7 @@ import { MOVES_ON_MS } from '../../hooks/useGoalRefresh.js';
 import { useResource } from '../../hooks/useResource.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { auditHref } from '../../lib/audit.js';
+import { unexpectedBaselines } from '../../lib/check-baselines.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { draftScope, forgetDraft, loadDraftValue } from '../../lib/drafts.js';
 import { describeError } from '../../lib/errors.js';
@@ -326,6 +327,11 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
   const note = goalStateNote(goal, unresolvedItems, budget, t, {
     readerIsRequester: isRequester(goal, viewer),
   });
+  const stoppedAgain =
+    done?.kind === 'done' &&
+    done.wentOnFrom !== undefined &&
+    goal.status === 'paused' &&
+    goal.updatedAt !== done.wentOnFrom.updatedAt;
   // S11 GO10 (coordinator on #870): the planner rounds, right after the plan revisions they share
   // a limit with — a count of their own on the card, not a budget dimension.
   const plannerRounds = plannerRoundsRow(goal, t);
@@ -393,6 +399,13 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       {note ? (
         <Notice tone={note.tone} testId="goal-state-note">
           {note.text}
+          {note.ways ? (
+            <ul className="goal-ways">
+              {note.ways.map((way) => (
+                <li key={way}>{way}</li>
+              ))}
+            </ul>
+          ) : null}
           {note.chat ? (
             <>
               {t('', ' ')}
@@ -433,11 +446,22 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
         {/* After a 409, only once the goal is read again: a failed re-read keeps the old goal
             (its error banner above), from which nothing can be said about where it stands. */}
         {done && !(done.kind === 'stale' && (refreshing || detail.state.refreshError)) ? (
-          <Notice tone={done.kind === 'stale' ? 'warn' : 'info'} testId="goal-op-done">
-            {done.kind === 'done'
-              ? done.message
-              : (done.message ?? staleText(done.before, goal, t))}
-          </Notice>
+          stoppedAgain ? (
+            unexpectedBaselines(goal).length > 0 ? (
+              <Notice tone="warn" testId="goal-op-stopped">
+                {t(
+                  '目标停下了：平台先看了验收检查，和计划说的对不上，原因写在上面。',
+                  'The goal stopped: the platform looked at its acceptance checks first, and they are not as the plan says. The note above says why.',
+                )}
+              </Notice>
+            ) : null
+          ) : (
+            <Notice tone={done.kind === 'stale' ? 'warn' : 'info'} testId="goal-op-done">
+              {done.kind === 'done'
+                ? done.message
+                : (done.message ?? staleText(done.before, goal, t))}
+            </Notice>
+          )
         ) : null}
         {done?.kind === 'done'
           ? done.notes?.map((note) => (

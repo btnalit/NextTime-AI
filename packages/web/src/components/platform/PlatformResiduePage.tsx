@@ -70,7 +70,7 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
       cell: (workspace) =>
         workspace.status === 'disabled'
           ? t('已停用', 'Disabled')
-          : t('临时工作区已到期', 'Ephemeral workspace expired'),
+          : t('临时工作区已到期', 'Temporary workspace expired'),
     },
     {
       id: 'status',

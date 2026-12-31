@@ -10,6 +10,8 @@ export interface StatusChipProps {
   readonly className?: string;
   /** `data-testid` for the chip element (S6-A0 / C17: the platform pages' tests key on it). */
   readonly testId?: string;
+  /** Said in place of the status's own word where the page knows more: 「停用 9 天」. */
+  readonly text?: string;
   /** Why it stands so: the chip then opens to say it (`InfoLabel`; not inside another control). */
   readonly tip?: string | null;
 }
@@ -27,11 +29,12 @@ export function StatusChip({
   size = 'm',
   className,
   testId,
+  text: said,
   tip,
 }: StatusChipProps) {
   const t = useT();
   const style = statusChipStyle(machine, status);
-  const text = labelText(style, t);
+  const text = said ?? labelText(style, t);
   const classes = [
     'chip',
     `chip-${style.tone}`,

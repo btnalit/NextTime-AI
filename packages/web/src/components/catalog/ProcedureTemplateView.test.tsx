@@ -148,6 +148,52 @@ describe('ProcedureTemplateView (S11 GO5d-2)', () => {
     expect(screen.getByTestId('procedure-template-manual').textContent).toMatch(/没有 Worker 步骤/);
   });
 
+  it('RS2: a check the platform makes says what it asks of the time before the goal’s work; a confirmation does not', () => {
+    const observe = (key: string, intent?: 'hold') => ({
+      kind: 'verify' as const,
+      description: key,
+      check: {
+        kind: 'observe_predicate' as const,
+        key,
+        check: {
+          gatekeeperId: GATE,
+          operation: 'cert.status',
+          expect: { path: 'state', op: 'eq' as const, value: 'valid' },
+        },
+        ...(intent ? { intent } : {}),
+      },
+    });
+    const { rerender } = render(
+      <ProcedureTemplateView
+        http={http()}
+        status="published"
+        steps={[
+          worker,
+          observe('valid'),
+          observe('up', 'hold'),
+          { kind: 'verify', description: 'ok' },
+        ]}
+        parameters={null}
+      />,
+    );
+    expect(
+      screen.getAllByTestId('procedure-template-check-intent').map((line) => line.textContent),
+    ).toEqual(['期望变化开工前应当还不成立，做完才成立', '要求保持开工前就应当成立，做完仍然成立']);
+    expect(screen.queryByTestId('procedure-holds-only')).toBeNull();
+    // With nothing but 要求保持 a goal of it is refused once a step can act, which publishing lets by.
+    rerender(
+      <ProcedureTemplateView
+        http={http()}
+        status="published"
+        steps={[worker, observe('up', 'hold'), { kind: 'verify', description: 'ok' }]}
+        parameters={null}
+      />,
+    );
+    expect(screen.getByTestId('procedure-holds-only').textContent).toMatch(
+      /有步骤会动手的话，用这个流程提目标会被拒绝，只能给勾选了「每次运行只能观察」的定时任务用/,
+    );
+  });
+
   it('a draft is a template once published, and a binding the page can tell is wrong is marked where it is read', () => {
     render(
       <ProcedureTemplateView

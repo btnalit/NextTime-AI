@@ -259,7 +259,7 @@ export const USER_STATUS_VALUES: readonly UserDisplayStatus[] = [
   'pending_activation',
 ];
 export const USER_STATUS_TONES: Readonly<Record<UserDisplayStatus, ChipStyle>> = {
-  active: { tone: 'ok', label: { zh: '活跃', en: 'Active' } },
+  active: { tone: 'ok', label: { zh: '正常', en: 'Active' } },
   disabled: { tone: 'neutral', label: { zh: '已停用', en: 'Disabled' } },
   pending_activation: { tone: 'warn', label: { zh: '待激活', en: 'Pending activation' } },
 };
@@ -273,7 +273,7 @@ export function deriveUserStatus(user: {
 }
 
 export const WORKSPACE_STATUS_TONES: Readonly<Record<WorkspaceStatusWire, ChipStyle>> = {
-  active: { tone: 'ok', label: { zh: '活跃', en: 'Active' } },
+  active: { tone: 'ok', label: { zh: '启用', en: 'Enabled' } },
   disabled: { tone: 'neutral', label: { zh: '已停用', en: 'Disabled' } },
 };
 
@@ -282,7 +282,7 @@ export const WORKSPACE_STATUS_TONES: Readonly<Record<WorkspaceStatusWire, ChipSt
  *  production only through a ChangePlan a person applies — amber, "pending a human". */
 export const WORKSPACE_PURPOSE_TONES: Readonly<Record<WorkspacePurposeWire, ChipStyle>> = {
   standard: { tone: 'info', label: { zh: '常规', en: 'standard' } },
-  ephemeral: { tone: 'neutral', label: { zh: '临时', en: 'ephemeral' } },
+  ephemeral: { tone: 'neutral', label: { zh: '临时', en: 'temporary' } },
   admin_trial: { tone: 'warn', label: { zh: '试验', en: 'trial' } },
 };
 
@@ -366,8 +366,8 @@ export const SERVICE_HEALTH_TONES: Readonly<Record<ServiceHealthStatus, ChipStyl
 };
 
 export const PLATFORM_ROLE_TONES: Readonly<Record<PlatformRoleWire, ChipStyle>> = {
-  admin: { tone: 'accent', label: { zh: '管理员', en: 'Admin' } },
-  user: { tone: 'neutral', label: { zh: '用户', en: 'User' } },
+  admin: { tone: 'accent', label: { zh: '平台管理员', en: 'Platform admin' } },
+  user: { tone: 'neutral', label: { zh: '普通用户', en: 'User' } },
 };
 
 /** `platform_status`'s pi/runtime-image consistency check (design §9 P-C — never rendered as that

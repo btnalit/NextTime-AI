@@ -73,7 +73,14 @@ export function RowMenu({ rowName, items, busy = false, testId }: RowMenuProps) 
           <DropdownMenuItem
             key={item.id}
             disabled={item.disabled}
-            className={item.danger ? 'text-danger' : undefined}
+            className={
+              item.danger
+                ? 'text-danger'
+                : // Not faded: the note is why it cannot be picked, so it has to be readable.
+                  item.disabled && item.note !== undefined
+                  ? 'text-text-3 data-[disabled]:opacity-100'
+                  : undefined
+            }
             onSelect={() => {
               chosen.current = item.onSelect;
             }}

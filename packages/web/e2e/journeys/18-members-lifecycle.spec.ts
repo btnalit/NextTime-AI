@@ -19,7 +19,7 @@ import {
  * 凭证的会话凭证，给它改角色、轮换 API key、停用它（遗留 657，缺口 G5：控制台写操作走真实内核；遗留 168）
  *
  * 步骤:
- *   1. 平台管理员在「用户」里找到一个还不属于任何工作区的用户，点「管理 → 管理成员资格」，把他加入这条
+ *   1. 平台管理员在「用户」里找到一个还不属于任何工作区的用户，在那一行的「⋯ → 成员资格」里，把他加入这条
  *      旅程的全新工作区，角色保持默认的成员（`add_membership`）。
  *   2. 在这一条成员资格上把角色改成运维（`set_membership_role`）。
  *   3. 点「移出」再「确认移出」（`remove_membership`）——成员资格留着、标为已移出。
@@ -134,15 +134,12 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     });
     expect(user.memberships).toEqual([]);
 
-    // --- 1. 用户 → 管理 → 管理成员资格：加入这条旅程的工作区，角色保持成员 --------------------------
+    // --- 1. 用户 → 这一行的「⋯」→ 成员资格：加入这条旅程的工作区，角色保持成员 --------------------------
     await goToByLabel(page, '用户');
     await page.getByRole('searchbox', { name: /搜索/ }).fill(MEMBER_LOGIN);
     const userRow = page.getByTestId('platform-user-row').filter({ hasText: MEMBER_LOGIN });
-    await userRow.getByRole('button', { name: /^管理 / }).click({ timeout: 15_000 });
-    await page
-      .getByTestId('user-drawer')
-      .getByRole('button', { name: /管理成员资格/ })
-      .click();
+    await userRow.getByRole('button', { name: /的操作$/ }).click({ timeout: 15_000 });
+    await page.getByRole('menuitem', { name: '成员资格' }).click();
     const memberships = page.getByTestId('user-memberships-drawer');
     await expect(memberships.getByTestId('user-memberships-empty')).toBeVisible();
     await memberships

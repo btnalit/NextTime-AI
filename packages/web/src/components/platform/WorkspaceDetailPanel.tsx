@@ -1,17 +1,21 @@
 import type {
   OntologyEnforcementWire,
+  PlatformLlmUsageDailyWire,
   PlatformWorkspaceWire,
   UserMembershipWire,
 } from '@nexttime/shared';
-import { type ReactNode, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useCapability } from '../../hooks/useCapability.js';
+import { useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import type { ModelRow } from '../../lib/governance.js';
 import { HttpError } from '../../lib/http-client.js';
-import { useT } from '../../lib/i18n.js';
-import { isExpiredEphemeral, purgeRetention } from '../../lib/platform-workspaces.js';
+import { useLang, useT } from '../../lib/i18n.js';
+import { daysDisabled, isExpiredEphemeral, purgeRetention } from '../../lib/platform-workspaces.js';
 import { hrefs } from '../../lib/router.js';
 import { SavedNote } from '../../lib/saved-note.js';
+import { formatCost, formatCount } from '../../lib/usage-daily.js';
 import { DrawerSection, DrawerSections } from '../kit/drawer-section.js';
 import { RouteLink } from '../kit/route-link.js';
 import { StillNeeded } from '../kit/still-needed.js';
@@ -125,6 +129,14 @@ export function WorkspaceDetailPanel({
   const [confirmingDisable, setConfirmingDisable] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
   const [statusError, setStatusError] = useState<unknown | null>(null);
+  // Every button of the status section goes away with what it does: focus left with it goes to the section.
+  const statusSection = useRef<HTMLElement>(null);
+  const cancelDisable = useRef<HTMLButtonElement>(null);
+  const focusAfterRender = useFocusAfterRender();
+  const focusStatusSection = () =>
+    focusAfterRender(() =>
+      document.activeElement === document.body ? statusSection.current : null,
+    );
 
   const [ownerUserId, setOwnerUserId] = useState('');
   const [delegating, setDelegating] = useState(false);
@@ -204,6 +216,7 @@ export function WorkspaceDetailPanel({
       setStatusError(err);
     } finally {
       setChangingStatus(false);
+      focusStatusSection();
     }
   }
 
@@ -249,12 +262,7 @@ export function WorkspaceDetailPanel({
             </dd>
             <dt>{t('状态', 'Status')}</dt>
             <dd>
-              <StatusChip
-                machine="workspaceStatus"
-                status={workspace.status}
-                size="s"
-                testId="workspace-detail-status"
-              />
+              <WorkspaceStatusChip workspace={workspace} testId="workspace-detail-status" />
               {workspace.isDefault ? (
                 <span className="tag" data-testid="workspace-detail-default">
                   {t('默认', 'Default')}
@@ -263,6 +271,10 @@ export function WorkspaceDetailPanel({
             </dd>
             <dt>{t('成员数', 'Members')}</dt>
             <dd className="mono">{workspace.memberCount}</dd>
+            <dt>{t('用量（近 30 天）', 'Usage (30 days)')}</dt>
+            <dd data-testid="workspace-detail-usage">
+              <WorkspaceUsage http={http} workspaceId={workspace.id} />
+            </dd>
             <dt>{t('创建', 'Created')}</dt>
             <dd>
               <time title={formatDateTime(workspace.createdAt)}>
@@ -286,10 +298,14 @@ export function WorkspaceDetailPanel({
                 </div>
               ) : null}
             </dd>
-            <dt>{t('生命周期', 'Lifecycle')}</dt>
-            <dd data-testid="workspace-detail-lifecycle">
-              <WorkspaceLifecycle workspace={workspace} />
-            </dd>
+            {workspace.status === 'disabled' || workspace.purpose === 'ephemeral' ? (
+              <>
+                <dt>{t('清除', 'Purge')}</dt>
+                <dd data-testid="workspace-detail-lifecycle">
+                  <WorkspaceLifecycle workspace={workspace} />
+                </dd>
+              </>
+            ) : null}
           </dl>
 
           <div className="stack-s">
@@ -329,7 +345,14 @@ export function WorkspaceDetailPanel({
               )}
             </RouteLink>
           ) : null}
-          {onOpenWorkspaceConfig ? (
+          {workspace.status === 'disabled' ? (
+            <Notice testId="workspace-disabled-no-entry">
+              {t(
+                '工作区停用期间谁都进不去。启用后，它的成员才能再打开它的配置页。',
+                'Nobody can enter a disabled workspace. Once it is enabled again, its members can open its configuration pages.',
+              )}
+            </Notice>
+          ) : onOpenWorkspaceConfig ? (
             <Button
               variant="secondary"
               size="s"
@@ -430,6 +453,12 @@ export function WorkspaceDetailPanel({
             disabled={savingAllowed || !modelsReady}
             testId="workspace-allowed-models"
           />
+          <p className="field-hint" data-testid="workspace-allowed-models-effect">
+            {t(
+              '选了范围外模型的成员，下一轮回到上面的入口模型。',
+              'A member who picked a model outside this list goes back to the entry model above on their next turn.',
+            )}
+          </p>
           <PlatformError
             error={allowedError}
             title={t('无法设置允许的模型', 'Could not set the allowed models')}
@@ -455,7 +484,7 @@ export function WorkspaceDetailPanel({
             id="wd-delegate-owner"
             label={t('委托所有者', 'Delegate an owner')}
             hint={t(
-              '该用户将以所有者身份加入这个工作区，并在「管理 → 工作区配置」里看到它。已经是成员的会就地升为所有者。',
+              '该用户将以所有者身份加入这个工作区，之后能用「切换工作区」进去。已经是成员的会就地升为所有者。',
               'The user joins this workspace as an owner; an existing member is promoted in place.',
             )}
             value={ownerUserId}
@@ -497,65 +526,83 @@ export function WorkspaceDetailPanel({
 
           <div className="divider" />
 
-          <PlatformError
-            error={statusError}
-            title={t('无法修改状态', 'Could not change the status')}
-          />
-          {workspace.status === 'disabled' ? (
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <Button
-                variant="secondary"
-                onClick={() => void setStatus('active')}
-                loading={changingStatus}
-                data-testid="workspace-status-toggle"
-              >
-                {t('启用', 'Enable')}
-              </Button>
-            </div>
-          ) : confirmingDisable ? (
-            <div className="stack-s" data-testid="workspace-disable-confirm">
-              <Notice tone="warn">
-                {t(
-                  '该工作区所有会话立即失效、成员登录后不可见、数据保留。',
-                  "Every session in it dies immediately, it disappears from its members' logins, and the data is kept.",
-                )}
-              </Notice>
+          <section
+            ref={statusSection}
+            className="stack-s"
+            aria-label={t('工作区状态', 'Workspace status')}
+            data-testid="workspace-status-section"
+            tabIndex={-1}
+          >
+            <PlatformError
+              error={statusError}
+              title={t('无法修改状态', 'Could not change the status')}
+            />
+            {workspace.status === 'disabled' ? (
               <div className="row" style={{ justifyContent: 'flex-end' }}>
-                <Button variant="ghost" onClick={() => setConfirmingDisable(false)}>
-                  {t('取消', 'Cancel')}
-                </Button>
                 <Button
-                  variant="danger"
-                  onClick={() => void setStatus('disabled')}
+                  variant="secondary"
+                  onClick={() => void setStatus('active')}
                   loading={changingStatus}
-                >
-                  {t('确认停用', 'Confirm disable')}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <>
-              {workspace.isDefault ? (
-                <Notice testId="workspace-default-undisablable">
-                  {t(
-                    '这是平台默认工作区，不能停用；先把默认工作区指到别处。',
-                    'This is the platform default workspace — point the default at another workspace before disabling it.',
-                  )}
-                </Notice>
-              ) : null}
-              <div className="row" style={{ justifyContent: 'flex-end' }}>
-                {/* ux-lint-allow-disabled: the Notice right above says the default workspace cannot be disabled. */}
-                <Button
-                  variant="danger"
-                  onClick={() => setConfirmingDisable(true)}
-                  disabled={workspace.isDefault}
                   data-testid="workspace-status-toggle"
                 >
-                  {t('停用', 'Disable')}
+                  {t('启用', 'Enable')}
                 </Button>
               </div>
-            </>
-          )}
+            ) : confirmingDisable ? (
+              <div className="stack-s" data-testid="workspace-disable-confirm">
+                <Notice tone="warn">
+                  {t(
+                    '该工作区所有会话立即失效、成员登录后不可见、数据保留。',
+                    "Every session in it dies immediately, it disappears from its members' logins, and the data is kept.",
+                  )}
+                </Notice>
+                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  <Button
+                    ref={cancelDisable}
+                    variant="ghost"
+                    onClick={() => {
+                      setConfirmingDisable(false);
+                      focusStatusSection();
+                    }}
+                  >
+                    {t('取消', 'Cancel')}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onClick={() => void setStatus('disabled')}
+                    loading={changingStatus}
+                  >
+                    {t('确认停用', 'Confirm disable')}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {workspace.isDefault ? (
+                  <Notice testId="workspace-default-undisablable">
+                    {t(
+                      '这是平台默认工作区，不能停用；先把默认工作区指到别处。',
+                      'This is the platform default workspace — point the default at another workspace before disabling it.',
+                    )}
+                  </Notice>
+                ) : null}
+                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  {/* ux-lint-allow-disabled: the Notice right above says the default workspace cannot be disabled. */}
+                  <Button
+                    variant="danger"
+                    onClick={() => {
+                      setConfirmingDisable(true);
+                      focusAfterRender(() => cancelDisable.current);
+                    }}
+                    disabled={workspace.isDefault}
+                    data-testid="workspace-status-toggle"
+                  >
+                    {t('停用', 'Disable')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </section>
 
           {workspace.purgeable && !workspace.isDefault ? (
             <>
@@ -563,13 +610,13 @@ export function WorkspaceDetailPanel({
               <div className="stack-s" data-testid="workspace-purge-section">
                 <Notice tone="warn">
                   {t(
-                    '内核已接受清除：行与级联数据删除，平台审计行保留；下一步先预览计数与 service Handle 警告，再键入名称确认。',
-                    'The kernel accepts a purge now: rows and cascaded data go, the platform audit row stays. Next: preview the counts and Handle warnings, then retype the name to confirm.',
+                    '现在可以清除：工作区和里面的数据全部删除，不能恢复，平台审计里的记录保留。下一步先看会删掉什么、有没有服务账号还在用，再键入工作区名确认。',
+                    'It can be purged now: the workspace and everything in it are deleted for good; the platform audit keeps its record. Next you see what goes and whether a service account still uses it, then retype the name to confirm.',
                   )}
                 </Notice>
                 <div className="row" style={{ justifyContent: 'flex-end' }}>
                   <Button variant="danger" onClick={onPurge} data-testid="workspace-purge">
-                    {t('清除', 'Purge')}
+                    {t('清除…', 'Purge…')}
                   </Button>
                 </div>
               </div>
@@ -577,8 +624,8 @@ export function WorkspaceDetailPanel({
           ) : workspace.status === 'disabled' && !workspace.isDefault ? (
             <p className="text-3 text-small" data-testid="workspace-purge-retention">
               {t(
-                '停用满 7 天后可清除（一次性工作区到期即可）。',
-                'Purgeable once disabled for 7 days (an ephemeral workspace: once expired).',
+                '停用满 7 天后才能清除；临时工作区到期就可以。',
+                'It can be purged once disabled for 7 days; a temporary workspace, once expired.',
               )}
             </p>
           ) : null}
@@ -588,71 +635,139 @@ export function WorkspaceDetailPanel({
   );
 }
 
+/** What its model calls cost over the last 30 days. The read names the 20 workspaces that cost most
+ *  and adds the rest up, so one of the rest is said to be that, never $0. */
+function WorkspaceUsage({
+  http,
+  workspaceId,
+}: {
+  readonly http: CapabilityCaller;
+  readonly workspaceId: string;
+}) {
+  const t = useT();
+  const { lang } = useLang();
+  const { state } = useCapability<PlatformLlmUsageDailyWire>(
+    http,
+    'platform_llm_usage_daily',
+    USAGE_BY_WORKSPACE,
+  );
+  if (state.status === 'loading')
+    return <span className="text-3">{t('正在读取…', 'Reading…')}</span>;
+  if (state.status === 'error') return <span className="text-3">{t('没读到', 'Not read')}</span>;
+  const own = state.data.groups.find(
+    (group) => group.kind === 'workspace' && group.workspaceId === workspaceId,
+  );
+  if (own === undefined) {
+    return (
+      <span className="text-3">
+        {state.data.groups.some((group) => group.kind === 'others')
+          ? t('不在花费最多的 20 个工作区里', 'Not among the 20 workspaces that cost most')
+          : t('没有模型调用', 'No model calls')}
+      </span>
+    );
+  }
+  const calls = formatCount(own.calls, lang);
+  const unpriced = formatCount(own.unpricedCalls, lang);
+  return (
+    <>
+      {t(
+        `${formatCost(own.costUsd)} · ${calls} 次调用`,
+        `${formatCost(own.costUsd)} · ${calls} calls`,
+      )}
+      {own.unpricedCalls > 0 ? (
+        <span className="text-3">
+          {t(`（${unpriced} 次没有价格，没算进去）`, ` (${unpriced} without a price, not counted)`)}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+const USAGE_BY_WORKSPACE = { groupBy: 'workspace' } as const;
+
+/** A workspace's status, and how long it has been disabled: 「停用 9 天」. */
+export function WorkspaceStatusChip({
+  workspace,
+  testId,
+}: {
+  readonly workspace: PlatformWorkspaceWire;
+  readonly testId: string;
+}) {
+  const t = useT();
+  const days = workspace.status === 'disabled' ? daysDisabled(workspace.disabledAt) : null;
+  const chip = (
+    <StatusChip
+      machine="workspaceStatus"
+      status={workspace.status}
+      size="s"
+      testId={testId}
+      text={
+        days === null
+          ? undefined
+          : days === 0
+            ? t('今天停用', 'Disabled today')
+            : t(`停用 ${days} 天`, `Disabled ${days} ${days === 1 ? 'day' : 'days'}`)
+      }
+    />
+  );
+  return workspace.disabledAt === null ? (
+    chip
+  ) : (
+    <time dateTime={workspace.disabledAt} title={formatDateTime(workspace.disabledAt)}>
+      {chip}
+    </time>
+  );
+}
+
 /**
- * The 生命周期 Lifecycle cell (A1: `expiresAt` / `disabledAt` as columns, folded into one):
- * an ephemeral workspace's expiry (已到期 once past it), a disabled workspace's "禁用于 … · N 天后
- * 可清除" retention clock (`disabledAt === null` — disabled before migration 0030 — is purgeable
- * now, §12 决定 3), `—` for a live standard workspace. Shared with the workspaces page's
- * 生命周期 column.
+ * When a workspace can be purged, written out where it stands: nothing for one in use, else what
+ * is still missing. `purgeable` is the kernel's own answer; the days left only explain it.
  */
 export function WorkspaceLifecycle({ workspace }: { readonly workspace: PlatformWorkspaceWire }) {
   const t = useT();
-  const parts: ReactNode[] = [];
-  if (workspace.purpose === 'ephemeral' && workspace.expiresAt !== null) {
-    const expired = isExpiredEphemeral(workspace);
-    parts.push(
+  const expired = isExpiredEphemeral(workspace);
+  const retention = purgeRetention(workspace.disabledAt);
+  const expiry =
+    workspace.purpose === 'ephemeral' && workspace.expiresAt !== null ? (
       <time
-        key="expires"
+        dateTime={workspace.expiresAt}
         title={formatDateTime(workspace.expiresAt)}
-        className={expired ? 'text-danger' : undefined}
         data-testid="workspace-expires"
         data-expired={expired || undefined}
       >
-        {expired ? (
-          <>
-            {t('已到期', 'expired')} {formatRelative(workspace.expiresAt, t)}
-          </>
-        ) : (
-          <>
-            {formatRelative(workspace.expiresAt, t)} {t('到期', 'expires')}
-          </>
-        )}
-      </time>,
-    );
-  }
-  if (workspace.status === 'disabled') {
-    const retention = purgeRetention(workspace.disabledAt);
-    parts.push(
-      <span key="disabled" data-testid="workspace-disabled-at">
-        {workspace.disabledAt === null ? (
-          t('禁用于迁移前', 'disabled before 0030')
-        ) : (
-          <time title={formatDateTime(workspace.disabledAt)}>
-            {t('禁用于', 'disabled')} {formatRelative(workspace.disabledAt, t)}
-          </time>
-        )}
-        {' · '}
-        {workspace.isDefault ? (
-          <span className="text-3">{t('默认工作区', 'default workspace')}</span>
-        ) : retention.daysRemaining === 0 ? (
-          <span className="text-danger">{t('可清除', 'purgeable now')}</span>
-        ) : (
-          <span
-            title={
-              retention.purgeableAt === null
-                ? undefined
-                : formatDateTime(new Date(retention.purgeableAt).toISOString())
-            }
-          >
-            {t(
-              `${retention.daysRemaining} 天后可清除`,
-              `purgeable in ${retention.daysRemaining} d`,
+        {expired
+          ? t(
+              `临时工作区，${formatRelative(workspace.expiresAt, t)}已到期`,
+              `Temporary, expired ${formatRelative(workspace.expiresAt, t)}`,
+            )
+          : t(
+              `临时工作区，${formatRelative(workspace.expiresAt, t)}到期`,
+              `Temporary, expires ${formatRelative(workspace.expiresAt, t)}`,
             )}
-          </span>
-        )}
-      </span>,
-    );
-  }
-  if (parts.length === 0) return <span className="text-3">—</span>;
-  return <span className="stack-s">{parts}</span>;
+      </time>
+    ) : null;
+  const purge = workspace.isDefault ? (
+    workspace.status === 'disabled' ? (
+      t('默认工作区，不能清除', 'The default workspace cannot be purged')
+    ) : null
+  ) : workspace.purgeable ? (
+    t('可以清除了', 'Can be purged now')
+  ) : workspace.status === 'disabled' && retention.purgeableAt !== null ? (
+    <time
+      dateTime={new Date(retention.purgeableAt).toISOString()}
+      title={formatDateTime(new Date(retention.purgeableAt).toISOString())}
+    >
+      {t(
+        `再过 ${retention.daysRemaining} 天才能清除`,
+        `Can be purged in ${retention.daysRemaining} ${retention.daysRemaining === 1 ? 'day' : 'days'}`,
+      )}
+    </time>
+  ) : null;
+  if (expiry === null && purge === null) return null;
+  return (
+    <span className="workspace-lifecycle">
+      {expiry}
+      {purge === null ? null : <span data-testid="workspace-purge-when">{purge}</span>}
+    </span>
+  );
 }
