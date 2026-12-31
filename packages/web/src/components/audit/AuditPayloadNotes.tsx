@@ -227,6 +227,32 @@ function retryWithheldNote(
   };
 }
 
+/** Legacy 1248 (UX on #1998): whose account a `user.login_locked` row locked, until when, and where
+ *  the wrong passwords were typed (`during`). The row has no actor, so nothing else on it says who.
+ *  A `during` this console does not know is left out. */
+function loginLockedNote(
+  record: Readonly<Record<string, unknown>>,
+  action: string | undefined,
+): { readonly zh: string; readonly en: string } | undefined {
+  if (action !== 'user.login_locked') return undefined;
+  const { login, lockedUntil, during } = record;
+  if (typeof login !== 'string' || typeof lockedUntil !== 'string') return undefined;
+  const until = formatDateTime(lockedUntil);
+  const where =
+    during === 'sign_in'
+      ? { zh: '，登录时连续输错密码', en: ', after wrong passwords at sign-in' }
+      : during === 'password_change'
+        ? {
+            zh: '，改密码时连续输错当前密码',
+            en: ', after wrong current passwords while changing the password',
+          }
+        : { zh: '', en: '' };
+  return {
+    zh: `锁的是 ${login}，到 ${until}${where.zh}。`,
+    en: `Locked ${login} until ${until}${where.en}.`,
+  };
+}
+
 /** Legacy 719 (`merge_user`, `platform.membership_restored`): the merge deletes the source user
  *  row, so the two logins are what still say whose memberships these were; the workspace's name,
  *  when the row is about one; the removed memberships that no longer belong to any account —
@@ -467,6 +493,7 @@ export function auditPayloadNotes(payload: unknown, action: string | undefined) 
   const createFailed = createFailedNote(record, action);
   const notContinued = notContinuedNote(record, action);
   const retryWithheld = retryWithheldNote(record, action);
+  const loginLocked = loginLockedNote(record, action);
   // Looked for in what the page shows below.
   const { params, ...rest } = auditPayloadShown(record) as Record<string, unknown>;
   const masked = showsRedaction(rest) || (redacted === undefined && showsRedaction(params));
@@ -482,6 +509,7 @@ export function auditPayloadNotes(payload: unknown, action: string | undefined) 
     createFailed === undefined &&
     notContinued === undefined &&
     retryWithheld === undefined &&
+    loginLocked === undefined &&
     !masked
   ) {
     return null;
@@ -500,6 +528,7 @@ export function auditPayloadNotes(payload: unknown, action: string | undefined) 
     createFailed,
     notContinued,
     retryWithheld,
+    loginLocked,
     masked,
   };
 }
@@ -523,7 +552,8 @@ export function auditPayloadNotes(payload: unknown, action: string | undefined) 
  * accounts and the removed memberships it let go of; on a row that gave a person a membership where
  * a removed one of theirs was (`action`), that the removed one stays behind with its drafts and
  * goals. Legacy 735: and, on a `workspace.create_failed` row, why no workspace was made. Legacy 967
- * stage 3: and, on a `task.not_continued` row, why its Task was not carried on.
+ * stage 3: and, on a `task.not_continued` row, why its Task was not carried on. Legacy 1248: and, on
+ * a `user.login_locked` row, whose account it was, until when, and where the passwords were typed.
  * Renders nothing when the payload has none of them.
  */
 export function AuditPayloadNotes({
@@ -555,6 +585,7 @@ export function AuditPayloadNotes({
     createFailed,
     notContinued,
     retryWithheld,
+    loginLocked,
     masked,
   } = notes;
   return (
@@ -619,6 +650,9 @@ export function AuditPayloadNotes({
       ) : null}
       {retryWithheld !== undefined ? (
         <li data-testid="audit-retry-withheld">{t(retryWithheld.zh, retryWithheld.en)}</li>
+      ) : null}
+      {loginLocked !== undefined ? (
+        <li data-testid="audit-login-locked">{t(loginLocked.zh, loginLocked.en)}</li>
       ) : null}
       {readded.length > 0 ? (
         <li data-testid="audit-readded">
