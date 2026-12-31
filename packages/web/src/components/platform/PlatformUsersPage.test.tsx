@@ -747,6 +747,35 @@ describe('PlatformUsersPage', () => {
     expect(screen.getByTestId('user-memberships')).toBeTruthy();
   });
 
+  it('a search that applies after a drawer was opened leaves what is being done in it alone', async () => {
+    let answer: (list: { items: UserWire[] }) => void = () => {};
+    const http = scriptedHttp({
+      list_users: (params) =>
+        (params as { query?: string }).query === undefined
+          ? { items: [user()] }
+          : new Promise((resolve) => {
+              answer = resolve;
+            }),
+      get_platform_settings: () => settings(),
+      list_workspaces: () => ({ items: [] }),
+    });
+    renderPage(http);
+    const row = await screen.findByTestId('platform-user-row');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ali' } });
+    pickRowAction(row, 'platform-user-menu', 'platform-user-memberships');
+    fireEvent.click(await screen.findByRole('button', { name: '移出' }));
+    const confirm = screen.getByRole('button', { name: '确认移出' });
+
+    await waitFor(() =>
+      expect(http.calls.at(-1)).toMatchObject({ name: 'list_users', params: { query: 'ali' } }),
+    );
+    // The same button, not a drawer put back at its first step: unread, and once read.
+    expect(screen.getByRole('button', { name: '确认移出' })).toBe(confirm);
+    answer({ items: [user({ login: 'alice.li' })] });
+    await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain('alice.li'));
+    expect(screen.getByRole('button', { name: '确认移出' })).toBe(confirm);
+  });
+
   it('C10: disabling yourself surfaces the mapped self_disable copy', async () => {
     const me = user({ platformRole: 'admin' });
     const http = scriptedHttp({

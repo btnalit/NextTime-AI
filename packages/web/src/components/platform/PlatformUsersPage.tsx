@@ -7,7 +7,7 @@ import type {
   UserStatusWire,
   UserWire,
 } from '@nexttime/shared';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   invalidateCapability,
   useCapability,
@@ -136,8 +136,12 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
 
   const openUserId =
     panel.kind === 'user' || panel.kind === 'memberships' ? panel.userId : undefined;
+  // Looked up in the last list that was read, not in `loaded`: a search typed just before the row
+  // was opened applies once the drawer is up, and its read would unmount what is being done there.
+  const lastRead = useRef(loaded);
+  if (users.state.status === 'ready') lastRead.current = loaded;
   const openUser =
-    openUserId === undefined ? undefined : loaded.find((row) => row.id === openUserId);
+    openUserId === undefined ? undefined : lastRead.current.find((row) => row.id === openUserId);
 
   // A row can disappear under an open drawer — `merge_user` deletes the source, and a re-read
   // with a narrower filter can drop it too. Close rather than render a drawer with no subject.
