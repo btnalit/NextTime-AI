@@ -1,5 +1,6 @@
 import {
   type AcceptanceCheck,
+  type AcceptanceCheckIntent,
   type ApprovalPlanStep,
   DEFAULT_MAX_ATTEMPTS,
   type GoalBudget,
@@ -31,6 +32,12 @@ import {
   validateOutput,
 } from '@nexttime/shared';
 import { workerContractOf } from './catalog.js';
+import {
+  type IntentCheck,
+  checkIntent,
+  holdOnlyProblemText,
+  isIntentCheck,
+} from './check-baselines.js';
 import { createUidCounter } from './client-uids.js';
 import {
   type CheckpointDraft,
@@ -103,6 +110,7 @@ export type FieldKey =
   | `check:${string}`
   | `budget:${keyof GoalBudget}`
   | 'deliverable'
+  | 'acceptance'
   | 'reason'
   | 'plan';
 
@@ -251,6 +259,9 @@ export interface CheckDraft {
   /** S11 GO18b: a `review` check as the editor holds it — `null` for every other kind. Besides a
    *  confirmation's prompt, the only check the editor changes. */
   readonly review: ReviewDraft | null;
+  /** RS2: what a check the platform looks at before the work says of that time (`isIntentCheck`) —
+   *  `null` for every other kind. The rest of such a check is the entry agent's to change. */
+  readonly intent: AcceptanceCheckIntent | null;
   readonly removed: boolean;
 }
 
@@ -279,6 +290,38 @@ export interface ReviewDraft {
 export const REVIEW_PASS_AT_CHOICES: readonly number[] = [50, 60, 70, 75, 80, 85, 90, 100];
 /** A new review's line. */
 export const DEFAULT_REVIEW_PASS_AT = 75;
+
+/** RS2: what a check of the plan in force says of the time before the work, as the editor holds it. */
+export function intentDraftOf(check: AcceptanceCheck): AcceptanceCheckIntent | null {
+  return isIntentCheck(check) ? (check.intent ?? 'change') : null;
+}
+
+/** RS2 (I-BL3): what 「要求保持」 of the check `uid` comes to where the plan acts, as the draft stands
+ *  now: nothing while another check kept in it expects a change; otherwise the revision is refused —
+ *  already, or once this one says so too. `null` for a check that says no intent. */
+export function holdRefusedAt(
+  acceptance: readonly CheckDraft[],
+  uid: string,
+): 'now' | 'if_set' | null {
+  const own = acceptance.find((check) => check.uid === uid);
+  if (own === undefined || own.removed || own.intent === null) return null;
+  const others = acceptance.some(
+    (check) =>
+      check.uid !== uid &&
+      !check.removed &&
+      (check.intent ?? (check.original && checkIntent(check.original))) === 'change',
+  );
+  if (others) return null;
+  return own.intent === 'hold' ? 'now' : 'if_set';
+}
+
+/** RS2: a check of the plan with the intent the draft says — the plan's own object when that is what
+ *  it says already. `change` is the check that names none, as the kernel stores it. */
+function intentCheckOf(original: IntentCheck, intent: AcceptanceCheckIntent): IntentCheck {
+  if (intentDraftOf(original) === intent) return original;
+  const { intent: _was, ...check } = original;
+  return (intent === 'hold' ? { ...check, intent } : check) as IntentCheck;
+}
 
 /** Budget fields as typed; wall clock in minutes. */
 export interface BudgetDraft {
@@ -379,6 +422,7 @@ export function draftFromDetail(detail: GoalDetailWire): PlanDraft {
       key: check.key,
       prompt: check.kind === 'requester_confirm' ? check.prompt : '',
       review: check.kind === 'review' ? reviewDraftOf(check) : null,
+      intent: intentDraftOf(check),
       removed: false,
     })),
     budget: {
@@ -424,7 +468,15 @@ export function requesterConfirmDraft(draft: PlanDraft): CheckDraft {
   const taken = new Set(draft.acceptance.map((check) => check.key));
   let key = 'requester-confirm';
   for (let n = 2; taken.has(key); n += 1) key = `requester-confirm-${n}`;
-  return { uid: newUid('check'), original: null, key, prompt: '', review: null, removed: false };
+  return {
+    uid: newUid('check'),
+    original: null,
+    key,
+    prompt: '',
+    review: null,
+    intent: null,
+    removed: false,
+  };
 }
 
 /** Whether a check is the requester's confirmation (one the plan has, or one this revision adds). */
@@ -493,6 +545,7 @@ export function reviewCheckDraft(draft: PlanDraft): CheckDraft {
     key,
     prompt: '',
     review: { ...review, criteria: [newReviewCriterion(review, null)] },
+    intent: null,
     removed: false,
   };
 }
@@ -753,7 +806,9 @@ export function planOf(draft: PlanDraft): ProposedGoalPlan | null {
           ? { kind: 'requester_confirm', key: check.key, prompt: check.prompt }
           : check.original.kind === 'requester_confirm'
             ? { ...check.original, prompt: check.prompt }
-            : check.original,
+            : isIntentCheck(check.original) && check.intent !== null
+              ? intentCheckOf(check.original, check.intent)
+              : check.original,
     );
   const original = draft.acceptance.some((check) => check.original !== null);
   const delivers = draft.steps.find((step) => step.uid === draft.deliverable?.uid && !step.removed);
@@ -1514,6 +1569,8 @@ function specFieldOf(path: string): SpecField | null {
 export function fieldOfProblem(problem: string, draft: PlanDraft): FieldKey {
   const path = /^(?:plan\.)?((?:steps|acceptance)\.\d+(?:\.[\w.]+)?):/.exec(problem);
   if (path?.[1]) return fieldOfRefusal(path[1], draft);
+  // RS2: what the checks say together, though the kernel words it at the first of them.
+  if (holdOnlyProblemText(problem, (_zh, en) => en) !== null) return 'acceptance';
   // A plan-level check: `acceptance[<i>] "<key>": …` (a step's own checks carry the step prefix).
   const check = /^acceptance\[(\d+)\] "([^"]+)": /.exec(problem);
   if (check) {

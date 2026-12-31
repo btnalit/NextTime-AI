@@ -13,6 +13,7 @@ import {
   type TriggerWire,
   isOutputJsonValue,
 } from '@nexttime/shared';
+import { holdOnlyProblemText } from './check-baselines.js';
 import type { Translate } from './i18n.js';
 import {
   parsedProcedureParameters,
@@ -808,6 +809,17 @@ export function triggerFormProblem(
       text: t(
         '这个流程没有 Worker 步骤：目标的计划至少要运行一个 Worker，所以它不能定时运行',
         'This Procedure has no Worker step: a goal’s plan runs at least one Worker, so it cannot run on a schedule',
+      ),
+      raw: null,
+    };
+  }
+  // RS2 (I-BL3): a plan that acts, all of whose checks say they hold already.
+  const holdOnly = holdOnlyProblemText(problem, t, procedure?.stepNumbers);
+  if (holdOnly !== null) {
+    return {
+      text: t(
+        `这个流程现在不能这样定时运行：${holdOnly}先改流程再选它，或者勾选「每次运行只能观察」。`,
+        `This Procedure cannot run on a schedule like this: ${holdOnly} Change the Procedure first, or tick “Each run may only observe”.`,
       ),
       raw: null,
     };

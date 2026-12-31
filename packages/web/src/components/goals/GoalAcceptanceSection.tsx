@@ -1,10 +1,12 @@
 import type {
+  AcceptanceCheck,
   GoalAcceptanceCheckWire,
   GoalAcceptanceRoundWire,
   GoalDetailWire,
 } from '@nexttime/shared';
 import { type RefObject, useEffect, useRef } from 'react';
 import { auditHref } from '../../lib/audit.js';
+import { baselinesUnrecorded, checkIntent, isIntentCheck } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative, shortId } from '../../lib/format.js';
 import {
@@ -33,6 +35,7 @@ import { RouteLink } from '../kit/route-link.js';
 import { DashboardCard } from '../kit/section.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { AbsenceBaselineLine, AbsenceBasis } from './AbsenceBasis.js';
+import { CheckBaselineLine, CheckIntentTag, ChecksLookedFirst } from './CheckBaseline.js';
 import { ReviewDeclaration, ReviewOutcome } from './ReviewCheck.js';
 import type { AbsenceOperations } from './useAbsenceOperations.js';
 
@@ -79,7 +82,8 @@ function aimedCheck(
  * opens its provenance; an Observation shows its id), and — when the requester declared the goal
  * achieved over checks that had not passed — those checks. Under an absence check of the plan, what
  * its "not there" rests on (`AbsenceBasis`) and the platform's look before the goal's work
- * (`AbsenceBaselineLine`, S11 「门确认不存在」 B-c).
+ * (`AbsenceBaselineLine`, S11 「门确认不存在」 B-c); under the goal's other platform checks, that
+ * look too (`CheckBaselineLine`, RS2), beside what each says of the time before the work.
  */
 export function GoalAcceptanceSection({
   detail,
@@ -109,6 +113,7 @@ export function GoalAcceptanceSection({
   const source = goalPlanSource(detail.revisions);
   const origin = (key: string) => confirmCheckOrigin(source, key, t);
   const reported = goalEndsReported(detail);
+  const unrecorded = baselinesUnrecorded(detail);
   return (
     <DashboardCard
       title={t('验收', 'Acceptance')}
@@ -120,7 +125,12 @@ export function GoalAcceptanceSection({
             (S11 GO5c) are the steps card's. */}
         {planHintLines(
           detail.planRevision.hints.filter(
-            (hint) => !isStepAuthorityHint(hint) && !isStepContractHint(hint),
+            (hint) =>
+              !isStepAuthorityHint(hint) &&
+              !isStepContractHint(hint) &&
+              // RS2: what will be looked at before the work is news to who confirms; from then on
+              // each check says how its look went.
+              (hint.code !== 'acceptance_change_without_execution' || detail.status === 'proposed'),
           ),
           t,
           gateNames,
@@ -176,6 +186,7 @@ export function GoalAcceptanceSection({
                 <li key={check.key} className="row-wrap" data-testid="goal-plan-check">
                   <span className="mono">{check.key}</span>
                   <span className="text-3 text-small">{checkKindLabel(check.kind, t)}</span>
+                  <PlanCheckIntent check={check} unrecorded={unrecorded} />
                   <span>
                     {check.kind === 'review'
                       ? // Its criteria, points and line are just below (`ReviewDeclaration`).
@@ -196,6 +207,9 @@ export function GoalAcceptanceSection({
                       firstAttemptAt={goalFirstAttemptAt(detail)}
                     />
                   ) : null}
+                  {isIntentCheck(check) ? (
+                    <CheckBaselineLine check={check} detail={detail} />
+                  ) : null}
                   {/* S11 GO18b: what the goal is judged by, criterion by criterion. */}
                   {check.kind === 'review' ? (
                     <ReviewDeclaration check={check} plan={detail.planRevision.plan} />
@@ -204,6 +218,15 @@ export function GoalAcceptanceSection({
               ))}
             </ul>
           )}
+          <ChecksLookedFirst detail={detail} />
+          {unrecorded ? (
+            <span className="text-small text-3" data-testid="goal-baselines-unrecorded">
+              {t(
+                '开工前的情况：未记录。这个目标确认的时候，平台还不在开工前先看验收检查。',
+                'How things were before the work: not recorded. When this goal was confirmed, the platform did not look at the checks beforehand yet.',
+              )}
+            </span>
+          ) : null}
         </div>
 
         {latest ? (
@@ -222,10 +245,15 @@ export function GoalAcceptanceSection({
         ) : reported ? null : (
           // A reported run never starts one; the sentence above says so.
           <span className="text-small text-3" data-testid="goal-acceptance-not-started">
-            {t(
-              '还没开始验收：所有步骤完成后，平台才做这些检查。',
-              'Verification has not started: the platform makes these checks once every step is done.',
-            )}
+            {!unrecorded && planChecks.some((check) => checkIntent(check) !== null)
+              ? t(
+                  '还没开始验收：平台在开工前先看一次，所有步骤完成后再正式验收。',
+                  'Verification has not started: the platform looks once before the work, and verifies once every step is done.',
+                )
+              : t(
+                  '还没开始验收：所有步骤完成后，平台才做这些检查。',
+                  'Verification has not started: the platform makes these checks once every step is done.',
+                )}
           </span>
         )}
         {older.length > 0 ? (
@@ -258,6 +286,17 @@ export function GoalAcceptanceSection({
       </div>
     </DashboardCard>
   );
+}
+
+/** RS2: what a check says of the time before the work. A goal the platform never looked at first is
+ *  not judged by it, so it shows none but for an absence check, whose look is older. */
+function PlanCheckIntent({
+  check,
+  unrecorded,
+}: { readonly check: AcceptanceCheck; readonly unrecorded: boolean }) {
+  const intent = checkIntent(check);
+  if (intent === null || (unrecorded && isIntentCheck(check))) return null;
+  return <CheckIntentTag intent={intent} />;
 }
 
 function overriddenStatusText(
