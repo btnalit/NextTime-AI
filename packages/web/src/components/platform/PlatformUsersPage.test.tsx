@@ -776,6 +776,35 @@ describe('PlatformUsersPage', () => {
     expect(screen.getByRole('button', { name: '确认移出' })).toBe(confirm);
   });
 
+  it('a write that ends while the list is being read shows in the drawer, and the list is read again', async () => {
+    const answers: Array<(list: { items: UserWire[] }) => void> = [];
+    const http = scriptedHttp({
+      list_users: (params) =>
+        (params as { query?: string }).query === undefined
+          ? { items: [user()] }
+          : new Promise((resolve) => {
+              answers.push(resolve);
+            }),
+      get_platform_settings: () => settings(),
+      set_user_status: () => user({ status: 'disabled' }),
+    });
+    renderPage(http);
+    const row = await screen.findByTestId('platform-user-row');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ali' } });
+    pickRowAction(row, 'platform-user-menu', 'platform-user-disable');
+    await waitFor(() => expect(answers).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: '确认停用' }));
+
+    const shown = () => screen.getByTestId('user-detail-status').textContent;
+    await waitFor(() => expect(shown()).toBe('已停用'));
+    expect(answers).toHaveLength(2);
+    // The first read may have been answered before the write: only the second one counts.
+    answers[0]?.({ items: [user()] });
+    answers[1]?.({ items: [user({ status: 'disabled' })] });
+    const listed = await screen.findByTestId('platform-user-status');
+    expect([listed.textContent, shown()]).toEqual(['已停用', '已停用']);
+  });
+
   it('C10: disabling yourself surfaces the mapped self_disable copy', async () => {
     const me = user({ platformRole: 'admin' });
     const http = scriptedHttp({

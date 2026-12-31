@@ -140,6 +140,9 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
   // was opened applies once the drawer is up, and its read would unmount what is being done there.
   const lastRead = useRef(loaded);
   if (users.state.status === 'ready') lastRead.current = loaded;
+  // For what a drawer calls when its write ends: by then the search may have moved on.
+  const latestUsers = useRef(users);
+  latestUsers.current = users;
   const openUser =
     openUserId === undefined ? undefined : lastRead.current.find((row) => row.id === openUserId);
 
@@ -157,7 +160,7 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
    *  round trip. Used by every mutation that answers with something other than a `UserWire`
    *  (`add_membership`, `set_membership_role`, `remove_membership`). */
   function reloadList(): void {
-    void users.reload();
+    void latestUsers.current.reload();
   }
 
   /** The header's 「N 个账户 · M 个待激活」, after an account was added, merged or purged. */
@@ -170,12 +173,20 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
    *  to empty `rows` for a frame here: both callers close the drawer first. */
   function refreshList(): void {
     invalidateCapability(http, 'list_users');
-    void users.reload();
+    void latestUsers.current.reload();
     refreshCounts();
   }
 
   function replaceUser(updated: UserWire): void {
-    users.mutate((data) => ({
+    const list = latestUsers.current;
+    // A write that ends while the list is being read has no row to change, and that read may be
+    // older than the write: show what the write answered, and read again.
+    if (list.state.status !== 'ready') {
+      lastRead.current = lastRead.current.map((row) => (row.id === updated.id ? updated : row));
+      void list.reload();
+      return;
+    }
+    list.mutate((data) => ({
       ...data,
       items: data.items.map((row) => (row.id === updated.id ? updated : row)),
     }));
