@@ -8,7 +8,12 @@ import {
 import { type FormEvent, useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { useT } from '../../lib/i18n.js';
-import { roleDescription, roleLabel, workspaceNameWithPurpose } from '../../lib/labels.js';
+import {
+  platformRoleLabel,
+  roleDescription,
+  roleLabel,
+  workspaceNameWithPurpose,
+} from '../../lib/labels.js';
 import {
   loginError,
   loginNormalizedNote,
@@ -230,8 +235,8 @@ export function CreateUserForm({
           onChange={(event) => setPlatformRole(event.target.value as PlatformRoleWire)}
           disabled={submitting}
         >
-          <option value="user">{t('用户', 'User')}</option>
-          <option value="admin">{t('管理员', 'Admin')}</option>
+          <option value="user">{platformRoleLabel('user', t)}</option>
+          <option value="admin">{platformRoleLabel('admin', t)}</option>
         </Select>
       </Field>
 

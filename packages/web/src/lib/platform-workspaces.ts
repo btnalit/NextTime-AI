@@ -42,6 +42,13 @@ export function purgeRetention(
   return { purgeableAt, daysRemaining: Math.ceil((purgeableAt - now) / DAY_MS) };
 }
 
+/** Whole days since `disabledAt`; `null` when the platform has no record of when that was. */
+export function daysDisabled(disabledAt: string | null, now: number = Date.now()): number | null {
+  if (disabledAt === null) return null;
+  const since = now - new Date(disabledAt).getTime();
+  return Number.isNaN(since) ? null : Math.max(0, Math.floor(since / DAY_MS));
+}
+
 type LifecycleRow = Pick<PlatformWorkspaceWire, 'status' | 'purpose' | 'expiresAt'>;
 
 /** An ephemeral workspace whose `expiresAt` has passed — purgeable whatever its status (the S5.3
@@ -96,7 +103,7 @@ const PURGE_WORKSPACE_REASON_LABELS: Readonly<
     zh: `已停用满 ${WORKSPACE_PURGE_RETENTION_DAYS} 天`,
     en: `Disabled for ${WORKSPACE_PURGE_RETENTION_DAYS}+ days`,
   },
-  ephemeral_expired: { zh: '临时工作区已到期', en: 'Ephemeral workspace past its expiry' },
+  ephemeral_expired: { zh: '临时工作区已到期', en: 'Temporary workspace past its expiry' },
 };
 
 /** `PurgeWorkspaceResultWire.counts` keys — the workspace-scoped tables, camel-cased by the kernel

@@ -122,10 +122,15 @@ vi.mock('./lib/ws-client.js', async (importOriginal) => {
   return { ...original, WsClient: StubWsClient };
 });
 
+/** What a capability answers in one test; every other call fails. */
+const httpStub = vi.hoisted(() => ({ answers: new Map<string, () => Promise<unknown>>() }));
+
 vi.mock('./lib/http-client.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('./lib/http-client.js')>();
   class StubHttpClient {
-    call(): Promise<never> {
+    call(name: string): Promise<unknown> {
+      const answer = httpStub.answers.get(name);
+      if (answer) return answer();
       return Promise.reject(new original.HttpError('network', 'stubbed in App.test.tsx'));
     }
   }
@@ -147,6 +152,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   wsStub.refusedWorkspaces.clear();
   wsStub.unreachable = false;
+  httpStub.answers.clear();
 });
 
 afterEach(cleanup);
@@ -385,5 +391,59 @@ describe('App: the shell’s toasts reach the reader', () => {
 
     await waitFor(() => expect(window.location.hash).toBe('#/work/today'));
     expect(await screen.findByText('你在「Beta」里打不开「成员」，已回到今天')).toBeTruthy();
+  });
+});
+
+describe('App: a list that opens its first row by itself', () => {
+  it('does not take back a reader who left while it was being read', async () => {
+    authApi.getMe.mockResolvedValue({
+      user: CAROL,
+      memberships: [
+        {
+          workspaceId: 'ws-1',
+          workspaceName: 'Acme',
+          workspacePurpose: 'standard' as const,
+          principalId: 'p-1',
+          role: 'owner',
+        },
+      ],
+    });
+    let answer: ((value: unknown) => void) | undefined;
+    httpStub.answers.set(
+      'list_procedures',
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    window.location.hash = '#/govern/catalog/procedures';
+    render(<App />);
+    await waitFor(() => expect(answer).toBeDefined());
+
+    // The browser moves the address at once and tells the page a moment later (`hashchange`);
+    // the list arrives in between.
+    const told = new Promise((resolve) => {
+      window.addEventListener('hashchange', resolve, { once: true });
+    });
+    await act(async () => {
+      window.location.hash = '#/work/today';
+      answer?.({
+        items: [
+          {
+            id: 'pr-1',
+            version: 1,
+            status: 'published',
+            name: 'Deploy',
+            description: 'd',
+            steps: [],
+          },
+        ],
+      });
+    });
+    await act(async () => {
+      await told;
+    });
+    await screen.findByTestId('today-page');
+    expect(window.location.hash).toBe('#/work/today');
   });
 });

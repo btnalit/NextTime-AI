@@ -1339,6 +1339,176 @@ test.describe('S11 「门确认不存在」 B: absence checks on a goal (stand-i
 });
 
 /**
+ * RS2: a goal whose own checks the platform looked at before its first step
+ * (docs/pre-work-baseline-design-2026-12-23.md §4). `certs` expects this goal to bring it about and
+ * held already, `site-answers` has to stay so and does: the goal is paused before any step, and its
+ * page says what was seen and what its requester can do. Then the same plan as a proposal, whose
+ * confirm card lists what each check asks of the time before the work.
+ */
+test.describe('RS2: a goal’s checks before its work (stand-in reads)', () => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY to run this suite');
+
+  const OBSERVATION = '6d1f0c2a-7b9e-4e1a-9c33-0a7b5e2f1c02';
+  const plan = {
+    ...PLAN_V1,
+    acceptance: [
+      PLAN_V1.acceptance[0],
+      {
+        kind: 'observe_predicate',
+        key: 'site-answers',
+        intent: 'hold',
+        check: {
+          gatekeeperId: GATE,
+          operation: 'site.probe',
+          expect: { path: 'status', op: 'eq', value: 200 },
+        },
+      },
+      ...PLAN_V1.acceptance.slice(1),
+    ],
+  };
+  const LOOK = {
+    kind: 'observe_predicate',
+    take: 1,
+    look: 1,
+    status: 'satisfied',
+    afterStepsStarted: false,
+    attempts: 1,
+    lastError: null,
+    observationId: OBSERVATION,
+    factId: null,
+    factConfirmedAt: null,
+    createdAt: T1,
+    settledAt: T1,
+  };
+  const checkBaselines = [
+    {
+      ...LOOK,
+      checkKey: 'certs',
+      intent: 'change',
+      verdict: 'not_as_expected',
+      holdMayBeDeclared: true,
+    },
+    {
+      ...LOOK,
+      checkKey: 'site-answers',
+      intent: 'hold',
+      verdict: 'as_expected',
+      holdMayBeDeclared: null,
+    },
+  ];
+  const usage = {
+    tokens: 0,
+    tokensCounted: 0,
+    steps: 0,
+    revisions: 0,
+    plannerTokens: 0,
+    plannerRounds: 0,
+  };
+  const untouched = (status: string) => ({
+    ...DETAIL.steps[3],
+    status,
+    createdAt: T1,
+    updatedAt: T1,
+    introducedInRevision: 1,
+  });
+
+  for (const width of [1440, 390] as const) {
+    test(`the paused goal and its confirm card at ${width}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await answerGoalReads(page);
+      await page.route('**/api/cap/list_goal_unresolved_actions', (route) =>
+        route.fulfill(answer('list_goal_unresolved_actions', { items: [] })),
+      );
+      const owner = (await signedInOwner(page)).id;
+      let proposed = false;
+      await page.route('**/api/cap/get_goal', async (route) => {
+        const ownerId = await owner;
+        NAMES[ownerId] = { kind: 'principal', name: 'owner' };
+        const undecided = {
+          status: 'proposed',
+          acceptedBy: null,
+          decidedBy: null,
+          decidedAt: null,
+          fromProcedure: null,
+          citedPrecedents: [],
+        };
+        await route.fulfill(
+          answer('get_goal', {
+            ...DETAIL,
+            ...run(
+              proposed
+                ? {
+                    status: 'proposed',
+                    pauseReason: null,
+                    currentRevision: null,
+                    confirmedAt: null,
+                  }
+                : { pauseReason: 'needs_decision', currentRevision: 1 },
+            ),
+            usage,
+            onBehalfOf: ownerId,
+            planRevision: { ...revision(1), ...(proposed ? undecided : {}), plan },
+            revisions: [{ ...summary(1), ...(proposed ? undecided : {}) }],
+            steps: proposed
+              ? []
+              : PLAN_V1.steps.map((step, index) => ({
+                  ...untouched(index === 0 ? 'ready' : 'pending'),
+                  id: `sr-${step.key}`,
+                  stepKey: step.key,
+                })),
+            acceptance: {
+              ...DETAIL.acceptance,
+              baselinesRequired: !proposed,
+              checkBaselines: proposed ? [] : checkBaselines,
+            },
+          }),
+        );
+      });
+      await loginAsOwner(page);
+
+      // 1. Paused before its first step: what was seen under each check, and what to do once.
+      await page.goto(`/#/work/goals/${GOAL}`);
+      const looks = page.getByTestId('goal-acceptance').getByTestId('goal-check-baseline');
+      await expect(looks).toHaveCount(2, { timeout: 15_000 });
+      await expect(looks.nth(0)).toHaveAttribute('data-verdict', 'not_as_expected');
+      await expect(looks.nth(0)).toContainText('开工前平台看过：已经成立。');
+      await expect(looks.nth(0)).toContainText('所以目标一步都没有开始。');
+      await expect(looks.nth(1)).toHaveAttribute('data-verdict', 'as_expected');
+      await expect(page.getByTestId('goal-acceptance').getByTestId('goal-check-intent')).toHaveText(
+        ['期望变化', '要求保持'],
+      );
+      const advice = page.getByText('需要人决定：平台在开工前先看了验收检查');
+      await expect(advice).toHaveCount(1);
+      await expect(advice).toContainText('把「certs」改成「要求保持」');
+      await expect(advice).not.toContainText('用「结束目标…」');
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow).toBe(0);
+      await page.screenshot({
+        path: testInfo.outputPath(`goal-baselines-paused-${width}.png`),
+        fullPage: true,
+      });
+
+      // 2. The same plan proposed: what the platform will look at, on the page and on the card.
+      proposed = true;
+      await page.reload();
+      await expect(page.getByTestId('goal-baselines-ahead')).toBeVisible({ timeout: 15_000 });
+      await page.getByRole('button', { name: '确认并开始', exact: true }).click();
+      const listed = page.getByTestId('goal-op-confirm-confirm').getByTestId('goal-confirm-intent');
+      const checks = listed.getByTestId('goal-confirm-intent-check');
+      await expect(checks).toHaveCount(2);
+      await expect(checks.nth(0)).toContainText('开工前应当还不成立，做完才成立');
+      await expect(checks.nth(1)).toContainText('开工前就应当成立，做完仍然成立');
+      await page.screenshot({
+        path: testInfo.outputPath(`goal-baselines-confirm-${width}.png`),
+        fullPage: true,
+      });
+    });
+  }
+});
+
+/**
  * The plan editor (`revise_goal`) on the owner's own paused goal. `revise_goal` refuses a text
  * holding a credential (400 `credentials_in_text`) or the `[redacted]` mark a read put in its place
  * (400 `redacted_text_submitted`) only once GO5c lands, so both refusals — and the revision that

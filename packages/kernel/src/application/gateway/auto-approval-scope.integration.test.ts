@@ -1059,6 +1059,218 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect((await requestOn(unproven.name)).status).toBe('pending_approval');
         expect((await requestOn(rejected.name)).status).toBe('pending_approval');
       });
+
+      // Legacy 1251: the rule for one system and the rule for every system, together. The two
+      // tables are the whole of it: which rules exist, times what became of the one for this
+      // system ("suspended": given for v1, v2 published since; "taken back": `autoApprove: false`
+      // on the same rule), times the impact in force. `null`: cannot be written (I8).
+      describe('legacy 1251 — how the rule for one system and the one for every system join', () => {
+        type GateRule = 'none' | 'in force' | 'suspended' | 'taken back';
+        const IMPACTS = ['low', 'medium', 'high'] as const;
+        type Impact = (typeof IMPACTS)[number];
+
+        async function arrange(options: {
+          readonly impact: Impact;
+          readonly everySystem?: Record<string, unknown> | undefined;
+          readonly gateRule: GateRule;
+          readonly gateRequesterCanApprove?: boolean | null;
+        }): Promise<string> {
+          const { impact, everySystem, gateRule, gateRequesterCanApprove } = options;
+          const kind = `join.${randomUUID().slice(0, 8)}`;
+          // An "always allow" is never written at high impact: v2 raises it.
+          const raisedLater = impact === 'high' && gateRule !== 'none';
+          await publishRevision({ blast_radius: raisedLater ? 'medium' : impact }, kind);
+          if (everySystem) {
+            await dispatchCapability({ pool }, owner(), 'set_policy', {
+              policy: { actionKindTag: kind, autoApprove: false, ...everySystem },
+            });
+          }
+          if (gateRule === 'none') return kind;
+          const key = { gatekeeperId: gateId, actionKindTag: kind };
+          await dispatchCapability({ pool }, owner(), 'set_policy', {
+            policy: {
+              ...key,
+              autoApprove: true,
+              operationVersion: 1,
+              ...(gateRequesterCanApprove !== undefined
+                ? { requesterCanApprove: gateRequesterCanApprove }
+                : {}),
+            },
+          });
+          if (gateRule === 'in force') return kind;
+          await publishRevision(
+            { blast_radius: impact, binding: { kind: 'http', method: 'POST', path: '/join-v2' } },
+            kind,
+          );
+          expect(await ruleFor(kind)).toMatchObject({ autoApproveConsent: 'definition_changed' });
+          if (gateRule === 'suspended') return kind;
+          await dispatchCapability({ pool }, owner(), 'set_policy', {
+            policy: { ...key, autoApprove: false },
+          });
+          return kind;
+        }
+
+        const AUTO = 'auto_approved';
+        const ASKS = 'pending_approval';
+        const STATUS_TABLE: readonly (readonly [
+          boolean,
+          GateRule,
+          readonly [string, string, string | null],
+        ])[] = [
+          // every system | this system |  low    medium  high
+          [false, 'none', [AUTO, ASKS, ASKS]],
+          [true, 'none', [ASKS, ASKS, ASKS]],
+          [false, 'in force', [AUTO, AUTO, null]],
+          [true, 'in force', [AUTO, AUTO, null]],
+          [false, 'suspended', [AUTO, ASKS, ASKS]],
+          [true, 'suspended', [ASKS, ASKS, ASKS]],
+          [false, 'taken back', [ASKS, ASKS, ASKS]],
+          [true, 'taken back', [ASKS, ASKS, ASKS]],
+        ];
+
+        it.each(
+          STATUS_TABLE.flatMap(([everySystem, gateRule, expected]) =>
+            IMPACTS.map((impact, i) => ({ everySystem, gateRule, impact, status: expected[i] })),
+          ).filter((cell) => cell.status !== null),
+        )(
+          'every system: $everySystem, this system: $gateRule, $impact impact → $status',
+          async ({ everySystem, gateRule, impact, status }) => {
+            const kind = await arrange({
+              impact,
+              gateRule,
+              everySystem: everySystem ? {} : undefined,
+            });
+            expect((await request(kind)).status).toBe(status);
+          },
+        );
+
+        // Whether the requester may approve their own request. A rule for this system that says
+        // nothing about it leaves the every-system rule's 「不允许」 in force, whatever became of its
+        // "always allow"; one that says `true` or `false` has the last word.
+        const REQUESTER_TABLE: readonly (readonly [
+          boolean | null | undefined,
+          GateRule,
+          boolean | null | undefined,
+          readonly [boolean, boolean, boolean | null],
+        ])[] = [
+          // every system | this system, and what it says | low  medium  high
+          [undefined, 'none', undefined, [true, true, false]],
+          [null, 'none', undefined, [true, true, false]],
+          [false, 'none', undefined, [false, false, false]],
+          [undefined, 'in force', null, [true, true, null]],
+          [undefined, 'suspended', null, [true, true, false]],
+          [undefined, 'taken back', null, [true, true, false]],
+          [false, 'in force', null, [false, false, null]],
+          [false, 'suspended', null, [false, false, false]],
+          [false, 'taken back', null, [false, false, false]],
+          [false, 'suspended', true, [true, true, true]],
+          [undefined, 'suspended', false, [false, false, false]],
+          // The other way round nothing is loosened: `true` for every system does not lift the
+          // default of a rule for this system.
+          [true, 'suspended', null, [true, true, false]],
+        ];
+
+        it.each(
+          REQUESTER_TABLE.flatMap(([everySystem, gateRule, says, expected]) =>
+            IMPACTS.map((impact, i) => ({
+              everySystem,
+              gateRule,
+              says,
+              impact,
+              allowed: expected[i],
+            })),
+          ).filter((cell) => cell.allowed !== null),
+        )(
+          'requester may approve — every system: $everySystem, this system: $gateRule saying $says, $impact impact → $allowed',
+          async ({ everySystem, gateRule, says, impact, allowed }) => {
+            const kind = await arrange({
+              impact,
+              gateRule,
+              everySystem:
+                everySystem === undefined ? undefined : { requesterCanApprove: everySystem },
+              gateRequesterCanApprove: says,
+            });
+            expect((await request(kind)).requesterCanApprove).toBe(allowed);
+          },
+        );
+
+        it('"always allow" does not write down a self-approval "allowed" that only the every-system rule said', async () => {
+          const kind = await arrange({
+            impact: 'medium',
+            gateRule: 'none',
+            everySystem: { requesterCanApprove: true },
+          });
+          await dispatchCapability({ pool }, owner(), 'set_auto_approved_action_kind', {
+            gatekeeperId: gateId,
+            actionKindTag: kind,
+            actionRequestId: (await request(kind)).id,
+          });
+          expect(await ruleFor(kind)).toMatchObject({
+            autoApprove: true,
+            requesterCanApprove: null,
+          });
+          // Nobody said anything for this system, so a later refusal for every system reaches it: at
+          // once, and after another version at any impact.
+          await dispatchCapability({ pool }, owner(), 'set_policy', {
+            policy: { actionKindTag: kind, autoApprove: false, requesterCanApprove: false },
+          });
+          expect((await request(kind)).requesterCanApprove).toBe(false);
+          for (const impact of IMPACTS) {
+            await publishRevision(
+              {
+                blast_radius: impact,
+                binding: { kind: 'http', method: 'POST', path: `/${impact}` },
+              },
+              kind,
+            );
+            expect(await request(kind)).toMatchObject({
+              status: 'pending_approval',
+              requesterCanApprove: false,
+            });
+          }
+        });
+
+        it('"always allow" keeps the self-approval "allowed" this rule says itself', async () => {
+          const kind = await arrange({
+            impact: 'medium',
+            gateRule: 'taken back',
+            everySystem: { requesterCanApprove: false },
+            gateRequesterCanApprove: true,
+          });
+          await dispatchCapability({ pool }, owner(), 'set_auto_approved_action_kind', {
+            gatekeeperId: gateId,
+            actionKindTag: kind,
+            actionRequestId: (await request(kind)).id,
+          });
+          expect(await ruleFor(kind)).toMatchObject({
+            autoApprove: true,
+            requesterCanApprove: true,
+          });
+        });
+
+        it('the requester is refused by approve and by "always allow", on a request made before too', async () => {
+          const kind = await arrange({ impact: 'medium', gateRule: 'suspended' });
+          const before = await request(kind);
+          expect(before.requesterCanApprove).toBe(true);
+          await dispatchCapability({ pool }, owner(), 'set_policy', {
+            policy: { actionKindTag: kind, autoApprove: false, requesterCanApprove: false },
+          });
+          const after = await request(kind);
+          await expect(
+            dispatchCapability({ pool }, owner(), 'approve', { actionRequestId: after.id }),
+          ).rejects.toThrow(SelfApprovalNotAllowedError);
+          for (const own of [before, after]) {
+            await expect(
+              dispatchCapability({ pool }, owner(), 'set_auto_approved_action_kind', {
+                gatekeeperId: gateId,
+                actionKindTag: kind,
+                actionRequestId: own.id,
+              }),
+            ).rejects.toThrow(SelfApprovalNotAllowedError);
+          }
+          expect(await ruleFor(kind)).toMatchObject({ autoApproveConsent: 'definition_changed' });
+        });
+      });
     });
 
     describe('migration governance/0016 — data steps', () => {

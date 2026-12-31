@@ -10,6 +10,7 @@ import { EmptyState } from './components/ui/EmptyState.js';
 import { useToast } from './components/ui/Toast.js';
 import { RouteAccessProvider, useCanOpen } from './hooks/useCanOpen.js';
 import { usePushToasts } from './hooks/usePushToasts.js';
+import { hashPath } from './hooks/useRenderedPath.js';
 import { useWorkspaceIdentity } from './hooks/useWorkspaceIdentity.js';
 import type { MeResult, SessionResult, WireUser } from './lib/auth-api.js';
 import { describeError, errorToast } from './lib/errors.js';
@@ -217,17 +218,28 @@ const PlatformWorkspacesPage = lazy(() =>
 
 /** The current hash route in React state, plus `syncRoute` — a synchronous re-read for the one
  *  caller that cannot wait for the asynchronous `hashchange` event (`useSessionMachine`'s
- *  `proceedAfterCookieAuth`, which publishes a session right after navigating). */
-export function useHashRoute(): { readonly route: Route; readonly syncRoute: () => void } {
-  const [route, setRoute] = useState<Route>(() => routeFromHash(window.location.hash));
+ *  `proceedAfterCookieAuth`, which publishes a session right after navigating). `renderedPath` is
+ *  the address the route was read from, for `RenderedPathContext`: one state with the route, so no
+ *  render ever sees the one without the other. */
+export function useHashRoute(): {
+  readonly route: Route;
+  readonly renderedPath: string;
+  readonly syncRoute: () => void;
+} {
+  const [current, setCurrent] = useState(readHash);
   const syncRoute = useCallback((): void => {
-    setRoute(routeFromHash(window.location.hash));
+    setCurrent(readHash());
   }, []);
   useEffect(() => {
     window.addEventListener('hashchange', syncRoute);
     return () => window.removeEventListener('hashchange', syncRoute);
   }, [syncRoute]);
-  return { route, syncRoute };
+  return { ...current, syncRoute };
+}
+
+function readHash(): { readonly route: Route; readonly renderedPath: string } {
+  const hash = window.location.hash;
+  return { route: routeFromHash(hash), renderedPath: hashPath(hash) };
 }
 
 export interface RoutedProps {

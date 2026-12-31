@@ -104,6 +104,11 @@ test('the item: its text, lane, place among what is not merged, host upgrade, pu
   assert.match(of('GO19-0')[1], /已合入（#1893）/);
   has(of('console-8a'), /一页交接，先读它：docs\/console\/batch-8\.md/);
   hasNot(rs3, /一页交接/);
+  // A merged item can still wait for a real model to try it.
+  const stage = structuredClone(STAGE);
+  stage.lanes.A.queue[0].awaitsReal = { since: '2026-12-24', round: '发版前的回归' };
+  has(of('GO19-0', { stage }), /^还等真实模型跑一次（从 2026-12-24 起）：发版前的回归$/m);
+  hasNot(rs3, /真实模型/);
 });
 
 test('what it waits for: each item with its lane and whether it merged, and a release', () => {
