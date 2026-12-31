@@ -51,11 +51,15 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
   // the closed list picks.
   const [picked, setPicked] = useState<string | null>(null);
   const select = useRef<HTMLSelectElement>(null);
-  // 「保存」 goes once there is nothing to save. After the commit: until then the select is disabled
-  // and takes no focus.
+  const saveButton = useRef<HTMLButtonElement>(null);
+  // Both are disabled while it saves, which drops the focus. Saved, 「保存」 goes and the select takes
+  // it; refused, 「保存」 takes it back. After the commit: until then neither can.
   useEffect(() => {
     if (saved) select.current?.focus();
   }, [saved]);
+  useEffect(() => {
+    if (error !== null) saveButton.current?.focus();
+  }, [error]);
 
   async function save(value: string): Promise<void> {
     const model = value === PI_DEFAULT ? null : value;
@@ -81,6 +85,11 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
   const current = currentDefault ?? PI_DEFAULT;
   const chosen = picked ?? current;
   const changed = chosen !== current;
+  // A default the catalog does not hold (its provider is off or gone, or the catalog is not read)
+  // still is the default: without an option of its own the select would show its first one, 「运行时
+  // 自带的默认模型」.
+  const missing = chosen !== PI_DEFAULT && !catalog.some((model) => model.id === chosen);
+  const gone = missing && models.state.status === 'ready';
 
   return (
     <Card title={t('平台默认入口模型', 'Platform default entry model')}>
@@ -88,7 +97,7 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
         <p className="text-3 text-small">
           {t(
             '新建的工作区（没指定入口模型时）和新用户的智能体默认用这个模型；选「运行时自带的默认模型」则不指定。',
-            "New workspaces (when no explicit entry model is given) and new users' AgentProfiles take this; empty = pi's own default.",
+            "New workspaces (when no explicit entry model is given) and new users' AgentProfiles take this; “The runtime's own default” names none.",
           )}
         </p>
         {settings.state.status === 'loading' ? (
@@ -130,8 +139,37 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
             {catalog.map((model) => (
               <ModelOption key={model.id} model={model} selected={model.id === chosen} />
             ))}
+            {missing ? (
+              <option value={chosen}>
+                {chosen}
+                {gone ? ` · ${t('不在清单里', 'not in the catalog')}` : ''}
+              </option>
+            ) : null}
           </Select>
         )}
+        {settings.state.status === 'ready' && gone ? (
+          <Notice tone="warn" testId="platform-default-model-gone">
+            {t(
+              '这个模型现在不在模型清单里，多半是它的供应商停用了或删掉了。换一个，或到本页的供应商列表里处理。',
+              'This model is not in the catalog now; most likely its provider is disabled or deleted. Pick another, or see to it in the provider list on this page.',
+            )}
+          </Notice>
+        ) : null}
+        {settings.state.status === 'ready' && models.state.status === 'error' ? (
+          <ErrorBanner
+            error={models.state.error}
+            title={t(
+              '读不到模型清单，暂时没有别的可选',
+              'Could not read the models to choose from',
+            )}
+            onRetry={() => {
+              // 「重试」 goes with the banner.
+              select.current?.focus();
+              void models.reload();
+            }}
+            testId="platform-default-model-catalog-error"
+          />
+        ) : null}
         {settings.state.status === 'ready' ? (
           <ModelHealthNote
             models={catalog}
@@ -144,6 +182,7 @@ export function DefaultModelControl({ http }: DefaultModelControlProps) {
         {changed ? (
           <div className="row">
             <Button
+              ref={saveButton}
               variant="secondary"
               onClick={() => void save(chosen)}
               disabled={submitting}

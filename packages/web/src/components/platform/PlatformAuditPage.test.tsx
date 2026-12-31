@@ -566,6 +566,54 @@ describe('PlatformAuditPage', () => {
     ).toBe('#/platform/audit?targetUserId=u-2');
   });
 
+  it('batch 10c: a membership row names the person, who is in its params, not the Principal’s id', async () => {
+    const member = (id: string, action: string, params: Record<string, string>) =>
+      row({
+        id,
+        action,
+        resourceType: 'principal',
+        resourceId: `07ab4282-0000-4000-8000-00000000000${id}`,
+        payload: { params: { workspaceId: 'ws-1', ...params } },
+      });
+    renderPage(
+      scriptedHttp({
+        list_users: () => ({ items: [user({ id: 'u-2', login: 'bob', displayName: 'Bob' })] }),
+        list_workspaces: () => ({ items: [] }),
+        platform_audit_query: () => ({
+          items: [
+            member('1', 'add_membership', { userId: 'u-2' }),
+            member('2', 'set_membership_role', { userId: 'u-2' }),
+            member('3', 'remove_membership', { userId: 'u-2' }),
+            member('4', 'platform.membership_restored', {
+              sourceUserId: 'u-9',
+              targetUserId: 'u-2',
+            }),
+            member('5', 'remove_membership', { userId: 'u-8' }),
+          ],
+        }),
+      }),
+    );
+    const rows = await screen.findAllByTestId('platform-audit-row');
+    await waitFor(() =>
+      expect(rows.map((line) => within(line).getByTestId('audit-object').textContent)).toEqual([
+        ...Array(4).fill('账号Bob (bob)'),
+        '账号07ab4282',
+      ]),
+    );
+    fireEvent.click(within(rows[0] as HTMLElement).getByTestId('audit-row-toggle'));
+    expect(screen.getByRole('link', { name: '只看这个用户的记录' }).getAttribute('href')).toBe(
+      '#/platform/audit?targetUserId=u-2',
+    );
+  });
+
+  it('batch 10c: nothing found under a filter says a filter is on', async () => {
+    window.history.replaceState(null, '', '#/platform/audit?targetUserId=abc');
+    renderPage(scriptedHttp({ platform_audit_query: () => ({ items: [] }) }));
+    expect((await screen.findByTestId('platform-audit-empty')).textContent).toContain(
+      '现在带着筛选条件',
+    );
+  });
+
   it('batch 10c: the export says it is not audited, and offers no PROV', async () => {
     const http = scriptedHttp({
       list_users: () => ({ items: [] }),

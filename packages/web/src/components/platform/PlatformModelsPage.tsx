@@ -5,7 +5,7 @@ import type {
   PlatformWorkspaceWire,
 } from '@nexttime/shared';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '@nexttime/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import { useResource } from '../../hooks/useResource.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -780,6 +780,9 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
   );
 }
 
+/** How many workspaces the drawer names; the matrix on the page has them all. */
+const WORKSPACES_NAMED = 8;
+
 /** Batch 10c (design round 4 page 7): the workspaces whose allowed models reach this provider. An
  *  empty list allows every model. What a workspace may use, not what it called: the page has no
  *  read of use by provider. */
@@ -805,13 +808,18 @@ function ProviderWorkspaces({
       />
     );
   }
-  const names = workspaces.state.data.items
-    .filter(
-      ({ allowedModels }) =>
-        allowedModels.length === 0 ||
-        provider.models.some((model) => allowedModels.includes(`${provider.id}/${model.id}`)),
-    )
-    .map((workspace) => workspace.name);
+  const all = workspaces.state.data.items;
+  const allowed = all.filter(
+    ({ allowedModels }) =>
+      allowedModels.length === 0 ||
+      provider.models.some((model) => allowedModels.includes(`${provider.id}/${model.id}`)),
+  );
+  const same = sameNameIds(
+    all,
+    (row) => row.id,
+    (row) => row.name,
+  );
+  const rest = allowed.length - WORKSPACES_NAMED;
   return (
     <p className="m-0 text-small" data-testid="provider-workspaces">
       {!provider.enabled
@@ -819,9 +827,24 @@ function ProviderWorkspaces({
             '停用期间哪个工作区都用不了；启用后按各工作区允许的模型。',
             'No workspace while it is disabled; once enabled, by each workspace’s allowed models.',
           )
-        : names.length === 0
+        : allowed.length === 0
           ? t('没有工作区允许它的模型。', 'No workspace allows its models.')
-          : t(`${names.length} 个：${names.join('、')}`, `${names.length}: ${names.join(', ')}`)}
+          : t(`${allowed.length} 个：`, `${allowed.length}: `)}
+      {provider.enabled
+        ? allowed.slice(0, WORKSPACES_NAMED).map((workspace, index) => (
+            <Fragment key={workspace.id}>
+              {index > 0 ? t('、', ', ') : ''}
+              {workspace.name}
+              <SameNameId id={workspace.id} same={same} />
+            </Fragment>
+          ))
+        : null}
+      {provider.enabled && rest > 0
+        ? t(
+            `，还有 ${rest} 个，都在本页的「每个工作区能用哪些模型」里。`,
+            `, and ${rest} more, all under “Which models each workspace may use” on this page.`,
+          )
+        : null}
     </p>
   );
 }

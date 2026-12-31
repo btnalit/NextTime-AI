@@ -152,7 +152,9 @@ async function setOperationDisabled(
     }
     await expect(checkbox).toBeChecked({ checked: !disabled, timeout: 15_000 });
   }
-  // The list is in the connector's drawer, over the navigation the test goes on with.
+  // The list is in the connector's drawer, over the navigation the test goes on with. Until the save
+  // is in, Escape asks about it.
+  await expect(list).not.toHaveAttribute('data-unsaved');
   await page.keyboard.press('Escape');
   await expect(list).toBeHidden();
 }

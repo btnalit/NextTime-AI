@@ -334,6 +334,22 @@ describe('PlatformRuntimePage', () => {
     );
   });
 
+  it('pi runtime: with the inventory unread it says which pi the image has, not that there are no agents', async () => {
+    renderPage(
+      scriptedHttp({
+        runtime_inventory: () => {
+          throw new Error('boom');
+        },
+        pi_drift: () => piDrift({ status: 'consistent', pinnedPiVersion: '0.87.1' }),
+        list_workspaces: () => ({ items: [] }),
+      }),
+    );
+    await screen.findByTestId('runtime-error');
+    expect((await screen.findByTestId('pi-runtime-up-to-date')).textContent).toBe(
+      '运行时镜像已是 pi 0.87.1。',
+    );
+  });
+
   it('设为活动 sends activatableRef, not tags[0], for a multi-tag image where only a later tag is allowlisted (review follow-up, PR #233)', async () => {
     const multiTagImage = image({
       id: 'sha256:v3000000000000000000000000000000000000000000000000000000000000',

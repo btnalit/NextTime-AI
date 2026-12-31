@@ -915,15 +915,17 @@ function PiRuntimeBody({
         </Notice>
       ) : stale.length === 0 ? (
         <p className="text-2" data-testid="pi-runtime-up-to-date">
-          {total === 0
-            ? t(
-                `运行时镜像已是 pi ${expected}；还没有常驻智能体。`,
-                `The runtime image is pi ${expected}; no resident agents yet.`,
-              )
-            : t(
-                `全部 ${total} 个常驻智能体都已在 pi ${expected} 上。`,
-                `All ${total} resident agents run pi ${expected}.`,
-              )}
+          {residents === null
+            ? t(`运行时镜像已是 pi ${expected}。`, `The runtime image is pi ${expected}.`)
+            : total === 0
+              ? t(
+                  `运行时镜像已是 pi ${expected}；还没有常驻智能体。`,
+                  `The runtime image is pi ${expected}; no resident agents yet.`,
+                )
+              : t(
+                  `全部 ${total} 个常驻智能体都已在 pi ${expected} 上。`,
+                  `All ${total} resident agents run pi ${expected}.`,
+                )}
         </p>
       ) : (
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>

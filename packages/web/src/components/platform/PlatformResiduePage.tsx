@@ -213,8 +213,8 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
             <p className="text-3 text-small">
               {drafts.state.data.expiryThresholdDays > 0
                 ? t(
-                    `只显示数量，不显示内容：草稿只对提议者本人可见。超过 ${drafts.state.data.expiryThresholdDays} 天未处理的草稿会被自动清理并记入审计；提议者也可以随时在"我的草稿"里主动丢弃。`,
-                    `Counts only — a draft's content is visible only to its own proposer. Drafts older than ${drafts.state.data.expiryThresholdDays} days are cleaned up automatically (recorded in the audit); the proposer can also discard one at any time from "我的草稿".`,
+                    `只显示数量，不显示内容：草稿只对提议者本人可见。超过 ${drafts.state.data.expiryThresholdDays} 天未处理的草稿会被自动清理并记入审计；提议者也可以随时在「我的草稿」里主动丢弃。`,
+                    `Counts only — a draft's content is visible only to its own proposer. Drafts older than ${drafts.state.data.expiryThresholdDays} days are cleaned up automatically (recorded in the audit); the proposer can also discard one at any time from “My drafts”.`,
                   )
                 : t(
                     '只显示数量，不显示内容：草稿只对提议者本人可见。自动清理当前已关闭，草稿只能由提议者主动丢弃。',

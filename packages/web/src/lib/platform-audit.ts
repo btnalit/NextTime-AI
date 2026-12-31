@@ -62,6 +62,19 @@ export function platformAuditFilter({
   return filter;
 }
 
+/** Whose membership a row is about: its object is the Principal, which only the workspace knows by
+ *  name; the user is in the call's params (`targetUserId` when a merge brought it back). */
+export function platformAuditMemberUserId(
+  row: Pick<AuditRecordRow, 'resourceType' | 'payload'>,
+): string | undefined {
+  if (row.resourceType !== 'principal') return undefined;
+  const params = row.payload?.params;
+  if (typeof params !== 'object' || params === null) return undefined;
+  const { userId, targetUserId } = params as Record<string, unknown>;
+  const id = userId ?? targetUserId;
+  return typeof id === 'string' ? id : undefined;
+}
+
 /** A platform row as the audit table reads one: its actor is a platform user, not a Principal, and
  *  `''` when it has none (an operator's command on the host). */
 export function platformAuditRow(

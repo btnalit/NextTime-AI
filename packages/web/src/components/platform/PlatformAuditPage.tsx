@@ -19,6 +19,7 @@ import {
   platformAuditEntryFromHash,
   platformAuditFilter,
   platformAuditHref,
+  platformAuditMemberUserId,
   platformAuditRow,
   platformAuditShowsReads,
 } from '../../lib/platform-audit.js';
@@ -59,6 +60,7 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
   const [exporting, setExporting] = useState(false);
   const showReadsToggle = useRef<HTMLInputElement>(null);
   const showReads = platformAuditShowsReads(entry);
+  const filtered = Object.keys(platformAuditFilter(entry)).length > 0;
 
   const params = useMemo(
     () => ({
@@ -94,10 +96,17 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
       row.actorUserId && row.actorLogin ? [[row.actorUserId, row.actorLogin] as const] : [],
     ),
   );
-  /** A user's or a workspace's name; `''` is the platform row nobody signed. */
+  const memberUsers = new Map(
+    rows.flatMap((row) => {
+      const userId = platformAuditMemberUserId(row);
+      return row.resourceId && userId ? [[row.resourceId, userId] as const] : [];
+    }),
+  );
+  /** A user's, a member's or a workspace's name; `''` is the platform row nobody signed. */
   function nameOf(id: string): string | undefined {
     if (id === '') return formatAuditActor({ actorLogin: null, actorUserId: null }, t);
-    return userName(id) ?? logins.get(id) ?? workspaceNames.get(id);
+    const userId = memberUsers.get(id) ?? id;
+    return userName(userId) ?? logins.get(userId) ?? workspaceNames.get(id);
   }
   const tableRows = rows.map(platformAuditRow);
 
@@ -155,12 +164,24 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
           icon="search"
           title={t('没有匹配的平台审计记录', 'No matching platform audit rows')}
           {...(showReads
-            ? {}
+            ? filtered
+              ? {
+                  body: t(
+                    '现在带着筛选条件，可以清除几项再看。',
+                    'Filters are on; clear some to see more.',
+                  ),
+                }
+              : {}
             : {
-                body: t(
-                  '读操作默认不列出；勾选「显示读操作」可一并查看。',
-                  'Reads are not listed by default; check “Show reads” to include them.',
-                ),
+                body: filtered
+                  ? t(
+                      '现在带着筛选条件，可以清除几项再看；读操作默认也不列出，勾选「显示读操作」可一并查看。',
+                      'Filters are on; clear some to see more. Reads are not listed by default either; check “Show reads” to include them.',
+                    )
+                  : t(
+                      '读操作默认不列出；勾选「显示读操作」可一并查看。',
+                      'Reads are not listed by default; check “Show reads” to include them.',
+                    ),
                 action: (
                   <Button
                     variant="secondary"
@@ -302,9 +323,10 @@ function relatedRecords(
 ): { readonly href: string; readonly label: string } | null {
   const id = row.resourceId;
   if (id === null) return null;
-  if (row.resourceType === 'user' && entry.targetUserId !== id) {
+  const userId = row.resourceType === 'user' ? id : platformAuditMemberUserId(row);
+  if (userId !== undefined && entry.targetUserId !== userId) {
     return {
-      href: platformAuditHref({ targetUserId: id }),
+      href: platformAuditHref({ targetUserId: userId }),
       label: t('只看这个用户的记录', 'Only this user’s records'),
     };
   }
