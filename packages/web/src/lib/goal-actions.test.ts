@@ -70,6 +70,39 @@ describe('lib/goal-actions', () => {
     expect(stopped).toEqual(expect.arrayContaining(['resume', 'cancel']));
   });
 
+  it('OC-0: a plan whose step has a check this version does not make is neither confirmed nor revised here', () => {
+    const base = goalDetail();
+    const [step] = base.planRevision.plan.steps;
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'expiring' },
+      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+      relation: 'equals',
+    } as const;
+    const withCheck = (overrides: Partial<GoalDetailWire>) =>
+      goalDetail({
+        ...overrides,
+        planRevision: {
+          ...base.planRevision,
+          plan: {
+            ...base.planRevision.plan,
+            steps: [{ ...step, acceptance: [compare] } as PlanStep],
+          },
+        },
+      });
+    const proposed = withCheck({ status: 'proposed', currentRevision: null });
+    expect(ops(proposed, ALICE)).toEqual(['confirm', 'reject']);
+    expect(goalOperations(proposed, ALICE, zh).confirm?.disabledReason).toMatch(
+      /^计划里有这个版本的平台不做的读数对照检查/,
+    );
+    const paused = { status: 'paused', pauseReason: 'needs_decision' } as const;
+    expect(ops(goalDetail(paused), ALICE)).toContain('revise');
+    const stopped = ops(withCheck(paused), ALICE);
+    expect(stopped).not.toContain('revise');
+    expect(stopped).toEqual(expect.arrayContaining(['resume', 'cancel']));
+  });
+
   it('RS3: an achieved goal: its requester alone marks it as not achieved, and takes the mark back', () => {
     const achieved = { status: 'completed', outcome: 'achieved' } as const;
     const done = goalDetail(achieved);

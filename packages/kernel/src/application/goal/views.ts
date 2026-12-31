@@ -818,11 +818,11 @@ async function planRevisionView(
 }
 
 /** The keys of `plan`'s steps — but `operation` steps, which this version does not run (GO19), and
- *  those with an acceptance check it does not make (OC-0) — whose start a read of `revision` works out: every one of a run's proposal while it is proposed;
- *  for a paused run's revision in force, the steps whose StepRun there has not started an attempt
- *  (`pending` or `ready`) and the ones `ready` to be tried again (`retried`: checked as a later
- *  attempt is, `precheck.ts`); none otherwise. A step running,
- *  waiting or ended has no next attempt to admit. `live`: the StepRuns of a paused run's steps
+ *  those with an acceptance check it does not make (OC-0) — whose start a read of `revision` works
+ *  out: every one of a run's proposal while it is proposed; for a paused run's revision in force,
+ *  the steps whose StepRun there has not started an attempt (`pending` or `ready`) and the ones
+ *  `ready` to be tried again (`retried`: checked as a later attempt is, `precheck.ts`); none
+ *  otherwise. A step running, waiting or ended has no next attempt to admit. `live`: the StepRuns of a paused run's steps
  *  checked, by key (none for a proposal — its confirmation creates them). `kept`: every StepRun of
  *  a paused run that stays in force under `revision`, ended ones included.
  *

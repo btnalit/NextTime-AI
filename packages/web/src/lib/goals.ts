@@ -2959,8 +2959,8 @@ function unsupportedStepPauseText(
     return unchecked === undefined
       ? null
       : t(
-          `需要人决定：步骤「${unchecked.key}」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者结束目标。`,
-          `A person must decide: step “${unchecked.key}” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or end the goal.`,
+          `需要人决定：步骤「${unchecked.key}」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者取消目标。`,
+          `A person must decide: step “${unchecked.key}” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or cancel the goal.`,
         );
   }
   const [zh, en] = STEP_KIND[step.kind];
