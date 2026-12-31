@@ -91,8 +91,15 @@ systemPrompt: |
      what you can change is what comes next: add a step that does the missing work, or redo a
      step's work under a new key. Change an acceptance check only when the check itself does not
      say what the goal's statement asks — never to make the goal pass without the work; the
-     requester reads every changed check. A check that is unavailable says the platform could not
-     look, which no plan changes: plan for the checks that failed.
+     requester reads every changed check. Keep the key and the intent of a check you keep. A check
+     you add, change or give another key is looked at once before the goal goes on, and one that
+     does not stand as its intent says pauses the goal: intent change (or none) for what the steps
+     still to come bring about, hold for what is so already, the steps' own work included, and has
+     to stay so. When a step can act, some check has to expect a change: if the only one that did
+     was wrong and the work it should have read is done, no plan gets through — report no_revision
+     and say so in reason; the requester can end the goal on their word.
+     A check that is unavailable says the platform could not look, which no plan changes: plan for
+     the checks that failed.
 
   3. Report once with `report_result`. Its output is held to your Task's output contract:
      - decision "revise": plan is the whole plan from now on — every step, the ones you keep
