@@ -124,6 +124,81 @@ export function connectionRequests(requestedBy: string) {
   ];
 }
 
+// --- 模型与配额 · 审批策略 -------------------------------------------------------------------------
+
+/** Six rules set by the signed-in owner: each impact, each handling, one for every system, one
+ *  「总是允许」 whose action has a newer version and one whose action is no longer published. */
+export function approvalRules(setBy: string) {
+  const rule = (n: number, overrides: Record<string, unknown>) => ({
+    id: `6b0e0000-0000-4000-8000-0000000000e${n}`,
+    gatekeeperId: BILLING,
+    actionKindTag: 'invoice.sync',
+    blastRadius: 'medium',
+    autoApprove: false,
+    requesterCanApprove: null,
+    setBy,
+    createdAt: before(n * 24 * 60),
+    updatedAt: before(n * 24 * 60),
+    operationVersion: null,
+    publishedOperationVersion: 1,
+    autoApproveConsent: 'current',
+    ...overrides,
+  });
+  return [
+    rule(1, { autoApprove: true, operationVersion: 1 }),
+    rule(2, {
+      actionKindTag: 'payment.cancel',
+      blastRadius: 'high',
+      requesterCanApprove: false,
+    }),
+    rule(3, {
+      gatekeeperId: null,
+      actionKindTag: 'refund.cancel',
+      blastRadius: 'high',
+      requesterCanApprove: false,
+      publishedOperationVersion: null,
+    }),
+    rule(4, {
+      gatekeeperId: ORDERS_EU,
+      actionKindTag: 'order.sync',
+      autoApprove: true,
+      operationVersion: 1,
+      publishedOperationVersion: 2,
+      autoApproveConsent: 'definition_changed',
+    }),
+    rule(5, {
+      actionKindTag: 'ledger.export',
+      blastRadius: 'low',
+      autoApprove: true,
+      operationVersion: 2,
+      publishedOperationVersion: null,
+      autoApproveConsent: 'definition_changed',
+    }),
+    rule(6, {
+      gatekeeperId: ORDERS_EU,
+      actionKindTag: 'shipment.retry',
+      requesterCanApprove: true,
+    }),
+  ];
+}
+
+/** The published actions beside those rules. `OPERATIONS` has no `order.sync` on `ORDERS_EU`, and
+ *  the page judges the suspended rule by the impact of the version published there now; that
+ *  system describes nothing, so the row shows the action's name alone. */
+export const APPROVAL_OPERATIONS = [
+  ...OPERATIONS,
+  {
+    gatekeeperId: ORDERS_EU,
+    name: 'order.sync',
+    description: '',
+    mode: 'execute',
+    blastRadius: 'medium',
+    autoApprovable: false,
+    version: 2,
+    status: 'published',
+  },
+];
+
 // --- 系统与授权 · 已接入 --------------------------------------------------------------------------
 
 /** Four more, so the list is long enough to have its search box. */
@@ -465,4 +540,132 @@ export function taskRows(owner: string) {
       input: { need: '看看上联链路今天有没有再抖动' },
     }),
   ];
+}
+
+// --- 审计 (console batch 9d) ---------------------------------------------------------------------
+
+const auditId = (n: number): string => `7c0a0000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const AUDIT_OWNER = auditId(1);
+const AUDIT_MEMBER = auditId(2);
+const AUDIT_OPERATOR = auditId(3);
+const AUDIT_SERVICE = auditId(4);
+const AUDIT_REQUEST = auditId(20);
+const AUDIT_TASK = auditId(21);
+
+const AUDIT_NAMES: Readonly<Record<string, { readonly kind: string; readonly name: string }>> = {
+  [AUDIT_OWNER]: { kind: 'principal', name: '林舟' },
+  [AUDIT_MEMBER]: { kind: 'principal', name: '周岚' },
+  [AUDIT_OPERATOR]: { kind: 'principal', name: '赵启明' },
+  [AUDIT_SERVICE]: { kind: 'principal', name: '夜间巡检' },
+  [AUDIT_REQUEST]: { kind: 'actionRequest', name: '重启 web-staging' },
+  [AUDIT_TASK]: { kind: 'task', name: '查 web-staging 为什么变慢' },
+};
+
+const auditRow = (
+  n: number,
+  minutes: number,
+  actorPrincipalId: string,
+  action: string,
+  resource: readonly [type: string, id: string],
+  actingThrough: string,
+  payload: Record<string, unknown> = {},
+  actingName: string | null = null,
+) => ({
+  id: auditId(100 + n),
+  actorPrincipalId,
+  action,
+  resourceType: resource[0],
+  resourceId: resource[1],
+  payload,
+  createdAt: before(minutes),
+  actingThrough,
+  actingSessionId: null,
+  actingName,
+});
+
+/** One record for each thing the table tells apart: a transition's status, a Worker, the entry and
+ *  admin agents, a service account, a refusal, a call that changed nothing, a hidden value. */
+const AUDIT_ROWS = [
+  auditRow(
+    1,
+    4,
+    AUDIT_OPERATOR,
+    'action_request.approve',
+    ['action_request', AUDIT_REQUEST],
+    'person',
+    {
+      event: 'approve',
+      resultingStatus: 'approved',
+      reason: '变更窗口内',
+    },
+  ),
+  auditRow(
+    2,
+    5,
+    AUDIT_MEMBER,
+    'request_action',
+    ['action_request', AUDIT_REQUEST],
+    'worker_handle',
+    {
+      params: { container: 'web-staging' },
+      redactedValues: 1,
+    },
+    '巡检',
+  ),
+  auditRow(3, 21, AUDIT_MEMBER, 'assert_fact', ['fact', auditId(30)], 'entry_agent'),
+  auditRow(4, 48, AUDIT_OWNER, 'set_principal_role', ['principal', AUDIT_OPERATOR], 'person', {
+    role: 'operator',
+  }),
+  auditRow(
+    5,
+    60,
+    AUDIT_MEMBER,
+    'grant_capability',
+    ['principal', AUDIT_MEMBER],
+    'admin_agent_session',
+    {
+      outcome: 'refused',
+      refusal: { code: 'forbidden', status: 403, reason: 'not_in_scope' },
+    },
+  ),
+  auditRow(6, 150, AUDIT_SERVICE, 'cancel_task', ['task', AUDIT_TASK], 'service_handle'),
+  auditRow(7, 1500, AUDIT_OWNER, 'set_policy', ['policy', auditId(31)], 'person', {
+    unchanged: true,
+  }),
+];
+
+/** The stack's own first screen of audit records is not the same on two runs: rows written in one
+ *  transaction tie on time, and the names in them are minted per run. */
+export async function standInAudit(page: Page): Promise<void> {
+  await standIn(page, 'audit_query', { items: AUDIT_ROWS });
+  await standInFor(page, 'resolve_refs', ({ ids }) => ({
+    items: (ids as readonly string[]).flatMap((id) => {
+      const named = AUDIT_NAMES[id];
+      return named ? [{ id, ...named }] : [];
+    }),
+  }));
+  await standIn(page, 'get_action', {
+    id: AUDIT_REQUEST,
+    status: 'executed',
+    gatekeeperId: BILLING,
+    actionKindTag: 'docker.container_restart',
+    resourceScope: 'web-staging',
+    blastRadius: 'medium',
+    awaitDecision: true,
+    params: { container: 'web-staging' },
+    onBehalfOf: AUDIT_MEMBER,
+    actorRuntime: 'worker',
+    policyDecision: 'require_approval',
+    requestedAt: before(5),
+    executingAt: before(4),
+    executedAt: before(3),
+    failedAt: null,
+    failureKind: null,
+    requesterCanApprove: false,
+    parentWorkerRunId: null,
+    approvalDecisionId: auditId(40),
+    decidedBy: AUDIT_OPERATOR,
+    decidedAt: before(4),
+    decisionReason: '变更窗口内',
+  });
 }

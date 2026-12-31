@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { AgentPolicy, SetAgentPolicyParams } from '../lib/agent-profile.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { describeError } from '../lib/errors.js';
@@ -12,11 +12,11 @@ import {
   ModelOption,
   withModelHealthNote,
 } from './kit/model-health.js';
+import { FormCard, FormCardSection } from './kit/section.js';
 import { announceReadinessChange } from './readiness/useExecutionReadiness.js';
 import { Button } from './ui/Button.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
 import { Field, Input, Select, describedBy } from './ui/Field.js';
-import { Notice } from './ui/Notice.js';
 
 export interface AgentPolicyFormProps {
   readonly http: CapabilityCaller;
@@ -141,6 +141,16 @@ function AllowListField({
               {option.note ?? null}
             </div>
           ))}
+          {/* A read that failed or has not landed leaves no option to tick: what is chosen stays, and
+           *  is said, rather than looking like nothing. */}
+          {options.length === 0 && selected.length > 0 ? (
+            <p className="field-hint">
+              {t(
+                `没读到可选项；已选的 ${selected.length} 项保持不变。`,
+                `The options could not be read; the ${selected.length} already chosen stay as they are.`,
+              )}
+            </p>
+          ) : null}
           {selected.length === 0 ? (
             <p className="field-hint">
               {t(
@@ -194,6 +204,17 @@ export function AgentPolicyForm({
   const [fieldErrors, setFieldErrors] = useState<Readonly<Record<string, string>>>({});
   const [submitError, setSubmitError] = useState<unknown | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Every control is disabled while it saves, and a browser drops the focus of a disabled one to
+  // <body>: once the answer is in, 「保存」 takes it back, unless the person has moved on.
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const wasSubmitting = useRef(false);
+  useEffect(() => {
+    if (wasSubmitting.current && !submitting) {
+      const focused = document.activeElement;
+      if (focused === null || focused === document.body) saveRef.current?.focus();
+    }
+    wasSubmitting.current = submitting;
+  }, [submitting]);
 
   const publishedSkills = skills.filter((s) => s.status === 'published');
   const gateSame = sameNameIds(
@@ -306,173 +327,210 @@ export function AgentPolicyForm({
   }
 
   return (
-    <form
-      className="stack"
-      onSubmit={(event) => void handleSubmit(event)}
-      noValidate
-      data-testid="agent-policy-form"
-    >
-      <AllowListField
-        legend={t('可选模型', 'Allowed models')}
-        options={models.map((m) => ({
-          id: m.id,
-          label: m.id,
-          note: <ModelHealthTag model={m} />,
-        }))}
-        selected={state.allowedModels}
-        onChange={(next) => update('allowedModels', next)}
-        disabled={submitting}
-        error={fieldErrors.allowedModels}
-        testId="agent-policy-allowed-models"
-      />
-
-      <Field
-        id="ap-default-model"
-        label={t('默认模型', 'Default model')}
-        error={fieldErrors.defaultModel}
-      >
-        <Select
-          id="ap-default-model"
-          value={defaultModelValue}
-          onChange={(event) => update('defaultModel', event.target.value)}
-          disabled={submitting}
-          invalid={!!fieldErrors.defaultModel}
-          aria-describedby={withModelHealthNote(
-            describedBy('ap-default-model', false, !!fieldErrors.defaultModel),
-            'ap-default-model-health',
-            models.filter((m) => defaultModelOptions.includes(m.id)),
-            defaultModelValue,
+    <form onSubmit={(event) => void handleSubmit(event)} noValidate data-testid="agent-policy-form">
+      <FormCard>
+        <FormCardSection
+          title={t('模型', 'Models')}
+          description={t(
+            '成员的智能体只能用这里允许的模型；没选过的人用默认模型。',
+            'A member’s agent may use only the models allowed here; whoever has not chosen one uses the default.',
           )}
-          data-testid="agent-policy-default-model"
         >
-          {restrictedModels ? (
-            <option value="" disabled>
-              {t('请选择默认模型', 'Choose a default model')}
-            </option>
-          ) : (
-            <option value="">
-              {t(
-                '不设置（使用入口 Worker 的模型或运行时默认）',
-                "Not set (the entry Worker's model or the runtime default)",
+          <Field
+            id="ap-default-model"
+            label={t('默认模型', 'Default model')}
+            error={fieldErrors.defaultModel}
+          >
+            <Select
+              id="ap-default-model"
+              value={defaultModelValue}
+              onChange={(event) => update('defaultModel', event.target.value)}
+              disabled={submitting}
+              invalid={!!fieldErrors.defaultModel}
+              aria-describedby={withModelHealthNote(
+                describedBy('ap-default-model', false, !!fieldErrors.defaultModel),
+                'ap-default-model-health',
+                models.filter((m) => defaultModelOptions.includes(m.id)),
+                defaultModelValue,
               )}
-            </option>
-          )}
-          {defaultModelValue !== '' && !defaultModelOptions.includes(defaultModelValue) ? (
-            <option value={defaultModelValue}>
-              {t(`${defaultModelValue}（目录中已没有）`, `${defaultModelValue} (no longer listed)`)}
-            </option>
-          ) : null}
-          {defaultModelOptions.map((id) => (
-            <ModelOption
-              key={id}
-              model={models.find((m) => m.id === id) ?? { id, provider: '' }}
-              selected={id === defaultModelValue}
+              data-testid="agent-policy-default-model"
+            >
+              {restrictedModels ? (
+                <option value="" disabled>
+                  {t('请选择默认模型', 'Choose a default model')}
+                </option>
+              ) : (
+                <option value="">
+                  {t(
+                    '不设置（使用入口 Worker 的模型或运行时默认）',
+                    "Not set (the entry Worker's model or the runtime default)",
+                  )}
+                </option>
+              )}
+              {defaultModelValue !== '' && !defaultModelOptions.includes(defaultModelValue) ? (
+                <option value={defaultModelValue}>
+                  {t(
+                    `${defaultModelValue}（目录中已没有）`,
+                    `${defaultModelValue} (no longer listed)`,
+                  )}
+                </option>
+              ) : null}
+              {defaultModelOptions.map((id) => (
+                <ModelOption
+                  key={id}
+                  model={models.find((m) => m.id === id) ?? { id, provider: '' }}
+                  selected={id === defaultModelValue}
+                />
+              ))}
+            </Select>
+            <ModelHealthNote
+              models={models.filter((m) => defaultModelOptions.includes(m.id))}
+              selectedId={defaultModelValue}
+              canFix={false}
+              testId="agent-policy-default-model-health"
+              id="ap-default-model-health"
             />
-          ))}
-        </Select>
-        <ModelHealthNote
-          models={models.filter((m) => defaultModelOptions.includes(m.id))}
-          selectedId={defaultModelValue}
-          canFix={false}
-          testId="agent-policy-default-model-health"
-          id="ap-default-model-health"
-        />
-      </Field>
+          </Field>
+          <AllowListField
+            legend={t('可选模型', 'Allowed models')}
+            options={models.map((m) => ({
+              id: m.id,
+              label: m.id,
+              note: <ModelHealthTag model={m} />,
+            }))}
+            selected={state.allowedModels}
+            onChange={(next) => update('allowedModels', next)}
+            disabled={submitting}
+            error={fieldErrors.allowedModels}
+            testId="agent-policy-allowed-models"
+          />
+        </FormCardSection>
 
-      <label className="checkbox">
-        <input
-          type="checkbox"
-          checked={state.memberCanEditProfile}
-          onChange={(event) => update('memberCanEditProfile', event.target.checked)}
-          disabled={submitting}
-        />
-        <span>{t('成员可编辑自己的智能体配置', 'Members may edit their own Agent profile')}</span>
-      </label>
+        <FormCardSection title={t('成员能改什么', 'What members may change')}>
+          <div className="checkbox-block">
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={state.memberCanEditProfile}
+                onChange={(event) => update('memberCanEditProfile', event.target.checked)}
+                disabled={submitting}
+                aria-describedby="ap-member-edit-hint"
+              />
+              <span>
+                {t('成员可以改自己的智能体配置', 'Members may edit their own agent profile')}
+              </span>
+            </label>
+            <p className="checkbox-hint" id="ap-member-edit-hint">
+              {t(
+                '关掉后，成员在「我的智能体」里只能看，不能改。',
+                'While off, members can look at My Agent but not change it.',
+              )}
+            </p>
+          </div>
+          <div className="checkbox-block">
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={state.allowMemberAutoApproveLow}
+                onChange={(event) => update('allowMemberAutoApproveLow', event.target.checked)}
+                disabled={submitting}
+                aria-describedby="ap-auto-low-hint"
+              />
+              <span>{t('低影响动作可以自动批准', 'Low-impact actions may be auto-approved')}</span>
+            </label>
+            {/* R-21 / D-16: an enforced narrowing — the runtime reads exactly this. */}
+            <p
+              className="checkbox-hint"
+              id="ap-auto-low-hint"
+              data-testid="agent-policy-auto-approve-low-hint"
+            >
+              {t(
+                '关闭后强制生效：工作区内所有人发起的低影响动作都要人工审批，个人的「我的智能体」设置不能改回。开启时，每个人仍可在「我的智能体」里为自己关闭。',
+                'Off is enforced: every low-impact action anyone in this workspace requests needs human approval, and no personal My Agent setting can turn it back on. While on, each person can still turn it off for themselves on My Agent.',
+              )}
+            </p>
+          </div>
+          <Field
+            id="ap-max-prompt-chars"
+            label={t(
+              '给智能体的附加说明，最长多少字',
+              'Extra instructions to an agent, most characters',
+            )}
+            error={fieldErrors.maxPromptAddendumChars}
+          >
+            <Input
+              id="ap-max-prompt-chars"
+              type="number"
+              min={1}
+              value={state.maxPromptAddendumChars}
+              onChange={(event) => update('maxPromptAddendumChars', event.target.value)}
+              disabled={submitting}
+              invalid={!!fieldErrors.maxPromptAddendumChars}
+              aria-describedby={describedBy(
+                'ap-max-prompt-chars',
+                false,
+                !!fieldErrors.maxPromptAddendumChars,
+              )}
+            />
+          </Field>
+        </FormCardSection>
 
-      <Field
-        id="ap-max-prompt-chars"
-        label={t('提示词附加字数上限', 'Max prompt addendum length')}
-        error={fieldErrors.maxPromptAddendumChars}
-      >
-        <Input
-          id="ap-max-prompt-chars"
-          type="number"
-          min={1}
-          value={state.maxPromptAddendumChars}
-          onChange={(event) => update('maxPromptAddendumChars', event.target.value)}
-          disabled={submitting}
-          invalid={!!fieldErrors.maxPromptAddendumChars}
-          aria-describedby={describedBy(
-            'ap-max-prompt-chars',
-            false,
-            !!fieldErrors.maxPromptAddendumChars,
+        <FormCardSection
+          title={t('能用的 Skill 和系统', 'Skills and systems on offer')}
+          description={t(
+            '只收窄，不授权：系统能不能用，还要看「系统与授权」里给没给。',
+            'This only narrows: whether someone may use a system is still decided under Systems & access.',
           )}
-        />
-      </Field>
+        >
+          <AllowListField
+            legend={t('可选 Skill', 'Allowed Skills')}
+            options={publishedSkills.map((s) => ({ id: s.id, label: s.name }))}
+            selected={state.allowedSkills}
+            onChange={(next) => update('allowedSkills', next)}
+            disabled={submitting}
+            error={fieldErrors.allowedSkills}
+            testId="agent-policy-allowed-skills"
+          />
+          <AllowListField
+            legend={t('可选系统', 'Allowed systems')}
+            options={gatekeepers.map((g) => ({
+              id: g.id,
+              label: g.name,
+              ...(gateSame.has(g.id) ? { detail: shortId(g.id) } : {}),
+            }))}
+            selected={state.allowedGatekeepers}
+            onChange={(next) => update('allowedGatekeepers', next)}
+            disabled={submitting}
+            error={fieldErrors.allowedGatekeepers}
+            testId="agent-policy-allowed-gatekeepers"
+          />
+        </FormCardSection>
 
-      <AllowListField
-        legend={t('可选 Skill', 'Allowed Skills')}
-        options={publishedSkills.map((s) => ({ id: s.id, label: s.name }))}
-        selected={state.allowedSkills}
-        onChange={(next) => update('allowedSkills', next)}
-        disabled={submitting}
-        error={fieldErrors.allowedSkills}
-        testId="agent-policy-allowed-skills"
-      />
-
-      <AllowListField
-        legend={t('可选系统接入', 'Allowed connected systems')}
-        options={gatekeepers.map((g) => ({
-          id: g.id,
-          label: g.name,
-          ...(gateSame.has(g.id) ? { detail: shortId(g.id) } : {}),
-        }))}
-        selected={state.allowedGatekeepers}
-        onChange={(next) => update('allowedGatekeepers', next)}
-        disabled={submitting}
-        error={fieldErrors.allowedGatekeepers}
-        testId="agent-policy-allowed-gatekeepers"
-      />
-
-      <label className="checkbox">
-        <input
-          type="checkbox"
-          checked={state.allowMemberAutoApproveLow}
-          onChange={(event) => update('allowMemberAutoApproveLow', event.target.checked)}
-          disabled={submitting}
-        />
-        <span>{t('低影响动作可以自动批准', 'Low-impact actions may be auto-approved')}</span>
-      </label>
-      {/* R-21 / D-16: an enforced narrowing — the runtime reads exactly this. */}
-      <p className="field-hint" data-testid="agent-policy-auto-approve-low-hint">
-        {t(
-          '关闭后强制生效：工作区内所有人发起的低影响动作都要人工审批，个人的「我的智能体」设置不能改回。开启时，每个人仍可在「我的智能体」里为自己关闭。',
-          'Off is enforced: every low-impact action anyone in this workspace requests needs human approval, and no personal My Agent setting can turn it back on. While on, each person can still turn it off for themselves on My Agent.',
-        )}
-      </p>
-
-      {submitError !== null ? (
-        <ErrorBanner error={submitError} title={t('无法保存策略', 'Could not save the policy')} />
-      ) : null}
-
-      {noChanges ? (
-        <output className="field-hint" data-testid="agent-policy-no-changes">
-          {t('没有改动，无需保存。', 'Nothing changed, so nothing was saved.')}
-        </output>
-      ) : null}
-
-      <Notice>
-        {t(
-          '变更立即生效。这里的限制对所有成员的智能体强制生效，个人配置只能在此范围内再收窄。',
-          'Changes take effect immediately. These limits bind every member’s agent; a personal profile can only narrow further within them.',
-        )}
-      </Notice>
-
-      <div className="row" style={{ justifyContent: 'flex-end' }}>
-        <Button type="submit" variant="primary" loading={submitting}>
-          {t('保存策略', 'Save policy')}
-        </Button>
-      </div>
+        <div className="agent-policy-foot">
+          {submitError !== null ? (
+            <ErrorBanner
+              error={submitError}
+              title={t('无法保存智能体策略', 'Could not save the agent policy')}
+            />
+          ) : null}
+          {noChanges ? (
+            <output className="field-hint" data-testid="agent-policy-no-changes">
+              {t('没有改动，无需保存。', 'Nothing changed, so nothing was saved.')}
+            </output>
+          ) : null}
+          <div className="agent-policy-foot-row">
+            <p className="field-hint">
+              {t(
+                '保存后立即对所有成员的智能体生效，并记入审计；个人配置只能在此范围内再收窄。',
+                'Saving takes effect at once for every member’s agent and is audited; a personal profile can only narrow further within it.',
+              )}
+            </p>
+            <Button ref={saveRef} type="submit" variant="primary" loading={submitting}>
+              {t('保存', 'Save')}
+            </Button>
+          </div>
+        </div>
+      </FormCard>
     </form>
   );
 }

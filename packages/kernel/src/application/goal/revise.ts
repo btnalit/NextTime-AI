@@ -18,6 +18,7 @@ import { approvalStepChanges, changesApprovalSteps } from './approval-step-chang
 import { planBindingHints } from './bindings.js';
 import { planContractHints } from './contract-hints.js';
 import { moveStepRun } from './moves.js';
+import { actingStepKeys } from './plan-acts.js';
 import {
   type GoalPlan,
   type PlanHint,
@@ -227,6 +228,8 @@ export async function readBasePlan(
 export interface RevisionCandidate {
   /** The plan to store: what was sent, with each call left as read keeping what is stored. */
   readonly plan: GoalPlan;
+  /** Whether a step of it can act (`plan-acts.ts`), for its hints. */
+  readonly acts: boolean;
   /** The budget in force once it is adopted. */
   readonly budget: GoalRunBudget;
   /** The number a new revision gets. */
@@ -290,7 +293,9 @@ export async function checkRevisionCandidate(
   }
   const plan = await validatePlan(client, workspaceId, submitted, goal.onBehalfOf, {
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
+    readOnly: goal.readOnly,
   });
+  const acting = await actingStepKeys(client, workspaceId, plan, { readOnly: goal.readOnly });
 
   const steps = input.lock
     ? await lockStepRuns(client, workspaceId, goal.id)
@@ -311,6 +316,7 @@ export async function checkRevisionCandidate(
   }
   return {
     plan,
+    acts: acting.length > 0,
     budget,
     nextRevision: counts.next,
     superseded,
@@ -327,7 +333,7 @@ export function revisionValidation(candidate: RevisionCandidate): Record<string,
     valid: true,
     steps: candidate.plan.steps.length,
     superseded: candidate.superseded.map((step) => step.stepKey),
-    hints: planHints(candidate.plan),
+    hints: planHints(candidate.plan, { acts: candidate.acts }),
   };
 }
 

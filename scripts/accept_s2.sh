@@ -13,6 +13,7 @@
 #   sh scripts/accept_s2.sh --real <provider/model> [--runs N] [--extended] [--keep]   # W7 real-model mode
 #   sh scripts/accept_s2.sh --real <provider/model> --journeys [--runs N] [--keep]     # its goal journeys
 #        [--journey-templates <dir> [--skill-addendum <file>]]                         # the skill screen
+#   sh scripts/accept_s2.sh --real <provider/model> --documents [--runs N] [--keep]    # PDFs in a chat
 #   ssh <TARGET_HOST> 'cd <CODE_DIR> && sh scripts/accept_s2.sh' </dev/null
 #
 # --real <provider/model>: leave the deployed (real) provider in place, pin the entry agent and
@@ -31,6 +32,8 @@
 # journeys — the prompts of deploy/accept-s2/journeys/ sent to the entry agent, each goal confirmed,
 # run, checked against Docker itself and given the requester's word only when the check passes
 # (scripts/lib/accept-s2-real-journeys.sh; docs/runbooks/host-accept-real-model.md §10).
+# --documents (with --real, neither of the two above): only the questions about a PDF sent in a chat
+# (scripts/lib/accept-s2-documents.sh; docs/runbooks/host-accept-real-model.md §12).
 #
 # ACCEPT_JOURNEYS=1: the fake path also runs the journey scenarios (scripts/lib/
 # accept-s2-journeys.sh), which plant six throwaway containers in Docker, some of them unhealthy
@@ -74,7 +77,8 @@
 # (running, no network, its limits; never `docker exec`); then, while the platform has attachments
 # and documents on — or with ACCEPT_ATTACHMENTS=1, turning them on the same way and back once its
 # Turn is answered — a two-page PDF read by the parser, its pages read back, sent in a message, and
-# with documents off again refused while the ready one still reads; otherwise one NOTE line.
+# with documents off again refused while the ready one still reads; otherwise one NOTE line. With
+# --real its three questions are asked of the real model, under the same switches.
 #
 # The docker gate changes only the compose projects a platform administrator listed on its instance
 # (legacy 1153). The container restarted here runs in a project of its own; the run lists that one
@@ -133,6 +137,7 @@ REAL_MODEL=""
 RUNS=3
 EXTENDED=0
 JOURNEYS=0
+DOCUMENTS=0
 REAL_SCREEN=0
 JOURNEY_TEMPLATES=""
 SKILL_ADDENDUM=""
@@ -141,6 +146,7 @@ while [ "$#" -gt 0 ]; do
     --keep) KEEP=1 ;;
     --extended) EXTENDED=1 ;;
     --journeys) JOURNEYS=1 ;;
+    --documents) DOCUMENTS=1 ;;
     --journey-templates)
       [ "$#" -ge 2 ] || { echo "accept_s2: --journey-templates needs <dir>" >&2; exit 1; }
       REAL_SCREEN=1
@@ -178,6 +184,8 @@ RUNS=$((RUNS + 0))
 [ "$JOURNEYS" -eq 0 ] || [ "$REAL" -eq 1 ] || { echo "accept_s2: --journeys needs --real" >&2; exit 1; }
 [ "$JOURNEYS" -eq 0 ] || [ "${ACCEPT_JOURNEYS:-0}" = 1 ] || { echo "accept_s2: --journeys plants containers in Docker, some of them broken on purpose: set ACCEPT_JOURNEYS=1 as well, on a disposable machine" >&2; exit 1; }
 [ "$JOURNEYS" -eq 0 ] || [ "$EXTENDED" -eq 0 ] || { echo "accept_s2: --journeys runs instead of the regression scenarios; --extended adds to those" >&2; exit 1; }
+[ "$DOCUMENTS" -eq 0 ] || [ "$REAL" -eq 1 ] || { echo "accept_s2: --documents needs --real" >&2; exit 1; }
+[ "$DOCUMENTS" -eq 0 ] || [ "$((JOURNEYS + EXTENDED))" -eq 0 ] || { echo "accept_s2: --documents runs alone, without --journeys or --extended" >&2; exit 1; }
 [ "$REAL_SCREEN" -eq 0 ] || [ "$JOURNEYS" -eq 1 ] || { echo "accept_s2: --journey-templates needs --journeys" >&2; exit 1; }
 [ -z "$SKILL_ADDENDUM" ] || [ "$REAL_SCREEN" -eq 1 ] || { echo "accept_s2: --skill-addendum needs --journey-templates" >&2; exit 1; }
 [ -z "$SKILL_ADDENDUM" ] || [ -s "$SKILL_ADDENDUM" ] || { echo "accept_s2: no addendum at $SKILL_ADDENDUM" >&2; exit 1; }
@@ -252,9 +260,10 @@ fi
 # ACCEPT_ATTACHMENTS=1) and its cleanup (image_cleanup) — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-images.sh"
 # S11 C-005 AT4e: the attachment parser as deployed reads a PDF sent in a chat message
-# (doc_scenario_step, right after the image scenario on the fake path; past its read-only container
-# check only while the platform has attachments and documents on, or with ACCEPT_ATTACHMENTS=1) and
-# its cleanup (doc_cleanup) — see that file's own header comment.
+# (doc_scenario_step, right after the image scenario on the fake path; real_doc_step with --real;
+# past the first one's read-only container check only while the platform has attachments and
+# documents on, or with ACCEPT_ATTACHMENTS=1) and its cleanup (doc_cleanup) — see that file's own
+# header comment.
 . "$(dirname "$0")/lib/accept-s2-documents.sh"
 # --real only: a goal proposed from chat (#829), evaluation trials (#822) and one draft evaluation
 # (#833) under the real model — see that file's own header comment.
@@ -2336,6 +2345,8 @@ real_summary_step() {
   else
     echo "REAL scenario=image ok=0/0 turn_tool_calls=0 turn_tool_errors=0 worker_tool_calls=0 worker_tool_errors=0 (not run: not counted for the zero rule)"
   fi
+  # The questions about a PDF (accept-s2-documents.sh): judged like the image scenario.
+  real_doc_summary || zero=1
   # A chat after its history broke (accept-s2-real-reask.sh): judged when the model refused anything.
   real_reask_summary || zero=1
   compaction_summary || zero=1
@@ -2367,11 +2378,18 @@ if [ "$JOURNEYS" -eq 1 ]; then
   real_journeys_step
   cleanup_step
   if [ "$REAL_SCREEN" -eq 1 ]; then real_screen_summary_step; else real_journeys_summary_step; fi
+elif [ "$DOCUMENTS" -eq 1 ]; then
+  real_smoke_step
+  real_doc_step
+  real_no_pi_egress_step
+  cleanup_step
+  real_doc_summary_step
 elif [ "$REAL" -eq 1 ]; then
   real_smoke_step
   real_scenarios_step
   real_admin_tickets_step
   real_image_step
+  real_doc_step
   real_reask_step
   compaction_step
   step6_env_and_egress

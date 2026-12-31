@@ -16,7 +16,7 @@
 #        [--worker-runtime runc|runsc] [--no-seed] [--no-rollback-drill] [--no-verify]
 #        [--allow-baseline-failures]
 #        [--real <provider/model> --real-providers <llm-providers.yaml> --real-env <file> [--runs N]
-#         [--real-token-budget TOKENS] [--real-extended] [--real-scope regression|journeys|both|thin-prompts|thin-prompts-skill]]
+#         [--real-token-budget TOKENS] [--real-extended] [--real-scope regression|journeys|both|documents|thin-prompts|thin-prompts-skill]]
 #
 #   --disposable-host   required acknowledgement: this script bootstraps a fresh NEXTTIME_DATA,
 #                       starts the whole `nexttime-ai` compose project and leaves it running. It
@@ -61,6 +61,8 @@
 #                       --real-scope journeys runs accept_s2.sh --journeys instead of those two
 #                       suites — the read-only journeys followed to the requester's word
 #                       (scripts/lib/accept-s2-real-journeys.sh); both runs all three.
+#                       documents runs only the questions about a PDF sent in a chat
+#                       (accept_s2.sh --documents, scripts/lib/accept-s2-documents.sh).
 #                       thin-prompts runs only the skill screen (scripts/lib/accept-s2-skill-screen.sh):
 #                       patrol, images and logs from deploy/accept-s2/skill-screen/, --runs times, each
 #                       round a new workspace; thin-prompts-skill is the same with the extended Skill.
@@ -154,7 +156,7 @@ export JOURNEY_SHOW_TEXT=1
 [ -f docker-compose.yml ] && [ -f scripts/apply-release.sh ] || die "run from the repository root"
 case "$FROM" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--from must be a release tag vX.Y.Z, got '$FROM'" ;; esac
 case "$RUNTIME" in ''|runc|runsc) ;; *) die "--worker-runtime must be runc or runsc" ;; esac
-case "$REAL_SCOPE" in regression|journeys|both|thin-prompts|thin-prompts-skill) ;; *) die "--real-scope must be regression, journeys, both, thin-prompts or thin-prompts-skill" ;; esac
+case "$REAL_SCOPE" in regression|journeys|both|documents|thin-prompts|thin-prompts-skill) ;; *) die "--real-scope must be regression, journeys, both, documents, thin-prompts or thin-prompts-skill" ;; esac
 case "$REAL_EXTENDED:$REAL_SCOPE" in :* | *:regression | *:both) ;; *) die "--real-extended adds to the regression scenarios; with --real-scope $REAL_SCOPE they do not run" ;; esac
 case "$RUNS" in ''|*[!0-9]*) die "--runs must be a positive integer" ;; esac
 # 0 would switch the kernel's budget off entirely (LLM_DAILY_TOKEN_BUDGET <= 0 means none).
@@ -416,7 +418,7 @@ accept() {
   # job log; the full per-run log is in the uploaded artifact.
   # A journey's RUN and CHECK lines are printed whatever the outcome: the check's answer beside the
   # review's score is the result. So are `reask`'s (not_exercised is neither a pass nor a failure), `next_turn`'s and `compaction`'s.
-  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn|compaction|admin_goal) ' "$log" | head -n 60 | sed 's/^/STEP   /'
+  grep -E '^RUN .* outcome=fail|^(RUN|CHECK) scenario=journey_|^RUN scenario=(reask|next_turn|compaction|admin_goal|doc_[a-z]+) ' "$log" | head -n 60 | sed 's/^/STEP   /'
   # accept_s2's real-smoke diagnostics (the dead entry container's state and output, redacted).
   grep '^DIAG ' "$log" | head -n 90 | sed 's/^/STEP   /'
   [ "$rc" -eq 0 ] && [ "$nfail" -eq 0 ]
@@ -739,6 +741,9 @@ EOF
   if [ "$REAL_SCOPE" = journeys ] || [ "$REAL_SCOPE" = both ]; then
     accept "real-journeys" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" --journeys || real_fail=$((real_fail + 1))
   fi
+  if [ "$REAL_SCOPE" = documents ]; then
+    accept "real-documents" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" --documents || real_fail=$((real_fail + 1))
+  fi
   if [ "$REAL_SCOPE" = regression ] || [ "$REAL_SCOPE" = both ]; then
     accept "real-s2" scripts/accept_s2.sh --real "$REAL_MODEL" --runs "$RUNS" $REAL_EXTENDED || real_fail=$((real_fail + 1))
     if grep -q '^FAIL real-smoke' "$LOGS/real-s2.log"; then
@@ -914,14 +919,21 @@ if [ "$rollback_drill" -eq 1 ]; then
   rb_result=$(sed -n 's/^RESULT //p' "$rb_log" | tail -n 1)
   rb_on_from=0
   [ "$(git describe --tags --exact-match HEAD 2>/dev/null)" = "$FROM" ] && rb_on_from=1
+  # Not left undone but refused, for keys the target's schema added: --from is back and passed, so
+  # its kernel reads the goals as after an ok, and the line says what else was found.
+  rb_refused=
+  if rb_keys=$(compaction_refused "$rb_result" "$rb_log"); then
+    rb_result=ok
+    rb_refused="; $FROM's observation compaction refuses to run on this schema and deleted nothing — foreign keys it does not check: $rb_keys"
+  fi
   case "$rb_result" in
     ok)
       if rb_goals=$(rollback_goals_read "$REPO/scripts/lib/rollback-goals-read.mjs" "$LOGS/stack.log"); then
-        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals"
+        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals$rb_refused"
       else
         # Now, not with the logs collected at the end: the restore below starts another container.
         docker compose logs --no-color --no-log-prefix kernel >"$LOGS/rollback-unread-kernel.log" 2>&1 || true
-        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log"
+        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log$rb_refused"
       fi ;;
     acceptance-failures=*)
       # Now, for the same reason: --from's own acceptance ran, and says less than the services do.

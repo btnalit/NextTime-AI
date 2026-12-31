@@ -2674,6 +2674,14 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       'Before the goal’s work, the platform looked with an absence check’s call, recording that the thing was there, was already not there, or could not be looked at.',
   },
+  'goal_run.check_baseline': {
+    zh: '先看验收检查成不成立',
+    en: 'Check baseline looked at',
+    zhHint:
+      '目标开始做之前，平台用验收检查同一条规则先看一次，记下它当时成立、不成立，或者没看成。',
+    enHint:
+      'Before the goal’s work, the platform looked at an acceptance check by its own rule, recording that it held, did not hold, or could not be looked at.',
+  },
   'step_run.create': {
     zh: '目标步骤已建立',
     en: 'Goal step created',

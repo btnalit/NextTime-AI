@@ -70,6 +70,19 @@ checkpoints_kept() {
   case "$_rg_stand" in *goal* | *gone* | '') return 1 ;; esac
 }
 
+# compaction_refused <result> <apply log>: 0 when all that --from's apply left undone is its
+# observation compaction, and that refused because the target's schema has foreign keys into
+# `observations` it does not check (goal 0029): it deleted nothing, and would refuse again on this
+# schema. Prints those keys. Any other result is a 1, printing nothing. Read from the compaction's
+# own log beside the apply's: compose ends it with an empty line when the command fails, and the
+# last line is all the apply's log quotes.
+compaction_refused() {
+  [ "$1" = degraded=observations-compaction ] || return 1
+  _rg_keys=$(sed -n 's/^compact-observations: .*refusing to run — foreign keys into observations this compaction does not check: \(.*\)\. Extend condition .*/\1/p' "${2%.log}-compaction.log" 2>/dev/null | tail -n 1)
+  [ -n "$_rg_keys" ] || return 1
+  printf '%s\n' "$_rg_keys"
+}
+
 # One statement over the stack's own psql, its rows bare.
 _rollback_goals_psql() {
   printf '%s\n' "$1" | docker compose exec -T postgres sh -c \

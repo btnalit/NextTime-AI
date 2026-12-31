@@ -156,6 +156,60 @@ export async function readFactEvidence(
   return row ? { factId: row.id, properties: row.properties ?? {} } : null;
 }
 
+/** A current Fact of the Link a check names, whoever recorded it. */
+export interface LinkFact extends FactEvidence {
+  /** It could be a check's evidence, whenever it was last confirmed (`goal_fact_admissible`). */
+  readonly admissible: boolean;
+  /** When it was last confirmed. */
+  readonly confirmedAt: Date;
+}
+
+/** RS2: every current Fact of the Link `fact` names that its requester sees, the most recently
+ *  confirmed first — what a baseline is judged on (`check-baseline.ts`). Read as
+ *  {@link readFactEvidence} reads, but for which of them may be evidence. */
+export async function readLinkFacts(
+  client: PoolClient,
+  workspaceId: string,
+  input: {
+    readonly goalRunId: string;
+    readonly requesterId: string;
+    readonly fact: FactCheck;
+  },
+): Promise<readonly LinkFact[]> {
+  const viewer = await factCheckViewer(client, workspaceId, input.requesterId);
+  const source = await resolveObject(client, workspaceId, viewer, input.fact.source);
+  const target = source
+    ? await resolveObject(client, workspaceId, viewer, input.fact.target)
+    : null;
+  if (!source || !target) return [];
+  const result = await client.query<{
+    id: string;
+    properties: Record<string, unknown> | null;
+    admissible: boolean;
+    confirmed_at: Date;
+  }>(
+    `select l.id, l.properties, coalesce(o.created_at, l.recorded_at) as confirmed_at,
+            coalesce(goal_fact_admissible($1, $5, l.id, $6::jsonb, '-infinity'), false)
+              as admissible
+       from links l
+       left join observations o
+         on o.workspace_id = l.workspace_id
+        and o.id = coalesce(l.last_observation_id, l.observation_id)
+      where l.workspace_id = $1 and l.link_type = $2
+        and l.source_object_id = $3 and l.target_object_id = $4
+        and l.superseded_at is null and l.invalidated_at is null
+        and l.valid_from <= now() and (l.valid_until is null or l.valid_until > now())
+      order by confirmed_at desc, l.id desc`,
+    [workspaceId, input.fact.linkType, source, target, input.goalRunId, JSON.stringify(input.fact)],
+  );
+  return result.rows.map((row) => ({
+    factId: row.id,
+    properties: row.properties ?? {},
+    admissible: row.admissible,
+    confirmedAt: row.confirmed_at,
+  }));
+}
+
 /** Step 3 — see the module comment. */
 export function judgeFact(fact: FactCheck, evidence: FactEvidence): PredicateEvaluation {
   if (!fact.expect) return { outcome: 'satisfied', undetermined: [] };

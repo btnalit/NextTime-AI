@@ -100,13 +100,13 @@ sh scripts/staging-rehearsal.sh --disposable-host --from v0.42.0 --to HEAD --wor
 3. 从 **main** Run workflow，勾 `real_model`，`runs` 填 3（冒烟）或 10（每次发版的例行回归，上限 10）。
    再勾 `extended` 会加跑 `accept_s2.sh --extended` 的六个场景（`host-accept-real-model.md` §4），
    花费约三倍，job 超时相应从 180 放宽到 330 分钟。
-   `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程、一条定时监控的整条链和一次评审校准，
+   `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程、一条定时监控的整条链、一次评审校准和一个先看过再继续的目标，
    `host-accept-real-model.md` §10）、`both`（两组都跑）、`thin-prompts` / `thin-prompts-skill`（技能筛查的两组，只在比较技能时手动跑，
-   `host-accept-real-model.md` §11）。除 `regression` 外，job 超时都放宽到 330 分钟；`extended` 只加在回归上，
+   `host-accept-real-model.md` §11）、`documents`（只问对话里的三份 PDF，`host-accept-real-model.md` §12）。除 `regression` 外，job 超时都放宽到 330 分钟；`extended` 只加在回归上，
    和不含回归的几个一起选会被 `plan` 拒绝；`to` 早于对应场景的版本，也由 `plan` 拒绝。
    job 超时按最坏情况估，不按通常情况（遗留 587）：`runs=10` 时，#899 加的三个场景每次都等到各自的时限，
    最坏约 180 分钟（goal 10 × 300 s、eval_trial 10 × 600 s、eval_draft 1800 s），`choose_goal` / `choose_goal_again`
-   最坏再加约 100 分钟（20 × 300 s，另有收尾），再加上原有场景和升级，
+   最坏再加约 100 分钟（20 × 300 s，另有收尾），三个文档问题最坏再加约 120 分钟（30 × 240 s），再加上原有场景和升级，
    会超过不带 `extended` 时的 180 分钟。通常远用不了这么久：2026-11-01 `runs=10` 那次，整个 rehearsal job
    约 57 分钟，其中真实模型阶段约 18 分钟。job 因超时被取消时，先看是哪个场景一直在等，再决定是减 `runs`
    还是勾 `extended` 换 330 分钟的上限。
@@ -123,7 +123,7 @@ accept-s2 的工作区一次约用 5.7M token，S3 的约 0.6M（量级与构成
 `runs=10` 会超过 10M 的上限，只能少跑几次。配额中途耗尽时，之后的调用都被拒绝，REAL 行量的是配额
 而不是模型；验收脚本读 llm-proxy 自己的拒绝日志，有一条就让 `real-budget` 失败并提示调大配额（遗留 586）。`token_budget` 必须是 1 到 10000000 的整数——内核把 0 当成不限额，`plan` 直接拒绝；同一时间只允许一个真实模型
 run（`plan` 查本 workflow 未结束的 `+ real model` dispatch，有就失败），避免并发叠加花费。每个验收脚本用自己的一次性工作区，所以单次
-回归的上界约为"验收脚本数 × 配额"：`regression` 两个（S2、S3），`journeys` 一个，`both` 三个，技能筛查每轮一个。
+回归的上界约为"验收脚本数 × 配额"：`regression` 两个（S2、S3），`journeys` 和 `documents` 各一个，`both` 三个，技能筛查每轮一个。
 
 真实模型的供应商走的是控制台那条路，与管理员在"添加 LLM 供应商"页面上做的完全一样，不写 `config/llm-providers.yaml`，
 不放 key 文件，也不跑 `gen-models`：脚本用 bootstrap CLI 建一个一次性平台管理员 `staging-llm-admin`（随机密码，经 stdin），
@@ -181,6 +181,8 @@ secret 缺任何一个时，真实模型部分在 job 摘要里标 **SKIPPED** �
 当时 kernel 和 worker-supervisor 的日志在 `rollback-failed-services.log`，恢复数据库之前存下。
 `STEP rollback-code NOTE unread goals …` 是另一种：`--from` 的验收过了，但它的内核读不全留下的目标。`HTTP 500` 是计划它整个读不了，`answered without <字段>` 是读得了但丢了那个字段；
 两种多半说明 `--from` 早于这一版的回滚底线，500 的原因在 `rollback-unread-kernel.log`（恢复数据库会换掉容器，所以当场存下内核日志）。`ok` 那一行列出的字段里没有这一版新写的那个，说明目标版本的验收没有留下它，`ok` 就没有证明到它。
+`ok` 行尾有时多一句「observation compaction refuses to run on this schema」：目标版本给 `observations` 加了外键，`--from` 的观察压缩不认得就拒绝运行，什么都没删，
+那一句后面列的就是那些外键。`--from` 的 `RESULT` 因此是 `degraded=observations-compaction`，演练认得这一种，照样让它的内核读目标；别的 `degraded` 仍记 `NOTE`，不读。
 `degraded` 是 `apply-release.sh` 的结果原样转出：版本已应用并在运行，但某个不致命的步骤没做完（如
 BACKUP_NOW 失败导致 raw-secret-scrub 跳过、scrub 中途失败），该步骤的 `STEP` 行写了要重跑的命令；预演里出现
 它同样算失败。`STEP apply | …` 是 `apply-release.sh` 自己日志里的行。完整日志在 artifact `staging-logs`（保留 7 天）：

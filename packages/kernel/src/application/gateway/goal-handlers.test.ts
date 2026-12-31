@@ -11,6 +11,8 @@ describe('toWirePlanHint', () => {
       code: 'step_input_mismatch',
       message: 'what is wrong',
       stepKey: 'go',
+      planActs: true,
+      checkKeys: ['up'],
       gatekeeperIds: [randomUUID()],
       capabilityNames: ['request_action'],
       skillRefs: ['restart'],

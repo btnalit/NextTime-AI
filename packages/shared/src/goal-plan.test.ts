@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { GOAL_CHECK_BASELINE_STATUS_VALUES } from './enums.js';
 import {
   GoalPlanSchema,
   PLAN_HINT_ADMISSION,
@@ -7,6 +8,7 @@ import {
   ProposedGoalPlanSchema,
   WORKER_SPEC_FIELD_VALUES,
   WorkerSpecSchema,
+  checkBaselineVerdict,
   isWorkerPlanStep,
   longestApprovalWait,
   planStepKind,
@@ -220,14 +222,40 @@ describe("an acceptance check's intent (RS2)", () => {
     expect(reads(confirm, { ...work, acceptance: [{ ...observed, intent: 'hold' }] })).toBe(false);
   });
 
-  it('a plan being written says none: an earlier version reads it', () => {
-    const writes = (...acceptance: object[]) =>
-      ProposedGoalPlanSchema.safeParse({ steps: [work], acceptance }).success;
-    expect(writes(observed, fact, absent, confirm)).toBe(true);
+  it('a plan being written may say one on the same checks, and only there', () => {
+    const writes = (acceptance: object[], step: object = work) =>
+      ProposedGoalPlanSchema.safeParse({ steps: [step], acceptance }).success;
+    expect(writes([observed, fact, absent, confirm])).toBe(true);
     for (const intent of ['change', 'hold']) {
-      expect(writes({ ...observed, intent })).toBe(false);
-      expect(writes({ ...fact, intent })).toBe(false);
+      expect(writes([{ ...observed, intent }])).toBe(true);
+      expect(writes([{ ...fact, intent }])).toBe(true);
+      expect(writes([{ ...absent, intent }])).toBe(false);
+      expect(writes([{ ...confirm, intent }])).toBe(false);
+      expect(writes([confirm], { ...work, acceptance: [{ ...observed, intent }] })).toBe(false);
     }
+    expect(writes([{ ...observed, intent: 'keep' }])).toBe(false);
+  });
+
+  it('what was seen before the work is as expected by what the check says of it', () => {
+    const verdicts = (intent: 'change' | 'hold') =>
+      GOAL_CHECK_BASELINE_STATUS_VALUES.map((status) => [
+        status,
+        checkBaselineVerdict(intent, status),
+      ]);
+    expect(verdicts('change')).toEqual([
+      ['pending', 'pending'],
+      ['satisfied', 'not_as_expected'],
+      ['unsatisfied', 'as_expected'],
+      ['unavailable', 'not_seen'],
+      ['superseded', 'pending'],
+    ]);
+    expect(verdicts('hold')).toEqual([
+      ['pending', 'pending'],
+      ['satisfied', 'as_expected'],
+      ['unsatisfied', 'not_as_expected'],
+      ['unavailable', 'not_seen'],
+      ['superseded', 'pending'],
+    ]);
   });
 });
 

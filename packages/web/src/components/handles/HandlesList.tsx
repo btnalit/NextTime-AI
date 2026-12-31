@@ -12,8 +12,8 @@ import { Confirm } from '../kit/confirm.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 
-/** Whose Handles a list shows: the caller's own (every kind but a service account's), or — for a
- *  workspace owner — the workspace's service accounts'. `list_handles` returns both to an owner. */
+/** Whose Handles a list shows: the caller's own (every kind but a service account's), or, for a
+ *  workspace owner, one service account's. `list_handles` returns both to an owner. */
 export type HandlesScope = 'self' | 'service';
 
 /** One session as listed: its Handles share how they are held, whom they act for and end
@@ -133,8 +133,8 @@ function sessionSpan(handles: readonly HandleWire[]): { issuedAt: string; expire
 
 /**
  * components/handles/HandlesList (legacy 168, console half): the live Capability Handles acting for
- * the reader (「我的账户」) or, for a workspace owner, for the workspace's service accounts
- * (「成员」) — `list_handles`, never a token. Grouped by session, as they end: each says what
+ * the reader (「我的账户」) or, for a workspace owner, for one service account
+ * (its drawer in 「成员」) — `list_handles`, never a token. Grouped by session, as they end: each says what
  * it is (its session kind), how it is held — the platform holds an agent's or a Worker's, which
  * ends with its conversation or Task; a client holds an MCP or service session's — when it was
  * issued and expires, and what it may call. Each names its session by a short id (more digits
@@ -146,13 +146,16 @@ function sessionSpan(handles: readonly HandleWire[]): { issuedAt: string; expire
 export function HandlesList({
   http,
   scope,
+  serviceAccountId,
   revision = 0,
 }: {
   readonly http: CapabilityCaller;
-  readonly scope: HandlesScope;
   /** Bumped when this page issued a Handle: the list reads again. */
   readonly revision?: number;
-}) {
+} & (
+  | { readonly scope: 'self'; readonly serviceAccountId?: undefined }
+  | { readonly scope: 'service'; readonly serviceAccountId: string }
+)) {
   const t = useT();
   const handles = useCapabilityList<HandleWire>(http, 'list_handles', LIST_PARAMS);
   const reload = handles.reload;
@@ -172,10 +175,12 @@ export function HandlesList({
   const groups = useMemo(() => {
     if (state.status !== 'ready') return [];
     const mine = state.data.items.filter((item) =>
-      scope === 'service' ? item.onBehalfOfKind === 'service' : item.onBehalfOfKind !== 'service',
+      scope === 'service'
+        ? item.onBehalfOfKind === 'service' && item.onBehalfOf === serviceAccountId
+        : item.onBehalfOfKind !== 'service',
     );
     return groupBySession(mine);
-  }, [state, scope]);
+  }, [state, scope, serviceAccountId]);
   const shortIds = useMemo(() => distinctShortIds(groups), [groups]);
 
   if (state.status === 'loading') {
@@ -204,8 +209,8 @@ export function HandlesList({
       <p className="text-3 text-small" style={{ margin: 0 }}>
         {scope === 'service'
           ? t(
-              '服务账号现在有效的会话凭证，按会话列出，最新的在前；不显示凭证本身。客户端持有的会话可以在这里撤销。',
-              'The live Handles of the workspace’s service accounts, by session, newest first — never the token itself. A session a client holds can be revoked here.',
+              '这个服务账号现在有效的会话凭证，按会话列出，最新的在前；不显示凭证本身。客户端持有的会话可以在这里撤销。',
+              'This service account’s live Handles, by session, newest first — never the token itself. A session a client holds can be revoked here.',
             )
           : t(
               '现在代表你的会话凭证，按会话列出，最新的在前；不显示凭证本身。平台为智能体和 Worker 持有的随对话或任务结束；平台外客户端（如 Claude Code）持有的可以在这里撤销。',
@@ -234,7 +239,10 @@ export function HandlesList({
                 'None of the Handles read so far is of this kind; load more to read on.',
               )
             : scope === 'service'
-              ? t('服务账号现在没有有效的会话凭证。', 'No service account has a live Handle now.')
+              ? t(
+                  '这个服务账号现在没有有效的会话凭证。',
+                  'This service account has no live Handle now.',
+                )
               : t('现在没有代表你的会话凭证。', 'No Handle is acting for you now.')}
         </p>
       ) : (

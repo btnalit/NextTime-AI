@@ -15,7 +15,9 @@ import { Combobox } from '../kit/combobox.js';
 import { Confirm } from '../kit/confirm.js';
 import { GuardedCancelButton } from '../kit/discard-guard.js';
 import { Field, describedBy } from '../kit/field.js';
+import { Icon } from '../kit/icon.js';
 import { Notice } from '../kit/notice.js';
+import { SegmentedChoice } from '../kit/segmented-choice.js';
 import { Select } from '../kit/select.js';
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '../kit/sheet.js';
 import { StillNeeded } from '../kit/still-needed.js';
@@ -36,7 +38,7 @@ function operationSecondary(choice: OperationChoice, allGates: boolean, t: Trans
   const parts: string[] = [];
   if (choice.blastRadius !== null) parts.push(blastRadiusLabel(choice.blastRadius, t));
   if (allGates && choice.gateCount > 1) {
-    parts.push(t(`${choice.gateCount} 个门`, `${choice.gateCount} gates`));
+    parts.push(t(`${choice.gateCount} 个系统`, `${choice.gateCount} systems`));
   }
   return parts.join(' · ');
 }
@@ -185,9 +187,15 @@ export function PolicyEditSheet({
   // on a request the kernel will 400 anyway.
   const autoApproveBlockedByBlastRadius = blastRadius === 'high';
   const workspaceWide = gateScope === ALL_GATES;
+  // With its short id when another system has the same name: the hints and the confirm name the one
+  // system whose rule is being loosened.
   const gateName = workspaceWide
     ? null
-    : (gatekeepers.find((gate) => gate.id === gateScope)?.name ?? gateScope);
+    : withSameNameId(
+        gatekeepers.find((gate) => gate.id === gateScope)?.name ?? gateScope,
+        gateScope,
+        gateSame,
+      );
   // Legacy 218: the published version an auto-approval would allow — `null` when there is none
   // to name (no longer published, or the list could not be read), which blocks turning it on. An
   // edited row uses its gate's read once it is in, and the policy list's until then.
@@ -199,6 +207,7 @@ export function PolicyEditSheet({
     isEdit && operations.state.status !== 'ready'
       ? (editing.publishedOperationVersion ?? null)
       : (liveChoice?.version ?? null);
+  const version = `v${allowedVersion ?? '?'}`;
   const autoApproveBlockedByVersion =
     !workspaceWide && allowedVersion === null && trimmedKind !== '';
   // I8 on the Operation itself (review #501 P3-2): a version published at high impact can never be
@@ -277,7 +286,12 @@ export function PolicyEditSheet({
       <SheetContent data-testid="policy-edit-sheet" data-discard-guard>
         <SheetHeader>
           <SheetTitle>
-            {isEdit ? t('编辑策略', 'Edit policy') : t('新增策略', 'New policy')}
+            {isEdit
+              ? t(
+                  `编辑规则 · ${actionKindTagText(editing.actionKindTag)}`,
+                  `Edit rule · ${actionKindTagText(editing.actionKindTag)}`,
+                )
+              : t('新增规则', 'New rule')}
           </SheetTitle>
         </SheetHeader>
 
@@ -318,11 +332,11 @@ export function PolicyEditSheet({
             <Notice tone="warn" testId="policy-edit-version-moved">
               {allowedVersion !== null && allowedVersion !== versionMovedFrom
                 ? t(
-                    `没有保存：你打开之后，门上发布了新版本。现在确认的是 v${allowedVersion}（刚读到的），不再是 v${versionMovedFrom ?? '?'}。先看过 v${allowedVersion}，再保存。`,
+                    `没有保存：你打开之后，系统上发布了新版本。现在确认的是 v${allowedVersion}（刚读到的），不再是 v${versionMovedFrom ?? '?'}。先看过 v${allowedVersion}，再保存。`,
                     `Not saved: a new version was published after you opened this. You are now confirming v${allowedVersion} (just read), no longer v${versionMovedFrom ?? '?'}. Look at v${allowedVersion} before saving.`,
                   )
                 : t(
-                    '没有保存：你打开之后，门上发布的版本变了，正在重新读取。',
+                    '没有保存：你打开之后，系统上发布的版本变了，正在重新读取。',
                     'Not saved: the published version changed after you opened this — reading it again.',
                   )}
             </Notice>
@@ -332,15 +346,15 @@ export function PolicyEditSheet({
             label={t('适用范围', 'Applies to')}
             hint={
               isEdit
-                ? t('已有策略的键，不可修改。', 'The existing policy’s key — cannot be changed.')
+                ? t('规则建好后不能换。', 'Cannot be changed once the rule exists.')
                 : gatekeepers.length === 0
                   ? t(
-                      '工作区还没有接入任何门，目前只能建「所有门」的规则（只能收紧）。',
-                      'No gate is connected to this workspace yet, so only an “Every gate” rule (tighten only) is possible.',
+                      '工作区还没有接入任何系统，目前只能建针对所有系统的规则（只能要求审批）。',
+                      'No system is connected to this workspace yet, so only a rule for every system (it can only require approval) is possible.',
                     )
                   : t(
-                      '先选门。选一个门：规则只作用于该门上的这个动作，对所有发起人生效。选「所有门」：作用于每个门上的同名动作，只能收紧（要求审批），不能开启自动批准。',
-                      'Choose the gate first. One gate: the rule covers this action on that gate only, for every requester. “Every gate” covers the same name on every gate and can only tighten (require approval) — it cannot turn auto-approval on.',
+                      '选一个系统：规则只管这个系统上的这个动作，对所有请求人生效，并优先于针对所有系统的规则。选所有系统：管每个系统上的同名动作，只能要求审批，不能设「总是允许」。',
+                      'One system: the rule covers this action on that system only, for every requester, and comes before a rule for every system. Every system: it covers the same name on each of them and can only require approval, never “Always allow”.',
                     )
             }
           >
@@ -353,7 +367,10 @@ export function PolicyEditSheet({
               data-testid="policy-edit-gate-scope"
             >
               <option value={ALL_GATES}>
-                {t('所有门（只能收紧）', 'Every gate (tighten only)')}
+                {t(
+                  '所有系统上叫这个名字的动作（只能要求审批）',
+                  'Every system’s action of this name (can only require approval)',
+                )}
               </option>
               {isEdit && !workspaceWide && !gatekeepers.some((gate) => gate.id === gateScope) ? (
                 <option value={gateScope}>{gateScope}</option>
@@ -368,24 +385,24 @@ export function PolicyEditSheet({
 
           <Field
             id="pe-action-kind"
-            label={t('动作（Operation）', 'Action (Operation)')}
+            label={t('动作', 'Action')}
             required
             hint={
               isEdit
-                ? t('已有策略的键，不可修改。', 'The existing policy’s key — cannot be changed.')
+                ? t('规则建好后不能换。', 'Cannot be changed once the rule exists.')
                 : showManualInput
                   ? t(
-                      '手动输入 Operation 名：必须与门发布的名称完全一致（区分大小写），否则规则不会命中任何请求。',
-                      'Manual entry: type the Operation name exactly as the gate publishes it (case-sensitive) — otherwise the rule never matches a request.',
+                      '手动输入动作名：必须与系统发布的名称完全一致（区分大小写），否则规则不会命中任何请求。',
+                      'Manual entry: type the action’s name exactly as the system publishes it (case-sensitive) — otherwise the rule never matches a request.',
                     )
                   : workspaceWide
                     ? t(
-                        '从所有门已发布的 Operation 中选择；规则作用于每个门上的同名 Operation。',
-                        'Choose from the Operations published on every gate; the rule covers that name on every gate.',
+                        '从所有系统已发布的动作中选择；规则管每个系统上的同名动作。',
+                        'Choose from the actions published on every system; the rule covers that name on each of them.',
                       )
                     : t(
-                        `从门「${gateName}」已发布的 Operation 中选择。`,
-                        `Choose one of the Operations gate “${gateName}” publishes.`,
+                        `从系统「${gateName}」已发布的动作中选择。`,
+                        `Choose one of the actions “${gateName}” publishes.`,
                       )
             }
           >
@@ -397,7 +414,7 @@ export function PolicyEditSheet({
                 onChange={(event) => setActionKindTag(event.target.value)}
                 onBlur={() => setActionKindTag((value) => value.trim())}
                 disabled={isEdit || submitting}
-                placeholder={isEdit ? undefined : t('Operation 名', 'Operation name')}
+                placeholder={isEdit ? undefined : t('动作名', 'Action name')}
                 aria-invalid={unknownManualKind || undefined}
                 aria-describedby={describedBy('pe-action-kind', true, false)}
                 data-testid="policy-edit-action-kind-input"
@@ -419,8 +436,8 @@ export function PolicyEditSheet({
                 mono
                 placeholder={
                   operations.state.status === 'loading'
-                    ? t('正在加载 Operation…', 'Loading Operations…')
-                    : t('输入以搜索 Operation…', 'Type to search Operations…')
+                    ? t('正在加载动作…', 'Loading actions…')
+                    : t('输入以搜索动作…', 'Type to search actions…')
                 }
                 testId="policy-edit-operation"
               />
@@ -430,8 +447,8 @@ export function PolicyEditSheet({
             <Notice tone="warn" testId="policy-edit-operations-error">
               <span>
                 {t(
-                  '无法加载 Operation 列表，已切换为手动输入。',
-                  'Could not load the Operation list — switched to manual entry.',
+                  '无法加载动作清单，已切换为手动输入。',
+                  'Could not load the list of actions — switched to manual entry.',
                 )}
               </span>{' '}
               <Button variant="ghost" size="s" onClick={operations.reload}>
@@ -443,12 +460,12 @@ export function PolicyEditSheet({
             <p className="field-hint" data-testid="policy-edit-operations-empty">
               {workspaceWide
                 ? t(
-                    '工作区还没有已发布的 Operation，策略要对应一个已发布的动作，所以现在还不能新增。先在「系统」里接入门并发布 Operation。',
-                    'No Operation is published in this workspace yet, and a policy must name a published action, so none can be added yet. Connect a gate and publish its Operations under Systems first.',
+                    '工作区还没有已发布的动作，规则要对应一个已发布的动作，所以现在还不能新增。先在「系统与授权」里接入系统并发布动作。',
+                    'No action is published in this workspace yet, and a rule must name a published one, so none can be added yet. Connect a system and publish its actions under Systems & access first.',
                   )
                 : t(
-                    `门「${gateName}」还没有已发布的 Operation，不能为它新增策略。请换一个门，或先发布它的 Operation。`,
-                    `Gate “${gateName}” has no published Operation yet, so no policy can be added for it. Pick another gate, or publish its Operations first.`,
+                    `系统「${gateName}」还没有已发布的动作，不能为它新增规则。请换一个系统，或先发布它的动作。`,
+                    `“${gateName}” has no published action yet, so no rule can be added for it. Pick another system, or publish its actions first.`,
                   )}
             </p>
           ) : null}
@@ -457,12 +474,12 @@ export function PolicyEditSheet({
               <span>
                 {workspaceWide
                   ? t(
-                      `「${actionKindTagText(trimmedKind)}」不是任何门上已发布的 Operation 名，不能保存。请从列表里选，或先发布同名 Operation。`,
-                      `“${actionKindTagText(trimmedKind)}” is not a published Operation name on any gate, so it cannot be saved. Pick one from the list, or publish an Operation with that name first.`,
+                      `「${actionKindTagText(trimmedKind)}」不是任何系统上已发布的动作名，不能保存。请从列表里选，或先发布同名动作。`,
+                      `“${actionKindTagText(trimmedKind)}” is not a published action on any system, so it cannot be saved. Pick one from the list, or publish an action with that name first.`,
                     )
                   : t(
-                      `「${actionKindTagText(trimmedKind)}」不是门「${gateName}」上已发布的 Operation 名，不能保存。请从列表里选，或先在这个门上发布它。`,
-                      `“${actionKindTagText(trimmedKind)}” is not a published Operation name on gate “${gateName}”, so it cannot be saved. Pick one from the list, or publish it on this gate first.`,
+                      `「${actionKindTagText(trimmedKind)}」不是系统「${gateName}」上已发布的动作名，不能保存。请从列表里选，或先在这个系统上发布它。`,
+                      `“${actionKindTagText(trimmedKind)}” is not a published action on “${gateName}”, so it cannot be saved. Pick one from the list, or publish it on this system first.`,
                     )}
               </span>
               {caseInsensitiveMatch ? (
@@ -505,22 +522,19 @@ export function PolicyEditSheet({
 
           <Field
             id="pe-blast-radius"
-            label={t('影响', 'Blast radius')}
+            label={t('影响级别', 'Impact')}
             hint={
               blastPrefilledFrom !== null && blastPrefilledFrom === trimmedKind
                 ? t(
-                    `已按 Operation「${blastPrefilledFrom}」声明的影响预填，可修改。影响越高，审批越严格；高影响不能与自动批准同时开启。`,
-                    `Prefilled from the blast radius Operation “${blastPrefilledFrom}” declares — you can change it. Higher impact means stricter approval; high impact cannot be combined with auto-approve.`,
+                    `已按动作「${blastPrefilledFrom}」声明的影响预填，可修改。影响越高，审批越严格。`,
+                    `Prefilled from the impact “${blastPrefilledFrom}” declares — you can change it. Higher impact means stricter approval.`,
                   )
-                : t(
-                    '影响越高，审批越严格；高影响不能与自动批准同时开启。',
-                    'Higher impact means stricter approval — high impact cannot be combined with auto-approve.',
-                  )
+                : t('影响越高，审批越严格。', 'Higher impact means stricter approval.')
             }
           >
             <Select
               id="pe-blast-radius"
-              aria-label={t('影响', 'Blast radius')}
+              aria-label={t('影响级别', 'Impact')}
               value={blastRadius}
               onChange={(event) => {
                 setBlastRadius(event.target.value as BlastRadius | typeof UNSET);
@@ -538,98 +552,116 @@ export function PolicyEditSheet({
             </Select>
           </Field>
 
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={effectiveAutoApprove}
-              onChange={(event) => setAutoApprove(event.target.checked)}
-              disabled={
-                submitting ||
-                autoApproveBlockedByBlastRadius ||
-                workspaceWide ||
-                autoApproveBlockedByVersion ||
-                operationIsHigh
-              }
-              data-testid="policy-edit-auto-approve"
-            />
-            <span>
-              {allowedVersion !== null && !workspaceWide
-                ? t(`自动批准（v${allowedVersion}）`, `Auto-approve (v${allowedVersion})`)
-                : t('自动批准', 'Auto-approve')}
-            </span>
-          </label>
-          <p className="field-hint" data-testid="policy-edit-auto-approve-hint">
-            {workspaceWide
-              ? t(
-                  '自动批准只能按门开启：先在「适用范围」里选一个门。',
-                  'Auto-approval is turned on per gate: pick a gate under “Applies to” first.',
-                )
-              : operationIsHigh
+          <SegmentedChoice<'each_time' | 'always_allow'>
+            label={t('处理方式', 'Handling')}
+            value={effectiveAutoApprove ? 'always_allow' : 'each_time'}
+            onChange={(next) => setAutoApprove(next === 'always_allow')}
+            disabled={submitting}
+            options={[
+              {
+                value: 'each_time',
+                label: t('逐次审批', 'Approve every time'),
+                testId: 'policy-edit-each-time',
+              },
+              {
+                value: 'always_allow',
+                label:
+                  allowedVersion !== null && !workspaceWide
+                    ? t(`总是允许 · 仅 ${version}`, `Always allow · ${version} only`)
+                    : t('总是允许', 'Always allow'),
+                disabled:
+                  autoApproveBlockedByBlastRadius ||
+                  workspaceWide ||
+                  autoApproveBlockedByVersion ||
+                  operationIsHigh,
+                testId: 'policy-edit-auto-approve',
+              },
+            ]}
+            hintTestId="policy-edit-auto-approve-hint"
+            hint={
+              workspaceWide
                 ? t(
-                    `门「${gateName}」上现在发布的 v${allowedVersion ?? '?'} 是高影响，不能自动批准。`,
-                    `The v${allowedVersion ?? '?'} gate “${gateName}” publishes now is high impact, so it cannot be auto-approved.`,
+                    '「总是允许」只能给某一个系统：先在「适用范围」里选一个系统。',
+                    '“Always allow” is given per system: pick one under “Applies to” first.',
                   )
-                : autoApproveBlockedByVersion
-                  ? isEdit
+                : operationIsHigh
+                  ? t(
+                      `系统「${gateName}」上现在发布的 v${allowedVersion ?? '?'} 是高影响，不能设为「总是允许」。`,
+                      `The v${allowedVersion ?? '?'} “${gateName}” publishes now is high impact, so it can never be always allowed.`,
+                    )
+                  : autoApproveBlockedByBlastRadius
                     ? t(
-                        `门「${gateName}」上已经没有发布的「${actionKindTagText(trimmedKind)}」，不能开启自动批准。`,
-                        `Gate “${gateName}” no longer publishes “${actionKindTagText(trimmedKind)}”, so auto-approval cannot be turned on.`,
+                        '高影响的动作不能设为「总是允许」。',
+                        'A high-impact action can never be always allowed.',
                       )
-                    : t(
-                        '读不到这个 Operation 已发布的版本，暂时不能开启自动批准。请重试加载列表后从列表里选。',
-                        'The published version of this Operation could not be read, so auto-approval cannot be turned on yet. Retry loading the list and pick it from there.',
-                      )
-                  : t(
-                      `开启后，门「${gateName}」上这个动作的新请求，不论谁发起都会被自动批准，不再进入人工审批队列。只对现在发布的 v${allowedVersion ?? '?'} 生效：以后发布新版本，请求会重新走审批，直到有人再次确认。`,
-                      `When on, new requests for this action on gate “${gateName}” are approved automatically for every requester and never reach the human approval queue. It covers the v${allowedVersion ?? '?'} published now: once a new version is published, requests go back through approval until someone confirms again.`,
-                    )}
-          </p>
-          {autoApproveBlockedByBlastRadius ? (
-            <Notice tone="warn">
-              {t(
-                '高影响的动作不能自动批准（内核会拒绝）。',
-                'A high-impact action cannot be auto-approved — the kernel refuses this combination.',
-              )}
-            </Notice>
-          ) : null}
+                    : autoApproveBlockedByVersion
+                      ? isEdit
+                        ? t(
+                            `系统「${gateName}」上已经没有发布的「${actionKindTagText(trimmedKind)}」，不能设为「总是允许」。`,
+                            `“${gateName}” no longer publishes “${actionKindTagText(trimmedKind)}”, so it cannot be always allowed.`,
+                          )
+                        : t(
+                            '读不到这个动作已发布的版本，暂时不能设为「总是允许」。请重试加载列表后从列表里选。',
+                            'The published version of this action could not be read, so it cannot be always allowed yet. Retry loading the list and pick it from there.',
+                          )
+                      : t(
+                          `选「总是允许」后，系统「${gateName}」上这个动作的新请求，不论谁发起都会被自动批准，不再进入人工审批队列。`,
+                          `With “Always allow”, new requests for this action on “${gateName}” are approved automatically for every requester and never reach the human approval queue.`,
+                        ) +
+                        // Before an action is picked there is no version to name.
+                        (allowedVersion !== null
+                          ? t(
+                              `只对现在发布的 ${version} 生效：以后发布新版本，这条就暂停，直到有人再次确认。`,
+                              ` It covers the ${version} published now: once a new version is published it is suspended until someone confirms again.`,
+                            )
+                          : '')
+            }
+          />
 
-          <Field
-            id="pe-requester-can-approve"
-            label={t('申请人可自批', 'Requester may approve')}
+          <SegmentedChoice<'true' | 'false' | typeof REQUESTER_INHERIT>
+            label={t('请求人自批', 'Requester may approve')}
             info={infoTip('requesterSelfApprove', t).text}
+            value={requesterCanApprove}
+            onChange={setRequesterCanApprove}
+            disabled={submitting}
+            options={[
+              {
+                value: REQUESTER_INHERIT,
+                label: t('跟随默认', 'Default'),
+                disabled: requesterLocked,
+                testId: 'policy-edit-requester-default',
+              },
+              {
+                // A rule the system no longer backs can only be tightened (review #501 P2-2).
+                value: 'true',
+                label: t('允许', 'Allowed'),
+                disabled: orphaned && prevRequesterCanApprove !== true,
+                testId: 'policy-edit-requester-allowed',
+              },
+              {
+                value: 'false',
+                label: t('不允许', 'Not allowed'),
+                testId: 'policy-edit-requester-refused',
+              },
+            ]}
             hint={
               requesterLocked
                 ? t(
-                    '门上已不再发布这个 Operation，这条规则只能收紧：现在是「否」，改回「工作区默认」会让发起人可以批准自己的请求（非高影响的动作默认如此），所以不能选。',
-                    'The gate no longer publishes this Operation, so this rule can only be tightened: it is “No” now, and going back to the workspace default would let requesters approve their own requests (the default below high impact), so it is not offered.',
+                    '系统上已不再发布这个动作，这条规则只能收紧：现在是「不允许」，改回「跟随默认」会让请求人可以批准自己的请求（非高影响的动作默认如此），所以不能选。',
+                    'The system no longer publishes this action, so this rule can only be tightened: it is “Not allowed” now, and going back to the default would let requesters approve their own requests (the default below high impact), so it is not offered.',
                   )
                 : t(
-                    '是否允许发起这类请求的人批准自己的请求；不设置则按工作区默认规则。',
-                    'Whether the person who made the request may approve it themselves; unset falls back to the workspace default.',
+                    '发起这类请求的人能不能批准自己的请求。',
+                    'Whether the person who made the request may approve it themselves.',
                   )
             }
-          >
-            <Select
-              id="pe-requester-can-approve"
-              aria-label={t('申请人可自批', 'Requester may approve')}
-              value={requesterCanApprove}
-              onChange={(event) =>
-                setRequesterCanApprove(
-                  event.target.value as 'true' | 'false' | typeof REQUESTER_INHERIT,
-                )
-              }
-              disabled={submitting}
-            >
-              <option value={REQUESTER_INHERIT} disabled={requesterLocked}>
-                {t('（工作区默认）', '(workspace default)')}
-              </option>
-              {/* A rule the gate no longer backs can only be tightened (review #501 P2-2). */}
-              <option value="true" disabled={orphaned && prevRequesterCanApprove !== true}>
-                {t('是', 'Yes')}
-              </option>
-              <option value="false">{t('否', 'No')}</option>
-            </Select>
-          </Field>
+          />
+          <Notice icon={<Icon name="users" />}>
+            {t(
+              '保存后立即对本工作区所有人生效，并记入审计。',
+              'Saving takes effect at once for everyone in this workspace and is audited.',
+            )}
+          </Notice>
         </div>
 
         <SheetFooter>
@@ -647,7 +679,7 @@ export function PolicyEditSheet({
                 {orphaned && suspended ? t('停用', 'Turn off') : t('保存', 'Save')}
               </Button>
             }
-            title={isLoosening ? t('放松策略', 'Loosen policy') : t('保存策略', 'Save policy')}
+            title={isLoosening ? t('放宽规则', 'Loosen the rule') : t('保存规则', 'Save the rule')}
             description={
               isLoosening
                 ? t(
@@ -661,8 +693,8 @@ export function PolicyEditSheet({
             }
             target={actionKindTag.trim() || undefined}
             impact={[
-              `${t('适用范围', 'Applies to')}: ${gateName === null ? t('所有门上的同名动作', 'the same name on every gate') : t(`门「${gateName}」· 所有发起人`, `gate “${gateName}” · every requester`)}`,
-              `${t('自动批准', 'Auto-approve')}: ${prevAutoApprove ? (suspended ? t('已暂停', 'suspended') : t('开', 'on')) : t('关', 'off')} → ${effectiveAutoApprove ? t('开', 'on') : t('关', 'off')}`,
+              `${t('适用范围', 'Applies to')}: ${gateName === null ? t('所有系统上的同名动作', 'the same name on every system') : t(`系统「${gateName}」· 所有请求人`, `“${gateName}” · every requester`)}`,
+              `${t('处理方式', 'Handling')}: ${prevAutoApprove ? (suspended ? t('总是允许（已暂停）', 'always allow (suspended)') : t('总是允许', 'always allow')) : t('逐次审批', 'approve every time')} → ${effectiveAutoApprove ? t('总是允许', 'always allow') : t('逐次审批', 'approve every time')}`,
               ...(effectiveAutoApprove && allowedVersion !== null
                 ? [`${t('允许的版本', 'Allows version')}: v${allowedVersion}`]
                 : []),
@@ -679,7 +711,7 @@ export function PolicyEditSheet({
           <StillNeeded
             items={
               nothingPublished
-                ? [t('先发布一个 Operation', 'publish an Operation first')]
+                ? [t('先发布一个动作', 'publish an action first')]
                 : trimmedKind.length === 0
                   ? [t('选择动作', 'pick an action')]
                   : unknownManualKind
@@ -700,16 +732,16 @@ export function PolicyEditSheet({
 export function orphanedText(policy: Pick<PolicyWire, 'operationVersion'>, t: Translate): string {
   const given =
     policy.operationVersion === null
-      ? t('这条「始终允许」没有记录允许的版本，', 'This “Always allow” records no version, ')
+      ? t('这条「总是允许」没有记录允许的版本，', 'This “Always allow” records no version, ')
       : t(
-          `这条「始终允许」给的是 v${policy.operationVersion}，`,
+          `这条「总是允许」给的是 v${policy.operationVersion}，`,
           `This “Always allow” was given for v${policy.operationVersion}, `,
         );
   return (
     given +
     t(
-      '门上已不再发布这个 Operation（工作区弃用了它，或门删掉了它），所以已暂停，也无法重新确认。停用它：自动批准关闭，规则保留为要求审批。',
-      'and the gate no longer publishes this Operation (the workspace deprecated it, or the gate removed it), so it is suspended and cannot be reconfirmed. Turning it off sets auto-approval off and keeps the rule, requiring approval.',
+      '系统上已不再发布这个动作（工作区弃用了它，或系统删掉了它），所以已暂停，也无法重新确认。停用它：规则改为逐次审批。',
+      'and the system no longer publishes this action (the workspace deprecated it, or the system removed it), so it is suspended and cannot be reconfirmed. Turning it off keeps the rule, requiring approval every time.',
     )
   );
 }
@@ -722,18 +754,18 @@ export function suspendedText(
   if (policy.publishedOperationVersion === null) return orphanedText(policy, t);
   if (policy.autoApproveConsent === 'not_recorded') {
     return t(
-      '这条「始终允许」是升级前写下的，没有记录当时允许的是哪个版本，所以已暂停：这个动作的请求照常走审批。勾选自动批准并保存，即对现在发布的版本重新确认。',
-      'This “Always allow” was written before the platform recorded which version it allows, so it is suspended: requests for this action go through approval as usual. Save it with auto-approve on to reconfirm it for the version published now.',
+      '这条「总是允许」是升级前写下的，没有记录当时允许的是哪个版本，所以已暂停，不再起作用，这个动作按默认办法处理。选「总是允许」并保存，即对现在发布的版本重新确认。',
+      'This “Always allow” was written before the platform recorded which version it allows, so it is suspended and no longer applies; the default does. Save it with “Always allow” chosen to reconfirm it for the version published now.',
     );
   }
   if (policy.operationVersion === policy.publishedOperationVersion) {
     return t(
-      `这条「始终允许」给的是 v${policy.operationVersion}，之后这个版本的影响被调高了，所以已暂停：请求重新走审批。新的影响不是高影响时，勾选自动批准并保存，即按新的影响重新确认；高影响不能自动批准。`,
-      `This “Always allow” was given for v${policy.operationVersion}, whose blast radius has since been raised, so it is suspended: requests go back through approval. Unless the new blast radius is high, save it with auto-approve on to reconfirm it at that blast radius; a high-impact action cannot be auto-approved.`,
+      `这条「总是允许」给的是 v${policy.operationVersion}，之后这个版本的影响被调高了，所以已暂停，不再起作用，这个动作按默认办法处理。新的影响不是高影响时，选「总是允许」并保存，即按新的影响重新确认；高影响不能设为「总是允许」。`,
+      `This “Always allow” was given for v${policy.operationVersion}, whose blast radius has since been raised, so it is suspended and no longer applies; the default does. Unless the new blast radius is high, save it with “Always allow” chosen to reconfirm it at that blast radius; a high-impact action can never be always allowed.`,
     );
   }
   return t(
-    `这条「始终允许」给的是 v${policy.operationVersion ?? '?'}，门上现在发布的是 v${policy.publishedOperationVersion}，所以已暂停：请求重新走审批。勾选自动批准并保存，即对 v${policy.publishedOperationVersion} 重新确认。`,
-    `This “Always allow” was given for v${policy.operationVersion ?? '?'}, and the gate now publishes v${policy.publishedOperationVersion}, so it is suspended: requests go back through approval. Save it with auto-approve on to reconfirm it for v${policy.publishedOperationVersion}.`,
+    `这条「总是允许」给的是 v${policy.operationVersion ?? '?'}，系统上现在发布的是 v${policy.publishedOperationVersion}，所以已暂停，不再起作用，这个动作按默认办法处理。选「总是允许」并保存，即对 v${policy.publishedOperationVersion} 重新确认。`,
+    `This “Always allow” was given for v${policy.operationVersion ?? '?'}, and the system now publishes v${policy.publishedOperationVersion}, so it is suspended and no longer applies; the default does. Save it with “Always allow” chosen to reconfirm it for v${policy.publishedOperationVersion}.`,
   );
 }

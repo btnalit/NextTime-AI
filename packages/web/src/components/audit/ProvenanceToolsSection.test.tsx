@@ -126,7 +126,7 @@ describe('ProvenanceToolsSection pickers', () => {
       limit: 200,
     });
 
-    fireEvent.change(screen.getByLabelText('节点类型'), { target: { value: 'decision' } });
+    fireEvent.change(screen.getByLabelText('起点是哪种记录'), { target: { value: 'decision' } });
     await pickComboboxOption(box, 'approve restart');
     fireEvent.submit(screen.getByTestId('causal-chain-form'));
     await screen.findByTestId('causal-chain-result');
@@ -142,7 +142,7 @@ describe('ProvenanceToolsSection pickers', () => {
     const http = scriptedHttp({ ...baseHandlers, audit_query: forbidden });
     render(<ProvenanceToolsSection http={http} />);
     await screen.findByTestId('causal-chain-node-id-refused');
-    expect(screen.getByLabelText('起点 ID')).toBeTruthy();
+    expect(screen.getByLabelText('从哪一条开始')).toBeTruthy();
   });
 
   it('precedents: Object and action kind come from search / list_operations (named by gate); Find precedents waits for one of them', async () => {
@@ -190,14 +190,15 @@ describe('ProvenanceToolsSection pickers', () => {
     );
   });
 
-  it('since: a preset fills the datetime-local box and Query decisions sends it as an ISO instant', async () => {
+  it('since: a preset fills the box in the reader’s own time, and the query sends it as an instant', async () => {
     const http = scriptedHttp(baseHandlers);
     render(<ProvenanceToolsSection http={http} />);
     const before = Date.now();
     fireEvent.click(screen.getByTestId('precedents-since-24h'));
     const input = screen.getByTestId('precedents-since') as HTMLInputElement;
-    expect(input.type).toBe('datetime-local');
-    expect(input.value).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    // A text box, not the browser's own date picker, which speaks the browser's language (9d).
+    expect(input.type).toBe('text');
+    expect(input.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
 
     fireEvent.click(screen.getByRole('button', { name: '查询决定' }));
     await screen.findByTestId('precedents-result');
@@ -205,12 +206,24 @@ describe('ProvenanceToolsSection pickers', () => {
     const since = (call?.params as { since?: string }).since ?? '';
     expect(since).toMatch(/Z$/);
     const ms = Date.parse(since);
-    // datetime-local keeps minutes, so the instant is at most a minute before "now - 24h".
+    // The box keeps minutes, so the instant is at most a minute before "now - 24h".
     expect(ms).toBeLessThanOrEqual(before - 24 * 60 * 60 * 1000);
     expect(ms).toBeGreaterThan(before - 24 * 60 * 60 * 1000 - 2 * 60 * 1000);
 
     fireEvent.click(screen.getByTestId('precedents-since-clear'));
     expect(input.value).toBe('');
+  });
+
+  it('since: a time that is not one is said on the box, and nothing is asked with it', async () => {
+    const http = scriptedHttp(baseHandlers);
+    render(<ProvenanceToolsSection http={http} />);
+    const asked = () => http.calls.filter((c) => c.name === 'query_decisions').length;
+    const before = asked();
+    const input = screen.getByTestId('precedents-since');
+    fireEvent.change(input, { target: { value: '昨天' } });
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '查询决定' }));
+    expect(asked()).toBe(before);
   });
 });
 
@@ -222,8 +235,8 @@ describe('ProvenanceToolsSection — Decisions the reader may not see', () => {
   it('causal chain: a 404 says the node may be one the reader may not see', async () => {
     const http = scriptedHttp({ ...baseHandlers, causal_chain: notFound });
     render(<ProvenanceToolsSection http={http} />);
-    fireEvent.change(screen.getByLabelText('节点类型'), { target: { value: 'decision' } });
-    fireEvent.change(screen.getByLabelText('起点 ID'), { target: { value: 'dec-hidden' } });
+    fireEvent.change(screen.getByLabelText('起点是哪种记录'), { target: { value: 'decision' } });
+    fireEvent.change(screen.getByLabelText('从哪一条开始'), { target: { value: 'dec-hidden' } });
     fireEvent.submit(screen.getByTestId('causal-chain-form'));
     const banner = await screen.findByTestId('causal-chain-error');
     expect(banner.getAttribute('data-error-code')).toBe('not_found');
@@ -234,7 +247,7 @@ describe('ProvenanceToolsSection — Decisions the reader may not see', () => {
   it('causal chain: a Fact that is not found says nothing about who may see Decisions (legacy 430)', async () => {
     const http = scriptedHttp({ ...baseHandlers, causal_chain: notFound });
     render(<ProvenanceToolsSection http={http} />);
-    fireEvent.change(screen.getByLabelText('起点 ID'), { target: { value: 'fact-gone' } });
+    fireEvent.change(screen.getByLabelText('从哪一条开始'), { target: { value: 'fact-gone' } });
     fireEvent.submit(screen.getByTestId('causal-chain-form'));
     const banner = await screen.findByTestId('causal-chain-error');
     expect(banner.textContent).toMatch(/找不到这个节点，或者你无权查看它/);
@@ -242,7 +255,7 @@ describe('ProvenanceToolsSection — Decisions the reader may not see', () => {
     // UX P3 on #724: the form's controls were disabled while it ran; focus lands on the error.
     await waitFor(() => expect(document.activeElement).toBe(banner.parentElement));
     // Switching the select afterwards does not rewrite what the error was about.
-    fireEvent.change(screen.getByLabelText('节点类型'), { target: { value: 'decision' } });
+    fireEvent.change(screen.getByLabelText('起点是哪种记录'), { target: { value: 'decision' } });
     expect(screen.getByTestId('causal-chain-error').textContent).not.toMatch(/决定/);
   });
 
@@ -271,7 +284,7 @@ describe('ProvenanceToolsSection — Decisions the reader may not see', () => {
   it('the recent-Decisions picker with nothing to offer says why', async () => {
     const http = scriptedHttp({ ...baseHandlers, query_decisions: () => ({ items: [] }) });
     render(<ProvenanceToolsSection http={http} />);
-    fireEvent.change(screen.getByLabelText('节点类型'), { target: { value: 'decision' } });
+    fireEvent.change(screen.getByLabelText('起点是哪种记录'), { target: { value: 'decision' } });
     const box = screen.getByTestId('causal-chain-node-id');
     await waitFor(() => expect(http.calls.some((c) => c.name === 'query_decisions')).toBe(true));
     fireEvent.focus(box);

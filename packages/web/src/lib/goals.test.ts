@@ -1742,6 +1742,8 @@ describe('lib/goals', () => {
           rounds: [{ round: 1, planRevision: 1, openedAt: '2026-10-20T00:04:00.000Z', checks: [] }],
           steps: [],
           absenceBaselines: [],
+          baselinesRequired: true,
+          checkBaselines: [],
           overriddenChecks: [],
         } as unknown as GoalDetailWire['acceptance'],
       });
@@ -1831,6 +1833,8 @@ describe('lib/goals', () => {
       rounds: [],
       steps: [],
       absenceBaselines: [look(status)],
+      baselinesRequired: true,
+      checkBaselines: [],
       overriddenChecks: [],
     });
     for (const status of ['never_seen_present', 'unavailable'] as const) {
@@ -1875,6 +1879,8 @@ describe('lib/goals', () => {
         rounds: [round(status)],
         steps: [],
         absenceBaselines: [],
+        baselinesRequired: true,
+        checkBaselines: [],
         overriddenChecks: [],
       }) as unknown as GoalDetailWire['acceptance'];
     for (const status of ['failed', 'unavailable'] as const) {
@@ -2190,6 +2196,30 @@ describe('lib/goals', () => {
     );
     expect(isStepAuthorityHint(hint('collect'))).toBe(false);
     expect(isStepContractHint(hint('collect'))).toBe(false);
+  });
+
+  it('RS2: a plan that cannot act, with checks that expect a change, says when the goal would stop — and, on a proposal, what to ask for', () => {
+    const hint = (...checkKeys: string[]) => ({
+      code: 'acceptance_change_without_execution' as const,
+      checkKeys,
+      message: 'm',
+    });
+    expect(planHintText(hint('up'), zh)).toBe(
+      '这个计划的步骤都不能动手，验收检查「up」却期望目标带来变化：平台会在开工前先看一次，已经成立的话，目标在第一步之前就停下。只是要确认现状的话，可以驳回，让助手把它写成「要求保持」。',
+    );
+    // One that holds already is enough to stop the goal.
+    expect(planHintText(hint('up', 'open'), zh)).toContain('先看一次，有一条已经成立的话，目标');
+    expect(planHintText(hint('up', 'open'), en)).toMatch(
+      /acceptance checks “up”, “open” expect the goal.* if any of them holds already\..*has them say “must stay so”\.$/,
+    );
+    // A plan in force may have steps behind it: nothing is said of the time before the work.
+    expect(planHintText(hint('up'), zh, new Map(), 'revision')).toBe(
+      '这个计划的步骤都不能动手，验收检查「up」却期望目标带来变化：平台会先看一次，已经成立的话，目标会停下来，等请求人决定。',
+    );
+    expect(planHintText(hint('up'), en, new Map(), 'revision')).toMatch(
+      /the platform looks first, and the goal stops for the requester to decide if it holds already\.$/,
+    );
+    expect(isStepAuthorityHint(hint('up'))).toBe(false);
   });
 
   it('S11 GO18 (UX acceptance of #1102): a plan reviewed and then confirmed says both decide; the review row does not repeat its label', () => {
