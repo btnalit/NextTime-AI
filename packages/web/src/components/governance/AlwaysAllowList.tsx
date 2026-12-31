@@ -251,8 +251,9 @@ function AllowedVersion({
                   `v${policy.publishedOperationVersion} is out: `,
                 )
               : '') +
-            // A suspended rule has no say, so the default applies: approval every time, except that a
-            // low-impact action may still go through on its own (`governance/policy/engine.ts`). The
+            // A suspended rule has no say, so the rule for every system applies, or the default where
+            // there is none: approval every time, except that by default a low-impact action may
+            // still go through on its own (`governance/policy/engine.ts`). The
             // impact that counts is the published version's, not the one this rule was given with;
             // where that is not read, the rule is only said to be suspended.
             (impactNow === 'medium' || impactNow === 'high'
