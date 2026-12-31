@@ -217,7 +217,7 @@ describe('StatusChip', () => {
       <StatusChip machine="userStatus" status="active" testId="platform-user-status" />,
     );
     expect(container.querySelector('[data-testid="platform-user-status"]')?.textContent).toBe(
-      '活跃',
+      '正常',
     );
   });
 
@@ -231,7 +231,7 @@ describe('StatusChip', () => {
 
   it('S8 W1-A9: a "中文', () => {
     const zhOnly = renderChip(<StatusChip machine="userStatus" status="active" />);
-    expect(zhOnly.container.querySelector('.chip')?.textContent).toBe('活跃');
+    expect(zhOnly.container.querySelector('.chip')?.textContent).toBe('正常');
     expect(zhOnly.container.textContent).not.toContain('Active');
     zhOnly.unmount();
 
@@ -239,7 +239,7 @@ describe('StatusChip', () => {
       localStorage.setItem('nexttime.lang', 'en');
       const enOnly = renderChip(<StatusChip machine="userStatus" status="active" />);
       expect(enOnly.container.querySelector('.chip')?.textContent).toBe('Active');
-      expect(enOnly.container.textContent).not.toContain('活跃');
+      expect(enOnly.container.textContent).not.toContain('正常');
       enOnly.unmount();
     } finally {
       localStorage.removeItem('nexttime.lang');

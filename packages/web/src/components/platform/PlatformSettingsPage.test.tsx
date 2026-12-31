@@ -785,6 +785,9 @@ describe('PlatformSettingsPage', () => {
     renderPage(http);
     const form = await screen.findByTestId('platform-settings-form');
     const role = within(form).getByLabelText(/新用户默认平台角色/) as HTMLSelectElement;
-    expect([...role.options].map((option) => option.textContent)).toEqual(['用户', '管理员']);
+    expect([...role.options].map((option) => option.textContent)).toEqual([
+      '普通用户',
+      '平台管理员',
+    ]);
   });
 });

@@ -16,6 +16,7 @@ import {
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
+import { platformRoleLabel } from '../../lib/labels.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { hrefs } from '../../lib/router.js';
 import { PageHeader } from '../kit/page-header.js';
@@ -595,8 +596,8 @@ function PlatformSettingsForm({
                 }
                 disabled={submitting}
               >
-                <option value="user">{t('用户', 'User')}</option>
-                <option value="admin">{t('管理员', 'Admin')}</option>
+                <option value="user">{platformRoleLabel('user', t)}</option>
+                <option value="admin">{platformRoleLabel('admin', t)}</option>
               </Select>
             </Field>
 

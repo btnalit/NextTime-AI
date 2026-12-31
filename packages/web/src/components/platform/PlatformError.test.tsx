@@ -34,7 +34,7 @@ describe('PlatformError (C10 client half)', () => {
         testId="err"
       />,
     );
-    expect(screen.getByTestId('err').textContent).toContain('最后一个活跃管理员');
+    expect(screen.getByTestId('err').textContent).toContain('至少要留一位');
     expect(screen.getByTestId('err-detail').textContent).toBe(
       'an administrator cannot disable themselves',
     );
