@@ -104,6 +104,7 @@
             "/connectors/",
             "/pi.version",
             "/config/llm-providers.fake.example.yaml",
+            "/deploy/accept/",
             "/deploy/accept-s2/mcp/",
             "/deploy/caddy/",
             "/deploy/ci/",
