@@ -142,9 +142,11 @@ export function useCapability<T = unknown>(
   }, []);
 
   const seq = useRef(0);
-  const run = useCallback(async () => {
+  const changes = useRef(0);
+  const run = useCallback(async (): Promise<void> => {
     if (!enabled) return;
     const mySeq = ++seq.current;
+    const changesBefore = changes.current;
     // Always keyed off the *current* `key`'s own cache entry, never off `prev` directly: `prev`
     // may belong to a different key (params just changed — a switched catalog tab, a different
     // `principalId` filter) whose data must not be shown, tagged "refreshing", under the new key.
@@ -163,6 +165,9 @@ export function useCapability<T = unknown>(
         : caller.call<T>(name, paramsRef.current));
       permissionsRef.current.markAllowed(name);
       if (!mounted.current || mySeq !== seq.current) return;
+      // Changed here (`mutate`) while this read was on its way: the answer may be from before the
+      // change and would put the old row back. What is on show stays, and the list is read again.
+      if (changes.current !== changesBefore) return run();
       writeCache(caller, key, data);
       setState({ status: 'ready', data, refreshing: false, refreshError: null });
     } catch (error) {
@@ -199,6 +204,7 @@ export function useCapability<T = unknown>(
 
   const mutate = useCallback(
     (update: (data: T) => T) => {
+      changes.current += 1;
       setState((prev) => {
         if (prev.status !== 'ready') return prev;
         const next = update(prev.data);

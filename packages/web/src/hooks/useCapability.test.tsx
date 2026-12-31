@@ -63,6 +63,45 @@ describe('useCapability', () => {
     expect(caller.calls).toHaveLength(2);
   });
 
+  it('a change made while a read is on its way is not undone by the answer to that read', async () => {
+    const old = { items: ['off'] };
+    let answerOld: (value: unknown) => void = () => undefined;
+    let answerNew: (value: unknown) => void = () => undefined;
+    const caller = scriptedCaller([
+      () => Promise.resolve(old),
+      () =>
+        new Promise((resolve) => {
+          answerOld = resolve;
+        }),
+      () =>
+        new Promise((resolve) => {
+          answerNew = resolve;
+        }),
+    ]);
+    const { result } = renderHook(
+      () => useCapability<{ items: string[] }>(caller, 'list_gate_instances'),
+      { wrapper: PermissionsProvider },
+    );
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    let reloaded: Promise<void> = Promise.resolve();
+    act(() => {
+      reloaded = result.current.reload();
+    });
+    act(() => result.current.mutate(() => ({ items: ['on'] })));
+    // Read before the change was made, answered after it.
+    await act(async () => answerOld(old));
+    expect(result.current.state).toMatchObject({ data: { items: ['on'] }, refreshing: true });
+    await act(async () => {
+      answerNew({ items: ['on', 'more'] });
+      await reloaded;
+    });
+    expect(result.current.state).toMatchObject({
+      data: { items: ['on', 'more'] },
+      refreshing: false,
+    });
+    expect(caller.calls).toHaveLength(3);
+  });
+
   it('a first-load failure is `error`; a forbidden error marks the capability denied', async () => {
     const caller = scriptedCaller([
       () => Promise.reject(new HttpError('capability_error', 'nope', 'forbidden')),

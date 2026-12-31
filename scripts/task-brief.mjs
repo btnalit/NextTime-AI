@@ -157,6 +157,7 @@ export function brief({ id, stage, journeys, legacy, backendRequests, designText
   if (!item.merged && item.partBy.length > 0) out.push(`已经合入了它的一部分，先看做到哪：${refs(item.partBy)}`);
   if (item.plan !== undefined && stage.stage.plan !== undefined) out.push(`为什么这样排：${stage.stage.plan} 里的 ${item.plan} 那一行`);
   if (item.brief !== undefined) out.push(`一页交接，先读它：${item.brief}`);
+  if (item.awaitsReal !== undefined) out.push(`还等真实模型跑一次（从 ${item.awaitsReal.since} 起）：${item.awaitsReal.round}`);
 
   out.push('', '要等的');
   for (const need of item.needs ?? []) {
