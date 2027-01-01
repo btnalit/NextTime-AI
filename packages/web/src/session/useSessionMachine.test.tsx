@@ -3,6 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MeResult, WireMembership, WireUser } from '../lib/auth-api.js';
 import { type HttpClientOptions, HttpError } from '../lib/http-client.js';
+import { isSignOutPending, markSignOutPending } from '../lib/session.js';
 import type { WsSessionEndReason } from '../lib/ws-client.js';
 
 /** The kernel's own answer to `GET /api/auth/me` with no signed-in user (legacy 868). */
@@ -599,6 +600,58 @@ describe('useSessionMachine: boot when /api/auth/me is not reached (legacy 868)'
       await act(async () => answer({ user: BOB, memberships: [membership('ws-1')] }));
       expect(result.current.session).toBeNull();
       expect(result.current.preSession).toEqual({ kind: 'login' });
+    });
+
+    describe('goes on by the same rules as boot', () => {
+      const SIGNED_IN: MeResult = { user: BOB, memberships: [membership('ws-1')] };
+      function expectSignInPage(result: { current: ReturnType<typeof useSessionMachine> }) {
+        expect(result.current.session).toBeNull();
+        expect(result.current.preSession).toEqual({ kind: 'login' });
+        expect(stubs.logout).toHaveBeenCalledTimes(1);
+        expect(isSignOutPending()).toBe(false);
+      }
+
+      it('on the ten-second read', async () => {
+        const { result } = await unreachable();
+        markSignOutPending();
+        stubs.getMe.mockResolvedValue(SIGNED_IN);
+        await tenSeconds();
+        expectSignInPage(result);
+      });
+
+      it('on 「立即重试」', async () => {
+        const { result } = await unreachable();
+        markSignOutPending();
+        stubs.getMe.mockResolvedValue(SIGNED_IN);
+        await act(() => result.current.retryBoot());
+        expectSignInPage(result);
+      });
+
+      it.each(['the ten-second read', '「立即重试」'])(
+        'when it changes while %s is on its way',
+        async (way) => {
+          const { result } = await unreachable();
+          let answer: (me: MeResult) => void = () => undefined;
+          stubs.getMe.mockReturnValue(
+            new Promise((resolve) => {
+              answer = resolve;
+            }),
+          );
+          let retried: Promise<void> | undefined;
+          if (way === 'the ten-second read') await tenSeconds();
+          else
+            await act(async () => {
+              retried = result.current.retryBoot();
+            });
+          await waitFor(() => expect(stubs.getMe).toHaveBeenCalledTimes(1));
+          markSignOutPending();
+          await act(async () => {
+            answer(SIGNED_IN);
+            await retried;
+          });
+          expectSignInPage(result);
+        },
+      );
     });
   });
 

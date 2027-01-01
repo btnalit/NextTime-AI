@@ -375,6 +375,7 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
         <AddressView
           http={http}
           gate={gate}
+          platformAdmin={platformAdmin}
           detail={detail.state}
           pendingMove={pendingMove}
           onWithdrawn={(id) => {
@@ -796,6 +797,7 @@ function SecretView({
 function AddressView({
   http,
   gate,
+  platformAdmin,
   detail,
   pendingMove,
   onWithdrawn,
@@ -803,6 +805,7 @@ function AddressView({
 }: {
   readonly http: CapabilityCaller;
   readonly gate: ExecutionReadinessGateWire;
+  readonly platformAdmin: boolean;
   readonly detail: ResourceState<GatekeeperDetail>;
   readonly pendingMove: NonNullable<GatekeeperDetail['pendingAddressChange']> | null;
   readonly onWithdrawn: (changeId: string) => void;
@@ -860,6 +863,7 @@ function AddressView({
         }}
         gatekeeperId={gate.gateId}
         gateName={gate.name}
+        platformAdmin={platformAdmin}
       />
     </div>
   );

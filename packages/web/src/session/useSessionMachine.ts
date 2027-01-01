@@ -426,10 +426,29 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
     if (stored) void connectApiKey(stored);
   }, [connectApiKey]);
 
+  /** R-15: this browser signed out but the kernel never confirmed it — retry the revoke, and never
+   *  resume the cookie it may still hold, whether or not the retry gets through. Every read of
+   *  `/api/auth/me` that may open a session asks this before it and again once it has answered.
+   *  True: it was so, and the sign-in page is where it went. */
+  const finishedPendingSignOut = useCallback(async (): Promise<boolean> => {
+    if (!isSignOutPending()) return false;
+    const myAttempt = attempt.current;
+    try {
+      await apiLogout();
+      clearSignOutPending();
+    } catch {
+      // Still pending: the next load retries again.
+    }
+    // A sign-in or API-key connect started meanwhile owns what is shown now.
+    if (attempt.current === myAttempt) await bootUnauthenticated();
+    return true;
+  }, [bootUnauthenticated]);
+
   /** Legacy 868: reads `/api/auth/me` (tried again on a failure that is not a signed-out answer)
    *  and goes on from it. Only the kernel's 401 lands on sign-in; still not reached after the
    *  tries → `unreachable`, which offers {@link retryBoot}. */
   const bootFromMe = useCallback(async (): Promise<void> => {
+    if (await finishedPendingSignOut()) return;
     const myAttempt = attempt.current;
     let me: MeResult;
     try {
@@ -449,12 +468,13 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
       return;
     }
     if (attempt.current !== myAttempt) return;
+    if (await finishedPendingSignOut()) return;
     try {
       await proceedAfterCookieAuth(me.user, me.memberships);
     } catch {
       await bootUnauthenticated();
     }
-  }, [proceedAfterCookieAuth, bootUnauthenticated]);
+  }, [proceedAfterCookieAuth, bootUnauthenticated, finishedPendingSignOut]);
 
   // `bootAttempted` guards React 18 StrictMode's dev-only double effect invocation from firing
   // GET /api/auth/me (and, transitively, opening a second WS) twice — same pattern S1.8's own
@@ -463,22 +483,8 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
   useEffect(() => {
     if (bootAttempted.current) return;
     bootAttempted.current = true;
-    void (async () => {
-      // R-15: this browser signed out but the kernel never confirmed it — retry the revoke, and
-      // never resume the cookie it may still hold, whether or not the retry gets through.
-      if (isSignOutPending()) {
-        try {
-          await apiLogout();
-          clearSignOutPending();
-        } catch {
-          // Still pending: the next load retries again.
-        }
-        await bootUnauthenticated();
-        return;
-      }
-      await bootFromMe();
-    })();
-  }, [bootFromMe, bootUnauthenticated]);
+    void bootFromMe();
+  }, [bootFromMe]);
 
   /** Legacy 868: the unreachable page's 「立即重试」 — the same read and tries as boot. */
   const retryBoot = useCallback(async (): Promise<void> => {
@@ -496,6 +502,7 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
       attempt.current === myAttempt &&
       preSessionRef.current.kind === 'unreachable' &&
       !preSessionRef.current.retrying;
+    if (await finishedPendingSignOut()) return;
     let me: MeResult;
     try {
       me = await getMe();
@@ -504,13 +511,14 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
       return;
     }
     if (!waiting() || preSessionRef.current.kind !== 'unreachable') return;
+    if (await finishedPendingSignOut()) return;
     setPreSession({ ...preSessionRef.current, retrying: true });
     try {
       await proceedAfterCookieAuth(me.user, me.memberships);
     } catch {
       await bootUnauthenticated();
     }
-  }, [proceedAfterCookieAuth, bootUnauthenticated]);
+  }, [proceedAfterCookieAuth, bootUnauthenticated, finishedPendingSignOut]);
 
   const waitingForPlatform = preSession.kind === 'unreachable' && !preSession.retrying;
   useEffect(() => {

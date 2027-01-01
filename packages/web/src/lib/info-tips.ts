@@ -95,7 +95,7 @@ export const INFO_TIPS = {
   },
   memberAccess: {
     topic: { zh: '实际能做什么', en: 'What they can do' },
-    zh: '由角色、系统授权、智能体的排除项和审批规则四层合起来决定，少一层都不行。',
+    zh: '由角色、系统授权、智能体的排除项和审批规则四层合起来决定。',
     en: 'Decided by four layers together: the role, the granted systems, what the agent leaves out, and the approval rules.',
   },
   graphFreshness: {
@@ -105,8 +105,8 @@ export const INFO_TIPS = {
   },
   triggerCreator: {
     topic: { zh: '以谁的身份运行', en: 'Whose identity it runs as' },
-    zh: '每次按创建人当时的权限运行；创建人被降级或停用后，它会自动暂停。',
-    en: 'Each run has the rights its creator has at that moment; once the creator loses the role or is disabled, it pauses by itself.',
+    zh: '每次按创建人当时的权限运行；创建人角色不够或被停用后，下次运行时自动暂停。',
+    en: 'Each run has the rights its creator has at that moment; if the creator no longer has the role or is disabled, it pauses by itself at the next run.',
   },
   provExport: {
     topic: { zh: '导出溯源图', en: 'Export PROV-JSON' },

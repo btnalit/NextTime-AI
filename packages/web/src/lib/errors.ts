@@ -1158,24 +1158,24 @@ const CHANGE_SCOPE_STEPS: Readonly<
   Record<GateChangeRefusalRule, { readonly zh: string; readonly en: string }>
 > = {
   list_unset: {
-    zh: '还没人设过这个门可以改动哪些 compose 项目，所以它拒绝一切改动，什么都没有执行。由平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选目标所在的项目，再重新发起。',
-    en: 'Nobody has set which compose projects this gate may change, so it refuses every change and nothing ran. A platform administrator can open the gate under Integrations → Gate instances and tick the target’s project under Edit → Compose projects it may change, then request it again.',
+    zh: '还没人设过这个门可以改动哪些 compose 项目，所以它拒绝一切改动，什么都没有执行。由平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选目标所在的项目。勾好之后，你再重新发起。',
+    en: 'Nobody has set which compose projects this gate may change, so it refuses every change and nothing ran. A platform administrator can open the gate under Integrations → Gate instances and tick the target’s project under Edit → Compose projects it may change. Once that is done, request it again.',
   },
   not_listed: {
-    zh: '目标所在的 compose 项目不在这个门可以改动的名单上，什么都没有执行。确实要改动它，由平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选这个项目，再重新发起。',
-    en: 'The target’s compose project is not among those this gate may change, so nothing ran. If it should be, a platform administrator can open the gate under Integrations → Gate instances and tick the project under Edit → Compose projects it may change, then request it again.',
+    zh: '目标所在的 compose 项目不在这个门可以改动的名单上，什么都没有执行。确实要改动它，由平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选这个项目。勾好之后，你再重新发起。',
+    en: 'The target’s compose project is not among those this gate may change, so nothing ran. If it should be, a platform administrator can open the gate under Integrations → Gate instances and tick the project under Edit → Compose projects it may change. Once that is done, request it again.',
   },
   platform_project: {
     zh: '目标属于平台自己的 compose 项目。这个门从不改动它，改名单也没有用，什么都没有执行。请换一个目标。',
     en: 'The target belongs to the platform’s own compose project. This gate never changes it, whatever the list says, so nothing ran. Pick another target.',
   },
   no_project: {
-    zh: '目标容器不属于任何 compose 项目。这个门只改动名单上的项目里的容器，改名单也没有用，什么都没有执行。要让它能改，先用 docker compose 启动这个容器，再由平台管理员勾选它的项目，然后重新发起。',
-    en: 'The target container belongs to no compose project. This gate only changes containers of the projects on its list, so no list can allow it and nothing ran. To make it changeable, start the container with docker compose, a platform administrator can tick its project, then request it again.',
+    zh: '目标容器不属于任何 compose 项目。这个门只改动名单上的项目里的容器，改名单也没有用，什么都没有执行。要让它能改：先用 docker compose 启动这个容器，再由平台管理员在名单里勾选它的项目。勾好之后，你再重新发起。',
+    en: 'The target container belongs to no compose project. This gate only changes containers of the projects on its list, so no list can allow it and nothing ran. To make it changeable, start the container with docker compose; a platform administrator can then tick its project on the list. Once that is done, request it again.',
   },
   platform_unknown: {
-    zh: '这个门认不出哪个 compose 项目是平台自己的，所以拒绝一切改动，什么都没有执行。由平台管理员在「集成 → 门实例」打开这个门，按顶部的说明修好，再重新发起。',
-    en: 'This gate cannot tell which compose project is the platform’s own, so it refuses every change and nothing ran. A platform administrator can open the gate under Integrations → Gate instances and fix it as the note at the top says, then request it again.',
+    zh: '这个门认不出哪个 compose 项目是平台自己的，所以拒绝一切改动，什么都没有执行。由平台管理员在「集成 → 门实例」打开这个门，按顶部的说明修好。修好之后，你再重新发起。',
+    en: 'This gate cannot tell which compose project is the platform’s own, so it refuses every change and nothing ran. A platform administrator can open the gate under Integrations → Gate instances and fix it as the note at the top says. Once that is done, request it again.',
   },
   list_unavailable: {
     zh: '这个门没能从平台取到可以改动的 compose 项目名单，所以没有改动，什么都没有执行。稍后重新发起；反复出现时，由平台管理员在「集成 → 门实例」检查这个门。',

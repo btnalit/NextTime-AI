@@ -39,6 +39,8 @@ export interface GateAddressChangeSheetProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly gatekeeperId: string;
   readonly gateName: string;
+  /** The reader decides the move too (a platform administrator), so nobody has to be asked. */
+  readonly platformAdmin?: boolean;
 }
 
 /**
@@ -61,6 +63,7 @@ export function GateAddressChangeSheet({
   onOpenChange,
   gatekeeperId,
   gateName,
+  platformAdmin = false,
 }: GateAddressChangeSheetProps) {
   const t = useT();
   return (
@@ -79,7 +82,11 @@ export function GateAddressChangeSheet({
         </SheetHeader>
         {/* Mounted while the sheet is open only: each opening reads the gate afresh — a proposal
             an administrator decided meanwhile is gone — and the steps start with a new secret. */}
-        <GateAddressChangeBody http={http} gatekeeperId={gatekeeperId} />
+        <GateAddressChangeBody
+          http={http}
+          gatekeeperId={gatekeeperId}
+          platformAdmin={platformAdmin}
+        />
       </SheetContent>
     </Sheet>
   );
@@ -88,9 +95,11 @@ export function GateAddressChangeSheet({
 function GateAddressChangeBody({
   http,
   gatekeeperId,
+  platformAdmin,
 }: {
   readonly http: CapabilityCaller;
   readonly gatekeeperId: string;
+  readonly platformAdmin: boolean;
 }) {
   const t = useT();
   const detail = useCapability<GatekeeperDetail>(http, 'get_gatekeeper', { gatekeeperId });
@@ -156,6 +165,7 @@ function GateAddressChangeBody({
           <ProposeGateAddressChange
             http={http}
             gatekeeperId={gatekeeperId}
+            platformAdmin={platformAdmin}
             onProposed={(change) => {
               setProposed(change);
               void detail.reload();
@@ -170,10 +180,12 @@ function GateAddressChangeBody({
 function ProposeGateAddressChange({
   http,
   gatekeeperId,
+  platformAdmin,
   onProposed,
 }: {
   readonly http: CapabilityCaller;
   readonly gatekeeperId: string;
+  readonly platformAdmin: boolean;
   readonly onProposed: (change: GateAddressChangeWire) => void;
 }) {
   const t = useT();
@@ -296,8 +308,8 @@ function ProposeGateAddressChange({
         </span>
         <p className="field-hint">
           {t(
-            '把它配给新地址上的门，门才答得出它的清单。批准之前，内核仍用现在的密钥调用现在的地址；如果新旧地址其实是同一扇门（比如只是从 http 换成 https），换上新密钥之后旧地址的调用会被门拒绝，直到批准——这种情况下，提交后由平台管理员尽快审批；撤回、被驳回或过期之后，在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复。',
-            'Give it to the gate at the new address so it can answer for its manifest. Until the move is approved, the kernel keeps calling the current address with the current secret; if both addresses reach the same gate (only http to https, say), calls to the current address are refused by the gate once it holds the new secret, until the move is approved — so in that case, a platform administrator can decide it soon after you propose it; if it is withdrawn, rejected or expires, use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.',
+            `把它配给新地址上的门，门才答得出它的清单。批准之前，内核仍用现在的密钥调用现在的地址；如果新旧地址其实是同一扇门（比如只是从 http 换成 https），换上新密钥之后旧地址的调用会被门拒绝，直到批准——这种情况下，${platformAdmin ? '提交后尽快审批' : '提交后请尽快联系平台管理员审批'}；撤回、被驳回或过期之后，在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复。`,
+            `Give it to the gate at the new address so it can answer for its manifest. Until the move is approved, the kernel keeps calling the current address with the current secret; if both addresses reach the same gate (only http to https, say), calls to the current address are refused by the gate once it holds the new secret, until the move is approved — so in that case, ${platformAdmin ? 'decide it soon after you propose it' : 'ask a platform administrator to decide it soon after you propose it'}; if it is withdrawn, rejected or expires, use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.`,
           )}
         </p>
         {secretError !== null ? (
