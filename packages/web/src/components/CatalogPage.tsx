@@ -1,11 +1,17 @@
+import { useState } from 'react';
+import { type ListEnvelope, useCapabilityList } from '../hooks/useCapability.js';
+import type { ResourceState } from '../hooks/useResource.js';
+import { useRoleCan } from '../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../lib/clients.js';
-import { useT } from '../lib/i18n.js';
+import { type Translate, useT } from '../lib/i18n.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { DEFINITION_TABS, type DefinitionTab, type NavigateOptions } from '../lib/router.js';
+import { listedCount } from './catalog/CatalogTabParts.js';
+import type { SystemWorker } from './catalog/OperationFacts.js';
 import { OperationsTab } from './catalog/OperationsTab.js';
 import { ProceduresTab } from './catalog/ProceduresTab.js';
 import { SkillsTab } from './catalog/SkillsTab.js';
-import { WorkersTab } from './catalog/WorkersTab.js';
+import { type CatalogWorkerRow, WorkersTab, workerLabel } from './catalog/WorkersTab.js';
 import { PageHeader } from './kit/page-header.js';
 import { Tabs } from './kit/tabs.js';
 
@@ -22,13 +28,13 @@ export interface CatalogPageProps {
   readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
 }
 
-/** S8 W1-A10 (i18n remainder): `Operation`/`Skill`/`Worker` stay English proper nouns even in zh
- *  copy (the page's own description above does the same); `Procedure` reads 流程, the zh term the
+/** S8 W1-A10 (i18n remainder): `Skill`/`Worker` stay English proper nouns even in zh copy;
+ *  `Operation` reads 动作, the word 系统与授权 and the audit pages use (batch 14b); `Procedure` reads 流程, the zh term the
  *  rest of the console uses (legacy 355: capability names, audit resource types, task detail,
  *  purge counts; `lib/nav.ts`'s catalog nav group). Batch 4b: the four kinds of definition, in the
  *  order the refactor plan (§4.2) lists them — what runs, what delegates, how, in what steps. */
 const TAB_LABEL: Readonly<Record<DefinitionTab, { readonly zh: string; readonly en: string }>> = {
-  operations: { zh: 'Operation', en: 'Operations' },
+  operations: { zh: '动作', en: 'Actions' },
   workers: { zh: 'Worker', en: 'Workers' },
   skills: { zh: 'Skill', en: 'Skills' },
   procedures: { zh: '流程', en: 'Procedures' },
@@ -61,12 +67,75 @@ const TAB_LABEL: Readonly<Record<DefinitionTab, { readonly zh: string; readonly 
  */
 export function CatalogPage({ http, tab, onTabChange, itemId, onSelectItem }: CatalogPageProps) {
   const t = useT();
+  const can = useRoleCan(http);
+  // How many each kind has (batch 14b): the open tab says it from its own list, the others are read
+  // here. A list with pages left unread, or one the reader may not read, has no number.
+  const [reported, setReported] = useState<Partial<Record<DefinitionTab, number>>>({});
+  const reads = (value: DefinitionTab, allowed: boolean | null) => ({
+    enabled: value !== tab && allowed !== false,
+  });
+  const operations = useCapabilityList(
+    http,
+    'list_operations',
+    undefined,
+    reads('operations', can('list_operations')),
+  );
+  const skills = useCapabilityList(
+    http,
+    'list_skills',
+    undefined,
+    reads('skills', can('list_skills')),
+  );
+  const procedures = useCapabilityList(
+    http,
+    'list_procedures',
+    undefined,
+    reads('procedures', can('list_procedures')),
+  );
+  // The Workers tab lists versions, the reader's own drafts among them; a Worker counts once. The
+  // same read says which Workers may act on a system.
+  const workers = useCapabilityList<CatalogWorkerRow>(
+    http,
+    'list_worker_definitions',
+    { includeOwnDrafts: true },
+    { autoLoadAll: true, ...reads('workers', can('list_worker_definitions')) },
+  );
+  const workerRows =
+    workers.state.status === 'ready' && workers.state.data.nextCursor === undefined
+      ? workers.state.data.items
+      : null;
+  // The open tab's own list is the newer one; a closed one keeps its last number while it is read.
+  const countOf = (value: DefinitionTab, state: ResourceState<ListEnvelope<unknown>>) =>
+    value === tab ? reported[value] : (listedCount(state) ?? reported[value]);
+  const counts: Readonly<Record<DefinitionTab, number | undefined>> = {
+    operations: countOf('operations', operations.state),
+    workers:
+      tab === 'workers' || workerRows === null
+        ? reported.workers
+        : new Set(workerRows.map((row) => row.id)).size,
+    skills: countOf('skills', skills.state),
+    procedures: countOf('procedures', procedures.state),
+  };
+  const tabProps = {
+    http,
+    itemId,
+    onSelectItem,
+    onCount: (count: number | undefined) =>
+      setReported((known) => (known[tab] === count ? known : { ...known, [tab]: count })),
+  };
+  const workersOn = (gatekeeperId: string): readonly SystemWorker[] | null =>
+    workerRows === null ? null : workersOnSystem(workerRows, gatekeeperId, t);
+
   return (
-    <div className="page">
+    <div className="page catalog-page">
       <PageHeader
         breadcrumb={breadcrumbFor('catalog', t)}
         title={t('能力目录', 'Catalog')}
         description={t(
+          '智能体能用的动作、Worker、Skill 和流程，以及你自己的草稿。',
+          'The actions, Workers, Skills and Procedures agents can use, plus your own drafts.',
+        )}
+        more={t(
           '工作区里已发布的 Operation、Worker、Skill 与流程定义，以及你自己的草稿。',
           'Published Operations, Worker definitions, Skills and Procedures across the workspace, plus your own drafts.',
         )}
@@ -80,18 +149,39 @@ export function CatalogPage({ http, tab, onTabChange, itemId, onSelectItem }: Ca
           options={DEFINITION_TABS.map((value) => ({
             value,
             label: t(TAB_LABEL[value].zh, TAB_LABEL[value].en),
+            count: counts[value],
           }))}
         />
       </div>
       {tab === 'operations' ? (
-        <OperationsTab http={http} itemId={itemId} onSelectItem={onSelectItem} />
+        <OperationsTab {...tabProps} workersOn={workersOn} />
       ) : tab === 'skills' ? (
-        <SkillsTab http={http} itemId={itemId} onSelectItem={onSelectItem} />
+        <SkillsTab {...tabProps} />
       ) : tab === 'procedures' ? (
-        <ProceduresTab http={http} itemId={itemId} onSelectItem={onSelectItem} />
+        <ProceduresTab {...tabProps} />
       ) : (
-        <WorkersTab http={http} itemId={itemId} onSelectItem={onSelectItem} />
+        <WorkersTab {...tabProps} />
       )}
     </div>
   );
+}
+
+/** The published Workers declared for a system (`definition.gates`), each at its newest published
+ *  version: an older one stays invocable, but a reader means the Worker. */
+function workersOnSystem(
+  rows: readonly CatalogWorkerRow[],
+  gatekeeperId: string,
+  t: Translate,
+): readonly SystemWorker[] {
+  const heads = new Map<string, CatalogWorkerRow>();
+  for (const row of rows) {
+    if (row.kind !== 'worker' || row.status !== 'published') continue;
+    const head = heads.get(row.id);
+    if (head === undefined || row.version > head.version) heads.set(row.id, row);
+  }
+  return [...heads.values()]
+    .filter(
+      (row) => Array.isArray(row.definition.gates) && row.definition.gates.includes(gatekeeperId),
+    )
+    .map((row) => ({ id: row.id, version: row.version, name: workerLabel(row, t) }));
 }

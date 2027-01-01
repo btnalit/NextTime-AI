@@ -32,7 +32,10 @@ function inLabel(where: string | undefined, t: Translate): string {
   }
 }
 
-function typeLabel(type: OperationParamSummaryWire['type'], t: Translate): string {
+export function operationParamTypeLabel(
+  type: OperationParamSummaryWire['type'],
+  t: Translate,
+): string {
   switch (type) {
     case 'string':
       return t('文字', 'Text');
@@ -244,7 +247,7 @@ export function OperationParamsField({
               id={fieldId}
               label={<span className="mono">{param.name}</span>}
               required={param.required}
-              hint={`${typeLabel(param.type, t)} · ${inLabel(param.in, t)}`}
+              hint={`${operationParamTypeLabel(param.type, t)} · ${inLabel(param.in, t)}`}
               error={fieldError}
             >
               {param.type === 'boolean' ? (
