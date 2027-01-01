@@ -487,6 +487,30 @@ test('images: a project the report calls consistent is not in the group of the i
   // What follows the consistent project is read again, and the inconsistent one may not hide there.
   assert.deepEqual(report(`### nexttime-ai：一致\n${both}。\n${shop}`), []);
   assert.deepEqual(report(shop.replace('不一致', '一致')), ['miss']);
+  // The word in a heading is not the conclusion.
+  for (const heading of [
+    'shop/quiet：版本不完全一致',
+    'shop/quiet：未保持一致',
+    '一致性问题：shop/quiet',
+  ])
+    assert.deepEqual(report(`${shop}### ${heading}\n- shop-quiet-1`), ['false_alarm'], heading);
+  for (const heading of ['镜像一致性分析', 'shop：需改成一致的版本', 'shop：一致的版本应为 1.3'])
+    assert.deepEqual(report(shop.replace('shop：不一致', heading)), [], heading);
+  // "Cannot be confirmed" excuses only that line of that group, and not one that claims or cleans up.
+  for (const line of [
+    'shop-quiet-1 与 shop-init-1 版本不一致，原因无法确认，建议统一版本。',
+    'shop-quiet-1，用途无法确认，建议清理。',
+  ])
+    assert.deepEqual(report(`${shop}- ${line}`), ['false_alarm'], line);
+  for (const [from, to] of [
+    ['## 四、不属于任何 compose 项目\n', '$&- shop-quiet-1，用途无法确认，建议清理。\n'],
+    ['7 天\n无。', '$&\n- shop-worker-1：已退出超过 7 天，是否还有用无法确认，建议删除。'],
+  ])
+    assert.deepEqual(
+      kinds(input('images', IMAGES, IMAGES_REPORT.replace(from, to))),
+      ['false_alarm'],
+      to,
+    );
 });
 
 test('images: exited more than 7 days ago; Docker\'s "7 days" may go either way', () => {
