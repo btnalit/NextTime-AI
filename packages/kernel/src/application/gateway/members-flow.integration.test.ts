@@ -418,6 +418,145 @@ describe.runIf(DATABASE_URL !== undefined)(
       ).rejects.toThrow(AlreadyMemberError);
     });
 
+    // C-010: the owner adds a removed person back from the removed row, without their login.
+    describe('add_member by principalId (C-010)', () => {
+      async function removedMember(label: string) {
+        const owner = humanCaller(workspaceId, ownerId, 'owner');
+        const login = `${label}-${randomUUID().slice(0, 8)}`;
+        const user = await createUser(pool, {
+          login,
+          displayName: `Back ${label}`,
+          password: 'correct horse battery staple',
+        });
+        const first = (await dispatchCapability({ pool }, owner, 'add_member', {
+          login,
+          role: 'builder',
+        })) as { id: string };
+        const removed = (await dispatchCapability({ pool }, owner, 'disable_principal', {
+          principalId: first.id,
+        })) as { canBeAddedBack?: boolean };
+        return { owner, login, user, principalId: first.id, removed };
+      }
+      const listed = async (principalId: string) => {
+        const page = (await dispatchCapability(
+          { pool },
+          humanCaller(workspaceId, ownerId, 'owner'),
+          'list_principals',
+          { limit: 500 },
+        )) as { items: { id: string; canBeAddedBack?: boolean }[] };
+        return page.items.find((item) => item.id === principalId);
+      };
+
+      it('makes a new membership with the role asked for, lets the removed one go and says who in the audit row', async () => {
+        const { owner, login, user, principalId, removed } = await removedMember('back-by-id');
+        expect(removed.canBeAddedBack).toBe(true);
+        expect((await listed(principalId))?.canBeAddedBack).toBe(true);
+
+        const again = (await dispatchCapability({ pool }, owner, 'add_member', {
+          principalId,
+          role: 'member',
+        })) as { id: string; role: string; disabledAt: string | null };
+        expect(again).toMatchObject({ role: 'member', disabledAt: null });
+        expect(again.id).not.toBe(principalId);
+        expect(again).not.toHaveProperty('canBeAddedBack');
+
+        const rows = await withAdminClient(pool, (client) =>
+          client.query<{ id: string; user_id: string | null; disabled: boolean; role: string }>(
+            `select id, user_id, role, disabled_at is not null as disabled from principals
+              where workspace_id = $1 and id = any($2::uuid[])`,
+            [workspaceId, [principalId, again.id]],
+          ),
+        );
+        expect(rows.rows.find((row) => row.id === principalId)).toMatchObject({
+          user_id: null,
+          disabled: true,
+          role: 'builder',
+        });
+        expect(rows.rows.find((row) => row.id === again.id)?.user_id).toBe(user.id);
+        expect((await listed(principalId))?.canBeAddedBack).toBe(false);
+
+        const audit = await withAdminClient(pool, (client) =>
+          client.query<{ payload: Record<string, unknown> }>(
+            `select payload from audit_records
+              where workspace_id = $1 and action = 'add_member' and resource_id = $2`,
+            [workspaceId, again.id],
+          ),
+        );
+        expect(audit.rows[0]?.payload.detachedPrincipals).toEqual([
+          { workspaceId, principalId, login },
+        ]);
+        expect(JSON.stringify(audit.rows[0]?.payload)).not.toContain(user.id);
+
+        // The same row again: it is no longer theirs, and nobody else is added.
+        await expect(
+          dispatchCapability({ pool }, owner, 'add_member', { principalId, role: 'owner' }),
+        ).rejects.toMatchObject({ reason: 'not_addable_back' });
+        // The person is a member through the new one.
+        await expect(
+          dispatchCapability({ pool }, owner, 'add_member', {
+            principalId: again.id,
+            role: 'owner',
+          }),
+        ).rejects.toThrow(AlreadyMemberError);
+      });
+
+      it('two calls at once add the person once', async () => {
+        const { owner, user, principalId } = await removedMember('back-twice');
+        const outcomes = await Promise.allSettled(
+          [1, 2].map(() =>
+            dispatchCapability({ pool }, owner, 'add_member', { principalId, role: 'member' }),
+          ),
+        );
+        expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+        const rows = await withAdminClient(pool, (client) =>
+          client.query('select 1 from principals where workspace_id = $1 and user_id = $2', [
+            workspaceId,
+            user.id,
+          ]),
+        );
+        expect(rows.rowCount).toBe(1);
+      });
+
+      it('refuses a service account, an unknown id, a platform-disabled user and anyone but an owner', async () => {
+        const { owner, user, principalId } = await removedMember('back-refused');
+        const service = (await dispatchCapability({ pool }, owner, 'create_principal', {
+          role: 'member',
+          displayName: `svc-${randomUUID().slice(0, 8)}`,
+        })) as { principal: { id: string } };
+        const disabled = (await dispatchCapability({ pool }, owner, 'disable_principal', {
+          principalId: service.principal.id,
+        })) as Record<string, unknown>;
+        expect(disabled).not.toHaveProperty('canBeAddedBack');
+        const call = (id: string, caller = owner) =>
+          dispatchCapability({ pool }, caller, 'add_member', { principalId: id, role: 'member' });
+        await expect(call(service.principal.id)).rejects.toMatchObject({
+          reason: 'not_addable_back',
+        });
+        await expect(call(randomUUID())).rejects.toThrow(PrincipalNotFoundError);
+        for (const role of ['builder', 'operator', 'member'] as const) {
+          await expect(call(principalId, humanCaller(workspaceId, ownerId, role))).rejects.toThrow(
+            ForbiddenError,
+          );
+        }
+
+        await withAdminClient(pool, (client) =>
+          client.query("update users set status = 'disabled' where id = $1", [user.id]),
+        );
+        await expect(call(principalId)).rejects.toThrow(MemberUserNotFoundError);
+        // Refused: the removed membership is still the person's.
+        expect((await listed(principalId))?.canBeAddedBack).toBe(true);
+      });
+
+      it('takes exactly one of login and principalId', async () => {
+        const { owner, login, principalId } = await removedMember('back-both');
+        for (const params of [{ role: 'member' }, { login, principalId, role: 'member' }]) {
+          await expect(dispatchCapability({ pool }, owner, 'add_member', params)).rejects.toThrow(
+            /invalid params/,
+          );
+        }
+      });
+    });
+
     // Legacy 725: `add_member` holds the user's authority lock, as `add_membership`, `merge_user`
     // and binding a key do, so a membership given to the user meanwhile is seen, not raced to the
     // unique index.

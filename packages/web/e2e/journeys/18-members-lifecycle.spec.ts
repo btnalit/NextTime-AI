@@ -28,6 +28,8 @@ import {
  *   4. 把它的角色从成员改成运维，确认后保存（`set_principal_role`）。
  *   5. 「轮换 API key」，新 key 只显示一次（`rotate_api_key`）。
  *   6. 「停用…」再「确认停用」（`disable_principal`）。
+ *   7. 在「已移出和停用的」里打开第 3 步被移出的人，选角色，「重新加入工作区」（`add_member` 带已移出的
+ *      那条记录，C-010）：不用知道登录名。
  * 状态覆盖:
  *   - 空: 第 1 步之前——这个用户的成员资格抽屉说还不属于任何工作区。
  *   - 错: 跳过——重复加入（already_member）、移出或降级唯一的所有者（last_owner）、给人签发 API key、
@@ -39,7 +41,8 @@ import {
  *   - 撤销前这一行和撤销确认都写出会话短编号和签发时的备注（遗留 902）。
  *   - 撤销后这一行消失、页面说凭证已失效；从页面外读 `list_handles` 不再有这个会话，撤销前能调用
  *     `graph_overview` 的 Handle 之后被拒（401）。
- *   - 六个动作都由真实内核答复，页面跟着变（新的成员资格一行、已移出的标记、轮换后的新 key、状态「已停用」），
+ *   - 重新加入是一条新的成员资格，角色是选的那个；已移出的那条还在，仍是停用的。
+ *   - 各个动作都由真实内核答复，页面跟着变（新的成员资格一行、已移出的标记、轮换后的新 key、状态「已停用」），
  *     并从页面外读内核状态确认真的变了：`list_user_memberships` 先是成员、再是运维、最后已移出；
  *     `list_principals` 里服务凭证的角色是运维、停用时间有了；轮换后新 key 能以这个服务凭证的身份调用
  *     `get_workspace`，旧 key 被拒（401）。
@@ -47,7 +50,7 @@ import {
  * 准备工作在页面外做，不算控制台操作：平台管理员建一个不加入任何工作区的用户（`create_user`，旅程 ⑥ 与
  * `createPlatformUser` 在控制台里走过），所有者建一个成员角色的服务凭证（`create_principal`，旅程 ⑮ 同样在
  * 页面外建）并给它签发一个带备注的 Handle（`issue_service_handle`，integrations.spec.ts 在控制台里走过）。这条旅程只动自己建的用户、工作区和服务凭证，不碰平台管理员和共享的用户。只有页面发出的调用才
- * 算数（`lib/test.ts`），所以准备和核对都从 Node 调，六个动作都由页面发出。
+ * 算数（`lib/test.ts`），所以准备和核对都从 Node 调，各个动作都由页面发出。
  */
 
 const RUN = Date.now().toString(36);
@@ -295,5 +298,35 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     // What disabling guarantees: the credential no longer works. The key that worked in step 5 is
     // now refused like the rotated-out one (the kernel resolves keys of active Principals only).
     expect((await getWorkspaceWithKey(page, newKey)).status()).toBe(401);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+
+    // --- 7. 第 3 步移出的人：从已移出的那一条重新加入 ------------------------------------------------
+    await page.getByText(/^已移出和停用的/).click();
+    await page
+      .getByRole('table', { name: '已移出和停用的', exact: true })
+      .getByRole('button', { name: new RegExp(`${MEMBER_NAME}.*加入于`) })
+      .click();
+    await drawer
+      .getByRole('combobox', { name: '重新加入后的角色', exact: true })
+      .selectOption('member');
+    await drawer.getByRole('button', { name: '重新加入工作区', exact: true }).click();
+    await expect(
+      page
+        .getByRole('table', { name: '成员', exact: true })
+        .getByRole('button', { name: new RegExp(`${MEMBER_NAME}.*加入于`), includeHidden: true }),
+    ).toBeVisible({ timeout: 15_000 });
+    const { items: principals } = await callCap<{ items: PrincipalWire[] }>(
+      page,
+      'list_principals',
+      {},
+    );
+    const ofMember = principals.filter((row) => row.displayName === MEMBER_NAME);
+    expect(ofMember).toHaveLength(2);
+    const [back] = ofMember.filter((row) => !row.disabledAt);
+    const [removed] = ofMember.filter((row) => row.disabledAt);
+    expect(back).toMatchObject({ role: 'member' });
+    expect(removed).toMatchObject({ role: 'operator' });
+    expect(back?.id).not.toBe(removed?.id);
   });
 });

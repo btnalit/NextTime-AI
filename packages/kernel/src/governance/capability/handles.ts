@@ -1895,16 +1895,21 @@ export async function revokeGateGrantScopedSessionHandles(
  * `set_agent_policy`) reaches every member's entry agent. Each entry agent mints a fresh Handle on
  * its next Turn (`ensureEntryHandle`); a revoked `jti` fails every Handle verifier immediately.
  * Idempotent, a no-op for a workspace with no entry session yet.
+ *
+ * C-011: `adminAgentsOf` names the principals whose admin agent is to be issued a new Handle too —
+ * those a detached gate was granted to (`revokeGateGrantScopedSessionHandles`) — so both kinds are
+ * taken in the one statement the lock order asks for.
  */
 export async function revokeWorkspaceEntrySessionHandles(
   client: PoolClient,
   workspaceId: string,
+  adminAgentsOf: readonly string[] = [],
 ): Promise<void> {
   const result = await client.query<{ id: string }>(
     `select id from sessions
-     where workspace_id = $1 and principal_id = on_behalf_of and kind = 'entry'
-       and status <> 'revoked'`,
-    [workspaceId],
+     where workspace_id = $1 and principal_id = on_behalf_of and status <> 'revoked'
+       and (kind = 'entry' or (kind = 'admin_agent' and principal_id = any($2::uuid[])))`,
+    [workspaceId, [...adminAgentsOf]],
   );
   await revokeSessions(
     client,

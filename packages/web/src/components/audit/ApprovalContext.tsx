@@ -1,8 +1,8 @@
-import { visibleLines } from '@nexttime/shared';
 import { useEffect, useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
 import { failureReading } from '../../lib/action-outcome.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { decisionReasonText } from '../../lib/decision-reason.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import type { ActionRequestRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
@@ -158,7 +158,7 @@ export function ApprovalContext({
               <>
                 <dt>{t('理由', 'Reason')}</dt>
                 <dd className="stack-s">
-                  <span className="pre-wrap">{visibleLines(row.decisionReason)}</span>
+                  <span className="pre-wrap">{decisionReasonText(row.decisionReason, t).text}</span>
                   <RedactedNote
                     value={row.decisionReason}
                     testId="approval-context-reason-redacted"

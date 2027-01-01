@@ -191,6 +191,9 @@ async function toPackWire(
         gateId: offer.gateId,
         displayName: offer.displayName,
       })),
+      ...(requirement.detached.length > 0
+        ? { detached: requirement.detached.map((gate) => ({ id: gate.id, name: gate.name })) }
+        : {}),
       platformPreset: requirement.platformPreset,
     })),
     dependencies: (

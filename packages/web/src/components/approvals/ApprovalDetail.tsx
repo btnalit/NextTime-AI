@@ -12,7 +12,11 @@ import {
 import { decisionHolds } from '../../lib/approval-lists.js';
 import { auditHref } from '../../lib/audit.js';
 import { credentialReviewCount, credentialReviewPaths } from '../../lib/credential-review.js';
-import { DECISION_REASON_MAX_LENGTH, decisionReasonCountText } from '../../lib/decision-reason.js';
+import {
+  DECISION_REASON_MAX_LENGTH,
+  decisionReasonCountText,
+  decisionReasonText,
+} from '../../lib/decision-reason.js';
 import { waitedText } from '../../lib/decisions.js';
 import {
   actionKindLabel,
@@ -645,7 +649,7 @@ export function ApprovalDetail({
             )}
             {decisionReason ? (
               <span className="pre-wrap" data-testid="approval-decision-reason">
-                {visibleLines(decisionReason)}
+                {decisionReasonText(decisionReason, t).text}
               </span>
             ) : null}
             <RedactedNote value={decisionReason} testId="approval-decision-reason-redacted" />

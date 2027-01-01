@@ -496,6 +496,23 @@ export async function getActionRequestForUpdateOrThrow(
   return row;
 }
 
+/** C-011: every request of one gate awaiting a decision, oldest first, each locked as
+ *  {@link getActionRequestForUpdate} locks one. A request someone is deciding at the same moment is
+ *  waited for, and left out when it is no longer pending. */
+export async function lockPendingActionRequestsOfGate(
+  client: PoolClient,
+  workspaceId: string,
+  gatekeeperId: string,
+): Promise<readonly ActionRequestRow[]> {
+  const result = await client.query<ActionRequestDbRow>(
+    `select ${ACTION_REQUEST_ROW_COLUMNS} from action_requests
+      where workspace_id = $1 and gatekeeper_id = $2 and status = 'pending_approval'
+      order by requested_at, id for update`,
+    [workspaceId, gatekeeperId],
+  );
+  return result.rows.map(mapActionRequestRow);
+}
+
 /** `get_operation_stats` (S3.12 catalog-usage follow-up; S3.8 closes the observe-class attribution
  *  gap its own capability-registry doc comment left documented). One row per `{gatekeeperId,
  *  operationName}` (`action_kind`, the Operation's own name, `manifest.ts`'s own doc comment) with

@@ -1060,6 +1060,18 @@ async function addressChangeCall(ctx: RecipeContext) {
   return { gatekeeperId, endpoint, connectionSecret, previewDigest: preview.previewDigest };
 }
 
+/** C-011: a gate the case's owner connected, its detaching previewed — the params
+ *  `detach_gatekeeper` takes. */
+async function detachCall(ctx: RecipeContext) {
+  const { gatekeeperId } = await selfConnection(ctx);
+  const preview = await as<{ name: string; previewDigest: string }>(
+    ctx,
+    'preview_gatekeeper_detach',
+    { gatekeeperId },
+  );
+  return { gatekeeperId, confirmName: preview.name, previewDigest: preview.previewDigest };
+}
+
 /** Legacy 701: that move, proposed (by the owner). */
 async function openAddressChange(ctx: RecipeContext) {
   const owner = { ...ctx, caller: humanCaller(ctx.seed.workspaceId, ctx.seed.ownerId, 'owner') };
@@ -2848,6 +2860,19 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
       setUp: async (ctx) => ({ gatekeeperId: await gateWithOperation(ctx, false) }),
     },
   },
+  // C-011: detached already, or attached already: refused, and no Handle is re-issued for it.
+  detach_gatekeeper: {
+    'a gate the workspace connected itself, as previewed': { setUp: detachCall },
+  },
+  reattach_gatekeeper: {
+    'a gate the workspace connected itself, detached': {
+      setUp: async (ctx) => {
+        const call = await detachCall(ctx);
+        await as(ctx, 'detach_gatekeeper', call);
+        return { gatekeeperId: call.gatekeeperId };
+      },
+    },
+  },
   // Legacy 701: the same proposal again is refused — its secret already served one; the same
   // withdrawal or decision again finds the proposal decided.
   propose_gate_address_change: {
@@ -3816,6 +3841,8 @@ const RECIPES_ONLY: ReadonlySet<string> = new Set([
   'install_pack',
   'grant_capability',
   'connect_gatekeeper',
+  'detach_gatekeeper',
+  'reattach_gatekeeper',
   'set_principal_role',
   'disable_principal',
   'rotate_api_key',

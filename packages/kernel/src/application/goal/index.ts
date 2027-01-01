@@ -60,6 +60,8 @@ export {
   stepActionEffect,
 } from './disposition.js';
 
+export { statementLine } from './statement-line.js';
+
 export {
   type PrecedentFilter,
   findGoalPrecedents,

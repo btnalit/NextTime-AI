@@ -193,12 +193,14 @@ function SystemRow({
   const t = useT();
   const drift = useGovernanceDriftCount(
     http,
-    readsDrift ? healthInfo.platformGateId : undefined,
+    readsDrift && gate.reason !== 'detached' ? healthInfo.platformGateId : undefined,
     driftRevision,
   );
   const suspended = gate.reason === 'suspended_by_platform';
+  const detached = gate.reason === 'detached';
   // When every call is refused the row already reads 「你：用不了」 for that reason.
-  const refused = gate.reason === 'definition_mismatch' ? 0 : gate.definitionMismatch.length;
+  const refused =
+    gate.reason === 'definition_mismatch' || detached ? 0 : gate.definitionMismatch.length;
   const marks: ReactNode[] = [];
   if (refused > 0) {
     marks.push(
@@ -230,7 +232,12 @@ function SystemRow({
     );
   }
   // Legacy 872: a gate that does not answer is down for everyone, which its health already says.
-  if (gate.status === 'unreachable' && !suspended && !gateHealthDown(healthInfo.health)) {
+  if (
+    gate.status === 'unreachable' &&
+    !suspended &&
+    !detached &&
+    !gateHealthDown(healthInfo.health)
+  ) {
     marks.push(
       <span key="me" className="chip chip-s chip-warn" data-testid="gatekeeper-row-unusable">
         {t(`你：${gateStatusLabel(gate.status, t)}`, `You: ${gateStatusLabel(gate.status, t)}`)}
@@ -253,6 +260,11 @@ function SystemRow({
           // Legacy 675: said in the list itself; the detail says when, why and who lifts it.
           <span className="chip chip-s chip-warn" data-testid="gatekeeper-platform-suspended-tag">
             {t('平台已暂停', 'Suspended')}
+          </span>
+        ) : detached ? (
+          // C-011: nobody here can call it, and nothing is wrong with it — so not a warning.
+          <span className="chip chip-s chip-neutral" data-testid="gatekeeper-detached-tag">
+            {t('已断开', 'Disconnected')}
           </span>
         ) : healthInfo.health !== undefined ? (
           <StatusChip
@@ -289,6 +301,8 @@ function rowMeta(
 ): string {
   const count = gate.observeOperationCount + gate.executeOperationCount;
   const parts = [t(`${count} 个动作`, count === 1 ? '1 action' : `${count} actions`)];
+  // A disconnected system has no grant and nobody can use it: its tag says so.
+  if (gate.reason === 'detached') return parts.join(' · ');
   if (directory.status === 'ready') {
     parts.push(
       directory.rows.length === 0

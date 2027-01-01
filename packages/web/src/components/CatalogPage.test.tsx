@@ -1735,6 +1735,55 @@ describe('CatalogPage', () => {
       expect(tags.map((tag) => tag.textContent)).toEqual(['未授权', '工作区策略未包含']);
     });
 
+    it('C-011: a gate the workspace disconnected says so, and leads to where it is reconnected', async () => {
+      const off = {
+        granted: false,
+        inEntryScope: false,
+        status: 'unreachable',
+        reason: 'detached',
+      };
+      const http = scriptedHttp({
+        list_worker_definitions: definitions,
+        execution_readiness: () => ({
+          principalId: 'p-1',
+          ready: false,
+          missing: [],
+          gates: [
+            gate('gk-1', 'prod-docker'),
+            gate('gk-2', 'billing', off),
+            gate('gk-3', 'crm', off),
+          ],
+          workers: [
+            {
+              definitionId: 'wd-1',
+              version: 2,
+              name: 'Fixer',
+              delegable: false,
+              reachableGateCount: 0,
+              blockedBy: [{ code: 'detached', gateId: 'gk-2', workerDefinitionId: 'wd-1' }],
+            },
+          ],
+        }),
+      });
+      renderPage(http, 'workers');
+      const detail = await selectRow(await screen.findByTestId('catalog-row'));
+      const notice = await within(detail).findByTestId('worker-detail-gate-gaps');
+      const lines = within(notice).getAllByTestId('worker-detail-gate-gap');
+      expect(lines.map((line) => line.textContent)).toEqual([
+        expect.stringContaining('它要在「billing」上执行操作，但工作区已断开这个系统。'),
+        expect.stringContaining('工作区已断开「crm」，接回并重新授权后才能用。'),
+      ]);
+      for (const [index, id] of ['gk-2', 'gk-3'].entries()) {
+        const link = within(lines[index] as HTMLElement).getByRole('link', { name: '去重新接回' });
+        expect(link.getAttribute('href')).toBe(`#/govern/systems/${id}`);
+      }
+      expect(
+        within(detail)
+          .getAllByTestId('worker-detail-gate-gap-tag')
+          .map((tag) => tag.textContent),
+      ).toEqual(['已断开', '已断开']);
+    });
+
     it('says the reader’s entry agent cannot delegate the version at all when readiness says so', async () => {
       const http = scriptedHttp({
         list_worker_definitions: definitions,
