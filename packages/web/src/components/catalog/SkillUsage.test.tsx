@@ -193,9 +193,7 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
     // #1411 UX P3: the time is the last run's, not a window of days.
     expect(v2.textContent).toMatch(/8 次 · 最近一次 /);
     expect(v2.textContent).toContain('完成 1 · 失败 4 · 取消 1 · 进行中 1');
-    expect(within(v2).getAllByTestId('skill-usage-attainment')[0]?.textContent).toBe(
-      '33%（1 / 3）',
-    );
+    expect(within(v2).getAllByTestId('skill-usage-attainment')[0]?.textContent).toBe('1 / 3');
     // The agent's report is shown apart, never in the rate.
     expect(within(v2).getAllByTestId('skill-usage-proxy')[0]?.textContent).toContain(
       '达成 0 · 未达成 1',
@@ -281,6 +279,38 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
     );
   });
 
+  it.each([
+    ['a verdict', { evaluation: { verdict: 'non_inferior' } }, '不差于基线'],
+    ['an evaluation that ended without one', { evaluation: { verdict: null } }, '评测没有给出结果'],
+    ['no evaluation', { evaluation: null }, '没有评测过'],
+    ['a publish that recorded none of this', null, '没有记录'],
+  ] as const)(
+    'RS4-2: %s at publish, on the line above the rate and on the version alone',
+    async (_, publishEvidence, said) => {
+      const versions = stats().versions.map((version) =>
+        version.version === 2 ? { ...version, publishEvidence } : version,
+      );
+      show(scriptedHttp('builder', () => stats({ versions })));
+      const numbers = await screen.findByTestId('skill-usage-version-2-numbers');
+      expect(within(numbers).getByTestId('skill-usage-publish-verdict').textContent).toBe(said);
+      const labels = [...numbers.querySelectorAll('dt')].map((label) => label.textContent);
+      expect(labels[labels.indexOf('发布时的评测') + 1]).toBe('达成率');
+      // Not on its environments, and not on a version the kernel said nothing of.
+      expect(screen.getAllByTestId('skill-usage-publish-verdict')).toHaveLength(1);
+    },
+  );
+
+  it('RS4-2: a draft some run loaded has no line of what it was published on', async () => {
+    const versions = stats().versions.map((version) =>
+      version.version === 2
+        ? { ...version, status: 'draft' as const, publishEvidence: null }
+        : version,
+    );
+    show(scriptedHttp('builder', () => stats({ versions })));
+    await screen.findByTestId('skill-usage-version-2-numbers');
+    expect(screen.queryByTestId('skill-usage-publish-verdict')).toBeNull();
+  });
+
   it('failed Tasks grouped by version, Worker definition, category and what refused them', async () => {
     show(scriptedHttp('owner', () => stats()));
     const groups = await screen.findAllByTestId('skill-usage-failure-group');
@@ -319,7 +349,7 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
     expect(within(block).getByTestId('skill-usage-without-text').textContent).toContain(
       '达成 2 · 未达成 3',
     );
-    expect(within(block).getByTestId('skill-usage-attainment').textContent).toBe('33%（1 / 3）');
+    expect(within(block).getByTestId('skill-usage-attainment').textContent).toBe('1 / 3');
     expect(screen.getByTestId('skill-usage-failure-without-text')).toBeTruthy();
   });
 

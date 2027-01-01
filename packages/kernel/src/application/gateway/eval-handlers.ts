@@ -6,6 +6,7 @@ import type {
   GoalStatsWire,
   PublishEvaluationReview,
   SkillDetailWire,
+  SkillStatsWire,
 } from '@nexttime/shared';
 import {
   type DraftEvaluationActor,
@@ -32,6 +33,7 @@ import {
   readSkillPublishEvidence,
   readSkillPublishRecord,
   readSkillPublishStats,
+  readSkillPublishVerdicts,
   releaseSealHold,
   removeEvalFixtureGate,
   repinEvalSuite,
@@ -506,6 +508,29 @@ export function withSkillPublishRecord(getSkill: CapabilityHandler): CapabilityH
             : await readSkillPublishRecord(client, workspaceId, skill.id, skill.version),
       },
     };
+  };
+}
+
+/**
+ * RS4-2 (docs/goal-stats-read-models-design-2027-01-01.md §3.3): `get_skill_stats` with what the
+ * evaluation each version was published on had found, beside how the version did since. For a
+ * person only, as {@link withSkillPublishRecord} and for its reason; anyone else's result has no
+ * `publishEvidence`.
+ */
+export function withSkillPublishVerdicts(getSkillStats: CapabilityHandler): CapabilityHandler {
+  return async (client, workspaceId, params, ctx) => {
+    const read = await getSkillStats(client, workspaceId, params, ctx);
+    const stats = read.result as SkillStatsWire | null;
+    if (ctx?.channel !== 'human' || ctx.principal?.kind !== 'human' || stats === null) return read;
+    const verdicts = await readSkillPublishVerdicts(client, workspaceId, stats.skillId);
+    const result: SkillStatsWire = {
+      ...stats,
+      versions: stats.versions.map((row) => ({
+        ...row,
+        publishEvidence: verdicts.get(row.version) ?? null,
+      })),
+    };
+    return { ...read, result };
   };
 }
 

@@ -5803,7 +5803,7 @@ describe('CatalogPage — Skill usage (S11 W1a E2-1)', () => {
     const detail = await selectRow(await screen.findByTestId('catalog-row'));
     const usage = await within(detail).findByTestId('skill-usage-version-1');
     expect(usage.textContent).toContain('完成 3 · 失败 1');
-    expect(within(usage).getByTestId('skill-usage-attainment').textContent).toBe('67%（2 / 3）');
+    expect(within(usage).getByTestId('skill-usage-attainment').textContent).toBe('2 / 3');
     expect(http.calls.find((call) => call.name === 'get_skill_stats')?.params).toEqual({
       skillId: 'sk-1',
     });
@@ -5902,7 +5902,7 @@ describe('CatalogPage — Worker usage (S11 GO16a)', () => {
       within(within(usage).getByTestId('worker-usage-version-1-numbers')).getByTestId(
         'worker-usage-attainment',
       ).textContent,
-    ).toBe('50%（1 / 2）');
+    ).toBe('1 / 2');
     expect(http.calls.find((call) => call.name === 'get_worker_definition_stats')?.params).toEqual({
       definitionId: 'wd-1',
     });
@@ -5977,6 +5977,7 @@ describe('CatalogPage — Procedure usage (S11 W1a E2-2)', () => {
               refuted: 0,
             },
             claims: { turns: 0, achieved: 0, notAchieved: 0, lastClaimedAt: null },
+            checks: [],
             reviewSuggested: false,
             segments: [],
           },
@@ -5992,9 +5993,7 @@ describe('CatalogPage — Procedure usage (S11 W1a E2-2)', () => {
     const detail = await selectRow(await screen.findByTestId('catalog-row'));
     const usage = await within(detail).findByTestId('procedure-usage-version-1');
     expect(usage.textContent).toContain('进行中 1 · 已结束 3');
-    expect(within(usage).getByTestId('procedure-usage-attainment').textContent).toBe(
-      '67%（2 / 3）',
-    );
+    expect(within(usage).getByTestId('procedure-usage-attainment').textContent).toBe('2 / 3');
     expect(http.calls.find((call) => call.name === 'get_procedure_stats')?.params).toEqual({
       procedureId: 'pr-1',
     });

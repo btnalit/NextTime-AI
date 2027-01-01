@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import {
+  GoalAcceptanceCheckKindSchema,
   ProcedureFailurePlaceSchema,
   PublishableStatusSchema,
   StepRunFailureCategorySchema,
 } from '../enums.js';
+import { AcceptanceCheckIntentSchema } from '../goal-plan.js';
+import { checkTallyShape } from './goal-stats.js';
 import { OutcomeTallyWireSchema } from './skill-stats.js';
 
 /**
@@ -82,8 +85,27 @@ export const ProcedureStatsSegmentWireSchema = z
   .strict();
 export type ProcedureStatsSegmentWire = z.infer<typeof ProcedureStatsSegmentWireSchema>;
 
+/**
+ * RS4-2 (docs/goal-stats-read-models-design-2027-01-01.md §3.1): a check the platform made of the
+ * goals made from the version, over those that ended after being confirmed. `key` names one the
+ * Procedure itself has, as it has it (`kind`, `intent`, and what it looks at; the parameters and the
+ * value it expects may be the goal's). `null` is every other: added by a later revision — its key is
+ * the requester's text — or the Procedure's own made to look at something else or to `hold`, whose
+ * result is then not that of the Procedure's check.
+ */
+export const ProcedureCheckStatsWireSchema = z
+  .object({
+    key: z.string().nullable(),
+    kind: GoalAcceptanceCheckKindSchema.nullable(),
+    intent: AcceptanceCheckIntentSchema.nullable(),
+    ...checkTallyShape,
+  })
+  .strict();
+export type ProcedureCheckStatsWire = z.infer<typeof ProcedureCheckStatsWireSchema>;
+
 /** One version of the family, with its segments (most recently used first). `reviewSuggested`:
- *  some segment suggests it. */
+ *  some segment suggests it. `checks`: the Procedure's own first, in its order; the group without a
+ *  key last. */
 export const ProcedureVersionStatsWireSchema = z
   .object({
     version: z.number().int().positive(),
@@ -91,6 +113,7 @@ export const ProcedureVersionStatsWireSchema = z
     usage: ProcedureUsageWireSchema,
     outcomes: OutcomeTallyWireSchema,
     claims: ProcedureClaimsWireSchema,
+    checks: z.array(ProcedureCheckStatsWireSchema),
     reviewSuggested: z.boolean(),
     segments: z.array(ProcedureStatsSegmentWireSchema),
   })
