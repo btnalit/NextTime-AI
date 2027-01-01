@@ -40520,6 +40520,10 @@
             "turnsWithSeveral": {
               "minimum": 0,
               "type": "integer"
+            },
+            "withoutTurn": {
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -40527,6 +40531,7 @@
             "directActing",
             "goalSteps",
             "goalStepsActing",
+            "withoutTurn",
             "turns",
             "turnsWithSeveral"
           ],
@@ -40582,13 +40587,23 @@
             "interventions": {
               "additionalProperties": false,
               "properties": {
-                "acts": {
-                  "minimum": 0,
-                  "type": "integer"
-                },
                 "gate": {
-                  "minimum": 0,
-                  "type": "integer"
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
                 },
                 "goals": {
                   "minimum": 0,
@@ -40598,31 +40613,46 @@
                   "minimum": 0,
                   "type": "integer"
                 },
-                "median": {
-                  "anyOf": [
-                    {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
                 "steer": {
-                  "minimum": 0,
-                  "type": "integer"
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
                 },
                 "stop": {
-                  "minimum": 0,
-                  "type": "integer"
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
                 }
               },
               "required": [
                 "goals",
                 "goalsWithNone",
-                "acts",
-                "median",
                 "gate",
                 "steer",
                 "stop"
@@ -40633,6 +40663,10 @@
               "additionalProperties": false,
               "properties": {
                 "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lookedAtLate": {
                   "minimum": 0,
                   "type": "integer"
                 },
@@ -40647,6 +40681,10 @@
                       "minimum": 0,
                       "type": "integer"
                     },
+                    "holdBroken": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "holdOnly": {
                       "minimum": 0,
                       "type": "integer"
@@ -40656,6 +40694,10 @@
                       "type": "integer"
                     },
                     "noPlatformCheckActing": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notLookedAt": {
                       "minimum": 0,
                       "type": "integer"
                     },
@@ -40673,10 +40715,16 @@
                     "noPlatformCheck",
                     "holdOnly",
                     "alreadyTrue",
+                    "holdBroken",
                     "notRecorded",
-                    "notSeen"
+                    "notSeen",
+                    "notLookedAt"
                   ],
                   "type": "object"
+                },
+                "notConfirmed": {
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "onRequesterWord": {
                   "minimum": 0,
@@ -40694,9 +40742,11 @@
               "required": [
                 "total",
                 "achieved",
-                "onRequesterWord",
-                "refuted",
                 "notAchieved",
+                "refuted",
+                "onRequesterWord",
+                "notConfirmed",
+                "lookedAtLate",
                 "notCheckable"
               ],
               "type": "object"
@@ -40829,13 +40879,23 @@
             "interventions": {
               "additionalProperties": false,
               "properties": {
-                "acts": {
-                  "minimum": 0,
-                  "type": "integer"
-                },
                 "gate": {
-                  "minimum": 0,
-                  "type": "integer"
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
                 },
                 "goals": {
                   "minimum": 0,
@@ -40845,31 +40905,46 @@
                   "minimum": 0,
                   "type": "integer"
                 },
-                "median": {
-                  "anyOf": [
-                    {
-                      "minimum": 0,
-                      "type": "number"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
                 "steer": {
-                  "minimum": 0,
-                  "type": "integer"
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
                 },
                 "stop": {
-                  "minimum": 0,
-                  "type": "integer"
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
                 }
               },
               "required": [
                 "goals",
                 "goalsWithNone",
-                "acts",
-                "median",
                 "gate",
                 "steer",
                 "stop"
@@ -40880,6 +40955,10 @@
               "additionalProperties": false,
               "properties": {
                 "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lookedAtLate": {
                   "minimum": 0,
                   "type": "integer"
                 },
@@ -40894,6 +40973,10 @@
                       "minimum": 0,
                       "type": "integer"
                     },
+                    "holdBroken": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "holdOnly": {
                       "minimum": 0,
                       "type": "integer"
@@ -40903,6 +40986,10 @@
                       "type": "integer"
                     },
                     "noPlatformCheckActing": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notLookedAt": {
                       "minimum": 0,
                       "type": "integer"
                     },
@@ -40920,10 +41007,16 @@
                     "noPlatformCheck",
                     "holdOnly",
                     "alreadyTrue",
+                    "holdBroken",
                     "notRecorded",
-                    "notSeen"
+                    "notSeen",
+                    "notLookedAt"
                   ],
                   "type": "object"
+                },
+                "notConfirmed": {
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "onRequesterWord": {
                   "minimum": 0,
@@ -40941,9 +41034,11 @@
               "required": [
                 "total",
                 "achieved",
-                "onRequesterWord",
-                "refuted",
                 "notAchieved",
+                "refuted",
+                "onRequesterWord",
+                "notConfirmed",
+                "lookedAtLate",
                 "notCheckable"
               ],
               "type": "object"
