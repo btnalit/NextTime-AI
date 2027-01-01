@@ -36,6 +36,7 @@ export * from './output-schema.js';
 export * from './json-schema.js';
 export * from './outcome-basis.js';
 export * from './skill-stats.js';
+export * from './goal-stats.js';
 export * from './goal-plan.js';
 export * from './trigger.js';
 export * from './attachment.js';

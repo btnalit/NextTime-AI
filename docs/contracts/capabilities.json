@@ -40232,6 +40232,856 @@
     "sideEffects": false
   },
   {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "goal",
+    "minRole": "builder",
+    "mode": "observe",
+    "name": "get_goal_stats",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "format": "date",
+          "type": "string"
+        },
+        "from": {
+          "format": "date",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "actionApprovals": {
+          "additionalProperties": false,
+          "properties": {
+            "approved": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expired": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "medianSeconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "p90Seconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rejected": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "approved",
+            "rejected",
+            "expired",
+            "medianSeconds",
+            "p90Seconds"
+          ],
+          "type": "object"
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkShapes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "additionalProperties": false,
+                "properties": {
+                  "notPassed": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "notReached": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "passed": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "passed",
+                  "notPassed",
+                  "notReached"
+                ],
+                "type": "object"
+              },
+              "before": {
+                "additionalProperties": false,
+                "properties": {
+                  "held": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "noFact": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "notHeld": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "notRecorded": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "notSeen": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "undetermined": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "held",
+                  "notHeld",
+                  "undetermined",
+                  "noFact",
+                  "notSeen",
+                  "notRecorded"
+                ],
+                "type": "object"
+              },
+              "gateName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "gatekeeperId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "goals": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "intent": {
+                "enum": [
+                  "change",
+                  "hold"
+                ],
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "observe_predicate",
+                  "observe_absent",
+                  "fact_predicate",
+                  "requester_confirm",
+                  "review",
+                  "observe_compare"
+                ],
+                "type": "string"
+              },
+              "linkType": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "operation": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "overridden": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "passedThenRefuted": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "intent",
+              "gatekeeperId",
+              "gateName",
+              "operation",
+              "linkType",
+              "goals",
+              "before",
+              "after",
+              "overridden",
+              "passedThenRefuted"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "checkpoints": {
+          "additionalProperties": false,
+          "properties": {
+            "approved": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expired": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "medianSeconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "p90Seconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rejected": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "approved",
+            "rejected",
+            "expired",
+            "medianSeconds",
+            "p90Seconds"
+          ],
+          "type": "object"
+        },
+        "delegation": {
+          "additionalProperties": false,
+          "properties": {
+            "direct": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "directActing": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goalSteps": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goalStepsActing": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turns": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turnsWithSeveral": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "direct",
+            "directActing",
+            "goalSteps",
+            "goalStepsActing",
+            "turns",
+            "turnsWithSeveral"
+          ],
+          "type": "object"
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested": {
+          "additionalProperties": false,
+          "properties": {
+            "goals": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cancelled": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ended": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "failed": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notAchieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "reported": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ended",
+                "achieved",
+                "notAchieved",
+                "reported",
+                "cancelled",
+                "failed"
+              ],
+              "type": "object"
+            },
+            "interventions": {
+              "additionalProperties": false,
+              "properties": {
+                "acts": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "gate": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "goalsWithNone": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "median": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "steer": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "stop": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "goals",
+                "goalsWithNone",
+                "acts",
+                "median",
+                "gate",
+                "steer",
+                "stop"
+              ],
+              "type": "object"
+            },
+            "platformChecked": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notAchieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notCheckable": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alreadyTrue": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "holdOnly": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "noPlatformCheck": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "noPlatformCheckActing": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notRecorded": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notSeen": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "noPlatformCheckActing",
+                    "noPlatformCheck",
+                    "holdOnly",
+                    "alreadyTrue",
+                    "notRecorded",
+                    "notSeen"
+                  ],
+                  "type": "object"
+                },
+                "onRequesterWord": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "refuted": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "total": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "total",
+                "achieved",
+                "onRequesterWord",
+                "refuted",
+                "notAchieved",
+                "notCheckable"
+              ],
+              "type": "object"
+            },
+            "refutations": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "byBasis": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "achieved": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "basis": {
+                        "enum": [
+                          "verified_by_check",
+                          "requester",
+                          "reviewer_assessed"
+                        ],
+                        "type": "string"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "achieved",
+                      "refuted"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "byCause": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cause": {
+                        "enum": [
+                          "wrong_at_completion",
+                          "surfaced_later",
+                          "not_by_this_run"
+                        ],
+                        "type": "string"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "cause",
+                      "refuted"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "refuted": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "achieved",
+                "refuted",
+                "byBasis",
+                "byCause"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "goals",
+            "platformChecked",
+            "interventions",
+            "refutations"
+          ],
+          "type": "object"
+        },
+        "scheduled": {
+          "additionalProperties": false,
+          "properties": {
+            "goals": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cancelled": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ended": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "failed": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notAchieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "reported": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ended",
+                "achieved",
+                "notAchieved",
+                "reported",
+                "cancelled",
+                "failed"
+              ],
+              "type": "object"
+            },
+            "interventions": {
+              "additionalProperties": false,
+              "properties": {
+                "acts": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "gate": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "goalsWithNone": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "median": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "steer": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "stop": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "goals",
+                "goalsWithNone",
+                "acts",
+                "median",
+                "gate",
+                "steer",
+                "stop"
+              ],
+              "type": "object"
+            },
+            "platformChecked": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notAchieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notCheckable": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alreadyTrue": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "holdOnly": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "noPlatformCheck": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "noPlatformCheckActing": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notRecorded": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notSeen": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "noPlatformCheckActing",
+                    "noPlatformCheck",
+                    "holdOnly",
+                    "alreadyTrue",
+                    "notRecorded",
+                    "notSeen"
+                  ],
+                  "type": "object"
+                },
+                "onRequesterWord": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "refuted": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "total": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "total",
+                "achieved",
+                "onRequesterWord",
+                "refuted",
+                "notAchieved",
+                "notCheckable"
+              ],
+              "type": "object"
+            },
+            "refutations": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "byBasis": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "achieved": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "basis": {
+                        "enum": [
+                          "verified_by_check",
+                          "requester",
+                          "reviewer_assessed"
+                        ],
+                        "type": "string"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "achieved",
+                      "refuted"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "byCause": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cause": {
+                        "enum": [
+                          "wrong_at_completion",
+                          "surfaced_later",
+                          "not_by_this_run"
+                        ],
+                        "type": "string"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "cause",
+                      "refuted"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "refuted": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "achieved",
+                "refuted",
+                "byBasis",
+                "byCause"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "goals",
+            "platformChecked",
+            "interventions",
+            "refutations"
+          ],
+          "type": "object"
+        },
+        "skillPublishes": {
+          "additionalProperties": false,
+          "properties": {
+            "deprecated": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "inconclusive": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "noEvaluation": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "notRecorded": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "published": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "published",
+            "inconclusive",
+            "noEvaluation",
+            "notRecorded",
+            "deprecated"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "from",
+        "before",
+        "requested",
+        "scheduled",
+        "checkShapes",
+        "actionApprovals",
+        "checkpoints",
+        "skillPublishes",
+        "delegation"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
     "channel": "human",
     "group": "governance",
     "minRole": "owner",

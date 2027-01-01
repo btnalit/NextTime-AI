@@ -11,6 +11,10 @@
     "reads": "through_refutation",
     "why": "The polarity of a precedent a revision cites, computed on every read."
   },
+  "packages/kernel/src/application/goal/goal-stats.ts": {
+    "reads": "through_refutation",
+    "why": "The workspace's goal statistics: achieved is goalPrecedentPolarity's word, over the refutation in force."
+  },
   "packages/kernel/src/application/goal/moves.ts": {
     "reads": "as_recorded",
     "why": "The transition that writes the outcome, and its audit record."

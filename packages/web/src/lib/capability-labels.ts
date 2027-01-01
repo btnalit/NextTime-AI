@@ -953,6 +953,13 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       'Lists goals, newest first: the workspace owner sees every goal, anyone else only their own.',
   },
+  get_goal_stats: {
+    zh: '目标成效',
+    en: 'Goal results',
+    zhHint: '统计目标的达成、人的介入和事后反证，以及检查、审批用时和直接委派的次数；只给数字。',
+    enHint:
+      'Counts how goals ended, how often people stepped in and what was refuted later, with checks, approval times and direct delegations. Numbers only.',
+  },
   get_goal_revision: {
     zh: '查看目标计划版本',
     en: 'Read goal plan revision',

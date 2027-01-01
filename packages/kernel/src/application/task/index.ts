@@ -339,6 +339,8 @@ export {
 } from './run-fingerprint.js';
 
 // S11 W1a E2-1 — `get_skill_stats`, read-time aggregation over the records the work left.
+export { readDelegationStats } from './delegation-stats.js';
+export { type StatsPeriod, inPeriodSql } from './stats-period.js';
 export { readProcedureOutcomeHints, readProcedureStats } from './procedure-stats.js';
 export { readSkillStats } from './skill-stats.js';
 export { type CanReadGoal, readWorkerDefinitionStats } from './worker-definition-stats.js';

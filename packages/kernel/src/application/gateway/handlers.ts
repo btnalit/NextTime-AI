@@ -326,6 +326,7 @@ import {
   getEvalCaseHandler,
   getEvalRunHandler,
   getEvalSuiteHandler,
+  getGoalStatsHandler,
   getSkillPublishEvidenceHandler,
   listDraftEvaluationsHandler,
   listEvalRunsHandler,
@@ -3414,6 +3415,8 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   // S11 GO5a goal reads (goal-handlers.ts)
   ['get_goal', getGoalHandler],
   ['list_goals', listGoalsHandler],
+  // RS4 and AN5 — read-time goal statistics (eval-handlers.ts).
+  ['get_goal_stats', getGoalStatsHandler],
   ['find_goal_precedents', findGoalPrecedentsHandler],
   ['get_goal_revision', getGoalRevisionHandler],
   ['list_goal_unresolved_actions', listGoalUnresolvedActionsHandler],
