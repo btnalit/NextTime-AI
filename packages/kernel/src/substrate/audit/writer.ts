@@ -177,6 +177,12 @@ export interface AuditQueryFilter {
    *  capped page afterwards, where newer rows of other actions could take every slot). Internal
    *  only — `audit_query`'s wire filter never sets it. */
   readonly actions?: readonly string[];
+  /** C-021: only rows recorded in `createdFrom` ≤ `created_at` < `createdBefore` (ISO 8601 with an
+   *  offset, checked by the capability's schema). Compared on the column as stored: the range is
+   *  the reader's own, not a row's `createdAt` handed back, so nothing is cut to milliseconds and
+   *  `audit_records_workspace_created_idx` serves it. */
+  readonly createdFrom?: string;
+  readonly createdBefore?: string;
   /** Only rows recorded at or before this instant (legacy 291: `reconstruct`'s `at` cutoff, which
    *  a newest-first capped page filtered afterwards could miss entirely). Compared at millisecond
    *  precision like the cursor below — a JS `Date` taken from a row's own `createdAt` must still
@@ -265,6 +271,8 @@ export async function queryAuditPage(
        and ($5::uuid is null or resource_id = $5)
        and ($9::text[] is null or action = any($9))
        and ($10::timestamptz is null or date_trunc('milliseconds', created_at) <= $10)
+       and ($13::timestamptz is null or created_at >= $13)
+       and ($14::timestamptz is null or created_at < $14)
        and (
          $11::text is null
          or acting_through = $11
@@ -295,6 +303,8 @@ export async function queryAuditPage(
       filter.createdAtOrBefore ?? null,
       filter.actingThrough ?? null,
       filter.hiddenReadActions ? [...filter.hiddenReadActions] : null,
+      filter.createdFrom ?? null,
+      filter.createdBefore ?? null,
     ],
   );
   const rows = result.rows.slice(0, limit).map(mapAuditRecordRow);

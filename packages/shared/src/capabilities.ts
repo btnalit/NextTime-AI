@@ -2404,6 +2404,34 @@ const governanceCapabilities = [
       'they requested. Decided rows carry decisionReason / decidedBy / decidedAt.',
   },
   {
+    // C-017: a member follows what they asked for. A capability of its own rather than a lower
+    // `minRole` on `list_action_requests`: that one also shows every request a grant covers, and a
+    // member may hold a grant (so their agent can use the gate) — they would read other people's
+    // requests, `params` included. Here the one rule is `on_behalf_of` = the caller, whatever the
+    // role and whatever they hold (`governance/approval/reads.ts`'s `listActionRequestsMadeFor`).
+    name: 'list_my_action_requests',
+    group: 'governance',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'member',
+    paramsSchema: z
+      .object({
+        // One of them, by id: a link to a request that is on no page read so far. The rule stays —
+        // someone else's id answers an empty list, as one that does not exist.
+        actionRequestId: id.optional(),
+        status: z.union([ActionRequestStatusSchema, z.array(ActionRequestStatusSchema)]).optional(),
+        // Same default/max as `list_action_requests`.
+        limit: z.number().int().positive().optional(),
+        cursor: z.string().optional(),
+      })
+      .strict(),
+    resultSchema: listEnvelope(wire.MyActionRequestWireSchema),
+    description:
+      'List the ActionRequests made on the caller’s own behalf — by the caller or by an agent working for them — newest first, never anyone else’s, whatever the caller’s role or grants. ' +
+      'For following a request, not for deciding it: status, since when it waits, how many owners and granted operators could decide it (deciders), what holds an approved one back (queuedBehind), and the conversation, scheduled task or goal step it came from; no params and no target. ' +
+      'Optionally one request (actionRequestId) or filtered by status; keyset-paginated (limit, cursor → nextCursor).',
+  },
+  {
     // Review 2026-10-02 R-20 / maintainer decision D-15: the rule is keyed by (gatekeeperId,
     // actionKindTag). It used to be the bare Operation name on every gate, but names collide
     // across gates and the approver only ever saw one.
@@ -3498,6 +3526,16 @@ const ingestCapabilities = [
 // audit
 // -------------------------------------------------------------------------------------------
 
+/** C-021: both audit streams narrowed by when a row was recorded — `createdFrom` ≤ `createdAt` <
+ *  `createdBefore`, so two ranges side by side share no row and miss none. Typed parameters of their
+ *  own, not keys of `audit_query`'s opaque `filter`: there an unreadable time would be dropped
+ *  without a word and the answer would be every row; here it is refused (400). Either may be left
+ *  out. A range that holds nothing (`createdBefore` not after `createdFrom`) answers an empty page. */
+const auditTimeRangeParams = {
+  createdFrom: z.iso.datetime({ offset: true }).optional(),
+  createdBefore: z.iso.datetime({ offset: true }).optional(),
+};
+
 const auditCapabilities = [
   {
     name: 'audit_query',
@@ -3518,6 +3556,7 @@ const auditCapabilities = [
     paramsSchema: z
       .object({
         filter: jsonRecord.optional(),
+        ...auditTimeRangeParams,
         limit: z.number().int().positive().optional(),
         cursor: z.string().min(1).optional(),
       })
@@ -3527,7 +3566,7 @@ const auditCapabilities = [
     // above — fixed anyway.
     resultSchema: listEnvelope(wire.AuditRecordWireSchema),
     description:
-      'Query this workspace’s AuditRecords newest first, narrowed by filter {actorPrincipalId?, action?, resourceType?, resourceId?, actingThrough?, excludeReads? — true leaves out calls of capabilities with no side effects unless refused}; keyset-paginated (limit — default 100, max 1000, truncated: true when clamped — and cursor → nextCursor).',
+      'Query this workspace’s AuditRecords newest first, narrowed by filter {actorPrincipalId?, action?, resourceType?, resourceId?, actingThrough?, excludeReads? — true leaves out calls of capabilities with no side effects unless refused} and by when it was recorded (createdFrom inclusive, createdBefore exclusive; ISO 8601 with an offset); keyset-paginated (limit — default 100, max 1000, truncated: true when clamped — and cursor → nextCursor).',
   },
   {
     name: 'reconstruct',
@@ -4175,12 +4214,13 @@ const platformCapabilities = [
         /** Legacy 669: `true` leaves out the calls of capabilities with no side effects — the pure
          *  reads — unless the call was refused, before paging, so a page of writes is a whole page. */
         excludeReads: z.boolean().optional(),
+        ...auditTimeRangeParams,
         ...platformCursorParams,
       })
       .strict(),
     resultSchema: listEnvelope(wire.PlatformAuditRecordWireSchema),
     description:
-      'The platform audit stream (`workspace_id is null`): who changed what on the platform itself, newest first, filterable by actor, action, target user, target workspace or what the act came through (actingThrough); excludeReads: true leaves out the pure reads unless refused.',
+      'The platform audit stream (`workspace_id is null`): who changed what on the platform itself, newest first, filterable by actor, action, target user, target workspace or what the act came through (actingThrough) and by when it was recorded (createdFrom inclusive, createdBefore exclusive; ISO 8601 with an offset); excludeReads: true leaves out the pure reads unless refused.',
   },
   // P-A2 (docs/platform-admin-design.md §2 / §5 "工作区配置", development-tasks P-A2 deliverable 1):
   // workspaces as platform objects. Deeper per-workspace configuration (members, gates, catalog,

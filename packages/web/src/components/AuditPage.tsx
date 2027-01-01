@@ -6,6 +6,7 @@ import { useCapability, useCapabilityList } from '../hooks/useCapability.js';
 import { useFocusWhenKeyLost } from '../hooks/useFocusWhenLost.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
+import { auditTimeParams, isAuditTimeSet } from '../lib/audit-time.js';
 import {
   type AuditEntry,
   type AuditRecordRow,
@@ -83,11 +84,18 @@ export function AuditPage({ http }: AuditPageProps) {
   const filter = auditFilterFromEntry(entry);
   const showReads = auditShowsReads(entry);
   const list = auditListEntry(entry);
-  const params = showReads
-    ? isEmptyFilter(filter)
-      ? { limit: PAGE_SIZE }
-      : { filter, limit: PAGE_SIZE }
-    : { filter: { ...filter, excludeReads: true }, limit: PAGE_SIZE };
+  // C-021: a span counts back from when it was asked for, not from each render.
+  const { within, from, to } = entry;
+  const time = useMemo(() => auditTimeParams({ within, from, to }, Date.now()), [within, from, to]);
+  const params = {
+    ...(showReads
+      ? isEmptyFilter(filter)
+        ? {}
+        : { filter }
+      : { filter: { ...filter, excludeReads: true } }),
+    ...time,
+    limit: PAGE_SIZE,
+  };
   const audit = useCapabilityList<AuditRecordRow>(http, 'audit_query', params);
   const ready = audit.state.status === 'ready' ? audit.state.data : null;
   const rows = ready?.items ?? [];
@@ -227,7 +235,7 @@ export function AuditPage({ http }: AuditPageProps) {
               nameOf={nameOf}
               showReadsRef={showReadsToggle}
             >
-              {principalId !== null && !isEmptyFilter(filter) ? (
+              {principalId !== null && (!isEmptyFilter(filter) || isAuditTimeSet(entry)) ? (
                 <SaveAuditFilterButton
                   sets={saved.sets}
                   onSave={(name) => saved.save(name, savedEntry(entry))}
@@ -364,7 +372,7 @@ export function AuditPage({ http }: AuditPageProps) {
       {exporting ? (
         <AuditExportDialog
           rows={rows}
-          filter={filter}
+          filter={{ ...filter, ...time }}
           readsShown={showReads}
           more={more}
           nameOf={nameOf}
@@ -378,7 +386,8 @@ export function AuditPage({ http }: AuditPageProps) {
 /** What a kept set holds: the filters as filters, so one kept from an approval's page still says
  *  which request it is about. */
 function savedEntry(entry: AuditEntry): AuditEntry {
-  return { ...auditFilterFromEntry(entry), reads: entry.reads };
+  const { reads, within, from, to } = entry;
+  return { ...auditFilterFromEntry(entry), reads, within, from, to };
 }
 
 /** The page's state from its address, followed as links change it; setting it replaces the

@@ -82,6 +82,17 @@ export const ActionRequestReconciliationWireSchema = z
   .strict();
 export type ActionRequestReconciliationWire = z.infer<typeof ActionRequestReconciliationWireSchema>;
 
+/** The goal step an ActionRequest was made in (legacy 1052, `ActionRequestWire.fromGoalStep`). */
+export const FromGoalStepWireSchema = z
+  .object({
+    goalRunId: z.string(),
+    statement: z.string(),
+    statementTruncated: z.boolean(),
+    stepKey: z.string(),
+  })
+  .strict();
+export type FromGoalStepWire = z.infer<typeof FromGoalStepWireSchema>;
+
 export const ActionRequestWireSchema = z
   .object({
     id: z.string(),
@@ -186,18 +197,63 @@ export const ActionRequestWireSchema = z
     // it (credentials masked), its first line, at most GOAL_STEP_STATEMENT_MAX_CHARS characters
     // with `…` where it was cut; `statementTruncated` when anything was left out. `stepKey` is the
     // step's key in the plan.
-    fromGoalStep: z
-      .object({
-        goalRunId: z.string(),
-        statement: z.string(),
-        statementTruncated: z.boolean(),
-        stepKey: z.string(),
-      })
-      .strict()
-      .optional(),
+    fromGoalStep: FromGoalStepWireSchema.optional(),
   })
   .strict();
 export type ActionRequestWire = z.infer<typeof ActionRequestWireSchema>;
+
+/**
+ * C-017: who could decide a request that waits, counted now — never who they are (`list_principals`
+ * is an operator's read; the requester asks the workspace, by role). `owners`: every owner;
+ * `operators`: the operators whose grant covers it (I14). People only, active only, and without the
+ * requester, whom `requesterMayDecide` is about. Both 0 with `requesterMayDecide: false`: nobody can,
+ * and the request waits until it expires.
+ */
+export const ActionRequestDecidersWireSchema = z
+  .object({
+    owners: z.number().int().nonnegative(),
+    operators: z.number().int().nonnegative(),
+    requesterMayDecide: z.boolean(),
+  })
+  .strict();
+export type ActionRequestDecidersWire = z.infer<typeof ActionRequestDecidersWireSchema>;
+
+/**
+ * C-017: an ActionRequest as the person it was made for reads it (`list_my_action_requests`), to
+ * follow it: where it stands, since when, who could decide it, and where it came from. A projection
+ * of its own, not `ActionRequestWire` with fields left out: what an approver decides by is not
+ * here — no `params`, no `target` (its identity values are taken from `params`), no failure text
+ * (a gate's answer may repeat what it was sent) — and a field added there does not appear here.
+ */
+export const MyActionRequestWireSchema = z
+  .object({
+    id: z.string(),
+    status: ActionRequestStatusSchema,
+    gatekeeperId: z.string(),
+    actionKindTag: z.string(),
+    blastRadius: BlastRadiusSchema,
+    requestedAt: z.string(),
+    /** The person's decision: who, when, and the reason as every reader gets it — what its
+     *  requester reads of that Decision anyway (`query_decisions`, legacy 421). `null` without one
+     *  (still waiting, decided by policy, expired, withdrawn before anyone decided). */
+    decidedBy: z.string().nullable(),
+    decidedAt: z.string().nullable(),
+    decisionReason: z.string().nullable(),
+    executedAt: z.string().nullable(),
+    failedAt: z.string().nullable(),
+    failureKind: ActionRequestFailureKindSchema.nullable(),
+    /** On a `pending_approval` row, else `null`. */
+    deciders: ActionRequestDecidersWireSchema.nullable(),
+    /** As on `ActionRequestWire`: another request holds this approved one back. */
+    queuedBehind: ActionRequestQueuedBehindWireSchema.nullable(),
+    /** The requester's own conversation it came from: the Turn that invoked the Worker, or the one
+     *  the goal was proposed in. `null` when there was none. */
+    chat: z.object({ id: z.string(), title: z.string().nullable() }).strict().nullable(),
+    fromTrigger: FromTriggerWireSchema.optional(),
+    fromGoalStep: FromGoalStepWireSchema.optional(),
+  })
+  .strict();
+export type MyActionRequestWire = z.infer<typeof MyActionRequestWireSchema>;
 
 export const CapabilityGrantWireSchema = z
   .object({

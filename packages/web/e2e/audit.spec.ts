@@ -69,6 +69,29 @@ test.describe('audit page', () => {
       .toEqual([1, 0]);
   });
 
+  test('C-021: 时间 narrows the stream to a span or a stretch, and the address holds it', async ({
+    page,
+  }) => {
+    await login(page, API_KEY as string);
+    // Signing in reads the workspace: there is a record of the last minutes, and none of 2020.
+    await page.goto('/#/govern/audit?reads=1');
+    await page.getByLabel('时间', { exact: true }).selectOption({ label: '最近 1 小时' });
+    await expect(page).toHaveURL(/within=1h/);
+    await expect(page.getByTestId('audit-row').first()).toBeVisible({ timeout: 15_000 });
+
+    await page.getByLabel('时间', { exact: true }).selectOption({ label: '指定时间…' });
+    await page.getByLabel('从', { exact: true }).fill('2020-01-01T00:00');
+    await page.getByLabel('到', { exact: true }).fill('2020-01-02T00:00');
+    await expect(page).toHaveURL(/from=2020-01-01.*to=2020-01-02|from=2019-12-31.*to=2020-01-01/);
+    await expect(page.getByTestId('audit-empty')).toBeVisible({ timeout: 15_000 });
+    // Opened again from its address, the same stretch is asked.
+    await page.reload();
+    await expect(page.getByLabel('从', { exact: true })).toHaveValue('2020-01-01T00:00', {
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId('audit-empty')).toBeVisible({ timeout: 15_000 });
+  });
+
   test('a record opens in place, and its object’s history opens over the same list', async ({
     page,
   }) => {

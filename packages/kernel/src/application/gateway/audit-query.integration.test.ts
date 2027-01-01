@@ -471,5 +471,64 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
       expect(searches.items).toEqual([]);
     });
+
+    it('C-021: createdFrom (inclusive) and createdBefore (exclusive) narrow by when a row was recorded, across pages', async () => {
+      const owner = humanCaller(workspaceId, ownerId, 'owner');
+      // `created_at` is the database's own clock: the rows are written with the instants they need,
+      // as the login role. One action of its own, so the pages hold these rows only.
+      const action = 'test.time_range';
+      const at = [
+        '2026-03-06T14:59:59.999999Z',
+        '2026-03-06T15:00:00Z',
+        '2026-03-06T18:30:00.000500Z',
+        '2026-03-07T02:59:59.999999Z',
+        '2026-03-07T03:00:00Z',
+      ];
+      await withWorkspace(
+        pool,
+        { workspaceId, principalId: ownerId },
+        (client) =>
+          client.query(
+            `insert into audit_records (workspace_id, actor_principal_id, action, payload, created_at)
+             select $1, $2, $3, jsonb_build_object('n', n), at::timestamptz
+               from unnest($4::text[]) with ordinality as rows(at, n)`,
+            [workspaceId, ownerId, action, at],
+          ),
+        { skipRoleSwitch: true },
+      );
+      const page = async (params: Record<string, unknown>) =>
+        (await dispatchCapability({ pool }, owner, 'audit_query', {
+          filter: { action },
+          ...params,
+        })) as { items: { payload: { n: number } }[]; nextCursor?: string };
+      const rows = async (params: Record<string, unknown>) =>
+        (await page(params)).items.map((row) => row.payload.n);
+
+      // "Last Friday night": 23:00 to 11:00 in a +08:00 zone, given with its offset.
+      const night = {
+        createdFrom: '2026-03-06T23:00:00+08:00',
+        createdBefore: '2026-03-07T11:00:00+08:00',
+      };
+      expect(await rows(night)).toEqual([4, 3, 2]);
+      // The next range starts where this one ends: no row in both, none in neither.
+      expect(await rows({ createdFrom: night.createdBefore })).toEqual([5]);
+      expect(await rows({ createdBefore: night.createdFrom })).toEqual([1]);
+      expect(await rows({})).toEqual([5, 4, 3, 2, 1]);
+      expect(
+        await rows({ createdFrom: night.createdBefore, createdBefore: night.createdFrom }),
+      ).toEqual([]);
+
+      const first = await page({ ...night, limit: 2 });
+      expect(first.items.map((row) => row.payload.n)).toEqual([4, 3]);
+      const second = await page({ ...night, limit: 2, cursor: first.nextCursor });
+      expect(second.items.map((row) => row.payload.n)).toEqual([2]);
+      expect(second.nextCursor).toBeUndefined();
+
+      // A time that cannot be read is refused, never dropped (every row would come back).
+      for (const unreadable of ['yesterday', '2026-03-06', '2026-03-06T15:00:00', '']) {
+        await expect(page({ createdFrom: unreadable })).rejects.toThrow();
+        await expect(page({ createdBefore: unreadable })).rejects.toThrow();
+      }
+    });
   },
 );

@@ -1,10 +1,11 @@
-import type { Role } from '@nexttime/shared';
+import type { PrincipalKind, Role } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
   listGrantHolderPrincipalIds,
   listWorkspaceOwnerPrincipalIds,
 } from '../capability/index.js';
 import { roleMayDecideActionRequests } from './reads.js';
+import type { ActionRequestRow } from './types.js';
 
 /**
  * governance/approval/routing: computes the holders of one ActionRequest's `action_kind ×
@@ -46,6 +47,20 @@ export async function computeActionRequestHolders(
   workspaceId: string,
   query: HolderQuery,
 ): Promise<readonly string[]> {
+  return (await holdersWithRole(client, workspaceId, query)).map((holder) => holder.id);
+}
+
+interface ActionRequestHolder {
+  readonly id: string;
+  readonly role: Role;
+  readonly kind: PrincipalKind;
+}
+
+async function holdersWithRole(
+  client: PoolClient,
+  workspaceId: string,
+  query: HolderQuery,
+): Promise<readonly ActionRequestHolder[]> {
   // S5.5 leftover 34: one client, one query at a time (pg@9 rejects concurrent queries on a client).
   const owners = await listWorkspaceOwnerPrincipalIds(client, workspaceId);
   const grantHolders = await listGrantHolderPrincipalIds(client, workspaceId, {
@@ -54,10 +69,57 @@ export async function computeActionRequestHolders(
   });
   const candidates = [...new Set([...owners, ...grantHolders])];
   if (candidates.length === 0) return [];
-  const active = await client.query<{ id: string; role: Role }>(
-    `select id, role from principals
+  const active = await client.query<ActionRequestHolder>(
+    `select id, role, kind from principals
      where workspace_id = $1 and id = any($2::uuid[]) and disabled_at is null`,
     [workspaceId, candidates],
   );
-  return active.rows.filter((row) => roleMayDecideActionRequests(row.role)).map((row) => row.id);
+  return active.rows.filter((row) => roleMayDecideActionRequests(row.role));
+}
+
+/** Who could decide one waiting ActionRequest, as its requester is told (C-017): how many, never
+ *  who (`@nexttime/shared` `ActionRequestDecidersWire`). */
+export interface ActionRequestDeciders {
+  readonly owners: number;
+  readonly operators: number;
+  readonly requesterMayDecide: boolean;
+}
+
+/**
+ * {@link ActionRequestDeciders} of each of `rows` that waits (`pending_approval`), by row id — the
+ * people among {@link computeActionRequestHolders}'s answer (a service Principal is not someone to
+ * ask, and may not decide every request, R-17). The requester is counted apart: they may decide
+ * their own request only when they hold its scope and its `requesterCanApprove` is not `false`
+ * (`decide.ts`'s `assertApproverScope`). One lookup per distinct action kind and scope, whatever
+ * the number of rows.
+ */
+export async function countActionRequestDeciders(
+  client: PoolClient,
+  workspaceId: string,
+  rows: readonly Pick<
+    ActionRequestRow,
+    'id' | 'status' | 'actionKind' | 'resourceScope' | 'onBehalfOf' | 'requesterCanApprove'
+  >[],
+): Promise<ReadonlyMap<string, ActionRequestDeciders>> {
+  const people = new Map<string, readonly ActionRequestHolder[]>();
+  const deciders = new Map<string, ActionRequestDeciders>();
+  for (const row of rows) {
+    if (row.status !== 'pending_approval') continue;
+    const key = JSON.stringify([row.actionKind, row.resourceScope]);
+    let holders = people.get(key);
+    if (holders === undefined) {
+      holders = (await holdersWithRole(client, workspaceId, row)).filter(
+        (holder) => holder.kind === 'human',
+      );
+      people.set(key, holders);
+    }
+    const others = holders.filter((holder) => holder.id !== row.onBehalfOf);
+    const owners = others.filter((holder) => holder.role === 'owner').length;
+    deciders.set(row.id, {
+      owners,
+      operators: others.length - owners,
+      requesterMayDecide: others.length < holders.length && row.requesterCanApprove !== false,
+    });
+  }
+  return deciders;
 }

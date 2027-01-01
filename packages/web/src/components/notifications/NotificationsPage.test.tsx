@@ -126,14 +126,14 @@ describe('NotificationsPage (C-036)', () => {
     );
   });
 
-  it('标为已读 marks that one alone, takes its mark off and has the bell read again; a row with no page to open offers it too', async () => {
+  it('标为已读 marks that one alone, takes its mark off and has the bell read again; a member’s own request opens where they follow it', async () => {
     // A date of another year carries its year, so the day the list is read on is fixed.
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-05T12:00:00.000Z') });
     const http = scriptedHttp({
       get_workspace: () => workspaceAs(READER, 'member'),
       list_notifications: () => ({
         items: [
-          // A member may not open 审批中心: the row is no link, 标为已读 is how it is marked.
+          // C-017: a member does not open the queue; their own request is under 「我发起的」.
           note('n-1', {
             kind: 'action_request_decided',
             subject: { type: 'action_request', id: 'ar-1' },
@@ -149,7 +149,11 @@ describe('NotificationsPage (C-036)', () => {
     renderPage(http, value);
 
     const list = await screen.findByTestId('notifications-page-list');
-    await waitFor(() => expect(within(list).queryAllByRole('link')).toHaveLength(1));
+    await waitFor(() =>
+      expect(within(list).getAllByRole('link')[0]?.getAttribute('href')).toBe(
+        '#/work/approvals/mine/ar-1',
+      ),
+    );
     const [first] = within(list).getAllByTestId('notification-row');
     const mark = within(first as HTMLElement).getByTestId('notification-mark-read');
     // Its line and its time: two notifications may say the same thing (UX on #1719).
