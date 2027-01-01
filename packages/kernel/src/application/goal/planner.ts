@@ -50,13 +50,13 @@ import {
   workerContractOf,
   workerRefKey,
 } from '../task/index.js';
+import { stepsFailedOnReading } from './acceptance-checks.js';
 import { citedPrecedentProblems } from './cited-precedents.js';
 import {
   DEFAULT_MAX_ATTEMPTS,
   type GoalPlan,
   GoalPlanValidationError,
   type PlanStep,
-  checksNotMade,
   planAsRead,
 } from './plan.js';
 import {
@@ -556,8 +556,8 @@ export function revisionProblems(err: unknown): readonly OutputProblem[] | null 
 /** The failure of `step` the planner is asked about, or `null` when the platform still moves the
  *  step on its own (a rework due, a transient failure under its attempt limit) or no plan change
  *  can be what it waits for (an outcome to reconcile, lost authority) — or, GO19, the step is of a
- *  kind this version does not run, or (OC-0) has an acceptance check it does not make: a plan that
- *  could be proposed here would only leave the check out. */
+ *  kind this version does not run, or (OC-1, I-OC9) its reading differs from what the platform
+ *  observed: a person's to decide, whatever else of that round did not hold. */
 export async function plannableFailure(
   client: PoolClient,
   workspaceId: string,
@@ -566,13 +566,16 @@ export async function plannableFailure(
 ): Promise<PlanningFailureCategory | null> {
   const category = step.failureCategory;
   if (step.status !== 'failed' || category === null || !isWorkerPlanStep(entry)) return null;
-  if (checksNotMade(entry).length > 0) return null;
   if (!(PLANNING_FAILURE_CATEGORY_VALUES as readonly string[]).includes(category)) return null;
   const plannable = category as PlanningFailureCategory;
   if (plannable === 'contract_violation') {
     return (await countStepAttemptsWithoutResult(client, workspaceId, step.id)) >= 2
       ? plannable
       : null;
+  }
+  if (plannable === 'verification_failed') {
+    const onReading = await stepsFailedOnReading(client, workspaceId, step.goalRunId);
+    return onReading.has(step.id) ? null : plannable;
   }
   if (plannable === 'transient') {
     return step.attemptCount >= (entry.maxAttempts ?? DEFAULT_MAX_ATTEMPTS) ? plannable : null;
@@ -587,7 +590,9 @@ export async function plannableFailure(
  * was opened for its failed attempt and no planner revision waits for a decision — phase P opens an
  * autonomous round for it; `'running'`: the autonomous round for that attempt runs; `null`: the
  * planner has nothing to do with it now (the run pauses for a person as it would without the
- * leave). The caller checks the leave, that the run runs and that `step` is in the plan in force.
+ * leave). While any step of the run stands failed on its reading (I-OC9) that is the answer for
+ * every step: a revision the platform adopts on its own could redo that one without its requester.
+ * The caller checks the leave, that the run runs and that `step` is in the plan in force.
  */
 export async function autonomousPlanning(
   client: PoolClient,
@@ -596,6 +601,7 @@ export async function autonomousPlanning(
   entry: PlanStep,
 ): Promise<'open' | 'running' | null> {
   if (!(await plannableFailure(client, workspaceId, step, entry))) return null;
+  if ((await stepsFailedOnReading(client, workspaceId, step.goalRunId)).size > 0) return null;
   const round = await client.query<{ status: string; kind: PlanningRoundKind }>(
     `select status, kind from goal_planning_rounds
       where workspace_id = $1 and goal_run_id = $2 and step_run_id = $3 and step_attempt = $4`,
@@ -686,6 +692,11 @@ async function openRound(
   if (base === null) return none;
   if ((await readGoalPlannerMode(client, ws, goal.id)) === null) return none;
   if (await plannerRevisionWaits(client, ws, goal.id)) return none;
+  // I-OC9: what the platform could adopt on its own waits with the step that failed on its reading
+  // ({@link autonomousPlanning}).
+  if (kind === 'autonomous' && (await stepsFailedOnReading(client, ws, goal.id)).size > 0) {
+    return none;
+  }
   const rounded = (step: StepRunRow) =>
     rounds.some((round) => round.stepRunId === step.id && round.stepAttempt === step.attemptCount);
   // A pause gets one round, for its latest failure; a running run's planning takes the latest

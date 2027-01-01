@@ -9,6 +9,8 @@ import {
   type ObjectiveOutcome,
   type ObservationAbsenceCheck,
   type ObservationCheck,
+  type ObserveCompareDeclaration,
+  type ReadingComparisonWire,
   type StepAcceptanceState,
   transition,
 } from '@nexttime/shared';
@@ -38,6 +40,7 @@ import {
   holdMayBeDeclared,
   workStarted,
 } from './check-baselines.js';
+import { readingComparison } from './compare.js';
 import { actionDisposition } from './disposition.js';
 import { moveGoalRun, moveStepRun } from './moves.js';
 import { GoalPlanSchema, isPlatformAcceptanceCheck, roundAcceptance } from './plan.js';
@@ -470,6 +473,10 @@ export interface GoalAcceptanceCheckView {
   /** A review's (S11 GO18): what it reviews and by which criteria, its reviewer Task once started,
    *  and what it came to once that Task ended with a report the platform read. */
   readonly review: GoalReviewView | null;
+  /** OC-1: what a step's reading-compare check holds to each other — and the two values, once it
+   *  `passed` or `failed`, in a read that may have them ({@link readGoalAcceptance}). */
+  readonly compare: ObserveCompareDeclaration | null;
+  readonly compared: ReadingComparisonWire | null;
   readonly attempts: number;
   readonly lastError: string | null;
   /** The evidence: the latest Observation (an observation), the latest Fact seen (a fact check),
@@ -572,11 +579,14 @@ export async function readOverriddenChecks(
   return Array.isArray(listed) ? (listed as OverriddenAcceptanceCheck[]) : [];
 }
 
-/** The run's verification — see the module comment. `null` when the run does not exist. */
+/** The run's verification — see the module comment. `null` when the run does not exist.
+ *  `comparedValues` (OC-1, I-OC6): with the values its steps' reading-compare checks held to each
+ *  other, what the platform saw among them — asked for only where a person is served. */
 export async function readGoalAcceptance(
   client: PoolClient,
   workspaceId: string,
   goalRunId: string,
+  options: { readonly comparedValues?: boolean } = {},
 ): Promise<GoalAcceptanceView | null> {
   const goal = await getGoalRun(client, workspaceId, goalRunId);
   if (!goal) return null;
@@ -588,6 +598,10 @@ export async function readGoalAcceptance(
       .map((check) => `${check.round}:${check.checkKey}`),
   );
   const stepRows = await listStepAcceptanceChecks(client, workspaceId, goalRunId);
+  const observed =
+    options.comparedValues === true
+      ? await readObservedValues(client, workspaceId, stepRows)
+      : new Map<string, unknown>();
   const steps: StepAcceptanceView[] = [];
   for (const step of await listStepRuns(client, workspaceId, goalRunId)) {
     const own = stepRows.filter((row) => row.stepRunId === step.id);
@@ -598,7 +612,7 @@ export async function readGoalAcceptance(
       stepKey: step.stepKey,
       attempt: step.attemptCount,
       state,
-      rounds: roundViews(own, () => false, new Map()).map((round) => ({
+      rounds: roundViews(own, () => false, new Map(), observed).map((round) => ({
         ...round,
         stepAttempt: own.find((row) => row.round === round.round)?.stepAttempt ?? 0,
       })),
@@ -620,6 +634,7 @@ export async function readGoalAcceptance(
       rows.some((row) => row.kind === 'review')
         ? await readRunReviews(client, workspaceId, goalRunId)
         : new Map(),
+      new Map(),
     ),
     steps,
     absenceBaselines: [...baselines.values()],
@@ -675,11 +690,31 @@ function stepAcceptanceState(
   return null;
 }
 
-/** Rows grouped by round, in the order the rows came. */
+/** What the platform saw for each reading-compare check of `rows` that was made, by its Observation
+ *  — the one place that value is kept (I-OC8). */
+async function readObservedValues(
+  client: PoolClient,
+  workspaceId: string,
+  rows: readonly AcceptanceCheckRow[],
+): Promise<ReadonlyMap<string, unknown>> {
+  const ids = rows.flatMap((row) =>
+    row.reading !== null && row.observationId !== null ? [row.observationId] : [],
+  );
+  if (ids.length === 0) return new Map();
+  const found = await client.query<{ id: string; value: unknown }>(
+    `select id, content -> 'value' as value from observations
+      where workspace_id = $1 and id = any($2::uuid[]) and content ? 'value'`,
+    [workspaceId, ids],
+  );
+  return new Map(found.rows.map((row) => [row.id, row.value]));
+}
+
+/** Rows grouped by round, in the order the rows came; `observed`: {@link readObservedValues}. */
 function roundViews(
   rows: readonly AcceptanceCheckRow[],
   isOverridden: (round: number, checkKey: string) => boolean,
   reviews: Awaited<ReturnType<typeof readRunReviews>>,
+  observed: ReadonlyMap<string, unknown>,
 ): GoalAcceptanceRoundView[] {
   const rounds = new Map<number, AcceptanceCheckRow[]>();
   for (const row of rows) rounds.set(row.round, [...(rounds.get(row.round) ?? []), row]);
@@ -698,6 +733,15 @@ function roundViews(
       fact: check.factCheck,
       prompt: check.prompt,
       review: reviewView(check, reviews),
+      compare: check.compareCheck,
+      compared:
+        check.compareCheck && check.observationId !== null && observed.has(check.observationId)
+          ? readingComparison(
+              check.compareCheck.relation,
+              check.reading,
+              observed.get(check.observationId),
+            )
+          : null,
       attempts: check.attempts,
       lastError: check.lastError,
       observationId: check.observationId,

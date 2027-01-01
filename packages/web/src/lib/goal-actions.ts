@@ -7,12 +7,7 @@ import type {
 } from '@nexttime/shared';
 import { goalWorkStarted } from './check-baselines.js';
 import { runningPlanningRound } from './goal-planner.js';
-import {
-  type ObjectNames,
-  laterVersionPart,
-  planCheckSentence,
-  roundCheckSentence,
-} from './goals.js';
+import { type ObjectNames, hasLaterStep, planCheckSentence, roundCheckSentence } from './goals.js';
 import type { Translate } from './i18n.js';
 
 /**
@@ -118,28 +113,20 @@ export function goalOperations(
     -readonly [K in keyof GoalOperations]: GoalOperations[K];
   } = {};
   const open = { disabledReason: null };
-  // GO19, OC-0: what a later version put in the plan, this one shows but neither starts nor edits.
-  const later = laterVersionPart(detail.planRevision.plan);
+  // GO19: a step a later version put in the plan, this one shows but neither starts nor edits.
+  const laterStep = hasLaterStep(detail.planRevision.plan);
 
   switch (detail.status) {
     case 'proposed':
       if (requester) {
-        ops.confirm =
-          later === 'step'
-            ? {
-                disabledReason: t(
-                  '计划里有这个版本的平台不执行的操作步：等平台升级后再确认，或者驳回它。',
-                  'The plan has an operation step, which this version of the platform does not run: confirm it once the platform is upgraded, or reject it.',
-                ),
-              }
-            : later === 'check'
-              ? {
-                  disabledReason: t(
-                    '计划里有这个版本的平台不做的读数对照检查：等平台升级后再确认，或者驳回它。',
-                    'The plan has a check that compares readings, which this version of the platform does not make: confirm it once the platform is upgraded, or reject it.',
-                  ),
-                }
-              : open;
+        ops.confirm = laterStep
+          ? {
+              disabledReason: t(
+                '计划里有这个版本的平台不执行的操作步：等平台升级后再确认，或者驳回它。',
+                'The plan has an operation step, which this version of the platform does not run: confirm it once the platform is upgraded, or reject it.',
+              ),
+            }
+          : open;
       }
       if (stopper) ops.reject = open;
       break;
@@ -169,23 +156,15 @@ export function goalOperations(
           : open;
       }
       if (requester) {
-        // Nor does the plan editor hold such a step, or send such a check.
-        ops.revise =
-          later === 'step'
-            ? {
-                disabledReason: t(
-                  '计划里有这个版本的平台不执行的操作步，编辑器装不下它：等平台升级后再修订。',
-                  'The plan has an operation step, which this version of the platform does not run and its editor cannot hold: revise it once the platform is upgraded.',
-                ),
-              }
-            : later === 'check'
-              ? {
-                  disabledReason: t(
-                    '计划里有这个版本的平台不做的读数对照检查，编辑器装不下它：等平台升级后再修订。',
-                    'The plan has a check that compares readings, which this version of the platform does not make and its editor cannot hold: revise it once the platform is upgraded.',
-                  ),
-                }
-              : open;
+        // Nor does the plan editor hold such a step.
+        ops.revise = laterStep
+          ? {
+              disabledReason: t(
+                '计划里有这个版本的平台不执行的操作步，编辑器装不下它：等平台升级后再修订。',
+                'The plan has an operation step, which this version of the platform does not run and its editor cannot hold: revise it once the platform is upgraded.',
+              ),
+            }
+          : open;
       }
       if (owner && !requester && !held) ops.hold = open;
       if (owner && held) ops.release = open;

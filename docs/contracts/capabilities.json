@@ -19464,11 +19464,11 @@
                                       }
                                     },
                                     "required": [
-                                      "kind",
-                                      "key",
                                       "reading",
                                       "observe",
-                                      "relation"
+                                      "relation",
+                                      "kind",
+                                      "key"
                                     ],
                                     "type": "object"
                                   }
@@ -22122,11 +22122,11 @@
                                   }
                                 },
                                 "required": [
-                                  "kind",
-                                  "key",
                                   "reading",
                                   "observe",
-                                  "relation"
+                                  "relation",
+                                  "kind",
+                                  "key"
                                 ],
                                 "type": "object"
                               }
@@ -32228,6 +32228,169 @@
                         "checkKey": {
                           "type": "string"
                         },
+                        "compare": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "observe": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "gatekeeperId": {
+                                      "format": "uuid",
+                                      "type": "string"
+                                    },
+                                    "operation": {
+                                      "maxLength": 200,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "params": {
+                                      "additionalProperties": {},
+                                      "type": "object"
+                                    },
+                                    "path": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "gatekeeperId",
+                                    "operation",
+                                    "path"
+                                  ],
+                                  "type": "object"
+                                },
+                                "reading": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "path": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "path"
+                                  ],
+                                  "type": "object"
+                                },
+                                "relation": {
+                                  "enum": [
+                                    "equals",
+                                    "same_set"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "reading",
+                                "observe",
+                                "relation"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "compared": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "observed": {
+                                  "anyOf": [
+                                    {
+                                      "type": [
+                                        "string",
+                                        "number",
+                                        "boolean"
+                                      ]
+                                    },
+                                    {
+                                      "items": {
+                                        "type": [
+                                          "string",
+                                          "number",
+                                          "boolean"
+                                        ]
+                                      },
+                                      "type": "array"
+                                    }
+                                  ]
+                                },
+                                "onlyInObserved": {
+                                  "anyOf": [
+                                    {
+                                      "items": {
+                                        "type": [
+                                          "string",
+                                          "number",
+                                          "boolean"
+                                        ]
+                                      },
+                                      "type": "array"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "onlyInReading": {
+                                  "anyOf": [
+                                    {
+                                      "items": {
+                                        "type": [
+                                          "string",
+                                          "number",
+                                          "boolean"
+                                        ]
+                                      },
+                                      "type": "array"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "reading": {
+                                  "anyOf": [
+                                    {
+                                      "type": [
+                                        "string",
+                                        "number",
+                                        "boolean"
+                                      ]
+                                    },
+                                    {
+                                      "items": {
+                                        "type": [
+                                          "string",
+                                          "number",
+                                          "boolean"
+                                        ]
+                                      },
+                                      "type": "array"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "reading",
+                                "observed",
+                                "onlyInReading",
+                                "onlyInObserved"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "decisionId": {
                           "type": [
                             "string",
@@ -32718,6 +32881,8 @@
                         "fact",
                         "prompt",
                         "review",
+                        "compare",
+                        "compared",
                         "attempts",
                         "lastError",
                         "observationId",
@@ -32925,6 +33090,169 @@
                               },
                               "checkKey": {
                                 "type": "string"
+                              },
+                              "compare": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "observe": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "gatekeeperId": {
+                                            "format": "uuid",
+                                            "type": "string"
+                                          },
+                                          "operation": {
+                                            "maxLength": 200,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "params": {
+                                            "additionalProperties": {},
+                                            "type": "object"
+                                          },
+                                          "path": {
+                                            "maxLength": 512,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "gatekeeperId",
+                                          "operation",
+                                          "path"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "reading": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "path": {
+                                            "maxLength": 512,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "path"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "relation": {
+                                        "enum": [
+                                          "equals",
+                                          "same_set"
+                                        ],
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "reading",
+                                      "observe",
+                                      "relation"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "compared": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "observed": {
+                                        "anyOf": [
+                                          {
+                                            "type": [
+                                              "string",
+                                              "number",
+                                              "boolean"
+                                            ]
+                                          },
+                                          {
+                                            "items": {
+                                              "type": [
+                                                "string",
+                                                "number",
+                                                "boolean"
+                                              ]
+                                            },
+                                            "type": "array"
+                                          }
+                                        ]
+                                      },
+                                      "onlyInObserved": {
+                                        "anyOf": [
+                                          {
+                                            "items": {
+                                              "type": [
+                                                "string",
+                                                "number",
+                                                "boolean"
+                                              ]
+                                            },
+                                            "type": "array"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "onlyInReading": {
+                                        "anyOf": [
+                                          {
+                                            "items": {
+                                              "type": [
+                                                "string",
+                                                "number",
+                                                "boolean"
+                                              ]
+                                            },
+                                            "type": "array"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "reading": {
+                                        "anyOf": [
+                                          {
+                                            "type": [
+                                              "string",
+                                              "number",
+                                              "boolean"
+                                            ]
+                                          },
+                                          {
+                                            "items": {
+                                              "type": [
+                                                "string",
+                                                "number",
+                                                "boolean"
+                                              ]
+                                            },
+                                            "type": "array"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "reading",
+                                      "observed",
+                                      "onlyInReading",
+                                      "onlyInObserved"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               },
                               "decisionId": {
                                 "type": [
@@ -33416,6 +33744,8 @@
                               "fact",
                               "prompt",
                               "review",
+                              "compare",
+                              "compared",
                               "attempts",
                               "lastError",
                               "observationId",
@@ -35049,11 +35379,11 @@
                                     }
                                   },
                                   "required": [
-                                    "kind",
-                                    "key",
                                     "reading",
                                     "observe",
-                                    "relation"
+                                    "relation",
+                                    "kind",
+                                    "key"
                                   ],
                                   "type": "object"
                                 }
@@ -39002,11 +39332,11 @@
                                 }
                               },
                               "required": [
-                                "kind",
-                                "key",
                                 "reading",
                                 "observe",
-                                "relation"
+                                "relation",
+                                "kind",
+                                "key"
                               ],
                               "type": "object"
                             }
@@ -62254,11 +62584,11 @@
                                       }
                                     },
                                     "required": [
-                                      "kind",
-                                      "key",
                                       "reading",
                                       "observe",
-                                      "relation"
+                                      "relation",
+                                      "kind",
+                                      "key"
                                     ],
                                     "type": "object"
                                   }
@@ -64064,11 +64394,11 @@
                                   }
                                 },
                                 "required": [
-                                  "kind",
-                                  "key",
                                   "reading",
                                   "observe",
-                                  "relation"
+                                  "relation",
+                                  "kind",
+                                  "key"
                                 ],
                                 "type": "object"
                               }
@@ -81395,6 +81725,77 @@
                                 "fact"
                               ],
                               "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "key": {
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "observe_compare",
+                                  "type": "string"
+                                },
+                                "observe": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "gatekeeperId": {
+                                      "format": "uuid",
+                                      "type": "string"
+                                    },
+                                    "operation": {
+                                      "maxLength": 200,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "params": {
+                                      "additionalProperties": {},
+                                      "type": "object"
+                                    },
+                                    "path": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "gatekeeperId",
+                                    "operation",
+                                    "path"
+                                  ],
+                                  "type": "object"
+                                },
+                                "reading": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "path": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "path"
+                                  ],
+                                  "type": "object"
+                                },
+                                "relation": {
+                                  "enum": [
+                                    "equals",
+                                    "same_set"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "reading",
+                                "observe",
+                                "relation",
+                                "kind",
+                                "key"
+                              ],
+                              "type": "object"
                             }
                           ]
                         },
@@ -96315,6 +96716,77 @@
                                 "kind",
                                 "key",
                                 "fact"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "key": {
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "observe_compare",
+                                  "type": "string"
+                                },
+                                "observe": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "gatekeeperId": {
+                                      "format": "uuid",
+                                      "type": "string"
+                                    },
+                                    "operation": {
+                                      "maxLength": 200,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "params": {
+                                      "additionalProperties": {},
+                                      "type": "object"
+                                    },
+                                    "path": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "gatekeeperId",
+                                    "operation",
+                                    "path"
+                                  ],
+                                  "type": "object"
+                                },
+                                "reading": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "path": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "path"
+                                  ],
+                                  "type": "object"
+                                },
+                                "relation": {
+                                  "enum": [
+                                    "equals",
+                                    "same_set"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "reading",
+                                "observe",
+                                "relation",
+                                "kind",
+                                "key"
                               ],
                               "type": "object"
                             }

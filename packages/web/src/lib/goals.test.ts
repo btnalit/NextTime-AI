@@ -1978,60 +1978,7 @@ describe('lib/goals', () => {
     );
   });
 
-  it('OC-0: a run paused at a step with a check this version does not make says which, and what is left to do', () => {
-    const budget = goalBudgetRows(goalRun(), zh);
-    const base = goalDetail();
-    const compare = {
-      kind: 'observe_compare',
-      key: 'as_reported',
-      reading: { path: 'expiring' },
-      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
-      relation: 'equals',
-    } as const;
-    const [step] = base.planRevision.plan.steps;
-    const paused = (run: Partial<StepRunWire>, acceptance: readonly object[] = [compare]) => ({
-      ...base,
-      status: 'paused' as const,
-      pauseReason: 'needs_decision' as const,
-      planRevision: {
-        ...base.planRevision,
-        plan: { steps: [{ ...step, key: 'fetch', acceptance }] } as GoalPlan,
-      },
-      steps: [stepRun({ attempts: [], stepKey: 'fetch', ...run })],
-    });
-    const note = (goal: GoalDetailWire, t = zh) => goalStateNote(goal, undefined, budget, t)?.text;
-    for (const status of ['ready', 'waiting'] as const) {
-      expect(note(paused({ status })), status).toBe(
-        '需要人决定：步骤「fetch」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者取消目标。',
-      );
-    }
-    expect(note(paused({ status: 'waiting' }), en)).toBe(
-      'A person must decide: step “fetch” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or cancel the goal.',
-    );
-    // Not one whose Worker still runs, that is done, not reached or replaced — nor a check made here.
-    for (const other of [
-      { status: 'running' },
-      { status: 'succeeded' },
-      { status: 'pending' },
-      { status: 'waiting', supersededInRevision: 2 },
-    ] as const) {
-      expect(note(paused(other)), JSON.stringify(other)).not.toContain('读数对照');
-    }
-    const made = { kind: 'observe_absent', key: 'gone', check: compare.observe };
-    expect(note(paused({ status: 'waiting' }, [made]))).not.toContain('读数对照');
-
-    // Failed itself: said before its requester tries it again, which would only stop there.
-    expect(note(paused({ status: 'failed' }))).toBe(
-      '需要人决定：步骤「fetch」失败了，它的验收里有读数对照检查，这个版本的平台不做这种检查，现在重试只会再停在这里。平台升级到能做它的版本后按「继续」重试，或者结束目标。',
-    );
-    expect(note(paused({ status: 'failed' }, [made]))).not.toContain('读数对照');
-    // Beside one that can be tried again here, the steps marked below are what there is to decide.
-    const one = paused({ status: 'failed' });
-    const beside = { ...one, steps: [...one.steps, stepRun({ stepKey: 'go', status: 'failed' })] };
-    expect(note(beside)).not.toContain('读数对照');
-  });
-
-  it('GO19, OC-0: a proposal this version cannot start says so first, not that it waits to be confirmed', () => {
+  it('GO19: a proposal this version cannot start says so first, not that it waits to be confirmed', () => {
     const budget = goalBudgetRows(goalRun(), zh);
     const base = goalDetail({ status: 'proposed', currentRevision: null });
     const note = (steps: readonly object[], readerIsRequester: boolean) =>
@@ -2059,8 +2006,9 @@ describe('lib/goals', () => {
     expect(note([worker, act], true)).toBe(
       '计划里有这个版本的平台不执行的操作步：等平台升级后你才能确认，现在只能驳回。',
     );
+    // OC-1: one with a reading-compare check is confirmed as any other is.
     expect(note([{ ...worker, acceptance: [compare] }], false)).toBe(
-      '计划里有这个版本的平台不做的读数对照检查：等平台升级后请求人才能确认，现在只能驳回。',
+      '等请求人确认计划、验收检查和预算；确认之后才开始。',
     );
   });
 
@@ -2420,7 +2368,7 @@ describe('lib/goals', () => {
     expect(checkErrorLabel('absence_not_reviewed', en)).toMatch(/^Nobody confirmed/);
   });
 
-  it('OC-0: a reading-compare check reads as what is looked at and what it is held to, in both languages', () => {
+  it('OC-1: a reading-compare check reads as what is looked at and what it is held to, in both languages', () => {
     const observe = {
       gatekeeperId: '66000000-0000-4000-8000-0000000000d1',
       operation: 'svc.list',

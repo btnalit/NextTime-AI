@@ -22,12 +22,14 @@ import {
   MAX_STEP_RECONCILE_DECLARATIONS,
   type ObservationAbsenceCheck,
   type ObservationCheck,
+  type ObserveCompareCheck,
+  type ObserveCompareDeclaration,
+  type ObserveCompareRelation,
   type PlanHint,
   type PlanStep,
   PlanStepSchema,
   type Predicate,
   type ProcedureStep,
-  type ProposedWorkerPlanStep,
   STEP_KEY_PATTERN,
   type StepAcceptanceCheck,
   StepAcceptanceCheckSchema,
@@ -38,13 +40,11 @@ import {
   type WorkerSpec,
   type WorkerStepAcceptanceCheck,
   boundedEcho,
-  isStepCheckMade,
   isWorkerPlanStep,
   namesASecretField,
   operationAbsentAnswers,
   planStepKind,
   quotedName,
-  stepAcceptance,
   visibleText,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -69,7 +69,11 @@ import {
   type PredicateLintBudget,
   bindingPathProblems,
   bindingSchemaProblems,
+  comparePathProblems,
   lintPredicate,
+  pathRootFields,
+  pathSchemaTypes,
+  pathSelects,
   pathVisits,
   predicateLiterals,
 } from '../../substrate/epistemic/index.js';
@@ -86,6 +90,7 @@ import {
   requesterAllowedModels,
 } from '../task/index.js';
 import { type DraftViewer, classifySkillRefs, getWorkerDefinition } from '../worker/index.js';
+import { pathCredentialProblems } from './compare.js';
 import { actingStepKeys } from './plan-acts.js';
 
 /**
@@ -128,7 +133,10 @@ import { actingStepKeys } from './plan-acts.js';
  *     never waits on a person), keys unique within the step. The platform makes them after each
  *     attempt whose work is done (`advance.ts` phase A, `acceptance-check.ts`). Changing them
  *     changes the step's entry, so a revision that does redefines the step (I-G2), like any other
- *     change to it;
+ *     change to it. A Worker step's may be one kind more, `observe_compare` (OC-1,
+ *     docs/reading-compare-check-design-2026-12-31.md): a value of its own declared output held to
+ *     one the platform observes for itself ({@link compareShapeProblems}) — no other step has an
+ *     output to read, and no goal's own check is one (I-OC7);
  *   - `outputSchema` (S11 GO5d-1, plan §4.5) — what the step's Worker reports as its structured
  *     `output` (`@nexttime/shared` `output-schema.ts`, a bounded JSON Schema subset whose root is an
  *     object). `report_task_result` refuses a result that does not meet it, naming each place, and
@@ -156,9 +164,6 @@ import { actingStepKeys } from './plan-acts.js';
  * so a goal a later version made still reads here — masked as every plan is ({@link planAsRead}) —
  * but this version does not run them: `parsePlan` refuses a plan that holds one
  * ({@link kindNotRun}), and a running goal that reaches one pauses for a person (`advance.ts`).
- * So with a Worker step's `observe_compare` acceptance check (OC-0, docs/reading-compare-check-
- * design-2026-12-31.md): the schema knows it, and this version does not make it
- * ({@link checksNotMade}).
  *
  * The plan's `acceptance` (S11 GO4a, plan §4.6, I-G5) — what has to hold before the goal is
  * achieved, checked once every step is done (`advance.ts` phase V, `acceptance-check.ts`); each
@@ -243,9 +248,8 @@ export {
 };
 export type { AcceptanceCheck, GoalPlan, PlanHint, PlanStep, StepAcceptanceCheck, StepReconcile };
 
-/** A step this version runs (GO19): a Worker's — each acceptance check of it one this version makes
- *  (OC-0) — or a person's to decide. */
-export type RunnablePlanStep = ProposedWorkerPlanStep | ApprovalPlanStep;
+/** A step this version runs (GO19): a Worker's, or a person's to decide. */
+export type RunnablePlanStep = WorkerPlanStep | ApprovalPlanStep;
 
 /** A plan this version runs. */
 export type RunnablePlan = Omit<GoalPlan, 'steps'> & { readonly steps: RunnablePlanStep[] };
@@ -291,18 +295,6 @@ export function nestedProblem(key: string): string {
  *  whose plan already holds it pauses with. */
 export function kindNotRun(step: PlanStep): string {
   return `step "${step.key}": this version does not run ${planStepKind(step)} steps`;
-}
-
-/** OC-0: the acceptance checks of `step` this version does not make — why a plan with one is
- *  refused, and what a goal whose plan already holds one pauses with. */
-export function checksNotMade(step: PlanStep): readonly string[] {
-  return stepAcceptance(step).flatMap((check, index) =>
-    isStepCheckMade(check)
-      ? []
-      : [
-          `step "${step.key}": acceptance[${index}] "${check.key}": this version does not make ${check.kind} checks`,
-        ],
-  );
 }
 
 /** RS2: `check` but for its `intent`. */
@@ -359,7 +351,7 @@ export function parsePlan(plan: unknown): RunnablePlan {
     problems.push(...reconcileShapeProblems(step, shaped.acceptance ?? [], lintBudget));
     problems.push(
       ...acceptanceShapeProblems(step.acceptance ?? [], lintBudget, `step "${step.key}": `),
-      ...checksNotMade(step),
+      ...compareShapeProblems(step, lintBudget),
     );
   }
   problems.push(...acceptanceShapeProblems(shaped.acceptance ?? [], lintBudget, ''));
@@ -371,10 +363,8 @@ export function parsePlan(plan: unknown): RunnablePlan {
     steps: shaped.steps.flatMap((step): RunnablePlanStep[] => {
       if (step.kind === 'operation') return [];
       if (step.kind === 'approval') return [step];
-      const { kind, acceptance, ...entry } = step;
-      return [
-        { ...entry, ...(acceptance ? { acceptance: acceptance.filter(isStepCheckMade) } : {}) },
-      ];
+      const { kind, ...entry } = step;
+      return [entry];
     }),
     ...(shaped.acceptance ? { acceptance: shaped.acceptance.map(withoutDefaultIntent) } : {}),
   };
@@ -425,9 +415,7 @@ function acceptanceShapeProblems(
     }
     // GO18: a review's own rules are `reviewShapeProblems`'s.
     if (check.kind === 'review') return;
-    // OC-0: refused whole ({@link checksNotMade}). The version that makes it (OC-1) judges its two
-    // paths here — their length in `lintBudget`, and the credential rule by name (I-OC5); no type
-    // asks for that.
+    // OC-1: a reading-compare check's are `compareShapeProblems`'s.
     if (check.kind === 'observe_compare') return;
     if (check.kind === 'fact_predicate') {
       for (const problem of factSelectorProblems(check.fact)) problems.push(`${where}: ${problem}`);
@@ -449,6 +437,95 @@ function acceptanceShapeProblems(
   });
   return problems;
 }
+
+/**
+ * OC-1 (docs/reading-compare-check-design-2026-12-31.md §6.2): what a step's reading-compare checks
+ * may say, before anything they refer to is looked up. The step declares an `outputSchema`: a
+ * reading is a field of an output its Worker is held to report. Both paths are ones a value may be
+ * taken by (`comparePathProblems`, spending from the plan's `lintBudget`) and carry no credential
+ * among their literals; the reading's starts at properties the schema declares at its top and
+ * selects nothing it rules out, as a binding's. Neither certainly selects what the relation does not
+ * take — one value for `equals`, a list of them for `same_set`: such a check could only say, once the
+ * step's work is done, that it cannot be made.
+ */
+function compareShapeProblems(
+  step: WorkerPlanStep,
+  lintBudget: PredicateLintBudget,
+): readonly string[] {
+  const problems: string[] = [];
+  (step.acceptance ?? []).forEach((check, index) => {
+    if (check.kind !== 'observe_compare') return;
+    const where = `step "${step.key}": acceptance[${index}] "${check.key}"`;
+    const { outputSchema: schema } = step;
+    if (!schema) {
+      problems.push(
+        `${where}: the step declares no outputSchema — a reading is taken only from a declared output`,
+      );
+    }
+    for (const problem of readingPathProblems(check, schema, lintBudget)) {
+      problems.push(`${where}: reading: ${problem}`);
+    }
+    for (const problem of observedPathProblems(check, lintBudget)) {
+      problems.push(`${where}: observe: ${problem}`);
+    }
+  });
+  return problems;
+}
+
+function readingPathProblems(
+  { reading: { path }, relation }: ObserveCompareCheck,
+  schema: WorkerPlanStep['outputSchema'],
+  lintBudget: PredicateLintBudget,
+): readonly string[] {
+  const problems = [
+    ...comparePathProblems(path, 'output', lintBudget),
+    ...pathCredentialProblems(path),
+  ];
+  if (problems.length > 0 || !schema) return problems;
+  const undeclared = pathRootFields(path).filter(
+    (field) => !Object.hasOwn(schema.properties ?? {}, field),
+  );
+  if (undeclared.length > 0) {
+    return [
+      `path "${path}" starts at ${undeclared.map((field) => quotedName(field)).join(', ')}, which the outputSchema does not declare at its top level`,
+    ];
+  }
+  const ruledOut = bindingSchemaProblems(path, schema);
+  if (ruledOut.length > 0) return ruledOut;
+  const types = pathSchemaTypes(path, schema);
+  const items = pathSchemaTypes(`${path}[0]`, schema);
+  const takes = (said: readonly string[] | null, taken: readonly string[]) =>
+    said === null || said.some((type) => taken.includes(type));
+  const fits =
+    relation === 'equals'
+      ? takes(types, ['string', 'number', 'integer', 'boolean'])
+      : takes(types, ['array']) && takes(items, ['string', 'number', 'integer']);
+  return fits ? relationProblems(path, relation) : [notTaken(path, relation)];
+}
+
+function observedPathProblems(
+  { observe: { path }, relation }: ObserveCompareCheck,
+  lintBudget: PredicateLintBudget,
+): readonly string[] {
+  const problems = [
+    ...comparePathProblems(path, 'answer', lintBudget),
+    ...pathCredentialProblems(path),
+  ];
+  return problems.length > 0 ? problems : relationProblems(path, relation);
+}
+
+/** Whether `path` says by its own form that it selects what `relation` does not take. */
+function relationProblems(path: string, relation: ObserveCompareRelation): readonly string[] {
+  const selects = pathSelects(path);
+  return selects === null || (selects === 'one') === (relation === 'equals')
+    ? []
+    : [notTaken(path, relation)];
+}
+
+const notTaken = (path: string, relation: ObserveCompareRelation): string =>
+  relation === 'equals'
+    ? `path "${path}" does not select one value — "equals" holds a text, a number or a boolean to another; compare lists with "same_set"`
+    : `path "${path}" does not select a list of texts or numbers — "same_set" holds one such list to another; compare one value with "equals"`;
 
 /** S11 GO18: the plan's reviews — at most {@link MAX_PLAN_REVIEW_CHECKS}, each reviewing steps of
  *  the plan (`stepKeys`) once each and scoring criteria whose keys are unique and whose
@@ -1600,9 +1677,14 @@ async function acceptanceReferenceProblems(
   client: PoolClient,
   workspaceId: string,
   requester: string,
-  check: AcceptanceCheck | StepAcceptanceCheck,
+  check: AcceptanceCheck | WorkerStepAcceptanceCheck,
 ): Promise<readonly string[]> {
   if (check.kind === 'requester_confirm' || check.kind === 'review') return [];
+  if (check.kind === 'observe_compare') {
+    return (await observationCheckProblems(client, workspaceId, check.observe)).map(
+      (problem) => `observe: ${problem}`,
+    );
+  }
   if (check.kind === 'observe_predicate' || check.kind === 'observe_absent') {
     return (await observationCheckProblems(client, workspaceId, check.check)).map(
       (problem) => `check: ${problem}`,
@@ -1836,13 +1918,13 @@ async function reconcileReferenceProblems(
  *  check — refers to, as of now: what `observe_operation` would let anyone in the workspace call
  *  (`observeRefusal` without a member's own exclusions — the requester's are applied when the
  *  observation is made, `platform-observation.ts`), with params the credential review lets
- *  through; for an absence check (no predicate), an Operation whose published definition declares
+ *  through; for an absence check (no predicate, nor the path of a value to compare), an Operation whose published definition declares
  *  which answers mean "does not exist" (`operationAbsentAnswers`, part A) and whose publisher
  *  confirmed the gate's credentials can see what it looks up (`absentAnswersReview`, B-a). */
 async function observationCheckProblems(
   client: PoolClient,
   workspaceId: string,
-  check: ObservationCheck | ObservationAbsenceCheck,
+  check: ObservationCheck | ObservationAbsenceCheck | ObserveCompareDeclaration['observe'],
 ): Promise<readonly string[]> {
   const gatekeeper = await getGatekeeper(client, workspaceId, check.gatekeeperId);
   const published = await getPublishedOperation(
@@ -1859,7 +1941,7 @@ async function observationCheckProblems(
     platformPolicy: await readGatekeeperPlatformPolicy(client, workspaceId, check.gatekeeperId),
   });
   if (refusal) return [`"${check.operation}" cannot be observed (${refusal.reason})`];
-  if (!('expect' in check) && published) {
+  if (!('expect' in check) && !('path' in check) && published) {
     if (!operationAbsentAnswers(published.operation)) {
       return [
         `"${check.operation}" declares no answer that means the thing looked up does not exist (binding absent_statuses / absent_exit_codes), so nothing it answers could meet an absence check`,

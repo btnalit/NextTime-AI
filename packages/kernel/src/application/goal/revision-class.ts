@@ -40,7 +40,10 @@ import type { GoalRunRow } from './types.js';
  *   - `step_acceptance_changed`: a step of the plan in force that has not ended is changed or
  *     removed, and one of its acceptance checks is no longer declared, unchanged, by any step of the
  *     proposed plan that will still run. A check moved to a new step, or a new check added, needs
- *     nobody: what had to hold still has to;
+ *     nobody: what had to hold still has to. But a new or changed `observe_compare` check does (OC-1,
+ *     D10) — one no step of the plan in force declares, ended ones included: the call the platform
+ *     makes for the requester, and the value it holds a report to, are ones they have agreed to
+ *     (I-OC2);
  *   - `execution_step`: a step the revision adds or changes can act — it declares `nested`
  *     (Workers of its own; `parsePlan` refuses it since legacy 981, so a revised plan reaching
  *     here never says it — the check stays for a plan read any other way), `reconcile` checks (it
@@ -193,6 +196,15 @@ export function classifyPlannerRevision(
     if (stepAcceptance(step).some((check) => !stillChecked.has(checkBody(check)))) {
       add('step_acceptance_changed', step.key);
     }
+  }
+
+  // OC-1 (D10): a reading-compare check the plan in force declares nowhere.
+  const inForce = new Set(base.steps.flatMap((step) => stepAcceptance(step).map(checkBody)));
+  for (const step of candidate.steps) {
+    const added = stepAcceptance(step).some(
+      (check) => check.kind === 'observe_compare' && !inForce.has(checkBody(check)),
+    );
+    if (added) add('step_acceptance_changed', step.key);
   }
 
   for (const keys of Object.values(approvalStepChanges(base, candidate, ended))) {

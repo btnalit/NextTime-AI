@@ -6,12 +6,17 @@ import {
   type PredicateLintBudget,
   bindingPathProblems,
   bindingSchemaProblems,
+  comparePathProblems,
   documentPathProblems,
   evaluatePredicate,
   lintPredicate,
+  pathLiterals,
+  pathSchemaTypes,
+  pathSelects,
   pathVisits,
   pathWeighsValues,
   predicateRefusalProbes,
+  readsFieldNeverThere,
   selectPath,
 } from './predicate.js';
 
@@ -719,5 +724,151 @@ describe("document paths (S10 E3-1b: an evaluation case's assertions)", () => {
     expect(
       evaluatePredicate(never, { result: {}, calls: [{ ...call, gatekeeperId: 'other' }] }).outcome,
     ).toBe('satisfied');
+  });
+});
+
+describe('paths of a reading-compare check (OC-1)', () => {
+  it('takes a count, a name list and a filter of what the source holds', () => {
+    for (const path of [
+      'length(containers)',
+      "containers[?state != 'running'].name",
+      "length(containers[?state == 'exited'])",
+      'sort(containers[].name)',
+      'info.version',
+      'containers[0].name || host.name',
+    ]) {
+      expect(comparePathProblems(path, 'answer'), path).toEqual([]);
+      expect(comparePathProblems(path, 'output'), path).toEqual([]);
+    }
+  });
+
+  it.each([
+    ['@', /reads the answer as a whole/],
+    ['length(@)', /reads the answer as a whole/],
+    ['keys(@)', /reads the answer as a whole/],
+    ['[0].name', null],
+    ['*', /reads the answer as a whole/],
+    ['`12`', /reads nothing from the answer/],
+    ['containers[', /is not a JMESPath expression/],
+    ['containers && `12`', /every branch of \|\| and && must read a named field/],
+    ['containers | `12`', /selects a value of no result/],
+    ['length(containers || `[]`)', /every branch/],
+    ['containers[].{n: name}', /makes an object/],
+    ['merge(a, b).x', /makes an object/],
+    ['a.__proto__.b', /goes through __proto__/],
+    ['message', /selects a value of .*"message"/],
+    // False on an answer that says nothing, as a report of false would be: take the value itself.
+    ["state == 'running'", /selects a value of no result/],
+  ] as const)('%s as the answer’s path', (path, refused) => {
+    const problems = comparePathProblems(path, 'answer');
+    if (refused === null) expect(problems).toEqual([]);
+    else expect(problems.join('; ')).toMatch(refused);
+  });
+
+  it('an output is not tried on refusals: a field named message is a fair one to report', () => {
+    expect(comparePathProblems('message', 'output')).toEqual([]);
+    expect(comparePathProblems('length(@)', 'output')[0]).toMatch(/reads the output as a whole/);
+  });
+
+  it('refuses a field named for a credential, filtered on, compared or taken', () => {
+    for (const path of [
+      "users[?password == 'x'].name",
+      'length(users[?apiKey])',
+      'auth.token',
+      'contains(users[].secret, `1`)',
+    ]) {
+      expect(comparePathProblems(path, 'answer').join(), path).toMatch(/named for a credential/);
+    }
+  });
+
+  it('spends what its probes take from the plan’s budget', () => {
+    const budget: PredicateLintBudget = { remaining: 300 };
+    expect(comparePathProblems('length(containers)', 'answer', budget)).toEqual([]);
+    expect(budget.remaining).toBe(300 - 'length(containers)'.length * 8);
+    expect(comparePathProblems('length(containers)', 'answer', budget)).toEqual([]);
+    expect(comparePathProblems('length(containers)', 'answer', budget)[0]).toMatch(
+      /the plan's checks together/,
+    );
+  });
+
+  it('says what a path always selects, one value or a list, and nothing when the data decides', () => {
+    for (const path of ['length(a)', "a == 'x'", '!a', 'a | length(@)', "join(',', a)"]) {
+      expect(pathSelects(path), path).toBe('one');
+    }
+    for (const path of [
+      'a[]',
+      'a[].b',
+      'a[?b]',
+      'a[*].b',
+      'a.*',
+      'sort(a)',
+      '[a, b]',
+      'a | keys(@)',
+    ])
+      expect(pathSelects(path), path).toBe('list');
+    for (const path of ['a', 'a.b', 'a[0]', 'a || b', 'sort(a)[0]', 'max_by(a, &b).c'])
+      expect(pathSelects(path), path).toBeNull();
+  });
+
+  it('pathSchemaTypes: what a plain path’s schema says, as far as it says', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        total: { type: 'integer' },
+        names: { type: 'array', items: { type: 'string' } },
+        state: { type: ['string', 'null'] },
+        open: {},
+      },
+    } as const;
+    expect(pathSchemaTypes('total', schema)).toEqual(['integer']);
+    expect(pathSchemaTypes('names', schema)).toEqual(['array']);
+    expect(pathSchemaTypes('names[0]', schema)).toEqual(['string']);
+    expect(pathSchemaTypes('state', schema)).toEqual(['string', 'null']);
+    for (const path of ['open', 'open.x', 'missing', 'length(names)', 'names[]']) {
+      expect(pathSchemaTypes(path, schema), path).toBeNull();
+    }
+  });
+
+  it('pathLiterals: every literal of a path; none of one that does not compile', () => {
+    expect(pathLiterals("a[?b == 'x' && c > `3`].d")).toEqual(['x', 3]);
+    expect(pathLiterals('a[')).toEqual([]);
+  });
+
+  describe('a field that is never there (I-OC10)', () => {
+    const answer = {
+      containers: [
+        { name: 'web', state: 'running', labels: { tier: 'front' } },
+        { name: 'db', state: 'exited' },
+      ],
+      images: [],
+      total: 2,
+    };
+    it.each([
+      // The three the kernel seat measured: each passes the probes and selects nothing, or 0.
+      ["containers[?status == 'exited'].name", true],
+      ["length(containers[?status == 'exited'])", true],
+      ['containers[].Name', true],
+      ["containers[?state == 'paused'].Name", true],
+      ['contaners[].name', true],
+      ['totals', true],
+      ["containers[?state == 'exited'].name", false],
+      ["containers[?state == 'paused'].name", false],
+      ['length(containers)', false],
+      // No object there to lack it, and one object of several that has it.
+      ['images[].tag', false],
+      ['containers[].labels.tier', false],
+      ['containers[].labels.zone', true],
+      ['sort_by(containers, &name)[0].state', false],
+      ['sort_by(containers, &created)[0].state', true],
+      ['containers[*].name | [0]', false],
+      ['total', false],
+    ])('%s → %s', (path, never) => {
+      expect(readsFieldNeverThere(answer, path)).toBe(never);
+    });
+    it('a list at the top, and nothing at all', () => {
+      expect(readsFieldNeverThere([{ a: 1 }], '[].a')).toBe(false);
+      expect(readsFieldNeverThere([{ a: 1 }], '[].b')).toBe(true);
+      expect(readsFieldNeverThere(null, 'a')).toBe(false);
+    });
   });
 });

@@ -2,6 +2,7 @@ import {
   type OutputSchema,
   type Predicate,
   type PredicateLeaf,
+  namesASecretField,
   predicateLeaves,
 } from '@nexttime/shared';
 import jmespath from 'jmespath';
@@ -1102,6 +1103,246 @@ export function pathVisits(path: string): number {
   const ast: unknown = compilePath(path);
   if (!isPathNode(ast)) return 1;
   return takesTooMuch(ast) ? 0 : visitsOf(ast);
+}
+
+// ----- reading-compare paths (OC-1) ------------------------------------------------------------
+
+/** Every literal in `path` (`` `"x"` ``, `'x'`, a filter's operand), for the credential review of a
+ *  reading-compare check. One that does not compile has none — {@link comparePathProblems} refuses
+ *  it. */
+export function pathLiterals(path: string): readonly unknown[] {
+  let ast: unknown;
+  try {
+    ast = compilePath(path);
+  } catch {
+    return [];
+  }
+  return isPathNode(ast) ? literalValues(ast, []) : [];
+}
+
+/** Whether `node` makes an object of its own — `{a: b}` or `merge(…)` — anywhere. */
+function makesObject(node: PathNode): boolean {
+  return (
+    node.type === 'MultiSelectHash' ||
+    (node.type === 'Function' && node.name === 'merge') ||
+    childNodes(node).some(makesObject)
+  );
+}
+
+/** What of a reading-compare check a path takes its value from: the step's `output`, or the
+ *  gate's `answer`. */
+export type ComparedSource = 'output' | 'answer';
+
+/**
+ * OC-1 (docs/reading-compare-check-design-2026-12-31.md §6.2): why `path` cannot take a value of
+ * `source` that a reading-compare check may hold to another — `[]` when it can. Held to
+ * {@link bindingPathProblems}, and:
+ *
+ *   - it reads `source` through named fields, each branch of `||` and `&&` too (the lint's anchoring,
+ *     {@link rootRead}): ``containers && `12` `` is 12 whatever the containers are;
+ *   - no field it reads is named for a credential: every read hides what such a field holds, so what
+ *     it says of one is never the value (I-OC5);
+ *   - it makes no object: a check compares a value or a list of values, and a name the path gives
+ *     is none the source could lack ({@link readsFieldNeverThere});
+ *   - it selects nothing of a source that says nothing ({@link PREDICATE_EMPTY_PROBES}), nor of an
+ *     answer that says no ({@link PREDICATE_REFUSAL_ANSWERS}): `length(@)` is 0 on `{}`, and would
+ *     agree with a report of 0. The lint's probes at each place are not applied: they would refuse
+ *     `length(containers)`, a fair thing to compare.
+ *
+ * What the probes take is spent from `budget`, which the plan's predicates share.
+ */
+export function comparePathProblems(
+  path: string,
+  source: ComparedSource,
+  budget?: PredicateLintBudget,
+): readonly string[] {
+  const basic = bindingPathProblems(path);
+  if (basic.length > 0) {
+    return basic.map((problem) => problem.replace('the output', `the ${source}`));
+  }
+  const ast = compilePath(path) as PathNode;
+  const problems: string[] = [];
+  const secret = [...fieldNames(ast, new Set())].filter((name) => namesASecretField(name));
+  if (secret.length > 0) {
+    problems.push(
+      `path "${path}" reads ${secret.map((name) => JSON.stringify(name)).join(', ')}, a field named for a credential — every read hides what it holds, so nothing can be compared with it`,
+    );
+  }
+  if (makesObject(ast)) {
+    problems.push(
+      `path "${path}" makes an object ({…} or merge) — take a value, or a list of values, as the ${source} holds it`,
+    );
+  }
+  const read = rootRead(ast);
+  if (read === 'branch') {
+    problems.push(`path "${path}": every branch of || and && must read a named field`);
+  } else if (read !== 'field') {
+    problems.push(
+      `path "${path}" reads the ${source} as a whole (@, *, keys, values or a position) instead of a named field`,
+    );
+  }
+  try {
+    addPlacesRead(ast, new Map());
+  } catch (err) {
+    if (!(err instanceof TooManyPlaces)) throw err;
+    problems.push(`path "${path}" reads too many places of the ${source} — take fewer fields`);
+  }
+  if (problems.length > 0) return problems;
+  const probes =
+    source === 'answer'
+      ? [...PREDICATE_EMPTY_PROBES, ...PREDICATE_REFUSAL_ANSWERS]
+      : PREDICATE_EMPTY_PROBES;
+  if (budget) {
+    const work = path.length * probes.length;
+    if (work > budget.remaining) {
+      return [
+        "the plan's checks together read too many places for the lint to check — test fewer fields",
+      ];
+    }
+    budget.remaining -= work;
+  }
+  const empty = probes.find((probe) => selectPath(probe, path).found);
+  return empty === undefined
+    ? []
+    : [
+        `path "${path}" selects a value of ${describeProbe(empty)} — the two could agree without the ${source} saying anything`,
+      ];
+}
+
+/** Functions whose result is one value, and those whose result is a list. */
+const ONE_VALUE_FUNCTIONS: ReadonlySet<string> = new Set([
+  'abs',
+  'avg',
+  'ceil',
+  'contains',
+  'ends_with',
+  'floor',
+  'join',
+  'length',
+  'starts_with',
+  'sum',
+  'to_number',
+  'to_string',
+  'type',
+]);
+const LIST_FUNCTIONS: ReadonlySet<string> = new Set([
+  'keys',
+  'map',
+  'sort',
+  'sort_by',
+  'to_array',
+  'values',
+]);
+
+/** Whether `path` (one that compiles) always selects one value or always a list — as far as its
+ *  own form says; `null` when that is the data's to say. */
+export function pathSelects(path: string): 'one' | 'list' | null {
+  const of = (node: PathNode): 'one' | 'list' | null => {
+    switch (node.type) {
+      case 'Projection':
+      case 'ValueProjection':
+      case 'FilterProjection':
+      case 'Flatten':
+      case 'MultiSelectList':
+        return 'list';
+      case 'Comparator':
+      case 'NotExpression':
+        return 'one';
+      case 'Function':
+        if (node.name === undefined) return null;
+        if (ONE_VALUE_FUNCTIONS.has(node.name)) return 'one';
+        return LIST_FUNCTIONS.has(node.name) ? 'list' : null;
+      case 'Subexpression':
+      case 'Pipe': {
+        const last = childNodes(node).at(-1);
+        return last ? of(last) : null;
+      }
+      default:
+        return null;
+    }
+  };
+  const ast: unknown = compilePath(path);
+  return isPathNode(ast) ? of(ast) : null;
+}
+
+/** The fields at the top of its source `path` (one {@link comparePathProblems} accepts) starts at. */
+export function pathRootFields(path: string): readonly string[] {
+  const { reads, out } = reach(compilePath(path) as PathNode);
+  const names = [...reads, ...out].flatMap(([first]) =>
+    typeof first === 'object' ? [first.field] : [],
+  );
+  return [...new Set(names)];
+}
+
+/** What `schema` says `path` (one that compiles) selects of an output that meets it: its types,
+ *  where the path is a plain chain of fields and positions the schema describes to its end; `null`
+ *  when the schema does not say. */
+export function pathSchemaTypes(path: string, schema: OutputSchema): readonly string[] | null {
+  const ast: unknown = compilePath(path);
+  const steps = isPathNode(ast) ? plainChain(ast) : null;
+  if (!steps) return null;
+  let at: OutputSchema | undefined = schema;
+  for (const step of steps) {
+    if (!at) return null;
+    at =
+      'index' in step
+        ? at.items
+        : at.properties && Object.hasOwn(at.properties, step.field)
+          ? at.properties[step.field]
+          : undefined;
+  }
+  return at?.type === undefined ? null : [at.type].flat();
+}
+
+/**
+ * OC-1 (I-OC10): whether `path` reads a field that is not there — at a place where `data` has
+ * objects, none of them has it. So `containers[?status=='exited'].name` over containers that say
+ * `state` is told from one that found none: both select nothing. An object without the field beside
+ * one that has it is fine, and so is a place with no object. The places are {@link reach}'s; a path
+ * that reads more of them than it may ({@link comparePathProblems}) cannot be told, and counts as
+ * one. `path` compiles.
+ */
+export function readsFieldNeverThere(data: unknown, path: string): boolean {
+  const ast: unknown = compilePath(path);
+  if (!isPathNode(ast)) return false;
+  const places = new Map<string, Place>();
+  try {
+    addPlacesRead(ast, places);
+  } catch (err) {
+    if (err instanceof TooManyPlaces) return true;
+    throw err;
+  }
+  // Each place comes after the one it is a step into ({@link addPlacesRead}).
+  const values = new Map<string, readonly unknown[]>([[JSON.stringify([]), [data]]]);
+  for (const [key, place] of places) {
+    const from = values.get(JSON.stringify(place.slice(0, -1))) ?? [];
+    const step = place.at(-1) as Step;
+    if (step === 'element') {
+      values.set(
+        key,
+        from.flatMap((value) => (Array.isArray(value) ? value : [])),
+      );
+      continue;
+    }
+    const objects = from.filter(
+      (value): value is Record<string, unknown> =>
+        value !== null && typeof value === 'object' && !Array.isArray(value),
+    );
+    if (step === 'value') {
+      values.set(
+        key,
+        objects.flatMap((object) => Object.values(object)),
+      );
+      continue;
+    }
+    const having = objects.filter((object) => Object.hasOwn(object, step.field));
+    if (objects.length > 0 && having.length === 0) return true;
+    values.set(
+      key,
+      having.map((object) => object[step.field]),
+    );
+  }
+  return false;
 }
 
 /** What `path` selects of `data` — `found: false` when it selects nothing: JMESPath's `null` is

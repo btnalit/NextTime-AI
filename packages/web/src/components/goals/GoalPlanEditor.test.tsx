@@ -3,6 +3,7 @@ import type {
   AcceptanceCheck,
   ApprovalPlanStep,
   GoalDetailWire,
+  GoalPlan,
   PlanStep,
   WorkerPlanStep,
 } from '@nexttime/shared';
@@ -317,6 +318,55 @@ describe('the plan editor on the goal page (S11 GO6, revise_goal)', () => {
     expect(within(fetch).getByTestId('goal-plan-step-held').textContent).toBe('没有开始（被拦下）');
     expect(fetch.textContent).not.toContain('可以开始');
     expect(within(apply).queryByTestId('goal-plan-step-held')).toBeNull();
+  });
+
+  it('OC-1: a step’s reading-compare check goes back as it was read, whatever else of the step changes', async () => {
+    const { planRevision } = goalDetail();
+    const [fetch, ...rest] = planRevision.plan.steps;
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'expiring' },
+      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+      relation: 'equals',
+    };
+    const plan = {
+      ...planRevision.plan,
+      steps: [{ ...fetch, acceptance: [compare] } as PlanStep, ...rest],
+    };
+    const http = scriptedHttp(
+      handlers(
+        paused({ planRevision: { ...planRevision, plan } }),
+        workspace('p-alice', 'member'),
+        {
+          revise_goal: () => ({
+            goalRunId: 'goal-1',
+            status: 'paused',
+            changed: true,
+            revision: 2,
+            planRevisionId: 'rev-2',
+            supersededStepRunIds: [],
+            createdStepRunIds: [],
+            withdrawnActionRequestIds: [],
+            releasedActionRequestIds: [],
+            hints: [],
+          }),
+        },
+      ),
+    );
+    renderPage(http);
+    await openEditor();
+    fireEvent.change(within(step('fetch')).getByTestId('goal-plan-step-attempts'), {
+      target: { value: '3' },
+    });
+    fireEvent.change(screen.getByTestId('goal-plan-reason'), { target: { value: '多试一次' } });
+    await send();
+    await waitFor(() =>
+      expect(
+        (http.calls.find((call) => call.name === 'revise_goal')?.params as { plan?: GoalPlan })
+          ?.plan?.steps[0],
+      ).toEqual({ ...fetch, maxAttempts: 3, acceptance: [compare] }),
+    );
   });
 
   it('starts from the plan in force, chosen fields chosen, and sends only what changed', async () => {
@@ -2260,30 +2310,5 @@ describe('the plan editor across an unmount (legacy 662)', () => {
     await screen.findByTestId('goal-detail');
     await waitFor(() => expect(sessionStorage.getItem('nexttime.drafts')).toBeNull());
     expect(screen.queryByTestId('goal-plan-editor')).toBeNull();
-  });
-
-  it('OC-0: nor while its plan has a check this version does not make; what was changed is kept for the upgrade', async () => {
-    const first = renderPage(scriptedHttp(handlers(paused(), workspace('p-alice', 'member'))));
-    await openEditor();
-    fireEvent.change(attempts(), { target: { value: '3' } });
-    await waitFor(() => expect(sessionStorage.getItem('nexttime.drafts')).not.toBeNull());
-    first.unmount();
-
-    const { planRevision } = goalDetail();
-    const [fetch, ...rest] = planRevision.plan.steps;
-    const compare = {
-      kind: 'observe_compare',
-      key: 'as_reported',
-      reading: { path: 'expiring' },
-      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
-      relation: 'equals',
-    };
-    const steps = [{ ...fetch, acceptance: [compare] } as PlanStep, ...rest];
-    const later = paused({ planRevision: { ...planRevision, plan: { steps } } });
-    renderPage(scriptedHttp(handlers(later, workspace('p-alice', 'member'))));
-    const revise = (await screen.findByTestId('goal-op-revise')) as HTMLButtonElement;
-    expect(revise.disabled).toBe(true);
-    expect(screen.queryByTestId('goal-plan-editor')).toBeNull();
-    expect(sessionStorage.getItem('nexttime.drafts')).not.toBeNull();
   });
 });

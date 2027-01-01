@@ -46,7 +46,6 @@ import { type CitedPrecedentView, readCitedPrecedents } from './cited-precedents
 import { planContractHints } from './contract-hints.js';
 import { procedureConfirmCheck } from './from-procedure.js';
 import {
-  checksNotMade,
   paramsAsRead,
   planAsRead,
   procedureParametersAsRead,
@@ -693,6 +692,9 @@ export interface GoalReadOptions {
   /** GO19a: the person reading, for whether a checkpoint is theirs to decide now; absent on a Handle
    *  — no agent decides one. */
   readonly person?: StepApprovalPerson;
+  /** OC-1 (I-OC6): with the values the steps' reading-compare checks held to each other — only in a
+   *  read served to a person: an agent told what the platform saw could report it back. */
+  readonly comparedValues?: boolean;
 }
 
 async function planRevisionView(
@@ -817,9 +819,8 @@ async function planRevisionView(
   };
 }
 
-/** The keys of `plan`'s steps — but `operation` steps, which this version does not run (GO19), and
- *  those with an acceptance check it does not make (OC-0) — whose start a read of `revision` works
- *  out: every one of a run's proposal while it is proposed; for a paused run's revision in force,
+/** The keys of `plan`'s steps — but `operation` steps, which this version does not run (GO19) —
+ *  whose start a read of `revision` works out: every one of a run's proposal while it is proposed; for a paused run's revision in force,
  *  the steps whose StepRun there has not started an attempt (`pending` or `ready`) and the ones
  *  `ready` to be tried again (`retried`: checked as a later attempt is, `precheck.ts`); none
  *  otherwise. A step running, waiting or ended has no next attempt to admit. `live`: the StepRuns of a paused run's steps
@@ -848,9 +849,7 @@ async function stepsToCheck(
   const retried = new Set<string>();
   const live = new Map<string, StepRunRow>();
   const kept: StepRunRow[] = [];
-  const startable = plan.steps
-    .filter((step) => step.kind !== 'operation' && checksNotMade(step).length === 0)
-    .map((step) => step.key);
+  const startable = plan.steps.filter((step) => step.kind !== 'operation').map((step) => step.key);
   if (goal.status === 'proposed') {
     return { keys: new Set(revision.revision === 1 ? startable : []), retried, live, kept };
   }
@@ -912,9 +911,14 @@ function redactedAcceptance(view: GoalAcceptanceView): GoalAcceptanceView {
     round: R,
   ): R => ({
     ...round,
-    checks: round.checks.map((row) =>
-      row.check === null ? row : { ...row, check: withRedactedParams(row.check) },
-    ),
+    checks: round.checks.map((row) => ({
+      ...row,
+      check: row.check === null ? null : withRedactedParams(row.check),
+      compare:
+        row.compare === null
+          ? null
+          : { ...row.compare, observe: withRedactedParams(row.compare.observe) },
+    })),
   });
   return {
     ...view,
@@ -1009,7 +1013,9 @@ export async function readGoalRunDetail(
     await listPlanRevisions(client, workspaceId, goalRunId),
   );
   const inForce = revisions.find((row) => row.revision === (goal.currentRevision ?? 1));
-  const acceptance = await readGoalAcceptance(client, workspaceId, goalRunId);
+  const acceptance = await readGoalAcceptance(client, workspaceId, goalRunId, {
+    comparedValues: options.comparedValues === true,
+  });
   if (!summary || !inForce || !acceptance) {
     throw new Error(`goal run ${goalRunId}: its revision in force or its acceptance did not read`);
   }

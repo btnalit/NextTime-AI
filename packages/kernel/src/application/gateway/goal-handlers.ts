@@ -433,6 +433,9 @@ function toWireAcceptanceCheck(check: GoalAcceptanceCheckView): GoalAcceptanceCh
     fact: shownFreeTextIn(check.fact) as typeof check.fact,
     prompt: shownFreeText(check.prompt),
     review: toWireReview(check.review),
+    compare: shownFreeTextIn(check.compare) as typeof check.compare,
+    // Read as the step's output is, whichever side a value is of.
+    compared: reportedAsRead(check.compared) as typeof check.compared,
     attempts: check.attempts,
     lastError: check.lastError,
     observationId: check.observationId,
@@ -649,6 +652,7 @@ export const getGoalHandler: CapabilityHandler = async (client, workspaceId, par
   const viewer = await goalViewer(client, ctx);
   const detail = await readGoalRunDetail(client, workspaceId, viewer, goalRunId, {
     checkAccounts: servesPerson(ctx),
+    comparedValues: servesPerson(ctx),
     modelCatalog: hintModelCatalog,
     ...(ctx?.principal?.kind === 'human'
       ? { person: { principalId: ctx.principal.id, role: ctx.principal.role } }

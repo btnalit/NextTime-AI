@@ -2,6 +2,7 @@ import {
   type GateAbsence,
   type ObservationAbsenceCheck,
   type ObservationCheck,
+  type ObserveCompareDeclaration,
   type Operation,
   type Role,
   getCapability,
@@ -46,6 +47,7 @@ import {
 } from '../gates/index.js';
 import { resolveGateTarget } from '../gateway/gate-target.js';
 import { getOrCreateGatekeeperSource } from '../gateway/observed-facts.js';
+import type { ComparedValue } from './compare.js';
 import { predicateCredentialProblems } from './plan.js';
 
 /**
@@ -55,8 +57,9 @@ import { predicateCredentialProblems } from './plan.js';
  * (`reconcile-check.ts`) and the goal's acceptance checks (`acceptance-check.ts`); or (S11
  * 「门确认不存在」 B) an `ObservationAbsenceCheck` — the call alone, met only when the gate
  * confirms the thing looked up is not there (an `observe_absent` acceptance check, plan.ts;
- * reconcile does not use it yet). Each caller owns its row, its claim and what a settled outcome
- * means; this module owns the three steps every such observation takes and the rules they keep:
+ * reconcile does not use it yet); or (OC-1) a {@link ComparedCall} — the call of an
+ * `observe_compare` check, asked for one value, which `compare.ts` takes and holds to what the step
+ * reported. Each caller owns its row, its claim and what a settled outcome means; this module owns the three steps every such observation takes and the rules they keep:
  *
  *   1. {@link preparePlatformObservation} — in the requester's workspace context, before any call:
  *      the predicate passes the plan's lint and credential review again (either may have learned
@@ -88,7 +91,9 @@ import { predicateCredentialProblems } from './plan.js';
  *      data came back — the thing is still there, kept as the result. The database passes an
  *      `observe_absent` check only on an Observation of it that records `absent`, no `expect` and
  *      the version's `absentAnswersReview`, and an `observe_predicate` one only on one that records
- *      `expect` and no `absent` (goal/0011). No graph Facts are written: the observation answers
+ *      `expect` and no `absent` (goal/0011). A {@link ComparedCall} is kept by
+ *      {@link recordComparedObservation}: its `path` and the value taken, in place of a predicate and
+ *      an outcome — and nothing of what the step reported (I-OC8). No graph Facts are written: the observation answers
  *      one question, and its result mapping is the gate's business.
  *
  * {@link platformObservationRetryDelayMs} is the one backoff rule both callers retry under: 30 s
@@ -131,10 +136,16 @@ export function platformObservationRetryDelayMs(
  *  「门确认不存在」 B) without one — met only by the gate's declared absence. */
 export type PlatformObservationCall = ObservationCheck | ObservationAbsenceCheck;
 
+/** OC-1: the call of a reading-compare check, with the `path` of the value it is asked for. */
+export type ComparedCall = ObserveCompareDeclaration['observe'];
+
 /** Whether `call` is met by the gate confirming absence rather than by a predicate — the one test
- *  the kernel makes, mirroring goal/0011's shape rule (an absence call carries no `expect`). */
-export function expectsAbsence(call: PlatformObservationCall): call is ObservationAbsenceCheck {
-  return !('expect' in call);
+ *  the kernel makes, mirroring goal/0011's shape rule (an absence call carries no `expect`) — or
+ *  (OC-1) asks for a value, by its `path`. */
+export function expectsAbsence(
+  call: PlatformObservationCall | ComparedCall,
+): call is ObservationAbsenceCheck {
+  return !('expect' in call) && !('path' in call);
 }
 
 /** What the gate call needs, read in the requester's context — or why it is not made. */
@@ -171,7 +182,7 @@ export async function preparePlatformObservation(
   client: PoolClient,
   workspaceId: string,
   requesterId: string,
-  check: PlatformObservationCall,
+  check: PlatformObservationCall | ComparedCall,
 ): Promise<PreparedPlatformObservation> {
   const ws = workspaceId;
   if ('expect' in check) {
@@ -256,7 +267,7 @@ function errorText(err: unknown): string | null {
 export async function callPlatformObservation(
   gatekeeperClient: Pick<GatekeeperClient, 'observe'>,
   requesterId: string,
-  check: PlatformObservationCall,
+  check: PlatformObservationCall | ComparedCall,
   prepared: Extract<PreparedPlatformObservation, { kind: 'call' }>,
 ): Promise<PlatformObservationAnswer> {
   try {
@@ -302,20 +313,24 @@ export function keptObservationResult(redacted: unknown): {
   };
 }
 
-export interface RecordPlatformObservationInput {
+/** What an Observation the platform made is recorded with, whatever it was asked for. */
+interface ObservationRecord {
   readonly requesterId: string;
-  readonly check: PlatformObservationCall;
   /** The Activity's kind and metadata — what the caller observed for. */
   readonly activityKind: string;
   readonly activityMetadata: Record<string, unknown>;
   /** The caller's fields at the head of the Observation's content: `purpose` and the ids the
    *  evidence is about. */
   readonly about: { readonly purpose: string } & Record<string, unknown>;
-  readonly data: unknown;
   /** The gate answered that the target has no such thing (`PlatformObservationAnswer`). */
   readonly absent?: GateAbsence;
   readonly operationDigest: string;
   readonly credentialReview: Record<string, unknown>;
+}
+
+export interface RecordPlatformObservationInput extends ObservationRecord {
+  readonly check: PlatformObservationCall;
+  readonly data: unknown;
   /** An absence check's: the published version's confirmation (`PreparedPlatformObservation`). */
   readonly absentAnswersReview?: OperationAbsentAnswersReview;
 }
@@ -332,7 +347,6 @@ export async function recordPlatformObservation(
   workspaceId: string,
   input: RecordPlatformObservationInput,
 ): Promise<RecordedPlatformObservation> {
-  const ws = workspaceId;
   const call = input.check;
   const redacted = input.absent
     ? null
@@ -342,6 +356,45 @@ export async function recordPlatformObservation(
     predicate === undefined
       ? { outcome: input.absent ? 'satisfied' : 'unsatisfied', undetermined: [] }
       : evaluatePredicate(predicate, redacted);
+  const recorded = await keepObservation(client, workspaceId, input, call, redacted, {
+    ...(predicate === undefined ? {} : { expect: predicate }),
+    outcome: evaluation.outcome,
+    undetermined: evaluation.undetermined,
+    ...(predicate === undefined && input.absentAnswersReview
+      ? { absentAnswersReview: input.absentAnswersReview }
+      : {}),
+  });
+  return { ...recorded, evaluation };
+}
+
+export interface RecordComparedObservationInput extends ObservationRecord {
+  readonly call: ComparedCall;
+  /** The gate's answer, redacted — what `value` was taken from. */
+  readonly redacted: unknown;
+  /** The value `call.path` takes; absent when there was none to compare. */
+  readonly value?: ComparedValue;
+}
+
+/** Step 3 for a reading-compare check (OC-1) — see the module comment. */
+export async function recordComparedObservation(
+  client: PoolClient,
+  workspaceId: string,
+  input: RecordComparedObservationInput,
+): Promise<{ readonly observationId: string }> {
+  return keepObservation(client, workspaceId, input, input.call, input.redacted, {
+    path: input.call.path,
+    ...(input.value !== undefined ? { value: input.value } : {}),
+  });
+}
+
+async function keepObservation(
+  client: PoolClient,
+  ws: string,
+  input: ObservationRecord,
+  call: PlatformObservationCall | ComparedCall,
+  redacted: unknown,
+  judged: Record<string, unknown>,
+): Promise<{ readonly observationId: string; readonly sourceId: string }> {
   const { result, truncated } = keptObservationResult(redacted);
   const activity = await startActivity(client, ws, {
     kind: input.activityKind,
@@ -364,17 +417,12 @@ export async function recordPlatformObservation(
       operationDigest: input.operationDigest,
       params: redactSuspectedSecrets(call.params ?? {}, { secretFields: true }).value,
       ...input.credentialReview,
-      ...(predicate === undefined ? {} : { expect: predicate }),
-      outcome: evaluation.outcome,
-      undetermined: evaluation.undetermined,
+      ...judged,
       ...(input.absent ? { absent: input.absent } : {}),
-      ...(predicate === undefined && input.absentAnswersReview
-        ? { absentAnswersReview: input.absentAnswersReview }
-        : {}),
       result,
       truncated,
     },
   });
   await endActivity(client, ws, activity.id, 'completed');
-  return { observationId: observation.id, sourceId, evaluation };
+  return { observationId: observation.id, sourceId };
 }
