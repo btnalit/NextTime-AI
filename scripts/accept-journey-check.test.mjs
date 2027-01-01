@@ -1270,3 +1270,64 @@ test('the two refusals counted by their words are still worded so in the kernel'
     assert.ok(readFileSync(file, 'utf8').includes(words), `${file} says "${words}"`);
   }
 });
+
+// The docker gate's two scenarios with the kernel and Docker replaced: a capability answers from
+// RESULT_<name>, read by the real expression; `docker inspect` says what the last one executed left.
+const GATE = `
+. scripts/lib/accept-s2-journeys.sh
+ALICE_KEY=k GATEKEEPER_ID_DOCKER=g RESTART_TARGET_PROJECT=target RESTART_TARGET_ID=c1 ADMIN_VALUE=none
+pass() { echo "PASS $1 $2"; }
+fail() { echo "FAIL $1 $2"; exit 1; }
+sleep() { :; }
+parse_kv() { printf '%s\\n' "$1" | sed -n "s/^$2=//p" | tail -n 1; }
+platform_admin_login() { :; }
+admin_cap() { :; }
+publish_manifest_as_read() { echo HTTP_STATUS=200; }
+cap() {
+  case "$2 $3" in *compose.down*) echo false >"$DIR/running" ;; *compose.up*) [ -n "\${UP_FAILS:-}" ] || echo true >"$DIR/running" ;; esac
+  eval "_r=\\\${RESULT_$2:-{\\}}"
+  echo HTTP_STATUS=200
+  [ -z "\${4:-}" ] || printf 'EXTRACTED=%s\\n' "$(node -p "const d = { result: $_r }; $4")"
+}
+docker() { cat "$DIR/running"; }
+RESULT_preview_gate_instance_enable='{ manifestDigest: "m" }'
+RESULT_refresh_operation_governance='{ revisionDrafts: [{ name: "compose.up" }] }'
+RESULT_list_operations='{ items: [{ name: "compose.up", status: "published" }] }'
+RESULT_request_action='{ id: "a1" }'
+RESULT_get_action='{ status: "executed" }'
+`;
+const gate = (script) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'journey-gate-'));
+  const env = { ...process.env, DIR: dir };
+  try {
+    return execFileSync('sh', ['-uc', `${GATE}\n${script}`], { encoding: 'utf8', stdio: 'pipe', env });
+  } catch (error) {
+    return `${error.stdout}${error.stderr}exit=${error.status}`;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+test('publishing that leaves a draft behind fails, although it answered 200 (legacy 1245)', () => {
+  assert.match(
+    gate('journey_docker_gate_current'),
+    /^PASS journey-docker-gate .*revisions published: compose\.up; drafts left: none\)$/m,
+  );
+  const left = `RESULT_list_operations='{ items: [{ name: "compose.up", status: "draft" }, { name: "compose.ls", status: "published" }] }'`;
+  assert.match(
+    gate(`${left}; journey_docker_gate_current`),
+    /^FAIL journey-docker-gate still a draft after publishing \(revisions: compose\.up\): compose\.up$/m,
+  );
+});
+
+test('a compose project is stopped and started through the gate, by what Docker says', () => {
+  assert.match(gate('journey_compose'), /^PASS journey-compose compose\.down and compose\.up of target/m);
+  assert.match(
+    gate('UP_FAILS=1; journey_compose'),
+    /^FAIL journey-compose after compose\.up the container of target has running='false', expected true$/m,
+  );
+  assert.match(
+    gate(`RESULT_get_action='{ status: "failed", failureReason: "no" }'; journey_compose`),
+    /^FAIL journey-compose compose\.down of target, approved, must end executed; a1 reads 'failed no'$/m,
+  );
+});

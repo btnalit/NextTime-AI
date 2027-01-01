@@ -303,7 +303,8 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 （项目 `orderdesk` 五个、不属于任何项目的 `ledger-export` 一个；不接网络、不重启、带标签 `nexttime.seed=journey`，结束时按标签删掉），
 状态和日志都是脚本定的，然后：
 
-1. 平台管理员采用 docker 门的新清单，alice 对齐并发布修订（升级没有改这扇门的清单时什么也不做；`journey-docker-gate`）；
+1. 平台管理员采用 docker 门的新清单，alice 对齐并发布修订（升级没有改这扇门的清单时什么也不做），发布后不许还剩草稿（`journey-docker-gate`）；
+   接着 alice 经 docker 门停掉再启动重启目标自己的 compose 项目，每次都先批准，每次都看 Docker 里的状态（`journey-compose`）；
 2. 往一个容器的日志里写一行，经门按「从这个时刻起」读，只能读到这一行；不按时间读能读到全部；每行都以时间开头（`journey-log-window`）；
 3. alice 提出并确认一个两步目标：`collect` 经真的 docker 门读容器清单并报告结构化输出，`report` 只凭绑定进来的那份输出写报告；
    独立评审给两步打分，目标停在等她确认；
@@ -587,7 +588,8 @@ PASS s2-kernel-killed-advance a's Task completed with its held turn's report; th
 PASS s2-advance-redone the new kernel advanced the run <n>s after the lock ended: a succeeded on its one attempt, b started once (Task <uuid>), one Task per attempt
 PASS s2-supervisor-restarted worker-supervisor restarted while b's Worker was held and answered /healthz in <n>s; 35s later (past one Task-reaper look) b's Task <uuid> and its WorkerRun <uuid> are the same, still running
 PASS s2-achieved goal <uuid> completed(achieved) through two kernel crashes and a worker-supervisor restart: a, b, c each succeeded on one attempt, each after the one before, one Task each; b's Task <uuid> completed with its held turn's report
-PASS journey-docker-gate the workspace holds the Operations the docker gate runs (new manifest adopted: no; revisions published: none)
+PASS journey-docker-gate the workspace holds the Operations the docker gate runs (new manifest adopted: no; revisions published: none; drafts left: none)
+PASS journey-compose compose.down and compose.up of nexttime-accept-target, each approved and executed: its container stopped, and the same one runs again
 PASS journey-seeds planted in Docker: ledger-export=Exited (2) <n> seconds ago;orderdesk-api-1=Up <n> seconds;…
 PASS journey-log-window since <time> the log of orderdesk-cache-1 is its one line written after that; without since it is all of it; every line starts with its time
 PASS journey-patrol-steps goal <uuid>: collect read the docker gate, report was given its whole output
