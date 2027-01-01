@@ -265,6 +265,7 @@ jobs:
           scripts/guards/stage-ledger.test.mjs
           scripts/guards/journeys.test.mjs
           scripts/loop-health.test.mjs
+          scripts/loop-usage.test.mjs
           scripts/review-route.test.mjs
           scripts/pr-gate.test.mjs
           scripts/host-upgrade-brief.test.mjs

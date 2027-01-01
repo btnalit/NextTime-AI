@@ -25,6 +25,23 @@
     "speedDays": 7,
     "qualityDays": 14
   },
+  "standingWork": ["weekly-maintenance", "deps-security"],
+  "usage": {
+    "contextLine": 150000,
+    "overLineHours": 20,
+    "loopSharePercentMax": 5,
+    "itemOverMedianPercent": null,
+    "residentRoles": ["coordinator", "merge", "maintenance", "seat:kernel", "seat:credentials", "seat:pi", "seat:host-ci", "seat:ux", "seat:docs"],
+    "allocation": {
+      "author": { "claude-fable-5-2": ["high"], "claude-opus-5-6": ["high", "xhigh"], "claude-sonnet-5-6": [] },
+      "merge": { "claude-opus-5-6": ["medium"] },
+      "patrol": { "claude-haiku-5-5": [], "claude-sonnet-5-6": [] },
+      "maintenance": { "claude-opus-5-6": ["high", "xhigh"], "claude-sonnet-5-6": [] },
+      "seat:kernel": { "claude-opus-5-6": ["xhigh"] },
+      "seat:credentials": { "claude-opus-5-6": ["xhigh"] },
+      "seat": { "claude-opus-5-6": ["high", "xhigh"] }
+    }
+  },
   "docBudgets": {
     "CLAUDE.md": { "ceiling": 8000, "target": 8000 },
     "docs/STATUS.md": { "ceiling": 230000, "target": 120000 },

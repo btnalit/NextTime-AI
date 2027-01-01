@@ -51,6 +51,12 @@
 //                     --now: a run that leaves out the GitHub checks, or asks about another day,
 //                     reports the days and leaves the file as it is
 //   --no-write-state  with --patrol-state: report the days but leave the file as it is (a dry run)
+//   --usage           also say where the sessions' tokens went, from the file the patrol's snapshots
+//                     are in (scripts/loop-usage.mjs; `usage` of loop.json): for each queue item
+//                     merged, by role, for each verdict and merge (with --github), which standing
+//                     sessions are over the rotation line, and whose model is not the one allotted
+//   --usage-history   put the day's numbers (the `values` of the findings) into this JSON file, a
+//                     list of `{ day, readings }`, under the same condition as `acts` above
 //   --strict          exit 1 when a finding needs action (the report itself always prints)
 //
 // Each finding is one of: ok / watch / act / no-sample. A check that could not read its sample
@@ -90,6 +96,7 @@ import {
 import { SOFT_FAIL_STATE, readSoftFails } from './guards/soft-fail.mjs';
 import { STAGE_STATE, lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
 import { counted, isReleasePull, latestVerdicts, onlyAddsChecks, trustedBodies, verdictLines } from './pr-gate.mjs';
+import { assessUsage } from './loop-usage.mjs';
 import { REVIEW_MAP } from './review-route.mjs';
 
 const DAY = 86_400_000;
@@ -133,6 +140,8 @@ const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const topicKey = (word) => word.normalize('NFC').toLowerCase();
 // Pages of 100 read from each comment listing before the patrol stops and says so.
 const NOTE_PAGE_CAP = 50;
+// Pages of 100 closed pull requests read for the two windows of the three numbers (two weeks were 3 in 2026-12).
+const CLOSED_PAGE_CAP = 10;
 
 /**
  * Topic words of the review notes in `comments` (`[{ pull, association, body }]`), each with the
@@ -635,7 +644,7 @@ function assessStage(input, add) {
     add('stage-lanes', 'ok', '协调线程', `各车道的队列，已合入 / 总数：${lanes.join('、')}`);
   } else {
     assessLanes(input, items, add);
-    const unclaimed = unclaimedPulls(input.openPulls, items);
+    const unclaimed = unclaimedPulls(input.openPulls, [...items, ...(input.cfg.standingWork ?? []).map((id) => ({ id }))]);
     for (const number of unclaimed) {
       // A pull request that adds its own row to the queue says what it does, and only its merge puts the row here.
       const line = claimLine(input.openPulls.find((p) => p.number === number));
@@ -736,6 +745,24 @@ export function median(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/** When each merged item of the queue was done: the last of its pull requests, -Infinity for one that was not read. */
+function itemsDone(input, items) {
+  const mergedAt = new Map(input.mergedPulls.map((p) => [p.number, Date.parse(p.merged_at)]));
+  return items.filter((i) => i.merged).map((i) => Math.max(...i.mergedBy.map((n) => mergedAt.get(n) ?? -Infinity)));
+}
+
+/** What GitHub knows of a window of the usage snapshots, for assessUsage; a part that was not read whole is undefined. */
+function countIn(input, items, window) {
+  const isRead = input.mergedPulls !== undefined && (input.mergedPullsReach ?? -Infinity) <= window.from;
+  const merges = isRead ? input.mergedPulls.filter((p) => within(Date.parse(p.merged_at), window)).length : undefined;
+  let verdicts;
+  if (input.verdictTimes !== undefined && !input.noteTopicsTruncated) {
+    verdicts = new Map();
+    for (const { seat, at } of input.verdictTimes) if (within(Date.parse(at), window)) verdicts.set(seat, (verdicts.get(seat) ?? 0) + 1);
+  }
+  return { items: isRead && items ? itemsDone(input, items).filter((t) => within(t, window)).length : undefined, merges, verdicts };
+}
+
 /**
  * Efficiency: the queue's items merged in the last `goals.speedDays` days and, on the same line, the
  * median time from opening a code pull request to merging it, which is where to look when the first
@@ -750,8 +777,7 @@ function assessSpeed(input, items, add) {
     add('goal-speed', 'no-sample', '协调线程', `效率：读到的已关闭 PR 只到 ${utcDay(reach)}，不够近 ${days} 天，这次没算`);
     return;
   }
-  const mergedAt = new Map(input.mergedPulls.map((p) => [p.number, Date.parse(p.merged_at)]));
-  const done = items.filter((i) => i.merged).map((i) => Math.max(...i.mergedBy.map((n) => mergedAt.get(n) ?? -Infinity)));
+  const done = itemsDone(input, items);
   const code = input.mergedPulls.filter((p) => commitType(p.title) !== 'docs' && !/^chore\(main\):/.test(p.title));
   const of = (window) => {
     const minutes = code.filter((p) => within(Date.parse(p.merged_at), window)).map((p) => (Date.parse(p.merged_at) - Date.parse(p.created_at)) / MINUTE);
@@ -1003,6 +1029,19 @@ export function saveActs(file, acts) {
   if (entries(state.acts) === entries(acts)) return false;
   writeFileSync(file, `${JSON.stringify({ ...state, acts }, null, 2)}\n`);
   return true;
+}
+
+/**
+ * Puts the numbers of `findings` under `day` into the list at `file`, in place of an earlier run's
+ * of that day. Starts the list when there is no file; throws, and writes nothing, over a file that
+ * is not such a list.
+ */
+export function saveReadings(file, day, findings) {
+  const days = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  if (!Array.isArray(days) || !days.every((d) => isRecord(d) && typeof d.day === 'string')) throw new TypeError('not a list of { day, readings }');
+  const readings = Object.fromEntries(findings.filter((f) => f.values).map((f) => [f.key.split(':')[0], f.values]));
+  const kept = [...days.filter((d) => d.day !== day), { day, readings }].sort((a, b) => (a.day < b.day ? -1 : 1));
+  writeFileSync(file, `${JSON.stringify(kept, null, 2)}\n`);
 }
 
 /**
@@ -1472,6 +1511,10 @@ export function assess(input) {
   assessGoals(input, items, add);
   assessRounds(input, add);
   assessMinutes(input, add);
+  if (input.usageSnapshots !== undefined) {
+    const count = (window) => countIn(input, items, window);
+    assessUsage({ snapshots: input.usageSnapshots, cfg: cfg.usage, days: cfg.goals.speedDays, now, count }, add);
+  }
 
   // 6. Optional readings.
   if (input.memoryIndexSize !== undefined) {
@@ -1724,7 +1767,7 @@ function pullComments(slug, since) {
   const read = (endpoint, pullOf) => {
     for (let page = 1; page <= NOTE_PAGE_CAP; page += 1) {
       const batch = ghJson(`repos/${slug}/${endpoint}?since=${since}&sort=created&direction=desc&per_page=100&page=${page}`);
-      for (const c of batch) comments.push({ pull: pullOf(c), association: c.author_association, body: c.body });
+      for (const c of batch) comments.push({ pull: pullOf(c), association: c.author_association, body: c.body, at: c.created_at });
       if (batch.length < 100) return;
     }
     truncated = true;
@@ -1741,6 +1784,7 @@ function collectTopics(cfg, now) {
   return {
     noteTopics: reviewNoteTopics(comments),
     reviewRounds: reviewRounds(comments),
+    verdictTimes: verdictLines(comments.filter((c) => Number.isInteger(c.pull)), counted),
     noteTopicsTruncated: truncated,
     registeredTopics: registeredTopics(...[STATUS, STATUS_HISTORY].map((f) => (fileSize(f) === undefined ? '' : readRepoFile(f)))),
   };
@@ -1854,6 +1898,15 @@ function collect(args) {
   const memoryIndex = flag(args, '--memory-index');
   if (memoryIndex) input.memoryIndexSize = statSync(memoryIndex).size;
 
+  const usage = flag(args, '--usage');
+  if (usage) {
+    try {
+      input.usageSnapshots = readFileSync(usage, 'utf8');
+    } catch {
+      input.usageSnapshots = null; // asked for and unreadable: no-sample, not silence
+    }
+  }
+
   const patrolState = flag(args, '--patrol-state');
   if (patrolState) {
     try {
@@ -1874,10 +1927,16 @@ function collect(args) {
       return pages.get(page);
     };
     try {
-      const closed = [...closedPage(1), ...closedPage(2)];
+      // Two pages at least, and on until the window before the last one is covered (assessSpeed).
+      const from = now - 2 * cfg.goals.speedDays * DAY;
+      const closed = [];
+      for (let page = 1; page <= CLOSED_PAGE_CAP; page++) {
+        closed.push(...closedPage(page));
+        // Merged later than the oldest update that was read, a pull request is in the list.
+        input.mergedPullsReach = closedPage(page).length < 100 ? undefined : Date.parse(closed.at(-1).updated_at);
+        if (input.mergedPullsReach === undefined || (page > 1 && input.mergedPullsReach <= from)) break;
+      }
       input.mergedPulls = closed.filter((p) => p.merged_at);
-      // Merged later than the oldest update that was read, a pull request is in the list.
-      if (closedPage(2).length === 100) input.mergedPullsReach = Date.parse(closed.at(-1).updated_at);
     } catch {
       input.mergedPullsUnread = true;
     }
@@ -1977,6 +2036,14 @@ function main() {
       saveActs(stateFile, acts);
     } catch (err) {
       console.error(`loop-health: cannot write ${stateFile}, so the next run does not know today's findings: ${err.message}`);
+    }
+  }
+  const history = flag(args, '--usage-history');
+  if (history && writesActs(args)) {
+    try {
+      saveReadings(history, utcDay(input.now), findings);
+    } catch (err) {
+      console.error(`loop-health: cannot write ${history}, so today's numbers are not kept: ${err.message}`);
     }
   }
   if (args.includes('--strict') && findings.some((f) => f.level === 'act')) process.exit(1);

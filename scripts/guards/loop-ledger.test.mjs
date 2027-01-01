@@ -267,6 +267,9 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   assert.match(lintConfig({ ...CONFIG, goals: { speedDays: 0, qualityDays: 14 } })[0], /goals\.speedDays/);
   assert.match(lintConfig({ ...CONFIG, goals: { speedDays: 7 } })[0], /goals\.qualityDays/);
   assert.equal(lintConfig({ ...CONFIG, goals: undefined }).length, 2);
+  assert.deepEqual(lintConfig({ ...CONFIG, standingWork: ['weekly-maintenance'] }), []);
+  assert.match(lintConfig({ ...CONFIG, standingWork: ['Weekly'] })[0], /standingWork/);
+  assert.match(lintConfig({ ...CONFIG, usage: {} })[0], /^docs\/state\/loop\.json: "usage\.contextLine"/);
   assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, foundRequiredFromId: undefined } })[0], /foundRequiredFromId/);
   for (const parkedExpiryDays of [undefined, 0, 7.5]) {
     assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, parkedExpiryDays } })[0], /parkedExpiryDays/);

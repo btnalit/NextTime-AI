@@ -44,6 +44,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { lintUsage } from '../loop-usage.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const LOOP_STATE = 'docs/state/loop.json';
@@ -442,6 +443,12 @@ export function lintConfig(cfg) {
   for (const key of ['speedDays', 'qualityDays']) {
     need(isCount(cfg?.goals?.[key]) && cfg.goals[key] > 0, `"goals.${key}" must be a positive integer`);
   }
+  // Work that comes back and is never a queue item: a pull request that claims its id is not asked for one.
+  need(
+    cfg?.standingWork === undefined || (Array.isArray(cfg.standingWork) && cfg.standingWork.every((id) => /^[a-z]+(-[a-z]+)+$/.test(id))),
+    '"standingWork" must list ids such as weekly-maintenance',
+  );
+  if (cfg?.usage !== undefined) problems.push(...lintUsage(cfg.usage).map((p) => `${LOOP_STATE}: ${p}`));
   for (const key of ['hostStepTagFromSection', 'hostConfigDepFromSection']) {
     need(isCount(cfg?.release?.[key]) && cfg.release[key] > 0, `"release.${key}" must be a positive integer`);
   }
