@@ -447,8 +447,8 @@ function WhoDecides({
     return (
       <Notice tone="warn" testId="my-request-nobody">
         {t(
-          '现在没有人能批准它：工作区里没有别的所有者，也没有持有这个系统授权的运维。到了策略规定的时间它会自动过期，不会被执行。请工作区所有者给一位运维授权，或者再添一位所有者。',
-          'Nobody can approve it now: the workspace has no other owner, and no operator holds a grant on this system. It expires after the time the policy sets and never runs. Ask a workspace owner to grant an operator access, or to add another owner.',
+          '现在没有人能批准它：工作区里没有别的所有者，也没有持有这个系统授权的运维。没人处理的话，到了策略规定的时间会自动过期。请工作区所有者给一位运维授权，或者再添一位所有者。',
+          'Nobody can approve it now: the workspace has no other owner, and no operator holds a grant on this system. If nobody handles it, it expires after the time the policy sets. Ask a workspace owner to grant an operator access, or to add another owner.',
         )}
       </Notice>
     );

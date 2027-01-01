@@ -8,7 +8,7 @@ import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { runWithActingContext } from '../../substrate/audit/acting-context.js';
 import { writeAudit } from '../../substrate/audit/index.js';
-import { dispatchCapability } from './dispatch.js';
+import { InvalidCapabilityParamsError, dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
 /**
@@ -525,10 +525,22 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(second.nextCursor).toBeUndefined();
 
       // A time that cannot be read is refused, never dropped (every row would come back).
-      for (const unreadable of ['yesterday', '2026-03-06', '2026-03-06T15:00:00', '']) {
-        await expect(page({ createdFrom: unreadable })).rejects.toThrow();
-        await expect(page({ createdBefore: unreadable })).rejects.toThrow();
+      // The last two are times by their format that the database does not read.
+      for (const unreadable of [
+        'yesterday',
+        '2026-03-06',
+        '2026-03-06T15:00:00',
+        '',
+        '2026-03-06T15:00:00+16:00',
+        '0000-03-06T15:00:00Z',
+      ]) {
+        for (const key of ['createdFrom', 'createdBefore']) {
+          await expect(page({ [key]: unreadable })).rejects.toThrow(InvalidCapabilityParamsError);
+        }
       }
+      // The widest offsets it does read, and the first year.
+      expect(await rows({ createdFrom: '0001-01-01T00:00:00+15:59' })).toHaveLength(5);
+      expect(await rows({ createdBefore: '9999-12-31T23:59:59-15:59' })).toHaveLength(5);
     });
   },
 );

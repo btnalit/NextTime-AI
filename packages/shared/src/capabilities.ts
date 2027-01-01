@@ -3526,14 +3526,22 @@ const ingestCapabilities = [
 // audit
 // -------------------------------------------------------------------------------------------
 
+/** An instant the database can read too: the format lets an offset go to 23:59 and the year be 0000,
+ *  and `timestamptz` refuses both, which would answer 500 instead of this 400. */
+const auditInstant = z.iso
+  .datetime({ offset: true })
+  .refine((text) => !text.startsWith('0000') && !/[+-](1[6-9]|2\d):\d\d$/.test(text), {
+    message: 'the offset must be under 16 hours and the year after 0000',
+  });
+
 /** C-021: both audit streams narrowed by when a row was recorded — `createdFrom` ≤ `createdAt` <
  *  `createdBefore`, so two ranges side by side share no row and miss none. Typed parameters of their
  *  own, not keys of `audit_query`'s opaque `filter`: there an unreadable time would be dropped
  *  without a word and the answer would be every row; here it is refused (400). Either may be left
  *  out. A range that holds nothing (`createdBefore` not after `createdFrom`) answers an empty page. */
 const auditTimeRangeParams = {
-  createdFrom: z.iso.datetime({ offset: true }).optional(),
-  createdBefore: z.iso.datetime({ offset: true }).optional(),
+  createdFrom: auditInstant.optional(),
+  createdBefore: auditInstant.optional(),
 };
 
 const auditCapabilities = [
@@ -6853,6 +6861,8 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'get_action',
   // S5.5 leftover 21 — same human-only defense-in-depth as its two siblings right above.
   'list_action_requests',
+  // C-017: a person follows their own requests; what an agent asked for, its own run already knows.
+  'list_my_action_requests',
   'set_auto_approved_action_kind',
   'grant_capability',
   'revoke_capability',
