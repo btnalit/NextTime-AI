@@ -238,8 +238,8 @@ function UsageBody({
       {withMemory ? (
         <p className="text-3 text-small" data-testid={`${testId}-memory-note`}>
           {t(
-            '记忆学习是入口智能体在后台整理长期记忆时的模型调用：不算在任何一轮对话里，已包含在上面的费用和调用里，也计入日成本上限。',
-            'Memory learning is the model calls entry agents make in the background to build their long-term memory. They belong to no chat turn; the cost and calls above include them, and so does the daily cost limit.',
+            '记忆学习是智能体在后台整理长期记忆时的模型调用：不算在任何一轮对话里，已包含在上面的费用和调用里，也计入日成本上限。',
+            'Memory learning is the model calls agents make in the background to build their long-term memory. They belong to no chat turn; the cost and calls above include them, and so does the daily cost limit.',
           )}
         </p>
       ) : null}
