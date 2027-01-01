@@ -355,6 +355,7 @@ describe('sectionOf', () => {
     expect(sectionOf({ kind: 'chat', chatId: 'c-1' })).toBe('chats');
     expect(sectionOf({ kind: 'chats' })).toBe('chats');
     expect(sectionOf({ kind: 'approvals', actionRequestId: 'ar-1' })).toBe('approvals');
+    expect(sectionOf({ kind: 'myActionRequests' })).toBe('approvals');
     expect(sectionOf({ kind: 'systems', gatekeeperId: 'gk-1' })).toBe('systems');
     expect(sectionOf({ kind: 'catalog', tab: 'skills' })).toBe('catalog');
     expect(sectionOf({ kind: 'memberAgent', principalId: 'p-1' })).toBe('members');
@@ -380,6 +381,8 @@ describe('hrefs', () => {
       { kind: 'chat', chatId: 'c-1' },
       { kind: 'approvals' },
       { kind: 'approvals', actionRequestId: 'ar-1' },
+      { kind: 'myActionRequests' },
+      { kind: 'myActionRequests', actionRequestId: 'ar 1/x' },
       { kind: 'goals' },
       { kind: 'goals', goalRunId: 'g-1' },
       { kind: 'tasks' },
@@ -447,6 +450,8 @@ function hrefFor(route: Route): string {
       return hrefs.chat(route.chatId);
     case 'approvals':
       return route.actionRequestId ? hrefs.approval(route.actionRequestId) : hrefs.approvals();
+    case 'myActionRequests':
+      return hrefs.myActionRequests(route.actionRequestId);
     case 'goals':
       return route.goalRunId ? hrefs.goal(route.goalRunId) : hrefs.goals();
     case 'tasks':

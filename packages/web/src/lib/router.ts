@@ -98,7 +98,17 @@ export type ModelsTab = (typeof MODELS_TAB_VALUES)[number];
 /** The tabs of one system's detail in 系统与授权 (`?view=`); 授权 is the default. */
 export const SYSTEM_VIEW_VALUES = ['actions', 'access', 'secret', 'address'] as const;
 export type SystemView = (typeof SYSTEM_VIEW_VALUES)[number];
-export const APPROVALS_TAB_VALUES = ['actions', 'checkpoints', 'proposals', 'requests'] as const;
+/** C-017: `mine` — the reader's own requests — has an address of its own
+ *  (`#/work/approvals/mine[/<id>]`, route `myActionRequests`) instead of a `?tab=`: every member
+ *  opens it, the rest of 审批中心 only a role that reads the queue (`lib/route-access` decides by
+ *  route). An ActionRequest id is a uuid, so `mine` never is one. */
+export const APPROVALS_TAB_VALUES = [
+  'actions',
+  'checkpoints',
+  'proposals',
+  'requests',
+  'mine',
+] as const;
 export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
 
 /** 评测 Evaluation's tabs: 用例集 (S10 E3-1a; a suite's cases and 试跑 are in its detail) and
@@ -153,6 +163,7 @@ export type Route =
   | { readonly kind: 'chats' }
   | { readonly kind: 'chat'; readonly chatId: string }
   | { readonly kind: 'approvals'; readonly actionRequestId?: string }
+  | { readonly kind: 'myActionRequests'; readonly actionRequestId?: string }
   | { readonly kind: 'goals'; readonly goalRunId?: string }
   | { readonly kind: 'tasks'; readonly taskId?: string }
   /** S11 TR2b: 定时任务 — the list, one scheduled task's page, and the form that makes or changes
@@ -236,6 +247,12 @@ export function routeFromHash(fullHash: string): Route {
   if (chat?.[1]) return { kind: 'chat', chatId: decodeURIComponent(chat[1]) };
   if (hash === '#/work/chats') return { kind: 'chats' };
 
+  const mine = /^#\/work\/approvals\/mine(?:\/(.+))?$/.exec(hash);
+  if (mine) {
+    return mine[1]
+      ? { kind: 'myActionRequests', actionRequestId: decodeURIComponent(mine[1]) }
+      : { kind: 'myActionRequests' };
+  }
   const approval = /^#\/work\/approvals(?:\/(.+))?$/.exec(hash);
   if (approval) {
     return approval[1]
@@ -388,6 +405,9 @@ export function sectionOf(route: Route): NavSection {
     // Batch 5: a member's agent is one of 成员's pages.
     case 'memberAgent':
       return 'members';
+    // C-017: 我发起的 is a part of 审批中心.
+    case 'myActionRequests':
+      return 'approvals';
     // S11 TR2b: 定时任务 is a tab of 任务.
     case 'triggers':
       return 'tasks';
@@ -399,6 +419,9 @@ export function sectionOf(route: Route): NavSection {
   }
 }
 
+const myActionRequests = (actionRequestId?: string): string =>
+  `#/work/approvals/mine${actionRequestId !== undefined ? `/${encodeURIComponent(actionRequestId)}` : ''}`;
+
 export const hrefs = {
   login: () => '#/login',
   today: () => '#/work/today',
@@ -409,10 +432,14 @@ export const hrefs = {
   chatsOpenAdminAgent: () => '#/work/chats?open=admin_agent',
   approvals: () => '#/work/approvals',
   approval: (actionRequestId: string) => `#/work/approvals/${encodeURIComponent(actionRequestId)}`,
+  /** C-017: the reader's own action requests, and one of them. */
+  myActionRequests,
   approvalsTab: (tab: ApprovalsTab, itemId?: string) =>
     tab === 'actions'
       ? '#/work/approvals'
-      : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
+      : tab === 'mine'
+        ? myActionRequests(itemId)
+        : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
   goals: (filter: GoalListFilter = NO_GOAL_FILTER) => {
     const params = new URLSearchParams();
     if (filter.scope !== 'all') params.set('scope', filter.scope);

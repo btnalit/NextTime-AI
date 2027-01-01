@@ -15,6 +15,9 @@ export interface NavItem {
   /** What the page needs is the route's own declaration (`lib/route-access`), not the item's: the
    *  sidebar hides an item whose route the reader's role cannot open. */
   readonly href: string;
+  /** The part of the page a role that cannot open `href` may open (`navHrefFor`): the item then
+   *  leads there. */
+  readonly memberHref?: string;
 }
 
 /** Which shell a section belongs to (docs/console/refactor-plan-2026-11-28.md §4.1, decision D1):
@@ -62,6 +65,8 @@ export const WORK_NAV: readonly NavItem[] = [
     href: hrefs.approvals(),
     // Only an operator or the owner reads the queue: for every other role the page could only
     // say "not you" (#541 acceptance P2 — a dead end for the read-only auditor first of all).
+    // C-017: a member has one part of it, the requests made for them.
+    memberHref: hrefs.myActionRequests(),
   },
   // S11 GO6: a goal runs many Tasks, so it sits just above them.
   { section: 'goals', label: '目标', sub: 'Goals', icon: 'flag', href: hrefs.goals() },

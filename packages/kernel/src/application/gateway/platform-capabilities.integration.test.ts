@@ -2450,6 +2450,52 @@ describe.runIf(DATABASE_URL !== undefined)(
           'platform_audit_query',
         ]);
       });
+
+      it('C-021: createdFrom (inclusive) and createdBefore (exclusive) narrow by when a row was recorded', async () => {
+        const tag = randomUUID();
+        // `created_at` is the database's own clock, so the rows are written with their instants.
+        await withWorkspace(
+          pool,
+          { workspaceId, principalId: randomUUID() },
+          (client) =>
+            client.query(
+              `insert into audit_records (workspace_id, actor_user_id, action, payload, created_at)
+               select null, $1, 'create_workspace',
+                      jsonb_build_object('n', n, 'params', jsonb_build_object('workspaceId', $2::text)),
+                      at::timestamptz
+                 from unnest($3::text[]) with ordinality as rows(at, n)`,
+              [
+                admin.id,
+                tag,
+                [
+                  '2026-03-06T14:59:59.999999Z',
+                  '2026-03-06T15:00:00Z',
+                  '2026-03-07T02:59:59.999999Z',
+                  '2026-03-07T03:00:00Z',
+                ],
+              ],
+            ),
+          { skipRoleSwitch: true },
+        );
+        const query = (params: Record<string, unknown>) =>
+          callAsAdmin<ListEnvelope<PlatformAuditRecordWire>>('platform_audit_query', {
+            targetWorkspaceId: tag,
+            ...params,
+          });
+        const rows = async (params: Record<string, unknown>) =>
+          (await query(params)).items.map((item) => item.payload.n);
+        const night = {
+          createdFrom: '2026-03-06T23:00:00+08:00',
+          createdBefore: '2026-03-07T11:00:00+08:00',
+        };
+        expect(await rows(night)).toEqual([3, 2]);
+        expect(await rows({ createdFrom: night.createdBefore })).toEqual([4]);
+        expect(await rows({ createdBefore: night.createdFrom })).toEqual([1]);
+        const first = await query({ ...night, limit: 1 });
+        expect(first.items.map((item) => item.payload.n)).toEqual([3]);
+        expect(await rows({ ...night, limit: 1, cursor: first.nextCursor })).toEqual([2]);
+        await expect(query({ createdFrom: 'yesterday' })).rejects.toThrow();
+      });
     });
 
     describe('platform_overview', () => {
