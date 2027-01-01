@@ -92,7 +92,7 @@ export function PlatformResiduePage({ http }: PlatformResiduePageProps) {
       header: t('镜像', 'Image'),
       priority: 'primary',
       cell: (container) => (
-        <span className="truncate mono">{container.image ?? container.containerId}</span>
+        <span className="mono wrap-anywhere">{container.image ?? container.containerId}</span>
       ),
     },
     {

@@ -156,7 +156,8 @@ export function PlatformModulesPage({ http }: PlatformModulesPageProps) {
           columns={moduleColumns(
             {
               defaults: effectiveDefaults,
-              locked: savingDefault !== null || settings.state.status !== 'ready',
+              saving: savingDefault !== null,
+              ready: settings.state.status === 'ready',
               onToggle: toggleDefault,
             },
             t,
@@ -195,7 +196,10 @@ function moduleColumns(
   install: {
     readonly defaults: readonly string[];
     /** The defaults are not read yet, or a change to them is being saved. */
-    readonly locked: boolean;
+    /** A toggle meanwhile does nothing (`toggleDefault`); the box is not `disabled` for it, which
+     *  would drop the focus of whoever pressed Space on it. */
+    readonly saving: boolean;
+    readonly ready: boolean;
     readonly onToggle: (name: string) => void;
   },
   t: Translate,
@@ -241,7 +245,8 @@ function moduleColumns(
         <input
           type="checkbox"
           checked={install.defaults.includes(module.name)}
-          disabled={install.locked}
+          disabled={!install.ready}
+          aria-disabled={install.saving || undefined}
           onChange={() => install.onToggle(module.name)}
           aria-label={t(`${module.name}：默认安装`, `${module.name}: install by default`)}
           data-testid={`module-default-${module.name}`}

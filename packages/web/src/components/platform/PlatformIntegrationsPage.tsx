@@ -659,6 +659,23 @@ function ConnectorDenyList({
       : denyList.names.filter((name) => name.toLowerCase().includes(needle));
   const allowedCount = denyList.names.filter((name) => !denyList.disabled.includes(name)).length;
 
+  // The list and 「保存」 are disabled while it saves, which drops the focus. Once it is over (the
+  // confirm closed too), a failure goes back to 「保存」; saved, that stays disabled and the heading
+  // takes it.
+  const heading = useRef<HTMLElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const wasBusy = useRef(false);
+  const busy = denyList.saving || denyList.confirmOpen;
+  useEffect(() => {
+    if (busy || !wasBusy.current) {
+      wasBusy.current = busy;
+      return;
+    }
+    wasBusy.current = false;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    (denyList.dirty ? saveButton : heading).current?.focus();
+  }, [busy, denyList.dirty]);
+
   return (
     <div
       className="stack-s"
@@ -667,7 +684,9 @@ function ConnectorDenyList({
       data-unsaved={denyList.dirty ? '' : undefined}
       style={{ padding: '8px 0' }}
     >
-      <strong>{t('允许调用的操作', 'Operations agents may call')}</strong>
+      <strong ref={heading} tabIndex={-1}>
+        {t('允许调用的操作', 'Operations agents may call')}
+      </strong>
       <Notice>
         {t(
           '取消勾选会在下一次调用即被拒绝，对每一个启用了这个接入包实例的工作区都生效；已经在运行的入口 agent 会被立即刷新，而不是等到它自己重新签发凭证。',
@@ -753,6 +772,7 @@ function ConnectorDenyList({
           anchor={
             // ux-lint-allow-disabled: nothing changed yet — the list shows the saved entries.
             <Button
+              ref={saveButton}
               variant="secondary"
               onClick={() => denyList.requestSave()}
               loading={denyList.saving}
@@ -1541,6 +1561,27 @@ function externalRuntimeColumns(
   ];
 }
 
+/** What revoking does, and the way back: only a client's or a service's credential is issued by
+ *  hand; a console sign-in is signed in again. Any other kind has none to promise here. */
+function revokeRuntimeEffect(kind: string, t: Translate): string {
+  if (kind === 'web') {
+    return t(
+      '这次登录从下一次请求起失效，页面会要求重新登录；还要用，重新登录就行。',
+      'This sign-in stops working from its next request and the page asks to sign in again; signing in again is all it takes to go on.',
+    );
+  }
+  if (kind === 'mcp_session' || kind === 'service') {
+    return t(
+      '它的会话凭证从下一次调用起被拒绝，不能恢复；还要用，就重新签发一份。',
+      'Its session credential is refused from the next call and cannot be restored; issue a new one to use it again.',
+    );
+  }
+  return t(
+    '它的会话凭证从下一次调用起被拒绝，不能恢复。',
+    'Its session credential is refused from the next call and cannot be restored.',
+  );
+}
+
 function RevokeRuntime({
   http,
   runtime,
@@ -1573,11 +1614,12 @@ function RevokeRuntime({
         </Button>
       }
       title={t('吊销这个外部运行时', 'Revoke this external runtime')}
-      description={t(
-        '它的会话凭证从下一次调用起被拒绝，不能恢复；还要用，就重新签发一份。',
-        'Its session credential is refused from the next call and cannot be restored; issue a new one to use it again.',
-      )}
-      target={`${runtime.workspaceName} · ${externalRuntimeKindText(runtime.sessionKind, t)} ${shortId}`}
+      description={revokeRuntimeEffect(runtime.sessionKind, t)}
+      target={[
+        runtime.workspaceName,
+        principalShownName(runtime.displayName, t) ?? runtime.principalId,
+        `${externalRuntimeKindText(runtime.sessionKind, t)} ${shortId}`,
+      ].join(' · ')}
       confirmLabel={t('吊销', 'Revoke')}
       danger
       onConfirm={revoke}

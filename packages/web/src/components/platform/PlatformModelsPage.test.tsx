@@ -1855,6 +1855,48 @@ describe('PlatformModelsPage — 哪些工作区能用 (batch 10c)', () => {
       '10 个：Same · ws-0、Same · ws-1、W2、W3、W4、W5、W6、W7，还有 2 个，都在本页的「每个工作区能用哪些模型」里。',
     );
   });
+
+  it('a model counts by provider and id, only active workspaces are asked for, and a disabled provider names none', async () => {
+    const asked: unknown[] = [];
+    const http = scriptedHttp({
+      list_workspaces: (params) => {
+        asked.push(params);
+        return {
+          items: [
+            { id: 'ws-1', name: '运维组', allowedModels: [`openai/${provider().models[0]?.id}`] },
+            // The same model id at another provider is not this one's.
+            { id: 'ws-2', name: 'Other', allowedModels: [`other/${provider().models[0]?.id}`] },
+          ],
+        };
+      },
+      list_platform_models: () => ({ items: [] }),
+    });
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({
+        status: 200,
+        body: listWire([provider(), provider({ id: 'off', enabled: false })]),
+      }),
+    });
+    renderPage(http, proxy.fetchImpl);
+    const table = await screen.findByTestId('providers-table');
+    const open = (id: string) =>
+      pickRowAction(
+        within(table).getByTestId(`provider-row-${id}`),
+        'provider-actions',
+        'provider-open',
+      );
+    open('openai');
+    expect((await screen.findByTestId('provider-workspaces')).textContent).toBe('1 个：运维组');
+    expect(asked.length).toBeGreaterThan(0);
+    for (const params of asked) expect(params).toEqual({ status: 'active', includeExpired: false });
+    open('off');
+    await waitFor(() =>
+      expect(screen.getByTestId('provider-workspaces').textContent).toContain(
+        '停用期间哪个工作区都用不了',
+      ),
+    );
+    expect(screen.getByTestId('provider-workspaces').textContent).not.toContain('运维组');
+  });
 });
 
 describe('PlatformModelsPage — a key no header can carry (review of #521)', () => {

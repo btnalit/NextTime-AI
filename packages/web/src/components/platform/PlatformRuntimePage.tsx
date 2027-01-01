@@ -928,7 +928,7 @@ function PiRuntimeBody({
                 )}
         </p>
       ) : (
-        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="row-wrap justify-between">
           <span className="text-2">
             {t(
               `pi ${expected} 的镜像已就绪，${stale.length} 个常驻智能体还在旧镜像上。`,

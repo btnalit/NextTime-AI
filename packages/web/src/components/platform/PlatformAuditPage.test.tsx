@@ -606,6 +606,21 @@ describe('PlatformAuditPage', () => {
     ).toBe('#/platform/audit?targetUserId=u-2');
   });
 
+  it('batch 10c: an open row’s payload keeps a secret-named field masked', async () => {
+    const http = scriptedHttp({
+      platform_audit_query: () => ({
+        items: [row({ payload: { params: { login: 'bob', password: 'hunter2-hunter2' } } })],
+      }),
+    });
+    renderPage(http);
+    fireEvent.click(
+      within(await screen.findByTestId('platform-audit-row')).getByTestId('audit-row-toggle'),
+    );
+    const payload = screen.getByTestId('platform-audit-payload').textContent ?? '';
+    expect(payload).toContain('"password"');
+    expect(payload).not.toContain('hunter2');
+  });
+
   it('batch 10c: a membership row names the person, who is in its params, not the Principal’s id', async () => {
     const member = (id: string, action: string, params: Record<string, string>) =>
       row({

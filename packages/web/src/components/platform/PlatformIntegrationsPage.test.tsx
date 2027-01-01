@@ -626,14 +626,7 @@ describe('PlatformIntegrationsPage', () => {
           ],
         };
       },
-      set_connector_mode: (params) => {
-        expect(params).toEqual({
-          name: 'docker',
-          mode: 'disabled',
-          disabledOperations: ['container_list', 'container_restart', 'old_op'],
-        });
-        return connector({ mode: 'disabled', instanceCount: 2 });
-      },
+      set_connector_mode: () => connector({ mode: 'disabled', instanceCount: 2 }),
     });
     renderPage(http);
 
@@ -647,6 +640,12 @@ describe('PlatformIntegrationsPage', () => {
     await waitFor(() =>
       expect(http.calls.filter((call) => call.name === 'set_connector_mode')).toHaveLength(1),
     );
+    // Asked here, not in the stand-in: a throw there is shown as a failed save and passes.
+    expect(http.calls.find((call) => call.name === 'set_connector_mode')?.params).toEqual({
+      name: 'docker',
+      mode: 'disabled',
+      disabledOperations: ['container_list', 'container_restart', 'old_op'],
+    });
   });
 
   it('switching disabled for a connector with no live instances stays a medium confirm (no retype)', async () => {
@@ -778,6 +777,37 @@ describe('PlatformIntegrationsPage', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('connector-drawer')).toBeNull());
     expect(screen.queryByTestId('discard-confirm')).toBeNull();
+  });
+
+  it('batch 10c: saving the operations keeps focus — on the heading once saved, on 保存 when refused', async () => {
+    let refuse = true;
+    const http = scriptedHttp({
+      list_connectors: () => ({ items: [connector({ disabledOperations: ['old_op'] })] }),
+      list_gate_instances: () => ({ items: [gateInstance()] }),
+      set_connector_mode: () => {
+        if (refuse) throw new HttpError('capability_error', 'boom', 'internal');
+        return connector({ disabledOperations: [] });
+      },
+    });
+    renderPage(http);
+    fireEvent.click(
+      within(await screen.findByTestId('connectors-table')).getByTestId('connector-row-docker'),
+    );
+    const denyList = await screen.findByTestId('connector-disabled-ops-docker');
+    fireEvent.click(await within(denyList).findByLabelText('old_op'));
+    const save = within(denyList).getByRole('button', { name: '保存' });
+    // A browser drops the focus of a control that gets disabled; here it has none to begin with.
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.click(save);
+    await within(denyList).findByRole('alert');
+    await waitFor(() => expect(document.activeElement).toBe(save));
+
+    refuse = false;
+    save.blur();
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(denyList).getByText('允许调用的操作')),
+    );
   });
 
   it('re-checking an already-disabled operation (re-enabling it) saves directly, no confirm needed', async () => {
@@ -1622,6 +1652,37 @@ describe('PlatformIntegrationsPage', () => {
     expect(window.location.hash).toBe('#/platform/integrations?tab=self');
     fireEvent.click(screen.getByTestId('integrations-tab-connectors'));
     expect(window.location.hash).toBe('#/platform/integrations');
+  });
+
+  it('batch 10c: the revoke confirm names whose session it is, and the way back of its kind', async () => {
+    const http = scriptedHttp({
+      list_external_runtimes: () => ({
+        items: [
+          runtime({ sessionId: 's-mcp', sessionKind: 'mcp_session', displayName: 'Bob' }),
+          runtime({ sessionId: 's-web', sessionKind: 'web', displayName: 'collector' }),
+          runtime({ sessionId: 's-entry', sessionKind: 'entry', displayName: null }),
+        ],
+      }),
+    });
+    renderPage(http);
+    fireEvent.click(screen.getByTestId('integrations-tab-runtimes'));
+    const textOf = async (id: string) => {
+      fireEvent.click(await screen.findByTestId(`external-runtime-revoke-${id}`));
+      const confirm = await screen.findByTestId(`external-runtime-revoke-confirm-${id}`);
+      const text = confirm.textContent ?? '';
+      fireEvent.click(within(confirm).getByRole('button', { name: '取消' }));
+      return text;
+    };
+    const mcp = await textOf('s-mcp');
+    expect(mcp).toContain('Acme · Bob · 平台外客户端（MCP） ');
+    expect(mcp).toContain('重新签发一份');
+    const web = await textOf('s-web');
+    expect(web).toContain('Acme · collector · 控制台登录 ');
+    expect(web).toContain('重新登录就行');
+    expect(web).not.toContain('签发');
+    const entry = await textOf('s-entry');
+    expect(entry).toContain('Acme · p-1 · ');
+    expect(entry).not.toContain('签发');
   });
 
   it('revoking an external runtime posts revoke_external_runtime and removes the row', async () => {

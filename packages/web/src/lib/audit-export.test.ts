@@ -48,6 +48,15 @@ describe('auditCsv', () => {
     expect(lines[1]).toContain('set_principal_role,p-1,principal,p-2,audit-1,{}');
   });
 
+  it('says whether an account was turned off or on, as the page does', () => {
+    const csv = auditCsv(
+      [audit({ action: 'set_user_status', payload: { params: { status: 'disabled' } } })],
+      () => undefined,
+      zh,
+    );
+    expect(csv).toContain(',停用用户,');
+  });
+
   it('masks a secret-named field as the page does, and says why a call was refused', () => {
     const csv = auditCsv(
       [
