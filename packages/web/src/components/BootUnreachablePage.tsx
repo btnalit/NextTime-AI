@@ -14,8 +14,8 @@ export interface BootUnreachablePageProps {
  * components/BootUnreachablePage (legacy 868): opening the console could not ask the platform who
  * is signed in — the network dropped or changed, or the platform is restarting — even after a few
  * tries. That says nothing about the session, so this is not the sign-in form: it says the
- * platform was not reached, keeps the reader's place (the address is untouched), and offers to try
- * again. 「去登录」 is there for a reader who wants to sign in anyway.
+ * platform was not reached, keeps the reader's place (the address is untouched), asks again every ten
+ * seconds (`useSessionMachine`, legacy 1249) and offers to try at once. 「去登录」 is there for a reader who wants to sign in anyway.
  */
 export function BootUnreachablePage({
   error,
@@ -47,8 +47,8 @@ export function BootUnreachablePage({
 
           <p>
             {t(
-              '网络刚断开或切换过，或者平台正在重启。已经重试了几次。这不代表你被登出了：恢复后点「重试」，会回到你刚才的页面。',
-              'The network dropped or changed, or the platform is restarting. It was tried a few times already. This does not mean you were signed out: once it is back, choose Try again to return to the page you were on.',
+              '可能是平台在升级，或者网络断了。正在每 10 秒重试一次，连上后自动回到你刚才的页面。这不代表你被登出了。',
+              'The platform may be upgrading, or the network dropped. It is tried again every 10 seconds, and you return to the page you were on once it answers. This does not mean you were signed out.',
             )}
           </p>
           <ErrorDetails
@@ -57,18 +57,21 @@ export function BootUnreachablePage({
             testId="boot-unreachable"
           />
 
-          <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
             <Button variant="ghost" onClick={onSignIn} disabled={retrying}>
               {t('去登录', 'Go to sign-in')}
             </Button>
+            {/* ux-lint-allow-disabled: the button itself says it is trying again. `aria-disabled`
+                keeps the focus on it, so the keyboard can press it again. */}
             <Button
               variant="primary"
-              onClick={onRetry}
-              disabled={retrying}
+              onClick={retrying ? undefined : onRetry}
+              aria-disabled={retrying || undefined}
+              className="aria-disabled:cursor-default aria-disabled:opacity-55"
               aria-busy={retrying || undefined}
               data-testid="boot-unreachable-retry"
             >
-              {retrying ? t('正在重试…', 'Trying again…') : t('重试', 'Try again')}
+              {retrying ? t('正在重试…', 'Trying again…') : t('立即重试', 'Try again now')}
             </Button>
           </div>
         </div>

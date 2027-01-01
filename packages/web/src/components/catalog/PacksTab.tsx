@@ -12,8 +12,13 @@ import {
   type ReceivedAdminProposalSegmentWire,
 } from '@nexttime/shared';
 import { useEffect, useRef, useState } from 'react';
-import { invalidateCapability, useCapabilityList } from '../../hooks/useCapability.js';
+import {
+  type ListEnvelope,
+  invalidateCapability,
+  useCapabilityList,
+} from '../../hooks/useCapability.js';
 import { usePermissions } from '../../hooks/usePermissions.js';
+import type { Resource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { actionLabel as capabilityLabel } from '../../lib/capability-labels.js';
 import { workerItemId } from '../../lib/catalog.js';
@@ -41,7 +46,7 @@ import { Confirm } from '../kit/confirm.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { KeyValue } from '../kit/key-value.js';
-import { List, ListRow } from '../kit/list-row.js';
+import { List } from '../kit/list-row.js';
 import { MasterDetail } from '../kit/master-detail.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
@@ -49,12 +54,19 @@ import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import { announceReadinessChange } from '../readiness/useExecutionReadiness.js';
+import { CATALOG_LIST, CatalogFold, CatalogRow, CatalogSection } from './CatalogLayout.js';
 import { PackRequirementList, dependencyNowText, minVersionText } from './ChangeVerification.js';
 import { changeSubjectText, contentFieldText, typeNamesText, wideningText } from './ChangesTab.js';
 import { MarkdownPreview } from './MarkdownPreview.js';
 
 export interface PacksTabProps {
   readonly http: CapabilityCaller;
+  /** Which packs are listed: the ones the workspace has, or the ones it can install. */
+  readonly view: 'installed' | 'packs';
+  /** `list_packs`, read by the page: its tabs count from it too. */
+  readonly packs: Resource<ListEnvelope<PackWire>>;
+  /** From an empty 已安装: to the packs that can be installed. */
+  readonly onShowAvailable: () => void;
   /** The selected pack's name (`#/govern/catalog/packs/<name>`). */
   readonly itemId: string | undefined;
   readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
@@ -63,12 +75,100 @@ export interface PacksTabProps {
   readonly platformAdmin?: boolean;
 }
 
-/** 「已装 v1 · 最新 v2」 — a list row's second line. */
-function versionLine(pack: PackWire, t: Translate): string {
-  const latest = t(`最新 v${pack.latestVersion}`, `v${pack.latestVersion} latest`);
-  const v = pack.installedVersion;
-  if (v === null || v === pack.latestVersion) return latest;
-  return `${t(`已装 v${v}`, `v${v} installed`)} · ${latest}`;
+/** Whether the workspace has the pack, whole or in part: 已安装 lists those, 可安装 the others. */
+export function packInstalled(pack: PackWire): boolean {
+  return pack.status !== 'not_installed';
+}
+
+/** 「带来 1 个 Worker、4 个 Skill」: the pack's parts by kind — an installed pack's are the ones the
+ *  workspace has. The wire names an ontology part, not the object types it holds. */
+function partsText(pack: PackWire, t: Translate): string {
+  const parts = packInstalled(pack)
+    ? pack.components.filter((component) => component.status !== 'not_installed')
+    : pack.components;
+  const count = (kind: PackComponentStateWire['kind']) =>
+    parts.filter((component) => component.kind === kind).length;
+  const named = [
+    { n: count('worker'), name: 'Worker', part: false },
+    { n: count('skill'), name: 'Skill', part: false },
+    { n: count('ontology'), name: t('本体', 'ontology part'), part: true },
+  ].filter(({ n }) => n > 0);
+  return t(
+    `带来 ${named.map(({ n, name, part }) => `${n} 个${part ? '' : ' '}${name}`).join('、')}`,
+    `brings ${named.map(({ n, name }) => `${n} ${name}${n === 1 ? '' : 's'}`).join(', ')}`,
+  );
+}
+
+/** The newest install record among the pack's parts: who put it here and when. */
+function lastInstall(pack: PackWire) {
+  return pack.components
+    .flatMap(({ provenance }) => (provenance.status === 'recorded' ? [provenance] : []))
+    .sort((a, b) => b.appliedAt.localeCompare(a.appliedAt))[0];
+}
+
+/** A pack row's second line: what is here, since when and from whom, and what it brings. */
+function PackLine({ pack }: { readonly pack: PackWire }) {
+  const t = useT();
+  if (!packInstalled(pack)) {
+    return (
+      <span>
+        {[`v${pack.latestVersion}`, partsText(pack, t), pack.summary].filter(Boolean).join(' · ')}
+      </span>
+    );
+  }
+  const install = lastInstall(pack);
+  return (
+    <span>
+      {pack.installedVersion !== null ? `v${pack.installedVersion} · ` : null}
+      {pack.status === 'up_to_date' ? t('最新 · ', 'latest · ') : null}
+      {install !== undefined ? (
+        <>
+          {install.channel === 'platform'
+            ? t('创建工作区时由平台安装 · ', 'installed by the platform with the workspace · ')
+            : `${t('', 'installed by ')}${principalShownName(install.appliedBy.displayName, t) ?? shortId(install.appliedBy.id)} `}
+          {install.channel === 'platform' ? null : (
+            <>
+              <time
+                dateTime={install.appliedAt}
+                title={formatDateTime(install.appliedAt)}
+                data-volatile=""
+              >
+                {formatRelative(install.appliedAt, t)}
+              </time>
+              {t(' 安装 · ', ' · ')}
+            </>
+          )}
+        </>
+      ) : null}
+      {partsText(pack, t)}
+    </span>
+  );
+}
+
+/** How the workspace has the pack. One with a newer version says which; an up-to-date one is the
+ *  ordinary case, so a row leaves it out. */
+function PackStatus({
+  pack,
+  size,
+  testId,
+}: {
+  readonly pack: PackWire;
+  readonly size?: 's';
+  readonly testId?: string;
+}) {
+  const t = useT();
+  if (pack.status !== 'outdated') {
+    return <StatusChip machine="packInstall" status={pack.status} size={size} testId={testId} />;
+  }
+  return (
+    <span
+      className={`chip chip-info${size === 's' ? ' chip-s' : ''}`}
+      data-status={pack.status}
+      data-testid={testId}
+    >
+      {t(`可升级到 v${pack.latestVersion}`, `v${pack.latestVersion} available`)}
+    </span>
+  );
 }
 
 /** The 已装版本 value: a version, or why there is none. */
@@ -226,13 +326,22 @@ function actionLabel(pack: PackWire, t: Translate): string | null {
  * inside the confirm: what each part changes, the versions it moves through, each
  * authority-widening change ticked, how much data uses a type it takes out), then `install_pack`
  * with the reviewed digest — a change since the review installs nothing and the review reloads.
- * Each install is one 安装记录 in 安装历史 (`ChangesTab`), where it can be rolled back. A pack that
+ * Each install is one 安装记录 in 安装记录 (`ChangesTab`), where it can be rolled back. A pack that
  * names the systems it needs (S11 P1-E) shows where each stands, here and in the review; the
  * install does not wait for them, and is verified once right after (the result says how it went).
  */
-export function PacksTab({ http, itemId, onSelectItem, platformAdmin = false }: PacksTabProps) {
+export function PacksTab({
+  http,
+  view,
+  packs,
+  itemId,
+  onSelectItem,
+  onShowAvailable,
+  platformAdmin = false,
+}: PacksTabProps) {
   const t = useT();
-  const packs = useCapabilityList<PackWire>(http, 'list_packs', {});
+  // 「看改了什么」 is gone once its pack is open: focus goes on to that pack's title, not to the page.
+  const openedByButton = useRef<string | null>(null);
 
   // `list_packs` is reloaded in place, never dropped from the cache first: the selected pack's
   // pane is drawn from the list, and an emptied cache would unmount it (and what it just said).
@@ -243,6 +352,7 @@ export function PacksTab({ http, itemId, onSelectItem, platformAdmin = false }: 
   }
 
   const rows = packs.state.status === 'ready' ? packs.state.data.items : [];
+  const listed = rows.filter((pack) => packInstalled(pack) === (view === 'installed'));
   const list =
     packs.state.status === 'loading' ? (
       <SkeletonRows count={3} label={t('正在加载能力包…', 'Loading packs')} />
@@ -254,57 +364,103 @@ export function PacksTab({ http, itemId, onSelectItem, platformAdmin = false }: 
         testId="catalog-packs-error"
       />
     ) : (
-      <div className="stack-s" data-testid="catalog-packs">
-        <p className="text-3 text-small">
-          {t(
-            '能力包是按版本发布的一组能力：本体（对象、关系和动作类型）、Skill（Worker 读的做事方法）和 Worker（可以被委派任务的执行者）。大多随平台附带；标着「本部署附加」的，是平台管理员放进这个部署的。安装或升级之前先看它会改动什么；每次安装留下一条安装记录，可以在「安装历史」里撤销。',
-            'A pack is a versioned set of capabilities: ontology (object, link and action types), Skills (ways of working a Worker reads) and Workers (agents tasks are delegated to). Most ship with the platform; one marked Added by this deployment was put here by its platform administrators. Review what it changes before installing or upgrading; each install leaves an install record you can roll back under Install history.',
-          )}
-        </p>
+      <div className="stack" data-testid="catalog-packs">
         {rows.length === 0 ? (
           <EmptyState
             title={t('这个部署没有附带能力包', 'This deployment ships no packs')}
             testId="catalog-packs-empty"
           />
+        ) : listed.length === 0 ? (
+          view === 'installed' ? (
+            <EmptyState
+              title={t('还没有安装能力包', 'No pack installed yet')}
+              body={t(
+                '能力包一次带来一组本体、Skill 和 Worker。先看看有哪些可以装。',
+                'A pack brings a set of ontology, Skills and Workers at once. See which ones can be installed.',
+              )}
+              action={
+                <Button variant="primary" onClick={onShowAvailable}>
+                  {t('看可安装的能力包', 'See available packs')}
+                </Button>
+              }
+              testId="catalog-packs-none-installed"
+            />
+          ) : (
+            <EmptyState
+              title={t('这个部署带的能力包都装上了', 'Every pack this deployment has is installed')}
+              testId="catalog-packs-all-installed"
+            />
+          )
         ) : (
-          <List ariaLabel={t('能力包', 'Packs')} testId="catalog-packs-list">
-            {rows.map((pack) => (
-              <ListRow
+          <List
+            ariaLabel={
+              view === 'installed'
+                ? t('已安装的能力包', 'Installed packs')
+                : t('可安装的能力包', 'Available packs')
+            }
+            testId="catalog-packs-list"
+            className={itemId === undefined ? 'pack-card' : CATALOG_LIST}
+          >
+            {listed.map((pack) => (
+              <CatalogRow
                 key={pack.name}
                 testId={`catalog-pack-row-${pack.name}`}
                 selected={pack.name === itemId}
                 onSelect={() => onSelectItem(pack.name)}
-              >
-                <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                  <span className="row" style={{ minWidth: 0 }}>
-                    <span className="mono truncate">{pack.name}</span>
+                name={<span className="mono">{pack.name}</span>}
+                mark={
+                  <>
                     {pack.source === 'extra' ? (
                       <ExtraPackTag testId={`catalog-pack-row-${pack.name}-extra`} />
                     ) : null}
-                  </span>
-                  <StatusChip machine="packInstall" status={pack.status} size="s" />
-                </span>
-                <span className="truncate text-3">{versionLine(pack, t)}</span>
-              </ListRow>
+                    {pack.status === 'outdated' || pack.status === 'customized' ? (
+                      <PackStatus pack={pack} size="s" />
+                    ) : null}
+                  </>
+                }
+                line={<PackLine pack={pack} />}
+                // Beside an open pack the list is a narrow column, and the row opens the same page.
+                trailing={
+                  pack.status === 'outdated' && itemId === undefined ? (
+                    <Button
+                      variant="secondary"
+                      size="s"
+                      onClick={() => {
+                        openedByButton.current = pack.name;
+                        onSelectItem(pack.name);
+                      }}
+                      aria-label={t(`看 ${pack.name} 改了什么`, `See what changed in ${pack.name}`)}
+                      data-testid={`catalog-pack-row-${pack.name}-changes`}
+                    >
+                      {t('看改了什么', 'See what changed')}
+                    </Button>
+                  ) : undefined
+                }
+              />
             ))}
           </List>
         )}
+        <CatalogFold
+          title={t(
+            '能力包是什么、装了会改动什么',
+            'What a pack is, and what installing one changes',
+          )}
+          testId="catalog-packs-about"
+        >
+          <p className="catalog-detail-text text-3">
+            {t(
+              '能力包是按版本发布的一组能力：本体（对象、关系和动作类型）、Skill（Worker 读的做事方法）和 Worker（可以被委派任务的执行者）。大多随平台附带；标着「本部署附加」的，是平台管理员放进这个部署的。安装或升级之前先看它会改动什么；每次安装留下一条安装记录，可以在「安装记录」里撤销。',
+              'A pack is a versioned set of capabilities: ontology (object, link and action types), Skills (ways of working a Worker reads) and Workers (agents tasks are delegated to). Most ship with the platform; one marked Added by this deployment was put here by its platform administrators. Review what it changes before installing or upgrading; each install leaves an install record you can roll back under Install records.',
+            )}
+          </p>
+        </CatalogFold>
       </div>
     );
 
   const selected = itemId !== undefined ? rows.find((pack) => pack.name === itemId) : undefined;
   const detail =
-    itemId === undefined ? (
-      rows.length > 0 ? (
-        <EmptyState
-          title={t(
-            '选择左侧一个能力包，查看它包含什么',
-            'Select a pack on the left to see what it holds',
-          )}
-          testId="catalog-detail-empty"
-        />
-      ) : null
-    ) : packs.state.status === 'loading' ? (
+    // No pack open: the list is the page, each row saying what there is to know at a glance.
+    itemId === undefined ? null : packs.state.status === 'loading' ? (
       <SkeletonRows count={3} label={t('正在加载能力包…', 'Loading pack')} />
     ) : selected ? (
       <PackDetail
@@ -314,6 +470,7 @@ export function PacksTab({ http, itemId, onSelectItem, platformAdmin = false }: 
         packs={rows}
         platformAdmin={platformAdmin}
         onChanged={refresh}
+        openedByButton={openedByButton}
       />
     ) : packs.state.status === 'ready' ? (
       <EmptyState
@@ -326,11 +483,14 @@ export function PacksTab({ http, itemId, onSelectItem, platformAdmin = false }: 
   return (
     <MasterDetail
       list={list}
-      autoSelect={{ firstId: rows[0]?.name, selectedId: itemId, select: onSelectItem }}
       detail={detail}
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}
       sheetTitle={t('能力包', 'Pack')}
+      // What opened it can be gone: 「看改了什么」 is only on the page with no pack open.
+      closeFocusFallback={() =>
+        document.querySelector<HTMLElement>('.packs-page [role="tab"][aria-selected="true"]')
+      }
       detailTestId="catalog-detail"
     />
   );
@@ -342,9 +502,12 @@ function PackDetail({
   packs,
   platformAdmin,
   onChanged,
+  openedByButton,
 }: {
   readonly http: CapabilityCaller;
   readonly pack: PackWire;
+  /** The pack a row's button just opened, by name: its title takes the focus once. */
+  readonly openedByButton: { current: string | null };
   /** Every pack this deployment ships — the ones it builds on are installed from its page. */
   readonly packs: readonly PackWire[];
   readonly platformAdmin: boolean;
@@ -358,20 +521,48 @@ function PackDetail({
   useEffect(() => {
     if (installed !== null) installedRef.current?.focus();
   }, [installed]);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (openedByButton.current !== pack.name) return;
+    openedByButton.current = null;
+    titleRef.current?.focus();
+  }, [openedByButton, pack.name]);
   const versions = [...pack.versions].sort((a, b) => b.version - a.version);
+  // What an upgrade brings comes first, on its own; 版本 below lists the rest.
+  const installedVersion = pack.status === 'outdated' ? pack.installedVersion : null;
+  const newer = versions.filter(
+    (version) => installedVersion !== null && version.version > installedVersion,
+  );
+  const known = versions.filter((version) => !newer.includes(version));
   const latestComponents =
     pack.versions.find((version) => version.version === pack.latestVersion)?.components ?? [];
 
   return (
-    <div className="stack" data-testid="catalog-pack-detail">
-      <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-        <h2 className="catalog-detail-title mono wrap-anywhere" data-testid="catalog-pack-title">
+    <div className="catalog-detail" data-testid="catalog-pack-detail">
+      <header className="catalog-detail-head">
+        <div className="catalog-detail-top">
+          <PackStatus pack={pack} size="s" testId="catalog-pack-status" />
+        </div>
+        <h2
+          ref={titleRef}
+          tabIndex={-1}
+          className="catalog-detail-title mono wrap-anywhere"
+          data-testid="catalog-pack-title"
+        >
           {pack.name}
         </h2>
-        <StatusChip machine="packInstall" status={pack.status} testId="catalog-pack-status" />
-      </div>
-      {pack.summary ? <p>{pack.summary}</p> : null}
+        {pack.summary ? <p className="catalog-detail-text">{pack.summary}</p> : null}
+      </header>
+      {newer.length > 0 ? (
+        <CatalogSection
+          title={t('升级会改什么', 'What upgrading changes')}
+          testId="catalog-pack-newer"
+        >
+          <PackVersions versions={newer} pack={pack} />
+        </CatalogSection>
+      ) : null}
       <KeyValue
+        className="catalog-facts"
         items={[
           { key: 'installed', label: t('已装版本', 'Installed'), value: installedText(pack, t) },
           { key: 'latest', label: t('最新版本', 'Latest'), value: `v${pack.latestVersion}` },
@@ -456,8 +647,7 @@ function PackDetail({
       )}
 
       {pack.dependencies.length > 0 ? (
-        <>
-          <span className="section-title">{t('依赖的能力包', 'Packs it builds on')}</span>
+        <CatalogSection title={t('依赖的能力包', 'Packs it builds on')}>
           <p className="text-3 text-small">
             {t(
               `v${pack.latestVersion} 建立在这些能力包之上：工作区要先装好它们，而且版本够新，才能安装或升级它。还没装好的可以在这里直接安装，各自留下自己的安装记录。`,
@@ -471,12 +661,11 @@ function PackDetail({
             ownInstalled={installed !== null}
             onChanged={onChanged}
           />
-        </>
+        </CatalogSection>
       ) : null}
 
       {pack.requirements.length > 0 ? (
-        <>
-          <span className="section-title">{t('要用到的系统', 'Systems it needs')}</span>
+        <CatalogSection title={t('要用到的系统', 'Systems it needs')}>
           <p className="text-3 text-small">
             {t(
               `v${pack.latestVersion} 带来的内容要用到这些系统。系统由平台部署，能力包只检查它们在工作区里接好了没有；平台已经提供的，可以在这里直接启用。`,
@@ -490,63 +679,80 @@ function PackDetail({
             onChanged={onChanged}
             testId="catalog-pack-requirements"
           />
-        </>
+        </CatalogSection>
       ) : null}
 
-      <span className="section-title">{t('组成', 'Parts')}</span>
-      <div className="stack-s" data-testid="catalog-pack-components">
-        {pack.components.map((component) => (
-          <ComponentView
-            key={componentKey(component)}
-            component={component}
-            declared={latestComponents.find(
-              (declared) => componentKey(declared) === componentKey(component),
-            )}
-            drift={
-              component.kind === 'worker' && (component.gatesKept || component.gates.length > 0)
-                ? workerSystemsDrift(pack, component.definitionId, component.gates)
-                : null
-            }
-            latestVersion={pack.latestVersion}
-          />
-        ))}
-      </div>
+      <CatalogSection title={t('组成', 'Parts')}>
+        <div className="stack-s" data-testid="catalog-pack-components">
+          {pack.components.map((component) => (
+            <ComponentView
+              key={componentKey(component)}
+              component={component}
+              declared={latestComponents.find(
+                (declared) => componentKey(declared) === componentKey(component),
+              )}
+              drift={
+                component.kind === 'worker' && (component.gatesKept || component.gates.length > 0)
+                  ? workerSystemsDrift(pack, component.definitionId, component.gates)
+                  : null
+              }
+              latestVersion={pack.latestVersion}
+            />
+          ))}
+        </div>
+      </CatalogSection>
 
-      <span className="section-title">{t('版本', 'Versions')}</span>
-      <div className="stack-s" data-testid="catalog-pack-versions">
-        {versions.map((version) => (
-          <div
-            className="stack-s"
-            key={version.version}
-            data-testid={`catalog-pack-version-${version.version}`}
-          >
-            <span className="row-wrap">
-              <span className="mono">v{version.version}</span>
-              {version.version === pack.installedVersion ? (
-                <span className="chip chip-ok chip-s">{t('已装', 'Installed')}</span>
-              ) : null}
-              {version.breaking ? (
-                <span className="chip chip-warn chip-s">{t('不兼容升级', 'Breaking')}</span>
-              ) : null}
+      {known.length > 0 ? (
+        <CatalogSection title={t('版本', 'Versions')} testId="catalog-pack-versions">
+          <PackVersions versions={known} pack={pack} />
+        </CatalogSection>
+      ) : null}
+    </div>
+  );
+}
+
+function PackVersions({
+  versions,
+  pack,
+}: {
+  readonly versions: PackWire['versions'];
+  readonly pack: PackWire;
+}) {
+  const t = useT();
+  return (
+    <div className="stack-s">
+      {versions.map((version) => (
+        <div
+          className="stack-s"
+          key={version.version}
+          data-testid={`catalog-pack-version-${version.version}`}
+        >
+          <span className="row-wrap">
+            <span className="mono">v{version.version}</span>
+            {version.version === pack.installedVersion ? (
+              <span className="chip chip-ok chip-s">{t('已装', 'Installed')}</span>
+            ) : null}
+            {version.breaking ? (
+              <span className="chip chip-warn chip-s">{t('不兼容升级', 'Breaking')}</span>
+            ) : null}
+          </span>
+          {version.notes ? <span className="text-3 text-small">{version.notes}</span> : null}
+          {version.requiredConnectors.length > 0 ? (
+            <span className="text-3 text-small">
+              {t('要用到的系统：', 'Systems it needs: ')}
+              <span className="mono">{version.requiredConnectors.join(t('、', ', '))}</span>
             </span>
-            {version.notes ? <span className="text-3 text-small">{version.notes}</span> : null}
-            {version.requiredConnectors.length > 0 ? (
-              <span className="text-3 text-small">
-                {t('要用到的系统：', 'Systems it needs: ')}
-                <span className="mono">{version.requiredConnectors.join(t('、', ', '))}</span>
-              </span>
-            ) : null}
-            {version.requiredPacks.length > 0 ? (
-              <span className="text-3 text-small">
-                {t('依赖的能力包：', 'Builds on: ')}
-                {version.requiredPacks
-                  .map((required) => `${required.name} ${minVersionText(required.minVersion, t)}`)
-                  .join(t('、', ', '))}
-              </span>
-            ) : null}
-          </div>
-        ))}
-      </div>
+          ) : null}
+          {version.requiredPacks.length > 0 ? (
+            <span className="text-3 text-small">
+              {t('依赖的能力包：', 'Builds on: ')}
+              {version.requiredPacks
+                .map((required) => `${required.name} ${minVersionText(required.minVersion, t)}`)
+                .join(t('、', ', '))}
+            </span>
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }
@@ -855,8 +1061,8 @@ function ComponentView({
       ) : provenance.status === 'provenance_unknown' ? (
         <span className="text-3 text-small" data-testid={`catalog-pack-provenance-${key}`}>
           {t(
-            '没有安装记录：启用安装记录之前装的，或不是从能力包装的；不能在「安装历史」里撤销',
-            'No install record: installed before records were kept, or not from a pack; it cannot be rolled back under Install history',
+            '没有安装记录：启用安装记录之前装的，或不是从能力包装的；不能在「安装记录」里撤销',
+            'No install record: installed before records were kept, or not from a pack; it cannot be rolled back under Install records',
           )}
         </span>
       ) : null}
@@ -985,8 +1191,8 @@ function packLinkEndpointText(error: unknown, t: Translate): string {
   const refusal = ontologyLinkEndpointRefusalOf(error);
   if (!refusal) {
     return t(
-      '这个能力包的本体里有关系类型指向的对象类型，工作区里没有任何本体声明它（多半是它依赖的能力包还没装），或者装上会去掉别的本体还在用的对象类型，所以现在装不上，什么也没有改。「技术细节」里写着是哪个关系类型和对象类型；先装好提供这个类型的能力包，或请平台管理员处理。',
-      'A link type in this pack’s ontology points at an object type no ontology in the workspace declares (usually a pack it builds on is not installed yet), or installing it would drop an object type another ontology still uses, so it cannot be installed now and nothing changed. The technical details name the link type and object type; install the pack that provides that type first, or ask a platform administrator.',
+      '这个能力包的本体里有关系类型指向的对象类型，工作区里没有任何本体声明它（多半是它依赖的能力包还没装），或者装上会去掉别的本体还在用的对象类型，所以现在装不上，什么也没有改。「技术细节」里写着是哪个关系类型和对象类型；先装好提供这个类型的能力包；做不到时需要平台管理员处理。',
+      'A link type in this pack’s ontology points at an object type no ontology in the workspace declares (usually a pack it builds on is not installed yet), or installing it would drop an object type another ontology still uses, so it cannot be installed now and nothing changed. The technical details name the link type and object type; install the pack that provides that type first; if that is not possible, it needs a platform administrator.',
     );
   }
   const { undeclared, orphaned } = refusal;
@@ -1015,22 +1221,22 @@ function packLinkEndpointText(error: unknown, t: Translate): string {
   en.push('So it cannot be installed now and nothing changed.');
   if (undeclared.length > 0 && orphaned.length > 0) {
     zh.push(
-      '先装好提供这些类型的能力包，再在「安装历史」里撤销装上那个本体的记录或改动那个本体；做不到时请平台管理员处理。',
+      '先装好提供这些类型的能力包，再在「安装记录」里撤销装上那个本体的记录或改动那个本体；做不到时需要平台管理员处理。',
     );
     en.push(
-      'Install the pack that provides those types, and roll back the record that installed that other ontology under Install history or change that ontology, first; if that is not possible, ask a platform administrator.',
+      'Install the pack that provides those types, and roll back the record that installed that other ontology under Install records or change that ontology, first; if that is not possible, it needs a platform administrator.',
     );
   } else if (undeclared.length > 0) {
-    zh.push('先装好提供这些类型的能力包；做不到时请平台管理员处理。');
+    zh.push('先装好提供这些类型的能力包；做不到时需要平台管理员处理。');
     en.push(
-      'Install the pack that provides those types first; if that is not possible, ask a platform administrator.',
+      'Install the pack that provides those types first; if that is not possible, it needs a platform administrator.',
     );
   } else {
     zh.push(
-      '先在「安装历史」里撤销装上那个本体的记录，或改动那个本体；都做不到时请平台管理员处理。',
+      '先在「安装记录」里撤销装上那个本体的记录，或改动那个本体；都做不到时需要平台管理员处理。',
     );
     en.push(
-      'Roll back the record that installed that ontology under Install history, or change that ontology, first; if neither is possible, ask a platform administrator.',
+      'Roll back the record that installed that ontology under Install records, or change that ontology, first; if neither is possible, it needs a platform administrator.',
     );
   }
   return t(zh.join(''), en.join(' '));
@@ -1044,15 +1250,15 @@ function packLinkEndpointOutsideRequiresText(error: unknown, t: Translate): stri
   const ends = ontologyLinkEndpointOutsideRequiresOf(error);
   if (!ends) {
     return t(
-      '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以现在装不上，什么也没有改。这要改能力包本身，在工作区里改不了；「技术细节」里写着是哪个关系类型，请平台管理员处理。',
-      'A link type of this pack ends on an object type of an ontology it does not declare it builds on. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so it cannot be installed and nothing changed. The pack itself needs changing, which cannot be done from the workspace; the technical details name the link type. Ask a platform administrator.',
+      '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以现在装不上，什么也没有改。这要改能力包本身，在工作区里改不了；「技术细节」里写着是哪个关系类型，需要平台管理员处理。',
+      'A link type of this pack ends on an object type of an ontology it does not declare it builds on. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so it cannot be installed and nothing changed. The pack itself needs changing, which cannot be done from the workspace; the technical details name the link type. It needs a platform administrator.',
     );
   }
   const shown = ends.map((end) => ontologyLinkEndOutsideRequiresText(end, t)).join(t('；', '; '));
   const packs = packsOutsideRequires(ends);
   return t(
-    `这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型：${shown}。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以现在装不上，什么也没有改。这要改能力包本身，在工作区里改不了${packs.length > 0 ? `（要让它依赖 ${packs.join('、')}）` : ''}；请平台管理员处理。`,
-    `A link type of this pack ends on an object type of an ontology it does not declare it builds on: ${shown}. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so it cannot be installed and nothing changed. The pack itself needs changing, which cannot be done from the workspace${packs.length > 0 ? ` (it needs to require ${packs.join(', ')})` : ''}; ask a platform administrator.`,
+    `这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型：${shown}。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以现在装不上，什么也没有改。这要改能力包本身，在工作区里改不了${packs.length > 0 ? `（要让它依赖 ${packs.join('、')}）` : ''}；需要平台管理员处理。`,
+    `A link type of this pack ends on an object type of an ontology it does not declare it builds on: ${shown}. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so it cannot be installed and nothing changed. The pack itself needs changing, which cannot be done from the workspace${packs.length > 0 ? ` (it needs to require ${packs.join(', ')})` : ''}; it needs a platform administrator.`,
   );
 }
 
@@ -1223,7 +1429,8 @@ export function InstallPack({
   );
 
   return (
-    <div className="stack-s" data-testid="catalog-pack-install">
+    // `items-start`: the button is as wide as what it says, not as the page.
+    <div className="stack-s items-start" data-testid="catalog-pack-install">
       <Confirm
         tier="medium"
         open={open}
@@ -1295,8 +1502,8 @@ export function InstallPack({
             title={t('无法检查会改动什么', 'Could not check what it changes')}
             overrides={{
               ontology_namespace_conflict: t(
-                '这个能力包里有对象类型或动作类型的名字已经被工作区里另一个本体用了，装上会让两个本体重名，所以现在装不上，什么也没有改。「技术细节」里写着是哪个类型；占用它的本体是从能力包装上的话，可以在「安装历史」里撤销那条记录，否则请平台管理员处理。',
-                'A type name in this pack is already used by another ontology in the workspace; installing it would give the name two owners, so it cannot be installed now and nothing changed. The technical details name the type. If the ontology holding it came from a pack, roll that record back under Install history; otherwise ask a platform administrator.',
+                '这个能力包里有对象类型或动作类型的名字已经被工作区里另一个本体用了，装上会让两个本体重名，所以现在装不上，什么也没有改。「技术细节」里写着是哪个类型；占用它的本体是从能力包装上的话，可以在「安装记录」里撤销那条记录，否则需要平台管理员处理。',
+                'A type name in this pack is already used by another ontology in the workspace; installing it would give the name two owners, so it cannot be installed now and nothing changed. The technical details name the type. If the ontology holding it came from a pack, roll that record back under Install records; otherwise it needs a platform administrator.',
               ),
               ontology_link_endpoint_undeclared: packLinkEndpointText(preview.error, t),
               ontology_link_endpoint_outside_requires: packLinkEndpointOutsideRequiresText(
@@ -1334,8 +1541,8 @@ export function InstallPack({
             {preview.data.pack.status === 'customized' ? (
               <Notice tone="warn" testId="catalog-pack-preview-customized">
                 {t(
-                  `工作区里现在的内容和这个能力包的任何版本都对不上（已定制）。继续会把下面每一项换成 v${preview.data.targetVersion} 的标准内容，在能力包之外做的修改会被替换；原来的版本仍然保留，可以在「安装历史」里撤销这次安装。`,
-                  `What the workspace has now matches no version of this pack (customized). Continuing replaces each part below with the standard content of v${preview.data.targetVersion}, so changes made outside the pack are replaced; the earlier versions are kept, and this install can be rolled back under Install history.`,
+                  `工作区里现在的内容和这个能力包的任何版本都对不上（已定制）。继续会把下面每一项换成 v${preview.data.targetVersion} 的标准内容，在能力包之外做的修改会被替换；原来的版本仍然保留，可以在「安装记录」里撤销这次安装。`,
+                  `What the workspace has now matches no version of this pack (customized). Continuing replaces each part below with the standard content of v${preview.data.targetVersion}, so changes made outside the pack are replaced; the earlier versions are kept, and this install can be rolled back under Install records.`,
                 )}
               </Notice>
             ) : null}

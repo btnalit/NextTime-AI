@@ -245,7 +245,7 @@ describe('HandlesList', () => {
     show(http);
     const ends = await screen.findByTestId('handle-session-ends-session-mcp');
     await waitFor(() =>
-      expect(ends.textContent).toContain('请平台管理员在「集成 → 外部运行时」里吊销'),
+      expect(ends.textContent).toContain('需要平台管理员在「集成 → 外部运行时」里吊销'),
     );
     expect(screen.queryByTestId('handle-session-revoke-session-mcp')).toBeNull();
     expect(calls.map((call) => call.name)).toEqual(['list_handles']);

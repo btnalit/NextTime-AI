@@ -10,6 +10,7 @@ import {
   apiKeyStatusLabel,
 } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
+import { infoTip } from '../lib/info-tips.js';
 import { roleLabel } from '../lib/labels.js';
 import { HandlesList } from './handles/HandlesList.js';
 import { Button } from './kit/button.js';
@@ -276,7 +277,10 @@ export function PrincipalDetail({
         ) : null}
 
         {disabled || platformManaged ? null : (
-          <DrawerSection title={t('实际能做什么', 'What they can do')}>
+          <DrawerSection
+            title={t('实际能做什么', 'What they can do')}
+            titleInfo={infoTip('memberAccess', t)}
+          >
             <MemberAccess
               http={http}
               principal={principal}

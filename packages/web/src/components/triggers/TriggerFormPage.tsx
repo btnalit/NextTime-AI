@@ -139,6 +139,17 @@ export function TriggerFormPage({ http, triggerId, onSaved }: TriggerFormPagePro
       description={
         editing
           ? t(
+              '保存后是它的一个新版本，由你确认生效。',
+              'Saving makes a new revision of it, confirmed by you.',
+            )
+          : t(
+              '保存后立即生效：到点以你的名义运行，结果写回对话。',
+              'It is active once saved: at its times it runs in your name and reports back.',
+            )
+      }
+      more={
+        editing
+          ? t(
               '保存后是它的一个新版本，由你确认生效；已经发起的运行仍按它发起时的版本。',
               'Saving makes a new revision of it, confirmed by you; a run already started keeps the revision it started under.',
             )

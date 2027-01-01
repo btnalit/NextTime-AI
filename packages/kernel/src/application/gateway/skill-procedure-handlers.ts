@@ -1,5 +1,6 @@
 import {
   NAME_MAX_LENGTH,
+  type ProcedureStatsWire,
   ProposeProcedureContentSchema,
   ProposeSkillContentSchema,
   SKILL_NAME_MAX_LENGTH,
@@ -25,7 +26,7 @@ import {
 } from '../../application/worker/index.js';
 import { countSuspectedSecrets, credentialReviewAudit } from '../../governance/redaction/index.js';
 import { currentPrincipalId } from '../chat/index.js';
-import { procedureTemplateProblems } from '../goal/index.js';
+import { procedureTemplateProblems, readProcedureCheckStats } from '../goal/index.js';
 import { readProcedureStats, readSkillStats } from '../task/index.js';
 import { type CapabilityHandler, publishActorOf } from './capability-handler.js';
 import { draftOriginOf, draftViewerOf } from './draft-viewer.js';
@@ -222,10 +223,19 @@ const getSkillDraftVerdictsHandler: CapabilityHandler = async (
 
 // S11 W1a E2-2: a Procedure family's statistics, counted when read
 // (application/task/procedure-stats.ts) — the same audience and reasoning as `get_skill_stats`.
+// RS4-2: with the checks of each version's goals, which `application/goal` counts (goal-stats.ts)
+// and `application/task` may not import.
 const getProcedureStatsHandler: CapabilityHandler = async (client, workspaceId, params) => {
   const { procedureId } = params as { procedureId: string };
   const stats = await readProcedureStats(client, workspaceId, procedureId);
-  return { result: stats, resourceType: 'procedure', resourceId: procedureId };
+  const answer = { resourceType: 'procedure', resourceId: procedureId };
+  if (!stats) return { result: null, ...answer };
+  const checks = await readProcedureCheckStats(client, workspaceId, procedureId);
+  const result: ProcedureStatsWire = {
+    ...stats,
+    versions: stats.versions.map((row) => ({ ...row, checks: checks.get(row.version) ?? [] })),
+  };
+  return { result, ...answer };
 };
 
 // S11 W1a E2-0: `procedureId` proposes the next version of that family, as `skillId` above.

@@ -14,7 +14,7 @@ import {
   formatDateTime,
   formatRelative,
 } from '../../lib/format.js';
-import { gateGrantMakesApprover, operationKey } from '../../lib/governance.js';
+import { type GateRefusal, gateGrantMakesApprover, operationKey } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { roleLabel } from '../../lib/labels.js';
 import { hrefs } from '../../lib/router.js';
@@ -67,6 +67,9 @@ export interface SystemAccessGrantsProps {
   readonly http: CapabilityCaller;
   readonly gate: ExecutionReadinessGateWire;
   readonly health: string | undefined;
+  /** Legacy 1185: how much of the gate its own configuration refuses, and which Operations. */
+  readonly refusal: GateRefusal | undefined;
+  readonly refusedOperations: readonly string[] | undefined;
   readonly directory: SystemAccessDirectory;
   readonly members: SystemAccessMembers;
   /** The workspace's Operations (`list_operations`) — 「按动作」 lists this gate's published ones. */
@@ -193,6 +196,7 @@ function GrantsByMember({
   http,
   gate,
   health,
+  refusal,
   directory,
   members,
   canManage,
@@ -226,10 +230,17 @@ function GrantsByMember({
       <EmptyState
         variant="inline"
         title={t('还没有成员被授权', 'No one is granted yet')}
-        body={t(
-          '成员的智能体现在只能用这个系统的只读操作。',
-          'Members’ agents can only use this system’s reads for now.',
-        )}
+        body={
+          refusal === 'all' || refusal === 'reads'
+            ? t(
+                '成员的智能体现在用不了这个系统：它的只读操作都被门自己的配置拒绝，见上方的提示。',
+                'Members’ agents cannot use this system for now: the gate’s own configuration refuses all of its reads — see the notice above.',
+              )
+            : t(
+                '成员的智能体现在只能用这个系统的只读操作。',
+                'Members’ agents can only use this system’s reads for now.',
+              )
+        }
         testId="system-access-empty"
       />
     );
@@ -289,6 +300,7 @@ function GrantsByMember({
           pending={members.loading && !members.byPrincipal.has(row.principalId)}
           gateId={gate.gateId}
           health={health}
+          refusal={refusal}
           isSelf={row.principalId === selfPrincipalId}
         />
       ),
@@ -396,6 +408,7 @@ function RevokeGrant({
 
 function GrantsByAction({
   gate,
+  refusedOperations,
   directory,
   operations,
   onRetryOperations,
@@ -466,7 +479,11 @@ function GrantsByAction({
     {
       id: 'who',
       header: t('谁能请求', 'Who may request it'),
-      cell: (op) => <span className="access-who">{whoMayRequest(op, gate, directory, t)}</span>,
+      cell: (op) => (
+        <span className="access-who">
+          {whoMayRequest(op, gate, refusedOperations, directory, t)}
+        </span>
+      ),
     },
   ];
   return (
@@ -487,6 +504,7 @@ function GrantsByAction({
 function whoMayRequest(
   op: OperationSummaryWire,
   gate: ExecutionReadinessGateWire,
+  refusedOperations: readonly string[] | undefined,
   directory: SystemAccessDirectory,
   t: Translate,
 ): string {
@@ -498,6 +516,12 @@ function whoMayRequest(
   }
   if (gate.definitionMismatch.some((entry) => entry.operation === op.name)) {
     return t('门现在拒绝它，谁都调用不了', 'The gate refuses it now; no one can call it');
+  }
+  if (refusedOperations?.includes(op.name)) {
+    return t(
+      '门自己的配置不放行它，谁都调用不了',
+      'The gate’s own configuration refuses it; no one can call it',
+    );
   }
   if (op.mode === 'observe') return t('成员都可以，不需要授权', 'Every member; no grant needed');
   switch (directory.status) {

@@ -124,6 +124,24 @@ describe('gatekeeper-base announce (P-B1 self-registration)', () => {
     ]);
   });
 
+  it('sends the Operations its configuration refuses, and no such field when there are none (legacy 1185)', async () => {
+    const { impl, calls } = fakeFetch([
+      { status: 200, body: { ok: true } },
+      { status: 200, body: { ok: true } },
+    ]);
+    for (const unusableOperations of [['host.uptime'], []]) {
+      await createAnnouncer({
+        env: baseEnv,
+        manifest,
+        fetchImpl: impl,
+        unusableOperations,
+      }).announceOnce();
+    }
+    const bodies = calls.map((c) => JSON.parse(String(c.init.body)) as Record<string, unknown>);
+    expect(bodies[0]?.unusableOperations).toEqual(['host.uptime']);
+    expect(Object.keys(bodies[1] ?? {})).not.toContain('unusableOperations');
+  });
+
   it('backs off until the first success, then heartbeats at the interval', async () => {
     const scheduled: Array<{ fn: () => void; ms: number }> = [];
     const setTimeoutImpl = ((fn: () => void, ms: number) => {

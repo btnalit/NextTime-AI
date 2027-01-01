@@ -129,6 +129,14 @@ export function formatDateTime(iso: string | null | undefined, now: number = Dat
   return `${formatShortDate(ms, now)} ${timePart} (${timeZoneLabel(ms)})`;
 }
 
+/** `formatRelative` against an instant the reader went back to: what happened after that instant is
+ *  said by its date and time, since 「明天」 there is a day that is already over. */
+export function formatSeen(iso: string | null | undefined, t: Translate, asOf: number): string {
+  const ms = parse(iso);
+  if (ms === undefined || iso == null || ms <= asOf + 60_000) return formatRelative(iso, t, asOf);
+  return `${formatShortDate(ms, asOf)} ${formatTime(iso)}`;
+}
+
 /** Clock time only (`HH:mm`, local zone, no date/zone label) — for an inline per-message
  *  timestamp that already sits next to a full `formatDateTime` in its `title` tooltip (S8 W1-A2,
  *  `components/ChatPage.tsx`'s message rows). */

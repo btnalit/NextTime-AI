@@ -193,7 +193,7 @@ describe('平台变更记录 (S11 AA4b)', () => {
     expect(kb.textContent).toContain('还有 50 个没有列出');
     // #936 UX 必须修-1: the per-workspace cut-off first; the connector's says what it costs.
     expect(confirm.textContent).toContain(
-      '请那个工作区的所有者在「能力目录 → Operation」里停用这个门的 Operation，只影响他们自己的工作区',
+      '需要那个工作区的所有者在「能力目录 → Operation」里停用这个门的 Operation，只影响他们自己的工作区',
     );
     const cutOff = await within(kb).findByTestId('platform-change-record-connector-cutoff-1');
     await waitFor(() => expect(cutOff.getAttribute('data-instance-count')).toBe('3'));
@@ -287,7 +287,7 @@ describe('平台变更记录 (S11 AA4b)', () => {
       (screen.getByTestId('platform-change-record-rollback-trigger') as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByTestId('platform-change-record-rollback-missing-steps').textContent).toBe(
-      '这份提案有 1 个工作区部分已经应用，要先由各自的所有者在「安装历史」里撤销',
+      '这份提案有 1 个工作区部分已经应用，要先由各自的所有者在「安装记录」里撤销',
     );
   });
 

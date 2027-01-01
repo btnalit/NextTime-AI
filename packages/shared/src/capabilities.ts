@@ -1452,6 +1452,8 @@ const connectionCapabilities = [
       'the workspace connected itself, platformSuspension says when and the reason given (never ' +
       'who), and its Operations stay listed — kept, refused on every call until resumed; the ' +
       'gate is not probed then, so health is absent (legacy 872). ' +
+      'Legacy 1185: health misconfigured means the gate answers and its own configuration refuses ' +
+      'some Operations whatever their params are; unusableOperations names them. ' +
       'Legacy 701 / 715: for a workspace owner, a gate the workspace connected itself also ' +
       'carries its address, its open proposal to move (pendingAddressChange) and how its latest ' +
       'proposal that is no longer open ended (lastAddressChangeOutcome: applied — account ' +
@@ -1848,7 +1850,7 @@ const metaCapabilities = [
     paramsSchema: z.object({ skillId: id }).strict(),
     resultSchema: wire.SkillStatsWireSchema.nullable(),
     description:
-      'How each version of a Skill family has done: WorkerRuns that loaded it; Tasks completed / failed / cancelled / in progress under the version their last run loaded; the attainment rate (requester and verified_by_check outcomes) with proxy outcomes (agent_reported, reviewer_assessed) apart, both only of Tasks whose last run is known to have had the version’s text, in its system prompt or by reading it (the others’ in outcomesWithoutText), a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the same per run environment (environmentDigest, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; and failed Tasks grouped by WorkerDefinition version × failure category × what refused them. Numbers only. Builder floor; null for an unknown skillId.',
+      'How each version of a Skill family has done: WorkerRuns that loaded it; Tasks completed / failed / cancelled / in progress under the version their last run loaded; the attainment rate (requester and verified_by_check outcomes) with proxy outcomes (agent_reported, reviewer_assessed) apart, both only of Tasks whose last run is known to have had the version’s text, in its system prompt or by reading it (the others’ in outcomesWithoutText), a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the same per run environment (environmentDigest, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; failed Tasks grouped by WorkerDefinition version × failure category × what refused them; and, for a person, the verdict of the evaluation each version was published on (publishEvidence), beside its rate and never compared with it. Numbers and that verdict only. Builder floor; null for an unknown skillId.',
   },
   {
     // S10 E3-3 (§3.3 I-E4, §5.5 封闭 / 防噪): what the proposer — and an agent acting for them —
@@ -1898,7 +1900,7 @@ const metaCapabilities = [
     paramsSchema: z.object({ procedureId: id }).strict(),
     resultSchema: wire.ProcedureStatsWireSchema.nullable(),
     description:
-      'How each version of a Procedure family has done: the goals made from it by status (proposed / in progress / completed / cancelled / failed); the attainment rate over their outcomes (requester and verified_by_check) with reviewer_assessed apart, a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the Turns whose entry agent said it followed the version and the requester’s outcomes of them (claims: agent-reported, never in the rate); the same per set of run environments the goals ran in (environmentDigests, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; and the goals that ended without being achieved or were refuted since, grouped by where they went wrong (a Procedure step by key, a step a later revision added, the acceptance checks, or the requester) × the step’s failure category. Numbers only. Builder floor; null for an unknown procedureId.',
+      'How each version of a Procedure family has done: the goals made from it by status (proposed / in progress / completed / cancelled / failed); the attainment rate over their outcomes (requester and verified_by_check) with reviewer_assessed apart, a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the Turns whose entry agent said it followed the version and the requester’s outcomes of them (claims: agent-reported, never in the rate); the same per set of run environments the goals ran in (environmentDigests, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; and the goals that ended without being achieved or were refuted since, grouped by where they went wrong (a Procedure step by key, a step a later revision added, the acceptance checks, or the requester) × the step’s failure category; and for each of the version’s own acceptance checks, by key, what it found before the work and what came of it in the goals that ended, those a goal wrote or changed itself counted together (checks). Numbers only. Builder floor; null for an unknown procedureId.',
   },
   {
     // S3.3: real handler (`application/gateway/fact-handlers.ts`'s `assertFactHandler`), replacing
@@ -2222,8 +2224,8 @@ const governanceCapabilities = [
     // `auditor` — it is deliberately *not* the real gate. A non-owner human caller (this
     // capability's channel is `handle`, but §9.3 "human 通道调用同样允许" — see authorize.ts's own
     // module doc comment) must additionally hold an active `capability='gatekeeper'` Grant for
-    // the target Gatekeeper, checked by `request-action-handler.ts`'s
-    // `assertHumanGatekeeperAccess`, which excludes `auditor` outright regardless of any grant —
+    // the target Gatekeeper, checked by `application/gates/governed-request.ts`'s
+    // `raiseGovernedRequest`, which excludes `auditor` outright regardless of any grant —
     // a role-hierarchy `minRole` cannot express either rule (I14 is resource-scoped, and
     // `roleSatisfiesMinRole('auditor', 'member')` is `true` by design, see authorize.ts). Added
     // here mainly so this capability's own declaration is not silently missing one, matching
@@ -2262,7 +2264,7 @@ const governanceCapabilities = [
     //     "观察免审") — the same shape `observe_operation` returns (`gateObserveResultSchema`
     //     above; found missing from this union entirely by this task's own first CI run — real
     //     Postgres, not reproducible locally, `KERNEL_VALIDATE_RESULTS=1`).
-    //   - `mode: 'execute'`, `runGovernedRequest` resolves with no `afterCommit` (a terminal/no-op
+    //   - `mode: 'execute'`, `followGovernedRequest` resolves with no `afterCommit` (a terminal/no-op
     //     status, or `pending_approval && !awaitDecision`) → the full ActionRequest wire
     //     projection, optionally with a `simulate` field.
     //   - `mode: 'execute'`, `afterCommit` present (auto_approved/approved/executing/executed/
@@ -2727,7 +2729,8 @@ const governanceCapabilities = [
       'via_worker) carries health — for a gate enabled from the platform catalog, its instance’s stored health ' +
       '(unknown until the gate has announced); for a gate the workspace connected itself, a live ' +
       'probe of the gate’s own health endpoint (3 s timeout, all gates at once, after the read’s ' +
-      'transaction has ended; ok, unreachable or unauthorized). Health changes no status, reason ' +
+      'transaction has ended; ok, misconfigured (the gate answers and refuses some of its own Operations), ' +
+      'unreachable or unauthorized). Health changes no status, reason ' +
       'or ready. Without it (the default) no gate is probed and none carries health. Legacy 538: ' +
       'agentsPaused says whether the evaluation seal pauses the agents acting for principalId now ' +
       '(every call of one is refused until the workspace owner releases it; ready is unchanged); ' +
@@ -3858,7 +3861,7 @@ const agentProfileCapabilities = [
       .strict(),
     resultSchema: wire.AgentProfileWireSchema,
     description:
-      'Read one Principal’s AgentProfile — raw fields (scalars: null = inherit; lists: what the member excluded) plus the resolved `effective` values: everything currently granted / published minus the exclusions, capped by the workspace AgentPolicy. Omit principalId for the caller’s own; naming another principal requires owner. Legacy 200: with includeGateHealth true, each availableGatekeepers row carries health — for a gate enabled from the platform catalog, its instance’s stored health (unknown until the gate has announced); for a gate the workspace connected itself, a live probe of the gate’s own health endpoint (3 s timeout, all gates at once, after the read’s transaction has ended; ok, unreachable or unauthorized); a gate the workspace connected itself that the platform suspended carries none and is not probed (legacy 872). Without it (the default) no gate is probed and no row carries health.',
+      'Read one Principal’s AgentProfile — raw fields (scalars: null = inherit; lists: what the member excluded) plus the resolved `effective` values: everything currently granted / published minus the exclusions, capped by the workspace AgentPolicy. Omit principalId for the caller’s own; naming another principal requires owner. Legacy 200: with includeGateHealth true, each availableGatekeepers row carries health — for a gate enabled from the platform catalog, its instance’s stored health (unknown until the gate has announced); for a gate the workspace connected itself, a live probe of the gate’s own health endpoint (3 s timeout, all gates at once, after the read’s transaction has ended; ok, misconfigured, unreachable or unauthorized); a gate the workspace connected itself that the platform suspended carries none and is not probed (legacy 872). Without it (the default) no gate is probed and no row carries health.',
   },
   {
     name: 'set_agent_profile',
@@ -5418,6 +5421,11 @@ const GOAL_OPERATION_REFUSALS =
   ' Who cannot read the run gets 404 not_found (like get_goal); who can but may not do this, 403 forbidden.';
 const GOAL_NOTE_RULE = `note (at most ${MAX_GOAL_NOTE_CHARS} characters) is kept with the Decision as written — refused when it carries a suspected credential (400 credentials_in_text).`;
 
+/** A UTC calendar day the database can read too (`date` has no year 0). */
+const utcDay = z.iso.date().refine((day) => !day.startsWith('0000'), {
+  message: 'the year must be after 0000',
+});
+
 const goalCapabilities = [
   {
     name: 'get_goal',
@@ -5446,6 +5454,23 @@ const goalCapabilities = [
       .strict(),
     resultSchema: listEnvelope(wire.GoalRunWireSchema),
     description: `List GoalRuns, newest first, each with its budget, usage and StepRuns counted by status: the workspace owner sees every run, anyone else — and a Handle, whoever its obo — only the runs they requested; onBehalfOf filters by requester (for anyone who sees only their own, any other requester lists nothing), status by status. Keyset-paginated (limit, default ${GOAL_LIST_DEFAULT_LIMIT}, at most ${GOAL_LIST_MAX_LIMIT}; cursor → nextCursor; truncated when limit was above the ceiling).`,
+  },
+  {
+    // RS4 and AN5 (docs/goal-stats-read-models-design-2027-01-01.md): the workspace's goal statistics,
+    // aggregated when read — `wire/goal-stats.ts` has every counting rule. Same audience as
+    // `get_procedure_stats` (human channel, builder floor, numbers only), and people alone: it
+    // counts what evaluations had found too, which is closed to everyone else (I-E4).
+    name: 'get_goal_stats',
+    group: 'goal',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'builder',
+    actsForPerson: true,
+    // Whole days: a period cut to the minute around one goal would read that goal out of the counts.
+    paramsSchema: z.object({ from: utcDay.optional(), before: utcDay.optional() }).strict(),
+    resultSchema: wire.GoalStatsWireSchema,
+    description:
+      'How the workspace’s goals have done, over every goal confirmed and ended in the period (whole UTC days, from ≤ day < before, either may be left out), what people asked for (requested) apart from what scheduled tasks started (scheduled): how each ended; of the goals the platform could check — the plan had a check it makes that expects a change, seen not to hold before the work — how many it saw achieved (platformChecked: a goal achieved over a failed check or refuted since is not one, and the goals it could not check are counted by why); how often people stepped in between confirming a goal and its end (interventions: gate, steer, stop; the opening and the closing confirmation left out); and how many of the goals recorded achieved their requester has refuted since (refutations, a lower bound). Then the checks of the goals no Procedure was the plan of, by what they look at; how people answered action approvals and checkpoints, and how long they took once at least ten were answered; the Skill versions published by what their evaluation had found; and what entry agents handed straight to a Worker beside what went through a goal. Counts only: no goal, Task or person is named, and a check’s parameters and expected values are not shown. Builder floor.',
   },
   {
     // S11 GO17 (goal-precedents.ts): the person's own earlier goals of the same kind, as records.
@@ -6976,6 +7001,8 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'set_agent_profile',
   'get_agent_policy',
   'set_agent_policy',
+  // RS4: the workspace's goal statistics — for the people who maintain it, not for an agent to plan by.
+  'get_goal_stats',
   // S11 GO5b: a person's operations on a GoalRun — the requester's decisions and the owner's stops
   // (the `goal` group comment). Never a Handle-scope member: an agent proposes a goal (GO5c), a
   // person confirms, steers and judges it.

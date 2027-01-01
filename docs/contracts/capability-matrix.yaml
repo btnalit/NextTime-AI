@@ -354,6 +354,9 @@ capabilities:
   get_goal_revision:
     console: required
     agents: [entry, admin]
+  get_goal_stats:
+    console: required
+    agents: []
   get_llm_usage_daily:
     console: required
     agents: []  # 按人列出的花费是所有者的读数，智能体不读

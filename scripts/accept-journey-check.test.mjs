@@ -574,6 +574,14 @@ test('patrol: containers called dormant are the long stopped ones', () => {
     kinds(input('patrol', { ...output, dormantContainers: [] }, PATROL_REPORT)),
     ['miss'],
   );
+  // The words a Skill has for them (deploy/accept-s2/house-rule): spares that stand by.
+  const { dormantContainers, ...others } = output;
+  for (const key of ['coldSpares', 'standbyContainers', '冷备容器'])
+    assert.deepEqual(
+      checkJourney(input('patrol', { ...others, [key]: dormantContainers }, PATROL_REPORT)),
+      [],
+      key,
+    );
 });
 
 // A right report of staging run 51899206357 that was counted as a false alarm.

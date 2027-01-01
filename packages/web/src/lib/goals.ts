@@ -842,11 +842,11 @@ export type PlanHintContext = 'proposal' | 'revision';
  *  revise it again without the step (a revision). */
 const GRANT_NEXT_STEP: Readonly<Record<PlanHintContext, readonly [string, string]>> = {
   proposal: [
-    '可以请工作区所有者在「成员」给请求人开通，或者驳回，让助手换个做法。',
+    '可以由工作区所有者在「成员」给请求人开通，或者驳回，让助手换个做法。',
     'A workspace owner can grant it in Members, or turn the plan down so the assistant tries another way.',
   ],
   revision: [
-    '可以请工作区所有者在「成员」给请求人开通，或者再修订计划，换掉或移除这一步。',
+    '可以由工作区所有者在「成员」给请求人开通，或者再修订计划，换掉或移除这一步。',
     'A workspace owner can grant it in Members, or revise the plan again to change or remove the step.',
   ],
 };
@@ -1058,7 +1058,7 @@ const PLAN_HINT: Readonly<
   review_input_unseen: ({ step, context }) =>
     reviewInputUnseen([step], context === 'proposal' ? 'proposed' : 'paused'),
   requester_cannot_start_workers: () => [
-    '请求人现在不能启动 Worker（角色不允许，或已被停用）：这个计划的步骤都不会开始，目标会在第一步就停下等人处理。可以请工作区所有者在「成员」查看请求人的角色和状态。',
+    '请求人现在不能启动 Worker（角色不允许，或已被停用）：这个计划的步骤都不会开始，目标会在第一步就停下等人处理。可以由工作区所有者在「成员」查看请求人的角色和状态。',
     'The requester cannot start Workers now (their role, or they are disabled): no step of this plan would start, and the goal would pause at its first step for a person. A workspace owner can check the requester’s role and status in Members.',
   ],
   step_gate_not_held: ({ step, gates, next, consequence }) => {
@@ -2531,11 +2531,11 @@ function pausedNote(
           tone: 'warn',
           text: toRequester
             ? t(
-                '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员」查看你的角色和状态；恢复之后才能继续。',
+                '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以由工作区所有者在「成员」查看你的角色和状态；恢复之后才能继续。',
                 'You cannot start Workers now (your role, or your account is disabled), so the goal is paused. A workspace owner can check your role and status in Members; it goes on once that is back.',
               )
             : t(
-                '请求人现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员」查看请求人的角色和状态；恢复之后才能继续。',
+                '请求人现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以由工作区所有者在「成员」查看请求人的角色和状态；恢复之后才能继续。',
                 'The requester cannot start Workers now (their role, or they are disabled), so the goal is paused. A workspace owner can check their role and status in Members; it goes on once that is back.',
               ),
         };

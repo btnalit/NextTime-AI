@@ -264,8 +264,9 @@ export function MasterDetail({
  *  the new first row; and let go of the row when the window becomes narrow, where it would open as a
  *  sheet over the list. A row the reader picked (a click in the list, its search box aside), or one they have used the
  *  detail of (focus or a press inside it), is theirs and stays. So does wherever they have just
- *  gone: none of the three writes the address while it has moved on from the page on screen. */
-function useAutoSelect(
+ *  gone: none of the three writes the address while it has moved on from the page on screen.
+ *  Exported for 图谱, whose two panes stand side by side without this file's shell. */
+export function useAutoSelect(
   autoSelect: AutoSelect | undefined,
   narrowViewport: boolean,
   narrowLayout: boolean,
@@ -310,10 +311,11 @@ function useAutoSelect(
     };
     detailHost.addEventListener('pointerdown', used);
     detailHost.addEventListener('focusin', used);
-    // A page may keep its search box in the list pane (`kit/filter-bar`): a click there is the start
-    // of filtering, not a row picked.
+    // A page may keep its filters in the list pane (`kit/filter-bar`): a click there is the start of
+    // filtering, not a row picked.
     const picked = (event: MouseEvent) => {
-      if (event.target instanceof Element && event.target.closest('.filter-search')) return;
+      if (event.target instanceof Element && event.target.closest('.filter-search, .filter-bar'))
+        return;
       used();
     };
     const list = listPane.current;

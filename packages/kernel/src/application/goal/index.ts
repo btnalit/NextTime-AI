@@ -454,3 +454,7 @@ export {
   sealReviews,
   unsealPlannerPlan,
 } from './review.js';
+
+// RS4 — `get_goal_stats`, read-time aggregation over the records goals left.
+export { readActionApprovalTimes, readCheckpointTimes } from './decision-times.js';
+export { readGoalOutcomeStats, readProcedureCheckStats } from './goal-stats.js';

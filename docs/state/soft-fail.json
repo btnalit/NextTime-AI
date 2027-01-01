@@ -3,6 +3,14 @@
   "about": "失败了也不让工作流变红的 CI 步骤和 job（continue-on-error），失败之后去了哪里。守卫是 scripts/guards/soft-fail.mjs，规则见 docs/runbooks/dev-loop.md §5、§7。goesTo：issue = 工作流开着带 label 的 issue；job = 整个 job 不拦，失败的 job 在运行页上看得到；log = 只进日志，because 写明为什么没人看也行。task = 队列里正在处理这次失败的任务，处理完删掉。",
   "steps": [
     {
+      "workflow": "ci.yml",
+      "job": "guards",
+      "step": "A gate that gets looser says who allowed it (scripts/guards/gate-loosened.mjs)",
+      "why": "新的拦截先不阻塞跑一周，误报为 0 再转成阻塞；转的时候删掉这一行和 continue-on-error",
+      "goesTo": "log",
+      "because": "合入以后巡检的 gate-loosened 一行用同一个判断把它列出来，连同账本里的批准出处；丢的只是合入前的提醒"
+    },
+    {
       "workflow": "pi-drift.yml",
       "job": "drift-check",
       "step": "Run pi-SDK-dependent typecheck and tests against pi@latest",

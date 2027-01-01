@@ -145,7 +145,7 @@ test.describe('Journey ⑯: 把跑得好的组合沉淀为定义', () => {
     // --- 1. 所有者打开这个 Worker，看到可沉淀的组合 ---------------------------------------------
     await loginAsOwner(page, owner);
     await goToByLabel(page, '能力目录');
-    await page.getByRole('tab', { name: 'Worker', exact: true }).click();
+    await page.getByRole('tab', { name: /^Worker/ }).click();
     await page
       .getByTestId('catalog-list')
       .getByText(BASE_NAME, { exact: true })
@@ -187,9 +187,9 @@ test.describe('Journey ⑯: 把跑得好的组合沉淀为定义', () => {
       '当时：近 90 天达成 3 次，来自 3 个目标，达成率 100%（3 / 3）',
     );
     await detail.getByRole('button', { name: '发布', exact: true }).click();
-    await expect(
-      detail.getByTestId('worker-detail-stepper').locator('[aria-current="step"]'),
-    ).toHaveText('已发布', { timeout: 15_000 });
+    await expect(detail.locator('header [data-status="published"]')).toContainText('已发布', {
+      timeout: 15_000,
+    });
 
     // --- 页面外核对：新家族已发布、来历指向原 Worker 的 v1，组合记着它 ----------------------------
     const listed = await callAs<{ items: WorkerDefinitionWire[] }>(

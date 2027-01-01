@@ -697,6 +697,7 @@ describe('SystemsPage', () => {
       renderPage(http);
       const notice = await screen.findByTestId('available-gates-credential-missing');
       expect(notice.textContent).toContain('不在下面的平台实例里');
+      expect(notice.textContent).toContain('到「已接入」里打开它');
       expect(document.activeElement).not.toBe(screen.getByTestId('gate-credential-token-button'));
     } finally {
       window.location.hash = '';

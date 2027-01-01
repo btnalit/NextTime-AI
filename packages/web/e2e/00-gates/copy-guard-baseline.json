@@ -30,6 +30,7 @@
   "notifications": {},
   "packs": {},
   "packs-changes": {},
+  "packs-installed": {},
   "platform-admin-agent": {},
   "platform-admin-proposals": {},
   "platform-audit": {},

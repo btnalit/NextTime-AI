@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import type { ExecutionReadinessGateWire } from '@nexttime/shared';
+import type {
+  ExecutionReadinessGateWire,
+  ExecutionReadinessWire,
+  OperationSummaryWire,
+} from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RouteAccessProvider } from '../../hooks/useCanOpen.js';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
@@ -117,10 +122,13 @@ function Harness({
 function renderDetail(
   http: CapabilityCaller,
   options: Omit<Parameters<typeof Harness>[0], 'http'> = {},
+  platformAdmin = false,
 ) {
   return render(
     <PermissionsProvider>
-      <Harness http={http} {...options} />
+      <RouteAccessProvider http={http} platformAdmin={platformAdmin}>
+        <Harness http={http} {...options} />
+      </RouteAccessProvider>
     </PermissionsProvider>,
   );
 }
@@ -149,6 +157,145 @@ describe('SystemAccessDetail', () => {
     expect(health.className).toContain('chip-ok');
     expect(screen.getByText('docker.status')).toBeTruthy();
     expect(screen.getByText('docker.restart')).toBeTruthy();
+  });
+
+  it('a gate that refuses some of its own Operations says which, until a check finds it put right (legacy 1185)', async () => {
+    let answer: Record<string, unknown> = {
+      health: 'misconfigured',
+      unusableOperations: ['host.uptime', 'host.disk'],
+    };
+    const http = callerReturning(() => gateWith(answer));
+    renderDetail(http, { counts: { ...NO_COUNTS, observeOperationCount: 2 } });
+    expect((await screen.findByTestId('gatekeeper-health')).textContent).toBe('配置不全');
+    const notice = screen.getByTestId('system-unusable-operations');
+    expect(notice.textContent).toContain('不放行下面 2 个操作');
+    expect(
+      screen.getAllByTestId('system-unusable-operations-name').map((name) => name.textContent),
+    ).toEqual(['host.uptime', 'host.disk']);
+    // Not one who can change the host: who to ask.
+    expect(notice.textContent).toContain('请门的维护者');
+    expect(notice.textContent).not.toContain('GATE_SSH_POLICY_FILE');
+    expect(screen.getByTestId('system-access-my-reachability').textContent).toBe(
+      '你：可直接调用门自己不放行的操作除外',
+    );
+    // It has no others.
+    expect(notice.textContent).not.toContain('其余操作');
+
+    answer = { health: 'ok' };
+    fireEvent.click(screen.getByTestId('system-test-connection'));
+    await waitFor(() => expect(screen.queryByTestId('system-unusable-operations')).toBeNull());
+  });
+
+  describe('legacy 1185: a gate whose own configuration refuses its reads', () => {
+    const OPERATIONS = [
+      { name: 'host.uptime', status: 'published', mode: 'observe' },
+      { name: 'host.disk', status: 'published', mode: 'observe' },
+      { name: 'host.disk', status: 'deprecated', mode: 'observe' },
+      { name: 'host.restart', status: 'published', mode: 'execute' },
+      { name: 'host.wipe', status: 'draft', mode: 'execute' },
+    ];
+    const operation = (name: string, mode: 'observe' | 'execute'): OperationSummaryWire => ({
+      gatekeeperId: 'gk-1',
+      name,
+      mode,
+      status: 'published',
+      version: 1,
+      blastRadius: 'low',
+      autoApprovable: false,
+    });
+    const reachability = (status: 'direct' | 'via_worker') =>
+      ({ gates: [{ ...readinessGate(NO_COUNTS), status }] }) as unknown as ExecutionReadinessWire;
+
+    function renderRefusing(
+      unusableOperations: readonly string[],
+      props: Partial<SystemAccessDetailProps> = {},
+    ) {
+      const http = callerReturning(() =>
+        gateWith({ health: 'misconfigured', unusableOperations, operations: OPERATIONS }),
+      );
+      renderDetail(http, {
+        initialView: 'access',
+        counts: { ...NO_COUNTS, observeOperationCount: 2, executeOperationCount: 1 },
+        props: {
+          operations: {
+            status: 'ready',
+            data: [
+              operation('host.uptime', 'observe'),
+              operation('host.disk', 'observe'),
+              operation('host.restart', 'execute'),
+            ],
+            refreshing: false,
+            refreshError: null,
+          },
+          ...props,
+        },
+      });
+      return screen.findByTestId('system-unusable-operations');
+    }
+    const mine = () => screen.getByTestId('gatekeeper-reachability');
+
+    it.each([
+      [['host.uptime', 'host.disk'], '你：只读用不了', '任何只读操作'],
+      [['host.uptime', 'host.disk', 'host.restart'], '你：用不了', '任何操作'],
+    ] as const)(
+      '%j refused: %s, and no grant is said to give reads',
+      async (refused, chip, why) => {
+        await renderRefusing(refused);
+        expect(mine().textContent).toBe(chip);
+        expect(mine().className).toContain('chip-warn');
+        const line = screen.getByTestId('system-access-my-reachability').textContent;
+        expect(line).toContain(why);
+        expect(line).not.toContain('除外');
+        const empty = screen.getByTestId('system-access-empty').textContent;
+        expect(empty).toContain('现在用不了这个系统');
+        expect(empty).not.toContain('只能用这个系统的只读操作');
+
+        fireEvent.click(screen.getByTestId('system-access-by-action'));
+        const who = screen
+          .getAllByTestId('system-access-action-row')
+          .find((row) => row.getAttribute('data-operation') === 'host.uptime');
+        expect(who?.textContent).toContain('门自己的配置不放行它');
+        expect(who?.textContent).not.toContain('成员都可以');
+      },
+    );
+
+    it('one read left: still callable, except what the gate refuses', async () => {
+      await renderRefusing(['host.uptime', 'host.restart']);
+      expect(mine().textContent).toBe('你：可直接调用');
+      expect(screen.getByTestId('system-access-my-reachability').textContent).toContain('除外');
+      expect(screen.getByTestId('system-access-empty').textContent).toContain(
+        '只能用这个系统的只读操作',
+      );
+    });
+
+    it.each([
+      ['direct', '只读用不了'],
+      ['via_worker', '需委派'],
+    ] as const)('a member whose access reads %s, every read refused: %s', async (status, chip) => {
+      await renderRefusing(['host.uptime', 'host.disk'], {
+        directory: {
+          status: 'ready',
+          rows: [
+            {
+              grantId: 'g-1',
+              principalId: 'p-2',
+              principalName: 'Lin',
+              grantedBy: 'p-owner',
+              createdAt: '2026-09-01T00:00:00.000Z',
+            },
+          ],
+        },
+        members: {
+          byPrincipal: new Map([['p-2', reachability(status)]]),
+          failed: new Set(),
+          loading: false,
+          retry: () => undefined,
+        },
+      });
+      const row = screen.getByTestId('system-access-reachability');
+      expect(row.querySelector('.chip')?.textContent).toContain(chip);
+      expect(row.textContent).not.toContain('可直接调用');
+    });
   });
 
   describe('legacy 215: whether the gate checks the definition the platform approved', () => {
@@ -212,7 +359,8 @@ describe('SystemAccessDetail', () => {
     const notice = await screen.findByTestId('gatekeeper-platform-suspension');
     expect(notice.textContent).toContain('平台暂停了这个门');
     expect(notice.textContent).toContain('原因：安全审查中');
-    expect(notice.textContent).toContain('请找平台管理员恢复它');
+    expect(notice.textContent).toContain('请平台管理员恢复它');
+    expect(screen.queryByText('去「平台 · 集成」恢复它')).toBeNull();
     expect(screen.getByTestId('gatekeeper-health-not-checked').textContent).toBe(
       '平台暂停期间不检查',
     );
@@ -759,7 +907,17 @@ describe('SystemAccessDetail', () => {
       expect(notice.textContent).toContain('平台停用了这个门上已发布的 2 个');
       expect(notice.textContent).toContain('stock.get、stock.sell。它们不在下面列出');
       expect(notice.textContent).toContain('上面的已发布数包括它们');
-      expect(notice.textContent).toContain('请找平台管理员');
+      expect(notice.textContent).toContain('请平台管理员重新启用');
+    });
+
+    it('legacy 1144: a platform administrator is sent to where it is undone, not told to ask one', async () => {
+      const detail = gate([{ name: 'stock.list', status: 'published', mode: 'observe' }]);
+      renderDetail(detail, { counts: card(1, 1, ['stock.sell']) }, true);
+      const link = await screen.findByTestId('gatekeeper-platform-disabled-enable');
+      expect(link.getAttribute('href')).toBe('#/platform/integrations');
+      expect(screen.getByTestId('gatekeeper-platform-disabled').textContent).not.toContain(
+        '请平台管理员',
+      );
     });
 
     it('says 「它」 for one, and the list is disabled rather than 「这个门没有 Operation」 when every published one is', async () => {
@@ -771,7 +929,7 @@ describe('SystemAccessDetail', () => {
       const notice = screen.getByTestId('gatekeeper-platform-disabled').textContent ?? '';
       expect(notice).toContain('平台停用了这个门上已发布的 1 个');
       expect(notice).toContain('stock.list。它不在下面列出');
-      expect(notice).toContain('已发布数包括它。要再用它，');
+      expect(notice).toContain('已发布数包括它。');
       expect(notice).not.toContain('它们');
       expect(screen.getByText('没有可列出的 Operation：已发布的都被平台停用了')).toBeTruthy();
       expect(screen.queryByText('这个门没有 Operation')).toBeNull();

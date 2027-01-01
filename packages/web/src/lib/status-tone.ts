@@ -335,6 +335,8 @@ export function deriveSelfConnectionStatus(connection: {
 type GateHealthWire = (typeof GateHealthWireSchema.options)[number];
 export const GATE_HEALTH_TONES: Readonly<Record<GateHealthWire, ChipStyle>> = {
   ok: { tone: 'ok', label: { zh: '健康', en: 'Healthy' } },
+  // Legacy 1185: it runs, and refuses some of its own Operations (`UnusableOperationsNotice`).
+  misconfigured: { tone: 'warn', label: { zh: '配置不全', en: 'Misconfigured' } },
   unreachable: { tone: 'danger', label: { zh: '不可达', en: 'Unreachable' } },
   // #1394 UX P2: 「未授权」 also means "no Grant" (the systems checklist's 只读（未授权）), so one
   // row read 「只读（未授权） 未授权」; the gate refused the platform's credential, so say that.
@@ -412,7 +414,7 @@ export const UPDATE_FEED_TONES: Readonly<Record<PlatformUpdateFeedStatusWire, Ch
   missing: { tone: 'neutral', label: { zh: '尚未取到', en: 'Not fetched yet' } },
 };
 
-/** S11 P1-B: an install record (`ChangeSegmentWire.status`, the 能力目录 安装历史 tab). Verification
+/** S11 P1-B: an install record (`ChangeSegmentWire.status`, the 能力目录 安装记录 tab). Verification
  *  is recorded from P1-C on; until then a record stays 已应用 or becomes 已撤销. */
 export const CHANGE_SEGMENT_TONES: Readonly<Record<ChangeSegmentStatus, ChipStyle>> = {
   applied: { tone: 'ok', label: { zh: '已应用', en: 'Applied' } },
