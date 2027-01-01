@@ -4,7 +4,7 @@ import type {
   EvalSuiteSummaryWire,
   EvalSuiteWire,
 } from '@nexttime/shared';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type Resource, useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -26,8 +26,8 @@ import { SkeletonRows } from '../kit/skeleton.js';
 import { Tabs } from '../kit/tabs.js';
 import { CreateSuiteSheet } from './CreateSuiteSheet.js';
 import { DraftEvaluationsTab } from './DraftEvaluations.js';
-import { EvalBudgetCard, useEvalBudget, useIsOwner } from './EvalBudget.js';
-import { SealHoldsNotice, useSealHolds } from './SealHolds.js';
+import { EvalBudgetRow, useEvalBudget, useIsOwner } from './EvalBudget.js';
+import { SealHoldsNotice, SealHoldsPointer, useSealHolds } from './SealHolds.js';
 import { SuiteDetail } from './SuiteDetail.js';
 
 export interface EvaluationPageProps {
@@ -48,10 +48,11 @@ export interface EvaluationPageProps {
  * like 任务): the list, and one suite's detail (`SuiteDetail`). Every person reads them (an auditor
  * included); a builder or the owner creates one (`CreateSuiteSheet`) and changes it. A suite's cases
  * (E3-1b) and their 试跑 (E3-2a, in a case's sheet) are in its detail; the month's evaluation
- * budget (`EvalBudgetCard`, E3-2a) heads the page. E3-2b adds the 草稿评测 tab
+ * budget (`EvalBudgetRow`, E3-2a) heads the page. E3-2b adds the 草稿评测 tab
  * (`DraftEvaluationsTab`, `#/govern/evaluation/drafts/<id>`): the Skill draft evaluations the
  * reader may see, and one whole. E3-2c (legacy 514): under the budget, the owner and auditors see
- * whose agents the evaluation seal paused (`SealHoldsNotice`), and the owner releases them.
+ * whose agents the evaluation seal paused, and the owner releases them: batch 14d, a tab of its own
+ * (`SealHoldsNotice`), and a line above the tabs while anything is paused (`SealHoldsPointer`).
  *
  * Worker names come from `list_worker_definitions{kind:'worker'}` (published rows, every version)
  * — the same list the create form picks from and a repin chooses a version in.
@@ -99,6 +100,16 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
   const isOwner = useIsOwner(http);
   const sealHolds = useSealHolds(http);
   const [creating, setCreating] = useState(false);
+  // The line above the tabs leaves with its own link (`SealHoldsPointer`): focus goes to the tab it
+  // led to.
+  const page = useRef<HTMLDivElement>(null);
+  const followedPointer = useRef(false);
+  useEffect(() => {
+    if (tab === 'holds' && followedPointer.current) {
+      page.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    }
+    followedPointer.current = false;
+  }, [tab]);
 
   const rows = suites.state.status === 'ready' ? suites.state.data : [];
   const definitionRows = definitions.state.status === 'ready' ? definitions.state.data : undefined;
@@ -133,18 +144,26 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
     },
     [reloadEvaluations, reloadBudget],
   );
-  const current = tab === 'suites' ? suites : evaluations;
+  const current = tab === 'drafts' ? evaluations : suites;
+  // For who may read the pauses; whoever opens the tab's address without that is told so there.
+  const showHolds = tab === 'holds' || can('list_eval_seal_holds') === true;
+  const holdCount =
+    sealHolds.state.status === 'ready' ? (sealHolds.state.data ?? []).length : undefined;
   const evaluationCount =
     evaluations.state.status === 'ready' ? evaluations.state.data.length : undefined;
 
   return (
-    <div className="page evaluation-page">
+    <div className="page evaluation-page" ref={page}>
       <PageHeader
         breadcrumb={breadcrumbFor('evaluation', t)}
         title={t('评测', 'Evaluation')}
         description={t(
-          '用例集钉住一个 Worker 版本，把它要用的门冻结成夹具门，评测时不调用真实系统。用例集只给人看，智能体读不到。',
-          'A suite pins a Worker version and freezes the gates it uses as fixture gates, so evaluation never calls a real system. Suites are shown to people only, never to an agent.',
+          '改 Worker 之前，先拿固定的用例跑一遍。评测不碰真实系统。',
+          'Run a fixed set of cases before you change a Worker. Evaluation never touches a real system.',
+        )}
+        more={t(
+          '用例集钉住一个 Worker 版本，把它要用的门冻结成夹具门，评测时不调用真实系统。用例集只给人看，智能体读不到。预算按 UTC 自然月计，评测的花费同时计入「每工作区日成本」。',
+          'A suite pins a Worker version and freezes the gates it uses as fixture gates, so evaluation never calls a real system. Suites are shown to people only, never to an agent. The budget runs by UTC calendar month; evaluation spending also counts toward the daily cost budget.',
         )}
         actions={
           <>
@@ -173,9 +192,16 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
         }
       />
 
-      <EvalBudgetCard budget={budget} isOwner={isOwner} />
+      <EvalBudgetRow budget={budget} isOwner={isOwner} />
 
-      <SealHoldsNotice http={http} holds={sealHolds} onReleased={onSealHoldReleased} />
+      {tab !== 'holds' ? (
+        <SealHoldsPointer
+          holds={sealHolds}
+          onFollow={() => {
+            followedPointer.current = true;
+          }}
+        />
+      ) : null}
 
       <Tabs<EvaluationTab>
         variant="page"
@@ -194,11 +220,23 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
             ...(evaluationCount !== undefined ? { count: evaluationCount } : {}),
             testId: 'eval-tab-drafts',
           },
+          ...(showHolds
+            ? [
+                {
+                  value: 'holds' as const,
+                  label: t('暂停中的封存', 'Seal pauses'),
+                  ...(holdCount !== undefined ? { count: holdCount } : {}),
+                  testId: 'eval-tab-holds',
+                },
+              ]
+            : []),
         ]}
         onChange={(next) => onNavigate(next, null)}
       />
 
-      {tab === 'drafts' ? (
+      {tab === 'holds' ? (
+        <SealHoldsNotice http={http} holds={sealHolds} onReleased={onSealHoldReleased} />
+      ) : tab === 'drafts' ? (
         <DraftEvaluationsTab
           http={http}
           evaluations={evaluations}

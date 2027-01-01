@@ -23,8 +23,8 @@ Claude Code 经 `/mcp`（MCP streamable HTTP）；`interactive` 模式是让你�
 
 ## 第 1 步：拿一个 Handle
 
-跟 `docs/howto-connect-claude-code.md` 第 1 步完全相同。**控制台（推荐）**：登录后打开「我的账户」页
-（`#/me/account`）的「接 Claude Code / MCP」卡片点「签发」，复制只显示一次的 Handle——不需要 API key。
+跟 `docs/howto-connect-claude-code.md` 第 1 步完全相同。**控制台（推荐）**：登录后打开「设置 → 连接」
+（`#/settings/connections`），在「给本机的 Claude Code 等客户端签发凭证」里点「签发凭证」，复制只显示一次的 Handle——不需要 API key。
 
 **命令行（等价）**：仅适用于运维 CLI（`create-workspace`）建出、仍持有 owner API key 的人——人不再
 签发 API key（2026-10-02 复审 D-25）：

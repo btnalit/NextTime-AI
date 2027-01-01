@@ -6,6 +6,7 @@ import {
   callTargetText,
   formatUsd,
   reportSummary,
+  runOutcomeStatus,
   trialErrorText,
   trialOutcomeStatus,
   trialStartErrors,
@@ -44,6 +45,15 @@ function trialCall(extra: Partial<EvalTrialCallWire> = {}): EvalTrialCallWire {
 }
 
 describe('eval-runs (S10 E3-2a)', () => {
+  it('a run waiting for a slot reads as queued, never as passed (batch 14d)', () => {
+    const none = { running: 0, queued: 0, errored: 0, failed: 0 };
+    expect(runOutcomeStatus({ ...none, queued: 1 })).toBe('queued');
+    expect(runOutcomeStatus({ ...none, queued: 1, running: 1 })).toBe('running');
+    expect(runOutcomeStatus({ ...none, errored: 1 })).toBe('errored');
+    expect(runOutcomeStatus({ ...none, failed: 1 })).toBe('failed');
+    expect(runOutcomeStatus(none)).toBe('passed');
+  });
+
   it('formats USD to the cent, and a sliver as <$0.01', () => {
     expect(formatUsd(0)).toBe('$0.00');
     expect(formatUsd(0.004)).toBe('<$0.01');
