@@ -16,7 +16,10 @@
 #      target's own), the printed public key into the target's account, the manifest, the command
 #      policy, the service in this host's docker-compose.override.yml, start;
 #   3. the platform's side: the gate registers, the administrator enables it, an owner connects it
-#      and grants a member, and that member's first read returns `ok`.
+#      and grants a member, and that member's first read returns `ok`;
+#   4. the way back to legacy 1185: the policy is emptied and the gate restarted. The platform must
+#      show it as `misconfigured`, naming the reads it refuses — not healthy — until the policy is
+#      back and the gate restarted again.
 #
 # Usage: sh scripts/drill-connect-ssh.sh --disposable-host [--keep]
 #   --disposable-host  required: the drill writes docker-compose.override.yml and leaves a gate
@@ -252,6 +255,34 @@ read_step() {
   pass first-read "$operation -> ok on the first call, with the target's own answer"
 }
 
+# gate_shows <health> <refused operations, comma-separated>: waits for the gate's next heartbeat.
+gate_shows() {
+  tries=0
+  while :; do
+    shown=$(psql_drill "select health || ':' || array_to_string(unusable_operations, ',') from gate_instances where gate_id = '$GATE_ID'")
+    [ "$shown" != "$1:$2" ] || return 0
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || return 1
+    sleep 1
+  done
+}
+
+health_step() {
+  policy=$(checklist "d.files.find((file) => file.id === 'policy').path" | filled)
+  reads=$(checklist "JSON.parse(d.files.find((file) => file.id === 'manifest').content).map((o) => o.name).join(',')")
+  gate_shows ok "" || fail health-honest "the gate that can read shows '$shown', not ok"
+
+  printf '[]\n' >"$policy"
+  docker compose restart "$GATE_ID" </dev/null >/dev/null 2>&1 || fail health-honest "the gate did not restart"
+  gate_shows misconfigured "$reads" ||
+    fail health-honest "with an empty policy the gate shows '$shown', not misconfigured with every read it refuses ($reads)"
+
+  checklist "d.files.find((file) => file.id === 'policy').content" | filled >"$policy"
+  docker compose restart "$GATE_ID" </dev/null >/dev/null 2>&1 || fail health-honest "the gate did not restart"
+  gate_shows ok "" || fail health-honest "with its policy back the gate shows '$shown', not ok"
+  pass health-honest "an empty policy shows as misconfigured, naming $reads; ok again once it is back"
+}
+
 # --------------------------------------------------------------------------------------------
 # Run
 # --------------------------------------------------------------------------------------------
@@ -262,6 +293,7 @@ target_step
 checklist_step
 platform_step
 read_step
+health_step
 
 [ "$KEEP" -eq 0 ] || echo "kept: gate=$GATE_ID, its files, $OVERRIDE_LINK and the test sshd"
 echo "DRILL-CONNECT-SSH OK"

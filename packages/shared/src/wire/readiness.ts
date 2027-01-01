@@ -164,7 +164,7 @@ export const ExecutionReadinessGateWireSchema = z
      *  `AvailableGatekeeperWire.health` (legacy 200): a gate enabled from the platform catalog
      *  gives its instance's stored health (`unknown` until it has announced); any other is probed
      *  live through its own health endpoint (3 s timeout, all gates at once, after the read's
-     *  transaction has ended) — `ok`, `unreachable` or `unauthorized`. It changes neither
+     *  transaction has ended) — `ok`, `misconfigured`, `unreachable` or `unauthorized`. It changes neither
      *  `status`, `reason` nor `ready`: those say what the agent may reach; this says whether a
      *  call would get an answer now. */
     health: GateHealthWireSchema.optional(),

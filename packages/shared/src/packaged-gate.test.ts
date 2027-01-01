@@ -105,6 +105,7 @@ describe('packagedGateDeployment (legacy 1185)', () => {
 
     // The target does not answer yet: said, and read again on the next run.
     expect(prepare('')).toContain('no host key from');
+    expect(prepare('# host:22 SSH-2.0-OpenSSH_10.0\n')).toContain('no host key from');
     const key = read('id_ed25519');
     // Another host key, then no answer at all: the one that was compared stays.
     for (const scan of ['host ssh-ed25519 first\n', 'host ssh-ed25519 second\n', '']) {
