@@ -29,10 +29,13 @@ export interface GoalModelUsage extends GoalUsage {
  *
  * A refused call reached no model and is not read. A call without a cost is one whose cost is not
  * known (its model has no price, its answer gave no usage), but for one the provider failed without
- * a token used: every rate limit met on the way leaves such a row, and it cost nothing.
+ * a token recorded: every rate limit met on the way leaves such a row, and it cost nothing. An answer
+ * that broke off before a provider that gives its usage last had given it leaves the same row, and is
+ * taken for nothing too.
  *
- * Only what was metered since the first of the goals was proposed is read, by the index on
- * `started_at` — five minutes less, for that is llm-proxy's clock.
+ * Only what was metered since the first of the goals was proposed is read — five minutes less, for
+ * that is llm-proxy's clock. The time is a parameter, not a subquery: only so is the index on
+ * `started_at` used.
  */
 export async function readGoalModelUsage(
   client: PoolClient,
@@ -40,6 +43,11 @@ export async function readGoalModelUsage(
   goalRunIds: readonly string[],
 ): Promise<GoalModelUsage[]> {
   if (goalRunIds.length === 0) return [];
+  const since = await client.query<{ since: Date | null }>(
+    `select min(created_at) - interval '5 minutes' as since from goal_runs
+      where workspace_id = $1 and id = any($2::uuid[])`,
+    [workspaceId, goalRunIds],
+  );
   const { rows } = await client.query<Record<string, string>>(
     `select s.goal_run_id, u.provider, u.model,
             count(*)::text as calls,
@@ -60,10 +68,9 @@ export async function readGoalModelUsage(
               order by w.session_id, t.goal_run_id) s
        join llm_usage u on u.workspace_id = $1 and u.session_id = s.session_id
       where u.status <> $3
-        and u.started_at >= (select min(g.created_at) - interval '5 minutes' from goal_runs g
-                              where g.workspace_id = $1 and g.id = any($2::uuid[]))
+        and u.started_at >= $4
       group by s.goal_run_id, u.provider, u.model`,
-    [workspaceId, goalRunIds, REFUSED_USAGE_STATUS],
+    [workspaceId, goalRunIds, REFUSED_USAGE_STATUS, since.rows[0]?.since ?? null],
   );
   return rows.map((row) => ({
     goalRunId: row.goal_run_id ?? '',

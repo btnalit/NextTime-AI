@@ -395,16 +395,18 @@ describe.runIf(DATABASE_URL !== undefined)(
         [0, 1, 0, 0],
         [0, 0, 1, 0],
         [0, 0, 0, 1],
+        // The answer said nothing of a cache.
+        [1, 0],
       ] as const) {
         expect(await costOf([{ cost: null, tokens, status: 'error' }])).toEqual([1, 1]);
       }
       expect(await costOf([{ cost: 0, tokens: zero, status: 'refused' }])).toEqual([0, 0]);
 
       const { requested } = await w.stats();
-      expect(requested.completed).toMatchObject({ goals: 9, withCalls: 8 });
-      expect(requested.completed.totals).toMatchObject({ calls: 8, unknownCostCalls: 7 });
+      expect(requested.completed).toMatchObject({ goals: 10, withCalls: 9 });
+      expect(requested.completed.totals).toMatchObject({ calls: 9, unknownCostCalls: 8 });
       expect(requested.perCompletedGoal).toEqual({ goals: 1, medianUsd: null, p90Usd: null });
-      expect(requested.models).toMatchObject([{ goals: 8, calls: 8 }]);
+      expect(requested.models).toMatchObject([{ goals: 9, calls: 9 }]);
     });
 
     it('keeps what people asked for apart from scheduled goals, and completed ones from the rest', async () => {

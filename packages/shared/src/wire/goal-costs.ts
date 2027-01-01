@@ -24,7 +24,7 @@ export const GoalCostFiguresWireSchema = z
     cacheWriteTokens: count,
     costUsd: usd,
     /** The calls whose cost is not known — the model has no price, or the answer gave no usage. Above
-     *  0, `costUsd` is a lower bound. A call the provider failed without a token used is not one. */
+     *  0, `costUsd` is a lower bound. A call the provider failed without a token recorded is not one. */
     unknownCostCalls: count,
   })
   .strict();
