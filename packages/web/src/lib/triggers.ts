@@ -145,8 +145,8 @@ export function triggerSkipReasonLabel(
 const FAILURE: Readonly<Record<TriggerRunFailure, Pair>> = {
   plan_refused: ['计划没有通过核对，目标没有建起来', 'Its plan was refused; no goal was made'],
   operation_changed: [
-    '流程里的一个操作在流程发布后改过，目标没有建起来；给流程发布新版本，再让定时任务改用它',
-    'An operation the Procedure calls changed after the Procedure was published, so no goal was made; publish a new version of the Procedure, then change the scheduled task to use it',
+    '流程里的一个动作在流程发布后改过，目标没有建起来；给流程发布新版本，再让定时任务改用它',
+    'An action in the Procedure changed after the Procedure was published, so no goal was made; publish a new version of the Procedure, then change the scheduled task to use it',
   ],
   internal_error: ['平台内部出错，目标没有建起来', 'The platform hit an internal error'],
 };
