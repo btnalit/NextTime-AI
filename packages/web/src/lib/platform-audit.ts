@@ -75,11 +75,18 @@ export function platformAuditMemberUserId(
   return typeof id === 'string' ? id : undefined;
 }
 
+/** Who a row with no actor that acts through `system` is under; never a user's id, which is a uuid. */
+export const PLATFORM_ITSELF = 'system';
+
 /** A platform row as the audit table reads one: its actor is a platform user, not a Principal, and
- *  `''` when it has none (an operator's command on the host). */
+ *  `''` when it has none (an operator's command on the host), or `PLATFORM_ITSELF` when the platform
+ *  did it on its own (an account's lock, legacy 1248). */
 export function platformAuditRow(
   row: Omit<AuditRecordRow, 'actorPrincipalId'> & { readonly actorUserId: string | null },
 ): AuditRecordRow {
   const { actorUserId, ...rest } = row;
-  return { ...rest, actorPrincipalId: actorUserId ?? '' };
+  return {
+    ...rest,
+    actorPrincipalId: actorUserId ?? (row.actingThrough === 'system' ? PLATFORM_ITSELF : ''),
+  };
 }

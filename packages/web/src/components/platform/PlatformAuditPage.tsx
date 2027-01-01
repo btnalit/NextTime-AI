@@ -14,6 +14,7 @@ import { type Translate, useT } from '../../lib/i18n.js';
 import { auditResourceTypeLabel } from '../../lib/labels.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import {
+  PLATFORM_ITSELF,
   type PlatformAuditEntry,
   isPlatformAuditHash,
   platformAuditEntryFromHash,
@@ -102,9 +103,11 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
       return row.resourceId && userId ? [[row.resourceId, userId] as const] : [];
     }),
   );
-  /** A user's, a member's or a workspace's name; `''` is the platform row nobody signed. */
+  /** A user's, a member's or a workspace's name; `''` and `PLATFORM_ITSELF` are rows nobody signed. */
   function nameOf(id: string): string | undefined {
-    if (id === '') return formatAuditActor({ actorLogin: null, actorUserId: null }, t);
+    if (id === '' || id === PLATFORM_ITSELF) {
+      return formatAuditActor({ actorLogin: null, actorUserId: null, actingThrough: id }, t);
+    }
     const userId = memberUsers.get(id) ?? id;
     return userName(userId) ?? logins.get(userId) ?? workspaceNames.get(id);
   }
