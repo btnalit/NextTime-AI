@@ -267,8 +267,8 @@ function RequirementCheck({
               className="chip chip-s chip-danger"
               data={{ 'data-status': gate.health, 'data-tone': 'danger' }}
               tip={t(
-                '核验时它没有应答，或者说自己有操作不放行。点门名看它现在的状态。',
-                'When verified it did not answer, or said it refuses some of its own operations. Open the gate to see how it stands now.',
+                '核验时它没有应答，或者说自己有动作不放行。点门名看它现在的状态。',
+                'When verified it did not answer, or said it refuses some of its own actions. Open the gate to see how it stands now.',
               )}
             >
               {t('没确认能用', 'Not confirmed usable')}
@@ -384,8 +384,8 @@ function VerificationResult({
         <span className="text-3 text-small">
           {segment.source.kind === 'admin_proposal'
             ? t(
-                '这个提案写入的改动项都不经过门（没有 Operation，也没有带门的 Worker），只核验改动项是否还在生效。',
-                'Nothing this proposal wrote runs through a gate (no Operation, no Worker with gates), so only whether its changes are still in effect is checked.',
+                '这个提案写入的改动项都不经过门（没有动作，也没有带门的 Worker），只核验改动项是否还在生效。',
+                'Nothing this proposal wrote runs through a gate (no action, no Worker with gates), so only whether its changes are still in effect is checked.',
               )
             : t('这个能力包没有写明要用到的系统。', 'This pack names no systems it needs.')}
         </span>
@@ -524,20 +524,20 @@ export function ChangeVerificationSection({
           ? // UX P3-2 on #1478: a rolled-back record is not verified again — what a run checked.
             segment.source.kind === 'admin_proposal'
             ? t(
-                '核验当时检查的是这次应用写入的内容是否还在生效。它只读，不执行任何操作。',
+                '核验当时检查的是这次应用写入的内容是否还在生效。它只读，不执行任何动作。',
                 'Verification checked whether what this apply wrote was still in effect. It only read; it ran nothing.',
               )
             : t(
-                '核验当时检查的是这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不执行任何操作。',
+                '核验当时检查的是这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不执行任何动作。',
                 'Verification checked whether what this install wrote was still in effect, and whether the systems the pack needs were connected and usable. It only asked each gate how it stood; it ran nothing.',
               )
           : segment.source.kind === 'admin_proposal'
             ? t(
-                '核验会检查这次应用写入的内容是否还在生效。它只读，不会执行任何操作。',
+                '核验会检查这次应用写入的内容是否还在生效。它只读，不会执行任何动作。',
                 'Verification checks that what this apply wrote is still in effect. It only reads; it runs nothing.',
               )
             : t(
-                '核验会检查这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不会执行任何操作。',
+                '核验会检查这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不会执行任何动作。',
                 'Verification checks that what this install wrote is still in effect, and that the systems the pack needs are connected and usable. It only asks each gate how it stands; it runs nothing.',
               )}
       </p>

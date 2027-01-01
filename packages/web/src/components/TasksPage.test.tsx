@@ -362,7 +362,7 @@ describe('TasksPage cancel confirmation (S6-A B2)', () => {
     // check, not UI copy the i18n guard would otherwise flag.
     const impactText = screen.getByTestId('confirm-impact').textContent;
     expect(impactText).toContain('运行中的');
-    expect(impactText).toContain('WorkerRun');
+    expect(impactText).toContain('Worker');
     expect(impactText).toContain('1');
     expect(cancel).not.toHaveBeenCalled();
 

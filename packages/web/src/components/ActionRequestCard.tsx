@@ -443,7 +443,7 @@ export function ActionRequestCard({
         )}
         target={actionKindTagText(card.actionKindTag)}
         impact={[
-          `${t('门', 'Gatekeeper')}: ${card.gatekeeperId}`,
+          `${t('门', 'Gate')}: ${card.gatekeeperId}`,
           `${t('规则范围', 'Rule scope')}: ${t('此门 · 所有发起人 · 今后 · 只对这次请求的定义', 'this gate · every requester · from now on · this request’s definition only')}`,
         ]}
         confirmLabel={t('批准并总是允许', 'Approve and always allow')}

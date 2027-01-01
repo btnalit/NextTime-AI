@@ -127,8 +127,8 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
           'Work done in several steps, with checks and a budget.',
         )}
         more={t(
-          '多步的工作：计划、每一步的进展、验收和花费。目标由入口智能体提出，请求人确认后才开始。',
-          'Multi-step work: its plan, how each step is going, its checks and what it spent. The entry agent proposes a goal; it starts once the requester confirms it.',
+          '多步的工作：计划、每一步的进展、验收和花费。目标由智能体提出，请求人确认后才开始。',
+          'Multi-step work: its plan, how each step is going, its checks and what it spent. The agent proposes a goal; it starts once the requester confirms it.',
         )}
         actions={
           <Button
@@ -409,12 +409,12 @@ function GoalsList({
             ? t('换一个状态或请求人看看。', 'Try another status or requester.')
             : chats
               ? t(
-                  '在对话里把一件多步、跨系统或要等待的事交给入口智能体，它会提出一个目标。提出后目标就出现在这里，等你看过计划再确认。',
-                  'Hand the entry agent something multi-step, cross-system or long-waiting in a chat and it proposes a goal. The goal shows up here as soon as it is proposed, for you to read its plan and confirm it.',
+                  '在对话里把一件多步、跨系统或要等待的事交给智能体，它会提出一个目标。提出后目标就出现在这里，等你看过计划再确认。',
+                  'Hand the agent something multi-step, cross-system or long-waiting in a chat and it proposes a goal. The goal shows up here as soon as it is proposed, for you to read its plan and confirm it.',
                 )
               : t(
-                  '成员在对话里交给入口智能体的多步任务会成为目标，出现在这里。',
-                  'Multi-step work members hand their entry agent in a chat becomes a goal and shows up here.',
+                  '成员在对话里交给智能体的多步任务会成为目标，出现在这里。',
+                  'Multi-step work members hand their agent in a chat becomes a goal and shows up here.',
                 )
         }
         testId="goals-empty"

@@ -97,7 +97,7 @@ export function distinctShortIds(
 export function sessionKindLabel(kind: SessionKind, t: Translate): string {
   switch (kind) {
     case 'entry':
-      return t('入口智能体（对话）', 'Entry agent (chat)');
+      return t('智能体（对话）', 'Agent (chat)');
     case 'worker_run':
       return t('Worker 运行', 'Worker run');
     case 'admin_agent':

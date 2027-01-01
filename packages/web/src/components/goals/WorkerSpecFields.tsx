@@ -99,7 +99,7 @@ export function WorkerSpecFields({
       return against(
         field === 'capabilities'
           ? t(
-              '定义没有列出能力（Worker 默认能观察、提议和写事实，不能执行动作）；这一步改为上面这些',
+              '定义没有列出能力（Worker 默认能读取、提议和写事实，不能执行动作）；这一步改为上面这些',
               'The definition lists no capabilities (by default a Worker observes, proposes and writes facts, and takes no action); this step sets the ones above',
             )
           : field === 'skills'
@@ -213,13 +213,13 @@ export function WorkerSpecFields({
         return (
           <span className="stack-s">
             {(spec.observeScope ?? []).length === 0 ? (
-              <span className="text-3">{t('不读取任何门', 'Reads through no gatekeeper')}</span>
+              <span className="text-3">{t('不读取任何门', 'Reads through no gate')}</span>
             ) : (
               gateChips(spec.observeScope ?? [], 'goal-step-spec-observe-gate')
             )}
             {against(
               t(
-                'Worker 定义不限观察范围；这一步只读上面这些',
+                'Worker 定义不限读取范围；这一步只读上面这些',
                 'A Worker definition does not limit what is observed; this step reads only these',
               ),
               'observeScope',

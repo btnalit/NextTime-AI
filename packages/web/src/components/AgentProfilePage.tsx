@@ -74,8 +74,8 @@ export function AgentProfilePage({ http }: AgentProfilePageProps) {
         more={
           workspaceName !== null
             ? t(
-                `你在「${workspaceName}」的入口智能体：模型、Skill、已接入系统、提示词附加。它能做的不会超过工作区给的上限。`,
-                `Your entry agent in ${workspaceName}: model, Skills, connected systems, prompt addendum. It never goes past what the workspace allows.`,
+                `你在「${workspaceName}」的智能体：模型、Skill、已接入系统、提示词附加。它能做的不会超过工作区给的上限。`,
+                `Your agent in ${workspaceName}: model, Skills, connected systems, prompt addendum. It never goes past what the workspace allows.`,
               )
             : undefined
         }
@@ -187,7 +187,7 @@ export function AgentProfileEditor({ http, principalId }: AgentProfileEditorProp
   return profile.state.status === 'loading' ? (
     <SkeletonRows
       count={4}
-      label={t('正在加载 Agent profile…', 'Loading Agent profile')}
+      label={t('正在加载智能体设置…', 'Loading Agent profile')}
       testId="agent-profile-loading"
     />
   ) : profile.state.status === 'error' ? (
@@ -212,7 +212,7 @@ export function AgentProfileEditor({ http, principalId }: AgentProfileEditorProp
     ) : (
       <ErrorBanner
         error={profile.state.error}
-        title={t('无法加载该 Agent profile', 'Could not load this Agent profile')}
+        title={t('无法加载该智能体设置', 'Could not load this Agent profile')}
         onRetry={() => void profile.reload()}
         testId="agent-profile-error"
       />
@@ -222,7 +222,7 @@ export function AgentProfileEditor({ http, principalId }: AgentProfileEditorProp
       {policy.state.status === 'error' ? (
         <Notice tone="warn" testId="agent-policy-load-warning">
           {t(
-            '无法加载工作区 AgentPolicy —— 下面的选项按未收窄显示。',
+            '无法加载工作区智能体策略 —— 下面的选项按未收窄显示。',
             'Could not load workspace AgentPolicy — options below are shown unnarrowed.',
           )}
         </Notice>

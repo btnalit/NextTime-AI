@@ -350,7 +350,7 @@ describe('TriggerDetailPage: a scheduled task that hands over a sentence (S11 TR
       '把一段话交给只读 Worker：看一下各主机的磁盘使用',
     );
     expect(screen.getByTestId('trigger-worker').textContent).toContain(
-      'v1 · 工作区的只读 Worker，不是你的入口智能体：只能读和报告',
+      'v1 · 工作区的只读 Worker，不是你的智能体：只能读和报告',
     );
   });
 

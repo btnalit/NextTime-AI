@@ -207,8 +207,8 @@ describe('GateAddressChangeSheet (legacy 701)', () => {
       connectionSecret: secretNo(1),
     });
     const lines = screen.getByTestId('gate-address-change-impact').textContent ?? '';
-    expect(lines).toContain('2 个已发布的 Operation：新地址上的门必须原样提供');
-    expect(lines).toContain('自动批准的 Operation：notes.list，在新地址同样不经审批');
+    expect(lines).toContain('2 个已发布的动作：新地址上的门必须原样提供');
+    expect(lines).toContain('自动批准的动作：notes.list，在新地址同样不经审批');
     expect(lines).not.toContain('还没执行');
 
     expect(proposeButton().disabled).toBe(false);
@@ -248,7 +248,7 @@ describe('GateAddressChangeSheet (legacy 701)', () => {
     );
     expect(mismatch.textContent).toMatch(/已发布、但新地址上的门没有描述：notes\.archive/);
     expect(proposeButton().disabled).toBe(true);
-    expect(screen.getByText(/已发布的 Operation，新地址上的门要先原样提供/)).toBeTruthy();
+    expect(screen.getByText(/已发布的动作，新地址上的门要先原样提供/)).toBeTruthy();
     expect(callsOf(http, 'propose_gate_address_change')).toHaveLength(0);
   });
 

@@ -176,7 +176,7 @@ describe('lib/labels', () => {
   it('roleLabel resolves every workspace Role and falls back visibly for an unknown one', () => {
     expect(roleLabel('owner', zhT)).toBe('所有者');
     expect(roleLabel('owner', enT)).toBe('Owner');
-    expect(roleLabel('operator', zhT)).toBe('操作员');
+    expect(roleLabel('operator', zhT)).toBe('运维');
     expect(roleLabel('member', zhT)).toBe('成员');
     expect(roleLabel('auditor', zhT)).toBe('审计员');
     expect(roleLabel('builder', zhT)).toBe('构建者');
@@ -237,7 +237,7 @@ describe('lib/labels', () => {
       expect(sourceVisibilityLabel(visibility, zhT)).toBe(SOURCE_VISIBILITY_LABELS[visibility].zh);
       expect(sourceVisibilityLabel(visibility, zhT)).not.toBe(visibility);
     }
-    expect(activityKindLabel('agent_turn', zhT)).toBe('入口 agent 回合');
+    expect(activityKindLabel('agent_turn', zhT)).toBe('智能体回合');
     expect(activityKindLabel('governance.approval_decision', zhT)).toBe('审批决定');
     // A kind this table does not know keeps its raw name.
     expect(activityKindLabel('test.ingest', zhT)).toBe('test.ingest');

@@ -144,20 +144,20 @@ export function SuiteCases({
       </div>
       <p className="text-3 text-small">
         {t(
-          '每条用例给 Worker 一个输入，用夹具规则回答它对夹具门的调用，再用断言判断这次运行。',
-          'Each case gives the Worker an input, answers its calls to the fixture gates with fixture rules, and judges the run with assertions.',
+          '每条用例给 Worker 一个输入，用模拟规则回答它对模拟系统的调用，再用断言判断这次运行。',
+          'Each case gives the Worker an input, answers its calls to the simulated systems with simulation rules, and judges the run with assertions.',
         )}
       </p>
       {attention > 0 ? (
         <Notice tone="warn" testId="eval-suite-cases-attention">
           {canEdit
             ? t(
-                `${attention} 条用例的夹具规则在夹具门同步后对不上了，打开它们编辑。`,
-                `${attention} case(s) have fixture rules a fixture gate sync left without a match; open them to edit.`,
+                `${attention} 条用例的模拟规则在模拟系统同步后对不上了，打开它们编辑。`,
+                `${attention} case(s) have simulation rules a simulated system sync left without a match; open them to edit.`,
               )
             : t(
-                `${attention} 条用例的夹具规则在夹具门同步后对不上了，打开它们查看。`,
-                `${attention} case(s) have fixture rules a fixture gate sync left without a match; open them to see which.`,
+                `${attention} 条用例的模拟规则在模拟系统同步后对不上了，打开它们查看。`,
+                `${attention} case(s) have simulation rules a simulated system sync left without a match; open them to see which.`,
               )}
         </Notice>
       ) : null}
@@ -292,8 +292,8 @@ function CaseRow({
       <span className="row-wrap text-3 text-small">
         <span className="tabular">
           {t(
-            `${item.fixtureRuleCount} 条夹具规则 · ${item.assertionCount} 条断言`,
-            `${item.fixtureRuleCount} fixture rule(s) · ${item.assertionCount} assertion(s)`,
+            `${item.fixtureRuleCount} 条模拟规则 · ${item.assertionCount} 条断言`,
+            `${item.fixtureRuleCount} simulation rule(s) · ${item.assertionCount} assertion(s)`,
           )}
         </span>
         <span className="meta-sep" />
@@ -512,12 +512,12 @@ function CaseView({
       </section>
 
       <section className="stack-s" data-testid="eval-case-view-rules">
-        <span className="section-title">{t('夹具规则', 'Fixture rules')}</span>
+        <span className="section-title">{t('模拟规则', 'Simulation rules')}</span>
         {evalCase.fixtures.length === 0 ? (
           <p className="text-3 text-small">
             {t(
-              '没有规则：Worker 的每次调用都得到“夹具没有答案”。',
-              'No rule: every call the Worker makes gets “the fixture has no answer”.',
+              '没有规则：Worker 的每次调用都得到“模拟系统没有答案”。',
+              'No rule: every call the Worker makes gets “the simulated system has no answer”.',
             )}
           </p>
         ) : (
@@ -553,8 +553,8 @@ function CaseView({
         )}
         <p className="text-3 text-small">
           {t(
-            '按顺序匹配，第一条匹配的规则作答；没有规则匹配的调用得到“夹具没有答案”。',
-            'Matched in order; the first rule that matches answers. A call no rule matches gets “the fixture has no answer”.',
+            '按顺序匹配，第一条匹配的规则作答；没有规则匹配的调用得到“模拟系统没有答案”。',
+            'Matched in order; the first rule that matches answers. A call no rule matches gets “the simulated system has no answer”.',
           )}
         </p>
       </section>

@@ -72,7 +72,7 @@ export function CredentialReview({
                 'These places in the draft’s content hold values that look like a key, token or password; approving the trial gives them as they are to this step’s Worker.',
               )
             : t(
-                '内容中下列位置的值看起来像密钥、令牌或密码，发布后会原样提供给使用它的 agent。',
+                '内容中下列位置的值看起来像密钥、令牌或密码，发布后会原样提供给使用它的智能体。',
                 'These places in the content hold values that look like a key, token or password; publishing gives them as they are to every agent that uses it.',
               )}
       </p>

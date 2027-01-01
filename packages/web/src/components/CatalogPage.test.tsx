@@ -1348,7 +1348,7 @@ describe('CatalogPage', () => {
     });
     renderPage(http, 'operations', 'gk-1::stock.reserve');
     const notice = await screen.findByTestId('operation-gate-owned-params');
-    await waitFor(() => expect(notice.textContent).toContain('agent 或成员提议的'));
+    await waitFor(() => expect(notice.textContent).toContain('智能体或成员提议的'));
     expect(screen.queryByTestId('operation-gate-owned-resync')).toBeNull();
   });
 
@@ -1718,7 +1718,7 @@ describe('CatalogPage', () => {
       const detail = await selectRow(await screen.findByTestId('catalog-row'));
       const notice = await within(detail).findByTestId('worker-detail-gate-gaps');
       expect(notice.textContent).toContain(
-        '你的入口 agent 能委派这一版，但委派出去的 Worker 用不了下面的门',
+        '你的智能体能委派这一版，但委派出去的 Worker 用不了下面的门',
       );
       const lines = within(notice).getAllByTestId('worker-detail-gate-gap');
       expect(lines).toHaveLength(2);
@@ -1761,7 +1761,7 @@ describe('CatalogPage', () => {
       renderPage(http, 'workers');
       const detail = await selectRow(await screen.findByTestId('catalog-row'));
       const notice = await within(detail).findByTestId('worker-detail-gate-gaps');
-      expect(notice.textContent).toContain('你的入口 agent 现在委派不了这一版');
+      expect(notice.textContent).toContain('你的智能体现在委派不了这一版');
       // UX acceptance of #1523 P2-1: what stops the delegation comes first, naming this Worker,
       // then a gate it needs to act on; the gate that only goes missing is listed apart, after.
       const blocking = within(
@@ -1769,7 +1769,7 @@ describe('CatalogPage', () => {
       ).getAllByTestId('worker-detail-gate-gap');
       expect(blocking.map((line) => line.textContent)).toEqual([
         expect.stringContaining('这个 Worker 在「我的智能体」里被取消了勾选'),
-        expect.stringContaining('它要在门「billing」上执行操作，但这个门还没有授权给你的'),
+        expect.stringContaining('它要在门「billing」上执行动作，但这个门还没有授权给你的'),
       ]);
       expect(notice.textContent).toContain('另外，委派出去后它也用不了这些门');
       const unusable = within(
@@ -2126,7 +2126,7 @@ describe('CatalogPage', () => {
     }
     const old = await selectRow(byVersion(1));
     expect(within(old).getByTestId('worker-detail-not-in-use').textContent).toMatch(
-      /入口 agent 用的是 v3。/,
+      /智能体用的是 v3。/,
     );
     fireEvent.click(within(old).getByTestId('worker-detail-open-in-use'));
     const inUse = await screen.findByTestId('worker-detail-in-use');
@@ -2663,7 +2663,7 @@ describe('CatalogPage', () => {
     renderPage(http, 'workers');
     const entrySection = await screen.findByTestId('workers-entry-section');
     const row = within(entrySection).getByTestId('catalog-row');
-    expect(row.textContent).toMatch(/入口 agent/);
+    expect(row.textContent).toMatch(/智能体/);
     expect(row.textContent).not.toMatch(/未命名/);
     expect(row.textContent).not.toContain(uuid);
   });

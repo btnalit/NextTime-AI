@@ -168,7 +168,7 @@ describe('SystemAccessDetail', () => {
     renderDetail(http, { counts: { ...NO_COUNTS, observeOperationCount: 2 } });
     expect((await screen.findByTestId('gatekeeper-health')).textContent).toBe('配置不全');
     const notice = screen.getByTestId('system-unusable-operations');
-    expect(notice.textContent).toContain('不放行下面 2 个操作');
+    expect(notice.textContent).toContain('不放行下面 2 个动作');
     expect(
       screen.getAllByTestId('system-unusable-operations-name').map((name) => name.textContent),
     ).toEqual(['host.uptime', 'host.disk']);
@@ -176,10 +176,10 @@ describe('SystemAccessDetail', () => {
     expect(notice.textContent).toContain('请门的维护者');
     expect(notice.textContent).not.toContain('GATE_SSH_POLICY_FILE');
     expect(screen.getByTestId('system-access-my-reachability').textContent).toBe(
-      '你：可直接调用门自己不放行的操作除外',
+      '你：可直接调用门自己不放行的动作除外',
     );
     // It has no others.
-    expect(notice.textContent).not.toContain('其余操作');
+    expect(notice.textContent).not.toContain('其余动作');
 
     answer = { health: 'ok' };
     fireEvent.click(screen.getByTestId('system-test-connection'));
@@ -235,8 +235,8 @@ describe('SystemAccessDetail', () => {
     const mine = () => screen.getByTestId('gatekeeper-reachability');
 
     it.each([
-      [['host.uptime', 'host.disk'], '你：只读用不了', '任何只读操作'],
-      [['host.uptime', 'host.disk', 'host.restart'], '你：用不了', '任何操作'],
+      [['host.uptime', 'host.disk'], '你：只读用不了', '任何只读动作'],
+      [['host.uptime', 'host.disk', 'host.restart'], '你：用不了', '任何动作'],
     ] as const)(
       '%j refused: %s, and no grant is said to give reads',
       async (refused, chip, why) => {
@@ -248,7 +248,7 @@ describe('SystemAccessDetail', () => {
         expect(line).not.toContain('除外');
         const empty = screen.getByTestId('system-access-empty').textContent;
         expect(empty).toContain('现在用不了这个系统');
-        expect(empty).not.toContain('只能用这个系统的只读操作');
+        expect(empty).not.toContain('只能用这个系统的只读动作');
 
         fireEvent.click(screen.getByTestId('system-access-by-action'));
         const who = screen
@@ -264,7 +264,7 @@ describe('SystemAccessDetail', () => {
       expect(mine().textContent).toBe('你：可直接调用');
       expect(screen.getByTestId('system-access-my-reachability').textContent).toContain('除外');
       expect(screen.getByTestId('system-access-empty').textContent).toContain(
-        '只能用这个系统的只读操作',
+        '只能用这个系统的只读动作',
       );
     });
 
@@ -367,7 +367,7 @@ describe('SystemAccessDetail', () => {
     expect(screen.queryByTestId('gatekeeper-health')).toBeNull();
     expect(screen.getByText('notes.list')).toBeTruthy();
     expect(screen.getByText('notes.archive')).toBeTruthy();
-    expect(screen.queryByText('这个门没有 Operation')).toBeNull();
+    expect(screen.queryByText('这个门没有动作')).toBeNull();
   });
 
   it('legacy 674: a reason the kernel read out masked says what [redacted] stands for', async () => {
@@ -777,7 +777,7 @@ describe('SystemAccessDetail', () => {
     const health = await screen.findByTestId('gatekeeper-health');
     expect(health.textContent).toBe('不可达');
     expect(health.className).toContain('chip-danger');
-    expect(screen.getByText('这个门没有 Operation')).toBeTruthy();
+    expect(screen.getByText('这个门没有动作')).toBeTruthy();
   });
 
   it('legacy 271: a gate whose credential is refused reads 凭据被拒 (#1394 UX P2)', async () => {
@@ -931,8 +931,8 @@ describe('SystemAccessDetail', () => {
       expect(notice).toContain('stock.list。它不在下面列出');
       expect(notice).toContain('已发布数包括它。');
       expect(notice).not.toContain('它们');
-      expect(screen.getByText('没有可列出的 Operation：已发布的都被平台停用了')).toBeTruthy();
-      expect(screen.queryByText('这个门没有 Operation')).toBeNull();
+      expect(screen.getByText('没有可列出的动作：已发布的都被平台停用了')).toBeTruthy();
+      expect(screen.queryByText('这个门没有动作')).toBeNull();
     });
 
     it('does not repeat a disabled name the list still shows (a suspended gate keeps its Operations listed)', async () => {
@@ -967,7 +967,7 @@ describe('SystemAccessDetail', () => {
           'Published: 1 read · 1 write; 1 of them disabled by the platform, not listed below · 1 draft',
         );
         expect(screen.getByTestId('gatekeeper-platform-disabled').textContent).toContain(
-          'The platform disabled a published Operation on this gate: stock.sell. It is not listed below',
+          'The platform disabled a published action on this gate: stock.sell. It is not listed below',
         );
       } finally {
         localStorage.removeItem('nexttime.lang');

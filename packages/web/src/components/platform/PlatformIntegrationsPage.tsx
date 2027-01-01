@@ -290,7 +290,7 @@ function ConnectorsTab({
     }
   }
 
-  // The connector whose 「允许调用的操作」 is open in the drawer.
+  // The connector whose 「允许调用的动作」 is open in the drawer.
   const [openName, setOpenName] = useState<string | null>(null);
   const open = rows.find((row) => row.name === openName);
 
@@ -414,12 +414,12 @@ function connectorModeDescriptionBody(
   if (pendingMode === 'disabled') {
     return catalogOnly
       ? t(
-          '禁用只拦新的：目录里不再列出它，工作区不能再启用它的实例。已经启用它的工作区照常可以调用——要立即切断，勾选下面的「同时禁用全部 Operation」。',
-          'Disabling only stops new use: the catalog stops listing it and workspaces can no longer enable its instances. Workspaces that already enabled it keep calling it — to cut them off now, tick "Also disable all operations" below.',
+          '禁用只拦新的：目录里不再列出它，工作区不能再启用它的实例。已经启用它的工作区照常可以调用——要立即切断，勾选下面的「同时禁用全部动作」。',
+          'Disabling only stops new use: the catalog stops listing it and workspaces can no longer enable its instances. Workspaces that already enabled it keep calling it — to cut them off now, tick "Also disable all actions" below.',
         )
       : t(
-          '禁用只拦新的：目录里不再列出它，工作区不能再启用它的实例，也不能再自己连这一类系统。已经启用它的工作区照常可以调用——要立即切断，勾选下面的「同时禁用全部 Operation」。工作区此前自己连的同类系统不受接入包状态影响；要切断其中某一个，到「自己接入的门」里暂停它。',
-          'Disabling only stops new use: the catalog stops listing it, and workspaces can no longer enable its instances or connect this kind of system themselves. Workspaces that already enabled it keep calling it — to cut them off now, tick "Also disable all operations" below. Systems of this kind a workspace already connected itself are not affected by the connector state; to cut one of them off, suspend it under "Self-connected gates".',
+          '禁用只拦新的：目录里不再列出它，工作区不能再启用它的实例，也不能再自己连这一类系统。已经启用它的工作区照常可以调用——要立即切断，勾选下面的「同时禁用全部动作」。工作区此前自己连的同类系统不受接入包状态影响；要切断其中某一个，到「自己接入的门」里暂停它。',
+          'Disabling only stops new use: the catalog stops listing it, and workspaces can no longer enable its instances or connect this kind of system themselves. Workspaces that already enabled it keep calling it — to cut them off now, tick "Also disable all actions" below. Systems of this kind a workspace already connected itself are not affected by the connector state; to cut one of them off, suspend it under "Self-connected gates".',
         );
   }
   if (pendingMode === 'platform_preset' && !catalogOnly) {
@@ -509,7 +509,7 @@ function connectorColumns(
     },
     {
       id: 'operations',
-      header: 'Operation',
+      header: t('动作', 'Actions'),
       cell: (connector) => (
         <span className="tabular-nums">
           {connector.operationCount}
@@ -577,7 +577,7 @@ function ConnectorActions({
           items={[
             {
               id: 'operations',
-              label: t('允许调用的操作', 'Operations agents may call'),
+              label: t('允许调用的动作', 'Actions agents may call'),
               onSelect: onOpen,
               testId: 'connector-open',
             },
@@ -599,7 +599,7 @@ function ConnectorActions({
       target={connector.name}
       impact={[
         t(`${instanceCount} 个门实例`, `${instanceCount} gate instance(s)`),
-        t(`${operationCount} 个 Operation`, `${operationCount} operation(s)`),
+        t(`${operationCount} 个动作`, `${operationCount} action(s)`),
       ]}
       confirmLabel={t('切换', 'Switch')}
       danger={mode.pendingMode === 'disabled'}
@@ -618,8 +618,8 @@ function ConnectorActions({
           />
           <span>
             {t(
-              `同时禁用全部 ${operationCount} 个 Operation：已从目录启用它的工作区下一次调用即被拒绝，这才是真正的切断。以后新上报的 Operation 不在其中；可以在「允许调用的操作」里逐个恢复。`,
-              `Also disable all ${operationCount} operation(s): workspaces that enabled it from the catalog are refused on their next call — this is the actual cut-off. Operations announced later are not included; re-allow them one by one under "Operations agents may call".`,
+              `同时禁用全部 ${operationCount} 个动作：已从目录启用它的工作区下一次调用即被拒绝，这才是真正的切断。以后新上报的动作不在其中；可以在「允许调用的动作」里逐个恢复。`,
+              `Also disable all ${operationCount} action(s): workspaces that enabled it from the catalog are refused on their next call — this is the actual cut-off. Actions announced later are not included; re-allow them one by one under "Actions agents may call".`,
             )}
           </span>
         </label>
@@ -685,12 +685,12 @@ function ConnectorDenyList({
       style={{ padding: '8px 0' }}
     >
       <strong ref={heading} tabIndex={-1}>
-        {t('允许调用的操作', 'Operations agents may call')}
+        {t('允许调用的动作', 'Actions agents may call')}
       </strong>
       <Notice>
         {t(
-          '取消勾选会在下一次调用即被拒绝，对每一个启用了这个接入包实例的工作区都生效；已经在运行的入口 agent 会被立即刷新，而不是等到它自己重新签发凭证。',
-          'Unchecking takes effect on the very next call, in every workspace that enabled an instance of this connector — running entry agents are refreshed immediately rather than waiting for their own credentials to reissue.',
+          '取消勾选会在下一次调用即被拒绝，对每一个启用了这个接入包实例的工作区都生效；已经在运行的智能体会被立即刷新，而不是等到它自己重新签发凭证。',
+          'Unchecking takes effect on the very next call, in every workspace that enabled an instance of this connector — running agents are refreshed immediately rather than waiting for their own credentials to reissue.',
         )}
       </Notice>
       {instances.state.status === 'loading' ? (
@@ -702,14 +702,14 @@ function ConnectorDenyList({
           onRetry={() => void instances.reload()}
         />
       ) : denyList.names.length === 0 ? (
-        <p className="text-3">{t('还没有已知的 Operation', 'No known Operations yet')}</p>
+        <p className="text-3">{t('还没有已知的动作', 'No known actions yet')}</p>
       ) : (
         <>
           {/* field-inventory #10: a connector can announce dozens of Operations — find one by
            *  name, and allow / refuse everything the filter shows in one click. */}
           <div className="row-wrap">
             <Input
-              aria-label={t('筛选操作', 'Filter operations')}
+              aria-label={t('筛选动作', 'Filter actions')}
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
               placeholder={t('按名称筛选…', 'Filter by name…')}
@@ -746,7 +746,7 @@ function ConnectorDenyList({
           </div>
           {shown.length === 0 ? (
             <p className="text-3 text-small">
-              {t('没有名称匹配的操作。', 'No operation name matches.')}
+              {t('没有名称匹配的动作。', 'No action name matches.')}
             </p>
           ) : (
             shown.map((name) => (
@@ -781,15 +781,15 @@ function ConnectorDenyList({
               {t('保存', 'Save')}
             </Button>
           }
-          title={t('停用这些操作？', 'Disable these operations?')}
+          title={t('停用这些动作？', 'Disable these actions?')}
           description={t(
-            '取消勾选的操作会在下一次调用即被拒绝，对每一个启用了这个接入包实例的工作区都生效；已经在运行的入口 agent 会被刷新。',
-            'Unchecked operations refuse the very next call, in every workspace that enabled an instance of this connector — running entry agents are refreshed.',
+            '取消勾选的动作会在下一次调用即被拒绝，对每一个启用了这个接入包实例的工作区都生效；已经在运行的智能体会被刷新。',
+            'Unchecked actions refuse the very next call, in every workspace that enabled an instance of this connector — running agents are refreshed.',
           )}
           impact={[
             t(
-              `${denyList.newlyDisabled.length} 个操作：${denyList.newlyDisabled.join('、')}`,
-              `${denyList.newlyDisabled.length} operation(s): ${denyList.newlyDisabled.join(', ')}`,
+              `${denyList.newlyDisabled.length} 个动作：${denyList.newlyDisabled.join('、')}`,
+              `${denyList.newlyDisabled.length} action(s): ${denyList.newlyDisabled.join(', ')}`,
             ),
             t(
               `${denyList.enabledWorkspaceCount} 个已启用的工作区`,
@@ -890,8 +890,8 @@ function GateInstancesTab({
         onClose={() => setPanel({ kind: 'closed' })}
         title={t('新建门宿主实例', 'Create gate-host instance')}
         subtitle={t(
-          'cli/ssh 由管理员部署；http/mcp 由门宿主接管并导入它的 Operation。',
-          'administrator, http/mcp; the gate host takes it over and imports its Operations.',
+          'cli/ssh 由管理员部署；http/mcp 由门宿主接管并导入它的动作。',
+          'administrator, http/mcp; the gate host takes it over and imports its actions.',
         )}
         testId="create-gate-instance-drawer"
       >
@@ -1039,7 +1039,7 @@ function gateInstanceColumns(
     },
     {
       id: 'operations',
-      header: 'Operation',
+      header: t('动作', 'Actions'),
       cell: (instance) => <span className="tabular-nums">{instance.operationCount}</span>,
     },
     {
@@ -1109,14 +1109,14 @@ function SelfConnectionsTab({
           once, so the 暂停 confirm keeps to what happens next and still fits its popover. */}
       <LearnMore
         lead={t(
-          '要切断某一个正在用的门，在这里暂停它：它的全部 Operation 从下一次调用起被拒绝。',
-          'To cut off a gate in use, suspend it here: every Operation of it is refused from the next call.',
+          '要切断某一个正在用的门，在这里暂停它：它的全部动作从下一次调用起被拒绝。',
+          'To cut off a gate in use, suspend it here: every action of it is refused from the next call.',
         )}
       >
         <p>
           {t(
-            '这些是工作区在「系统与授权」里自己接入的门。接入包的模式只管新的接入；暂停管正在用的：智能体的调用、成员的读取和已排队的执行都一样被拒绝；连接、Operation 和历史都保留，恢复后照常可用。',
-            'These are the gates workspaces connected themselves in Systems & access. A connector’s mode only governs new connections; a suspension governs one in use: agent calls, members’ reads and queued executions are refused alike, while the connection, its Operations and their history stay, and resuming it brings them back.',
+            '这些是工作区在「系统与授权」里自己接入的门。接入包的模式只管新的接入；暂停管正在用的：智能体的调用、成员的读取和已排队的执行都一样被拒绝；连接、动作和历史都保留，恢复后照常可用。',
+            'These are the gates workspaces connected themselves in Systems & access. A connector’s mode only governs new connections; a suspension governs one in use: agent calls, members’ reads and queued executions are refused alike, while the connection, its actions and their history stay, and resuming it brings them back.',
           )}
         </p>
         <p>
@@ -1356,12 +1356,12 @@ function SelfConnectionAction({
       description={
         suspended
           ? t(
-              '它已发布的 Operation 从下一次调用起恢复可调用，这个工作区的入口智能体凭证会重新签发。',
-              'Its published Operations run again from the next call, and this workspace’s entry-agent Handles are re-issued.',
+              '它已发布的动作从下一次调用起恢复可调用，这个工作区的智能体凭证会重新签发。',
+              'Its published actions run again from the next call, and this workspace’s agent Handles are re-issued.',
             )
           : t(
-              '从下一次调用起，这个门的全部 Operation 都被拒绝，这个工作区的入口智能体凭证会重新签发。连接、它的 Operation 和历史都保留，随时可以恢复。',
-              'From the next call on, every Operation of this gate is refused, and this workspace’s entry-agent Handles are re-issued. The connection, its Operations and their history stay; you can resume it at any time.',
+              '从下一次调用起，这个门的全部动作都被拒绝，这个工作区的智能体凭证会重新签发。连接、它的动作和历史都保留，随时可以恢复。',
+              'From the next call on, every action of this gate is refused, and this workspace’s agent Handles are re-issued. The connection, its actions and their history stay; you can resume it at any time.',
             )
       }
       target={`${connection.workspaceName} · ${targetText}`}
@@ -1452,7 +1452,7 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
           icon="link"
           title={t('还没有外部运行时', 'No external runtimes yet')}
           body={t(
-            'Claude Code、通过 /mcp 连接的本机 pi，或一个 collector 在签发 Handle 并建立会话后会出现在这里。',
+            'Claude Code、通过 /mcp 连接的本机 pi，或一个 collector 在签发会话凭证并建立会话后会出现在这里。',
             'Claude Code, a local pi connected over /mcp, or a collector shows up here once it holds an issued Handle and has an open session.',
           )}
           testId="external-runtimes-empty"
@@ -1575,12 +1575,12 @@ function revokeRuntimeEffect(kind: string, t: Translate): string {
   if (kind === 'mcp_session' || kind === 'service') {
     return t(
       '它的会话凭证从下一次调用起被拒绝，不能恢复；还要用，就重新签发一份。',
-      'Its session credential is refused from the next call and cannot be restored; issue a new one to use it again.',
+      'Its Handle is refused from the next call and cannot be restored; issue a new one to use it again.',
     );
   }
   return t(
     '它的会话凭证从下一次调用起被拒绝，不能恢复。',
-    'Its session credential is refused from the next call and cannot be restored.',
+    'Its Handle is refused from the next call and cannot be restored.',
   );
 }
 

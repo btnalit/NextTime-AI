@@ -62,13 +62,13 @@ describe('lib/evaluation (S10 E3-1a)', () => {
         { ...base, kind: 'fixture_gate_added', gatekeeperId: 'g', gateName: 'inventory' },
         zh,
       ),
-    ).toMatch(/^添加夹具门 inventory$/);
+    ).toMatch(/^添加模拟系统 inventory$/);
     expect(
       suiteChangeText(
         { ...base, kind: 'fixture_gate_removed', gatekeeperId: 'g', gateName: 'inventory' },
         en,
       ),
-    ).toBe('Removed fixture gate inventory');
+    ).toBe('Removed simulated system inventory');
     expect(
       suiteChangeText(
         {
@@ -82,7 +82,7 @@ describe('lib/evaluation (S10 E3-1a)', () => {
         },
         zh,
       ),
-    ).toMatch(/^同步夹具门 inventory：新增 hosts\.reboot、hosts\.ping；变更 hosts\.list$/);
+    ).toMatch(/^同步模拟系统 inventory：新增 hosts\.reboot、hosts\.ping；变更 hosts\.list$/);
   });
 
   it('syncPreview compares by name and published version', () => {

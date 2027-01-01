@@ -419,9 +419,9 @@ describe('system.turn_not_started (legacy 515)', () => {
     );
     expect(turnNotStartedText(line('evaluation_withheld'), en)).toContain('change it in My Agent');
     expect(turnNotStartedText(line('evaluation_paused'), zh)).toBe(
-      '评测防泄漏暂停了代你行动的智能体，这条消息没有交给智能体，所以没有回复。工作区所有者在「治理 → 评测」查看后可以解除。',
+      '评测防泄漏暂停了代你行动的智能体，这条消息没有交给智能体，所以没有回复。工作区所有者在「评测」查看后可以解除。',
     );
-    expect(turnNotStartedText(line('evaluation_paused'), en)).toContain('Govern → Evaluation');
+    expect(turnNotStartedText(line('evaluation_paused'), en)).toContain('Evaluation');
     // A reason this console does not know: the kernel's own words.
     expect(turnNotStartedText(line(null), zh)).toBe('kernel text');
   });

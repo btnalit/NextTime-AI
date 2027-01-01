@@ -131,7 +131,7 @@ describe('format', () => {
     // `payload.attributedActor: false`) writes actor_user_id null — never render that as blank or
     // the literal string "null".
     expect(formatAuditActor({ actorLogin: null, actorUserId: null }, zhT)).toBe(
-      '主机操作员（未署名）',
+      '能登录主机的人（未署名）',
     );
     // Legacy 1248: the platform's own act (an account's lock) is not a host operator's.
     expect(

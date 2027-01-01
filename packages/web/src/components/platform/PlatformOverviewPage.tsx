@@ -130,8 +130,8 @@ function checklistDetail(
     case 'integrations':
       return item.done
         ? t(
-            `已接入 ${counts.gatekeepers} 个门实例`,
-            `${counts.gatekeepers} gatekeeper(s) registered`,
+            `工作区已接入 ${counts.gatekeepers} 个门`,
+            `Workspaces use ${counts.gatekeepers} gate(s)`,
           )
         : t('还没有接入任何系统', 'No system connected yet');
     case 'users':
@@ -319,7 +319,7 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
           attentionReads={[
             readOf(t('平台概览', 'the overview'), overview),
             readOf(t('各项服务的状态', 'service status'), status),
-            readOf(t('门实例', 'gatekeepers'), gateInstances),
+            readOf(t('门实例', 'gate instances'), gateInstances),
             readOf(t('接入包', 'connectors'), connectorsRead),
             readOf(t('工作区', 'workspaces'), workspaces),
           ]}
@@ -698,7 +698,7 @@ function HealthCard({
             },
             {
               key: 'gates',
-              label: t('门实例', 'Gatekeepers'),
+              label: t('工作区接入的门', 'Workspace gates'),
               value: data.counts.gatekeepers,
               testId: 'platform-count-gatekeepers',
             },

@@ -240,11 +240,11 @@ describe('legacy 301: definition_mismatch copy says what the refused Operations 
     const cause = (gateId: string) =>
       missingCauseText({ code: 'definition_mismatch', gateId }, names, t, kinds);
     expect(cause('g-dropped')).toBe(
-      '门「库存」已不再提供其中一些已发布的操作，对它们的调用正被拒绝。',
+      '门「库存」已不再提供其中一些已发布的动作，对它们的调用正被拒绝。',
     );
-    expect(cause('g-mixed')).toContain('已不再提供其中一些已发布的操作，另一些运行的定义');
+    expect(cause('g-mixed')).toContain('已不再提供其中一些已发布的动作，另一些运行的定义');
     expect(cause('g-changed')).toBe(
-      '门「工单」运行的定义和已发布的不一样，对其中的操作调用正被拒绝。',
+      '门「工单」运行的定义和已发布的不一样，对其中的动作调用正被拒绝。',
     );
   });
 });

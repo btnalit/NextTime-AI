@@ -259,7 +259,7 @@ export const REVIEW_UNAVAILABLE_TEXT: Readonly<
   ],
   reviewer_task_missing: ['评审任务不见了', 'The reviewer’s Task is gone'],
   reviewer_failed: [
-    '评审任务没有完成（失败、超时或被终止）',
+    '评审任务没有完成（失败、超时或被停止）',
     'The reviewer’s Task did not complete (it failed, timed out or was stopped)',
   ],
   report_unreadable: ['读不懂评审的报告', 'The reviewer’s report could not be read'],

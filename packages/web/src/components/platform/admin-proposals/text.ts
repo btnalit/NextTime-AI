@@ -186,7 +186,7 @@ export function platformBlockerText(
   switch (reason) {
     case 'gate_id_taken':
       return t(
-        `${subject}：平台上已经有这个 gate id 的门宿主实例。只能拒绝；要换个 id，需要提议它的平台管理员重新提议。`,
+        `${subject}：平台上已经有这个门 ID 的门宿主实例。只能拒绝；要换个 ID，需要提议它的平台管理员重新提议。`,
         `${subject}: a gate-host instance with that gate id already exists on the platform. Reject it; the platform administrator who proposed it can propose it again under another id.`,
       );
     case 'connector_preset_not_found':
@@ -219,11 +219,11 @@ export function nextStepText(step: GateInstanceNextStep, t: Translate): string {
       return t('在门宿主上录入共享凭据', 'enter the shared credential on the gate host');
     case 'await_announce':
       return t(
-        '等门宿主接管它并上报 Operation 清单',
-        'wait for the gate host to take it over and announce its Operations',
+        '等门宿主接管它并上报动作清单',
+        'wait for the gate host to take it over and announce its actions',
       );
     case 'review_and_enable':
-      return t('审阅这些 Operation 后启用它', 'review those Operations, then enable it');
+      return t('审阅这些动作后启用它', 'review those actions, then enable it');
   }
 }
 

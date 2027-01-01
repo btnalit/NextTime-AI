@@ -265,8 +265,8 @@ async function proposeMove(page: Page): Promise<string> {
   });
   const impact = sheet.getByTestId('gate-address-change-impact');
   // Nothing published yet reads as none, not as a count of 0 (UX acceptance of #1158).
-  await expect(impact).toContainText('还没有已发布的 Operation');
-  await expect(impact).toContainText('没有自动批准的 Operation');
+  await expect(impact).toContainText('还没有已发布的动作');
+  await expect(impact).toContainText('没有自动批准的动作');
   await sheet.getByRole('button', { name: '③ 提交给平台管理员审批', exact: true }).click();
   const pending = sheet.getByTestId('gate-address-change-pending');
   await expect(pending).toContainText(MOVED, { timeout: 15_000 });
@@ -392,7 +392,7 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     await expect(detail).toContainText('平台暂停了这个门');
     await expect(detail).toContainText(`原因：${SUSPENSION_REASON}`);
     await expect(detail).toContainText('请平台管理员恢复它');
-    await expect(detail).not.toContainText('这个门没有 Operation');
+    await expect(detail).not.toContainText('这个门没有动作');
     for (const name of IMPORTED) await expect(detail).toContainText(name);
     const gate = await ownerGatekeeper(page);
     expect(gate.platformSuspension).toMatchObject({ reason: SUSPENSION_REASON });
@@ -430,7 +430,7 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     await signInAsOwner(page);
     await goToByLabel(page, '系统与授权');
     const detail = await openGate(page, '健康');
-    await expect(detail).not.toContainText('这个门没有 Operation');
+    await expect(detail).not.toContainText('这个门没有动作');
     await expect(detail).not.toContainText('平台暂停了这个门');
     for (const name of IMPORTED) await expect(detail).toContainText(name);
     const gate = await ownerGatekeeper(page);

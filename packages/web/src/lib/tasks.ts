@@ -328,7 +328,7 @@ const workerNameOf = (row: WorkerDefinitionSummary): string | undefined =>
  *  not 「未命名」), any other reads as an unnamed one of its kind. */
 export function unnamedDefinitionLabel(kind: string, t: Translate): string {
   return kind === 'entry'
-    ? t('入口 agent', 'Entry agent')
+    ? t('智能体', 'Agent')
     : `${t('未命名', 'Unnamed')} ${workerDefinitionKindLabel(kind, t)}`;
 }
 

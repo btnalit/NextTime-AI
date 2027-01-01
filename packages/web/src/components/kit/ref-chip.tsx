@@ -34,8 +34,8 @@ const KIND_LABEL: Readonly<Record<ResolvedRefKind, { readonly zh: string; readon
     // Legacy 615: 「成员」 read as a role (an owner showed 「成员 Administrator」); a Principal of
     // unknown kind is an account — a person, an agent or a service.
     principal: { zh: '账号', en: 'Account' },
-    gatekeeper: { zh: '门', en: 'Gatekeeper' },
-    operation: { zh: '操作', en: 'Operation' },
+    gatekeeper: { zh: '门', en: 'Gate' },
+    operation: { zh: '动作', en: 'Action' },
     workerDefinition: { zh: 'Worker', en: 'Worker definition' },
     actionRequest: { zh: '动作', en: 'Action request' },
     task: { zh: '任务', en: 'Task' },

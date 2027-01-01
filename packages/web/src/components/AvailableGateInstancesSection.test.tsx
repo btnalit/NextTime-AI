@@ -45,7 +45,7 @@ describe('AvailableGateInstancesSection — a platform instance this workspace h
     );
     expect(screen.queryByTestId('enable-gate-ci-fixture-mcp')).toBeNull();
     expect(screen.getByTestId('available-gate-not-ready-ci-fixture-mcp').textContent).toMatch(
-      /还没有声明任何 Operation/,
+      /还没有声明任何动作/,
     );
   });
 

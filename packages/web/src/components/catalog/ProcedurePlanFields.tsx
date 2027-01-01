@@ -758,10 +758,7 @@ function StepDeliverableField({
 
 const CHECK_KIND_LABEL: Readonly<Record<ProcedureCheckKind, readonly [string, string]>> = {
   none: ['请求人看着上面的说明确认', 'The requester confirms the description above'],
-  observe_predicate: [
-    '平台观察一个门 Operation 的结果',
-    'The platform observes a gate’s Operation',
-  ],
+  observe_predicate: ['平台观察一个门动作的结果', 'The platform observes a gate’s action'],
   observe_absent: [
     '平台在门上确认要查的东西不存在',
     'The platform confirms on a gate that the thing is not there',

@@ -7,10 +7,10 @@ const zh = <T>(value: T) => value;
 describe('askForAccess (UX acceptance of #541, P2)', () => {
   it('a member is told to ask the owner for the role: an upgrade', () => {
     expect(askForAccess('member', 'operator', 'see', zh)).toBe(
-      '要查看，请工作区所有者把你的角色改为操作员。',
+      '要查看，请工作区所有者把你的角色改为运维。',
     );
     expect(askForAccess('member', 'operator', 'approve', zh)).toBe(
-      '要参与审批，请工作区所有者把你的角色改为操作员。',
+      '要参与审批，请工作区所有者把你的角色改为运维。',
     );
     expect(askForAccess('member', 'auditor', 'reconstruct', zh)).toBe(
       '要重建，请工作区所有者把你的角色改为审计员。',
@@ -31,7 +31,7 @@ describe('askForAccess (UX acceptance of #541, P2)', () => {
       '要查看，请审计员或工作区所有者帮你查看。',
     );
     expect(askForAccess('builder', 'operator', 'see', zh)).toBe(
-      '要查看，请操作员或工作区所有者帮你查看。',
+      '要查看，请运维或工作区所有者帮你查看。',
     );
   });
 });

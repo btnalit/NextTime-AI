@@ -75,7 +75,7 @@ describe('kit/RefChip', () => {
       </>,
     );
     await waitFor(() => expect(screen.getByTestId('named').textContent).toContain('ops-runner'));
-    expect(screen.getByTestId('entry').textContent).toMatch(/^入口定义入口\sagent/);
+    expect(screen.getByTestId('entry').textContent).toMatch(/^入口定义智能体/);
     expect(screen.getByTestId('unnamed').textContent).toContain('Worker未命名 Worker 定义');
     expect(screen.getByTestId('named').textContent).not.toContain('(worker)');
     expect(screen.queryByText(/未知 \/ 已删除/)).toBeNull();

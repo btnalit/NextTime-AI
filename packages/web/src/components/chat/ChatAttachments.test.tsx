@@ -1007,7 +1007,7 @@ describe('ChatPage files — images (C-005 AT3)', () => {
     await waitFor(() => expect(chips()).toHaveLength(1));
     expect(screen.getByTestId('composer-file-status').textContent).toBe('没传上');
     const why = screen.getByTestId('composer-file-why').textContent;
-    expect(why).toContain('入口智能体现在用的模型看不了图片。');
+    expect(why).toContain('智能体现在用的模型看不了图片。');
     // Review of #1738 (UX P2): it says what to do next.
     expect(why).toContain('在对话上方的模型选择里换一个标了「能看图」的模型再传');
     expect(why).toContain('需要工作区所有者在「模型与配额」里放开一个');

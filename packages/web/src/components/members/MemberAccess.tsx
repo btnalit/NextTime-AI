@@ -175,7 +175,7 @@ function GrantsLayer({
       {auditor && systems.length === 0 ? null : systems.length === 0 ? (
         <span>
           {t(
-            '还没有授权任何系统，只能用已接入系统的只读操作。',
+            '还没有授权任何系统，只能用已接入系统的只读动作。',
             'No system is granted yet: only the reads of connected systems can be used.',
           )}
           {role === 'owner'

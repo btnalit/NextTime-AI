@@ -35,9 +35,7 @@ export function messageRoleLabel(
       return t('你', 'You');
     case 'assistant':
       // S11 AA4c-3 (UX P2-1 on #943): an admin chat's replies come from the admin agent.
-      return agentKind === 'admin_agent'
-        ? t('管理员智能体', 'Admin agent')
-        : t('入口 agent', 'Entry agent');
+      return agentKind === 'admin_agent' ? t('管理员智能体', 'Admin agent') : t('智能体', 'Agent');
     case 'tool':
       return t('工具', 'Tool');
     case 'system':

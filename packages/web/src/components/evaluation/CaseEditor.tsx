@@ -378,18 +378,18 @@ export function CaseEditor({ gates, editing, onSave, onCancel }: CaseEditorProps
         </fieldset>
 
         <section className="stack-s" data-testid="eval-case-rules">
-          <span className="section-title">{t('夹具规则', 'Fixture rules')}</span>
+          <span className="section-title">{t('模拟规则', 'Simulation rules')}</span>
           <p className="text-3 text-small">
             {t(
-              '按顺序匹配：第一条匹配的规则回答这次调用；没有规则匹配的调用得到固定的“夹具没有答案”错误。执行类操作只模拟结果，不会真的执行。',
-              'Matched in order: the first rule that matches answers the call; a call no rule matches gets a fixed “the fixture has no answer” error. An execute operation’s outcome is only simulated, never carried out.',
+              '按顺序匹配：第一条匹配的规则回答这次调用；没有规则匹配的调用得到固定的“模拟系统没有答案”错误。执行类动作只模拟结果，不会真的执行。',
+              'Matched in order: the first rule that matches answers the call; a call no rule matches gets a fixed “the simulated system has no answer” error. An execute action’s outcome is only simulated, never carried out.',
             )}
           </p>
           {gates.length === 0 ? (
             <Notice tone="info" testId="eval-case-rules-no-gates">
               {t(
-                '用例集还没有夹具门，Worker 的调用都会得到“夹具没有答案”。要回答调用，先给用例集添加夹具门。',
-                'The suite has no fixture gate yet, so every call the Worker makes gets “the fixture has no answer”. To answer calls, add a fixture gate to the suite first.',
+                '用例集还没有模拟系统，Worker 的调用都会得到“模拟系统没有答案”。要回答调用，先给用例集添加模拟系统。',
+                'The suite has no simulated system yet, so every call the Worker makes gets “the simulated system has no answer”. To answer calls, add a simulated system to the suite first.',
               )}
             </Notice>
           ) : null}
@@ -439,7 +439,7 @@ export function CaseEditor({ gates, editing, onSave, onCancel }: CaseEditorProps
             <StillNeeded
               reason={
                 gates.length === 0
-                  ? t('用例集还没有夹具门', 'the suite has no fixture gate yet')
+                  ? t('用例集还没有模拟系统', 'the suite has no simulated system yet')
                   : draft.fixtures.length >= EVAL_CASE_MAX_FIXTURE_RULES
                     ? t(
                         `一条用例最多 ${EVAL_CASE_MAX_FIXTURE_RULES} 条规则`,
@@ -601,10 +601,10 @@ function GateOperationPicker({
   const opGone = operation !== '' && !operations.some((op) => op.name === operation);
   return (
     <div className="row-wrap" style={{ alignItems: 'flex-start' }}>
-      <Field id={`${id}-gate`} label={t('夹具门', 'Fixture gate')} required>
+      <Field id={`${id}-gate`} label={t('模拟系统', 'Simulated system')} required>
         <Select
           id={`${id}-gate`}
-          aria-label={t('夹具门', 'Fixture gate')}
+          aria-label={t('模拟系统', 'Simulated system')}
           value={gatekeeperId}
           onChange={(event) => {
             const next = gates.find((candidate) => candidate.gatekeeperId === event.target.value);
@@ -615,7 +615,7 @@ function GateOperationPicker({
           disabled={busy}
           data-testid={`${testId}-gate`}
         >
-          <option value="">{t('选择夹具门', 'Choose a fixture gate')}</option>
+          <option value="">{t('选择模拟系统', 'Choose a simulated system')}</option>
           {gates.map((candidate) => (
             <option key={candidate.gatekeeperId} value={candidate.gatekeeperId}>
               {shownName(candidate.gateName)}
@@ -628,16 +628,16 @@ function GateOperationPicker({
           ) : null}
         </Select>
       </Field>
-      <Field id={`${id}-op`} label={t('操作', 'Operation')} required>
+      <Field id={`${id}-op`} label={t('动作', 'Action')} required>
         <Select
           id={`${id}-op`}
-          aria-label={t('操作', 'Operation')}
+          aria-label={t('动作', 'Action')}
           value={operation}
           onChange={(event) => onChange({ gatekeeperId, operation: event.target.value })}
           disabled={busy || gatekeeperId === ''}
           data-testid={`${testId}-op`}
         >
-          <option value="">{t('选择操作', 'Choose an operation')}</option>
+          <option value="">{t('选择动作', 'Choose an action')}</option>
           {operations.map((op) => {
             // The kernel refuses a case holding a character a reader cannot see (#810 UX P3-1):
             // such an Operation is listed, never offered.
@@ -828,8 +828,8 @@ function RuleEditor({
       {op?.mode === 'execute' ? (
         <p className="text-3 text-small" data-testid="eval-case-rule-simulated">
           {t(
-            '执行类操作：评测时按这条规则模拟结果，不会真的执行。',
-            'An execute operation: under evaluation this rule simulates its outcome; nothing is carried out.',
+            '执行类动作：评测时按这条规则模拟结果，不会真的执行。',
+            'An execute action: under evaluation this rule simulates its outcome; nothing is carried out.',
           )}
         </p>
       ) : null}
@@ -1212,8 +1212,8 @@ function AssertionEditor({
           />
           <p className="text-3 text-small">
             {t(
-              '路径从 result（Worker 报告的结果：summary、output 等）或 calls（它对夹具门的每次调用：gatekeeperId、operation、params、answer）开始。',
-              'Paths start at result (the result the Worker reported: summary, output, …) or calls (each call it made to a fixture gate: gatekeeperId, operation, params, answer).',
+              '路径从 result（Worker 报告的结果：summary、output 等）或 calls（它对模拟系统的每次调用：gatekeeperId、operation、params、answer）开始。',
+              'Paths start at result (the result the Worker reported: summary, output, …) or calls (each call it made to a simulated system: gatekeeperId, operation, params, answer).',
             )}
           </p>
         </div>

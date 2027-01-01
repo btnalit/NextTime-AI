@@ -398,7 +398,7 @@ describe('ExecutionReadinessCard', () => {
     const missing = screen.getByTestId('execution-readiness-missing');
     expect(missing.querySelector('a')).toBeNull();
     // Audit P1-4: reads need no grant — the no-grant line says it is about writes.
-    expect(missing.textContent).toContain('写操作授权（只读操作不需要授权');
+    expect(missing.textContent).toContain('执行类动作授权（只读动作不需要授权');
     expect(missing.textContent).toContain('。这一步要工作区所有者来做');
   });
 
@@ -546,7 +546,7 @@ describe('ExecutionReadinessCard in a trial workspace (legacy 624)', () => {
     });
     render(<ExecutionReadinessCard http={http} trialWorkspace={true} />);
     const summary = await screen.findByTestId('execution-readiness-summary');
-    expect(summary.textContent).toBe('1 / 1 个系统，入口 agent（新对话）能用');
+    expect(summary.textContent).toBe('1 / 1 个系统，智能体（新对话）能用');
   });
 
   it('elsewhere it does not name the agent', async () => {

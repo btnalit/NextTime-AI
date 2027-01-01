@@ -354,7 +354,7 @@ describe('WorkerDefinitionUsageSection (S11 GO16a)', () => {
     // Ended another way after its result was refused: both are said.
     expect(groups[0]?.textContent).toContain('超出时长或 token 预算 · 交回的结果被拒');
     expect(groups[1]?.textContent).toMatch(/v2 · 原样 · 1 个 Task/);
-    expect(groups[1]?.textContent).toContain('有操作被策略拒绝');
+    expect(groups[1]?.textContent).toContain('有动作被策略拒绝');
   });
 
   it('says so when no version has taken a Task', async () => {

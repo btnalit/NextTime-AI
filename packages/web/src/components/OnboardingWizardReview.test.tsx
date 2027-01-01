@@ -125,7 +125,7 @@ describe('OnboardingWizardReview', () => {
     render(<OnboardingWizardReview http={http} gatekeeperId="gk-1" onDone={vi.fn()} />);
     expect(await screen.findByText('late_op')).toBeTruthy();
     expect(screen.getByText('first_op')).toBeTruthy();
-    expect(screen.queryByText('这个门没有导入任何 Operation')).toBeNull();
+    expect(screen.queryByText('这个门没有导入任何动作')).toBeNull();
     // Table headers are translated, not English-only.
     expect(screen.getByText('影响范围')).toBeTruthy();
   });
@@ -138,7 +138,7 @@ describe('OnboardingWizardReview', () => {
       }) as CapabilityCaller['call'],
     } as CapabilityCaller;
     render(<OnboardingWizardReview http={http} gatekeeperId="gk-1" onDone={vi.fn()} />);
-    expect(await screen.findByText('这个门没有导入任何 Operation')).toBeTruthy();
+    expect(await screen.findByText('这个门没有导入任何动作')).toBeTruthy();
   });
 });
 

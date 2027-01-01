@@ -279,7 +279,7 @@ export function RefreshOperationGovernanceConfirm({
   const tightensInPlace = self && !loosens;
   const tightenedInPlaceText = `${t(
     `按门现在描述的，就地收紧 ${tagList(items, '、')} 的治理字段（模式、影响级、可自动批准、是否等审批结果、读写的资源、MCP 提示、排队范围），不产生新版本，同步后立即生效。这决定它们要不要人工审批、同一个系统上的请求怎么排队。`,
-    `Tightens the governance fields (mode, blast radius, auto-approvable, await-decision, the types read and written, MCP hints, queue scope) of ${tagList(items, ', ')} in place, to what the gate describes now (no new Operation version), effective once synced. This decides whether they need a person’s approval and how requests on the system queue.`,
+    `Tightens the governance fields (mode, blast radius, auto-approvable, await-decision, the types read and written, MCP hints, queue scope) of ${tagList(items, ', ')} in place, to what the gate describes now (no new action version), effective once synced. This decides whether they need a person’s approval and how requests on the system queue.`,
   )}${
     byRevision.length > 0
       ? t(
@@ -559,10 +559,10 @@ export function RefreshOperationGovernanceConfirm({
             (lastResult.revisionDrafts.length === 0 && draftAlreadyOpen.length === 0) ? (
               <span>
                 {t(
-                  `已${verbZh} ${lastResult.refreshed.length} 个 Operation${
+                  `已${verbZh} ${lastResult.refreshed.length} 个动作${
                     unchangedCount > 0 ? `，${unchangedCount} 个未变化` : ''
                   }。`,
-                  `${self ? 'Synced' : 'Aligned'} ${lastResult.refreshed.length} operation(s)${
+                  `${self ? 'Synced' : 'Aligned'} ${lastResult.refreshed.length} action(s)${
                     unchangedCount > 0 ? `, ${unchangedCount} unchanged` : ''
                   }.`,
                 )}
@@ -575,8 +575,8 @@ export function RefreshOperationGovernanceConfirm({
               >
                 <span>
                   {t(
-                    `${draftAlreadyOpen.length} 个 Operation 已经有修订草稿，门的新定义就在里面，这次没有再开新的。发布之前，门会拒绝对它们的调用——到能力目录发布：`,
-                    `${draftAlreadyOpen.length} operation(s) already have a revision draft carrying the gate’s new definition, so none was opened this time. The gate refuses calls to them until it is published — publish it in the catalog:`,
+                    `${draftAlreadyOpen.length} 个动作已经有修订草稿，门的新定义就在里面，这次没有再开新的。发布之前，门会拒绝对它们的调用——到能力目录发布：`,
+                    `${draftAlreadyOpen.length} action(s) already have a revision draft carrying the gate’s new definition, so none was opened this time. The gate refuses calls to them until it is published — publish it in the catalog:`,
                   )}
                 </span>
                 <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>
@@ -602,11 +602,11 @@ export function RefreshOperationGovernanceConfirm({
                 <span>
                   {source(
                     [
-                      `已把平台采用的清单新增的 ${imported.length} 个 Operation 导入为草稿。到能力目录核对后发布：`,
+                      `已把平台采用的清单新增的 ${imported.length} 个动作导入为草稿。到能力目录核对后发布：`,
                       `Imported ${imported.length} operation(s) new in the manifest the platform adopted as drafts. Check them in the catalog, then publish:`,
                     ],
                     [
-                      `已把门新增的 ${imported.length} 个 Operation 导入为草稿。到能力目录核对后发布：`,
+                      `已把门新增的 ${imported.length} 个动作导入为草稿。到能力目录核对后发布：`,
                       `Imported ${imported.length} operation(s) the gate now provides as drafts. Check them in the catalog, then publish:`,
                     ],
                   )}
@@ -633,8 +633,8 @@ export function RefreshOperationGovernanceConfirm({
               <div className="stack-s" data-testid={testId ? `${testId}-drafts` : undefined}>
                 <span>
                   {t(
-                    `已为 ${revisions.length} 个 Operation 打开修订草稿。发布之前，门会拒绝对它们的调用——到能力目录核对改了什么，再发布：`,
-                    `Opened a revision draft for ${revisions.length} operation(s). The gate refuses calls to them until it is published — check what changed in the catalog, then publish it:`,
+                    `已为 ${revisions.length} 个动作打开修订草稿。发布之前，门会拒绝对它们的调用——到能力目录核对改了什么，再发布：`,
+                    `Opened a revision draft for ${revisions.length} action(s). The gate refuses calls to them until it is published — check what changed in the catalog, then publish it:`,
                   )}
                 </span>
                 <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>
@@ -666,8 +666,8 @@ export function RefreshOperationGovernanceConfirm({
               >
                 <span>
                   {t(
-                    `门放宽了 ${loosenedRevisions.length} 个 Operation 的治理字段，已为它们打开修订草稿。已发布的版本没有变，审批要求照旧；到能力目录核对后再决定是否发布：`,
-                    `The gate loosened the governance of ${loosenedRevisions.length} operation(s); a revision draft carries it. The published versions are unchanged and keep their approval requirements — check the drafts in the catalog before deciding whether to publish:`,
+                    `门放宽了 ${loosenedRevisions.length} 个动作的治理字段，已为它们打开修订草稿。已发布的版本没有变，审批要求照旧；到能力目录核对后再决定是否发布：`,
+                    `The gate loosened the governance of ${loosenedRevisions.length} action(s); a revision draft carries it. The published versions are unchanged and keep their approval requirements — check the drafts in the catalog before deciding whether to publish:`,
                   )}
                 </span>
                 <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>
@@ -767,12 +767,12 @@ export function RefreshOperationGovernanceConfirm({
             : items.length > 0
               ? source(
                   [
-                    '按门当前生效的清单，直接改写下列已发布 Operation 的治理字段（模式、影响级、可自动批准、是否等审批结果、读写的资源、MCP 提示、排队范围），不产生新版本，确认后立即生效。这决定它们要不要人工审批、同一个系统上的请求怎么排队；改为只读调用的 Operation 也不再需要授权。',
-                    'Rewrites the governance fields (mode, blast radius, auto-approvable, await-decision, the types read and written, MCP hints, queue scope) of the published operations below to the manifest in effect (no new Operation version; effective once confirmed). This decides whether they need a person’s approval and how requests on the system queue — and an operation that becomes an observe call no longer needs a grant either.',
+                    '按门当前生效的清单，直接改写下列已发布动作的治理字段（模式、影响级、可自动批准、是否等审批结果、读写的资源、MCP 提示、排队范围），不产生新版本，确认后立即生效。这决定它们要不要人工审批、同一个系统上的请求怎么排队；改为只读调用的动作也不再需要授权。',
+                    'Rewrites the governance fields (mode, blast radius, auto-approvable, await-decision, the types read and written, MCP hints, queue scope) of the published actions below to the manifest in effect (no new action version; effective once confirmed). This decides whether they need a person’s approval and how requests on the system queue — and an action that becomes a read-only call no longer needs a grant either.',
                   ],
                   [
-                    '按门现在描述的，直接改写下列已发布 Operation 的治理字段（模式、影响级、可自动批准、是否等审批结果、读写的资源、MCP 提示、排队范围），不产生新版本，确认后立即生效。这决定它们要不要人工审批、同一个系统上的请求怎么排队；改为只读调用的 Operation 也不再需要授权。',
-                    'Rewrites the governance fields (mode, blast radius, auto-approvable, await-decision, the types read and written, MCP hints, queue scope) of the published operations below to what the gate describes now (no new Operation version; effective once confirmed). This decides whether they need a person’s approval and how requests on the system queue — and an operation that becomes an observe call no longer needs a grant either.',
+                    '按门现在描述的，直接改写下列已发布动作的治理字段（模式、影响级、可自动批准、是否等审批结果、读写的资源、MCP 提示、排队范围），不产生新版本，确认后立即生效。这决定它们要不要人工审批、同一个系统上的请求怎么排队；改为只读调用的动作也不再需要授权。',
+                    'Rewrites the governance fields (mode, blast radius, auto-approvable, await-decision, the types read and written, MCP hints, queue scope) of the published actions below to what the gate describes now (no new action version; effective once confirmed). This decides whether they need a person’s approval and how requests on the system queue — and an action that becomes a read-only call no longer needs a grant either.',
                   ],
                 )
               : undefined
@@ -818,11 +818,11 @@ export function RefreshOperationGovernanceConfirm({
           ...freeNames(newNames).map((name) =>
             source(
               [
-                `${actionKindTagText(name)}：平台采用的清单新增的 Operation（${newFieldsText(name)}），导入为草稿，发布后才能调用`,
+                `${actionKindTagText(name)}：平台采用的清单新增的动作（${newFieldsText(name)}），导入为草稿，发布后才能调用`,
                 `${actionKindTagText(name)}: new in the manifest the platform adopted (${newFieldsText(name)}) — imported as a draft, callable once published`,
               ],
               [
-                `${actionKindTagText(name)}：门新增的 Operation（${newFieldsText(name)}），导入为草稿`,
+                `${actionKindTagText(name)}：门新增的动作（${newFieldsText(name)}），导入为草稿`,
                 `${actionKindTagText(name)}: new on the gate (${newFieldsText(name)}) — imported as a draft`,
               ],
             ),
@@ -830,11 +830,11 @@ export function RefreshOperationGovernanceConfirm({
           ...heldNames(newNames).map((name) =>
             source(
               [
-                `${actionKindTagText(name)}：平台采用的清单新增的 Operation（${newFieldsText(name)}），导入为草稿；它声明了只能由门自己设置的参数 ${heldText(name)}，导入后发布不了`,
+                `${actionKindTagText(name)}：平台采用的清单新增的动作（${newFieldsText(name)}），导入为草稿；它声明了只能由门自己设置的参数 ${heldText(name)}，导入后发布不了`,
                 `${actionKindTagText(name)}: new in the manifest the platform adopted — imported as a draft; it declares params only the gate sets, ${heldText(name)}, so it cannot be published`,
               ],
               [
-                `${actionKindTagText(name)}：门新增的 Operation（${newFieldsText(name)}），导入为草稿；它声明了只能由门自己设置的参数 ${heldText(name)}，导入后发布不了`,
+                `${actionKindTagText(name)}：门新增的动作（${newFieldsText(name)}），导入为草稿；它声明了只能由门自己设置的参数 ${heldText(name)}，导入后发布不了`,
                 `${actionKindTagText(name)}: new on the gate — imported as a draft; it declares params only the gate sets, ${heldText(name)}, so it cannot be published`,
               ],
             ),
@@ -859,7 +859,7 @@ export function RefreshOperationGovernanceConfirm({
             <span className="stack-s">
               <span>
                 {t(
-                  `门放宽了这些 Operation 的治理字段：${byRevision.map((item) => actionKindTagText(item.name)).join('、')}。门的描述没有人审过，所以同步不会就地放宽：已发布的版本保持现在的审批要求，同步只打开修订草稿，到能力目录核对后由你决定是否发布。`,
+                  `门放宽了这些动作的治理字段：${byRevision.map((item) => actionKindTagText(item.name)).join('、')}。门的描述没有人审过，所以同步不会就地放宽：已发布的版本保持现在的审批要求，同步只打开修订草稿，到能力目录核对后由你决定是否发布。`,
                   `The gate loosened the governance of: ${byRevision.map((item) => actionKindTagText(item.name)).join(', ')}. Nobody reviewed the gate’s description, so syncing does not loosen anything in place: the published versions keep their approval requirements, and syncing only opens revision drafts for you to check and decide on in the catalog.`,
                 )}
               </span>
@@ -942,8 +942,8 @@ function NotDescribedNotice({
   return (
     <Notice tone="warn" testId={testId}>
       {t(
-        `门已不再提供这些已发布的 Operation：${shown.join('、')}。对它们的调用会被门拒绝，同步不会改动它们；不再需要的话，到能力目录弃用。`,
-        `The gate no longer provides these published operations: ${shown.join(', ')}. The gate refuses calls to them and syncing leaves them as they are; deprecate them in the catalog if they are no longer needed.`,
+        `门已不再提供这些已发布的动作：${shown.join('、')}。对它们的调用会被门拒绝，同步不会改动它们；不再需要的话，到能力目录弃用。`,
+        `The gate no longer provides these published actions: ${shown.join(', ')}. The gate refuses calls to them and syncing leaves them as they are; deprecate them in the catalog if they are no longer needed.`,
       )}
       {sentenceGap(t)}
       <a href={hrefs.catalog('operations')}>{t('去能力目录', 'Open the catalog')}</a>
@@ -966,8 +966,8 @@ function DeprecatedUnwrittenNotice({
   return (
     <Notice testId={testId}>
       {t(
-        `门对这些已弃用的 Operation 放宽了治理字段或改了运行的定义：${shown.join('、')}。已弃用的 Operation 不能再改，这些变化不会写入；它们仍是弃用状态，不会被调用。不需要你处理。`,
-        `The gate loosened the governance of, or changed the definition it runs for, these deprecated operations: ${shown.join(', ')}. A deprecated operation can no longer change, so none of this is written; they stay deprecated and are not called. Nothing for you to do.`,
+        `门对这些已弃用的动作放宽了治理字段或改了运行的定义：${shown.join('、')}。已弃用的动作不能再改，这些变化不会写入；它们仍是弃用状态，不会被调用。不需要你处理。`,
+        `The gate loosened the governance of, or changed the definition it runs for, these deprecated actions: ${shown.join(', ')}. A deprecated action can no longer change, so none of this is written; they stay deprecated and are not called. Nothing for you to do.`,
       )}
     </Notice>
   );

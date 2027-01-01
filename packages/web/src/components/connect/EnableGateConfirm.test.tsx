@@ -397,7 +397,7 @@ describe('EnableGateConfirm', () => {
     expect(toPublish.textContent).toContain('将发布 1 个');
     expect(toPublish.textContent).not.toContain('stock.reserve');
     const held = within(confirm).getByTestId('enable-preview-held');
-    expect(held.textContent).toContain('1 个 Operation 不会发布');
+    expect(held.textContent).toContain('1 个动作不会发布');
     expect(held.textContent).toContain(
       'stock.reserve：Authorization（请求头）、api-version（调用地址已固定的查询参数）',
     );
@@ -436,7 +436,7 @@ describe('EnableGateConfirm', () => {
     expect(toPublish.textContent).toContain('将发布 1 个');
     expect(toPublish.textContent).not.toContain('stock.lookup');
     const absent = within(confirm).getByTestId('enable-preview-absent');
-    expect(absent.textContent).toContain('1 个 Operation 只导入为草稿，不会发布');
+    expect(absent.textContent).toContain('1 个动作只导入为草稿，不会发布');
     expect(absent.textContent).toContain('stock.lookup：目标系统回答 404 或 410 时表示不存在');
     expect(absent.textContent).toContain('到能力目录逐个确认');
   });
@@ -489,7 +489,7 @@ describe('EnableGateConfirm', () => {
     expect(toPublish.textContent).toContain('将发布 1 个');
     expect(toPublish.textContent).not.toContain('stock.login');
     const credentials = within(confirm).getByTestId('enable-preview-credentials');
-    expect(credentials.textContent).toContain('2 个 Operation 只导入为草稿，不会发布');
+    expect(credentials.textContent).toContain('2 个动作只导入为草稿，不会发布');
     expect(credentials.textContent).toContain('stock.login：2 处疑似凭据');
     expect(credentials.textContent).toContain('stock.lookup：1 处疑似凭据');
     // The kernel's order: a gate-owned param first, credentials next, "not there" last.

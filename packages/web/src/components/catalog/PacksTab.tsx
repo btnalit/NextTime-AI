@@ -1902,7 +1902,7 @@ function ContentItemChanges({
             {t('能力范围：', 'Capabilities: ')}
             {item.worker.capabilities === null
               ? t(
-                  '平台默认：查询台账、只读查看已接入的系统、提出建议；不能执行需要审批的操作',
+                  '平台默认：查询台账、只读查看已接入的系统、提出建议；不能执行需要审批的动作',
                   'the platform default: read the records, read connected systems, propose; it cannot run anything that needs approval',
                 )
               : item.worker.capabilities

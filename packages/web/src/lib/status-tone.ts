@@ -211,7 +211,7 @@ export const WORKER_RUN_TONES: Readonly<Record<WorkerRunStatus, ChipStyle>> = {
   provisioning: { tone: 'neutral', label: { zh: '准备中', en: 'Provisioning' }, live: true },
   running: { tone: 'info', label: { zh: '运行中', en: 'Running' }, live: true },
   suspended: { tone: 'warn', label: { zh: '已挂起', en: 'Suspended' } },
-  terminated: { tone: 'neutral', label: { zh: '已终止', en: 'Terminated' } },
+  terminated: { tone: 'neutral', label: { zh: '已结束', en: 'Ended' } },
 };
 
 export const CONNECTION_REQUEST_TONES: Readonly<Record<ConnectionRequestStatus, ChipStyle>> = {
@@ -238,7 +238,7 @@ export const GRANT_TONES: Readonly<Record<GrantStatus, ChipStyle>> = {
  *  status in the console rather than inventing a second color system. */
 export const ROLE_TONES: Readonly<Record<Role, ChipStyle>> = {
   owner: { tone: 'accent', label: { zh: '所有者', en: 'Owner' } },
-  operator: { tone: 'info', label: { zh: '操作员', en: 'Operator' } },
+  operator: { tone: 'info', label: { zh: '运维', en: 'Operator' } },
   builder: { tone: 'info', label: { zh: '构建者', en: 'Builder' } },
   auditor: { tone: 'neutral', label: { zh: '审计员', en: 'Auditor' } },
   member: { tone: 'neutral', label: { zh: '成员', en: 'Member' } },

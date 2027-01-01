@@ -19,7 +19,7 @@ const WITHHELD_PARAM_LABELS: Readonly<
   title: { zh: '标题', en: 'title' },
   mechanism: { zh: '机制', en: 'mechanism' },
   input: { zh: '输入', en: 'input' },
-  fixtures: { zh: '夹具规则', en: 'fixture rules' },
+  fixtures: { zh: '模拟规则', en: 'simulation rules' },
   assertions: { zh: '断言', en: 'assertions' },
 };
 
@@ -325,8 +325,8 @@ function sealNote(
       };
     case 'entry_start':
       return {
-        zh: '入口智能体这一轮要读的系统提示词或技能里有评测用例集保留的内容，这一轮没有开始。',
-        en: 'The system prompt or Skills the entry agent would have started this turn with held content an evaluation suite keeps back, so the turn did not start.',
+        zh: '智能体这一轮要读的系统提示词或技能里有评测用例集保留的内容，这一轮没有开始。',
+        en: 'The system prompt or Skills the agent would have started this turn with held content an evaluation suite keeps back, so the turn did not start.',
       };
     default:
       return undefined;
@@ -617,8 +617,8 @@ export function AuditPayloadNotes({
       {withheld !== undefined ? (
         <li data-testid="audit-withheld-params">
           {t(
-            `评测用例的${withheld.map((name) => (Object.hasOwn(WITHHELD_PARAM_LABELS, name) ? WITHHELD_PARAM_LABELS[name]?.zh : name)).join('、')}不写进审计记录，只存在用例集里（智能体读不到），在「治理 → 评测」打开用例查看。`,
-            `The evaluation case's ${withheld.map((name) => (Object.hasOwn(WITHHELD_PARAM_LABELS, name) ? WITHHELD_PARAM_LABELS[name]?.en : name)).join(', ')} are not kept in the audit record: they live in the suite only (no agent reads them); open the case under Govern → Evaluation.`,
+            `评测用例的${withheld.map((name) => (Object.hasOwn(WITHHELD_PARAM_LABELS, name) ? WITHHELD_PARAM_LABELS[name]?.zh : name)).join('、')}不写进审计记录，只存在用例集里（智能体读不到），在「评测」打开用例查看。`,
+            `The evaluation case's ${withheld.map((name) => (Object.hasOwn(WITHHELD_PARAM_LABELS, name) ? WITHHELD_PARAM_LABELS[name]?.en : name)).join(', ')} are not kept in the audit record: they live in the suite only (no agent reads them); open the case under Evaluation.`,
           )}
         </li>
       ) : null}
@@ -664,7 +664,7 @@ export function AuditPayloadNotes({
       ) : null}
       {revokedHandles !== undefined ? (
         <li data-testid="audit-revoked-handles">
-          {t(`吊销了 ${revokedHandles} 个凭证（Handle）。`, `${revokedHandles} Handle(s) revoked.`)}
+          {t(`吊销了 ${revokedHandles} 个会话凭证。`, `${revokedHandles} Handle(s) revoked.`)}
         </li>
       ) : null}
       {masked ? (

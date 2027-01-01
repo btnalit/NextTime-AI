@@ -398,7 +398,7 @@ export function PrincipalDetail({
             <div className="stack-s">
               <Notice tone="warn">
                 {t(
-                  '停用会吊销该成员持有的全部 Handle 与入口会话，且不能从这里撤销。',
+                  '停用会吊销该成员持有的全部会话凭证与对话会话，且不能从这里撤销。',
                   'Disabling revokes every Handle and entry session this member holds. This cannot be undone from here.',
                 )}
                 {/* Legacy 725: a person can be added back, as a new membership. */}

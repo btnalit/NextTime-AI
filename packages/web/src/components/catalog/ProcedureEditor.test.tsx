@@ -1817,8 +1817,8 @@ describe('ProcedureEditor (S6-A A2)', () => {
       const step = screen.getByTestId('procedure-step');
       const select = within(step).getByLabelText(/Worker 定义/) as HTMLSelectElement;
       expect(select.value).toBe('en-1');
-      expect(select.selectedOptions[0]?.textContent).toBe('入口 agent（不能作为流程步骤）');
-      expect(optionTexts(select).filter((text) => text.startsWith('入口'))).toHaveLength(1);
+      expect(select.selectedOptions[0]?.textContent).toBe('智能体（不能作为流程步骤）');
+      expect(optionTexts(select).filter((text) => text.startsWith('智能体'))).toHaveLength(1);
       const reason = within(step).getByText(/入口定义不能作为流程步骤/);
       // UX P3 on #770: the select says it is invalid and points at the reason.
       expect(select.getAttribute('aria-invalid')).toBe('true');
@@ -1913,7 +1913,7 @@ describe('ProcedureEditor (S6-A A2)', () => {
     const gateSelect = within(step).getByLabelText(/观察哪个门/) as HTMLSelectElement;
     fireEvent.change(gateSelect, { target: { value: empty } });
     const none = await within(step).findByTestId('procedure-step-check-operations-empty');
-    expect(none.textContent).toMatch(/没有能确认“不存在”的 Operation/);
+    expect(none.textContent).toMatch(/没有能确认“不存在”的动作/);
     expect(within(none).getByRole('link').getAttribute('href')).toBe(hrefs.catalog('operations'));
     // #780 UX P3-3: any name typed there would fail at publish — nothing can be typed.
     const disabledInput = within(step).getByTestId(
@@ -1922,7 +1922,7 @@ describe('ProcedureEditor (S6-A A2)', () => {
     expect(disabledInput.disabled).toBe(true);
     // Legacy 498: and whoever focuses it hears why, and where to go.
     expect(disabledInput.getAttribute('aria-describedby')?.split(' ')).toContain(none.id);
-    expect(step.textContent).not.toContain('手动输入：与门发布的 Operation 名完全一致');
+    expect(step.textContent).not.toContain('手动输入：与门发布的动作名完全一致');
 
     // Only the declared and confirmed Operation is offered — not the unconfirmed one, nor one that
     // declares nothing.
@@ -2376,7 +2376,7 @@ describe('ProcedureEditor (S6-A A2)', () => {
     expect(within(step).getByText(/这个 Worker 定义的 v2 没有发布，或已弃用、已丢弃/)).toBeTruthy();
     expect(version.getAttribute('aria-invalid')).toBe('true');
     // Said on the field, not again as a banner over the form.
-    expect(screen.queryByText(/流程有一步引用的 Operation 或 Worker/)).toBeNull();
+    expect(screen.queryByText(/流程有一步引用的动作或 Worker/)).toBeNull();
   });
 
   it('legacy 493: a step whose Operation is not published is said on its Operation name, which points at it (UX acceptance of #782)', async () => {
@@ -2413,7 +2413,7 @@ describe('ProcedureEditor (S6-A A2)', () => {
     const input = await within(step).findByTestId('procedure-step-operation-input');
     fireEvent.click(screen.getByTestId('procedure-submit'));
     await waitFor(() => expect(document.activeElement).toBe(input));
-    const reason = within(step).getByText(/这个 Operation 没有发布，或已不存在/);
+    const reason = within(step).getByText(/这个动作没有发布，或已不存在/);
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(input.getAttribute('aria-describedby')?.split(' ')).toContain(reason.id);
   });

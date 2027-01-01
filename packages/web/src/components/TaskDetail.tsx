@@ -212,8 +212,8 @@ export function TaskDetail({
                 <span>{t('评测试跑', 'Evaluation trial')}</span>
                 <span className="text-3 text-small">
                   {t(
-                    '这个任务是一次评测试跑：Worker 只能读自己的任务、调用用例集的夹具门（由用例的夹具规则作答，不调用真实系统）和汇报结果，不能出网；结果和判分在「治理 → 评测」的用例里查看，不进入知识图谱，也不计入技能的使用统计。',
-                    'This task is an evaluation trial: its Worker can only read its own task, call the suite’s fixture gates (answered by the case’s fixture rules, never a real system) and report, with no network access. Its result and verdict are on the case under Govern → Evaluation; nothing from it enters the knowledge graph or a Skill’s usage statistics.',
+                    '这个任务是一次评测试跑：Worker 只能读自己的任务、调用用例集的模拟系统（由用例的模拟规则作答，不调用真实系统）和汇报结果，不能出网；结果和判分在「评测」的用例里查看，不进入知识图谱，也不计入技能的使用统计。',
+                    'This task is an evaluation trial: its Worker can only read its own task, call the suite’s simulated systems (answered by the case’s simulation rules, never a real system) and report, with no network access. Its result and verdict are on the case under Evaluation; nothing from it enters the knowledge graph or a Skill’s usage statistics.',
                   )}
                 </span>
               </span>
@@ -301,7 +301,7 @@ export function TaskDetail({
     const scope = task.observeScope;
     overviewItems.push({
       key: 'observeScope',
-      label: t('观察范围', 'Observation scope'),
+      label: t('读取范围', 'Read scope'),
       value: (
         <span className="stack-s" data-testid="task-observe-scope">
           {scope.length > 0 ? (
@@ -322,11 +322,11 @@ export function TaskDetail({
             {scope.length > 0
               ? t(
                   '这个任务的 Worker 只能读取这些门，创建任务时定下，不会改变。',
-                  "This task's Workers can read only through these gatekeepers. Set when the task was created; it never changes.",
+                  "This task's Workers can read only through these gates. Set when the task was created; it never changes.",
                 )
               : t(
                   '这个任务的 Worker 不能读取任何门，创建任务时定下，不会改变。',
-                  "This task's Workers cannot read through any gatekeeper. Set when the task was created; it never changes.",
+                  "This task's Workers cannot read through any gate. Set when the task was created; it never changes.",
                 )}
           </span>
         </span>
@@ -369,13 +369,13 @@ export function TaskDetail({
                 }
                 title={t('取消任务', 'Cancel task')}
                 description={t(
-                  '取消后任务停止，正在运行的 WorkerRun 会被终止；已执行的动作不会撤销，已写入的事实与审计不受影响。',
-                  'The Task stops and its running WorkerRuns are terminated. Actions already executed are not undone; facts already written and the audit trail stay.',
+                  '取消后任务停止，正在运行的 Worker 会停下；已执行的动作不会撤销，已写入的事实与审计不受影响。',
+                  'The Task stops and its Worker runs in progress are stopped. Actions already executed are not undone; facts already written and the audit trail stay.',
                 )}
                 target={definitionName ?? task.id}
                 impact={[
                   t(`任务 ${task.id}`, `Task: ${task.id}`),
-                  t(`运行中的 WorkerRun ${runningRuns}`, `Running runs: ${runningRuns}`),
+                  t(`运行中的 Worker：${runningRuns}`, `Running runs: ${runningRuns}`),
                   t(`已用 Token ${tokensUsedText}`, `Tokens used: ${tokensUsedText}`),
                   t(
                     '取消后不能恢复；需要时重新委派',
@@ -499,7 +499,7 @@ export function TaskDetail({
         <span className="section-title">{t('Worker 运行', 'Worker runs')}</span>
         {task.workerRuns.length === 0 ? (
           <span className="text-3 text-small">
-            {t('尚未分配 WorkerRun。', 'No WorkerRun has been provisioned yet.')}
+            {t('还没有 Worker 运行。', 'No Worker run has been provisioned yet.')}
           </span>
         ) : (
           // Legacy 401: eight columns — a native card table (styles/pages.css), so on a narrow
@@ -706,7 +706,7 @@ function OutcomeValue({
   const who = nameOf(principalNames, outcome.givenBy) ?? shortId(outcome.givenBy);
   const source =
     outcome.basis === 'agent_reported'
-      ? t(`agent 校验步骤上报（代表 ${who}）`, `reported by the agent's verify step (for ${who})`)
+      ? t(`智能体校验步骤上报（代表 ${who}）`, `reported by the agent's verify step (for ${who})`)
       : t(`请求人 ${who} 判定`, `judged by the requester, ${who}`);
   const previous =
     outcome.revision === 2 && outcome.previousOutcome !== null
@@ -769,10 +769,10 @@ function attributionRows(
   return [
     {
       key: 'taskOutcome',
-      label: t('任务目标结果', 'Task outcome'),
+      label: t('任务结果', 'Task outcome'),
       value: <OutcomeValue outcome={task.objectiveOutcome} principalNames={principalNames} t={t} />,
     },
-    { key: 'turn', label: t('所属 Turn', 'Turn'), value: turnValue },
+    { key: 'turn', label: t('所属的对话轮', 'Chat turn'), value: turnValue },
     {
       key: 'procedure',
       label: t('流程', 'Procedure'),
@@ -787,18 +787,18 @@ function attributionRows(
             <InfoLabel
               className="turn-outcome-basis text-3 text-small"
               tip={t(
-                '入口 agent 自己报告的，内核没有核验它是否真的照做',
-                'Reported by the entry agent itself; the kernel did not verify it was followed',
+                '智能体自己报告的，内核没有核验它是否真的照做',
+                'Reported by the agent itself; the kernel did not verify it was followed',
               )}
             >
-              {t('agent 自报', 'agent-reported')}
+              {t('智能体自报', 'agent-reported')}
             </InfoLabel>
           </span>
         ),
     },
     {
       key: 'turnOutcome',
-      label: t('Turn 目标结果', 'Turn outcome'),
+      label: t('这一轮解决问题了吗', 'Did that turn solve it'),
       value: <OutcomeValue outcome={turn?.outcome} principalNames={principalNames} t={t} />,
     },
   ];

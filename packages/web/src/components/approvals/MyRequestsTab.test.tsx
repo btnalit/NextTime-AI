@@ -135,7 +135,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     await waitFor(() => expect(row.textContent).toContain('测试容器'));
     expect(row.textContent).toContain('docker container restart');
     expect(row.textContent).toContain('已等 3 小时');
-    expect(row.textContent).toContain('等所有者 1 人、持有授权的操作员 2 人批准');
+    expect(row.textContent).toContain('等所有者 1 人、持有授权的运维 2 人批准');
     expect(screen.queryByTestId('approvals-section-actions')).toBeNull();
     expect(screen.queryByRole('button', { name: /^(批准|拒绝)/ })).toBeNull();
     expect(names(k)).not.toContain('list_pending');
@@ -225,7 +225,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     render(<Page http={k.http} start="ar-1" />);
     const detail = await screen.findByTestId('my-request-detail');
     expect(within(detail).getByTestId('my-request-deciders').textContent).toBe(
-      '所有者 1 人、持有授权的操作员 2 人，任何一位批准就行。',
+      '所有者 1 人、持有授权的运维 2 人，任何一位批准就行。',
     );
     expect(detail.textContent).toContain('自动过期');
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -248,7 +248,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     render(<Page http={k.http} start="ar-1" />);
     const nobody = await screen.findByTestId('my-request-nobody');
     expect(nobody.textContent).toContain('现在没有人能批准它');
-    expect(nobody.textContent).toContain('需要工作区所有者给一位操作员授权');
+    expect(nobody.textContent).toContain('需要工作区所有者给一位运维授权');
     expect(screen.queryByTestId('my-request-grant')).toBeNull();
     expect(screen.queryByTestId('my-request-nudge')).toBeNull();
   });
@@ -259,8 +259,8 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     ]);
     render(<Page http={k.http} start="ar-1" />);
     const nobody = await screen.findByTestId('my-request-nobody');
-    expect(nobody.textContent).toContain('你可以给一位操作员授权');
-    expect(nobody.textContent).not.toContain('需要工作区所有者给一位操作员授权');
+    expect(nobody.textContent).toContain('你可以给一位运维授权');
+    expect(nobody.textContent).not.toContain('需要工作区所有者给一位运维授权');
     expect(screen.getByTestId('my-request-grant').getAttribute('href')).toBe('#/govern/systems');
     expect(screen.getByTestId('my-request-add-owner').getAttribute('href')).toBe(
       '#/govern/members',

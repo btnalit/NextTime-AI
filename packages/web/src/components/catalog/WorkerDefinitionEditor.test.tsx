@@ -589,7 +589,7 @@ describe('WorkerDefinitionEditor (S6-A A2, S8 W2 U2)', () => {
       group.getAttribute('aria-label'),
     );
     // Registry mode order, then the selected name the directory does not list.
-    expect(groupOrder).toEqual(['观察（只读）', '写入', '执行', '目录外（已选）']);
+    expect(groupOrder).toEqual(['只读', '写入', '执行', '目录外（已选）']);
     expect(
       (within(field).getByLabelText(capabilityName('legacy_cap')) as HTMLInputElement).checked,
     ).toBe(true);

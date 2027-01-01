@@ -228,8 +228,8 @@ export function OnboardingWizardReview(props: OnboardingWizardReviewProps) {
     return (
       <Notice testId="wizard-review-builder-only">
         {t(
-          `审核并发布 Operation 由${capabilityHolders('publish_operation', t, 'or')}完成。`,
-          `${capabilityHolders('publish_operation', t, 'or')} reviews and publishes the Operations.`,
+          `审核并发布动作由${capabilityHolders('publish_operation', t, 'or')}完成。`,
+          `${capabilityHolders('publish_operation', t, 'or')} reviews and publishes the actions.`,
         )}
       </Notice>
     );
@@ -263,20 +263,20 @@ function OnboardingWizardReviewBody({
       {operations.state.status === 'loading' ? (
         <SkeletonRows
           count={3}
-          label={t('正在加载 Operation…', 'Loading operations…')}
+          label={t('正在加载动作…', 'Loading actions…')}
           testId="wizard-review-loading"
         />
       ) : operations.state.status === 'error' ? (
         <ErrorBanner
           error={operations.state.error}
-          title={t('无法加载这个门的 Operation', "Could not load this gate's operations")}
+          title={t('无法加载这个门的动作', "Could not load this gate's actions")}
           onRetry={() => void operations.reload()}
           testId="wizard-review-error"
         />
       ) : operations.state.data.rows.length === 0 ? (
         <EmptyState
           icon="grid"
-          title={t('这个门没有导入任何 Operation', 'No operations imported for this gate')}
+          title={t('这个门没有导入任何动作', 'No actions imported for this gate')}
         />
       ) : (
         <div className="table-scroll">
@@ -619,8 +619,8 @@ function OperationReviewRow({
                     data-testid="wizard-review-credential-where"
                   >
                     {t(
-                      '在能力目录中查看这个 Operation 的完整定义',
-                      'See this Operation’s full definition in the catalog',
+                      '在能力目录中查看这个动作的完整定义',
+                      'See this action’s full definition in the catalog',
                     )}
                   </a>
                 }
@@ -655,8 +655,8 @@ function OperationReviewRow({
                   }
                   title={t('发布这次重分类', 'Publish this reclassification')}
                   description={t(
-                    '分类决定这个 Operation 要不要人工审批、要不要授权。确认后发布新版本，替换当前生效的版本。',
-                    'The classification decides whether this operation needs a person’s approval and a grant. Confirming publishes the new version in place of the one in effect.',
+                    '分类决定这个动作要不要人工审批、要不要授权。确认后发布新版本，替换当前生效的版本。',
+                    'The classification decides whether this action needs a person’s approval and a grant. Confirming publishes the new version in place of the one in effect.',
                   )}
                   target={actionKindTagText(row.name)}
                   confirmLabel={t('发布', 'Publish')}

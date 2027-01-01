@@ -97,7 +97,7 @@ function UsageBody({ stats, t }: { readonly stats: ProcedureStatsWire; readonly 
     <div className="stack">
       <span className="text-3 text-small" data-testid="procedure-usage-attribution">
         {t(
-          '统计整个工作区。达成率只算由这个流程生成的目标，依据是请求人确认和平台验收检查；记的是目标被判达成，不是这个流程让它达成。agent 自报按这个流程做的对话轮单列，不计入达成率。',
+          '统计整个工作区。达成率只算由这个流程生成的目标，依据是请求人确认和平台验收检查；记的是目标被判达成，不是这个流程让它达成。智能体自报按这个流程做的对话轮单列，不计入达成率。',
           'Counted across the workspace. Attainment counts only the goals made from this Procedure, by the requester’s word and the platform’s checks; it records that a goal was judged achieved, not that this Procedure achieved it. Conversation turns an agent said followed it are shown apart and not counted toward attainment.',
         )}
       </span>
@@ -342,13 +342,13 @@ function claimsOf(claims: ProcedureClaimsWire, t: Translate): KeyValueItem[] {
         <span className="row-wrap" data-testid="procedure-usage-claims">
           <span>
             {t(
-              `${claims.turns} 轮对话 · 请求人判达成 ${claims.achieved} · 未达成 ${claims.notAchieved} · 最近一次 ${formatRelative(claims.lastClaimedAt, t)}`,
-              `${claims.turns} turn(s) · requester marked ${claims.achieved} achieved, ${claims.notAchieved} not · last marked ${formatRelative(claims.lastClaimedAt, t)}`,
+              `${claims.turns} 轮对话 · 请求人标解决了 ${claims.achieved} · 没解决 ${claims.notAchieved} · 最近一次 ${formatRelative(claims.lastClaimedAt, t)}`,
+              `${claims.turns} turn(s) · requester marked ${claims.achieved} solved, ${claims.notAchieved} not · last marked ${formatRelative(claims.lastClaimedAt, t)}`,
             )}
           </span>
           <span className="text-3 text-small">
             {t(
-              'agent 自报按这个流程做，不计入达成率',
+              '智能体自报按这个流程做，不计入达成率',
               'The agent’s own word that it followed it; not counted toward attainment',
             )}
           </span>

@@ -494,7 +494,7 @@ function WhoDecides({
           <span className="stack-s">
             <span>
               {t(
-                '现在没有人能批准它：策略不让你批准自己的请求，工作区里没有别的所有者，也没有持有这个系统授权的操作员。没人处理的话，到了策略规定的时间会自动过期。你可以给一位操作员授权，或者再添一位所有者。',
+                '现在没有人能批准它：策略不让你批准自己的请求，工作区里没有别的所有者，也没有持有这个系统授权的运维。没人处理的话，到了策略规定的时间会自动过期。你可以给一位运维授权，或者再添一位所有者。',
                 'Nobody can approve it now: the policy does not let you approve your own request, the workspace has no other owner, and no operator holds a grant on this system. If nobody handles it, it expires after the time the policy sets. You can grant an operator access, or add another owner.',
               )}
             </span>
@@ -513,7 +513,7 @@ function WhoDecides({
           </span>
         ) : (
           t(
-            '现在没有人能批准它：工作区里没有别的所有者，也没有持有这个系统授权的操作员。没人处理的话，到了策略规定的时间会自动过期。需要工作区所有者给一位操作员授权，或者再添一位所有者。',
+            '现在没有人能批准它：工作区里没有别的所有者，也没有持有这个系统授权的运维。没人处理的话，到了策略规定的时间会自动过期。需要工作区所有者给一位运维授权，或者再添一位所有者。',
             'Nobody can approve it now: the workspace has no other owner, and no operator holds a grant on this system. If nobody handles it, it expires after the time the policy sets. A workspace owner can grant an operator access, or add another owner.',
           )
         )}

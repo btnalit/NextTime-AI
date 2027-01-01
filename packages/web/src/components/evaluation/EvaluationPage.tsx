@@ -162,8 +162,8 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
           'Run a fixed set of cases before you change a Worker. Evaluation never touches a real system.',
         )}
         more={t(
-          '用例集钉住一个 Worker 版本，把它要用的门冻结成夹具门，评测时不调用真实系统。用例集只给人看，智能体读不到。预算按 UTC 自然月计，评测的花费同时计入「每工作区日成本」。',
-          'A suite pins a Worker version and freezes the gates it uses as fixture gates, so evaluation never calls a real system. Suites are shown to people only, never to an agent. The budget runs by UTC calendar month; evaluation spending also counts toward the daily cost budget.',
+          '用例集钉住一个 Worker 版本，把它要用的门冻结成模拟系统，评测时不调用真实系统。用例集只给人看，智能体读不到。预算按 UTC 自然月计，评测的花费同时计入「每工作区日成本」。',
+          'A suite pins a Worker version and freezes the gates it uses as simulated systems, so evaluation never calls a real system. Suites are shown to people only, never to an agent. The budget runs by UTC calendar month; evaluation spending also counts toward the daily cost budget.',
         )}
         actions={
           <>
@@ -274,8 +274,8 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
               <EmptyState
                 title={t('还没有选择用例集', 'No suite selected yet')}
                 body={t(
-                  '选择左侧一个用例集，查看钉住的 Worker、夹具门和变更记录。',
-                  'Pick a suite on the left to see its pinned Worker, fixture gates and history.',
+                  '选择左侧一个用例集，查看钉住的 Worker、模拟系统和变更记录。',
+                  'Pick a suite on the left to see its pinned Worker, simulated systems and history.',
                 )}
                 testId="eval-suite-detail-empty"
               />
@@ -339,8 +339,8 @@ function SuitesList({ t, suites, rows, definitionRows, selectedId, onSelect }: S
       <EmptyState
         title={t('还没有用例集', 'No evaluation suite yet')}
         body={t(
-          '用例集钉住一个已发布的 Worker 版本，把它要用的门冻结成夹具门；之后的用例和评测运行都挂在用例集上。',
-          'A suite pins a published Worker version and freezes the gates it uses as fixture gates; cases and evaluation runs will hang off it.',
+          '用例集钉住一个已发布的 Worker 版本，把它要用的门冻结成模拟系统；之后的用例和评测运行都挂在用例集上。',
+          'A suite pins a published Worker version and freezes the gates it uses as simulated systems; cases and evaluation runs will hang off it.',
         )}
         testId="eval-suites-empty"
       />
@@ -380,8 +380,8 @@ function SuitesList({ t, suites, rows, definitionRows, selectedId, onSelect }: S
                 <span className="meta-sep" />
                 <span>
                   {t(
-                    `${suite.fixtureGateCount} 个夹具门`,
-                    `${suite.fixtureGateCount} fixture gate${suite.fixtureGateCount === 1 ? '' : 's'}`,
+                    `${suite.fixtureGateCount} 个模拟系统`,
+                    `${suite.fixtureGateCount} simulated system${suite.fixtureGateCount === 1 ? '' : 's'}`,
                   )}
                 </span>
                 {suite.fixtureGatesNeedingAttention > 0 ? (

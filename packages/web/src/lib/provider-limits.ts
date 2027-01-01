@@ -172,8 +172,8 @@ export function contextWindowUnknown(limits: Pick<EffectiveModelLimits, 'context
 export function shortContextText(limits: EffectiveModelLimits, t: Translate): string | null {
   if (limits.contextWindow.tokens >= ENTRY_CONTEXT_WINDOW_MIN_TOKENS) return null;
   return t(
-    `上下文不到 ${tokensText(ENTRY_CONTEXT_WINDOW_MIN_TOKENS)}，不适合作入口智能体：智能体自己的说明和工具就要占约 18,000，剩下的很快用完，会反复压缩。`,
-    `A context under ${tokensText(ENTRY_CONTEXT_WINDOW_MIN_TOKENS)} does not suit an entry agent: its own instructions and tools take about 18,000, and what is left fills up and is compacted again and again.`,
+    `上下文不到 ${tokensText(ENTRY_CONTEXT_WINDOW_MIN_TOKENS)}，不适合作智能体：智能体自己的说明和工具就要占约 18,000，剩下的很快用完，会反复压缩。`,
+    `A context under ${tokensText(ENTRY_CONTEXT_WINDOW_MIN_TOKENS)} does not suit an agent: its own instructions and tools take about 18,000, and what is left fills up and is compacted again and again.`,
   );
 }
 

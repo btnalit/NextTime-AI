@@ -203,14 +203,13 @@ export function PackagedGateChecklist({
             <span>
               {t(
                 <>
-                  写操作清单：门能做的每一个操作。先用这一条只读的把门接通，再按{' '}
+                  写动作清单：门能做的每一个动作。先用这一条只读的把门接通，再按{' '}
                   <code>docs/runbooks/add-gatekeeper.md</code> 第 6 节加你要的。
                   {ssh ? '目标不是 Linux 时，把命令换成它自己的只读命令。' : ''}
                 </>,
                 <>
-                  Write the manifest: every operation the gate can do. Get the gate through with
-                  this one read first, then add yours by{' '}
-                  <code>docs/runbooks/add-gatekeeper.md</code> §6.
+                  Write the manifest: every action the gate can do. Get the gate through with this
+                  one read first, then add yours by <code>docs/runbooks/add-gatekeeper.md</code> §6.
                   {ssh
                     ? ' If the target is not Linux, use a read-only command of its own instead.'
                     : ''}
@@ -220,7 +219,7 @@ export function PackagedGateChecklist({
             {manifest ? (
               <CopyBlock
                 caption={<code>{manifest.path}</code>}
-                label={t('操作清单', 'the manifest')}
+                label={t('动作清单', 'the manifest')}
                 value={manifest.content}
                 form="file"
                 placeholder={placeholder}
@@ -235,7 +234,7 @@ export function PackagedGateChecklist({
               <span>
                 {t(
                   <>
-                    写命令策略：哪些命令算只读。操作清单里每一条只读命令都要有一条{' '}
+                    写命令策略：哪些命令算只读。动作清单里每一条只读命令都要有一条{' '}
                     <code>observe</code> 规则匹配它，没有匹配到的，门按「未分类」拒绝执行。
                   </>,
                   <>
@@ -300,7 +299,7 @@ export function PackagedGateChecklist({
             {ssh ? null : (
               <span className="text-2">
                 {t(
-                  '这个镜像里只有 Node 和基本的系统命令。操作清单要用别的命令时，换成你自己以它为底做好的镜像。',
+                  '这个镜像里只有 Node 和基本的系统命令。动作清单要用别的命令时，换成你自己以它为底做好的镜像。',
                   'This image holds Node and the basic system commands only. If the manifest needs another command, use an image of your own made from it.',
                 )}
               </span>
@@ -329,7 +328,7 @@ export function PackagedGateChecklist({
           {t(
             <>
               它出现在平台「集成 → 门实例」后，管理员<strong>启用</strong>
-              它（接入包 <code>{system}</code> 登记时就是<strong>平台预置</strong>），工作区 owner
+              它（接入包 <code>{system}</code> 登记时就是<strong>平台预置</strong>），工作区所有者
               就能在「系统与授权」启用。
             </>,
             <>

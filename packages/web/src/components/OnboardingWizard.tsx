@@ -44,7 +44,7 @@ const STEP_LABELS: readonly {
   { step: 'kind', zh: '① 类型', en: '1 · Kind' },
   { step: 'connect', zh: '② 地址与凭证', en: '2 · Target & credential' },
   { step: 'publish', zh: '③ 导入清单', en: '3 · Import manifest' },
-  { step: 'review', zh: '④ 审核', en: '4 · Review operations' },
+  { step: 'review', zh: '④ 审核', en: '4 · Review actions' },
   { step: 'done', zh: '⑤ 完成', en: '5 · Done' },
 ];
 
@@ -52,8 +52,8 @@ function kindCopy(kind: ConnectionKind, t: Translate): string {
   switch (kind) {
     case 'http':
       return t(
-        '一个 HTTP/OpenAPI 服务：从 OpenAPI 文档或门自身的 describe_operations 导入 Operation。',
-        'An HTTP/OpenAPI service: Operations are imported from its OpenAPI document or from the gate’s own describe_operations.',
+        '一个 HTTP/OpenAPI 服务：从 OpenAPI 文档或门自身的 describe_operations 导入动作。',
+        'An HTTP/OpenAPI service: actions are imported from its OpenAPI document or from the gate’s own describe_operations.',
       );
     case 'mcp':
       return t(
@@ -63,12 +63,12 @@ function kindCopy(kind: ConnectionKind, t: Translate): string {
     case 'cli':
       return t(
         '一个命令行目标（例如已部署的 docker 门）：从门自身的 describe_operations 导入。',
-        'A command-line target (for example a deployed docker gate): Operations are imported from the gate’s own describe_operations.',
+        'A command-line target (for example a deployed docker gate): actions are imported from the gate’s own describe_operations.',
       );
     case 'ssh':
       return t(
         '一台通过 SSH 访问的主机：从门自身的 describe_operations 导入。',
-        'A host reached over SSH: Operations are imported from the gate’s own describe_operations.',
+        'A host reached over SSH: actions are imported from the gate’s own describe_operations.',
       );
   }
 }
@@ -213,7 +213,7 @@ export function OnboardingWizard({
             {t(
               <>
                 已注册门 <code>{connection.gatekeeperId.slice(0, 8)}</code>，导入了{' '}
-                {connection.importedOperationNames.length} 个 Operation 草稿
+                {connection.importedOperationNames.length} 个动作草稿
                 {kind === 'mcp'
                   ? '（来自 tools/list，readOnlyHint 为 true 的算 observe，其余算 execute）'
                   : null}
@@ -221,7 +221,7 @@ export function OnboardingWizard({
               </>,
               <>
                 Registered gate <code>{connection.gatekeeperId.slice(0, 8)}</code>; imported{' '}
-                {connection.importedOperationNames.length} Operation drafts
+                {connection.importedOperationNames.length} Action drafts
                 {kind === 'mcp'
                   ? ' (from tools/list: readOnlyHint true counts as observe, the rest as execute)'
                   : null}

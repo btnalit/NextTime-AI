@@ -62,7 +62,7 @@ describe('ActingThroughChip', () => {
     // UX P3-1 on #1038: the channel reads lower-case inside the sentence, a proper noun does not,
     // and an unrecorded row says only that.
     rerenderEn(chip('entry_agent'));
-    expect(shown().textContent).toBe('Via entry agent');
+    expect(shown().textContent).toBe('Via agent');
     rerenderEn(chip('worker_handle'));
     expect(shown().textContent).toBe('Via Worker');
     rerenderEn(chip(null));

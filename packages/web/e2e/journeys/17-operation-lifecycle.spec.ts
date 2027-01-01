@@ -179,7 +179,7 @@ test.describe('Journey ⑰: 一个 Operation 的去留', () => {
       .getByRole('tablist', { name: 'Catalog section' })
       .getByRole('tab', { name: /^动作/ })
       .click();
-    const operations = page.getByRole('list', { name: 'Operations', exact: true });
+    const operations = page.getByRole('list', { name: '动作', exact: true });
     const observeRows = operations.getByRole('button', { name: new RegExp(OBSERVE_OP) });
     await openRow(observeRows.filter({ hasText: `v${draftVersion}` }));
     const detail = page.getByTestId('catalog-detail');

@@ -89,7 +89,7 @@ const SECTION_KIND: Readonly<
     shortZh: '动作',
     shortEn: 'actions',
     zh: 'Worker 提出的执行类动作（批准后由门执行）',
-    en: 'execute-class actions Workers propose (approving lets the Gatekeeper run them)',
+    en: 'execute-class actions Workers propose (approving lets the gate run them)',
   },
   checkpoints: {
     shortZh: '检查点',
@@ -329,7 +329,7 @@ function ApprovalCenter({
         )
       : t(
           'Worker 在你的授权范围内提出的执行类动作；批准后由门执行。',
-          'Execute-class actions Workers proposed within your scope. Approving lets the Gatekeeper run them.',
+          'Execute-class actions Workers proposed within your scope. Approving lets the gate run them.',
         );
 
   const detailContent = (
@@ -1035,7 +1035,7 @@ function ApprovalHistoryTab({
           title={t('还没有审批历史', 'No approval history yet')}
           body={t(
             '已决定、已执行的请求会出现在这里。',
-            'Decided and executed ActionRequests will appear here.',
+            'Decided and executed action requests will appear here.',
           )}
           testId="approval-history-empty"
         />

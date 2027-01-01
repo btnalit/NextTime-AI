@@ -655,7 +655,7 @@ describe('PlatformOverviewPage', () => {
     renderPage(http);
 
     const audit = await screen.findByTestId('platform-overview-audit');
-    expect(audit.textContent).toContain('主机操作员（未署名）');
+    expect(audit.textContent).toContain('能登录主机的人（未署名）');
     expect(audit.textContent).not.toContain('null');
   });
 
@@ -1101,7 +1101,9 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     ]);
     const health = screen.getByTestId('platform-health');
     expect(within(health).getByTestId('platform-count-models').textContent).toBe('可用模型5');
-    expect(within(health).getByTestId('platform-count-gatekeepers').textContent).toBe('门实例2');
+    expect(within(health).getByTestId('platform-count-gatekeepers').textContent).toBe(
+      '工作区接入的门2',
+    );
   });
 
   it('开始使用: a ring says how far, the steps left are open, the ones done are folded', async () => {

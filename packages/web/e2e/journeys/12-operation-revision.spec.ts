@@ -122,13 +122,13 @@ test.describe('Journey ⑫: 发布 Operation 修订，再与门的公告对齐',
 
     // --- 1. 能力目录：打开修订草稿，看清收紧了什么，发布 -----------------------------------------
     await goToByLabel(page, '能力目录');
-    const catalog = page.getByRole('list', { name: /Operation/ });
+    const catalog = page.getByRole('list', { name: '动作' });
     const draftRow = catalog
       .getByRole('button', { name: new RegExp(EXECUTE_OP) })
       .filter({ hasText: 'v2' });
     await openRow(draftRow);
     await page.getByRole('button', { name: '发布', exact: true }).click();
-    const publish = page.getByRole('dialog', { name: '发布这个 Operation' });
+    const publish = page.getByRole('dialog', { name: '发布这个动作' });
     await expect(publish).toContainText(EXECUTE_OP);
     await expect(publish).toContainText('中影响→高影响');
     await publish.getByRole('button', { name: '发布', exact: true }).click();
@@ -148,7 +148,7 @@ test.describe('Journey ⑫: 发布 Operation 修订，再与门的公告对齐',
     const align = page.getByRole('dialog', { name: '与门公告对齐' });
     await expect(align).toContainText(EXECUTE_OP);
     await align.getByRole('button', { name: '对齐', exact: true }).click();
-    await expect(system).toContainText('已对齐 1 个 Operation 的分类', { timeout: 15_000 });
+    await expect(system).toContainText('已对齐 1 个动作的分类', { timeout: 15_000 });
     await expect(system).not.toContainText('分类与平台最新清单不一致');
     await expect(gateRow).not.toContainText('分类待对齐');
 

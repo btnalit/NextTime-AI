@@ -78,8 +78,8 @@ export function MemberAgentPage({ http, principalId }: MemberAgentPageProps) {
             : t('成员的智能体', 'Member’s agent')
         }
         description={t(
-          '这位成员的入口智能体：模型、Skill、已接入系统、提示词附加。',
-          'This member’s entry agent: model, Skills, connected systems, prompt addendum.',
+          '这位成员的智能体：模型、Skill、已接入系统、提示词附加。',
+          'This member’s agent: model, Skills, connected systems, prompt addendum.',
         )}
         more={t(
           '保存后从这位成员的下一轮对话起生效；它能做的不会超过工作区策略和这位成员自己的授权。',
@@ -116,10 +116,10 @@ export function MemberAgentPage({ http, principalId }: MemberAgentPageProps) {
         />
       ) : member.kind !== 'human' ? (
         <EmptyState
-          title={t('服务凭证没有入口智能体', 'A service credential has no entry agent')}
+          title={t('服务凭证没有智能体', 'A service credential has no agent')}
           body={t(
-            '只有人在对话里用入口智能体；服务凭证按自己的授权直接调用能力。',
-            'Only people talk to an entry agent; a service credential calls capabilities on its own grants.',
+            '只有人在对话里用智能体；服务凭证按自己的授权直接调用能力。',
+            'Only people talk to an agent; a service credential calls capabilities on its own grants.',
           )}
           testId="member-agent-not-human"
         />

@@ -101,7 +101,7 @@ export const INFO_TIPS = {
   graphFreshness: {
     topic: { zh: '新鲜度', en: 'Freshness' },
     zh: '「新鲜」「陈旧」看距离上次采集或确认过了多久；越久没再看到，越可能过时。',
-    en: '“Fresh” and “stale” say how long ago it was last collected or confirmed; the longer, the likelier it is out of date.',
+    en: '“Fresh” and “aging” say how long ago it was last collected or confirmed; the longer, the likelier it is out of date.',
   },
   triggerCreator: {
     topic: { zh: '以谁的身份运行', en: 'Whose identity it runs as' },

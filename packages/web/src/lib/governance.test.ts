@@ -10,9 +10,7 @@ const zhT: Translate = (zh) => zh;
 describe('principalDisplayRole', () => {
   it('shows the bare (bilingual) role for a human principal, role + kind otherwise', () => {
     expect(principalDisplayRole({ role: 'owner', kind: 'human' }, zhT)).toBe('所有者');
-    // Agent's kind label is "Agent" in both languages (a proper noun) — built via concatenation
-    // so this literal doesn't itself read as an unconverted "中文 English" pair.
-    expect(principalDisplayRole({ role: 'member', kind: 'agent' }, zhT)).toBe(`成员 ${'· Agent'}`);
+    expect(principalDisplayRole({ role: 'member', kind: 'agent' }, zhT)).toBe('成员 · 智能体');
     expect(principalDisplayRole({ role: 'member', kind: 'service' }, zhT)).toBe('成员 · 服务');
   });
 });

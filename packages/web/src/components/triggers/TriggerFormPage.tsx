@@ -150,12 +150,12 @@ export function TriggerFormPage({ http, triggerId, onSaved }: TriggerFormPagePro
       more={
         editing
           ? t(
-              '保存后是它的一个新版本，由你确认生效；已经发起的运行仍按它发起时的版本。',
-              'Saving makes a new revision of it, confirmed by you; a run already started keeps the revision it started under.',
+              '已经发起的运行仍按它发起时的版本。',
+              'A run already started keeps the revision it started under.',
             )
           : t(
-              '保存后立即生效：到点以你的名义建一个目标，每次在预算内运行，结果写回它自己的对话。',
-              'It is active once saved: at its times it starts a goal in your name, within its budget, and reports back to its own conversation.',
+              '每次运行是一个目标，在你设的预算内进行；结果写回这个定时任务自己的对话。',
+              'Each run is a goal, kept within the budget you set; it reports back to the scheduled task’s own conversation.',
             )
       }
     />
@@ -268,8 +268,8 @@ export function TriggerFormPage({ http, triggerId, onSaved }: TriggerFormPagePro
       {trigger.pendingRevision !== null ? (
         <Notice tone="warn" testId="trigger-form-pending-proposal">
           {t(
-            `入口智能体提议的第 ${trigger.pendingRevision} 版还在等你确认。你保存改动后，那份提议就作废；想用它的话，先回到定时任务页确认它。`,
-            `Revision ${trigger.pendingRevision}, proposed by the entry agent, still waits for you to confirm it. Saving your change makes that proposal lapse; to use it, confirm it on the scheduled task’s page first.`,
+            `智能体提议的第 ${trigger.pendingRevision} 版还在等你确认。你保存改动后，那份提议就作废；想用它的话，先回到定时任务页确认它。`,
+            `Revision ${trigger.pendingRevision}, proposed by the agent, still waits for you to confirm it. Saving your change makes that proposal lapse; to use it, confirm it on the scheduled task’s page first.`,
           )}
         </Notice>
       ) : null}
@@ -655,8 +655,8 @@ function TriggerForm({
                   label={t('每次交给只读 Worker 的一段话', 'The sentence for the read-only Worker')}
                   required
                   hint={t(
-                    `到点后交给工作区的只读 Worker 去做，不是你的入口智能体：它只能读取、查看和报告，不能改动任何东西，结果写回这个定时任务的对话。这里不放凭据；最多 ${TRIGGER_PROMPT_MAX_CHARS} 个字符。`,
-                    `At its times this goes to the workspace’s read-only Worker, not your entry agent: it can only read, look and report — it changes nothing — and reports back to this scheduled task’s conversation. No credentials here; at most ${TRIGGER_PROMPT_MAX_CHARS} characters.`,
+                    `到点后交给工作区的只读 Worker 去做，不是你的智能体：它只能读取、查看和报告，不能改动任何东西，结果写回这个定时任务的对话。这里不放凭据；最多 ${TRIGGER_PROMPT_MAX_CHARS} 个字符。`,
+                    `At its times this goes to the workspace’s read-only Worker, not your agent: it can only read, look and report — it changes nothing — and reports back to this scheduled task’s conversation. No credentials here; at most ${TRIGGER_PROMPT_MAX_CHARS} characters.`,
                   )}
                   error={errors.prompt}
                 >
@@ -741,8 +741,8 @@ function TriggerForm({
                   <Notice tone="warn" testId="trigger-form-no-plan">
                     {chosen.noPlan === 'manual_step'
                       ? t(
-                          '这个流程有门操作或审批步骤，只能由人照着做，建不成目标，所以不能定时运行。换一个流程才能保存。',
-                          'This Procedure has an Operation or approval step: it is followed by hand and makes no goal, so it cannot run on a schedule. Choose another Procedure to save.',
+                          '这个流程有门动作或审批步骤，只能由人照着做，建不成目标，所以不能定时运行。换一个流程才能保存。',
+                          'This Procedure has an action or approval step: it is followed by hand and makes no goal, so it cannot run on a schedule. Choose another Procedure to save.',
                         )
                       : t(
                           '这个流程没有 Worker 步骤，建不成目标，所以不能定时运行。换一个流程才能保存。',
@@ -752,8 +752,8 @@ function TriggerForm({
                 ) : choices.some((choice) => choice.noPlan !== null) ? (
                   <p className="text-small text-3" data-testid="trigger-form-no-plan-hint">
                     {t(
-                      '灰掉的流程不能定时运行：有门操作或审批步骤的只能由人照着做，没有 Worker 步骤的建不成目标。',
-                      'The greyed-out Procedures cannot run on a schedule: one with an Operation or approval step is followed by hand, and one with no Worker step makes no goal.',
+                      '灰掉的流程不能定时运行：有门动作或审批步骤的只能由人照着做，没有 Worker 步骤的建不成目标。',
+                      'The greyed-out Procedures cannot run on a schedule: one with an action or approval step is followed by hand, and one with no Worker step makes no goal.',
                     )}
                   </p>
                 ) : null}
@@ -1028,7 +1028,7 @@ function TriggerForm({
                   aria-describedby={`${id}-read-only-hint`}
                   data-testid="trigger-form-read-only"
                 />
-                <span>{t('每次运行只能观察', 'Each run may only observe')}</span>
+                <span>{t('每次运行只读', 'Each run only reads')}</span>
               </label>
               <p id={`${id}-read-only-hint`} className="field-hint">
                 {prompt

@@ -247,7 +247,7 @@ export function baselinePause(
   // The assistant proposes goals; it revises none, and the editor writes no check the platform makes.
   ways.push(
     t(
-      '取消目标，检查本身写错了就在对话里让助手重新提一个',
+      '取消目标，检查本身写错了就在对话里让智能体重新提一个',
       'Cancel the goal, and have the assistant propose it again in a chat if the check itself is wrong',
     ),
   );

@@ -61,7 +61,7 @@ interface Power {
 const POWERS: readonly Power[] = [
   {
     roles: ['owner'],
-    zh: '管理成员与凭证（添加、停用、改角色，签发 API key 与 Handle）',
+    zh: '管理成员与凭证（添加、停用、改角色，签发 API key 与会话凭证）',
     en: 'Manage members and credentials: add, disable, change roles, issue API keys and Handles',
   },
   {
@@ -88,8 +88,8 @@ const POWERS: readonly Power[] = [
   },
   {
     roles: ['owner', 'builder'],
-    zh: '在能力目录里提议、发布和下线 Operation、Worker、Skill 与流程定义',
-    en: 'Propose, publish and deprecate Operations, Workers, Skills and procedures in the catalog',
+    zh: '在能力目录里提议、发布和下线动作、Worker、Skill 与流程定义',
+    en: 'Propose, publish and deprecate actions, Workers, Skills and procedures in the catalog',
   },
   {
     roles: ['owner', 'auditor'],

@@ -181,7 +181,7 @@ const WAITING_REASON: Readonly<Record<StepRunWaitingReason, readonly [string, st
  *  action (design §8.4). */
 const STEP_KIND: Readonly<Record<GoalStepKind, readonly [string, string]>> = {
   worker: ['Worker 步', 'Worker step'],
-  operation: ['操作步', 'Operation step'],
+  operation: ['动作步', 'Action step'],
   approval: ['检查点', 'Checkpoint'],
 };
 
@@ -290,8 +290,8 @@ const SEAL_REFUSED_FAILURE: Readonly<
   evaluation_paused: {
     short: ['智能体已暂停', 'Agents paused'],
     detail: [
-      'Worker 没有启动：评测防泄漏暂停了代请求人行动的智能体。平台不自动重试；工作区所有者在「治理 → 评测」解除暂停后，可以重试这一步。',
-      'The Worker was not started: the evaluation seal has paused the agents acting for the requester. The platform does not retry it; once a workspace owner releases the pause under Govern → Evaluation, the step can be retried.',
+      'Worker 没有启动：评测防泄漏暂停了代请求人行动的智能体。平台不自动重试；工作区所有者在「评测」解除暂停后，可以重试这一步。',
+      'The Worker was not started: the evaluation seal has paused the agents acting for the requester. The platform does not retry it; once a workspace owner releases the pause under Evaluation, the step can be retried.',
     ],
   },
 };
@@ -353,8 +353,8 @@ function sealRefusedPauseText(
   }
   return reason === 'evaluation_paused'
     ? t(
-        `需要人决定：${attempt}没有启动，因为评测防泄漏暂停了代${whoZh}行动的智能体。工作区所有者在「治理 → 评测」查看并解除暂停后，可以重试这一步；在此之前重试也会被拒。也可以取消目标。`,
-        `A person must decide: ${attempt} did not start, because the evaluation seal has paused the agents acting for ${whoEn}. Once a workspace owner reviews and releases the pause under Govern → Evaluation, the step can be retried; until then a retry is refused too. You can also cancel the goal.`,
+        `需要人决定：${attempt}没有启动，因为评测防泄漏暂停了代${whoZh}行动的智能体。工作区所有者在「评测」查看并解除暂停后，可以重试这一步；在此之前重试也会被拒。也可以取消目标。`,
+        `A person must decide: ${attempt} did not start, because the evaluation seal has paused the agents acting for ${whoEn}. Once a workspace owner reviews and releases the pause under Evaluation, the step can be retried; until then a retry is refused too. You can also cancel the goal.`,
       )
     : t(
         `需要人决定：${attempt}没有启动，因为 Worker 要读的内容（这一步的输入、Worker 的系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分。重试会被同样拦下，因为重试沿用这次的 Worker 版本和 Skill。请修订计划，去掉这一步输入里的那段，或让这一步改用不含它的 Worker 版本（由工作区所有者或构建者发布）；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改，之后再重试这一步；也可以取消目标。`,
@@ -384,8 +384,8 @@ function agentsPausedPauseText(
         )
       : '';
   return t(
-    `需要人决定：${where}评测防泄漏暂停了代${whoZh}行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「治理 → 评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。${withheld}`,
-    `A person must decide: ${where}The evaluation seal has paused the agents acting for ${whoEn}: until the pause is released no step of this goal starts, and resuming it only stops it again. It can go on once a workspace owner reviews and releases the pause under Govern → Evaluation; you can also revise the plan or end the goal.${withheld}`,
+    `需要人决定：${where}评测防泄漏暂停了代${whoZh}行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。${withheld}`,
+    `A person must decide: ${where}The evaluation seal has paused the agents acting for ${whoEn}: until the pause is released no step of this goal starts, and resuming it only stops it again. It can go on once a workspace owner reviews and releases the pause under Evaluation; you can also revise the plan or end the goal.${withheld}`,
   );
 }
 
@@ -393,8 +393,8 @@ function agentsPausedPauseText(
 function agentsPausedAhead(t: Translate, toRequester: boolean): string {
   const [whoZh, whoEn] = requesterNamed(toRequester);
   return t(
-    `评测防泄漏暂停了代${whoZh}行动的智能体：暂停解除之前，这个目标的步骤都不会启动，目标会停下等人决定。工作区所有者在「治理 → 评测」查看并解除暂停。`,
-    `The evaluation seal has paused the agents acting for ${whoEn}: until the pause is released no step of this goal starts, and the goal stops for a person to decide. A workspace owner reviews and releases it under Govern → Evaluation.`,
+    `评测防泄漏暂停了代${whoZh}行动的智能体：暂停解除之前，这个目标的步骤都不会启动，目标会停下等人决定。工作区所有者在「评测」查看并解除暂停。`,
+    `The evaluation seal has paused the agents acting for ${whoEn}: until the pause is released no step of this goal starts, and the goal stops for a person to decide. A workspace owner reviews and releases it under Evaluation.`,
   );
 }
 
@@ -842,7 +842,7 @@ export type PlanHintContext = 'proposal' | 'revision';
  *  revise it again without the step (a revision). */
 const GRANT_NEXT_STEP: Readonly<Record<PlanHintContext, readonly [string, string]>> = {
   proposal: [
-    '可以由工作区所有者在「成员」给请求人开通，或者驳回，让助手换个做法。',
+    '可以由工作区所有者在「成员」给请求人开通，或者驳回，让智能体换个做法。',
     'A workspace owner can grant it in Members, or turn the plan down so the assistant tries another way.',
   ],
   revision: [
@@ -856,7 +856,7 @@ const GRANT_NEXT_STEP: Readonly<Record<PlanHintContext, readonly [string, string
  *  down (a proposal), or revise it again (a revision). */
 const ACCOUNT_NEXT_STEP: Readonly<Record<PlanHintContext, readonly [string, string]>> = {
   proposal: [
-    '请求人可以先在「系统与授权」里给这个门「录入我的凭证」再确认，或者驳回，让助手换个做法。',
+    '请求人可以先在「系统与授权」里给这个门「录入我的凭证」再确认，或者驳回，让智能体换个做法。',
     'The requester can first use “Enter my credential” for the gate in Systems & access and then confirm, or turn the plan down so the assistant tries another way.',
   ],
   revision: [
@@ -894,7 +894,7 @@ function reviewInputUnseen(
   const them = one ? en : 'these steps';
   const next: Readonly<Record<GoalHintStage, readonly [string, string]>> = {
     proposed: [
-      `要评这一点，可以驳回，让助手把${those}也选进评审。`,
+      `要评这一点，可以驳回，让智能体把${those}也选进评审。`,
       ` To have that judged, turn the plan down and ask the assistant to have ${them} reviewed too.`,
     ],
     running: [
@@ -990,7 +990,7 @@ const UNAVAILABLE_BINDINGS_SHOWN = 3;
  *  the step's adjustments to its Worker change (they stayed as they were there before, UX on #853),
  *  or the step goes. Legacy 544: a Worker version no longer published is swapped there too. */
 const CHANGE_PLAN: Readonly<Record<PlanHintContext, readonly [string, string]>> = {
-  proposal: ['驳回，让助手换个做法', 'turn the plan down so the assistant tries another way'],
+  proposal: ['驳回，让智能体换个做法', 'turn the plan down so the assistant tries another way'],
   revision: [
     '在「修订计划…」里改这一步对 Worker 的调整把它换掉，或者移除这一步',
     'change the step’s adjustments to its Worker under “Revise plan…” to replace it, or remove the step there',
@@ -1042,7 +1042,7 @@ const PLAN_HINT: Readonly<
     const [whatZh, whatEn] =
       context === 'proposal'
         ? [
-            `平台会在开工前先看一次，${holds[0]}，目标在第一步之前就停下。只是要确认现状的话，可以驳回，让助手把${one ? '它' : '它们'}写成「要求保持」。`,
+            `平台会在开工前先看一次，${holds[0]}，目标在第一步之前就停下。只是要确认现状的话，可以驳回，让智能体把${one ? '它' : '它们'}写成「要求保持」。`,
             `the platform looks before the work, and the goal stops before its first step ${holds[1]}. If the goal only confirms how things are, turn the plan down so the assistant has ${one ? 'it' : 'them'} say “must stay so”.`,
           ]
         : [
@@ -1116,7 +1116,7 @@ const PLAN_HINT: Readonly<
     const [zh, en] = namesIn(skills);
     const one = skills.length === 1;
     return [
-      `步骤「${step}」的 Worker 要用的 Skill${zh}已经弃用，没有能用的版本：${consequence[0]}${context === 'proposal' ? '可以驳回，让助手换一个已发布的 Skill。' : '可以在「修订计划…」里改这一步对 Worker 的调整，换一个已发布的 Skill，或者移除这一步。'}`,
+      `步骤「${step}」的 Worker 要用的 Skill${zh}已经弃用，没有能用的版本：${consequence[0]}${context === 'proposal' ? '可以驳回，让智能体换一个已发布的 Skill。' : '可以在「修订计划…」里改这一步对 Worker 的调整，换一个已发布的 Skill，或者移除这一步。'}`,
       `Step “${step}”: its Worker uses ${one ? 'Skill' : 'Skills'} ${en}, deprecated with no version left to use — ${consequence[1]} ${context === 'proposal' ? 'Turn the plan down so the assistant picks a published Skill.' : 'Under “Revise plan…”, change the step’s adjustments to its Worker to a published Skill, or remove the step.'}`,
     ];
   },
@@ -1125,7 +1125,7 @@ const PLAN_HINT: Readonly<
   step_worker_unavailable: ({ step, context, consequence }) => {
     if (context === 'proposal') {
       return [
-        `步骤「${step}」用的 Worker 版本已经不再发布（弃用了，或者不存在）：现在确认会被拒绝。可以驳回，让助手换一个已发布的 Worker。`,
+        `步骤「${step}」用的 Worker 版本已经不再发布（弃用了，或者不存在）：现在确认会被拒绝。可以驳回，让智能体换一个已发布的 Worker。`,
         `Step “${step}” uses a Worker version that is no longer published (deprecated, or not there) — confirming would be refused now. Turn the plan down so the assistant picks a published Worker.`,
       ];
     }
@@ -1151,7 +1151,7 @@ const PLAN_HINT: Readonly<
   step_model_not_offered: ({ step, model, context, consequence }) => {
     if (context === 'proposal') {
       return [
-        `步骤「${step}」给 Worker 设定的模型「${model}」已经不在模型目录里：现在确认会被拒绝。平台管理员可以在「平台 → 模型与供应商」里重新提供它再确认，或者驳回，让助手换个做法。`,
+        `步骤「${step}」给 Worker 设定的模型「${model}」已经不在模型目录里：现在确认会被拒绝。平台管理员可以在「平台 → 模型与供应商」里重新提供它再确认，或者驳回，让智能体换个做法。`,
         `Step “${step}” sets its Worker’s model to “${model}”, which the model catalog no longer offers — confirming would be refused now. A platform administrator can offer it again under Platform → Models & providers before you confirm, or turn the plan down so the assistant tries another way.`,
       ];
     }
@@ -1170,7 +1170,7 @@ const PLAN_HINT: Readonly<
   },
   // S11 GO13: advice about a step and its Worker's contract — the step starts as the plan says.
   step_output_contract_unused: ({ step, context }) => [
-    `步骤「${step}」的 Worker 声明了输出约定，这一步没有设置：它的输出不会被检查，后面的步骤也不能绑定它的输出。这只是提示，步骤照常开始。${context === 'proposal' ? '要用这个约定，可以驳回，让助手给这一步设置同样的输出约定。' : '要用这个约定，在「修订计划…」里给这一步沿用 Worker 的输出约定。'}`,
+    `步骤「${step}」的 Worker 声明了输出约定，这一步没有设置：它的输出不会被检查，后面的步骤也不能绑定它的输出。这只是提示，步骤照常开始。${context === 'proposal' ? '要用这个约定，可以驳回，让智能体给这一步设置同样的输出约定。' : '要用这个约定，在「修订计划…」里给这一步沿用 Worker 的输出约定。'}`,
     `Step “${step}”: its Worker declares an output contract the step does not set — its output is not checked and no later step can bind to it. This is only a note; the step starts as planned. ${context === 'proposal' ? 'To use the contract, turn the plan down so the assistant sets the same output contract on the step.' : 'To use the contract, copy the Worker’s output contract onto the step under “Revise plan…”.'}`,
   ],
   step_input_mismatch: ({ step, context, inputPlaces, inputProblemCount }) => {
@@ -1179,7 +1179,7 @@ const PLAN_HINT: Readonly<
     const zh = shown.map(([place]) => place).join('、');
     const en = shown.map(([, place]) => place).join(', ');
     return [
-      `步骤「${step}」的输入和它的 Worker 声明的输入约定对不上（${inputProblemCount} 处：${zh}${more ? ' 等' : ''}）：Worker 可能做不了这一步要它做的事。这只是提示，步骤照常开始；${context === 'proposal' ? '可以驳回，让助手按约定改输入或换一个 Worker。' : '可以在「修订计划…」里按约定改输入，或者换一个 Worker。'}`,
+      `步骤「${step}」的输入和它的 Worker 声明的输入约定对不上（${inputProblemCount} 处：${zh}${more ? ' 等' : ''}）：Worker 可能做不了这一步要它做的事。这只是提示，步骤照常开始；${context === 'proposal' ? '可以驳回，让智能体按约定改输入或换一个 Worker。' : '可以在「修订计划…」里按约定改输入，或者换一个 Worker。'}`,
       `Step “${step}”: its input does not match its Worker’s input contract (${inputProblemCount} ${inputProblemCount === 1 ? 'place' : 'places'}: ${en}${more ? ', and more' : ''}) — the Worker may not do what the step asks. This is only a note; the step starts as planned. ${context === 'proposal' ? 'Turn the plan down so the assistant fixes the input or picks another Worker.' : 'Under “Revise plan…”, fix the input to the contract or pick another Worker.'}`,
     ];
   },
@@ -1195,7 +1195,7 @@ const PLAN_HINT: Readonly<
     const [changeZh, changeEn] =
       context === 'proposal'
         ? [
-            '驳回，让助手改由请求人决定',
+            '驳回，让智能体改由请求人决定',
             'turn the plan down so the assistant asks the requester instead',
           ]
         : [
@@ -1208,7 +1208,7 @@ const PLAN_HINT: Readonly<
     ];
   },
   approval_outlasts_budget: ({ wait, context }) => [
-    `计划里的检查点一个接一个最多可能等 ${wait[0]}，${context === 'proposal' ? '比目标的用时上限长' : '超过目标还剩的用时'}。等人决定的时间也算用时，所以目标可能在大家决定之前就用完时间停下来。${context === 'proposal' ? '可以驳回，让助手把用时上限放宽，或者缩短检查点的等待时间。' : '可以在「修订计划…」里放宽用时上限，或者缩短检查点的等待时间。'}`,
+    `计划里的检查点一个接一个最多可能等 ${wait[0]}，${context === 'proposal' ? '比目标的用时上限长' : '超过目标还剩的用时'}。等人决定的时间也算用时，所以目标可能在大家决定之前就用完时间停下来。${context === 'proposal' ? '可以驳回，让智能体把用时上限放宽，或者缩短检查点的等待时间。' : '可以在「修订计划…」里放宽用时上限，或者缩短检查点的等待时间。'}`,
     `Its checkpoints may wait up to ${wait[1]} one after another, longer than ${context === 'proposal' ? 'the goal’s wall-clock limit' : 'the time the goal has left'}. Waiting for a decision counts as time, so the goal may run out of it before everyone has decided. ${context === 'proposal' ? 'Turn the plan down so the assistant allows more time or shorter waits.' : 'Under “Revise plan…”, allow more time or shorter waits.'}`,
   ],
   // Legacy 1216: what an earlier step handed back cannot go into this step's input. That output does
@@ -1235,7 +1235,7 @@ const PLAN_HINT: Readonly<
     ];
     const [sourcesZh, sourcesEn] = namesIn(sources);
     return [
-      `步骤「${step}」的输入取不到${zh.join('、')}${rest > 0 ? `，另有 ${rest} 项` : ''}：${credential ? '平台不把疑似密钥的内容交给下一步，' : ''}${consequence[0]}只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让助手重新提一个${credential ? `，说明步骤${sourcesZh}交回的结果里不要带密钥` : ''}；也可以在「修订计划…」里移除这一步，换一个不取${unavailableBindings.length > 1 ? '这些内容' : '这项内容'}的新步骤。`,
+      `步骤「${step}」的输入取不到${zh.join('、')}${rest > 0 ? `，另有 ${rest} 项` : ''}：${credential ? '平台不把疑似密钥的内容交给下一步，' : ''}${consequence[0]}只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让智能体重新提一个${credential ? `，说明步骤${sourcesZh}交回的结果里不要带密钥` : ''}；也可以在「修订计划…」里移除这一步，换一个不取${unavailableBindings.length > 1 ? '这些内容' : '这项内容'}的新步骤。`,
       `Step “${step}” cannot take into its input ${en.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}${credential ? '; the platform hands no suspected credential on' : ''} — ${consequence[1]} Resuming alone pauses it there again, and so does changing the step’s own input. End this goal and ask the assistant in a chat for a new one${credential ? `, with no credential in what step ${sourcesEn} hands back` : ''}; or remove the step under “Revise plan…” and add one that does not take ${unavailableBindings.length > 1 ? 'these values' : 'this value'}.`,
     ];
   },
@@ -1365,8 +1365,8 @@ export function confirmRefusedText(hints: readonly PlanHint[], t: Translate): st
     const [zh, en] = namesIn(workerSteps);
     const one = workerSteps.length === 1;
     return t(
-      `步骤${zh}用的 Worker 版本已经不再发布，确认没有通过，这个提议不能再确认了。驳回它，或者在对话里让入口智能体重新提一个目标。`,
-      `${one ? 'Step' : 'Steps'} ${en} ${one ? 'uses a Worker version' : 'use Worker versions'} no longer published, so confirming was refused and this proposal cannot be confirmed any more. Turn it down, or ask the entry agent in a chat for a new goal.`,
+      `步骤${zh}用的 Worker 版本已经不再发布，确认没有通过，这个提议不能再确认了。驳回它，或者在对话里让智能体重新提一个目标。`,
+      `${one ? 'Step' : 'Steps'} ${en} ${one ? 'uses a Worker version' : 'use Worker versions'} no longer published, so confirming was refused and this proposal cannot be confirmed any more. Turn it down, or ask the agent in a chat for a new goal.`,
     );
   }
   const models = [
@@ -1380,7 +1380,7 @@ export function confirmRefusedText(hints: readonly PlanHint[], t: Translate): st
   const [zh, en] = namesIn(models);
   const one = models.length === 1;
   return t(
-    `计划用到的模型${zh}现在不在模型目录里，确认没有通过。平台管理员在「平台 → 模型与供应商」里重新提供${one ? '它' : '它们'}之后，可以再确认；也可以驳回，让助手换个做法。`,
+    `计划用到的模型${zh}现在不在模型目录里，确认没有通过。平台管理员在「平台 → 模型与供应商」里重新提供${one ? '它' : '它们'}之后，可以再确认；也可以驳回，让智能体换个做法。`,
     `The plan sets ${one ? 'model' : 'models'} ${en}, which the model catalog does not offer now, so confirming was refused. Once a platform administrator offers ${one ? 'it' : 'them'} again under Platform → Models & providers, confirm again; or turn the plan down so the assistant tries another way.`,
   );
 }
@@ -1472,10 +1472,10 @@ function hintSkillsShown(hint: PlanHint): readonly string[] {
 const WORKER_SPEC_FIELD: Readonly<Record<keyof WorkerSpec, readonly [string, string]>> = {
   instructions: ['职责说明', 'Responsibility'],
   skills: ['Skill', 'Skills'],
-  gates: ['门', 'Gatekeepers'],
+  gates: ['门', 'Gates'],
   capabilities: ['能力范围', 'Capabilities'],
   model: ['模型', 'Model'],
-  observeScope: ['观察范围', 'Observation scope'],
+  observeScope: ['读取范围', 'Read scope'],
   tokenBudget: ['每次尝试的 Token 上限', 'Token cap per attempt'],
 };
 const WORKER_SPEC_FIELD_ORDER = Object.keys(WORKER_SPEC_FIELD) as readonly (keyof WorkerSpec)[];
@@ -1531,7 +1531,7 @@ export function workerSpecCombination(spec: WorkerSpec, t: Translate): string {
     en.push('the responsibility is added after the Worker’s system prompt');
   }
   if (spec.observeScope !== undefined) {
-    zh.push('观察范围限定这一步的任务能读取哪些门');
+    zh.push('读取范围限定这一步的任务能读取哪些门');
     en.push('the observation scope is the gatekeepers this step’s task may read through');
   }
   if (spec.gates !== undefined || spec.capabilities !== undefined) {
@@ -1558,10 +1558,7 @@ export function planHintKey(hint: PlanHint): string {
 /** A removed step's fate in a revision (`removals`; a removed step not listed was terminated). */
 export function stepRemovalText(removal: StepRemoval | undefined, t: Translate): string {
   if (removal === undefined || removal.mode === 'terminate') {
-    return t(
-      '终止它的任务，撤回它未执行的动作',
-      'Its task terminated, its pending actions withdrawn',
-    );
+    return t('停止它的任务，撤回它未执行的动作', 'Its task stopped, its pending actions withdrawn');
   }
   const released = removal.release?.length ?? 0;
   return released > 0
@@ -1881,12 +1878,12 @@ const CHECK_ERROR: Readonly<Record<string, readonly [string, string]>> = {
     'It is still there: the gate returned it rather than answering that it does not exist',
   ],
   absence_not_declared: [
-    '这个 Operation 现在的版本没有声明哪些回答表示不存在，检查做不了',
-    'The Operation’s version in force declares no answer that means “not there”, so the check cannot be made',
+    '这个动作现在的版本没有声明哪些回答表示不存在，检查做不了',
+    'The action’s version in force declares no answer that means “not there”, so the check cannot be made',
   ],
   absence_not_reviewed: [
-    '这个 Operation 现在的版本发布时没有人确认门用的凭据看得到要查的东西，它的“不存在”证明不了什么，检查不做',
-    'Nobody confirmed, when the Operation’s version in force was published, that the gate’s credentials can see what it looks up; its “not there” proves nothing, so the check is not made',
+    '这个动作现在的版本发布时没有人确认门用的凭据看得到要查的东西，它的“不存在”证明不了什么，检查不做',
+    'Nobody confirmed, when the action’s version in force was published, that the gate’s credentials can see what it looks up; its “not there” proves nothing, so the check is not made',
   ],
   // A gate call that got no answer, or a refusal (#786 UX P3: said, not shown as a code).
   gate_unreachable: ['连不上门', 'The gate could not be reached'],
@@ -1897,8 +1894,8 @@ const CHECK_ERROR: Readonly<Record<string, readonly [string, string]>> = {
   operation_refused: ['门拒绝了这次调用', 'The gate refused the call'],
   // Legacy 507: a look before the work whose answer did not show the thing.
   presence_not_confirmed: [
-    '门回答了，但回答里看不出它在（空结果，或者不符合 Operation 声明的结果映射）',
-    'The gate answered, but its answer does not show the thing there (an empty result, or not the shape the Operation’s result mapping declares)',
+    '门回答了，但回答里看不出它在（空结果，或者不符合动作声明的结果映射）',
+    'The gate answered, but its answer does not show the thing there (an empty result, or not the shape the action’s result mapping declares)',
   ],
   // S11 「门确认不存在」 B-c.
   never_seen_present: [
@@ -2343,8 +2340,8 @@ export function goalStateNote(
         text: `${
           later === 'step'
             ? t(
-                `计划里有这个版本的平台不执行的操作步：等平台升级后${whoZh}才能确认，现在只能驳回。`,
-                `The plan has an operation step, which this version of the platform does not run: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
+                `计划里有这个版本的平台不执行的动作步：等平台升级后${whoZh}才能确认，现在只能驳回。`,
+                `The plan has an action step, which this version of the platform does not run: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
               )
             : later === 'check'
               ? t(
@@ -2358,8 +2355,8 @@ export function goalStateNote(
         }${
           goal.requesterAgentsPaused === true
             ? t(
-                `另外，评测防泄漏暂停了代${whoZh}行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「治理 → 评测」解除暂停。`,
-                ` Besides, the evaluation seal has paused the agents acting for ${whoEn}: even once confirmed, no step starts until a workspace owner releases the pause under Govern → Evaluation.`,
+                `另外，评测防泄漏暂停了代${whoZh}行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「评测」解除暂停。`,
+                ` Besides, the evaluation seal has paused the agents acting for ${whoEn}: even once confirmed, no step starts until a workspace owner releases the pause under Evaluation.`,
               )
             : ''
         }`,
@@ -3458,7 +3455,7 @@ const ACTION_FAILURE_CODE: Readonly<Record<ActionFailureCode, readonly [string, 
   ],
   gate_not_found: ['门的地址上没有这个门', 'No gate answered at its address'],
   apply_not_received: ['门上没有它执行过的记录', 'The gate has no record of running it'],
-  operation_disabled: ['这个动作在平台上被停用了', 'The Operation is disabled on the platform'],
+  operation_disabled: ['这个动作在平台上被停用了', 'The action is disabled on the platform'],
   operation_definition_unavailable: ['没有批准过的定义', 'No approved definition'],
   // Legacy 700: the usual case since legacy 413 is a gate connected at http:// to the public
   // internet — the step has only the code, so the remedy for that case is said here.
@@ -3471,9 +3468,9 @@ const ACTION_FAILURE_CODE: Readonly<Record<ActionFailureCode, readonly [string, 
     'The gate answered with a redirect the platform does not follow',
   ],
   unauthorized: ['门不接受平台的身份', 'The gate did not accept the platform’s credentials'],
-  operation_not_found: ['门上没有这个动作', 'The gate has no such Operation'],
+  operation_not_found: ['门上没有这个动作', 'The gate has no such action'],
   invalid_params: ['门认为参数不对', 'The gate found the parameters invalid'],
-  invalid_operation_schema: ['动作的参数定义无效', 'The Operation’s parameter schema is invalid'],
+  invalid_operation_schema: ['动作的参数定义无效', 'The action’s parameter schema is invalid'],
   operation_definition_mismatch: [
     '门运行的定义和批准的不一样',
     'The gate runs another definition than the approved one',

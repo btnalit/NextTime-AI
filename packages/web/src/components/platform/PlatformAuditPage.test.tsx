@@ -394,7 +394,7 @@ describe('PlatformAuditPage', () => {
     renderPage(http);
 
     const list = await screen.findByTestId('platform-audit-list');
-    expect(list.textContent).toContain('主机操作员（未署名）');
+    expect(list.textContent).toContain('能登录主机的人（未署名）');
     expect(list.textContent).not.toContain('null');
   });
 
@@ -425,7 +425,7 @@ describe('PlatformAuditPage', () => {
     const list = await screen.findByTestId('platform-audit-list');
     expect(list.textContent).toContain('账户已锁定');
     expect(list.textContent).toContain('平台（自动）');
-    expect(list.textContent).not.toContain('主机操作员');
+    expect(list.textContent).not.toContain('主机运维');
     // Whose account, without opening the payload.
     expect(screen.getByTestId('audit-login-locked').textContent).toContain('锁的是 alice，到 ');
   });

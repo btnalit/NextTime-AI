@@ -92,8 +92,8 @@ export const HOLDOUT_SEAL_SPAN_CHARS = 40;
 export function holdoutTextNotice(t: Translate): string {
   const n = HOLDOUT_SEAL_SPAN_CHARS;
   return t(
-    `holdout 用例的文字（标题、机制、输入、规则的条件和断言）会对智能体封闭：交给智能体的任何内容里，只要原样出现其中连续 ${n} 个字符，就会被拦下。所以要写得具体，不要用常见套话或通用说明，也不要整段照抄真实数据或日志，否则真实工作里出现同样的文字也会被拦。夹具应答的数据不算在内。`,
-    `A holdout case’s text (title, mechanism, input, rule conditions and assertions) is withheld from agents: anything an agent is given that carries ${n} characters of it in a row is stopped. Write it specifically — no stock phrases or generic instructions, and no passages copied whole from real data or logs — or the same text in real work is stopped too. Fixture answer data does not count.`,
+    `holdout 用例的文字（标题、机制、输入、规则的条件和断言）会对智能体封闭：交给智能体的任何内容里，只要原样出现其中连续 ${n} 个字符，就会被拦下。所以要写得具体，不要用常见套话或通用说明，也不要整段照抄真实数据或日志，否则真实工作里出现同样的文字也会被拦。模拟系统应答的数据不算在内。`,
+    `A holdout case’s text (title, mechanism, input, rule conditions and assertions) is withheld from agents: anything an agent is given that carries ${n} characters of it in a row is stopped. Write it specifically — no stock phrases or generic instructions, and no passages copied whole from real data or logs — or the same text in real work is stopped too. What a simulated system answers does not count.`,
   );
 }
 
@@ -113,25 +113,25 @@ export function fixtureProblemText(problem: EvalFixtureProblemKind, t: Translate
   switch (problem) {
     case 'gate_not_in_suite':
       return t(
-        '这条规则的夹具门已不在用例集里，它不会再回答任何调用。',
-        'This rule’s fixture gate is no longer in the suite; it answers no call any more.',
+        '这条规则的模拟系统已不在用例集里，它不会再回答任何调用。',
+        'This rule’s simulated system is no longer in the suite; it answers no call any more.',
       );
     case 'operation_not_on_gate':
       return t(
-        '夹具门同步后已没有这个操作，这条规则不会再回答任何调用。',
-        'Since a sync the fixture gate no longer has this operation; this rule answers no call any more.',
+        '模拟系统同步后已没有这个动作，这条规则不会再回答任何调用。',
+        'Since a sync the simulated system no longer has this action; this rule answers no call any more.',
       );
     case 'absent_not_declared':
       return t(
-        '这个操作同步后不再声明“不存在”的回答，这条规则回答不了。改成返回数据或报错。',
-        'Since a sync this operation no longer declares a “not there” answer, so this rule cannot answer. Answer with data or an error.',
+        '这个动作同步后不再声明“不存在”的回答，这条规则回答不了。改成返回数据或报错。',
+        'Since a sync this action no longer declares a “not there” answer, so this rule cannot answer. Answer with data or an error.',
       );
   }
 }
 
 /** 「2 条夹具规则需要处理」 */
 export function fixtureProblemCountText(count: number, t: Translate): string {
-  return t(`${count} 条夹具规则需要处理`, `${count} fixture rule(s) need attention`);
+  return t(`${count} 条模拟规则需要处理`, `${count} simulation rule(s) need attention`);
 }
 
 /** The suite's frozen Operation, when it still has it. */
@@ -543,8 +543,8 @@ function answerOf(
       const op = fixtureOperation(gates, rule.gatekeeperId, rule.operation);
       if (op !== undefined && !op.answersAbsent) {
         errors[`${rule.uid}.answer`] = t(
-          '这个操作没有声明“不存在”的回答，改成返回数据或报错',
-          'This operation declares no “not there” answer; answer with data or an error',
+          '这个动作没有声明“不存在”的回答，改成返回数据或报错',
+          'This action declares no “not there” answer; answer with data or an error',
         );
         return null;
       }
@@ -689,12 +689,12 @@ export function checkCaseDraft(
       answer,
     });
   }
-  if (ruleIncomplete) missing.push(t('补全夹具规则', 'complete the fixture rules'));
+  if (ruleIncomplete) missing.push(t('补全模拟规则', 'complete the simulation rules'));
   if (draft.fixtures.length > EVAL_CASE_MAX_FIXTURE_RULES) {
     missing.push(
       t(
-        `夹具规则最多 ${EVAL_CASE_MAX_FIXTURE_RULES} 条`,
-        `at most ${EVAL_CASE_MAX_FIXTURE_RULES} fixture rules`,
+        `模拟规则最多 ${EVAL_CASE_MAX_FIXTURE_RULES} 条`,
+        `at most ${EVAL_CASE_MAX_FIXTURE_RULES} simulation rules`,
       ),
     );
   }

@@ -448,7 +448,7 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
           <li>
             {/* Legacy 168 ⑤: says outright that this Handle is for clients outside the platform. */}
             {t(
-              '只供平台外的客户端使用：为你自己电脑上的 Claude Code、pi 等工具签发一个 Handle，等价于「接入指南」里手写的那次 curl 调用。平台里运行的智能体由平台自动发放凭证，不需要在这里签发。',
+              '只供平台外的客户端使用：为你自己电脑上的 Claude Code、pi 等工具签发一个会话凭证，等价于「接入指南」里手写的那次 curl 调用。平台里运行的智能体由平台自动发放凭证，不需要在这里签发。',
               'Only for clients outside the platform: issue a Handle for Claude Code, pi or another tool on your own machine — the same result the connection guide’s hand-written curl call produces. Agents running inside the platform get their credentials from the platform; nothing to issue here.',
             )}
           </li>
@@ -457,8 +457,8 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
            *  reaches a Handle already handed out. */}
           <li data-testid="ioh-reissue-note">
             {t(
-              '能力范围和可用的门在签发时就定下了：之后才授权给你的门、平台升级后新增的能力，已签发的 Handle 都用不上，要用就重新签发一个。用多久选多久，越短越安全。只读调用不受「能用哪些系统」限制：本工作区启用的系统都能读（每次调用照旧审计）；那里只收窄写操作的授权。',
-              'The capability scope and the gates are fixed when the Handle is issued: a gate granted to you later, or a capability a platform upgrade adds, is not available to a Handle already issued — issue a new one to use it. Pick only as long as you need; shorter is safer. Reads are not limited by “Which systems”: every system enabled in this workspace can be read (each call is still audited); it only narrows the grant for write operations.',
+              '能力范围和可用的门在签发时就定下了：之后才授权给你的门、平台升级后新增的能力，已签发的会话凭证都用不上，要用就重新签发一个。用多久选多久，越短越安全。只读调用不受「能用哪些系统」限制：本工作区启用的系统都能读（每次调用照旧审计）；那里只收窄执行类动作的授权。',
+              'The capability scope and the gates are fixed when the Handle is issued: a gate granted to you later, or a capability a platform upgrade adds, is not available to a Handle already issued — issue a new one to use it. Pick only as long as you need; shorter is safer. Reads are not limited by “Which systems”: every system enabled in this workspace can be read (each call is still audited); it only narrows the grant for write actions.',
             )}
           </li>
           <li data-testid="ioh-note-readers">
@@ -503,7 +503,7 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
             data-testid="issue-own-handle-dialog"
           >
             <DialogHeader>
-              <DialogTitle>{t('你的 Handle', 'Your Handle')}</DialogTitle>
+              <DialogTitle>{t('你的会话凭证', 'Your Handle')}</DialogTitle>
               <DialogDescription>
                 {t(
                   '只显示这一次，控制台不会保存它；复制后交给要用它的运行时。',
@@ -526,7 +526,7 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
               )}
             </Notice>
             <div className="stack-s">
-              <span className="field-label">{t('Handle', 'Handle')}</span>
+              <span className="field-label">{t('会话凭证', 'Handle')}</span>
               <div className="code-block row" style={{ justifyContent: 'space-between' }}>
                 <span className="mono" data-testid="issue-own-handle-token">
                   {issued.handle}

@@ -58,8 +58,8 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     tipEn: 'How many levels deep Workers may call other Workers; stops runaway delegation.',
   },
   'task.max_concurrent_worker_runs_per_user': {
-    zh: '每用户并发 WorkerRun 数',
-    en: 'Concurrent WorkerRuns per user',
+    zh: '每用户并发 Worker 运行数',
+    en: 'Concurrent Worker runs per user',
     unit: '',
     min: 0,
     integer: true,

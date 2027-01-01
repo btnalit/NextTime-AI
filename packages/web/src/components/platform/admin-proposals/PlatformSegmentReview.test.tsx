@@ -102,7 +102,7 @@ describe('PlatformSegmentReview (平台部分审阅, S11 AA4b)', () => {
     // The preset by its display name (list_connector_presets), not its name.
     expect(kbFacts).toContain(`预设 ${ragflowPreset().displayName}`);
     expect(within(kb).getByTestId('platform-segment-item-1-next-steps').textContent).toBe(
-      '应用之后还要：在门宿主上录入共享凭据，然后等门宿主接管它并上报 Operation 清单，然后审阅这些 Operation 后启用它。在此之前工作区用不了它。',
+      '应用之后还要：在门宿主上录入共享凭据，然后等门宿主接管它并上报动作清单，然后审阅这些动作后启用它。在此之前工作区用不了它。',
     );
     const opsFacts = within(review).getByTestId('platform-segment-item-2-facts').textContent;
     expect(opsFacts).toContain(OPS_INTENT.target);
@@ -154,9 +154,9 @@ describe('PlatformSegmentReview (平台部分审阅, S11 AA4b)', () => {
     // Applied: what is left for each instance, and the record it left.
     const next = await screen.findByTestId('platform-admin-proposal-next-steps');
     expect(next.textContent).toContain(
-      '知识库：在门宿主上录入共享凭据，然后等门宿主接管它并上报 Operation 清单，然后审阅这些 Operation 后启用它。',
+      '知识库：在门宿主上录入共享凭据，然后等门宿主接管它并上报动作清单，然后审阅这些动作后启用它。',
     );
-    expect(next.textContent).toContain('运维接口：等门宿主接管它并上报 Operation 清单');
+    expect(next.textContent).toContain('运维接口：等门宿主接管它并上报动作清单');
     expect(
       within(next)
         .getAllByRole('link', { name: '去门实例页' })

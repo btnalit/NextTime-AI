@@ -131,7 +131,7 @@ export function PlatformSegmentReview({
     .filter((item) => item.connector.created)
     .map((item) => item.connector.name);
   const staleText = t(
-    '在你查看之后，平台上的情况变了（例如 gate id 或接入包被占用），所以什么也没有应用。上面已经换成现在的样子，请重新看一遍再确认。',
+    '在你查看之后，平台上的情况变了（例如门 ID 或接入包被占用），所以什么也没有应用。上面已经换成现在的样子，请重新看一遍再确认。',
     'Things on the platform changed after you looked (a gate id or a connector was taken, say), so nothing was applied. The review above now shows how things are; look it over again before confirming.',
   );
 
@@ -557,7 +557,7 @@ export function InstanceFacts({
         },
         {
           key: 'operations',
-          label: t('Operation 来源', 'Operations from'),
+          label: t('动作来源', 'Actions from'),
           value: (
             <span className="wrap-anywhere">{operationSourceText(definition, t, presetLabel)}</span>
           ),

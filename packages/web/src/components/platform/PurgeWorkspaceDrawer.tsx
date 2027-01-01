@@ -91,7 +91,7 @@ export function PurgeWorkspaceDrawer({
         `${result.totalRows} rows deleted across ${tableCount} tables`,
       ),
       t(
-        `${result.activeHandles} 个有效 Handle 将被吊销`,
+        `${result.activeHandles} 个有效会话凭证将被吊销`,
         `${result.activeHandles} live Handle(s) revoked`,
       ),
       ...(result.purgedUsers.length > 0
@@ -104,7 +104,7 @@ export function PurgeWorkspaceDrawer({
         : []),
       ...result.warnings.map((warning) =>
         t(
-          `service Handle 仍在使用：${warning.name ?? warning.principalId}（${warning.activeHandles} 个有效）`,
+          `服务账号的会话凭证仍在使用：${warning.name ?? warning.principalId}（${warning.activeHandles} 个有效）`,
           `A service Handle is still in use: ${warning.name ?? warning.principalId} (${warning.activeHandles} live)`,
         ),
       ),
@@ -198,7 +198,7 @@ function PreviewBody({ result }: { readonly result: PurgeWorkspaceResultWire }) 
           <div className="stack-s">
             <strong>
               {t(
-                <>service Handle 仍在使用 —— {warning.activeHandles} 个有效</>,
+                <>服务账号的会话凭证仍在使用 —— {warning.activeHandles} 个有效</>,
                 <>A service Handle is still in use — {warning.activeHandles} live</>,
               )}
             </strong>
@@ -211,7 +211,7 @@ function PreviewBody({ result }: { readonly result: PurgeWorkspaceResultWire }) 
             />
             <span>
               {t(
-                '采集器或外部运行时可能还在用这个服务账号的 Handle：清除后那个进程会立刻收到 401。先把它指回正确的工作区，再回来清除。',
+                '采集器或外部运行时可能还在用这个服务账号的会话凭证：清除后那个进程会立刻收到 401。先把它指回正确的工作区，再回来清除。',
                 'A collector or external runtime may still be calling with it — it gets 401 the moment the purge runs. Point that process at the right workspace first.',
               )}
             </span>
@@ -227,7 +227,7 @@ function PreviewBody({ result }: { readonly result: PurgeWorkspaceResultWire }) 
           <StatusChip machine="workspaceStatus" status={result.status} size="s" />{' '}
           <StatusChip machine="workspacePurpose" status={result.purpose} size="s" />
         </dd>
-        <dt>{t('有效 Handle', 'Live Handles')}</dt>
+        <dt>{t('有效会话凭证', 'Live Handles')}</dt>
         <dd className="mono" data-testid="purge-preview-active-handles">
           {result.activeHandles}
         </dd>
@@ -291,12 +291,12 @@ function PreviewBody({ result }: { readonly result: PurgeWorkspaceResultWire }) 
         <p className="text-3 text-small" data-testid="purge-preview-host-side">
           {t(
             <>
-              主机侧目录不由内核删除：{result.principalIds.length} 个 Principal 目录、
+              主机侧目录不由内核删除：{result.principalIds.length} 个账号目录、
               {result.taskIds.length} 个任务目录，按 scripts/delete-workspace.sh 清理。
             </>,
             <>
               Host-side directories are not the kernel's to delete: {result.principalIds.length}{' '}
-              principal and {result.taskIds.length} task directories — see
+              account and {result.taskIds.length} task directories — see
               scripts/delete-workspace.sh.
             </>,
           )}

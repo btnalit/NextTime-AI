@@ -103,7 +103,7 @@ export function ownerCredentialConfirmCopy(t: Translate): {
     ),
     impact: [
       t(
-        '管理成员与凭证（添加、停用、改角色，签发 API key 与 Handle）',
+        '管理成员与凭证（添加、停用、改角色，签发 API key 与会话凭证）',
         'Manage members and credentials: add, disable, change roles, issue API keys and Handles',
       ),
       t('批准或驳回动作请求', 'Approve or reject action requests'),

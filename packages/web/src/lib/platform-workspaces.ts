@@ -113,7 +113,7 @@ const PURGE_WORKSPACE_REASON_LABELS: Readonly<
  *  map to the schema: `platform-workspaces.test.ts` does, reading every table with a
  *  `workspace_id` column out of the kernel's migrations (legacy 337). */
 const PURGE_COUNT_LABELS = {
-  capabilityHandles: { zh: 'Handle', en: 'Handle' },
+  capabilityHandles: { zh: '会话凭证', en: 'Handle' },
   sessions: { zh: '会话', en: 'Sessions' },
   tasks: { zh: '任务', en: 'Tasks' },
   workerRuns: { zh: 'Worker 运行', en: 'Worker runs' },
@@ -151,7 +151,7 @@ const PURGE_COUNT_LABELS = {
   observations: { zh: '观察', en: 'Observations' },
   evidence: { zh: '证据', en: 'Evidence' },
   auditRecords: { zh: '审计记录', en: 'Audit records' },
-  principals: { zh: '成员', en: 'Principals' },
+  principals: { zh: '成员', en: 'Accounts' },
   // Legacy 337: the tables §4 does not order, under the names the console uses for them elsewhere
   // (capability labels, the navigation, the quota and profile pages).
   actionRequestReconcileChecks: { zh: '平台核对记录', en: 'Platform reconcile checks' },
@@ -187,13 +187,13 @@ const PURGE_COUNT_LABELS = {
   // uses.
   evalCases: { zh: '评测用例', en: 'Evaluation cases' },
   evalDraftEvaluations: { zh: '草稿评测', en: 'Draft evaluations' },
-  evalFixtureGates: { zh: '用例集的夹具门', en: 'Suite fixture gates' },
+  evalFixtureGates: { zh: '用例集的模拟系统', en: 'Suite simulated systems' },
   evalRuns: { zh: '评测运行', en: 'Evaluation runs' },
   evalSealHits: { zh: '评测防泄漏拦截记录', en: 'Evaluation seal refusals' },
   evalSealHolds: { zh: '评测防泄漏暂停', en: 'Evaluation seal pauses' },
   evalSuiteChanges: { zh: '用例集变更记录', en: 'Suite history entries' },
   evalSuites: { zh: '用例集', en: 'Evaluation suites' },
-  evalTrialCalls: { zh: '评测试跑的夹具调用', en: 'Evaluation fixture calls' },
+  evalTrialCalls: { zh: '评测试跑的模拟调用', en: 'Evaluation simulated calls' },
   evalTrials: { zh: '评测试跑', en: 'Evaluation trials' },
   // Legacy 701 (migrations/core/0057): the names the capability labels use.
   gateAddressChanges: { zh: '门地址申请', en: 'Gate address changes' },

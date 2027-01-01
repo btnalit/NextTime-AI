@@ -54,7 +54,7 @@ describe('roleGains / roleLosses', () => {
 
   it('a sideways move gains one thing and loses another', () => {
     expect(roleGains('operator', 'builder', t)).toEqual([
-      '在能力目录里提议、发布和下线 Operation、Worker、Skill 与流程定义',
+      '在能力目录里提议、发布和下线动作、Worker、Skill 与流程定义',
     ]);
     expect(roleLosses('operator', 'builder', t)).toEqual([
       '批准或驳回动作请求',

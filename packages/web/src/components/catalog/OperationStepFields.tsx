@@ -168,14 +168,14 @@ export function OperationStepFields({
         </Field>
         <Field
           id={`${prefix}-operation`}
-          label={t('Operation 名', 'Operation')}
+          label={t('动作名', 'Action')}
           required
           error={operationError}
           hint={
             manual && !noAbsenceChoice
               ? t(
-                  '手动输入：与门发布的 Operation 名完全一致（区分大小写）。',
-                  'Manual entry: the Operation name exactly as the gate publishes it (case-sensitive).',
+                  '手动输入：与门发布的动作名完全一致（区分大小写）。',
+                  'Manual entry: the action name exactly as the gate publishes it (case-sensitive).',
                 )
               : undefined
           }
@@ -213,8 +213,8 @@ export function OperationStepFields({
                 operations.state.status === 'idle'
                   ? t('先选择门', 'Choose a gate first')
                   : operations.state.status === 'loading'
-                    ? t('正在加载 Operation…', 'Loading Operations…')
-                    : t('输入以搜索 Operation…', 'Type to search Operations…')
+                    ? t('正在加载动作…', 'Loading actions…')
+                    : t('输入以搜索动作…', 'Type to search actions…')
               }
               testId={`${testPrefix}-operation`}
             />
@@ -228,8 +228,8 @@ export function OperationStepFields({
           testId={`${testPrefix}-operations-error`}
         >
           {t(
-            '无法加载这个门的 Operation 列表，已切换为手动输入。',
-            'Could not load this gate’s Operations — switched to manual entry.',
+            '无法加载这个门的动作列表，已切换为手动输入。',
+            'Could not load this gate’s actions — switched to manual entry.',
           )}{' '}
           <Button variant="ghost" size="s" onClick={operations.reload}>
             {t('重试', 'Retry')}
@@ -244,8 +244,8 @@ export function OperationStepFields({
             data-testid={`${testPrefix}-operations-empty`}
           >
             {t(
-              `门「${gate.name}」上没有能确认“不存在”的 Operation：要用的 Operation 得声明哪些回答表示要查的东西不存在，并在发布时有人确认过门用的凭据看得到要查的东西。`,
-              `Gate “${gate.name}” has no Operation that can confirm something is not there: the Operation must declare which answers mean the thing looked up does not exist, and someone must have confirmed at publish that the gate’s credentials can see what it looks up.`,
+              `门「${gate.name}」上没有能确认“不存在”的动作：要用的动作得声明哪些回答表示要查的东西不存在，并在发布时有人确认过门用的凭据看得到要查的东西。`,
+              `Gate “${gate.name}” has no action that can confirm something is not there: the action must declare which answers mean the thing looked up does not exist, and someone must have confirmed at publish that the gate’s credentials can see what it looks up.`,
             )}{' '}
             <RouteLink href={hrefs.catalog('operations')}>
               {t('到能力目录声明并确认', 'Declare and confirm it in the catalog')}
@@ -258,8 +258,8 @@ export function OperationStepFields({
             data-testid={`${testPrefix}-operations-empty`}
           >
             {t(
-              `门「${gate.name}」还没有已发布的 Operation，请手动输入名称。`,
-              `Gate “${gate.name}” has no published Operation yet — type the name manually.`,
+              `门「${gate.name}」还没有已发布的动作，请手动输入名称。`,
+              `Gate “${gate.name}” has no published action yet — type the name manually.`,
             )}
           </span>
         )
