@@ -264,7 +264,9 @@ describe('ModelSwitcher', () => {
     expect(getByTestId('chat-model-health-provider').getAttribute('href')).toBe(
       '#/platform/models?provider=deepseek',
     );
-    expect(getByTestId('chat-model-health-notice').textContent).not.toMatch(/请(工作区所有者|平台管理员)/);
+    expect(getByTestId('chat-model-health-notice').textContent).not.toMatch(
+      /请(工作区所有者|平台管理员)/,
+    );
   });
 
   it('an unverified override with no working model anywhere asks the platform administrator (#530 audit P2)', () => {

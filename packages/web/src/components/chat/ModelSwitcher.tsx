@@ -340,7 +340,7 @@ export function ChatModelHealthNotice({
     next = (
       <>
         {fails
-          ? t('发送会失败，要用它：', 'Sending will fail. To use it, ')
+          ? t('发送会失败。要恢复：', 'Sending will fail. To get it working, ')
           : t('发送可能失败；要稳妥：', 'Sending may fail. To be safe, ')}
         {defaultStep}
         {t('，或', ', or ')}

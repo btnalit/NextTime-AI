@@ -89,6 +89,8 @@ interface Found {
 }
 
 function asks(name: string, source: string): Found[] {
+  // Most files name no role at all: no need to parse them.
+  if (!ZH.test(source) && !EN.test(source)) return [];
   const file = ts.createSourceFile(
     name,
     source,
