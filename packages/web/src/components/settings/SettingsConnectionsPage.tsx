@@ -14,7 +14,7 @@ import { RouteLink } from '../kit/route-link.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { GateCredentialEntry } from '../platform/GateCredentialEntry.js';
 import { WorkspaceContext, useWorkspaceName } from './WorkspaceContext.js';
-import { SettingsRow, SettingsSection } from './settings-layout.js';
+import { SettingsSection } from './settings-layout.js';
 
 export interface SettingsConnectionsPageProps {
   readonly http: CapabilityCaller;
@@ -24,6 +24,7 @@ export interface SettingsConnectionsPageProps {
  * components/settings/SettingsConnectionsPage: 设置 · 连接 (`#/settings/connections`, console
  * redesign batch 2, refactor plan §4.3) — where a person connects their own account on each system
  * this workspace uses, and (an owner) issues a Handle for their own Claude Code / MCP client.
+ * Batch 14d: design docs/console/modules-design-2026-12-24.md §11.6.
  *
  * Closes 3.3's gap — a member could not find 「录入我的凭证」, which sat inside 系统与授权's platform
  * list. The entry itself is that one, unchanged (`platform/GateCredentialEntry`): the console asks
@@ -37,12 +38,21 @@ export function SettingsConnectionsPage({ http }: SettingsConnectionsPageProps) 
   const t = useT();
   const can = useRoleCan(http);
   const workspaceName = useWorkspaceName(http);
+  const issues = can('issue_handle') === true;
   return (
     <div className="page settings-page">
       <PageHeader
         breadcrumb={breadcrumbFor('connections', t)}
         title={t('连接', 'Connections')}
         description={
+          issues
+            ? t(
+                '你在各个系统上的账户，和给本机客户端用的凭证。',
+                'Your accounts on each system, and a Handle for a client on your own machine.',
+              )
+            : t('你在各个系统上的账户。', 'Your accounts on each system.')
+        }
+        more={
           workspaceName !== null
             ? t(
                 `「${workspaceName}」接入的系统，有的按成员各自的账户执行，有的用平台配置的共享凭证或门自己的凭证；按成员账户执行的，在这里录入你自己的。`,
@@ -60,15 +70,17 @@ export function SettingsConnectionsPage({ http }: SettingsConnectionsPageProps) 
         />
       ) : null}
       {can('issue_gate_credential_token') === true ? <MyAccountsSection http={http} /> : null}
-      {can('issue_handle') === true ? <ClaudeCodeSection http={http} /> : null}
+      {issues ? <ClaudeCodeSection http={http} /> : null}
     </div>
   );
 }
 
-/** 我在各系统上的账户: every system this workspace enabled from the platform that runs on each
- *  member's own account (legacy 1025: `credentialMode` `connected_account`), each with the reader's
- *  own credential entry. One on a shared platform credential, or a packaged gate's, takes nothing
- *  from them, and the kernel refuses its token (`credential_mode_mismatch`): not listed. */
+/** 我在各系统上的账户: every system this workspace enabled from the platform. One that runs on each
+ *  member's own account (legacy 1025: `credentialMode` `connected_account`) has the reader's own
+ *  credential entry at the end of its row. One on a shared platform credential, or a packaged
+ *  gate's, takes nothing from them, and the kernel refuses its token (`credential_mode_mismatch`):
+ *  its row says so and has no button (design 2026-12-24 §11.6), after the ones with something to do.
+ *  Whether the reader's is entered already is not readable yet (C-046), so no row claims it. */
 function MyAccountsSection({ http }: { readonly http: CapabilityCaller }) {
   const t = useT();
   const canOpen = useCanOpen(http);
@@ -83,7 +95,10 @@ function MyAccountsSection({ http }: { readonly http: CapabilityCaller }) {
     available.state.status === 'ready'
       ? available.state.data.items.filter((row) => row.gatekeeperId !== null)
       : [];
-  const rows = linked.filter((row) => row.credentialMode === 'connected_account');
+  const rows = [
+    ...linked.filter((row) => row.credentialMode === 'connected_account'),
+    ...linked.filter((row) => row.credentialMode !== 'connected_account'),
+  ];
   return (
     <SettingsSection
       title={t('我在各系统上的账户', 'My accounts on each system')}
@@ -105,16 +120,6 @@ function MyAccountsSection({ http }: { readonly http: CapabilityCaller }) {
             onRetry={() => void available.reload()}
           />
         </div>
-      ) : rows.length === 0 && linked.length > 0 ? (
-        <p
-          className="settings-empty settings-row-description"
-          data-testid="settings-no-member-credentials"
-        >
-          {t(
-            '这个工作区接入的系统都用平台配置的共享凭证或门自己的凭证，没有要你录入的。',
-            'Every system this workspace uses runs on a credential the platform shares or the gate’s own, so there is nothing for you to enter.',
-          )}
-        </p>
       ) : rows.length === 0 ? (
         <p className="settings-empty settings-row-description" data-testid="settings-no-systems">
           {t(
@@ -142,63 +147,90 @@ function SystemAccountRow({
   readonly row: AvailableGateInstanceWire;
 }) {
   const t = useT();
+  const own = row.credentialMode === 'connected_account';
   const platformEnabled = row.status === 'enabled';
   return (
-    <SettingsRow
-      label={row.displayName}
-      description={
-        platformEnabled
-          ? t(
-              '这个系统按成员各自的账户执行：智能体在这里用你的账户做事，没录入前它在这里的动作会失败。',
-              'This system runs on each member’s own account: your agent acts here on yours, and its actions here fail until you enter it.',
-            )
-          : t(
-              '平台已停用这个系统，现在不能录入。',
-              'The platform has turned this system off, so nothing can be entered now.',
-            )
-      }
-      testId={`settings-system-${row.gateId}`}
-    >
-      {platformEnabled ? (
-        <GateCredentialEntry
-          requestToken={() =>
-            http.call<GateHostTokenWire>('issue_gate_credential_token', { gateId: row.gateId })
-          }
-          tokenButtonLabel={t('录入我的凭证', 'Enter my credential')}
-        />
+    <div className="settings-row settings-system-row" data-testid={`settings-system-${row.gateId}`}>
+      <div className="settings-row-text">
+        <span className="settings-row-label">{row.displayName}</span>
+        <span className="settings-row-description">
+          {!own
+            ? row.credentialMode === 'shared'
+              ? t(
+                  '用平台配置的共享凭证，不需要你录入。',
+                  'Runs on a credential the platform shares; nothing for you to enter.',
+                )
+              : t(
+                  '用门自己的凭证，不需要你录入。',
+                  'Runs on the gate’s own credential; nothing for you to enter.',
+                )
+            : platformEnabled
+              ? t(
+                  '用你自己的账户执行：没录入前，智能体在这里的动作会失败。',
+                  'Runs on your own account: your agent’s actions here fail until you enter it.',
+                )
+              : t(
+                  '平台已停用这个系统，现在不能录入。',
+                  'The platform has turned this system off, so nothing can be entered now.',
+                )}
+        </span>
+      </div>
+      {own && platformEnabled ? (
+        <div className="settings-system-entry">
+          <GateCredentialEntry
+            requestToken={() =>
+              http.call<GateHostTokenWire>('issue_gate_credential_token', { gateId: row.gateId })
+            }
+            tokenButtonLabel={t('录入我的凭证', 'Enter my credential')}
+          />
+        </div>
       ) : null}
-    </SettingsRow>
+    </div>
   );
 }
 
-/** 接 Claude Code / MCP: an owner issues a Handle for their own client (`issue_handle` is
- *  owner-only); the Handles issued are listed, and revoked, under 安全. */
+/** 给本机的 Claude Code 等客户端签发凭证: an owner issues a Handle for their own client
+ *  (`issue_handle` is owner-only); the Handles issued are listed, and revoked, under 安全. */
 function ClaudeCodeSection({ http }: { readonly http: CapabilityCaller }) {
   const t = useT();
   const [issued, setIssued] = useState(0);
+  const security = (
+    <RouteLink href={hrefs.security()} className="link-inline">
+      {t('安全', 'Security')}
+    </RouteLink>
+  );
   return (
     <SettingsSection
-      title={t('接 Claude Code / MCP', 'Connect Claude Code / MCP')}
-      description={
-        <>
-          {t(
-            '签发一个会话凭证，让你电脑上的 Claude Code 通过 MCP 以你的身份访问这个工作区。凭证只显示一次。',
-            'Issue a Handle so Claude Code on your computer reaches this workspace as you, over MCP. It is shown once.',
-          )}{' '}
-          <RouteLink href={hrefs.security()} className="link-inline">
-            {issued > 0
-              ? t('在「安全」里查看刚签发的', 'See it under Security')
-              : t(
-                  '已签发的在「安全」里查看和撤销',
-                  'Issued ones are listed and revoked under Security',
-                )}
-          </RouteLink>
-        </>
-      }
+      title={t(
+        '给本机的 Claude Code 等客户端签发凭证',
+        'Issue a Handle for Claude Code on your machine',
+      )}
+      description={t(
+        '让你电脑上的客户端通过 MCP 以你的身份访问这个工作区。凭证只显示一次。',
+        'A client on your computer reaches this workspace as you, over MCP. The Handle is shown once.',
+      )}
       testId="settings-claude-code"
     >
       <div className="settings-row">
-        <IssueOwnHandleSection http={http} onIssued={() => setIssued((count) => count + 1)} />
+        <IssueOwnHandleSection
+          http={http}
+          onIssued={() => setIssued((count) => count + 1)}
+          footnote={
+            issued > 0 ? (
+              <>
+                {t('刚签发的在', 'See the one just issued, and revoke it, under ')}
+                {security}
+                {t('里查看和撤销。', '.')}
+              </>
+            ) : (
+              <>
+                {t('已签发的在', 'Issued ones are listed and revoked under ')}
+                {security}
+                {t('里查看和撤销。', '.')}
+              </>
+            )
+          }
+        />
       </div>
     </SettingsSection>
   );

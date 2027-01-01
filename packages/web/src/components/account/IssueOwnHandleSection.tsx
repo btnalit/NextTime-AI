@@ -1,5 +1,5 @@
 import { type Capability, getCapability } from '@nexttime/shared';
-import { useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { actionHint, actionLabel } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { entryCeilingCapabilities } from '../../lib/entry-ceiling.js';
@@ -11,7 +11,12 @@ import {
 } from '../../lib/handle-ttl.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { useGatekeeperDirectory } from '../approvals/useDirectoryNames.js';
-import { HandleNoteField, IssuedSession, isNoteRefused } from '../handles/HandleNote.js';
+import {
+  HandleNoteField,
+  IssuedSession,
+  handleNoteHint,
+  isNoteRefused,
+} from '../handles/HandleNote.js';
 import { Button } from '../kit/button.js';
 import {
   Dialog,
@@ -22,10 +27,10 @@ import {
   DialogTitle,
 } from '../kit/dialog.js';
 import { ErrorBanner } from '../kit/error-banner.js';
-import { Field } from '../kit/field.js';
+import { Icon } from '../kit/icon.js';
 import { Notice } from '../kit/notice.js';
 import { SameNameId } from '../kit/same-name-id.js';
-import { Select } from '../kit/select.js';
+import { SegmentedChoice } from '../kit/segmented-choice.js';
 
 /** Fallback if the registry shape ever changes — `ISSUE_HANDLE_MAX_TTL_SECONDS` in
  *  `packages/shared/src/capabilities.ts` (30 days), read from the Zod schema below so this page
@@ -89,6 +94,8 @@ export interface IssueOwnHandleSectionProps {
   readonly http: CapabilityCaller;
   /** Legacy 168: a Handle was issued — the page's Handle list reads again. */
   readonly onIssued?: () => void;
+  /** Beside the button: where the page lists what was issued. */
+  readonly footnote?: ReactNode;
 }
 
 function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
@@ -112,6 +119,69 @@ function CopyButton({ text, label }: { readonly text: string; readonly label: st
   );
 }
 
+/** One axis of the Handle's scope: everything the reader has, or 「自己选…」 and the checklist
+ *  (`children`) under it. */
+function ScopeChoice({
+  label,
+  all,
+  unrestricted,
+  onChange,
+  disabled,
+  hint,
+  testId,
+  children,
+}: {
+  readonly label: string;
+  readonly all: string;
+  readonly unrestricted: boolean;
+  readonly onChange: (unrestricted: boolean) => void;
+  readonly disabled: boolean;
+  readonly hint: string;
+  readonly testId: string;
+  readonly children: ReactNode;
+}) {
+  const t = useT();
+  const id = useId();
+  return (
+    <div className="field" data-testid={testId}>
+      <span className="field-label" id={`${id}-label`}>
+        {label}
+      </span>
+      <div
+        role="radiogroup"
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-hint`}
+        className="issue-handle-scope"
+      >
+        <label className="checkbox">
+          <input
+            type="radio"
+            name={id}
+            checked={unrestricted}
+            onChange={() => onChange(true)}
+            disabled={disabled}
+          />
+          <span>{all}</span>
+        </label>
+        <label className="checkbox">
+          <input
+            type="radio"
+            name={id}
+            checked={!unrestricted}
+            onChange={() => onChange(false)}
+            disabled={disabled}
+          />
+          <span>{t('自己选…', 'Let me choose…')}</span>
+        </label>
+      </div>
+      <p className="field-hint" id={`${id}-hint`}>
+        {hint}
+      </p>
+      {unrestricted ? null : children}
+    </div>
+  );
+}
+
 /**
  * components/access/IssueOwnHandleSection (S8 W4 item 2, leftover from `docs/
  * howto-connect-claude-code.md` §前提 "还没有对应的控制台按钮，需要 owner 自己的 API key 直接调用一次
@@ -122,9 +192,8 @@ function CopyButton({ text, label }: { readonly text: string; readonly label: st
  * it on this page.
  *
  * Scope defaults to unrestricted on both axes (howto doc: "不传 scope 时，默认拿到入口 agent 上限 ∩
- * 你的 Grant 的全集") — the two "不限" toggles below mirror `AgentProfileForm`'s inherit/override
- * checklists so unchecking one and ticking specific names is the same gesture a reader already
- * knows from 我的智能体. Submitting with a toggle still checked *omits* that `scope` key entirely
+ * 你的 Grant 的全集") — each axis (`ScopeChoice`) is
+ * 「全部」 or 「自己选…」 with a checklist under it. Submitting with 「全部」 *omits* that `scope` key entirely
  * (never an empty array — an empty array means "zero", not "unrestricted", see
  * `issue-handle-handler.ts`'s `intersectScope`).
  *
@@ -133,7 +202,7 @@ function CopyButton({ text, label }: { readonly text: string; readonly label: st
  * The list of live Handles and revoking one is the 「会话凭证」 card under this one (legacy 168:
  * `handles/HandlesList`, `list_handles` / `revoke_handle`); `onIssued` makes it read again.
  */
-export function IssueOwnHandleSection({ http, onIssued }: IssueOwnHandleSectionProps) {
+export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHandleSectionProps) {
   const t = useT();
   const ttlPresets = ttlPresetDaysWithin(OWN_HANDLE_TTL_PRESET_DAYS, issueHandleMaxTtlSeconds());
   const entryCeiling = entryCeilingCapabilities();
@@ -144,6 +213,7 @@ export function IssueOwnHandleSection({ http, onIssued }: IssueOwnHandleSectionP
   const gateSame = gatekeeperDirectory.same;
 
   // Legacy 168 ②: the shortest preset by default.
+  const submitButton = useRef<HTMLButtonElement>(null);
   const [ttlDays, setTtlDays] = useState(ttlPresets[0] ?? 1);
   const [note, setNote] = useState('');
   const [capabilitiesUnrestricted, setCapabilitiesUnrestricted] = useState(true);
@@ -213,47 +283,22 @@ export function IssueOwnHandleSection({ http, onIssued }: IssueOwnHandleSectionP
     : '';
 
   return (
-    <div className="stack" data-testid="issue-own-handle-section">
-      <p className="text-3 text-small">
-        {/* Legacy 168 ⑤: says outright that this Handle is for clients outside the platform. */}
-        {t(
-          '只供平台外的客户端使用：为你自己电脑上的 Claude Code、pi 等工具签发一个 Handle，等价于「接入指南」里手写的那次 curl 调用。平台里运行的智能体由平台自动发放凭证，不需要在这里签发。',
-          'Only for clients outside the platform: issue a Handle for Claude Code, pi or another tool on your own machine — the same result the connection guide’s hand-written curl call produces. Agents running inside the platform get their credentials from the platform; nothing to issue here.',
-        )}
-      </p>
-      {/* Legacy 147: the scope is fixed when the Handle is issued (`issue_handle` intersects the
-       *  entry ceiling and the caller's gates at that moment), so what is added later never
-       *  reaches a Handle already handed out. */}
-      <p className="text-3 text-small" data-testid="ioh-reissue-note">
-        {t(
-          '能力范围和可用的门在签发时就定下了：之后才授权给你的门、平台升级后新增的能力，已签发的 Handle 都用不上，要用就重新签发一个。',
-          'The capability scope and the gates are fixed when the Handle is issued: a gate granted to you later, or a capability a platform upgrade adds, is not available to a Handle already issued — issue a new one to use it.',
-        )}
-      </p>
-
-      <Field
-        id="ioh-ttl"
+    <div className="issue-handle-form" data-testid="issue-own-handle-section">
+      <SegmentedChoice
         label={t('有效期', 'Valid for')}
+        value={String(ttlDays)}
+        options={ttlPresets.map((days) => ({
+          value: String(days),
+          label: ttlDaysLabel(days, t),
+          testId: `ioh-ttl-${days}`,
+        }))}
+        onChange={(value) => setTtlDays(Number(value))}
+        disabled={submitting}
         hint={t(
-          '到期后需要重新签发（没有续期接口）。用多久选多久，越短越安全。',
-          'Issue a new one after it expires (there is no renewal). Pick only as long as you need; shorter is safer.',
+          '到期后重新签发，不能续期。',
+          'Issue a new one after it expires; there is no renewal.',
         )}
-      >
-        <Select
-          id="ioh-ttl"
-          aria-label={t('有效期', 'Valid for')}
-          className="select-fit"
-          value={String(ttlDays)}
-          onChange={(event) => setTtlDays(Number(event.target.value))}
-          disabled={submitting}
-        >
-          {ttlPresets.map((days) => (
-            <option key={days} value={days}>
-              {ttlDaysLabel(days, t)}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      />
 
       <HandleNoteField
         id="ioh-note"
@@ -261,127 +306,156 @@ export function IssueOwnHandleSection({ http, onIssued }: IssueOwnHandleSectionP
         onChange={setNote}
         disabled={submitting}
         error={error}
+        example={t('例如：笔记本上的 Claude Code', 'For example: Claude Code on my laptop')}
+        hint={t(
+          '会写进审计，所有者、审计员和平台管理员看得到。不要写凭证。',
+          'It goes into the audit log, where owners, auditors and platform administrators can see it. Never put a credential here.',
+        )}
       />
 
-      <fieldset className="field">
-        <legend className="field-label">{t('能力范围', 'Capability scope')}</legend>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={capabilitiesUnrestricted}
-            onChange={(event) => setCapabilitiesUnrestricted(event.target.checked)}
-            disabled={submitting}
-          />
-          <span>
-            {/* Legacy 440: the entry ceiling is not only reads — it proposes, delegates to
-             *  Workers and reports too. */}
-            {t(
-              `不限（入口智能体能用的全部 ${entryCeiling.length} 项能力：查询、提议、委派 Worker、汇报与记录）`,
-              `Unrestricted (all ${entryCeiling.length} capabilities the entry agent may use: reading, proposing, delegating to Workers, reporting and recording)`,
-            )}
-          </span>
-        </label>
-        {!capabilitiesUnrestricted ? (
-          <div className="stack-s" data-testid="ioh-capability-list" style={{ paddingTop: 8 }}>
-            {/* Legacy 439: what it does first, in the reader's language, with its description
-             *  under it (no tooltip-only English); the registry name as secondary text. Grouped by
-             *  the kinds the unrestricted option names (#718 UX P3). */}
-            {CEILING_KINDS.map((kind) => {
-              const members = entryCeiling.filter((capability) => ceilingKind(capability) === kind);
-              if (members.length === 0) return null;
-              return (
-                <fieldset
-                  key={kind}
-                  className="stack-s"
-                  data-testid={`ioh-capability-group-${kind}`}
-                >
-                  <legend className="text-2 text-small">{ceilingKindLabel(kind, t)}</legend>
-                  {members.map((capability) => {
-                    const hint = actionHint(capability.name, t);
-                    return (
-                      <label className="checkbox" key={capability.name}>
-                        <input
-                          type="checkbox"
-                          checked={pickedCapabilities.has(capability.name)}
-                          onChange={() => toggleCapability(capability.name)}
-                          disabled={submitting}
-                        />
-                        <span className="stack-s" style={{ gap: 2 }}>
-                          <span>
-                            {actionLabel(capability.name, t)}{' '}
-                            <span className="mono text-3 text-small">{capability.name}</span>
-                          </span>
-                          {hint !== null ? <span className="text-3 text-small">{hint}</span> : null}
+      <ScopeChoice
+        label={t('能做什么', 'What it may do')}
+        all={t(
+          `智能体能用的全部（${entryCeiling.length} 项）`,
+          `All the agent may use (${entryCeiling.length})`,
+        )}
+        unrestricted={capabilitiesUnrestricted}
+        onChange={setCapabilitiesUnrestricted}
+        disabled={submitting}
+        testId="ioh-capabilities"
+        // Legacy 440: the entry ceiling is not only reads — it proposes, delegates to Workers and
+        // reports too.
+        hint={t(
+          '包括查询、提议、委派 Worker、汇报与记录。',
+          'Reading, proposing, delegating to Workers, reporting and recording.',
+        )}
+      >
+        <div className="stack-s" data-testid="ioh-capability-list">
+          {/* Legacy 439: what it does first, in the reader's language, with its description
+           *  under it (no tooltip-only English); the registry name as secondary text. Grouped by
+           *  the kinds the unrestricted option names (#718 UX P3). */}
+          {CEILING_KINDS.map((kind) => {
+            const members = entryCeiling.filter((capability) => ceilingKind(capability) === kind);
+            if (members.length === 0) return null;
+            return (
+              <fieldset key={kind} className="stack-s" data-testid={`ioh-capability-group-${kind}`}>
+                <legend className="text-2 text-small">{ceilingKindLabel(kind, t)}</legend>
+                {members.map((capability) => {
+                  const hint = actionHint(capability.name, t);
+                  return (
+                    <label className="checkbox" key={capability.name}>
+                      <input
+                        type="checkbox"
+                        checked={pickedCapabilities.has(capability.name)}
+                        onChange={() => toggleCapability(capability.name)}
+                        disabled={submitting}
+                      />
+                      <span className="stack-s" style={{ gap: 2 }}>
+                        <span>
+                          {actionLabel(capability.name, t)}{' '}
+                          <span className="mono text-3 text-small">{capability.name}</span>
                         </span>
-                      </label>
-                    );
-                  })}
-                </fieldset>
-              );
-            })}
-          </div>
-        ) : null}
-      </fieldset>
+                        {hint !== null ? <span className="text-3 text-small">{hint}</span> : null}
+                      </span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+            );
+          })}
+        </div>
+      </ScopeChoice>
 
-      <fieldset className="field">
-        <legend className="field-label">{t('可用的门', 'Gatekeepers')}</legend>
-        <p className="text-3 text-small">
-          {t(
-            '只读调用不受这里限制：本工作区启用的系统都能读（每次调用照旧审计）；这里只收窄写操作的授权。',
-            'Reads are not limited here: every system enabled in this workspace can be read (each call is still audited); this only narrows the grant for write operations.',
+      <ScopeChoice
+        label={t('能用哪些系统', 'Which systems')}
+        all={t('我被授权的全部', 'Every one granted to me')}
+        unrestricted={gatekeepersUnrestricted}
+        onChange={setGatekeepersUnrestricted}
+        disabled={submitting}
+        testId="ioh-gatekeepers"
+        hint={t(
+          '只读的调用不受这里限制，每次照常记审计。',
+          'Reads are not limited here; each one is still audited.',
+        )}
+      >
+        <div className="stack-s" data-testid="ioh-gatekeeper-list">
+          {gatekeeperOptions.length === 0 ? (
+            <p className="text-3 text-small">{t('没有可选的门。', 'No gates available.')}</p>
+          ) : (
+            gatekeeperOptions.map((row) => (
+              <label className="checkbox" key={row.id}>
+                <input
+                  type="checkbox"
+                  checked={pickedGatekeepers.has(row.id)}
+                  onChange={() => toggleGatekeeper(row.id)}
+                  disabled={submitting}
+                />
+                <span>
+                  {row.name}
+                  <SameNameId id={row.id} same={gateSame} />
+                </span>
+              </label>
+            ))
           )}
-        </p>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={gatekeepersUnrestricted}
-            onChange={(event) => setGatekeepersUnrestricted(event.target.checked)}
-            disabled={submitting}
-          />
-          <span>{t('不限（你已被授权的全部门）', 'Unrestricted (every gate granted to you)')}</span>
-        </label>
-        {!gatekeepersUnrestricted ? (
-          <div className="stack-s" data-testid="ioh-gatekeeper-list" style={{ paddingTop: 8 }}>
-            {gatekeeperOptions.length === 0 ? (
-              <p className="text-3 text-small">{t('没有可选的门。', 'No gates available.')}</p>
-            ) : (
-              gatekeeperOptions.map((row) => (
-                <label className="checkbox" key={row.id}>
-                  <input
-                    type="checkbox"
-                    checked={pickedGatekeepers.has(row.id)}
-                    onChange={() => toggleGatekeeper(row.id)}
-                    disabled={submitting}
-                  />
-                  <span>
-                    {row.name}
-                    <SameNameId id={row.id} same={gateSame} />
-                  </span>
-                </label>
-              ))
+        </div>
+      </ScopeChoice>
+
+      <details className="issue-handle-notes" data-testid="ioh-before">
+        <summary>
+          <Icon name="chevron-right" className="icon-chevron" />
+          {t('签发前要知道的三件事', 'Three things to know before issuing')}
+        </summary>
+        <ol>
+          <li>
+            {/* Legacy 168 ⑤: says outright that this Handle is for clients outside the platform. */}
+            {t(
+              '只供平台外的客户端使用：为你自己电脑上的 Claude Code、pi 等工具签发一个 Handle，等价于「接入指南」里手写的那次 curl 调用。平台里运行的智能体由平台自动发放凭证，不需要在这里签发。',
+              'Only for clients outside the platform: issue a Handle for Claude Code, pi or another tool on your own machine — the same result the connection guide’s hand-written curl call produces. Agents running inside the platform get their credentials from the platform; nothing to issue here.',
             )}
-          </div>
-        ) : null}
-      </fieldset>
+          </li>
+          {/* Legacy 147: the scope is fixed when the Handle is issued (`issue_handle` intersects the
+           *  entry ceiling and the caller's gates at that moment), so what is added later never
+           *  reaches a Handle already handed out. */}
+          <li data-testid="ioh-reissue-note">
+            {t(
+              '能力范围和可用的门在签发时就定下了：之后才授权给你的门、平台升级后新增的能力，已签发的 Handle 都用不上，要用就重新签发一个。用多久选多久，越短越安全。只读调用不受「能用哪些系统」限制：本工作区启用的系统都能读（每次调用照旧审计）；那里只收窄写操作的授权。',
+              'The capability scope and the gates are fixed when the Handle is issued: a gate granted to you later, or a capability a platform upgrade adds, is not available to a Handle already issued — issue a new one to use it. Pick only as long as you need; shorter is safer. Reads are not limited by “Which systems”: every system enabled in this workspace can be read (each call is still audited); it only narrows the grant for write operations.',
+            )}
+          </li>
+          <li data-testid="ioh-note-readers">
+            {t('备注：', 'The note: ')}
+            {handleNoteHint(t)}
+          </li>
+        </ol>
+      </details>
 
       {error !== null && !isNoteRefused(error) ? (
         <ErrorBanner error={error} title={t('无法签发', 'Could not issue the Handle')} />
       ) : null}
 
-      <div className="row" style={{ justifyContent: 'flex-end' }}>
+      <div className="issue-handle-foot">
+        <span className="text-3 text-small">{footnote}</span>
         <Button
+          ref={submitButton}
           variant="primary"
           onClick={() => void submit()}
           disabled={submitting}
           data-testid="ioh-submit"
         >
-          {submitting ? t('签发中…', 'Issuing…') : t('签发', 'Issue')}
+          {submitting ? t('签发中…', 'Issuing…') : t('签发凭证', 'Issue')}
         </Button>
       </div>
 
       <Dialog open={issued !== null} onOpenChange={(open) => !open && closeIssued()}>
         {issued ? (
-          <DialogContent data-testid="issue-own-handle-dialog">
+          <DialogContent
+            // The button that opened it was disabled while it ran, which dropped its focus.
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              submitButton.current?.focus();
+            }}
+            data-testid="issue-own-handle-dialog"
+          >
             <DialogHeader>
               <DialogTitle>{t('你的 Handle', 'Your Handle')}</DialogTitle>
               <DialogDescription>

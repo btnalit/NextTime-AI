@@ -410,6 +410,7 @@ describe('hrefs', () => {
       { kind: 'evaluation', tab: 'suites' },
       { kind: 'evaluation', tab: 'suites', itemId: 's-1' },
       { kind: 'evaluation', tab: 'drafts' },
+      { kind: 'evaluation', tab: 'holds' },
       { kind: 'evaluation', tab: 'drafts', itemId: 'e-1' },
       { kind: 'models' },
       { kind: 'audit' },

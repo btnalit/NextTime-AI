@@ -11,12 +11,12 @@ import { useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { assertionSentence } from '../../lib/eval-cases.js';
+import { endedRuns } from '../../lib/eval-compare.js';
 import {
   budgetStanding,
-  callAnswerText,
-  callTargetText,
   formatUsd,
   reportSummary,
+  runOutcomeStatus,
   trialErrorText,
   trialOutcomeStatus,
   trialStartErrors,
@@ -36,6 +36,7 @@ import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
+import { CompareTrials } from './CompareTrials.js';
 import {
   RaiseBudgetHint,
   budgetLine,
@@ -44,6 +45,7 @@ import {
   useEvalBudget,
   useIsOwner,
 } from './EvalBudget.js';
+import { TrialCallItem } from './TrialCallItem.js';
 
 /** How often a running trial is read again. */
 const RUNNING_POLL_MS = 3000;
@@ -63,7 +65,7 @@ export interface CaseTrialsProps {
  * starts. The latest run is shown whole and read again while it runs: its outcome, each assertion
  * as the case states it and whether it held, every fixture call in order with the rule that
  * answered it, the Worker's report, cost and tokens. Earlier runs of this case row are listed
- * below it and open in its place.
+ * below it and open in its place, and two that ended can be compared (`CompareTrials`).
  *
  * The evaluation Task itself acts for the workspace's evaluation service principal, so only the
  * owner can open it under 任务; everyone else reads the trial here.
@@ -86,6 +88,7 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
   const [shownId, setShownId] = useState<string | null>(null);
   const [startOpen, setStartOpen] = useState(false);
   const runRows = runs.state.status === 'ready' ? runs.state.data : [];
+  const ended = endedRuns(runRows);
   const selectedId = shownId ?? runRows[0]?.id ?? null;
   const live = evalCase.retiredInVersion === null;
   const canStart = live && can('start_eval_case_trial') !== false;
@@ -240,6 +243,14 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
             isOwner={isOwner}
             onEnded={onRunEnded}
           />
+          {ended.length > 1 ? (
+            <CompareTrials
+              http={http}
+              runs={ended}
+              evalCase={evalCase}
+              gates={suite.fixtureGates}
+            />
+          ) : null}
           {runRows.length > 1 ? (
             <details className="disclosure" data-testid="eval-case-trials-earlier">
               <summary>
@@ -273,14 +284,7 @@ function RunRow({
   readonly onOpen: () => void;
 }) {
   const t = useT();
-  const status =
-    run.running > 0
-      ? 'running'
-      : run.errored > 0
-        ? 'errored'
-        : run.failed > 0
-          ? 'failed'
-          : 'passed';
+  const status = runOutcomeStatus(run);
   return (
     <li data-testid="eval-case-trial-row" data-run-id={run.id}>
       <span className="row-wrap">
@@ -500,23 +504,7 @@ export function TrialView({
         ) : (
           <ol className="eval-suite-history">
             {trial.calls.map((call) => (
-              <li key={call.seq} data-testid="eval-case-trial-call" data-answer={call.answer}>
-                <span className="row-wrap">
-                  <span className="tag tabular">{call.seq}</span>
-                  <span className="mono wrap-anywhere">{callTargetText(call)}</span>
-                </span>
-                <span
-                  className={`text-small${call.answer === 'unanswered' ? ' text-warn' : ' text-2'}`}
-                >
-                  {callAnswerText(call, t)}
-                </span>
-                {Object.keys(call.params).length > 0 ? (
-                  <details className="disclosure">
-                    <summary>{t('调用参数', 'Parameters')}</summary>
-                    <pre className="code-block">{prettyJsonVisible(call.params)}</pre>
-                  </details>
-                ) : null}
-              </li>
+              <TrialCallItem key={call.seq} item={call} />
             ))}
           </ol>
         )}

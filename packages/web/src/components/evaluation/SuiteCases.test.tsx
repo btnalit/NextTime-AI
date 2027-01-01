@@ -1035,6 +1035,104 @@ describe('CaseTrials (S10 E3-2a 试跑)', () => {
     );
   });
 
+  /** Three ended runs of the case, newest first. */
+  function threeRuns(): EvalRunWire[] {
+    const satisfied = [
+      { index: 0, outcome: 'satisfied' as const, note: null },
+      { index: 1, outcome: 'satisfied' as const, note: null },
+    ];
+    return [
+      runOf(
+        { environmentDigest: 'v1:other', result: { summary: 'third' } },
+        { id: 'r-3', createdAt: '2026-11-03T00:00:00.000Z' },
+      ),
+      runOf(
+        {
+          verdict: 'passed',
+          assertions: satisfied,
+          calls: trialOf().calls.slice(0, 1),
+          result: { summary: 'second' },
+        },
+        { id: 'r-2', createdAt: '2026-11-02T00:00:00.000Z' },
+      ),
+      runOf({ result: { summary: 'first' } }, { id: 'r-1' }),
+    ];
+  }
+
+  it('batch 14d: two ended runs compare side by side, the newest two first, read only once opened', async () => {
+    const cases = [wholeCase()];
+    const runs = threeRuns();
+    const http = scriptedHttp({
+      ...handlers(
+        'builder',
+        () => suite(cases),
+        () => cases,
+      ),
+      list_eval_runs: () => ({ items: runs.map(summaryOfRun) }),
+      get_eval_run: (params) => runs.find((run) => run.id === (params as { runId: string }).runId),
+    });
+    const reads = () =>
+      http.calls
+        .filter((c) => c.name === 'get_eval_run')
+        .map((c) => (c.params as { runId: string }).runId);
+    const trials = await openCaseTrials(http);
+    const block = (await within(trials).findByTestId('eval-compare')) as HTMLDetailsElement;
+    expect(reads()).not.toContain('r-2');
+    block.open = true;
+    fireEvent(block, new Event('toggle'));
+
+    const result = await within(block).findByTestId('eval-compare-result');
+    expect(within(result).getByTestId('eval-compare-summary').textContent).toContain(
+      '2 条断言里，1 条变成不成立。',
+    );
+    const rows = within(result).getAllByTestId('eval-compare-assertion');
+    expect(rows.map((row) => row.getAttribute('data-change'))).toEqual(['same', 'worse']);
+    expect(rows[1]?.textContent).toContain('原来成立');
+    // Another environment: the difference need not be the Worker's.
+    expect(within(result).getByTestId('eval-compare-environment')).toBeTruthy();
+    const calls = within(result).getByTestId('eval-compare-calls');
+    expect(calls.textContent).toContain('前一次 1 次，后一次 2 次，从第 2 次开始不同');
+    expect(within(calls).getAllByTestId('eval-case-trial-call')).toHaveLength(1);
+    expect(within(result).getByTestId('eval-compare-reports').textContent).toMatch(/second.*third/);
+
+    // The earlier run never comes after the later one: each list offers only what fits the other.
+    const earlier = within(block).getByLabelText('前一次') as HTMLSelectElement;
+    const later = within(block).getByLabelText('后一次') as HTMLSelectElement;
+    expect([...earlier.options].map((o) => o.value)).toEqual(['r-2', 'r-1']);
+    expect([...later.options].map((o) => o.value)).toEqual(['r-3']);
+    fireEvent.change(earlier, { target: { value: 'r-1' } });
+    await waitFor(() =>
+      expect(within(block).getByTestId('eval-compare-summary').textContent).toContain(
+        '2 条断言的结果都一样。',
+      ),
+    );
+    expect([...later.options].map((o) => o.value)).toEqual(['r-3', 'r-2']);
+    fireEvent.change(later, { target: { value: 'r-2' } });
+    await waitFor(() =>
+      expect(within(block).getByTestId('eval-compare-summary').textContent).toContain(
+        '1 条变成成立',
+      ),
+    );
+    expect(within(block).queryByTestId('eval-compare-environment')).toBeNull();
+  });
+
+  it('batch 14d: one ended run, or one still running beside it, offers no comparison', async () => {
+    const cases = [wholeCase()];
+    const runs = [runOf({ status: 'running', finishedAt: null }, { id: 'r-2' }), runOf()];
+    const http = scriptedHttp({
+      ...handlers(
+        'builder',
+        () => suite(cases),
+        () => cases,
+      ),
+      list_eval_runs: () => ({ items: runs.map(summaryOfRun) }),
+      get_eval_run: (params) => runs.find((run) => run.id === (params as { runId: string }).runId),
+    });
+    const trials = await openCaseTrials(http);
+    await within(trials).findByTestId('eval-case-trial');
+    expect(within(trials).queryByTestId('eval-compare')).toBeNull();
+  });
+
   it('a suite changed since it was opened refuses the start and says nothing ran', async () => {
     const cases = [wholeCase()];
     const http = scriptedHttp({

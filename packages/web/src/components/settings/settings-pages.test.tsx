@@ -80,6 +80,7 @@ function actions(overrides: Partial<ShellActions> = {}): ShellActions {
     creatingChat: false,
     canSwitchWorkspace: true,
     switchWorkspace: vi.fn(),
+    workspaces: [],
     singleKeys: true,
     ...overrides,
   };
@@ -278,10 +279,15 @@ describe('设置 · 连接', () => {
     // Legacy 1131: the page says the others run on a shared credential or the gate's own, as a
     // packaged gate (`credentialMode: null`) does.
     expect(document.body.textContent).toContain('有的用平台配置的共享凭证或门自己的凭证');
-    expect(row.textContent).toContain('这个系统按成员各自的账户执行');
+    expect(row.textContent).toContain('用你自己的账户执行');
     expect(within(row).getByRole('button', { name: '录入我的凭证' })).toBeTruthy();
-    expect(screen.queryByTestId('settings-system-g-2')).toBeNull();
-    expect(screen.queryByTestId('settings-system-g-3')).toBeNull();
+    // Batch 14d: the others are listed, so nobody looks for them, and say there is nothing to do.
+    const shared = screen.getByTestId('settings-system-g-2');
+    expect(shared.textContent).toContain('用平台配置的共享凭证，不需要你录入');
+    expect(screen.getByTestId('settings-system-g-3').textContent).toContain(
+      '用门自己的凭证，不需要你录入',
+    );
+    expect(within(shared).queryByRole('button')).toBeNull();
     expect(screen.getAllByRole('button', { name: '录入我的凭证' })).toHaveLength(1);
   });
 
@@ -297,11 +303,68 @@ describe('设置 · 连接', () => {
     });
     render(<SettingsConnectionsPage http={http} />);
     // Legacy 1131: a packaged gate runs on its own credential, not one the platform shares.
-    expect((await screen.findByTestId('settings-no-member-credentials')).textContent).toContain(
-      '都用平台配置的共享凭证或门自己的凭证',
+    expect((await screen.findByTestId('settings-system-g-3')).textContent).toContain(
+      '门自己的凭证',
     );
+    expect(screen.getByTestId('settings-system-g-2').textContent).toContain('共享凭证');
+    // Not enabled in this workspace.
+    expect(screen.queryByTestId('settings-system-g-4')).toBeNull();
     expect(screen.queryByTestId('settings-no-systems')).toBeNull();
     expect(screen.queryByRole('button', { name: '录入我的凭证' })).toBeNull();
+  });
+
+  it('batch 14d: the header says only what this reader finds on the page', async () => {
+    render(<SettingsConnectionsPage http={scriptedHttp('member')} />);
+    await screen.findByTestId('settings-no-systems');
+    expect(screen.getByTestId('page-header-more').querySelector('summary')?.textContent).toContain(
+      '你在各个系统上的账户。',
+    );
+    cleanup();
+    render(<SettingsConnectionsPage http={scriptedHttp('owner')} />);
+    await screen.findByTestId('settings-claude-code');
+    expect(screen.getByTestId('page-header-more').querySelector('summary')?.textContent).toContain(
+      '和给本机客户端用的凭证。',
+    );
+  });
+
+  it('batch 14d: the workspace is a menu in the header, and picking another switches to it', async () => {
+    const shell = actions({
+      workspaces: [
+        { id: 'ws-1', name: 'Acme', role: '所有者', current: true },
+        { id: 'ws-2', name: '数据平台', role: '构建者', current: false },
+      ],
+    });
+    render(
+      <ShellActionsProvider value={shell}>
+        <SettingsConnectionsPage http={scriptedHttp('owner')} />
+      </ShellActionsProvider>,
+    );
+    const open = async () =>
+      fireEvent.pointerDown(await screen.findByRole('button', { name: /^工作区：\s*Acme/ }), {
+        button: 0,
+      });
+    await open();
+    const here = await screen.findByRole('menuitemradio', { name: /Acme/ });
+    expect(here.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(here);
+    expect(shell.switchWorkspace).not.toHaveBeenCalled();
+    await open();
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /数据平台.*构建者/ }));
+    expect(shell.switchWorkspace).toHaveBeenCalledWith('ws-2');
+    // The switch mounts the page anew: the keyboard is back on the menu's button, not at the top.
+    cleanup();
+    render(
+      <ShellActionsProvider
+        value={actions({
+          workspaces: shell.workspaces.map((w) => ({ ...w, current: w.id === 'ws-2' })),
+        })}
+      >
+        <SettingsConnectionsPage http={scriptedHttp('owner')} />
+      </ShellActionsProvider>,
+    );
+    await waitFor(() =>
+      expect(document.activeElement?.className).toContain('settings-workspace-switch'),
+    );
   });
 
   it('a system the platform turned off says so and offers no entry', async () => {
@@ -314,7 +377,7 @@ describe('设置 · 连接', () => {
     expect(within(row).queryByRole('button')).toBeNull();
   });
 
-  it('with no system enabled here it says so; an owner also gets 接 Claude Code / MCP', async () => {
+  it('with no system enabled here it says so; an owner also gets 签发凭证', async () => {
     const http = scriptedHttp('owner');
     render(<SettingsConnectionsPage http={http} />);
     expect(await screen.findByTestId('settings-no-systems')).toBeTruthy();
