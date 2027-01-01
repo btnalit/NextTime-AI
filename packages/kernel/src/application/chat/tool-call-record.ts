@@ -99,6 +99,10 @@ const RESULT_READ_CHARS = TOOL_CALL_RESULT_PREVIEW_CHARS + SECRET_MARGIN_CHARS;
 const REPLACED_ID_PREFIX = 'redacted-';
 const REPLACED_ID_DIGEST_CHARS = 12;
 
+/** Whether an id or a name may be a longer one cut at `bound`, as worker mode cuts it before it is
+ *  sent: it fills the bound (one short of it where a surrogate pair lay across). */
+const mayBeCut = (text: string, bound: number): boolean => text.length >= bound - 1;
+
 /**
  * A call's id as the record, the live stream and the logs show it: as given, unless a value rule
  * would hide something in it or it is longer than is read (`WORKER_TOOL_CALL_ID_MAX_CHARS`, what
@@ -107,10 +111,11 @@ const REPLACED_ID_DIGEST_CHARS = 12;
  * (`insertToolCallMessage`, `storeWorkerToolCalls`), and the console pairs the live call with its
  * record by it, so two ids must stay two. It depends on the id alone, so a call's start, its end and
  * its record agree without the kernel remembering anything, across a restart too. Counted as one
- * value when a rule found something; an id only too long is replaced unread, and counts nothing.
+ * value when a rule found something; an id only too long is replaced unread, and counts nothing. One
+ * that fills the bound is too long as well: worker mode cuts an id there, so it may be a part of one.
  */
 export function shownToolCallId(toolCallId: string): Scrubbed<string> {
-  const read = toolCallId.length <= WORKER_TOOL_CALL_ID_MAX_CHARS;
+  const read = !mayBeCut(toolCallId, WORKER_TOOL_CALL_ID_MAX_CHARS);
   if (read && scrubSecretValues(toolCallId).value === toolCallId) {
     return { value: toolCallId, redactedValues: 0 };
   }
@@ -123,7 +128,8 @@ export function shownToolCallId(toolCallId: string): Scrubbed<string> {
 
 /** A tool's name as the record and the live stream show it: every secret-looking value in it
  *  replaced, and no more of it than `report_tool_calls` takes (`scrubbedCut`: the cut never leaves
- *  the start of a secret). */
+ *  the start of a secret). Of a name that fills the bound, what may have been cut with the rest —
+ *  the word it ends in — is left out. */
 export function shownToolName(name: string): Scrubbed<string> {
   let read: Scrubbed<string> = { value: name, redactedValues: 0 };
   const scrub = (text: string): string => {
@@ -131,9 +137,9 @@ export function shownToolName(name: string): Scrubbed<string> {
     return read.value;
   };
   const value =
-    name.length <= WORKER_TOOL_CALL_NAME_MAX_CHARS
-      ? scrub(name)
-      : scrubbedCut(name, WORKER_TOOL_CALL_NAME_MAX_CHARS, scrub);
+    name.length > WORKER_TOOL_CALL_NAME_MAX_CHARS
+      ? scrubbedCut(name, WORKER_TOOL_CALL_NAME_MAX_CHARS, scrub)
+      : scrub(mayBeCut(name, WORKER_TOOL_CALL_NAME_MAX_CHARS) ? name.replace(/\S*$/, '…') : name);
   return { ...read, value };
 }
 
@@ -284,60 +290,38 @@ export function storedToolCallIdentityHides(content: Record<string, unknown>): b
   );
 }
 
-/** A runtime `message`'s content with secrets scrubbed. Its text — every field that is a string —
- *  by the value rules, each past `MESSAGE_TEXT_MAX_CHARS` cut there (`scrubbedCut`: it reads
- *  `CUT_LOOKAHEAD_CHARS` further, so the cut never leaves the start of a secret). The agent can be
- *  talked into repeating its own Handle in its answer as easily as into running `env`. Anything
- *  else a field holds, and the fields' own names, are read as a call's arguments are: at any depth,
- *  the key rule included, up to the same bound a field (agent-host sends `{text}` alone; the wire
- *  schema takes any record). `cut` says whether any field was cut. */
+/** A runtime `message`'s content with secrets scrubbed. Its `text` by the value rules, cut past
+ *  `MESSAGE_TEXT_MAX_CHARS` (`scrubbedCut`: it reads `CUT_LOOKAHEAD_CHARS` further, so the cut never
+ *  leaves the start of a secret): the agent can be talked into repeating its own Handle in its
+ *  answer as easily as into running `env`. The other fields, their names included, as a call's
+ *  arguments are: at any depth, the key rule too, up to the same bound for all of them together
+ *  (agent-host sends `{text}` alone; the wire schema takes any record). `cut` says whether either
+ *  was cut. */
 export function redactMessageContent(
   content: Record<string, unknown>,
 ): Scrubbed<Record<string, unknown>> & { readonly cut: boolean } {
-  let redactedValues = 0;
-  let cut = false;
+  const { text, ...rest } = content;
+  const others = redactSecrets(typeof text === 'string' ? rest : content, {
+    isSecretKey: namesASecretField,
+    jsonTextFields: true,
+    maxChars: MESSAGE_TEXT_MAX_CHARS,
+  });
+  let redactedValues = others.redactedValues;
+  let cut = others.omitted;
   const tally: TailTally = { tails: 0, tailChars: 0 };
-  const out = new Map<string, unknown>();
-  const scrub = (text: string): string => {
-    const scrubbed = tallied(tally, scrubSecretValues(text));
+  tallied(tally, others);
+  const scrub = (part: string): string => {
+    const scrubbed = tallied(tally, scrubSecretValues(part));
     redactedValues += scrubbed.redactedValues;
     return scrubbed.value;
   };
-  const readText = (text: string): string => {
-    if (text.length <= MESSAGE_TEXT_MAX_CHARS) return scrub(text);
-    cut = true;
-    return `${scrubbedCut(text, MESSAGE_TEXT_MAX_CHARS, scrub)}…`;
-  };
-  for (const [key, value] of Object.entries(content)) {
-    const text = typeof value === 'string' && !namesASecretField(key) ? value : undefined;
-    const field = tallied(
-      tally,
-      redactSecrets(
-        { [key]: text === undefined ? value : null },
-        {
-          isSecretKey: namesASecretField,
-          jsonTextFields: true,
-          maxChars: MESSAGE_TEXT_MAX_CHARS,
-        },
-      ),
-    );
-    redactedValues += field.redactedValues;
-    cut ||= field.omitted;
-    for (const [shownKey, shown] of Object.entries(field.value as Record<string, unknown>)) {
-      // Two names that come out the same stay two fields, as in `redactSecrets`.
-      let name = shownKey;
-      for (let n = 2; out.has(name); n += 1) name = `${shownKey} (${n})`;
-      out.set(name, text === undefined ? shown : readText(text));
-    }
+  const value = others.value as Record<string, unknown>;
+  if (typeof text === 'string') {
+    const long = text.length > MESSAGE_TEXT_MAX_CHARS;
+    cut ||= long;
+    value.text = long ? `${scrubbedCut(text, MESSAGE_TEXT_MAX_CHARS, scrub)}…` : scrub(text);
   }
-  return {
-    ...withTailCounts(
-      { value: Object.fromEntries(out), redactedValues },
-      tally.tails,
-      tally.tailChars,
-    ),
-    cut,
-  };
+  return { ...withTailCounts({ value, redactedValues }, tally.tails, tally.tailChars), cut };
 }
 
 /** `text` (already scrubbed) cut to `limit`, never through a surrogate pair (legacy 834).

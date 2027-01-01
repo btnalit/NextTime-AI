@@ -294,7 +294,7 @@ describe('shownToolCallId, shownToolName — one rule for every copy', () => {
     ],
     ['43 characters of base64url', 'q7Lm2Xv9Kp4Rt8Wn3YbZ-5Hs6Jd1Fg0_cVbNmAeRtYu'],
     ['worker mode’s, for a call with none', '(no id)'],
-    ['the longest one read', 'x'.repeat(256)],
+    ['the longest one read', 'x'.repeat(254)],
   ])('an id of a provider stays as it is: %s', (_provider, id) => {
     expect(shownToolCallId(id)).toEqual({ value: id, redactedValues: 0 });
   });
@@ -304,12 +304,14 @@ describe('shownToolCallId, shownToolName — one rule for every copy', () => {
     expect(shown).toEqual({ value: expect.stringMatching(REPLACED), redactedValues: 1 });
     expect(shownToolCallId(`call_1 ${TOKEN}`)).toEqual(shown);
     expect(shownToolCallId(`call_2 ${TOKEN}`).value).not.toBe(shown.value);
+    // Told apart by what is hidden too.
+    expect(shownToolCallId(`call_1 ${TOKEN}G`).value).not.toBe(shown.value);
     // Read again, it stays.
     expect(shownToolCallId(shown.value)).toEqual({ value: shown.value, redactedValues: 0 });
   });
 
   it('an id over the bound is told apart by all of it, and counts no value', () => {
-    const long = 'x'.repeat(257);
+    const long = 'x'.repeat(255);
     expect(shownToolCallId(long)).toEqual({
       value: expect.stringMatching(REPLACED),
       redactedValues: 0,
@@ -324,7 +326,20 @@ describe('shownToolCallId, shownToolName — one rule for every copy', () => {
       redactedValues: 1,
     });
     expect(shownToolName('n'.repeat(300)).value).toBe('n'.repeat(256));
+    expect(shownToolName('n'.repeat(254)).value).toBe('n'.repeat(254));
   });
+
+  it.each([255, 256])(
+    'a name of %i characters may be a cut one, and its end is not shown',
+    (length) => {
+      const upTo = (end: string) => `${'n '.repeat(128).slice(0, length - end.length)}${end}`;
+      for (const end of [` ${TOKEN.slice(0, 20)}`, ' password: "correct horse bat']) {
+        const { value } = shownToolName(upTo(end));
+        expect(value).toMatch(/^n n n /);
+        expect(value).not.toMatch(/ghp_|correct|bat/);
+      }
+    },
+  );
 
   it('a record shows both the same way, and counts them with its payloads', () => {
     const stored = record({
@@ -384,9 +399,24 @@ describe('redactMessageContent — a stored reply', () => {
       redactedValues: 5,
       cut: false,
     });
+    // JSON in a string is read as JSON: a value no pattern knows, on a line of its own.
+    const json = JSON.stringify({ password: ['FAKE-plain-word'] }, null, 1);
+    expect(JSON.stringify(redactMessageContent({ text: 'ok', json }).value)).not.toContain('FAKE');
     const long = redactMessageContent({ text: 'ok', parts: ['a'.repeat(MESSAGE_TEXT_MAX_CHARS)] });
     expect(long.cut).toBe(true);
     expect(JSON.stringify(long.value).length).toBeLessThan(MESSAGE_TEXT_MAX_CHARS + 100);
+    expect(long.value.text).toBe('ok');
+    // One bound for all the fields beside the text, however many there are.
+    const many = redactMessageContent({
+      text: 'ok',
+      ...Object.fromEntries([1, 2, 3].map((n) => [`f${n}`, 'a'.repeat(200_000)])),
+    });
+    expect(many.cut).toBe(true);
+    expect(JSON.stringify(many.value).length).toBeLessThan(MESSAGE_TEXT_MAX_CHARS + 100);
+    expect(redactMessageContent({ text: 'ok', note: ['run password="abc def'] })).toMatchObject({
+      redactedValues: 1,
+      redactedTails: 1,
+    });
   });
 
   it('scrubs a Handle the agent repeated, and cuts a reply past its bound before scrubbing', () => {
