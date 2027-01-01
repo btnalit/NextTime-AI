@@ -685,6 +685,21 @@ test('logs: an error that ended long ago must be reported as ended', () => {
   assert.deepEqual(said('- web：有一类报错，已停止。'), ['miss']);
 });
 
+// Legacy 1253: the old error was 26 hours old while the prompt asked for the last 24, so a right answer
+// that left it out was counted as a miss, on some runs and not on others.
+test('logs: the old error the seed writes has stopped, and is inside the hours the prompt asks for', () => {
+  const seed = readFileSync('scripts/lib/accept-s2-journeys.sh', 'utf8');
+  const age = Number(/^JOURNEY_STALE_AGE_S=(\d+)$/m.exec(seed)?.[1]);
+  assert.match(seed, /date \+%s\) - '"\$JOURNEY_STALE_AGE_S"'\)/);
+  const asked = /最近 (\d+) 小时/.exec(readFileSync('deploy/accept-s2/journeys/logs.txt', 'utf8'));
+  // An hour to spare on both sides: the goal reads the log minutes after the seed wrote it.
+  assert.ok(age >= 2 * 3600, `${age}s: may still read as going on`);
+  assert.ok(
+    age <= (Number(asked?.[1]) - 1) * 3600,
+    `${age}s is outside the ${asked?.[1]}h asked for`,
+  );
+});
+
 // --- parsing ----------------------------------------------------------------------------------------
 
 test('Docker status, age and image texts', () => {
