@@ -40422,10 +40422,6 @@
                   "null"
                 ]
               },
-              "goals": {
-                "minimum": 0,
-                "type": "integer"
-              },
               "intent": {
                 "enum": [
                   "change",
@@ -40463,6 +40459,10 @@
               "passedThenRefuted": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "uses": {
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
@@ -40472,7 +40472,7 @@
               "gateName",
               "operation",
               "linkType",
-              "goals",
+              "uses",
               "before",
               "after",
               "overridden",
@@ -42410,6 +42410,141 @@
               "items": {
                 "additionalProperties": false,
                 "properties": {
+                  "checks": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "after": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "notPassed": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "notReached": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "passed": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "passed",
+                            "notPassed",
+                            "notReached"
+                          ],
+                          "type": "object"
+                        },
+                        "before": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "held": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "noFact": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "notHeld": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "notLookedAt": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "notRecorded": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "notSeen": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "undetermined": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "held",
+                            "notHeld",
+                            "undetermined",
+                            "noFact",
+                            "notSeen",
+                            "notLookedAt",
+                            "notRecorded"
+                          ],
+                          "type": "object"
+                        },
+                        "intent": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "change",
+                                "hold"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "key": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "kind": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "observe_predicate",
+                                "observe_absent",
+                                "fact_predicate",
+                                "requester_confirm",
+                                "review",
+                                "observe_compare"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "overridden": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "passedThenRefuted": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "uses": {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "kind",
+                        "intent",
+                        "uses",
+                        "before",
+                        "after",
+                        "overridden",
+                        "passedThenRefuted"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
                   "claims": {
                     "additionalProperties": false,
                     "properties": {
@@ -42839,6 +42974,7 @@
                   "usage",
                   "outcomes",
                   "claims",
+                  "checks",
                   "reviewSuggested",
                   "segments"
                 ],
@@ -44958,6 +45094,58 @@
                       "refuted"
                     ],
                     "type": "object"
+                  },
+                  "publishEvidence": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "evaluation": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "verdict": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "regressed",
+                                          "refuted",
+                                          "worse",
+                                          "better",
+                                          "non_inferior",
+                                          "inconclusive",
+                                          "unmeasured",
+                                          "contaminated"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "verdict"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "evaluation"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "reviewSuggested": {
                     "type": "boolean"
