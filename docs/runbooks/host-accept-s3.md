@@ -155,9 +155,8 @@ S3 OK
   Compose 会把它写进 `com.docker.compose.depends_on` 标签，采集器据此读出），不是为验收编的 fixture
   ——但也意味着如果未来 `docker-compose.yml` 把 kernel 对 postgres 的 `depends_on` 移除或改名，
   `chat_dependency_step`/`mcp_step` 都要跟着调整目标关系。
-- **`docker-socket-proxy-collector` 的 healthcheck 用 `wget`**：`docker-compose.yml` 自己的注释已经
-  标注"本机没有 Docker，无法确认该镜像用户态真的有 wget"——这条留给目标主机验收，同
-  `docs/runbooks/host-collector.md` 的既有说明。
+- **`docker-socket-proxy-collector` 的 healthcheck 用 `wget`**：该镜像里有 `wget`，CI 的 `docker-proxy` 作业每次都照 compose
+  起这个镜像、跑一次它的 healthcheck。
 - **`collector_conflict_positive_step` 故意留一个 open Conflict**：该步骤用第二个 Source 对
   `collector_first_run_step` 已写入的同一条 `runs_on` Fact 提交矛盾内容，验证会开且只开一个 Conflict
   ——这个 Conflict 不会被本脚本关闭（workspace 本身按设计文档 §12 审计留痕原则保留，不复用于下一次

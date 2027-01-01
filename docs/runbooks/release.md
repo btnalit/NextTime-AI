@@ -397,20 +397,20 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **应用后**：本机的门在升级的 `up` 里一起换到新版本的 `nexttime-ai-gate-host` 镜像。已有的 ssh 门显示健康、每次读取却报 `command classifies as unclassified` 的，按 `add-gatekeeper.md` §12 补策略文件，并在服务块里设 `GATE_SSH_POLICY_FILE`，再跑一次清单的启动命令（只 `restart` 不会读新加的环境变量），不用重新登记或授权。
 - **回滚**：只回退代码。叠加文件不在检出里，上一版的 compose 同样会读它，门留着。
 
-### 3.278 docker 门前面的代理只放行门自己会发的请求（遗留 1164，无迁移，0.80.0 之后的下一版）
+### 3.278 docker 门和采集器前面的代理只放行它们自己会发的请求（遗留 1164、1281，无迁移，0.80.0 之后的下一版）
 
 > 主机步骤：窗口前、应用后；维护者本人：否
 
-- **变了什么**：`docker-socket-proxy-gate` 换成自己的规则文件（`deploy/docker-proxy-gate/haproxy.cfg.template`），按方法加完整路径只放行 docker 门会发的七种请求，其余一律 403。门的操作、定义和改动名单都没变，不用「审阅并采用」，也不用改 `.env`。日常怎么核对、403 怎么看，在 `host-gatekeepers.md` 「docker 门前面的代理」。
-- **升级前**（只读），在检出目录看这个代理有没有被本机的叠加文件改过，只取这两项，不要把整份输出打出来（里面有各服务展开后的环境变量）：
+- **变了什么**：`docker-socket-proxy-gate` 换成自己的规则文件（`deploy/docker-proxy-gate/haproxy.cfg.template`），按方法加完整路径只放行 docker 门会发的七种请求，其余一律 403。`docker-socket-proxy-collector` 同样（`deploy/docker-proxy-collector/`），放行主机盘点采集器会发的六种。门的操作、定义和改动名单都没变，不用「审阅并采用」，也不用改 `.env`。日常怎么核对、403 怎么看，在 `host-gatekeepers.md` 「docker 门前面的代理」。
+- **升级前**（只读），在检出目录看这两个代理有没有被本机的叠加文件改过。带上服务名，只打印它们自己，别的服务展开后的环境变量不会出来：
 
   ```bash
-  docker compose config --format json | jq '.services["docker-socket-proxy-gate"] | {environment, volumes}'
+  docker compose config docker-socket-proxy-gate docker-socket-proxy-collector
   ```
 
-  和检出里的 `docker-compose.yml` 一致就不用做什么；不一致，先停下来问。再记下 docker 门的健康和改动名单（控制台「平台 · 集成」）。
-- **升级中**：第 6 步会重建 `docker-socket-proxy-gate`，门的请求中断不到一秒。检出里缺规则文件时 `up` 直接报错停下，不会带着旧规则往下走。
-- **应用后**：`apply-release.sh` 第 7 步自己跑 `scripts/check-docker-proxies.sh`，日志里四行 `STEP docker-proxies PASS …`（`healthy`、`rules`、`log refused=0`、`probes … 200 200 403 403`）都在；有 `FAIL` 时结果是 `RESULT degraded=docker-proxies`，照那一行给的命令做。最后一个 `403 403` 就是新规则在起作用：上一版这两处回的是 200 和 404。再看一眼控制台里门是健康的，改动名单和升级前一字不差（验收临时加的那一项跑完会去掉），让智能体列一次容器、读一次日志。
+  该看到的：`environment` 里只有镜像的开关（`CONTAINERS`、`POST` 这些），`volumes` 只有 `/var/run/docker.sock` 一条，各在自己的一张网络上（`dockerapi-gate`、`dockerapi-collector`），没有 `ports`、`command`。多出来的是叠加文件加的，先停下来问。再记下 docker 门的健康和改动名单（控制台「平台 · 集成」）。
+- **升级中**：第 6 步会重建这两个代理，门的请求中断不到一秒；采集器十五分钟采一轮，正好撞上的那一轮会记一行失败，下一轮自己恢复。检出里缺规则文件时 `up` 直接报错停下，不会带着旧规则往下走。
+- **应用后**：`apply-release.sh` 第 7 步自己跑 `scripts/check-docker-proxies.sh`，日志里八行 `STEP docker-proxies PASS …`（两个代理各四行：`healthy`、`rules`、`probes … 403 403`、`log refused=0`）都在；有 `FAIL` 时结果是 `RESULT degraded=docker-proxies`，照那一行给的命令做。`probes` 末尾的 `403 403` 就是新规则在起作用：上一版这两处回的是 200 和 404。再看一眼控制台里门是健康的，改动名单和升级前一字不差（验收临时加的那一项跑完会去掉），让智能体列一次容器、读一次日志；`docker compose logs --tail 20 collector-host-inventory` 里最近一轮是 `run complete`。
 - **回滚**：没有单独的开关，按 §5 退回上一版：旧的 compose 不挂规则文件，`up -d` 会把代理重建成镜像自带的规则。没有迁移，不设回滚底线。
 
 ## 4. Hotfix 流程

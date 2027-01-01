@@ -788,10 +788,11 @@ if (!feed) {
 }
 
 // Legacy 1164, 1221: what each docker-socket-proxy lets through, and that nothing goes round it. Each
-// is one service's way to the Docker Engine, on a network of its own. One either takes the image's
-// switches, all of them written out, or mounts a rule file of its own, and then the switches do
-// nothing and the file is held to the very lines below. An edit here is a change to what a service
-// may ask of Docker: it goes with the service's own client, never alone.
+// is its clients' way to the Docker Engine, on a network with nobody else on it: whoever is on it may
+// ask what the proxy lets through. One either takes the image's switches, all of them written out, or
+// mounts a rule file of its own, and then the switches do nothing and the file is held to the very
+// lines below. An edit here is a change to what a service may ask of Docker: it goes with the
+// service's own client, never alone.
 {
   const SOCKET = '/var/run/docker.sock:/var/run/docker.sock:ro';
   const KEYS = [
@@ -808,6 +809,7 @@ if (!feed) {
   const PROXIES = {
     'docker-socket-proxy': {
       network: 'dockerapi',
+      clients: ['agent-host', 'worker-supervisor'],
       on: [
         ...['CONTAINERS', 'POST', 'NETWORKS', 'ALLOW_START', 'ALLOW_STOP', 'EVENTS', 'PING'],
         'VERSION',
@@ -815,10 +817,12 @@ if (!feed) {
     },
     'docker-socket-proxy-images': {
       network: 'dockerapi-images',
+      clients: ['worker-supervisor'],
       on: ['IMAGES', 'PING', 'VERSION'],
     },
     'docker-socket-proxy-gate': {
       network: 'dockerapi-gate',
+      clients: ['gatekeeper-docker'],
       rules: './deploy/docker-proxy-gate/haproxy.cfg.template',
       allow: [
         '{ method GET } { path -m str /_ping /containers/json }',
@@ -828,13 +832,25 @@ if (!feed) {
     },
     'docker-socket-proxy-collector': {
       network: 'dockerapi-collector',
-      on: ['CONTAINERS', 'IMAGES', 'NETWORKS', 'VOLUMES', 'INFO', 'PING', 'VERSION'],
+      clients: ['collector-host-inventory'],
+      rules: './deploy/docker-proxy-collector/haproxy.cfg.template',
+      allow: [
+        '{ method GET } { path -m str /_ping /info /containers/json /images/json /networks /volumes }',
+      ],
     },
   };
   // A rule file's `global` and `defaults`: the image's own, which check-docker-proxy-rules.mjs
   // compares with the image. sha256 of their lines, without indentation, comments and empty lines.
   const IMAGE_PART = '25ae0ff485177a365db6f2e78e78420511bef5eb466486a9bbd81536d432bca8';
   const rulesDir = process.argv[3] ?? fileURLToPath(new URL('..', import.meta.url));
+
+  // Where the socket is or what holds it, however the path is spelled.
+  const holdsSocket = (source) =>
+    /^\/((var\/)?run\/?|var\/?)?$/.test(
+      path.posix.normalize(String(source).replace(/\$\{\w+\}|\$\w+/g, '')),
+    );
+  // What gives a service another's mounts or network, or the socket itself, without naming it.
+  const BORROWING = ['extends', 'use_api_socket', 'volumes_from'];
 
   const problems = [];
   const all = Object.entries(doc.services ?? {});
@@ -845,15 +861,24 @@ if (!feed) {
     if (PROXIES[name]) rest.volumes = undefined;
     else if (/docker-socket-proxy(?:[:@]|$)/.test(String(service?.image)))
       problems.push(`${name} runs the proxy image and is not in this check's table`);
-    const holders = (rest.volumes ?? [])
-      .map((entry) => (typeof entry === 'string' ? entry.split(':')[0] : entry?.source))
-      .filter((source) => /^\/((var\/)?run)?\/*$|^\/var\/*$/.test(String(source)));
-    if (JSON.stringify(rest).includes('docker.sock') || holders.length > 0)
+    const sources = (rest.volumes ?? []).map((entry) =>
+      typeof entry === 'string' ? entry.split(':')[0] : entry?.source,
+    );
+    if (JSON.stringify(rest).includes('docker.sock') || sources.some(holdsSocket))
       problems.push(`${name} names docker.sock or mounts what holds it; only the proxies may`);
+    if (PROXIES[name]) continue; // its keys are held below
+    for (const key of BORROWING.filter((key) => key in rest))
+      problems.push(`${name} has ${key}, by which it could reach Docker past the proxies`);
+    if (![undefined, 'none'].includes(rest.network_mode))
+      problems.push(`${name}'s network_mode may only be none, not ${rest.network_mode}`);
   }
-  if (JSON.stringify([doc.volumes, doc.secrets, doc.configs]).includes('docker.sock'))
-    problems.push('a top-level volume, secret or config names docker.sock');
-  for (const [name, { network, on, rules, allow }] of Object.entries(PROXIES)) {
+  const devices = Object.values(doc.volumes ?? {}).map((volume) => volume?.driver_opts?.device);
+  if (
+    JSON.stringify([doc.volumes, doc.secrets, doc.configs]).includes('docker.sock') ||
+    devices.some(holdsSocket)
+  )
+    problems.push('a top-level volume, secret or config names docker.sock or what holds it');
+  for (const [name, { network, clients, on, rules, allow }] of Object.entries(PROXIES)) {
     const service = doc.services?.[name];
     if (!service) {
       problems.push(`no service ${name}`);
@@ -869,6 +894,10 @@ if (!feed) {
     exactly('keys', Object.keys(service).sort(), [...KEYS].sort());
     exactly('networks', service.networks, [network]);
     exactly(`network ${network}`, doc.networks?.[network]?.internal, true);
+    const members = all
+      .filter(([, { networks = [] }]) => [networks, Object.keys(networks)].flat().includes(network))
+      .map(([member]) => member);
+    exactly('clients', members.filter((member) => member !== name).sort(), clients);
     const switches = rules ? [] : SWITCHES.map((key) => [key, on.includes(key) ? '1' : '0']);
     exactly('environment', service.environment, {
       DISABLE_IPV6: '1',
@@ -916,7 +945,7 @@ if (!feed) {
   } else {
     const own = Object.keys(PROXIES).filter((name) => PROXIES[name].rules);
     console.log(
-      `docker socket proxies (legacy 1164): ${Object.keys(PROXIES).length}, each on its own internal network and open to what is listed here; with a rule file: ${own.join(', ')}`,
+      `docker socket proxies (legacy 1164): ${Object.keys(PROXIES).length}, each on an internal network with its clients alone and open to what is listed here; with a rule file: ${own.join(', ')}`,
     );
   }
 }
