@@ -469,6 +469,18 @@ export async function adoptRevision(
     );
   }
 
+  // Before the steps end, as a cancel does (I-G9).
+  const released = releases.map((release) => release.id);
+  const withdrawn = await withdrawStepActions(
+    client,
+    workspaceId,
+    superseded.map((step) => step.id),
+    {
+      actorPrincipalId: options.actorId,
+      reason: GOAL_REVISED_WITHDRAW_REASON,
+      keep: released,
+    },
+  );
   const actor = { principalId: options.actorId, by } as const;
   for (const step of superseded) {
     await moveStepRun(client, actor, step, 'supersede', {
@@ -498,17 +510,6 @@ export async function adoptRevision(
     });
     created.push(stepRunId);
   }
-  const released = releases.map((release) => release.id);
-  const withdrawn = await withdrawStepActions(
-    client,
-    workspaceId,
-    superseded.map((step) => step.id),
-    {
-      actorPrincipalId: options.actorId,
-      reason: GOAL_REVISED_WITHDRAW_REASON,
-      keep: released,
-    },
-  );
   for (const release of releases) {
     await writeAudit(client, {
       workspaceId,

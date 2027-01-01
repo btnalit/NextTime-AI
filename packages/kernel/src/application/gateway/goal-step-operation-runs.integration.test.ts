@@ -8,7 +8,7 @@ import type {
   Role,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type {
@@ -850,6 +850,30 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
         await expectNothingAsked(marked);
       });
+
+      it('a check of it only a later version reads (OC-0): the run stops before the action, not after', async () => {
+        const goalRunId = await start([act(checked())]);
+        await raw(
+          `update plan_revisions
+              set plan = jsonb_set(plan, '{steps,0,acceptance,1}', $3::jsonb)
+            where workspace_id = $1 and goal_run_id = $2`,
+          [
+            workspaceId,
+            goalRunId,
+            JSON.stringify({
+              kind: 'observe_compare',
+              key: 'as_reported',
+              reading: { path: 'hosts[].name' },
+              observe: { gatekeeperId, operation: LOOK.name, params: {}, path: 'hosts[].name' },
+              relation: 'same_set',
+            }),
+          ],
+        );
+        expect(await advance(goalRunId)).toEqual(paused('needs_decision'));
+        expect(await pauseDetail(goalRunId)).toBe('step act: its plan entry is unreadable');
+        expect(await requestsOf(goalRunId)).toEqual([]);
+        expect(await stepOf(goalRunId)).toMatchObject({ attempt_count: 0 });
+      });
     });
 
     describe('made on the requester’s authority as it stands, or not at all (I-G11, I-G13)', () => {
@@ -1305,6 +1329,59 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await requestOf(goalRunId)).toMatchObject({ status: 'withdrawn' });
         await quiet(goalRunId);
       });
+
+      it.each([
+        [
+          'cancel',
+          (client: PoolClient, goalRunId: string) =>
+            cancelGoalRun(client, workspaceId, {
+              goalRunId,
+              actor: { principalId: requesterId, role: 'builder' },
+            }),
+        ],
+        [
+          'revision',
+          (client: PoolClient, goalRunId: string) =>
+            reviseGoalRun(client, workspaceId, {
+              goalRunId,
+              basedOnRevision: 1,
+              actor: { principalId: requesterId, role: 'builder' },
+              plan: { steps: [act({ params: { host: 'web-2' } })] } as GoalPlan,
+            }),
+        ],
+      ] as const)(
+        'its action starts just before a %s takes its requests back: it runs on, and did not start after the step ended',
+        async (_name, stop) => {
+          const goalRunId = await start([act()]);
+          await advance(goalRunId);
+          const request = await requestOf(goalRunId);
+          await call('pause_goal', { goalRunId });
+          await as(requesterId, async (client) => {
+            const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
+            let started = false;
+            const spy = vi.spyOn(client, 'query').mockImplementation((async (
+              ...args: unknown[]
+            ) => {
+              if (!started && /action_requests[\s\S]*for update/.test(String(args[0]))) {
+                started = true;
+                await as(ownerId, (executor) =>
+                  startActionRequestExecution(executor, workspaceId, request.id),
+                );
+              }
+              return query(...args);
+            }) as never);
+            try {
+              await stop(client, goalRunId);
+            } finally {
+              spy.mockRestore();
+            }
+            expect(started).toBe(true);
+          });
+          expect(await statusOf(request.id)).toBe('executing');
+          await as(ownerId, (client) => markActionRequestExecuted(client, workspaceId, request.id));
+          await quiet(goalRunId);
+        },
+      );
 
       it('cancelled while it runs: the run waits for it to end', async () => {
         const goalRunId = await start([act()]);

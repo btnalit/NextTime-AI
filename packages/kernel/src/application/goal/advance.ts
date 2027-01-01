@@ -811,7 +811,7 @@ async function advanceInTransaction(
     async (client) => {
       // GO19b: the requester's authority first, as everywhere (governance/0043), and on every
       // advance: an operation step's request is made on it, under this run's row. A disable or a
-      // revoked Grant waits for this transaction or is seen by it, never falls in between.
+      // change of role waits for this transaction or is seen by it, never falls in between.
       await lockIssuingAuthority(client, target.workspaceId, target.requesterId);
       const goal = await lockGoalRun(client, target.workspaceId, target.goalRunId);
       if (!goal) {
