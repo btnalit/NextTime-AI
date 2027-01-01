@@ -5,11 +5,15 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RouteAccessProvider } from '../../hooks/useCanOpen.js';
 import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
+import { HttpError } from '../../lib/http-client.js';
 import { MY_REQUEST_VIEWS } from '../../lib/my-requests.js';
 import type { ActionUpdatedPush } from '../../lib/ws-client.js';
 import { ApprovalQueuePage } from '../ApprovalQueuePage.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const DECIDERS = { owners: 1, operators: 2, requesterMayDecide: false } as const;
 
@@ -28,6 +32,7 @@ function request(over: Partial<MyActionRequestWire> = {}): MyActionRequestWire {
     failedAt: null,
     failureKind: null,
     deciders: DECIDERS,
+    outcomeInDoubt: null,
     queuedBehind: null,
     chat: { id: 'chat-1', title: '重启测试机' },
     ...over,
@@ -130,7 +135,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     await waitFor(() => expect(row.textContent).toContain('测试容器'));
     expect(row.textContent).toContain('docker container restart');
     expect(row.textContent).toContain('已等 3 小时');
-    expect(row.textContent).toContain('等所有者 1 人、持有授权的运维 2 人批准');
+    expect(row.textContent).toContain('等所有者 1 人、持有授权的操作员 2 人批准');
     expect(screen.queryByTestId('approvals-section-actions')).toBeNull();
     expect(screen.queryByRole('button', { name: /^(批准|拒绝)/ })).toBeNull();
     expect(names(k)).not.toContain('list_pending');
@@ -163,6 +168,49 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     }
   });
 
+  it('a request’s own address, which a copied reminder carries, leads its sender to it here', async () => {
+    const k = kernel('member', [request(), request({ id: 'ar-2' })]);
+    const onSection = vi.fn();
+    render(
+      <RouteAccessProvider http={k.http} platformAdmin={false}>
+        <ApprovalQueuePage
+          http={k.http}
+          pushes={SILENT_PUSH_SOURCE}
+          onSelect={vi.fn()}
+          onSection={onSection}
+          selectedId="ar-2"
+        />
+      </RouteAccessProvider>,
+    );
+    expect((await screen.findByTestId('my-request-detail')).dataset.actionRequestId).toBe('ar-2');
+    expect(onSection.mock.calls).toEqual([['mine', 'ar-2', { replace: true }]]);
+  });
+
+  it('a role that cannot read it has no such tab, and its address says so instead of loading', async () => {
+    const k = kernel('auditor', [request()]);
+    const at = render(<Page http={k.http} start="ar-1" />);
+    const denied = await screen.findByTestId('my-requests-forbidden');
+    expect(denied.textContent).toContain('你的角色没有「我发起的」');
+    expect(names(k)).not.toContain('list_my_action_requests');
+    at.unmount();
+
+    const queue = (role: string) => (
+      <RouteAccessProvider http={kernel(role, []).http} platformAdmin={false}>
+        <ApprovalQueuePage
+          http={kernel(role, []).http}
+          pushes={SILENT_PUSH_SOURCE}
+          onSelect={vi.fn()}
+        />
+      </RouteAccessProvider>
+    );
+    const view = render(queue('auditor'));
+    await screen.findByTestId('approvals-empty');
+    await waitFor(() => expect(screen.queryByTestId('approvals-section-mine')).toBeNull());
+    view.unmount();
+    render(queue('operator'));
+    expect(await screen.findByTestId('approvals-section-mine')).toBeTruthy();
+  });
+
   it('an operator has it beside the queue, and it still asks for their own only', async () => {
     const k = kernel('operator', [request()]);
     render(<Page http={k.http} />);
@@ -177,10 +225,16 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     render(<Page http={k.http} start="ar-1" />);
     const detail = await screen.findByTestId('my-request-detail');
     expect(within(detail).getByTestId('my-request-deciders').textContent).toBe(
-      '所有者 1 人、持有授权的运维 2 人，任何一位批准就行。',
+      '所有者 1 人、持有授权的操作员 2 人，任何一位批准就行。',
     );
     expect(detail.textContent).toContain('自动过期');
-    expect(within(detail).getByTestId('my-request-nudge')).toBeTruthy();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } });
+    await waitFor(() => expect(detail.textContent).toContain('测试容器'));
+    fireEvent.click(within(detail).getByTestId('my-request-nudge'));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(writeText.mock.calls[0]?.[0]).toContain('（测试容器）');
+    expect(writeText.mock.calls[0]?.[0]).toContain('#/work/approvals/ar-1');
     expect(within(detail).queryByTestId('my-request-open-approval')).toBeNull();
     const chat = within(detail).getByTestId('my-request-chat');
     expect(chat.textContent).toBe('对话「重启测试机」');
@@ -192,10 +246,25 @@ describe('审批中心 · 我发起的 (C-017)', () => {
       request({ deciders: { owners: 0, operators: 0, requesterMayDecide: false } }),
     ]);
     render(<Page http={k.http} start="ar-1" />);
-    expect((await screen.findByTestId('my-request-nobody')).textContent).toContain(
-      '现在没有人能批准它',
-    );
+    const nobody = await screen.findByTestId('my-request-nobody');
+    expect(nobody.textContent).toContain('现在没有人能批准它');
+    expect(nobody.textContent).toContain('请工作区所有者');
+    expect(screen.queryByTestId('my-request-grant')).toBeNull();
     expect(screen.queryByTestId('my-request-nudge')).toBeNull();
+  });
+
+  it('to the only owner, whose policy keeps them from approving, it says what they can do themselves', async () => {
+    const k = kernel('owner', [
+      request({ deciders: { owners: 0, operators: 0, requesterMayDecide: false } }),
+    ]);
+    render(<Page http={k.http} start="ar-1" />);
+    const nobody = await screen.findByTestId('my-request-nobody');
+    expect(nobody.textContent).toContain('你可以给一位操作员授权');
+    expect(nobody.textContent).not.toContain('请工作区所有者');
+    expect(screen.getByTestId('my-request-grant').getAttribute('href')).toBe('#/govern/systems');
+    expect(screen.getByTestId('my-request-add-owner').getAttribute('href')).toBe(
+      '#/govern/members',
+    );
   });
 
   it('one its requester may approve leads them to its page in the queue', async () => {
@@ -254,6 +323,35 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     view.unmount();
     render(<Page http={kernel('member', []).http} start="ar-theirs" />);
     expect(await screen.findByTestId('my-request-missing')).toBeTruthy();
+  });
+
+  it('a link that lost part of its id names nothing: no error to retry', async () => {
+    const k = kernel('member', []);
+    const http: CapabilityCaller = {
+      call: ((name: string, params?: unknown) =>
+        (params as { actionRequestId?: string } | undefined)?.actionRequestId !== undefined
+          ? Promise.reject(new HttpError('capability_error', 'invalid params', 'invalid_params'))
+          : k.http.call(name as never, params as never)) as CapabilityCaller['call'],
+    };
+    render(<Page http={http} start="ar-" />);
+    expect((await screen.findByTestId('my-request-missing')).textContent).toContain('链接不完整');
+    expect(screen.queryByText('无法加载该请求')).toBeNull();
+  });
+
+  it('one whose call got no answer says so, in the list and in full', async () => {
+    const k = kernel('member', [
+      ended({
+        status: 'executing',
+        decidedBy: 'p-owner',
+        decidedAt: new Date().toISOString(),
+        outcomeInDoubt: { since: new Date().toISOString() },
+      }),
+    ]);
+    render(<Page http={k.http} start="ar-1" />);
+    expect((await screen.findByTestId('my-request-queued')).textContent).toContain('结果不明');
+    const notice = await screen.findByTestId('my-request-in-doubt');
+    expect(notice.textContent).toContain('可能已经执行了');
+    expect(screen.queryByTestId('my-request-waiting')).toBeNull();
   });
 
   it('a list that cannot be read leaves the one the link names readable, never loading for good', async () => {

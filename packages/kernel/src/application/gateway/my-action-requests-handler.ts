@@ -59,6 +59,7 @@ export const listMyActionRequestsHandler: CapabilityHandler = async (
   const goalSteps = await readGoalStepsOf(client, workspaceId, stepRunIds);
 
   const items = rows.map((row): MyActionRequestWire => {
+    const wait = waiting.get(row.id);
     const decision = row.approvalDecisionId ? decisions.get(row.approvalDecisionId) : undefined;
     const chat = row.parentWorkerRunId ? chats.get(row.parentWorkerRunId) : undefined;
     const fromTrigger = row.stepRunId ? triggers.get(row.stepRunId) : undefined;
@@ -77,7 +78,9 @@ export const listMyActionRequestsHandler: CapabilityHandler = async (
       failedAt: row.failedAt?.toISOString() ?? null,
       failureKind: row.failureKind,
       deciders: deciders.get(row.id) ?? null,
-      queuedBehind: waiting.get(row.id)?.queuedBehind ?? null,
+      // Since when only: the audited reason may quote the gate's answer, as a failure's may.
+      outcomeInDoubt: wait?.outcomeInDoubt ? { since: wait.outcomeInDoubt.since } : null,
+      queuedBehind: wait?.queuedBehind ?? null,
       chat: chat ?? null,
       ...(fromTrigger ? { fromTrigger: { ...fromTrigger } } : {}),
       ...(fromGoalStep ? { fromGoalStep: { ...fromGoalStep } } : {}),

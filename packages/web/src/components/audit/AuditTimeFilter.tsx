@@ -89,13 +89,16 @@ function TimeField({
   readonly value: string | undefined;
   readonly onChange: (next: string | undefined) => void;
 }) {
+  const t = useT();
   const shown = localInput(value);
   const [typed, setTyped] = useState(shown);
+  const [dropped, setDropped] = useState(false);
   // The address changed under the field (a saved filter, going back): it shows that.
   const last = useRef(shown);
   if (last.current !== shown) {
     last.current = shown;
     if (typed !== shown) setTyped(shown);
+    if (dropped) setDropped(false);
   }
   const report = useRef(onChange);
   report.current = onChange;
@@ -114,20 +117,44 @@ function TimeField({
     return () => clearTimeout(timer);
   }, [typed]);
   return (
-    <FilterField id={id} label={label}>
-      <input
-        id={id}
-        className="input"
-        type="datetime-local"
-        value={typed}
-        onChange={(event) => setTyped(event.target.value)}
-        onBlur={(event) => {
-          // Half a time typed reads as an empty value; the field goes back to the time it had.
-          if (event.target.validity.badInput) setTyped(shown);
-          else settle(event.target.value);
-        }}
-        data-testid={id}
-      />
-    </FilterField>
+    <>
+      <FilterField id={id} label={label}>
+        <input
+          id={id}
+          className="input"
+          type="datetime-local"
+          // Four digits of a year, and the next one typed goes on to the hour.
+          max="9999-12-31T23:59"
+          value={typed}
+          onFocus={() => setDropped(false)}
+          onChange={(event) => setTyped(event.target.value)}
+          onBlur={(event) => {
+            const input = event.target;
+            // Left with half a time, which reads as an empty value, or a year nobody means: the
+            // field shows what the list is asked again, and says so. Written to the input itself —
+            // to React an empty value that stays empty is nothing to write.
+            if (input.validity.badInput || typedInstant(input.value) === undefined) {
+              input.value = shown;
+              setTyped(shown);
+              setDropped(true);
+            } else settle(input.value);
+          }}
+          data-testid={id}
+        />
+      </FilterField>
+      {dropped ? (
+        <output className="audit-filter-error text-warn text-small" data-testid={`${id}-dropped`}>
+          {shown === ''
+            ? t(
+                `「${label}」没有填全，已清空：日期和时分都要填。`,
+                `“${label}” was incomplete and is cleared: it needs both a date and a time.`,
+              )
+            : t(
+                `「${label}」没有填全，仍按原来的时间：日期和时分都要填。`,
+                `“${label}” was incomplete, so its earlier time stays: it needs both a date and a time.`,
+              )}
+        </output>
+      ) : null}
+    </>
   );
 }

@@ -34,10 +34,10 @@ describe('lib/my-requests (C-017)', () => {
 
   it('counts who could decide, by role, and says when nobody could', () => {
     const both = { owners: 1, operators: 2, requesterMayDecide: false };
-    expect(decidersText(both, ZH)).toBe('所有者 1 人、持有授权的运维 2 人');
+    expect(decidersText(both, ZH)).toBe('所有者 1 人、持有授权的操作员 2 人');
     expect(decidersText(both, EN)).toBe('1 owner and 2 operators with a grant');
     expect(waitsForText({ owners: 0, operators: 1, requesterMayDecide: true }, ZH)).toBe(
-      '等持有授权的运维 1 人批准',
+      '等持有授权的操作员 1 人批准',
     );
     expect(waitsForText({ owners: 0, operators: 0, requesterMayDecide: true }, ZH)).toBe(
       '等你自己批准',

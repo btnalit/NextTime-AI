@@ -244,6 +244,9 @@ export const MyActionRequestWireSchema = z
     failureKind: ActionRequestFailureKindSchema.nullable(),
     /** On a `pending_approval` row, else `null`. */
     deciders: ActionRequestDecidersWireSchema.nullable(),
+    /** On an `executing` row whose call got no answer: since when nobody knows whether it ran
+     *  (`ActionRequestWire.outcomeInDoubt`, without the audited reason). Else `null`. */
+    outcomeInDoubt: z.object({ since: z.string() }).strict().nullable(),
     /** As on `ActionRequestWire`: another request holds this approved one back. */
     queuedBehind: ActionRequestQueuedBehindWireSchema.nullable(),
     /** The requester's own conversation it came from: the Turn that invoked the Worker, or the one

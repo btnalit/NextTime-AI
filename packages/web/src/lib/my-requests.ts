@@ -48,7 +48,7 @@ export function endedAt(row: MyActionRequestWire): string {
   return row.executedAt ?? row.failedAt ?? row.decidedAt ?? row.requestedAt;
 }
 
-/** The people who could decide a request, by role: 「所有者 1 人、持有授权的运维 2 人」. `null` when
+/** The people who could decide a request, by role: 「所有者 1 人、持有授权的操作员 2 人」. `null` when
  *  nobody but the requester could. */
 export function decidersText(deciders: ActionRequestDecidersWire, t: Translate): string | null {
   const parts = [
@@ -58,7 +58,7 @@ export function decidersText(deciders: ActionRequestDecidersWire, t: Translate):
     ...(deciders.operators > 0
       ? [
           t(
-            `持有授权的运维 ${deciders.operators} 人`,
+            `持有授权的操作员 ${deciders.operators} 人`,
             people(deciders.operators, 'operator with a grant', 'operators with a grant'),
           ),
         ]

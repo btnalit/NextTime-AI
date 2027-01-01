@@ -56519,6 +56519,25 @@
               "id": {
                 "type": "string"
               },
+              "outcomeInDoubt": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "since": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "since"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "queuedBehind": {
                 "anyOf": [
                   {
@@ -56590,6 +56609,7 @@
               "failedAt",
               "failureKind",
               "deciders",
+              "outcomeInDoubt",
               "queuedBehind",
               "chat"
             ],

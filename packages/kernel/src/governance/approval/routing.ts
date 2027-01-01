@@ -31,8 +31,9 @@ export interface HolderQuery {
  * every active workspace owner (§5.8/I14 "workspace owner 视为持有一切范围") plus every principal
  * holding a matching active `capability_grants` row (`governance/capability`'s
  * `listGrantHolderPrincipalIds`), narrowed to the principals who could actually decide it (R-38,
- * maintainer decision D-13: holder = approver, one predicate) — not disabled (`disabled_at is
- * null`; a disabled principal cannot authenticate) and with a role that passes
+ * maintainer decision D-13: holder = approver, one predicate) — not disabled, as a member
+ * (`disabled_at is null`) or as a platform account (`users.status`, `set_user_status`): either way
+ * they cannot authenticate (`application/gateway/auth.ts`) — and with a role that passes
  * `roleMayDecideActionRequests` (`reads.ts` — the same rule `approverHasScope` and
  * `application/gateway/authorize.ts` apply to `approve`; a `member` with a gatekeeper grant may
  * use the gate through a Worker but cannot approve on it). Those are the checks an `approve` call
@@ -70,8 +71,11 @@ async function holdersWithRole(
   const candidates = [...new Set([...owners, ...grantHolders])];
   if (candidates.length === 0) return [];
   const active = await client.query<ActionRequestHolder>(
-    `select id, role, kind from principals
-     where workspace_id = $1 and id = any($2::uuid[]) and disabled_at is null`,
+    `select p.id, p.role, p.kind
+       from principals p
+       left join users u on u.id = p.user_id
+      where p.workspace_id = $1 and p.id = any($2::uuid[]) and p.disabled_at is null
+        and (u.id is null or u.status = 'active')`,
     [workspaceId, candidates],
   );
   return active.rows.filter((row) => roleMayDecideActionRequests(row.role));

@@ -168,20 +168,22 @@ const HISTORY_PAGE_SIZE = 50;
 export function ApprovalQueuePage(props: ApprovalQueuePageProps) {
   const { http, section = 'actions', selectedId, onSection } = props;
   const can = useRoleCan(http);
-  // C-017: a role that reads no queue has one part of this page, its own requests; the queue's own
-  // reads are never asked for it. The center's plain address leads there too: the sidebar gives it
-  // while the role is still being read, and so does an old link.
+  // C-017: a role that reads no queue has one part of this page, its own requests, and nothing of
+  // the queue once the role is known. The center's own addresses lead there too: the sidebar gives the
+  // plain one while the role is still being read, and a request's own (`#/work/approvals/<id>`) is
+  // what 「复制催办消息」 puts in a message its sender may open as well.
   const leadsToMine =
     section === 'actions' &&
-    selectedId === undefined &&
     can('list_pending') === false &&
     can('list_my_action_requests') === true;
   const goToMine = useRef(onSection);
   goToMine.current = onSection;
   useEffect(() => {
-    if (leadsToMine) goToMine.current?.('mine', undefined, { replace: true });
-  }, [leadsToMine]);
-  return leadsToMine || (section === 'mine' && can('list_pending') !== true) ? (
+    if (leadsToMine) goToMine.current?.('mine', selectedId, { replace: true });
+  }, [leadsToMine, selectedId]);
+  return leadsToMine ? (
+    <MyRequestsPage {...props} sectionItemId={selectedId ?? null} />
+  ) : section === 'mine' && can('list_pending') !== true ? (
     <MyRequestsPage {...props} />
   ) : (
     <ApprovalCenter {...props} />
@@ -260,6 +262,7 @@ function ApprovalCenter({
   const showsCheckpoints = can('list_step_approvals') === true;
   const showsProposals = can('list_admin_proposal_segments') === true;
   const showsRequests = can('list_connection_requests') === true;
+  const showsMine = can('list_my_action_requests') === true;
   const requestCount = decisions.items.filter((item) => item.kind === 'connectionRequest').length;
   const checkpointCount = decisions.items.filter((item) => item.kind === 'checkpoint').length;
   const sections: { value: ApprovalsTab; label: string; count?: number; testId: string }[] = [
@@ -300,11 +303,15 @@ function ApprovalCenter({
         ]
       : []),
     // C-017: no count — what is here waits for other people.
-    {
-      value: 'mine',
-      label: t('我发起的', 'My requests'),
-      testId: 'approvals-section-mine',
-    },
+    ...(showsMine
+      ? [
+          {
+            value: 'mine' as const,
+            label: t('我发起的', 'My requests'),
+            testId: 'approvals-section-mine',
+          },
+        ]
+      : []),
   ];
   const shownSection: ApprovalsTab = sections.some((option) => option.value === section)
     ? section
@@ -478,6 +485,7 @@ function ApprovalCenter({
                   pending={pending}
                   rows={rows}
                   forbidden={forbidden}
+                  showsMine={showsMine}
                   selectedId={selectedId}
                   onSelect={onSelect}
                   principalNames={principalNames}
@@ -605,6 +613,8 @@ interface PendingListProps {
   readonly pending: ReturnType<typeof useApprovalQueue>['pending'];
   readonly rows: readonly ActionRequestRow[];
   readonly forbidden: boolean;
+  /** The reader has a 「我发起的」 to go to. */
+  readonly showsMine: boolean;
   readonly selectedId: string | undefined;
   readonly onSelect: (id: string | null) => void;
   readonly principalNames: ReadonlyMap<string, string>;
@@ -618,6 +628,7 @@ function PendingList({
   pending,
   rows,
   forbidden,
+  showsMine,
   selectedId,
   onSelect,
   principalNames,
@@ -639,13 +650,19 @@ function PendingList({
             'operator',
             'approve',
           )}`}
-          // C-017: an old link to one request lands here — if it was made for them, they follow it
-          // among their own.
-          action={
-            <RouteLink href={hrefs.myActionRequests(selectedId)} testId="approvals-forbidden-mine">
-              {t('看你发起的请求', 'See the requests you made')}
-            </RouteLink>
-          }
+          // C-017: refused before the role was known — what was made for them is among their own.
+          {...(showsMine
+            ? {
+                action: (
+                  <RouteLink
+                    href={hrefs.myActionRequests(selectedId)}
+                    testId="approvals-forbidden-mine"
+                  >
+                    {t('看你发起的请求', 'See the requests you made')}
+                  </RouteLink>
+                ),
+              }
+            : {})}
           testId="approvals-forbidden"
         />
       );

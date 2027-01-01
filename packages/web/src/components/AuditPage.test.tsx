@@ -1310,7 +1310,11 @@ describe('AuditPage pickers', () => {
 
   it('C-021: 时间 asks for a recent span or for a stretch, as parameters of their own, and stands in the address', async () => {
     const http = scriptedHttp({
-      audit_query: () => ({ items: [auditRow()] }),
+      audit_query: (params) => {
+        const { createdFrom, createdBefore } = params as Record<string, string | undefined>;
+        const backwards = (createdBefore ?? '9') <= (createdFrom ?? '');
+        return { items: backwards ? [] : [auditRow()] };
+      },
       list_principals: principalsPage,
       list_gatekeepers: () => ({ items: [] }),
       resolve_refs: () => ({ items: [] }),
@@ -1350,7 +1354,22 @@ describe('AuditPage pickers', () => {
     expect((from as HTMLInputElement).value).toMatch(/T00:00$/);
     fireEvent.change(from, { target: { value: '2026-12-25T23:00' } });
     fireEvent.blur(from);
-    const to = screen.getByLabelText('到');
+    const to = screen.getByLabelText('到') as HTMLInputElement;
+    // Left with a date and no time, which to the page is an empty value: what was typed goes, and
+    // it says so — the list was never asked about it.
+    const half = (value: boolean) =>
+      Object.defineProperty(to, 'validity', { value: { badInput: value }, configurable: true });
+    const rewritten = vi.spyOn(to, 'value', 'set');
+    const askedOnce = logPages(http).length;
+    half(true);
+    fireEvent.blur(to);
+    expect(screen.getByTestId('audit-time-to-dropped').textContent).toContain('「到」没有填全');
+    expect(rewritten).toHaveBeenCalledWith('');
+    rewritten.mockRestore();
+    expect(logPages(http)).toHaveLength(askedOnce);
+    half(false);
+    fireEvent.focus(to);
+    expect(screen.queryByTestId('audit-time-to-dropped')).toBeNull();
     fireEvent.change(to, { target: { value: '2026-12-26T07:00' } });
     fireEvent.blur(to);
     const stretch = {
@@ -1369,6 +1388,13 @@ describe('AuditPage pickers', () => {
     fireEvent.change(to, { target: { value: '2026-12-25T07:00' } });
     fireEvent.blur(to);
     expect(await screen.findByTestId('audit-time-backwards')).toBeTruthy();
+    // No record falls in between, a read no more than anything else.
+    expect((await screen.findByTestId('audit-empty')).textContent).not.toContain('读操作');
+    half(true);
+    fireEvent.blur(to);
+    expect(screen.getByTestId('audit-time-to-dropped').textContent).toContain('仍按原来的时间');
+    expect(to.value).toBe('2026-12-25T07:00');
+    half(false);
 
     fireEvent.click(screen.getByTestId('audit-filters-reset'));
     await waitFor(() => expect(window.location.hash).toBe('#/govern/audit'));

@@ -7,6 +7,7 @@ import { useCapabilityList } from '../../hooks/useCapability.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { chatTitle } from '../../lib/chat-lifecycle.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
+import { isInvalidParamsError } from '../../lib/errors.js';
 import {
   actionKindLabel,
   actionKindRaw,
@@ -69,6 +70,8 @@ export function MyRequestsTab({ http, pushes, itemId, onSelectItem }: MyRequests
   const t = useT();
   const can = useRoleCan(http);
   const reads = can('list_my_action_requests') === true;
+  // Whoever gives grants and adds owners: 「nobody can approve it」 is theirs to change.
+  const mendsIt = can('grant_capability') === true && can('add_member') === true;
   const [view, setView] = useState<MyRequestView>('open');
   const params = useMemo(() => ({ status: MY_REQUEST_VIEWS[view], limit: PAGE_SIZE }), [view]);
   const list = useCapabilityList<MyActionRequestWire>(http, 'list_my_action_requests', params, {
@@ -99,6 +102,19 @@ export function MyRequestsTab({ http, pushes, itemId, onSelectItem }: MyRequests
     setView(next);
     if (itemId !== undefined) onSelectItem(null, { replace: true });
   };
+
+  if (can('list_my_action_requests') === false) {
+    return (
+      <EmptyState
+        title={t('你的角色没有「我发起的」', 'Your role has no requests of its own')}
+        body={t(
+          '这里列的是一个人自己请求过的动作，和它们走到了哪一步。你的角色只查看，不请求动作。',
+          'Here people follow the actions they asked for. Your role only reads and asks for none.',
+        )}
+        testId="my-requests-forbidden"
+      />
+    );
+  }
 
   return (
     <>
@@ -137,15 +153,18 @@ export function MyRequestsTab({ http, pushes, itemId, onSelectItem }: MyRequests
               http={http}
               systemName={nameOf(gatekeepers.names, selected.gatekeeperId)}
               sameNames={gatekeepers.same}
+              mendsIt={mendsIt}
             />
           ) : itemId !== undefined ? (
-            one.state.status === 'error' ? (
+            one.state.status === 'error' && !isInvalidParamsError(one.state.error) ? (
               <ErrorBanner
                 error={one.state.error}
                 title={t('无法加载该请求', 'Could not load this request')}
                 onRetry={() => void one.reload()}
               />
-            ) : one.state.status === 'ready' && !one.state.refreshing ? (
+            ) : one.state.status === 'error' ||
+              (one.state.status === 'ready' && !one.state.refreshing) ? (
+              // The id is all this read was given: one the kernel cannot read as an id names nothing.
               <EmptyState
                 title={t('你发起的请求里没有这一条', 'This is not one of your requests')}
                 body={t(
@@ -308,11 +327,13 @@ function MyRequestDetail({
   http,
   systemName,
   sameNames,
+  mendsIt,
 }: {
   readonly row: MyActionRequestWire;
   readonly http: CapabilityCaller;
   readonly systemName: string | null;
   readonly sameNames: ReadonlySet<string>;
+  readonly mendsIt: boolean;
 }) {
   const t = useT();
   const waits = row.status === 'pending_approval';
@@ -330,7 +351,7 @@ function MyRequestDetail({
     },
     {
       key: 'from',
-      label: t('来自', 'From'),
+      label: t('来源', 'Source'),
       value: <MyRequestSource row={row} />,
     },
     {
@@ -390,8 +411,27 @@ function MyRequestDetail({
           <span className="mono">{actionKindRaw(row.actionKindTag)}</span>
         </p>
       </header>
-      {row.deciders !== null ? <WhoDecides row={row} deciders={row.deciders} /> : null}
-      <ActionWaitingNotice row={row} testId="my-request-waiting" />
+      {row.deciders !== null ? (
+        <WhoDecides row={row} deciders={row.deciders} systemName={systemName} mendsIt={mendsIt} />
+      ) : null}
+      {/* The queue's words for an unknown outcome are for whoever reconciles it. */}
+      {row.status === 'executing' && row.outcomeInDoubt !== null ? (
+        <Notice tone="warn" testId="my-request-in-doubt">
+          <span className="stack-s">
+            <span className="font-medium">
+              {t('还不知道有没有执行成功', 'Whether it ran is not known yet')}
+            </span>
+            <span>
+              {t(
+                '请求发给系统之后没有收到答复，它可能已经执行了。平台会自己去查，查到就在这里更新，不会重新执行。先别再让智能体做一遍。',
+                'The system gave no answer after the call was sent, so it may have run. The platform finds out by itself and updates this; it never runs it again. Do not ask for it again yet.',
+              )}
+            </span>
+          </span>
+        </Notice>
+      ) : (
+        <ActionWaitingNotice row={row} testId="my-request-waiting" />
+      )}
       <ActionFailureNotice
         row={row}
         check={{ system: systemName, action: actionKindTagText(row.actionKindTag) }}
@@ -435,9 +475,13 @@ function MyRequestDetail({
 function WhoDecides({
   row,
   deciders,
+  systemName,
+  mendsIt,
 }: {
   readonly row: MyActionRequestWire;
   readonly deciders: NonNullable<MyActionRequestWire['deciders']>;
+  readonly systemName: string | null;
+  readonly mendsIt: boolean;
 }) {
   const t = useT();
   const canOpen = useCanOpen();
@@ -446,9 +490,32 @@ function WhoDecides({
   if (others === null && !deciders.requesterMayDecide) {
     return (
       <Notice tone="warn" testId="my-request-nobody">
-        {t(
-          '现在没有人能批准它：工作区里没有别的所有者，也没有持有这个系统授权的运维。没人处理的话，到了策略规定的时间会自动过期。请工作区所有者给一位运维授权，或者再添一位所有者。',
-          'Nobody can approve it now: the workspace has no other owner, and no operator holds a grant on this system. If nobody handles it, it expires after the time the policy sets. Ask a workspace owner to grant an operator access, or to add another owner.',
+        {mendsIt ? (
+          <span className="stack-s">
+            <span>
+              {t(
+                '现在没有人能批准它：策略不让你批准自己的请求，工作区里没有别的所有者，也没有持有这个系统授权的操作员。没人处理的话，到了策略规定的时间会自动过期。你可以给一位操作员授权，或者再添一位所有者。',
+                'Nobody can approve it now: the policy does not let you approve your own request, the workspace has no other owner, and no operator holds a grant on this system. If nobody handles it, it expires after the time the policy sets. You can grant an operator access, or add another owner.',
+              )}
+            </span>
+            <span className="row-wrap">
+              <RouteLink href={hrefs.systems()} className="link-inline" testId="my-request-grant">
+                {t('去系统与授权', 'Open Systems & access')}
+              </RouteLink>
+              <RouteLink
+                href={hrefs.members()}
+                className="link-inline"
+                testId="my-request-add-owner"
+              >
+                {t('去成员', 'Open Members')}
+              </RouteLink>
+            </span>
+          </span>
+        ) : (
+          t(
+            '现在没有人能批准它：工作区里没有别的所有者，也没有持有这个系统授权的操作员。没人处理的话，到了策略规定的时间会自动过期。请工作区所有者给一位操作员授权，或者再添一位所有者。',
+            'Nobody can approve it now: the workspace has no other owner, and no operator holds a grant on this system. If nobody handles it, it expires after the time the policy sets. Ask a workspace owner to grant an operator access, or to add another owner.',
+          )
         )}
       </Notice>
     );
@@ -481,7 +548,11 @@ function WhoDecides({
         {others !== null ? (
           <NudgeButton
             text={approvalNudgeText(
-              { kindText: actionKindTagText(row.actionKindTag), url: approvalPageUrl(row.id) },
+              {
+                kindText: actionKindTagText(row.actionKindTag),
+                target: systemName,
+                url: approvalPageUrl(row.id),
+              },
               t,
             )}
             testId="my-request-nudge"

@@ -507,7 +507,7 @@ test.describe('C-017: 「我发起的」 — what the reader asked for, and nobo
     await expect(drawer).toContainText(reason);
 
     // --- a member: the sidebar's 审批中心 is this page without the queue's tabs; the owner's
-    //     request is in neither list, nor is it there by its own address ---
+    //     request is in neither list, and its own address leads here and finds nothing ---
     const member = await call<{ apiKey: string }>(apiKey, 'create_principal', {
       role: 'member',
       displayName: `e2e-own-requests-${seeded.actionRequestId.slice(0, 8)}`,
@@ -519,7 +519,8 @@ test.describe('C-017: 「我发起的」 — what the reader asked for, and nobo
     await expect(page.getByRole('tab', { name: '检查点' })).toHaveCount(0);
     await page.getByRole('tab', { name: '已结束' }).click();
     await expect(page.getByTestId('my-requests-empty')).toContainText('还没有结束的请求');
-    await page.goto(`/#/work/approvals/mine/${seeded.actionRequestId}`);
+    await page.goto(`/#/work/approvals/${seeded.actionRequestId}`);
+    await expect(page).toHaveURL(new RegExp(`/approvals/mine/${seeded.actionRequestId}$`));
     await expect(page.getByTestId('my-request-missing')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(reason)).toHaveCount(0);
   });

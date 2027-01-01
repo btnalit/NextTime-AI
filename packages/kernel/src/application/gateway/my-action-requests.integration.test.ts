@@ -6,6 +6,8 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { computeActionRequestHolders } from '../../governance/approval/routing.js';
+import { recordActionRequestInDoubt } from '../../governance/approval/service.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
@@ -17,7 +19,8 @@ import type { ResolvedCaller } from './resolve-caller.js';
  *     gate, an operator holding one and the workspace owner each read their own only, while the
  *     same grant does show others' rows to whoever `list_action_requests` is for;
  *   - what a row carries: exactly the wire's own fields, no value from `params`;
- *   - who could decide it, counted by role; the decision once made; the conversation it came from.
+ *   - who could decide it, counted by role — no account that cannot sign in; the decision, the end
+ *     and an unknown outcome; the conversation and the scheduled task it came from.
  *
  * Rows are seeded directly, as approval-history.integration.test.ts does and for its reason.
  */
@@ -108,6 +111,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       readonly workerRunId?: string;
       readonly stepRunId?: string;
       readonly requesterCanApprove?: boolean;
+      readonly failedAt?: string;
+      readonly failureKind?: string;
     }): Promise<string> {
       const id = randomUUID();
       const gate = input.gate ?? gatekeeperId;
@@ -116,9 +121,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           `insert into action_requests
              (workspace_id, id, status, gatekeeper_id, action_kind, resource_scope, blast_radius,
               policy_decision, await_decision, on_behalf_of, parent_worker_run_id, actor_runtime,
-              requester_can_approve, params, target, requested_at, step_run_id)
-           values ($1, $2, $3, $4::uuid, $5, $4::text, 'medium', 'require_approval', false, $6, $7,
-                   'pi', $8, $9, $10, coalesce($11::timestamptz, now()), $12)`,
+              requester_can_approve, params, target, requested_at, step_run_id, failed_at,
+              failure_kind)
+           values ($1, $2, $3, $4::uuid, $5, $4::text, 'medium', $15, false, $6, $7,
+                   'pi', $8, $9, $10, coalesce($11::timestamptz, now()), $12,
+                   $13, $14)`,
           [
             workspaceId,
             id,
@@ -132,6 +139,12 @@ describe.runIf(DATABASE_URL !== undefined)(
             { type: 'Service', params: ['service'], identity: [PARAM_MARKER] },
             input.requestedAt ?? null,
             input.stepRunId ?? null,
+            input.failedAt ?? null,
+            input.failureKind ?? null,
+            // A row nobody approved starts only where policy let it (the table's own CHECK).
+            input.status === 'executing' || input.status === 'failed'
+              ? 'allow'
+              : 'require_approval',
           ],
         );
         return id;
@@ -332,6 +345,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         'failureKind',
         'gatekeeperId',
         'id',
+        'outcomeInDoubt',
         'queuedBehind',
         'requestedAt',
         'status',
@@ -373,6 +387,78 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    it('leaves out an account the platform disabled, in the counts and in who is told', async () => {
+      const gate = randomUUID();
+      const accounts = {
+        owner: { principalId: randomUUID(), userId: randomUUID(), role: 'owner' },
+        operator: { principalId: randomUUID(), userId: randomUUID(), role: 'operator' },
+      };
+      const adminId = randomUUID();
+      await seed(async (client) => {
+        for (const [userId, platformRole] of [
+          [accounts.owner.userId, 'user'],
+          [accounts.operator.userId, 'user'],
+          [adminId, 'admin'],
+        ]) {
+          await client.query(
+            'insert into users (id, login, display_name, platform_role) values ($1, $2, $2, $3)',
+            [userId, `mine-${userId}`, platformRole],
+          );
+        }
+        for (const { principalId, userId, role } of Object.values(accounts)) {
+          await client.query(
+            `insert into principals (workspace_id, id, kind, role, display_name, user_id)
+             values ($1, $2, 'human', $3, $3, $4)`,
+            [workspaceId, principalId, role, userId],
+          );
+        }
+        await client.query(
+          `insert into capability_grants (workspace_id, principal_id, resource_type, resource_id, granted_by)
+           values ($1, $2, 'gatekeeper', $3, $4)`,
+          [workspaceId, accounts.operator.principalId, gate, people.owner],
+        );
+      });
+      const id = await seedRequest({ onBehalfOf: people.member, gate });
+      const deciders = async () => byId(await mine(people.member, 'member'), id)?.deciders;
+      const told = () =>
+        withWorkspace(pool, { workspaceId, principalId: people.owner }, (client) =>
+          computeActionRequestHolders(client, workspaceId, {
+            actionKind: ACTION,
+            resourceScope: gate,
+          }),
+        );
+      const { owner, operator } = accounts;
+      expect(await deciders()).toMatchObject({ owners: 2, operators: 1 });
+      expect(await told()).toEqual(
+        expect.arrayContaining([owner.principalId, operator.principalId]),
+      );
+
+      // The platform's own switch: the memberships stay, neither can sign in.
+      for (const { userId } of [owner, operator]) {
+        await dispatchCapability(
+          { pool },
+          {
+            channel: 'platform',
+            user: {
+              id: adminId,
+              login: 'mine-admin',
+              displayName: 'mine-admin',
+              platformRole: 'admin',
+              mustChangePassword: false,
+              consoleSessionId: randomUUID(),
+            },
+          },
+          'set_user_status',
+          { userId, status: 'disabled' },
+        );
+      }
+      expect(await deciders()).toMatchObject({ owners: 1, operators: 0 });
+      const stillTold = await told();
+      expect(stillTold).toContain(people.owner);
+      expect(stillTold).not.toContain(owner.principalId);
+      expect(stillTold).not.toContain(operator.principalId);
+    });
+
     it('says who decided, when and why once someone has', async () => {
       const id = await seedRequest({ onBehalfOf: people.member });
       await dispatchCapability({ pool }, caller(people.owner, 'owner'), 'reject', {
@@ -386,7 +472,51 @@ describe.runIf(DATABASE_URL !== undefined)(
         decisionReason: 'not during the change freeze',
         deciders: null,
       });
-      expect(Date.parse(row?.decidedAt ?? '')).not.toBeNaN();
+      const decision = await seed((client) =>
+        client.query<{ decided_at: Date }>(
+          `select d.created_at as decided_at from decisions d
+             join action_requests a
+               on a.workspace_id = d.workspace_id and a.approval_decision_id = d.id
+            where a.workspace_id = $1 and a.id = $2`,
+          [workspaceId, id],
+        ),
+      );
+      expect(row?.decidedAt).toBe(decision.rows[0]?.decided_at.toISOString());
+    });
+
+    it('says when and how one failed, and since when an outcome is unknown, without the audited reason', async () => {
+      const failed = await seedRequest({
+        onBehalfOf: people.member,
+        status: 'failed',
+        failedAt: '2026-03-01T01:02:03.000Z',
+        failureKind: 'refused',
+      });
+      const running = await seedRequest({ onBehalfOf: people.member, status: 'executing' });
+      const silent = await seedRequest({ onBehalfOf: people.member, status: 'executing' });
+      await withWorkspace(pool, { workspaceId, principalId: people.owner }, (client) =>
+        recordActionRequestInDoubt(client, workspaceId, silent, { reason: 'no answer in time' }),
+      );
+      const page = await mine(people.member, 'member');
+      expect(byId(page, failed)).toMatchObject({
+        status: 'failed',
+        failedAt: '2026-03-01T01:02:03.000Z',
+        failureKind: 'refused',
+        executedAt: null,
+        outcomeInDoubt: null,
+      });
+      expect(byId(page, running)?.outcomeInDoubt).toBeNull();
+      const audited = await seed((client) =>
+        client.query<{ created_at: Date }>(
+          `select created_at from audit_records
+            where workspace_id = $1 and resource_id = $2
+              and action = 'action_request.outcome_in_doubt'`,
+          [workspaceId, silent],
+        ),
+      );
+      expect(byId(page, silent)?.outcomeInDoubt).toEqual({
+        since: audited.rows[0]?.created_at.toISOString(),
+      });
+      expect(JSON.stringify(page)).not.toContain('no answer in time');
     });
 
     it('says an approved request is held back by another, without saying which', async () => {
@@ -402,7 +532,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(JSON.stringify(page)).not.toContain(ahead);
     });
 
-    it('names the conversation it came from: the Turn’s, else the goal’s — only the person’s own', async () => {
+    it('names the conversation it came from — the Turn’s, else the goal’s, only the person’s own — and the scheduled task', async () => {
       const asked = await seedChat(people.member, 'Restart the report service');
       const proposed = await seedChat(people.member, null);
       const scheduled = await seedChat(people.member, 'Nightly check');
@@ -412,12 +542,22 @@ describe.runIf(DATABASE_URL !== undefined)(
       const adminAgent = await seedChat(people.member, 'Admin agent', { agentKind: 'admin_agent' });
       const goal = { goalRunId: randomUUID(), stepRunId: randomUUID() };
       const scheduledGoal = { goalRunId: randomUUID(), stepRunId: randomUUID() };
+      const trigger = { id: randomUUID(), runId: randomUUID() };
       await seed(async (client) => {
-        const triggerId = randomUUID();
         await client.query(
           `insert into triggers (workspace_id, id, chat_id, created_by, status, revision, next_run_at)
            values ($1, $2, $3, $4, 'active', 1, now())`,
-          [workspaceId, triggerId, scheduled.chatId, people.member],
+          [workspaceId, trigger.id, scheduled.chatId, people.member],
+        );
+        await client.query(
+          `insert into trigger_revisions
+             (workspace_id, trigger_id, revision, status, author, name, schedule_kind,
+              cron_expression, timezone, action_kind, prompt_text, read_only, budget_max_tokens,
+              budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds,
+              pause_after_failures, decided_at)
+           values ($1, $2, 1, 'confirmed', 'person', 'Night check', 'cron', '0 3 * * *', 'UTC',
+                   'prompt', 'check the night', true, 1000, 1, 0, 60, 3, now())`,
+          [workspaceId, trigger.id],
         );
         await client.query(
           `insert into goal_runs
@@ -432,8 +572,8 @@ describe.runIf(DATABASE_URL !== undefined)(
             scheduledGoal.goalRunId,
             people.member,
             proposed.turnId,
-            triggerId,
-            randomUUID(),
+            trigger.id,
+            trigger.runId,
           ],
         );
         for (const { goalRunId, stepRunId } of [goal, scheduledGoal]) {
@@ -476,6 +616,13 @@ describe.runIf(DATABASE_URL !== undefined)(
         statementTruncated: false,
         stepKey: 'restart',
       });
+      expect(byId(page, ids.scheduled)?.fromTrigger).toEqual({
+        triggerId: trigger.id,
+        triggerName: 'Night check',
+        triggerRunId: trigger.runId,
+        chatId: scheduled.chatId,
+      });
+      expect(byId(page, ids.goal)).not.toHaveProperty('fromTrigger');
     });
 
     it('pages newest first, narrows by status, and says when a limit was cut', async () => {

@@ -6,7 +6,7 @@ import { useCapability, useCapabilityList } from '../hooks/useCapability.js';
 import { useFocusWhenKeyLost } from '../hooks/useFocusWhenLost.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
-import { auditTimeParams, isAuditTimeSet } from '../lib/audit-time.js';
+import { auditTimeParams, isAuditTimeBackwards, isAuditTimeSet } from '../lib/audit-time.js';
 import {
   type AuditEntry,
   type AuditRecordRow,
@@ -263,7 +263,8 @@ export function AuditPage({ http }: AuditPageProps) {
             ) : rows.length === 0 ? (
               <EmptyState
                 title={t('没有匹配的审计记录', 'No matching audit records')}
-                {...(showReads
+                // A stretch that ends before it starts holds no reads either; the filters say so.
+                {...(showReads || isAuditTimeBackwards(entry)
                   ? {}
                   : {
                       body: t(
