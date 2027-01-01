@@ -69,8 +69,8 @@ export async function postGateCredential(
     const detail = error instanceof Error ? error.message : String(error);
     throw new GateHostError(
       t(
-        '无法连接门宿主：检查网络，或请平台管理员确认门宿主正在运行。',
-        'Could not reach the gate host. Check the network, or ask a platform administrator to confirm it is running.',
+        '无法连接门宿主：检查网络，或由平台管理员确认门宿主正在运行。',
+        'Could not reach the gate host. Check the network, or a platform administrator can confirm it is running.',
       ),
       detail,
     );

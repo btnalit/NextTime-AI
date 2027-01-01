@@ -63,7 +63,7 @@ test.describe('legacy 515: a message the evaluation seal kept from an agent (sta
       await expect(withheld.getByTestId('system-status-failure')).toHaveText('含评测保留的内容');
       await expect(withheld).toContainText('有评测用例集留作测试的部分');
       await expect(withheld).toContainText('到「我的智能体」里修改');
-      await expect(withheld).toContainText('其他的请找工作区所有者或构建者');
+      await expect(withheld).toContainText('其他的由工作区所有者或构建者修改');
 
       // In the reader's language, never the kernel's English, and nothing to open.
       await expect(lines.filter({ hasText: 'The agent was not started' })).toHaveCount(0);

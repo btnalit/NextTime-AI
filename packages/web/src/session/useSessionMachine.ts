@@ -29,6 +29,9 @@ import { wsUrl } from '../lib/ws-url.js';
 import { isDefaultLanding } from '../routes.js';
 import type { PreSessionState, Session } from './types.js';
 
+/** Legacy 1249 (design round 4, 「平台连不上」): how often the unreachable page asks again by itself. */
+const UNREACHABLE_RETRY_MS = 10_000;
+
 /** R-64: a workspace switch that did not happen — the current session is still the one shown.
  *  `seq` changes per failure so the same workspace failing twice is announced twice; `generation`
  *  is the session it happened in, so a later session never announces it again. */
@@ -82,7 +85,7 @@ export interface SessionMachine {
   readonly keyBound: (result: MeResult) => void;
   readonly claimed: (result: SessionResult) => void;
   readonly passwordChanged: (user: WireUser) => void;
-  /** Legacy 868: the `unreachable` page's 「重试」 and 「去登录」. */
+  /** Legacy 868: the `unreachable` page's 「立即重试」 and 「去登录」. */
   readonly retryBoot: () => Promise<void>;
   readonly leaveUnreachable: () => Promise<void>;
 }
@@ -477,12 +480,44 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
     })();
   }, [bootFromMe, bootUnauthenticated]);
 
-  /** Legacy 868: the unreachable page's 「重试」 — the same read and tries as boot. */
+  /** Legacy 868: the unreachable page's 「立即重试」 — the same read and tries as boot. */
   const retryBoot = useCallback(async (): Promise<void> => {
     if (preSessionRef.current.kind !== 'unreachable' || preSessionRef.current.retrying) return;
     setPreSession({ ...preSessionRef.current, retrying: true });
     await bootFromMe();
   }, [bootFromMe]);
+
+  /** Legacy 1249: while the unreachable page is open, `/api/auth/me` is asked once every
+   *  {@link UNREACHABLE_RETRY_MS}. Nothing on the page changes until it answers, so the reader is
+   *  not interrupted every ten seconds; a 「立即重试」 or 「去登录」 pressed meanwhile wins. */
+  const recheckBoot = useCallback(async (): Promise<void> => {
+    const myAttempt = attempt.current;
+    const waiting = () =>
+      attempt.current === myAttempt &&
+      preSessionRef.current.kind === 'unreachable' &&
+      !preSessionRef.current.retrying;
+    let me: MeResult;
+    try {
+      me = await getMe();
+    } catch (err) {
+      if (waiting() && isSignedOutError(err)) await bootUnauthenticated();
+      return;
+    }
+    if (!waiting() || preSessionRef.current.kind !== 'unreachable') return;
+    setPreSession({ ...preSessionRef.current, retrying: true });
+    try {
+      await proceedAfterCookieAuth(me.user, me.memberships);
+    } catch {
+      await bootUnauthenticated();
+    }
+  }, [proceedAfterCookieAuth, bootUnauthenticated]);
+
+  const waitingForPlatform = preSession.kind === 'unreachable' && !preSession.retrying;
+  useEffect(() => {
+    if (!waitingForPlatform) return;
+    const timer = setInterval(() => void recheckBoot(), UNREACHABLE_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [waitingForPlatform, recheckBoot]);
 
   /** Legacy 868: the unreachable page's 「去登录」 — sign in anyway (or with the stored API key). */
   const leaveUnreachable = useCallback(async (): Promise<void> => {

@@ -52,5 +52,7 @@
   - 页面里的读用 `{ enabled: useRoleCan(http)(name) === true }` 挂起，写操作入口用 `useRoleCan(http)(name) !== false` 判断是否显示。
   - 指向受限路由的链接用 `<RouteLink href={…}>`；不是链接的跳转（按钮、Toast）只在 `useCanOpen(http)(href) !== false` 时提供。
   - 这三条由 `src/role-gating.guard.test.ts` 逐处检查。确实只能从受限入口进来的文件，写进它的白名单并写明理由；白名单只减不增，失效的条目会让测试失败。
-- **写「找谁」时**：用 `capabilityHolders(能力名, t)` 从注册表读出角色名，不手写「所有者」「operator」；要别人代办的，给一句可以复制的请求。
+- **写「找谁」时**：用 `capabilityHolders(能力名, t)` 从注册表读出角色名，不手写「所有者」「operator」；要别人代办的，给一句可以复制的请求。看的人自己可能就是那个角色，所以分两种写（遗留 1144，由 `src/audience.guard.test.ts` 检查）：
+  - 页面知道看的人是谁（`RouteLink` 的 `refused`、`useRoleCan`、`useCanOpen`）：能做的人看到入口（「去「平台 · 集成」恢复它」），其他人看到「请平台管理员恢复它」。
+  - 文字不知道看的人是谁（`lib/errors.ts` 这类错误说明、状态说明）：把谁来做当事实写，「由平台管理员在「集成」里开放」，不写「请」「找」「联系」，这样对哪个角色读起来都对。
 - **加新旅程时**：在 `e2e/journeys/` 写规格块（步骤 / 状态覆盖 / 成功判据），并在合适的步骤调用 `e2e/lib/ux-lint.ts` 的断言。

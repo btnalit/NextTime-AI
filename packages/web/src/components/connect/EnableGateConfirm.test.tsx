@@ -332,7 +332,7 @@ describe('EnableGateConfirm', () => {
     const confirm = await screen.findByTestId('enable-gate-1-confirm');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     const error = await within(confirm).findByTestId('confirm-error');
-    expect(error.querySelector('p')?.textContent).toContain('请平台管理员在「集成」里');
+    expect(error.querySelector('p')?.textContent).toContain('由平台管理员在「集成」里');
     expect(error.querySelector('p')?.textContent).not.toContain('「凭证」');
     expect(within(error).getByTestId('confirm-error-detail').textContent).toBe(kernelText);
   });

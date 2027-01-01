@@ -161,7 +161,7 @@ describe('legacy 675: a gate the platform suspended', () => {
     const names = new Map([['g-1', '库存']]);
     const cause = missingCauseText({ code: 'suspended_by_platform', gateId: 'g-1' }, names, t);
     expect(cause).toBe(
-      '平台管理员暂停了门「库存」，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。',
+      '平台管理员暂停了门「库存」，对它的每次调用都被拒绝。工作区里解除不了，由平台管理员恢复。',
     );
     expect(cause).not.toContain('平台 · 集成');
     const reason = gateReasonText('suspended_by_platform', t);

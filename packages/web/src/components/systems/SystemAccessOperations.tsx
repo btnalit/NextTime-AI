@@ -5,12 +5,14 @@ import {
   formatRelative,
 } from '../../lib/format.js';
 import type { GatekeeperDetail, GatekeeperDetailOperation } from '../../lib/governance.js';
-import { useT } from '../../lib/i18n.js';
+import { sentenceGap, useT } from '../../lib/i18n.js';
+import { hrefs } from '../../lib/router.js';
 import { gateOwnedParamsText } from '../connect/GateOwnedParams.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { InfoLabel } from '../kit/info-tip.js';
 import { Notice } from '../kit/notice.js';
 import { RedactedNote } from '../kit/redacted-note.js';
+import { RouteLink } from '../kit/route-link.js';
 import { StatusChip } from '../kit/status-chip.js';
 
 /** Legacy 383: what the readiness read says of this gate — its published read and write counts,
@@ -48,9 +50,18 @@ export function GateSuspensionNotice({
       <RedactedNote value={suspension.reason} testId="gatekeeper-platform-suspension-redacted" />
       <p className="text-small">
         {t(
-          '暂停期间，它的每个 Operation 都会被拒绝，智能体也调用不了；连接、Operation 和历史都保留。工作区里没有办法解除，请找平台管理员恢复它。',
-          'While it is suspended, every Operation on it is refused, agents included; the connection, its Operations and their history are kept. Nothing in this workspace lifts it: ask a platform administrator to resume it.',
+          '暂停期间，它的每个 Operation 都会被拒绝，智能体也调用不了；连接、Operation 和历史都保留。工作区里没有办法解除。',
+          'While it is suspended, every Operation on it is refused, agents included; the connection, its Operations and their history are kept. Nothing in this workspace lifts it.',
         )}
+        {sentenceGap(t)}
+        <RouteLink
+          href={hrefs.platformIntegrationsTab('self')}
+          className="link-inline"
+          testId="gatekeeper-platform-suspension-resume"
+          refused={t('请平台管理员恢复它。', 'Ask a platform administrator to resume it.')}
+        >
+          {t('去「平台 · 集成」恢复它', 'Resume it in Platform · Integrations')}
+        </RouteLink>
       </p>
     </Notice>
   );
@@ -135,9 +146,21 @@ export function SystemAccessOperations({
         <Notice tone="warn" testId="gatekeeper-platform-disabled">
           <p className="text-small wrap-anywhere">
             {t(
-              `平台停用了这个门上已发布的 ${hiddenDisabled.length} 个 Operation：${hiddenDisabled.map(actionKindTagText).join('、')}。${one ? '它' : '它们'}不在下面列出，工作区里谁都调用不了，智能体也不行；上面的已发布数包括${one ? '它' : '它们'}。要再用${one ? '它' : '它们'}，请找平台管理员。`,
-              `The platform disabled ${hiddenDisabled.length === 1 ? 'a published Operation' : `${hiddenDisabled.length} published Operations`} on this gate: ${hiddenDisabled.map(actionKindTagText).join(', ')}. ${hiddenDisabled.length === 1 ? 'It is' : 'They are'} not listed below, and nobody in this workspace can call ${hiddenDisabled.length === 1 ? 'it' : 'them'}, agents included; the published counts above include ${hiddenDisabled.length === 1 ? 'it' : 'them'}. To use ${hiddenDisabled.length === 1 ? 'it' : 'them'} again, ask a platform administrator.`,
+              `平台停用了这个门上已发布的 ${hiddenDisabled.length} 个 Operation：${hiddenDisabled.map(actionKindTagText).join('、')}。${one ? '它' : '它们'}不在下面列出，工作区里谁都调用不了，智能体也不行；上面的已发布数包括${one ? '它' : '它们'}。`,
+              `The platform disabled ${hiddenDisabled.length === 1 ? 'a published Operation' : `${hiddenDisabled.length} published Operations`} on this gate: ${hiddenDisabled.map(actionKindTagText).join(', ')}. ${hiddenDisabled.length === 1 ? 'It is' : 'They are'} not listed below, and nobody in this workspace can call ${hiddenDisabled.length === 1 ? 'it' : 'them'}, agents included; the published counts above include ${hiddenDisabled.length === 1 ? 'it' : 'them'}.`,
             )}
+            {sentenceGap(t)}
+            <RouteLink
+              href={hrefs.platformIntegrationsTab('instances')}
+              className="link-inline"
+              testId="gatekeeper-platform-disabled-enable"
+              refused={t(
+                '要再用的话，请平台管理员重新启用。',
+                'To use them again, ask a platform administrator to enable them.',
+              )}
+            >
+              {t('去「平台 · 集成」重新启用', 'Enable them again in Platform · Integrations')}
+            </RouteLink>
           </p>
         </Notice>
       ) : null}

@@ -185,8 +185,8 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
   // enabling the platform instance at its address (or re-reading its manifest) would get around
   // that. Nothing was written.
   self_connection_suspended: {
-    zh: '平台管理员暂停了这个工作区自己接入的门，暂停期间不能启用同地址的平台实例，也不能重新读取它的清单；本次没有写入任何内容。请联系平台管理员',
-    en: 'The platform administrator suspended this self-connected gate — while it is suspended, the platform instance at its address cannot be enabled and its manifest cannot be re-read. Nothing was written; contact the platform administrator',
+    zh: '平台管理员暂停了这个工作区自己接入的门，暂停期间不能启用同地址的平台实例，也不能重新读取它的清单；本次没有写入任何内容。由平台管理员解除暂停',
+    en: 'The platform administrator suspended this self-connected gate — while it is suspended, the platform instance at its address cannot be enabled and its manifest cannot be re-read. Nothing was written; the platform administrator can lift it',
   },
   // Legacy 377 (review #493 on #620): mostly the workspace enabled the catalog instance at that
   // address after this list was read, and the gate now comes from it; a purged workspace is the
@@ -280,8 +280,8 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
   // ontology family outside what the pack builds on — the platform's own ontology, its own
   // families, the packs it requires. Nothing was installed; the pack itself needs the requirement.
   ontology_link_endpoint_outside_requires: {
-    zh: '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型；能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以本次没有安装任何内容。「技术细节」里写着是哪个关系类型、哪个本体：这要改能力包本身（在 requires.packs 里加上那个能力包），请平台管理员处理',
-    en: 'A link type of this pack ends on an object type of an ontology it does not declare it builds on; a pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so nothing was installed. The technical details name the link type and the ontology: the pack itself needs changing (add that pack to its requires.packs); ask a platform administrator',
+    zh: '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型；能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以本次没有安装任何内容。「技术细节」里写着是哪个关系类型、哪个本体：这要改能力包本身（在 requires.packs 里加上那个能力包），由平台管理员处理',
+    en: 'A link type of this pack ends on an object type of an ontology it does not declare it builds on; a pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so nothing was installed. The technical details name the link type and the ontology: the pack itself needs changing (add that pack to its requires.packs); a platform administrator handles it',
   },
   // Legacy 938: a name this version gives an object, link or action type, or an identity key, that
   // the workspace has not published is blank, carries a character nobody can see (a line break
@@ -372,8 +372,8 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'This admin proposal also has a platform part (a new gate-host instance, say) that a platform administrator has to apply first; once that part is rejected or rolled back, this one can no longer be applied. Nothing was written',
   },
   platform_segment_changed: {
-    zh: '平台部分建好的门宿主实例之后在平台上被改过或删掉了，和你审阅的已经不一样，本次没有写入任何内容。可以拒绝它，或请平台管理员改回原样',
-    en: 'A gate-host instance its platform part created was changed or deleted on the platform since, so it is not what you reviewed — nothing was written. Reject it, or ask a platform administrator to put it back as it was',
+    zh: '平台部分建好的门宿主实例之后在平台上被改过或删掉了，和你审阅的已经不一样，本次没有写入任何内容。可以拒绝它，或由平台管理员改回原样',
+    en: 'A gate-host instance its platform part created was changed or deleted on the platform since, so it is not what you reviewed — nothing was written. Reject it; a platform administrator can put it back as it was',
   },
   // S11 AA4b (`application/change-plan/admin-proposals.ts`, `platform-segments.ts`): 平台 · 管理员提案
   // and its 平台变更记录. Nothing was written in any of them.

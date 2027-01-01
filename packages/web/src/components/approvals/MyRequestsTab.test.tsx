@@ -248,7 +248,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     render(<Page http={k.http} start="ar-1" />);
     const nobody = await screen.findByTestId('my-request-nobody');
     expect(nobody.textContent).toContain('现在没有人能批准它');
-    expect(nobody.textContent).toContain('请工作区所有者');
+    expect(nobody.textContent).toContain('由工作区所有者给一位操作员授权');
     expect(screen.queryByTestId('my-request-grant')).toBeNull();
     expect(screen.queryByTestId('my-request-nudge')).toBeNull();
   });
@@ -260,7 +260,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     render(<Page http={k.http} start="ar-1" />);
     const nobody = await screen.findByTestId('my-request-nobody');
     expect(nobody.textContent).toContain('你可以给一位操作员授权');
-    expect(nobody.textContent).not.toContain('请工作区所有者');
+    expect(nobody.textContent).not.toContain('由工作区所有者给一位操作员授权');
     expect(screen.getByTestId('my-request-grant').getAttribute('href')).toBe('#/govern/systems');
     expect(screen.getByTestId('my-request-add-owner').getAttribute('href')).toBe(
       '#/govern/members',

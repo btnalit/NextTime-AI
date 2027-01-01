@@ -507,7 +507,7 @@ describe('useSessionMachine: boot when /api/auth/me is not reached (legacy 868)'
     expect(stubs.getMe).toHaveBeenCalledTimes(1);
   });
 
-  it('still not reached after the tries: unreachable, not sign-in; 「重试」 opens the session', async () => {
+  it('still not reached after the tries: unreachable, not sign-in; 「立即重试」 opens the session', async () => {
     stubs.getMe.mockRejectedValue(NETWORK);
     const { result } = renderHook(() => useSessionMachine({ syncRoute: () => undefined }));
     await waitFor(() =>
@@ -545,6 +545,61 @@ describe('useSessionMachine: boot when /api/auth/me is not reached (legacy 868)'
       retrying: false,
     });
     expect(stubs.getMe).toHaveBeenCalledTimes(8);
+  });
+
+  describe('the unreachable page asks again by itself (legacy 1249)', () => {
+    async function unreachable() {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true });
+      stubs.getMe.mockRejectedValue(NETWORK);
+      const view = renderHook(() => useSessionMachine({ syncRoute: () => undefined }));
+      await waitFor(() => expect(view.result.current.preSession.kind).toBe('unreachable'));
+      stubs.getMe.mockClear();
+      return view;
+    }
+    const tenSeconds = () => act(() => vi.advanceTimersByTimeAsync(10_000));
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('once every ten seconds, and nothing on the page changes while it is still out', async () => {
+      const { result } = await unreachable();
+      const before = result.current.preSession;
+      await tenSeconds();
+      await tenSeconds();
+      expect(stubs.getMe).toHaveBeenCalledTimes(2);
+      expect(result.current.preSession).toBe(before);
+    });
+
+    it('opens the session once the platform answers, and stops asking', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
+      await tenSeconds();
+      await waitFor(() => expect(result.current.session?.selectedWorkspaceId).toBe('ws-1'));
+      await tenSeconds();
+      expect(stubs.getMe).toHaveBeenCalledTimes(1);
+    });
+
+    it('goes to sign-in when the platform says nobody is signed in', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockRejectedValue(SIGNED_OUT);
+      await tenSeconds();
+      expect(result.current.preSession).toEqual({ kind: 'login' });
+    });
+
+    it('an answer that comes after 「去登录」 does not open a session over the sign-in page', async () => {
+      const { result } = await unreachable();
+      let answer: (me: MeResult) => void = () => undefined;
+      stubs.getMe.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      await tenSeconds();
+      await act(() => result.current.leaveUnreachable());
+      await act(async () => answer({ user: BOB, memberships: [membership('ws-1')] }));
+      expect(result.current.session).toBeNull();
+      expect(result.current.preSession).toEqual({ kind: 'login' });
+    });
   });
 
   it('membership gone, and the re-read hits a network blip: tried again, the session reopens', async () => {

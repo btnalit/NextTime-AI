@@ -332,12 +332,12 @@ export function missingCauseText(
       const name = item.gateId ? gateNames.get(item.gateId) : undefined;
       return name
         ? t(
-            `平台管理员暂停了门「${name}」，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。`,
-            `A platform administrator suspended the “${name}” gate, so every call to it is refused. Nothing in this workspace lifts it; ask a platform administrator to resume it.`,
+            `平台管理员暂停了门「${name}」，对它的每次调用都被拒绝。工作区里解除不了，由平台管理员恢复。`,
+            `A platform administrator suspended the “${name}” gate, so every call to it is refused. Nothing in this workspace lifts it; a platform administrator can resume it.`,
           )
         : t(
-            '平台管理员暂停了一个系统，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。',
-            'A platform administrator suspended a system, so every call to it is refused. Nothing in this workspace lifts it; ask a platform administrator to resume it.',
+            '平台管理员暂停了一个系统，对它的每次调用都被拒绝。工作区里解除不了，由平台管理员恢复。',
+            'A platform administrator suspended a system, so every call to it is refused. Nothing in this workspace lifts it; a platform administrator can resume it.',
           );
     }
     case 'definition_mismatch': {
@@ -535,8 +535,8 @@ export function gateReasonText(
     // Legacy 675: the gate's own drawer says when and why (`platformSuspension`).
     case 'suspended_by_platform':
       return t(
-        '门被平台暂停：对它的每次调用都被拒绝，原因写在「系统与授权」里。工作区里解除不了，要请平台管理员恢复。',
-        'The gate is suspended by the platform: every call to it is refused, and its details say why. Nothing in this workspace lifts it; ask a platform administrator to resume it.',
+        '门被平台暂停：对它的每次调用都被拒绝，原因写在「系统与授权」里。工作区里解除不了，由平台管理员恢复。',
+        'The gate is suspended by the platform: every call to it is refused, and its details say why. Nothing in this workspace lifts it; a platform administrator can resume it.',
       );
     case 'definition_mismatch':
       if (refusal === 'dropped') {

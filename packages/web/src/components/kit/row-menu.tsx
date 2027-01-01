@@ -49,12 +49,17 @@ export function RowMenu({ rowName, items, busy = false, testId }: RowMenuProps) 
           ref={trigger}
           variant="ghost"
           size="s"
-          className="w-7 px-0 text-text-3 aria-expanded:bg-surface-3 aria-expanded:text-text"
+          className="w-7 px-0 text-text-2 aria-expanded:bg-surface-3 aria-expanded:text-text"
           aria-label={t(`${rowName} 的操作`, `Actions for ${rowName}`)}
           aria-busy={busy || undefined}
           data-testid={testId}
         >
-          <Icon name={busy ? 'refresh' : 'more'} className={busy ? 'animate-spin' : undefined} />
+          {busy ? (
+            <Icon name="refresh" className="animate-spin" />
+          ) : (
+            // Three dots in the icons' usual stroke are a hairline: drawn to be seen.
+            <Icon name="more" strokeWidth={3} />
+          )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent

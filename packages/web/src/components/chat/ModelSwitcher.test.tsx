@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RouteAccessProvider } from '../../hooks/useCanOpen.js';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
@@ -205,19 +206,22 @@ describe('ModelSwitcher', () => {
 
   it('a failing workspace default: the composer notice names who can fix it; a working model shows nothing', () => {
     const { getByTestId, rerender, queryByTestId } = render(
-      <ChatModelHealthNotice
-        running={{
-          modelId: 'deepseek/chat',
-          provider: 'deepseek',
-          health: describeProviderHealth('test_failed'),
-          source: 'workspace_default',
-          anyWorking: true,
-        }}
-      />,
+      <RouteAccessProvider http={undefined} platformAdmin={false}>
+        <ChatModelHealthNotice
+          running={{
+            modelId: 'deepseek/chat',
+            provider: 'deepseek',
+            health: describeProviderHealth('test_failed'),
+            source: 'workspace_default',
+            anyWorking: true,
+          }}
+        />
+      </RouteAccessProvider>,
     );
     expect(getByTestId('chat-model-health-notice').textContent).toContain(
-      '请工作区管理员换默认模型',
+      '请工作区所有者换默认模型，或请平台管理员修复这个供应商。',
     );
+    expect(getByTestId('chat-model-health-notice').querySelector('a')).toBeNull();
     rerender(
       <ChatModelHealthNotice
         running={{
@@ -232,6 +236,37 @@ describe('ModelSwitcher', () => {
     expect(queryByTestId('chat-model-health-notice')).toBeNull();
   });
 
+  it('legacy 1144: an owner who runs the platform is offered both steps, never told to ask themselves', async () => {
+    const client = http({
+      get_workspace: () => ({ id: 'ws-1', name: 'w', caller: { id: 'p-1', role: 'owner' } }),
+    });
+    const { getByTestId } = render(
+      <PermissionsProvider>
+        <RouteAccessProvider http={client} platformAdmin>
+          <ChatModelHealthNotice
+            http={client}
+            running={{
+              modelId: 'deepseek/chat',
+              provider: 'deepseek',
+              health: describeProviderHealth('test_failed'),
+              source: 'workspace_default',
+              anyWorking: true,
+            }}
+          />
+        </RouteAccessProvider>
+      </PermissionsProvider>,
+    );
+    await waitFor(() =>
+      expect(getByTestId('chat-model-health-default').getAttribute('href')).toBe(
+        '#/govern/models?tab=agent',
+      ),
+    );
+    expect(getByTestId('chat-model-health-provider').getAttribute('href')).toBe(
+      '#/platform/models?provider=deepseek',
+    );
+    expect(getByTestId('chat-model-health-notice').textContent).not.toMatch(/请(工作区所有者|平台管理员)/);
+  });
+
   it('an unverified override with no working model anywhere asks the platform administrator (#530 audit P2)', () => {
     const running = {
       modelId: 'deepseek/chat',
@@ -240,10 +275,12 @@ describe('ModelSwitcher', () => {
       source: 'override' as const,
     };
     const { getByTestId, rerender } = render(
-      <ChatModelHealthNotice running={{ ...running, anyWorking: false }} />,
+      <RouteAccessProvider http={undefined} platformAdmin={false}>
+        <ChatModelHealthNotice running={{ ...running, anyWorking: false }} />
+      </RouteAccessProvider>,
     );
     expect(getByTestId('chat-model-health-notice').textContent).toContain(
-      '请平台管理员检查供应商状态',
+      '请平台管理员测试这个供应商',
     );
     expect(getByTestId('chat-model-health-notice').textContent).not.toContain('状态为可用的模型');
     rerender(<ChatModelHealthNotice running={{ ...running, anyWorking: true }} />);

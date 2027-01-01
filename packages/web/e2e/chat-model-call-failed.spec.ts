@@ -29,7 +29,7 @@ const CASES = [
       'The agent could not finish this message: its model call was refused. Sending the same message again will likely be refused too. The model may not accept this request (the conversation may be too long; a new chat can help), or the agent may not be allowed this model or its model budget may be used up, which an administrator can check.',
     label: '模型调用被拒绝',
     tone: 'text-danger',
-    says: '这条消息没有处理完：智能体的模型调用被拒绝了，原样再发一次多半还会被拒绝。可能是模型不接受这次请求，比如对话太长了，可以开一个新对话再问；也可能是智能体不能用这个模型，或者模型预算用完了，这两种请管理员检查。',
+    says: '这条消息没有处理完：智能体的模型调用被拒绝了，原样再发一次多半还会被拒绝。可能是模型不接受这次请求，比如对话太长了，可以开一个新对话再问；也可能是智能体不能用这个模型，或者模型预算用完了，这两种由管理员检查。',
   },
   {
     reason: 'rate_limited',
@@ -49,7 +49,7 @@ const CASES = [
       'The agent could not finish this message: its model call failed before the model answered. Send the message again; if it keeps failing, an administrator can check the platform’s model service.',
     label: '模型调用失败',
     tone: 'text-warn',
-    says: '这条消息没有处理完：模型还没回答，调用就失败了。请再发一次；一直失败的话，请管理员检查平台的模型服务。',
+    says: '这条消息没有处理完：模型还没回答，调用就失败了。请再发一次；一直失败的话，由管理员检查平台的模型服务。',
   },
 ] as const;
 

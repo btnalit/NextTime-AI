@@ -474,7 +474,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   request_gate_instance_enable: {
     zh: '申请启用门实例',
     en: 'Ask to enable gate instance',
-    zhHint: '请工作区所有者在本工作区启用一个平台门实例；同一个门只留一条待处理的申请。',
+    zhHint: '由工作区所有者在本工作区启用一个平台门实例；同一个门只留一条待处理的申请。',
     enHint:
       'Asks the workspace owner to enable a platform gate instance here; one open request per gate.',
   },
