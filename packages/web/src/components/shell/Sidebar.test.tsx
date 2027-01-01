@@ -60,13 +60,13 @@ describe('Sidebar', () => {
     expect(screen.queryByTestId('nav-members')).toBeNull();
   });
 
-  it('#541 acceptance P2: 审批中心 shows only for a role that reads the queue (operator, owner)', () => {
-    for (const [role, shown] of [
-      ['owner', true],
-      ['operator', true],
-      ['builder', false],
-      ['member', false],
-      ['auditor', false],
+  it('#541 acceptance P2, C-017: 审批中心 leads a role that reads the queue to it, a member to their own requests, and is not shown to an auditor', () => {
+    for (const [role, href] of [
+      ['owner', '#/work/approvals'],
+      ['operator', '#/work/approvals'],
+      ['builder', '#/work/approvals/mine'],
+      ['member', '#/work/approvals/mine'],
+      ['auditor', undefined],
     ] as const) {
       render(
         <Sidebar
@@ -78,7 +78,7 @@ describe('Sidebar', () => {
           onLogout={vi.fn()}
         />,
       );
-      expect(screen.queryByTestId('nav-approvals') !== null, role).toBe(shown);
+      expect(screen.queryByTestId('nav-approvals')?.getAttribute('href'), role).toBe(href);
       expect(screen.getByTestId('nav-chats')).toBeTruthy();
       cleanup();
     }
@@ -194,13 +194,13 @@ describe('Sidebar', () => {
     expect(screen.queryByText('本工作区')).toBeNull();
   });
 
-  it('D9: a group a role cannot use is not rendered at all — 审批 for a builder, 管理 for a member', () => {
+  it('D9: a group a role cannot use is not rendered at all — 审批 for an auditor, 管理 for a member', () => {
     render(
       <Sidebar
         active="chats"
         pendingCount={null}
         workspaceName="Acme"
-        role={{ kind: 'known', role: 'builder' }}
+        role={{ kind: 'known', role: 'auditor' }}
         authMode="apiKey"
         onLogout={vi.fn()}
       />,
@@ -218,7 +218,6 @@ describe('Sidebar', () => {
         onLogout={vi.fn()}
       />,
     );
-    expect(screen.queryByTestId('nav-section-approve')).toBeNull();
     expect(screen.queryByTestId('nav-section-capability')).toBeNull();
     expect(screen.queryByTestId('nav-section-manage')).toBeNull();
     expect(screen.getByTestId('nav-section-home')).toBeTruthy();

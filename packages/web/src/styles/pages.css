@@ -5649,6 +5649,11 @@ td .goal-row-standing {
   max-width: 220px;
 }
 
+/* A date and a time, as wide as they are: the row keeps both ends of a stretch together. */
+.audit-filters .filter-field:has(> input[type="datetime-local"]) {
+  flex: 0 1 auto;
+}
+
 /* A suggestion list that failed says so on a line of its own under the filters. */
 .audit-filter-error {
   flex: 1 0 100%;

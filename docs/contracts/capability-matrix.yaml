@@ -556,6 +556,9 @@ capabilities:
   list_modules:
     console: required
     agents: []
+  list_my_action_requests:
+    console: required
+    agents: []
   list_notifications:
     console: required
     agents: []  # 人的通知：智能体不读，它从对话里的系统消息和 get_entry_context 知道同一件事
