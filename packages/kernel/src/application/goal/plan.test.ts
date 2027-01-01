@@ -322,7 +322,8 @@ describe('a plan whose worker step compares readings (OC-1)', () => {
       steps: [step('a', { acceptance: [{ ...compare('one'), ...change }], ...extra })],
     };
     try {
-      return parsePlan(plan) && [];
+      parsePlan(plan);
+      return [];
     } catch {
       return problemsOf(plan).map((problem) =>
         problem.replace('step "a": acceptance[0] "one": ', ''),
@@ -436,7 +437,8 @@ describe('a plan whose worker step compares readings (OC-1)', () => {
         ...Array.from({ length: 20 }, (_, at) => step(`c${at}`, { outputSchema, acceptance })),
       ];
       try {
-        return parsePlan({ steps }) && [];
+        parsePlan({ steps });
+        return [];
       } catch {
         return problemsOf({ steps }).filter((problem) => problem.includes('acceptance'));
       }

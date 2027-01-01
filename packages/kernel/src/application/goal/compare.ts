@@ -8,7 +8,6 @@ import {
 import type { PoolClient } from 'pg';
 import { findSuspectedSecrets, redactSuspectedSecrets } from '../../governance/redaction/index.js';
 import {
-  type ComparedSource,
   comparePathProblems,
   pathLiterals,
   readsFieldNeverThere,
@@ -41,11 +40,6 @@ import { readStepAttemptOutput } from '../task/index.js';
 
 /** The side of a check a value, or a code, is of. */
 export type ComparedSide = 'reading' | 'observed';
-
-const SOURCE_OF: Readonly<Record<ComparedSide, ComparedSource>> = {
-  reading: 'output',
-  observed: 'answer',
-};
 
 /** The `last_error` of a check whose two values were both seen and are not what its relation says
  *  they are: the one `failed` outcome (I-OC4). */
@@ -128,9 +122,11 @@ function watched(content: unknown, onRead: () => void): unknown {
 }
 
 /** Whether `value` is a scalar both sides read as it was written: JSON's integers past 2^53 are not
- *  (two different ones may read the same). */
+ *  (two different ones may read the same), nor is a number too large for any (`1e400`). */
 function isScalar(value: unknown): value is ComparedScalar {
-  if (typeof value === 'number') return !Number.isInteger(value) || Number.isSafeInteger(value);
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? Number.isSafeInteger(value) : Number.isFinite(value);
+  }
   return typeof value === 'string' || typeof value === 'boolean';
 }
 

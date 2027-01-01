@@ -120,6 +120,7 @@ describe('application/goal/compare (OC-1)', () => {
       }
       expect(seen({ id: 2 ** 53 }, 'id')).toEqual(none('not_comparable'));
       expect(seen({ id: 2 ** 53 - 1 }, 'id')).toEqual(value(2 ** 53 - 1));
+      expect(seen(JSON.parse('{"id":1e400}'), 'id')).toEqual(none('not_comparable'));
       expect(seen({ id: 1e300 / 3 + 0.5 }, 'id')).toEqual(none('not_comparable'));
       expect(seen({ ratio: 0.1 }, 'ratio')).toEqual(value(0.1));
     });
