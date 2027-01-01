@@ -602,7 +602,7 @@ function checkColumns(t: Translate): readonly DataTableColumn<GoalCheckShapeStat
       header: t('要求', 'Expects'),
       cell: (shape) => checkIntentLabel(shape.intent, t),
     },
-    number('goals', t('用过几次', 'Times used'), (shape) => shape.goals),
+    number('uses', t('用过几次', 'Times used'), (shape) => shape.uses),
     number('held', t('第一次看就已成立', 'Held at the first look'), (shape) => shape.before.held),
     number('unseen', t('第一次没看成', 'Not seen at the first look'), (s) => s.before.notSeen),
     number('passed', t('最后通过', 'Passed at the end'), (shape) => shape.after.passed),

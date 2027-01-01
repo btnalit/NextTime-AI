@@ -18,6 +18,7 @@ import {
   type SkillPublishFamilyEntryWire,
   type SkillPublishRecordWire,
   type SkillPublishStatsWire,
+  type SkillPublishVerdictWire,
   publishAcknowledgesVerdict,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -452,6 +453,60 @@ export async function readSkillPublishRecord(
   };
 }
 
+/** Joins each version of `skills s` to what its publish recorded of evaluations, as
+ *  {@link readSkillPublishRecord} finds and reads it: `evaluated` is null when nothing was.
+ *  `action` is the placeholder of {@link PUBLISH_SKILL_AUDIT_ACTION} in the calling query. */
+function keptOfPublishSql(action: `$${number}`): string {
+  return `left join lateral (
+         select jsonb_typeof(a.payload -> 'evaluation' -> 'id') is not distinct from 'string'
+                  as evaluated,
+                a.payload -> 'evaluation' ->> 'verdict' as verdict
+           from audit_records a
+          where a.workspace_id = s.workspace_id and a.resource_id = s.id
+            and a.resource_type = 'skill' and a.action = ${action}
+            and a.payload -> 'params' -> 'version' = to_jsonb(s.version)
+            and not a.payload ? 'afterCommit'
+            and jsonb_typeof(a.payload -> 'acknowledgedFailures') = 'number'
+          order by a.created_at desc, a.id desc
+          limit 1
+       ) kept on true`;
+}
+
+/**
+ * RS4-2 (docs/goal-stats-read-models-design-2027-01-01.md §3.3): what the evaluation each version
+ * of Skill `skillId` was published on had found; `null` for a draft, and where its publish recorded
+ * nothing of evaluations. The record {@link readSkillPublishRecord} reads, its verdict alone.
+ */
+export async function readSkillPublishVerdicts(
+  client: PoolClient,
+  workspaceId: string,
+  skillId: string,
+): Promise<ReadonlyMap<number, SkillPublishVerdictWire | null>> {
+  const result = await client.query<{
+    version: number;
+    evaluated: boolean | null;
+    verdict: string | null;
+  }>(
+    `select s.version, kept.evaluated, kept.verdict
+       from skills s
+       ${keptOfPublishSql('$3')}
+      where s.workspace_id = $1 and s.id = $2`,
+    [workspaceId, skillId, PUBLISH_SKILL_AUDIT_ACTION],
+  );
+  return new Map(
+    result.rows.map(({ version, evaluated, verdict }) => [
+      version,
+      evaluated === null
+        ? null
+        : {
+            evaluation: evaluated
+              ? { verdict: DraftEvaluationVerdictSchema.safeParse(verdict).data ?? null }
+              : null,
+          },
+    ]),
+  );
+}
+
 /**
  * RS4 (docs/goal-stats-read-models-design-2027-01-01.md §3.2): the Skill versions published in the
  * period (by `published_at`), by what the evaluation their publish named had
@@ -471,19 +526,7 @@ export async function readSkillPublishStats(
             count(*) filter (where kept.evaluated is null)::int as "notRecorded",
             count(*) filter (where s.status = 'deprecated')::int as deprecated
        from skills s
-       left join lateral (
-         select jsonb_typeof(a.payload -> 'evaluation' -> 'id') is not distinct from 'string'
-                  as evaluated,
-                a.payload -> 'evaluation' ->> 'verdict' as verdict
-           from audit_records a
-          where a.workspace_id = s.workspace_id and a.resource_id = s.id
-            and a.resource_type = 'skill' and a.action = $4
-            and a.payload -> 'params' -> 'version' = to_jsonb(s.version)
-            and not a.payload ? 'afterCommit'
-            and jsonb_typeof(a.payload -> 'acknowledgedFailures') = 'number'
-          order by a.created_at desc, a.id desc
-          limit 1
-       ) kept on true
+       ${keptOfPublishSql('$4')}
       where s.workspace_id = $1 and s.published_at is not null
         and ${inPeriodSql('s.published_at', 2, 3)}`,
     [workspaceId, period.from ?? null, period.before ?? null, PUBLISH_SKILL_AUDIT_ACTION],

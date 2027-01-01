@@ -342,6 +342,7 @@ import {
   syncEvalFixtureGateHandler,
   withPublishEvidence,
   withSkillPublishRecord,
+  withSkillPublishVerdicts,
 } from './eval-handlers.js';
 // S8 W1-C (F6) — execution_readiness / resolve_refs, split into their own files (same
 // one-capability(-family)-per-file convention `export-prov-handler.ts`/`operation-manifest-
@@ -3602,7 +3603,7 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['list_skills', listSkillsHandler],
   ['get_skill', withSkillPublishRecord(getSkillHandler)],
   // S11 W1a E2-1 — read-time Skill statistics (application/task/skill-stats.ts).
-  ['get_skill_stats', getSkillStatsHandler],
+  ['get_skill_stats', withSkillPublishVerdicts(getSkillStatsHandler)],
   // S10 E3-3 — the dev verdicts of the caller's own drafts (application/worker/draft-verdicts.ts).
   ['get_skill_draft_verdicts', getSkillDraftVerdictsHandler],
   ['propose_procedure', proposeProcedureHandler],

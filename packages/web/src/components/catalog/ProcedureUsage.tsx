@@ -1,5 +1,6 @@
 import type {
   OutcomeTallyWire,
+  ProcedureCheckStatsWire,
   ProcedureClaimsWire,
   ProcedureFailureGroupWire,
   ProcedureStatsSegmentWire,
@@ -9,10 +10,11 @@ import type {
 } from '@nexttime/shared';
 import { useCapability } from '../../hooks/useCapability.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
+import { checkIntentLabel } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { isForbiddenError } from '../../lib/errors.js';
 import { formatRelative, shortDigest } from '../../lib/format.js';
-import { stepFailureText } from '../../lib/goals.js';
+import { checkKindLabel, stepFailureText } from '../../lib/goals.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { procedureFailurePlaceLabel } from '../../lib/labels.js';
 import { ErrorBanner } from '../kit/error-banner.js';
@@ -30,7 +32,9 @@ import { AttainmentValue, versionList } from './usage-common.js';
  *   - one block per version that made a goal or that an agent said it followed: the goals by
  *     status, the attainment rate with its sample size, the proxy outcomes apart, the claimed Turns
  *     apart (agent-reported, never in the rate), 「建议复核」 with its reason in words;
- *   - under it, the same numbers per set of run environments, each fingerprint listed;
+ *   - RS4-2: under it, what each of the version's own acceptance checks found before the work and
+ *     what came of it, over the goals that ended; those a goal wrote or changed itself as one line;
+ *   - the same numbers per set of run environments, each fingerprint listed;
  *   - the goals not achieved, grouped by where they went wrong × the step's failure category.
  */
 export function ProcedureUsageSection({
@@ -97,8 +101,8 @@ function UsageBody({ stats, t }: { readonly stats: ProcedureStatsWire; readonly 
     <div className="stack">
       <span className="text-3 text-small" data-testid="procedure-usage-attribution">
         {t(
-          '统计整个工作区。达成率只算由这个流程生成的目标，依据是请求人确认和平台验收检查；记的是目标被判达成，不是这个流程让它达成。agent 自报按这个流程做的对话轮单列，不计入达成率。',
-          'Counted across the workspace. Attainment counts only the goals made from this Procedure, by the requester’s word and the platform’s checks; it records that a goal was judged achieved, not that this Procedure achieved it. Conversation turns an agent said followed it are shown apart and not counted toward attainment.',
+          '统计整个工作区。达成率只算由这个流程生成的目标，依据是请求人确认和平台验收检查；记的是目标被判达成，不是这个流程让它达成；不到 10 个目标时只写个数。agent 自报按这个流程做的对话轮单列，不计入达成率。',
+          'Counted across the workspace. Attainment counts only the goals made from this Procedure, by the requester’s word and the platform’s checks; it records that a goal was judged achieved, not that this Procedure achieved it; below 10 goals it is given in counts only. Conversation turns an agent said followed it are shown apart and not counted toward attainment.',
         )}
       </span>
       {used.map((version) => (
@@ -181,6 +185,9 @@ function VersionBlock({
         items={[...numbersOf(version.usage, version.outcomes, t), ...claimsOf(version.claims, t)]}
         testId={`${testId}-numbers`}
       />
+      {version.checks.length > 0 ? (
+        <Checks checks={version.checks} t={t} testId={`${testId}-checks`} />
+      ) : null}
       {version.segments.length > 0 ? (
         <details
           className="disclosure"
@@ -215,6 +222,147 @@ function VersionBlock({
           </div>
         </details>
       ) : null}
+    </div>
+  );
+}
+
+const nonZero = (
+  parts: readonly (readonly [count: number, zh: string, en: string])[],
+  t: Translate,
+) =>
+  parts
+    .filter(([count]) => count > 0)
+    .map(([count, zh, en]) => `${t(zh, en)} ${count}`)
+    .join(' · ');
+
+/** What the first look before the work showed, class by class: adds up to `uses`. */
+function beforeText({ before }: ProcedureCheckStatsWire, t: Translate): string {
+  return nonZero(
+    [
+      [before.notHeld, '还不成立', 'did not hold'],
+      [before.held, '已经成立', 'held already'],
+      [before.undetermined, '答复里没有它要看的内容', 'the answer did not have what it reads'],
+      [before.noFact, '图谱里没有记录', 'nothing recorded in the graph'],
+      [before.notSeen, '没看成', 'could not be seen'],
+      [before.notLookedAt, '没来得及看', 'not looked at in time'],
+      [before.notRecorded, '那时平台还不在开工前看', 'from before the platform looked beforehand'],
+    ],
+    t,
+  );
+}
+
+/** What came of it at the end, class by class: adds up to `uses`. */
+function afterText({ after }: ProcedureCheckStatsWire, t: Translate): string {
+  return nonZero(
+    [
+      [after.passed, '通过', 'passed'],
+      [after.notPassed, '没通过', 'did not pass'],
+      // Never looked at, or looked at with the goal over before it was settled.
+      [after.notReached, '没等到结果', 'no result by the end'],
+    ],
+    t,
+  );
+}
+
+function Checks({
+  checks,
+  t,
+  testId,
+}: {
+  readonly checks: readonly ProcedureCheckStatsWire[];
+  readonly t: Translate;
+  readonly testId: string;
+}) {
+  return (
+    <div className="stack" data-testid={testId}>
+      <div className="stack-s">
+        <span className="text-small">
+          <strong>{t('验收检查', 'Acceptance checks')}</strong>
+        </span>
+        <span className="text-3 text-small">
+          {t(
+            '只算平台自己能看的检查，和由这个版本生成、已经结束的目标。一个目标里的一条检查算用过一次。',
+            'Only checks the platform makes itself, over the goals made from this version that have ended. One check of one goal is one use.',
+          )}
+        </span>
+      </div>
+      {checks.map((check) => (
+        <CheckBlock
+          key={check.key ?? ''}
+          check={check}
+          t={t}
+          testId={check.key === null ? `${testId}-other` : `${testId}-${check.key}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+function CheckBlock({
+  check,
+  t,
+  testId,
+}: {
+  readonly check: ProcedureCheckStatsWire;
+  readonly t: Translate;
+  readonly testId: string;
+}) {
+  const used = t(
+    `用过 ${check.uses} 次`,
+    check.uses === 1 ? 'used once' : `used ${check.uses} times`,
+  );
+  const since = [
+    ...(check.overridden > 0
+      ? [
+          t(
+            `${check.overridden} 次没通过，请求人仍记为达成`,
+            `${check.overridden} did not pass, and the requester recorded the goal achieved`,
+          ),
+        ]
+      : []),
+    ...(check.passedThenRefuted > 0
+      ? [
+          t(
+            `${check.passedThenRefuted} 次通过了，请求人事后标为没达成`,
+            `${check.passedThenRefuted} passed, and the requester marked the goal as not achieved afterwards`,
+          ),
+        ]
+      : []),
+  ];
+  return (
+    <div className="stack-s" data-testid={testId}>
+      <div className="row-wrap text-small">
+        {check.key === null || check.kind === null || check.intent === null ? (
+          <strong>{t('目标自己加的或改过的检查', 'Checks a goal added or changed itself')}</strong>
+        ) : (
+          <>
+            <strong className="mono wrap-anywhere">{check.key}</strong>
+            <span>
+              {checkKindLabel(check.kind, t)} · {checkIntentLabel(check.intent, t)}
+            </span>
+          </>
+        )}
+        <span>{used}</span>
+      </div>
+      <KeyValue
+        items={[
+          { key: 'before', label: t('开工前第一次看', 'First look'), value: beforeText(check, t) },
+          {
+            key: 'after',
+            label: t('最后', 'At the end'),
+            value: (
+              <span className="stack-s">
+                <span>{afterText(check, t)}</span>
+                {since.map((line) => (
+                  <span key={line} className="text-3 text-small">
+                    {line}
+                  </span>
+                ))}
+              </span>
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }
