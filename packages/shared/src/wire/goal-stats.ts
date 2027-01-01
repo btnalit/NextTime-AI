@@ -150,9 +150,11 @@ export type GoalOriginStatsWire = z.infer<typeof GoalOriginStatsWireSchema>;
 
 /**
  * The checks the platform made of goals no Procedure's version was the plan of, grouped by what they
- * look at. The unit is one goal's check (its key), however often it was looked at. `before` is its
- * first look before the work (`held` there is not `alreadyTrue`, which goes by the look the plan
- * went by), `after` its last round: each adds up to `goals`.
+ * look at. The unit is one goal's check (its key) in one shape, however often it was looked at: a
+ * check a revision made `hold`, or to look at something else, counts under both shapes. `before` is
+ * the first look at that shape before the work (`held` there is not `alreadyTrue`, which goes by the
+ * look the plan went by); `after` is the last round and `overridden` the requester's word over it,
+ * of the shape in force at the end. `before` and `after` each add up to `goals`.
  */
 export const GoalCheckShapeStatsWireSchema = z
   .object({
@@ -174,7 +176,10 @@ export const GoalCheckShapeStatsWireSchema = z
         undetermined: count,
         /** There was no Fact to judge. */
         noFact: count,
+        /** The platform looked and could not see: the gate refused or did not answer. */
         notSeen: count,
+        /** No look settled before the first step started. */
+        notLookedAt: count,
         notRecorded: count,
       })
       .strict(),

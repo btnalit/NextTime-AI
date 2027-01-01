@@ -40352,6 +40352,10 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "notLookedAt": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
                   "notRecorded": {
                     "minimum": 0,
                     "type": "integer"
@@ -40371,6 +40375,7 @@
                   "undetermined",
                   "noFact",
                   "notSeen",
+                  "notLookedAt",
                   "notRecorded"
                 ],
                 "type": "object"

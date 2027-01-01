@@ -74,6 +74,8 @@ interface GoalFixture {
   readonly basis?: 'verified_by_check' | 'requester' | 'reviewer_assessed';
   /** The accepted revisions' checks, oldest first. */
   readonly revisions?: readonly (readonly Check[])[];
+  /** The checks of a revision turned down before the last accepted one. */
+  readonly turnedDown?: readonly Check[];
   readonly looks?: readonly {
     readonly check: Check;
     readonly seen: Look;
@@ -81,6 +83,8 @@ interface GoalFixture {
   }[];
   /** The last round, by check key. */
   readonly round?: Readonly<Record<string, 'passed' | 'failed' | 'unavailable'>>;
+  /** The round before it. */
+  readonly earlierRound?: Readonly<Record<string, 'passed' | 'failed' | 'unavailable'>>;
   readonly overridden?: readonly string[];
   readonly refuted?: 'wrong_at_completion' | 'surfaced_later' | 'not_by_this_run';
   readonly withdrawn?: boolean;
@@ -213,6 +217,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         const endedAt = fixture.endedAt ?? at('13:00:00');
         const confirmedAt = new Date(endedAt.getTime() - 3_600_000);
         const revisions = fixture.revisions ?? [[]];
+        const plans = revisions.map((acceptance) => ({ acceptance, decided: 'accepted' }));
+        if (fixture.turnedDown) {
+          plans.splice(-1, 0, { acceptance: fixture.turnedDown, decided: 'rejected' });
+        }
         const outcome = status === 'completed' ? (fixture.outcome ?? 'achieved') : null;
         // A read-only run that only reported: no outcome is stored.
         const judged = outcome === 'reported' ? null : outcome;
@@ -233,7 +241,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             basis,
             basis === 'requester' ? decisionId : null,
             principals.member,
-            revisions.length,
+            plans.length,
             confirmedAt,
             endedAt,
             fixture.baselinesRequired ?? true,
@@ -257,12 +265,12 @@ describe.runIf(DATABASE_URL !== undefined)(
             ],
           );
         }
-        for (const [index, acceptance] of revisions.entries()) {
+        for (const [index, { acceptance, decided }] of plans.entries()) {
           await raw(
             `insert into plan_revisions (workspace_id, goal_run_id, revision, based_on_revision,
                status, plan, proposed_by, decided_by, decided_at, source_procedure_id,
                source_procedure_version)
-             values ($1, $2, $3, nullif($3 - 1, 0), 'accepted', $4, $5, $5, now(), $6, $7)`,
+             values ($1, $2, $3, nullif($3 - 1, 0), $8, $4, $5, $5, now(), $6, $7)`,
             [
               workspaceId,
               goalRunId,
@@ -280,6 +288,7 @@ describe.runIf(DATABASE_URL !== undefined)(
               principals.member,
               fixture.fromProcedure && index === 0 ? randomUUID() : null,
               fixture.fromProcedure && index === 0 ? 1 : null,
+              decided,
             ],
           );
         }
@@ -339,8 +348,15 @@ describe.runIf(DATABASE_URL !== undefined)(
             ],
           );
         }
-        for (const check of revisions.at(-1) ?? []) {
-          const checkStatus = fixture.round?.[check.key];
+        const rounds = [fixture.earlierRound, fixture.round].filter((round) => round !== undefined);
+        const verified = rounds.flatMap((round, index) =>
+          (revisions.at(-1) ?? []).map((check) => ({
+            check,
+            round: index + 1,
+            checkStatus: round[check.key],
+          })),
+        );
+        for (const { check, round, checkStatus } of verified) {
           if (!checkStatus) continue;
           const isFact = check.kind === 'fact_predicate';
           const shown = checkStatus !== 'unavailable';
@@ -348,12 +364,12 @@ describe.runIf(DATABASE_URL !== undefined)(
             `insert into goal_acceptance_checks (workspace_id, goal_run_id, round, check_key,
                plan_revision, kind, observation_check, fact_check, status, observation_id, fact_id,
                last_error, settled_at)
-             values ($1, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())`,
+             values ($1, $2, $12, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())`,
             [
               workspaceId,
               goalRunId,
               check.key,
-              revisions.length,
+              plans.length,
               check.kind,
               'check' in check ? JSON.stringify(check.check) : null,
               'fact' in check ? JSON.stringify(check.fact) : null,
@@ -361,6 +377,7 @@ describe.runIf(DATABASE_URL !== undefined)(
               !isFact && shown ? randomUUID() : null,
               isFact && shown ? randomUUID() : null,
               shown ? null : 'refused',
+              round,
             ],
           );
         }
@@ -612,6 +629,32 @@ describe.runIf(DATABASE_URL !== undefined)(
             looks: [
               { check: change, seen: 'held' },
               { check: factOf('c1', 'runs_on'), seen: 'noFact' },
+            ],
+            round: { c1: 'passed' },
+          },
+          'achieved',
+        ],
+        [
+          'an absence check revised into another kind under its key, and looked at again',
+          {
+            basis: 'verified_by_check',
+            revisions: [[absent('c1')], [change]],
+            looks: [
+              { check: absent('c1'), seen: 'notHeld' },
+              { check: change, seen: 'notHeld' },
+            ],
+            round: { c1: 'passed' },
+          },
+          'achieved',
+        ],
+        [
+          'a check revised into an absence check under its key, and looked at again',
+          {
+            basis: 'verified_by_check',
+            revisions: [[change], [absent('c1')]],
+            looks: [
+              { check: change, seen: 'notHeld' },
+              { check: absent('c1'), seen: 'notHeld' },
             ],
             round: { c1: 'passed' },
           },
@@ -978,7 +1021,15 @@ describe.runIf(DATABASE_URL !== undefined)(
       await w.goal({ fromProcedure: true, revisions: [[c1]], baselinesRequired: false });
 
       const answer = await w.stats();
-      const none = { held: 0, notHeld: 0, undetermined: 0, noFact: 0, notSeen: 0, notRecorded: 0 };
+      const none = {
+        held: 0,
+        notHeld: 0,
+        undetermined: 0,
+        noFact: 0,
+        notSeen: 0,
+        notLookedAt: 0,
+        notRecorded: 0,
+      };
       const expected: GoalCheckShapeStatsWire[] = [
         {
           kind: 'observe_predicate',
@@ -988,7 +1039,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           operation: 'container.inspect',
           linkType: null,
           goals: 3,
-          before: { ...none, held: 1, notHeld: 1, notSeen: 1 },
+          before: { ...none, held: 1, notHeld: 1, notLookedAt: 1 },
           after: { passed: 1, notPassed: 1, notReached: 1 },
           overridden: 1,
           passedThenRefuted: 1,
@@ -1027,18 +1078,120 @@ describe.runIf(DATABASE_URL !== undefined)(
           operation: null,
           linkType: 'observed',
           goals: 1,
-          before: { ...none, notSeen: 1 },
+          before: { ...none, notLookedAt: 1 },
           after: { passed: 1, notPassed: 0, notReached: 0 },
           overridden: 0,
           passedThenRefuted: 0,
         },
       ];
       expect(answer.checkShapes).toHaveLength(expected.length);
+      for (const { goals, before, after } of answer.checkShapes) {
+        for (const parts of [before, after]) {
+          expect(Object.values(parts).reduce((sum, n) => sum + n, 0)).toBe(goals);
+        }
+      }
       expect(answer.checkShapes).toEqual(expect.arrayContaining(expected));
       expect(answer.checkShapes[0]?.goals).toBe(3);
       const sent = JSON.stringify(answer);
       for (const kept of [SECRET_PARAM, FREE_LINK_TYPE, 'State.Running', 'a goal', 'it was not']) {
         expect(sent).not.toContain(kept);
+      }
+    });
+
+    it('keeps what a check showed with the shape it had then, when a revision gave its key another', async () => {
+      const w = await workspace();
+      // The way the platform itself offers a check that holds already: say it is to stay so.
+      const change = observe('c1');
+      const hold = observe('c1', { intent: 'hold' });
+      const c2 = observe('c2');
+      await w.goal({
+        basis: 'requester',
+        revisions: [
+          [change, c2],
+          [hold, c2],
+        ],
+        looks: [
+          { check: change, seen: 'held' },
+          { check: c2, seen: 'notHeld' },
+        ],
+        round: { c1: 'failed', c2: 'passed' },
+        overridden: ['c1'],
+      });
+      // Another kind under the same key: each kind has its own first look.
+      await w.goal({
+        revisions: [[absent('c3')], [observe('c3')]],
+        looks: [
+          { check: absent('c3'), seen: 'held' },
+          { check: observe('c3'), seen: 'notHeld' },
+        ],
+        round: { c3: 'passed' },
+      });
+      const shapes = (await w.stats()).checkShapes.map(
+        ({ kind, intent, goals, before, after, overridden }) => ({
+          shape: `${kind} ${intent}`,
+          goals,
+          before: Object.fromEntries(Object.entries(before).filter(([, n]) => n > 0)),
+          after: Object.fromEntries(Object.entries(after).filter(([, n]) => n > 0)),
+          overridden,
+        }),
+      );
+      expect(shapes).toEqual([
+        {
+          shape: 'observe_predicate change',
+          goals: 3,
+          before: { held: 1, notHeld: 2 },
+          after: { passed: 2, notReached: 1 },
+          overridden: 0,
+        },
+        {
+          shape: 'observe_absent change',
+          goals: 1,
+          before: { held: 1 },
+          after: { notReached: 1 },
+          overridden: 0,
+        },
+        {
+          shape: 'observe_predicate hold',
+          goals: 1,
+          before: { held: 1 },
+          after: { notPassed: 1 },
+          overridden: 1,
+        },
+      ]);
+    });
+
+    it('goes by what was accepted and by the last round, and not by a step’s own look', async () => {
+      const w = await workspace();
+      const c1 = observe('c1');
+      const gone = absent('a1');
+      const goalRunId = await w.goal({
+        basis: 'verified_by_check',
+        revisions: [[c1], [c1, gone]],
+        turnedDown: [observe('c9', { intent: 'hold' })],
+        looks: [
+          { check: c1, seen: 'notHeld' },
+          { check: gone, seen: 'notHeld' },
+        ],
+        earlierRound: { c1: 'failed', a1: 'unavailable' },
+        round: { c1: 'passed', a1: 'passed' },
+      });
+      // A step's own criterion of the same key, looked at later and found already gone.
+      await w.raw(
+        `insert into goal_absence_baselines (workspace_id, goal_run_id, step_key, check_key, take,
+           observation_check, status, attempts, first_attempt_at, observation_id, settled_at)
+         values ($1, $2, 's1', 'a1', 9, $3, 'never_seen_present', 1, now(), $4, now())`,
+        [w.workspaceId, goalRunId, JSON.stringify(gone.check), randomUUID()],
+      );
+      const answer = await w.stats();
+      expect(answer.requested.platformChecked).toMatchObject({ total: 1, achieved: 1 });
+      expect(answer.checkShapes).toHaveLength(2);
+      for (const shape of answer.checkShapes) {
+        expect(shape).toMatchObject({
+          intent: 'change',
+          goals: 1,
+          before: { notHeld: 1 },
+          after: { passed: 1, notPassed: 0, notReached: 0 },
+        });
       }
     });
 
@@ -1194,6 +1347,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         status: string,
         seconds: number | null,
         decidedBy = w.principals.owner,
+        policyDecision = 'require_approval',
       ): Promise<void> {
         const decisionId = seconds === null ? null : randomUUID();
         if (decisionId !== null) {
@@ -1213,7 +1367,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
              blast_radius, policy_decision, on_behalf_of, actor_runtime, approval_decision_id,
              requested_at, failure_kind)
-           values ($1, $2, $3, 'x', 'low', 'require_approval', $4, 'worker', $5, $6, $7)`,
+           values ($1, $2, $3, 'x', 'low', $8, $4, 'worker', $5, $6, $7)`,
           [
             w.workspaceId,
             status,
@@ -1222,6 +1376,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             decisionId,
             at('12:00:00'),
             status === 'failed' ? 'refused' : null,
+            policyDecision,
           ],
         );
       }
@@ -1234,6 +1389,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         await approval(w, 'expired', null);
         await approval(w, 'pending_approval', null);
         await approval(w, 'executed', 1, w.serviceId);
+        // Let through by policy, and never carried out.
+        await approval(w, 'expired', null, w.principals.owner, 'allow');
         expect((await w.stats()).actionApprovals).toEqual({
           approved: 6,
           rejected: 3,
@@ -1345,6 +1502,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         };
         readonly evaluation?: true;
         readonly clientSession?: true;
+        readonly clientKey?: true;
         readonly adminAgent?: true;
       }) => {
         const id = randomUUID();
@@ -1353,9 +1511,9 @@ describe.runIf(DATABASE_URL !== undefined)(
           `insert into tasks (workspace_id, id, status, on_behalf_of, worker_definition_id,
              worker_definition_version, created_by_activity_id, created_at, continued_from,
              goal_run_id, step_run_id, plan_revision, step_attempt, run_config_snapshot, purpose,
-             observe_scope, origin_session_id, admin_agent_session_id)
+             observe_scope, origin_session_id, admin_agent_session_id, origin_api_key_id)
            values ($1, $2, 'completed', $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-                   $16)`,
+                   $16, $17)`,
           [
             w.workspaceId,
             id,
@@ -1373,6 +1531,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             input.evaluation ? [] : null,
             input.clientSession ? randomUUID() : null,
             input.adminAgent ? randomUUID() : null,
+            input.clientKey ? randomUUID() : null,
           ],
         );
         await w.raw(
@@ -1416,14 +1575,15 @@ describe.runIf(DATABASE_URL !== undefined)(
       await task({ turnId: null, evaluation: true });
       // Nor are these, and they are counted beside them.
       await task({ turnId: null });
-      await task({ turnId: null, clientSession: true });
+      await task({ turnId: randomUUID(), clientSession: true });
+      await task({ turnId: randomUUID(), clientKey: true });
       const scheduled = await w.goal({ scheduled: true });
       await task({ turnId: null, goal: { goalRunId: scheduled, stepRunId: randomUUID() } });
 
       expect((await w.stats()).delegation).toEqual({
         direct: 4,
         directActing: 2,
-        withoutTurn: 2,
+        withoutTurn: 3,
         turns: 3,
         turnsWithSeveral: 1,
         goalSteps: 2,

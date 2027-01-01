@@ -45,11 +45,13 @@ import { expectsNoChange, isPlatformAcceptanceCheck } from './plan.js';
  * `intent`. Two readings of them, on purpose: whether the platform could check a goal goes by the
  * plan in force at the end and the look that plan went by (`currentCheckBaselines`: the latest take,
  * when it is of the check as the plan makes it); what a check's shape showed goes by the
- * first look at it, in whatever accepted revision — a check that held already is most often
- * revised away, and would otherwise never be counted.
+ * first look at that shape, in whatever accepted revision — a check that held already is most often
+ * revised away or made `hold`, and would otherwise never be counted as one that expected a change.
  *
- * Every table read is workspace-isolated only, so the counts cover the whole workspace; nothing read
- * here leaves as an id or as text but the gate, the Operation and a declared link type.
+ * The counts cover the whole workspace, whoever reads: every table read is workspace-isolated only
+ * but `decisions`, whose policy also hides a row by its Source, its chat and its contradiction — and
+ * the decisions read here, those a goal's outcome was recorded by, carry none of the three. Nothing
+ * read here leaves as an id or as text but the gate, the Operation and a declared link type.
  */
 
 interface GoalRow {
@@ -153,15 +155,13 @@ function seenOfAbsence(status: GoalAbsenceBaselineStatus): Seen | null {
 function grouped<Row, Value>(
   rows: readonly Row[],
   key: (row: Row) => string,
-  value: (row: Row) => Value | null,
+  value: (row: Row) => Value,
 ): Map<string, Value[]> {
   const groups = new Map<string, Value[]>();
   for (const row of rows) {
-    const item = value(row);
-    if (item === null) continue;
     const group = groups.get(key(row));
-    if (group) group.push(item);
-    else groups.set(key(row), [item]);
+    if (group) group.push(value(row));
+    else groups.set(key(row), [value(row)]);
   }
   return groups;
 }
@@ -307,9 +307,14 @@ async function readLastRounds(
 type NotCheckable = keyof GoalOriginStatsWire['platformChecked']['notCheckable'];
 
 /** The look `record`'s goal went by at `check`: the latest under its key, when that is of the check
- *  as the plan in force at the end makes it and it settled. */
+ *  as the plan in force at the end makes it and it settled. Latest of its own table: the two count
+ *  their takes apart, so an `observe_absent` check revised into another kind under the same key
+ *  leaves a look that says nothing of which came last. */
 function lookGoneBy(record: Pick<GoalRecord, 'looks'>, check: PlatformCheck): Look | undefined {
-  const latest = record.looks.get(check.key)?.at(-1);
+  const latest = record.looks
+    .get(check.key)
+    ?.filter((look) => (look.kind === 'observe_absent') === (check.kind === 'observe_absent'))
+    .at(-1);
   return latest?.seen != null &&
     latest.kind === check.kind &&
     isDeepStrictEqual(latest.body, bodyOf(check))
@@ -469,29 +474,42 @@ export function tallyCheckShapes(
   },
 ): GoalCheckShapeStatsWire[] {
   type Shape = { -readonly [K in keyof GoalCheckShapeStatsWire]: GoalCheckShapeStatsWire[K] };
+  const shapeOf = (kind: PlatformCheck['kind'], intent: AcceptanceCheckIntent, body: CheckBody) => {
+    const observed = 'operation' in body ? body : null;
+    return {
+      kind,
+      intent,
+      gatekeeperId: observed?.gatekeeperId ?? null,
+      gateName: observed ? (names.gates[observed.gatekeeperId] ?? null) : null,
+      operation: observed?.operation ?? null,
+      linkType: 'linkType' in body ? names.linkTypeShown(body.linkType) : null,
+    };
+  };
   const shapes = new Map<string, Shape>();
   for (const { goal, revisions, looks, round } of records) {
-    // Each key once, as the last accepted revision that has it makes it.
-    const checks = new Map<string, PlatformCheck>();
-    for (const revision of revisions) {
-      for (const check of revision.checks) checks.set(check.key, check);
+    // Each shape a key has had in an accepted revision, once: a check made `hold`, or to look at
+    // something else, is of another shape from then on, and what was seen before is the old one's.
+    const made = new Map<string, { check: PlatformCheck; id: string; inForce: boolean }>();
+    for (const [index, { checks }] of revisions.entries()) {
+      for (const check of checks) {
+        const id = JSON.stringify(shapeOf(check.kind, intentOf(check), bodyOf(check)));
+        const inForce = index === revisions.length - 1;
+        made.set(JSON.stringify([check.key, id]), { check, id, inForce });
+      }
     }
-    const atTheEnd = new Set(revisions.at(-1)?.checks.map((check) => check.key) ?? []);
-    for (const check of checks.values()) {
-      const observed = check.kind === 'fact_predicate' ? null : check.check;
-      const about = {
-        kind: check.kind,
-        intent: intentOf(check),
-        gatekeeperId: observed?.gatekeeperId ?? null,
-        gateName: observed ? (names.gates[observed.gatekeeperId] ?? null) : null,
-        operation: observed?.operation ?? null,
-        linkType: check.kind === 'fact_predicate' ? names.linkTypeShown(check.fact.linkType) : null,
-      };
-      const id = JSON.stringify(about);
+    for (const { check, id, inForce } of made.values()) {
       const shape: Shape = shapes.get(id) ?? {
-        ...about,
+        ...shapeOf(check.kind, intentOf(check), bodyOf(check)),
         goals: 0,
-        before: { held: 0, notHeld: 0, undetermined: 0, noFact: 0, notSeen: 0, notRecorded: 0 },
+        before: {
+          held: 0,
+          notHeld: 0,
+          undetermined: 0,
+          noFact: 0,
+          notSeen: 0,
+          notLookedAt: 0,
+          notRecorded: 0,
+        },
         after: { passed: 0, notPassed: 0, notReached: 0 },
         overridden: 0,
         passedThenRefuted: 0,
@@ -500,16 +518,20 @@ export function tallyCheckShapes(
       shape.goals += 1;
       // A look made once a step had started says nothing of the time before the work.
       const first = (looks.get(check.key) ?? []).find(
-        (look) => look.seen !== null && !look.afterStepsStarted,
+        (look) =>
+          look.seen !== null &&
+          !look.afterStepsStarted &&
+          JSON.stringify(shapeOf(look.kind, intentOf(check), look.body)) === id,
       );
       const looksAtIt = check.kind === 'observe_absent' || goal.baselines_required;
-      shape.before[first?.seen ?? (looksAtIt ? 'notSeen' : 'notRecorded')] += 1;
-      const status = atTheEnd.has(check.key) ? round.get(check.key) : undefined;
+      shape.before[first?.seen ?? (looksAtIt ? 'notLookedAt' : 'notRecorded')] += 1;
+      // The last round and the override are of the plan in force at the end.
+      const status = inForce ? round.get(check.key) : undefined;
       const passed = status === 'passed';
       if (passed) shape.after.passed += 1;
       else if (status === 'failed' || status === 'unavailable') shape.after.notPassed += 1;
       else shape.after.notReached += 1;
-      if (goal.overridden.includes(check.key)) shape.overridden += 1;
+      if (inForce && goal.overridden.includes(check.key)) shape.overridden += 1;
       if (passed && goal.refuted_cause !== null && CHECK_WAS_WRONG.has(goal.refuted_cause)) {
         shape.passedThenRefuted += 1;
       }
