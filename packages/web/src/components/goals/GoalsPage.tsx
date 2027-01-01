@@ -21,10 +21,12 @@ import { type Translate, useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import {
   type GoalListFilter,
+  type GoalResultsPeriod,
   type GoalStatusFilter,
   NO_GOAL_FILTER,
   hrefs,
   readGoalListFilter,
+  readGoalResults,
 } from '../../lib/router.js';
 import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
 import { deriveGoalRunStatus } from '../../lib/status-tone.js';
@@ -40,6 +42,8 @@ import { PageHeader } from '../kit/page-header.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { Tabs } from '../kit/tabs.js';
+import { GoalResults } from './GoalResults.js';
+import { type HeaderRefresh, useHeaderRefresh } from './useHeaderRefresh.js';
 
 export interface GoalsPageProps {
   readonly http: CapabilityCaller;
@@ -70,7 +74,9 @@ function useGoalListFilter(): readonly [GoalListFilter, (next: GoalListFilter) =
   useEffect(() => {
     const sync = () => {
       const { hash } = window.location;
-      if (hash.split('?')[0] === hrefs.goals()) setFilter(readGoalListFilter(hash));
+      if (hash.split('?')[0] === hrefs.goals() && readGoalResults(hash) === null) {
+        setFilter(readGoalListFilter(hash));
+      }
     };
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
@@ -82,8 +88,97 @@ function useGoalListFilter(): readonly [GoalListFilter, (next: GoalListFilter) =
   return [filter, choose];
 }
 
+type GoalsView = 'list' | 'results';
+
+/** The period 成效 is on, `null` on the list — read from the address, which a tab or a period changes,
+ *  so a refresh and a shared link keep it and going back goes back. */
+function useGoalResultsPeriod(): GoalResultsPeriod | null {
+  const [period, setPeriod] = useState(() => readGoalResults(window.location.hash));
+  useEffect(() => {
+    const sync = () => {
+      const { hash } = window.location;
+      if (hash.split('?')[0] === hrefs.goals()) setPeriod(readGoalResults(hash));
+    };
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+  return period;
+}
+
 /**
- * components/goals/GoalsPage (S11 GO6; the table, console batch 11b): 目标 — the GoalRuns the
+ * components/goals/GoalsPage: 目标 — the list of goals (`GoalList`) and, for a reader the kernel
+ * gives `get_goal_stats` (a builder or the owner), 成效 beside it (`GoalResults`, RS4-1). Anyone else
+ * has no second tab, and a link to it shows them the list.
+ */
+export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
+  const t = useT();
+  const seesResults = useRoleCan(http)('get_goal_stats');
+  const period = useGoalResultsPeriod();
+  const [filter, setFilter] = useGoalListFilter();
+  const view: GoalsView = period !== null && seesResults !== false ? 'results' : 'list';
+  const [refresh, setRefresh] = useState<HeaderRefresh | null>(null);
+  return (
+    <div className="page goals-page">
+      <PageHeader
+        breadcrumb={breadcrumbFor('goals', t)}
+        title={t('目标', 'Goals')}
+        description={t(
+          '分几步做、带验收和预算的事。',
+          'Work done in several steps, with checks and a budget.',
+        )}
+        more={t(
+          '多步的工作：计划、每一步的进展、验收和花费。目标由入口智能体提出，请求人确认后才开始。',
+          'Multi-step work: its plan, how each step is going, its checks and what it spent. The entry agent proposes a goal; it starts once the requester confirms it.',
+        )}
+        actions={
+          <Button
+            variant="ghost"
+            aria-busy={refresh?.busy === true}
+            disabled={refresh?.busy === true}
+            onClick={() => refresh?.run()}
+          >
+            {t('刷新', 'Refresh')}
+          </Button>
+        }
+      />
+      {seesResults === true ? (
+        <Tabs<GoalsView>
+          variant="page"
+          ariaLabel={t('目标', 'Goals')}
+          value={view}
+          onChange={(next) => {
+            window.location.hash = next === 'results' ? hrefs.goalResults() : hrefs.goals(filter);
+          }}
+          options={[
+            { value: 'list', label: t('列表', 'List'), testId: 'goals-view-list' },
+            { value: 'results', label: t('成效', 'Results'), testId: 'goals-view-results' },
+          ]}
+        />
+      ) : null}
+      {view === 'results' && period !== null ? (
+        <GoalResults http={http} period={period} offerRefresh={setRefresh} />
+      ) : (
+        <GoalList
+          http={http}
+          pushes={pushes}
+          onOpen={onOpen}
+          filter={filter}
+          setFilter={setFilter}
+          offerRefresh={setRefresh}
+        />
+      )}
+    </div>
+  );
+}
+
+interface GoalListProps extends GoalsPageProps {
+  readonly filter: GoalListFilter;
+  readonly setFilter: (next: GoalListFilter) => void;
+  readonly offerRefresh: (refresh: HeaderRefresh) => void;
+}
+
+/**
+ * The table, console batch 11b (S11 GO6): the GoalRuns the
  * reader may see (`list_goals`): a member their own, a workspace owner every goal in the
  * workspace. One table: what the goal is, where it stands (one chip, and under it why it is paused
  * or what its outcome rests on), how many steps are done, what it spent of its budget, who asked
@@ -102,7 +197,7 @@ function useGoalListFilter(): readonly [GoalListFilter, (next: GoalListFilter) =
  * A goal of the reader's own held at a checkpoint someone else decides says whom it waits for (legacy
  * 1234). Someone else's does not: no read lists other people's checkpoints; its page says it.
  */
-export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
+function GoalList({ http, pushes, onOpen, filter, setFilter, offerRefresh }: GoalListProps) {
   const t = useT();
   const can = useRoleCan(http);
   const { principalId } = useWorkspaceIdentity(http);
@@ -122,7 +217,6 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
   }, [http]);
   const goals = useResource(load);
   const principalNames = usePrincipalNames(http);
-  const [filter, setFilter] = useGoalListFilter();
 
   const allRows = goals.state.status === 'ready' ? goals.state.data : [];
   // An auditor asks for no goal: nothing of theirs to pick out, and none waits on them.
@@ -145,6 +239,11 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
     void goals.reload();
     void requested.reload();
   }, [goals.reload, requested.reload]);
+  useHeaderRefresh(
+    offerRefresh,
+    goals.state.status === 'ready' && goals.state.refreshing,
+    reloadAll,
+  );
   useGoalRefresh(pushes, reloadAll, {
     anyOpen: allRows.some((goal) => !isTerminalGoalStatus(goal.status)),
   });
@@ -179,30 +278,7 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
   ];
 
   return (
-    <div className="page goals-page">
-      <PageHeader
-        breadcrumb={breadcrumbFor('goals', t)}
-        title={t('目标', 'Goals')}
-        description={t(
-          '分几步做、带验收和预算的事。',
-          'Work done in several steps, with checks and a budget.',
-        )}
-        more={t(
-          '多步的工作：计划、每一步的进展、验收和花费。目标由入口智能体提出，请求人确认后才开始。',
-          'Multi-step work: its plan, how each step is going, its checks and what it spent. The entry agent proposes a goal; it starts once the requester confirms it.',
-        )}
-        actions={
-          <Button
-            variant="ghost"
-            aria-busy={goals.state.status === 'ready' && goals.state.refreshing}
-            disabled={goals.state.status === 'ready' && goals.state.refreshing}
-            onClick={reloadAll}
-          >
-            {t('刷新', 'Refresh')}
-          </Button>
-        }
-      />
-
+    <>
       <FilterBar
         // The reset hands focus to the bar's select, which is there exactly while one is picked.
         onReset={filter.requester === null ? undefined : () => setFilter(NO_GOAL_FILTER)}
@@ -270,7 +346,7 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
         onOpen={onOpen}
         chats={can('confirm_goal') !== false}
       />
-    </div>
+    </>
   );
 }
 
