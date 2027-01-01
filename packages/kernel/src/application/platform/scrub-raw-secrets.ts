@@ -24,6 +24,7 @@ import { scrubGraphProperties } from '../../substrate/graph/index.js';
 import { KERNEL_AUTHORED_OBJECT_TYPES } from '../../substrate/ontology/index.js';
 import {
   rescrubStoredToolCallResult,
+  storedToolCallIdentityHides,
   storedToolCallResultTailUnproven,
 } from '../chat/tool-call-record.js';
 import { selfConnectionAddressRewrite } from '../gates/self-connections.js';
@@ -115,6 +116,11 @@ import { GATE_OBSERVATION_ACTIVITY_KIND, gatePayloadKeptRaw } from '../task/gate
  *     the row is listed by id for the keys still valid among them to be found and rotated. Read
  *     after the rewrite of the same table, so a dry run also counts what the key rule would mask
  *     first;
+ *   - `toolCallRecordIdentities`: a tool-call record, a chat Turn's or a WorkerRun's, whose call id
+ *     or tool name holds a value a record written now would not show (legacy 1239,
+ *     `storedToolCallIdentityHides`). Not rewritten: a record is kept by its id, which is in
+ *     `worker_run_tool_calls`' primary key and which `worker_run_skill_reads` names. A WorkerRun's
+ *     row is listed as `<worker run>/<its place in the run>`, never by its key, which holds the id;
  *   - `connectedSystemDuplicates`: not a credential — every ConnectedSystem a run (this one or an
  *     earlier one) made a duplicate (`connectedSystems` above), for the record. Read after the
  *     rewrites, so a dry run lists only earlier runs' duplicates: whether a cut name collides is
@@ -213,6 +219,7 @@ export const COUNTED_CATEGORIES = [
   'turnReportKeyShapes',
   'decisionKeyShapes',
   'toolCallRecordKeyShapes',
+  'toolCallRecordIdentities',
   'connectedSystemDuplicates',
 ] as const;
 export type CountedRawSecretCategory = (typeof COUNTED_CATEGORIES)[number];
@@ -619,6 +626,37 @@ const toolCallRecordWindow = workspaceKeyset(
   `role = 'tool' and content ->> 'kind' = 'tool_call' and content ? 'result'`,
 );
 
+/** Every tool-call record of `chat_messages`, a call that gave no result included. */
+const toolCallIdentityWindow = workspaceKeyset(
+  'chat_messages',
+  'workspace_id, id, content',
+  `role = 'tool' and content ->> 'kind' = 'tool_call'`,
+);
+
+/** Every record of `worker_run_tool_calls`, by its run and its place in it (`<run>/<sequence>`:
+ *  unique, and no part of it came from the Worker). */
+async function workerToolCallWindow(
+  client: PoolClient,
+  after: Cursor,
+  limit: number,
+): Promise<ScannedRow[]> {
+  const [run, sequence] = after.id.split('/');
+  return (
+    await client.query<ScannedRow>(
+      `select workspace_id, worker_run_id::text || '/' || sequence::text as id, content
+         from worker_run_tool_calls
+        where (workspace_id, worker_run_id, sequence) > ($1::uuid, $2::uuid, $3::int)
+        order by workspace_id, worker_run_id, sequence limit $4`,
+      [after.workspaceId, run, Number(sequence ?? 0), limit],
+    )
+  ).rows;
+}
+
+function toolCallIdentityFinding(row: ScannedRow): Finding | null {
+  const { content } = row as ScannedRow & { content: Record<string, unknown> };
+  return storedToolCallIdentityHides(content) ? { values: 1 } : null;
+}
+
 const SCANS: readonly Scan[] = [
   {
     category: 'turnReports',
@@ -728,6 +766,16 @@ const SCANS: readonly Scan[] = [
       const result = content.result as { text?: unknown } | null | undefined;
       return keyShapeFinding(keyShapes(result?.text));
     },
+  },
+  {
+    category: 'toolCallRecordIdentities',
+    window: toolCallIdentityWindow,
+    inspect: toolCallIdentityFinding,
+  },
+  {
+    category: 'toolCallRecordIdentities',
+    window: workerToolCallWindow,
+    inspect: toolCallIdentityFinding,
   },
   {
     category: 'selfConnectionAddresses',
