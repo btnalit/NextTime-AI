@@ -27,6 +27,7 @@ import { type Translate, useT } from '../../lib/i18n.js';
 import { labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Field } from '../kit/field.js';
+import { Icon } from '../kit/icon.js';
 import { Notice } from '../kit/notice.js';
 import { Select } from '../kit/select.js';
 import { SkeletonRows } from '../kit/skeleton.js';
@@ -62,7 +63,10 @@ export function CompareTrials(props: CompareTrialsProps) {
         if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
       }}
     >
-      <summary>{t('对比两次试跑', 'Compare two trial runs')}</summary>
+      <summary>
+        <Icon name="chevron-right" className="icon-chevron" />
+        {t('对比两次试跑', 'Compare two trial runs')}
+      </summary>
       {open ? <Comparison {...props} /> : null}
     </details>
   );
@@ -82,7 +86,8 @@ function Comparison({ http, runs, evalCase, gates }: CompareTrialsProps) {
   if (earlierRun === undefined || laterRun === undefined) return null;
   const option = (run: EvalRunSummaryWire) => (
     <option key={run.id} value={run.id}>
-      {`${formatDateTime(run.createdAt)} · ${labelText(statusChipStyle('evalTrial', runOutcomeStatus(run)), t)}`}
+      {/* The outcome first: a narrow select cuts the end off. */}
+      {`${labelText(statusChipStyle('evalTrial', runOutcomeStatus(run)), t)} · ${formatDateTime(run.createdAt)}`}
     </option>
   );
   return (

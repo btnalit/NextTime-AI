@@ -32,6 +32,7 @@ import { hrefs } from '../../lib/router.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { Icon } from '../kit/icon.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
 import { SkeletonRows } from '../kit/skeleton.js';
@@ -254,6 +255,7 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
           {runRows.length > 1 ? (
             <details className="disclosure" data-testid="eval-case-trials-earlier">
               <summary>
+                <Icon name="chevron-right" className="icon-chevron" />
                 {t(`全部试跑（${runRows.length}）`, `All trial runs (${runRows.length})`)}
               </summary>
               <ul className="eval-suite-history">

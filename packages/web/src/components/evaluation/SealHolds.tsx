@@ -126,14 +126,19 @@ export function SealHoldsNotice({
         {t(`已解除：${released}，它们可以再运行了。`, `Released: ${released} may run again.`)}
       </output>
     ) : null;
+  // Every state that can follow a release starts with `status`, in the same place: reading the list
+  // again must not take away the line that has just been given focus.
   if (state.status === 'error') {
     return (
-      <ErrorBanner
-        error={state.error}
-        title={t('无法读取评测防泄漏暂停', 'Could not load the evaluation seal’s pauses')}
-        onRetry={reload}
-        testId="eval-seal-holds-error"
-      />
+      <>
+        {status}
+        <ErrorBanner
+          error={state.error}
+          title={t('无法读取评测防泄漏暂停', 'Could not load the evaluation seal’s pauses')}
+          onRetry={reload}
+          testId="eval-seal-holds-error"
+        />
+      </>
     );
   }
   if (can('list_eval_seal_holds') === false) {
@@ -150,10 +155,13 @@ export function SealHoldsNotice({
   }
   if (state.status !== 'ready' || state.data === undefined) {
     return (
-      <SkeletonRows
-        count={1}
-        label={t('正在读取评测防泄漏暂停', 'Loading the evaluation seal’s pauses')}
-      />
+      <>
+        {status}
+        <SkeletonRows
+          count={1}
+          label={t('正在读取评测防泄漏暂停', 'Loading the evaluation seal’s pauses')}
+        />
+      </>
     );
   }
   if (state.data.length === 0) {
@@ -246,8 +254,15 @@ export function SealHoldsNotice({
 }
 
 /** One line above the page's tabs while anything is paused: everything those agents do has stopped,
- *  which a count on a tab does not say. Nothing while nothing is. */
-export function SealHoldsPointer({ holds }: { readonly holds: ReturnType<typeof useSealHolds> }) {
+ *  which a count on a tab does not say. Nothing while nothing is. Following its link takes the line
+ *  away: `onFollow` lets the page hand the focus on. */
+export function SealHoldsPointer({
+  holds,
+  onFollow,
+}: {
+  readonly holds: ReturnType<typeof useSealHolds>;
+  readonly onFollow: () => void;
+}) {
   const t = useT();
   const { state, reload } = holds;
   if (state.status === 'error') {
@@ -268,7 +283,7 @@ export function SealHoldsPointer({ holds }: { readonly holds: ReturnType<typeof 
         `评测防泄漏暂停了 ${count} 组智能体，解除前它们什么都不运行。`,
         `The evaluation seal paused ${count} group(s) of agents; nothing of theirs runs until released. `,
       )}
-      <RouteLink href={hrefs.evaluation('holds')} className="link-inline">
+      <RouteLink href={hrefs.evaluation('holds')} className="link-inline" onClick={onFollow}>
         {t('看暂停中的封存', 'See the seal’s pauses')}
       </RouteLink>
     </Notice>

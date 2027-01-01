@@ -154,17 +154,8 @@ function SystemAccountRow({
       <div className="settings-row-text">
         <span className="settings-row-label">{row.displayName}</span>
         <span className="settings-row-description">
-          {!own
-            ? row.credentialMode === 'shared'
-              ? t(
-                  '用平台配置的共享凭证，不需要你录入。',
-                  'Runs on a credential the platform shares; nothing for you to enter.',
-                )
-              : t(
-                  '用门自己的凭证，不需要你录入。',
-                  'Runs on the gate’s own credential; nothing for you to enter.',
-                )
-            : platformEnabled
+          {own
+            ? platformEnabled
               ? t(
                   '用你自己的账户执行：没录入前，智能体在这里的动作会失败。',
                   'Runs on your own account: your agent’s actions here fail until you enter it.',
@@ -172,7 +163,18 @@ function SystemAccountRow({
               : t(
                   '平台已停用这个系统，现在不能录入。',
                   'The platform has turned this system off, so nothing can be entered now.',
-                )}
+                )
+            : !platformEnabled
+              ? t('平台已停用这个系统。', 'The platform has turned this system off.')
+              : row.credentialMode === 'shared'
+                ? t(
+                    '用平台配置的共享凭证，不需要你录入。',
+                    'Runs on a credential the platform shares; nothing for you to enter.',
+                  )
+                : t(
+                    '用门自己的凭证，不需要你录入。',
+                    'Runs on the gate’s own credential; nothing for you to enter.',
+                  )}
         </span>
       </div>
       {own && platformEnabled ? (

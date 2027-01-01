@@ -31,6 +31,7 @@ import { Icon } from '../kit/icon.js';
 import { Notice } from '../kit/notice.js';
 import { SameNameId } from '../kit/same-name-id.js';
 import { SegmentedChoice } from '../kit/segmented-choice.js';
+import { StillNeeded } from '../kit/still-needed.js';
 
 /** Fallback if the registry shape ever changes — `ISSUE_HANDLE_MAX_TTL_SECONDS` in
  *  `packages/shared/src/capabilities.ts` (30 days), read from the Zod schema below so this page
@@ -88,6 +89,28 @@ function ceilingKindLabel(kind: CeilingKind, t: Translate): string {
     case 'report':
       return t('汇报与记录', 'Reporting and recording');
   }
+}
+
+/** What the Handle just issued can do, as the kernel answered — not as the form was left: a radio
+ *  group changes on an arrow key, so a scope believed narrowed may not have been. */
+function issuedScopeText(
+  scope: IssueHandleResult['scope'],
+  names: ReadonlyMap<string, string>,
+  t: Translate,
+): string {
+  const gates = scope.resources.gatekeeper ?? [];
+  const known = gates.map((id) => names.get(id)).filter((name) => name !== undefined);
+  const named = gates.length > 0 && gates.length <= 3 && known.length === gates.length;
+  const systems =
+    gates.length === 0
+      ? t('除了只读的调用，没有能用的系统', 'no system beyond reading')
+      : named
+        ? t(`能用的系统：${known.join('、')}`, `systems: ${known.join(', ')}`)
+        : t(`能用 ${gates.length} 个系统`, `${gates.length} systems`);
+  return t(
+    `能做 ${scope.capabilities.length} 项，${systems}。`,
+    `Capabilities: ${scope.capabilities.length}; ${systems}.`,
+  );
 }
 
 export interface IssueOwnHandleSectionProps {
@@ -277,6 +300,9 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
     setPickedGatekeepers(new Set());
   }
 
+  // A Handle with no capability can do nothing: picking none is an unfinished choice, not a scope.
+  const noCapability = !capabilitiesUnrestricted && pickedCapabilities.size === 0;
+
   const mcpUrl = `${window.location.origin}/mcp`;
   const connectionSnippet = issued
     ? `claude mcp add --transport http nexttime "${mcpUrl}" --header "Authorization: Bearer ${issued.handle}"`
@@ -309,7 +335,7 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
         example={t('例如：笔记本上的 Claude Code', 'For example: Claude Code on my laptop')}
         hint={t(
           '会写进审计，所有者、审计员和平台管理员看得到。不要写凭证。',
-          'It goes into the audit log, where owners, auditors and platform administrators can see it. Never put a credential here.',
+          'It goes into the audit log; owners, auditors and platform administrators can see it. Never put a credential here.',
         )}
       />
 
@@ -379,8 +405,15 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
         )}
       >
         <div className="stack-s" data-testid="ioh-gatekeeper-list">
-          {gatekeeperOptions.length === 0 ? (
-            <p className="text-3 text-small">{t('没有可选的门。', 'No gates available.')}</p>
+          {gatekeeperDirectory.rows === undefined ? (
+            <p className="text-3 text-small">
+              {t(
+                '还没读到系统名单。一直这样的话，刷新页面再试。',
+                'The list of systems has not loaded. If it stays this way, refresh the page.',
+              )}
+            </p>
+          ) : gatekeeperOptions.length === 0 ? (
+            <p className="text-3 text-small">{t('没有可选的系统。', 'No systems to choose.')}</p>
           ) : (
             gatekeeperOptions.map((row) => (
               <label className="checkbox" key={row.id}>
@@ -435,15 +468,22 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
 
       <div className="issue-handle-foot">
         <span className="text-3 text-small">{footnote}</span>
-        <Button
-          ref={submitButton}
-          variant="primary"
-          onClick={() => void submit()}
-          disabled={submitting}
-          data-testid="ioh-submit"
-        >
-          {submitting ? t('签发中…', 'Issuing…') : t('签发凭证', 'Issue')}
-        </Button>
+        <div className="issue-handle-submit">
+          <StillNeeded
+            items={noCapability ? [t('至少选一项能力', 'at least one capability')] : []}
+            hidden={submitting}
+            testId="ioh-still-needed"
+          />
+          <Button
+            ref={submitButton}
+            variant="primary"
+            onClick={() => void submit()}
+            disabled={submitting || noCapability}
+            data-testid="ioh-submit"
+          >
+            {submitting ? t('签发中…', 'Issuing…') : t('签发凭证', 'Issue')}
+          </Button>
+        </div>
       </div>
 
       <Dialog open={issued !== null} onOpenChange={(open) => !open && closeIssued()}>
@@ -470,6 +510,9 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
               note={issued.sessionNote}
               testId="issue-own-handle-session"
             />
+            <p className="text-small" style={{ margin: 0 }} data-testid="issue-own-handle-scope">
+              {issuedScopeText(issued.scope, gatekeeperDirectory.names, t)}
+            </p>
             <Notice tone="warn">
               {t(
                 `到期时间：${new Date(issued.expiresAt).toLocaleString()}`,

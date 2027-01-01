@@ -271,6 +271,7 @@ describe('设置 · 连接', () => {
           gate('g-1', 'GitLab', 'gk-1'),
           gate('g-2', '知识库', 'gk-2', 'enabled', 'shared'),
           gate('g-3', 'Docker', 'gk-3', 'enabled', null),
+          gate('g-4', '旧知识库', 'gk-4', 'disabled', 'shared'),
         ],
       }),
     });
@@ -288,6 +289,7 @@ describe('设置 · 连接', () => {
       '用门自己的凭证，不需要你录入',
     );
     expect(within(shared).queryByRole('button')).toBeNull();
+    expect(screen.getByTestId('settings-system-g-4').textContent).toContain('平台已停用这个系统。');
     expect(screen.getAllByRole('button', { name: '录入我的凭证' })).toHaveLength(1);
   });
 

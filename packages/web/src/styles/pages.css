@@ -4726,6 +4726,13 @@ html:has(.md-layout--wide .approval-footer) {
   border-top: 1px solid var(--border);
 }
 
+.issue-handle-submit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 /* 设置 · 外观's theme picker (decision D6, components/settings/ThemePicker.tsx): three radio cards,
  * each a console in miniature. Every `.theme-pane` carries its own `data-theme`, so the tokens it
  * reads are that theme's (styles/tokens.css) — the preview is the real palette, not a picture. */

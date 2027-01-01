@@ -4,7 +4,7 @@ import type {
   EvalSuiteSummaryWire,
   EvalSuiteWire,
 } from '@nexttime/shared';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type Resource, useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -100,6 +100,16 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
   const isOwner = useIsOwner(http);
   const sealHolds = useSealHolds(http);
   const [creating, setCreating] = useState(false);
+  // The line above the tabs leaves with its own link (`SealHoldsPointer`): focus goes to the tab it
+  // led to.
+  const page = useRef<HTMLDivElement>(null);
+  const followedPointer = useRef(false);
+  useEffect(() => {
+    if (tab === 'holds' && followedPointer.current) {
+      page.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    }
+    followedPointer.current = false;
+  }, [tab]);
 
   const rows = suites.state.status === 'ready' ? suites.state.data : [];
   const definitionRows = definitions.state.status === 'ready' ? definitions.state.data : undefined;
@@ -143,7 +153,7 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
     evaluations.state.status === 'ready' ? evaluations.state.data.length : undefined;
 
   return (
-    <div className="page evaluation-page">
+    <div className="page evaluation-page" ref={page}>
       <PageHeader
         breadcrumb={breadcrumbFor('evaluation', t)}
         title={t('评测', 'Evaluation')}
@@ -184,7 +194,14 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
 
       <EvalBudgetRow budget={budget} isOwner={isOwner} />
 
-      {tab !== 'holds' ? <SealHoldsPointer holds={sealHolds} /> : null}
+      {tab !== 'holds' ? (
+        <SealHoldsPointer
+          holds={sealHolds}
+          onFollow={() => {
+            followedPointer.current = true;
+          }}
+        />
+      ) : null}
 
       <Tabs<EvaluationTab>
         variant="page"

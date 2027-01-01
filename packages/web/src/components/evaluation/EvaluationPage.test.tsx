@@ -793,13 +793,21 @@ const EVAL_HOLD = hold({
 describe('EvaluationPage — the evaluation seal’s pauses (S10 E3-2c, legacy 514)', () => {
   it('the owner sees whose agents are paused, how many refusals and where, and releases one with a required reason', async () => {
     let active = [hold(), EVAL_HOLD];
+    let reread: Promise<void> | undefined;
+    let answerReread = () => {};
     const http = scriptedHttp({
       ...baseHandlers('owner'),
-      list_eval_seal_holds: () => ({ items: active }),
+      list_eval_seal_holds: async () => {
+        await reread;
+        return { items: active };
+      },
       release_eval_seal_hold: (params) => {
         const { holdId } = params as { holdId: string };
         const released = active.find((row) => row.id === holdId);
         active = active.filter((row) => row.id !== holdId);
+        reread = new Promise((resolve) => {
+          answerReread = resolve;
+        });
         return { ...released, status: 'released' };
       },
     });
@@ -850,14 +858,17 @@ describe('EvaluationPage — the evaluation seal’s pauses (S10 E3-2c, legacy 5
         reason: 'the probing Skill is retired',
       }),
     );
+    // The line that says so has the focus while the list is read again, and keeps it after.
+    const said = await screen.findByTestId('eval-seal-hold-released');
+    await waitFor(() => expect(document.activeElement).toBe(said));
+    answerReread();
     await waitFor(() =>
       expect(screen.getAllByTestId('eval-seal-hold-row').map((row) => row.textContent)).toEqual([
         expect.stringContaining('bob'),
       ]),
     );
-    const said = screen.getByTestId('eval-seal-hold-released');
     expect(said.textContent).toContain('已解除：评测自己的智能体');
-    await waitFor(() => expect(document.activeElement).toBe(said));
+    expect(document.activeElement).toBe(said);
     // The evaluation's queued trials start once released, so its runs are read again.
     await waitFor(() =>
       expect(http.calls.filter((c) => c.name === 'list_draft_evaluations').length).toBeGreaterThan(
@@ -933,6 +944,23 @@ describe('EvaluationPage — the evaluation seal’s pauses (S10 E3-2c, legacy 5
     expect(screen.getByTestId('eval-tab-holds').textContent).toMatch(/暂停中的封存\s*2/);
     // The list, and 解除, are in the tab only.
     expect(screen.queryByTestId('eval-seal-holds')).toBeNull();
+  });
+
+  it('following that line puts the focus on the tab it leads to, since the line leaves', async () => {
+    const http = scriptedHttp({
+      ...baseHandlers('owner'),
+      list_eval_seal_holds: () => ({ items: [hold()] }),
+    });
+    const page = (tab: 'suites' | 'holds') => (
+      <PermissionsProvider>
+        <EvaluationPage http={http} tab={tab} onNavigate={vi.fn()} />
+      </PermissionsProvider>
+    );
+    const { rerender } = render(page('suites'));
+    fireEvent.click(within(await screen.findByTestId('eval-seal-holds-pointer')).getByRole('link'));
+    rerender(page('holds'));
+    expect(screen.queryByTestId('eval-seal-holds-pointer')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('eval-tab-holds'));
   });
 
   it('with nothing paused the tab says so; to who may not read the pauses it says who can', async () => {
