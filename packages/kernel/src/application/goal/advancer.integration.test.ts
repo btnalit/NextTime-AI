@@ -7557,6 +7557,302 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await rowsOf(bare.goalRunId)).toMatchObject([{ status: 'superseded' }]);
       });
 
+      describe('a check a later version makes, met after a rollback (OC-0)', () => {
+        const CONSTRAINTS = ['step_acceptance_checks_kind', 'step_acceptance_checks_shape'];
+        let declared: readonly { name: string; def: string }[] = [];
+
+        // The tables as the version that makes the kind leaves them: a rollback keeps its schema.
+        beforeAll(async () => {
+          declared = await raw(
+            `select conname as name, pg_get_constraintdef(oid) as def from pg_constraint
+              where conrelid = 'step_acceptance_checks'::regclass and conname = any($1)`,
+            [CONSTRAINTS],
+          );
+          expect(declared).toHaveLength(CONSTRAINTS.length);
+          for (const { name, def } of declared) {
+            await raw(`alter table step_acceptance_checks drop constraint ${name},
+              add constraint ${name} check (kind = 'observe_compare' or ${def.slice('CHECK '.length)})`);
+          }
+        });
+
+        afterAll(async () => {
+          await raw("delete from step_acceptance_checks where kind = 'observe_compare'");
+          for (const { name, def } of declared) {
+            await raw(
+              `alter table step_acceptance_checks drop constraint ${name}, add constraint ${name} ${def}`,
+            );
+          }
+        });
+
+        const compare = (key = 'as_reported') => ({
+          kind: 'observe_compare',
+          key,
+          reading: { path: 'state' },
+          observe: {
+            gatekeeperId: gate,
+            operation: 'svc.status',
+            params: { name: 'web' },
+            path: 'state',
+          },
+          relation: 'equals',
+        });
+        const NOT_MADE =
+          'step "a": acceptance[1] "as_reported": this version does not make observe_compare checks';
+        const DETAIL = `${NOT_MADE} — resume the run once the platform does, or cancel it`;
+
+        /** Step `a`'s second check, `as_reported`, becomes one a later version makes — in the plan,
+         *  and in every round there is of it. */
+        async function madeByALaterVersion(goalRunId: string): Promise<void> {
+          await raw(
+            `update plan_revisions set plan = jsonb_set(plan, '{steps,0,acceptance,1}', $3::jsonb)
+              where workspace_id = $1 and goal_run_id = $2`,
+            [workspaceId, goalRunId, JSON.stringify(compare())],
+          );
+          await raw(
+            `update step_acceptance_checks set kind = 'observe_compare', observation_check = null
+              where workspace_id = $1 and goal_run_id = $2 and check_key = 'as_reported'`,
+            [workspaceId, goalRunId],
+          );
+        }
+
+        /** A goal whose step `a` waits on its acceptance in a round of a check this version makes,
+         *  passed, and one it does not, pending: what the rollback leaves. */
+        async function rolledBack(requester: string) {
+          const { goalRunId, a } = await verifyingStep(requester, [
+            observe('up'),
+            observe('as_reported'),
+          ]);
+          await completeStep(a.id, requester);
+          await advance(goalRunId, requester);
+          observeClient.answer = RUNNING;
+          expect(await observeNow(goalRunId, 'up')).toBe('passed');
+          await madeByALaterVersion(goalRunId);
+          return { goalRunId, a };
+        }
+
+        /** Nothing but the scan would advance the run before then. */
+        const nextTickInAnHour = (goalRunId: string) =>
+          raw(
+            "update goal_runs set next_tick_at = now() + interval '1 hour' where workspace_id = $1 and id = $2",
+            [workspaceId, goalRunId],
+          );
+        const roundsOf = async (goalRunId: string) =>
+          (await rowsOf(goalRunId)).map((row) => [row.round, row.checkKey, row.status]);
+        async function expectPausedAt(goalRunId: string, detail = DETAIL) {
+          expect(await goalOf(goalRunId)).toMatchObject({
+            status: 'paused',
+            pauseReason: 'needs_decision',
+          });
+          expect(await pauseDetail(goalRunId)).toBe(detail);
+        }
+
+        it('the scan sets a run waiting on one due, and the advance pauses it for a person: the check ends with its round, the step stays as it is, nothing is asked', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId, a } = await rolledBack(requester);
+          await nextTickInAnHour(goalRunId);
+          await markReconcileDue(pool);
+          expect(await isDue(goalRunId)).toBe(true);
+
+          const calls = observeClient.calls.length;
+          await advance(goalRunId, requester);
+          await expectPausedAt(goalRunId);
+          expect(await roundsOf(goalRunId)).toEqual([
+            [1, 'as_reported', 'superseded'],
+            [1, 'up', 'passed'],
+          ]);
+          const steps = await stepsOf(goalRunId);
+          expect(steps.a).toMatchObject({ status: 'waiting', waitingReason: 'acceptance' });
+          expect(steps.b?.status).toBe('pending');
+          expect(await attemptTasks(a.id)).toHaveLength(1);
+          expect(observeClient.calls).toHaveLength(calls);
+
+          // Paused, it is not woken again.
+          await nextTickInAnHour(goalRunId);
+          await markReconcileDue(pool);
+          expect(await isDue(goalRunId)).toBe(false);
+        });
+
+        it('the scan is not woken by a pending check this version makes, nor by one whose step no longer waits on its checks', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId, a } = await verifyingStep(requester);
+          await completeStep(a.id, requester);
+          await advance(goalRunId, requester);
+          const wakes = async () => {
+            await nextTickInAnHour(goalRunId);
+            await markReconcileDue(pool);
+            return isDue(goalRunId);
+          };
+          const pendingIs = (kind: string, observation: object | null, fact: object | null) =>
+            raw(
+              `update step_acceptance_checks set kind = $3, observation_check = $4, fact_check = $5
+                where workspace_id = $1 and goal_run_id = $2`,
+              [
+                workspaceId,
+                goalRunId,
+                kind,
+                observation && JSON.stringify(observation),
+                fact && JSON.stringify(fact),
+              ],
+            );
+          const { expect: _, ...absence } = observe().check;
+          for (const [kind, observation, fact] of [
+            ['observe_predicate', observe().check, null],
+            ['observe_absent', absence, null],
+            ['fact_predicate', null, {}],
+          ] as const) {
+            await pendingIs(kind, observation, fact);
+            expect(await wakes(), kind).toBe(false);
+          }
+          await pendingIs('observe_compare', null, null);
+          expect(await wakes()).toBe(true);
+          await raw(
+            "update step_runs set waiting_reason = 'reconcile' where workspace_id = $1 and id = $2",
+            [workspaceId, a.id],
+          );
+          expect(await wakes()).toBe(false);
+        });
+
+        it('resumed here, the run pauses again before a round is opened, and its requester can leave it', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId } = await rolledBack(requester);
+          await pauseAs(goalRunId, requester);
+          const rounds = await roundsOf(goalRunId);
+          for (let time = 0; time < 2; time += 1) {
+            await resumeAs(goalRunId, requester);
+            await advance(goalRunId, requester);
+            await expectPausedAt(goalRunId);
+            expect(await roundsOf(goalRunId)).toEqual(rounds);
+          }
+          await asRequester(requester, (client) =>
+            cancelGoalRun(client, workspaceId, { goalRunId, actor: by(requester) }),
+          );
+          await advance(goalRunId, requester);
+          expect(await goalOf(goalRunId)).toMatchObject({ status: 'cancelled' });
+        });
+
+        it('one that could not be made there is not verified again here', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId, a } = await rolledBack(requester);
+          await raw(
+            `update step_acceptance_checks set status = 'unavailable', settled_at = now()
+              where workspace_id = $1 and goal_run_id = $2 and check_key = 'as_reported'`,
+            [workspaceId, goalRunId],
+          );
+          await raw(
+            `update step_runs set waiting_reason = 'acceptance_unavailable'
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, a.id],
+          );
+          await pauseAs(goalRunId, requester);
+          await resumeAs(goalRunId, requester);
+          await advance(goalRunId, requester);
+          await expectPausedAt(goalRunId);
+          expect((await stepsOf(goalRunId)).a).toMatchObject({
+            status: 'waiting',
+            waitingReason: 'acceptance_unavailable',
+          });
+          expect(await roundsOf(goalRunId)).toEqual([
+            [1, 'as_reported', 'unavailable'],
+            [1, 'up', 'passed'],
+          ]);
+        });
+
+        it.each(['passed', 'failed'])(
+          'one a later version settled %s moves nothing here: the step is judged by the version that makes it',
+          async (status) => {
+            const requester = await newPrincipal();
+            const { goalRunId } = await rolledBack(requester);
+            await raw(
+              `update step_acceptance_checks set status = $3, settled_at = now(), observation_id =
+                      (select observation_id from step_acceptance_checks up
+                        where up.workspace_id = $1 and up.goal_run_id = $2 and up.check_key = 'up')
+                where workspace_id = $1 and goal_run_id = $2 and check_key = 'as_reported'`,
+              [workspaceId, goalRunId, status],
+            );
+            await advance(goalRunId, requester);
+            await expectPausedAt(goalRunId);
+            expect((await stepsOf(goalRunId)).a).toMatchObject({
+              status: 'waiting',
+              waitingReason: 'acceptance',
+            });
+            expect(await roundsOf(goalRunId)).toEqual([
+              [1, 'as_reported', status],
+              [1, 'up', 'passed'],
+            ]);
+          },
+        );
+
+        it('its pending rows take no place among the checks to make: an older one is not listed before one this version makes', async () => {
+          const stuck = await rolledBack(await newPrincipal());
+          const requester = await newPrincipal();
+          const plain = await verifyingStep(requester);
+          await completeStep(plain.a.id, requester);
+          await advance(plain.goalRunId, requester);
+          for (const [goalRunId, age] of [
+            [stuck.goalRunId, '3 days'],
+            [plain.goalRunId, '2 days'],
+          ]) {
+            await raw(
+              `update step_acceptance_checks set next_attempt_at = now() - $3::interval
+                where workspace_id = $1 and goal_run_id = $2 and status = 'pending'`,
+              [workspaceId, goalRunId, age],
+            );
+          }
+          expect(await listDueAcceptanceChecks(pool, 1)).toMatchObject([
+            { goalRunId: plain.goalRunId, checkKey: 'up' },
+          ]);
+          expect(await dueOf(stuck.goalRunId)).toEqual([]);
+          observeClient.answer = RUNNING;
+          expect(await observeNow(plain.goalRunId)).toBe('passed');
+
+          // Its round over, one is listed, to be ended without a call.
+          await raw(
+            "update step_runs set status = 'running', waiting_reason = null where workspace_id = $1 and id = $2",
+            [workspaceId, stuck.a.id],
+          );
+          const [leftover] = await dueOf(stuck.goalRunId);
+          expect(leftover).toMatchObject({ checkKey: 'as_reported', closedBy: expect.any(String) });
+          const calls = observeClient.calls.length;
+          expect(await runAcceptanceCheck(checkDeps(), leftover as DueAcceptanceCheck)).toBe(
+            'superseded',
+          );
+          expect(observeClient.calls).toHaveLength(calls);
+        });
+
+        it('an attempt that runs through the rollback is recorded when it ends: the step waits on its acceptance, no round is opened, the run pauses', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId, a } = await verifyingStep(requester, [
+            observe('up'),
+            observe('as_reported'),
+          ]);
+          await madeByALaterVersion(goalRunId);
+          // While it runs, nothing is wrong.
+          expect(await advance(goalRunId, requester)).toMatchObject({ status: 'running' });
+          await completeStep(a.id, requester);
+          await advance(goalRunId, requester);
+          await expectPausedAt(goalRunId);
+          expect((await stepsOf(goalRunId)).a).toMatchObject({
+            status: 'waiting',
+            waitingReason: 'acceptance',
+            attemptCount: 1,
+          });
+          expect(await rowsOf(goalRunId)).toEqual([]);
+
+          // Ended while the run is paused, it is recorded as well.
+          const other = await newPrincipal();
+          const later = await verifyingStep(other, [observe('up'), observe('as_reported')]);
+          await madeByALaterVersion(later.goalRunId);
+          await pauseAs(later.goalRunId, other);
+          await completeStep(later.a.id, other);
+          await advance(later.goalRunId, other);
+          expect((await stepsOf(later.goalRunId)).a).toMatchObject({
+            status: 'waiting',
+            waitingReason: 'acceptance',
+          });
+          expect(await rowsOf(later.goalRunId)).toEqual([]);
+        });
+      });
+
       it('a step’s acceptance observation names a published observe-class Operation of an enabled gate, with params that carry no credential', async () => {
         const requester = await newPrincipal();
         let problems: readonly string[] = [];

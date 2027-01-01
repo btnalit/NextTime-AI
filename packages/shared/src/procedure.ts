@@ -12,6 +12,7 @@ import {
   StepApproverSchema,
   StepBindingSchema,
   StepKeySchema,
+  WorkerStepAcceptanceCheckSchema,
 } from './goal-plan.js';
 import { OUTPUT_MAX_CHARS, StepOutputSchemaSchema, isOutputJsonValue } from './output-schema.js';
 
@@ -102,6 +103,14 @@ export const ProcedureWorkerStepSchema = z
     input: z.unknown().optional(),
     bindings: z.array(ProcedureBindingSchema).min(1).max(MAX_STEP_BINDINGS).optional(),
     outputSchema: StepOutputSchemaSchema.optional(),
+    /** OC-0 (design D7): as the plan step's. Read here so a Procedure a later version stored still
+     *  parses; this version takes none ({@link ProposedProcedureStepSchema}) and makes no plan of a
+     *  Procedure that says one (the kernel's `from-procedure.ts`). */
+    acceptance: z
+      .array(WorkerStepAcceptanceCheckSchema)
+      .min(1)
+      .max(MAX_STEP_ACCEPTANCE_CHECKS)
+      .optional(),
     maxAttempts: z.number().int().min(1).max(MAX_STEP_ATTEMPTS).optional(),
     /** A3: the goal's deliverable is this step's `field` — said on the step, which need not have a
      *  `key`. At most one step of a Procedure says it. */
@@ -144,8 +153,8 @@ export const ProcedureStepSchema = z.discriminatedUnion('kind', [
 export type ProcedureStep = z.infer<typeof ProcedureStepSchema>;
 
 /** GO19: a step as `propose_procedure` takes it — without what an `operation` or `approval` step
- *  would say of a goal's plan, which this version does not act on: such a Procedure still makes no
- *  plan (the kernel's `from-procedure.ts`).
+ *  would say of a goal's plan, nor (OC-0) a `worker` step's `acceptance`, which this version does not
+ *  act on: such a Procedure still makes no plan (the kernel's `from-procedure.ts`).
  *  {@link ProcedureStepSchema} knows those fields, so a Procedure a later version stored still
  *  reads. */
 export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
@@ -155,7 +164,7 @@ export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
     operationName: true,
     description: true,
   }),
-  ProcedureWorkerStepSchema,
+  ProcedureWorkerStepSchema.omit({ acceptance: true }),
   ProcedureApprovalStepSchema.pick({ kind: true, description: true }),
   ProcedureVerifyStepSchema,
 ]);
@@ -180,6 +189,7 @@ const TEMPLATE_WORKER_FIELDS = [
   'input',
   'bindings',
   'outputSchema',
+  'acceptance',
   'maxAttempts',
   'deliverable',
 ] as const;

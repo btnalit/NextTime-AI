@@ -146,7 +146,7 @@ function AskAgain({
         impact={[
           t(`由${who}决定，最多等 ${wait}`, `To be decided by ${who}, within ${wait}`),
           ...shortOfTime(goal, planStep, t),
-          ...(revise
+          ...(revise?.disabledReason === null
             ? [
                 t(
                   '要换个问法、换人决定，或者跳过它，用「修订计划…」',
