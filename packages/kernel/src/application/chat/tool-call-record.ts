@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import {
   DEFAULT_GATE_TOOL_RESULT_MAX_CHARS,
   TOOL_CALL_MESSAGE_KIND,
   type ToolCallMessageContent,
   type ToolCallOutcome,
   type ToolCallPayloadPreview,
+  WORKER_TOOL_CALL_ID_MAX_CHARS,
+  WORKER_TOOL_CALL_NAME_MAX_CHARS,
   sliceKeepingPairs,
   toolCallSecretKeyRule,
 } from '@nexttime/shared';
@@ -11,6 +14,7 @@ import {
   type RedactedValue,
   STORED_REWRITE_SECRET_PATTERNS,
   type Scrubbed,
+  namesASecretField,
   redactSecretFieldsInJsonText,
   redactSecrets,
   repairSplitQuotedMasks,
@@ -57,6 +61,15 @@ function tallied<T extends Scrubbed<unknown>>(tally: TailTally, scrubbed: T): T 
  * `\n` there), and the arguments' hidden values are hidden as literals wherever else they appear
  * (`secretFieldLiterals` — a URL or command a gate rendered from them, an error quoting one).
  *
+ * A record holds two kinds of string (legacy 1239): what the platform writes itself in a closed
+ * form (the kind, the outcome, the times), and what came with the event, which is text whatever its
+ * field is called and is read before any copy of it is made — the payloads as above, the tool's
+ * name and the call's id by the value rules (`shownToolName`, `shownToolCallId`). The record, the
+ * live stream and a log line show the same one; the values as given are only used in memory, to
+ * pair a call's start with its end and to choose the key rule. `event-sink.probes.test.ts` and
+ * worker-tool-calls.integration.test.ts hold both entries to this, field by field from their
+ * schemas.
+ *
  * Size, and time: a runtime frame may be up to 100 MiB, and redaction runs on the kernel's event
  * loop. So nothing past what is shown is read at all: a payload is read up to its preview length
  * plus `SECRET_MARGIN_CHARS`, scrubbed, then cut to the preview length — the margin keeps the
@@ -81,6 +94,54 @@ export const MESSAGE_TEXT_MAX_CHARS = 262_144;
 
 const ARGS_READ_CHARS = TOOL_CALL_ARGS_PREVIEW_CHARS + SECRET_MARGIN_CHARS;
 const RESULT_READ_CHARS = TOOL_CALL_RESULT_PREVIEW_CHARS + SECRET_MARGIN_CHARS;
+
+/** What a call's id is replaced with: this, then the start of the id's SHA-256. */
+const REPLACED_ID_PREFIX = 'redacted-';
+const REPLACED_ID_DIGEST_CHARS = 12;
+
+/** Whether an id or a name may be a longer one cut at `bound`, as worker mode cuts it before it is
+ *  sent: it fills the bound (one short of it where a surrogate pair lay across). */
+const mayBeCut = (text: string, bound: number): boolean => text.length >= bound - 1;
+
+/**
+ * A call's id as the record, the live stream and the logs show it: as given, unless a value rule
+ * would hide something in it or it is longer than is read (`WORKER_TOOL_CALL_ID_MAX_CHARS`, what
+ * `report_tool_calls` takes; the chat's runtime sets no bound). Then the whole id is replaced by
+ * `redacted-` and the start of its SHA-256 — never by the bare mask: records are kept one per id
+ * (`insertToolCallMessage`, `storeWorkerToolCalls`), and the console pairs the live call with its
+ * record by it, so two ids must stay two. It depends on the id alone, so a call's start, its end and
+ * its record agree without the kernel remembering anything, across a restart too. Counted as one
+ * value when a rule found something; an id only too long is replaced unread, and counts nothing. One
+ * that fills the bound is too long as well: worker mode cuts an id there, so it may be a part of one.
+ */
+export function shownToolCallId(toolCallId: string): Scrubbed<string> {
+  const read = !mayBeCut(toolCallId, WORKER_TOOL_CALL_ID_MAX_CHARS);
+  if (read && scrubSecretValues(toolCallId).value === toolCallId) {
+    return { value: toolCallId, redactedValues: 0 };
+  }
+  const digest = createHash('sha256').update(toolCallId).digest('hex');
+  return {
+    value: `${REPLACED_ID_PREFIX}${digest.slice(0, REPLACED_ID_DIGEST_CHARS)}`,
+    redactedValues: read ? 1 : 0,
+  };
+}
+
+/** A tool's name as the record and the live stream show it: every secret-looking value in it
+ *  replaced, and no more of it than `report_tool_calls` takes (`scrubbedCut`: the cut never leaves
+ *  the start of a secret). Of a name that fills the bound, what may have been cut with the rest —
+ *  the word it ends in — is left out. */
+export function shownToolName(name: string): Scrubbed<string> {
+  let read: Scrubbed<string> = { value: name, redactedValues: 0 };
+  const scrub = (text: string): string => {
+    read = scrubSecretValues(text);
+    return read.value;
+  };
+  const value =
+    name.length > WORKER_TOOL_CALL_NAME_MAX_CHARS
+      ? scrubbedCut(name, WORKER_TOOL_CALL_NAME_MAX_CHARS, scrub)
+      : scrub(mayBeCut(name, WORKER_TOOL_CALL_NAME_MAX_CHARS) ? name.replace(/\S*$/, '…') : name);
+  return { ...read, value };
+}
 
 /** The key rule for one tool's payloads: a key the capability declares secret, or one whose name
  *  names a secret (`@nexttime/shared`'s `toolCallSecretKeyRule` — worker mode applies the same
@@ -219,32 +280,48 @@ export function storedToolCallResultTailUnproven(content: Record<string, unknown
   return scrubOutsideSpans(fields.value, fields.decodedSpans, tailChecked).value !== result.text;
 }
 
-/** A runtime `message`'s content with secrets scrubbed from its string fields (only the values;
- *  a reply has no secret-named keys to replace) — each past `MESSAGE_TEXT_MAX_CHARS` cut there
- *  (`scrubbedCut`: it reads `CUT_LOOKAHEAD_CHARS` further, so the cut never leaves the start of a
- *  secret). The agent can be talked into repeating its own Handle in its answer as easily as into
- *  running `env`. `cut` says whether any field was cut. */
+/** Whether a stored record's id or tool name holds a value a record written now would not show
+ *  (`shownToolCallId`, `shownToolName`). `cli/scrub-raw-secrets.ts` counts those rows and rewrites
+ *  none: a record is kept by its id, which other rows name. An id that is only too long holds
+ *  nothing to find. */
+export function storedToolCallIdentityHides(content: Record<string, unknown>): boolean {
+  return [content.toolCallId, content.name].some(
+    (text) => typeof text === 'string' && scrubSecretValues(text).value !== text,
+  );
+}
+
+/** A runtime `message`'s content with secrets scrubbed. Its `text` by the value rules, cut past
+ *  `MESSAGE_TEXT_MAX_CHARS` (`scrubbedCut`: it reads `CUT_LOOKAHEAD_CHARS` further, so the cut never
+ *  leaves the start of a secret): the agent can be talked into repeating its own Handle in its
+ *  answer as easily as into running `env`. The other fields, their names included, as a call's
+ *  arguments are: at any depth, the key rule too, up to the same bound for all of them together
+ *  (agent-host sends `{text}` alone; the wire schema takes any record). `cut` says whether either
+ *  was cut. */
 export function redactMessageContent(
   content: Record<string, unknown>,
 ): Scrubbed<Record<string, unknown>> & { readonly cut: boolean } {
-  let redactedValues = 0;
-  let cut = false;
+  const { text, ...rest } = content;
+  const others = redactSecrets(typeof text === 'string' ? rest : content, {
+    isSecretKey: namesASecretField,
+    jsonTextFields: true,
+    maxChars: MESSAGE_TEXT_MAX_CHARS,
+  });
+  let redactedValues = others.redactedValues;
+  let cut = others.omitted;
   const tally: TailTally = { tails: 0, tailChars: 0 };
-  const out: Record<string, unknown> = {};
-  const scrub = (text: string): string => {
-    const scrubbed = tallied(tally, scrubSecretValues(text));
+  tallied(tally, others);
+  const scrub = (part: string): string => {
+    const scrubbed = tallied(tally, scrubSecretValues(part));
     redactedValues += scrubbed.redactedValues;
     return scrubbed.value;
   };
-  for (const [key, value] of Object.entries(content)) {
-    if (typeof value !== 'string') out[key] = value;
-    else if (value.length <= MESSAGE_TEXT_MAX_CHARS) out[key] = scrub(value);
-    else {
-      cut = true;
-      out[key] = `${scrubbedCut(value, MESSAGE_TEXT_MAX_CHARS, scrub)}…`;
-    }
+  const value = others.value as Record<string, unknown>;
+  if (typeof text === 'string') {
+    const long = text.length > MESSAGE_TEXT_MAX_CHARS;
+    cut ||= long;
+    value.text = long ? `${scrubbedCut(text, MESSAGE_TEXT_MAX_CHARS, scrub)}…` : scrub(text);
   }
-  return { ...withTailCounts({ value: out, redactedValues }, tally.tails, tally.tailChars), cut };
+  return { ...withTailCounts({ value, redactedValues }, tally.tails, tally.tailChars), cut };
 }
 
 /** `text` (already scrubbed) cut to `limit`, never through a surrogate pair (legacy 834).
@@ -347,6 +424,7 @@ function redactedResultPreview(
 }
 
 export interface ToolCallRecordInput {
+  /** As the runtime gave it, like `name`: the record holds what may be shown of both. */
   readonly toolCallId: string;
   readonly name: string | null;
   readonly outcome: ToolCallOutcome;
@@ -360,11 +438,14 @@ export interface ToolCallRecordInput {
   readonly endedAt: Date | null;
 }
 
-/** The persisted record of one tool call: both payloads read up to their bound, redacted, then
- *  cut to their preview length (redaction first, so a cut never leaves half a secret behind). */
+/** The persisted record of one tool call: its id and name as they are shown (`shownToolCallId`,
+ *  `shownToolName`), both payloads read up to their bound, redacted, then cut to their preview
+ *  length (redaction first, so a cut never leaves half a secret behind). */
 export function buildToolCallRecord(input: ToolCallRecordInput): ToolCallMessageContent {
-  let redactedValues = 0;
   const tally: TailTally = { tails: 0, tailChars: 0 };
+  const toolCallId = shownToolCallId(input.toolCallId);
+  const name = input.name === null ? null : tallied(tally, shownToolName(input.name));
+  let redactedValues = toolCallId.redactedValues + (name?.redactedValues ?? 0);
   let args: ToolCallPayloadPreview | undefined;
   if (input.hasArgs) {
     const redacted = tallied(tally, redactToolArgs(input.args, input.name));
@@ -383,9 +464,9 @@ export function buildToolCallRecord(input: ToolCallRecordInput): ToolCallMessage
   }
   return {
     kind: TOOL_CALL_MESSAGE_KIND,
-    text: input.name ?? 'unknown tool',
-    toolCallId: input.toolCallId,
-    name: input.name,
+    text: name?.value ?? 'unknown tool',
+    toolCallId: toolCallId.value,
+    name: name?.value ?? null,
     outcome: input.outcome,
     ...(args ? { args } : {}),
     ...(result ? { result } : {}),

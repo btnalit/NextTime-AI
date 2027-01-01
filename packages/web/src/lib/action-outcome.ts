@@ -29,7 +29,7 @@ import { type ActionTargetFields, actionTargetText } from './queue-scope.js';
 /** `ActionRequestWireSchema.outcomeInDoubt` / `queuedBehind` / `target`
  *  (packages/shared/src/wire/governance.ts). */
 export interface ActionWaitingFields {
-  readonly outcomeInDoubt?: { readonly since: string; readonly reason: string | null } | null;
+  readonly outcomeInDoubt?: { readonly since: string; readonly reason?: string | null } | null;
   readonly queuedBehind?: {
     readonly status: 'pending_approval' | 'executing';
     readonly outcomeInDoubt: boolean;
@@ -461,7 +461,7 @@ export function waitingReason(
               : 'Until then, other requests on the same system wait for it.'
           }`,
         ),
-        row.outcomeInDoubt.reason,
+        row.outcomeInDoubt.reason ?? null,
         t,
       ),
     };

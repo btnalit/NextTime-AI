@@ -424,6 +424,7 @@ import {
   setPrincipalRoleHandler,
 } from './members-handlers.js';
 import { listModelsHandler, readModelCatalog } from './models-catalog-handler.js';
+import { listMyActionRequestsHandler } from './my-action-requests-handler.js';
 import { assertVersionNameWithin } from './name-length.js';
 import { listNotificationsHandler, markNotificationsReadHandler } from './notification-handlers.js';
 import {
@@ -769,14 +770,18 @@ function toAuditQueryFilter(filter: Record<string, unknown> | undefined): AuditQ
 // `truncated: true` (docs/wire-contract-conventions.md §3), the convention `search` and
 // `list_action_requests` already follow.
 const auditQueryHandler: CapabilityHandler = async (client, workspaceId, params) => {
-  const { filter, limit, cursor } = params as {
+  const { filter, createdFrom, createdBefore, limit, cursor } = params as {
     filter?: Record<string, unknown>;
+    createdFrom?: string;
+    createdBefore?: string;
     limit?: number;
     cursor?: string;
   };
   const effectiveLimit = limit ?? toAuditQueryFilter(filter).limit;
   const page = await queryAuditPage(client, workspaceId, {
     ...toAuditQueryFilter(filter),
+    createdFrom,
+    createdBefore,
     limit: effectiveLimit,
     cursor,
   });
@@ -3541,6 +3546,7 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['list_pending', listPendingHandler],
   ['get_action', getActionHandler],
   ['list_action_requests', listActionRequestsHandler],
+  ['list_my_action_requests', listMyActionRequestsHandler],
   ['set_auto_approved_action_kind', setAutoApprovedActionKindHandler],
   ['set_policy', setPolicyHandler],
   ['grant_capability', grantCapabilityHandler],

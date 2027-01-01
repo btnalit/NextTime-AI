@@ -2434,9 +2434,40 @@ a.dp-strip-link:hover {
 
 /* A filled key-value block inside a card (the board's 「浅底块」): no border, no shadow. */
 .dp-well {
+  min-width: 0;
   padding: var(--space-3) 14px;
   border-radius: var(--radius-inner);
-  background: var(--surface-2);
+  background: var(--surface-3);
+}
+
+.dp-wells {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.dp-well dt {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.dp-well dd {
+  margin: 0;
+}
+
+.dp-well-value {
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.dp-well-sub {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
 }
 
 /* CB8-2: the column chart (`components/kit/daily-bars.tsx`) — one column a day on one baseline.

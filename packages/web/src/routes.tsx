@@ -401,6 +401,19 @@ export function Routed({
       );
       break;
     }
+    case 'myActionRequests':
+      page = (
+        <ApprovalQueuePage
+          http={session.http}
+          pushes={session.ws}
+          onSelect={(id, options) => navigate(id ? hrefs.approval(id) : hrefs.approvals(), options)}
+          section="mine"
+          sectionItemId={route.actionRequestId}
+          onSection={(tab, itemId, options) => navigate(hrefs.approvalsTab(tab, itemId), options)}
+          platformAdmin={session.user?.platformRole === 'admin'}
+        />
+      );
+      break;
     case 'goals': {
       const checkpointId = readCheckpoint(window.location.hash);
       page =

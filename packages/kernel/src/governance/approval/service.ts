@@ -79,6 +79,7 @@ export {
   getOperationStats,
   type ListActionRequestsFilter,
   listActionRequestsForApprover,
+  listActionRequestsMadeFor,
   listExecutableQueue,
   listPendingForApprover,
   MAX_ACTION_REQUEST_LIST_LIMIT,

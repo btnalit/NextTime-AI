@@ -97,11 +97,12 @@ export function table(tag: string, results: readonly Result[]): string {
     });`,
     'rec = record rows the rewrite on upgrade changes twice/needlessly/leaves showing a secret, gated at 0;',
     `rep = rows written showing what ${REPAIR_RELEASE} and its repair hid/written in the repair's shape, gated at 0 on CI's sample;`,
-    'str≠w = rows whose stream is not their whole text now:then, now held to stream-baseline.json.',
+    'str≠w = rows whose stream is not their whole text now:then, now held to stream-baseline.json;',
+    'count = rows whose count and text disagree (changed and counted 0, or the reverse), gated at 0.',
     'Reported: rows showing a secret now:then; hiding more now; whole output differs; stream showing',
     'more than its own whole reading now:then; reread changing; stored rewrite changing its own;',
     'rows the release stored that the rewrite changes now:then; record rows counted 收尾未证明 now;',
-    'count and text disagreeing; outputs not lined up with their input (counted as showing all).',
+    'outputs not lined up with their input (counted as showing all).',
     COLUMNS.map(([name, width]) => cell(name, width)).join(' '),
     ...results.map((r) => COLUMNS.map(([, width, value]) => cell(value(r), width)).join(' ')),
   ].join('\n');
@@ -162,6 +163,12 @@ export async function acceptance(group: string, part = 1, parts = 1): Promise<vo
               `${name}, seed ${seed}, records the rewrite on upgrade gets wrong:\n${examplesOf(comparison)}`,
             )
             .toEqual({ twice: 0, needless: 0, left: 0 });
+          expect
+            .soft(
+              comparison.info.countDisagrees,
+              `${name}, seed ${seed}, rows changed and counted 0, or unchanged and counted`,
+            )
+            .toBe(0);
           if (readsCiSample(run))
             expect
               .soft(

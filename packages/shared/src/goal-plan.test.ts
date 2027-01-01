@@ -9,6 +9,7 @@ import {
   WORKER_SPEC_FIELD_VALUES,
   WorkerSpecSchema,
   checkBaselineVerdict,
+  isStepCheckMade,
   isWorkerPlanStep,
   longestApprovalWait,
   planStepKind,
@@ -333,5 +334,82 @@ describe("a plan's deliverable (A3)", () => {
     ]) {
       expect(reads(said)).toBe(false);
     }
+  });
+});
+
+describe('a check of a Worker step that compares readings (OC-0)', () => {
+  const GATE = '00000000-0000-4000-8000-000000000003';
+  const work = { key: 'fetch', worker: { definitionId: GATE, version: 1 } };
+  const predicate = {
+    key: 'up',
+    kind: 'observe_predicate',
+    check: {
+      gatekeeperId: GATE,
+      operation: 'svc.status',
+      expect: { path: 'state', op: 'eq', value: 'running' },
+    },
+  };
+  const compare = {
+    key: 'as_reported',
+    kind: 'observe_compare',
+    reading: { path: 'services[].name' },
+    observe: { gatekeeperId: GATE, operation: 'svc.list', params: { host: 'web-1' }, path: 'data' },
+    relation: 'same_set',
+  };
+  const stored = (step: object, acceptance?: object[]) =>
+    GoalPlanSchema.safeParse({ steps: [step], ...(acceptance ? { acceptance } : {}) });
+
+  it("reads what a stored plan's Worker step holds of one, as it was written, among its other checks", () => {
+    const { params: _params, ...bare } = compare.observe;
+    const acceptance = [
+      predicate,
+      compare,
+      { ...compare, key: 'same_state', observe: bare, relation: 'equals' },
+    ];
+    const plan = GoalPlanSchema.parse({ steps: [{ ...work, acceptance }] });
+    expect(plan.steps).toEqual([{ ...work, acceptance }]);
+    const [step] = plan.steps;
+    if (!step) throw new Error('no step');
+    expect(stepAcceptance(step).map(isStepCheckMade)).toEqual([true, false, false]);
+  });
+
+  it('holds it to its own fields, each of them said', () => {
+    const reads = (check: object) => stored({ ...work, acceptance: [check] }).success;
+    expect(reads(compare)).toBe(true);
+    for (const field of ['key', 'reading', 'observe', 'relation'] as const) {
+      const { [field]: _dropped, ...rest } = compare;
+      expect(reads(rest), field).toBe(false);
+    }
+    const { path: _path, ...pathless } = compare.observe;
+    expect(reads({ ...compare, observe: pathless })).toBe(false);
+    expect(reads({ ...compare, reading: {} })).toBe(false);
+    expect(reads({ ...compare, reading: { path: ' ' } })).toBe(false);
+    expect(reads({ ...compare, observe: { ...compare.observe, path: '' } })).toBe(false);
+    expect(reads({ ...compare, relation: 'within' })).toBe(false);
+    expect(reads({ ...compare, within: 5 })).toBe(false);
+    expect(reads({ ...compare, intent: 'hold' })).toBe(false);
+    expect(reads({ ...compare, reading: { ...compare.reading, step: 'fetch' } })).toBe(false);
+    expect(reads({ ...compare, observe: { ...compare.observe, expect: predicate } })).toBe(false);
+  });
+
+  it("no other place of a stored plan holds one: not the goal's own checks, an operation step's, or a check's inside", () => {
+    expect(stored(work, [compare]).success).toBe(false);
+    const operation = {
+      key: 'act',
+      kind: 'operation',
+      operation: { gatekeeperId: GATE, name: 'svc.restart', digest: 'sha256:op' },
+    };
+    expect(stored({ ...operation, acceptance: [predicate] }).success).toBe(true);
+    expect(stored({ ...operation, acceptance: [compare] }).success).toBe(false);
+  });
+
+  it('a plan being written does not take one, and still takes the checks it took', () => {
+    const writes = (step: object, acceptance?: object[]) =>
+      ProposedGoalPlanSchema.safeParse({ steps: [step], ...(acceptance ? { acceptance } : {}) })
+        .success;
+    expect(writes({ ...work, acceptance: [predicate] })).toBe(true);
+    expect(writes({ ...work, acceptance: [compare] })).toBe(false);
+    expect(writes({ ...work, kind: 'worker', acceptance: [predicate, compare] })).toBe(false);
+    expect(writes(work, [compare])).toBe(false);
   });
 });
