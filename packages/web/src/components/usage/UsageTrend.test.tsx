@@ -137,14 +137,15 @@ describe('UsageTrend', () => {
     // Part of the totals, not added to them.
     expect(screen.getByTestId('usage-figures-cost').textContent).toBe('$3.75');
     expect(screen.getByTestId('usage-figures-calls').textContent).toBe('10');
-    expect(screen.getByTestId('usage-figures-memory').textContent).toContain(
-      '其中记忆学习 3 次，费用 $0.30。',
-    );
+    expect(screen.getByTestId('usage-figures-memory').textContent).toBe('$0.30 · 3 次');
     fireEvent.mouseEnter(bars[0] as HTMLElement);
-    expect(screen.getByTestId('usage-figures-memory').textContent).toContain('1 次，费用 $0.10。');
+    expect(screen.getByTestId('usage-figures-memory').textContent).toBe('$0.10 · 1 次');
     fireEvent.mouseLeave(bars[0] as HTMLElement);
+    // A day without any keeps the figure and the line that explains it: the chart under them must not
+    // move while the pointer is on it.
     fireEvent.mouseEnter(bars[1] as HTMLElement);
-    expect(screen.queryByTestId('usage-figures-memory')).toBeNull();
+    expect(screen.getByTestId('usage-figures-memory').textContent).toBe('$0.00 · 0 次');
+    expect(screen.getByTestId('usage-memory-note').textContent).toContain('也计入日成本上限');
 
     const table = screen.getByTestId('usage-table');
     expect(table.textContent).toContain('其中记忆学习');

@@ -202,6 +202,8 @@ function UsageBody({
   readonly lang: Lang;
 }) {
   const totals = windowTotals(data);
+  // With memory off there is none, and nothing here mentions it.
+  const withMemory = totals.memoryCalls > 0;
   const activeDay = active !== null ? data.days.find((day) => day.date === active) : undefined;
   const top = niceCeiling(Math.max(0, ...data.days.map((day) => metricValue(day, metric))));
 
@@ -224,8 +226,22 @@ function UsageBody({
             </>
           )}
         </div>
-        <Figures figures={activeDay ?? totals} testId={`${testId}-figures`} t={t} lang={lang} />
+        <Figures
+          figures={activeDay ?? totals}
+          withMemory={withMemory}
+          testId={`${testId}-figures`}
+          t={t}
+          lang={lang}
+        />
       </div>
+      {withMemory ? (
+        <p className="text-3 text-small" data-testid={`${testId}-memory-note`}>
+          {t(
+            '记忆学习是智能体在后台整理长期记忆时的模型调用：不算在任何一轮对话里，已包含在上面的费用和调用里，也计入日成本上限。',
+            'Memory learning is the model calls agents make in the background to build their long-term memory. They belong to no chat turn; the cost and calls above include them, and so does the daily cost limit.',
+          )}
+        </p>
+      ) : null}
 
       {windowIsEmpty(data) ? (
         <EmptyState
@@ -275,7 +291,7 @@ function UsageBody({
             data={[...data.days].reverse()}
             getRowId={(day) => day.date}
             rowTestId={(day) => `${testId}-day-${day.date}`}
-            columns={dayColumns(t, lang, totals.memoryCalls > 0)}
+            columns={dayColumns(t, lang, withMemory)}
           />
         </details>
       )}
@@ -292,15 +308,18 @@ function DayTime({ date, lang }: { readonly date: string; readonly lang: Lang })
 /** The readout's figures: cost first (with how many calls had no price), then calls, the calls the
  *  platform stopped before any model saw them (a spent daily budget, a model the workspace does not
  *  allow: 「平台拦下」, not a model refusing a request, #1758 UX P3) and tokens. Values lead, in the
- *  text ink. What the agents' background memory learning took of them is named apart (E4-1b), and
- *  only where there was any: with memory off, nothing here mentions it. */
+ *  text ink. `withMemory` (E4-1b): the window has background memory learning, so what it took of the
+ *  cost and the calls is a figure too — on every day of the window, so the chart under the readout
+ *  stays where it is as the pointer moves over it. */
 function Figures({
   figures,
+  withMemory,
   testId,
   t,
   lang,
 }: {
   readonly figures: LlmUsageFiguresWire;
+  readonly withMemory: boolean;
   readonly testId: string;
   readonly t: Translate;
   readonly lang: Lang;
@@ -326,20 +345,18 @@ function Figures({
             {formatTokens(figures.inputTokens, lang)} / {formatTokens(figures.outputTokens, lang)}
           </dd>
         </div>
+        {withMemory ? (
+          <div>
+            <dt>{t('其中记忆学习', 'Of which memory learning')}</dt>
+            <dd data-testid={`${testId}-memory`}>{memoryFigure(figures, t, lang)}</dd>
+          </div>
+        ) : null}
       </dl>
       {figures.unpricedCalls > 0 ? (
         <p className="usage-figures-note text-3 text-small" data-testid={`${testId}-unpriced`}>
           {t(
             `其中 ${formatCount(figures.unpricedCalls, lang)} 次调用的模型没有配置价格，费用只算了有价格的部分。`,
             `${formatCount(figures.unpricedCalls, lang)} of the calls were to a model with no price set; the cost counts only the priced ones.`,
-          )}
-        </p>
-      ) : null}
-      {figures.memoryCalls > 0 ? (
-        <p className="usage-figures-note text-3 text-small" data-testid={`${testId}-memory`}>
-          {t(
-            `其中记忆学习 ${formatCount(figures.memoryCalls, lang)} 次，费用 ${formatCost(figures.memoryCostUsd)}。这是智能体在后台整理长期记忆时的调用，不算在任何一轮对话里，照样计入日成本上限。`,
-            `${formatCount(figures.memoryCalls, lang)} of the calls, ${formatCost(figures.memoryCostUsd)}, were memory learning. Agents make them in the background to build their long-term memory; they belong to no chat turn and still count toward the daily cost limit.`,
           )}
         </p>
       ) : null}
@@ -480,6 +497,16 @@ function GroupName({
   );
 }
 
+/** What memory learning took: 「$0.12 · 3 次」. */
+function memoryFigure(figures: LlmUsageFiguresWire, t: Translate, lang: Lang): string {
+  const cost = formatCost(figures.memoryCostUsd);
+  const calls = formatCount(figures.memoryCalls, lang);
+  return t(
+    `${cost} · ${calls} 次`,
+    `${cost} · ${calls} ${figures.memoryCalls === 1 ? 'call' : 'calls'}`,
+  );
+}
+
 function dayColumns(
   t: Translate,
   lang: Lang,
@@ -533,11 +560,7 @@ function dayColumns(
             header: t('其中记忆学习', 'Of which memory learning'),
             priority: 'low' as const,
             cellClassName: 'tabular-nums',
-            cell: (day: UsageDailyWire['days'][number]) =>
-              t(
-                `${formatCost(day.memoryCostUsd)} · ${formatCount(day.memoryCalls, lang)} 次`,
-                `${formatCost(day.memoryCostUsd)} · ${formatCount(day.memoryCalls, lang)} calls`,
-              ),
+            cell: (day: UsageDailyWire['days'][number]) => memoryFigure(day, t, lang),
           },
         ]
       : []),

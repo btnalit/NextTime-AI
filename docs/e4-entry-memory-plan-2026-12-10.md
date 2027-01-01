@@ -227,7 +227,7 @@ Worker 与管理员 agent 带了也当没带，不然它们的花费会从自己
   迁移 llm-usage/0006 的约束 `llm_usage_purpose` 保证有 `purpose` 的行 `turn_id` 一定为空。
   附带的结果：记忆的调用答了或被拒，都不影响「这一轮的模型调用是不是全被预算拒绝」的判断。
 - 「单列」是从合计里再分出来，不是另记一份：`get_llm_usage_daily`、`platform_llm_usage_daily` 每一天、每一组都带 `memoryCalls` 与 `memoryCostUsd`，已包含在 `calls` 与 `costUsd` 里。
-  控制台「用量趋势」在有记忆学习的调用时多一句说明，「每天的数字」多一列；没有时什么都不提。`scripts/report-usage.sh --by turn` 写作 `(memory)`，`--summary` 的每轮平均不算它。
+  控制台「用量趋势」在有记忆学习的调用时多一个数「其中记忆学习」和一句说明，「每天的数字」多一列；没有时什么都不提。`scripts/report-usage.sh --by turn` 写作 `(memory)`，`--summary` 的每轮平均不算它。
 - 内核的用量 schema 是严格的，旧内核不认识 `purpose`：回退时 llm-proxy 与内核一起回退（两者本来同版）。
 
 ### 5.4 人物画像：第二档（协调线程 2026-12-23 定，可撤回）

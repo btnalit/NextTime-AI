@@ -207,10 +207,11 @@ async function realReadAnswered(page: Page, testId: string): Promise<void> {
   await expect(page.getByTestId(`${testId}-error`)).toHaveCount(0);
 }
 
-/** E4-1b: what memory learning took is named under the figures it is part of, and per day in the
+/** E4-1b: what memory learning took is named beside the figures it is part of, and per day in the
  *  table of days. */
 async function memoryNamedApart(page: Page, testId: string): Promise<void> {
-  await expect(page.getByTestId(`${testId}-figures-memory`)).toContainText('其中记忆学习');
+  await expect(page.getByTestId(`${testId}-figures-memory`)).toContainText('次');
+  await expect(page.getByTestId(`${testId}-memory-note`)).toBeVisible();
   const table = page.getByTestId(`${testId}-table`);
   await table.getByText('每天的数字').click();
   await expect(table).toContainText('其中记忆学习');
