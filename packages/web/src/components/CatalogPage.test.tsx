@@ -354,7 +354,7 @@ describe('CatalogPage', () => {
     ).toEqual(['名字类型', 'id文字 · 必填', 'timeout整数', 'Authorization没有写明 · 只能由门设置']);
     await waitFor(() =>
       expect(within(detail).getByTestId('operation-detail-workers').textContent).toBe(
-        '1 个 Worker 能用这个系统：Fixer v2',
+        `1 个 Worker 能用这个系统：${'Fixer v2'}`,
       ),
     );
     // The kernel counts requests by where they are now: nothing here may read as "approved N times".

@@ -211,7 +211,7 @@ describe('PacksTab (能力包 · 已安装 / 可安装, batch 14b)', () => {
     expect(screen.getByTestId('packs-tab-packs').textContent).toBe('可安装1');
     fireEvent.click(screen.getByTestId('packs-tab-packs'));
     expect((await screen.findByTestId('catalog-pack-row-kit')).textContent).toContain(
-      'v2 · 带来 1 个本体 · Hosts and the services on them',
+      `v2 · 带来 1 个本体 · ${'Hosts and the services on them'}`,
     );
     expect(screen.queryByTestId('catalog-pack-row-ops-assets')).toBeNull();
   });

@@ -88,15 +88,14 @@ function partsText(pack: PackWire, t: Translate): string {
     : pack.components;
   const count = (kind: PackComponentStateWire['kind']) =>
     parts.filter((component) => component.kind === kind).length;
-  const plural = (n: number, en: string) => `${n} ${en}${n === 1 ? '' : 's'}`;
   const named = [
-    { n: count('worker'), zh: '个 Worker', en: 'Worker' },
-    { n: count('skill'), zh: '个 Skill', en: 'Skill' },
-    { n: count('ontology'), zh: '个本体', en: 'ontology part' },
+    { n: count('worker'), name: 'Worker', part: false },
+    { n: count('skill'), name: 'Skill', part: false },
+    { n: count('ontology'), name: t('本体', 'ontology part'), part: true },
   ].filter(({ n }) => n > 0);
   return t(
-    `带来 ${named.map(({ n, zh }) => `${n} ${zh}`).join('、')}`,
-    `brings ${named.map(({ n, en }) => plural(n, en)).join(', ')}`,
+    `带来 ${named.map(({ n, name, part }) => `${n} 个${part ? '' : ' '}${name}`).join('、')}`,
+    `brings ${named.map(({ n, name }) => `${n} ${name}${n === 1 ? '' : 's'}`).join(', ')}`,
   );
 }
 
