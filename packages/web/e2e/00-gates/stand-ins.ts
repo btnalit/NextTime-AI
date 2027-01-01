@@ -746,39 +746,3 @@ export async function standInPlatformAudit(page: Page): Promise<void> {
     items: [user(PLATFORM_ADMIN, 'linzhou', '林舟'), user(PLATFORM_MEMBER, 'zhoulan', '周岚')],
   });
 }
-
-// --- 平台 · 概览 ------------------------------------------------------------------------------------
-
-const platformChange = (n: number, minutes: number, action: string, resourceType: string) => ({
-  id: auditId(200 + n),
-  action,
-  actorUserId: PLATFORM_ADMIN,
-  actorLogin: 'platform-admin',
-  resourceType,
-  resourceId: null,
-  payload: {},
-  createdAt: before(minutes),
-  actingThrough: 'person',
-  actingSessionId: null,
-});
-const PLATFORM_CHANGES = [
-  platformChange(1, 5, 'issue_llm_admin_token', 'llm_admin_token'),
-  platformChange(2, 20, 'user.password_changed', 'user'),
-];
-
-/** The newest row of 最近平台改动 shows at the bottom of 概览's first screen, and which one that is
- *  ties as in `standInAudit`: the two records of one model management token are written in one
- *  transaction. Only those rows are made up; the rest of the kernel's answer is its own. */
-export async function standInRecentPlatformChanges(page: Page): Promise<void> {
-  const contract = getCapability('platform_overview')?.resultSchema;
-  if (!contract) throw new Error('no result contract for platform_overview');
-  await page.route('**/api/cap/platform_overview', async (route) => {
-    const response = await route.fetch();
-    if (!response.ok()) return route.fulfill({ response });
-    const { result } = (await response.json()) as { result: Record<string, unknown> };
-    await route.fulfill({
-      response,
-      json: { ok: true, result: contract.parse({ ...result, recentAudit: PLATFORM_CHANGES }) },
-    });
-  });
-}
