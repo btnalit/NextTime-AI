@@ -272,10 +272,11 @@ export async function checkRevisionCandidate(
   goal: GoalRunRow,
   input: RevisionCandidateInput,
 ): Promise<RevisionCandidate> {
+  const base = await readBasePlan(client, workspaceId, goal);
   const submitted =
     input.reviewed === true
       ? planShape(input.plan)
-      : reviewRevisedPlan(planShape(input.plan), await readBasePlan(client, workspaceId, goal));
+      : reviewRevisedPlan(planShape(input.plan), base);
   const budget = parseBudget(input.budget) ?? goal.budget;
   const accepted = await client.query<{ accepted: number; next: number }>(
     `select count(*) filter (where status = 'accepted')::int as accepted,
@@ -294,6 +295,7 @@ export async function checkRevisionCandidate(
   const plan = await validatePlan(client, workspaceId, submitted, goal.onBehalfOf, {
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
     readOnly: goal.readOnly,
+    base,
   });
   const acting = await actingStepKeys(client, workspaceId, plan, { readOnly: goal.readOnly });
 

@@ -909,7 +909,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         await w.raw(
           `insert into action_requests (workspace_id, id, status, gatekeeper_id, action_kind,
              blast_radius, policy_decision, on_behalf_of, actor_runtime, step_run_id)
-           values ($1, $2, 'executed', $3, 'x', 'low', 'allow', $4, 'worker', $5)`,
+           values ($1, $2, 'executed', $3, 'x', 'low', 'allow', $4, 'pi', $5)`,
           [w.workspaceId, requestId, GATE, w.principals.member, stepRunId],
         );
         const { owner } = w.principals;
@@ -1775,7 +1775,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
              blast_radius, policy_decision, on_behalf_of, actor_runtime, approval_decision_id,
              requested_at, failure_kind)
-           values ($1, $2, $3, 'x', 'low', $8, $4, 'worker', $5, $6, $7)`,
+           values ($1, $2, $3, 'x', 'low', $8, $4, 'pi', $5, $6, $7)`,
           [
             w.workspaceId,
             status,
@@ -1954,7 +1954,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         w.raw(
           `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
              blast_radius, policy_decision, on_behalf_of, actor_runtime, parent_worker_run_id)
-           values ($1, 'auto_approved', $2, 'x', 'low', 'allow', $3, 'worker', $4)`,
+           values ($1, 'auto_approved', $2, 'x', 'low', 'allow', $3, 'pi', $4)`,
           [w.workspaceId, GATE, w.principals.member, runId],
         );
 

@@ -32,10 +32,12 @@ import {
   hasDeprecatedOperation,
   mcpAutoApproveAllowed,
   operationRecordDigest,
+  operationRecordDigestOrNull,
   operationVisibleTo,
 } from '../../governance/gatekeepers/index.js';
 import { GATEKEEPER_RESOURCE_SCOPE_KEY } from '../../governance/policy/index.js';
 import { redactedValuesIn } from '../../governance/redaction/index.js';
+import { hasActiveSealHold } from '../eval-seal/index.js';
 import {
   type ExecuteAccess,
   entryGatekeeperIds,
@@ -74,15 +76,20 @@ import {
  *     request is made only when the published one is still that: the digest is compared with the
  *     very row the request is written from. And it makes none of params that hold `[redacted]`, the
  *     mark a scrub leaves where a credential stood: a step may take its params from what an earlier
- *     one reported, and a gate would write the mark as if it were the value. Nothing raises a
- *     request this way yet (GO19b-2).
+ *     one reported, and a gate would write the mark as if it were the value. Nor for a requester
+ *     whose agents the evaluation seal pauses (`hasActiveSealHold`): a Handle's call is refused
+ *     before it gets here (`dispatch.ts`), a step the platform starts holds none. Such a pause opens
+ *     under a lock of its own, not the authority locks below, so one that opens while a request is
+ *     being raised stops the next one, not this.
  *
  * **What a platform caller checks itself**, before it calls and under the locks below: that the
- * requester may start work now (`requesterStartAuthority`: not disabled, a role that does), that
- * the evaluation seal does not pause their agents (`hasActiveSealHold`), and that the goal is not
- * read-only. A Handle's call had the first two checked on its way here — a disable revokes the
- * Handle (`holdCallerHandle`), `dispatch.ts` refuses the agents of a paused requester — and its
- * scope carries the third; a step the platform starts holds no Handle.
+ * requester may start work now (`requesterStartAuthority`: not disabled, a role that does); that the
+ * goal is running and not read-only; and that the step is an operation step of a goal of this very
+ * requester, about to start the attempt it names — its StepRun and GoalRun rows locked. A disable
+ * revokes a Handle (`holdCallerHandle`), a Handle's scope carries the read-only rule and its Task the
+ * step; here only the caller knows them. All but the first the database holds as well, whoever calls
+ * (`action_requests_platform_guard`, governance/0052): what a caller forgets raises an error, not a
+ * request.
  *
  * **What it answers** is the request — new, or the one this call replays — or a
  * {@link GovernedRequestRefusal}: nothing was requested. Each caller turns a refusal into its own
@@ -122,6 +129,8 @@ export type GovernedRequestOrigin =
   | {
       readonly kind: 'platform';
       readonly stepRunId: string;
+      /** The attempt of the step the request is made for — the one about to start. */
+      readonly stepAttempt: number;
       /** The digest of the definition the plan was confirmed with. */
       readonly operationDigest: string;
     };
@@ -138,6 +147,8 @@ export interface GovernedRequestInput {
 /** Why nothing was requested. */
 export type GovernedRequestRefusal =
   | { readonly reason: 'role'; readonly role: Role }
+  /** The evaluation seal pauses whatever acts for the step's requester. */
+  | { readonly reason: 'agents_paused' }
   /** A person without a Grant for the gate, or a step's requester who may no longer act on it. */
   | { readonly reason: 'gate_not_granted' }
   | { readonly reason: 'gate_not_enabled' }
@@ -151,7 +162,8 @@ export type GovernedRequestRefusal =
   | { readonly reason: 'unknown_operation'; readonly operationStatus: 'none' | 'deprecated' }
   /** An observe-class Operation is read, never requested. */
   | { readonly reason: 'not_execute_class' }
-  /** The published definition is not the one the step was confirmed with. */
+  /** The published definition — or the one of the request this call would be given back — is not the
+   *  one the step was confirmed with. */
   | { readonly reason: 'definition_changed' }
   /** A step's params hold the mark a scrub leaves (`[redacted]`), here — never a value. */
   | {
@@ -213,6 +225,9 @@ export async function raiseGovernedRequest(
   if (!roleMayUseCapability(role, getCapability('request_action'))) {
     return refused({ reason: 'role', role });
   }
+  if (origin.kind === 'platform' && (await hasActiveSealHold(client, workspaceId, onBehalfOf))) {
+    return refused({ reason: 'agents_paused' });
+  }
   // Before the Gatekeeper lookup: a person without a Grant learns nothing about which gate ids
   // exist from a difference between the two refusals.
   if (
@@ -264,14 +279,15 @@ export async function raiseGovernedRequest(
 
   let classified: ClassifiedOperation;
   if (published) {
-    classified = classifyPublished(gatekeeper, platformPolicy, published, params);
     if (origin.kind === 'platform') {
-      if (classified.operationDigest !== origin.operationDigest) {
+      // One nobody can read is none a person confirmed.
+      if (operationRecordDigestOrNull(published) !== origin.operationDigest) {
         return refused({ reason: 'definition_changed' });
       }
       const redacted = redactedValuesIn(params);
       if (redacted.count > 0) return refused({ reason: 'redacted_params', ...redacted });
     }
+    classified = classifyPublished(gatekeeper, platformPolicy, published, params);
   } else {
     // I17: a draft Operation is unclassified — always decided by a person, never auto-executed.
     // Legacy K: the definition it is requested against is its current draft; the gate then runs it
@@ -341,11 +357,18 @@ export async function raiseGovernedRequest(
     ...(origin.kind === 'platform' ? {} : { idempotencyKey: origin.idempotencyKey }),
     parentWorkerRunId: worker?.workerRunId,
     ...(stepRunId !== undefined ? { stepRunId } : {}),
+    ...(origin.kind === 'platform' ? { stepAttempt: origin.stepAttempt } : {}),
     ...(worker?.continuation ? { continuation: worker.continuation } : {}),
     principalAutoApproveLowEnabled,
     operationDigest: classified.operationDigest,
     target: classified.target,
   });
+  // I-G13 of a request given back (I-G4): the definition it was made against was compared when it
+  // was made. An entry pinned to another definition is another step, so these never differ — but that
+  // is the plan's rule, and this function gives nobody a request it has not compared.
+  if (origin.kind === 'platform' && actionRequest.operationDigest !== origin.operationDigest) {
+    return refused({ reason: 'definition_changed' });
+  }
   return {
     kind: 'requested',
     actionRequest,

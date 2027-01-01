@@ -275,13 +275,13 @@ describe.runIf(DATABASE_URL !== undefined)(
       const [goalRequest] = await raw<{ id: string }>(
         `insert into action_requests (workspace_id, gatekeeper_id, action_kind, blast_radius,
                                       on_behalf_of, actor_runtime, step_run_id, resource_scope)
-         values ($1, $2, $3, 'low', $4, 'worker', $5, $6) returning id`,
+         values ($1, $2, $3, 'low', $4, 'pi', $5, $6) returning id`,
         [workspaceId, gatekeeperId, ACTION_KIND, requesterId, step?.id, gatekeeperId],
       );
       const [plainRequest] = await raw<{ id: string }>(
         `insert into action_requests (workspace_id, gatekeeper_id, action_kind, blast_radius,
                                       on_behalf_of, actor_runtime, resource_scope)
-         values ($1, $2, $3, 'low', $4, 'entry', $5) returning id`,
+         values ($1, $2, $3, 'low', $4, 'pi', $5) returning id`,
         [workspaceId, gatekeeperId, ACTION_KIND, requesterId, gatekeeperId],
       );
       goalRequestId = goalRequest?.id as string;

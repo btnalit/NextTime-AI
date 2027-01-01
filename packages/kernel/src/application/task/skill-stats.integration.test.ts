@@ -276,7 +276,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
            blast_radius, policy_decision, approval_decision_id, on_behalf_of,
            parent_worker_run_id, actor_runtime, requested_at, failure_kind)
-         values ($1, $2, $3, 'svc.restart', 'medium', $4, $5, $6, $7, 'worker', $8, $9)`,
+         values ($1, $2, $3, 'svc.restart', 'medium', $4, $5, $6, $7, 'pi', $8, $9)`,
         [
           workspaceId,
           input.status,

@@ -1697,7 +1697,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             `insert into action_requests (workspace_id, gatekeeper_id, action_kind, blast_radius,
                                           on_behalf_of, actor_runtime, parent_worker_run_id,
                                           requested_at)
-             select $1, $2, 'fixture.act-' || n, 'low', $3, 'worker', $4,
+             select $1, $2, 'fixture.act-' || n, 'low', $3, 'pi', $4,
                     now() - make_interval(secs => 100 - n)
                from generate_series(1, 52) n`,
             [workspaceId, gateId, person, first.workerRunId],
@@ -2076,9 +2076,9 @@ describe.runIf(DATABASE_URL !== undefined)(
                                             on_behalf_of, actor_runtime, parent_worker_run_id,
                                             params, policy_decision, status, failure_kind,
                                             failed_at)
-               values ($1, $2, $3, 'low', $4, 'worker', $5, '{"host":"h1"}', 'require_approval',
+               values ($1, $2, $3, 'low', $4, 'pi', $5, '{"host":"h1"}', 'require_approval',
                        'pending_approval', null, null),
-                      ($1, $2, $3, 'low', $4, 'worker', $5, '{"host":"h2"}', 'require_approval',
+                      ($1, $2, $3, 'low', $4, 'pi', $5, '{"host":"h2"}', 'require_approval',
                        'failed', 'outcome_unknown', now())`,
               [workspaceId, otherGate, RESTART_HOST.name, person, first.workerRunId],
             ),
