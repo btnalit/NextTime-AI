@@ -48,6 +48,7 @@ import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { ActionChip } from './ActionChip.js';
 import { GoalAcceptanceSection } from './GoalAcceptanceSection.js';
+import { GoalCostCard } from './GoalCosts.js';
 import { GoalDeliverableSection } from './GoalDeliverableSection.js';
 import {
   type GoalMark,
@@ -522,6 +523,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
           })}
         />
       </DashboardCard>
+      <GoalCostCard http={http} goal={goal} />
 
       <GoalUnresolvedSection
         state={

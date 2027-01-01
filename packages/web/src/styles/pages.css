@@ -5357,6 +5357,11 @@ html:has(.md-layout--wide .approval-footer) {
   align-items: center;
 }
 
+/* Each origin's costs are a part of their own: further apart than the lines inside one. */
+.goal-costs-origins {
+  gap: var(--space-5);
+}
+
 .goal-results-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));

@@ -351,6 +351,12 @@ capabilities:
   get_goal:
     console: required
     agents: [entry, admin]
+  get_goal_cost:
+    console: required
+    agents: []  # 花费是所有者的读数，智能体不读
+  get_goal_cost_stats:
+    console: required
+    agents: []
   get_goal_revision:
     console: required
     agents: [entry, admin]

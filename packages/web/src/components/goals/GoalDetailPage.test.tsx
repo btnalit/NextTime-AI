@@ -3222,4 +3222,37 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       unmount();
     }
   });
+
+  it('the owner reads what the goal cost beside its budget; the requester has no such card (RS4-3)', async () => {
+    const used = {
+      calls: 2,
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: 0.25,
+      unknownCostCalls: 0,
+    };
+    const goal = goalDetail({ confirmedAt: '2026-12-01T06:00:00Z' });
+    for (const [id, role, cards] of [
+      ['p-owner', 'owner', 1],
+      ['p-alice', 'member', 0],
+    ] as const) {
+      const http = scriptedHttp({
+        ...baseHandlers(goal),
+        get_workspace: reader(id, role),
+        get_goal_cost: () => ({
+          goalRunId: goal.id,
+          totals: used,
+          models: [{ provider: 'example', model: 'model-a', ...used }],
+        }),
+      });
+      renderPage(http);
+      const budget = await screen.findByTestId('goal-budget');
+      if (cards === 1) await screen.findByTestId('goal-cost-total');
+      expect(screen.queryAllByTestId('goal-cost')).toHaveLength(cards);
+      if (cards === 1) expect(budget.nextElementSibling).toBe(screen.getByTestId('goal-cost'));
+      cleanup();
+    }
+  });
 });

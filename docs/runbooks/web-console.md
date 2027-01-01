@@ -13,7 +13,7 @@
 | `#/work/today` | 今天：问候与提问框（开一个新对话并发出）、等你决定、我的目标、执行就绪、最近对话 | 顶部无标题组 |
 | `#/work/chats[/<id>]` | 对话列表 / 对话 | 顶部无标题组 |
 | `#/work/tasks[/<id>]` | 任务与定时 | 工作 |
-| `#/work/goals[/<id>]`；`#/work/goals?view=results[&period=30\|all]` 是「成效」页签（`get_goal_stats`，构建者起） | 目标 | 工作 |
+| `#/work/goals[/<id>]`；`#/work/goals?view=results[&period=30\|all]` 是「成效」页签（`get_goal_stats`，构建者起；其中的「模型费用」`get_goal_cost_stats`，只有所有者） | 目标 | 工作 |
 | `#/work/approvals[/<id>]`、`#/work/approvals?tab=proposals[&item=<段 id>]`、`?tab=requests` | 审批中心（动作、管理员提案、连接申请三个标签） | 审批 |
 | `#/work/graph[?objectId&q&type&at]` | 图谱（原生对象浏览器，S6-D；第三方 Explorer 只在 bundle 已构建时作为页头的次要链接） | 工作 |
 | `#/settings[/account]`（旧 `#/me/account` 永久保留为别名） | 设置 · 账户：显示名、登录名与平台角色（只读）、我的工作区（各自角色，可就地切换）；API key 会话在这里设密码 | 设置 |
