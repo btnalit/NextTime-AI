@@ -310,8 +310,8 @@ function WithdrawProposal({
         }
         title={t('撤回这份管理员提案', 'Withdraw this admin proposal')}
         description={t(
-          '还在待确认的部分都会撤回，之后不能再应用；已经应用、拒绝或撤回的部分保持原样。撤销一个已经应用的工作区部分，由那个工作区的所有者在「安装历史」里做。',
-          'Every part still awaiting a decision is withdrawn and can no longer be applied; parts already applied, rejected or withdrawn stay as they are. Rolling back a workspace part that was applied is that workspace owner’s, under Install history.',
+          '还在待确认的部分都会撤回，之后不能再应用；已经应用、拒绝或撤回的部分保持原样。撤销一个已经应用的工作区部分，由那个工作区的所有者在「安装记录」里做。',
+          'Every part still awaiting a decision is withdrawn and can no longer be applied; parts already applied, rejected or withdrawn stay as they are. Rolling back a workspace part that was applied is that workspace owner’s, under Install records.',
         )}
         target={proposal.title}
         impact={[
@@ -542,8 +542,8 @@ function workspacePartText(
       return t('所有者已应用', 'Applied by its owner');
     case 'rolled_back':
       return t(
-        '所有者应用后，又在「安装历史」里撤销了',
-        'Applied by its owner, then rolled back under Install history',
+        '所有者应用后，又在「安装记录」里撤销了',
+        'Applied by its owner, then rolled back under Install records',
       );
     case 'rejected':
       return t('所有者拒绝了它', 'Rejected by its owner');

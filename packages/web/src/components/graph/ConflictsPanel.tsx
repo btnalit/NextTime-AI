@@ -1,6 +1,7 @@
 import type { ConflictWire, ExplainResultWire } from '@nexttime/shared';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useCapability } from '../../hooks/useCapability.js';
+import type { ResourceState } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
@@ -17,19 +18,22 @@ import { LocalizedError } from '../../lib/localized-error.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { Icon } from '../kit/icon.js';
 import { RefChip } from '../kit/ref-chip.js';
 import { RouteLink } from '../kit/route-link.js';
 import { Select } from '../kit/select.js';
 import { SkeletonRows } from '../kit/skeleton.js';
+import { useToast } from '../kit/toast.js';
 import { useGraphObjects, useResolvedObjects } from './GraphObjectsContext.js';
 
 export interface ConflictsPanelProps {
   readonly http: CapabilityCaller;
   readonly conflicts: readonly ConflictWire[];
-  readonly loading: boolean;
+  /** How the read behind `conflicts` stands. */
+  readonly state: ResourceState<unknown>;
   /** Re-reads `list_conflicts` — called after a successful `resolve_conflict` so a resolved row
-   *  leaves this list (it filtered on `status:'open'`) without a full page reload. */
-  readonly onResolved: () => void;
+   *  leaves this list (it filtered on `status:'open'`) without a full page reload, and to retry. */
+  readonly onReload: () => void;
 }
 
 type Resolution = 'keep_a' | 'keep_b' | 'invalidate_both';
@@ -59,35 +63,94 @@ const RESOLUTION_LABEL: Readonly<Record<Resolution, { readonly zh: string; reado
  * opened, and the Resolve button sits under that comparison, so it is on screen when the choice
  * is made.
  */
-export function ConflictsPanel({ http, conflicts, loading, onResolved }: ConflictsPanelProps) {
+export function ConflictsPanel({ http, conflicts, state, onReload }: ConflictsPanelProps) {
   const t = useT();
   return (
-    <details className="disclosure graph-conflicts-panel" data-testid="graph-conflicts-panel">
+    <details className="catalog-fold graph-conflicts-panel" data-testid="graph-conflicts-panel">
       <summary>
-        {t('冲突', 'Conflicts')}{' '}
-        <span className="text-3 text-small" data-testid="graph-conflicts-count">
-          ({loading ? '…' : conflicts.length})
+        <Icon name="chevron-right" className="icon-chevron" />
+        {t('整个工作区的冲突', 'Conflicts in the whole workspace')}
+        <span className="text-3" data-testid="graph-conflicts-count">
+          {state.status === 'loading'
+            ? '…'
+            : state.status === 'error'
+              ? t('没有读到', 'not read')
+              : conflicts.length}
         </span>
       </summary>
-      <div className="disclosure-body">
-        {conflicts.length === 0 && !loading ? (
-          <p className="text-3 text-small" data-testid="graph-conflicts-empty">
-            {t('没有未解决的冲突。', 'No open Conflicts.')}
-          </p>
-        ) : (
-          <ul className="stack-s" data-testid="graph-conflicts-list">
-            {conflicts.map((conflict) => (
-              <ConflictRow
-                key={conflict.id}
-                http={http}
-                conflict={conflict}
-                onResolved={onResolved}
-              />
-            ))}
-          </ul>
-        )}
+      <div className="graph-fold-body">
+        <ConflictsRead state={state} onRetry={onReload}>
+          {conflicts.length === 0 ? (
+            <p className="text-3 text-small" data-testid="graph-conflicts-empty">
+              {t('没有未解决的冲突。', 'No open Conflicts.')}
+            </p>
+          ) : (
+            <ConflictList http={http} conflicts={conflicts} onResolved={onReload} />
+          )}
+        </ConflictsRead>
       </div>
     </details>
+  );
+}
+
+/** `children` once the open Conflicts were read: until then, and when that failed, nobody knows
+ *  whether there are any. */
+export function ConflictsRead({
+  state,
+  onRetry,
+  children,
+}: {
+  readonly state: ResourceState<unknown>;
+  readonly onRetry: () => void;
+  readonly children: ReactNode;
+}) {
+  const t = useT();
+  if (state.status === 'loading')
+    return (
+      <SkeletonRows
+        count={2}
+        label={t('正在读取冲突', 'Loading Conflicts')}
+        testId="graph-conflicts-loading"
+      />
+    );
+  const error = state.status === 'error' ? state.error : state.refreshError;
+  return (
+    <>
+      {error !== null ? (
+        <ErrorBanner
+          error={error}
+          title={t('没有读到冲突', 'Could not load the Conflicts')}
+          onRetry={onRetry}
+          testId="graph-conflicts-error"
+        />
+      ) : null}
+      {state.status === 'ready' ? children : null}
+    </>
+  );
+}
+
+/** Open Conflicts, each to compare and resolve: the workspace's in the panel, the focused Object's
+ *  own on its 「冲突」 tab. */
+export function ConflictList({
+  http,
+  conflicts,
+  onResolved,
+}: {
+  readonly http: CapabilityCaller;
+  readonly conflicts: readonly ConflictWire[];
+  readonly onResolved: (conflictId: string) => void;
+}) {
+  return (
+    <ul className="stack-s graph-conflict-list" data-testid="graph-conflicts-list">
+      {conflicts.map((conflict) => (
+        <ConflictRow
+          key={conflict.id}
+          http={http}
+          conflict={conflict}
+          onResolved={() => onResolved(conflict.id)}
+        />
+      ))}
+    </ul>
   );
 }
 
@@ -122,7 +185,10 @@ function ConflictRow({
         </div>
         <div className="data-row-meta">
           {conflict.description ? <span>{conflict.description}</span> : null}
-          <span className="meta-sep" title={formatDateTime(conflict.openedAt)}>
+          <span
+            className={conflict.description ? 'meta-sep' : undefined}
+            title={formatDateTime(conflict.openedAt)}
+          >
             {t('发生于', 'Opened')} {formatRelative(conflict.openedAt, t)}
           </span>
         </div>
@@ -329,6 +395,7 @@ function ResolveConflictButton({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const toast = useToast();
   const [resolution, setResolution] = useState<Resolution>('keep_a');
   const [reason, setReason] = useState('');
   const resolutionId = useId();
@@ -372,6 +439,7 @@ function ResolveConflictButton({
             resolution,
             reason: trimmedReason,
           });
+          toast.push({ tone: 'ok', title: t('已解决冲突', 'Conflict resolved') });
           onResolved();
         }}
         testId="graph-conflict-resolve-confirm"

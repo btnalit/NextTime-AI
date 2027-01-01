@@ -7,10 +7,8 @@ import { expect, test } from './lib/test.js';
  * governance.spec.ts: one owner API key against a freshly bootstrapped workspace, each test
  * asserting the page reaches a ready (or explicitly acceptable empty) state without a
  * 403 / 404 / 500. The fake stack has no collector run, so a bare workspace holds only the
- * platform meta-ontology Objects (the bootstrap Gatekeeper / Operations, if any) — every
- * assertion below accepts the empty state as well as rows. NOTE (lane report): this spec was
- * written against the fake-stack conventions but has NOT been run — it needs the S6-D route to
- * be wired into `lib/router.ts` / `routes.tsx` by the integrator first.
+ * platform meta-ontology Objects (the bootstrap Gatekeeper / Operations, if any), so every
+ * assertion below accepts the empty state as well as rows.
  *
  * Requires: `WEB_E2E_BASE_URL`, `WEB_E2E_API_KEY` (any role — `search` / `list_types` /
  * `state_at` / `explain` are `minRole: 'member'`), a kernel started `AGENT_RUNTIME=fake`.
@@ -51,10 +49,15 @@ test.describe('CI smoke: 图谱 Graph page', () => {
     // one language via `t()`, same as every other label on this page, so the default zh-CN
     // session shows only the Chinese half.
     await expect(page.getByTestId('graph-legend')).toContainText('2 小时');
-    await expect(page.getByTestId('graph-no-object')).toBeVisible();
+    // Side by side, the first Object is open from the start; with none, no empty pane stands there.
+    if ((await page.getByTestId('graph-result-row').count()) > 0) {
+      await expect(page.getByTestId('graph-object-card')).toBeVisible({ timeout: 15_000 });
+    } else {
+      await expect(page.getByTestId('graph-object-pane')).toHaveCount(0);
+    }
   });
 
-  test('a submitted search lands in the hash; a missing object shows the not-found state', async ({
+  test('a typed search lands in the hash; a missing object shows the not-found state', async ({
     page,
   }) => {
     const apiKey = API_KEY as string;
@@ -62,15 +65,15 @@ test.describe('CI smoke: 图谱 Graph page', () => {
 
     await page.goto('/#/work/graph');
     await page.getByTestId('graph-q').fill('zzz-no-such-object');
-    await page.getByTestId('graph-search-submit').click();
     await expect(page).toHaveURL(/#\/work\/graph\?q=zzz-no-such-object$/);
     await expect(page.getByTestId('graph-results-empty')).toBeVisible({ timeout: 15_000 });
 
     // A deep link to an unknown Object id is a rendered state, not an error.
     await page.goto('/#/work/graph?objectId=00000000-0000-4000-8000-000000000000');
     await expect(page.getByTestId('graph-object-missing')).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId('graph-back').click();
-    await expect(page.getByTestId('graph-no-object')).toBeVisible();
+    await page.getByTestId('graph-object-missing').getByRole('button', { name: '返回' }).click();
+    await expect(page.getByTestId('graph-object-missing')).toHaveCount(0);
+    await expect(page).not.toHaveURL(/objectId=00000000-0000-4000-8000-000000000000/);
   });
 
   test('opening the first Object (when any) shows its card and Fact list or the empty Facts state', async ({
@@ -97,7 +100,11 @@ test.describe('CI smoke: 图谱 Graph page', () => {
     // When a Fact exists, its provenance drawer opens on `explain` and links to the audit page.
     const facts = page.getByTestId('graph-fact-row');
     if ((await facts.count()) > 0) {
-      await facts.first().getByTestId('graph-fact-provenance').click();
+      await facts
+        .first()
+        .getByRole('button', { name: /的操作$/ })
+        .click();
+      await page.getByRole('menuitem', { name: '溯源' }).click();
       const drawer = page.getByTestId('graph-provenance-drawer');
       await expect(drawer).toBeVisible();
       await expect(

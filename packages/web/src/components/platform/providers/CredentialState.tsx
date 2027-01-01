@@ -45,7 +45,7 @@ export function CredentialState({ provider, withInstruction = false }: Credentia
   return (
     <div className="stack-s">
       <span
-        className={`chip chip-s ${present && !invalid ? 'chip-ok' : 'chip-warn'}`}
+        className={`chip chip-s self-start ${present && !invalid ? 'chip-ok' : 'chip-warn'}`}
         data-testid="provider-credential"
         data-status={invalid ? 'invalid' : present ? 'present' : 'missing'}
         data-source={credentialSource}

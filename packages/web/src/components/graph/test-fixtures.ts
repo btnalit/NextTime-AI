@@ -32,7 +32,7 @@ export const HOST = object({
   id: 'h-1',
   objectType: 'Host',
   identityKey: { hostname: 'node-a' },
-  properties: { os: 'linux', apiToken: 'secret-value' },
+  properties: { os: 'li\u200bnux', apiToken: 'secret-value' },
   lastObservedAt: iso(-10 * MIN),
 });
 

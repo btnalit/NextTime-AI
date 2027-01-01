@@ -106,8 +106,8 @@ export function exportProblemText(
       );
     case 'not_verified':
       return t(
-        '它应用的东西在那个工作区里最近一次核验没通过（比如之后又改过）。请那里的所有者在「安装历史」里重新核验，通过后再导出。',
-        'What it applied did not pass its latest verification in that workspace (it may have changed since). Ask that workspace’s owner to verify it again under Install history, then export once it passes.',
+        '它应用的东西在那个工作区里最近一次核验没通过（比如之后又改过）。请那里的所有者在「安装记录」里重新核验，通过后再导出。',
+        'What it applied did not pass its latest verification in that workspace (it may have changed since). Ask that workspace’s owner to verify it again under Install records, then export once it passes.',
       );
     case 'suspected_credentials':
       return t(

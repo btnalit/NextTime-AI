@@ -13,14 +13,7 @@ const SRC = fileURLToPath(new URL('.', import.meta.url));
 const MAX = 40;
 const STILL_LONG = [
   'components/AgentProfilePage.tsx', // 14d
-  'components/CatalogPage.tsx', // 14b
   'components/evaluation/EvaluationPage.tsx', // 14d
-  'components/platform/PlatformAdminProposalsPage.tsx', // 10
-  'components/platform/PlatformAuditPage.tsx', // 10
-  'components/platform/PlatformIntegrationsPage.tsx', // 10
-  'components/platform/PlatformModelsPage.tsx', // 10
-  'components/platform/PlatformModulesPage.tsx', // 10
-  'components/platform/PlatformResiduePage.tsx', // 10
   'components/settings/SettingsConnectionsPage.tsx', // 14d
   'components/triggers/TriggerFormPage.tsx', // 12
 ];
