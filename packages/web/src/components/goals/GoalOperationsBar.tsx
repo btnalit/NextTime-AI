@@ -488,17 +488,23 @@ export function GoalOperationsBar({
   }
 
   if (ops.revise && onRevise && can('revise_goal') !== false) {
+    const { disabledReason } = ops.revise;
+    const label = t('修订计划…', 'Revise plan…');
     buttons.push(
       <Button
         key="revise"
         variant="secondary"
         size="s"
+        disabled={disabledReason !== null}
+        aria-describedby={disabledReason !== null ? 'goal-op-revise-wait' : undefined}
         onClick={onRevise}
         data-testid="goal-op-revise"
       >
-        {t('修订计划…', 'Revise plan…')}
+        {label}
       </Button>,
     );
+    if (disabledReason !== null)
+      waits.push({ op: 'revise', reason: `${label}：${disabledReason}` });
   }
 
   if (ops.pause && can('pause_goal') !== false) {

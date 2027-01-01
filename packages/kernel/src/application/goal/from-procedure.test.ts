@@ -284,6 +284,31 @@ describe('expandProcedure (S11 GO5d-2)', () => {
     ).toMatchObject({ acceptance: [held] });
   });
 
+  it('makes no plan of a worker step that says its own acceptance, and publishes none (OC-0)', () => {
+    const acceptance = [
+      {
+        kind: 'observe_compare' as const,
+        key: 'as_reported',
+        reading: { path: 'hosts' },
+        observe: { gatekeeperId: GATE, operation: 'cert.hosts', path: 'hosts' },
+        relation: 'same_set' as const,
+      },
+    ];
+    const made = template([worker(), worker({ key: 'fetch', acceptance })]);
+    const problem =
+      'step "fetch": acceptance: this version makes no plan of a Procedure whose worker step says its own';
+    expect(problemsOf(() => expandProcedure(made, undefined))).toEqual([problem]);
+    expect(procedureTemplateProblems(made)).toEqual([problem]);
+    expect(procedureMakesGoal(made)).toBe(false);
+    // Whatever the checks are: none of them would reach the plan.
+    const served = {
+      kind: 'observe_absent' as const,
+      key: 'gone',
+      check: { gatekeeperId: GATE, operation: 'cert.get' },
+    };
+    expect(procedureTemplateProblems(template([worker({ acceptance: [served] })]))).toHaveLength(1);
+  });
+
   it('makes no plan of an operation or approval step, nor of no worker step', () => {
     expect(
       problemsOf(() =>

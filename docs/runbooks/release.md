@@ -17,7 +17,7 @@
 
 1. 每次 push 到 `main`，`release-please.yml` 跑一次 `googleapis/release-please-action`。
 2. 它扫描自上一个 tag 以来的所有 commit，按 conventional commits 前缀分类（`feat:` → Features，
-   `fix:` → Bug Fixes，`feat!:`/`BREAKING CHANGE:` → 触发 major——本仓库 commit 已经在用
+   `fix:` → Bug Fixes，`feat!:`/`BREAKING CHANGE:` → 1.0.0 之前只升 minor（`release-please-config.json` 的 `bump-minor-pre-major`），之后触发 major——本仓库 commit 已经在用
    `feat/fix/docs/chore(scope): ...` 前缀，见 `git log`），据此算出下一个版本号，然后**开一个
    标题形如 `chore: release X.Y.Z` 的 PR**（没有就开，有就更新到最新累积状态——同一个 PR 会随着
    `main` 上新 commit 不断 force-push 更新，不会开出第二个）。这个 PR 本身改两处：根
@@ -54,6 +54,7 @@ workflow**（防止递归触发）。后果：release-please 开的这个 releas
 4. 核对正文仍是 release-please 写的那份，再把手写说明 PATCH 进去，然后跑 `node scripts/pr-gate.mjs release <PR>`
    （它要查正文里的手写说明，所以必须在 PATCH 之后跑），最后一行是 `RESULT ok` 就马上合并。release-please 发现正文和它要生成的
    不同时会重写 PR，所以说明最后才写。
+   PATCH 也让 `review-gate` 状态重算，约半分钟后从 `pending` 变成 `success`（`dev-loop.md` §3）；它设成必过检查之后，要等它变绿才合得进去。
 
 发出的版本是新的回滚底线时（§5），合并线程在发版后的记录里给 `release.rollbackFloors` 加一条。
 
