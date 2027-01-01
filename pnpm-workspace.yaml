@@ -33,9 +33,9 @@ ignoredOptionalDependencies:
 # Security floors for transitive dependencies (v0.50.0 pre-release audit, 2026-10-30). Each key
 # only matches the vulnerable range, so the override stops applying once the upstream range moves
 # past it and can then be deleted. semver is pinned exactly by @earendil-works/pi-coding-agent
-# (1.11.0 pins 7.8.5; the undici, minimatch and cross-spawn it pins are past their advisories); the
-# rest are in range of their parents and only need a floor so the lockfile cannot fall back.
-# deploy/worker-runtime/pi/package.json carries the same semver floor for the worker-runtime image.
+# (1.11.0 pins 7.8.5), and so is minimatch; the undici and cross-spawn it pins are past their
+# advisories; the rest are in range of their parents and only need a floor so the lockfile cannot fall back.
+# deploy/worker-runtime/pi/package.json carries the same semver and minimatch floors for the worker-runtime image.
 # The pi CLI itself runs an esbuild bundle with its own inlined copies, which only an upstream pi
 # release can replace (docs/runbooks/pi-upgrade.md §3).
 # hono 4.13.16 and @hono/node-server 2.1.6 (0.69.0 pre-release audit, 2026-11-14) fix seven moderate and
@@ -49,14 +49,23 @@ ignoredOptionalDependencies:
 # range-parsing ReDoS GHSA-rfgr-cjwv-66j6 in the copy fastify, dependency-cruiser and pi bring in.
 # parse5 (0.73.0 pre-release audit): GHSA-wp8c-jm64-5g84, a parsing DoS. Tests only: jsdom, under
 # vitest and packages/web's unit tests, is the one thing that brings it in; no image carries it.
+# 2026-12-31 audit (0.80.0): ws 8.23.4 fixes four denial-of-service advisories, all high (GHSA-8862-65x6-997w,
+# GHSA-25qv-j4h4-x525, GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr), in the kernel's WebSocket server and
+# agent-host's client; minimatch 11.0.25 and @isaacs/nonrecursive-glob-match 1.1.11 fix three moderate
+# ones (GHSA-p9q2-3w37-w9wr, GHSA-69rp-mmxg-f33g, GHSA-x3pc-7mcg-p4r2) in the copy pi brings in; hono
+# 4.13.26 and @grpc/grpc-js 1.14.6 a low one each, in code not used here (hono's AWS Lambda adapters,
+# a gRPC server's error replies: only dockerode's client side is installed).
 overrides:
   'body-parser@>=2.0.0 <2.4.0': ^2.4.0
   'qs@>=6.7.0 <6.16.1': ^6.16.1
   'ip-address@>=10.0.0 <10.7.4': ^10.7.4
   '@hono/node-server@>=2.0.0 <2.1.6': ^2.1.6
-  'hono@<4.13.16': ^4.13.16
+  'hono@<4.13.26': ^4.13.26
   'fast-uri@>=3.0.0 <3.1.9': ^3.1.9
   'fast-uri@>=4.0.0 <4.2.3': ^4.2.3
-  'ws@>=8.0.0 <8.23.0': ^8.23.0
+  'ws@>=8.0.0 <8.23.4': ^8.23.4
   'semver@>=7.0.0 <7.8.6': ^7.8.6
   'parse5@>=7.0.0 <8.1.1': ^8.1.1
+  'minimatch@>=11.0.0 <11.0.25': ^11.0.25
+  '@isaacs/nonrecursive-glob-match@>=1.0.1 <1.1.11': ^1.1.11
+  '@grpc/grpc-js@>=1.14.0 <1.14.6': ^1.14.6

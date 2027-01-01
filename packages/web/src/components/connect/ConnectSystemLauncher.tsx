@@ -6,7 +6,7 @@ import type {
   GateHostTokenWire,
   GateInstanceWire,
 } from '@nexttime/shared';
-import { isGenericConnector } from '@nexttime/shared';
+import { isGenericConnector, packagedGateIdProblem } from '@nexttime/shared';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
@@ -22,7 +22,6 @@ import {
 } from '../../lib/gate-instances.js';
 import type { GrantRow, WorkspaceInfo } from '../../lib/governance.js';
 import { sentenceGap, useT } from '../../lib/i18n.js';
-import { GATE_ID_PATTERN } from '../../lib/platform-errors.js';
 import { type CatalogTab, hrefs } from '../../lib/router.js';
 import { sameNameIds } from '../../lib/same-name.js';
 import { deriveGateInstanceStatus, labelText, statusChipStyle } from '../../lib/status-tone.js';
@@ -574,6 +573,8 @@ function ConnectionStep({
 }) {
   const t = useT();
   const suggestedId = suggestedGateId(kind, knownGateIds);
+  const intendedGateIdProblem =
+    intendedGateId.length > 0 ? packagedGateIdProblem(intendedGateId) : undefined;
   // S8 W2-U1 (audit J5 "第 2 步默认展开管理员专用的新建表单"): collapsed until an administrator
   // explicitly asks for it — "选择已有实例" below is the default view, not folded under an
   // auto-opened form. `ownInstance` no longer forces it open either; a freshly created instance is
@@ -581,6 +582,7 @@ function ConnectionStep({
   const [creating, setCreating] = useState(false);
   /** The last keystroke in the GATE_ID field was normalized (capitals, `_`, …) — said under it. */
   const [gateIdAdjusted, setGateIdAdjusted] = useState(false);
+  const gateIdInput = useRef<HTMLInputElement>(null);
   const showCreateForm = path === 'hosted' && isAdmin && creating;
   // Review N2 of #567: platform-side only — a non-administrator's catalog never lists such an
   // instance, so nothing is read for them.
@@ -595,20 +597,19 @@ function ConnectionStep({
   return (
     <div className="stack" data-testid="launcher-step-connection-body">
       {path === 'packaged' ? (
-        <>
-          <PackagedGateChecklist
-            kind={kind as 'ssh' | 'cli'}
-            gateId={intendedGateId}
-            testId="launcher-packaged-checklist"
-          />
+        <PackagedGateChecklist
+          kind={kind as 'ssh' | 'cli'}
+          gateId={intendedGateId}
+          testId="launcher-packaged-checklist"
+        >
           <Field
             id="launcher-intended-gate-id"
             label={t('它的 GATE_ID', 'Its GATE_ID')}
             hint={
               <>
                 {t(
-                  '可选：填了以后清单里的占位符会替换成它，自注册后自动选中。2–64 位小写字母、数字或连字符，以字母或数字开头；大写、下划线、空格和点会自动转换。',
-                  'Optional — fills the placeholders above and auto-selects the gate once it announces. Lowercase letters, digits and hyphens, 2–64 characters, starting with a letter or digit; capitals, underscores, spaces and dots are converted for you.',
+                  '先填它：下面的命令和文件要用到这个名字，填好才能复制；门自注册后也按它自动选中。2–64 位小写字母、数字或连字符，以字母或数字开头；大写、下划线、空格和点会自动转换。',
+                  'Fill this in first: the commands and files below use the name and can be copied once it is there, and the gate is selected by it when it announces. Lowercase letters, digits and hyphens, 2–64 characters, starting with a letter or digit; capitals, underscores, spaces and dots are converted for you.',
                 )}
                 {gateIdAdjusted && intendedGateId.length > 0 ? (
                   <span data-testid="launcher-intended-gate-id-adjusted">
@@ -619,16 +620,27 @@ function ConnectionStep({
               </>
             }
             error={
-              intendedGateId.length > 0 && !GATE_ID_PATTERN.test(intendedGateId)
+              intendedGateIdProblem === 'format'
                 ? t(
-                    '至少需要 2 个字符：小写字母、数字或连字符，以字母或数字开头，例如 gatekeeper-ops-host。',
-                    'Needs at least 2 characters — lowercase letters, digits or hyphens, starting with a letter or digit, e.g. gatekeeper-ops-host.',
+                    '至少需要 2 个字符：小写字母、数字或连字符；开头和 gatekeeper- 后面的第一个字符要是字母或数字，例如 gatekeeper-ops-host。',
+                    'Needs at least 2 characters — lowercase letters, digits or hyphens; the first one, and the first behind gatekeeper-, must be a letter or digit, e.g. gatekeeper-ops-host.',
                   )
-                : undefined
+                : intendedGateIdProblem === 'taken'
+                  ? t(
+                      '这是平台自带的门，照它写会改掉那扇门。换一个名字，例如 gatekeeper-ops-host。',
+                      "This is one of the platform's own gates — deploying it would rewrite that gate. Use another name, e.g. gatekeeper-ops-host.",
+                    )
+                  : intendedGateIdProblem === 'generic'
+                    ? t(
+                        '要带上系统的名字：只写通用名的门登记不上。例如 gatekeeper-ops-host。',
+                        'Name the system: a gate with only a generic name cannot register. E.g. gatekeeper-ops-host.',
+                      )
+                    : undefined
             }
           >
             <Input
               id="launcher-intended-gate-id"
+              ref={gateIdInput}
               // The launcher's other choices take effect step by step; a typed GATE_ID is the one
               // thing to lose on a stray Escape (legacy 497 rule, #794 UX P3-1).
               data-discard-guard
@@ -638,7 +650,7 @@ function ConnectionStep({
                 setGateIdAdjusted(normalized !== event.target.value);
                 onIntendedGateId(normalized);
               }}
-              invalid={intendedGateId.length > 0 && !GATE_ID_PATTERN.test(intendedGateId)}
+              invalid={intendedGateIdProblem !== undefined}
               mono
               placeholder="gatekeeper-<system>"
             />
@@ -652,6 +664,8 @@ function ConnectionStep({
                   onClick={() => {
                     setGateIdAdjusted(false);
                     onIntendedGateId(suggestedId);
+                    // The button goes away with the empty field: the focus goes to what it filled.
+                    gateIdInput.current?.focus();
                   }}
                   data-testid="launcher-intended-gate-id-suggest"
                 >
@@ -660,7 +674,7 @@ function ConnectionStep({
               </div>
             ) : null}
           </Field>
-        </>
+        </PackagedGateChecklist>
       ) : !isAdmin ? (
         <Notice testId="launcher-needs-admin">
           {t(

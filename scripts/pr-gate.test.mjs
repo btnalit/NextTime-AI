@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { LOOP_STATE, REPO_ROOT } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, route } from './review-route.mjs';
-import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, baseSide, bringsOnly, changedBy, checkProblems, compareCommits, counted, filesOf, filesOfSeat, freezeProblems, gateSourceCheck, isRecordPull, isVersionOnly, latestVerdicts, mergeChecks, once, only, onlyAddsChecks, outsideSeat, releaseChecks, render, statusOf, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers } from './pr-gate.mjs';
+import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, baseSide, bringsOnly, changedBy, checkProblems, compareCommits, counted, filesOf, filesOfSeat, freezeProblems, gateSourceCheck, isRecordPull, isVersionOnly, latestVerdicts, mergeChecks, once, only, onlyAddsChecks, outsideSeat, RELEASE_STATUS, releaseChecks, render, statusOf, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -330,6 +330,11 @@ test('checkProblems: required checks must have run; nothing failed or still runn
     ['redaction has not run'],
   );
   assert.deepEqual(checkProblems([...GREEN, run('web-e2e', 'failure')], ['guards']), ['web-e2e is failure']);
+  // Code scanning's own check (`CodeQL`: failure when the pull request brings an alert at or over the
+  // repository's threshold) is not required by branch protection; the gate stops on it all the same,
+  // and passes the neutral it gives for alerts below the threshold.
+  assert.deepEqual(checkProblems([...GREEN, run('CodeQL', 'failure')], ['guards', 'quality', 'test']), ['CodeQL is failure']);
+  assert.deepEqual(checkProblems([...GREEN, run('CodeQL', 'neutral')], ['guards', 'quality', 'test']), []);
   assert.deepEqual(checkProblems([run('guards', null, 'in_progress')], ['guards']), ['guards is in_progress']);
   // The same name twice: one red run is red.
   assert.deepEqual(checkProblems([run('changes'), run('changes', 'cancelled')], []), ['changes is cancelled']);
@@ -443,6 +448,28 @@ test('RELEASE_AUDITS: every lockfile in the repository is audited before a relea
 
 test('releaseChecks: a release PR with notes, green checks, no blocker and a clean audit passes', () => {
   assert.deepEqual(failed(release()), []);
+});
+
+test('RELEASE_STATUS: every name is a release check, and what it leaves out is held elsewhere', () => {
+  const names = release().map((c) => c.name);
+  assert.deepEqual(RELEASE_STATUS.filter((n) => !names.includes(n)), []);
+  // Branch protection holds the checks and "not behind"; the `quality` job runs the audits on a release PR.
+  assert.deepEqual(names.filter((n) => !RELEASE_STATUS.includes(n)), ['open', 'checks', 'up-to-date', 'audit']);
+  const ci = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(ci, /startsWith\(github\.head_ref, 'release-please--'\)[^\n]*\n\s+run: node scripts\/pr-gate\.mjs audit\n/);
+  const gate = readFileSync(join(REPO_ROOT, '.github/workflows/review-gate.yml'), 'utf8');
+  assert.ok(gate.includes(`--only ${STATUS_CHECKS} --status review-gate`), 'the tests judge the status by the checks the workflow names');
+});
+
+test('public-text: an internal address in the title or body stops a merge and a release', () => {
+  const address = ['10', '1', '2', '3'].join('.');
+  assert.deepEqual(failed(merge()), []);
+  assert.deepEqual(failed(merge({ pr: pr({ title: `fix(kernel): reach ${address}` }) })), ['public-text']);
+  const said = merge({ pr: pr({ body: `## 合入后由合并线程写入的状态\n- ran on ${address}` }) }).find((c) => c.name === 'public-text');
+  // By place, never by the text: the status and the run's log are public.
+  assert.deepEqual(said.problems, ['the body, line 2: an internal address']);
+  const notes = pr({ title: 'chore(main): release 0.70.1', head: { sha: HEAD, ref: 'release-please--branches--main' }, body: `升级须知 这一版是什么 已知问题 回滚 ${address}` });
+  assert.deepEqual(failed(release({ pr: notes })), ['public-text']);
 });
 
 test('releaseChecks: each gate fails on its own', () => {
@@ -1000,7 +1027,9 @@ process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer
     rmSync(dir, { recursive: true, force: true });
   }
 }
-const writeStatus = (answers) => runMerge(['--only', 'reviews,steward-only', '--status', 'review-gate'], answers);
+// The checks review-gate.yml names.
+const STATUS_CHECKS = 'reviews,steward-only,handoff,public-text';
+const writeStatus = (answers) => runMerge(['--only', STATUS_CHECKS, '--status', 'review-gate'], answers);
 const PULL = pr({ number: 7, commits: 1, changed_files: 1, base: { ref: 'main', sha: 'ba5e', repo: { default_branch: 'main' } }, user: { login: 'o' } });
 const comment = (body, association = 'OWNER') => ({ created_at: '2026-12-26T00:00:00Z', body, author_association: association });
 const ANSWERS = {
@@ -1022,7 +1051,7 @@ test('--status: writes what the seats said on the head it judged, without readin
     endpoint: `repos/o/r/statuses/${HEAD}`,
     state: 'success',
     context: 'review-gate',
-    description: 'R1: kernel; hot docs untouched',
+    description: 'R1: kernel; hot docs untouched; the body says what to record; no internal address in the title or body',
     target_url: 'https://github.com/o/r/actions/runs/9',
   });
   // Its token may not read them, and its own run is one of them.
@@ -1074,9 +1103,45 @@ test('--status: a draft waits, a record and a release pass without a seat', () =
   assert.equal(as({ title: 'docs(status): record v0.76.0' }, ['docs/STATUS.md']).state, 'success');
   assert.equal(as({ title: 'docs(status): record v0.76.0' }, ['docs/STATUS.md', 'packages/kernel/src/a.ts']).state, 'failure');
   assert.equal(as({ title: 'docs: record v0.76.0' }, ['docs/STATUS.md']).state, 'failure');
-  const release = { user: { login: 'github-actions[bot]' }, head: { sha: HEAD, ref: 'release-please--branches--main' } };
-  assert.match(as(release, ['CHANGELOG.md']).description, /^release PR/);
-  assert.equal(as(release, ['CHANGELOG.md', 'packages/kernel/src/a.ts']).state, 'pending');
+  // A record that needs no seat still may not publish what the repository must not hold.
+  const leaky = as({ title: 'docs(status): record v0.76.0', body: `seen on ${['10', '1', '2', '3'].join('.')}` }, ['docs/STATUS.md']);
+  assert.deepEqual([leaky.state, leaky.description], ['failure', 'the body, line 1: an internal address']);
+});
+
+test('--status: a release PR may merge when it may be released, and waits for its notes', () => {
+  const NOTES = '### 升级须知\n**这一版是什么**\n**已知问题**\n**回滚**';
+  const release = { title: 'chore(main): release 0.80.0', body: 'release-please wrote this', user: { login: 'github-actions[bot]' }, head: { sha: HEAD, ref: 'release-please--branches--main' } };
+  const as = (over, files = ['CHANGELOG.md'], more = {}) =>
+    writeStatus({
+      ...ANSWERS,
+      'repos/o/r/pulls/7': { ...PULL, changed_files: files.length, ...release, ...over },
+      'repos/o/r/issues/7/comments': [],
+      'repos/o/r/pulls/7/files': files.map((filename) => ({ filename })),
+      'repos/o/r/contents/docs/STATUS.md': STATUS_MD('开放'),
+      [`repos/o/r/contents/${LOOP_STATE}`]: '{}',
+      ...more,
+    });
+  // The notes go in last: until then it waits, it is not wrong.
+  assert.deepEqual([as({}).posted.state, as({}).posted.description.slice(0, 20)], ['pending', 'no 「升级须知」 in the bod']);
+  const ready = as({ body: NOTES });
+  assert.equal(ready.posted.state, 'success', ready.stderr);
+  assert.match(ready.posted.description, /^chore\(main\): release 0\.80\.0; hand-written notes are in the body; no open release blocker/);
+  // It asks no seat, runs no audit and reads no check run: branch protection and `quality` hold those.
+  assert.deepEqual(ready.read.filter((e) => /check-runs|compare|comments/.test(e)), []);
+  assert.doesNotMatch(ready.stdout, /audit|up-to-date|checks —/);
+  // An open blocker, a freeze that is not met and an internal address in the notes each stop it, notes or not.
+  const blocked = { 'repos/o/r/contents/docs/STATUS.md': STATUS_MD('开放（发版前必须关闭）') };
+  assert.deepEqual([as({ body: NOTES }, undefined, blocked).posted.state, as({}, undefined, blocked).posted.state], ['failure', 'failure']);
+  const frozen = { [`repos/o/r/contents/${LOOP_STATE}`]: '{"release":{"freeze":{"version":"0.80.0","since":"2026-12-30","tasks":[{"id":"RS2","what":"x"}],"legacy":[]}}}' };
+  assert.equal(as({ body: NOTES }, undefined, frozen).posted.state, 'failure');
+  assert.equal(as({ body: `${NOTES}\nrolled back on ${['10', '1', '2', '3'].join('.')}` }).posted.state, 'failure');
+  // What cannot be read has not passed.
+  const { 'repos/o/r/contents/docs/STATUS.md': gone, ...unread } = { ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, ...release, body: NOTES }, 'repos/o/r/pulls/7/files': [{ filename: 'CHANGELOG.md' }], [`repos/o/r/contents/${LOOP_STATE}`]: '{}' };
+  assert.equal(writeStatus(unread).posted.state, 'error');
+  // A commit of anybody else's on its branch needs its seats: then it is judged as any pull request.
+  const mixed = as({ body: NOTES }, ['CHANGELOG.md', 'packages/kernel/src/a.ts']).posted;
+  assert.equal(mixed.state, 'failure');
+  assert.match(mixed.description, /^kernel: no verdict; the body has no 「合入后/);
 });
 
 test('--status: a pull request against another branch writes none, not even on the same head', () => {
