@@ -642,13 +642,28 @@ function ChecksCard({
   );
 }
 
+/** An action is approved or rejected; a checkpoint is agreed to or not (the console's words). */
+interface DecisionWords {
+  readonly yes: readonly [zh: string, en: string];
+  readonly no: readonly [zh: string, en: string];
+}
+
+const DECISION_WORDS: Readonly<Record<'approvals' | 'checkpoints', DecisionWords>> = {
+  approvals: { yes: ['批准', 'approved'], no: ['拒绝', 'rejected'] },
+  checkpoints: { yes: ['同意', 'agreed'], no: ['不同意', 'refused'] },
+};
+
 /** How many were answered each way, and how long an answer took once there are enough. */
-function decisionFact(times: DecisionTimesWire, t: Translate): { value: string; sub: string } {
+function decisionFact(
+  times: DecisionTimesWire,
+  words: DecisionWords,
+  t: Translate,
+): { value: string; sub: string } {
   const answered = times.approved + times.rejected;
   const parts = [
-    t(`同意 ${times.approved}`, `${times.approved} agreed`),
-    t(`不同意 ${times.rejected}`, `${times.rejected} refused`),
-    ...(times.expired > 0 ? [t(`到期 ${times.expired}`, `${times.expired} expired`)] : []),
+    t(`${words.yes[0]} ${times.approved}`, `${times.approved} ${words.yes[1]}`),
+    t(`${words.no[0]} ${times.rejected}`, `${times.rejected} ${words.no[1]}`),
+    ...(times.expired > 0 ? [t(`过期 ${times.expired}`, `${times.expired} expired`)] : []),
   ];
   if (times.medianSeconds === null || times.p90Seconds === null) {
     return {
@@ -680,13 +695,14 @@ function DecisionsCard({
   const rows = [
     { key: 'approvals', label: t('动作的审批', 'Approvals of actions'), times: approvals },
     { key: 'checkpoints', label: t('计划里的检查点', 'Checkpoints in plans'), times: checkpoints },
-  ];
+  ] as const;
   return (
     <DashboardCard title={t('等人决定的事', 'What people decided')}>
       <div className="stack-s">
         <dl className="goal-results-facts is-stacked" data-testid="goal-results-decisions">
           {rows.map(({ key, label, times }) => {
-            const fact = decisionsMade(times) > 0 ? decisionFact(times, t) : null;
+            const fact =
+              decisionsMade(times) > 0 ? decisionFact(times, DECISION_WORDS[key], t) : null;
             return (
               <div key={key} data-testid={`goal-results-${key}`}>
                 <dt>{label}</dt>
@@ -706,8 +722,8 @@ function DecisionsCard({
         </dl>
         <p className="text-3 text-small">
           {t(
-            '只算人答复的，按策略自动放行的不算。',
-            'Only what people answered; what a policy let through is left out.',
+            '按提出那天算。按策略自动放行的不算；用时只算有人答复的。',
+            'Counted by the day they were asked. What a policy let through is left out; the times are of what people answered.',
           )}
         </p>
       </div>
@@ -729,25 +745,32 @@ function DelegationCard({
       title={t('活是怎么交给 Worker 的', 'How work reached a Worker')}
       data-testid="goal-results-delegation"
     >
-      {none ? (
-        <p className="text-3">
-          {t('这段时间没有交给 Worker 的活。', 'No work was given to a Worker in this period.')}
-        </p>
-      ) : (
-        <div className="stack-s">
+      <div className="stack-s">
+        {none ? (
+          <p className="text-3">
+            {t(
+              '这段时间没有从对话、外部客户端或控制台交给 Worker 的活。',
+              'No work reached a Worker from a chat, an external client or the console in this period.',
+            )}
+          </p>
+        ) : (
           <dl className="goal-results-facts is-stacked">
             <div data-testid="goal-results-direct">
               <dt>{t('对话里直接交办', 'Handed over straight from a chat')}</dt>
               <dd>
                 <span>{t(`${delegation.direct} 件`, `${delegation.direct}`)}</span>
-                <span className="text-3 text-small">{acting(delegation.directActing)}</span>
+                {delegation.direct > 0 && (
+                  <span className="text-3 text-small">{acting(delegation.directActing)}</span>
+                )}
               </dd>
             </div>
             <div data-testid="goal-results-goal-steps">
               <dt>{t('作为目标的步骤', 'As a step of a goal')}</dt>
               <dd>
                 <span>{t(`${delegation.goalSteps} 件`, `${delegation.goalSteps}`)}</span>
-                <span className="text-3 text-small">{acting(delegation.goalStepsActing)}</span>
+                {delegation.goalSteps > 0 && (
+                  <span className="text-3 text-small">{acting(delegation.goalStepsActing)}</span>
+                )}
               </dd>
             </div>
             {delegation.withoutTurn > 0 ? (
@@ -762,16 +785,22 @@ function DelegationCard({
               </div>
             ) : null}
           </dl>
-          {delegation.turnsWithSeveral > 0 ? (
-            <p className="text-small" data-testid="goal-results-several">
-              {t(
-                `有 ${delegation.turnsWithSeveral} 轮对话一次直接交办了两件以上，这样的活多半该做成目标。`,
-                `${delegation.turnsWithSeveral} conversation ${delegation.turnsWithSeveral === 1 ? 'turn' : 'turns'} handed over two or more at once; such work is mostly better as a goal.`,
-              )}
-            </p>
-          ) : null}
-        </div>
-      )}
+        )}
+        {delegation.turnsWithSeveral > 0 ? (
+          <p className="text-small" data-testid="goal-results-several">
+            {t(
+              `有 ${delegation.turnsWithSeveral} 轮对话一次直接交办了两件以上，这样的活多半该做成目标。`,
+              `${delegation.turnsWithSeveral} conversation ${delegation.turnsWithSeveral === 1 ? 'turn' : 'turns'} handed over two or more at once; such work is mostly better as a goal.`,
+            )}
+          </p>
+        ) : null}
+        <p className="text-3 text-small">
+          {t(
+            '按第一次交给 Worker 那天算。定时任务发起的目标不在内。',
+            'Counted by the day a Worker first got it. Goals a schedule started are left out.',
+          )}
+        </p>
+      </div>
     </DashboardCard>
   );
 }
@@ -824,6 +853,9 @@ function PublishesCard({
               )}
             </p>
           ) : null}
+          <p className="text-3 text-small">
+            {t('按发布那天算。', 'Counted by the day they were published.')}
+          </p>
         </div>
       )}
     </DashboardCard>

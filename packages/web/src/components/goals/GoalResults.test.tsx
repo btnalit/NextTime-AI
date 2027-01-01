@@ -179,11 +179,12 @@ describe('目标 → 成效: what it says', () => {
   it('times only where the kernel gives them, and the rest of what people decided', async () => {
     open('#/work/goals?view=results', 'owner');
     await screen.findByTestId('goal-results-body');
-    expect(text('goal-results-approvals')).toContain('同意 31 · 不同意 4 · 到期 2');
+    expect(text('goal-results-approvals')).toContain('批准 31 · 拒绝 4 · 过期 2');
     expect(text('goal-results-approvals')).toContain('一半在 9 分钟内答复，九成在 4 小时 15 分内');
     expect(text('goal-results-checkpoints')).toContain('同意 5 · 不同意 1');
     expect(text('goal-results-checkpoints')).toContain('答了 6 个，不到 10 个不算用时');
     expect(text('goal-results-direct')).toContain('63 件其中 9 件请求过动作');
+    expect(text('goal-results-delegation')).toContain('定时任务发起的目标不在内');
     expect(text('goal-results-several')).toContain('有 6 轮对话');
     expect(text('goal-results-publish-evaluated')).toContain('4');
     expect(text('goal-results-deprecated')).toBe('12 个版本里，2 个后来弃用了。');
@@ -209,6 +210,10 @@ describe('目标 → 成效: the other states', () => {
     expect(text('goal-results-requested-ended')).toBe('这段时间里没有结束的。');
     expect(screen.queryByTestId('goal-results-checked')).toBeNull();
     expect(text('goal-results-scheduled-untouched-value')).toBe('97%');
+    // The steps of those goals are in none of the delegation counts: never "no work at all".
+    expect(text('goal-results-delegation')).toContain(
+      '这段时间没有从对话、外部客户端或控制台交给 Worker 的活。按第一次交给 Worker 那天算。定时任务发起的目标不在内。',
+    );
   });
 
   it('only cancelled goals ended: nothing was judged, and it says that', async () => {

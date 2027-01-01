@@ -5554,6 +5554,9 @@ td .goal-row-standing {
 
 .goal-row-budget {
   gap: 4px;
+}
+
+td .goal-row-budget {
   min-width: 130px;
   white-space: nowrap;
 }

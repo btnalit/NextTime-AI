@@ -43,6 +43,18 @@ describe('shareFigure', () => {
     expect(shareFigure(1, 1, words, en).sub).toBe('Only 1 goal; no percentage below 10');
   });
 
+  it('says all or none only when it is', () => {
+    const value = (part: number, whole: number, t: Translate = zh) =>
+      shareFigure(part, whole, words, t).value;
+    expect(value(1000, 1000)).toBe('100%');
+    expect(value(998, 1000)).toBe('超过 99%');
+    expect(value(994, 1000)).toBe('99%');
+    expect(value(0, 10000)).toBe('0%');
+    expect(value(3, 10000)).toBe('不到 1%');
+    expect(value(3, 10000, en)).toBe('Under 1%');
+    expect(value(9999, 10000, en)).toBe('Over 99%');
+  });
+
   it('says there is nothing to count rather than 0%', () => {
     expect(shareFigure(0, 0, words, zh)).toEqual({ value: '—', sub: '没有' });
   });

@@ -219,4 +219,21 @@ test.describe('RS4-1: 目标 → 成效', () => {
       await page.screenshot({ path: testInfo.outputPath(`goal-results-${width}.png`) });
     });
   }
+
+  // English headers are the long ones: on a phone they left the values beside them no room.
+  test('on a small phone in English, a card cuts none of its values short', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('nexttime.lang', 'en'));
+    await page.setViewportSize({ width: 320, height: 900 });
+    await loginAsOwner(page);
+    await standIn(page, 'get_goal_stats', STATS);
+    await page.goto('/#/work/goals?view=results');
+    const cards = page.getByTestId('goal-results-check');
+    await expect(cards).toHaveCount(2);
+    const values = cards.locator('dd');
+    await expect(values.first()).toHaveText('Expects a change');
+    const cut = await values.evaluateAll((all) =>
+      all.filter((dd) => dd.scrollWidth > dd.clientWidth).map((dd) => dd.textContent),
+    );
+    expect(cut).toEqual([]);
+  });
 });

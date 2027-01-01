@@ -46,6 +46,14 @@ export interface ShareWords {
   readonly none: readonly [zh: string, en: string];
 }
 
+/** Rounded, but never to all or to none when it is not: the counts are right under it. */
+function percentText(part: number, whole: number, share: number, t: Translate): string {
+  const percent = Math.round(share * 100);
+  if (percent === 100 && part < whole) return t('超过 99%', 'Over 99%');
+  if (percent === 0 && part > 0) return t('不到 1%', 'Under 1%');
+  return `${percent}%`;
+}
+
 export function shareFigure(
   part: number,
   whole: number,
@@ -64,7 +72,7 @@ export function shareFigure(
         ),
       }
     : {
-        value: `${Math.round(share * 100)}%`,
+        value: percentText(part, whole, share, t),
         sub: t(`${part} / ${whole} 个${zh}`, `${part} of ${whole} ${many}`),
       };
 }
