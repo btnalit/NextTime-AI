@@ -5418,6 +5418,11 @@ const GOAL_OPERATION_REFUSALS =
   ' Who cannot read the run gets 404 not_found (like get_goal); who can but may not do this, 403 forbidden.';
 const GOAL_NOTE_RULE = `note (at most ${MAX_GOAL_NOTE_CHARS} characters) is kept with the Decision as written — refused when it carries a suspected credential (400 credentials_in_text).`;
 
+/** A UTC calendar day the database can read too (`date` has no year 0). */
+const utcDay = z.iso.date().refine((day) => !day.startsWith('0000'), {
+  message: 'the year must be after 0000',
+});
+
 const goalCapabilities = [
   {
     name: 'get_goal',
@@ -5446,6 +5451,23 @@ const goalCapabilities = [
       .strict(),
     resultSchema: listEnvelope(wire.GoalRunWireSchema),
     description: `List GoalRuns, newest first, each with its budget, usage and StepRuns counted by status: the workspace owner sees every run, anyone else — and a Handle, whoever its obo — only the runs they requested; onBehalfOf filters by requester (for anyone who sees only their own, any other requester lists nothing), status by status. Keyset-paginated (limit, default ${GOAL_LIST_DEFAULT_LIMIT}, at most ${GOAL_LIST_MAX_LIMIT}; cursor → nextCursor; truncated when limit was above the ceiling).`,
+  },
+  {
+    // RS4 and AN5 (docs/goal-stats-read-models-design-2027-01-01.md): the workspace's goal statistics,
+    // aggregated when read — `wire/goal-stats.ts` has every counting rule. Same audience as
+    // `get_procedure_stats` (human channel, builder floor, numbers only), and people alone: it
+    // counts what evaluations had found too, which is closed to everyone else (I-E4).
+    name: 'get_goal_stats',
+    group: 'goal',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'builder',
+    actsForPerson: true,
+    // Whole days: a period cut to the minute around one goal would read that goal out of the counts.
+    paramsSchema: z.object({ from: utcDay.optional(), before: utcDay.optional() }).strict(),
+    resultSchema: wire.GoalStatsWireSchema,
+    description:
+      'How the workspace’s goals have done, over every goal confirmed and ended in the period (whole UTC days, from ≤ day < before, either may be left out), what people asked for (requested) apart from what scheduled tasks started (scheduled): how each ended; of the goals the platform could check — the plan had a check it makes that expects a change, seen not to hold before the work — how many it saw achieved (platformChecked: a goal achieved over a failed check or refuted since is not one, and the goals it could not check are counted by why); how often people stepped in between confirming a goal and its end (interventions: gate, steer, stop; the opening and the closing confirmation left out); and how many of the goals recorded achieved their requester has refuted since (refutations, a lower bound). Then the checks of the goals no Procedure was the plan of, by what they look at; how people answered action approvals and checkpoints, and how long they took once at least ten were answered; the Skill versions published by what their evaluation had found; and what entry agents handed straight to a Worker beside what went through a goal. Counts only: no goal, Task or person is named, and a check’s parameters and expected values are not shown. Builder floor.',
   },
   {
     // S11 GO17 (goal-precedents.ts): the person's own earlier goals of the same kind, as records.
@@ -6976,6 +6998,8 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'set_agent_profile',
   'get_agent_policy',
   'set_agent_policy',
+  // RS4: the workspace's goal statistics — for the people who maintain it, not for an agent to plan by.
+  'get_goal_stats',
   // S11 GO5b: a person's operations on a GoalRun — the requester's decisions and the owner's stops
   // (the `goal` group comment). Never a Handle-scope member: an agent proposes a goal (GO5c), a
   // person confirms, steers and judges it.
