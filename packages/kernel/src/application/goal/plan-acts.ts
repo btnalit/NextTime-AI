@@ -18,14 +18,30 @@ import { getWorkerDefinition } from '../worker/index.js';
  * step of a read-only run does.
  */
 
-async function stepActs(client: PoolClient, workspaceId: string, step: PlanStep): Promise<boolean> {
+/** A Worker definition version's declared capabilities, by `id@version`: a published version's content
+ *  never changes, so a read over many plans looks each up once. */
+export type DeclaredCapabilities = Map<string, readonly string[] | undefined>;
+
+async function stepActs(
+  client: PoolClient,
+  workspaceId: string,
+  step: PlanStep,
+  known: DeclaredCapabilities,
+): Promise<boolean> {
   if (step.kind === 'operation') return true;
   if (step.kind === 'approval') return false;
   if ((step.reconcile ?? []).length > 0) return true;
   let declared: readonly string[] | undefined = step.spec?.capabilities;
   if (declared === undefined) {
-    const definition = await getWorkerDefinition(client, workspaceId, step.worker);
-    declared = definition ? readDefinitionContent(definition.definition).capabilities : undefined;
+    const version = `${step.worker.definitionId}@${step.worker.version}`;
+    if (!known.has(version)) {
+      const definition = await getWorkerDefinition(client, workspaceId, step.worker);
+      known.set(
+        version,
+        definition ? readDefinitionContent(definition.definition).capabilities : undefined,
+      );
+    }
+    declared = known.get(version);
   }
   return (declared ?? []).some(isExecuteClassCapability);
 }
@@ -36,11 +52,12 @@ export async function actingStepKeys(
   workspaceId: string,
   plan: Pick<GoalPlan, 'steps'>,
   options: { readonly readOnly: boolean },
+  known: DeclaredCapabilities = new Map(),
 ): Promise<readonly string[]> {
   if (options.readOnly) return [];
   const keys: string[] = [];
   for (const step of plan.steps) {
-    if (await stepActs(client, workspaceId, step)) keys.push(step.key);
+    if (await stepActs(client, workspaceId, step, known)) keys.push(step.key);
   }
   return keys;
 }
