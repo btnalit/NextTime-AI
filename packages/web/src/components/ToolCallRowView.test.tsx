@@ -5,7 +5,10 @@ import { PermissionsProvider } from '../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { PersistedToolCallRowView, ToolCallGroupView, ToolCallRowView } from './ToolCallRowView.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe('ToolCallRowView', () => {
   it('renders "failed" with data-tool-outcome="failed" when the row is ended with isError:true', () => {
@@ -99,6 +102,8 @@ describe('ToolCallRowView', () => {
 
 describe('PersistedToolCallRowView', () => {
   it('legacy 164 ②③: an unfinished call with arguments still says it never finished; times read to the second with how long it took', () => {
+    // A date of another year carries its year, so the day these calls are read on is fixed.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-09-10T12:00:00.000Z') });
     const argsText = '{"cmd":"ls"}';
     const { unmount } = render(
       <PersistedToolCallRowView

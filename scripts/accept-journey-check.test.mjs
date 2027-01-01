@@ -1258,3 +1258,15 @@ test('a goal that expects a reading to change which nothing changes fails', () =
     /outcome=ok .*expects=change:1,hold:0,reading:1 refused=/,
   );
 });
+
+// `refused=` counts by the kernel's own words. Reworded there, it would read 0 for good.
+test('the two refusals counted by their words are still worded so in the kernel', () => {
+  const script = readFileSync('scripts/lib/accept-s2-real-goal-eval.sh', 'utf8');
+  for (const [words, file] of [
+    ['every check the platform makes says intent', 'packages/kernel/src/application/goal/plan.ts'],
+    ['without the observation showing the target', 'packages/kernel/src/substrate/epistemic/predicate.ts'],
+  ]) {
+    assert.ok(script.includes(`%${words}%`), `the script counts "${words}"`);
+    assert.ok(readFileSync(file, 'utf8').includes(words), `${file} says "${words}"`);
+  }
+});
