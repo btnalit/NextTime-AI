@@ -1,6 +1,6 @@
 # docker 门前面的代理只放行门用到的七种请求，以及平台自己的容器能不能读（遗留 1164，C6）
 
-> 状态：第一稿，等凭据席位、主机/CI 席位评审。只出设计，不改运行时代码；实现另开线程。
+> 状态：第二稿。主机/CI 席位对第一稿通过并答了 D4–D6，意见已写进正文（文末修订记录）；等凭据席位。只出设计，不改运行时代码；实现另开线程。
 > 第 7 节是要维护者定的一件事，本文只列选项、影响和推荐，不替他定。
 > 标注：〔读〕读代码得出；〔测〕2027-01-01 在 main（`09e550e`）上、用 compose 里固定摘要的代理镜像跑出来；〔推〕推断。
 > 「没验」的都写明了。还没修的细节（今天放行的具体请求、被攻破的门还能做什么、日志里有什么）不在这里，在线程里。
@@ -133,11 +133,13 @@ frontend dockerfrontend
 `docker-socket-proxy-gate` 只改三处：
 
 - 只读挂载规则文件到 `/usr/local/etc/haproxy/haproxy.cfg.template`。镜像的入口脚本把 `${BIND_CONFIG}` 换掉后写到 `/tmp/haproxy.cfg`，现有的 `read_only` 加 `tmpfs /tmp` 不用动〔测〕。
-- 删掉 `CONTAINERS`、`POST`、`ALLOW_*` 等其余二十九个开关：挂了自己的规则以后它们不再起作用〔测〕，留着会让人以为还管用。`DISABLE_IPV6: "1"` 留着。
+  挂载用长写法加 `create_host_path: false`：检出里缺这个文件时直接报错，Docker 不会在那个路径建一个属于 root 的空目录（主机/CI 席位）。实现时确认 `staging-paths` 守卫认得长写法。
+- 删掉 `CONTAINERS`、`POST`、`ALLOW_*` 等其余二十九个开关：挂了自己的规则以后它们不再起作用〔测〕，留着会让人以为还管用。环境变量恰好只剩 `DISABLE_IPV6: "1"`。
 - 服务上方的注释改写：接口清单留下，开关逐项说明的那一段换成「规则在哪个文件、为什么不认版本前缀、这一层不认识容器」。
 
 `scripts/apply-release.sh` 的 `MOUNT_REFRESH` 加一项（`docker-socket-proxy-gate`、规则文件、容器里的路径）。单文件挂载在 `git checkout` 换了文件以后容器仍读旧的（遗留 236）；
 `validate-compose` 已有一条守卫，compose 多了没登记的单文件挂载就红〔读〕。镜像里有 `cat`，刷新步骤的比对能跑〔读镜像〕。
+同一个脚本里还有一句手写的服务名单（临时文件建不出来时那条 WARNING 里的 caddy、backup、update-feed），没有守卫管，一起加上。
 
 `docs/state/review-map.json`「隔离与部署边界」（R3，主机/CI 加凭据）加 `deploy/docker-proxy-gate/**`：今天 `deploy/**` 只到 R1、只找主机/CI。
 
@@ -146,8 +148,10 @@ frontend dockerfrontend
 `scripts/validate-compose.mjs` 在「legacy 1219」那一段旁边加，各带一条改坏了会红的测试：
 
 1. 四个代理都：没有 `ports`；没有 `network_mode`；`networks` 恰好是各自那一张，且那张网络是 `internal`；`docker.sock` 只读挂载；只有用这个镜像的服务挂 `docker.sock`。
-2. 另外三个代理的开关与守卫里登记的一张表逐项相等（放宽或收紧都要改表，改表的人和评审都看得见）。
-3. `docker-socket-proxy-gate`：挂了规则文件且只读；规则文件在仓库里存在；它的 `frontend` 一段去掉注释后与守卫里登记的几行逐行相等；含 `bind ${BIND_CONFIG}`；环境变量里没有已经不起作用的那些开关。
+2. 四个代理的镜像摘要一致。另外三个代理的环境变量与守卫里登记的一张表逐项相等，不是只比表里列出的几项：镜像有几个开关默认是开的，少写一项等于打开。
+3. `docker-socket-proxy-gate`：环境变量恰好只有 `DISABLE_IPV6`；挂载恰好两条（`docker.sock`、规则文件），都只读；没有 `command`、`entrypoint`；规则文件在仓库里存在。
+4. 规则文件钉整个结构，不只钉 `frontend`：段落恰好是 `global`、`defaults`、`backend dockerbackend`、`frontend dockerfrontend` 各一个；`frontend` 与 `backend` 两段去掉注释后与守卫里登记的几行逐行相等；
+   另外两段里没有 `bind`、`http-request`、`use_backend`。多一个 `listen`、第二个 `frontend`，或在 `backend` 里改写路径，规则就变了，而 `frontend` 可以一字不动（主机/CI 席位）。
 
 逐行相等而不是算摘要：改规则的 PR 里，守卫的期望值和规则文件并排改，评审直接看到差在哪一行。
 
@@ -159,7 +163,8 @@ frontend dockerfrontend
 ### 4.5 出错时是什么样
 
 - **规则少放了一条**：门的健康显示「连不上」，或某个操作报错，不会说是哪条被拒。先看 `docker compose logs docker-socket-proxy-gate`：每个请求一行，被拒的那行状态是 403、带方法和路径。手册里写这一句。
-- **规则文件不在**（检出不完整）：Docker 会在那个路径建一个空目录，代理起不来，门跟着起不来，`apply-release` 停在第 6 步。失败是关着的：门读不了也改不了。守卫第 3 条保证打了 tag 的树里一定有这个文件。
+- **规则文件不在**（检出不完整）：`create_host_path: false` 让 `up -d` 直接报错，`apply-release` 停在第 6 步，检出目录里不留下空目录。失败是关着的：门读不了也改不了。守卫第 3 条保证打了 tag 的树里一定有这个文件。
+- **规则文件换了、代理没重建**（`mount-refresh` 失败只是 WARNING）：代理读着旧规则也显示健康。所以核对不只写在手册里，放进 `apply-release` 第 7 步（第 6 节）。
 - **主机没有 IPv6**：I-DG3 与现有的 1219 守卫管。
 - **升级代理镜像**：对照新版自带的模板核一遍 `global`、`defaults`、`backend` 三段有没有变（规则段是我们自己的）。写进镜像升级的手册步骤；CI 里对着真镜像跑的那一条（第 5 节第 2 层）会在新镜像不认这份配置时红。
 
@@ -169,14 +174,21 @@ frontend dockerfrontend
 |---|---|---|
 | 1 每个 PR，不要 Docker | I-DG2：门的真客户端对着一个记录请求的本地桩各调一遍，每个请求都要被规则文件里的某一行放行（测试读规则文件，把那几行转成正则）；再加一组不该放行的路径 | `gatekeepers/docker` 的单测 |
 | 1 每个 PR | I-DG3、I-DG4，规则文件内容 | `validate-compose` 与它的测试 |
-| 2 CI 里有 Docker 的任务 | I-DG1：起真的代理镜像，挂规则文件，后面接一个假的 docker 接口（只回显，不碰 runner 的 Docker），把放行表和拒绝表逐条发一遍 | 新脚本 `scripts/check-gate-proxy-rules.sh`，请求表放在规则文件旁边 |
-| 3 staging 预演 | 真的 Docker Engine：`accept_s2.sh` 经这个代理真的重启一次验收容器、平台自己的项目被拒；旅程场景读日志；补一次 `compose.up`、`compose.down`（今天没有自动走过）；顺带改 1245 | `staging` 工作流，假模型，不花钱 |
+| 2 `ci.yml` 里单独一个小作业 | I-DG1：起真的代理镜像，挂规则文件，后面接一个假的 docker 接口（只回显，不碰 runner 的 Docker），把放行表和拒绝表逐条发一遍 | 新脚本 `scripts/check-gate-proxy-rules.sh`，请求表放在规则文件旁边 |
+| 2 同一个作业 | 真的 Docker Engine：自己起一个一次性容器，经代理只发七种放行的请求（列出、详情、读到固定的一行日志、重启、停、起、`_ping`），看流式日志和 204、304 是否原样回来。拒绝的那些不对真 Engine 发 | 同一个脚本的第二段，几十秒 |
+| 3 staging 预演 | 真的 Docker Engine 上走完整的路：`accept_s2.sh` 经这个代理重启一次验收容器、平台自己的项目被拒；旅程场景读日志；补一次 `compose.up`、`compose.down`（今天没有自动走过，加在 staging 场景里，不加进 `accept_s2.sh`，免得主机每次升级都跑）；顺带改 1245 | `staging` 工作流，假模型，不花钱 |
 | 3 staging 预演 | 从主机现在的版本升上来、再退回回滚底线：旧版本的 compose 不挂规则文件，要在同一台机器上重新起来 | 现有的升级预演与回滚演练 |
 | 4 主机 | 第 6 节 | 维护者本地会话 |
 
 第 2 层的表从席位评审 1185 时写的 46 个请求起步（8 个放行、38 个拒绝〔测〕），再加第 1.2 节里门实际发出的带查询串的那几种。脚本在没有 CI 的机器上也能跑，主机上不用它。
 
-本设计没验的：真的 Docker Engine 对这七种请求的回答经代理原样回来（云端会话起不了 Engine；日志是流式回答，第 3 层的旅程场景会读到）；`compose up -d` 重建代理时门要多久恢复健康。
+CI 的接线（主机/CI 席位定）：新作业在 `.github/ci-inputs.json` 登记它读的文件（规则目录、`docker-compose.yml`、脚本、`gatekeepers/docker/`），只有碰到这些文件的 PR 才跑；
+加进 `sums.test` 与 `test` 的 `needs`，不然红了不拦合并；不放进 `web-e2e-part`。第 1 层的单测在 `gatekeepers/docker` 里读规则文件，`test-packages` 只检出登记过的路径，
+它的 `reads` 要加规则目录，否则必红；`staging.yml` 的 `paths` 同样要加（有守卫提醒）。
+带 `..` 这类路径到了真 Engine 会怎样，不在 CI 和 staging 里试：两处的日志都是公开的。
+
+本设计没验的：真的 Docker Engine 对这七种请求的回答经代理原样回来（云端会话起不了 Engine；第 2 层的第二段补上）；单独重建代理时门要多久恢复健康。
+后一样片 1 量一次就够，不做成常设场景：单独 `--force-recreate` 这个代理，到门重新健康用了几秒，数字写进手册。这正是 `mount-refresh` 走的那条路；整版升级时门自己也在重建，看不出来。
 
 ## 6. 主机：升级、核对、回滚
 
@@ -184,8 +196,8 @@ frontend dockerfrontend
 
 **升级前（只读）**
 
-1. 看主机上有没有覆盖这个代理：在检出目录 `docker compose config --format json`，取 `services["docker-socket-proxy-gate"]` 的 `environment` 与 `volumes`，应与仓库的一致。
-   数据目录里的 `config/docker-compose.override.yml`（1185 的约定）若改过这个服务，先停下来问。
+1. 看主机上有没有覆盖这个代理：在检出目录把 `docker compose config --format json` 直接接 `jq`，只取 `services["docker-socket-proxy-gate"]` 的 `environment` 与 `volumes` 两项，应与仓库的一致。
+   不要把整份输出打出来，里面有各服务展开后的环境变量。数据目录里的 `config/docker-compose.override.yml`（1185 的约定）若改过这个服务，先停下来问。
 2. 记下门现在的健康（控制台「平台 → 集成」）和 docker 门的改动名单。升级前后名单应当一字不差。
 
 **升级**：照常跑 `apply-release.sh`。第 6 步 `up -d` 会重建 `docker-socket-proxy-gate`（它的定义变了）；按 compose 的默认行为别的服务不因这一项重建，门每次调用新建连接，代理恢复健康后的下一次心跳回到正常〔推，预演里看一次，D6〕。
@@ -193,10 +205,14 @@ frontend dockerfrontend
 
 **升级后核对**
 
+前三条由一个只读的核对脚本做，片 1 把它放进 `apply-release.sh` 第 7 步，和 `check-caddy-log-redaction.sh` 一个位置：没通过就把结果降成 `degraded` 并写明要跑什么。
+这样以后只改规则的版本、每次预演也都跑到它，不靠人记得。
+
 1. `docker compose ps docker-socket-proxy-gate` 是 `healthy`。
 2. 规则确实换了：`docker compose exec -T docker-socket-proxy-gate grep -c '^ *http-request' /tmp/haproxy.cfg` 得 4；`grep bind /tmp/haproxy.cfg` 是 `bind :2375`。
-3. 从门的位置发几个请求（片 1 带一个只读的核对脚本，在门的容器里用它自带的运行时发）：`/_ping`、`/containers/json` 回 200；`/version`、`/containers/create`（POST）、一个容器的 `/top` 回 403。
-   脚本只发会被拒的请求和只读的请求，不发任何会改动容器的请求。`/version` 从 200 变成 403 就是新规则在起作用的标志。
+3. 从门的位置发几个请求（在门的容器里用它自带的运行时发）：`GET /_ping`、`GET /containers/json` 回 200；`GET /version` 回 403；对一个不存在的容器名 `GET /containers/<名字>/top` 回 403。
+   用来验证「会被拒」的请求都选规则没换上时也无害的：放过去了也只是一个版本号或 404。不发 POST，不发任何会建、会改容器的请求（主机/CI 席位）。
+   `/version` 从 200 变成 403 就是新规则在起作用的标志。
 4. 控制台里门是健康的；在对话里让智能体列一次容器、读一个容器最近的日志，都正常。
 5. 改动名单和升级前一样（S2 临时加的那一项已经恢复）。主机上名单是「一个项目都不许改」，重启请求仍由门拒绝，原因仍是名单，不是代理。
 
@@ -279,6 +295,11 @@ frontend dockerfrontend
 | D1 | 凭据 | 规则文件的七种请求与第 4.1 节的四处取舍（不解码、不认版本、不看查询串、HEAD 不放行）有没有要改的 |
 | D2 | 凭据 | 第 2 节写的上限（被攻破的门仍能对任何容器做这七种）作为片 1 之后的已知状态，接受还是要登记成遗留 |
 | D3 | 凭据 | 第 7 节：甲、乙、丙里席位的意见；乙的默认值该不该回填 |
-| D4 | 主机/CI | 第 2 层的脚本放进哪个 CI 任务；假的 docker 接口够不够，还是要对着 runner 的真 Engine 起一个一次性容器再发一遍 |
-| D5 | 主机/CI | 守卫第 3 条按「逐行相等」钉规则文件，另外三个代理按一张登记表钉开关，有没有更合适的钉法 |
-| D6 | 主机/CI | 第 6 节的主机步骤、核对标志和回滚，有没有漏的；`up -d` 重建代理时门的恢复要不要在预演里量一次 |
+| D4 | 主机/CI | 已答：`ci.yml` 里单独一个小作业；假接口发全表，真 Engine 对一次性容器只发七种放行的（第 5 节） |
+| D5 | 主机/CI | 已答：逐行相等是对的，但要钉整个文件的结构；门代理的环境变量与挂载写成「恰好」；另外三个逐项相等（第 4.3 节） |
+| D6 | 主机/CI | 已答：补五处，核对脚本进 `apply-release` 第 7 步、拒绝探测要在旧规则下也无害最要紧；恢复时间量一次（第 4.2、4.5、5、6 节）；回滚没有漏 |
+
+## 修订记录
+
+- 第二稿（2027-01-01）：写进主机/CI 席位对 75c39fb 的意见（D4–D6，PR #2041 的评论）。改动：挂载加 `create_host_path: false`；守卫钉整个规则文件的结构、环境变量与挂载写成「恰好」、四个镜像摘要一致；
+  第 2 层成为单独的 CI 作业并加一段真 Engine；核对脚本进 `apply-release` 第 7 步；拒绝探测去掉 `POST /containers/create`；升级前检查只取两项；恢复时间量一次。第 7 节没有改。
