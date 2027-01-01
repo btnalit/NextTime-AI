@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/substrate/redaction/secret-values.ts b/packages/kernel/src/substrate/redaction/secret-values.ts
+--- a/packages/kernel/src/substrate/redaction/secret-values.ts
++++ b/packages/kernel/src/substrate/redaction/secret-values.ts
+@@ -830,7 +830,7 @@
+   COMPACT_JWT,
+   {
+     pattern: new RegExp(
+-      String.raw`(?:\b|${AFTER_JSON_ESCAPE})(Bearer|Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})`,
++      String.raw`\b(Bearer|Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})`,
+       'gi',
+     ),
+     redact: (_match, [scheme, space, value]) =>

@@ -148,6 +148,8 @@ describe('scrubSecretValues — the common ways a secret is written down', () =>
         JSON.stringify(`a\t${REDACTED}`),
       ],
       ['a vendor key URL-encoded', `keys%2Fsk-proj-${FAKE}`, `keys%2F${REDACTED}`],
+      // Where a platform key is found, a vendor's is (legacy 1016, slice 2a).
+      ['a vendor key after `_` in a longer run', `call_ghp_${FAKE}`, `call_${REDACTED}`],
     ])('hides %s — in every set', (_label, text, expected) => {
       expect(scrubSecretValues(text)).toEqual({ value: expected, redactedValues: 1 });
       expect(certain(text)).toMatchObject({ value: expected, redactedValues: 1 });
@@ -157,6 +159,7 @@ describe('scrubSecretValues — the common ways a secret is written down', () =>
     it.each([
       ['a Handle after a backslash and a letter that is no JSON escape', `\\a${HANDLE}`],
       ['a vendor prefix ending another word', `ask_live_${FAKE}`],
+      ['a vendor prefix ending another word after `_`', `my_task-${FAKE}`],
       ['a vendor prefix after % and one hex digit', `a%2sk_live_${FAKE}`],
     ])('leaves %s', (_label, text) => {
       expect(scrubSecretValues(text)).toEqual({ value: text, redactedValues: 0 });
@@ -225,12 +228,13 @@ describe('scrubSecretValues — the common ways a secret is written down', () =>
   });
 });
 
-/** A vendor key's prefix where a word starts (`sk-`, `ghp_`, …: `VENDOR_KEY` in secret-values.ts). */
+/** A vendor key's prefix where its rule starts (`sk-`, `ghp_`, …: `VENDOR_KEY` in
+ *  secret-values.ts). */
 const VENDOR_PREFIX =
-  /\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza|hf_)/;
+  /(?<![A-Za-z0-9])(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza|hf_)/;
 
 /**
- * A random value, drawn again while it spells out a vendor key's prefix where a word starts
+ * A random value, drawn again while it spells out a vendor key's prefix where its rule starts
  * (`VENDOR_PREFIX`). A digest that does is taken by the vendor rule, by that prefix and not by its
  * shape — rarely, but often enough across 2,000 draws to fail a run now and then (review #501 on
  * #1571: about 2% of runs).
@@ -4474,10 +4478,10 @@ describe('redactSecretFieldsInJsonText — its escaped strings scrubbed decoded 
     expect(scrub(result(stdout))).toEqual({ value: result(expected), redactedValues: 1 });
   });
 
-  // Since redaction stage 2 the tail check reads `nPGPASSWORD` as written by the field rule, so the
-  // name here is one only the value rules read, and only as an env name: decoded.
-  it('is needed: the value patterns over the text as written pass an env line after `\\n`', () => {
-    const text = result(`HOME=/workspace\nWORKER_HANDLE=${FAKE}`);
+  // Since legacy 1016's slice 2a the rules start after an escape as written too, so the name here is
+  // one only decoding spells: a letter of it is an escape.
+  it('is needed: the value patterns over the text as written pass a name with an escape in it', () => {
+    const text = result(`HOME=/workspace\nWORKER_HANDLE=${FAKE}`).replace('HAND', 'H\\u0041ND');
     expect(scrubSecretValues(text)).toEqual({ value: text, redactedValues: 0 });
     expect(scrub(text)).toEqual({
       value: result(`HOME=/workspace\nWORKER_HANDLE=${REDACTED}`),
@@ -5150,7 +5154,11 @@ describe('redactSecrets — jsonTextFields: the key rule over strings that are J
   });
 
   it('without isSecretKey, its escaped strings decoded all the same — no key rule (legacy 1011)', () => {
-    const dump = JSON.stringify({ stdout: `a\nBearer ${FAKE}\nb`, handle: 4321 });
+    // A scheme only decoding spells: the rules start after the `\n` as written too.
+    const dump = JSON.stringify({ stdout: `a\nBearer ${FAKE}\nb`, handle: 4321 }).replace(
+      'Bear',
+      'Be\\u0061r',
+    );
     for (const jsonTextFields of [false, true]) {
       const redacted = redactSecrets({ text: dump }, { jsonTextFields });
       const text = (redacted.value as { text: string }).text;
