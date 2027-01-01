@@ -100,7 +100,8 @@ import { getOrCreateWorkerRunSource } from './worker-run-source.js';
  *     undeclared type is left behind; the guard's own `ontology_violation` audit row only exists
  *     in `warn` mode, hence the separate row here;
  *   - the gateway handler's pre-write findings (`worker-result-handler.ts`, passed in as
- *     `preRejected`): a ref naming a protected meta-ontology type (I16 — the entry is never
+ *     `preRejected`): every fact of a Worker not declared to write any (legacy 1186,
+ *     `fact-declaration.ts`), a ref naming a protected meta-ontology type (I16 — the entry is never
  *     attempted, so the invariant holds exactly as before), an `{objectId}` that does not exist, a
  *     `proposedOperations[].gatekeeperId` naming no Gatekeeper, a proposal `proposeOperation`
  *     would refuse (a new name breaking the name rule, an identity the proposer may not write
@@ -143,10 +144,12 @@ export interface PostWorkerResultInput {
 
 /** Why one `factsToAssert[]` entry was refused (module doc comment, "per-entry refusals"):
  *  the ontology guard's own reasons (`reject` mode, at the write point), or the gateway
- *  handler's pre-write refusals — a ref naming a protected meta-ontology type (I16), or an
- *  `{objectId}` ref that does not exist. */
+ *  handler's pre-write refusals — the capabilities declared for the Worker leave `assert_fact` out
+ *  (legacy 1186), a ref naming a protected meta-ontology type (I16), or an `{objectId}` ref that
+ *  does not exist. */
 export type ResultFactRejectionReason =
   | OntologyViolationDetails['reason']
+  | 'assert_fact_not_declared'
   | 'meta_ontology_type'
   | 'object_not_found';
 
