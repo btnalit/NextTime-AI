@@ -10,7 +10,6 @@ import {
   type StepRunWaitingReason,
   type TaskStatus,
   type WorkerPlanStep,
-  isStepCheckMade,
   isWorkerPlanStep,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -92,6 +91,7 @@ import {
   holdMayBeDeclared,
   workStarted,
 } from './check-baselines.js';
+import { READING_DIFFERS } from './compare.js';
 import {
   type NotContinuedReason,
   type StepContinuationDecision,
@@ -109,8 +109,6 @@ import {
   DEFAULT_MAX_ATTEMPTS,
   GoalPlanSchema,
   type PlanStep,
-  type StepAcceptanceCheck,
-  checksNotMade,
   isPlatformAcceptanceCheck,
   planStep,
   roundAcceptance,
@@ -182,11 +180,7 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      step's first attempt that ended without an accepted result (`contract_violation`, S11
  *      GO5d-1, §4.7, legacy 358) is reworked once; every other category pauses the GoalRun. A step
  *      no longer part of the current plan is not judged at all (I-G2: a late result is kept on
- *      its Task, it moves nothing) and the GoalRun pauses `needs_decision`. So it does, whatever
- *      the phase, at a step with an acceptance check this version does not make (OC-0:
- *      `observe_compare` — only the plan of a goal a later version made holds one): no attempt of it
- *      starts and no round of it opens or is judged; an attempt that was running is recorded, and the
- *      step waits on its acceptance.
+ *      its Task, it moves nothing) and the GoalRun pauses `needs_decision`.
  *      **An operation step** (GO19b) has no Task: its attempt is the one ActionRequest the platform
  *      made for it (`action_request_id`, I-G12), and is judged by that request alone. In flight or in
  *      doubt, the step waits as a Worker's does, the platform's reconcile check being the one the
@@ -371,6 +365,9 @@ function unmetEvidence(check: AcceptanceCheckRow): string {
   if (check.kind === 'fact_predicate') return 'the Fact it saw did not satisfy the predicate';
   if (check.kind === 'observe_absent') {
     return `its observation found the thing still there (${TARGET_STILL_PRESENT}): the gate answered with it, not that it does not exist`;
+  }
+  if (check.kind === 'observe_compare') {
+    return `what the step reported is not what the platform then saw (${READING_DIFFERS}) — the report may be wrong, or the thing may have changed since`;
   }
   return 'its observation did not satisfy the predicate';
 }
@@ -634,15 +631,6 @@ function redoneBy(step: StepRunRow): string {
   return step.kind === 'operation'
     ? 'only its checks are made again: its action ran and is not run again unless the plan changes the step'
     : 'its work is done again';
-}
-
-/** OC-0: why the run pauses at a step with acceptance checks this version does not make; `null` when
- *  it makes them all. */
-function checksNotMadeDetail(entry: PlanStep): string | null {
-  const notMade = checksNotMade(entry);
-  return notMade.length === 0
-    ? null
-    : `${notMade.join('; ')} — resume the run once the platform does, or cancel it`;
 }
 
 /** Legacy 967 stage 3 (W3-3b): the pause's detail when an attempt that continues another is not
@@ -1152,15 +1140,6 @@ class Advance {
     return null;
   }
 
-  /** The acceptance checks `entry` declares, when this version makes each of them; otherwise `null`,
-   *  and the run pauses for a person (OC-0). */
-  private async checksToMake(entry: WorkPlanStep): Promise<readonly StepAcceptanceCheck[] | null> {
-    const notMade = checksNotMadeDetail(entry);
-    if (notMade === null) return (entry.acceptance ?? []).filter(isStepCheckMade);
-    await this.pause('needs_decision', notMade);
-    return null;
-  }
-
   /** Whether the step is still part of the current plan, unchanged (I-G2). */
   private async inCurrentPlan(step: StepRunRow): Promise<boolean> {
     const current = this.goal.currentRevision;
@@ -1323,9 +1302,7 @@ class Advance {
           return;
         }
         // A paused run observes nothing: its resume opens the round (`verifyStep`).
-        if (this.status !== 'running') return;
-        const checks = await this.checksToMake(entry);
-        if (checks) await this.openStepRound(step, checks);
+        if (this.status === 'running') await this.openStepRound(step, entry);
         return;
       }
       await this.moveStep(step, 'succeed', { audit: delivered });
@@ -1415,8 +1392,7 @@ class Advance {
       await this.holdStep(step, 'acceptance', audit);
       // A paused run observes nothing: its resume opens the round (`verifyStep`).
       if (this.status !== 'running') return;
-      const checks = await this.checksToMake(entry);
-      if (checks) await this.openStepRound(step, checks);
+      await this.openStepRound(step, entry);
       return;
     }
     await this.moveStep(step, 'fail', {
@@ -1574,18 +1550,16 @@ class Advance {
   /**
    * GO4b: a step waiting on its acceptance — see the module comment, phase A. Its current round is
    * the latest one opened since it started waiting; a round with a superseded check ended under a
-   * pause, so the run verifies the step again in a new one once it runs. With a check this version
-   * does not make (OC-0) the step stays as it is, whatever its round came to.
+   * pause, so the run verifies the step again in a new one once it runs.
    */
   private async verifyStep(step: StepRunRow): Promise<void> {
-    const entry = await this.workEntry(step);
-    const checks = entry && (await this.checksToMake(entry));
-    if (!checks) return;
     if (step.waitingReason === 'acceptance_unavailable') {
       // Waits on a person, for whom the run paused: their resume verifies the step again.
       if (this.status !== 'running') return;
+      const entry = await this.workEntry(step);
+      if (!entry) return;
       await this.holdStep(step, 'acceptance', { reverify: true });
-      await this.openStepRound(step, checks);
+      await this.openStepRound(step, entry);
       return;
     }
     const round = await readCurrentStepAcceptanceRound(
@@ -1596,8 +1570,14 @@ class Advance {
     );
     if (round.length === 0 || round.some((check) => check.status === 'superseded')) {
       if (this.status !== 'running') return;
-      await this.openStepRound(step, checks);
-      return;
+      // I-OC3: a reading that differed is not looked at again for that, though a pause cut the rest
+      // of its round short: the step failed.
+      if (!round.some((check) => check.kind === 'observe_compare' && check.status === 'failed')) {
+        const entry = await this.workEntry(step);
+        if (!entry) return;
+        await this.openStepRound(step, entry);
+        return;
+      }
     }
     // The platform's settlement of each sets the run due.
     if (round.some((check) => check.status === 'pending')) return;
@@ -1645,18 +1625,15 @@ class Advance {
     });
   }
 
-  /** Opens a verification round of `step`'s declared `checks` for its current attempt. */
-  private async openStepRound(
-    step: StepRunRow,
-    checks: readonly StepAcceptanceCheck[],
-  ): Promise<void> {
+  /** Opens a verification round of `step`'s declared checks for its current attempt. */
+  private async openStepRound(step: StepRunRow, entry: WorkPlanStep): Promise<void> {
     await openStepAcceptanceRound(this.client, this.ws, {
       goalRunId: this.goal.id,
       stepRunId: step.id,
       stepKey: step.stepKey,
       stepAttempt: step.attemptCount,
       planRevision: step.introducedInRevision,
-      checks,
+      checks: entry.acceptance ?? [],
       actorPrincipalId: this.requester,
     });
   }
@@ -2064,7 +2041,6 @@ class Advance {
       await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
       return false;
     }
-    if (!(await this.checksToMake(entry))) return false;
     if (!(await this.inCurrentPlan(step))) {
       await this.pause('needs_decision', `step ${step.stepKey}: no longer in the current plan`);
       return false;
@@ -2205,7 +2181,7 @@ class Advance {
     steps: readonly StepRunRow[],
   ): Promise<'started' | 'later' | 'stop'> {
     const entry = await this.workerEntry(step);
-    if (!entry || !(await this.checksToMake(entry))) return 'stop';
+    if (!entry) return 'stop';
     if (!(await this.inCurrentPlan(step))) {
       await this.pause('needs_decision', `step ${step.stepKey}: no longer in the current plan`);
       return 'stop';
@@ -2386,13 +2362,6 @@ class Advance {
     // `control.ts`): say so rather than send them to a retry that is refused.
     const waits: string[] = [];
     for (const step of failed) {
-      // OC-0: nor does a retry run a step with an acceptance check this version does not make.
-      const entry = await this.entry(step);
-      const notDone = entry === null ? [] : checksNotMade(entry);
-      if (notDone.length > 0) {
-        waits.push(`${notDone.join('; ')} — resume the run once the platform does`);
-        continue;
-      }
       // GO19a: who said no, and why, is on the request, for whoever may read it.
       if (step.kind === 'approval') {
         waits.push(

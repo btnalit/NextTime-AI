@@ -93,6 +93,7 @@ import {
   sweepGoalCancelCleanup,
 } from './advancer.js';
 import { GOAL_CANCELLED_WITHDRAW_REASON } from './cancelling.js';
+import { comparedValuesAgree } from './compare.js';
 import { cancelGoalRun, pauseGoalRun, releaseGoalRunHold, resumeGoalRun } from './control.js';
 import { takeCheckBaselines } from './fake-check-baselines.js';
 import { GoalPlanValidationError, nestedProblem } from './plan.js';
@@ -230,6 +231,7 @@ interface StepSpec {
   readonly input?: unknown;
   readonly reconcile?: readonly unknown[];
   readonly acceptance?: readonly unknown[];
+  readonly outputSchema?: unknown;
 }
 
 interface AttemptTaskRow {
@@ -316,6 +318,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           ...(step.maxAttempts ? { maxAttempts: step.maxAttempts } : {}),
           ...(step.reconcile ? { reconcile: step.reconcile } : {}),
           ...(step.acceptance ? { acceptance: step.acceptance } : {}),
+          ...(step.outputSchema ? { outputSchema: step.outputSchema } : {}),
         })),
       };
     }
@@ -457,12 +460,17 @@ describe.runIf(DATABASE_URL !== undefined)(
     }
 
     /** The Worker of the step's latest attempt reports its result (`report_task_result`). */
-    async function completeStep(stepRunId: string, requesterId: string): Promise<string> {
+    async function completeStep(
+      stepRunId: string,
+      requesterId: string,
+      output?: Record<string, unknown>,
+    ): Promise<string> {
       const task = await latestAttempt(stepRunId);
       const runId = await latestRun(stepRunId);
       await asRequester(requesterId, (client) =>
         completeTaskWithResult(client, workspaceId, requesterId, task.id, runId, {
           summary: 'done',
+          ...(output ? { output } : {}),
         }),
       );
       return task.id;
@@ -7557,299 +7565,796 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await rowsOf(bare.goalRunId)).toMatchObject([{ status: 'superseded' }]);
       });
 
-      describe('a check a later version makes, met after a rollback (OC-0)', () => {
-        const CONSTRAINTS = ['step_acceptance_checks_kind', 'step_acceptance_checks_shape'];
-        let declared: readonly { name: string; def: string }[] = [];
-
-        // The tables as the version that makes the kind leaves them: a rollback keeps its schema.
-        beforeAll(async () => {
-          declared = await raw(
-            `select conname as name, pg_get_constraintdef(oid) as def from pg_constraint
-              where conrelid = 'step_acceptance_checks'::regclass and conname = any($1)`,
-            [CONSTRAINTS],
-          );
-          expect(declared).toHaveLength(CONSTRAINTS.length);
-          for (const { name, def } of declared) {
-            await raw(`alter table step_acceptance_checks drop constraint ${name},
-              add constraint ${name} check (kind = 'observe_compare' or ${def.slice('CHECK '.length)})`);
-          }
-        });
-
-        afterAll(async () => {
-          await raw("delete from step_acceptance_checks where kind = 'observe_compare'");
-          for (const { name, def } of declared) {
-            await raw(
-              `alter table step_acceptance_checks drop constraint ${name}, add constraint ${name} ${def}`,
-            );
-          }
-        });
-
-        const compare = (key = 'as_reported') => ({
-          kind: 'observe_compare',
-          key,
-          reading: { path: 'state' },
+      describe('a check that holds what the Worker reported to what the platform sees (OC-1)', () => {
+        /** What step `a` reports. */
+        const SCHEMA = {
+          type: 'object',
+          properties: {
+            state: { type: 'string' },
+            replicas: { type: 'number' },
+            names: { type: 'array', items: { type: 'string' } },
+            rows: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: { name: { type: 'string' }, up: { type: 'boolean' } },
+              },
+            },
+            note: { type: 'string' },
+          },
+        };
+        const ONCE = { maxAttempts: 3, backoffMs: () => 60_000 };
+        type Said = {
+          readonly relation?: 'equals' | 'same_set';
+          readonly reading?: string;
+          readonly observed?: string;
+        };
+        const compare = ({
+          relation = 'equals',
+          reading = 'state',
+          observed = 'state',
+        }: Said = {}) => ({
+          kind: 'observe_compare' as const,
+          key: 'as_reported',
+          reading: { path: reading },
           observe: {
             gatekeeperId: gate,
             operation: 'svc.status',
             params: { name: 'web' },
-            path: 'state',
+            path: observed,
           },
-          relation: 'equals',
+          relation,
         });
-        const NOT_MADE =
-          'step "a": acceptance[1] "as_reported": this version does not make observe_compare checks';
-        const DETAIL = `${NOT_MADE} — resume the run once the platform does, or cancel it`;
+        const answering = (data: unknown) => {
+          observeClient.answer = async () => ({ data });
+        };
 
-        /** Step `a`'s second check, `as_reported`, becomes one a later version makes — in the plan,
-         *  and in every round there is of it. */
-        async function madeByALaterVersion(goalRunId: string): Promise<void> {
-          await raw(
-            `update plan_revisions set plan = jsonb_set(plan, '{steps,0,acceptance,1}', $3::jsonb)
-              where workspace_id = $1 and goal_run_id = $2`,
-            [workspaceId, goalRunId, JSON.stringify(compare())],
-          );
-          await raw(
-            `update step_acceptance_checks set kind = 'observe_compare', observation_check = null
-              where workspace_id = $1 and goal_run_id = $2 and check_key = 'as_reported'`,
-            [workspaceId, goalRunId],
-          );
-        }
-
-        /** A goal whose step `a` waits on its acceptance in a round of a check this version makes,
-         *  passed, and one it does not, pending: what the rollback leaves. */
-        async function rolledBack(requester: string) {
-          const { goalRunId, a } = await verifyingStep(requester, [
-            observe('up'),
-            observe('as_reported'),
+        /** A goal whose step `a` reported `output` and waits on `said`, `b` behind it. */
+        async function reported(
+          requester: string,
+          output: Record<string, unknown>,
+          said: Said = {},
+          others: readonly unknown[] = [],
+        ) {
+          const goalRunId = await startGoal(requester, [
+            { key: 'a', outputSchema: SCHEMA, acceptance: [...others, compare(said)] },
+            { key: 'b', dependsOn: ['a'] },
           ]);
-          await completeStep(a.id, requester);
           await advance(goalRunId, requester);
-          observeClient.answer = RUNNING;
-          expect(await observeNow(goalRunId, 'up')).toBe('passed');
-          await madeByALaterVersion(goalRunId);
+          const a = (await stepsOf(goalRunId)).a as StepRunRow;
+          await completeStep(a.id, requester, output);
+          await advance(goalRunId, requester);
           return { goalRunId, a };
         }
+        const rowOf = async (goalRunId: string) =>
+          (await rowsOf(goalRunId)).filter((row) => row.checkKey === 'as_reported').at(-1);
+        const look = (goalRunId: string, options = ONCE) =>
+          observeNow(goalRunId, 'as_reported', options);
 
-        /** Nothing but the scan would advance the run before then. */
-        const nextTickInAnHour = (goalRunId: string) =>
-          raw(
-            "update goal_runs set next_tick_at = now() + interval '1 hour' where workspace_id = $1 and id = $2",
-            [workspaceId, goalRunId],
-          );
-        const roundsOf = async (goalRunId: string) =>
-          (await rowsOf(goalRunId)).map((row) => [row.round, row.checkKey, row.status]);
-        async function expectPausedAt(goalRunId: string, detail = DETAIL) {
+        it('agrees: one look settles it, each value kept on its own side, and only then does the step succeed and the next one start', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId, a } = await reported(requester, { state: 'running' });
+          const { kind, key, ...declared } = compare();
+          expect(await rowOf(goalRunId)).toMatchObject({
+            kind,
+            checkKey: key,
+            status: 'pending',
+            compareCheck: declared,
+            observationCheck: null,
+            reading: null,
+          });
+          expect((await stepsOf(goalRunId)).b?.status).toBe('pending');
+
+          answering({ name: 'web', state: 'running' });
+          const calls = observeClient.calls.length;
+          expect(await look(goalRunId)).toBe('passed');
+          expect(observeClient.calls.slice(calls).map((call) => call.input)).toEqual([
+            {
+              operation: 'svc.status',
+              params: { name: 'web' },
+              onBehalfOf: requester,
+              operationDigest: expect.any(String),
+            },
+          ]);
+          const [evidence] = await evidenceOf(goalRunId);
+          expect(evidence?.content).toMatchObject({
+            purpose: 'step_acceptance_check',
+            goalRunId,
+            stepRunId: a.id,
+            stepAttempt: 1,
+            round: 1,
+            checkKey: key,
+            gatekeeperId: gate,
+            operation: 'svc.status',
+            path: 'state',
+            value: 'running',
+            result: { name: 'web', state: 'running' },
+          });
+          for (const field of ['expect', 'outcome', 'absent', 'reading']) {
+            expect(evidence?.content).not.toHaveProperty(field);
+          }
+          expect(await rowOf(goalRunId)).toMatchObject({
+            status: 'passed',
+            reading: 'running',
+            lastError: null,
+            observationId: evidence?.id,
+            attempts: 1,
+          });
+          await advance(goalRunId, requester);
+          const steps = await stepsOf(goalRunId);
+          expect(steps.a?.status).toBe('succeeded');
+          expect(steps.b?.status).toBe('running');
+        });
+
+        it('differs: the first answer fails the step for a person, no value in the audit or the pause; done again, the new attempt’s own report is held to a new look', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId, a } = await reported(requester, { state: 'zz-reported' });
+          answering({ state: 'zz-seen' });
+          const calls = observeClient.calls.length;
+          expect(await look(goalRunId)).toBe('failed');
+          expect(observeClient.calls).toHaveLength(calls + 1);
+          expect(await rowOf(goalRunId)).toMatchObject({
+            status: 'failed',
+            reading: 'zz-reported',
+            lastError: 'reading_differs',
+            attempts: 1,
+          });
+          await advance(goalRunId, requester);
+          expect((await stepsOf(goalRunId)).a).toMatchObject({
+            status: 'failed',
+            failureCategory: 'verification_failed',
+          });
           expect(await goalOf(goalRunId)).toMatchObject({
             status: 'paused',
             pauseReason: 'needs_decision',
           });
-          expect(await pauseDetail(goalRunId)).toBe(detail);
-        }
+          expect(await pauseDetail(goalRunId)).toBe(
+            'step a: attempt 1: acceptance check as_reported: what the step reported is not what the platform then saw (reading_differs) — the report may be wrong, or the thing may have changed since; retry the step (its work is done again), revise the plan or cancel',
+          );
+          const audited = JSON.stringify([await goalAudit(goalRunId), await stepAudit(goalRunId)]);
+          expect(audited).toContain('reading_differs');
+          expect(audited).not.toContain('zz-');
 
-        it('the scan sets a run waiting on one due, and the advance pauses it for a person: the check ends with its round, the step stays as it is, nothing is asked', async () => {
-          const requester = await newPrincipal();
-          const { goalRunId, a } = await rolledBack(requester);
-          await nextTickInAnHour(goalRunId);
-          await markReconcileDue(pool);
-          expect(await isDue(goalRunId)).toBe(true);
-
-          const calls = observeClient.calls.length;
+          await resumeAs(goalRunId, requester, ['a']);
           await advance(goalRunId, requester);
-          await expectPausedAt(goalRunId);
-          expect(await roundsOf(goalRunId)).toEqual([
-            [1, 'as_reported', 'superseded'],
-            [1, 'up', 'passed'],
+          // I-OC6: the Worker that does it again is told nothing of the check.
+          const again = await raw('select * from tasks where workspace_id = $1 and id = $2', [
+            workspaceId,
+            (await latestAttempt(a.id)).id,
           ]);
-          const steps = await stepsOf(goalRunId);
-          expect(steps.a).toMatchObject({ status: 'waiting', waitingReason: 'acceptance' });
-          expect(steps.b?.status).toBe('pending');
-          expect(await attemptTasks(a.id)).toHaveLength(1);
-          expect(observeClient.calls).toHaveLength(calls);
-
-          // Paused, it is not woken again.
-          await nextTickInAnHour(goalRunId);
-          await markReconcileDue(pool);
-          expect(await isDue(goalRunId)).toBe(false);
+          expect(again).toHaveLength(1);
+          expect(JSON.stringify(again)).not.toMatch(/zz-|reading_differs/);
+          await completeStep(a.id, requester, { state: 'zz-seen' });
+          await advance(goalRunId, requester);
+          expect(await look(goalRunId)).toBe('passed');
+          expect(
+            (await rowsOf(goalRunId)).map((row) => [row.stepAttempt, row.status, row.reading]),
+          ).toEqual([
+            [1, 'failed', 'zz-reported'],
+            [2, 'passed', 'zz-seen'],
+          ]);
         });
 
-        it('the scan is not woken by a pending check this version makes, nor by one whose step no longer waits on its checks', async () => {
-          const requester = await newPrincipal();
-          const { goalRunId, a } = await verifyingStep(requester);
-          await completeStep(a.id, requester);
-          await advance(goalRunId, requester);
-          const wakes = async () => {
-            await nextTickInAnHour(goalRunId);
-            await markReconcileDue(pool);
-            return isDue(goalRunId);
-          };
-          const pendingIs = (kind: string, observation: object | null, fact: object | null) =>
-            raw(
-              `update step_acceptance_checks set kind = $3, observation_check = $4, fact_check = $5
-                where workspace_id = $1 and goal_run_id = $2`,
-              [
-                workspaceId,
-                goalRunId,
-                kind,
-                observation && JSON.stringify(observation),
-                fact && JSON.stringify(fact),
+        it.each<[string, Said, Record<string, unknown>, unknown, string]>([
+          [
+            'the same set in another order, with a repeat',
+            { relation: 'same_set', reading: 'names', observed: 'items[].name' },
+            { names: ['b', 'a', 'a'] },
+            { items: [{ name: 'a' }, { name: 'b' }] },
+            'passed',
+          ],
+          [
+            'one more in the report',
+            { relation: 'same_set', reading: 'names', observed: 'items[].name' },
+            { names: ['a', 'b'] },
+            { items: [{ name: 'a' }] },
+            'failed',
+          ],
+          [
+            'one more at the gate',
+            { relation: 'same_set', reading: 'names', observed: 'items[].name' },
+            { names: ['a'] },
+            { items: [{ name: 'a' }, { name: 'b' }] },
+            'failed',
+          ],
+          [
+            'nothing on either side',
+            { relation: 'same_set', reading: 'names', observed: 'items[].name' },
+            { names: [] },
+            { items: [] },
+            'passed',
+          ],
+          [
+            'a number written another way',
+            { reading: 'replicas', observed: 'n' },
+            { replicas: 1 },
+            JSON.parse('{"n":1.0}'),
+            'passed',
+          ],
+          [
+            'a number and its text',
+            { reading: 'replicas', observed: 'n' },
+            { replicas: 1 },
+            { n: '1' },
+            'failed',
+          ],
+          [
+            'a count of what was reported',
+            { reading: 'length(rows[?up])', observed: 'up' },
+            {
+              rows: [
+                { name: 'a', up: true },
+                { name: 'b', up: false },
               ],
-            );
-          const { expect: _, ...absence } = observe().check;
-          for (const [kind, observation, fact] of [
-            ['observe_predicate', observe().check, null],
-            ['observe_absent', absence, null],
-            ['fact_predicate', null, {}],
-          ] as const) {
-            await pendingIs(kind, observation, fact);
-            expect(await wakes(), kind).toBe(false);
-          }
-          await pendingIs('observe_compare', null, null);
-          expect(await wakes()).toBe(true);
-          await raw(
-            "update step_runs set waiting_reason = 'reconcile' where workspace_id = $1 and id = $2",
-            [workspaceId, a.id],
-          );
-          expect(await wakes()).toBe(false);
-        });
-
-        it('resumed here, the run pauses again before a round is opened, and its requester can leave it', async () => {
+            },
+            { up: 1 },
+            'passed',
+          ],
+        ])('%s: %o', async (_name, said, output, answer, outcome) => {
           const requester = await newPrincipal();
-          const { goalRunId } = await rolledBack(requester);
-          await pauseAs(goalRunId, requester);
-          const rounds = await roundsOf(goalRunId);
-          for (let time = 0; time < 2; time += 1) {
-            await resumeAs(goalRunId, requester);
-            await advance(goalRunId, requester);
-            await expectPausedAt(goalRunId);
-            expect(await roundsOf(goalRunId)).toEqual(rounds);
-          }
-          await asRequester(requester, (client) =>
-            cancelGoalRun(client, workspaceId, { goalRunId, actor: by(requester) }),
-          );
-          await advance(goalRunId, requester);
-          expect(await goalOf(goalRunId)).toMatchObject({ status: 'cancelled' });
+          const { goalRunId } = await reported(requester, output, said);
+          answering(answer);
+          expect(await look(goalRunId)).toBe(outcome);
         });
 
-        it('one that could not be made there is not verified again here', async () => {
-          const requester = await newPrincipal();
-          const { goalRunId, a } = await rolledBack(requester);
-          await raw(
-            `update step_acceptance_checks set status = 'unavailable', settled_at = now()
-              where workspace_id = $1 and goal_run_id = $2 and check_key = 'as_reported'`,
-            [workspaceId, goalRunId],
-          );
-          await raw(
-            `update step_runs set waiting_reason = 'acceptance_unavailable'
-              where workspace_id = $1 and id = $2`,
-            [workspaceId, a.id],
-          );
-          await pauseAs(goalRunId, requester);
-          await resumeAs(goalRunId, requester);
-          await advance(goalRunId, requester);
-          await expectPausedAt(goalRunId);
-          expect((await stepsOf(goalRunId)).a).toMatchObject({
-            status: 'waiting',
-            waitingReason: 'acceptance_unavailable',
-          });
-          expect(await roundsOf(goalRunId)).toEqual([
-            [1, 'as_reported', 'unavailable'],
-            [1, 'up', 'passed'],
-          ]);
-        });
-
-        it.each(['passed', 'failed'])(
-          'one a later version settled %s moves nothing here: the step is judged by the version that makes it',
-          async (status) => {
+        it.each<[string, Said, Record<string, unknown>, unknown, boolean]>([
+          [
+            'reading_nothing_selected',
+            { reading: 'rows[0].name' },
+            { rows: [] },
+            { state: 'x' },
+            false,
+          ],
+          [
+            'reading_field_never_there',
+            { relation: 'same_set', reading: 'rows[].name', observed: 'names' },
+            { rows: [{ up: true }] },
+            { names: [] },
+            false,
+          ],
+          [
+            'reading_credential',
+            { reading: 'note' },
+            { note: 'Bearer abcdefghijklmnopqrstuvwxyz0123' },
+            { state: 'x' },
+            false,
+          ],
+          [
+            'reading_value_too_long',
+            { reading: 'note' },
+            { note: 'long words '.repeat(400) },
+            { state: 'x' },
+            false,
+          ],
+          [
+            'observed_nothing_selected',
+            { observed: 'items[0].name' },
+            { state: 'x' },
+            { items: [] },
+            true,
+          ],
+          [
+            'observed_field_never_there',
+            { relation: 'same_set', reading: 'names', observed: 'items[].nmae' },
+            { names: [] },
+            { items: [{ name: 'a' }] },
+            true,
+          ],
+          [
+            'observed_credential',
+            { observed: 'values(db)[0]' },
+            { state: 'x' },
+            { db: { password: 'plain' } },
+            true,
+          ],
+          [
+            'observed_value_too_long',
+            { observed: 'text' },
+            { state: 'x' },
+            { text: 'long words '.repeat(400) },
+            true,
+          ],
+          ['not_comparable', { observed: 'item' }, { state: 'x' }, { item: { name: 'a' } }, true],
+        ])(
+          '%s: not made, and said by its code alone',
+          async (code, said, output, answer, asked) => {
             const requester = await newPrincipal();
-            const { goalRunId } = await rolledBack(requester);
-            await raw(
-              `update step_acceptance_checks set status = $3, settled_at = now(), observation_id =
-                      (select observation_id from step_acceptance_checks up
-                        where up.workspace_id = $1 and up.goal_run_id = $2 and up.check_key = 'up')
-                where workspace_id = $1 and goal_run_id = $2 and check_key = 'as_reported'`,
-              [workspaceId, goalRunId, status],
-            );
+            const { goalRunId } = await reported(requester, output, said);
+            answering(answer);
+            const calls = observeClient.calls.length;
+            expect(await look(goalRunId)).toBe('unavailable');
+            // No reading, no question to the gate; what the gate did answer is kept, without a value.
+            expect(observeClient.calls.length - calls).toBe(asked ? 1 : 0);
+            const [evidence, ...more] = await evidenceOf(goalRunId);
+            expect(more).toEqual([]);
+            if (asked) expect(evidence?.content).not.toHaveProperty('value');
+            else expect(evidence).toBeUndefined();
+            expect(await rowOf(goalRunId)).toMatchObject({
+              status: 'unavailable',
+              reading: null,
+              lastError: code,
+              observationId: evidence?.id ?? null,
+              attempts: 1,
+            });
             await advance(goalRunId, requester);
-            await expectPausedAt(goalRunId);
             expect((await stepsOf(goalRunId)).a).toMatchObject({
               status: 'waiting',
-              waitingReason: 'acceptance',
+              waitingReason: 'acceptance_unavailable',
             });
-            expect(await roundsOf(goalRunId)).toEqual([
-              [1, 'as_reported', status],
-              [1, 'up', 'passed'],
-            ]);
+            expect(await pauseDetail(goalRunId)).toBe(
+              `step a: attempt 1: acceptance check as_reported: could not be made (${code}); resume the run to verify the step again, revise the plan or cancel`,
+            );
           },
         );
 
-        it('its pending rows take no place among the checks to make: an older one is not listed before one this version makes', async () => {
-          const stuck = await rolledBack(await newPrincipal());
+        it.each([
+          "items[?state=='exited'].Name",
+          "items[?state=='exited'][].Name",
+          "items[?state=='exited'][?name=='web'].name",
+          "items[?state.Status=='exited'].name",
+        ])('%s finds nothing ever: an empty report does not agree with it', async (observed) => {
           const requester = await newPrincipal();
-          const plain = await verifyingStep(requester);
-          await completeStep(plain.a.id, requester);
-          await advance(plain.goalRunId, requester);
-          for (const [goalRunId, age] of [
-            [stuck.goalRunId, '3 days'],
-            [plain.goalRunId, '2 days'],
-          ]) {
-            await raw(
-              `update step_acceptance_checks set next_attempt_at = now() - $3::interval
-                where workspace_id = $1 and goal_run_id = $2 and status = 'pending'`,
-              [workspaceId, goalRunId, age],
-            );
-          }
-          expect(await listDueAcceptanceChecks(pool, 1)).toMatchObject([
-            { goalRunId: plain.goalRunId, checkKey: 'up' },
-          ]);
-          expect(await dueOf(stuck.goalRunId)).toEqual([]);
-          observeClient.answer = RUNNING;
-          expect(await observeNow(plain.goalRunId)).toBe('passed');
-
-          // Its round over, one is listed, to be ended without a call.
-          await raw(
-            "update step_runs set status = 'running', waiting_reason = null where workspace_id = $1 and id = $2",
-            [workspaceId, stuck.a.id],
+          const { goalRunId } = await reported(
+            requester,
+            { names: [] },
+            { relation: 'same_set', reading: 'names', observed },
           );
-          const [leftover] = await dueOf(stuck.goalRunId);
-          expect(leftover).toMatchObject({ checkKey: 'as_reported', closedBy: expect.any(String) });
-          const calls = observeClient.calls.length;
-          expect(await runAcceptanceCheck(checkDeps(), leftover as DueAcceptanceCheck)).toBe(
-            'superseded',
-          );
-          expect(observeClient.calls).toHaveLength(calls);
+          answering({
+            items: [
+              { name: 'web', state: 'exited' },
+              { name: 'db', state: 'running' },
+            ],
+          });
+          expect(await look(goalRunId)).toBe('unavailable');
+          expect(await rowOf(goalRunId)).toMatchObject({ lastError: 'observed_field_never_there' });
+          await advance(goalRunId, requester);
+          expect((await stepsOf(goalRunId)).b?.status).toBe('pending');
         });
 
-        it('an attempt that runs through the rollback is recorded when it ends: the step waits on its acceptance, no round is opened, the run pauses', async () => {
+        it('a look a pause came before is made in a new round once the goal resumes', async () => {
           const requester = await newPrincipal();
-          const { goalRunId, a } = await verifyingStep(requester, [
-            observe('up'),
-            observe('as_reported'),
-          ]);
-          await madeByALaterVersion(goalRunId);
-          // While it runs, nothing is wrong.
-          expect(await advance(goalRunId, requester)).toMatchObject({ status: 'running' });
-          await completeStep(a.id, requester);
+          const { goalRunId } = await reported(requester, { state: 'running' });
+          await pauseAs(goalRunId, requester);
           await advance(goalRunId, requester);
-          await expectPausedAt(goalRunId);
-          expect((await stepsOf(goalRunId)).a).toMatchObject({
-            status: 'waiting',
-            waitingReason: 'acceptance',
-            attemptCount: 1,
-          });
-          expect(await rowsOf(goalRunId)).toEqual([]);
+          await resumeAs(goalRunId, requester);
+          await advance(goalRunId, requester);
+          const stand = async () => [
+            (await stepsOf(goalRunId)).a?.status,
+            ...(await rowsOf(goalRunId)).map((row) => [row.round, row.status]),
+          ];
+          expect(await stand()).toEqual(['waiting', [1, 'superseded'], [2, 'pending']]);
+          answering({ state: 'running' });
+          expect(await look(goalRunId)).toBe('passed');
+          await advance(goalRunId, requester);
+          expect(await stand()).toEqual(['succeeded', [1, 'superseded'], [2, 'passed']]);
+        });
 
-          // Ended while the run is paused, it is recorded as well.
-          const other = await newPrincipal();
-          const later = await verifyingStep(other, [observe('up'), observe('as_reported')]);
-          await madeByALaterVersion(later.goalRunId);
-          await pauseAs(later.goalRunId, other);
-          await completeStep(later.a.id, other);
-          await advance(later.goalRunId, other);
-          expect((await stepsOf(later.goalRunId)).a).toMatchObject({
-            status: 'waiting',
-            waitingReason: 'acceptance',
+        it('a reading that differed is not looked at again when a pause cut the rest of its round short (I-OC3)', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId } = await reported(requester, { state: 'running' }, {}, [
+            observe('slow'),
+          ]);
+          answering({ state: 'exited' });
+          expect(await look(goalRunId)).toBe('failed');
+          expect(await observeNow(goalRunId, 'slow', ONCE)).toBe('retry');
+          await advance(goalRunId, requester);
+          expect((await stepsOf(goalRunId)).a?.status).toBe('waiting');
+          await pauseAs(goalRunId, requester);
+          await advance(goalRunId, requester);
+          expect((await stepsOf(goalRunId)).a?.status).toBe('waiting');
+          await resumeAs(goalRunId, requester);
+          await advance(goalRunId, requester);
+          expect(
+            (await rowsOf(goalRunId)).map((row) => [row.round, row.checkKey, row.status]),
+          ).toEqual(
+            expect.arrayContaining([
+              [1, 'as_reported', 'failed'],
+              [1, 'slow', 'superseded'],
+            ]),
+          );
+          expect(await rowsOf(goalRunId)).toHaveLength(2);
+          expect((await stepsOf(goalRunId)).a).toMatchObject({
+            status: 'failed',
+            failureCategory: 'verification_failed',
           });
-          expect(await rowsOf(later.goalRunId)).toEqual([]);
+          expect(await pauseDetail(goalRunId)).toContain('(reading_differs)');
+        });
+
+        it.each([
+          ['path_refused', 'reading', 'length(@)'],
+          ['path_refused', 'observe', 'length(@)'],
+          [
+            'credentials_in_path',
+            'reading',
+            "rows[?name=='Bearer abcdefghijklmnopqrstuvwxyz0123']",
+          ],
+        ])(
+          '%s: a %s path no longer taken, in a plan from before, is not looked by',
+          async (code, side, refused) => {
+            const requester = await newPrincipal();
+            const goalRunId = await startGoal(requester, [
+              { key: 'a', outputSchema: SCHEMA, acceptance: [compare()] },
+            ]);
+            await raw(
+              `update plan_revisions
+                  set plan = jsonb_set(plan, array['steps', '0', 'acceptance', '0', $3, 'path'], $4)
+                where workspace_id = $1 and goal_run_id = $2`,
+              [workspaceId, goalRunId, side, JSON.stringify(refused)],
+            );
+            await advance(goalRunId, requester);
+            const a = (await stepsOf(goalRunId)).a as StepRunRow;
+            await completeStep(a.id, requester, { state: 'x' });
+            await advance(goalRunId, requester);
+            const calls = observeClient.calls.length;
+            expect(await look(goalRunId)).toBe('unavailable');
+            expect(await rowOf(goalRunId)).toMatchObject({ lastError: code, reading: null });
+            expect(observeClient.calls).toHaveLength(calls);
+          },
+        );
+
+        it('a secret an output was kept with is hidden from the reading too', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId, a } = await reported(
+            requester,
+            { state: 'x' },
+            { reading: 'values(rows[0])[0]' },
+          );
+          await raw(
+            `update tasks set result = jsonb_set(result, '{output}', $3)
+              where workspace_id = $1 and id = $2`,
+            [
+              workspaceId,
+              (await latestAttempt(a.id)).id,
+              JSON.stringify({ rows: [{ password: 'zz-plain' }] }),
+            ],
+          );
+          expect(await look(goalRunId)).toBe('unavailable');
+          expect(await rowOf(goalRunId)).toMatchObject({
+            lastError: 'reading_credential',
+            reading: null,
+          });
+        });
+
+        it('what the gate says is not there is nothing to compare with, whatever a filter would make of it', async () => {
+          const requester = await newPrincipal();
+          const base = compare({
+            relation: 'same_set',
+            reading: 'names',
+            observed: 'items[].name',
+          });
+          const goalRunId = await startGoal(requester, [
+            {
+              key: 'a',
+              outputSchema: SCHEMA,
+              acceptance: [{ ...base, observe: { ...base.observe, operation: LOOKUP.name } }],
+            },
+          ]);
+          await advance(goalRunId, requester);
+          await completeStep((await stepsOf(goalRunId)).a?.id as string, requester, { names: [] });
+          await advance(goalRunId, requester);
+          observeClient.answer = async () => ({ data: null, absent: { status: 404 } });
+          expect(await look(goalRunId)).toBe('unavailable');
+          expect(await rowOf(goalRunId)).toMatchObject({ lastError: 'observed_absent' });
+          const [evidence] = await evidenceOf(goalRunId);
+          expect(evidence?.content).toMatchObject({ absent: { status: 404 } });
+        });
+
+        it('only no answer is tried again, to the cap; resumed, the step is verified in a new round without its work done again', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId, a } = await reported(requester, { state: 'running' });
+          observeClient.answer = async () => {
+            throw new GatekeeperClientError('could not connect', {
+              code: 'gate_unreachable',
+              status: 0,
+            });
+          };
+          const options = { maxAttempts: 2, backoffMs: () => 60_000 };
+          expect(await look(goalRunId, options)).toBe('retry');
+          expect(await rowOf(goalRunId)).toMatchObject({ status: 'pending', reading: null });
+          expect(await look(goalRunId, options)).toBe('unavailable');
+          expect(await rowOf(goalRunId)).toMatchObject({ attempts: 2, reading: null });
+          expect(await evidenceOf(goalRunId)).toEqual([]);
+          await advance(goalRunId, requester);
+          await resumeAs(goalRunId, requester);
+          await advance(goalRunId, requester);
+          answering({ state: 'running' });
+          expect(await look(goalRunId)).toBe('passed');
+          expect((await rowsOf(goalRunId)).map((row) => [row.round, row.stepAttempt])).toEqual([
+            [1, 1],
+            [2, 1],
+          ]);
+          expect(await attemptTasks(a.id)).toHaveLength(1);
+        });
+
+        it('two kernels on one check: one asks and settles, the other has nothing to do', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId } = await reported(requester, { state: 'running' });
+          answering({ state: 'running' });
+          const calls = observeClient.calls.length;
+          const [due] = await dueOf(goalRunId);
+          const both = await Promise.all(
+            [1, 2].map(() => runAcceptanceCheck(checkDeps(ONCE), due as DueAcceptanceCheck)),
+          );
+          expect(both.sort()).toEqual(['passed', 'skipped']);
+          expect(observeClient.calls).toHaveLength(calls + 1);
+          expect(await evidenceOf(goalRunId)).toHaveLength(1);
+        });
+
+        it('only a person’s read has the two values, and what each has that the other does not', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId } = await reported(
+            requester,
+            { names: ['a', 'b'] },
+            { relation: 'same_set', reading: 'names', observed: 'items[].name' },
+          );
+          answering({ items: [{ name: 'b' }, { name: 'c' }] });
+          await look(goalRunId);
+          const read = async (comparedValues?: boolean) => {
+            const view = await admin((client) =>
+              readGoalAcceptance(client, workspaceId, goalRunId, { comparedValues }),
+            );
+            return view?.steps[0]?.rounds[0]?.checks[0];
+          };
+          const {
+            kind: _kind,
+            key: _key,
+            ...declared
+          } = compare({
+            relation: 'same_set',
+            reading: 'names',
+            observed: 'items[].name',
+          });
+          expect(await read(true)).toMatchObject({
+            compare: declared,
+            compared: {
+              reading: ['a', 'b'],
+              observed: ['b', 'c'],
+              onlyInReading: ['a'],
+              onlyInObserved: ['c'],
+            },
+          });
+          expect(await read()).toMatchObject({
+            compare: declared,
+            compared: null,
+            status: 'failed',
+            lastError: 'reading_differs',
+          });
+        });
+
+        describe('the database settles it only on a look of its own, and judges the two again (goal/0030)', () => {
+          /** In a transaction that is rolled back, with every guard on. */
+          const tried = async (fn: (client: PoolClient) => Promise<unknown>): Promise<string> => {
+            let said = 'taken';
+            await admin(async (client) => {
+              await client.query('savepoint before_it');
+              try {
+                await fn(client);
+              } catch (err) {
+                said = (err as Error).message;
+              }
+              await client.query('rollback to savepoint before_it');
+            });
+            return said;
+          };
+          const NO_LOOK =
+            'step_acceptance_checks: a reading is held only to what the platform saw for this check — an Observation of this round and attempt, by the declared call and path';
+          const WRONG =
+            'step_acceptance_checks: a reading passes only when it is to what the platform saw as the plan says, and fails only when it is not';
+          const NO_RELATION =
+            'step_acceptance_checks: a reading and what the platform saw are compared only when the relation takes both';
+
+          /** One goal, its check agreed by the kernel: each case copies its Observation, changed, and
+           *  settles the same check, pending again, on the copy. */
+          async function settled(
+            said: Said = {},
+            output: object = { state: 'x' },
+            data: unknown = { state: 'x' },
+          ) {
+            const requester = await newPrincipal();
+            const { goalRunId } = await reported(
+              requester,
+              output as Record<string, unknown>,
+              said,
+            );
+            answering(data);
+            await look(goalRunId);
+            const row = await rowOf(goalRunId);
+            await raw(
+              `update step_acceptance_checks set status = 'pending', reading = null, settled_at = null,
+                      observation_id = null, last_error = null
+                where workspace_id = $1 and goal_run_id = $2`,
+              [workspaceId, goalRunId],
+            );
+            return (
+              status: 'passed' | 'failed' | 'unavailable',
+              reading: unknown,
+              change: { set?: Record<string, unknown>; drop?: readonly string[] } = {},
+            ) =>
+              tried(async (client) => {
+                const copied = await client.query<{ id: string }>(
+                  `insert into observations
+                     (workspace_id, source_id, activity_id, content)
+                   select workspace_id, source_id, activity_id,
+                          (content - $3::text[]) || $4::jsonb
+                     from observations where workspace_id = $1 and id = $2
+                   returning id`,
+                  [
+                    workspaceId,
+                    row?.observationId,
+                    change.drop ?? [],
+                    JSON.stringify(change.set ?? {}),
+                  ],
+                );
+                await client.query(
+                  `update step_acceptance_checks
+                      set status = $3, reading = $4::jsonb, observation_id = $5, settled_at = now()
+                    where workspace_id = $1 and goal_run_id = $2`,
+                  [
+                    workspaceId,
+                    goalRunId,
+                    status,
+                    reading === undefined ? null : JSON.stringify(reading),
+                    copied.rows[0]?.id,
+                  ],
+                );
+              });
+          }
+
+          it('both ways: passed holds, failed does not', async () => {
+            const settle = await settled();
+            expect(await settle('passed', 'x')).toBe('taken');
+            expect(await settle('failed', 'y')).toBe('taken');
+            expect(await settle('passed', 'y')).toBe(WRONG);
+            expect(await settle('failed', 'x')).toBe(WRONG);
+          });
+
+          it('a look of another check, round, attempt, step, goal, call or path is none; nor is one with a predicate, an absence or the reading in it', async () => {
+            const settle = await settled();
+            for (const set of [
+              { purpose: 'acceptance_check' },
+              { goalRunId: randomUUID() },
+              { stepRunId: randomUUID() },
+              { stepAttempt: 2 },
+              { round: 2 },
+              { checkKey: 'another' },
+              { gatekeeperId: randomUUID() },
+              { operation: 'svc.other' },
+              { path: 'name' },
+              { expect: null },
+              { absent: { status: 404 } },
+              { reading: 'x' },
+            ]) {
+              for (const [status, reading] of [
+                ['passed', 'x'],
+                ['failed', 'y'],
+              ] as const) {
+                expect(await settle(status, reading, { set }), JSON.stringify(set)).toBe(NO_LOOK);
+              }
+            }
+          });
+
+          it('values the relation does not take are neither agreed nor different', async () => {
+            const equals = await settled();
+            for (const [reading, value] of [
+              [['x'], ['x']],
+              [{ a: 1 }, { a: 1 }],
+              ['x', null],
+              ['x', ['x']],
+            ]) {
+              for (const status of ['passed', 'failed'] as const) {
+                expect(await equals(status, reading, { set: { value } })).toBe(NO_RELATION);
+              }
+            }
+            expect(await equals('failed', 'x', { drop: ['value'] })).toBe(NO_RELATION);
+            const sets = await settled(
+              { relation: 'same_set', reading: 'names', observed: 'items[].name' },
+              { names: ['a'] },
+              { items: [{ name: 'a' }] },
+            );
+            // `'["a"]' @> '"a"'` holds in PostgreSQL.
+            expect(await sets('passed', ['a'], { set: { value: 'a' } })).toBe(NO_RELATION);
+            expect(await sets('passed', [['a']], { set: { value: [['a']] } })).toBe(NO_RELATION);
+            expect(await sets('passed', [true], { set: { value: [true] } })).toBe(NO_RELATION);
+            expect(await sets('passed', ['a', 'a'], { set: { value: ['a'] } })).toBe('taken');
+          });
+
+          it('a reading is there exactly when it was compared', async () => {
+            const settle = await settled();
+            expect(await settle('unavailable', undefined)).toBe('taken');
+            expect(await settle('unavailable', 'x')).toMatch(/step_acceptance_checks_shape/);
+            expect(await settle('passed', undefined)).toMatch(
+              /a reading and what the platform saw/,
+            );
+          });
+
+          it('a row is opened as its step declares it, and what it declares never changes', async () => {
+            const requester = await newPrincipal();
+            const { goalRunId } = await reported(requester, { state: 'x' });
+            expect(
+              await tried((client) =>
+                client.query(
+                  `update step_acceptance_checks
+                      set compare_check = jsonb_set(compare_check, '{relation}', '"same_set"')
+                    where workspace_id = $1 and goal_run_id = $2`,
+                  [workspaceId, goalRunId],
+                ),
+              ),
+            ).toBe(
+              'step_acceptance_checks: what a check verifies, and for which round, never changes',
+            );
+            const opened = (
+              change: string,
+              also: 'observation_check' | 'fact_check' | null = null,
+            ) =>
+              tried((client) =>
+                client.query(
+                  `insert into step_acceptance_checks
+                     (workspace_id, goal_run_id, step_run_id, step_attempt, round, check_key,
+                      plan_revision, kind, compare_check${also === null ? '' : `, ${also}`})
+                   select workspace_id, goal_run_id, step_run_id, step_attempt, round + 1, check_key,
+                          plan_revision, kind, ${change}${also === null ? '' : ", '{}'::jsonb"}
+                     from step_acceptance_checks where workspace_id = $1 and goal_run_id = $2`,
+                  [workspaceId, goalRunId],
+                ),
+              );
+            expect(await opened('compare_check')).toBe('taken');
+            expect(await opened(`jsonb_set(compare_check, '{observe,path}', '"name"')`)).toBe(
+              "step_acceptance_checks: a check is one of its step's declared acceptance checks, as declared",
+            );
+            for (const also of ['observation_check', 'fact_check'] as const) {
+              expect(await opened('compare_check', also), also).toMatch(
+                /step_acceptance_checks_shape/,
+              );
+            }
+          });
+
+          it('agrees with the kernel’s own rule on every pair', async () => {
+            const values: readonly (string | number | boolean | readonly (string | number)[])[] = [
+              'a',
+              '1',
+              '',
+              'é',
+              'e\u0301',
+              1,
+              0,
+              -0,
+              1.5,
+              1e21,
+              0.1,
+              0.30000000000000004,
+              true,
+              false,
+              [],
+              ['a'],
+              ['a', 'a'],
+              ['a', 'b'],
+              ['b', 'a'],
+              [1],
+              ['1'],
+              [1, '1'],
+              [0],
+              [-0],
+            ];
+            const pairs = values.flatMap((a) => values.map((b) => [a, b] as const));
+            const rows = await admin(async (client) =>
+              client.query<{ equal: boolean | null; same: boolean | null }>(
+                `select goal_compared_agree('equals', p -> 0, p -> 1) as equal,
+                        goal_compared_agree('same_set', p -> 0, p -> 1) as same
+                   from jsonb_array_elements($1::jsonb) with ordinality t(p, n) order by n`,
+                [JSON.stringify(pairs)],
+              ),
+            );
+            const list = (value: unknown) => Array.isArray(value);
+            pairs.forEach(([a, b], index) => {
+              const at = JSON.stringify([a, b]);
+              expect(rows.rows[index]?.equal, `equals ${at}`).toBe(
+                list(a) || list(b) ? null : comparedValuesAgree('equals', a, b),
+              );
+              expect(rows.rows[index]?.same, `same_set ${at}`).toBe(
+                list(a) && list(b) ? comparedValuesAgree('same_set', a, b) : null,
+              );
+            });
+          });
         });
       });
 
@@ -7863,7 +8368,20 @@ describe.runIf(DATABASE_URL !== undefined)(
               acceptance: [
                 { ...observe('a1'), check: { ...observe().check, operation: 'svc.missing' } },
                 { ...observe('a2'), check: { ...observe().check, gatekeeperId: randomUUID() } },
+                // OC-1: the call of a reading-compare check as well.
+                {
+                  kind: 'observe_compare',
+                  key: 'a3',
+                  reading: { path: 'state' },
+                  observe: {
+                    gatekeeperId: observe().check.gatekeeperId,
+                    operation: 'svc.missing',
+                    path: 'state',
+                  },
+                  relation: 'equals',
+                },
               ],
+              outputSchema: { type: 'object', properties: { state: { type: 'string' } } },
             },
           ]);
         } catch (err) {
@@ -7877,6 +8395,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect.stringMatching(
             /^step "a": acceptance\[1\] "a2": check: "svc\.status" cannot be observed/,
           ),
+          'step "a": acceptance[2] "a3": observe: "svc.missing" cannot be observed (no_published_operation)',
         ]);
       });
     });

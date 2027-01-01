@@ -848,8 +848,9 @@ export const GoalRefutationCauseSchema = asEnum(GOAL_REFUTATION_CAUSE_VALUES);
  * only (`observe_predicate`, `observe_absent`, `fact_predicate`): a step's acceptance never waits
  * on a person, and is never reviewed. A Worker step's may also hold
  *   - `observe_compare` (读数对照, OC-0): a value its Worker reported, against one the platform
- *     observes for itself (`ObserveCompareCheck`) — never a goal's own check. This version reads
- *     one a later version stored and makes none.
+ *     observes for itself (`ObserveCompareCheck`) — never a goal's own check. Answered, it settles
+ *     at once: `passed` when the two are to each other what the plan says, `failed` when they are
+ *     not, `unavailable` when either could not be read or the two cannot be compared (OC-1).
  */
 export const GOAL_ACCEPTANCE_CHECK_KIND_VALUES = [
   'observe_predicate',
@@ -1165,7 +1166,8 @@ export const PlannerRevisionClassSchema = asEnum(PLANNER_REVISION_CLASS_VALUES);
  * S11 GO9b: why a planner revision is `major`:
  *   - `goal_acceptance_changed`: what has to hold for the goal to be achieved changed;
  *   - `step_acceptance_changed`: a step not yet ended had its acceptance checks changed, or was
- *     removed with checks of its own;
+ *     removed with checks of its own; or (OC-1) a step holds a reading-compare check no step of the
+ *     plan in force holds;
  *   - `execution_step`: a new or changed step can act — its Worker may request actions, start
  *     Workers of its own (`nested`) or declares reconcile checks;
  *   - `gate_added`: a new or changed step reaches a gate the step it replaces (the same key in the

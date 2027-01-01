@@ -454,6 +454,21 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级后**拒收和审批会变严：命中以后，本来自动通过的动作改为等人批，文字会被拒收，发布和批准要多确认一次，目标里取前一步输出的步骤会停下来。没人在场的定时任务受影响最大，升级后先看一遍它们。升级那一刻正在跑的 Worker，个别工具调用可能存成两行，只影响显示。
 - **回滚**：只回退代码，新写的记录旧版本照样读得出。
 
+### 3.283 步骤报告的读数可以拿平台看到的值来对照，回滚底线是 v0.81.0（OC-1，迁移 goal 0030，0.81.0 之后的下一版）
+
+> 主机步骤：窗口前、应用后；维护者本人：否
+
+- **变了什么**：Worker 步的验收多了一种检查：步骤报告之后，平台用计划里写好的一次只读调用自己看一次，和报告里的那个值比。对上才往下走；对不上，这一步失败，目标暂停等请求人。
+  两边的值只有人在控制台和接口里读得到，智能体只知道结论。现有的计划都没有这种检查，行为不变。
+- **升级前**：能只回退代码的最早版本从这一版起是 v0.81.0，主机没跑过它的话先把镜像备好（§5 回滚底线）。
+- **应用后**（只读）：验收里 `PASS s19-agrees`、`PASS s19-differs`、`PASS s19-drifted`、`PASS s19-not-seen` 四行都在。
+- **回滚**：见 §6 goal 0030 一行。回退前先数正在等这种检查的步骤，不是 0 就等它们看完（平台不再重试之前最多约 7.5 分钟），或者告诉请求人目标会暂停：
+
+  ```bash
+  docker compose exec -T postgres psql -U nexttime -d nexttime -tAc \
+    "select count(*) from step_acceptance_checks where kind = 'observe_compare' and status = 'pending'"
+  ```
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -489,7 +504,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
      主机上除底线和目标外还有比底线新的版本时，底线的镜像会被清掉，应用后要核对它还在。
   3. 演练过从目标版本退到底线：`from=<底线>`、`to=<目标>`、开着 `rollback_drill` 的绿 staging run，日志有 `STEP rollback-code ok`
      （这一步不通过只记 `NOTE`，run 照样是绿的，所以要看这一行）。它也让底线的内核读了一遍目标版本留下的目标，行尾列出计划里有哪些字段：
-     底线 `what` 里属于目标计划的那几项要在里面（步骤的种类列在 `step kinds`）。流程和原因码不会出现在这一行，它们以当初那个「只读得懂」的 PR 的测试为准。
+     底线 `what` 里属于目标计划的那几项要在里面（步骤的种类列在 `step kinds`，步骤验收检查的种类列在 `step check kinds`）。流程和原因码不会出现在这一行，它们以当初那个「只读得懂」的 PR 的测试为准。
      该在而不在，说明目标版本的验收没有留下它：先给验收补一个场景再演练一次，补之前按「不能只回退代码」准备窗口。
 
   要退到底线之前，只能连同升级前的 dump 一起恢复，升级之后写入的数据会丢。应用后起始版本的镜像也可能已被清掉，要重新拉。
@@ -584,6 +599,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.80.0 之后的下一版 | core `0075_workspace_gate_detachments`（C-011）：新表，一行是工作区断开一个系统的一段时间，带部分唯一索引、按工作区的 RLS，应用角色只有 select / insert 和两个 `reattached_*` 列的 update | 可逆 | 纯新增，不动已有表。**回退会重新打开一件事**：上一版不读这张表，断开的系统又能被只读调用；授权和自动批准已经撤了，不会回来 | 只需回退代码，但先照下面「断开过系统的只回代码」数一遍；再升级上来断开仍然有效 |
 | 0.80.0 之后的下一版 | goal `0031_operation_steps`（GO19b-2）：`step_runs` 加可空列 `action_request_id`，约束 `step_runs_action_request_kind`，重述 goal 0025 的 `step_runs_status_guard`（转移时许改这一列），加触发器 `step_runs_operation_guard`（操作步开始时要记下平台替它提的请求，那条请求没跑成就不能成功） | 可逆 | 上一版不读不写这一列，也不开始操作步；新触发器只管操作步。这一版的入口还不收操作步，正常使用不会有这种目标。库里真有的话：上一版读得出那个目标，到了操作步就 `paused(needs_decision)`，请求人能取消；升回来点「继续」，步骤接着走 | 只需回退代码，最早退到 v0.76.0（见 goal 0026 那一行）。要撤 schema：先撤 governance 52（下一行），再照迁移头部的次序，再删 `schema_migrations` 里 goal 31 那一行 |
 | 0.80.0 之后的下一版 | governance `0052_platform_action_requests`（GO19b-2）：`action_requests` 加可空列 `step_attempt`，约束 `action_requests_platform_origin`、`action_requests_step_attempt_origin`，部分唯一索引 `action_requests_step_attempt_uidx`，插入触发器 `action_requests_platform_guard`（只管 `actor_runtime = 'platform'` 的行），重述 governance 0022 的 `action_requests_step_run_immutable`（多管尝试号和来源不可变） | 可逆 | 上一版只写 `human` 与 `pi`，不写新列，也从不改一条请求的来源。平台提的请求在上一版上照样能批、能拒，批了就会执行：执行的时候只看请求这一行 | 只需回退代码。回退前看一眼有没有平台提的、还没结束的请求：`select id, status, step_run_id from action_requests where actor_runtime = 'platform' and status in ('pending_approval', 'approved', 'auto_approved')`；有而又不想在回退期间执行，先取消它们的目标。要撤 schema：内核停着、没有平台提的请求时，照迁移头部的次序，再删 `schema_migrations` 里 governance 52 那一行 |
+| 0.81.0 之后的下一版 | goal `0030_observe_compare`（OC-1）：`step_acceptance_checks` 加列 `compare_check`、`reading`，约束 `step_acceptance_checks_kind` 与 `step_acceptance_checks_shape` 加一支；新函数 `goal_compared_agree`；重述 goal 0011 的 `step_acceptance_checks_guard` | 可逆 | 上一版（带 OC-0 的 v0.81.0）读得懂这种检查，自己不做：正在等它的步骤，目标被补漏的扫描叫醒后 `paused(needs_decision)`（几十秒内），还没开始的步骤到它那里就停，不建 Task；请求人按「继续」会再停一次，不报错；别的检查照常做。读数和两边的值，上一版读不出来，只给结论和原因码。演练里看 `STEP rollback-readings` 一行 | 只需回退代码，最早退到 v0.81.0：更早的版本读不了存着这种检查的计划，已结束的目标也一样。回退前先数正在等的（§3.283 的命令）。升回来后请求人按「继续」，平台开新一轮重看，隔得越久越可能因为东西变了而对不上，那时重做这一步。要撤 schema：内核停着、没有计划含这种检查时，重跑 goal 0011 的那个守卫函数和两条约束，删函数 `goal_compared_agree` 和两列，再删 `schema_migrations` 里 goal 30 那一行 |
 
 **断开过系统的只回代码（0.80.0 之后的下一版，C-011）**：回退前先数一遍，只读，在 `postgres` 容器里用 `psql` 跑：
 

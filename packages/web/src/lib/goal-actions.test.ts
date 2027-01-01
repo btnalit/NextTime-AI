@@ -74,7 +74,7 @@ describe('lib/goal-actions', () => {
     expect(ops(stopped, ALICE)).toEqual(expect.arrayContaining(['resume', 'cancel']));
   });
 
-  it('OC-0: a plan whose step has a check this version does not make is neither confirmed nor revised here', () => {
+  it('OC-1: a plan whose step has a reading-compare check is confirmed and revised as any other is', () => {
     const base = goalDetail();
     const [step] = base.planRevision.plan.steps;
     const compare = {
@@ -96,18 +96,9 @@ describe('lib/goal-actions', () => {
         },
       });
     const proposed = withCheck({ status: 'proposed', currentRevision: null });
-    expect(ops(proposed, ALICE)).toEqual(['confirm', 'reject']);
-    expect(goalOperations(proposed, ALICE, zh).confirm?.disabledReason).toMatch(
-      /^计划里有这个版本的平台不做的读数对照检查/,
-    );
-    const paused = { status: 'paused', pauseReason: 'needs_decision' } as const;
-    expect(goalOperations(goalDetail(paused), ALICE, zh).revise?.disabledReason).toBeNull();
-    const stopped = withCheck(paused);
-    expect(goalOperations(stopped, ALICE, zh).revise?.disabledReason).toMatch(
-      /^计划里有这个版本的平台不做的读数对照检查，编辑器装不下它/,
-    );
-    expect(ops(stopped, OWNER)).not.toContain('revise');
-    expect(ops(stopped, ALICE)).toEqual(expect.arrayContaining(['resume', 'cancel']));
+    expect(goalOperations(proposed, ALICE, zh).confirm?.disabledReason).toBeNull();
+    const stopped = withCheck({ status: 'paused', pauseReason: 'needs_decision' });
+    expect(goalOperations(stopped, ALICE, zh).revise?.disabledReason).toBeNull();
   });
 
   it('RS3: an achieved goal: its requester alone marks it as not achieved, and takes the mark back', () => {
@@ -221,6 +212,8 @@ describe('lib/goal-actions', () => {
       fact: null,
       prompt: kind === 'requester_confirm' ? '证书都换好了吗？' : null,
       review: null,
+      compare: null,
+      compared: null,
       attempts: 0,
       lastError: null,
       observationId: null,

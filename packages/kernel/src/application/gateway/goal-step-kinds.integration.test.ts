@@ -28,9 +28,9 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * `approval` step does, `goal-step-approvals.integration.test.ts`'s (GO19a) — here it is refused
  * with a credential in its question.
  * A stored check's `intent` (RS2) reads as it is stored, and only the goal's own checks take one.
- * A Worker step's `observe_compare` check (OC-0, docs/reading-compare-check-design-2026-12-31.md §7)
- * is one a later version makes: an advance that reaches its step pauses the run for a person. What a
- * verification round a later version opened of it comes to is `advancer.integration.test.ts`'s.
+ * A Worker step's `observe_compare` check (OC-1) reads with its call masked, as any check's. What is
+ * made of one is `advancer.integration.test.ts`'s, and what the planner may do about it
+ * `goal-planner.integration.test.ts`'s.
  *
  * Every run this file moves is left with no `next_tick_at`, so no advancer of another file claims
  * it.
@@ -81,7 +81,7 @@ const ACT = {
   ],
 };
 
-/** A Worker step's checks as a later version stores them (OC-0). */
+/** A Worker step's reading-compare check (OC-1), its call one a person should not read whole. */
 const COMPARE = {
   kind: 'observe_compare',
   key: 'as_reported',
@@ -98,8 +98,6 @@ const COMPARE_READ = {
   ...COMPARE,
   observe: { ...COMPARE.observe, params: { host: 'web-1', password: '[redacted]' } },
 };
-const COMPARE_NOT_MADE =
-  'step "fetch": acceptance[1] "as_reported": this version does not make observe_compare checks';
 
 class FakeTaskSupervisorClient implements TaskSupervisorClientPort {
   readonly spawnCalls: TaskSpawnInput[] = [];
@@ -452,15 +450,15 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
     });
 
-    describe('a worker step with an acceptance check this version does not make (OC-0)', () => {
+    describe('a worker step with a reading-compare check (OC-1)', () => {
       const served = ACT.acceptance[0] as (typeof ACT.acceptance)[number];
-      const comparing = () => ({ ...fetchStep(), acceptance: [served, COMPARE] });
-      const other = (key: string, fields: object = {}) => ({ key, worker, ...fields });
+      const outputSchema = { type: 'object', properties: { services: { type: 'array' } } };
+      const comparing = () => ({ ...fetchStep(), outputSchema, acceptance: [served, COMPARE] });
 
       it('get_goal and get_goal_revision read it, its call masked, while the run goes, paused and once it ended', async () => {
-        const goalRunId = await startStored([comparing(), other('after')]);
+        const goalRunId = await startStored([comparing()]);
         const shown = {
-          ...fetchStep(),
+          ...comparing(),
           acceptance: [
             {
               ...served,
@@ -478,144 +476,46 @@ describe.runIf(DATABASE_URL !== undefined)(
           return goal;
         };
         expect((await reads()).status).toBe('running');
-        await advance(goalRunId);
+        // Started like any Worker step's: the check is made once its work is done.
+        expect(await advance(goalRunId)).toMatchObject({ status: 'running' });
+        expect(await stepRow(goalRunId, 'fetch')).toMatchObject({ status: 'running' });
+        await call('pause_goal', { goalRunId });
         expect((await reads()).status).toBe('paused');
-        await raw(
-          `update goal_runs set status = 'completed', pause_reason = null, outcome = 'achieved',
-                  outcome_basis = 'verified_by_check', ended_at = now()
-            where workspace_id = $1 and id = $2`,
-          [workspaceId, goalRunId],
-        );
-        await setStep(goalRunId, 'fetch', succeeded);
-        expect((await reads()).status).toBe('completed');
-      });
-
-      it('one not started is not started: the run pauses for a person, no Task, and again after a resume; its requester can leave it', async () => {
-        const spawned = supervisor.spawnCalls.length;
-        const goalRunId = await startStored([
-          comparing(),
-          other('after', { dependsOn: ['fetch'] }),
-        ]);
-        for (let round = 0; round < 2; round += 1) {
-          expect(await advance(goalRunId)).toEqual({
-            status: 'paused',
-            pause_reason: 'needs_decision',
-          });
-          expect(await stepRow(goalRunId, 'fetch')).toMatchObject({
-            status: 'ready',
-            attempt_count: 0,
-          });
-          expect(await lastPauseDetail(goalRunId)).toBe(
-            `${COMPARE_NOT_MADE} — resume the run once the platform does, or cancel it`,
-          );
-          if (round === 0) await call('resume_goal', { goalRunId });
-        }
-        expect(await stepRow(goalRunId, 'after')).toMatchObject({ status: 'pending' });
-        expect(await taskCount(goalRunId)).toBe(0);
-        expect(supervisor.spawnCalls).toHaveLength(spawned);
         await call('cancel_goal', { goalRunId });
+        expect((await reads()).status).toMatch(/cancel/);
       });
 
-      it('a worker step before it still runs', async () => {
-        const goalRunId = await startStored([
-          other('before'),
-          withDependsOn(comparing(), ['before']),
-        ]);
-        expect(await advance(goalRunId)).toMatchObject({ status: 'running' });
-        expect(await stepRow(goalRunId, 'before')).toMatchObject({ status: 'running' });
-        expect(await stepRow(goalRunId, 'fetch')).toMatchObject({ status: 'pending' });
-      });
-
-      it('a read works out no start for it, proposed or paused, and says nothing of one', async () => {
-        const steps = [comparing(), other('other')];
-        const read = async (goalRunId: string) =>
-          (await call<GoalDetailWire>('get_goal', { goalRunId })).planRevision;
-        const proposed = await read(await proposeStored(steps));
-        expect(proposed.checkedStepKeys).toEqual(['other']);
-        const started = await startStored(steps);
-        await call('pause_goal', { goalRunId: started });
-        const paused = await read(started);
-        expect(paused.checkedStepKeys).toEqual(['other']);
-        for (const { hints } of [proposed, paused]) {
-          expect(hints.filter((hint) => hint.stepKey === 'fetch')).toEqual([]);
-        }
-      });
-
-      it('one that failed is not offered a retry, which would not run it; asked for, it starts nothing', async () => {
-        const goalRunId = await startStored([comparing()]);
-        const failed = `status = 'failed', failure_category = 'verification_failed', attempt_count = 1`;
-        await setStep(goalRunId, 'fetch', failed);
-        const before = await stepRow(goalRunId, 'fetch');
-        expect(await advance(goalRunId)).toEqual({
-          status: 'paused',
-          pause_reason: 'needs_decision',
-        });
-        expect(await stepRow(goalRunId, 'fetch')).toEqual(before);
-        expect(await lastPauseDetail(goalRunId)).toBe(
-          `${COMPARE_NOT_MADE} — resume the run once the platform does; or revise the plan or cancel`,
-        );
-        await call('resume_goal', { goalRunId, retrySteps: ['fetch'] });
-        expect(await advance(goalRunId)).toMatchObject({ status: 'paused' });
-        expect(await taskCount(goalRunId)).toBe(0);
-      });
-
-      it('the goal planner plans nothing around its failure', async () => {
-        const goalRunId = await startStored([comparing(), other('after')]);
-        const failed = `status = 'failed', failure_category = 'verification_failed', attempt_count = 1`;
-        for (const key of ['fetch', 'after']) await setStep(goalRunId, key, failed);
-        const plannable = await admin(async (client) => {
-          const answers: Record<string, unknown> = {};
-          for (const step of await listStepRuns(client, workspaceId, goalRunId)) {
-            const entry = step.stepKey === 'fetch' ? comparing() : other('after');
-            answers[step.stepKey] = await plannableFailure(
-              client,
-              workspaceId,
-              step,
-              entry as PlanStep,
-            );
-          }
-          return answers;
-        });
-        expect(plannable).toEqual({ fetch: null, after: 'verification_failed' });
-      });
-
-      it('proposing one, revising into one or confirming one is refused; a paused run’s requester can revise it out', async () => {
-        const refused = { status: 400, code: 'invalid_params' };
-        const propose = (step: object) =>
-          call<{ goalRunId: string }>('propose_goal', {
-            statement: 'list the services',
-            budget: BUDGET,
-            plan: { steps: [step] },
-          });
-        expect(
-          await refusal(propose({ ...fetchStep(), acceptance: [COMPARE_READ] })),
-        ).toMatchObject(refused);
-        // The same plan without it is taken.
-        expect((await propose(fetchStep())).goalRunId).toEqual(expect.any(String));
-
-        const proposed = await proposeStored([comparing()]);
-        const confirmed = await refusal(call('confirm_goal', { goalRunId: proposed, revision: 1 }));
-        expect(confirmed).toMatchObject({
-          status: 400,
-          details: { problems: [COMPARE_NOT_MADE] },
-        });
-
-        const goalRunId = await startStored([comparing()]);
-        await advance(goalRunId);
-        const read = await call<GoalDetailWire>('get_goal', { goalRunId });
-        const revise = (steps: readonly unknown[]) =>
-          call('revise_goal', { goalRunId, basedOnRevision: 1, reason: 'go on', plan: { steps } });
-        // Kept as it was read, or changed: neither is taken.
-        for (const step of [
-          read.planRevision.plan.steps[0],
-          { ...fetchStep(), acceptance: [{ ...COMPARE_READ, relation: 'equals' }] },
+      it('proposing, confirming or revising into one whose call nobody here may make is refused, naming it', async () => {
+        const problem =
+          'step "fetch": acceptance[0] "as_reported": observe: "svc.list" cannot be observed';
+        const call_ = { ...COMPARE.observe, params: { host: 'web-1' } };
+        const step = {
+          ...fetchStep(),
+          outputSchema,
+          acceptance: [{ ...COMPARE, observe: call_ }],
+        };
+        const steps = [step];
+        const sent = { statement: 'list the services', budget: BUDGET, plan: { steps } };
+        const goalRunId = await proposeStored(steps);
+        const running = await startStored([fetchStep()]);
+        await call('pause_goal', { goalRunId: running });
+        for (const refused of [
+          await refusal(call('propose_goal', sent)),
+          await refusal(call('confirm_goal', { goalRunId, revision: 1 })),
+          await refusal(
+            call('revise_goal', {
+              goalRunId: running,
+              basedOnRevision: 1,
+              plan: { steps },
+              reason: 'again',
+            }),
+          ),
         ]) {
-          expect(await refusal(revise([step]))).toMatchObject(refused);
+          expect(refused).toMatchObject({
+            status: 400,
+            details: { problems: [expect.stringContaining(problem)] },
+          });
         }
-        await revise([fetchStep()]);
-        await call('resume_goal', { goalRunId });
-        expect(await advance(goalRunId)).toMatchObject({ status: 'running' });
-        expect(await taskCount(goalRunId)).toBe(1);
       });
     });
 

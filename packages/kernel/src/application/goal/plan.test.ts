@@ -438,7 +438,7 @@ describe('a plan with steps that are not a Worker’s (GO19)', () => {
   });
 });
 
-describe('a plan whose worker step compares readings (OC-0)', () => {
+describe('a plan whose worker step compares readings (OC-1)', () => {
   const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
   const gatekeeperId = randomUUID();
   const predicate = {
@@ -457,23 +457,170 @@ describe('a plan whose worker step compares readings (OC-0)', () => {
     observe: { gatekeeperId, operation: 'svc.list', params, path: 'items[].name' },
     relation: 'same_set',
   });
-  const refused = (at: number, key: string) =>
-    `step "a": acceptance[${at}] "${key}": this version does not make observe_compare checks`;
-
-  it('refuses it, each check named in its place, with no other problem made of it', () => {
+  const outputSchema = {
+    type: 'object',
+    properties: {
+      services: {
+        type: 'array',
+        items: { type: 'object', properties: { name: { type: 'string' } } },
+      },
+      state: { type: 'string' },
+      count: { type: 'integer' },
+      up: { type: 'boolean' },
+      names: { type: 'array', items: { type: 'string' } },
+      flags: { type: 'array', items: { type: 'boolean' } },
+      host: {
+        type: 'object',
+        properties: { name: { type: 'string' } },
+        additionalProperties: false,
+      },
+      open: {},
+    },
+  };
+  const one = { relation: 'equals', reading: { path: 'state' } };
+  /** The plan's problems when its one check says `change` of {@link compare}'s. */
+  const saidOf = (change: Record<string, unknown>, extra: object = { outputSchema }) => {
     const plan = {
-      steps: [step('a', { acceptance: [compare('one'), predicate, compare('two')] }), step('b')],
+      steps: [step('a', { acceptance: [{ ...compare('one'), ...change }], ...extra })],
     };
-    expect(problemsOf(plan)).toEqual([refused(0, 'one'), refused(2, 'two')]);
-    expect(planShape(plan).steps).toEqual(plan.steps);
+    try {
+      parsePlan(plan);
+      return [];
+    } catch {
+      return problemsOf(plan).map((problem) =>
+        problem.replace('step "a": acceptance[0] "one": ', ''),
+      );
+    }
+  };
+  const observing = (path: string) => ({ gatekeeperId, operation: 'svc.list', path });
+
+  it('takes it beside the others, as written: a list held to a list, one value to one', () => {
+    const plan = {
+      steps: [
+        step('a', {
+          outputSchema,
+          acceptance: [
+            compare('one'),
+            predicate,
+            { ...compare('two'), ...one, observe: observing('items[0].state') },
+          ],
+        }),
+        step('b'),
+      ],
+    };
+    expect(parsePlan(plan).steps).toEqual(plan.steps);
   });
 
-  it('still counts its key among the step’s: two of one name are said', () => {
-    const plan = { steps: [step('a', { acceptance: [compare('up'), predicate] })] };
+  it('counts its key among the step’s: two of one name are said', () => {
+    const plan = { steps: [step('a', { outputSchema, acceptance: [compare('up'), predicate] })] };
     expect(problemsOf(plan)).toEqual([
       'step "a": acceptance[1] "up": the key appears more than once',
-      refused(0, 'up'),
     ]);
+  });
+
+  it('wants a declared output to read', () => {
+    expect(saidOf({}, {})).toEqual([
+      'the step declares no outputSchema — a reading is taken only from a declared output',
+    ]);
+  });
+
+  it.each([
+    ['missing', /starts at "missing", which the outputSchema does not declare at its top level/],
+    ['state.name', /^reading: .*state/],
+    ['host.nope', /^reading: .*nope/],
+  ])('reads only what the output is declared to hold: %s', (path, said) => {
+    const problems = saidOf({ ...one, reading: { path }, observe: observing('items[0].state') });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(said);
+  });
+
+  it.each([
+    // What the schema says the reading is.
+    ['equals', 'names', 'items[0].state', 'reading'],
+    ['equals', 'host', 'items[0].state', 'reading'],
+    ['same_set', 'state', 'items[].name', 'reading'],
+    ['same_set', 'flags', 'items[].name', 'reading'],
+    // What a path says of itself.
+    ['equals', 'open[]', 'items[0].state', 'reading'],
+    ['equals', 'state', 'items[].name', 'observe'],
+    ['same_set', 'names', 'length(items)', 'observe'],
+  ])('%s takes neither %s nor %s: the %s is not what it holds', (relation, path, seen, side) => {
+    const problems = saidOf({ relation, reading: { path }, observe: observing(seen) });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(
+      relation === 'equals'
+        ? new RegExp(`^${side}: path .* does not select one value — "equals"`)
+        : new RegExp(`^${side}: path .* does not select a list of texts or numbers — "same_set"`),
+    );
+  });
+
+  it.each([
+    ['equals', 'count', 'length(items)'],
+    ['equals', 'up', 'items[0].up'],
+    ['equals', 'open.any', 'state'],
+    ['same_set', 'open', 'names'],
+    ['same_set', 'names', 'items[].name'],
+  ])('%s takes %s and %s', (relation, path, seen) => {
+    expect(saidOf({ relation, reading: { path }, observe: observing(seen) })).toEqual([]);
+  });
+
+  it.each([
+    // I-OC10: agrees on two answers that hold nothing.
+    ['length(@)', /as a whole/],
+    ['services[', /./],
+    // I-OC5: a secret's place is always the mark.
+    ['db.password', /named for a credential/],
+    [`services[?name == 'Bearer ${FAKE}'].name`, /looks like a credential \(1 suspected\)/],
+  ])('refuses a path no value may be taken by, on either side: %s', (path, said) => {
+    const reading = saidOf({ ...one, reading: { path }, observe: observing('state') });
+    const observed = saidOf({ ...one, observe: observing(path) });
+    expect(reading.join()).toMatch(new RegExp(`^reading: .*${said.source}`));
+    expect(observed.join()).toMatch(new RegExp(`^observe: .*${said.source}`));
+  });
+
+  it('each of its two paths spends from the budget the plan’s predicates share', () => {
+    // The plan's predicates leave little of it, and a long path asks for more than a short one.
+    const wide = {
+      all: Array.from({ length: 16 }, (_, at) => ({
+        path: `result.field${at}`,
+        op: 'eq',
+        value: at,
+      })),
+    };
+    const reconcile = Array.from({ length: 8 }, (_, n) => ({
+      action: { gatekeeperId, operation: 'svc.restart', params: { n } },
+      check: { gatekeeperId, operation: 'svc.status', expect: wide },
+    }));
+    const long = `items[?name != '${'web '.repeat(90)}'].name`;
+    const comparing = Array.from({ length: 8 }, (_, at) => compare(`c${at}`));
+    const problems = (filled: number, change: object) => {
+      const acceptance = comparing.map((check) => ({ ...check, ...change }));
+      const steps = [
+        ...Array.from({ length: filled }, (_, at) => step(`r${at}`, { reconcile })),
+        ...Array.from({ length: 20 }, (_, at) => step(`c${at}`, { outputSchema, acceptance })),
+      ];
+      try {
+        parsePlan({ steps });
+        return [];
+      } catch {
+        return problemsOf({ steps }).filter((problem) => problem.includes('acceptance'));
+      }
+    };
+    const spent = /the plan's checks together read too many places/;
+    for (const [side, change] of [
+      ['reading', { reading: { path: `services[?${long.slice(7)}` } }],
+      ['observe', { observe: observing(long) }],
+    ] as const) {
+      expect(problems(0, change)).toEqual([]);
+      const said = problems(3, change).filter((problem) => problem.includes(`${side}: `));
+      expect(said.length).toBeGreaterThan(0);
+      expect(said.join()).toMatch(spent);
+    }
+  });
+
+  it('is never the goal’s own check (I-OC7)', () => {
+    const plan = { steps: [step('a', { outputSchema })], acceptance: [compare('one')] };
+    expect(problemsOf(plan).join()).toMatch(/acceptance/);
   });
 
   it('reads it with the call’s arguments masked, and one entry as it is stored', () => {
@@ -1195,7 +1342,8 @@ describe('parsePlan — absence is never proof, wherever a predicate sits (S11 G
     // The requester's word carries none, nor does an absence check (S11 「门确认不存在」 B): the
     // gate's answer is the check, and its schema refuses a predicate (`predicate.test.ts`); nor
     // does a review (S11 GO18): the platform's arithmetic over a reviewer's scores is its verdict.
-    // A reading-compare check (OC-0) holds two values to each other, and is refused whole.
+    // A reading-compare check (OC-1) holds two values to each other: its paths have rules of their
+    // own (`comparePathProblems`).
     const without = ['requester_confirm', 'observe_absent', 'review', 'observe_compare'];
     const judged = GOAL_ACCEPTANCE_CHECK_KIND_VALUES.filter((kind) => !without.includes(kind));
     expect(Object.keys(PLACES).sort()).toEqual(

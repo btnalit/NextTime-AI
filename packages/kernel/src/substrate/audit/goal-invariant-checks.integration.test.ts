@@ -1680,64 +1680,93 @@ describe.runIf(DATABASE_URL !== undefined)(
         }
       });
 
-      it('what a step’s observe_compare check declares and rests on is not judged — only whether it is there, for that attempt, passed; a kind unknown here still counts (OC-0)', async () => {
+      it('a step’s observe_compare check is as declared, and passed on an Observation of it that its reading agrees with (OC-1)', async () => {
         const goalRunId = await goal();
-        const compare = {
-          kind: 'observe_compare',
-          key: 'as_reported',
-          reading: { path: 'state' },
-          observe: { gatekeeperId: randomUUID(), operation: 'svc.status', path: 'state' },
-          relation: 'equals',
+        const observe = { gatekeeperId: randomUUID(), operation: 'svc.status', path: 'state' };
+        const said = { reading: { path: 'state' }, observe, relation: 'equals' };
+        const compare = { kind: 'observe_compare', key: 'as_reported', ...said };
+        /** What each step's row and its Observation say otherwise than a healthy one's. */
+        const cases: Record<
+          string,
+          { row?: Record<string, unknown>; seen?: Record<string, unknown>; status?: string }
+        > = {
+          healthy: {},
+          notPassed: { status: 'failed', row: { reading: 'down' } },
+          missing: { status: 'none' },
+          otherCheck: {
+            row: { compare_check: { ...said, observe: { ...observe, path: 'name' } } },
+            seen: { path: 'name' },
+          },
+          differs: { row: { reading: 'down' } },
+          nothingSeen: { seen: { value: undefined } },
+          otherPurpose: { seen: { purpose: 'goal_acceptance_check' } },
+          otherGoal: { seen: { goalRunId: randomUUID() } },
+          otherStep: { seen: { stepRunId: randomUUID() } },
+          otherAttempt: { seen: { stepAttempt: 2 } },
+          otherRound: { seen: { round: 2 } },
+          otherKey: { seen: { checkKey: 'up' } },
+          otherGate: { seen: { gatekeeperId: randomUUID() } },
+          otherCall: { seen: { operation: 'svc.list' } },
+          otherPath: { seen: { path: 'name' } },
+          predicate: { seen: { expect: CHECK.expect } },
+          absence: { seen: { absent: true } },
+          readingInIt: { seen: { reading: 'up' } },
+          undeclared: {},
         };
-        const up = { kind: 'observe_predicate', key: 'up', check: CHECK };
-        const keys = ['healthy', 'notPassed', 'missing', 'unknown', 'otherKind'];
-        await revision(goalRunId, 1, [
-          ...keys.map((key) => ({ key, acceptance: [up, compare] })),
-          { key: 'undeclared', acceptance: [up] },
-          { key: 'swapped', acceptance: [up, { ...up, key: 'as_reported' }] },
-        ]);
-        // Rows of a check this version makes, whose evidence says nothing of it: turned below into
-        // what a later version leaves, which the tables of this one refuse.
+        const keys = Object.keys(cases);
+        await revision(
+          goalRunId,
+          1,
+          keys.map((key) => ({
+            key,
+            acceptance: key === 'undeclared' ? [{ ...compare, key: 'another' }] : [compare],
+          })),
+        );
         const steps: Record<string, string> = {};
-        const all = [...keys, 'undeclared', 'swapped'];
-        for (const key of all) {
+        for (const [key, { row = {}, seen = {}, status = 'passed' }] of Object.entries(cases)) {
           const id = await step(goalRunId, key, { status: 'succeeded', attemptCount: 1 });
           steps[key] = id;
-          await stepAcceptance(goalRunId, id, 'up');
-          if (key === 'missing') continue;
-          await stepAcceptance(goalRunId, id, 'as_reported', {
-            ...(key === 'notPassed' ? { status: 'failed' as const } : {}),
-            observationId: await stepCheckObservation(goalRunId, id, 1, 'as_reported', {
-              outcome: undefined,
-              expect: undefined,
-            }),
+          if (status === 'none') continue;
+          const observationId = await stepCheckObservation(goalRunId, id, 1, 'as_reported', {
+            expect: undefined,
+            outcome: undefined,
+            stepAttempt: 1,
+            ...observe,
+            value: 'up',
+            ...seen,
           });
+          const columns = { compare_check: said, reading: 'up', ...row };
+          await raw(
+            `insert into step_acceptance_checks (workspace_id, goal_run_id, step_run_id,
+               step_attempt, round, check_key, plan_revision, kind, compare_check, reading, status,
+               attempts, first_attempt_at, observation_id, settled_at)
+             values ($1, $2, $3, 1, 1, 'as_reported', 1, 'observe_compare', $4::jsonb, $5::jsonb,
+                     $6, 1, now(), $7, now())`,
+            [
+              workspaceId,
+              goalRunId,
+              id,
+              JSON.stringify(columns.compare_check),
+              JSON.stringify(columns.reading),
+              status,
+              observationId,
+            ],
+          );
         }
-        const later = (keysOf: readonly string[], kind: string) =>
-          `update step_acceptance_checks set kind = '${kind}', observation_check = null
-            where check_key = 'as_reported'
-              and step_run_id in (${keysOf.map((key) => `'${steps[key]}'`).join(', ')});`;
-        const result = await checkRolledBack(
-          `set local session_replication_role = replica;
-           alter table step_acceptance_checks drop constraint step_acceptance_checks_kind,
-             drop constraint step_acceptance_checks_shape;
-           ${later(['healthy', 'notPassed', 'undeclared', 'swapped'], 'observe_compare')}
-           ${later(['unknown'], 'observe_later')}`,
-          (client) => checkIG5(client, ALL),
-        );
+        const result = await check((client) => checkIG5(client, ALL));
         const linesOf = (key: string) =>
           result.sample
             .filter((line) => line.includes(steps[key] as string))
             .map((line) => line.split(' ')[0])
             .sort();
-        expect(Object.fromEntries(all.map((key) => [key, linesOf(key)]))).toEqual({
+        const withoutEvidence = ['step-passed-without-evidence'];
+        expect(Object.fromEntries(keys.map((key) => [key, linesOf(key)]))).toEqual({
+          ...Object.fromEntries(keys.map((key) => [key, withoutEvidence])),
           healthy: [],
           notPassed: ['step-succeeded-unverified'],
           missing: ['step-succeeded-unverified'],
-          unknown: ['step-passed-without-evidence', 'step-succeeded-not-as-declared'],
-          otherKind: ['step-passed-without-evidence', 'step-succeeded-not-as-declared'],
-          undeclared: ['step-succeeded-not-as-declared'],
-          swapped: ['step-succeeded-not-as-declared'],
+          otherCheck: ['step-succeeded-not-as-declared'],
+          undeclared: ['step-succeeded-not-as-declared', 'step-succeeded-unverified'],
         });
       });
 

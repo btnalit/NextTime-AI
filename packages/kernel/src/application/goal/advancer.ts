@@ -248,9 +248,6 @@ export async function recordAdvanceFailure(
  *       a running run has a timer for it, a paused one has none — or, while running, one settled
  *       without its step moving, which the advance pauses at. The advance expires it; the scan only
  *       sets the run due. One still waiting in time is not counted, or every scan would advance it.
- *   (k) while running (OC-0): a step waiting on its acceptance with a pending check this version does
- *       not make — the round of a version that does, left by a rollback. Nothing here settles it, so
- *       the advance pauses the run, which ends the check.
  * Returns how many runs it set due. A `waiting(reconcile)` step is not counted: its GoalRun is
  * paused for a person, whose finding sets the run due in its own transaction (`reconcile.ts`,
  * GO3c) — or, while the platform's check of it is pending, keeps running, and the check's
@@ -325,16 +322,6 @@ export async function markReconcileDue(
                                 select 1 from step_acceptance_checks sc
                                  where sc.workspace_id = s.workspace_id and sc.step_run_id = s.id
                                    and sc.status = 'pending' and sc.created_at >= s.updated_at)))
-                     or (c.status = 'running'
-                         and exists (
-                           select 1 from step_runs s
-                             join step_acceptance_checks sc
-                               on sc.workspace_id = s.workspace_id and sc.step_run_id = s.id
-                            where s.workspace_id = c.workspace_id and s.goal_run_id = c.id
-                              and s.status = 'waiting' and s.waiting_reason = 'acceptance'
-                              and sc.status = 'pending'
-                              and sc.kind not in
-                                    ('observe_predicate', 'observe_absent', 'fact_predicate')))
                      or (c.status = 'running'
                          and (select coalesce(sum(t.tokens_counted), 0) from tasks t
                                where t.workspace_id = c.workspace_id and t.goal_run_id = c.id)

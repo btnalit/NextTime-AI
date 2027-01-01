@@ -20,7 +20,6 @@ import {
   type OutputSchema,
   type ProposedGoalPlan,
   type ProposedPlanStep,
-  type ProposedWorkerPlanStep,
   type ReviewCheck,
   SECRET_FIELD_MASK,
   STEP_KEY_PATTERN,
@@ -378,8 +377,7 @@ export function newUid(prefix: string): string {
 
 export function draftFromDetail(detail: GoalDetailWire): PlanDraft {
   const plan = detail.planRevision.plan;
-  // A plan with an operation step (GO19), or with a check this version does not make (OC-0), is not
-  // revised here (`goalOperations`).
+  // A plan with an operation step is not revised here (GO19, `goalOperations`).
   const steps = plan.steps.flatMap((step): StepDraft[] => {
     if (step.kind === 'operation') return [];
     if (step.kind === 'approval') {
@@ -797,7 +795,7 @@ export function planOf(draft: PlanDraft): ProposedGoalPlan | null {
     const spec = specOf(step.spec, original?.spec);
     if (spec === null) return null;
     next.spec = spec;
-    steps.push(next as ProposedWorkerPlanStep);
+    steps.push(next as WorkerPlanStep);
   }
   const acceptance: AcceptanceCheck[] = draft.acceptance
     .filter((check) => !check.removed)

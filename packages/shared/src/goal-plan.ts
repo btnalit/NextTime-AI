@@ -150,7 +150,8 @@ const FactPredicateCheckSchema = z
   })
   .strict();
 
-/** S11 GO4b: one acceptance check of a step — never one that waits on a person. */
+/** S11 GO4b: one acceptance check any step that runs may hold — never one that waits on a person. A
+ *  Worker step's may be one more: {@link WorkerStepAcceptanceCheckSchema}. */
 export const StepAcceptanceCheckSchema = z.discriminatedUnion('kind', [
   ObservePredicateCheckSchema,
   ObserveAbsentCheckSchema,
@@ -168,41 +169,39 @@ export type ObserveCompareRelation = (typeof OBSERVE_COMPARE_RELATION_VALUES)[nu
 const ComparePathSchema = z.string().trim().min(1).max(PREDICATE_PATH_MAX);
 
 /**
- * OC-0 (docs/reading-compare-check-design-2026-12-31.md §6.1): a reading-compare check — a value the
- * step's Worker reported, against one the platform observes for itself. `reading.path` takes the
- * value from the step's own accepted output; `observe` is the observe-class Operation the platform
- * asks, with the `path` that takes the other value from its answer (both JMESPath, the expressions
- * predicates use); `relation` is what the two must be to each other. Only a Worker step has an
- * output to read, so only its acceptance may hold one (I-OC7). This version reads one a later
- * version stored and makes none: see {@link WorkerStepAcceptanceCheckSchema}.
+ * OC-1 (docs/reading-compare-check-design-2026-12-31.md §6.1): what a reading-compare check says —
+ * the value the step's Worker reported (`reading.path`, from the step's own accepted output), the one
+ * the platform observes for itself (`observe`: the observe-class Operation it asks, and the `path`
+ * that takes the value from its answer; both JMESPath, the expressions predicates use), and what the
+ * two must be to each other (`relation`).
  */
-export const ObserveCompareCheckSchema = z
+export const ObserveCompareDeclarationSchema = z
   .object({
-    kind: z.literal('observe_compare'),
-    key: StepKeySchema,
     reading: z.object({ path: ComparePathSchema }).strict(),
     observe: ObservationAbsenceCheckSchema.extend({ path: ComparePathSchema }).strict(),
     relation: z.enum(OBSERVE_COMPARE_RELATION_VALUES),
   })
   .strict();
 
+export type ObserveCompareDeclaration = z.infer<typeof ObserveCompareDeclarationSchema>;
+
+/** OC-0: a reading-compare check as a plan holds it. Only a Worker step has an output to read, so
+ *  only its acceptance may hold one (I-OC7): see {@link WorkerStepAcceptanceCheckSchema}. */
+export const ObserveCompareCheckSchema = ObserveCompareDeclarationSchema.extend({
+  kind: z.literal('observe_compare'),
+  key: StepKeySchema,
+}).strict();
+
 export type ObserveCompareCheck = z.infer<typeof ObserveCompareCheckSchema>;
 
-/** One acceptance check of a stored Worker step: {@link StepAcceptanceCheckSchema}, or a
- *  reading-compare check (OC-0). What a plan being written may hold is
- *  {@link StepAcceptanceCheckSchema} alone. */
+/** One acceptance check of a Worker step: {@link StepAcceptanceCheckSchema}, or a reading-compare
+ *  check (OC-0). */
 export const WorkerStepAcceptanceCheckSchema = z.discriminatedUnion('kind', [
   ...StepAcceptanceCheckSchema.options,
   ObserveCompareCheckSchema,
 ]);
 
 export type WorkerStepAcceptanceCheck = z.infer<typeof WorkerStepAcceptanceCheckSchema>;
-
-/** OC-0: whether this version makes a step's acceptance check — a reading-compare check is a later
- *  version's to make: a plan with one is neither taken nor run here. */
-export function isStepCheckMade(check: WorkerStepAcceptanceCheck): check is StepAcceptanceCheck {
-  return check.kind !== 'observe_compare';
-}
 
 /**
  * S11 GO5d-1 (plan §4.5): one input binding of a step — the value its attempt's input gets at `to`
@@ -591,19 +590,11 @@ export const GoalPlanSchema = z
 
 export type GoalPlan = z.infer<typeof GoalPlanSchema>;
 
-/** OC-0: a Worker step as it is submitted — its acceptance holds no reading-compare check, which
- *  this version does not make. */
-export const ProposedWorkerPlanStepSchema = WorkerPlanStepSchema.extend({
-  acceptance: z.array(StepAcceptanceCheckSchema).min(1).max(MAX_STEP_ACCEPTANCE_CHECKS).optional(),
-});
-
-export type ProposedWorkerPlanStep = z.infer<typeof ProposedWorkerPlanStepSchema>;
-
 /** GO19a: a step of a plan as it is submitted — a Worker's or a checkpoint; `operation` steps are
  *  not taken yet. A Worker step may say its kind, and is stored without it (the kernel's
  *  `parsePlan`). */
 export const ProposedPlanStepSchema = z.discriminatedUnion('kind', [
-  ProposedWorkerPlanStepSchema,
+  WorkerPlanStepSchema,
   ApprovalPlanStepSchema,
 ]);
 

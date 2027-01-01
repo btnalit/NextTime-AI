@@ -39,6 +39,7 @@ import {
   CheckBaselineVerdictSchema,
   GoalBudgetSchema,
   GoalPlanSchema,
+  ObserveCompareDeclarationSchema,
   PlanHintSchema,
   ReviewCriterionSchema,
   StepRemovalsSchema,
@@ -394,9 +395,27 @@ export const GoalReviewWireSchema = z
   .strict();
 export type GoalReviewWire = z.infer<typeof GoalReviewWireSchema>;
 
+const ComparedScalarSchema = z.union([z.string(), z.number(), z.boolean()]);
+const ComparedValueSchema = z.union([ComparedScalarSchema, z.array(ComparedScalarSchema)]);
+
+/** OC-1: the two values a settled reading-compare check held to each other — `reading`, what the
+ *  step's Worker reported, and `observed`, what the platform saw — and, for `same_set`, what each
+ *  has that the other has not (`null` for `equals`). In a read served to a person alone (I-OC6):
+ *  told what the platform saw, a Worker that redoes the step could repeat it. */
+export const ReadingComparisonWireSchema = z
+  .object({
+    reading: ComparedValueSchema,
+    observed: ComparedValueSchema,
+    onlyInReading: z.array(ComparedScalarSchema).nullable(),
+    onlyInObserved: z.array(ComparedScalarSchema).nullable(),
+  })
+  .strict();
+export type ReadingComparisonWire = z.infer<typeof ReadingComparisonWireSchema>;
+
 /** One acceptance check of a verification round. `check`: the observation an `observe_predicate`
  *  (with its predicate) or an `observe_absent` (without one, S11 「门确认不存在」 B) makes; `review`:
- *  a review check's (S11 GO18). The evidence: `observationId` (an observation's latest
+ *  a review check's (S11 GO18); `compare`: what an `observe_compare` of a step's holds to each other,
+ *  and `compared` the values, once it `passed` or `failed` and only for a person (OC-1). The evidence: `observationId` (an observation's latest
  *  Observation), `factId` (the Fact a fact check saw), `decisionId` (the requester's confirmation),
  *  `review.assessment` (a review's). `nextAttemptAt` only while a check the platform makes is
  *  pending. `overridden`: the requester declared the goal achieved over this check, which had not
@@ -410,6 +429,8 @@ export const GoalAcceptanceCheckWireSchema = z
     fact: FactCheckSchema.nullable(),
     prompt: z.string().nullable(),
     review: GoalReviewWireSchema.nullable(),
+    compare: ObserveCompareDeclarationSchema.nullable(),
+    compared: ReadingComparisonWireSchema.nullable(),
     attempts: z.number().int().nonnegative(),
     lastError: z.string().nullable(),
     observationId: z.string().nullable(),

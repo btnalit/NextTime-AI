@@ -35,6 +35,8 @@ import {
 } from '../../governance/gatekeepers/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
+import { listDueAcceptanceChecks, runAcceptanceCheck } from '../goal/acceptance-check.js';
+import { stepsFailedOnReading } from '../goal/acceptance-checks.js';
 import { advanceGoalRun } from '../goal/advance.js';
 import { takeCheckBaselines } from '../goal/fake-check-baselines.js';
 import { createGoalRun } from '../goal/index.js';
@@ -1828,34 +1830,6 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await goalRow(goalRunId)).current_revision).toBe(1);
     });
 
-    it('OC-0: a revision whose step compares readings is refused at the report, saying where; the round runs on', async () => {
-      const requester = await newPrincipal('member');
-      const { goalRunId } = await failedRunning(requester);
-      const round = await onlyRound(goalRunId);
-      const goal = await getGoal(goalRunId, requester);
-      const task = await plannerTask(round.id);
-      const compare = {
-        kind: 'observe_compare',
-        key: 'as_reported',
-        reading: { path: 'state' },
-        observe: { gatekeeperId: randomUUID(), operation: 'svc.status', path: 'state' },
-        relation: 'equals',
-      };
-      const refused = await refusal(
-        report(task.id, {
-          decision: 'revise',
-          plan: changeStep(goal, 'renew', (entry) => ({ ...entry, acceptance: [compare] })),
-          reason: 'The platform looks for itself.',
-        }),
-      );
-      expect(refused).toMatchObject({ status: 400, code: 'invalid_params' });
-      expect(JSON.stringify(refused.details)).toContain('output.plan');
-      expect(JSON.stringify(refused.details)).toContain('acceptance');
-      expect((await plannerTask(round.id)).status).toBe('running');
-      expect(await onlyRound(goalRunId)).toMatchObject({ status: 'running' });
-      expect((await goalRow(goalRunId)).current_revision).toBe(1);
-    });
-
     describe('A3: the plan’s deliverable', () => {
       const outputSchema = {
         type: 'object',
@@ -3086,6 +3060,327 @@ describe.runIf(DATABASE_URL !== undefined)(
              on conflict (workspace_id, key) do update set value = excluded.value`,
             [workspaceId, value],
           );
+
+    describe('OC-1: a step’s reading held to what the platform sees', () => {
+      const SEEN = 'zz-what-the-gate-said';
+      const SCHEMA = { type: 'object', properties: { state: { type: 'string' } } };
+      const compare = async () => ({
+        kind: 'observe_compare',
+        key: 'as_reported',
+        reading: { path: 'state' },
+        observe: { gatekeeperId: await acceptanceGate(), operation: 'svc.status', path: 'state' },
+        relation: 'equals',
+      });
+      const serving = async () => ({
+        kind: 'observe_predicate',
+        key: 'serving',
+        check: {
+          gatekeeperId: await acceptanceGate(),
+          operation: 'svc.status',
+          expect: { path: 'state', op: 'eq', value: 'serving' },
+        },
+      });
+      const comparing = async (key: string, others: readonly unknown[] = []) => ({
+        key,
+        worker,
+        maxAttempts: 1,
+        outputSchema: SCHEMA,
+        acceptance: [...others, await compare()],
+      });
+
+      /** Each step's Worker reports its `states`, and every check of them is made while the gate says
+       *  {@link SEEN}. */
+      async function reportState(goalRunId: string, states: Record<string, string>, by: string) {
+        for (const [key, state] of Object.entries(states)) {
+          const attempt = await lastAttempt((await liveStep(goalRunId, key)).id);
+          await dispatchCapability({ pool }, await workerOf(attempt.id), 'report_task_result', {
+            summary: 'read it',
+            output: { state },
+          });
+        }
+        await advanceOnce(goalRunId, by);
+        const gatekeeperClient = {
+          observe: async () => ({ data: { state: SEEN } }),
+        } as unknown as GatekeeperClient;
+        for (const due of await listDueAcceptanceChecks(pool, 1000)) {
+          if (due.goalRunId !== goalRunId) continue;
+          await runAcceptanceCheck(
+            { pool, gatekeeperClient, options: { maxAttempts: 1, backoffMs: () => 0 } },
+            due,
+          );
+        }
+        await parkGoal(goalRunId);
+      }
+      const paused = { status: 'paused', pause_reason: 'needs_decision', current_revision: 1 };
+
+      it.each<[GoalPlannerMode, boolean]>([
+        ['propose', false],
+        ['apply_minor', false],
+        ['propose', true],
+        ['apply_minor', true],
+      ])(
+        'one that differs is the requester’s to decide, never the planner’s: %s, another check of the round failed too: %s',
+        async (mode, another) => {
+          const requester = await newPrincipal('member');
+          const goalRunId = await startGoal(requester, mode, {
+            steps: [await comparing('read', another ? [await serving()] : [])],
+          });
+          await reportState(goalRunId, { read: 'another' }, requester);
+          for (let time = 0; time < 2; time += 1) {
+            await advanceOnce(goalRunId, requester);
+            expect(await goalRow(goalRunId)).toMatchObject(paused);
+            expect(await autonomyRounds(goalRunId)).toEqual([]);
+          }
+        },
+      );
+
+      it.each<[GoalPlannerMode, string]>([
+        ['propose', 'proposal'],
+        ['apply_minor', 'autonomous'],
+      ])('agreed, another check’s failure is planned for as before: %s', async (mode, kind) => {
+        const requester = await newPrincipal('member');
+        const goalRunId = await startGoal(requester, mode, {
+          steps: [await comparing('read', [await serving()])],
+        });
+        await reportState(goalRunId, { read: SEEN }, requester);
+        await advanceOnce(goalRunId, requester);
+        const round = await onlyRound(goalRunId);
+        expect(round).toMatchObject({ kind, status: 'running' });
+        // I-OC6: nor is the planner told what the platform saw.
+        const { input } = await plannerTask(round.id);
+        expect(JSON.stringify(input)).toContain('verification_failed');
+        expect(JSON.stringify(input.failedStep)).not.toContain(SEEN);
+      });
+
+      it('beside a step that differs, another’s failure under apply_minor is only proposed for: what the planner would change waits for the requester', async () => {
+        const requester = await newPrincipal('member');
+        const goalRunId = await startGoal(requester, 'apply_minor', {
+          steps: [
+            await comparing('read'),
+            ...planOf([{ key: 'renew' }]).steps,
+            { key: 'tidy', worker, maxAttempts: 1, acceptance: [await serving()] },
+          ],
+        });
+        // Two that fail in one advance tie on when they did; the one created first is asked about.
+        await raw(
+          `update step_runs set created_at = created_at - interval '1 second'
+            where workspace_id = $1 and goal_run_id = $2 and step_key = 'renew'`,
+          [workspaceId, goalRunId],
+        );
+        // All three failures are there for the one advance to read.
+        await reportState(goalRunId, { read: 'another', tidy: 'done' }, requester);
+        await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
+        await advanceOnce(goalRunId, requester);
+        expect(await goalRow(goalRunId)).toMatchObject(paused);
+        await advanceOnce(goalRunId, requester);
+        const round = await onlyRound(goalRunId);
+        expect(round).toMatchObject({
+          kind: 'proposal',
+          status: 'running',
+          step_run_id: (await liveStep(goalRunId, 'renew')).id,
+        });
+        const task = await plannerTask(round.id);
+        expect(JSON.stringify(task.input)).not.toContain(SEEN);
+        // Minor by its class, and it would do the other step again.
+        const goal = await getGoal(goalRunId, requester);
+        const plan = changeStep(goal, 'read', (entry) => ({ ...entry, input: { again: true } }));
+        await report(task.id, { decision: 'revise', plan, reason: 'Read it again.' });
+        await advanceOnce(goalRunId, requester);
+        expect(await onlyRound(goalRunId)).toMatchObject({
+          status: 'proposed',
+          revision: 2,
+          revision_class: 'minor',
+        });
+        expect(await goalRow(goalRunId)).toMatchObject(paused);
+
+        // Resumed without the step that differs tried again, the run takes nothing on its own: not
+        // the failure no round was opened for, nor a new one.
+        await call(human(requester), 'decide_plan_revision', {
+          goalRunId,
+          revision: 2,
+          decision: 'reject',
+        });
+        await call(human(requester), 'resume_goal', { goalRunId, retrySteps: ['renew'] });
+        await advanceOnce(goalRunId, requester);
+        expect(await goalRow(goalRunId)).toMatchObject({ status: 'running' });
+        expect(await autonomyRounds(goalRunId)).toHaveLength(1);
+        await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
+        await advanceOnce(goalRunId, requester);
+        expect(await goalRow(goalRunId)).toMatchObject(paused);
+        expect((await autonomyRounds(goalRunId)).map((each) => each.kind)).not.toContain(
+          'autonomous',
+        );
+      });
+
+      it('a minor revision the planner reported before a reading turned out to differ is not adopted', async () => {
+        const requester = await newPrincipal('member');
+        const goalRunId = await startGoal(requester, 'apply_minor', {
+          steps: [await comparing('read'), ...planOf([{ key: 'renew' }]).steps],
+        });
+        await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
+        await advanceOnce(goalRunId, requester);
+        const round = await onlyRound(goalRunId);
+        expect(round).toMatchObject({ kind: 'autonomous', status: 'running' });
+        const plan = changeStep(await getGoal(goalRunId, requester), 'read', (entry) => ({
+          ...entry,
+          input: { again: true },
+        }));
+        await reportState(goalRunId, { read: 'another' }, requester);
+        await report((await plannerTask(round.id)).id, {
+          decision: 'revise',
+          plan,
+          reason: 'Read it again.',
+        });
+        await advanceOnce(goalRunId, requester);
+        expect(await goalRow(goalRunId)).toMatchObject(paused);
+        expect(await onlyRound(goalRunId)).toMatchObject({ status: 'abandoned', revision: null });
+      });
+
+      it('a step stands failed on its reading for that attempt alone: tried again, or its work planned otherwise, its next failure is the planner’s as any other', async () => {
+        const standing = (goalRunId: string) =>
+          admin(async (client) => [
+            ...(await stepsFailedOnReading(client, workspaceId, goalRunId)),
+          ]);
+        const requester = await newPrincipal('member');
+        const goalRunId = await startGoal(requester, 'apply_minor', {
+          steps: [await comparing('read'), ...planOf([{ key: 'renew' }]).steps],
+        });
+        await reportState(goalRunId, { read: 'another' }, requester);
+        await advanceOnce(goalRunId, requester);
+        const read = await liveStep(goalRunId, 'read');
+        expect(await standing(goalRunId)).toEqual([read.id]);
+
+        await call(human(requester), 'resume_goal', { goalRunId, retrySteps: ['read'] });
+        expect(await standing(goalRunId)).toEqual([]);
+        await advanceOnce(goalRunId, requester);
+        expect(await standing(goalRunId)).toEqual([]);
+        await loseTask((await lastAttempt(read.id)).id, requester);
+        expect(await standing(goalRunId)).toEqual([]);
+        await advanceOnce(goalRunId, requester);
+        expect(await standing(goalRunId)).toEqual([]);
+        expect(await onlyRound(goalRunId)).toMatchObject({
+          kind: 'autonomous',
+          status: 'running',
+          step_run_id: read.id,
+          step_attempt: 2,
+        });
+
+        const planned = await startGoal(requester, 'apply_minor', {
+          steps: [await comparing('read'), ...planOf([{ key: 'renew' }]).steps],
+        });
+        await reportState(planned, { read: 'another' }, requester);
+        await advanceOnce(planned, requester);
+        expect(await standing(planned)).toHaveLength(1);
+        const goal = await getGoal(planned, requester);
+        await call(human(requester), 'revise_goal', {
+          goalRunId: planned,
+          basedOnRevision: 1,
+          reason: 'Read it another way.',
+          plan: changeStep(goal, 'read', (entry) => ({ ...entry, input: { again: true } })),
+        });
+        expect(await standing(planned)).toEqual([]);
+      });
+
+      it('a revision of the planner’s that adds one is the requester’s to accept, under apply_minor too', async () => {
+        const requester = await newPrincipal('member');
+        const { goalRunId } = await failedRunning(requester);
+        const goal = await getGoal(goalRunId, requester);
+        const added = await comparing('renew');
+        await report((await plannerTask((await onlyRound(goalRunId)).id)).id, {
+          decision: 'revise',
+          plan: changeStep(goal, 'renew', () => added),
+          reason: 'The platform looks for itself.',
+        });
+        await advanceOnce(goalRunId, requester);
+        expect(await onlyRound(goalRunId)).toMatchObject({
+          status: 'proposed',
+          revision_class: 'major',
+          class_reasons: [{ code: 'step_acceptance_changed', stepKey: 'renew' }],
+        });
+        expect(await goalRow(goalRunId)).toMatchObject(paused);
+      });
+
+      it('a person’s read of one is masked as any check’s and any output’s: its call, its paths, both values', async () => {
+        const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+        const requester = await newPrincipal('member');
+        const goalRunId = await startGoal(requester, false, { steps: [await comparing('read')] });
+        await reportState(goalRunId, { read: 'another' }, requester);
+        // As kept by a version that knew less of what a credential looks like.
+        await raw(
+          `update step_acceptance_checks
+              set reading = to_jsonb($3::text),
+                  compare_check = jsonb_set(jsonb_set(compare_check, '{observe,params}', $4),
+                                            '{reading,path}', to_jsonb($5::text))
+            where workspace_id = $1 and goal_run_id = $2`,
+          [
+            workspaceId,
+            goalRunId,
+            `Bearer ${FAKE}`,
+            JSON.stringify({ host: 'web-1', password: 'plain' }),
+            `rows[?note=='Bearer ${FAKE}'].name | [0]`,
+          ],
+        );
+        await raw(
+          `update observations set content = jsonb_set(content, '{value}', to_jsonb($3::text))
+            where workspace_id = $1 and content ->> 'goalRunId' = $2`,
+          [workspaceId, goalRunId, `token=${FAKE}`],
+        );
+        const goal = await getGoal(goalRunId, requester);
+        const [check] = goal.acceptance.steps[0]?.rounds[0]?.checks ?? [];
+        expect(check?.compare?.observe.params).toEqual({ host: 'web-1', password: '[redacted]' });
+        expect(check?.compare?.reading.path).toContain('[redacted]');
+        expect(check?.compared?.reading).toContain('[redacted]');
+        expect(check?.compared?.observed).toContain('[redacted]');
+        expect(JSON.stringify(goal)).not.toContain(FAKE);
+      });
+
+      it('get_goal gives both values to a person alone: an agent on a Handle and a service account have the verdict and its code', async () => {
+        const requester = await newPrincipal('member');
+        const goalRunId = await startGoal(requester, false, { steps: [await comparing('read')] });
+        const attempt = await lastAttempt((await liveStep(goalRunId, 'read')).id);
+        const agent = await workerOf(attempt.id);
+        await reportState(goalRunId, { read: 'another' }, requester);
+        await advanceOnce(goalRunId, requester);
+        const checkOf = (goal: unknown) =>
+          GoalDetailWireSchema.parse(goal).acceptance.steps[0]?.rounds[0]?.checks[0];
+        const told = {
+          kind: 'observe_compare',
+          status: 'failed',
+          lastError: 'reading_differs',
+          compare: { relation: 'equals', reading: { path: 'state' } },
+        };
+        expect(checkOf(await getGoal(goalRunId, requester))).toMatchObject({
+          ...told,
+          compared: { reading: 'another', observed: SEEN, onlyInReading: null },
+        });
+        expect(checkOf(await getGoal(goalRunId, ownerId))?.compared).toMatchObject({
+          observed: SEEN,
+        });
+
+        if (agent.channel !== 'handle') throw new Error('not a Handle');
+        const entry: ResolvedCaller = {
+          ...agent,
+          claims: {
+            ...agent.claims,
+            scope: {
+              ...agent.claims.scope,
+              capabilities: [...agent.claims.scope.capabilities, 'get_goal'],
+            },
+          },
+        };
+        const service = human(ownerId);
+        if (service.channel !== 'human') throw new Error('not on the human channel');
+        const serviceAccount: ResolvedCaller = {
+          ...service,
+          principal: { ...service.principal, kind: 'service' },
+        };
+        for (const caller of [entry, serviceAccount]) {
+          const read = await call(caller, 'get_goal', { goalRunId });
+          expect(checkOf(read)).toMatchObject({ ...told, compared: null });
+          expect(JSON.stringify(read)).not.toContain(SEEN);
+        }
+      });
+    });
 
     it('the goal’s acceptance not passing opens a proposal round for it; the planner adds a step, the requester accepts, the goal is achieved (S11 GO10b)', async () => {
       const requester = await newPrincipal('member');

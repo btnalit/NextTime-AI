@@ -84,6 +84,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       fact: null,
       prompt: 'ok?',
       review: null,
+      compare: null,
+      compared: null,
       attempts: 1,
       lastError: null,
       observationId: null,
@@ -431,6 +433,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       fact: null,
       prompt: null,
       review,
+      compare: null,
+      compared: null,
       attempts: 1,
       lastError: null,
       observationId: null,
@@ -2565,7 +2569,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     );
   });
 
-  it('OC-0: a step waiting on a check only a later version makes waits for the upgrade, never “being verified”', async () => {
+  it('OC-1: a step whose readings are being compared is being verified, as with any other check', async () => {
     const base = goalDetail();
     const compare = {
       kind: 'observe_compare' as const,
@@ -2574,24 +2578,18 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
       relation: 'equals' as const,
     };
-    const up = {
-      kind: 'observe_predicate' as const,
-      key: 'up',
-      check: {
-        gatekeeperId: GATE_ID,
-        operation: 'cert.list',
-        expect: { path: 'total', op: 'gt' as const, value: 0 },
-      },
-    };
     const [fetch] = base.planRevision.plan.steps;
-    const row = (check: typeof compare | typeof up, status: 'pending' | 'superseded') => ({
-      checkKey: check.key,
-      kind: check.kind,
-      status,
-      check: check.kind === 'observe_predicate' ? check.check : null,
+    const { kind, key, ...declared } = compare;
+    const check: GoalAcceptanceCheckWire = {
+      checkKey: key,
+      kind,
+      status: 'pending',
+      check: null,
       fact: null,
       prompt: null,
       review: null,
+      compare: declared,
+      compared: null,
       attempts: 0,
       lastError: null,
       observationId: null,
@@ -2600,64 +2598,42 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       nextAttemptAt: null,
       settledAt: null,
       overridden: false,
-    });
-    const shown = async (
-      acceptance: readonly (typeof compare | typeof up)[],
-      status: 'pending' | 'superseded',
-    ) => {
-      const detail = goalDetail({
-        status: 'paused',
-        pauseReason: 'needs_decision',
-        planRevision: {
-          ...base.planRevision,
-          plan: { steps: [{ ...fetch, acceptance } as PlanStep] },
-        },
-        steps: [stepRun({ status: 'waiting', waitingReason: 'acceptance' })],
-        acceptance: {
-          ...base.acceptance,
-          steps: [
-            {
-              stepRunId: 'sr-fetch',
-              stepKey: 'fetch',
-              attempt: 1,
-              state: 'verifying',
-              rounds: [
-                {
-                  round: 1,
-                  stepAttempt: 1,
-                  planRevision: 1,
-                  openedAt: '2026-10-20T01:00:00.000Z',
-                  checks: acceptance.map((check) => row(check, status)),
-                },
-              ],
-            },
-          ],
-        },
-      });
-      const view = renderPage(
-        scriptedHttp({ ...baseHandlers(detail), get_workspace: reader('p-alice', 'member') }),
-      );
-      const text = (await screen.findByTestId('goal-step')).textContent ?? '';
-      const revise = (await screen.findByTestId('goal-op-revise')) as HTMLButtonElement;
-      const revisable = !revise.disabled;
-      view.unmount();
-      return { text, revisable };
     };
-
-    for (const status of ['pending', 'superseded'] as const) {
-      const { text, revisable } = await shown([compare], status);
-      expect(text).toContain(
-        '这一步的验收里有这个版本的平台不做的读数对照检查：等平台升级后再验收',
-      );
-      expect(text, status).not.toContain('验收中');
-      expect(text).not.toContain('平台正在验收这一步');
-      expect(revisable).toBe(false);
-    }
-    // One this version makes reads as before.
-    const { text, revisable } = await shown([up], 'pending');
+    const detail = goalDetail({
+      status: 'running',
+      planRevision: {
+        ...base.planRevision,
+        plan: { steps: [{ ...fetch, acceptance: [compare] } as PlanStep] },
+      },
+      steps: [stepRun({ status: 'waiting', waitingReason: 'acceptance' })],
+      acceptance: {
+        ...base.acceptance,
+        steps: [
+          {
+            stepRunId: 'sr-fetch',
+            stepKey: 'fetch',
+            attempt: 1,
+            state: 'verifying',
+            rounds: [
+              {
+                round: 1,
+                stepAttempt: 1,
+                planRevision: 1,
+                openedAt: '2026-10-20T01:00:00.000Z',
+                checks: [check],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    renderPage(
+      scriptedHttp({ ...baseHandlers(detail), get_workspace: reader('p-alice', 'member') }),
+    );
+    const text = (await screen.findByTestId('goal-step')).textContent ?? '';
     expect(text).toContain('平台正在验收这一步');
     expect(text).toContain('验收中');
-    expect(revisable).toBe(true);
+    expect(text).toContain('取 length(items)，要和这一步报告的 expiring 相等');
   });
 
   describe('GO19a-2: a goal with a checkpoint', () => {

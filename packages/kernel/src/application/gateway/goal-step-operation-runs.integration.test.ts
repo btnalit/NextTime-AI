@@ -851,7 +851,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         await expectNothingAsked(marked);
       });
 
-      it('a check of it only a later version reads (OC-0): the run stops before the action, not after', async () => {
+      it('a check of it that only a Worker’s step may declare (OC-1: it has no output to read): the run stops before the action, not after', async () => {
         const goalRunId = await start([act(checked())]);
         await raw(
           `update plan_revisions

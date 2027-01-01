@@ -9,7 +9,6 @@ import {
   WORKER_SPEC_FIELD_VALUES,
   WorkerSpecSchema,
   checkBaselineVerdict,
-  isStepCheckMade,
   isWorkerPlanStep,
   longestApprovalWait,
   planStepKind,
@@ -337,7 +336,7 @@ describe("a plan's deliverable (A3)", () => {
   });
 });
 
-describe('a check of a Worker step that compares readings (OC-0)', () => {
+describe('a check of a Worker step that compares readings (OC-0, OC-1)', () => {
   const GATE = '00000000-0000-4000-8000-000000000003';
   const work = { key: 'fetch', worker: { definitionId: GATE, version: 1 } };
   const predicate = {
@@ -368,9 +367,6 @@ describe('a check of a Worker step that compares readings (OC-0)', () => {
     ];
     const plan = GoalPlanSchema.parse({ steps: [{ ...work, acceptance }] });
     expect(plan.steps).toEqual([{ ...work, acceptance }]);
-    const [step] = plan.steps;
-    if (!step) throw new Error('no step');
-    expect(stepAcceptance(step).map(isStepCheckMade)).toEqual([true, false, false]);
   });
 
   it('holds it to its own fields, each of them said', () => {
@@ -403,13 +399,20 @@ describe('a check of a Worker step that compares readings (OC-0)', () => {
     expect(stored({ ...operation, acceptance: [compare] }).success).toBe(false);
   });
 
-  it('a plan being written does not take one, and still takes the checks it took', () => {
+  it('a plan being written takes one on a Worker step, and nowhere else', () => {
     const writes = (step: object, acceptance?: object[]) =>
       ProposedGoalPlanSchema.safeParse({ steps: [step], ...(acceptance ? { acceptance } : {}) })
         .success;
-    expect(writes({ ...work, acceptance: [predicate] })).toBe(true);
-    expect(writes({ ...work, acceptance: [compare] })).toBe(false);
-    expect(writes({ ...work, kind: 'worker', acceptance: [predicate, compare] })).toBe(false);
+    expect(writes({ ...work, acceptance: [predicate, compare] })).toBe(true);
+    expect(writes({ ...work, kind: 'worker', acceptance: [compare] })).toBe(true);
     expect(writes(work, [compare])).toBe(false);
+    const checkpoint = {
+      key: 'ok',
+      kind: 'approval',
+      prompt: 'Go on?',
+      approver: { kind: 'requester' },
+    };
+    expect(writes(checkpoint)).toBe(true);
+    expect(writes({ ...checkpoint, acceptance: [compare] })).toBe(false);
   });
 });

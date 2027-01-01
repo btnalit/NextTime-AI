@@ -528,7 +528,86 @@ describe('classifyPlannerRevision', () => {
     },
   ];
 
-  for (const { name, input, reasons } of [...cases, ...kindCases, ...deliverableCases]) {
+  const comparing = (key: string, change: Record<string, unknown> = {}) => ({
+    kind: 'observe_compare',
+    key,
+    reading: { path: 'state' },
+    observe: { gatekeeperId: 'g', operation: 'ledger.get', params: { id: 'a' }, path: 'state' },
+    relation: 'equals',
+    ...change,
+  });
+  const checked = (key: string, ...acceptance: readonly unknown[]) => step(key, { acceptance });
+  const compareCases: typeof cases = [
+    {
+      name: 'OC-1: a reading-compare check on a new step is the requester’s, named',
+      input: {
+        base: plan([step('a')]),
+        candidate: plan([step('a'), checked('b', comparing('c'))]),
+      },
+      reasons: [reason('step_acceptance_changed', 'b')],
+    },
+    {
+      name: 'OC-1: so is one added to a step that has checks',
+      input: {
+        base: plan([checked('a', observe('up', 'a'))]),
+        candidate: plan([checked('a', observe('up', 'a'), comparing('c'))]),
+      },
+      reasons: [reason('step_acceptance_changed', 'a')],
+    },
+    ...(
+      [
+        ['what is read', { reading: { path: 'other' } }],
+        [
+          'what is asked',
+          {
+            observe: {
+              gatekeeperId: 'g',
+              operation: 'ledger.get',
+              params: { id: 'b' },
+              path: 'state',
+            },
+          },
+        ],
+        ['the relation', { relation: 'same_set' }],
+      ] as const
+    ).map(([what, change]) => ({
+      name: `OC-1: one changed is the requester’s: ${what}`,
+      input: {
+        base: plan([checked('a', comparing('c'))]),
+        candidate: plan([checked('a', comparing('c', change))]),
+      },
+      reasons: [reason('step_acceptance_changed', 'a')],
+    })),
+    {
+      name: 'OC-1: one taken out of a step still to run is the requester’s',
+      input: { base: plan([checked('a', comparing('c'))]), candidate: plan([step('a')]) },
+      reasons: [reason('step_acceptance_changed', 'a')],
+    },
+    {
+      name: 'OC-1: the same check on another step asks nothing',
+      input: {
+        base: plan([checked('a', comparing('c'))]),
+        candidate: plan([checked('b', comparing('c'))]),
+      },
+      reasons: [],
+    },
+    {
+      name: 'OC-1: nor does one a finished step declares, on the step that does its work again',
+      input: {
+        base: plan([checked('a', comparing('c'))]),
+        candidate: plan([checked('a', comparing('c')), checked('b', comparing('c'))]),
+        running: new Map([['a', done]]),
+      },
+      reasons: [],
+    },
+  ];
+
+  for (const { name, input, reasons } of [
+    ...cases,
+    ...kindCases,
+    ...deliverableCases,
+    ...compareCases,
+  ]) {
     it(name, () => {
       const result = classify(input);
       expect(result.reasons).toEqual(reasons);

@@ -2,10 +2,13 @@ import type {
   FactCheck,
   GoalAcceptanceCheckKind,
   GoalAcceptanceCheckStatus,
+  ObserveCompareDeclaration,
+  WorkerStepAcceptanceCheck,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { writeAudit } from '../../substrate/audit/index.js';
-import type { AcceptanceCheck, StepAcceptanceCheck } from './plan.js';
+import type { ComparedValue } from './compare.js';
+import type { AcceptanceCheck } from './plan.js';
 import type { PlatformObservationCall } from './platform-observation.js';
 
 /**
@@ -48,14 +51,28 @@ import type { PlatformObservationCall } from './platform-observation.js';
  * **A fact check** (S11 GO4c, `fact_predicate`) is claimed, deferred and settled the same way: its
  * `fact_id` is the Fact it saw (the latest, while it is retried; the one it rests on, settled)
  * where an observation's `observation_id` is its Observation.
+ *
+ * **A reading-compare check** (OC-1, `observe_compare`, a step's alone, goal/0030) carries what it
+ * holds to each other (`compare_check`) and, settled `passed` or `failed`, the value the step's Worker
+ * reported (`reading`). The value the platform saw is on its Observation, and no audit row, code or
+ * pause says either (I-OC8).
  */
 
 /** The `observation_check` a check's row carries: the call of an observation (`observe_predicate`,
  *  `observe_absent`), as JSON; `null` for any other kind. */
-function observationCallOf(check: AcceptanceCheck | StepAcceptanceCheck): string | null {
+function observationCallOf(check: AcceptanceCheck | WorkerStepAcceptanceCheck): string | null {
   return check.kind === 'observe_predicate' || check.kind === 'observe_absent'
     ? JSON.stringify(check.check)
     : null;
+}
+
+/** The `compare_check` a step's row carries (OC-1): a reading-compare check as the plan holds it — the
+ *  entry without `kind` and `key` (goal/0030's guard holds the row to exactly that) — as JSON; `null`
+ *  for any other kind. */
+function compareCheckOf(check: WorkerStepAcceptanceCheck): string | null {
+  if (check.kind !== 'observe_compare') return null;
+  const { kind: _kind, key: _key, ...declaration } = check;
+  return JSON.stringify(declaration);
 }
 
 /** The `review_check` a check's row carries (S11 GO18): a review's declaration as the plan holds
@@ -98,6 +115,11 @@ export interface AcceptanceCheckRow {
   /** `review` (S11 GO18): its declaration as the plan holds it, without `kind` and `key` —
    *  read with `review.ts` `reviewDeclarationOf`; `null` for any other kind. */
   readonly reviewCheck: Record<string, unknown> | null;
+  /** `observe_compare` (OC-1): what is held to what; `null` for any other kind. */
+  readonly compareCheck: ObserveCompareDeclaration | null;
+  /** The value the step's Worker reported, of a reading-compare check that `passed` or `failed`;
+   *  `null` otherwise. */
+  readonly reading: ComparedValue | null;
   readonly status: GoalAcceptanceCheckStatus;
   readonly attempts: number;
   readonly firstAttemptAt: Date | null;
@@ -127,6 +149,8 @@ interface AcceptanceCheckDbRow {
   fact_check: FactCheck | null;
   prompt: string | null;
   review_check: Record<string, unknown> | null;
+  compare_check: ObserveCompareDeclaration | null;
+  reading: ComparedValue | null;
   status: GoalAcceptanceCheckStatus;
   attempts: number;
   first_attempt_at: Date | null;
@@ -142,16 +166,16 @@ interface AcceptanceCheckDbRow {
 
 const ACCEPTANCE_CHECK_COLUMNS =
   'workspace_id, goal_run_id, null::uuid as step_run_id, null::int as step_attempt, round, ' +
-  'check_key, plan_revision, kind, observation_check, fact_check, prompt, review_check, status, ' +
-  'attempts, ' +
+  'check_key, plan_revision, kind, observation_check, fact_check, prompt, review_check, ' +
+  'null::jsonb as compare_check, null::jsonb as reading, status, attempts, ' +
   'first_attempt_at, next_attempt_at, lease_until, observation_id, fact_id, decision_id, ' +
   'last_error, created_at, settled_at';
 
 /** A step's row in the shape of a goal's: it has no prompt, no review and no decision. */
 const STEP_ACCEPTANCE_CHECK_COLUMNS =
   'workspace_id, goal_run_id, step_run_id, step_attempt, round, check_key, plan_revision, kind, ' +
-  'observation_check, fact_check, null::text as prompt, null::jsonb as review_check, status, ' +
-  'attempts, first_attempt_at, ' +
+  'observation_check, fact_check, null::text as prompt, null::jsonb as review_check, ' +
+  'compare_check, reading, status, attempts, first_attempt_at, ' +
   'next_attempt_at, lease_until, observation_id, fact_id, null::uuid as decision_id, last_error, ' +
   'created_at, settled_at';
 
@@ -201,6 +225,8 @@ function mapRow(row: AcceptanceCheckDbRow): AcceptanceCheckRow {
     factCheck: row.fact_check,
     prompt: row.prompt,
     reviewCheck: row.review_check,
+    compareCheck: row.compare_check,
+    reading: row.reading,
     status: row.status,
     attempts: row.attempts,
     firstAttemptAt: row.first_attempt_at,
@@ -325,6 +351,7 @@ async function auditCheck(
   actorPrincipalId: string,
   extra: Record<string, unknown>,
 ): Promise<void> {
+  const call = check.observationCheck ?? check.compareCheck?.observe;
   await writeAudit(client, {
     workspaceId,
     actorPrincipalId,
@@ -338,12 +365,7 @@ async function auditCheck(
       checkKey: check.checkKey,
       kind: check.kind,
       ...(check.kind !== 'requester_confirm' ? { attempt: check.attempts } : {}),
-      ...(check.observationCheck
-        ? {
-            gatekeeperId: check.observationCheck.gatekeeperId,
-            operation: check.observationCheck.operation,
-          }
-        : {}),
+      ...(call ? { gatekeeperId: call.gatekeeperId, operation: call.operation } : {}),
       ...(check.factCheck ? { linkType: check.factCheck.linkType } : {}),
       ...extra,
     },
@@ -468,7 +490,7 @@ export async function claimAcceptanceCheck(
             first_attempt_at = coalesce(first_attempt_at, now()),
             lease_until = now() + make_interval(secs => $5::double precision)
       where ${row.where}
-        and kind in ('observe_predicate', 'observe_absent', 'fact_predicate')
+        and kind in ('observe_predicate', 'observe_absent', 'fact_predicate', 'observe_compare')
         and status = 'pending'
         and next_attempt_at <= now()
         and (lease_until is null or lease_until <= now())
@@ -539,8 +561,9 @@ export async function deferAcceptanceCheck(
 
 /** Settles a pending check the platform makes once: `passed` (this attempt's `observationId` /
  *  `factId` satisfied the predicate), `failed` (the latest one seen did not — this attempt's, or
- *  an earlier one's) or `unavailable` (`lastError` says why). Audited with `detail`: a fact check's
- *  evaluation. */
+ *  an earlier one's) or `unavailable` (`lastError` says why). `reading`: the value a reading-compare
+ *  check held to what the platform saw (OC-1), on a step's row alone. Audited with `detail`: a fact
+ *  check's evaluation — never the reading. */
 export async function settleAcceptanceCheck(
   client: PoolClient,
   workspaceId: string,
@@ -550,16 +573,19 @@ export async function settleAcceptanceCheck(
     readonly observationId?: string;
     readonly factId?: string;
     readonly lastError?: string;
+    readonly reading?: ComparedValue;
     readonly detail?: Record<string, unknown>;
   },
   actorPrincipalId: string,
   error?: string | null,
 ): Promise<void> {
   const row = rowOf(check);
+  const compared = input.reading !== undefined;
   await client.query(
     `update ${row.table}
         set status = $5, observation_id = coalesce($6, observation_id), last_error = $7,
             fact_id = coalesce($8, fact_id), lease_until = null, settled_at = now()
+            ${compared ? ', reading = $9::jsonb' : ''}
       where ${row.where}`,
     [
       ...keyValues(workspaceId, check),
@@ -567,6 +593,7 @@ export async function settleAcceptanceCheck(
       input.observationId ?? null,
       clippedCode(input.lastError),
       input.factId ?? null,
+      ...(compared ? [JSON.stringify(input.reading)] : []),
     ],
   );
   const observationId = input.observationId ?? check.observationId;
@@ -660,6 +687,30 @@ export async function readCurrentStepAcceptanceRound(
 }
 
 /**
+ * OC-1 (I-OC9): the run's steps whose failure stands on a reading that differs from what the
+ * platform observed — whatever else of that attempt's round did not hold. Whether the report is
+ * wrong or the thing has changed since is the requester's to say, so no such failure is the goal
+ * planner's (`planner.ts`).
+ */
+export async function stepsFailedOnReading(
+  client: PoolClient,
+  workspaceId: string,
+  goalRunId: string,
+): Promise<ReadonlySet<string>> {
+  const result = await client.query<{ id: string }>(
+    `select s.id from step_runs s
+      where s.workspace_id = $1 and s.goal_run_id = $2 and s.status = 'failed'
+        and s.superseded_in_revision is null
+        and exists (select 1 from step_acceptance_checks c
+                     where c.workspace_id = s.workspace_id and c.step_run_id = s.id
+                       and c.step_attempt = s.attempt_count
+                       and c.kind = 'observe_compare' and c.status = 'failed')`,
+    [workspaceId, goalRunId],
+  );
+  return new Set(result.rows.map((row) => row.id));
+}
+
+/**
  * Opens round `latest + 1` of a step waiting on its acceptance: one `pending` row per check of
  * `checks` (the step's declared `acceptance`, as its plan entry has them), for attempt
  * `stepAttempt`. Rows of the step's earlier rounds still pending are then superseded. Audited once,
@@ -675,7 +726,7 @@ export async function openStepAcceptanceRound(
     readonly stepAttempt: number;
     /** The revision that introduced the step: its definition. */
     readonly planRevision: number;
-    readonly checks: readonly StepAcceptanceCheck[];
+    readonly checks: readonly WorkerStepAcceptanceCheck[];
     readonly actorPrincipalId: string;
   },
 ): Promise<readonly AcceptanceCheckRow[]> {
@@ -690,8 +741,8 @@ export async function openStepAcceptanceRound(
     const inserted = await client.query<AcceptanceCheckDbRow>(
       `insert into step_acceptance_checks
          (workspace_id, goal_run_id, step_run_id, step_attempt, round, check_key, plan_revision,
-          kind, observation_check, fact_check)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
+          kind, observation_check, fact_check, compare_check)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11::jsonb)
        returning ${STEP_ACCEPTANCE_CHECK_COLUMNS}`,
       [
         workspaceId,
@@ -704,6 +755,7 @@ export async function openStepAcceptanceRound(
         check.kind,
         observationCallOf(check),
         check.kind === 'fact_predicate' ? JSON.stringify(check.fact) : null,
+        compareCheckOf(check),
       ],
     );
     const row = inserted.rows[0];

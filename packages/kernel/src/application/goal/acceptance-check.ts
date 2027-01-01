@@ -2,6 +2,7 @@ import type { GateAbsence } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { type PoolLike, withWorkspace } from '../../adapters/db/pool.js';
 import type { OperationAbsentAnswersReview } from '../../governance/gatekeepers/index.js';
+import { redactSuspectedSecrets } from '../../governance/redaction/index.js';
 import type { PredicateOutcome } from '../../substrate/epistemic/index.js';
 import { NEVER_SEEN_PRESENT, absenceSeenBefore } from './absence-baselines.js';
 import {
@@ -17,6 +18,16 @@ import {
 } from './acceptance-checks.js';
 import { markGoalRunDue } from './advancer.js';
 import { NO_MATCHING_BASELINE, checkBaselineAllows } from './check-baselines.js';
+import {
+  type ComparedValue,
+  OBSERVED_ABSENT,
+  READING_DIFFERS,
+  type TakenValue,
+  comparedValuesAgree,
+  comparisonRefusal,
+  takeComparedValue,
+  takeReading,
+} from './compare.js';
 import { judgeFact, prepareFactCheck, readFactEvidence } from './fact-check.js';
 import {
   type PlatformObservationAnswer,
@@ -24,6 +35,7 @@ import {
   expectsAbsence,
   platformObservationRetryDelayMs,
   preparePlatformObservation,
+  recordComparedObservation,
   recordPlatformObservation,
 } from './platform-observation.js';
 import { lockStepRun } from './reads.js';
@@ -112,6 +124,14 @@ import { lockGoalRun } from './service.js';
  * review, the requester may no longer read Facts) → `unavailable` at once. "Could not see" and
  * "saw, and it was not so" never read alike: the row's status, its `last_error`, the step's
  * `waiting(acceptance_unavailable)` against `failed(verification_failed)`, and the audit say which.
+ *
+ * **A reading-compare check** (OC-1, `observe_compare`, a step's alone; `compare.ts`) holds what the
+ * step's Worker reported to what the gate answers. The reading is taken first, from the accepted
+ * output of the attempt the row verifies: without one the gate is not asked. An answer settles it
+ * there and then (I-OC3) — `passed`, `failed` (`reading_differs`), or `unavailable` when no value
+ * could be taken of it or the two cannot be compared. Never again for a better one: what was reported
+ * stays as it is, and a later look only finds the world further on. Only no answer is tried again,
+ * under the same caps. Its Observation records the value the platform saw, the row the reading.
  */
 
 /** How often the composition root runs {@link runAcceptanceCheckTick}. */
@@ -187,9 +207,7 @@ export type AcceptanceCheckOutcome =
 
 /** Pending checks the platform makes (observations, fact checks) of a verifying run's latest round,
  *  and of the latest round of a step waiting on its acceptance in a running run, that are due and
- *  not leased; and pending rows whose round ended (any kind) — oldest first. A step's check of a
- *  kind this version does not make (OC-0) is not among the first: it would take a place in every
- *  batch and never settle. */
+ *  not leased; and pending rows whose round ended (any kind) — oldest first. */
 export async function listDueAcceptanceChecks(
   pool: PoolLike,
   limit = DEFAULT_ACCEPTANCE_CHECK_BATCH,
@@ -230,8 +248,7 @@ export async function listDueAcceptanceChecks(
                     and s.attempt_count = c.step_attempt as open) open
           where c.status = 'pending'
             and (not open.open
-                 or (c.kind in ('observe_predicate', 'observe_absent', 'fact_predicate')
-                     and c.next_attempt_at <= now()
+                 or (c.next_attempt_at <= now()
                      and (c.lease_until is null or c.lease_until <= now())
                      and c.round = (select max(m.round) from step_acceptance_checks m
                                      where m.workspace_id = c.workspace_id
@@ -294,6 +311,8 @@ type Settlement =
       readonly credentialReview: Record<string, unknown>;
       /** An absence check's: who confirmed the published version's answers (B-a). */
       readonly absentAnswersReview?: OperationAbsentAnswersReview;
+      /** A reading-compare check's (OC-1): what the step's Worker reported. */
+      readonly reading?: ComparedValue;
     }
   /** Nothing a retry could change. */
   | { readonly kind: 'unavailable'; readonly code: string; readonly error?: string | null }
@@ -315,7 +334,9 @@ export async function runAcceptanceCheck(
   const claimed = await withWorkspace(deps.pool, context, (client) =>
     claimAcceptanceCheck(client, due.workspaceId, due, leaseMs),
   );
-  if (!claimed || (!claimed.observationCheck && !claimed.factCheck)) return 'skipped';
+  if (!claimed || (!claimed.observationCheck && !claimed.factCheck && !claimed.compareCheck)) {
+    return 'skipped';
+  }
   if (claimed.attempts > maxAttempts) {
     // Earlier attempts lost their lease without settling (a kernel died mid-call): no attempt is
     // left, so this one settles on what the row has — its latest Observation, or none.
@@ -338,8 +359,18 @@ export async function runAcceptanceCheck(
       return settle(deps, due, claimed, { kind: 'unavailable', code: NO_MATCHING_BASELINE });
     }
   }
-  if (!claimed.observationCheck) return settle(deps, due, claimed, { kind: 'fact' });
-  const check = claimed.observationCheck;
+  let reading: ComparedValue | undefined;
+  if (claimed.compareCheck) {
+    const taken = await withWorkspace(deps.pool, context, (client) =>
+      readingOf(client, due.workspaceId, claimed),
+    );
+    if (taken.kind === 'none') {
+      return settle(deps, due, claimed, { kind: 'unavailable', code: taken.code });
+    }
+    reading = taken.value;
+  }
+  const check = claimed.observationCheck ?? claimed.compareCheck?.observe;
+  if (!check) return settle(deps, due, claimed, { kind: 'fact' });
   // S11 「门确认不存在」 B-c (I-AB1): an absence the run never saw the thing before proves nothing
   // this goal did — not asked.
   if (expectsAbsence(check)) {
@@ -378,6 +409,7 @@ export async function runAcceptanceCheck(
       ...(prepared.absentAnswersReview
         ? { absentAnswersReview: prepared.absentAnswersReview }
         : {}),
+      ...(reading !== undefined ? { reading } : {}),
     });
   }
   return settle(deps, due, claimed, {
@@ -385,6 +417,22 @@ export async function runAcceptanceCheck(
     code: answer.code,
     error: answer.error,
   });
+}
+
+/** What the Worker reported that `check` holds to the gate's answer, or why there is nothing to hold
+ *  (OC-1) — the check itself refused included: what it is made of is looked at before every look. */
+async function readingOf(
+  client: PoolClient,
+  workspaceId: string,
+  check: AcceptanceCheckRow,
+): Promise<TakenValue> {
+  const { compareCheck, stepRunId, stepAttempt } = check;
+  if (!compareCheck || stepRunId === null || stepAttempt === null) {
+    throw new Error('readingOf: only a reading-compare check of a step has a reading');
+  }
+  const refused = comparisonRefusal(compareCheck);
+  if (refused !== null) return { kind: 'none', code: refused };
+  return takeReading(client, workspaceId, { stepRunId, stepAttempt }, compareCheck);
 }
 
 /** A row left pending after its round ended: superseded, under the GoalRun lock (and the
@@ -509,6 +557,8 @@ async function settle(
       } else if (settlement.kind === 'fact') {
         outcome = await judgeFactCheck(client, due, check, retryDelayMs);
         if (outcome === 'retry') return outcome;
+      } else if (check.compareCheck) {
+        outcome = await judgeComparison(client, due, check, settlement);
       } else {
         outcome = await recordObservation(client, due, check, settlement, retryDelayMs);
         if (outcome === 'retry') return outcome;
@@ -535,6 +585,32 @@ async function isLatestRound(
   return result.rows[0]?.round === check.round;
 }
 
+/** What every Observation of a check of `check`'s round records it for. */
+function observedFor(
+  due: DueAcceptanceCheck,
+  check: AcceptanceCheckRow,
+  call: { readonly gatekeeperId: string; readonly operation: string },
+) {
+  // A step's check names its step and the attempt it verifies (S11 GO4b).
+  const about = {
+    goalRunId: due.goalRunId,
+    ...(check.stepRunId ? { stepRunId: check.stepRunId, stepAttempt: check.stepAttempt } : {}),
+    round: check.round,
+    checkKey: check.checkKey,
+  };
+  return {
+    requesterId: due.requesterId,
+    activityKind: check.stepRunId ? STEP_ACCEPTANCE_ACTIVITY_KIND : ACCEPTANCE_ACTIVITY_KIND,
+    activityMetadata: {
+      ...about,
+      gatekeeperId: call.gatekeeperId,
+      operation: call.operation,
+      attempt: check.attempts,
+    },
+    about: { purpose: check.stepRunId ? 'step_acceptance_check' : 'acceptance_check', ...about },
+  };
+}
+
 async function recordObservation(
   client: PoolClient,
   due: DueAcceptanceCheck,
@@ -545,30 +621,9 @@ async function recordObservation(
   const ws = due.workspaceId;
   const observationCheck = check.observationCheck;
   if (!observationCheck) throw new Error('recordObservation: a confirmation is not observed');
-  // A step's check names its step and the attempt it verifies (S11 GO4b).
-  const step = check.stepRunId
-    ? { stepRunId: check.stepRunId, stepAttempt: check.stepAttempt }
-    : {};
   const { observationId, evaluation } = await recordPlatformObservation(client, ws, {
-    requesterId: due.requesterId,
+    ...observedFor(due, check, observationCheck),
     check: observationCheck,
-    activityKind: check.stepRunId ? STEP_ACCEPTANCE_ACTIVITY_KIND : ACCEPTANCE_ACTIVITY_KIND,
-    activityMetadata: {
-      goalRunId: due.goalRunId,
-      ...step,
-      round: check.round,
-      checkKey: check.checkKey,
-      gatekeeperId: observationCheck.gatekeeperId,
-      operation: observationCheck.operation,
-      attempt: check.attempts,
-    },
-    about: {
-      purpose: check.stepRunId ? 'step_acceptance_check' : 'acceptance_check',
-      goalRunId: due.goalRunId,
-      ...step,
-      round: check.round,
-      checkKey: check.checkKey,
-    },
     data: settlement.data,
     ...(settlement.absent ? { absent: settlement.absent } : {}),
     operationDigest: settlement.operationDigest,
@@ -609,6 +664,53 @@ async function recordObservation(
     due.requesterId,
   );
   return 'failed';
+}
+
+/** A reading-compare check whose gate answered (OC-1): the Observation recorded, with the value the
+ *  platform saw when there is one, and the row settled on it — see the module comment. */
+async function judgeComparison(
+  client: PoolClient,
+  due: DueAcceptanceCheck,
+  check: AcceptanceCheckRow,
+  settlement: Extract<Settlement, { kind: 'observed' }>,
+): Promise<'passed' | 'failed' | 'unavailable'> {
+  const ws = due.workspaceId;
+  const { compareCheck } = check;
+  const { reading } = settlement;
+  if (!compareCheck || reading === undefined) {
+    throw new Error('judgeComparison: nothing was read to compare');
+  }
+  const { observe, relation } = compareCheck;
+  const redacted = redactSuspectedSecrets(settlement.data ?? null, { secretFields: true }).value;
+  const seen: TakenValue = settlement.absent
+    ? { kind: 'none', code: OBSERVED_ABSENT }
+    : takeComparedValue('observed', redacted, observe.path, relation);
+  const { observationId } = await recordComparedObservation(client, ws, {
+    ...observedFor(due, check, observe),
+    call: observe,
+    redacted,
+    ...(seen.kind === 'value' ? { value: seen.value } : {}),
+    ...(settlement.absent ? { absent: settlement.absent } : {}),
+    operationDigest: settlement.operationDigest,
+    credentialReview: settlement.credentialReview,
+  });
+  const settleAs = async <S extends 'passed' | 'failed' | 'unavailable'>(
+    status: S,
+    rest: { readonly lastError?: string; readonly reading?: ComparedValue },
+  ): Promise<S> => {
+    await settleAcceptanceCheck(
+      client,
+      ws,
+      check,
+      { status, observationId, ...rest },
+      due.requesterId,
+    );
+    return status;
+  };
+  if (seen.kind === 'none') return settleAs('unavailable', { lastError: seen.code });
+  return comparedValuesAgree(relation, reading, seen.value)
+    ? settleAs('passed', { reading })
+    : settleAs('failed', { reading, lastError: READING_DIFFERS });
 }
 
 /** A fact check's attempt, under the settle's locks — see the module comment. */

@@ -138,7 +138,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
     const scope = draftScope(principalId, goalRevisionDraftTarget(goalRunId));
     if (loadDraftValue(scope) === null) return;
     const { revise } = goalOperations(loadedGoal, { principalId, isOwner: viewer.isOwner }, t);
-    // OC-0: one that waits for the platform's upgrade stays kept until then.
+    // One that waits for the platform's upgrade (GO19) stays kept until then.
     if (!revise) forgetDraft(scope);
     else if (revise.disabledReason === null) setRevising(true);
   }, [identity.principalId, viewer.isOwner, loadedGoal, goalRunId, t]);

@@ -124,9 +124,10 @@ done
 # (docs/runbooks/host-accept-s2.md). It reaches accept_s2 through the target's apply-release.sh.
 export ACCEPT_DISRUPTIVE="${ACCEPT_DISRUPTIVE:-1}"
 # GO19a: S17 then leaves one goal waiting for a person's answer at a checkpoint, for the apply and
-# the rollback drill to run over (checkpoints_waiting / checkpoints_kept), and S18 (RS2) one paused
-# before its first step, for the rollback drill (goals_held / goals_kept_held). A host that stays
-# leaves it off: there S17 cancels its goal and S18 leaves none.
+# the rollback drill to run over (checkpoints_waiting / checkpoints_kept), and two more for the
+# rollback drill: S18 (RS2) one paused before its first step (goals_held / goals_kept_held), S19
+# (OC-1) one whose step waits on a check still to be made (readings_waiting / readings_kept). A
+# host that stays leaves it off: there S17 cancels its goal and S18 and S19 leave none.
 export ACCEPT_LEAVE_CHECKPOINT="${ACCEPT_LEAVE_CHECKPOINT:-1}"
 # S11 AA4d (AA4 plan F9): the target's accept_s2 runs its admin agent scenario — real pi in the
 # admin container proposing once — only while the kernel has ADMIN_AGENT_ENABLED on, and with this
@@ -900,6 +901,7 @@ if [ "$rollback_drill" -eq 1 ]; then
   step "rollback-drill start $TO_TAG -> $FROM, recovery point $(basename "$rb_dump")"
   rb_checkpoints=$(checkpoints_waiting "$LOGS/stack.log") || fail rollback-code "cannot list the checkpoints $TO_TAG's acceptance left; see $LOGS/stack.log"
   rb_held=$(goals_held "$LOGS/stack.log") || fail rollback-code "cannot list the goals $TO_TAG's acceptance left paused before their first step; see $LOGS/stack.log"
+  rb_readings=$(readings_waiting "$LOGS/stack.log") || fail rollback-code "cannot list the goals $TO_TAG's acceptance left with a reading still to be checked; see $LOGS/stack.log"
   rb_script="$WORK/apply-release-$FROM.sh"
   git show "$FROM:scripts/apply-release.sh" >"$rb_script" || fail rollback-code "git show $FROM:scripts/apply-release.sh"
   # Prefetched first, like any apply (release.md §3). A --from too old to prefetch, or whose
@@ -1028,6 +1030,19 @@ if [ "$rollback_drill" -eq 1 ]; then
     rb_kept="rollback-held ok — under $FROM, of those its checks had stopped before the first step: $rb_kept"
   else
     rb_kept="rollback-held NOTE under $FROM, of those its checks had stopped before the first step: $rb_kept — read release.md §6 for this release before calling a code-only rollback safe with goals paused"
+  fi
+  step "$rb_kept"
+  echo "$rb_kept" >>"$LOGS/rollback-summary.txt"
+  # OC-1: a step whose Worker's reading was not held to what the platform sees must not count as done
+  # under a kernel that does not make that check, nor leave its goal running with nothing to wake it.
+  if [ -z "$rb_readings" ] && acceptance_left s19-left "${apply_log%.log}-s2.log"; then
+    rb_kept="rollback-readings NOTE $TO_TAG's acceptance left a goal with a reading still to be checked, and none was found before the switch: nothing was shown (readings_waiting, scripts/lib/rollback-goals.sh)"
+  elif [ -z "$rb_readings" ]; then
+    rb_kept="rollback-readings none — $TO_TAG's acceptance left no goal with a reading still to be checked"
+  elif rb_kept=$(readings_kept "$rb_readings" "$LOGS/stack.log"); then
+    rb_kept="rollback-readings ok — under $FROM, of those with a reading still to be checked: $rb_kept"
+  else
+    rb_kept="rollback-readings NOTE under $FROM, of those with a reading still to be checked: $rb_kept — read release.md §6 for this release before calling a code-only rollback safe with such goals"
   fi
   step "$rb_kept"
   echo "$rb_kept" >>"$LOGS/rollback-summary.txt"

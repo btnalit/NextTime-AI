@@ -50,7 +50,6 @@ import {
   type EvaluationStartRefusal,
   GOAL_PLANNER_NO_PROGRESS_LIMIT,
   PLAN_HINT_ADMISSION,
-  isStepCheckMade,
   isWorkerPlanStep,
   stepAcceptance,
   visibleText,
@@ -1992,7 +1991,7 @@ export function factCheckSentence(
   );
 }
 
-/** OC-0: a reading-compare check as a sentence — the value the platform takes from its own look, and
+/** OC-1: a reading-compare check as a sentence — the value the platform takes from its own look, and
  *  the one the step reports. */
 function compareSentence(
   { reading, observe, relation }: ObserveCompareCheck,
@@ -2334,24 +2333,18 @@ export function goalStateNote(
   const [whoZh, whoEn] = requesterNamed(readerIsRequester);
   switch (goal.status) {
     case 'proposed': {
-      const later = goal.planRevision && laterVersionPart(goal.planRevision.plan);
       return {
         tone: 'warn',
         text: `${
-          later === 'step'
+          goal.planRevision && hasLaterStep(goal.planRevision.plan)
             ? t(
                 `计划里有这个版本的平台不执行的动作步：等平台升级后${whoZh}才能确认，现在只能驳回。`,
                 `The plan has an action step, which this version of the platform does not run: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
               )
-            : later === 'check'
-              ? t(
-                  `计划里有这个版本的平台不做的读数对照检查：等平台升级后${whoZh}才能确认，现在只能驳回。`,
-                  `The plan has a check that compares readings, which this version of the platform does not make: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
-                )
-              : t(
-                  `等${whoZh}确认计划、验收检查和预算；确认之后才开始。`,
-                  `Waiting for ${whoEn} to confirm the plan, its checks and budget; nothing starts before that.`,
-                )
+            : t(
+                `等${whoZh}确认计划、验收检查和预算；确认之后才开始。`,
+                `Waiting for ${whoEn} to confirm the plan, its checks and budget; nothing starts before that.`,
+              )
         }${
           goal.requesterAgentsPaused === true
             ? t(
@@ -2761,9 +2754,7 @@ function pausedNote(
         }
       }
       // GO19: the run stopped at a step this version does not run.
-      const unsupported = aStepFailed(goal)
-        ? failedLaterCheckText(goal, t)
-        : unsupportedStepPauseText(goal, t);
+      const unsupported = !aStepFailed(goal) ? unsupportedStepPauseText(goal, t) : null;
       if (unsupported) return { tone: 'warn', text: unsupported };
       const checkpoint = checkpointPauseText(
         goal,
@@ -2776,6 +2767,9 @@ function pausedNote(
       // handed — say which, rather than the general sentence below, which marks nothing.
       const files = !aStepFailed(goal) ? stepFilesPauseText(goal, t) : null;
       if (files) return { tone: 'warn', text: files };
+      // A step is done, and what it did could not be checked: no step failed, but this one waits.
+      const unchecked = !aStepFailed(goal) ? uncheckedStepPauseText(goal, t) : null;
+      if (unchecked) return { tone: 'warn', text: unchecked };
       // Legacy 579: no step of the plan in force failed — e.g. a revision replaced the one that
       // did — so the general sentence below would point at steps marked below, and none is.
       if (goal.steps !== undefined && !aStepFailed(goal)) {
@@ -2944,42 +2938,40 @@ export function stepHeldLabel(
     : t('没有开始（被拦下）', 'Not started (held back)');
 }
 
-/** What of a plan only a later version of the platform does: a step of a kind this one does not run
- *  (GO19), or a step's acceptance check it does not make (OC-0). `null` when there is none. */
-export function laterVersionPart(plan: GoalPlan): 'step' | 'check' | null {
-  if (plan.steps.some((step) => step.kind === 'operation')) return 'step';
-  return plan.steps.some(hasLaterCheck) ? 'check' : null;
+/** GO19: whether a plan has a step of a kind only a later version of the platform runs. */
+export function hasLaterStep(plan: GoalPlan): boolean {
+  return plan.steps.some((step) => step.kind === 'operation');
 }
 
-function hasLaterCheck(step: PlanStep): boolean {
-  return stepAcceptance(step).some((check) => !isStepCheckMade(check));
-}
-
-/** OC-0: every step that failed has a check this version does not make: tried again, the run would
- *  only pause there. `null` when none failed, or one failed that can be tried again here. */
-function failedLaterCheckText(
-  goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
+/** The steps of the plan in force whose acceptance checks could not be made — the platform got no
+ *  answer, or one it cannot judge by: resuming makes the checks again, and only a revision does a
+ *  step again. `null` when none waits on that. */
+function uncheckedStepPauseText(
+  goal: Partial<Pick<GoalDetailWire, 'steps'>>,
   t: Translate,
 ): string | null {
-  const failed = (goal.steps ?? []).filter(
-    (run) => run.status === 'failed' && run.supersededInRevision === null,
-  );
-  const later = new Set(
-    (goal.planRevision?.plan.steps ?? []).filter(hasLaterCheck).map((step) => step.key),
-  );
-  if (failed.length === 0 || !failed.every((run) => later.has(run.stepKey))) return null;
-  const [zh, en] = namesIn(failed.map((run) => run.stepKey));
+  const keys = (goal.steps ?? [])
+    .filter(
+      (run) =>
+        run.supersededInRevision === null &&
+        run.status === 'waiting' &&
+        run.waitingReason === 'acceptance_unavailable',
+    )
+    .map((run) => run.stepKey);
+  if (keys.length === 0) return null;
+  const [zh, en] = namesIn(keys);
+  const one = keys.length === 1;
   return t(
-    `需要人决定：步骤${zh}失败了，它的验收里有读数对照检查，这个版本的平台不做这种检查，现在重试只会再停在这里。平台升级到能做它的版本后按「继续」重试，或者结束目标。`,
-    `A person must decide: ${failed.length === 1 ? 'step' : 'steps'} ${en} failed and is checked by comparing readings, which this version of the platform does not do, so trying again would only stop here. Resume and retry once the platform runs a version that does, or end the goal.`,
+    `需要人决定：步骤${zh}做完了，但${one ? '它' : '它们'}的验收检查没能做成。按「继续」再检查一次，不会重做${one ? '这一步' : '这些步骤'}；或者修订计划，改动的步骤会从头做。`,
+    `A person must decide: ${one ? `step ${en} is` : `steps ${en} are`} done, but ${one ? 'its' : 'their'} acceptance checks could not be made. Resume to check ${one ? 'it' : 'them'} again, without redoing the ${one ? 'step' : 'steps'}; or revise the plan, which does a changed step from the start.`,
   );
 }
 
-/** GO19: a plan a later version made may hold a step this version does not run (`operation`), or one
- *  with an acceptance check it does not make (OC-0): the run pauses when it gets there — at the
- *  first such step its earlier ones let start, or that was under way. `null` when none is. */
+/** GO19: a plan a later version made may hold a step this version does not run (`operation`): the
+ *  run pauses when it gets there — at the first such step its earlier ones let start, or that was
+ *  under way. `null` when none is. */
 function unsupportedStepPauseText(
-  goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
+  goal: Partial<Pick<GoalDetailWire, 'steps'>>,
   t: Translate,
 ): string | null {
   const step = goal.steps?.find(
@@ -2988,25 +2980,7 @@ function unsupportedStepPauseText(
       run.supersededInRevision === null &&
       (run.status === 'ready' || run.status === 'running' || run.status === 'waiting'),
   );
-  if (!step) {
-    // One whose Worker still runs has not come to its checks.
-    const unchecked = goal.planRevision?.plan.steps.find(
-      (entry) =>
-        hasLaterCheck(entry) &&
-        goal.steps?.some(
-          (run) =>
-            run.stepKey === entry.key &&
-            run.supersededInRevision === null &&
-            (run.status === 'ready' || run.status === 'waiting'),
-        ),
-    );
-    return unchecked === undefined
-      ? null
-      : t(
-          `需要人决定：步骤「${unchecked.key}」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者取消目标。`,
-          `A person must decide: step “${unchecked.key}” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or cancel the goal.`,
-        );
-  }
+  if (!step) return null;
   const [zh, en] = STEP_KIND[step.kind];
   return t(
     `需要人决定：步骤「${step.stepKey}」是${zh}，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。`,
