@@ -349,6 +349,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-GA1–I-GA5 | 自接入的门换地址 | 内核 `gate-address-change-handlers.ts` 的头注释 |
 | I-R1–I-R6 | 脱敏边界 | `redaction-boundary-design-2026-11-27.md` |
 | I-R7–I-R9 | 脱敏写入口：每个字符串都过读法（覆盖）、JSON 按段认、名字与标识分开（方案，未实现） | `redaction-write-entry-design-2027-01-01.md` §2 |
+| I-DG1–I-DG5 | docker 门前面的代理：只放行七种请求、与门的客户端对得上、监听地址不写死、四个代理的形状、对象不归这一层（方案，未实现） | `docker-gate-proxy-design-2027-01-01.md` §2 |
 | I-M1–I-M13 | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
 | I-H1–I-H2、I-F1–I-F6、I-Q1–I-Q5 | Handle 撤销与授权、步骤文件交接、动作资源冲突 | 只在代码注释与 `development-tasks.md` 的任务说明里，没有汇总表 |
 
@@ -638,7 +639,7 @@ flowchart TB
 | 模式 | 运行处 | 注册的工具 | 注入的上下文 | 会话回传 |
 |------|--------|-----------|---------------|---------|
 | `entry` | 每用户入口容器 | 图的 observe 组（含 `get_task`）、Handle 内各门的 **observe 类 Operation**（投影为 `<gate>.<op>` 工具）、`find_operations` / `find_workers` / `find_procedures`、`invoke_worker`、`request_connection`、`record_decision`、`propose_*`；与 §5.1.4 能力上限一致；S1 只注册图的 observe 组 | 该用户的待审批、进行中的 Task、图概览（按关系类型的事实计数）、最近记录的 Fact、先例（目前恒为空，`gateway/handlers.ts` 的 `precedents: []`）；不含门与 Procedure 摘要，入口 agent 用 `find_operations` / `find_procedures` 现查 | 每轮回传 Turn 与决策 |
-| `worker` | Worker 容器 | 门的 Operation（observe 经 `observe_operation` 直接调、不看门范围，§11"门上的观察"；execute 经 `request_action`、限 Handle 内的门）、`report_result`（事实与提议经结果契约的 `factsToAssert` / `proposedSkill` / `proposedOperations` 交回，不注册独立的 `assert_fact` / `propose_*` 工具） | Task 输入、相关 Fact、装载的 Skill | 全量 JSONL + 结果契约 |
+| `worker` | Worker 容器 | 门的 Operation（observe 经 `observe_operation` 直接调、不看门范围，§11"门上的观察"；execute 经 `request_action`、限 Handle 内的门）、`report_result`（事实与提议经结果契约的 `factsToAssert` / `proposedSkill` / `proposedOperations` 交回，不注册独立的 `assert_fact` / `propose_*` 工具；声明的能力清单——步骤的 `spec.capabilities`，没有则取 WorkerDefinition 的——不含 `assert_fact` 时，内核逐条拒收 `factsToAssert`，报告其余部分照收） | Task 输入、相关 Fact、装载的 Skill | 全量 JSONL + 结果契约 |
 | `interactive` | 你本机的 pi | 同 `entry` 或按 Handle | 同 `entry`，但只读不消费（无 Turn，跨对话 peek） | 默认不回传 |
 | `admin`（S11） | 平台管理员的管理员 Agent 自己的常驻容器，只在试验工作区；容器没有任何出网 | 以内核常量 `ADMIN_AGENT_CEILING_CAPABILITIES` 为上限：探索、起草、试验、提交管理员提案，加试验工作区里各门的 observe 类工具；没有 human 通道能力，没有平台范围的写能力 | 每轮开头一条「可以向哪些工作区提案」（只有 id）；不取入口的实时状态 | 不调 `report_turn`，Turn 的结果由 agent-host 报给内核 |
 
@@ -1069,13 +1070,14 @@ create table worker_definitions (
 | governance | `request_action` | execute | Worker |
 | | `approve` / `reject` / `list_pending` / `set_auto_approved_action_kind` | human | I14（`set_auto_approved_action_kind` 带上勾选所在的 `actionRequestId`，按目标门检查能否批准它；规则只允许那条请求所针对的定义，遗留 218） |
 | | `get_action` / `list_action_requests` | human（observe） | 同一可见性谓词：owner 看全部；其他人只看匹配自己有效授权的（I14）或自己发起的；`get_action` 读不到的一律 404（R-42 / D-22） |
+| | `list_my_action_requests` | human（observe，member） | C-017：只列代表调用者本人提出的请求（`on_behalf_of`），与角色和授权无关，owner 也只看到自己的；别人的 id 和不存在的 id 都是空列表。只用来跟进：带状态、等了多久、能批的人数（按角色，不给名字）、来源对话，不带参数和目标 |
 | | `grant_capability` / `revoke_capability` / `set_policy` / `set_quota` / `issue_handle` | human（owner） | `set_policy` 的规则必须对应已发布的 Operation（按门：该门已发布，否则 404；全工作区：某个门已发布同名的，否则 400）；按门开自动批准要带 `operationVersion`，与现在发布的版本不符返回 409 `version_changed`（遗留 218） |
 | | `list_handles` / `revoke_handle` | human（observe / write） | 遗留 168：`list_handles` 列出代表调用者的有效 Handle，各种会话都列：入口、Worker、管理员智能体的由平台在容器里持有，MCP 会话的由客户端持有。owner 另看到工作区 service Principal 的 Handle，但不列平台自己的内部服务主体（`__…__`，由平台持有和管理，`issue_service_handle` 也拒绝它们）的，别的成员的一律不列。每行写持有方式、签发和到期时间、能调用的能力、能否撤销，不出 token；按签发时间倒序分页。每行还带会话短编号 `sessionShortId`（会话 id 前 8 位十六进制，由 id 算出、不是 token 片段、不唯一，读者遇到相同的就多显示几位）和签发时写的备注 `sessionNote`：`issue_handle`、`issue_service_handle` 可选 `note`（去掉首尾空白，空白即无，至多 200 个字符，审计参数副本会删减的内容（`findSuspectedSecrets`：Handle、平台 API key、`password: …` 等）一律拒为 400，所以存下和列出的备注总与审计行一致，存在会话上，governance 0049），平台持有的会话没有备注；撤销的审计行也带 `sessionShortId`。`revoke_handle` 只撤销客户端持有的（bearer）Handle，做法和平台撤销外部运行时相同：把它的会话标为 `revoked`，governance 0042 的触发器撤销这个会话下的全部 Handle，结果和审计写撤销了几个。容器持有的 Handle 随对话或 Task 结束，返回 409 `handle_container_held`；看不到的（包括内部服务主体的）、已撤销或已过期的返回 404 `handle_not_found`，两次撤销同时到达时后到的一次也是 404，只记一条审计。auditor 能列不能撤销 |
 | task | `invoke_worker` / `cancel_task` / `get_task` / `list_tasks` | write / observe | `invoke_worker` / `cancel_task` 为 `write`，不是 `propose`。`create_task`（只建不跑）于 W5 下架，见 `development-tasks.md` S2.7 实现说明。`get_task` 只对 owner、请求者（`on_behalf_of`）和该 Task 自己的 WorkerRun Handle 可见，其余一律 404（D-21，与 `cancel_task` 同一谓词）；owner 看全部 Task 只在人的通道（控制台），Handle 上读的是其 `obo` 本人的 Task，owner 的 Handle 也一样（遗留 417，与目标读取同一规则）；`list_tasks` 只列调用者自己的 |
 | | `report_tool_calls` / `get_task_tool_calls` | write（handle）/ human（observe） | 遗留 155：Worker 运行中的工具调用记录。`report_tool_calls` 只认 Handle 自己会话（`claims.sid`）的 WorkerRun，不收运行 id，运行已结束返回 403；内核按对话工具调用记录的同一规则脱敏、截成预览，只增不改地存（task 0016 `worker_run_tool_calls`，每个运行至多 200 条）。`get_task_tool_calls` 的可见性同 `get_task`（D-21）：owner 读得到每个 Task 的记录，请求者读自己的，其余一律 404。**这是一类新的可见数据，和对话里的工具调用记录不同**：成员的 Worker 的中间输出（例如用成员自己的凭证读门得到的内容，已脱敏）owner 看得到；同样的内容出现在成员的私有对话里时，那条对话工具调用记录只有对话所有者看得到（可见性与所在 Chat 相同）。按 D-21「owner 看所有 Task」定（2026-11-20，协调决定，以后可改）。记录是 Worker 运行时自己的报告，门上做了什么以审计里的 `observe_operation` / `request_action` 行为准。 |
 | worker | `propose_worker_definition` / `publish_worker_definition` / `deprecate_worker_definition` / `list_worker_definitions` | propose / human / observe | 发布 / 弃用同 meta 行（D-24） |
 | ingest | `register_source` / `submit_observations` | propose | service |
-| audit | `audit_query` / `reconstruct` / `export_prov` | observe（auditor） | |
+| audit | `audit_query` / `reconstruct` / `export_prov` | observe（auditor） | `audit_query` 与 `platform_audit_query` 可按记录时间取一段（`createdFrom` 含、`createdBefore` 不含，C-021） |
 
 MCP 工具 = Handle 通道可用行的投影。Semantica 的 17 个工具名与必填参数作为契约保留；其 skills 需按本平台 MCP 重写实现，只沿用子命令与输出格式。
 

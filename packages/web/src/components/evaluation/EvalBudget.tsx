@@ -10,7 +10,6 @@ import { hrefs } from '../../lib/router.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
-import { DashboardCard } from '../kit/section.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 
 /** This UTC month's evaluation budget (`get_eval_budget`). */
@@ -96,13 +95,26 @@ export function RaiseBudgetHint({ isOwner }: { readonly isOwner: boolean }) {
   );
 }
 
+/** "1月1日（UTC）重置": the budget runs by UTC calendar month, so its first day is said in UTC. */
+function resetText(budget: EvalBudgetWire, t: Translate): string {
+  const at = new Date(budget.periodEnd);
+  const month = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' }).format(at);
+  return t(
+    `${at.getUTCMonth() + 1}月${at.getUTCDate()}日（UTC）重置`,
+    `resets ${month} ${at.getUTCDate()} (UTC)`,
+  );
+}
+
 /**
- * components/evaluation/EvalBudget (S10 E3-2a; coordinator 2026-10-30): the month's evaluation
- * budget on 治理 → 评测 — spent and left of `evaluation.monthly_cost_budget_usd`, what one trial
- * costs on average, when the month resets, and, once it is spent, that nothing more can start
- * (a run is refused before it starts, never stopped part-way).
+ * components/evaluation/EvalBudget (S10 E3-2a; coordinator 2026-10-30; batch 14d, design
+ * §11.6): the month's evaluation budget on 能力 → 评测, in one row — spent of
+ * `evaluation.monthly_cost_budget_usd`, when the month resets, and where an owner changes it. What
+ * qualifies the number follows it only while it is so: how much is held for trials not ended yet,
+ * trials whose cost is not in it, and, once it is spent, that nothing more can start (a run is
+ * refused before it starts, never stopped part-way). What one trial costs is said where it is
+ * spent, on the trial's confirm.
  */
-export function EvalBudgetCard({
+export function EvalBudgetRow({
   budget,
   isOwner,
 }: {
@@ -112,8 +124,9 @@ export function EvalBudgetCard({
   const t = useT();
   const state = budget.state;
   return (
-    <DashboardCard
-      title={t('本月评测预算', 'Evaluation budget this month')}
+    <section
+      className="eval-budget"
+      aria-label={t('本月评测预算', 'Evaluation budget this month')}
       data-testid="eval-budget"
     >
       {state.status === 'loading' ? (
@@ -128,7 +141,7 @@ export function EvalBudgetCard({
       ) : (
         <BudgetBody budget={state.data} isOwner={isOwner} />
       )}
-    </DashboardCard>
+    </section>
   );
 }
 
@@ -145,44 +158,64 @@ function BudgetBody({
     budget.monthlyBudgetUsd > 0
       ? Math.min(100, Math.round((budget.spentUsd / budget.monthlyBudgetUsd) * 100))
       : 100;
+  const committed = formatUsd(budget.committedUsd);
+  const notes = [
+    budget.committedUsd > 0
+      ? t(
+          `剩下的里面约 ${committed} 留给还没跑完的试跑。`,
+          `About ${committed} of what is left is held for trials not ended yet.`,
+        )
+      : null,
+    budget.unpricedTrials > 0
+      ? t(
+          `本月有 ${budget.unpricedTrials} 次试跑用的模型没有价格，它们的花费不在「已用」里。`,
+          `${budget.unpricedTrials} trial(s) this month used a model with no price; their cost is not in what is spent.`,
+        )
+      : null,
+  ].filter((note): note is string => note !== null);
   return (
-    <div className="stack-s">
-      <span className="tabular" data-testid="eval-budget-line">
-        {budgetLine(budget, t)}
-      </span>
-      <span
-        className={`quota-bar${pct >= 80 ? ' quota-bar-warn' : ''}`}
-        role="img"
-        aria-label={t(`已用 ${pct}%`, `${pct}% spent`)}
-      >
-        <span style={{ width: `${pct}%` }} />
-      </span>
-      <span className="text-3 text-small" data-testid="eval-budget-estimate">
-        {trialEstimateLine(budget, t)}{' '}
-        {t('预算按 UTC 自然月计，', 'The budget runs by UTC calendar month and resets ')}
-        <time dateTime={budget.periodEnd}>{formatDateTime(budget.periodEnd)}</time>
-        {t(
-          ' 重置；评测的花费同时计入「每工作区日成本」。',
-          '; evaluation spending also counts toward the daily cost budget.',
-        )}
-      </span>
-      {budget.unpricedTrials > 0 ? (
-        <span className="text-3 text-small" data-testid="eval-budget-unpriced">
-          {t(
-            `本月有 ${budget.unpricedTrials} 次试跑用的模型没有价格，它们的花费不在「已用」里。`,
-            `${budget.unpricedTrials} trial(s) this month used a model with no price; their cost is not in what is spent.`,
-          )}
+    <>
+      <div className="eval-budget-row">
+        <span className="eval-budget-title">
+          {t('本月评测预算', 'Evaluation budget this month')}
         </span>
+        <span
+          className={`quota-bar${pct >= 80 ? ' quota-bar-warn' : ''}`}
+          role="img"
+          aria-label={t(`已用 ${pct}%`, `${pct}% spent`)}
+        >
+          <span style={{ width: `${pct}%` }} />
+        </span>
+        <span className="eval-budget-figures tabular" data-testid="eval-budget-line">
+          {t(
+            `已用 ${formatUsd(budget.spentUsd)} / ${formatUsd(budget.monthlyBudgetUsd)}`,
+            `${formatUsd(budget.spentUsd)} of ${formatUsd(budget.monthlyBudgetUsd)} spent`,
+          )}
+          {' · '}
+          <time dateTime={budget.periodEnd} title={formatDateTime(budget.periodEnd)}>
+            {resetText(budget, t)}
+          </time>
+        </span>
+        {isOwner ? (
+          <RouteLink
+            href={hrefs.modelsTab('quotas')}
+            className="link-inline"
+            testId="eval-budget-adjust"
+          >
+            {t('调整', 'Change')}
+          </RouteLink>
+        ) : null}
+      </div>
+      {notes.length > 0 ? (
+        <p className="eval-budget-notes" data-testid="eval-budget-notes">
+          {notes.join(t('', ' '))}
+        </p>
       ) : null}
       {standing.exhausted ? (
         <Notice tone="warn" testId="eval-budget-exhausted">
           {budgetSpentText(budget, t)} <RaiseBudgetHint isOwner={isOwner} />
         </Notice>
-      ) : isOwner ? (
-        <span className="text-3 text-small">
-          <RaiseBudgetHint isOwner />
-        </span>
       ) : null}
-    </div>
+    </>
   );
 }

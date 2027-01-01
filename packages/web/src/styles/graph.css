@@ -5,15 +5,14 @@
 
 .graph-layout {
   display: grid;
-  /* S8 W4 (audit G2 "1440 下左列表只有约 285px，sha256 名称截断"): was `minmax(280px, 360px)` — a
-   * hard 360px ceiling left the search pane cramped well before the object pane needed the room,
-   * so a sha256-identified row (Image/Container ontology objects, the ops-assets
-   * pack) had nowhere to breathe even with its `RefChip` already truncating +
-   * tooltipping. `minmax(320px, 30%)` keeps the pane from crowding a genuinely narrow window
-   * (960–1200px) while giving it real width at 1440+. */
-  grid-template-columns: minmax(320px, 30%) minmax(0, 1fr);
-  gap: var(--space-5);
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: var(--space-4);
   align-items: start;
+}
+
+/* Nothing to open beside the list: no empty second pane (modules-design 11.5 rule 2). */
+.graph-layout[data-pane="none"] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .graph-search-pane,
@@ -23,8 +22,10 @@
 
 /* UX #1455 M1: GraphPage scrolls the object pane into view and focuses it when an Object or a
  * relationship type is opened from the search pane; the margin clears the narrow screen's sticky
- * top bar (52px, styles/shell.css `.mobile-topbar`). */
+ * top bar (52px, styles/shell.css `.mobile-topbar`). The facts lay themselves out by this pane's
+ * own width. */
 .graph-object-pane {
+  container: graph-object / inline-size;
   scroll-margin-top: calc(52px + var(--space-3));
 }
 
@@ -32,12 +33,122 @@
   outline: none;
 }
 
+/* A long list scrolls by itself, so that the object opened from its end stays in view beside it.
+ * The padding leaves room for the rows' focus ring and the open row's shadow. */
 .graph-search-pane {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 2px;
   position: sticky;
-  top: var(--space-4);
+  top: 0;
+  max-height: 100dvh;
+  margin: -4px;
+  padding: 4px 4px var(--space-4);
+  overflow-y: auto;
+}
+
+/* The search row: one line at every width, the box taking what the type leaves it. */
+.graph-search .filter-bar {
+  flex-wrap: nowrap;
+}
+
+.graph-search .filter-search {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.graph-search .filter-select,
+.graph-search .filter-field {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 56%;
+}
+
+.graph-search .filter-search input {
+  text-overflow: ellipsis;
+}
+
+/* As wide as the type picked, not as the longest one in the list. */
+.graph-search .filter-select select {
+  max-width: 132px;
+  field-sizing: content;
+}
+
+.graph-search .filter-field {
+  flex-basis: 45%;
+}
+
+@media (min-width: 961px) {
+  .graph-layout[data-pane="none"] .graph-search .filter-bar {
+    max-width: 480px;
+  }
+}
+
+.graph-list-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--text-3);
+  font-size: var(--fs-13);
+}
+
+.graph-list-title {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.graph-list-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.graph-search > .row {
+  padding-block: var(--space-2);
+}
+
+/* An Object's name is as often an address or a digest as a word. */
+.graph-results .catalog-row-name {
+  font-family: var(--font-mono);
+}
+
+.graph-results .catalog-row-facts > span:first-child {
+  flex-shrink: 1;
+}
+
+.graph-row-when {
+  flex-shrink: 0;
+}
+
+/* 「Host · 10 分钟前观测」: the separator between the parts of a second line. */
+.graph-results .catalog-row-facts > span + span::before,
+.graph-fact-facts > span + span::before,
+.graph-object-line > span + span::before {
+  content: " · ";
+  white-space: pre;
+}
+
+.graph-search-pane > .catalog-fold > summary {
+  padding-inline: 4px;
+}
+
+.graph-search-pane > .catalog-fold:first-of-type {
+  margin-top: var(--space-2);
+}
+
+.graph-fold-body {
+  padding: var(--space-2) 0 var(--space-3);
+}
+
+/* A card of the object pane: the Facts, the properties. */
+.graph-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
 }
 
 .graph-type-tag {
@@ -48,15 +159,7 @@
   border: 1px solid var(--border);
 }
 
-/* S8 W4 (audit G2): the browse page's per-type group heading (`components/graph/ObjectSearch`). */
-.graph-type-group-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 2px var(--space-1);
-}
-
-/* Legacy 147: 「按关系浏览」 — relationship types with counts in the search pane
+/* Legacy 147: 「按关系类型浏览」 — relationship types with counts in the search pane
  * (`components/graph/RelationTypes`), one type's Facts in the object pane (`RelationFactsView`). */
 .graph-relation-list {
   list-style: none;
@@ -142,51 +245,108 @@
 }
 
 /* Focused object header */
+.graph-object-view {
+  gap: var(--space-4);
+}
+
 .graph-object-card {
-  padding: var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 6px;
+  min-width: 0;
+  padding: var(--space-4) 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
 }
 
 .graph-object-head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.graph-object-marks,
+.graph-object-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .graph-object-title {
   margin: 0;
+  font-family: var(--font-mono);
   font-size: var(--fs-19);
   line-height: var(--lh-tight);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.graph-identity {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
+/* Even digits: a masked time takes the same width on every run of the screenshot gate. */
+.graph-row-when,
+.graph-object-line {
+  font-variant-numeric: tabular-nums;
 }
 
-.graph-identity-pair {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-1);
-  max-width: 100%;
-}
-
-.graph-as-of {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.graph-as-of .field {
+.graph-object-line {
   margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+
+.graph-as-of-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.graph-as-of-form p {
+  margin: 0;
+}
+
+.graph-as-of-lead {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.graph-as-of-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.graph-as-of-fields {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1fr 1fr;
+  gap: var(--space-2);
+}
+
+/* Four across leave the month no room for its digits. */
+@media (max-width: 380px) {
+  .graph-as-of-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .graph-as-of-fields > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.graph-as-of-fields .select {
+  padding-inline: 8px 2px;
+}
+
+.graph-as-of-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
 }
 
 /* Focus trail */
@@ -229,85 +389,163 @@
   text-decoration: underline;
 }
 
-/* Fact groups */
-.graph-groups {
-  gap: var(--space-4);
+/* The Facts: the picture beside the list where the pane has room for both, above it where not. */
+.graph-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
 }
 
-.graph-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
+@container graph-object (min-width: 760px) {
+  .graph-facts[data-picture="true"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 400px);
+  }
+
+  /* Both cards reach to the end of the window; a longer list goes on, the picture staying put. */
+  .graph-facts[data-picture="true"] > * {
+    min-height: clamp(360px, calc(100dvh - 366px), 640px);
+  }
+
+  .graph-facts[data-picture="true"] > .graph-picture {
+    position: sticky;
+    top: var(--space-4);
+  }
 }
 
-.graph-group-title {
+.graph-fact-list {
   margin: 0;
-  font-size: var(--fs-13);
-  font-weight: 600;
+  padding: 0;
+  list-style: none;
 }
 
+.graph-fact-row,
 .graph-group-more {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) 0;
-  font-size: var(--fs-12);
+  border-bottom: 1px solid var(--border);
+}
+
+.graph-groups > section:last-child > :last-child > .graph-fact-row:last-child,
+.graph-groups > section:last-child > .graph-group-more:last-child {
+  border-bottom: 0;
 }
 
 .graph-fact-row {
-  align-items: flex-start;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 10px 10px 10px 14px;
 }
 
+.graph-fact-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.graph-fact-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.graph-fact-line {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.graph-fact-relation,
 .graph-fact-direction {
-  width: 24px;
-  text-align: center;
   color: var(--text-3);
-  font-size: var(--fs-16);
-  line-height: 1;
-  padding-top: var(--space-1);
 }
 
-.graph-fact-row .data-row-trailing {
-  flex-wrap: wrap;
-  justify-content: flex-end;
+.graph-fact-neighbour {
+  color: var(--text);
+  font-weight: 500;
 }
 
-/* Phone width: the row actions (溯源 / 展开 / 验证 / 更多) take their own line under the Fact
-   instead of squeezing the neighbour and meta into a one-word column (same wrap the systems list
-   uses at narrow widths). */
-@media (max-width: 640px) {
+.graph-fact-neighbour:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.graph-fact-facts {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+
+.graph-fact-tools {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+/* A phone: the mark and the buttons under the two lines, which then keep the whole width. */
+@container graph-object (max-width: 340px) {
   .graph-fact-row {
     flex-wrap: wrap;
-    row-gap: var(--space-1);
   }
 
-  .graph-fact-row .data-row-trailing {
+  .graph-fact-main {
     flex-basis: 100%;
-    justify-content: flex-start;
-    padding-left: calc(24px + var(--space-3));
+  }
+
+  .graph-fact-tools {
+    margin-left: auto;
   }
 }
 
-/* Neighbourhood picture (inline SVG, fixed ring layout) */
+/* 「⋯」 holds most of what can be done here, so it is drawn to be seen: the shared icon is a hairline
+ * in the faintest text colour. */
+.graph-fact-tools [aria-haspopup="menu"] .icon,
+.graph-object-tools [aria-haspopup="menu"] .icon {
+  color: var(--text-2);
+  stroke-width: 3;
+}
+
+.graph-group-more {
+  padding: 6px;
+}
+
+.graph-properties {
+  padding: var(--space-4) 20px;
+}
+
+/* Neighbourhood picture (inline SVG at the card's own size, `lib/graph-ring.ts`) */
 .graph-picture {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-l);
   background: var(--surface-1);
 }
 
+.graph-picture-frame {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+}
+
 .graph-svg {
-  display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  max-height: 400px;
-  height: auto;
+  height: 100%;
+}
+
+.graph-picture-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+  padding: 0 var(--space-3) 10px;
+  color: var(--text-3);
+  font-size: var(--fs-12);
 }
 
 .graph-edge {
   stroke: var(--border-strong);
+  stroke-width: 2;
   stroke-linecap: round;
 }
 
@@ -317,23 +555,23 @@
 
 .graph-edge-warn {
   stroke: var(--warn);
-  stroke-dasharray: 1 4;
+  stroke-dasharray: 1 5;
 }
 
 .graph-edge-danger {
   stroke: var(--danger);
-  stroke-width: 3.5;
+  stroke-width: 4;
 }
 
 .graph-edge-neutral {
   stroke: var(--muted);
-  stroke-dasharray: 4 3;
+  stroke-dasharray: 5 5;
 }
 
 .graph-node circle {
   fill: var(--surface-2);
   stroke: var(--border-strong);
-  stroke-width: 1.5;
+  stroke-width: 2;
 }
 
 .graph-node-ok circle {
@@ -354,7 +592,7 @@
 .graph-node-neutral circle {
   fill: var(--surface-1);
   stroke: var(--muted);
-  stroke-dasharray: 3 2;
+  stroke-dasharray: 3 3;
 }
 
 /* Design review P2-10: the tone's mark inside a node, so the shape carries it as well as colour. */
@@ -391,6 +629,11 @@
   fill: var(--text-2);
   font-size: var(--fs-12);
   font-family: var(--font-sans);
+}
+
+.graph-node-centre .graph-node-label {
+  fill: var(--text);
+  font-weight: 600;
 }
 
 .graph-node-bare .graph-node-label {
@@ -483,6 +726,8 @@
 
   .graph-search-pane {
     position: static;
+    max-height: none;
+    overflow: visible;
   }
 
   /* With an Object open on a narrow screen, the object pane comes first. */
@@ -494,7 +739,16 @@
 /* R-47 (review L8b-5): a Conflict row opens its two Facts under it — stacked cards, since the
    search pane is narrow at every width — with the Resolve button below, so the evidence is on
    screen when the choice is made. Keys the two sides disagree on carry a warn tint and edge. */
-.graph-conflict-row {
+.graph-conflict-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-conflict-list > .graph-conflict-row {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
   flex-wrap: wrap;
   row-gap: var(--space-2);
 }

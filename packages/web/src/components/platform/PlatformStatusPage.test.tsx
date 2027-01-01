@@ -4,6 +4,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { hrefs } from '../../lib/router.js';
 import { PlatformStatusPage } from './PlatformStatusPage.js';
 import { feedFreshness, platformUpdates } from './test-fixtures.js';
 
@@ -63,6 +64,36 @@ function status(overrides: Partial<PlatformStatusWire> = {}): PlatformStatusWire
 }
 
 describe('PlatformStatusPage', () => {
+  it('an unhealthy service leads to its own page where there is one; a healthy or unprobed one does not', async () => {
+    const http = scriptedHttp({
+      platform_status: () =>
+        status({
+          health: [
+            { service: 'postgres', status: 'down', detail: 'timeout' },
+            { service: 'llm-proxy', status: 'degraded', detail: 'HTTP 503' },
+            { service: 'worker-supervisor', status: 'down', detail: 'fetch failed' },
+            { service: 'egress-proxy', status: 'unknown', detail: 'loopback-only' },
+            { service: 'gate:monitor', status: 'down', detail: 'fetch failed' },
+            { service: 'gate:tickets', status: 'ok' },
+          ],
+        }),
+    });
+    renderPage(http);
+
+    await screen.findByTestId('status-health');
+    const rows = screen
+      .getAllByTestId('status-health-entry')
+      .map((row) => within(row).queryByTestId('status-health-link')?.getAttribute('href') ?? null);
+    expect(rows).toEqual([
+      null,
+      hrefs.platformModels(),
+      hrefs.platformRuntime(),
+      null,
+      hrefs.platformIntegrations(),
+      null,
+    ]);
+  });
+
   it('renders health chips for every probed service, the backup freshness and 30-day usage', async () => {
     const http = scriptedHttp({ platform_status: () => status() });
     renderPage(http);
@@ -71,6 +102,13 @@ describe('PlatformStatusPage', () => {
     expect(health.textContent).toContain('kernel');
     expect(health.textContent).toContain('worker-supervisor');
     expect(health.textContent).toContain('egress-proxy');
+    // Batch 10b: the same strip as 概览, counting the rows under it.
+    const cells = Array.from(
+      screen.getByTestId('status-health-strip').querySelectorAll('.dp-strip-count'),
+    ).map((cell) => Number(cell.textContent));
+    expect(cells.reduce((sum, count) => sum + count, 0)).toBe(
+      screen.getAllByTestId('status-health-entry').length,
+    );
 
     const backup = screen.getByTestId('status-backup');
     expect(backup.textContent).toContain('正常');
@@ -204,6 +242,28 @@ describe('PlatformStatusPage', () => {
     expect(list.textContent).toContain('切换活动镜像');
     expect(list.textContent).not.toContain('set_active_runtime_image');
     expect(list.textContent).toContain('admin');
+  });
+
+  it('最近平台改动 shows the newest ten; the rest are under 查看全部', async () => {
+    const recentAudit = Array.from({ length: 14 }, (_, index) => ({
+      id: `a-${index}`,
+      action: 'set_user_status',
+      actorUserId: 'u-1',
+      actorLogin: 'admin',
+      resourceType: 'user',
+      resourceId: null,
+      payload: { params: { status: 'disabled' } },
+      createdAt: '2026-09-22T00:00:00.000Z',
+      actingThrough: null,
+      actingSessionId: null,
+    }));
+    renderPage(scriptedHttp({ platform_status: () => status({ recentAudit }) }));
+    await screen.findByTestId('status-audit-list');
+    expect(screen.getAllByTestId('status-audit-row')).toHaveLength(10);
+    expect(screen.getAllByTestId('status-audit-row')[0]?.textContent).toContain('停用用户');
+    expect(screen.getByRole('link', { name: '查看全部' }).getAttribute('href')).toBe(
+      '#/platform/audit',
+    );
   });
 
   it('legacy 628: a refused recent change says 被拦下 with its code; a successful one does not', async () => {

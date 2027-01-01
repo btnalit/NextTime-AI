@@ -6,8 +6,9 @@ import type {
   SelfConnectionWire,
 } from '@nexttime/shared';
 import { SessionKindSchema, isGenericConnector } from '@nexttime/shared';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
+import { useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { addressText } from '../../lib/connections.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
@@ -22,14 +23,16 @@ import { distinctShortIds, sessionKindLabel } from '../handles/HandlesList.js';
 import { Confirm } from '../kit/confirm.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { FilterBar, FilterSelect } from '../kit/filter-bar.js';
+import { LearnMore } from '../kit/learn-more.js';
 import { PageHeader } from '../kit/page-header.js';
 import { RedactedNote } from '../kit/redacted-note.js';
+import { RowMenu, type RowMenuItem } from '../kit/row-menu.js';
 import { Tabs } from '../kit/tabs.js';
 import { Button } from '../ui/Button.js';
 import { Drawer } from '../ui/Drawer.js';
 import { EmptyState } from '../ui/EmptyState.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
-import { Field, Input, Select, describedBy } from '../ui/Field.js';
+import { Field, Input, describedBy } from '../ui/Field.js';
 import { Notice } from '../ui/Notice.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 import { StatusChip } from '../ui/StatusChip.js';
@@ -41,6 +44,7 @@ import { PlatformError } from './PlatformError.js';
 import { GateAddressChangeHistory } from './integrations/GateAddressChangeHistory.js';
 import { GateAddressChanges } from './integrations/GateAddressChanges.js';
 import {
+  canBePlatformPreset,
   hiddenFromWorkspaces,
   hiddenInstanceBadge,
   useConnectorsByName,
@@ -98,7 +102,7 @@ export interface PlatformIntegrationsPageProps {
  *
  * Each tab's own state/business logic (console redesign P1) moved to `platform/integrations/use*`
  * hooks — none of them render anything or need `components/ui/*`. The tabs' JSX itself stays here:
- * it renders `Button`/`Drawer`/`EmptyState`/`ErrorBanner`/`Select`/`Notice`/`SkeletonRows`/
+ * it renders `Button`/`Drawer`/`EmptyState`/`ErrorBanner`/`Notice`/`SkeletonRows`/
  * `StatusChip`, none of which have an identical-rendering `components/kit/*` replacement yet
  * (`scripts/guards/legacy-ui-importers.json`).
  */
@@ -146,6 +150,10 @@ export function PlatformIntegrationsPage({
       <PageHeader
         title={t('集成', 'Integrations')}
         description={t(
+          '智能体能连哪些系统，从这里接入、放开和切断。',
+          'Which systems agents can reach: connect, open up and cut off from here.',
+        )}
+        more={t(
           '平台的集成目录：接入包、已公布的门实例、工作区自己接入的门，以及正在使用它们的外部运行时。',
           "The platform's integration catalog: connectors, the gate instances that announced themselves, the gates workspaces connected themselves, and the external runtimes using them.",
         )}
@@ -282,11 +290,32 @@ function ConnectorsTab({
     }
   }
 
+  // The connector whose 「允许调用的操作」 is open in the drawer.
+  const [openName, setOpenName] = useState<string | null>(null);
+  const open = rows.find((row) => row.name === openName);
+
   function replace(updated: ConnectorWire): void {
     connectors.mutate((data) => ({
       ...data,
       items: data.items.map((row) => (row.name === updated.name ? updated : row)),
     }));
+  }
+
+  /** Under the row it is about: too long for a cell, and nothing else on this page says it. */
+  function hiddenNote(connector: ConnectorWire) {
+    const count = enabledByConnector.get(connector.name) ?? 0;
+    if (connector.mode === 'platform_preset' || count === 0) return null;
+    return (
+      <p
+        className="m-0 text-12 text-text-2"
+        data-testid={`connector-hidden-instances-${connector.name}`}
+      >
+        {t(
+          `${count} 个已启用的实例不会出现在工作区的「待启用的平台实例」里（不是「平台预置」），还没启用它们的工作区看不到，也启用不了；已经启用的工作区照常使用。`,
+          `${count} enabled instance(s) do not show up in a workspace's “Platform instances pending enable” (not platform preset): a workspace that has not enabled them can neither see nor enable them; workspaces that already did keep using them.`,
+        )}
+      </p>
+    );
   }
 
   return (
@@ -311,37 +340,42 @@ function ConnectorsTab({
           testId="connectors-empty"
         />
       ) : (
-        <div className="table-frame">
-          <div className="table-scroll">
-            <table className="data-table data-table-cards" data-testid="connectors-table">
-              <thead>
-                <tr>
-                  <th>{t('名称', 'Name')}</th>
-                  <th>{t('种类', 'Kind')}</th>
-                  <th>{t('来源', 'Origin')}</th>
-                  <th>{t('模式', 'Mode')}</th>
-                  <th>{t('实例数', 'Instances')}</th>
-                  <th>{t('工作区自接', 'Self-connected')}</th>
-                  <th>Operation 数</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <ConnectorRow
-                    key={row.name}
-                    http={http}
-                    connector={row}
-                    enabledInstanceCount={enabledByConnector.get(row.name) ?? 0}
-                    onChanged={replace}
-                    onShowSelfConnections={() => onShowSelfConnections(row.name)}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <DataTable
+          columns={connectorColumns(onShowSelfConnections, t)}
+          rowActions={(row) => (
+            <ConnectorActions
+              http={http}
+              connector={row}
+              enabledInstanceCount={enabledByConnector.get(row.name) ?? 0}
+              onChanged={replace}
+              onOpen={() => setOpenName(row.name)}
+            />
+          )}
+          rowDetail={(row) => hiddenNote(row)}
+          onRowClick={(row) => setOpenName(row.name)}
+          data={rows}
+          getRowId={(row) => row.name}
+          ariaLabel={t('接入包', 'Connectors')}
+          testId="connectors-table"
+          rowTestId={(row) => `connector-row-${row.name}`}
+        />
       )}
+
+      <Drawer
+        open={open !== undefined}
+        onClose={() => setOpenName(null)}
+        title={open?.name ?? t('接入包', 'Connector')}
+        subtitle={
+          open
+            ? `${transportKindLabel(open.kind, t)} · ${connectorOriginLabel(open, t)} · ${connectorModeLabel(open.mode, t)}`
+            : undefined
+        }
+        testId="connector-drawer"
+      >
+        {open ? (
+          <ConnectorDenyList key={open.name} http={http} connector={open} onChanged={replace} />
+        ) : null}
+      </Drawer>
     </div>
   );
 }
@@ -410,169 +444,193 @@ function connectorOriginLabel(connector: ConnectorWire, t: Translate): string {
   return t('门宿主', 'Gate host');
 }
 
-/** The select's minimum width — S8 W1-A7 batch design review finding: at 768px the longest mode
- *  value, `platform_preset`, truncated inside the (previously unconstrained) `<select>`. */
-const CONNECTOR_MODE_SELECT_STYLE = { minWidth: '11rem' } as const;
+function connectorColumns(
+  onShowSelfConnections: (connector: string) => void,
+  t: Translate,
+): readonly DataTableColumn<ConnectorWire>[] {
+  return [
+    {
+      id: 'name',
+      header: t('名称', 'Name'),
+      priority: 'primary',
+      cell: (connector) => <span className="mono">{connector.name}</span>,
+    },
+    {
+      id: 'kind',
+      header: t('种类', 'Kind'),
+      cell: (connector) => transportKindLabel(connector.kind, t),
+    },
+    {
+      id: 'origin',
+      header: t('来源', 'Origin'),
+      cell: (connector) => connectorOriginLabel(connector, t),
+    },
+    {
+      id: 'mode',
+      header: t('模式', 'Mode'),
+      cell: (connector) => (
+        <StatusChip
+          machine="connectorMode"
+          status={connector.mode}
+          size="s"
+          testId={`connector-mode-${connector.name}`}
+        />
+      ),
+    },
+    {
+      id: 'instances',
+      header: t('实例', 'Instances'),
+      cell: (connector) => <span className="tabular-nums">{connector.instanceCount}</span>,
+    },
+    {
+      id: 'self',
+      header: t('工作区自接', 'Self-connected'),
+      cell: (connector) =>
+        !isGenericConnector(connector.name) ? (
+          // `create_connection` takes only the four generic kinds — no other connector has any.
+          <span className="text-3">—</span>
+        ) : connector.selfConnectionCount === 0 ? (
+          <span className="tabular-nums">0</span>
+        ) : (
+          <Button
+            variant="ghost"
+            size="s"
+            onClick={() => onShowSelfConnections(connector.name)}
+            data-testid={`connector-self-connections-${connector.name}`}
+          >
+            {connector.suspendedSelfConnectionCount > 0
+              ? t(
+                  `${connector.selfConnectionCount} 个（${connector.suspendedSelfConnectionCount} 个已暂停）`,
+                  `${connector.selfConnectionCount} (${connector.suspendedSelfConnectionCount} suspended)`,
+                )
+              : t(`${connector.selfConnectionCount} 个`, `${connector.selfConnectionCount}`)}
+          </Button>
+        ),
+    },
+    {
+      id: 'operations',
+      header: 'Operation',
+      cell: (connector) => (
+        <span className="tabular-nums">
+          {connector.operationCount}
+          {connector.disabledOperations.length > 0 ? (
+            <span className="text-3">
+              {t(
+                ` · 停用 ${connector.disabledOperations.length}`,
+                ` · ${connector.disabledOperations.length} off`,
+              )}
+            </span>
+          ) : null}
+        </span>
+      ),
+    },
+  ];
+}
 
-function ConnectorRow({
+/** One connector row's 「⋯」: what it lets agents call, and the two modes it is not in. Batch 10c:
+ *  the mode was a native select in the row; a menu item says what it does. Either way the switch is
+ *  asked about first, and 取消 has the focus: Enter held on the item would confirm it. */
+function ConnectorActions({
   http,
   connector,
   enabledInstanceCount,
   onChanged,
-  onShowSelfConnections,
+  onOpen,
 }: {
   readonly http: CapabilityCaller;
   readonly connector: ConnectorWire;
   /** Instances of this connector the platform has enabled (`list_gate_instances`). */
   readonly enabledInstanceCount: number;
   readonly onChanged: (connector: ConnectorWire) => void;
-  readonly onShowSelfConnections: () => void;
+  readonly onOpen: () => void;
 }) {
   const t = useT();
-  const [expanded, setExpanded] = useState(false);
   const mode = useConnectorMode(http, connector, onChanged);
   const { instanceCount, operationCount } = connector;
 
+  function modeItem(value: ConnectorModeWire): RowMenuItem {
+    const refused = value === 'platform_preset' && !canBePlatformPreset(connector.name);
+    return {
+      id: value,
+      label: t(
+        `改为「${connectorModeLabel(value, t)}」`,
+        `Switch to “${connectorModeLabel(value, t)}”`,
+      ),
+      danger: value === 'disabled',
+      disabled: refused,
+      note: refused
+        ? t('平台没有这一类的门宿主', 'The platform has no gate host for this kind')
+        : undefined,
+      onSelect: () => mode.requestModeChange(value),
+      testId: `connector-set-${value}`,
+    };
+  }
+
   return (
-    <>
-      <tr data-testid={`connector-row-${connector.name}`}>
-        <td className="mono">{connector.name}</td>
-        <td data-label={t('种类', 'Kind')}>{transportKindLabel(connector.kind, t)}</td>
-        <td data-label={t('来源', 'Origin')}>{connectorOriginLabel(connector, t)}</td>
-        <td data-label={t('模式', 'Mode')}>
-          <Confirm
-            tier="medium"
-            open={mode.modeConfirmOpen}
-            onOpenChange={mode.onModeConfirmOpenChange}
-            anchor={
-              <Select
-                data-testid={`connector-mode-${connector.name}`}
-                style={CONNECTOR_MODE_SELECT_STYLE}
-                aria-label={t(
-                  `接入包「${connector.name}」的模式`,
-                  `Mode for connector "${connector.name}"`,
-                )}
-                value={mode.pendingMode ?? connector.mode}
-                onChange={(event) =>
-                  mode.requestModeChange(event.target.value as ConnectorModeWire)
-                }
-                disabled={mode.savingMode}
-              >
-                {CONNECTOR_MODE_VALUES.map((value) => (
-                  <option key={value} value={value}>
-                    {connectorModeLabel(value, t)}
-                  </option>
-                ))}
-              </Select>
-            }
-            title={`${t('切换模式为', 'Switch mode to')} ${connectorModeLabel(mode.pendingMode ?? connector.mode, t)}`}
-            description={connectorModeDescription(
-              mode.pendingMode,
-              !isGenericConnector(connector.name),
-              t,
-              connector.mode === 'platform_preset' && mode.pendingMode !== 'platform_preset'
-                ? enabledInstanceCount
-                : 0,
-            )}
-            target={connector.name}
-            impact={[
-              t(`${instanceCount} 个门实例`, `${instanceCount} gate instance(s)`),
-              t(`${operationCount} 个 Operation`, `${operationCount} operation(s)`),
-            ]}
-            confirmLabel={t('切换', 'Switch')}
-            danger={mode.pendingMode === 'disabled'}
-            onConfirm={() => (mode.pendingMode ? mode.changeMode(mode.pendingMode) : undefined)}
-            testId={`connector-mode-confirm-${connector.name}`}
-          >
-            {mode.disablingInUse ? (
-              <label className="checkbox" data-testid={`connector-mode-deny-all-${connector.name}`}>
-                <input
-                  type="checkbox"
-                  checked={mode.alsoDisableOperations}
-                  onChange={(event) => mode.setAlsoDisableOperations(event.target.checked)}
-                  disabled={mode.savingMode}
-                  data-testid={`connector-mode-deny-all-checkbox-${connector.name}`}
-                />
-                <span>
-                  {t(
-                    `同时禁用全部 ${operationCount} 个 Operation：已从目录启用它的工作区下一次调用即被拒绝，这才是真正的切断。以后新上报的 Operation 不在其中；可以在展开的「允许调用的操作」里逐个恢复。`,
-                    `Also disable all ${operationCount} operation(s): workspaces that enabled it from the catalog are refused on their next call — this is the actual cut-off. Operations announced later are not included; re-allow them one by one under "Operations agents may call".`,
-                  )}
-                </span>
-              </label>
-            ) : null}
-          </Confirm>
-          <PlatformError
-            error={mode.modeError}
-            title={t('无法设置模式', 'Could not set the mode')}
-            testId={`connector-mode-error-${connector.name}`}
+    <Confirm
+      tier="medium"
+      open={mode.modeConfirmOpen}
+      onOpenChange={mode.onModeConfirmOpenChange}
+      anchor={
+        <RowMenu
+          rowName={connector.name}
+          items={[
+            {
+              id: 'operations',
+              label: t('允许调用的操作', 'Operations agents may call'),
+              onSelect: onOpen,
+              testId: 'connector-open',
+            },
+            ...CONNECTOR_MODE_VALUES.filter((value) => value !== connector.mode).map(modeItem),
+          ]}
+          busy={mode.savingMode}
+          testId={`connector-menu-${connector.name}`}
+        />
+      }
+      title={`${t('切换模式为', 'Switch mode to')} ${connectorModeLabel(mode.pendingMode ?? connector.mode, t)}`}
+      description={connectorModeDescription(
+        mode.pendingMode,
+        !isGenericConnector(connector.name),
+        t,
+        connector.mode === 'platform_preset' && mode.pendingMode !== 'platform_preset'
+          ? enabledInstanceCount
+          : 0,
+      )}
+      target={connector.name}
+      impact={[
+        t(`${instanceCount} 个门实例`, `${instanceCount} gate instance(s)`),
+        t(`${operationCount} 个 Operation`, `${operationCount} operation(s)`),
+      ]}
+      confirmLabel={t('切换', 'Switch')}
+      danger={mode.pendingMode === 'disabled'}
+      focusCancel
+      onConfirm={() => (mode.pendingMode ? mode.changeMode(mode.pendingMode) : undefined)}
+      testId={`connector-mode-confirm-${connector.name}`}
+    >
+      {mode.disablingInUse ? (
+        <label className="checkbox" data-testid={`connector-mode-deny-all-${connector.name}`}>
+          <input
+            type="checkbox"
+            checked={mode.alsoDisableOperations}
+            onChange={(event) => mode.setAlsoDisableOperations(event.target.checked)}
+            disabled={mode.savingMode}
+            data-testid={`connector-mode-deny-all-checkbox-${connector.name}`}
           />
-          {connector.mode !== 'platform_preset' && enabledInstanceCount > 0 ? (
-            <p
-              className="text-3 text-small"
-              style={{ margin: 0 }}
-              data-testid={`connector-hidden-instances-${connector.name}`}
-            >
-              {t(
-                `${enabledInstanceCount} 个已启用的实例不会出现在工作区的「待启用的平台实例」里（不是「平台预置」），还没启用它们的工作区看不到，也启用不了；已经启用的工作区照常使用。`,
-                `${enabledInstanceCount} enabled instance(s) do not show up in a workspace's “Platform instances pending enable” (not platform preset): a workspace that has not enabled them can neither see nor enable them; workspaces that already did keep using them.`,
-              )}
-            </p>
-          ) : null}
-        </td>
-        <td className="mono" data-label={t('实例数', 'Instances')}>
-          {connector.instanceCount}
-        </td>
-        <td data-label={t('工作区自接', 'Self-connected')}>
-          {!isGenericConnector(connector.name) ? (
-            // `create_connection` takes only the four generic kinds — no other connector has any.
-            <span className="text-3">—</span>
-          ) : connector.selfConnectionCount === 0 ? (
-            <span className="mono">0</span>
-          ) : (
-            <Button
-              variant="ghost"
-              size="s"
-              onClick={onShowSelfConnections}
-              data-testid={`connector-self-connections-${connector.name}`}
-            >
-              {connector.suspendedSelfConnectionCount > 0
-                ? t(
-                    `${connector.selfConnectionCount} 个（${connector.suspendedSelfConnectionCount} 个已暂停）`,
-                    `${connector.selfConnectionCount} (${connector.suspendedSelfConnectionCount} suspended)`,
-                  )
-                : t(`${connector.selfConnectionCount} 个`, `${connector.selfConnectionCount}`)}
-            </Button>
-          )}
-        </td>
-        <td className="mono" data-label="Operation 数">
-          {connector.operationCount}
-        </td>
-        <td>
-          <Button
-            variant="ghost"
-            size="s"
-            onClick={() => setExpanded((value) => !value)}
-            aria-expanded={expanded}
-          >
-            {expanded ? t('收起', 'Collapse') : t('展开', 'Expand')}
-          </Button>
-        </td>
-      </tr>
-      {expanded ? (
-        <tr data-expanded-detail="">
-          <td colSpan={8}>
-            <ConnectorDenyList http={http} connector={connector} onChanged={onChanged} />
-          </td>
-        </tr>
+          <span>
+            {t(
+              `同时禁用全部 ${operationCount} 个 Operation：已从目录启用它的工作区下一次调用即被拒绝，这才是真正的切断。以后新上报的 Operation 不在其中；可以在「允许调用的操作」里逐个恢复。`,
+              `Also disable all ${operationCount} operation(s): workspaces that enabled it from the catalog are refused on their next call — this is the actual cut-off. Operations announced later are not included; re-allow them one by one under "Operations agents may call".`,
+            )}
+          </span>
+        </label>
       ) : null}
-    </>
+    </Confirm>
   );
 }
 
-/** The per-Operation allow checklist for one connector — mounted only while its row is expanded
+/** The per-Operation allow checklist for one connector — mounted only while its drawer is open
  *  (the `UserPicker` lazy-read shape), since `list_gate_instances{connector}` is otherwise a read
- *  no page needs until an administrator actually opens this row.
+ *  no page needs until an administrator actually opens it.
  *
  *  Production incident 2026-09-26: checked now means "the agent may call it" (default all checked)
  *  — the old checklist rendered checked = disabled, which reads backwards next to every other
@@ -601,13 +659,34 @@ function ConnectorDenyList({
       : denyList.names.filter((name) => name.toLowerCase().includes(needle));
   const allowedCount = denyList.names.filter((name) => !denyList.disabled.includes(name)).length;
 
+  // The list and 「保存」 are disabled while it saves, which drops the focus. Once it is over (the
+  // confirm closed too), a failure goes back to 「保存」; saved, that stays disabled and the heading
+  // takes it.
+  const heading = useRef<HTMLElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const wasBusy = useRef(false);
+  const busy = denyList.saving || denyList.confirmOpen;
+  useEffect(() => {
+    if (busy || !wasBusy.current) {
+      wasBusy.current = busy;
+      return;
+    }
+    wasBusy.current = false;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    (denyList.dirty ? saveButton : heading).current?.focus();
+  }, [busy, denyList.dirty]);
+
   return (
     <div
       className="stack-s"
       data-testid={`connector-disabled-ops-${connector.name}`}
+      // Closing the drawer now would drop them, and look like they had been saved.
+      data-unsaved={denyList.dirty ? '' : undefined}
       style={{ padding: '8px 0' }}
     >
-      <strong>{t('允许调用的操作', 'Operations agents may call')}</strong>
+      <strong ref={heading} tabIndex={-1}>
+        {t('允许调用的操作', 'Operations agents may call')}
+      </strong>
       <Notice>
         {t(
           '取消勾选会在下一次调用即被拒绝，对每一个启用了这个接入包实例的工作区都生效；已经在运行的入口 agent 会被立即刷新，而不是等到它自己重新签发凭证。',
@@ -693,6 +772,7 @@ function ConnectorDenyList({
           anchor={
             // ux-lint-allow-disabled: nothing changed yet — the list shows the saved entries.
             <Button
+              ref={saveButton}
               variant="secondary"
               onClick={() => denyList.requestSave()}
               loading={denyList.saving}
@@ -784,160 +864,25 @@ function GateInstancesTab({
           testId="gate-instances-empty"
         />
       ) : (
-        <div className="table-frame">
-          <div className="table-scroll">
-            <table className="data-table data-table-cards" data-testid="gate-instances-table">
-              <thead>
-                <tr>
-                  <th>{t('名称', 'Name')}</th>
-                  <th>{t('接入包', 'Connector')}</th>
-                  <th>{t('种类', 'Kind')}</th>
-                  <th>{t('状态', 'Status')}</th>
-                  <th>{t('健康', 'Health')}</th>
-                  <th>{t('最近心跳', 'Last seen')}</th>
-                  <th>Operation 数</th>
-                  <th>{t('启用它的工作区数', 'Enabling workspaces')}</th>
-                  <th aria-label="Trust" />
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  // The whole row opens the detail drawer for pointer users; the 详情 Details button
-                  // in the last cell is the keyboard path (S6-A0 / C13 — a `<tr>` with only
-                  // `onClick`/`onKeyDown` and no focusable child was unreachable by keyboard; same
-                  // pattern as `PlatformWorkspacesPage`'s `WorkspaceRow`). `setPanel` is idempotent,
-                  // so the button's click bubbling up to the row costs nothing. The row's own key
-                  // handler only answers keys aimed at the row itself (never at the button, which
-                  // handles Enter/Space natively) — it exists for the lint pairing, not as the path.
-                  <tr
-                    key={row.gateId}
-                    className="row-clickable"
-                    data-testid={`gate-instance-row-${row.gateId}`}
-                    onClick={() => setPanel({ kind: 'gate', gateId: row.gateId })}
-                    onKeyDown={(event) => {
-                      if (event.target !== event.currentTarget) return;
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        setPanel({ kind: 'gate', gateId: row.gateId });
-                      }
-                    }}
-                  >
-                    <td>
-                      <div className="stack-s" style={{ gap: 0 }}>
-                        <span className="row-wrap">
-                          <span>{row.displayName}</span>
-                          {row.hosted ? (
-                            <span className="tag" data-testid="gate-hosted-badge">
-                              {t('宿主', 'hosted')}
-                            </span>
-                          ) : null}
-                          {/* Legacy K (UX acceptance of #538): a held manifest is visible from the
-                           *  list, and says when calls are already refused because of it. */}
-                          {row.pendingManifest ? (
-                            <span
-                              className="chip chip-s chip-warn"
-                              data-testid="gate-pending-manifest-badge"
-                            >
-                              {row.pendingManifest.refusedOperations.length > 0
-                                ? t(
-                                    '新清单待采用 · 调用被拒',
-                                    'New manifest to adopt · calls refused',
-                                  )
-                                : t('新清单待采用', 'New manifest to adopt')}
-                            </span>
-                          ) : null}
-                          {/* Legacy 223: adopted, but some workspaces still publish the old
-                           *  definitions — the gate refuses those calls until they align. */}
-                          {awaitingWorkspaceCount(row) > 0 ? (
-                            <span
-                              className="chip chip-s chip-warn"
-                              data-testid="gate-awaiting-workspaces-badge"
-                            >
-                              {awaitingWorkspacesBadge(awaitingWorkspaceCount(row), t)}
-                            </span>
-                          ) : null}
-                          {/* Legacy 1153: no compose projects set yet — the gate refuses every
-                           *  change until an administrator sets them. */}
-                          {changesBlocked(row) !== null ? (
-                            <span
-                              className="chip chip-s chip-warn"
-                              data-testid="gate-changes-blocked-badge"
-                            >
-                              {changesBlockedBadge(row, t)}
-                            </span>
-                          ) : null}
-                          {hiddenFromWorkspaces(row, connectors) !== null ? (
-                            <span
-                              className="chip chip-s chip-warn"
-                              data-testid="gate-hidden-from-workspaces-badge"
-                            >
-                              {hiddenInstanceBadge(row, t)}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="mono text-3">{row.gateId}</span>
-                      </div>
-                    </td>
-                    <td className="mono" data-label={t('接入包', 'Connector')}>
-                      {row.connector}
-                    </td>
-                    <td data-label={t('种类', 'Kind')}>
-                      {transportKindLabel(row.transportKind, t)}
-                    </td>
-                    <td data-label={t('状态', 'Status')}>
-                      <StatusChip
-                        machine="gateInstance"
-                        status={deriveGateInstanceStatus(row)}
-                        size="s"
-                        testId="gate-instance-status"
-                      />
-                    </td>
-                    <td data-label={t('健康', 'Health')}>
-                      <StatusChip
-                        machine="gateHealth"
-                        status={row.health}
-                        size="s"
-                        testId="gate-instance-health"
-                      />
-                    </td>
-                    <td data-label={t('最近心跳', 'Last seen')}>
-                      {row.lastSeenAt === null ? (
-                        t('从未', 'Never')
-                      ) : (
-                        <time title={formatDateTime(row.lastSeenAt)}>
-                          {formatRelative(row.lastSeenAt, t)}
-                        </time>
-                      )}
-                    </td>
-                    <td className="mono" data-label="Operation 数">
-                      {row.operationCount}
-                    </td>
-                    <td className="mono" data-label={t('启用它的工作区数', 'Enabling workspaces')}>
-                      {row.enabledWorkspaceCount}
-                    </td>
-                    <td>
-                      {row.trust === 'vetted' ? (
-                        <span className="tag" data-testid="gate-instance-vetted-badge">
-                          vetted
-                        </span>
-                      ) : null}
-                    </td>
-                    <td>
-                      <Button
-                        variant="ghost"
-                        onClick={() => setPanel({ kind: 'gate', gateId: row.gateId })}
-                        data-testid={`gate-instance-open-${row.gateId}`}
-                      >
-                        {t('详情', 'Details')}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <DataTable
+          columns={gateInstanceColumns(connectors, t)}
+          rowActions={(row) => (
+            <Button
+              variant="ghost"
+              size="s"
+              onClick={() => setPanel({ kind: 'gate', gateId: row.gateId })}
+              data-testid={`gate-instance-open-${row.gateId}`}
+            >
+              {t('详情', 'Details')}
+            </Button>
+          )}
+          onRowClick={(row) => setPanel({ kind: 'gate', gateId: row.gateId })}
+          data={rows}
+          getRowId={(row) => row.gateId}
+          ariaLabel={t('门实例', 'Gate instances')}
+          testId="gate-instances-table"
+          rowTestId={(row) => `gate-instance-row-${row.gateId}`}
+        />
       )}
 
       <Drawer
@@ -981,6 +926,128 @@ function GateInstancesTab({
       </Drawer>
     </div>
   );
+}
+
+function gateInstanceColumns(
+  connectors: ReadonlyMap<string, ConnectorWire> | null,
+  t: Translate,
+): readonly DataTableColumn<GateInstanceWire>[] {
+  return [
+    {
+      id: 'name',
+      header: t('名称', 'Name'),
+      priority: 'primary',
+      cell: (instance) => (
+        <div className="whitespace-normal">
+          <span className="row-wrap">
+            <span>{instance.displayName}</span>
+            {instance.hosted ? (
+              <span className="tag" data-testid="gate-hosted-badge">
+                {t('宿主', 'hosted')}
+              </span>
+            ) : null}
+            {/* Its non-destructive, idempotent operations may run with no one approving them. */}
+            {instance.trust === 'vetted' ? (
+              <span className="tag" data-testid="gate-instance-vetted-badge">
+                vetted
+              </span>
+            ) : null}
+            {/* Legacy K (UX acceptance of #538): a held manifest is visible from the
+             *  list, and says when calls are already refused because of it. */}
+            {instance.pendingManifest ? (
+              <span className="chip chip-s chip-warn" data-testid="gate-pending-manifest-badge">
+                {instance.pendingManifest.refusedOperations.length > 0
+                  ? t('新清单待采用 · 调用被拒', 'New manifest to adopt · calls refused')
+                  : t('新清单待采用', 'New manifest to adopt')}
+              </span>
+            ) : null}
+            {/* Legacy 223: adopted, but some workspaces still publish the old
+             *  definitions — the gate refuses those calls until they align. */}
+            {awaitingWorkspaceCount(instance) > 0 ? (
+              <span className="chip chip-s chip-warn" data-testid="gate-awaiting-workspaces-badge">
+                {awaitingWorkspacesBadge(awaitingWorkspaceCount(instance), t)}
+              </span>
+            ) : null}
+            {/* Legacy 1153: no compose projects set yet — the gate refuses every
+             *  change until an administrator sets them. */}
+            {changesBlocked(instance) !== null ? (
+              <span className="chip chip-s chip-warn" data-testid="gate-changes-blocked-badge">
+                {changesBlockedBadge(instance, t)}
+              </span>
+            ) : null}
+            {hiddenFromWorkspaces(instance, connectors) !== null ? (
+              <span
+                className="chip chip-s chip-warn"
+                data-testid="gate-hidden-from-workspaces-badge"
+              >
+                {hiddenInstanceBadge(instance, t)}
+              </span>
+            ) : null}
+          </span>
+          <div className="mono text-3 text-small font-normal">{instance.gateId}</div>
+        </div>
+      ),
+    },
+    {
+      id: 'connector',
+      header: t('接入包', 'Connector'),
+      cell: (instance) => (
+        <>
+          <span className="mono">{instance.connector}</span>
+          <span className="text-3">
+            {' · '}
+            <span>{transportKindLabel(instance.transportKind, t)}</span>
+          </span>
+        </>
+      ),
+    },
+    {
+      id: 'status',
+      header: t('状态', 'Status'),
+      cell: (instance) => (
+        <StatusChip
+          machine="gateInstance"
+          status={deriveGateInstanceStatus(instance)}
+          size="s"
+          testId="gate-instance-status"
+        />
+      ),
+    },
+    {
+      id: 'health',
+      header: t('健康', 'Health'),
+      cell: (instance) => (
+        <StatusChip
+          machine="gateHealth"
+          status={instance.health}
+          size="s"
+          testId="gate-instance-health"
+        />
+      ),
+    },
+    {
+      id: 'seen',
+      header: t('最近心跳', 'Last seen'),
+      cell: (instance) =>
+        instance.lastSeenAt === null ? (
+          t('从未', 'Never')
+        ) : (
+          <time title={formatDateTime(instance.lastSeenAt)}>
+            {formatRelative(instance.lastSeenAt, t)}
+          </time>
+        ),
+    },
+    {
+      id: 'operations',
+      header: 'Operation',
+      cell: (instance) => <span className="tabular-nums">{instance.operationCount}</span>,
+    },
+    {
+      id: 'workspaces',
+      header: t('启用的工作区', 'Workspaces'),
+      cell: (instance) => <span className="tabular-nums">{instance.enabledWorkspaceCount}</span>,
+    },
+  ];
 }
 
 const ALL_INSTANCES: Readonly<Record<string, unknown>> = {};
@@ -1040,18 +1107,25 @@ function SelfConnectionsTab({
     <div className="stack" data-testid="integrations-self-connections">
       {/* UX acceptance of #620 (P2-2): what a suspension does and does not cover is said here,
           once, so the 暂停 confirm keeps to what happens next and still fits its popover. */}
-      <p className="text-3 text-small" style={{ margin: 0 }}>
-        {t(
-          '工作区在「系统与授权」里自己接入的门。接入包的模式只管新的接入；要切断某一个正在用的，在这里暂停它：它的全部 Operation 从下一次调用起被拒绝，智能体的调用、成员的读取和已排队的执行都一样；连接、Operation 和历史都保留，恢复后照常可用。',
-          'Gates workspaces connected themselves in Systems & access. A connector’s mode only governs new connections; to cut off one in use, suspend it here: every Operation of it is refused from the next call — agent calls, members’ reads and queued executions alike — while the connection, its Operations and their history stay, and resuming it brings them back.',
+      <LearnMore
+        lead={t(
+          '要切断某一个正在用的门，在这里暂停它：它的全部 Operation 从下一次调用起被拒绝。',
+          'To cut off a gate in use, suspend it here: every Operation of it is refused from the next call.',
         )}
-      </p>
-      <p className="text-3 text-small" style={{ margin: 0 }}>
-        {t(
-          '暂停只管这一条连接：暂停期间工作区不能自己解除、删除它或重新接入同一地址，但换个主机名或 IP 接入算新连接；要让工作区不能再自己接入这类门，在「接入包」里改它的模式。目标与门地址这里只显示协议、主机和端口，路径和参数只有工作区自己看得到。',
-          'A suspension covers this one connection: while it lasts the workspace cannot lift it, delete it or connect the same address again, but the gate under another host name or IP is a new connection; to stop workspaces connecting this kind of gate themselves, change its mode under Connectors. Targets and gate addresses show their scheme, host and port only; the path and parameters are visible to the workspace alone.',
-        )}
-      </p>
+      >
+        <p>
+          {t(
+            '这些是工作区在「系统与授权」里自己接入的门。接入包的模式只管新的接入；暂停管正在用的：智能体的调用、成员的读取和已排队的执行都一样被拒绝；连接、Operation 和历史都保留，恢复后照常可用。',
+            'These are the gates workspaces connected themselves in Systems & access. A connector’s mode only governs new connections; a suspension governs one in use: agent calls, members’ reads and queued executions are refused alike, while the connection, its Operations and their history stay, and resuming it brings them back.',
+          )}
+        </p>
+        <p>
+          {t(
+            '暂停只管这一条连接：暂停期间工作区不能自己解除、删除它或重新接入同一地址，但换个主机名或 IP 接入算新连接；要让工作区不能再自己接入这类门，在「接入包」里改它的模式。目标与门地址这里只显示协议、主机和端口，路径和参数只有工作区自己看得到。',
+            'A suspension covers this one connection: while it lasts the workspace cannot lift it, delete it or connect the same address again, but the gate under another host name or IP is a new connection; to stop workspaces connecting this kind of gate themselves, change its mode under Connectors. Targets and gate addresses show their scheme, host and port only; the path and parameters are visible to the workspace alone.',
+          )}
+        </p>
+      </LearnMore>
       <GateAddressChanges
         http={http}
         onApplied={() => void connections.reload()}
@@ -1330,8 +1404,16 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
   const runtimes = useCapabilityList<ExternalRuntimeWire>(http, 'list_external_runtimes', {});
   const rows = runtimes.state.status === 'ready' ? runtimes.state.data.items : [];
   const shortIds = useMemo(() => distinctShortIds(rows), [rows]);
+  const root = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
 
   function removeRow(sessionId: string): void {
+    // The row goes, and its 「吊销」 with it: focus lands on the tab this list belongs to.
+    focusAfterRender(() =>
+      root.current
+        ?.closest('.page')
+        ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'),
+    );
     runtimes.mutate((data) => ({
       ...data,
       items: data.items.filter((row) => row.sessionId !== sessionId),
@@ -1339,7 +1421,7 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
   }
 
   return (
-    <div className="stack" data-testid="integrations-runtimes">
+    <div className="stack" data-testid="integrations-runtimes" ref={root}>
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <Button
           variant="ghost"
@@ -1376,33 +1458,22 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
           testId="external-runtimes-empty"
         />
       ) : (
-        <div className="table-frame">
-          <div className="table-scroll">
-            <table className="data-table data-table-cards" data-testid="external-runtimes-table">
-              <thead>
-                <tr>
-                  <th>{t('工作区', 'Workspace')}</th>
-                  <th>{t('所属成员', 'Member')}</th>
-                  <th>{t('会话', 'Session')}</th>
-                  <th>{t('创建时间', 'Created')}</th>
-                  <th>{t('过期', 'Expires')}</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <ExternalRuntimeRow
-                    key={row.sessionId}
-                    http={http}
-                    runtime={row}
-                    shortId={shortIds.get(row.sessionId) ?? row.sessionShortId}
-                    onRevoked={() => removeRow(row.sessionId)}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <DataTable
+          columns={externalRuntimeColumns(shortIds, t)}
+          rowActions={(row) => (
+            <RevokeRuntime
+              http={http}
+              runtime={row}
+              shortId={shortIds.get(row.sessionId) ?? row.sessionShortId}
+              onRevoked={() => removeRow(row.sessionId)}
+            />
+          )}
+          data={rows}
+          getRowId={(row) => row.sessionId}
+          ariaLabel={t('外部运行时', 'External runtimes')}
+          testId="external-runtimes-table"
+          rowTestId={(row) => `external-runtime-row-${row.sessionId}`}
+        />
       )}
     </div>
   );
@@ -1414,7 +1485,106 @@ function externalRuntimeKindText(kind: string, t: Translate): string {
   return known.success ? sessionKindLabel(known.data, t) : kind;
 }
 
-function ExternalRuntimeRow({
+function externalRuntimeColumns(
+  /** How each row names its session — longer than 8 digits when another row shares those. */
+  shortIds: ReadonlyMap<string, string>,
+  t: Translate,
+): readonly DataTableColumn<ExternalRuntimeWire>[] {
+  return [
+    {
+      id: 'workspace',
+      header: t('工作区', 'Workspace'),
+      priority: 'primary',
+      cell: (runtime) => runtime.workspaceName,
+    },
+    {
+      id: 'member',
+      header: t('所属成员', 'Member'),
+      cell: (runtime) =>
+        principalShownName(runtime.displayName, t) ?? (
+          <span className="mono text-3">{runtime.principalId}</span>
+        ),
+    },
+    {
+      id: 'session',
+      header: t('会话', 'Session'),
+      cell: (runtime) => (
+        // Legacy 904: the short id and note `list_handles` shows, so two sessions of one kind
+        // and member can be told apart before one is revoked.
+        <div className="whitespace-normal">
+          <div data-testid={`external-runtime-kind-${runtime.sessionId}`}>
+            {externalRuntimeKindText(runtime.sessionKind, t)}
+          </div>
+          <div
+            className="whitespace-nowrap text-3 text-small"
+            data-testid={`external-runtime-short-${runtime.sessionId}`}
+          >
+            {t('会话 ', 'Session ')}
+            {/* Derived from the session id, so it differs run to run (masked in screenshots). */}
+            <span className="mono" data-volatile="">
+              {shortIds.get(runtime.sessionId) ?? runtime.sessionShortId}
+            </span>
+          </div>
+          {runtime.sessionNote !== null ? (
+            <div
+              className="text-2 text-small"
+              data-testid={`external-runtime-note-${runtime.sessionId}`}
+            >
+              {t('备注：', 'Note: ')}
+              {runtime.sessionNote}
+            </div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: 'created',
+      header: t('创建时间', 'Created'),
+      cell: (runtime) => (
+        <time title={formatDateTime(runtime.createdAt)}>
+          {formatRelative(runtime.createdAt, t)}
+        </time>
+      ),
+    },
+    {
+      id: 'expires',
+      header: t('过期', 'Expires'),
+      cell: (runtime) =>
+        runtime.expiresAt === null ? (
+          '—'
+        ) : (
+          <time title={formatDateTime(runtime.expiresAt)}>
+            {formatRelative(runtime.expiresAt, t)}
+          </time>
+        ),
+    },
+  ];
+}
+
+/** What revoking does, and what is left to do. A client's or a service's credential is issued by
+ *  hand. A `web` session here is a service account's (`list_external_runtimes` lists no person's
+ *  sign-in), opened by its API key, which revoking leaves alone. Any other kind has nothing to
+ *  promise. */
+function revokeRuntimeEffect(kind: string, t: Translate): string {
+  if (kind === 'web') {
+    return t(
+      '只结束这一个会话。它是用 API key 打开的，key 还能用，下一次请求会再开一个会话。要停掉它，请工作区所有者在「成员」里轮换它的 API key，或者停用这个服务账号。',
+      'This ends this one session only. An API key opened it, and the key still works: its next request opens another session. To stop it, ask a workspace owner to rotate its API key or disable the service account under Members.',
+    );
+  }
+  if (kind === 'mcp_session' || kind === 'service') {
+    return t(
+      '它的会话凭证从下一次调用起被拒绝，不能恢复；还要用，就重新签发一份。',
+      'Its session credential is refused from the next call and cannot be restored; issue a new one to use it again.',
+    );
+  }
+  return t(
+    '它的会话凭证从下一次调用起被拒绝，不能恢复。',
+    'Its session credential is refused from the next call and cannot be restored.',
+  );
+}
+
+function RevokeRuntime({
   http,
   runtime,
   shortId,
@@ -1422,94 +1592,40 @@ function ExternalRuntimeRow({
 }: {
   readonly http: CapabilityCaller;
   readonly runtime: ExternalRuntimeWire;
-  /** How this row names its session — longer than 8 digits when another row shares those. */
   readonly shortId: string;
   readonly onRevoked: () => void;
 }) {
   const t = useT();
+  const [confirming, setConfirming] = useState(false);
+
   const revoke = useRevokeRuntime(http, runtime, onRevoked);
 
   return (
-    <tr data-testid={`external-runtime-row-${runtime.sessionId}`}>
-      <td>{runtime.workspaceName}</td>
-      <td data-label={t('所属成员', 'Member')}>
-        {principalShownName(runtime.displayName, t) ?? (
-          <span className="mono text-3">{runtime.principalId}</span>
-        )}
-      </td>
-      <td data-label={t('会话', 'Session')}>
-        {/* Legacy 904: the short id and note `list_handles` shows, so two sessions of one kind
-            and member can be told apart before one is revoked. */}
-        <div className="stack-s">
-          <span data-testid={`external-runtime-kind-${runtime.sessionId}`}>
-            {externalRuntimeKindText(runtime.sessionKind, t)}
-          </span>
-          <span
-            className="text-3 text-small"
-            style={{ whiteSpace: 'nowrap' }}
-            data-testid={`external-runtime-short-${runtime.sessionId}`}
-          >
-            {t('会话 ', 'Session ')}
-            {/* Derived from the session id, so it differs run to run (masked in screenshots). */}
-            <span className="mono" data-volatile="">
-              {shortId}
-            </span>
-          </span>
-          {runtime.sessionNote !== null ? (
-            <span
-              className="text-2 text-small"
-              data-testid={`external-runtime-note-${runtime.sessionId}`}
-            >
-              {t('备注：', 'Note: ')}
-              {runtime.sessionNote}
-            </span>
-          ) : null}
-        </div>
-      </td>
-      <td data-label={t('创建时间', 'Created')}>
-        <time title={formatDateTime(runtime.createdAt)}>
-          {formatRelative(runtime.createdAt, t)}
-        </time>
-      </td>
-      <td data-label={t('过期', 'Expires')}>
-        {runtime.expiresAt === null ? (
-          '—'
-        ) : (
-          <time title={formatDateTime(runtime.expiresAt)}>
-            {formatRelative(runtime.expiresAt, t)}
-          </time>
-        )}
-      </td>
-      <td>
-        <PlatformError
-          error={revoke.error}
-          title={t('无法吊销', 'Could not revoke this runtime')}
-        />
-        {revoke.confirming ? (
-          <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
-            <Button variant="ghost" size="s" onClick={() => revoke.setConfirming(false)}>
-              {t('取消', 'Cancel')}
-            </Button>
-            <Button
-              variant="danger"
-              size="s"
-              onClick={() => void revoke.revoke()}
-              loading={revoke.revoking}
-            >
-              {t('确认吊销', 'Confirm revoke')}
-            </Button>
-          </div>
-        ) : (
-          <Button
-            variant="danger"
-            size="s"
-            onClick={() => revoke.setConfirming(true)}
-            data-testid={`external-runtime-revoke-${runtime.sessionId}`}
-          >
-            {t('吊销', 'Revoke')}
-          </Button>
-        )}
-      </td>
-    </tr>
+    <Confirm
+      tier="medium"
+      open={confirming}
+      onOpenChange={setConfirming}
+      anchor={
+        <Button
+          variant="danger"
+          size="s"
+          onClick={() => setConfirming(true)}
+          data-testid={`external-runtime-revoke-${runtime.sessionId}`}
+        >
+          {t('吊销', 'Revoke')}
+        </Button>
+      }
+      title={t('吊销这个外部运行时', 'Revoke this external runtime')}
+      description={revokeRuntimeEffect(runtime.sessionKind, t)}
+      target={[
+        runtime.workspaceName,
+        principalShownName(runtime.displayName, t) ?? runtime.principalId,
+        `${externalRuntimeKindText(runtime.sessionKind, t)} ${shortId}`,
+      ].join(' · ')}
+      confirmLabel={t('吊销', 'Revoke')}
+      danger
+      onConfirm={revoke}
+      testId={`external-runtime-revoke-confirm-${runtime.sessionId}`}
+    />
   );
 }

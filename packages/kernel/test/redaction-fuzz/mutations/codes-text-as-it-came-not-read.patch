@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/substrate/redaction/terminal-codes.ts b/packages/kernel/src/substrate/redaction/terminal-codes.ts
+--- a/packages/kernel/src/substrate/redaction/terminal-codes.ts
++++ b/packages/kernel/src/substrate/redaction/terminal-codes.ts
+@@ -218,7 +218,7 @@
+   read: (text: string) => PlacedReading,
+   tailCheck: boolean,
+ ): TailChecked {
+-  const own = read(text);
++  const own = { ...read(''), segments: [{ at: 0, text }] };
+   const bareText = withoutCodes(text, codes);
+   const bare = read(bareText);
+   const hidden = new HiddenWithoutCodes();

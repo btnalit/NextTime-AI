@@ -61,9 +61,12 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline   # 重
 有些值只靠修复遮住的版本，遗留 919 第 2 步去掉修复，承诺相对它说。CI 小样本上两个数都卡在 0；更大的样本只报告，配对的
 转义字符串后面跟着没有名字的值（形状 B）在那里会出现，按凭据席位的判断不修，919 第 2 步把它算进自己的数。
 
+第四道门量计数和文本对不对得上（表里的 `count`，这次检出）：文本改了而计数是 0，或者没改而计数大于 0，都要 0 行。审批和拒收只看计数大不大于 0，
+对不上就会放过或拦错（设计 `docs/redaction-write-entry-design-2027-01-01.md` §5 第 2 条）。
+
 其余的数只报告、不设门槛：两边各有多少行露、这次多遮的行、整段输出不同的行、流比自己的整段多露的行、再读会变的行、
 存量改写又改了自己写出的行、存量改写改了的行（`rewr`，这次检出:上一发布版）、记录改写后算「收尾未证明」的行（`tu`）、
-计数和文本对不上的行、对不上的输出。
+对不上的输出。
 
 ### 工具调用记录
 
@@ -105,7 +108,7 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline   # 重
 | `kernel/` | 内核席位评审 #1593–#1600 时的 kvgen4、7、8、9、10（从 Python 移植：同样的表与形状，不是同样的行） |
 | `long/` | 内核席位评审 #1619 要的长行：行首前缀长于 8 个字符（带引号与不带），值长到 L（3,584）附近、扣留上限（4,096）附近和更长，带引号与不带；PEM 私钥（换行、CRLF、字符串里的 `\n`）。一行流式读一遍要一两秒，每个种子只读 6 行、8 行 |
 | `stored/` | 同一评审要的「以前版本会写下的形式」：遗留 916、918 拆开的 `\"…\"` 值（`API_TOKEN=[redacted]"<值>\"`，`repairSplitQuotedMasks` 修的那种），遗留 950 的遮罩后面紧跟文本（`password="[redacted]"<值>` 及各种引号）；`stored/records-…` 是遗留 967 之前截断的工具结果，按工具调用记录读（凭据席位评审 #1629，上文「工具调用记录」）；`stored/records-open-control` 是本身不是合法 JSON、字符串里有原样控制字符的工具结果（凭据席位评审 #1631）；`stored/records-twice` 是字符串字段里装着另一个工具 JSON 输出的工具结果，再编码一到三层，值在输出的一行上（遗留 917） |
-| `formats/` | 真实格式语料第一批：`.env`、YAML、INI、JSON、JSON 写在字符串里、shell 赋值与 `--flag`、PHP 与 Ruby 的 `=>`，名字都是值规则认得的；`formats/field-names` 每行从这七种里挑一种，名字换成只有字段规则认得的（`passphrase`、`password_confirmation`、`secret_key_base` 等，设计 §7 阶段 2 第一项）；`formats/key-spellings` 是 JSON 的键照编码器的写法带着转义（路径的 `\/`、Windows 路径与注册表键的 `\\`、名字后面的 `\\v2`、非 ASCII 的 `\uXXXX`，写在字符串里时再转义一层）和引号不配对的键（`"token\":`、`\"token":`；也有只靠最后一段名字认的 `session\\handle\":` 一类），遗留 938、943；`formats/flags` 是命令行的 `--flag` 带着分隔符文法里的各种写法（空白、`=`、`:`、`:=`、`=>`，符号两边可以有空白，`--token = x`、`--token: x`），遗留 994，不在 `formats/field-names` 挑的七种里，别的格式的行不变 |
+| `formats/` | 真实格式语料第一批：`.env`、YAML、INI、JSON、JSON 写在字符串里、shell 赋值与 `--flag`、PHP 与 Ruby 的 `=>`，名字都是值规则认得的；`formats/field-names` 每行从这七种里挑一种，名字换成只有字段规则认得的（`passphrase`、`password_confirmation`、`secret_key_base` 等，设计 §7 阶段 2 第一项）；`formats/key-spellings` 是 JSON 的键照编码器的写法带着转义（路径的 `\/`、Windows 路径与注册表键的 `\\`、名字后面的 `\\v2`、非 ASCII 的 `\uXXXX`，写在字符串里时再转义一层）和引号不配对的键（`"token\":`、`\"token":`；也有只靠最后一段名字认的 `session\\handle\":` 一类），遗留 938、943；`formats/flags` 是命令行的 `--flag` 带着分隔符文法里的各种写法（空白、`=`、`:`、`:=`、`=>`，符号两边可以有空白，`--token = x`、`--token: x`），遗留 994，不在 `formats/field-names` 挑的七种里，别的格式的行不变；`formats/log-lines` 是命令输出里夹着的一行日志（JSON 日志、字段里再装一层、logfmt），消息有好几行，换行按字符串的写法转义，凭证在其中一行上，遗留 1016 第一类（设计 `docs/redaction-write-entry-design-2027-01-01.md` §3）；`formats/coloured-lines` 是同样几种行带着终端的样式码（整行、整个词、词里的几个字符，或把空格写成移动光标；`ESC` 原样写、按脚本的写法写，或者丢了、被换成别的写法；直接是输出，或写在工具结果、日志行的字符串里），遗留 1273 |
 
 随机数是 mulberry32，按种子；比较前去重，报告里的行数是去重后的。真实格式里的值是运行时随机生成的，不在文件里。
 
@@ -169,6 +172,19 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 | `tail-env-name-at-end` | 尾部检查又不认键末尾 `.`、`-` 后面的大写环境变量名（撤掉凭据席位评审 #1650 第 5 节的修复） | `rep` 的 pastRepair（`author/starts`） |
 | `tail-outer-close-ignores-split-shape` | 外层引号收尾之后不再看修复读的形状（撤掉 F1'：`splitShapeAfter` 不跑） | `rep` 的 pastRepair（`credentials/plainjson`） |
 | `separators-flag-narrow` | `--flag` 的分隔符又只有 `=` 或空白（撤掉遗留 994：`FLAG_SEPARATOR` 改回旧写法，值规则、尾部检查和流一起） | 整段（`formats/flags` 露的行多于基线） |
+| `value-rules-start-not-after-escape` | `Bearer`、`Basic` 的值规则又不从字符串转义后面起（撤掉遗留 1016 片 2a 的这一处，下面四个同） | 整段（`formats/log-lines` 露的行多于基线） |
+| `value-header-start-not-after-escape` | 请求头的值规则又不从转义后面起 | 整段（`formats/log-lines`） |
+| `tail-name-keeps-escape-letters` | 尾部检查认不带引号的名字时又连着转义的字母一起认 | 整段（`formats/log-lines`） |
+| `stream-scheme-not-held-after-escape` | 流扣住 `Bearer`、`Basic` 时又只往前看 7 个字符，看不全转义 | `str≠w`（`formats/log-lines`） |
+| `tail-stream-keeps-one-before` | 尾部检查在流里接着读时，前面又只留 1 个字符 | `str≠w`（`formats/log-lines`） |
+| `codes-not-read-past` | 带样式码的文字又只按原样读（撤掉遗留 1273 的整段和存量） | 整段（`formats/coloured-lines`） |
+| `codes-move-not-apart` | 移动光标的码和样式码一样去掉，不换成一个空格 | 整段（`formats/coloured-lines`） |
+| `codes-only-with-esc` | 只认还带着 `ESC` 的样式码，不认 `ESC` 丢了或换成别的写法的 | 整段（`formats/coloured-lines`） |
+| `stream-codes-not-read-past` | 流又只按原样读带样式码的文字 | 实时流与 `str≠w`（`formats/coloured-lines`） |
+| `stream-code-to-come-not-held` | 流不扣住没写完的样式码 | 实时流与 `str≠w`（`formats/coloured-lines`） |
+| `codes-result-not-read-again` | 两遍读法合起来以后，尾部检查不再读一遍 | `str≠w`（`formats/coloured-lines`） |
+| `codes-text-as-it-came-not-read` | 只读去掉样式码的文字，不读原样的 | `str≠w`（`formats/coloured-lines`） |
+| `stream-name-not-held-after-escape` | 流扣住不带引号的名字时，不再去掉转义的字母认一遍 | `str≠w`（`formats/log-lines`） |
 
 阶段 1b 去掉了 `stream-quote-blanks-not-held`（流不再扣住引号后面的空白）：尾部检查进了实时流以后，这一处扣住不再改变输出。
 打上它，验收照样通过；定向探针把引号、空白、分隔符、值和前面没收尾的值组合成 34,560 行，在每个切点比流与整段，
@@ -181,6 +197,12 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 遗留 994 没有给尾部检查的行尾规则加变异：带名字式分隔的 `--flag`（`--token = x`、`--token: x`、`--token= x`）裸值后面同一行还有字时遮到行尾（`toLineEnd`）。
 把它改回只有行首那一对遮到行尾，对 v0.70.1 的验收照样通过（这些行 v0.70.1 也露），只有和遗留 993 合入后的代码比才多露 3 行（`credentials/quotes` 2 行，如 `--password= k: <密钥>`；`design/valueName` 1 行）。
 这一处由 `separators.test.ts` 第 3 条钉住，改回后它失败。
+
+遗留 1016 片 2a 有两处没有加变异，验收量不到，由 `escaped-lines.test.ts` 钉住：值规则的 env 行与 `--flag` 从转义后面起
+（实时读法里尾部检查也认，只有存量改写单靠它；改回后「the stored rewrite」一条失败），尾部检查的 `--flag` 从转义后面起
+（值规则先遮住值，差别只在值收尾之后的文字；改回后「the whole text」一条失败）。流对名字的扣留没有跟着改：改与不改，
+约 9 万行在每行 4 组切点下输出相同，尾部检查在流里已经扣住。
+同一片里厂商 key 的起点和平台 key 对齐（`_` 后面也起），语料里没有这种写法，由 `secret-values.test.ts` 的「in JSON text and URL encoding」钉住。
 
 一个补丁要算「验收抓到了」，必须：打上后 `test/redaction-fuzz/tsconfig.json` 类型检查通过、每个测试文件都加载了、
 `harness.test.ts` 通过、至少一个 `acceptance-*.test.ts` 的断言失败。编译不过、文件没加载或 harness 失败记为 broken，

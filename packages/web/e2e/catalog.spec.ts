@@ -61,7 +61,8 @@ test.describe('catalog editors', () => {
 
     const row = page.getByTestId('catalog-row').filter({ hasText: name });
     await expect(row).toBeVisible({ timeout: 15_000 });
-    await expect(row.locator('[data-status="published"]')).toBeVisible();
+    // A published row says nothing of its status (batch 14b): the mark is for the others.
+    await expect(row).toHaveAttribute('data-row-status', 'published');
     // Legacy 539: the published version says what it was published on — here, no evaluation.
     await page
       .getByRole('list', { name: 'Skills', exact: true })
@@ -103,7 +104,7 @@ test.describe('catalog editors', () => {
     const row = page
       .getByRole('list', { name: 'Skills', exact: true })
       .getByRole('button', { name: new RegExp(name) });
-    await expect(row.locator('[data-status="published"]')).toBeVisible({ timeout: 15_000 });
+    await expect(row).toHaveAttribute('data-row-status', 'published', { timeout: 15_000 });
     await openRow(row);
     const detail = page.getByTestId('skill-detail');
     await detail.getByTestId('catalog-edit-as-draft').click();

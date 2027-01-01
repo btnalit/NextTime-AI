@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/governance/redaction/secret-stream.ts b/packages/kernel/src/governance/redaction/secret-stream.ts
+--- a/packages/kernel/src/governance/redaction/secret-stream.ts
++++ b/packages/kernel/src/governance/redaction/secret-stream.ts
+@@ -133,7 +133,7 @@
+   const name = named?.[2];
+   if (named !== null && name !== undefined) {
+     const own = named[1] === undefined ? nameAfterEscape(slice, named.index, name) : undefined;
+-    if (namesASecretInText(name) || (own !== undefined && namesASecretInText(own)))
++    if (namesASecretInText(name) || (own !== undefined && name === own))
+       return offset + named.index;
+   }
+   for (const pattern of [FLAG_AND_SEPARATOR_AT_END, ENV_NAME_AND_EQUALS_AT_END]) {

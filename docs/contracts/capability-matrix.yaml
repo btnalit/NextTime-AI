@@ -354,6 +354,9 @@ capabilities:
   get_goal_revision:
     console: required
     agents: [entry, admin]
+  get_goal_stats:
+    console: "none: 目标页「成效」页签在紧接着的 PR 里（RS4-1 控制台），那时改成 required"
+    agents: []
   get_llm_usage_daily:
     console: required
     agents: []  # 按人列出的花费是所有者的读数，智能体不读
@@ -554,6 +557,9 @@ capabilities:
     console: required
     agents: []
   list_modules:
+    console: required
+    agents: []
+  list_my_action_requests:
     console: required
     agents: []
   list_notifications:

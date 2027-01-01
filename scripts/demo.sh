@@ -417,8 +417,8 @@ q2_provenance_step() {
 # catalog enable-as-SQL, same "administrator's one click" precedent) and ops_runner_step (the
 # ontology/ops-runner.yaml template read). No ontology publish step here (unlike accept_s2.sh's own
 # ontology_step): that publishes LinkTypes only fake-llm's scripted dockerRestartScenario asserts
-# via `assert_fact` — this WorkerDefinition's `capabilities` never includes `assert_fact`, so a real
-# model driving it cannot call it regardless.
+# in its report — this WorkerDefinition's `capabilities` leaves out `assert_fact`, so the kernel
+# refuses every Fact a real model puts in its report (legacy 1186), and nothing here reads one.
 worker_setup_step() {
   step_begin
 

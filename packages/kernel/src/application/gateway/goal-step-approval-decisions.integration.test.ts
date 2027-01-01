@@ -7,6 +7,7 @@ import {
   type GoalDetailWire,
   GoalDetailWireSchema,
   type GoalPlan,
+  type GoalStatsWire,
   type Role,
   type StepApprovalDetailWire,
   StepApprovalDetailWireSchema,
@@ -778,6 +779,33 @@ describe.runIf(DATABASE_URL !== undefined)(
         await decide(next, 'approve', approverId);
         await advance(goalRunId);
         expect(await stepRow(goalRunId, 'replace')).toMatchObject({ status: 'running' });
+      });
+
+      it('a no and a yes are two answers in `get_goal_stats`, whoever reads it (RS4)', async () => {
+        const builderId = await person('builder');
+        const read = async () => {
+          const [asOwner, asBuilder] = await Promise.all(
+            [ownerId, builderId].map((by) => call<GoalStatsWire>('get_goal_stats', {}, human(by))),
+          );
+          expect(asBuilder).toEqual(asOwner);
+          const { checkpoints, requested } = asOwner as GoalStatsWire;
+          const { gate: answers, steer, stop } = requested.interventions;
+          return [checkpoints.approved, checkpoints.rejected, answers.acts, steer.acts, stop.acts];
+        };
+        const before = await read();
+        const { goalRunId } = await propose([ask({ approver: gate() })]);
+        await call('confirm_goal', { goalRunId, revision: 1 }, human(requesterId));
+        await advance(goalRunId);
+        await decide(await asked(goalRunId), 'reject', approverId, { reason: 'not today' });
+        await call('resume_goal', { goalRunId, retrySteps: ['go'] }, human(requesterId));
+        await advance(goalRunId);
+        await decide(await asked(goalRunId), 'approve', approverId);
+        await call('cancel_goal', { goalRunId }, human(requesterId));
+        await advance(goalRunId);
+        expect(await goalRow(goalRunId)).toMatchObject({ status: 'cancelled' });
+        const after = await read();
+        // The pause a rejection makes is part of the answer, not another act.
+        expect(after.map((count, index) => count - (before[index] ?? 0))).toEqual([1, 1, 2, 1, 1]);
       });
 
       it('the same answer again changes nothing; another one, or anybody else’s, finds it settled', async () => {

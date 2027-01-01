@@ -34,7 +34,7 @@ import {
  *      安装，状态「已是最新」（遗留 656）。
  *   5. 维护者按 §14.1 给它加版本 2（同一个 Skill 改了正文：`E2E_EXTRA_PACK_CMD version`）。B 的
  *      「能力包」里它「有新版」，「升级到 v2…」：审阅同样要勾确认；升级后「已是最新」，装着 v2。
- *   6. B 的所有者在「安装历史」撤销这次升级：回到 v1，能力包又是「有新版」。
+ *   6. B 的所有者在「安装记录」撤销这次升级：回到 v1，能力包又是「有新版」。
  * 状态覆盖:
  *   - 空: A 和 B 一开始都没有这个包（它还不在部署里）；跳过「能力包」页的空态——部署总带着自带包。
  *   - 错: 第 4、5 步——没勾权限边界确认时安装 / 升级按钮不可点，并说还差什么。导出被拒（未核验、
@@ -111,11 +111,14 @@ async function freshOwner(page: Page) {
   return { workspaceName: fresh.workspaceName, login: fresh.ownerLogin, password };
 }
 
-/** 「能力包」 (its own nav item since batch 4b; 可安装 is its first tab), this pack selected. */
-async function openPack(page: Page) {
+/** 「能力包」 (its own nav item since batch 4b), this pack opened from the tab that lists it. */
+async function openPack(page: Page, tab: '已安装' | '可安装' = '已安装') {
   await goToByLabel(page, '能力包');
-  await expect(page.getByTestId('packs-tab-packs')).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('listitem').filter({ hasText: PACK }).click();
+  await page.getByRole('tab', { name: new RegExp(`^${tab}`) }).click();
+  await page
+    .getByRole('list', { name: `${tab}的能力包`, exact: true })
+    .getByRole('button', { name: new RegExp(`^${PACK}`) })
+    .click();
   const detail = page.getByTestId('catalog-pack-detail');
   await expect(detail.getByTestId('catalog-pack-title')).toHaveText(PACK, { timeout: 15_000 });
   return detail;
@@ -314,7 +317,7 @@ test.describe('Journey ⑭: 能力包的一生：导出、放进部署、审阅�
   }) => {
     expect(exported, 'test 3 placed the pack').not.toBe('');
     await signInAs(page, ownerB);
-    const detail = await openPack(page);
+    const detail = await openPack(page, '可安装');
     await expect(detail).toContainText('未安装');
     await detail.getByRole('button', { name: '安装 v1…', exact: true }).click();
     await confirmBoundary(page, '安装 v1', '安装');
@@ -343,14 +346,14 @@ test.describe('Journey ⑭: 能力包的一生：导出、放进部署、审阅�
 
     await signInAs(page, ownerB);
     const detail = await openPack(page);
-    await expect(detail).toContainText('有新版', { timeout: 15_000 });
+    await expect(detail).toContainText('可升级到 v2', { timeout: 15_000 });
     await detail.getByRole('button', { name: '升级到 v2…', exact: true }).click();
     await confirmBoundary(page, '升级到 v2', '升级');
     await expect(detail).toContainText('已是最新', { timeout: 15_000 });
     expect(await packState(page)).toMatchObject({ status: 'up_to_date', installedVersion: 2 });
   });
 
-  test('6. B rolls the upgrade back under install history: v1 again, v2 offered again', async ({
+  test('6. B rolls the upgrade back under install records: v1 again, v2 offered again', async ({
     page,
   }) => {
     expect(exported, 'test 3 placed the pack').not.toBe('');
@@ -372,7 +375,7 @@ test.describe('Journey ⑭: 能力包的一生：导出、放进部署、审阅�
     });
 
     const back = await openPack(page);
-    await expect(back).toContainText('有新版', { timeout: 15_000 });
+    await expect(back).toContainText('可升级到 v2', { timeout: 15_000 });
     await expect(back.getByRole('button', { name: '升级到 v2…' })).toBeVisible();
     expect(await packState(page)).toMatchObject({ status: 'outdated', installedVersion: 1 });
   });

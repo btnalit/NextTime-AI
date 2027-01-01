@@ -6,4 +6,5 @@
  */
 export * from './secret-values.js';
 export * from './shown-text.js';
-export { type TailChecked, tailChecked } from './tail-check.js';
+export type { TailChecked } from './tail-check.js';
+export { tailCheckedPastCodes } from './terminal-codes.js';

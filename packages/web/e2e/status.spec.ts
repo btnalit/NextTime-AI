@@ -84,18 +84,19 @@ test.describe('S7-E acceptance: platform status page, honest service health in t
     await expect(health).toContainText('worker-supervisor');
     await expect(health).toContainText('egress-proxy');
 
+    const rows = page.getByTestId('status-health-entry');
     // Neither service runs as a long-lived process in this workflow — down is the truth.
-    const llmProxyRow = health.locator('span.row', { hasText: 'llm-proxy' });
+    const llmProxyRow = rows.filter({ hasText: 'llm-proxy' });
     await expect(llmProxyRow.getByTestId('status-health-chip')).toHaveAttribute(
       'data-status',
       'down',
     );
-    const supervisorRow = health.locator('span.row', { hasText: 'worker-supervisor' });
+    const supervisorRow = rows.filter({ hasText: 'worker-supervisor' });
     await expect(supervisorRow.getByTestId('status-health-chip')).toHaveAttribute(
       'data-status',
       'down',
     );
-    const egressRow = health.locator('span.row', { hasText: 'egress-proxy' });
+    const egressRow = rows.filter({ hasText: 'egress-proxy' });
     await expect(egressRow.getByTestId('status-health-chip')).toHaveAttribute(
       'data-status',
       'unknown',
@@ -119,9 +120,8 @@ test.describe('S7-E acceptance: platform status page, honest service health in t
     await page.goto('/#/platform/overview');
     const health = page.getByTestId('platform-health');
     await expect(health).toBeVisible({ timeout: 15_000 });
-    const proxyChip = page.getByTestId('platform-health-chip').filter({ hasText: 'llm-proxy' });
-    await expect(proxyChip).toHaveCount(1, { timeout: 15_000 });
-    await expect(proxyChip).toHaveAttribute('data-status', 'down');
+    const down = page.getByTestId('platform-health-strip').locator('[data-status="down"]');
+    await expect(down).toContainText('llm-proxy', { timeout: 15_000 });
     await expect(
       page.getByTestId('platform-attention-item').filter({ hasText: 'llm-proxy 服务离线' }),
     ).toHaveCount(1);

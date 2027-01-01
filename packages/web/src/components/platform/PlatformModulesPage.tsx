@@ -2,8 +2,9 @@ import type { ModuleWire, PlatformSettingsWire } from '@nexttime/shared';
 import { useState } from 'react';
 import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { useT } from '../../lib/i18n.js';
+import { type Translate, useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
+import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { PageHeader } from '../kit/page-header.js';
 import { Button } from '../ui/Button.js';
 import { EmptyState } from '../ui/EmptyState.js';
@@ -23,8 +24,7 @@ export interface PlatformModulesPageProps {
  * (packs with one ontology component), its full version list (notes / breaking), and how many workspaces
  * have it installed / are behind the latest version. `set_default_modules`: which of them
  * `create_workspace` installs (each at v1) into every new workspace — a per-row checkbox that
- * saves immediately (same "toggle → save now" shape `PlatformIntegrationsPage`'s connector-mode
- * `<Select>` already uses), never a form with its own submit button.
+ * saves immediately, never a form with its own submit button.
  *
  * Installing/upgrading a module *into* a workspace is not here — design §6.4 "平台页只展示与配置...
  * 跳到工作区能力目录": that action needs a Principal (P-B2 决定 ①, owner-only), which the platform
@@ -116,6 +116,10 @@ export function PlatformModulesPage({ http }: PlatformModulesPageProps) {
       <PageHeader
         title={t('模块', 'Modules')}
         description={t(
+          '模块是只含对象类型的能力包；这里定新工作区默认装哪些。',
+          'A module is a pack that holds object types only; choose here which ones new workspaces start with.',
+        )}
+        more={t(
           '随镜像发布的版本化领域包——本部署带哪些模块、装到了几个工作区、哪些工作区有新版可用，以及新建工作区默认安装哪些。模块是只含一个本体的能力包，工作区所有者在「能力包」里安装和升级。',
           "Versioned domain packs shipped with this deployment: what's available, how many workspaces have each installed, and which install by default into a new workspace. A module is a pack with one ontology; workspace owners install and upgrade it under Packs.",
         )}
@@ -148,37 +152,39 @@ export function PlatformModulesPage({ http }: PlatformModulesPageProps) {
           testId="modules-empty"
         />
       ) : (
-        <div className="table-frame">
-          <div className="table-scroll">
-            <table className="data-table data-table-cards" data-testid="modules-table">
-              <thead>
-                <tr>
-                  <th>{t('名称', 'Name')}</th>
-                  <th>{t('最新版本', 'Latest')}</th>
-                  <th>{t('已装到', 'Installed in')}</th>
-                  <th>{t('有新版', 'Newer available')}</th>
-                  <th>{t('默认安装', 'Default')}</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((module) => (
-                  <ModuleRow
-                    key={module.name}
-                    module={module}
-                    isDefault={effectiveDefaults.includes(module.name)}
-                    savingDefault={savingDefault !== null || settings.state.status !== 'ready'}
-                    onToggleDefault={() => void toggleDefault(module.name)}
-                    expanded={expanded === module.name}
-                    onToggleExpanded={() =>
-                      setExpanded((current) => (current === module.name ? null : module.name))
-                    }
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <DataTable
+          columns={moduleColumns(
+            {
+              defaults: effectiveDefaults,
+              saving: savingDefault !== null,
+              ready: settings.state.status === 'ready',
+              onToggle: toggleDefault,
+            },
+            t,
+          )}
+          rowActions={(module) => (
+            <Button
+              variant="ghost"
+              size="s"
+              onClick={() =>
+                setExpanded((current) => (current === module.name ? null : module.name))
+              }
+              aria-expanded={expanded === module.name}
+              aria-label={t(`${module.name} 的版本`, `Versions of ${module.name}`)}
+              data-testid={`module-expand-${module.name}`}
+            >
+              {expanded === module.name ? t('收起', 'Collapse') : t('版本', 'Versions')}
+            </Button>
+          )}
+          rowDetail={(module) =>
+            expanded === module.name ? <ModuleVersions module={module} /> : null
+          }
+          data={rows}
+          getRowId={(module) => module.name}
+          ariaLabel={t('模块', 'Modules')}
+          testId="modules-table"
+          rowTestId={(module) => `module-row-${module.name}`}
+        />
       )}
 
       <ExtraPacksSection http={http} />
@@ -186,82 +192,88 @@ export function PlatformModulesPage({ http }: PlatformModulesPageProps) {
   );
 }
 
-function ModuleRow({
-  module,
-  isDefault,
-  savingDefault,
-  onToggleDefault,
-  expanded,
-  onToggleExpanded,
-}: {
-  readonly module: ModuleWire;
-  readonly isDefault: boolean;
-  readonly savingDefault: boolean;
-  readonly onToggleDefault: () => void;
-  readonly expanded: boolean;
-  readonly onToggleExpanded: () => void;
-}) {
-  const t = useT();
-  const latest = module.versions[module.versions.length - 1];
-  return (
-    <>
-      <tr data-testid={`module-row-${module.name}`}>
-        <td className="mono">{module.name}</td>
-        <td data-label={t('最新版本', 'Latest')}>
-          {/* One element, so the version and its breaking mark stay on one line in card mode. */}
+function moduleColumns(
+  install: {
+    readonly defaults: readonly string[];
+    /** The defaults are not read yet, or a change to them is being saved. */
+    /** A toggle meanwhile does nothing (`toggleDefault`); the box is not `disabled` for it, which
+     *  would drop the focus of whoever pressed Space on it. */
+    readonly saving: boolean;
+    readonly ready: boolean;
+    readonly onToggle: (name: string) => void;
+  },
+  t: Translate,
+): readonly DataTableColumn<ModuleWire>[] {
+  return [
+    {
+      id: 'name',
+      header: t('名称', 'Name'),
+      priority: 'primary',
+      cell: (module) => <span className="mono">{module.name}</span>,
+    },
+    {
+      id: 'latest',
+      header: t('最新版本', 'Latest'),
+      cell: (module) => {
+        const latest = module.versions[module.versions.length - 1];
+        return (
           <span>
             v{latest?.version ?? '—'}
             {latest?.breaking ? (
-              <span className="text-3" data-testid={`module-breaking-${module.name}`}>
-                {' '}
-                · breaking
+              <span className="text-warn" data-testid={`module-breaking-${module.name}`}>
+                {t(' · 含不兼容改动', ' · breaking')}
               </span>
             ) : null}
           </span>
-        </td>
-        <td className="mono" data-label={t('已装到', 'Installed in')}>
-          {module.installedWorkspaceCount}
-        </td>
-        <td className="mono" data-label={t('有新版', 'Newer available')}>
-          {module.newerAvailableCount}
-        </td>
-        <td data-label={t('默认安装', 'Default')}>
-          <input
-            type="checkbox"
-            checked={isDefault}
-            disabled={savingDefault}
-            onChange={onToggleDefault}
-            aria-label={t(`${module.name}：默认安装`, `${module.name}: install by default`)}
-            data-testid={`module-default-${module.name}`}
-          />
-        </td>
-        <td>
-          <Button
-            variant="ghost"
-            size="s"
-            onClick={onToggleExpanded}
-            aria-expanded={expanded}
-            data-testid={`module-expand-${module.name}`}
-          >
-            {expanded ? t('收起', 'Collapse') : t('版本', 'Versions')}
-          </Button>
-        </td>
-      </tr>
-      {expanded ? (
-        <tr data-expanded-detail="">
-          <td colSpan={6}>
-            <div className="stack-s" data-testid={`module-versions-${module.name}`}>
-              {module.versions.map((version) => (
-                <div key={version.version} className="row" style={{ gap: '0.5rem' }}>
-                  <span className="mono">v{version.version}</span>
-                  {version.breaking ? <span className="text-3">breaking</span> : null}
-                  <span className="text-2">{version.notes || '—'}</span>
-                </div>
-              ))}
-            </div>
-          </td>
-        </tr>
-      ) : null}
-    </>
+        );
+      },
+    },
+    {
+      id: 'installed',
+      header: t('装了它的工作区', 'Installed in'),
+      cell: (module) => <span className="tabular-nums">{module.installedWorkspaceCount}</span>,
+    },
+    {
+      id: 'newer',
+      header: t('其中可升级', 'Can upgrade'),
+      cell: (module) => <span className="tabular-nums">{module.newerAvailableCount}</span>,
+    },
+    {
+      id: 'default',
+      header: t('新工作区默认装', 'Default for new workspaces'),
+      cell: (module) => (
+        <input
+          type="checkbox"
+          checked={install.defaults.includes(module.name)}
+          disabled={!install.ready}
+          aria-disabled={install.saving || undefined}
+          onChange={() => install.onToggle(module.name)}
+          aria-label={t(`${module.name}：默认安装`, `${module.name}: install by default`)}
+          data-testid={`module-default-${module.name}`}
+        />
+      ),
+    },
+  ];
+}
+
+function ModuleVersions({ module }: { readonly module: ModuleWire }) {
+  const t = useT();
+  return (
+    <ul
+      className="m-0 flex list-none flex-col gap-1 p-0 pt-2 text-12"
+      data-testid={`module-versions-${module.name}`}
+    >
+      {[...module.versions].reverse().map((version) => (
+        <li key={version.version} className="flex gap-2">
+          <span className="mono w-8 shrink-0 text-text">v{version.version}</span>
+          <span className="min-w-0 text-text-2">
+            {version.breaking ? (
+              <span className="text-warn">{t('含不兼容改动 · ', 'Breaking · ')}</span>
+            ) : null}
+            {version.notes || '—'}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

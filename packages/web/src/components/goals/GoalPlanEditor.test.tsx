@@ -3,6 +3,7 @@ import type {
   AcceptanceCheck,
   ApprovalPlanStep,
   GoalDetailWire,
+  PlanStep,
   WorkerPlanStep,
 } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -1604,6 +1605,42 @@ describe('S11 GO15b: a step’s adjustments to its Worker, edited in the plan ed
     expect(none).toEqual(['capabilities']);
   });
 
+  it('says a step whose capabilities leave out 断言事实 writes no facts, the definition’s as its own, until it is ticked (legacy 1186)', async () => {
+    const http = scriptedHttp(
+      handlers(paused(), workspace('p-alice', 'member'), {
+        ...directories,
+        list_capability_names: () => ({
+          items: [
+            { name: 'get_object', mode: 'observe' },
+            { name: 'assert_fact', mode: 'write' },
+          ],
+        }),
+      }),
+    );
+    renderPage(http);
+    await openEditor();
+    const fetch = step('fetch');
+    await openSpec(fetch);
+    const line = () => within(fetch).queryByTestId('goal-step-facts')?.textContent;
+    const none = '这一步不写事实：它的能力里没有「断言事实」，报告的事实不会进图谱。';
+    // Still the definition's, whose list leaves it out.
+    await waitFor(() => expect(line()).toBe(none));
+    fireEvent.click(inherit(fetch, 'capabilities'));
+    const picker = await within(fetch).findByTestId('goal-plan-spec-capabilities');
+    const box = (name: RegExp) =>
+      within(picker).getByRole('checkbox', { name }) as HTMLInputElement;
+    expect(line()).toBe(none);
+    fireEvent.click(box(/^断言事实/));
+    expect(line()).toBeUndefined();
+    // None ticked at all is a list too.
+    for (const ticked of within(picker)
+      .getAllByRole('checkbox')
+      .filter((item) => (item as HTMLInputElement).checked)) {
+      fireEvent.click(ticked);
+    }
+    expect(line()).toBe(none);
+  });
+
   it('holds a token cap that is not a whole number above 0 on its field', async () => {
     const http = scriptedHttp(
       handlers(paused(), workspace('p-alice', 'member'), { ...directories }),
@@ -2259,5 +2296,30 @@ describe('the plan editor across an unmount (legacy 662)', () => {
     await screen.findByTestId('goal-detail');
     await waitFor(() => expect(sessionStorage.getItem('nexttime.drafts')).toBeNull());
     expect(screen.queryByTestId('goal-plan-editor')).toBeNull();
+  });
+
+  it('OC-0: nor while its plan has a check this version does not make; what was changed is kept for the upgrade', async () => {
+    const first = renderPage(scriptedHttp(handlers(paused(), workspace('p-alice', 'member'))));
+    await openEditor();
+    fireEvent.change(attempts(), { target: { value: '3' } });
+    await waitFor(() => expect(sessionStorage.getItem('nexttime.drafts')).not.toBeNull());
+    first.unmount();
+
+    const { planRevision } = goalDetail();
+    const [fetch, ...rest] = planRevision.plan.steps;
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'expiring' },
+      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+      relation: 'equals',
+    };
+    const steps = [{ ...fetch, acceptance: [compare] } as PlanStep, ...rest];
+    const later = paused({ planRevision: { ...planRevision, plan: { steps } } });
+    renderPage(scriptedHttp(handlers(later, workspace('p-alice', 'member'))));
+    const revise = (await screen.findByTestId('goal-op-revise')) as HTMLButtonElement;
+    expect(revise.disabled).toBe(true);
+    expect(screen.queryByTestId('goal-plan-editor')).toBeNull();
+    expect(sessionStorage.getItem('nexttime.drafts')).not.toBeNull();
   });
 });
