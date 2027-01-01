@@ -51,12 +51,14 @@ export function CatalogRow({
         selected ? 'border-text border-l-text bg-surface-1 shadow-raised' : 'border-transparent'
       }`}
     >
-      <span className="catalog-row-line">
-        <span className="catalog-row-name">{name}</span>
-        {status !== undefined ? <UnusualStatus status={status} /> : null}
-        {mark}
+      <span className="catalog-row">
+        <span className="catalog-row-line">
+          <span className="catalog-row-name">{name}</span>
+          {status !== undefined ? <UnusualStatus status={status} /> : null}
+          {mark}
+        </span>
+        <span className="catalog-row-facts">{line}</span>
       </span>
-      <span className="catalog-row-facts">{line}</span>
     </ListRow>
   );
 }
