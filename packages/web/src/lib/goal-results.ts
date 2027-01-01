@@ -46,8 +46,11 @@ export interface ShareWords {
   readonly none: readonly [zh: string, en: string];
 }
 
-/** Rounded, but never to all or to none when it is not: the counts are right under it. */
-function percentText(part: number, whole: number, share: number, t: Translate): string {
+/** The percentage, or `null` below the sample that is enough for one. Rounded, but never to all or
+ *  to none when it is not: the counts stand beside it. */
+export function sharePercent(part: number, whole: number, t: Translate): string | null {
+  const share = sampleShare(part, whole);
+  if (share === null) return null;
   const percent = Math.round(share * 100);
   if (percent === 100 && part < whole) return t('超过 99%', 'Over 99%');
   if (percent === 0 && part > 0) return t('不到 1%', 'Under 1%');
@@ -62,8 +65,8 @@ export function shareFigure(
 ): ShareFigure {
   if (whole === 0) return { value: '—', sub: t(words.none[0], words.none[1]) };
   const [zh, one, many] = words.of;
-  const share = sampleShare(part, whole);
-  return share === null
+  const percent = sharePercent(part, whole, t);
+  return percent === null
     ? {
         value: `${part} / ${whole}`,
         sub: t(
@@ -72,7 +75,7 @@ export function shareFigure(
         ),
       }
     : {
-        value: percentText(part, whole, share, t),
+        value: percent,
         sub: t(`${part} / ${whole} 个${zh}`, `${part} of ${whole} ${many}`),
       };
 }
