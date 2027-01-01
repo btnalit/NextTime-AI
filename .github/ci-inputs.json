@@ -62,6 +62,7 @@
             "/deploy/fake-llm/",
             "/deploy/worker-runtime/",
             "/scripts/restart-target.test.mjs",
+            "/scripts/accept-log-scope.test.mjs",
             "/scripts/accept_s2.sh",
             "/scripts/demo.sh",
             "/scripts/lib/"
