@@ -255,7 +255,7 @@ function PublishVerdict({
             ? t('没有记录', 'Not recorded')
             : evidence.evaluation === null
               ? t('没有评测过', 'Not evaluated')
-              : t('没有结论', 'No verdict')}
+              : t('评测没有给出结果', 'It gave no result')}
         </span>
       )}
     </span>
@@ -282,7 +282,12 @@ function VersionBlock({
         ) : null}
       </div>
       <KeyValue
-        items={skillNumbers(version, t, version.publishEvidence)}
+        items={skillNumbers(
+          version,
+          t,
+          // A draft has not been published on anything yet.
+          version.status === 'draft' ? undefined : version.publishEvidence,
+        )}
         testId={`${testId}-numbers`}
       />
       {version.segments.length > 0 ? (

@@ -257,7 +257,8 @@ function afterText({ after }: ProcedureCheckStatsWire, t: Translate): string {
     [
       [after.passed, '通过', 'passed'],
       [after.notPassed, '没通过', 'did not pass'],
-      [after.notReached, '没有检查', 'never checked'],
+      // Never looked at, or looked at with the goal over before it was settled.
+      [after.notReached, '没等到结果', 'no result by the end'],
     ],
     t,
   );
@@ -306,7 +307,10 @@ function CheckBlock({
   readonly t: Translate;
   readonly testId: string;
 }) {
-  const used = t(`用过 ${check.uses} 次`, `used ${check.uses} time(s)`);
+  const used = t(
+    `用过 ${check.uses} 次`,
+    check.uses === 1 ? 'used once' : `used ${check.uses} times`,
+  );
   const since = [
     ...(check.overridden > 0
       ? [

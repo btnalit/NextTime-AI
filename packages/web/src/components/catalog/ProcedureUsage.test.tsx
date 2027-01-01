@@ -278,6 +278,8 @@ describe('ProcedureUsageSection (S11 W1a E2-2)', () => {
     const blocks = ['site-up', 'kept', 'other'].map((key) =>
       within(all).getByTestId(`procedure-usage-version-2-checks-${key}`),
     );
+    // 「没等到结果」 is also a check looked at once, not so yet, whose goal was then cancelled: the
+    // goal's page says what that look saw, so this one must not say there was none.
     // In the order the kernel lists them: the Procedure's own, then the goals' own together.
     expect([...all.children].slice(1)).toEqual(blocks);
     const said = blocks.map((block) => [
@@ -286,7 +288,7 @@ describe('ProcedureUsageSection (S11 W1a E2-2)', () => {
     ]);
     const counts = [
       '还不成立 21 · 已经成立 2 · 答复里没有它要看的内容 3 · 图谱里没有记录 1 · 没看成 4 · 没来得及看 5 · 那时平台还不在开工前看 6',
-      '通过 25 · 没通过 9 · 没有检查 87 次没通过，请求人仍记为达成11 次通过了，请求人事后标为没达成',
+      '通过 25 · 没通过 9 · 没等到结果 87 次没通过，请求人仍记为达成11 次通过了，请求人事后标为没达成',
     ];
     expect(said).toEqual([
       ['site-up平台观察 · 期望变化用过 42 次', ...counts],

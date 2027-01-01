@@ -281,7 +281,7 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
 
   it.each([
     ['a verdict', { evaluation: { verdict: 'non_inferior' } }, '不差于基线'],
-    ['an evaluation that ended without one', { evaluation: { verdict: null } }, '没有结论'],
+    ['an evaluation that ended without one', { evaluation: { verdict: null } }, '评测没有给出结果'],
     ['no evaluation', { evaluation: null }, '没有评测过'],
     ['a publish that recorded none of this', null, '没有记录'],
   ] as const)(
@@ -299,6 +299,17 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
       expect(screen.getAllByTestId('skill-usage-publish-verdict')).toHaveLength(1);
     },
   );
+
+  it('RS4-2: a draft some run loaded has no line of what it was published on', async () => {
+    const versions = stats().versions.map((version) =>
+      version.version === 2
+        ? { ...version, status: 'draft' as const, publishEvidence: null }
+        : version,
+    );
+    show(scriptedHttp('builder', () => stats({ versions })));
+    await screen.findByTestId('skill-usage-version-2-numbers');
+    expect(screen.queryByTestId('skill-usage-publish-verdict')).toBeNull();
+  });
 
   it('failed Tasks grouped by version, Worker definition, category and what refused them', async () => {
     show(scriptedHttp('owner', () => stats()));
