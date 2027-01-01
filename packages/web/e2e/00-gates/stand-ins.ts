@@ -681,7 +681,7 @@ const platformRow = (
   minutes: number,
   action: string,
   resource: readonly [type: string, id: string],
-  actingThrough: string,
+  actingThrough: string | null,
   payload: Record<string, unknown> = {},
   actor: string | null = PLATFORM_ADMIN,
 ) => ({
@@ -718,7 +718,7 @@ const PLATFORM_AUDIT_ROWS = [
     1500,
     'platform.workspace_purged',
     ['workspace', auditId(8)],
-    'system',
+    null,
     { attributedActor: false },
     null,
   ),
