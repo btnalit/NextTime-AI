@@ -1603,14 +1603,9 @@ describe('S11 GO15b: a step’s adjustments to its Worker, edited in the plan ed
       .getAllByTestId('goal-plan-spec-none')
       .map((note) => note.getAttribute('data-field'));
     expect(none).toEqual(['capabilities']);
-    expect(
-      within(fetch)
-        .getAllByTestId('goal-plan-spec-none')
-        .map((note) => note.textContent),
-    ).toEqual([expect.stringMatching(/，也不写事实。$/)]);
   });
 
-  it('says a step whose own capabilities leave out 断言事实 writes no facts, until it is ticked (legacy 1186)', async () => {
+  it('says a step whose capabilities leave out 断言事实 writes no facts, the definition’s as its own, until it is ticked (legacy 1186)', async () => {
     const http = scriptedHttp(
       handlers(paused(), workspace('p-alice', 'member'), {
         ...directories,
@@ -1626,19 +1621,24 @@ describe('S11 GO15b: a step’s adjustments to its Worker, edited in the plan ed
     await openEditor();
     const fetch = step('fetch');
     await openSpec(fetch);
-    // Still the definition's: nothing to say of the step.
-    expect(within(fetch).queryByTestId('goal-plan-spec-no-facts')).toBeNull();
+    const line = () => within(fetch).queryByTestId('goal-step-facts')?.textContent;
+    const none = '这一步不写事实：它的能力里没有「断言事实」，报告的事实不会进图谱。';
+    // Still the definition's, whose list leaves it out.
+    await waitFor(() => expect(line()).toBe(none));
     fireEvent.click(inherit(fetch, 'capabilities'));
     const picker = await within(fetch).findByTestId('goal-plan-spec-capabilities');
     const box = (name: RegExp) =>
       within(picker).getByRole('checkbox', { name }) as HTMLInputElement;
-    if (!box(/get_object$/).checked) fireEvent.click(box(/get_object$/));
-    if (box(/^断言事实/).checked) fireEvent.click(box(/^断言事实/));
-    expect(within(fetch).getByTestId('goal-plan-spec-no-facts').textContent).toMatch(
-      /^没有勾选「断言事实」：这一步不写事实/,
-    );
+    expect(line()).toBe(none);
     fireEvent.click(box(/^断言事实/));
-    expect(within(fetch).queryByTestId('goal-plan-spec-no-facts')).toBeNull();
+    expect(line()).toBeUndefined();
+    // None ticked at all is a list too.
+    for (const ticked of within(picker)
+      .getAllByRole('checkbox')
+      .filter((item) => (item as HTMLInputElement).checked)) {
+      fireEvent.click(ticked);
+    }
+    expect(line()).toBe(none);
   });
 
   it('holds a token cap that is not a whole number above 0 on its field', async () => {

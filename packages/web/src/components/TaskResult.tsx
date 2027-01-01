@@ -1,5 +1,5 @@
 import type { OutputSchema } from '@nexttime/shared';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { prettyJsonVisible, redactSensitive } from '../lib/format.js';
 import { reviewCriterionWeightText, reviewScoreText } from '../lib/goal-review.js';
 import { type Translate, useT } from '../lib/i18n.js';
@@ -14,6 +14,7 @@ import {
   refusedFactReason,
   taskReview,
 } from '../lib/tasks.js';
+import { Icon } from './kit/icon.js';
 import { KeyValue } from './kit/key-value.js';
 import { OutputReader } from './kit/markdown-reader.js';
 import { RedactedNote } from './kit/redacted-note.js';
@@ -201,22 +202,34 @@ function RefusedFacts({
   readonly facts: readonly RefusedFactView[];
   readonly t: Translate;
 }) {
-  const byReason = new Map<string, string[]>();
+  const byReason = new Map<string, Map<string, number>>();
   for (const { linkType, reason } of facts) {
-    byReason.set(reason, [...(byReason.get(reason) ?? []), linkType]);
+    const counts = byReason.get(reason) ?? new Map<string, number>();
+    byReason.set(reason, counts.set(linkType, (counts.get(linkType) ?? 0) + 1));
   }
   return (
     <details className="disclosure" data-testid="task-facts-refused">
       <summary>
+        <Icon name="chevron-right" size="s" className="icon-chevron" />
         {t(
           `${facts.length} 条事实没有写进图谱`,
           `${facts.length} fact(s) not written to the graph`,
         )}
       </summary>
       <div className="disclosure-body stack-s">
-        {[...byReason].map(([reason, linkTypes]) => (
-          <p key={reason} className="text-small" data-testid="task-facts-refused-reason">
-            <span className="mono">{[...new Set(linkTypes)].join(t('、', ', '))}</span>
+        {[...byReason].map(([reason, counts]) => (
+          <p
+            key={reason}
+            className="text-small wrap-anywhere"
+            data-testid="task-facts-refused-reason"
+          >
+            {[...counts].map(([linkType, count], index) => (
+              <Fragment key={linkType}>
+                {index > 0 ? t('、', ', ') : null}
+                <span className="mono">{linkType}</span>
+                {count > 1 ? t(`（${count} 条）`, ` (${count})`) : null}
+              </Fragment>
+            ))}
             {t('：', ': ')}
             {refusedFactReason(reason, t)}
             {t('。', '.')}

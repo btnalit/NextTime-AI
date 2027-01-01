@@ -1,6 +1,6 @@
-import type { WorkerDefinitionWire, WorkerPlanStep, WorkerSpec } from '@nexttime/shared';
+import type { WorkerPlanStep, WorkerSpec } from '@nexttime/shared';
 import type { ReactNode } from 'react';
-import { useCapability } from '../../hooks/useCapability.js';
+import { useWorkerSpecBase } from '../../hooks/useWorkerSpecBase.js';
 import { actionLabel } from '../../lib/capability-labels.js';
 import { workerItemId } from '../../lib/catalog.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -14,14 +14,10 @@ import {
 } from '../../lib/goals.js';
 import type { Translate } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
-import {
-  type WorkerSpecBase,
-  inheritedBaseFields,
-  specListAgainst,
-  workerSpecBaseOf,
-} from '../../lib/worker-spec-detail.js';
+import { inheritedBaseFields, specListAgainst } from '../../lib/worker-spec-detail.js';
 import { KeyValue } from '../kit/key-value.js';
 import { RefChip } from '../kit/ref-chip.js';
+import { StepFactsLine } from './StepFactsLine.js';
 
 export interface WorkerSpecFieldsProps {
   readonly spec: WorkerSpec;
@@ -31,6 +27,9 @@ export interface WorkerSpecFieldsProps {
   readonly http: CapabilityCaller;
   /** The workspace's gatekeepers by id, where already read; the others resolve themselves. */
   readonly gateNames: ReadonlyMap<string, string>;
+  /** Legacy 1186: whether to say that the step writes no facts — not on a goal that ended, whose
+   *  steps may have run before the kernel went by this. */
+  readonly facts: boolean;
   readonly t: Translate;
 }
 
@@ -50,19 +49,15 @@ type ListField = 'skills' | 'gates' | 'capabilities';
  * — and what the step keeps of its Worker as it is. A version the reader cannot read (another's
  * draft, gone) leaves the WorkerSpec on its own, said in one line.
  */
-export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpecFieldsProps) {
-  const read = useCapability<WorkerDefinitionWire | null>(http, 'get_worker_definition', {
-    definitionId: worker.definitionId,
-    version: worker.version,
-  });
-  const definition = read.state.status === 'ready' ? read.state.data : undefined;
-  const base: WorkerSpecBase | null | undefined =
-    definition === undefined
-      ? undefined
-      : definition
-        ? workerSpecBaseOf(definition.definition)
-        : null;
-  const unreadable = read.state.status === 'error' || base === null;
+export function WorkerSpecFields({
+  spec,
+  worker,
+  http,
+  gateNames,
+  facts,
+  t,
+}: WorkerSpecFieldsProps) {
+  const base = useWorkerSpecBase(http, worker);
   const definitionHref = hrefs.catalog(
     'workers',
     workerItemId({ id: worker.definitionId, version: worker.version }),
@@ -284,7 +279,7 @@ export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpe
           )}
         </span>
       ) : null}
-      {unreadable ? (
+      {base === null ? (
         <span className="text-small text-3" data-testid="goal-step-spec-base-unreadable">
           {t(
             `读不到这一步的 Worker 定义（v${worker.version}），这里只列出这一步的调整。`,
@@ -292,6 +287,7 @@ export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpe
           )}
         </span>
       ) : null}
+      {facts ? <StepFactsLine own={spec.capabilities} base={base} t={t} /> : null}
       <span className="text-3 text-small" data-testid="goal-step-spec-combination">
         {workerSpecCombination(spec, t)}
       </span>

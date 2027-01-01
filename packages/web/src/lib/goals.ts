@@ -1540,12 +1540,6 @@ export function workerSpecCombination(spec: WorkerSpec, t: Translate): string {
       'what the step may do never goes past what a Worker may hold and what the requester holds now',
     );
   }
-  if (spec.capabilities !== undefined && !spec.capabilities.includes('assert_fact')) {
-    zh.push('能力范围里没有「断言事实」，所以这一步不写事实，它报告的事实不会进图谱');
-    en.push(
-      'the capabilities leave out “Assert fact”, so the step writes no facts: those it reports do not go into the graph',
-    );
-  }
   if (spec.tokenBudget !== undefined) {
     zh.push('Token 上限取代 Worker 自己的预算，不超出工作区设的上限和目标剩下的预算');
     en.push(

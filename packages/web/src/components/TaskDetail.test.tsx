@@ -216,17 +216,18 @@ describe('TaskDetail', () => {
     expect(screen.queryByTestId('task-result-counts')).toBeNull();
     const refused = screen.getByTestId('task-facts-refused');
     expect(refused.querySelector('summary')?.textContent).toBe('3 条事实没有写进图谱');
+    expect(refused.querySelector('summary .icon-chevron')).toBeTruthy();
     const reasons = () =>
       within(screen.getByTestId('task-facts-refused'))
         .getAllByTestId('task-facts-refused-reason')
         .map((line) => {
-          const named = line.querySelector('.mono')?.textContent ?? '';
-          return [line.textContent?.slice(named.length), named];
+          const [named = '', ...why] = (line.textContent ?? '').split('：');
+          return [`：${why.join('：')}`, named];
         });
     expect(reasons()).toEqual([
       [
         '：这个 Worker 的能力清单里没有「断言事实」，所以它报告的事实不写进图谱。要写，就在步骤或 Worker 定义的能力里加上「断言事实」。',
-        'runs_on、mentions',
+        expect.stringMatching(/^runs_on（2 条）、mentions$/),
       ],
     ]);
     cleanup();

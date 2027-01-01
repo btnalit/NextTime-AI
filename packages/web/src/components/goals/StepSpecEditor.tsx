@@ -1,6 +1,6 @@
-import type { WorkerDefinitionWire } from '@nexttime/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
+import { useWorkerSpecBase } from '../../hooks/useWorkerSpecBase.js';
 import type { AgentPolicy } from '../../lib/agent-profile.js';
 import { narrowByPolicyAllowList } from '../../lib/agent-profile.js';
 import { actionLabel } from '../../lib/capability-labels.js';
@@ -22,7 +22,6 @@ import {
 import { skillRefShown, workerSpecFieldLabel } from '../../lib/goals.js';
 import type { CapabilityNameRow, ModelRow, SkillRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
-import { type WorkerSpecBase, workerSpecBaseOf } from '../../lib/worker-spec-detail.js';
 import { useGatekeeperDirectory } from '../approvals/useDirectoryNames.js';
 import {
   CapabilityPickerField,
@@ -35,6 +34,7 @@ import { Field, describedBy } from '../kit/field.js';
 import { ModelHealthNote, ModelOption, withModelHealthNote } from '../kit/model-health.js';
 import { Select } from '../kit/select.js';
 import { Textarea } from '../kit/textarea.js';
+import { StepFactsLine } from './StepFactsLine.js';
 
 /** The Skill directory (`list_skills`) the plan editor reads once for every step: `complete` once
  *  every page is in — only then is a Skill that is not in it known not to be there. */
@@ -140,22 +140,10 @@ function SpecFields({
   t,
 }: StepSpecEditorProps & { readonly t: Translate }) {
   const ready = step.definitionId !== '' && step.version !== '';
-  const read = useCapability<WorkerDefinitionWire | null>(
+  const base = useWorkerSpecBase(
     http,
-    'get_worker_definition',
-    { definitionId: step.definitionId, version: Number(step.version) },
-    { enabled: ready },
+    ready ? { definitionId: step.definitionId, version: Number(step.version) } : null,
   );
-  const definition = read.state.status === 'ready' ? read.state.data : undefined;
-  const base: WorkerSpecBase | null | undefined = !ready
-    ? null
-    : definition === undefined
-      ? read.state.status === 'error'
-        ? null
-        : undefined
-      : definition
-        ? workerSpecBaseOf(definition.definition)
-        : null;
   const gatekeepers = useGatekeeperDirectory(http);
   const capabilityNames = useCapabilityList<CapabilityNameRow>(http, 'list_capability_names');
   const models = useCapabilityList<ModelRow>(http, 'list_models');
@@ -270,8 +258,8 @@ function SpecFields({
           ? t('一个都没选：这一步不作用于任何门。', 'None ticked: the step acts on no gate.')
           : field === 'capabilities'
             ? t(
-                '一个都没选：这一步只有每个 Worker 都有的几项基础能力（报告结果、读自己的 Task 等），也不写事实。',
-                'None ticked: the step holds only what every Worker has (reporting its result, reading its Task and the like), and writes no facts.',
+                '一个都没选：这一步只有每个 Worker 都有的几项基础能力（报告结果、读自己的 Task 等）。',
+                'None ticked: the step holds only what every Worker has (reporting its result, reading its Task and the like).',
               )
             : t('一个都没选：这一步不能观察任何门。', 'None ticked: the step may observe no gate.');
     return (
@@ -431,14 +419,7 @@ function SpecFields({
           'capabilities',
           capabilityNames.state.status === 'ready' && capabilityNames.state.data.items.length > 0,
         )}
-        {(spec.capabilities ?? []).length > 0 && !spec.capabilities?.includes('assert_fact') ? (
-          <span className="text-3 text-small" data-testid="goal-plan-spec-no-facts">
-            {t(
-              '没有勾选「断言事实」：这一步不写事实，它报告的事实不会进图谱。',
-              '“Assert fact” is not ticked: the step writes no facts, and those it reports do not go into the graph.',
-            )}
-          </span>
-        ) : null}
+        {ready ? <StepFactsLine own={spec.capabilities} base={base} t={t} /> : null}
         {listError('capabilities')}
       </div>
 
