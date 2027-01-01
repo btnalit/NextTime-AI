@@ -93,6 +93,10 @@ test('rowChanges: a row leaves its state only the ways there are, and takes noth
   assert.deepEqual(moves(row(), row({ state: 'kept', review })), []);
   assert.deepEqual(moves(row(), row({ state: 'reverted', review })), []);
   assert.deepEqual(moves(row(), row({ state: 'inconclusive', review, evaluateAfter: put })), []);
+  assert.deepEqual(moves(row(), row({ state: 'reverted', review: { on: '2027-01-03', said: '变差，提前撤' } })), []);
+  const early = { on: '2027-01-13', said: '结论' };
+  assert.match(moves(row(), row({ state: 'kept', review: early })).join(), /kept on 2027-01-13, before its look back on 2027-01-14/);
+  assert.match(moves(row(), row({ state: 'inconclusive', review: early, evaluateAfter: put })).join(), /inconclusive on 2027-01-13, before/);
   const kept = row({ state: 'kept', review });
   assert.deepEqual(moves(kept, row({ state: 'reverted', review: { on: '2027-02-01', said: '后来出了逃逸' } })), []);
 
@@ -110,6 +114,8 @@ test('rowChanges: one extension, to a later day, and no easier sample; the secon
   const once = extended({ date: '2027-01-28', minSamples: 40 });
   const against = (base, head) => rowChanges(ledger(base), ledger(head)).join();
   assert.match(against(row(), extended(ROW.evaluateAfter)), /without a later/);
+  assert.equal(against(row(), extended({ date: '2027-02-11', minSamples: 40 })), '');
+  assert.match(against(row(), extended({ date: '2027-02-12', minSamples: 40 })), /put off by more than 28 days/);
   assert.match(against(row(), extended({ date: '2027-01-28', minSamples: 4 })), /"evaluateAfter" of row LC-001 changes/);
   assert.match(against(once, extended({ date: '2027-02-11', minSamples: 40 })), /put off once already/);
   assert.match(against(once, row()), /from inconclusive to active/);
@@ -119,6 +125,15 @@ test('rowChanges: one extension, to a later day, and no easier sample; the secon
 test('rowChanges: a new row is active', () => {
   assert.deepEqual(rowChanges(ledger(row()), ledger(row(), row({ id: 'LC-002', pr: 11 }))), []);
   assert.match(rowChanges(ledger(row()), ledger(row(), row({ id: 'LC-002', pr: 11, state: 'kept', review }))).join(), /new and already kept/);
+});
+
+test('rowChanges: what the patrol asks for does not get less unsaid', () => {
+  const base = { ...ledger(row()), withoutRow: [{ pr: 20, why: '只改措辞' }] };
+  const against = (head) => rowChanges(base, { ...base, ...head });
+  assert.deepEqual(against({ since: '2026-12-31', withoutRow: [{ pr: 20, why: '只加观察' }, { pr: 21, why: 'x' }] }), []);
+  assert.match(against({ since: '2027-01-02' }).join(), /"since" moves from 2027-01-01 to 2027-01-02/);
+  assert.match(against({ withoutRow: undefined }).join(), /withoutRow #20 is gone/);
+  assert.deepEqual(against({ changes: [row(), row({ id: 'LC-002', pr: 20 })], withoutRow: [] }), []); // it got a row
 });
 
 test('conclude: kept when it moved as expected and no guardrail is past its line', () => {
@@ -145,4 +160,7 @@ test('conclude: a reading that could not be read is no conclusion; one with noth
   const none = of({ samples: 0 }, { samples: 1, escapes: 0 });
   assert.equal(none.state, 'inconclusive');
   assert.match(none.said, /1\.4 → —（预期降，没有样本）/);
+  const guard = of(good, { samples: 0 });
+  assert.equal(guard.state, 'inconclusive');
+  assert.match(guard.said, /护栏 .*—（线 5，没有样本）/);
 });

@@ -20,7 +20,7 @@ import {
   gateStates,
   hasCountedVerdict,
   hostWaitingPastUpgrade,
-  jobsRun,
+  jobMinutes,
   legacyCounts,
   legacyFlow,
   median,
@@ -1456,7 +1456,7 @@ test('loop-changes: a reading that was not read is no conclusion', () => {
 
 test('loop-changes: every reading a row can name is one this report gives numbers for', () => {
   const found = '| 1190 | x（发现于 主机 2026-11-25） | P2 | lane | 开放 |';
-  const findings = withChanges([CHANGE], { ciJobs: [9, 10], legacy: rows(found) });
+  const findings = withChanges([CHANGE], { ciMinutes: [60, 50], legacy: rows(found) });
   const given = (reading) => findings.find((f) => f.key === reading)?.values ?? {};
   for (const [reading, fields] of Object.entries(READINGS).filter(([r]) => r !== 'loop-changes')) {
     assert.deepEqual(Object.keys(given(reading)).sort(), [...Object.keys(fields), 'samples'].sort(), reading);
@@ -1474,6 +1474,8 @@ test('loop-changes: every reading a row can name is one this report gives number
   assert.match(of([done, own(0)]), /结论 kept.*0 → 1（预期升，达到）.* 0（线 0，没过线）；样本 2/);
   assert.match(of([CHANGE, own(0)]), /结论 reverted.*0 → 0（预期升，落空）/); // nothing was concluded yet
   assert.match(of([done, own(0)], { processMerges: [merge(60)] }), /结论 reverted.* 1（线 0，变差）/);
+  const today = merge(60, { at: new Date(NOW - 3_600_000).toISOString() }); // no batch of records since
+  assert.match(of([done, own(0)], { processMerges: [today] }), /结论 kept/);
   assert.match(of([done, own(0)], { processMerges: undefined }), /读不到 loop-changes/);
 });
 
@@ -1517,12 +1519,19 @@ test('processFiles: records and lines that only register a check say nothing abo
   for (const file of ['.github/workflows/e2e.yml', 'scripts/pr-gate.mjs', 'docs/runbooks/dev-loop.md', 'docs/state/review-map.json']) assert.equal(of(file), true, file);
 });
 
-test('ci-jobs: the jobs that ran on each merged head, skipped ones and other apps left out', () => {
-  const check = (conclusion, slug = 'github-actions') => ({ conclusion, app: { slug } });
-  assert.equal(jobsRun([check('success'), check('failure'), check('skipped'), check('success', 'github-advanced-security')]), 2);
-  const line = (over) => find(assess(quiet(over)), 'ci-jobs');
-  assert.match(line({ ciJobs: [9, 10, 6] }).message, /3 个代码 PR，合入的 head 上平均跑了 8\.3 个作业/);
-  assert.deepEqual(line({ ciJobs: [] }).values, { samples: 0, 'jobs-per-pull': undefined });
-  assert.equal(line({ ciJobsUnread: true }).level, 'no-sample');
+test('ci-minutes: how long the jobs ran that CI can leave out; the others, skipped ones and other apps do not count', () => {
+  const check = (name, minutes, conclusion = 'success', slug = 'github-actions') => ({
+    name,
+    conclusion,
+    app: { slug },
+    started_at: '2026-11-26T10:00:00Z',
+    completed_at: new Date(Date.parse('2026-11-26T10:00:00Z') + minutes * 60_000).toISOString(),
+  });
+  const checks = [check('quality', 4), check('test-kernel (1)', 10), check('test-kernel (2)', 9.5), check('web-e2e-part', 8, 'skipped'), check('quality', 3, 'success', 'other'), check('write-review-status', 1), check('test', 1)];
+  assert.equal(jobMinutes(checks, ['quality', 'test-kernel', 'web-e2e-part']), 23.5);
+  const line = (over) => find(assess(quiet(over)), 'ci-minutes');
+  assert.match(line({ ciMinutes: [60, 50, 47] }).message, /3 个代码 PR，合入的 head 上可按改动选跑的作业平均跑了 52\.3 分钟/);
+  assert.deepEqual(line({ ciMinutes: [] }).values, { samples: 0, 'per-pull': undefined });
+  assert.equal(line({ ciMinutesUnread: true }).level, 'no-sample');
   assert.equal(line({}), undefined);
 });

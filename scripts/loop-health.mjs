@@ -93,6 +93,7 @@ import { counted, isReleasePull, latestVerdicts, onlyAddsChecks, trustedBodies, 
 import { REVIEW_MAP } from './review-route.mjs';
 
 const DAY = 86_400_000;
+const CI_INPUTS = '.github/ci-inputs.json';
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const UNATTENDED_HOURS = 24;
@@ -896,17 +897,18 @@ function assessRounds(input, add) {
 }
 
 /**
- * How many jobs ran on the heads the last week's code pull requests were merged from (`input.ciJobs`).
+ * How long the jobs ran that CI can leave out, on the heads the last week's code pull requests were
+ * merged from (`input.ciMinutes`): minutes, as a job that is split in two then counts the same.
  * Only read while a change that is to move it is due for its look back (collect): a request for each.
  */
-function assessJobs(input, add) {
-  if (input.ciJobsUnread) add('ci-jobs', 'no-sample', '协调线程', 'CI 作业数：读不到合入的 head 上的检查（GitHub 调用失败），这次没算');
-  if (input.ciJobs === undefined) return;
-  const counts = input.ciJobs;
+function assessMinutes(input, add) {
+  if (input.ciMinutesUnread) add('ci-minutes', 'no-sample', '协调线程', 'CI 分钟：读不到合入的 head 上的检查（GitHub 调用失败），这次没算');
+  if (input.ciMinutes === undefined) return;
+  const counts = input.ciMinutes;
   const mean = counts.length > 0 ? Number((counts.reduce((a, b) => a + b, 0) / counts.length).toFixed(1)) : undefined;
-  add('ci-jobs', 'ok', '协调线程', counts.length > 0 ? `CI 作业数：近 7 天合入的 ${counts.length} 个代码 PR，合入的 head 上平均跑了 ${mean} 个作业` : 'CI 作业数：近 7 天没有合入的代码 PR', '', {
+  add('ci-minutes', 'ok', '协调线程', counts.length > 0 ? `CI 分钟：近 7 天合入的 ${counts.length} 个代码 PR，合入的 head 上可按改动选跑的作业平均跑了 ${mean} 分钟` : 'CI 分钟：近 7 天没有合入的代码 PR', '', {
     samples: counts.length,
-    'jobs-per-pull': mean,
+    'per-pull': mean,
   });
 }
 
@@ -1242,13 +1244,15 @@ function assessChanges(input, values, add) {
   const due = open.filter((r) => r.evaluateAfter.date <= today);
   const waiting = open.filter((r) => !due.includes(r));
   const title = (r) => `${r.id}（${r.pr === null ? '不是 PR' : `#${r.pr}`}，${r.evaluateAfter.date}）`;
-  const own = { samples: rows.length - waiting.length, concluded: rows.length - open.length, missing: missing?.length };
+  // A merge of today has had no batch of records to be written in yet.
+  const late = missing?.filter((m) => input.now - Date.parse(m.at) > DAY);
+  const own = { samples: rows.length - waiting.length, concluded: rows.length - open.length, missing: late?.length };
   for (const row of due) {
     const { state, said } = conclude(row, (reading) => (reading === 'loop-changes' ? own : values(reading)));
     const write = (to) => `合并线程在 ${LOOP_CHANGES} 里把这一行的 state 改成 ${to}，review 写今天的日期和这句话`;
     const next = {
       kept: `留下：${write('kept')}`,
-      reverted: `撤回（${row.revert}）：开撤回 PR；${write('reverted')}`,
+      reverted: `撤回（${row.revert}）：开撤回 PR，会去掉或放宽检查的先要维护者同意；${write('reverted')}`,
       inconclusive:
         row.state === 'active'
           ? `样本不够，延一次：${write('inconclusive')}，evaluateAfter.date 改成新的日子`
@@ -1467,7 +1471,7 @@ export function assess(input) {
   if (items) assessJourneys(input, items, add);
   assessGoals(input, items, add);
   assessRounds(input, add);
-  assessJobs(input, add);
+  assessMinutes(input, add);
 
   // 6. Optional readings.
   if (input.memoryIndexSize !== undefined) {
@@ -1742,8 +1746,15 @@ function collectTopics(cfg, now) {
   };
 }
 
-/** How many of a head's check runs are jobs of this repository's workflows that were not skipped. */
-export const jobsRun = (checks) => checks.filter((c) => c.app?.slug === 'github-actions' && c.conclusion !== 'skipped').length;
+/**
+ * The minutes that `jobs` ran on a head, from its check runs, the parts of a matrix (`test-kernel (1)`)
+ * together. `jobs` are those of .github/ci-inputs.json: the others run on every pull request anyway,
+ * and some (`write-review-status`) the more often the more is written there.
+ */
+export const jobMinutes = (checks, jobs) =>
+  checks
+    .filter((c) => c.app?.slug === 'github-actions' && c.conclusion !== 'skipped' && jobs.includes(c.name.replace(/ \(.*\)$/, '')))
+    .reduce((sum, c) => sum + (Date.parse(c.completed_at) - Date.parse(c.started_at)) / MINUTE, 0);
 
 /** The merges into this checkout's branch since `since` that touched PROCESS_FILES: `[{ sha, at, pr, files, loosened }]`. */
 function collectProcessMerges(since) {
@@ -1907,13 +1918,14 @@ function collect(args) {
     } catch {
       input.mergeGateUnread = true;
     }
-    const isDue = (r) => isOpenChange(r) && r.evaluateAfter.date <= utcDay(now) && r.expects.some((e) => e.reading === 'ci-jobs');
+    const isDue = (r) => isOpenChange(r) && r.evaluateAfter.date <= utcDay(now) && r.expects.some((e) => e.reading === 'ci-minutes');
     if (input.changes !== undefined && lintChanges(input.changes).length === 0 && input.changes.changes.some(isDue)) {
       try {
         const merged = gatedMerges(input.mergedPulls, now - 7 * DAY).filter((p) => commitType(p.title) !== 'docs');
-        input.ciJobs = merged.map((p) => jobsRun(ghJson(`repos/${repoSlug()}/commits/${p.head.sha}/check-runs?per_page=100`).check_runs));
+        const jobs = Object.values(JSON.parse(readRepoFile(CI_INPUTS)).workflows).flatMap((w) => Object.keys(w.jobs));
+        input.ciMinutes = merged.map((p) => jobMinutes(ghJson(`repos/${repoSlug()}/commits/${p.head.sha}/check-runs?per_page=100`).check_runs, jobs));
       } catch {
-        input.ciJobsUnread = true;
+        input.ciMinutesUnread = true;
       }
     }
     try {

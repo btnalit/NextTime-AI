@@ -18,15 +18,17 @@
 //   dates        the day of the look back is WINDOW_DAYS or more after the baseline window, the
 //                longest window a reading has, so that no reading still holds days from before.
 //   state        active -> kept | reverted | inconclusive, inconclusive -> kept | reverted, and a kept
-//                change may be reverted later. `inconclusive` is the one extension a row gets: too few
-//                samples, and a later day. A row that is not active says so in `review`: the day,
-//                and what the patrol said.
+//                change may be reverted later. Only a revert may come before the day of the look back.
+//                `inconclusive` is the one extension a row gets: too few samples, and a later day, at
+//                most EXTENSION_DAYS on. A row that is not active says so in `review`: the day, and
+//                what the patrol said.
 //   one reading  at most MAX_OPEN rows that are not concluded expect the same reading to move: with more,
 //                nobody can tell whose doing it is.
 //   withoutRow   pull requests that touched the files the patrol asks about (PROCESS_FILES) and have
 //                no row, each with why: only wording, only a new observation, nothing a reading shows.
 //   frozen rows  against a base (`--base <ref>`) no row goes away and nothing in it changes but
-//                `state`, `review` and, with the extension, `evaluateAfter.date`; a new row is active.
+//                `state`, `review` and, with the extension, `evaluateAfter.date`; a new row is active;
+//                `since` does not move on and nothing leaves `withoutRow` but for a row.
 //                A reviewed correction carries the `ratchet-raise` label (`--allow-raise`), as
 //                scripts/guards/stage-ledger.mjs.
 //
@@ -47,10 +49,10 @@ export const READINGS = {
   'goal-speed': { minutes: { what: '代码 PR 从开到合入的中位分钟', better: 'down' } },
   'goal-quality': { escapes: { what: '合入之后才发现的 P1、P2', better: 'down' } },
   'merged-without-review-gate': { pulls: { what: '合入时席位裁定没过门的 PR', better: 'down' } },
-  'ci-jobs': { 'jobs-per-pull': { what: '代码 PR 合入的 head 上平均跑的作业数', better: 'down' } },
+  'ci-minutes': { 'per-pull': { what: '代码 PR 合入的 head 上可选跑的作业平均分钟', better: 'down' } },
   'loop-changes': {
     concluded: { what: '有了结论的流程改动', better: 'up' },
-    missing: { what: '近 7 天缺账本行的流程改动', better: 'down' },
+    missing: { what: '近 7 天合入、过了一天还缺账本行的流程改动', better: 'down' },
   },
 };
 /** What the patrol asks a row for when it changed (loop-health leaves out the changes that say nothing, processFiles). */
@@ -65,6 +67,7 @@ export const PROCESS_FILES = [
 /** The longest window of a reading: `goals.qualityDays` of docs/state/loop.json. */
 export const WINDOW_DAYS = 14;
 const MAX_OPEN = 2;
+const EXTENSION_DAYS = 2 * WINDOW_DAYS;
 const TIERS = ['T0', 'T1', 'T2', 'T3'];
 /** Where a row may go from each state, itself left out. */
 const NEXT = { active: ['kept', 'reverted', 'inconclusive'], inconclusive: ['kept', 'reverted'], kept: ['reverted'], reverted: [] };
@@ -160,6 +163,8 @@ export function rowChanges(base, head) {
     if (moved && !NEXT[was.state].includes(now.state)) problems.push(`row ${id} goes from ${was.state} to ${now.state}`);
     const extended = was.state === 'active' && now.state === 'inconclusive';
     if (extended && !(now.evaluateAfter.date > was.evaluateAfter.date)) problems.push(`row ${id} becomes inconclusive without a later "evaluateAfter.date"`);
+    if (extended && Date.parse(now.evaluateAfter.date) - Date.parse(was.evaluateAfter.date) > EXTENSION_DAYS * DAY) problems.push(`row ${id} is put off by more than ${EXTENSION_DAYS} days`);
+    if (moved && now.state !== 'reverted' && now.review?.on < was.evaluateAfter.date) problems.push(`row ${id} is ${now.state} on ${now.review.on}, before its look back on ${was.evaluateAfter.date}`);
     for (const key of KEYS) {
       if (key === 'state' || (key === 'review' && moved) || same(was[key], now[key])) continue;
       if (key === 'evaluateAfter' && extended && now.evaluateAfter.minSamples === was.evaluateAfter.minSamples) continue;
@@ -171,6 +176,9 @@ export function rowChanges(base, head) {
     }
   }
   for (const [id, row] of after) if (!before.has(id) && row.state !== 'active') problems.push(`row ${id} is new and already ${row.state}`);
+  if (base?.since < head?.since) problems.push(`"since" moves from ${base.since} to ${head.since}: what was merged in between would not be asked for`);
+  const named = new Set([...list(head?.changes), ...list(head?.withoutRow)].map((r) => r.pr));
+  for (const { pr } of list(base?.withoutRow)) if (!named.has(pr)) problems.push(`withoutRow #${pr} is gone`);
   return problems;
 }
 
@@ -178,7 +186,8 @@ export function rowChanges(base, head) {
  * What the readings say about a row: `{ state, said }`. `values(reading)` gives the numbers of the
  * patrol's finding, undefined when it could not be read; then `state` is undefined too: a reading that
  * failed today is no conclusion, and does not use up the row's extension. One that was read and
- * found nothing to count (`samples` 0) is a row with too few samples.
+ * found nothing to count (`samples` 0) is a row with too few samples, for a guardrail as well: with
+ * nothing to count, nothing got worse.
  */
 export function conclude(row, values) {
   const named = [...row.expects, ...row.guardrails];
@@ -195,7 +204,7 @@ export function conclude(row, values) {
     ...guardrails.map((g) => `护栏 ${g.what} ${g.now ?? '—'}（线 ${g.limit}，${verdict(g, '没过线', '变差')}）`),
     `样本 ${samples}（至少 ${row.evaluateAfter.minSamples}）`,
   ].join('；');
-  if (samples < row.evaluateAfter.minSamples) return { state: 'inconclusive', said };
+  if (samples < row.evaluateAfter.minSamples || [...expects, ...guardrails].some((r) => r.now === undefined)) return { state: 'inconclusive', said };
   return { state: [...expects, ...guardrails].every((r) => r.held) ? 'kept' : 'reverted', said };
 }
 

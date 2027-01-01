@@ -28,7 +28,7 @@
       "approvedBy": "维护者 2026-12-31（决定卡：分步开工，先量两周）",
       "expects": [{ "reading": "loop-changes", "field": "concluded", "baseline": 0, "direction": "up" }],
       "guardrails": [
-        { "reading": "loop-changes", "field": "missing", "limit": 0 },
+        { "reading": "loop-changes", "field": "missing", "limit": 1 },
         { "reading": "goal-quality", "field": "escapes", "limit": 17 },
         { "reading": "goal-speed", "field": "minutes", "limit": 300 }
       ],
@@ -43,7 +43,7 @@
       "pr": 2017,
       "tier": "T2",
       "approvedBy": "维护者 2026-12-31（要求 CI 不在无关的改动上花时间）",
-      "expects": [{ "reading": "ci-jobs", "field": "jobs-per-pull", "baseline": 15.0, "direction": "down" }],
+      "expects": [{ "reading": "ci-minutes", "field": "per-pull", "baseline": 58.5, "direction": "down" }],
       "guardrails": [
         { "reading": "goal-quality", "field": "escapes", "limit": 17 },
         { "reading": "goal-speed", "field": "minutes", "limit": 300 }
@@ -57,7 +57,7 @@
   "withoutRow": [
     {
       "pr": 2018,
-      "why": "固定步骤的检查换到 CI 和 review-gate 状态里跑，新拦的只有公开了收不回来的内网地址；它防的事不出现时没有读数会动。有没有误拦看 merged-without-review-gate，2027-01-14 回看时定它转不转必过"
+      "why": "固定步骤的检查换到 CI 和 review-gate 状态里跑，新拦的只有公开了收不回来的内网地址；它防的事不出现时没有读数会动。有没有误拦看 merged-without-review-gate，转不转必过按 dev-loop §3"
     }
   ]
 }

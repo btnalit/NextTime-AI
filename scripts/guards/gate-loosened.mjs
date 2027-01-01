@@ -13,7 +13,8 @@
 // renamed, split or reordered. A path that goes away with its file is not looser, and neither is the
 // first route of a new file: no file lost anything. What is loosened in code is not seen here: a
 // check taken out of scripts/pr-gate.mjs or a condition put on a CI job (both R3, so the host-ci seat
-// reads them). Ratchets and document ceilings have their own guards (ratchet-shrinks.mjs,
+// reads them). Nor are the other fields of the two files that the merge gate reads: `verdictRef`,
+// `stewardOnly` and `cadence.recordBatchesPerDayMax`, which the docs seat reads. Ratchets and document ceilings have their own guards (ratchet-shrinks.mjs,
 // loop-ledger.mjs).
 //
 // A looser pull request passes with the `ratchet-raise` label (`--allow-raise`; it also asks for the
