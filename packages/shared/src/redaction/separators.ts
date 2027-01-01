@@ -1,5 +1,5 @@
 /**
- * substrate/redaction/separators: what stands between a secret's name and its value, written once
+ * redaction/separators: what stands between a secret's name and its value, written once
  * (redaction boundary design §4.2). The value rules of secret-values.ts, the tail check and the
  * stream's held names each wrote their own, and where they differed or were all too narrow the
  * value showed: a `--flag` with blanks before its `=` (`--token = <密钥>`), or with `:` after it

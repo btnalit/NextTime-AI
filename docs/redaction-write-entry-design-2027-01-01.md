@@ -20,7 +20,7 @@
 ## 1. 现状
 
 脱敏不是一个入口：内核里三十多个文件各自调值规则或字段规则〔读〕。字段规则（L1）读 JSON 文本只有一个判断：整段文本去掉空白后以 `{` 或 `[` 开头
-（`substrate/redaction/secret-values.ts` 的 `startsAsJsonText`）〔读〕。不是的，整段只过值规则与收尾检查（L2、L3），它们按行读。
+（`packages/shared/src/redaction/secret-values.ts` 的 `startsAsJsonText`）〔读〕。不是的，整段只过值规则与收尾检查（L2、L3），它们按行读。
 
 | 形状 | 现在〔测〕 | 原因 | 归哪一片 |
 |---|---|---|---|

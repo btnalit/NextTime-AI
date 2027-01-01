@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/terminal-codes.ts b/packages/kernel/src/substrate/redaction/terminal-codes.ts
---- a/packages/kernel/src/substrate/redaction/terminal-codes.ts
-+++ b/packages/kernel/src/substrate/redaction/terminal-codes.ts
+diff --git a/packages/shared/src/redaction/terminal-codes.ts b/packages/shared/src/redaction/terminal-codes.ts
+--- a/packages/shared/src/redaction/terminal-codes.ts
++++ b/packages/shared/src/redaction/terminal-codes.ts
 @@ -78,7 +78,7 @@
        // `ESC`, `#033` and `^[` stand for themselves: a backslash before one is not theirs.
        start: /^(?:[uxe03]|E(?!S))/.test(code) ? backslashesStart(text, index, 0) : index,

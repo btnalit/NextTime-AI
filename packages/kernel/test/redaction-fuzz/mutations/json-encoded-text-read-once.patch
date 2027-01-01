@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/secret-values.ts b/packages/kernel/src/substrate/redaction/secret-values.ts
---- a/packages/kernel/src/substrate/redaction/secret-values.ts
-+++ b/packages/kernel/src/substrate/redaction/secret-values.ts
+diff --git a/packages/shared/src/redaction/secret-values.ts b/packages/shared/src/redaction/secret-values.ts
+--- a/packages/shared/src/redaction/secret-values.ts
++++ b/packages/shared/src/redaction/secret-values.ts
 @@ -2506,7 +2506,7 @@
      const decoded = decodedJsonString(`"${inner.slice(0, inner.length - partial)}"`);
      if (decoded === undefined) return;

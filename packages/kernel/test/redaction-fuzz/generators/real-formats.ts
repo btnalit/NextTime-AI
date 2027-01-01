@@ -322,7 +322,7 @@ function shell(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
 
 // ---- --flags, their separators as the grammar writes them (legacy 994) ---------------------------
 
-/** What stands between a `--flag` and its value (substrate/redaction/separators.ts): blanks alone,
+/** What stands between a `--flag` and its value (shared/redaction/separators.ts): blanks alone,
  *  the command line's way, or a name's separator, blanks on either side of a sign
  *  (`--token = x`, `--token: x`, `--api-key := x`, `--password => x`). */
 const FLAG_SEPARATORS = [

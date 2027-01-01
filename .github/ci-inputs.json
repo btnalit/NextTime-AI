@@ -51,7 +51,6 @@
             "!/packages/web/",
             "/gatekeepers/",
             "/collectors/",
-            "/packages/kernel/src/substrate/redaction/",
             "/packages/web/src/lib/provider-form.ts",
             "/connectors/ragflow/",
             "/ontology/ops-assets-v*.yaml",

@@ -49,7 +49,7 @@ const ROOT = join(KERNEL, '..', '..');
 const BASELINE_ROOT = join(HERE, '.baseline');
 const MUTATIONS = join(HERE, 'mutations');
 const SOURCES = ['packages/kernel/src', 'packages/shared/src'];
-const PROBE = 'packages/kernel/src/substrate/redaction/secret-values.ts';
+const PROBE = 'packages/kernel/src/governance/redaction/secret-stream.ts';
 const CI_SAMPLE = { seeds: '7,8', rows: '2000', cutSets: '2' };
 /** settings.ts `REPAIR_RELEASE`: read by every run, whatever --tag (harness.test.ts checks they agree). */
 const REPAIR_RELEASE = 'v0.70.1';
