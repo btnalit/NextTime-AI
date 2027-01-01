@@ -862,8 +862,66 @@ describe('paths of a reading-compare check (OC-1)', () => {
       ['sort_by(containers, &created)[0].state', true],
       ['containers[*].name | [0]', false],
       ['total', false],
+      // Every object answers to it, and none has it.
+      ['containers[].toString', true],
     ])('%s → %s', (path, never) => {
       expect(readsFieldNeverThere(answer, path)).toBe(never);
+    });
+    // What a projection, a filter, a slice or a function made is a list of its own (the kernel
+    // seat's cases on #2043): its items are where the next part reads, not theirs.
+    it.each([
+      "containers[?state == 'exited'][].$",
+      'containers[*][].$',
+      'containers[:5][].$',
+      'containers[][].$',
+      "(containers[?state == 'exited'])[0].$",
+      "containers[?state == 'exited'] | [].$",
+      "length(containers[?state == 'exited'][].$)",
+      'sort_by(containers, &state)[].$',
+      'reverse(containers)[].$',
+      'values(byName)[].$',
+      'byName.*.$',
+      'map(&$, containers[:5])',
+      'map(&@, containers)[].$',
+      '(byName.*)[0].$',
+      '[containers[0], images[0]][0].$',
+      '(images || containers)[].$',
+      'max_by(containers, &state).$',
+      'to_array(containers)[].$',
+      'not_null(containers, images)[].$',
+      '[containers, images][].$',
+      'groups[*][*].$',
+      "length((containers[:5])[?$ == 'web'])",
+    ])('%s: a name that is there, and one that is not', (path) => {
+      const more = {
+        ...answer,
+        byName: { web: answer.containers[0] },
+        groups: [answer.containers, []],
+      };
+      expect(readsFieldNeverThere(more, path.replace('$', 'name'))).toBe(false);
+      expect(readsFieldNeverThere(more, path.replace('$', 'Name'))).toBe(true);
+      // Nothing there to read a name of.
+      for (const none of [[], null]) {
+        const bare = { containers: none, images: none, byName: none && {}, groups: none };
+        expect(readsFieldNeverThere(bare, path.replace('$', 'Name'))).toBe(false);
+      }
+    });
+    it.each([
+      // A filter on what a projection hands on goes over each item, and none is a list.
+      "containers[?state == 'exited'][?name == 'db'].name",
+      // A name, an item or a value read of something that holds none.
+      "containers[?state.Status == 'exited'].name",
+      "containers[?name[0] == 'db'].name",
+      "containers[?(state.*)[0] == 'exited'].name",
+    ])('%s finds nothing ever', (path) => {
+      expect(selectPath(answer, path)).toEqual({ found: true, value: [] });
+      expect(readsFieldNeverThere(answer, path)).toBe(true);
+    });
+    it('a path comparePathProblems refuses for what it makes, or how much, is not told apart', () => {
+      for (const path of ['containers[0].{n: name}.n', `containers${' | [@, @]'.repeat(9)}`]) {
+        expect(comparePathProblems(path, 'answer'), path).not.toEqual([]);
+        expect(readsFieldNeverThere(answer, path), path).toBe(true);
+      }
     });
     it('a list at the top, and nothing at all', () => {
       expect(readsFieldNeverThere([{ a: 1 }], '[].a')).toBe(false);

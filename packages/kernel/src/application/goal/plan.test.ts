@@ -408,6 +408,7 @@ describe('a plan whose worker step compares readings (OC-1)', () => {
     ['services[', /./],
     // I-OC5: a secret's place is always the mark.
     ['db.password', /named for a credential/],
+    [`services[?name == 'Bearer ${FAKE}'].name`, /looks like a credential \(1 suspected\)/],
   ])('refuses a path no value may be taken by, on either side: %s', (path, said) => {
     const reading = saidOf({ ...one, reading: { path }, observe: observing('state') });
     const observed = saidOf({ ...one, observe: observing(path) });

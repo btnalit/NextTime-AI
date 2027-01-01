@@ -1294,55 +1294,125 @@ export function pathSchemaTypes(path: string, schema: OutputSchema): readonly st
   return at?.type === undefined ? null : [at.type].flat();
 }
 
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** What `node`, evaluated on each of `from`, may hand on: every item where it takes one or lets
+ *  some through, both sides of a `||`. Nothing of what only measures or weighs (`length`, `==`).
+ *  `onLack` is called when a part of it reads a field, the items or the values of something, and
+ *  nothing it is given has any ({@link readsFieldNeverThere}). */
+function valuesOf(
+  node: PathNode,
+  from: readonly unknown[],
+  onLack: () => void,
+): readonly unknown[] {
+  const children = childNodes(node);
+  const [left, right, condition] = children;
+  const walk = (part: PathNode | undefined, over: readonly unknown[]) =>
+    part ? valuesOf(part, over, onLack) : [];
+  const read = (of: readonly unknown[], parts: (value: unknown) => readonly unknown[] | null) => {
+    const had = of.map(parts).filter((some) => some !== null);
+    if (had.length === 0 && of.some((value) => value !== null && value !== undefined)) onLack();
+    return had.flat();
+  };
+  const items = (of: readonly unknown[]) =>
+    read(of, (value) => (Array.isArray(value) ? value : null));
+  const held = (of: readonly unknown[]) =>
+    read(of, (value) => (isObject(value) ? Object.values(value) : null));
+  switch (node.type) {
+    case 'Identity':
+    case 'Current':
+      return from;
+    case 'Literal':
+      return [node.value];
+    case 'Field': {
+      const name = node.name as string;
+      return read(from, (value) =>
+        isObject(value) && Object.hasOwn(value, name) ? [value[name]] : null,
+      );
+    }
+    case 'Index':
+      return items(from);
+    case 'Slice':
+      return [items(from)];
+    case 'Subexpression':
+    case 'IndexExpression':
+    case 'Pipe':
+      return walk(right, walk(left, from));
+    case 'Projection':
+      return [walk(right, items(walk(left, from)))];
+    case 'ValueProjection':
+      return [walk(right, held(walk(left, from)))];
+    case 'FilterProjection': {
+      const each = items(walk(left, from));
+      walk(condition, each);
+      return [walk(right, each)];
+    }
+    case 'Flatten':
+      return [items(walk(left, from)).flat()];
+    case 'MultiSelectList':
+      return [children.flatMap((child) => walk(child, from))];
+    case 'OrExpression':
+    case 'AndExpression':
+      return children.flatMap((child) => walk(child, from));
+    case 'Comparator':
+    case 'NotExpression':
+      for (const child of children) walk(child, from);
+      return [];
+    case 'Function': {
+      const body = expressionArgument(node);
+      const given = children.flatMap((child) => (child === body ? [] : walk(child, from)));
+      const made = body ? walk(childNodes(body)[0], items(given)) : [];
+      switch (node.name) {
+        case 'map':
+          return [made];
+        case 'values':
+          return [held(given)];
+        case 'max':
+        case 'max_by':
+        case 'min':
+        case 'min_by':
+          return items(given);
+        case 'to_array':
+          return given.map((value) => (Array.isArray(value) ? value : [value]));
+        case 'not_null':
+        case 'reverse':
+        case 'sort':
+        case 'sort_by':
+          return given;
+        default:
+          return [];
+      }
+    }
+    // One that makes an object, which {@link comparePathProblems} refuses.
+    default:
+      onLack();
+      return [];
+  }
+}
+
 /**
- * OC-1 (I-OC10): whether `path` reads a field that is not there — at a place where `data` has
- * objects, none of them has it. So `containers[?status=='exited'].name` over containers that say
- * `state` is told from one that found none: both select nothing. An object without the field beside
- * one that has it is fine, and so is a place with no object. The places are {@link reach}'s; a path
- * that reads more of them than it may ({@link comparePathProblems}) cannot be told, and counts as
- * one. `path` compiles.
+ * OC-1 (I-OC10): whether `path` reads something that is never there — at some part of it `data` has
+ * values, and none of them is an object with the field it names, or a list where it takes the
+ * items. So `containers[?status=='exited'].name` over containers that say `state`, and
+ * `containers[?State.Status=='exited'].name` over ones whose `State` is a text, are told from one
+ * that found none: all select nothing. An object without the field beside one that has it is fine,
+ * and so is a part with nothing, or only `null`, to read.
+ *
+ * Walked over `data` part by part ({@link valuesOf}), not by the places {@link reach} lists: a list
+ * that a projection, a slice or a function made is read as the list it is (`a[?b][].c`). One that
+ * takes more work than a path may ({@link comparePathProblems}) is not walked, and counts as one.
+ * `path` compiles.
  */
 export function readsFieldNeverThere(data: unknown, path: string): boolean {
   const ast: unknown = compilePath(path);
   if (!isPathNode(ast)) return false;
-  const places = new Map<string, Place>();
-  try {
-    addPlacesRead(ast, places);
-  } catch (err) {
-    if (err instanceof TooManyPlaces) return true;
-    throw err;
-  }
-  // Each place comes after the one it is a step into ({@link addPlacesRead}).
-  const values = new Map<string, readonly unknown[]>([[JSON.stringify([]), [data]]]);
-  for (const [key, place] of places) {
-    const from = values.get(JSON.stringify(place.slice(0, -1))) ?? [];
-    const step = place.at(-1) as Step;
-    if (step === 'element') {
-      values.set(
-        key,
-        from.flatMap((value) => (Array.isArray(value) ? value : [])),
-      );
-      continue;
-    }
-    const objects = from.filter(
-      (value): value is Record<string, unknown> =>
-        value !== null && typeof value === 'object' && !Array.isArray(value),
-    );
-    if (step === 'value') {
-      values.set(
-        key,
-        objects.flatMap((object) => Object.values(object)),
-      );
-      continue;
-    }
-    const having = objects.filter((object) => Object.hasOwn(object, step.field));
-    if (objects.length > 0 && having.length === 0) return true;
-    values.set(
-      key,
-      having.map((object) => object[step.field]),
-    );
-  }
-  return false;
+  if (takesTooMuch(ast)) return true;
+  let lacking = false;
+  valuesOf(ast, [data], () => {
+    lacking = true;
+  });
+  return lacking;
 }
 
 /** What `path` selects of `data` — `found: false` when it selects nothing: JMESPath's `null` is

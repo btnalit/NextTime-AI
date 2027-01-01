@@ -1409,10 +1409,14 @@ class Advance {
     );
     if (round.length === 0 || round.some((check) => check.status === 'superseded')) {
       if (this.status !== 'running') return;
-      const entry = await this.workerEntry(step);
-      if (!entry) return;
-      await this.openStepRound(step, entry);
-      return;
+      // I-OC3: a reading that differed is not looked at again for that, though a pause cut the rest
+      // of its round short: the step failed.
+      if (!round.some((check) => check.kind === 'observe_compare' && check.status === 'failed')) {
+        const entry = await this.workerEntry(step);
+        if (!entry) return;
+        await this.openStepRound(step, entry);
+        return;
+      }
     }
     // The platform's settlement of each sets the run due.
     if (round.some((check) => check.status === 'pending')) return;

@@ -7888,6 +7888,61 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
 
         it.each([
+          "items[?state=='exited'].Name",
+          "items[?state=='exited'][].Name",
+          "items[?state=='exited'][?name=='web'].name",
+          "items[?state.Status=='exited'].name",
+        ])('%s finds nothing ever: an empty report does not agree with it', async (observed) => {
+          const requester = await newPrincipal();
+          const { goalRunId } = await reported(
+            requester,
+            { names: [] },
+            { relation: 'same_set', reading: 'names', observed },
+          );
+          answering({
+            items: [
+              { name: 'web', state: 'exited' },
+              { name: 'db', state: 'running' },
+            ],
+          });
+          expect(await look(goalRunId)).toBe('unavailable');
+          expect(await rowOf(goalRunId)).toMatchObject({ lastError: 'observed_field_never_there' });
+          await advance(goalRunId, requester);
+          expect((await stepsOf(goalRunId)).b?.status).toBe('pending');
+        });
+
+        it('a reading that differed is not looked at again when a pause cut the rest of its round short (I-OC3)', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId } = await reported(requester, { state: 'running' }, {}, [
+            observe('slow'),
+          ]);
+          answering({ state: 'exited' });
+          expect(await look(goalRunId)).toBe('failed');
+          expect(await observeNow(goalRunId, 'slow', ONCE)).toBe('retry');
+          await advance(goalRunId, requester);
+          expect((await stepsOf(goalRunId)).a?.status).toBe('waiting');
+          await pauseAs(goalRunId, requester);
+          await advance(goalRunId, requester);
+          expect((await stepsOf(goalRunId)).a?.status).toBe('waiting');
+          await resumeAs(goalRunId, requester);
+          await advance(goalRunId, requester);
+          expect(
+            (await rowsOf(goalRunId)).map((row) => [row.round, row.checkKey, row.status]),
+          ).toEqual(
+            expect.arrayContaining([
+              [1, 'as_reported', 'failed'],
+              [1, 'slow', 'superseded'],
+            ]),
+          );
+          expect(await rowsOf(goalRunId)).toHaveLength(2);
+          expect((await stepsOf(goalRunId)).a).toMatchObject({
+            status: 'failed',
+            failureCategory: 'verification_failed',
+          });
+          expect(await pauseDetail(goalRunId)).toContain('(reading_differs)');
+        });
+
+        it.each([
           ['path_refused', 'reading', 'length(@)'],
           ['path_refused', 'observe', 'length(@)'],
           [
