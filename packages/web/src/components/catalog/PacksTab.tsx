@@ -126,7 +126,7 @@ function PackLine({ pack }: { readonly pack: PackWire }) {
         <>
           {install.channel === 'platform'
             ? t('创建工作区时由平台安装 · ', 'installed by the platform with the workspace · ')
-            : `${principalShownName(install.appliedBy.displayName, t) ?? shortId(install.appliedBy.id)} `}
+            : `${t('', 'installed by ')}${principalShownName(install.appliedBy.displayName, t) ?? shortId(install.appliedBy.id)} `}
           {install.channel === 'platform' ? null : (
             <>
               <time
@@ -136,7 +136,7 @@ function PackLine({ pack }: { readonly pack: PackWire }) {
               >
                 {formatRelative(install.appliedAt, t)}
               </time>
-              {t(' 安装 · ', ' installed it · ')}
+              {t(' 安装 · ', ' · ')}
             </>
           )}
         </>

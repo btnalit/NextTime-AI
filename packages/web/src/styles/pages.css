@@ -3146,7 +3146,7 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 }
 
 /* The names inside 能力目录 and 能力包 are said as they are spelled: 「Worker 定义」, not 「WORKER」. */
-:is(.catalog-page, .packs-page) .section-title {
+:is(.catalog-page, .packs-page, .catalog-detail) .section-title {
   letter-spacing: normal;
   text-transform: none;
 }
