@@ -9334,6 +9334,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
@@ -10114,6 +10115,12 @@
             "vetted"
           ],
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "updatedAt": {
           "type": "string"
@@ -11883,6 +11890,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
@@ -12663,6 +12671,12 @@
             "vetted"
           ],
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "updatedAt": {
           "type": "string"
@@ -17020,6 +17034,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -24645,6 +24660,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -30171,6 +30187,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
@@ -30952,6 +30969,12 @@
           ],
           "type": "string"
         },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "updatedAt": {
           "type": "string"
         }
@@ -31013,6 +31036,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized"
           ],
@@ -31755,6 +31779,12 @@
         "status": {
           "const": "active",
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -52665,6 +52695,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -56006,6 +56037,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -56786,6 +56818,12 @@
                   "vetted"
                 ],
                 "type": "string"
+              },
+              "unusableOperations": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "updatedAt": {
                 "type": "string"
@@ -71976,6 +72014,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -100378,6 +100417,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -105208,11 +105248,18 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
           ],
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -105647,6 +105694,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
@@ -106427,6 +106475,12 @@
             "vetted"
           ],
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "updatedAt": {
           "type": "string"

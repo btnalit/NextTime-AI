@@ -207,8 +207,12 @@ console.log([d.prepare, ...d.files.map((f) => '# ' + f.path + '\n' + f.content),
 
 **ssh 的命令策略不能省。** `GATE_SSH_POLICY_FILE` 指向一个 JSON 数组，每条 `{pattern, mode, blastRadius,
 autoApprovable}`。门在执行前拿实际命令去匹配：清单里声明为 `observe` 的操作，命令要匹配到一条 `observe` 规则才会执行；
-没有策略文件时一条都匹配不到，每次读取都被拒绝（`command classifies as unclassified`），而门照样登记、照样显示健康
-（遗留 1185 就是这样发生的）。`pattern` 是对整条命令的正则，写成 `^…$`，不要写宽。
+没有策略文件时一条都匹配不到，每次读取都被拒绝（`command classifies as unclassified`）。这样的门照样登记，但健康显示为
+「配置不全」（`misconfigured`），页面列出它拒绝的操作，门的日志启动时也有一行 warn（遗留 1185；此前显示健康）。
+只报光看策略就能确定的：带参数的命令，只有在没有任何规则可能放行它时才算。`pattern` 是对整条命令的正则，写成 `^…$`，
+不要写宽。写错了门不启动：`mode`、`blastRadius` 不是认识的词，`pattern` 是空的或不是合法正则，`autoApprovable` 不是
+`true` / `false`（写成 `"true"` 也算），日志写明第几条规则的哪个字段；整个文件不是合法 JSON 或读不到，日志写明是
+`GATE_SSH_POLICY_FILE`。
 
 两条内核规则，光看 compose 文件猜不到（启动器在填 `GATE_ID` 时就拦下第一条）：
 - `GATE_CONNECTOR` **必须是系统专属名**（`ops-host`、`backup-cli`……），且只给同一种类的打包门用。
@@ -543,7 +547,8 @@ DRILL-ADD-GATEKEEPER OK
 
 照启动器给的清单接一个假的 SSH 系统，逐字执行，不多补一步（遗留 1185）：脚本从内核镜像里取
 `packagedGateDeployment` 的原文，只替换清单要求替换的三个占位符，跑准备命令、核对打印出来的主机指纹、把公钥加到目标
-账户、写三个文件、启动；然后管理员启用、owner 接入并授权、成员做第一次只读调用，必须成功。清单缺一步，这里就红。
+账户、写三个文件、启动；然后管理员启用、owner 接入并授权、成员做第一次只读调用，必须成功。清单缺一步，这里就红。之后脚本把策略清空、重启门：平台必须显示「配置不全」并列出被拒的
+操作，策略放回去再重启后恢复「健康」；策略没配好的门显示健康，这里也红。
 
 ```bash
 sh scripts/drill-connect-ssh.sh --disposable-host [--keep]
@@ -626,7 +631,9 @@ delete from workspace_gate_links where workspace_id = '<workspace-id>' and gate_
 |---|---|---|
 | `describe_operations` 返回空数组 | `GATE_MANIFEST_FILE` 没设置或路径不对——`loadManifest(undefined)` 直接返回 `[]`（`packages/gatekeeper-base/src/index.ts`），不会报错 | 确认 compose 服务块的 `GATE_MANIFEST_FILE` 与实际挂载路径一致 |
 | `find_operations` 命中，但 `request_action` 对同一个 Operation 报 `OperationNotFoundError`/门返回 404 | §9 的陷阱——图里的 Operation 是从 `manifestSource` 导入的，门自己的 `GATE_MANIFEST_FILE` 里没有同名条目 | 让门自己也加载同一份清单（§4 步骤 1，`GATE_MANIFEST_FILE` 指向和导入源一致的文件），或改用省略 `manifestSource` 的导入路径 |
-| ssh 门显示健康，每次读取都报 403 `operation_refused`，写着 `command classifies as unclassified` | 门没有命令策略，或没有一条 `observe` 规则匹配这条命令（§4b） | 在 `config/gatekeepers/<system>/policy.json` 里补上规则，服务块里设 `GATE_SSH_POLICY_FILE: /data/config/policy.json`，再跑一次清单的启动命令；不用重新登记或重新授权 |
+| ssh 门显示「配置不全」，读取报 403 `operation_refused`，写着 `command classifies as unclassified` | 门没有命令策略，或没有一条 `observe` 规则匹配这条命令（§4b）；页面列出了是哪些操作 | 在 `config/gatekeepers/<system>/policy.json` 里补上规则，服务块里设 `GATE_SSH_POLICY_FILE: /data/config/policy.json`，再跑一次清单的启动命令；只改了策略文件就 `docker compose restart gatekeeper-<system>`。不用重新登记或重新授权 |
+| ssh 门不断重启，日志有 `GATE_SSH_POLICY_FILE: rule N …` | 策略文件第 N 条规则写错了（`mode`、`blastRadius`、`pattern` 或 `autoApprovable`，§4b） | 按日志写的字段改那一条，门下次重启自己恢复 |
+| ssh 门不断重启，日志有 `GATE_SSH_POLICY_FILE: not valid JSON` 或 `the file could not be read` | 策略文件整个不是合法 JSON（少逗号、多逗号、有注释），或路径、权限不对 | 改好文件，或核对服务块里的路径和挂载，门下次重启自己恢复 |
 | 起门时 `no such service: gatekeeper-<system>` | compose 没读到叠加文件：检出目录里没有链接，或 `.env` 设了 `COMPOSE_FILE` 而没有加上它（§4.1） | 建链接，或在 `COMPOSE_FILE` 末尾加 `:docker-compose.override.yml` |
 | 门服务一直重启循环，日志里有 `NODE_TLS_REJECT_UNAUTHORIZED` 相关警告后进程退出 | `fix/gate-protocol-hardening` 后门在启动阶段检测到这个变量直接拒绝启动 | 按 `docs/runbooks/host-gatekeepers.md` §11.1 用 `GATE_TLS_CA_FILE`/`GATE_TLS_SERVERNAME`，不要关闭证书校验 |
 | `create_connection` 一直 `manifest_fetch_failed`/`gatekeeper_timeout` | `endpoint`/`manifestSource` 不可达，或门还没起（`docker compose ps gatekeeper-<system>`） | 先按 §4 步骤 4 单独验证门自己的 `/gate/health`/`describe_operations`，确认门本身没问题再重试 `create_connection` |
