@@ -224,8 +224,8 @@ export async function recordAdvanceFailure(
  *       still running;
  *   (c) while running or cancelling: no `next_tick_at` at all (an advance of such a run always
  *       leaves one — the wall-clock or cancel deadline at the latest);
- *   (d) while running, with a Worker step to stop (GO19a: one waiting for a person uses none):
- *       Tokens used by its Tasks at or past its token budget (usage has no event of
+ *   (d) while running, with a Worker step to stop (GO19: a step of another kind uses none):
+ *       tokens used by its Tasks at or past its token budget (usage has no event of
  *       its own; each Task's budget is capped by the goal's headroom, but the model call that
  *       crosses a Task's budget lands before the usage hook fails the Task);
  *   (e) a step a revision superseded without letting it finish (`plan_revisions.removals`) that
@@ -342,7 +342,7 @@ export async function markReconcileDue(
                          and exists (
                            select 1 from step_runs s
                             where s.workspace_id = c.workspace_id and s.goal_run_id = c.id
-                              and s.kind <> 'approval'
+                              and s.kind = 'worker'
                               and s.status in ('ready', 'running', 'waiting', 'failed')))
                      or exists (
                        select 1 from goal_planning_rounds pr

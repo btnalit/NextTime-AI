@@ -43,7 +43,6 @@ import {
   isWorkerPlanStep,
   namesASecretField,
   operationAbsentAnswers,
-  planStepKind,
   quotedName,
   stepAcceptance,
   visibleText,
@@ -297,11 +296,6 @@ export function planShape(plan: unknown): GoalPlan {
  *  step does not run believing it can start a team. */
 export function nestedProblem(key: string): string {
   return `step "${key}": nested is not supported — a step's Worker has no invoke_worker or find_workers tool, so it cannot start Workers of its own; leave nested out and add the work as steps of the plan`;
-}
-
-/** GO19: what a goal that reaches `step`, of a kind this version does not run, pauses with. */
-export function kindNotRun(step: PlanStep): string {
-  return `step "${step.key}": this version does not run ${planStepKind(step)} steps`;
 }
 
 /** OC-0: the acceptance checks of `step` this version does not make — why a plan with one is
@@ -1601,8 +1595,14 @@ async function pinnedOperation(
     };
   }
   const policy = await readGatekeeperPlatformPolicy(client, workspaceId, gatekeeperId);
-  if (operationPlatformStatus(policy, name).disabled) {
-    return { problem: `${named} is disabled by the platform` };
+  const cutOff = operationPlatformStatus(policy, name);
+  if (cutOff.disabled) {
+    return {
+      problem:
+        cutOff.reason === 'gatekeeper_detached'
+          ? `${named}: its Gatekeeper is detached from this workspace`
+          : `${named} is disabled by the platform`,
+    };
   }
   const live = operationRecordDigestOrNull(published);
   if (live === null) return { problem: `the published definition of ${named} is unreadable` };

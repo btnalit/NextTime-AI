@@ -383,6 +383,11 @@ describe('classifyPlannerRevision', () => {
 
   const go = { key: 'go', kind: 'approval', prompt: 'Go on?', approver: { kind: 'requester' } };
   const act = { key: 'act', kind: 'operation', operation: { gatekeeperId: 'g', name: 'x' } };
+  const fedAct = {
+    ...act,
+    dependsOn: ['fetch'],
+    bindings: [{ to: 'id', from: 'fetch', path: 'id' }],
+  };
   const kindCases: typeof cases = [
     {
       name: 'GO19: taking out an approval step is the requester’s',
@@ -428,6 +433,49 @@ describe('classifyPlannerRevision', () => {
         candidate: plan([step('a')]),
       },
       reasons: [reason('execution_step', 'act'), reason('step_acceptance_changed', 'act')],
+    },
+    {
+      name: 'GO19b: a new operation step is the requester’s, and asks nothing of a Worker',
+      input: { base: plan([step('a')]), candidate: plan([step('a'), act]), abilities: new Map() },
+      reasons: [reason('execution_step', 'act')],
+    },
+    {
+      name: 'GO19b: an operation step run with other params is the requester’s, named once',
+      input: {
+        base: plan([act]),
+        candidate: plan([{ ...act, params: { id: '2' } }]),
+        abilities: new Map(),
+      },
+      reasons: [reason('execution_step', 'act')],
+    },
+    {
+      name: 'GO19b: so is changing the step it takes its params from, while it has not ended',
+      input: {
+        base: plan([step('fetch'), fedAct]),
+        candidate: plan([step('fetch', { worker: workerB }), fedAct]),
+        running: new Map([
+          ['fetch', done],
+          ['act', live],
+        ]),
+      },
+      reasons: [reason('execution_step', 'act')],
+    },
+    {
+      name: 'GO19b: an operation step that has ended, or takes nothing from the step, is not touched by it',
+      input: {
+        base: plan([step('fetch'), step('look'), fedAct, { ...act, key: 'other' }]),
+        candidate: plan([
+          step('fetch', { worker: workerB }),
+          step('look', { worker: workerB }),
+          fedAct,
+          { ...act, key: 'other' },
+        ]),
+        running: new Map([
+          ['act', done],
+          ['other', live],
+        ]),
+      },
+      reasons: [],
     },
     {
       name: 'GO19: approval and operation steps left as they are ask nothing',

@@ -67,13 +67,20 @@ export interface StepMove {
    *  continues — its current attempt (`step_runs_continuation_guard`, goal/0025). Every other move
    *  clears it. */
   readonly continuesTaskId?: string;
+  /** Required by the `start` of an operation step (GO19b): the ActionRequest the attempt acts
+   *  through (`step_runs_operation_guard`, goal/0031). Every other move leaves it as it is. */
+  readonly actionRequestId?: string;
   readonly audit?: Record<string, unknown>;
 }
 
 /** Moves `step` along `event`; throws when the row is no longer in the status it was read in. A
  *  move of a step waiting on its acceptance supersedes its round's pending checks in the same
  *  transaction (S11 GO4b: a round ends when the step stops waiting on it); one of a step waiting on
- *  a person's decision that ends it without one withdraws the request first (GO19a-1, goal/0028). */
+ *  a person's decision that ends it without one withdraws the request first (GO19a-1, goal/0028).
+ *
+ *  A step cancelled or superseded ends at the clock, not at this transaction's start: the person's
+ *  transaction may have waited for the lock of an advance that began after it and made the step's
+ *  request, and I-G9 would read that request as raised after the step ended. */
 export async function moveStepRun(
   client: PoolClient,
   actor: GoalMoveActor,
@@ -90,6 +97,11 @@ export async function moveStepRun(
       `step run ${step.id}: a continue, and only a continue, names the Task it continues`,
     );
   }
+  if ((event === 'start' && step.kind === 'operation') !== (move.actionRequestId !== undefined)) {
+    throw new Error(
+      `step run ${step.id}: the start of an operation step, and only that, names its request`,
+    );
+  }
   const withdrawnApproval =
     step.status === 'waiting' &&
     step.waitingReason === 'step_approval' &&
@@ -100,9 +112,10 @@ export async function moveStepRun(
     `update step_runs
         set status = $3, waiting_reason = $4, failure_category = $5,
             attempt_count = attempt_count + $6, updated_at = now(),
-            ended_at = case when $7 then now() else null end,
+            ended_at = case when $3 in ('cancelled', 'superseded') then clock_timestamp()
+                            when $7 then now() else null end,
             superseded_in_revision = coalesce($9, superseded_in_revision),
-            continues_task_id = $10
+            continues_task_id = $10, action_request_id = coalesce($11, action_request_id)
       where workspace_id = $1 and id = $2 and status = $8
       returning ${STEP_RUN_ROW_COLUMNS}`,
     [
@@ -116,6 +129,7 @@ export async function moveStepRun(
       step.status,
       to === 'superseded' ? move.supersededInRevision : null,
       move.continuesTaskId ?? null,
+      move.actionRequestId ?? null,
     ],
   );
   const row = result.rows[0];
@@ -142,6 +156,7 @@ export async function moveStepRun(
       ...(to === 'failed' ? { failureCategory: move.failureCategory } : {}),
       ...(to === 'superseded' ? { supersededInRevision: move.supersededInRevision } : {}),
       ...(event === 'continue' ? { continuesTaskId: move.continuesTaskId } : {}),
+      ...(move.actionRequestId !== undefined ? { actionRequestId: move.actionRequestId } : {}),
       ...(supersededChecks > 0 ? { supersededAcceptanceChecks: supersededChecks } : {}),
       ...(withdrawnApproval !== null ? { withdrawnStepApprovalId: withdrawnApproval } : {}),
       ...move.audit,

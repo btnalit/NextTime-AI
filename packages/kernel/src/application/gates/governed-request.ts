@@ -59,7 +59,7 @@ import {
  * may reach a gate, which gates the requester may act on now, whether the gate is registered and
  * the Operation enabled and published, whether it may auto-approve, what instance it acts on — so
  * no caller decides any of it a second time. `request_action` (application/gateway/
- * request-action-handler.ts) raises its requests through it; so will a goal's operation step.
+ * request-action-handler.ts) raises its requests through it, and so does a goal's operation step (`application/goal/advance.ts`).
  *
  * **What a caller gives** is who asks and how ({@link GovernedRequestOrigin}), the gate, the
  * Operation's name and its params. Never a scope it computed, a blast radius or a digest to store.

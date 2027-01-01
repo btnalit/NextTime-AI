@@ -139,3 +139,14 @@ export function stepActionEffect(actions: readonly ActionOutcomeColumns[]): Step
   if (dispositions.has('retry')) return { kind: 'fail', failureCategory: 'transient' };
   return { kind: 'clear' };
 }
+
+/**
+ * GO19b: what the one request of an operation step's attempt means for the step. Such a step *is*
+ * its request, so `clear` says it ran. One that was taken back did not: a Worker's step may be done
+ * all the same, an operation step fails for a person.
+ */
+export function operationStepEffect(action: ActionOutcomeColumns): StepActionEffect {
+  return actionDisposition(action) === 'withdrawn'
+    ? { kind: 'fail', failureCategory: 'action_refused' }
+    : stepActionEffect([action]);
+}
