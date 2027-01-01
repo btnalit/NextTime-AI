@@ -17,7 +17,7 @@
 //
 //   node scripts/guards/red-line.mjs [--base <rev>] [--text <file>]…
 //       --base   what the change is measured from (default: origin/main): the messages of the commits
-//                in <base>..HEAD, merges left out.
+//                in <base>..HEAD, merge commits too (a merge's message can be written by hand).
 //       --text   a file of text that will be published as it is: a pull request's title and body.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -60,7 +60,7 @@ function main() {
   const texts = values('--text').map((file) => ({ where: file === '' ? '--text' : path.basename(file), text: readFileSync(file, 'utf8') }));
   const files = texts.length;
   try {
-    texts.push(...messages(git(['log', '--no-merges', '--format=commit %H%n%B', `${base}..HEAD`])));
+    texts.push(...messages(git(['log', '--format=commit %H%n%B', `${base}..HEAD`])));
   } catch {
     console.error(`red-line: cannot read the commits since ${base} (not fetched?): nothing was checked`);
     process.exit(1);

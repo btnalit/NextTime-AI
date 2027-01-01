@@ -54,6 +54,7 @@ workflow**（防止递归触发）。后果：release-please 开的这个 releas
 4. 核对正文仍是 release-please 写的那份，再把手写说明 PATCH 进去，然后跑 `node scripts/pr-gate.mjs release <PR>`
    （它要查正文里的手写说明，所以必须在 PATCH 之后跑），最后一行是 `RESULT ok` 就马上合并。release-please 发现正文和它要生成的
    不同时会重写 PR，所以说明最后才写。
+   PATCH 也让 `review-gate` 状态重算，约半分钟后从 `pending` 变成 `success`（`dev-loop.md` §3）；它设成必过检查之后，要等它变绿才合得进去。
 
 发出的版本是新的回滚底线时（§5），合并线程在发版后的记录里给 `release.rollbackFloors` 加一条。
 

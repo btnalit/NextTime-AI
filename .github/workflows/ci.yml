@@ -93,6 +93,8 @@ jobs:
 
       # A release ships what the lockfiles name. This was one of `pr-gate.mjs release`'s checks, run only
       # by whoever merges the release PR; here the required check holds it (docs/runbooks/dev-loop.md §5).
+      # It rests on this job running on every release PR, on the whole repository: scripts/ci-plan.test.mjs
+      # holds that ("every job runs for what they all read, and for a release").
       - name: A release PR's dependency trees have no high or critical advisory (scripts/pr-gate.mjs audit)
         if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') }}
         run: node scripts/pr-gate.mjs audit

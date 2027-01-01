@@ -63,7 +63,7 @@
   `review-map.json` 的 `labelSeats` 让带过这个标签的 PR（加过就算，撤掉也算）不论改了什么文件都另要 host-ci 席位。
   e2e 定位器基线变小的，只要 ux。
 - **门在最新 main 的检出上跑**：路由表 `pr-gate` 从 base 分支读，门脚本和 base 的不一样时报 `gate-source` 失败，
-  PR 分支上跑不出 `RESULT ok`。GitHub 不跑整道门，只把其中的席位裁定算成 PR 上的一个状态 `review-gate`（§3）。
+  PR 分支上跑不出 `RESULT ok`。GitHub 不跑整道门，只把其中从 PR 本身读得出的几项（席位裁定、热文档、交接一节、标题正文里的内网地址；release PR 是发版的三项）算成 PR 上的一个状态 `review-gate`（§3）。
 - **几条车道都会改的文件**（`docs/contracts/capability-matrix.yaml`、`docs/state/review-map.json`、`docs/console/`）：
   后合入的一方把 main 合进来解决冲突，不 rebase、不 force-push。
 
@@ -195,10 +195,11 @@
 - **release-please 开的、只改版本的 PR**（`package.json` 只动 `version` 那一行）不要席位，它的状态是「这一版能不能发」：标题是发版标题、手写说明四节都在
   （没写之前是 `pending`，说明照旧最后才 PATCH 进去，`release.md` §2）、没有标「发版前必须关闭」的开放遗留、发版前提冻结已满足、说明里没有内网地址。
   release-please 自己推的提交不触发工作流，状态在合并线程更新分支或改正文时写。`pnpm audit` 那一项不在状态里，由 CI `quality` 在 release PR 上跑（§5）。
-- **它和 `pr-gate`、分支保护怎么分**：必过检查全绿、不落后 main、不是 draft 由分支保护拦；上面几项由这个状态拦（设成必过之后）；只剩两项只有 `pr-gate merge`
-  查：记录 PR 一天不超过两次（巡检事后也报），控制台路径的 `web-e2e` 必须真的跑过而不是跳过。所以合并线程照旧在合并前跑 `pr-gate`，但忘了跑不再等于没人看。
+- **它和 `pr-gate`、分支保护怎么分**：必过检查全绿、不落后 main、不是 draft 由分支保护拦；上面几项由这个状态拦（设成必过之后）；还有三项只有 `pr-gate merge`
+  查：head 上非必过的检查没绿（CodeQL 报了这个 PR 带进来的告警、staging 的 `rehearsal` 红了，§5），记录 PR 一天不超过两次（巡检事后也报），
+  控制台路径的 `web-e2e` 必须真的跑过而不是跳过。所以合并线程照旧在合并前跑 `pr-gate`：忘了跑时，进了状态的那几项还有 GitHub 看着，这三项没有。
   现在它还不是必过检查：巡检的 `merged-without-review-gate` 列出合入时不是 `success` 的 PR，连续一周没有、也没有误拦，协调线程请维护者把它
-  （和 `redaction`，`pr-gate` 一直要它而分支保护没列）设成必过。设了以后巡检这一条留着：管理员能绕过分支保护，绕过时只有它看得见。
+  （和 `redaction`，`pr-gate` 一直要它而分支保护没列）设成必过。设了以后巡检这一条留着：管理员能绕过分支保护，绕过时只有它看得见（release PR 除外，巡检这一条不看它）。
 
 风险级由路径算出，作者不能自己降级：一个文件命中 R3，整个 PR 按 R3 走。
 
