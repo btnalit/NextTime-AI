@@ -22,6 +22,7 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..
 /** Define the option, or pass the caller's on as it came. */
 const FORWARDERS = [
   'substrate/redaction/secret-values.ts', // `RedactSecretsOptions.tailCheck`, `scrubSecretValues`
+  'substrate/redaction/terminal-codes.ts', // `readPastCodes`, for `scrubSecretValues`
   'governance/redaction/credential-review.ts', // `SuspectedSecretsOptions`, `redactedForAudit`
   'governance/approval/execution.ts', // `resultAuditFields`, `reasonAuditFields`
   'substrate/graph/scrub-properties.ts', // `scrubGraphProperties`

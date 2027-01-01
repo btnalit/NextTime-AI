@@ -13,11 +13,15 @@ import * as released from './secret-values-v0.70.0.js';
 import { AFTER_JSON_ESCAPE, FLAG_SEPARATOR } from './separators.js';
 import {
   type Segment,
+  SegmentsThrough,
   TailMasker,
   namesASecretInText,
   tailChecked,
+  tailCheckedPlaced,
   tailMarks,
+  textOf,
 } from './tail-check.js';
+import { type PlacedReading, codesIn, readPastCodes, withoutCodes } from './terminal-codes.js';
 
 /**
  * substrate/redaction/secret-values: the kernel's one definition of "a value that looks like a
@@ -926,6 +930,19 @@ export function repairSplitQuotedMasks(text: string): Scrubbed<string> {
  * it.
  */
 export function platformKeyShapes(text: string): string[] {
+  return pastCodes(text, platformKeyShapesAsWritten);
+}
+
+/** What `find` finds in `text` without its terminal codes, then what it finds only with them
+ *  (`terminal-codes.ts`). */
+function pastCodes(text: string, find: (text: string) => string[]): string[] {
+  const codes = codesIn(text);
+  if (codes.length === 0) return find(text);
+  const found = find(withoutCodes(text, codes));
+  return [...found, ...find(text).filter((value) => !found.includes(value))];
+}
+
+function platformKeyShapesAsWritten(text: string): string[] {
   const found: string[] = [];
   for (const { start, end, replacement } of secretMatches(MINTED_PLATFORM_KEY, text)) {
     if (replacement !== undefined) found.push(text.slice(start, end));
@@ -940,6 +957,10 @@ export function platformKeyShapes(text: string): string[] {
  * `liveApiKeys`): hash each one and drop it, never store, log or show it.
  */
 export function platformApiKeys(text: string): string[] {
+  return pastCodes(text, platformApiKeysAsWritten);
+}
+
+function platformApiKeysAsWritten(text: string): string[] {
   const found: { readonly start: number; readonly key: string }[] = [];
   for (const valuePattern of [PREFIXED_PLATFORM_KEY, MINTED_PLATFORM_KEY]) {
     for (const { start, end, replacement } of secretMatches(valuePattern, text)) {
@@ -2081,14 +2102,25 @@ export function floorReadSpans(text: string, from = 0): { start: number; end: nu
 }
 
 /** `text` with the literals, then every value pattern, replaced — `SECRET_VALUE_PATTERNS` composed
- *  with the tail check unless `tailCheck` is false (`RedactSecretsOptions.tailCheck`). */
+ *  with the tail check unless `tailCheck` is false (`RedactSecretsOptions.tailCheck`). Text with
+ *  terminal codes in it is read without them as well (`terminal-codes.ts`). */
 function scrubPlain(
   text: string,
   literals: readonly string[],
   patterns: readonly SecretPattern[],
-  readFrom = 0,
   tailCheck = true,
 ): Scrubbed<string> {
+  const codes = codesIn(text);
+  if (codes.length > 0) {
+    const checked = patterns === SECRET_VALUE_PATTERNS && tailCheck;
+    const { value, redactedValues, tails, tailChars } = readPastCodes(
+      text,
+      codes,
+      (read) => placedPlain(read, literals, patterns, checked),
+      checked,
+    );
+    return withTailCounts({ value, redactedValues }, tails, tailChars);
+  }
   let out = text;
   let redactedValues = 0;
   if (literals.length > 0) {
@@ -2097,15 +2129,57 @@ function scrubPlain(
     out = literal.value;
   }
   const floor = FLOORS.get(patterns);
-  if (floor !== undefined && patterns === SECRET_VALUE_PATTERNS && readFrom === 0 && tailCheck) {
+  if (floor !== undefined && patterns === SECRET_VALUE_PATTERNS && tailCheck) {
     const composed = composeWithTailCheck(out, floor);
     return { ...composed, redactedValues: redactedValues + composed.redactedValues };
   }
   const read =
     floor === undefined
-      ? readWith(out, ownPasses(patterns, readFrom))
-      : withFloor(out, patterns, floor, readFrom);
+      ? readWith(out, ownPasses(patterns, 0))
+      : withFloor(out, patterns, floor, 0);
   return { value: read.value, redactedValues: redactedValues + read.redactedValues };
+}
+
+/** What `scrubPlain` makes of a text without codes, and where each stretch of it comes from. */
+function placedPlain(
+  text: string,
+  literals: readonly string[],
+  patterns: readonly SecretPattern[],
+  checkTails: boolean,
+): PlacedReading {
+  const literal = readWith(text, literals.map(literalPass));
+  const first = new SegmentsThrough();
+  first.add(segmentsOf(runsOf(text, literal), literal.value));
+  const floor = FLOORS.get(patterns);
+  let read: FloorReading;
+  if (floor === undefined) {
+    const own = readWith(literal.value, ownPasses(patterns, 0));
+    read = { ...own, segments: segmentsOf(runsOf(literal.value, own), own.value) };
+  } else {
+    read = floorReading(literal.value, patterns, floor, 0, true);
+  }
+  let segments = read.segments ?? [];
+  let redactedValues = literal.redactedValues + read.redactedValues;
+  if (!checkTails) {
+    return { segments: first.through(segments), redactedValues, tails: 0, tailChars: 0 };
+  }
+  const checked = tailMarks(literal.value);
+  const masker = new TailMasker();
+  masker.add(segments);
+  segments = [
+    ...masker.composePlaced(literal.value.length, checked.marks),
+    ...masker.finishPlaced(),
+  ];
+  redactedValues += masker.redactedValues;
+  const second = new SegmentsThrough();
+  second.add(segments);
+  const again = tailCheckedPlaced(textOf(segments));
+  return {
+    segments: first.through(second.through(again.segments)),
+    redactedValues: redactedValues + again.redactedValues,
+    tails: checked.tails + again.tails,
+    tailChars: checked.tailChars + again.tailChars,
+  };
 }
 
 /**
@@ -2160,7 +2234,7 @@ export function placedSecretValues(
 function scrubInto(text: string, state: WalkState): string {
   // Each part read counts its tails here; its values are summed by whoever reads it.
   const plain = (part: string): Scrubbed<string> => {
-    const scrubbed = scrubPlain(part, state.literals, state.patterns, 0, state.tailCheck);
+    const scrubbed = scrubPlain(part, state.literals, state.patterns, state.tailCheck);
     state.tails += scrubbed.redactedTails ?? 0;
     state.tailChars += scrubbed.redactedTailChars ?? 0;
     return scrubbed;
@@ -2802,6 +2876,20 @@ export function scrubSecretLiterals(text: string, literals: readonly string[]): 
     out = pieces.join(REDACTED);
   }
   return { value: out, redactedValues };
+}
+
+/** `scrubSecretLiterals` for one of them, as a pass. */
+function literalPass(literal: string): Pass {
+  return (text) => {
+    const matches: SecretMatch[] = [];
+    if (literal.length < MIN_SECRET_LITERAL_CHARS || REDACTED.includes(literal)) return matches;
+    for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at)) {
+      const end = at + literal.length;
+      matches.push({ start: at, end, replacement: REDACTED });
+      at = end;
+    }
+    return matches;
+  };
 }
 
 /** A JSON value with `scrubSecretLiterals` applied to every string in it (keys stay). */

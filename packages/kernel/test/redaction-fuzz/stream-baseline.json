@@ -1,5 +1,5 @@
 {
-  "note": "Per generator, on CI's sample (2000 rows, seeds 7,8): rows where a stream reading's text is not this checkout's whole text (rows), and the same count for v0.79.0 on the same rows (atRelease). Written by run.mjs --write-stream-baseline; a change may only lower rows.",
+  "note": "Per generator, on CI's sample (2000 rows, seeds 7,8): rows where a stream reading's text is not this checkout's whole text (rows), and the same count for v0.80.0 on the same rows (atRelease). Written by run.mjs --write-stream-baseline; a change may only lower rows.",
   "generators": {
     "author/first": {
       "rows": 0,
@@ -106,6 +106,10 @@
       "atRelease": 0
     },
     "formats/arrow": {
+      "rows": 0,
+      "atRelease": 0
+    },
+    "formats/coloured-lines": {
       "rows": 0,
       "atRelease": 0
     },
