@@ -7911,6 +7911,24 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect((await stepsOf(goalRunId)).b?.status).toBe('pending');
         });
 
+        it('a look a pause came before is made in a new round once the goal resumes', async () => {
+          const requester = await newPrincipal();
+          const { goalRunId } = await reported(requester, { state: 'running' });
+          await pauseAs(goalRunId, requester);
+          await advance(goalRunId, requester);
+          await resumeAs(goalRunId, requester);
+          await advance(goalRunId, requester);
+          const stand = async () => [
+            (await stepsOf(goalRunId)).a?.status,
+            ...(await rowsOf(goalRunId)).map((row) => [row.round, row.status]),
+          ];
+          expect(await stand()).toEqual(['waiting', [1, 'superseded'], [2, 'pending']]);
+          answering({ state: 'running' });
+          expect(await look(goalRunId)).toBe('passed');
+          await advance(goalRunId, requester);
+          expect(await stand()).toEqual(['succeeded', [1, 'superseded'], [2, 'passed']]);
+        });
+
         it('a reading that differed is not looked at again when a pause cut the rest of its round short (I-OC3)', async () => {
           const requester = await newPrincipal();
           const { goalRunId } = await reported(requester, { state: 'running' }, {}, [
