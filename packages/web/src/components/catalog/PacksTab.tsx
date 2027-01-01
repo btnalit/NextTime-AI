@@ -341,6 +341,8 @@ export function PacksTab({
   platformAdmin = false,
 }: PacksTabProps) {
   const t = useT();
+  // 「看改了什么」 is gone once its pack is open: focus goes on to that pack's title, not to the page.
+  const openedByButton = useRef<string | null>(null);
 
   // `list_packs` is reloaded in place, never dropped from the cache first: the selected pack's
   // pane is drawn from the list, and an emptied cache would unmount it (and what it just said).
@@ -424,7 +426,10 @@ export function PacksTab({
                     <Button
                       variant="secondary"
                       size="s"
-                      onClick={() => onSelectItem(pack.name)}
+                      onClick={() => {
+                        openedByButton.current = pack.name;
+                        onSelectItem(pack.name);
+                      }}
                       aria-label={t(`看 ${pack.name} 改了什么`, `See what changed in ${pack.name}`)}
                       data-testid={`catalog-pack-row-${pack.name}-changes`}
                     >
@@ -466,6 +471,7 @@ export function PacksTab({
         packs={rows}
         platformAdmin={platformAdmin}
         onChanged={refresh}
+        openedByButton={openedByButton}
       />
     ) : packs.state.status === 'ready' ? (
       <EmptyState
@@ -482,6 +488,10 @@ export function PacksTab({
       open={itemId !== undefined}
       onClose={() => onSelectItem(null)}
       sheetTitle={t('能力包', 'Pack')}
+      // What opened it can be gone: 「看改了什么」 is only on the page with no pack open.
+      closeFocusFallback={() =>
+        document.querySelector<HTMLElement>('.packs-page [role="tab"][aria-selected="true"]')
+      }
       detailTestId="catalog-detail"
     />
   );
@@ -493,9 +503,12 @@ function PackDetail({
   packs,
   platformAdmin,
   onChanged,
+  openedByButton,
 }: {
   readonly http: CapabilityCaller;
   readonly pack: PackWire;
+  /** The pack a row's button just opened, by name: its title takes the focus once. */
+  readonly openedByButton: { current: string | null };
   /** Every pack this deployment ships — the ones it builds on are installed from its page. */
   readonly packs: readonly PackWire[];
   readonly platformAdmin: boolean;
@@ -509,6 +522,12 @@ function PackDetail({
   useEffect(() => {
     if (installed !== null) installedRef.current?.focus();
   }, [installed]);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (openedByButton.current !== pack.name) return;
+    openedByButton.current = null;
+    titleRef.current?.focus();
+  }, [openedByButton, pack.name]);
   const versions = [...pack.versions].sort((a, b) => b.version - a.version);
   // What an upgrade brings comes first, on its own; 版本 below lists the rest.
   const installedVersion = pack.status === 'outdated' ? pack.installedVersion : null;
@@ -525,7 +544,12 @@ function PackDetail({
         <div className="catalog-detail-top">
           <PackStatus pack={pack} size="s" testId="catalog-pack-status" />
         </div>
-        <h2 className="catalog-detail-title mono wrap-anywhere" data-testid="catalog-pack-title">
+        <h2
+          ref={titleRef}
+          tabIndex={-1}
+          className="catalog-detail-title mono wrap-anywhere"
+          data-testid="catalog-pack-title"
+        >
           {pack.name}
         </h2>
         {pack.summary ? <p className="catalog-detail-text">{pack.summary}</p> : null}

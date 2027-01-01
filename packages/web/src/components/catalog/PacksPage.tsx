@@ -95,7 +95,10 @@ export function PacksPage({
           view={shown}
           packs={packs}
           itemId={itemId}
-          onSelectItem={onSelectItem}
+          // A pack's page closes onto the tab that lists it, which its address does not say.
+          onSelectItem={(id, options) =>
+            id === null ? onTabChange(shown) : onSelectItem(id, options)
+          }
           onShowAvailable={() => onTabChange('packs')}
           platformAdmin={platformAdmin}
         />

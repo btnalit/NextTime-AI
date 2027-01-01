@@ -224,6 +224,8 @@ describe('PacksTab (能力包 · 已安装 / 可安装, batch 14b)', () => {
     renderTab(http);
     fireEvent.click(await screen.findByRole('button', { name: '看 ops-assets 改了什么' }));
     const newer = await screen.findByTestId('catalog-pack-newer');
+    // The button went with the page it was on: focus goes on to the pack, not back to the page.
+    expect(document.activeElement).toBe(screen.getByTestId('catalog-pack-title'));
     expect(within(newer).getByRole('heading', { level: 3 }).textContent).toBe('升级会改什么');
     expect(within(newer).getByTestId('catalog-pack-version-2').textContent).toContain(
       '新增 Disk 与 restart 动作',

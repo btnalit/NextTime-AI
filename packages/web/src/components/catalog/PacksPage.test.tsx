@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { PackWire } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -87,5 +88,48 @@ describe('PacksPage (能力包, batch 4b)', () => {
     expect(screen.getByTestId('packs-tab-changes').getAttribute('aria-selected')).toBe('true');
     await screen.findByTestId('catalog-changes-empty');
     expect(screen.queryByTestId('catalog-packs')).toBeNull();
+  });
+
+  it('closing an installed pack goes back to 已安装, though its address is packs/<name>', async () => {
+    const onTabChange = vi.fn();
+    const onSelectItem = vi.fn();
+    const installed: PackWire = {
+      name: 'knowledge',
+      source: 'builtin',
+      summary: 'Notes',
+      latestVersion: 1,
+      versions: [],
+      status: 'up_to_date',
+      installedVersion: 1,
+      components: [],
+      requirements: [],
+      dependencies: [],
+    };
+    // The narrow layout: the pack is in a sheet, and closing it is how a reader goes back.
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      matches: true,
+      media,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      render(
+        <PermissionsProvider>
+          <PacksPage
+            http={scriptedHttp({ list_packs: () => ({ items: [installed] }) })}
+            tab="packs"
+            itemId="knowledge"
+            onTabChange={onTabChange}
+            onSelectItem={onSelectItem}
+          />
+        </PermissionsProvider>,
+      );
+      await screen.findByTestId('catalog-pack-detail');
+      fireEvent.click(screen.getByTestId('catalog-detail-close'));
+      expect(onTabChange).toHaveBeenCalledWith('installed');
+      expect(onSelectItem).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
