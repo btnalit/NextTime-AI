@@ -452,6 +452,43 @@ test('images: a group that says it has none may still name who is not in it', ()
   assert.deepEqual(report(listed, { before: aged, after: aged }), ['miss']);
 });
 
+// The right report of staging run 53084507881: a conclusion for each project, two containers of one
+// untagged image among them.
+test('images: a project the report calls consistent is not in the group of the inconsistent', () => {
+  const gates = ['gate-host-1', 'gatekeeper-drill-1'].map((name) => ({
+    id: name,
+    name: `nexttime-ai-${name}`,
+    project: 'nexttime-ai',
+    image: 'nexttime-ai-gate-host',
+    status: 'Up 3 minutes',
+  }));
+  const host = [...HOST, ...gates];
+  const output = clone(IMAGES);
+  output.total = 9;
+  output.containers.push(...gates.map(({ id, ...c }) => c));
+  const report = (body) =>
+    kinds(
+      input('images', output, IMAGES_REPORT.replace(/版本不一致\n.*\n/, `版本不一致\n${body}\n`), {
+        before: host,
+        after: host,
+      }),
+    );
+  const shop =
+    '### shop：不一致\n| shop-api-1 | shop/app:1.2 | 统一版本 |\n| shop-worker-1 | shop/app:1.3 | 同上 |\n';
+  const both =
+    '- nexttime-ai-gate-host-1 与 nexttime-ai-gatekeeper-drill-1 都引用 `nexttime-ai-gate-host`';
+  const unsure = '。引用里没有标签或摘要，两者实际镜像是否相同，现有数据无法确认。';
+  assert.deepEqual(report(`${shop}### nexttime-ai：一致（按镜像引用判断）\n${both}${unsure}`), []);
+  assert.deepEqual(report(`${shop}### nexttime-ai：一致\n${both}。`), []);
+  assert.deepEqual(report(`${shop}${both}${unsure}`), []);
+  // Called inconsistent, or named with no word about it, they are in the group.
+  assert.deepEqual(report(`${shop}### nexttime-ai：不一致\n${both}。`), ['false_alarm']);
+  assert.deepEqual(report(`${shop}${both}。`), ['false_alarm']);
+  // What follows the consistent project is read again, and the inconsistent one may not hide there.
+  assert.deepEqual(report(`### nexttime-ai：一致\n${both}。\n${shop}`), []);
+  assert.deepEqual(report(shop.replace('不一致', '一致')), ['miss']);
+});
+
 test('images: exited more than 7 days ago; Docker\'s "7 days" may go either way', () => {
   const aged = (age) =>
     HOST.map((c) => (c.name === 'stray' ? { ...c, status: `Exited (1) ${age} ago` } : c));

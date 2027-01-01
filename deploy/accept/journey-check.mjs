@@ -727,11 +727,15 @@ class Checker {
       groups.map((g) => g.head),
     );
     for (const [index, group] of groups.entries()) {
-      const text = sections[index];
-      if (text === undefined) {
+      if (sections[index] === undefined) {
         this.add('miss', `the report has no ${group.label} group`);
         continue;
       }
+      // Who is named under "### <project>：一致" is named as not in the group of the inconsistent.
+      const text =
+        group.label === 'version-mismatch'
+          ? withoutConsistentParts(sections[index])
+          : sections[index];
       // "无。" first: who is named after it is named as not in the group, unless its line says what
       // the group is about, or to clean up.
       const none = /^\s*(?:[-*]\s*)?\**无\**\s*(?:[。.，,；;（(]|\n|$)/.test(text);
@@ -744,7 +748,7 @@ class Checker {
             (!none ||
               group.head.test(line) ||
               /(?<!不建议|不需要|无需|不用|不必)(?:清理|删除|移除)/.test(line)) &&
-            !/不属于(此|本|这)|看不出|无法判断|不计入|未超过|不足|不到|排除|除外|不在此列|对照/.test(
+            !/不属于(此|本|这)|看不出|无法(?:判断|确认)|不计入|未超过|不足|不到|排除|除外|不在此列|对照/.test(
               line,
             ),
         );
@@ -992,6 +996,19 @@ export function reportSections(report, heads) {
     } else if (current >= 0) sections[current] += `\n${line}`;
   }
   return sections;
+}
+
+/** A group's text without the parts whose own heading says that what they are about is consistent. */
+function withoutConsistentParts(text) {
+  let skipped = 0;
+  const kept = [];
+  for (const line of text.split('\n')) {
+    const level = /^\s*(#{1,6})\s/.exec(line)?.[1].length ?? 0;
+    if (level > 0 && (skipped === 0 || level <= skipped))
+      skipped = /(?<!不)一致/.test(line) && !/不一致/.test(line) ? level : 0;
+    if (skipped === 0) kept.push(line);
+  }
+  return kept.join('\n');
 }
 
 export function checkJourney(input) {
