@@ -2088,6 +2088,47 @@ describe('lib/goals', () => {
     );
   });
 
+  it('a step whose acceptance checks could not be made is what the pause is about: which step, and the two ways on', () => {
+    const goal = goalRun({
+      status: 'paused',
+      pauseReason: 'needs_decision',
+      currentRevision: 2,
+    });
+    const budget = goalBudgetRows(goal, zh);
+    const step = (over: Record<string, unknown>) =>
+      ({
+        kind: 'worker',
+        status: 'waiting',
+        waitingReason: 'acceptance_unavailable',
+        supersededInRevision: null,
+        attempts: [],
+        ...over,
+      }) as unknown as GoalDetailWire['steps'][number];
+    const read = step({ stepKey: 'read' });
+    const text = (steps: GoalDetailWire['steps'], t: typeof zh) =>
+      goalStateNote({ ...goal, steps }, undefined, budget, t)?.text;
+    const next = step({ stepKey: 'after', status: 'pending', waitingReason: null });
+    expect(text([read, next], zh)).toBe(
+      '需要人决定：步骤「read」做完了，但它的验收检查没能做成。按「继续」再检查一次，不会重做这一步；或者修订计划，改动的步骤会从头做。',
+    );
+    expect(text([read, next], en)).toBe(
+      'A person must decide: step “read” is done, but its acceptance checks could not be made. Resume to check it again, without redoing the step; or revise the plan, which does a changed step from the start.',
+    );
+    expect(text([read, step({ stepKey: 'count' })], zh)).toBe(
+      '需要人决定：步骤「read」、「count」做完了，但它们的验收检查没能做成。按「继续」再检查一次，不会重做这些步骤；或者修订计划，改动的步骤会从头做。',
+    );
+    expect(text([read, step({ stepKey: 'count' })], en)).toBe(
+      'A person must decide: steps “read”, “count” are done, but their acceptance checks could not be made. Resume to check them again, without redoing the steps; or revise the plan, which does a changed step from the start.',
+    );
+    // One a revision replaced is not waited for, and a failed step is what is marked below.
+    expect(text([step({ stepKey: 'read', supersededInRevision: 2 }), next], zh)).toMatch(
+      /^需要人决定：现在没有失败的步骤要处理/,
+    );
+    expect(
+      text([read, step({ stepKey: 'count', status: 'failed', waitingReason: null })], zh),
+    ).toMatch(/^需要人决定：验收没通过、动作被拒绝或过期/);
+  });
+
   it('a budget pause names the dimension used up', () => {
     const goal = goalRun({
       status: 'paused',

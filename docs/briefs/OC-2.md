@@ -16,7 +16,7 @@
 
 ## 3. 做什么，改哪些文件
 
-OC-1 只做了三件：放开确认与修订、把检查写成一句话（`lib/goals.ts` 的 `compareSentence`）、改 `step_acceptance_changed` 的说法。还缺：
+OC-1 只做了四件：放开确认与修订、把检查写成一句话（`lib/goals.ts` 的 `compareSentence`）、改 `step_acceptance_changed` 的说法、没看成时页面顶上写明是哪一步和两条出路。还缺：
 
 1. **目标页步骤区**（`components/goals/GoalStepsSection.tsx`）：步骤的验收检查现在只有状态和那句话，原因码和两边的值都不显示，没有证据链接。要显示两边的值、平台看的时刻、`same_set` 时各自多出来的项、结论与 Observation 的链接；没看成写原因。
 2. **原因码的中文**（`lib/goals.ts` 的 `CHECK_ERROR`）。这种检查新加的码：
@@ -24,7 +24,7 @@ OC-1 只做了三件：放开确认与修订、把检查写成一句话（`lib/g
    - 没看成：`reading_no_output`、`observed_absent`、`not_comparable`、`path_refused`、`credentials_in_path`；
      以及两边各一套（前缀 `reading_` 或 `observed_`）：`_nothing_selected`、`_credential`、`_field_never_there`、`_value_too_long`。
    - 门没有回答、请求人没有凭据等，沿用观察检查已有的码。权威清单是 `packages/kernel/src/application/goal/compare.ts`。
-3. **没看成时页面顶上那句话**：现在写「现在没有失败的步骤要处理」，下面那一步却写着「无法验收：检查做不了，等人决定」，两句对不上。照第 5.3 节写清能做什么：继续（再看一次），或修订计划（那一步会重做）；这时不能重做、也不能结束。
+3. **同一件事说了两遍**：没看成的步骤上「无法验收：检查做不了，等人决定」和「无法验收」紧挨着，对不上时「验收没通过」和「验收未通过」也是（UX 席位在 #2043 提的）。加原因和两边的值时并成一处。页面顶上那句话已经写清是哪一步、能做什么，不用再动。
 4. **计划编辑器**（`components/goals/GoalPlanEditor.tsx`、`lib/goal-plan-draft.ts`）：现在一步的验收检查只显示条数，改不了，只能移除整步。要做成门、操作、输出字段、关系都是选的；输出字段从这一步的 `outputSchema` 里列。
 5. **确认卡**：两条路径的原文要看得到。计划检查拦不住 ``x && `12` `` 这类永远是常数的路径（第 6.2 节），靠人在这里看出来。
 

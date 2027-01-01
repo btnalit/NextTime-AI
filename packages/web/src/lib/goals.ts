@@ -2770,6 +2770,9 @@ function pausedNote(
       // handed — say which, rather than the general sentence below, which marks nothing.
       const files = !aStepFailed(goal) ? stepFilesPauseText(goal, t) : null;
       if (files) return { tone: 'warn', text: files };
+      // A step is done, and what it did could not be checked: no step failed, but this one waits.
+      const unchecked = !aStepFailed(goal) ? uncheckedStepPauseText(goal, t) : null;
+      if (unchecked) return { tone: 'warn', text: unchecked };
       // Legacy 579: no step of the plan in force failed — e.g. a revision replaced the one that
       // did — so the general sentence below would point at steps marked below, and none is.
       if (goal.steps !== undefined && !aStepFailed(goal)) {
@@ -2941,6 +2944,30 @@ export function stepHeldLabel(
 /** GO19: whether a plan has a step of a kind only a later version of the platform runs. */
 export function hasLaterStep(plan: GoalPlan): boolean {
   return plan.steps.some((step) => step.kind === 'operation');
+}
+
+/** The steps of the plan in force whose acceptance checks could not be made — the platform got no
+ *  answer, or one it cannot judge by: resuming makes the checks again, and only a revision does a
+ *  step again. `null` when none waits on that. */
+function uncheckedStepPauseText(
+  goal: Partial<Pick<GoalDetailWire, 'steps'>>,
+  t: Translate,
+): string | null {
+  const keys = (goal.steps ?? [])
+    .filter(
+      (run) =>
+        run.supersededInRevision === null &&
+        run.status === 'waiting' &&
+        run.waitingReason === 'acceptance_unavailable',
+    )
+    .map((run) => run.stepKey);
+  if (keys.length === 0) return null;
+  const [zh, en] = namesIn(keys);
+  const one = keys.length === 1;
+  return t(
+    `需要人决定：步骤${zh}做完了，但${one ? '它' : '它们'}的验收检查没能做成。按「继续」再检查一次，不会重做${one ? '这一步' : '这些步骤'}；或者修订计划，改动的步骤会从头做。`,
+    `A person must decide: ${one ? `step ${en} is` : `steps ${en} are`} done, but ${one ? 'its' : 'their'} acceptance checks could not be made. Resume to check ${one ? 'it' : 'them'} again, without redoing the ${one ? 'step' : 'steps'}; or revise the plan, which does a changed step from the start.`,
+  );
 }
 
 /** GO19: a plan a later version made may hold a step this version does not run (`operation`): the

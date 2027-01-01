@@ -905,6 +905,9 @@ test.describe('OC-1: a goal with a reading-compare check (stand-in reads)', () =
         '要和这一步报告的 services[].status.loadBalancer.ingress[].hostname 是同一组',
       );
       await expect(step).toContainText('无法验收：检查做不了，等人决定');
+      await expect(page.getByTestId('goal-state-note')).toContainText(
+        '步骤「fetch」做完了，但它的验收检查没能做成。按「继续」再检查一次',
+      );
       await expect(page.getByTestId('goal-op-revise')).toBeEnabled();
       // The check's sentence breaks inside a path rather than widening the page.
       await step.getByText('这一步的验收检查').click();
