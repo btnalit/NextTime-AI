@@ -134,7 +134,7 @@ const LOG_TIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.\d+(Z|[+-]\d{2}:\d{2})
  * The text of a log read with `timestamps: true` (legacy 1187): every line starts with the time
  * Docker received it, in UTC to the second — ten characters a line less in an answer the Worker
  * sees at most 16,000 characters of, and the one form the kernel reads as a line's time
- * (`LINE_TIME`, `substrate/redaction/tail-check.ts`). Docker splits a line longer than 16 KiB into
+ * (`LINE_TIME`, `shared/redaction/tail-check.ts`). Docker splits a line longer than 16 KiB into
  * messages that carry one and the same time: they are one line here, its time at its start alone.
  * A message the container ended without a line break (a prompt, a crash) is ended here, so the next
  * one starts a line.

@@ -1,39 +1,33 @@
 import {
   AFTER_JSON_ESCAPE,
-  FLAG_SEPARATOR,
-  NAME_SEPARATOR,
-  nameAfterEscape,
-} from '../../substrate/redaction/separators.js';
-import {
-  type Segment,
-  SegmentsThrough,
-  TailMasker,
-  TailReader,
-  namesASecretInText,
-  textOf,
-} from '../../substrate/redaction/tail-check.js';
-import {
   type Code,
-  HiddenWithoutCodes,
-  codesIn,
-  codesSoFar,
-  withoutCodes,
-} from '../../substrate/redaction/terminal-codes.js';
-import {
   ESCAPED_JSON_SECRET_PAIR,
+  FLAG_SEPARATOR,
+  HiddenWithoutCodes,
   JSON_SECRET_PAIR,
+  NAME_SEPARATOR,
   REDACTED,
   SECRET_VALUE_PATTERNS,
   type Scrubbed,
   type SecretMatch,
+  type Segment,
+  SegmentsThrough,
+  TailMasker,
+  TailReader,
   bareValueEndsToCome,
+  codesIn,
+  codesSoFar,
   endsAQuotedValue,
   floorReadSpans,
+  nameAfterEscape,
   namesASecretField,
+  namesASecretInText,
   namesASecretValue,
   placedSecretValues,
   secretMatches,
-} from './secret-values.js';
+  textOf,
+  withoutCodes,
+} from '@nexttime/shared/redaction';
 
 /**
  * governance/redaction/secret-stream: `scrubSecretValues` for text that arrives in pieces — a
@@ -546,7 +540,7 @@ class StreamReading {
 /**
  * A stream read as it came and, from its first terminal code on, without its codes as well: what
  * either reading hides is hidden, as in a whole text (`readPastCodes` in
- * substrate/redaction/terminal-codes.ts). Until that code the two are one reading.
+ * shared/redaction/terminal-codes.ts). Until that code the two are one reading.
  */
 class ReadingPastCodes {
   private readonly own: StreamReading;

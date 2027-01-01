@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
---- a/packages/kernel/src/substrate/redaction/tail-check.ts
-+++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+diff --git a/packages/shared/src/redaction/tail-check.ts b/packages/shared/src/redaction/tail-check.ts
+--- a/packages/shared/src/redaction/tail-check.ts
++++ b/packages/shared/src/redaction/tail-check.ts
 @@ -250,15 +250,17 @@
  const LAST_NAME_IN_KEY = /(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_.-]{0,127}(?=\\*$)/;
  

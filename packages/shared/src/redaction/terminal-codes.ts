@@ -8,7 +8,7 @@ import {
 } from './tail-check.js';
 
 /**
- * substrate/redaction/terminal-codes: text read as a terminal shows it (legacy 1273).
+ * redaction/terminal-codes: text read as a terminal shows it (legacy 1273).
  *
  * A style code (`ESC [ 3 2 m`) is not text: nobody sees it, and the line `ls --color`, a test
  * runner or a log printer writes means what it means without it. The readers know none of this —

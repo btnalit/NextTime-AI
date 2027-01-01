@@ -1,7 +1,7 @@
-diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
+diff --git a/packages/shared/src/redaction/tail-check.ts b/packages/shared/src/redaction/tail-check.ts
 index c5e4f2a6..3ec52020 100644
---- a/packages/kernel/src/substrate/redaction/tail-check.ts
-+++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+--- a/packages/shared/src/redaction/tail-check.ts
++++ b/packages/shared/src/redaction/tail-check.ts
 @@ -553,7 +553,7 @@ export function readLine(line: string, from: number, state: TailState, ended: bo
      names.lastIndex = scanned;
    }

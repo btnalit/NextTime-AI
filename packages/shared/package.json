@@ -12,6 +12,12 @@
       "development": "./src/index.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./redaction": {
+      "types": "./src/redaction/index.ts",
+      "development": "./src/redaction/index.ts",
+      "import": "./dist/redaction/index.js",
+      "default": "./dist/redaction/index.js"
     }
   },
   "files": ["dist"],
