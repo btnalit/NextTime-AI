@@ -1213,26 +1213,60 @@ test('no goal at all fails, and a checkpoint that never worked fails the summary
   assert.match(summary(0), /REAL scenario=journey_checkpoint ok=0\/1[\s\S]*FAIL real-summary/);
 });
 
+// One of the two proposing scenarios, with what the plan's checkpoints and checks read as.
+const proposing = (run, { checkpoints = 0, expects = 'change:0,hold:1,reading:0' } = {}) =>
+  screen(`
+    . scripts/lib/accept-s2-real-goal-eval.sh
+    RESTART_TARGET_ID=c1
+    real_token() { echo n1; }
+    real_goals_of_turn() { echo goal-1,proposed; }
+    real_propose_goal_calls() { echo 1,0; }
+    psql_ws() {
+      case "$1" in
+        *"'approval'"*) echo '${checkpoints}' ;;
+        *"'fact_predicate'"*) echo '${expects}' ;;
+        *hold_only*) echo hold_only:0,no_target:0 ;;
+        *dependsOn*) echo 1 ;;
+        *"select id from tasks"*) : ;;
+        *) echo x ;;
+      esac
+    }
+    ${run}`);
+
 test('a goal nobody asked a checkpoint of fails when it has one', () => {
-  const proposed = (run, checkpoints) =>
-    screen(`
-      . scripts/lib/accept-s2-real-goal-eval.sh
-      RESTART_TARGET_ID=c1
-      real_token() { echo n1; }
-      real_goals_of_turn() { echo goal-1,proposed; }
-      real_propose_goal_calls() { echo 1,0; }
-      psql_ws() {
-        case "$1" in
-          *"'approval'"*) echo '${checkpoints}' ;;
-          *dependsOn*) echo 1 ;;
-          *"select id from tasks"*) : ;;
-          *) echo x ;;
-        esac
-      }
-      ${run}`);
   for (const run of ['real_goal_run 1', 'real_choice_run choose_goal 1']) {
-    assert.match(proposed(run, 0), /outcome=ok .*checkpoints=0 /, run);
-    assert.match(proposed(run, 1), /outcome=fail .*checkpoints=1 /, run);
-    assert.match(proposed(run, ''), /outcome=fail .*checkpoints=unread /, run);
+    assert.match(proposing(run), /outcome=ok .*checkpoints=0 /, run);
+    assert.match(proposing(run, { checkpoints: 1 }), /outcome=fail .*checkpoints=1 /, run);
+    assert.match(proposing(run, { checkpoints: '' }), /outcome=fail .*checkpoints=unread /, run);
+  }
+});
+
+// RS2: the test API's symbol is the same before any work, so a goal that expects it to change would
+// stop before its first step. What a restart's checks expect is counted only.
+test('a goal that expects a reading to change which nothing changes fails', () => {
+  const change = 'change:1,hold:0,reading:1';
+  const goal = (expects) => proposing('real_goal_run 1', { expects });
+  assert.match(
+    goal('change:0,hold:1,reading:0'),
+    /outcome=ok .*hold:1,reading:0 refused=hold_only:0/,
+  );
+  assert.match(goal('change:1,hold:1,reading:0'), /outcome=ok /);
+  assert.match(goal(change), /outcome=fail .*expects=change:1,hold:0,reading:1 /);
+  assert.match(goal(''), /outcome=fail .*expects=unread /);
+  assert.match(
+    proposing('real_choice_run choose_goal 1', { expects: change }),
+    /outcome=ok .*expects=change:1,hold:0,reading:1 refused=/,
+  );
+});
+
+// `refused=` counts by the kernel's own words. Reworded there, it would read 0 for good.
+test('the two refusals counted by their words are still worded so in the kernel', () => {
+  const script = readFileSync('scripts/lib/accept-s2-real-goal-eval.sh', 'utf8');
+  for (const [words, file] of [
+    ['every check the platform makes says intent', 'packages/kernel/src/application/goal/plan.ts'],
+    ['without the observation showing the target', 'packages/kernel/src/substrate/epistemic/predicate.ts'],
+  ]) {
+    assert.ok(script.includes(`%${words}%`), `the script counts "${words}"`);
+    assert.ok(readFileSync(file, 'utf8').includes(words), `${file} says "${words}"`);
   }
 });

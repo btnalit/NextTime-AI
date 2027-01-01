@@ -10,7 +10,10 @@ import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js'
 import { workspaceAs } from '../../lib/trigger-fixtures.test-helpers.js';
 import { NotificationsPage } from './NotificationsPage.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const READER = '00000000-0000-4000-8000-0000000000a1';
 
@@ -124,6 +127,8 @@ describe('NotificationsPage (C-036)', () => {
   });
 
   it('标为已读 marks that one alone, takes its mark off and has the bell read again; a row with no page to open offers it too', async () => {
+    // A date of another year carries its year, so the day the list is read on is fixed.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-05T12:00:00.000Z') });
     const http = scriptedHttp({
       get_workspace: () => workspaceAs(READER, 'member'),
       list_notifications: () => ({

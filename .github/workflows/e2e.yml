@@ -27,9 +27,10 @@ name: e2e
 #
 # Keep the workflow name (`e2e`) and job name (`web-e2e`) byte-stable, and never add a `paths` /
 # `paths-ignore` filter: a required check that does not report on a PR (docs-only or otherwise)
-# blocks that PR from merging. Docs-only changes skip web-e2e through the `changes` job instead
-# (scripts/ci-docs-only.sh, same rule as ci.yml): a skipped job still reports, and counts as
-# passed. It skips only on a definite code=false and still runs when `changes` itself fails.
+# blocks that PR from merging. A change that touches none of the files this suite reads skips web-e2e
+# through the `changes` job instead (scripts/ci-plan.mjs, .github/ci-inputs.json, as in ci.yml): a
+# skipped job still reports, and counts as passed. It skips only on an output that says `false`, and
+# still runs when `changes` itself fails.
 #
 # S8 W1-B added `workflow_dispatch`: the *only* supported way to (re)generate `e2e/00-gates/`'s
 # screenshot/axe/copy-guard baselines is a CI run on this Linux runner (never this repo's own
@@ -64,29 +65,34 @@ jobs:
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # on main: which push was last green
     outputs:
-      code: ${{ steps.detect.outputs.code }}
+      web-e2e-part: ${{ steps.plan.outputs.web-e2e-part }}
+      web-e2e-part-files: ${{ steps.plan.outputs.web-e2e-part-files }}
+      web-e2e: ${{ steps.plan.outputs.web-e2e }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The merge commit and its first parent, the base it is compared with.
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: Docs-only change?
-        id: detect
+      - name: Which jobs does this change need?
+        id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.event.after }}
+          BASE_REF: ${{ github.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
-        run: sh scripts/ci-docs-only.sh
+        run: node scripts/ci-plan.mjs e2e.yml
 
   web-e2e-part:
     name: web-e2e-part (${{ matrix.part }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.web-e2e-part != 'false' }}
     # Pinned, not ubuntu-latest: the screenshot gate allows no differing pixel (legacy 1137), and a
     # new image can rasterise fonts differently. Moving it is a pull request of its own that takes
     # every baseline again.
@@ -112,8 +118,12 @@ jobs:
       # 546s in its first two runs.
       E2E_SUITE_MINUTES: '15'
     steps:
+      # On a pull request, only the files .github/ci-inputs.json lists for this job.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ${{ needs.changes.outputs.web-e2e-part-files }}
+          sparse-checkout-cone-mode: false
 
       # Same pin as ci.yml's own "Setup pnpm and Node 22" step — pnpm/action-setup does not
       # support pnpm v11+ (root package.json pins packageManager: pnpm@11.25.0).
@@ -1169,11 +1179,11 @@ jobs:
   web-e2e:
     name: web-e2e
     needs: [changes, web-e2e-part]
-    # A required check that is skipped counts as passed, so this job skips only on a definite
-    # docs-only change: when a part failed or ran out of time it runs, and fails. When the whole run
+    # A required check that is skipped counts as passed, so this job skips only when the plan says no
+    # part is needed: when a part failed or ran out of time it runs, and fails. When the whole run
     # is cancelled (a newer push) it ends cancelled like the others, which is not a pass; `always()`
     # would report a failure there, for every push that overtakes a run.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.web-e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
