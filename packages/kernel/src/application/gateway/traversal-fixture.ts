@@ -136,7 +136,7 @@ export async function seedWorkspace(
            (workspace_id, status, gatekeeper_id, action_kind, resource_scope, blast_radius,
             policy_decision, await_decision, on_behalf_of, actor_runtime, params)
          values ($1, 'pending_approval', $2::uuid, $3, $2::text, 'medium', 'require_approval',
-                 false, $4, 'worker', $5)
+                 false, $4, 'pi', $5)
          returning id`,
         [workspaceId, gatekeeperId, marker, ownerId, { note: marker }],
       );

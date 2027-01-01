@@ -1,15 +1,8 @@
-import {
-  IllegalTransition,
-  actionTargetOf,
-  getCapability,
-  namesASecretField,
-} from '@nexttime/shared';
+import { IllegalTransition, getCapability, namesASecretField } from '@nexttime/shared';
 import type {
   ActionRequestFailureKind,
   ActionRequestStatus,
-  ActionTarget,
   CapabilityChannel,
-  CapabilityScope,
   Role,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -24,11 +17,6 @@ import {
   recordWorkerGateObservation,
 } from '../../application/task/index.js';
 import type { WorkerRunRow } from '../../application/task/index.js';
-import {
-  readAgentPolicy,
-  readAgentProfile,
-  resolveAutoApproveLow,
-} from '../../governance/agent-profile/index.js';
 import type {
   ActionRequestRow,
   ActionRequestWaitingState,
@@ -36,18 +24,13 @@ import type {
 } from '../../governance/approval/index.js';
 import {
   NO_OPERATION_DEFINITION,
-  awaitActionRequestResolution,
   getActionRequest,
   readActionRequestWaitingStates,
   readQueueBlockers,
-  requestAction,
   shownAuditReason,
 } from '../../governance/approval/index.js';
 import {
   ADMIN_AGENT_SESSION_KIND,
-  hasActiveGrant,
-  holdCallerHandle,
-  listActiveGrantResourceScopes,
   lockIssuingAuthority,
   roleMayUseCapability,
 } from '../../governance/capability/index.js';
@@ -56,13 +39,9 @@ import {
   OperationNotFoundError,
   SYSTEM_ACTOR_PLACEHOLDER,
   getGatekeeper,
-  getOperation,
   getOrCreateGatekeeperServicePrincipal,
   getPublishedOperation,
-  hasDeprecatedOperation,
-  mcpAutoApproveAllowed,
   operationRecordDigest,
-  operationVisibleTo,
 } from '../../governance/gatekeepers/index.js';
 import type { GatekeeperRecord, OperationRecord } from '../../governance/gatekeepers/index.js';
 import { GATEKEEPER_RESOURCE_SCOPE_KEY } from '../../governance/policy/index.js';
@@ -1589,10 +1568,10 @@ async function observeForRequest(
   );
 }
 
-/** `raiseGovernedRequest`'s refusal as the error each has always surfaced as. The last three reach no
- *  caller here: `definition_changed` and `redacted_params` refuse a goal step's request alone, and
- *  this handler reads an observe-class Operation before it asks — unless one was published in
- *  between, and then calling again reads it. */
+/** `raiseGovernedRequest`'s refusal as the error each has always surfaced as. The last four reach no
+ *  caller here: `agents_paused`, `definition_changed` and `redacted_params` refuse a goal step's
+ *  request alone, and this handler reads an observe-class Operation before it asks — unless one was
+ *  published in between, and then calling again reads it. */
 function requestRefusalError(
   refusal: GovernedRequestRefusal,
   onBehalfOf: string,
@@ -1615,6 +1594,7 @@ function requestRefusalError(
       return operationDisabledError(gatekeeperId, operationName, refusal.connector, refusal.cutoff);
     case 'unknown_operation':
       return new UnknownOperationError(gatekeeperId, refusal.operationStatus);
+    case 'agents_paused':
     case 'not_execute_class':
     case 'definition_changed':
     case 'redacted_params':

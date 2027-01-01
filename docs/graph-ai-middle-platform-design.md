@@ -332,7 +332,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-P1–I-P4 | 能力包 | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
-| I-G10–I-G16 | 目标里的操作步与审批步。审批步已由内核执行（GO19a-1，提出它的入口还没开），操作步是方案、未实现 | `procedure-steps-in-goals-design-2026-12-22.md` §6；本文 §5.10.4 有摘要 |
+| I-G10–I-G16 | 目标里的操作步与审批步。审批步已由内核执行，入口已开（GO19a）；操作步的请求由数据库把关、定义钉在计划里（GO19b-2 第一片），推进器还不执行它 | `procedure-steps-in-goals-design-2026-12-22.md` §6；本文 §5.10.4 有摘要 |
 | I-G17–I-G20 | 事后反证 | `goal-refutation-design-2026-12-23.md` §3.2；本文 §5.10.4 有摘要 |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
@@ -441,6 +441,8 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 检查基线（出处：`pre-work-baseline-design-2026-12-23.md` §3.3）：期望变化的检查，只有同一条检查最新的已结算基线是「不成立」、且早于证据时才能通过（I-BL1）；要求保持的，那条基线要是「成立」（I-BL2）——由 `goal_acceptance_checks_baseline` 触发器守，I-G5 检查器有一条计数；计划里有能动手的步骤、又有目标级平台检查时，至少一条检查期望变化，提出、修订、从流程生成时都查（I-BL3，`validatePlan`）；没有任何一步开始过的目标不能由人用 `end_goal` 以 `achieved` 结束，审批步不算开始过；只有检查点的计划，检查通过或请求人确认后照常达成（I-BL4，`endGoalRun`）；目标取不取基线（`goal_runs.baselines_required`）只由确认写一次，早先版本确认的目标没有这个标记，前两条不管它们（I-BL5，`goal_runs_status_guard`）。
 
 审批步（出处：`procedure-steps-in-goals-design-2026-12-22.md` §6）：只有 Worker 步有 Task，`step_runs.kind` 由触发器按计划条目写、之后不可变，给别的步骤建 Task 由数据库拒绝（I-G10）；审批步只随它这次尝试的 StepApproval 动：批准才成功，被拒或到期才失败，决定的必须是当时有权的在用成员，凭本人写明这个目标的 Decision，到期时间过了不再收（I-G15）——由 `step_approvals_guard`、`step_runs_approval_guard`、`step_runs_withdraw_approval` 三个触发器守，巡检各有计数。谁持有那个门的范围由决定那一刻的能力判断（I14），数据库不重算。
+
+操作步（出处同上，§12「GO19b-2 第一片」）：平台发起的 ActionRequest 只能是某个目标的请求人名下、正在跑且不是只读的目标里、正要开始的那个操作步的那一次尝试，且门、Operation 与定义摘要就是计划条目写的（I-G11、I-G13，`action_requests_platform_guard` 触发器加来源的 CHECK）；每次尝试至多一条（I-G12，部分唯一索引）；操作步开始时记下它用的请求，那条请求没跑成就不能成功（`step_runs_operation_guard`）。计划条目里的摘要由内核写（`validatePlan`），修订里原样保留的条目不重钉。
 
 事后反证（出处：`goal-refutation-design-2026-12-23.md` §3.2）：反证不改结论，只能指向记成达成的目标（I-G17）；只由请求人本人经人工通道给出和撤回（I-G18）；只增，给出后不可改不可删，只能撤回一次，同一目标同时至多一条未撤回的（I-G19）——这三条由 `goal_refutations_guard` 触发器与部分唯一索引守，巡检各有一条计数；凡是把目标结果当「做成了」来用的读取都穿过未撤回的反证（I-G20）：先例读成负面，达成率、`find_workers` 与 `find_procedures` 的提示、组合候选按请求人的「没达成」计，用量统计另给 `refuted` 个数；读目标结果的内核文件都登记在 `scripts/guards/goal-outcome-readers-baseline.json`，由守卫核对。
 

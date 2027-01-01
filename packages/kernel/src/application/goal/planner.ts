@@ -57,6 +57,7 @@ import {
   GoalPlanValidationError,
   type PlanStep,
   checksNotMade,
+  newOperationStepProblems,
   planAsRead,
 } from './plan.js';
 import {
@@ -414,7 +415,8 @@ async function settleFinishedRound(
     return settled(`proposed a revision that no longer passes (${boundDetail(detail)})`);
   }
   // S11 GO18 (F5): a sealed review is the stored one only when sent back exactly as read.
-  const unsealed = unsealPlannerPlan(await readBasePlan(client, ws, goal), output.data.plan);
+  const base = await readBasePlan(client, ws, goal);
+  const unsealed = unsealPlannerPlan(base, output.data.plan);
   if (unsealed.problems.length > 0) {
     const detail = unsealed.problems
       .map((problem) => `${problem.path}: ${problem.message}`)
@@ -435,6 +437,7 @@ async function settleFinishedRound(
       plan: unsealed.plan,
       lock: autonomous,
     });
+    refuseNewOperationSteps(base, candidate.plan);
   } catch (err) {
     const problems = revisionProblems(err);
     if (!problems) throw err;
@@ -486,7 +489,6 @@ async function settleFinishedRound(
       ...(precedents.length > 0 ? { citedPrecedents: [...precedents] } : {}),
     },
   });
-  const base = await readBasePlan(client, ws, goal);
   const classification = classifyPlannerRevision({
     base,
     candidate: candidate.plan,
@@ -1438,10 +1440,11 @@ export async function plannerReportProblems(
     }
     problems.push(...leftOutDeliverableProblems(base, output.data.plan));
     try {
-      await checkRevisionCandidate(client, workspaceId, goal, {
+      const candidate = await checkRevisionCandidate(client, workspaceId, goal, {
         plan: unsealed.plan,
         lock: false,
       });
+      refuseNewOperationSteps(base, candidate.plan);
     } catch (err) {
       const found = revisionProblems(err);
       if (!found) throw err;
@@ -1449,6 +1452,13 @@ export async function plannerReportProblems(
     }
   }
   return problems;
+}
+
+/** GO19b: a planner's plan adds or changes no operation step yet (`plan.ts`
+ *  `newOperationStepProblems`). */
+function refuseNewOperationSteps(base: GoalPlan, proposed: GoalPlan): void {
+  const problems = newOperationStepProblems(base, proposed);
+  if (problems.length > 0) throw new GoalPlanValidationError(problems);
 }
 
 /** A3: a planner's plan that leaves out the deliverable of the plan it revises, asked for again: the
