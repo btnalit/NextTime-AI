@@ -1654,7 +1654,7 @@ describe('PlatformIntegrationsPage', () => {
     expect(window.location.hash).toBe('#/platform/integrations');
   });
 
-  it('batch 10c: the revoke confirm names whose session it is, and the way back of its kind', async () => {
+  it('batch 10c: the revoke confirm names whose session it is, and what is left to do for its kind', async () => {
     const http = scriptedHttp({
       list_external_runtimes: () => ({
         items: [
@@ -1678,7 +1678,10 @@ describe('PlatformIntegrationsPage', () => {
     expect(mcp).toContain('重新签发一份');
     const web = await textOf('s-web');
     expect(web).toContain('Acme · collector · 控制台登录 ');
-    expect(web).toContain('重新登录就行');
+    // Its key opens the next session: the confirm may not read as if that cut it off.
+    expect(web).toContain('只结束这一个会话');
+    expect(web).toContain('key 还能用');
+    expect(web).toContain('轮换它的');
     expect(web).not.toContain('签发');
     const entry = await textOf('s-entry');
     expect(entry).toContain('Acme · p-1 · ');

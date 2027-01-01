@@ -1561,13 +1561,15 @@ function externalRuntimeColumns(
   ];
 }
 
-/** What revoking does, and the way back: only a client's or a service's credential is issued by
- *  hand; a console sign-in is signed in again. Any other kind has none to promise here. */
+/** What revoking does, and what is left to do. A client's or a service's credential is issued by
+ *  hand. A `web` session here is a service account's (`list_external_runtimes` lists no person's
+ *  sign-in), opened by its API key, which revoking leaves alone. Any other kind has nothing to
+ *  promise. */
 function revokeRuntimeEffect(kind: string, t: Translate): string {
   if (kind === 'web') {
     return t(
-      '这次登录从下一次请求起失效，页面会要求重新登录；还要用，重新登录就行。',
-      'This sign-in stops working from its next request and the page asks to sign in again; signing in again is all it takes to go on.',
+      '只结束这一个会话。它是用 API key 打开的，key 还能用，下一次请求会再开一个会话。要停掉它，请工作区所有者在「成员」里轮换它的 API key，或者停用这个服务账号。',
+      'This ends this one session only. An API key opened it, and the key still works: its next request opens another session. To stop it, ask a workspace owner to rotate its API key or disable the service account under Members.',
     );
   }
   if (kind === 'mcp_session' || kind === 'service') {
