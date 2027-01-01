@@ -478,6 +478,9 @@ jobs:
       - name: Restart target tests (scripts/lib/restart-target.sh — the docker gate's list is put back however an acceptance run ends; needs Postgres)
         run: node --test scripts/restart-target.test.mjs
 
+      - name: Log scope scenario tests (journey_log_scope — the docker gate's list of readable platform logs is put back; needs Postgres)
+        run: node --test scripts/accept-log-scope.test.mjs
+
       # platform-extension's *.sdk.test.ts load the extension the way pi does, through jiti, and jiti
       # resolves @nexttime/shared to its dist when there is one, or else transpiles all of its source
       # again in every test: 27 s instead of 5 for prompt-cache.sdk.test.ts on a developer machine, and

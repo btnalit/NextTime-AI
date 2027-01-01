@@ -3,6 +3,7 @@ import {
   UnstorableTextError,
   describeOutboundTargetRefusal,
   gateChangeRefusalMessage,
+  gateLogRefusalMessage,
 } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
@@ -458,6 +459,23 @@ describe('operation_refused: the copy follows what the gate refused', () => {
       expect(step?.message).toContain(says);
       expect(step?.message).not.toContain('接口清单');
       expect(gateReasonNextStep(text, en)?.message).toContain('nothing ran');
+    }
+  });
+
+  it.each([
+    ['list_unset', '现在还一个都没点'],
+    ['not_listed', '没有点它的名'],
+    ['platform_unknown', '什么日志都不给读'],
+    ['list_unavailable', '没能从平台取到哪些平台服务的日志'],
+  ] as const)('log scope (legacy 1164), %s', (rule, says) => {
+    const reason = `operation_refused: ${gateLogRefusalMessage(rule, 'docker gate: operation "container.logs_tail" refused — container "nexttime-ai-kernel-1" is the platform\'s own service "kernel", which is not among the services named so far (named: none); no log was read')}`;
+    for (const text of [reason, JSON.stringify({ error: reason })]) {
+      const step = gateReasonNextStep(text, zh);
+      expect(step?.code).toBe('operation_refused');
+      expect(step?.message).toContain(says);
+      // The rule is for the reader of the audit, not of this line; and nothing was being changed.
+      expect(step?.message).not.toMatch(/log_scope|改动|重新发起/);
+      expect(gateReasonNextStep(text, en)?.message).toContain('nothing was read');
     }
   });
 

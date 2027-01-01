@@ -9381,6 +9381,76 @@
             "null"
           ]
         },
+        "logScope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "type": "string"
+                      },
+                      "maxItems": 500,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "announced": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                "type": "string"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "enum": [
+                            "compose_service"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "available"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "announced",
+                "allowed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "operationCount": {
           "minimum": 0,
           "type": "integer"
@@ -11935,6 +12005,76 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "logScope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "type": "string"
+                      },
+                      "maxItems": 500,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "announced": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                "type": "string"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "enum": [
+                            "compose_service"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "available"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "announced",
+                "allowed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "operationCount": {
@@ -30312,6 +30452,76 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "logScope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "type": "string"
+                      },
+                      "maxItems": 500,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "announced": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                "type": "string"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "enum": [
+                            "compose_service"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "available"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "announced",
+                "allowed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "operationCount": {
@@ -57037,6 +57247,76 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "logScope": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "allowed": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                              "type": "string"
+                            },
+                            "maxItems": 500,
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "announced": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "available": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                      "type": "string"
+                                    },
+                                    "maxItems": 500,
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "kind": {
+                                "enum": [
+                                  "compose_service"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "available"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "announced",
+                      "allowed"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "operationCount": {
@@ -106838,6 +107118,14 @@
           "minLength": 1,
           "type": "string"
         },
+        "logScopeAllowed": {
+          "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
         "status": {
           "enum": [
             "enabled",
@@ -107064,6 +107352,76 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "logScope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "type": "string"
+                      },
+                      "maxItems": 500,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "announced": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                "type": "string"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "enum": [
+                            "compose_service"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "available"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "announced",
+                "allowed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "operationCount": {

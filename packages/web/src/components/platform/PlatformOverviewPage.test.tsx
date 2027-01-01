@@ -606,6 +606,10 @@ describe('PlatformOverviewPage', () => {
               allowed: ['app'],
             },
           }),
+          gate('gate-silent', 'Mute', {
+            changeScope: { kind: 'compose_project', platform: null, available: [], allowed: [] },
+            logScope: { announced: { kind: 'compose_service', available: null }, allowed: null },
+          }),
           gate('gate-none', 'Settled', {
             changeScope: { kind: 'compose_project', platform: 'plat', available: [], allowed: [] },
           }),
@@ -624,6 +628,10 @@ describe('PlatformOverviewPage', () => {
     );
     expect(items).toContainEqual(
       expect.stringContaining('门「Unsure」认不出平台自己的 compose 项目，正拒绝一切改动'),
+    );
+    // Legacy 1164: such a gate reads no log either, if it is one that keeps to a log list.
+    expect(items).toContainEqual(
+      expect.stringContaining('门「Mute」认不出平台自己的 compose 项目，正拒绝一切改动和日志读取'),
     );
     expect(items.some((text) => /Settled|Unused|Docs/.test(text))).toBe(false);
     expect(Array.from(list.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toContain(

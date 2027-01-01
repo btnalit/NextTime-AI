@@ -5,12 +5,14 @@ import type {
   GateChangeScopeWire,
   GateHostedDefinitionWire,
   GateInstanceWire,
+  GateLogScopeWire,
   Operation,
   PendingGateManifestWire,
 } from '@nexttime/shared';
 import {
   CONNECTOR_NAME_PATTERN,
   GateAnnouncedChangeScopeSchema,
+  GateAnnouncedLogScopeSchema,
   GateHostedDefinitionWireSchema,
   OperationSchema,
   UnstorableTextError,
@@ -84,6 +86,9 @@ export const AnnounceBodySchema = z
     /** Legacy 1153: what this gate's change Operations could act on. Absent for a gate that holds
      *  its changes to no list (most gates). */
     changeScope: GateAnnouncedChangeScopeSchema.optional(),
+    /** Legacy 1164: the platform's own services this gate could read the log of. Absent for a gate
+     *  that holds its log reads to no list: most gates, and one built before it. */
+    logScope: GateAnnouncedLogScopeSchema.optional(),
     /** Legacy 1185: the Operations the gate's own configuration refuses whatever their params are.
      *  Absent when there are none (and from a gate built before it). */
     unusableOperations: z.array(z.string()).max(500).optional(),
@@ -154,6 +159,8 @@ interface GateInstanceDbRow {
   pending_announced_at: Date | null;
   change_scope_announced: unknown;
   change_scope_allowed: string[] | null;
+  log_scope_announced: unknown;
+  log_scope_allowed: string[] | null;
   unusable_operations: string[];
 }
 
@@ -162,7 +169,8 @@ const GATE_INSTANCE_SELECT = `
          g.health_endpoint, g.operations, g.status, g.trust, g.health, g.last_seen_at,
          g.last_checked_at, g.created_at, g.updated_at, g.hosted, g.definition,
          g.pending_operations, g.pending_announced_at,
-         g.change_scope_announced, g.change_scope_allowed, g.unusable_operations,
+         g.change_scope_announced, g.change_scope_allowed,
+         g.log_scope_announced, g.log_scope_allowed, g.unusable_operations,
          (select count(*)::int from workspace_gate_links l where l.gate_id = g.gate_id)
            as enabled_workspace_count
     from gate_instances g`;
@@ -231,6 +239,17 @@ export function changeScopeOf(row: {
   return announced.success ? { ...announced.data, allowed: row.change_scope_allowed } : null;
 }
 
+/** Legacy 1164: the instance's log scope — what its gate announced (`null`: none, so it checks no
+ *  list) with the list an administrator set (`null`: not set) — or `null` when there is neither. */
+export function logScopeOf(row: {
+  log_scope_announced: unknown;
+  log_scope_allowed: string[] | null;
+}): GateLogScopeWire | null {
+  const announced = GateAnnouncedLogScopeSchema.safeParse(row.log_scope_announced).data ?? null;
+  const allowed = row.log_scope_allowed;
+  return announced === null && allowed === null ? null : { announced, allowed };
+}
+
 /** S8 W1-C (leftover 48 "GateInstanceWire 只有 enabledWorkspaceCount 无工作区列表"): the bound on
  *  `enablingWorkspaces` — `enabledWorkspaceCount` stays the true, untruncated total either way. */
 export const ENABLING_WORKSPACES_LIMIT = 20;
@@ -261,6 +280,7 @@ export function toWireGateInstance(
     operations: operations.map(toWireGateOperation),
     pendingManifest: pendingManifestOf(row),
     changeScope: changeScopeOf(row),
+    logScope: logScopeOf(row),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -634,10 +654,12 @@ export async function upsertAnnouncement(
     held &&
     !identityMismatch &&
     canonicalJson(before?.pending_operations ?? null) !== canonicalJson(body.operations);
-  // Legacy 1153: what the gate reports, replaced whole by every announcement from a matching
-  // identity; never `change_scope_allowed`, which only `update_gate_instance` writes.
+  // Legacies 1153, 1164: what the gate reports, replaced whole by every announcement from a matching
+  // identity; never `change_scope_allowed` or `log_scope_allowed`, which only
+  // `update_gate_instance` writes.
   const announcedChangeScope =
     body.changeScope === undefined ? null : JSON.stringify(body.changeScope);
+  const announcedLogScope = body.logScope === undefined ? null : JSON.stringify(body.logScope);
   // Legacy 1185: a gate that answers but says its own configuration refuses some of the Operations
   // it lists. Names it does not list say nothing about what it announces, so they do not count.
   const announcedNames = new Set(body.operations.map((operation) => operation.name));
@@ -668,10 +690,10 @@ export async function upsertAnnouncement(
     await client.query(
       `insert into gate_instances
          (gate_id, connector, display_name, transport_kind, target, endpoint, health_endpoint,
-          operations, change_scope_announced, status, health, unusable_operations, last_seen_at,
-          updated_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, 'discovered', $10, $11::text[],
-               now(), now())`,
+          operations, change_scope_announced, log_scope_announced, status, health,
+          unusable_operations, last_seen_at, updated_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $12::jsonb, 'discovered', $10,
+               $11::text[], now(), now())`,
       [
         body.gateId,
         body.connector,
@@ -684,6 +706,7 @@ export async function upsertAnnouncement(
         announcedChangeScope,
         health,
         unusableOperations,
+        announcedLogScope,
       ],
     );
   } else if (frozen) {
@@ -699,6 +722,7 @@ export async function upsertAnnouncement(
                 else now() end,
               health_endpoint = case when $4 then health_endpoint else $5 end,
               change_scope_announced = case when $4 then change_scope_announced else $8::jsonb end,
+              log_scope_announced = case when $4 then log_scope_announced else $11::jsonb end,
               status = $6,
               status_before_lost = null,
               health = case when $4 then 'unknown' else $9 end,
@@ -717,6 +741,7 @@ export async function upsertAnnouncement(
         announcedChangeScope,
         health,
         unusableOperations,
+        announcedLogScope,
       ],
     );
   } else {
@@ -734,6 +759,7 @@ export async function upsertAnnouncement(
                 when pending_operations is not distinct from $9::jsonb then pending_announced_at
                 else now() end,
               change_scope_announced = $10::jsonb,
+              log_scope_announced = $13::jsonb,
               status = $8,
               status_before_lost = null,
               health = $11,
@@ -754,6 +780,7 @@ export async function upsertAnnouncement(
         announcedChangeScope,
         health,
         unusableOperations,
+        announcedLogScope,
       ],
     );
   }
@@ -901,6 +928,37 @@ export async function readChangeScopeAllowed(
     [gateId],
   );
   return result.rows[0]?.change_scope_allowed;
+}
+
+/** Legacy 1164: `setChangeScopeAllowed` for the other list — the platform services whose log this
+ *  instance's gate may read. */
+export async function setLogScopeAllowed(
+  client: PoolClient,
+  gateId: string,
+  allowed: readonly string[],
+): Promise<string[] | null> {
+  const before = await client.query<{ log_scope_allowed: string[] | null }>(
+    'select log_scope_allowed from gate_instances where gate_id = $1 for update',
+    [gateId],
+  );
+  await client.query(
+    'update gate_instances set log_scope_allowed = $2::text[], updated_at = now() where gate_id = $1',
+    [gateId, allowed],
+  );
+  return before.rows[0]?.log_scope_allowed ?? null;
+}
+
+/** Legacy 1164: the list a packaged gate reads before it hands out a platform service's log, as it
+ *  stands now. `undefined` for an id no packaged gate announced, as `readChangeScopeAllowed`. */
+export async function readLogScopeAllowed(
+  client: PoolClient,
+  gateId: string,
+): Promise<string[] | null | undefined> {
+  const result = await client.query<{ log_scope_allowed: string[] | null }>(
+    'select log_scope_allowed from gate_instances where gate_id = $1 and not hosted',
+    [gateId],
+  );
+  return result.rows[0]?.log_scope_allowed;
 }
 
 export type ConfirmPendingManifestOutcome =

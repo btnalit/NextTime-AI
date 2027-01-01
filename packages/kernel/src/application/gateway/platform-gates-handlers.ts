@@ -41,6 +41,7 @@ import {
   revokeEntryHandlesInWorkspace,
   revokeExternalRuntime,
   setChangeScopeAllowed,
+  setLogScopeAllowed,
   setSelfConnectionSuspension,
   toWireGateOperation,
   updateConnector,
@@ -240,6 +241,7 @@ export const updateGateInstanceHandler: CapabilityHandler = async (
     status?: 'enabled' | 'disabled';
     trust?: 'byo' | 'vetted';
     changeScopeAllowed?: readonly string[];
+    logScopeAllowed?: readonly string[];
   };
   const before = await requireGateInstance(client, input.gateId);
   if (input.trust === 'vetted' && before.transportKind !== 'mcp') {
@@ -252,6 +254,10 @@ export const updateGateInstanceHandler: CapabilityHandler = async (
     input.changeScopeAllowed === undefined
       ? undefined
       : changeScopeAllowedFor(before, input.changeScopeAllowed);
+  const readable =
+    input.logScopeAllowed === undefined
+      ? undefined
+      : logScopeAllowedFor(before, input.logScopeAllowed);
   // Legacy 254: a disable leaves the instance enableable by no workspace — locked before the
   // change, its open enable requests ended after it.
   const disables = input.status === 'disabled';
@@ -259,6 +265,8 @@ export const updateGateInstanceHandler: CapabilityHandler = async (
   await updateGateInstance(client, input.gateId, input);
   const allowedBefore =
     allowed === undefined ? undefined : await setChangeScopeAllowed(client, input.gateId, allowed);
+  const readableBefore =
+    readable === undefined ? undefined : await setLogScopeAllowed(client, input.gateId, readable);
   const after = await requireGateInstance(client, input.gateId);
   const cancelledRequests = disables
     ? await cancelGateInstanceEnableRequests(client, [input.gateId])
@@ -267,16 +275,20 @@ export const updateGateInstanceHandler: CapabilityHandler = async (
     result: await shownGateInstance(client, after),
     resourceType: 'gate_instance',
     resourceId: after.gateId,
-    ...(cancelledRequests.length > 0 || allowed !== undefined
+    ...(cancelledRequests.length > 0 || allowed !== undefined || readable !== undefined
       ? {
           auditPayload: {
             ...(cancelledRequests.length > 0
               ? cancelledGateInstanceEnableRequestsAuditPayload(cancelledRequests)
               : {}),
-            // Legacy 1153: what the gate may change is an authority decision — both lists, so the
-            // row says what was granted and what was taken away.
+            // Legacy 1153: what the gate may change is an authority decision — the list as it was
+            // and as it is, so the row says what was granted and what was taken away. Legacy 1164:
+            // so is whose log every workspace with the gate may read.
             ...(allowed !== undefined
               ? { changeScope: { before: allowedBefore, after: allowed } }
+              : {}),
+            ...(readable !== undefined
+              ? { logScope: { before: readableBefore, after: readable } }
               : {}),
           },
         }
@@ -302,6 +314,26 @@ function changeScopeAllowedFor(
     throw new PlatformAdminError(
       'change_scope_platform_project',
       `"${instance.changeScope.platform}" is the platform's own compose project — the gate never changes it, so it cannot be listed`,
+    );
+  }
+  return [...new Set(requested)].sort();
+}
+
+/** Legacy 1164: the list as it is stored, or the refusal: a gate that announces no log scope checks
+ *  no list, and naming a service for it would show an administrator a limit nobody keeps. Taking
+ *  names off is always accepted: a gate whose log scope was refused for its content announces
+ *  without it (`postAnnouncement`) and does go by the list. A service the gate does not report is
+ *  taken too: what it reports is only what the console offers, and may be behind. */
+function logScopeAllowedFor(
+  instance: GateInstanceWire,
+  requested: readonly string[],
+): readonly string[] {
+  const stored = instance.logScope?.allowed ?? null;
+  const addsNone = stored !== null && requested.every((name) => stored.includes(name));
+  if (!instance.logScope?.announced && !addsNone) {
+    throw new PlatformAdminError(
+      'log_scope_not_applicable',
+      `gate instance "${instance.gateId}" announces no log scope — only a gate that holds its log reads to a list of the platform's services takes one`,
     );
   }
   return [...new Set(requested)].sort();

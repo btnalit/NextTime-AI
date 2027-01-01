@@ -664,7 +664,8 @@ services:
   #     label).
   #   container.inspect / container.restart's post-restart re-inspect / its own `simulate`: GET
   #     /containers/{id}/json (`inspectContainer`).
-  #   container.logs_tail: GET /containers/{id}/logs (`logsTail`).
+  #   container.logs_tail: GET /containers/{id}/logs (`logsTail`). Which containers' is the gate's to
+  #     say (src/log-scope.ts): this proxy knows paths, not containers.
   #   container.restart: POST /containers/{id}/restart (`restart`).
   #   compose.up: POST /containers/{id}/start for each already-stopped container in the named
   #     project (`start`).
