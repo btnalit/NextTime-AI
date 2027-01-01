@@ -62,7 +62,8 @@ export const TERMS: readonly Term[] = [
     concept: 'Principal (human)',
     zh: '成员',
     en: 'member',
-    means: '工作区里的任何一个人，不论角色。说 member 这个角色时把「角色」写出来，例如「角色：成员」',
+    means:
+      '工作区里的任何一个人，不论角色。说 member 这个角色时把「角色」写出来，例如「角色：成员」',
     retired: { zh: /人类(用户|成员|所有者)|Principals?(?!\w)/, en: /\bPrincipals?\b/ },
   },
   {
