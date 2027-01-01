@@ -21,6 +21,9 @@
 // upgrade, and each gap whose task is merged while the table still lists it. And the loop's three
 // numbers (dev-loop §7): how much of what the stage promised is merged, how many P1 and P2 findings
 // came up only after the merge, and, with --github, how fast the queue's items get merged.
+// And from docs/state/loop-changes.json (scripts/guards/loop-changes.mjs, dev-loop §9): each change
+// to the loop whose look back is due, with the conclusion its readings give; the changes of the last
+// week to the gates and the loop's own files that have no row; and those that made a gate looser.
 //
 //   --github          also list open pull requests that went quiet, pull requests that were merged
 //                     without the seats' verdicts (the commit status `review-gate`, dev-loop §3),
@@ -57,9 +60,12 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from '
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { claimLine, claimsOf, claimsPart } from './claims.mjs';
+import { loosenedBetween } from './guards/gate-loosened.mjs';
 import { JOURNEYS_STATE, checkout, lintJourneys, openGaps, readJourneys } from './guards/journeys.mjs';
+import { LOOP_CHANGES, PROCESS_FILES, conclude, isOpenChange, lintChanges, readChanges } from './guards/loop-changes.mjs';
 import {
   FOUND_IN,
+  LOOP_STATE,
   STATUS,
   STATUS_HISTORY,
   closedLegacyRows,
@@ -83,7 +89,8 @@ import {
 } from './guards/loop-ledger.mjs';
 import { SOFT_FAIL_STATE, readSoftFails } from './guards/soft-fail.mjs';
 import { STAGE_STATE, lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
-import { counted, isReleasePull, latestVerdicts, trustedBodies, verdictLines } from './pr-gate.mjs';
+import { counted, isReleasePull, latestVerdicts, onlyAddsChecks, trustedBodies, verdictLines } from './pr-gate.mjs';
+import { REVIEW_MAP } from './review-route.mjs';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -759,6 +766,8 @@ function assessSpeed(input, items, add) {
     '协调线程',
     `效率：近 ${days} 天合入 ${last.items} 个队列项，代码 PR 从开到合入的中位时间 ${took(last)}；` +
       (earlier ? `前 ${days} 天 ${earlier.items} 个${partly}，中位 ${took(earlier)}` : `前 ${days} 天无样本：读到的已关闭 PR 只到 ${utcDay(reach)}`),
+    '',
+    { samples: last.pulls, minutes: last.minutes },
   );
 }
 
@@ -830,6 +839,8 @@ function assessEscapes(input, add) {
     'ok',
     '协调线程',
     `质量：近 ${days} 天的遗留里，合入之后才发现的 P1、P2 有 ${last.length} 条${layers.length > 0 ? `（${layers.join('、')}）` : ''}${compared}`,
+    '',
+    { samples: found.filter((r) => within(Date.parse(`${r.day}T00:00:00Z`), now)).length, escapes: last.length },
   );
 }
 
@@ -879,7 +890,24 @@ function assessRounds(input, add) {
         : earlier.pulls > 0
           ? `前 ${days} 天 ${earlier.pulls} 个 PR，重看 ${earlier.again} 个（每个 PR ${per(earlier)} 次），第三个 head 的 ${earlier.third} 个`
           : `前 ${days} 天没有带裁定的`),
+    '',
+    { samples: last.pulls, 'again-per-pull': last.pulls > 0 ? Number(per(last)) : undefined },
   );
+}
+
+/**
+ * How many jobs ran on the heads the last week's code pull requests were merged from (`input.ciJobs`).
+ * Only read while a change that is to move it is due for its look back (collect): a request for each.
+ */
+function assessJobs(input, add) {
+  if (input.ciJobsUnread) add('ci-jobs', 'no-sample', '协调线程', 'CI 作业数：读不到合入的 head 上的检查（GitHub 调用失败），这次没算');
+  if (input.ciJobs === undefined) return;
+  const counts = input.ciJobs;
+  const mean = counts.length > 0 ? Number((counts.reduce((a, b) => a + b, 0) / counts.length).toFixed(1)) : undefined;
+  add('ci-jobs', 'ok', '协调线程', counts.length > 0 ? `CI 作业数：近 7 天合入的 ${counts.length} 个代码 PR，合入的 head 上平均跑了 ${mean} 个作业` : 'CI 作业数：近 7 天没有合入的代码 PR', '', {
+    samples: counts.length,
+    'jobs-per-pull': mean,
+  });
 }
 
 /**
@@ -1149,6 +1177,99 @@ function assessSoftFails(input, add) {
   if (quiet > 0) add('soft-fail', 'ok', '协调线程', `失败不拦的 CI 步骤里，查得到去向的有 ${quiet} 处没有在失败`);
 }
 
+/** Whether a change to loop.json says more than what version the host runs and what the next release waits for. */
+function changesLoopRules(before, after) {
+  const rules = ({ host, release, ...rest }) => JSON.stringify(rest);
+  return rules(JSON.parse(before)) !== rules(JSON.parse(after));
+}
+
+/**
+ * Of the PROCESS_FILES a merge changed, those whose change may be one to the loop. Three kinds are
+ * records or product work: the host's version and the release's data in loop.json, ci.yml lines that
+ * only register a check, and the staging rehearsal's scenarios.
+ * `patch(file)` is the change's text from the first hunk on, `sides(file)` the file before and after.
+ */
+export function processFiles(files, { patch, sides }) {
+  return files.filter((file) => {
+    if (file === LOOP_STATE) return changesLoopRules(...sides(file));
+    if (file === '.github/workflows/ci.yml') return !onlyAddsChecks(patch(file));
+    return file !== '.github/workflows/staging.yml';
+  });
+}
+
+/**
+ * The lines of docs/state/loop-changes.json (dev-loop §9). `values(reading)` gives the numbers of
+ * that reading's finding in this report. The conclusion is the readings' alone; what it says is then
+ * written into the row. A merge without a row is not held up: the patrol asks for the row afterwards.
+ */
+function assessChanges(input, values, add) {
+  if (input.changes === undefined && input.changesUnreadable === undefined) {
+    add('loop-changes', 'watch', '协调线程', `没有 ${LOOP_CHANGES}，流程改动到没到回看的日子这次没查`);
+    return;
+  }
+  const problems = input.changesUnreadable === undefined ? lintChanges(input.changes) : [`${LOOP_CHANGES}: ${input.changesUnreadable}`];
+  if (problems.length > 0) {
+    add('loop-changes', 'act', '合并线程', `流程改动账本不合格，到期的回看没法查：${problems.slice(0, 3).join('；')}`, '改到 node scripts/guards/loop-changes.mjs 通过');
+    return;
+  }
+  const { changes: rows, withoutRow = [], since } = input.changes;
+  const days = input.cfg.cadence.mergeAuditDays ?? 7;
+
+  let missing;
+  if (input.processMerges === undefined) {
+    add('loop-change-missing', 'no-sample', '合并线程', `读不到近 ${days} 天的提交（历史不够：先 ${DEEPEN}），流程改动有没有漏记账本这次没查`);
+  } else {
+    const listed = new Set([...rows, ...withoutRow].map((r) => r.pr));
+    const name = (m) => (m.pr === undefined ? m.sha.slice(0, 8) : `#${m.pr}`);
+    missing = input.processMerges.filter((m) => m.files.length > 0 && m.at >= since && !listed.has(m.pr));
+    if (missing.length > 0) {
+      add(
+        'loop-change-missing',
+        'act',
+        '合并线程',
+        `近 ${days} 天合入的 ${missing.length} 个 PR 改了门槛或流程文件，${LOOP_CHANGES} 里没有：${missing.map((m) => `${name(m)}（${m.files.map((f) => path.basename(f)).join('、')}）`).join('、')}`,
+        '下一批记录里补：是流程改动的问作者要预期、护栏和回看日，加一行 changes；只改措辞、只加观察或没有读数会动的，写进 withoutRow 并说明理由',
+      );
+    }
+    for (const m of input.processMerges.filter((l) => l.loosened.length > 0 && l.at >= since)) {
+      const approved = rows.find((r) => r.pr === m.pr && m.pr !== undefined)?.approvedBy;
+      add(`gate-loosened:${name(m)}`, 'watch', '协调线程', `${name(m)} 合入后门槛变松（批准：${approved ?? '账本里没有写'}）：${m.loosened.join('；')}`, '留痕，写进给维护者的进度里');
+    }
+  }
+
+  const today = utcDay(input.now);
+  const open = rows.filter(isOpenChange);
+  const due = open.filter((r) => r.evaluateAfter.date <= today);
+  const waiting = open.filter((r) => !due.includes(r));
+  const title = (r) => `${r.id}（${r.pr === null ? '不是 PR' : `#${r.pr}`}，${r.evaluateAfter.date}）`;
+  const own = { samples: rows.length - waiting.length, concluded: rows.length - open.length, missing: missing?.length };
+  for (const row of due) {
+    const { state, said } = conclude(row, (reading) => (reading === 'loop-changes' ? own : values(reading)));
+    const write = (to) => `合并线程在 ${LOOP_CHANGES} 里把这一行的 state 改成 ${to}，review 写今天的日期和这句话`;
+    const next = {
+      kept: `留下：${write('kept')}`,
+      reverted: `撤回（${row.revert}）：开撤回 PR；${write('reverted')}`,
+      inconclusive:
+        row.state === 'active'
+          ? `样本不够，延一次：${write('inconclusive')}，evaluateAfter.date 改成新的日子`
+          : '已经延过一次：由你定留还是撤，state 改成 kept 或 reverted，review 里写明样本仍不够',
+    };
+    add(
+      `loop-change:${row.id}`,
+      state === undefined ? 'no-sample' : 'act',
+      '协调线程',
+      `流程改动 ${title(row)}到了回看的日子，${state === undefined ? '这次下不了结论' : `结论 ${state}`}：${row.what}；${said}`,
+      state === undefined ? '' : `${next[state]}（结论只认脚本读数，不听提议的会话怎么说，dev-loop §9）`,
+    );
+  }
+  add(
+    'loop-changes',
+    'ok',
+    '协调线程',
+    `流程改动账本：${rows.length} 项，${own.concluded} 项有了结论${due.length > 0 ? `，${due.length} 项到期` : ''}${waiting.length > 0 ? `；等回看的：${waiting.map(title).join('、')}` : ''}`,
+  );
+}
+
 /** The findings, most urgent first; those of one level keep their order. */
 function bySeverity(findings) {
   const order = { act: 0, 'no-sample': 1, watch: 2, ok: 3 };
@@ -1156,13 +1277,15 @@ function bySeverity(findings) {
 }
 
 /**
- * The report: `[{ key, level, owner, message, action }]`, most urgent first. `input` holds what
- * `collect` read; a part that could not be read is undefined and becomes a no-sample finding.
+ * The report: `[{ key, level, owner, message, action }]` (a reading has `values` too), most urgent
+ * first. `input` holds what `collect` read; a part that could not be read is undefined and becomes a
+ * no-sample finding.
  */
 export function assess(input) {
   const { cfg, now } = input;
   const findings = [];
-  const add = (key, level, owner, message, action = '') => findings.push({ key, level, owner, message, action });
+  // `values`: the numbers of a reading (READINGS of guards/loop-changes.mjs), for assessChanges.
+  const add = (key, level, owner, message, action = '', values = undefined) => findings.push({ key, level, owner, message, action, ...(values && { values }) });
 
   // 1. Released but not on the host: the loop ends at the host, not at the tag.
   if (input.tags === undefined || input.tags.length === 0) {
@@ -1344,6 +1467,7 @@ export function assess(input) {
   if (items) assessJourneys(input, items, add);
   assessGoals(input, items, add);
   assessRounds(input, add);
+  assessJobs(input, add);
 
   // 6. Optional readings.
   if (input.memoryIndexSize !== undefined) {
@@ -1374,6 +1498,7 @@ export function assess(input) {
     const { days, merged } = input.mergeGate;
     const without = merged.filter((p) => p.now !== 'success');
     const late = merged.filter((p) => p.then !== 'success' && p.now === 'success');
+    const values = { samples: merged.length, pulls: without.length + late.length };
     for (const p of without) {
       add(
         `merged-without-review-gate:${p.number}`,
@@ -1381,10 +1506,11 @@ export function assess(input) {
         '协调线程',
         `#${p.number} 合入时席位裁定没有过门（${p.now === undefined ? `没有 ${REVIEW_GATE} 状态` : `${REVIEW_GATE} 是 ${p.now}`}，合入的 head ${p.head.slice(0, 8)}）：${p.title}`,
         '缺的席位写在那条状态里：请它们评审合入的 head，在 PR 上给裁定行，状态变成 success 这一条就消失；有问题按 §4 登记并开修复 PR（dev-loop §3）',
+        values,
       );
     }
     if (merged.length === 0) {
-      add('merged-without-review-gate', 'no-sample', '协调线程', `近 ${days} 天、${REVIEW_GATE} 上线之后没有合入的 PR，合入前过没过席位裁定没有样本`);
+      add('merged-without-review-gate', 'no-sample', '协调线程', `近 ${days} 天、${REVIEW_GATE} 上线之后没有合入的 PR，合入前过没过席位裁定没有样本`, '', values);
     } else if (without.length === 0) {
       add(
         'merged-without-review-gate',
@@ -1393,6 +1519,8 @@ export function assess(input) {
         late.length === 0
           ? `近 ${days} 天合入 ${merged.length} 个 PR，合入时席位裁定都过了门`
           : `近 ${days} 天合入 ${merged.length} 个 PR，${late.length} 个合入时席位裁定还没过门、之后补上：${late.map((p) => `#${p.number}`).join('、')}`,
+        '',
+        values,
       );
     }
   }
@@ -1433,6 +1561,8 @@ export function assess(input) {
   if ((input.archivable ?? []).length > 0) {
     add('archive', 'watch', '协调线程', `共享文件夹里 ${input.archivable.length} 份已发版的稿子没归档：${input.archivable.join('、')}`, '按共享文件夹 README 的归档规则移走');
   }
+
+  assessChanges(input, (reading) => findings.find((f) => (f.key === reading || f.key.startsWith(`${reading}:`)) && f.values)?.values, add);
 
   return bySeverity(findings);
 }
@@ -1612,6 +1742,30 @@ function collectTopics(cfg, now) {
   };
 }
 
+/** How many of a head's check runs are jobs of this repository's workflows that were not skipped. */
+export const jobsRun = (checks) => checks.filter((c) => c.app?.slug === 'github-actions' && c.conclusion !== 'skipped').length;
+
+/** The merges into this checkout's branch since `since` that touched PROCESS_FILES: `[{ sha, at, pr, files, loosened }]`. */
+function collectProcessMerges(since) {
+  const log = git(['log', '--first-parent', `--since=${since}`, '--format=%H %cI %s', 'HEAD', '--', ...PROCESS_FILES]);
+  return log
+    ?.split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [, sha, at, subject] = /^(\S+) (\S+) (.*)$/.exec(line);
+      const [before, after] = [`${sha}^`, sha];
+      const show = (ref, file) => git(['show', `${ref}:${file}`]) ?? '{}';
+      const changed = git(['diff', '--name-only', before, after, '--', ...PROCESS_FILES]).split('\n').filter(Boolean);
+      const files = processFiles(changed, {
+        patch: (file) => git(['diff', before, after, '--', file]).replace(/^[\s\S]*?\n(?=@@ )/, ''),
+        sides: (file) => [show(before, file), show(after, file)],
+      });
+      const gates = files.some((f) => f === LOOP_STATE || f === REVIEW_MAP);
+      const pr = /\(#(\d+)\)$/.exec(subject)?.[1];
+      return { sha, at: new Date(at).toISOString(), pr: pr === undefined ? undefined : Number(pr), files, loosened: gates ? loosenedBetween(before, after) : [] };
+    });
+}
+
 function collect(args) {
   const now = flag(args, '--now') ? Date.parse(flag(args, '--now')) : Date.now();
   const weekAgo = new Date(now - 7 * DAY).toISOString();
@@ -1674,6 +1828,17 @@ function collect(args) {
     input.journeysUnreadable = err.message;
   }
   input.repo = checkout;
+  try {
+    input.changes = readChanges(); // undefined when the checkout has none
+  } catch (err) {
+    input.changesUnreadable = err.message;
+  }
+  // Without the commit before the window (`baseRev`) the history may be cut short, as for `commits`.
+  try {
+    if (baseRev) input.processMerges = collectProcessMerges(weekAgo);
+  } catch {
+    // stays undefined: no-sample, and the rest of the report goes on
+  }
 
   const memoryIndex = flag(args, '--memory-index');
   if (memoryIndex) input.memoryIndexSize = statSync(memoryIndex).size;
@@ -1741,6 +1906,15 @@ function collect(args) {
       input.mergeGate = { days, merged };
     } catch {
       input.mergeGateUnread = true;
+    }
+    const isDue = (r) => isOpenChange(r) && r.evaluateAfter.date <= utcDay(now) && r.expects.some((e) => e.reading === 'ci-jobs');
+    if (input.changes !== undefined && lintChanges(input.changes).length === 0 && input.changes.changes.some(isDue)) {
+      try {
+        const merged = gatedMerges(input.mergedPulls, now - 7 * DAY).filter((p) => commitType(p.title) !== 'docs');
+        input.ciJobs = merged.map((p) => jobsRun(ghJson(`repos/${repoSlug()}/commits/${p.head.sha}/check-runs?per_page=100`).check_runs));
+      } catch {
+        input.ciJobsUnread = true;
+      }
     }
     try {
       Object.assign(input, collectTopics(cfg, now));

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { lintJourneys } from './guards/journeys.mjs';
+import { READINGS } from './guards/loop-changes.mjs';
 import { parseLegacyTable } from './guards/loop-ledger.mjs';
 import { lintStage } from './guards/stage-ledger.mjs';
 import {
@@ -19,11 +20,13 @@ import {
   gateStates,
   hasCountedVerdict,
   hostWaitingPastUpgrade,
+  jobsRun,
   legacyCounts,
   legacyFlow,
   median,
   outsidePulls,
   parkedAges,
+  processFiles,
   redWorkflows,
   registeredTopics,
   releasesAhead,
@@ -92,6 +95,25 @@ const SMALL_JOURNEYS = {
   ],
 };
 
+/** A row of docs/state/loop-changes.json that is due on NOW's day (2026-11-27), and the readings it names. */
+const CHANGE = {
+  id: 'LC-001',
+  what: '席位少看一遍',
+  pr: 50,
+  tier: 'T2',
+  approvedBy: '维护者 2026-11-13',
+  expects: [{ reading: 'review-rounds', field: 'again-per-pull', baseline: 3, direction: 'down' }],
+  guardrails: [
+    { reading: 'goal-speed', field: 'minutes', limit: 90 },
+    { reading: 'merged-without-review-gate', field: 'pulls', limit: 1 },
+  ],
+  baselineWindow: ['2026-11-06', '2026-11-13'],
+  evaluateAfter: { date: '2026-11-27', minSamples: 1 },
+  revert: 'revert #50',
+  state: 'active',
+};
+const changesOf = (...changes) => ({ schema: 1, since: '2026-11-20', changes, withoutRow: [{ pr: 51, why: '只改措辞' }] });
+
 /** A quiet week: host on the latest tag, documents under target, nothing new registered. */
 function quiet(overrides = {}) {
   const legacy = rows(row(900, '开放（挂起 2026-11-20：只是排版）'));
@@ -106,6 +128,8 @@ function quiet(overrides = {}) {
     commits: commits(['feat(kernel): a', 'fix(web): b', 'fix(kernel): c', 'docs(status): d']),
     stage: SMALL_STAGE,
     journeys: SMALL_JOURNEYS,
+    changes: changesOf({ ...CHANGE, evaluateAfter: { date: '2026-12-01', minSamples: 1 } }),
+    processMerges: [],
     ...overrides,
   };
 }
@@ -216,7 +240,7 @@ test('assess: a quiet week has nothing to act on', () => {
     findings.filter((f) => f.level !== 'ok'),
     [],
   );
-  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 13/);
+  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 14/);
 });
 
 test('assess: host lag acts on the release count or on days with a release waiting', () => {
@@ -1380,4 +1404,125 @@ test('goal-quality: rows that do not say where they were found give no number', 
   assert.equal(line({ legacy: undefined }).level, 'no-sample');
   assert.equal(line({ legacyClosed: undefined }).level, 'no-sample');
   assert.match(line({ legacyClosed: undefined }).message, /读不到/);
+});
+
+/** The report with the ledger `rows`, on a week whose readings are 1 head again per pull request, 60 minutes and no gate missed. */
+const withChanges = (rowsOf, over = {}) =>
+  withPulls([], [mergedAt(7, 'feat(goal): a', '2026-11-26T00:00:00Z')], {
+    reviewRounds: new Map([[7, { heads: 2, again: 1, most: 2 }]]),
+    mergeGate: { days: 7, merged: [{ number: 7, title: 'x', head: 'abcdef1234', then: 'success', now: 'success' }] },
+    changes: changesOf(...rowsOf),
+    processMerges: [],
+    ...over,
+  });
+const merge = (pr, over = {}) => ({ sha: `${pr}aaaaaaaaaaa`, at: '2026-11-25T00:00:00.000Z', pr, files: ['docs/state/loop.json'], loosened: [], ...over });
+
+test('loop-changes: what waits for its look back is listed with its day, and not judged before it', () => {
+  const findings = withChanges([{ ...CHANGE, evaluateAfter: { date: '2026-11-28', minSamples: 1 } }]);
+  assert.equal(find(findings, 'loop-change:LC-001'), undefined);
+  const f = find(findings, 'loop-changes');
+  assert.deepEqual([f.level, f.message], ['ok', '流程改动账本：1 项，0 项有了结论；等回看的：LC-001（#50，2026-11-28）']);
+});
+
+test('loop-changes: on the day the readings of this report give the conclusion, and what to do with it', () => {
+  const of = (over = {}, row = {}) => find(withChanges([{ ...CHANGE, ...row }], over), 'loop-change:LC-001');
+  const kept = of();
+  assert.deepEqual([kept.level, kept.owner], ['act', '协调线程']);
+  assert.match(kept.message, /LC-001（#50，2026-11-27）到了回看的日子，结论 kept：席位少看一遍；每个 PR 重看的 head 数 3 → 1（预期降，达到）；护栏 .*60（线 90，没过线）；护栏 .* 0（线 1，没过线）；样本 1（至少 1）/);
+  assert.match(kept.action, /^留下：.*state 改成 kept/);
+
+  const back = of({ reviewRounds: new Map([[7, { heads: 4, again: 3, most: 4 }]]) });
+  assert.match(back.message, /结论 reverted/);
+  assert.match(back.action, /^撤回（revert #50）：开撤回 PR/);
+  // A gate missed counts whether the verdicts came later or not.
+  const missed = (now) => ({ number: 8, title: 'x', head: 'abcdef1234', then: 'pending', now });
+  assert.match(of({ mergeGate: { days: 7, merged: [missed('success'), missed('pending')] } }).message, /结论 reverted.* 2（线 1，变差）/);
+
+  const few = { evaluateAfter: { date: '2026-11-27', minSamples: 2 } };
+  assert.match(of({}, few).message, /结论 inconclusive/);
+  assert.match(of({}, few).action, /延一次/);
+  const review = { on: '2026-11-20', said: '样本不够' };
+  assert.match(of({}, { ...few, state: 'inconclusive', review }).action, /已经延过一次：由你定留还是撤/);
+  assert.equal(of({}, { state: 'kept', review }), undefined); // concluded
+});
+
+test('loop-changes: a reading that was not read is no conclusion', () => {
+  for (const over of [{ mergeGate: undefined, mergeGateUnread: true }, { mergedPulls: undefined, mergedPullsUnread: true }, { mergeGate: undefined }]) {
+    const f = find(withChanges([CHANGE], over), 'loop-change:LC-001');
+    assert.deepEqual([f.level, f.action], ['no-sample', '']);
+    assert.match(f.message, /这次下不了结论.*读不到/);
+  }
+});
+
+test('loop-changes: every reading a row can name is one this report gives numbers for', () => {
+  const found = '| 1190 | x（发现于 主机 2026-11-25） | P2 | lane | 开放 |';
+  const findings = withChanges([CHANGE], { ciJobs: [9, 10], legacy: rows(found) });
+  const given = (reading) => findings.find((f) => f.key === reading)?.values ?? {};
+  for (const [reading, fields] of Object.entries(READINGS).filter(([r]) => r !== 'loop-changes')) {
+    assert.deepEqual(Object.keys(given(reading)).sort(), [...Object.keys(fields), 'samples'].sort(), reading);
+  }
+  // The ledger's own reading is not a finding with values: a row that names it is judged by it.
+  const own = (limit) => ({
+    ...CHANGE,
+    id: 'LC-002',
+    pr: 52,
+    expects: [{ reading: 'loop-changes', field: 'concluded', baseline: 0, direction: 'up' }],
+    guardrails: [{ reading: 'loop-changes', field: 'missing', limit }],
+  });
+  const done = { ...CHANGE, state: 'kept', review: { on: '2026-11-27', said: 'x' } };
+  const of = (...args) => find(withChanges(...args), 'loop-change:LC-002').message;
+  assert.match(of([done, own(0)]), /结论 kept.*0 → 1（预期升，达到）.* 0（线 0，没过线）；样本 2/);
+  assert.match(of([CHANGE, own(0)]), /结论 reverted.*0 → 0（预期升，落空）/); // nothing was concluded yet
+  assert.match(of([done, own(0)], { processMerges: [merge(60)] }), /结论 reverted.* 1（线 0，变差）/);
+  assert.match(of([done, own(0)], { processMerges: undefined }), /读不到 loop-changes/);
+});
+
+test('loop-change-missing: a merge that changed the loop and is not in the ledger is asked for, one that is listed or older is not', () => {
+  const of = (...processMerges) => find(withChanges([CHANGE], { processMerges }), 'loop-change-missing');
+  assert.equal(of(), undefined);
+  const f = of(merge(60, { files: ['docs/state/loop.json', 'scripts/pr-gate.mjs'] }), merge(undefined, { sha: '123456789abc' }));
+  assert.deepEqual([f.level, f.owner], ['act', '合并线程']);
+  assert.match(f.message, /2 个 PR .*没有：#60（loop\.json、pr-gate\.mjs）、12345678（loop\.json）$/);
+  assert.equal(of(merge(50), merge(51)), undefined); // a row, and withoutRow
+  assert.equal(of(merge(60, { files: [] })), undefined); // nothing of it was a change to the loop
+  assert.equal(of(merge(60, { at: '2026-11-19T23:59:00.000Z' })), undefined); // before the ledger
+  const unread = find(withChanges([CHANGE], { processMerges: undefined }), 'loop-change-missing');
+  assert.equal(unread.level, 'no-sample');
+});
+
+test('gate-loosened: a merge that made a gate looser is named every time, with who allowed it', () => {
+  const loosened = ['docs/state/loop.json: guards is no longer a required check'];
+  const of = (m) => find(withChanges([CHANGE], { processMerges: [m] }), `gate-loosened:#${m.pr}`);
+  assert.equal(of(merge(50)), undefined);
+  assert.equal(of(merge(50, { loosened })).level, 'watch');
+  assert.match(of(merge(50, { loosened })).message, /批准：维护者 2026-11-13）：docs\/state\/loop\.json: guards/);
+  assert.match(of(merge(51, { loosened })).message, /批准：账本里没有写/);
+  assert.equal(of(merge(51, { loosened, at: '2026-11-19T00:00:00.000Z' })), undefined);
+});
+
+test('loop-changes: a ledger that is broken or missing is said, not passed over', () => {
+  const of = (over) => find(withChanges([CHANGE], over), 'loop-changes');
+  assert.equal(of({ changes: undefined }).level, 'watch');
+  assert.deepEqual([of({ changes: { ...changesOf(CHANGE), schema: 2 } }).level, of({ changes: undefined, changesUnreadable: 'Unexpected token' }).level], ['act', 'act']);
+});
+
+test('processFiles: records and lines that only register a check say nothing about the loop', () => {
+  const of = (file, { patch = '', sides = ['{}', '{}'] } = {}) => processFiles([file], { patch: () => patch, sides: () => sides }).length === 1;
+  const loop = (o) => JSON.stringify({ host: { version: 'v1' }, release: {}, cadence: { days: 1 }, ...o });
+  assert.equal(of('docs/state/loop.json', { sides: [loop(), loop({ host: { version: 'v2' }, release: { freeze: {} } })] }), false);
+  assert.equal(of('docs/state/loop.json', { sides: [loop(), loop({ host: { version: 'v2' }, cadence: { days: 2 } })] }), true);
+  assert.equal(of('.github/workflows/ci.yml', { patch: '@@ -1 +1,2 @@\n a\n+          scripts/x.test.mjs' }), false);
+  assert.equal(of('.github/workflows/ci.yml', { patch: '@@ -1 +1,2 @@\n a\n+        if: false' }), true);
+  assert.equal(of('.github/workflows/staging.yml'), false);
+  for (const file of ['.github/workflows/e2e.yml', 'scripts/pr-gate.mjs', 'docs/runbooks/dev-loop.md', 'docs/state/review-map.json']) assert.equal(of(file), true, file);
+});
+
+test('ci-jobs: the jobs that ran on each merged head, skipped ones and other apps left out', () => {
+  const check = (conclusion, slug = 'github-actions') => ({ conclusion, app: { slug } });
+  assert.equal(jobsRun([check('success'), check('failure'), check('skipped'), check('success', 'github-advanced-security')]), 2);
+  const line = (over) => find(assess(quiet(over)), 'ci-jobs');
+  assert.match(line({ ciJobs: [9, 10, 6] }).message, /3 个代码 PR，合入的 head 上平均跑了 8\.3 个作业/);
+  assert.deepEqual(line({ ciJobs: [] }).values, { samples: 0, 'jobs-per-pull': undefined });
+  assert.equal(line({ ciJobsUnread: true }).level, 'no-sample');
+  assert.equal(line({}), undefined);
 });
