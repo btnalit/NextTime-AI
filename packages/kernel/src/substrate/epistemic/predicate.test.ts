@@ -898,12 +898,12 @@ describe('paths of a reading-compare check (OC-1)', () => {
         byName: { web: answer.containers[0] },
         groups: [answer.containers, []],
       };
-      expect(readsFieldNeverThere(more, path.replace('$', 'name'))).toBe(false);
-      expect(readsFieldNeverThere(more, path.replace('$', 'Name'))).toBe(true);
+      expect(readsFieldNeverThere(more, path.replaceAll('$', 'name'))).toBe(false);
+      expect(readsFieldNeverThere(more, path.replaceAll('$', 'Name'))).toBe(true);
       // Nothing there to read a name of.
       for (const none of [[], null]) {
         const bare = { containers: none, images: none, byName: none && {}, groups: none };
-        expect(readsFieldNeverThere(bare, path.replace('$', 'Name'))).toBe(false);
+        expect(readsFieldNeverThere(bare, path.replaceAll('$', 'Name'))).toBe(false);
       }
     });
     it.each([
