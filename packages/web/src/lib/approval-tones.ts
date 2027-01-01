@@ -38,7 +38,7 @@ export const ACTION_REQUEST_TONES: Readonly<Record<ActionRequestStatus, ChipStyl
 /** `Operation.mode` (design §6.3): observe is read-only reach (teal), execute changes the world
  *  and is the mode approvals exist for (amber). */
 export const OPERATION_MODE_TONES: Readonly<Record<OperationMode, ChipStyle>> = {
-  observe: { tone: 'observe', label: { zh: '观察', en: 'Observe' } },
+  observe: { tone: 'observe', label: { zh: '只读', en: 'Read-only' } },
   execute: { tone: 'warn', label: { zh: '执行', en: 'Execute' } },
 };
 

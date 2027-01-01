@@ -2012,7 +2012,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '应用管理员提案',
     en: 'Apply an admin proposal',
     zhHint:
-      '在本工作区应用发来的管理员提案，记成一条安装历史，可从那里撤销；发布的版本记为智能体起草、由你发布。提案带平台部分时，要等平台管理员先应用它。',
+      '在本工作区应用发来的管理员提案，记成一条安装记录，可从那里撤销；发布的版本记为智能体起草、由你发布。提案带平台部分时，要等平台管理员先应用它。',
     enHint:
       'Applies an admin proposal sent here as one install record, which can be rolled back from there; each version it publishes is recorded as drafted by an agent and published by you. When the proposal has a platform part, a platform administrator applies that part first.',
   },
@@ -2149,10 +2149,10 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       "Installs the pack's latest version into this workspace as reviewed, leaving an install record.",
   },
-  // S11 P1-B: 能力包 · 安装历史.
+  // S11 P1-B: 能力包 · 安装记录.
   list_change_segments: {
-    zh: '查看安装历史',
-    en: 'List install history',
+    zh: '列出安装记录',
+    en: 'List install records',
     zhHint: '列出本工作区每次安装或升级能力包留下的安装记录，最新的在前。',
     enHint:
       'Lists the install records each pack install or upgrade left in this workspace, newest first.',
@@ -2179,7 +2179,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       'Returns each change of an install record to what it was (each ontology, Skill or Worker goes back a version, or is no longer installed; an Operation publishes its previous approval settings again); data already written stays.',
   },
-  // S11 P1-E: 安装历史 · 核验.
+  // S11 P1-E: 安装记录 · 核验.
   verify_change_segment: {
     zh: '核验安装记录',
     en: 'Verify install record',
@@ -2413,15 +2413,15 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '写入的关系不符合本体约束，被拒绝或告警。',
     enHint: 'A link write did not fit the ontology; it was refused or flagged.',
   },
-  // UX acceptance of #650 (P3-1/P3-2): named as 能力包 · 安装历史 names them — each pack install
+  // UX acceptance of #650 (P3-1/P3-2): named as 能力包 · 安装记录 names them — each pack install
   // or upgrade is one 安装记录, each thing it changed one 改动项.
   'change_item.apply': {
     zh: '改动项已写入',
     en: 'Change written',
     zhHint:
-      '安装或升级能力包时，安装记录里的一项改动已写入（如发布的本体版本），记下来源、前后版本和确认人。在「能力包 · 安装历史」里查看。',
+      '安装或升级能力包时，安装记录里的一项改动已写入（如发布的本体版本），记下来源、前后版本和确认人。在「能力包 · 安装记录」里查看。',
     enHint:
-      'A change of an install record was written when a pack was installed or upgraded (such as the ontology version it published), with its source, before / after and who confirmed it. See Packs · Install history.',
+      'A change of an install record was written when a pack was installed or upgraded (such as the ontology version it published), with its source, before / after and who confirmed it. See Packs · Install records.',
   },
   'change_item.roll_back': {
     zh: '改动项已撤销',

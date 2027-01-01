@@ -43,6 +43,7 @@
 | [`attachment-extraction-design-2026-12-17.md`](attachment-extraction-design-2026-12-17.md) | 对话附件第三期（AT6）的默认方案：抽取运行与抽取候选、平台核对原文位置、本人逐条接受后写成 `extracted` 的 Fact、可见性与冲突；第 19 节是五个分叉与协调线程的决定 |
 | [`redaction-boundary-design-2026-11-27.md`](redaction-boundary-design-2026-11-27.md) | 脱敏换边界的设计决定（类遗留 962 及其队列） |
 | [`redaction-write-entry-design-2027-01-01.md`](redaction-write-entry-design-2027-01-01.md) | 脱敏写入口的一页设计（未实现；凭据席位 2027-01-01 定了 D1–D7）：类遗留 1016 与遗留 1239 的共同边界，分三片做 |
+| [`docker-gate-proxy-design-2027-01-01.md`](docker-gate-proxy-design-2027-01-01.md) | docker 门前面的代理只放行门用到的七种请求（遗留 1164，未实现），以及平台自己的容器能不能读的三个选项（等维护者定） |
 | [`tool-result-and-budget-design-2026-11-27.md`](tool-result-and-budget-design-2026-11-27.md) | 门工具结果与 Task 预算的设计（遗留 967） |
 
 ## 3. 已完成或被接替的阶段方案

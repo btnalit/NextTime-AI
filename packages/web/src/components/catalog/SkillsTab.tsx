@@ -27,16 +27,23 @@ import type { ProposerOnlyAction } from '../../lib/publish-authority.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
-import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
-import { List, ListRow } from '../kit/list-row.js';
+import type { KeyValueItem } from '../kit/key-value.js';
+import { List } from '../kit/list-row.js';
 import { MasterDetail, nothingToPick } from '../kit/master-detail.js';
 import { SkeletonRows } from '../kit/skeleton.js';
-import { StatusChip } from '../kit/status-chip.js';
 import { StillNeeded } from '../kit/still-needed.js';
 // `useToast` stays on `components/ui/Toast` — `App.tsx` mounts that provider (not `kit/toast`'s
 // own, separate context), so `kit/toast`'s hook would make this page's publish/deprecate/discard
 // toasts a silent no-op (same reason `ApprovalQueuePage.tsx`/`TasksPage.tsx` keep it).
 import { useToast } from '../ui/Toast.js';
+import {
+  CATALOG_LIST,
+  CatalogDetailHead,
+  CatalogFacts,
+  CatalogRow,
+  CatalogSection,
+  CatalogWrittenBy,
+} from './CatalogLayout.js';
 import { DraftExpiryNote, type EditorState } from './CatalogShared.js';
 import {
   type CatalogTabProps,
@@ -53,12 +60,14 @@ import {
   catalogSectionTab,
   familyVersionLine,
   isOwnDraftOrUnknown,
+  listedCount,
   listedKey,
   offersReject,
   proposerItem,
   proposerOnlyFor,
   useCatalogTabFocusFallback,
   useCloseRetiredFamily,
+  useReportCount,
 } from './CatalogTabParts.js';
 import { AgentDraftMark, draftOriginItem } from './DraftOrigin.js';
 import { MarkdownPreview } from './MarkdownPreview.js';
@@ -222,66 +231,108 @@ function SkillDetailView({
     skillId: row.id,
     version: row.version,
   });
-  const titleRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new request moves focus.
   useEffect(() => {
     if (!focusTitle) return;
     titleRef.current?.focus();
     onTitleFocused();
   }, [focusTitle]);
-  const items: KeyValueItem[] = [
-    { key: 'description', label: t('描述', 'Description'), value: row.description },
-  ];
+  const written: KeyValueItem[] = [];
   if (row.proposedBy) {
-    items.push(proposerItem(http, row.proposedBy, t, 'skill-detail-proposer'));
+    written.push(proposerItem(http, row.proposedBy, t, 'skill-detail-proposer'));
   }
   const skillOrigin = draftOriginItem(row.origin, row.status, t, 'skill-detail-origin');
-  if (skillOrigin !== null) items.push(skillOrigin);
+  if (skillOrigin !== null) written.push(skillOrigin);
+  const applies: KeyValueItem[] = [];
   const gateKinds = row.applicable?.gateKinds as readonly string[] | undefined;
   const objectTypes = row.applicable?.objectTypes as readonly string[] | undefined;
   if (gateKinds && gateKinds.length > 0) {
-    items.push({
+    applies.push({
       key: 'gateKinds',
-      label: t('适用的门类型', 'applicable.gateKinds'),
+      label: t('适用的门类型', 'Kinds of gate'),
       value: gateKinds.join(', '),
       mono: true,
     });
   }
   if (objectTypes && objectTypes.length > 0) {
-    items.push({
+    applies.push({
       key: 'objectTypes',
-      label: t('适用的对象类型', 'applicable.objectTypes'),
+      label: t('适用的对象类型', 'Object types'),
       value: objectTypes.join(', '),
       mono: true,
     });
   }
 
   return (
-    <div className="stack" data-testid="skill-detail" data-skill-id={row.id}>
-      <header className="stack-s">
-        <div className="row-wrap">
-          <StatusChip machine="publishable" status={row.status} size="s" />
-          <strong ref={titleRef} tabIndex={-1} className="catalog-detail-title wrap-anywhere">
+    <div className="catalog-detail" data-testid="skill-detail" data-skill-id={row.id}>
+      <CatalogDetailHead
+        version={row.version}
+        status={row.status}
+        // S11 W1a E2-0: a published Skill's next version keeps its id and name; a draft is
+        // published or discarded first (409 draft_pending), so only the copy is offered on one.
+        tools={
+          <>
+            {' '}
+            {canPropose && row.status === 'published' ? (
+              <Button
+                variant="secondary"
+                size="s"
+                onClick={onEditAsNewVersion}
+                data-testid="catalog-edit-as-draft"
+              >
+                {t('编辑（新版本草稿）', 'Edit as new draft version')}
+              </Button>
+            ) : null}
+            {canPropose && row.status !== 'draft' ? (
+              <Button
+                variant="ghost"
+                size="s"
+                onClick={onSaveAsNew}
+                data-testid="catalog-save-as-new"
+              >
+                {t('另存为新的 Skill', 'Save as a new Skill')}
+              </Button>
+            ) : null}
+            {canDeprecate && row.status === 'published' ? (
+              <DeprecateConfirm
+                busy={busy}
+                target={row.name}
+                onConfirm={onDeprecate}
+                testId={`skill-deprecate-confirm-${row.id}`}
+              />
+            ) : null}
+          </>
+        }
+        title={
+          <h2 ref={titleRef} tabIndex={-1} className="catalog-detail-title wrap-anywhere">
             {row.name}
-          </strong>
-          <span className="text-3 text-small">v{row.version}</span>
-        </div>
-        {row.status === 'published' ? (
-          <PackOrigin
-            http={http}
-            target={{ kind: 'skill', skillId: row.id }}
-            testId="skill-detail-pack-origin"
-          />
-        ) : null}
+          </h2>
+        }
+        line={
+          row.status === 'published' ? (
+            <PackOrigin
+              http={http}
+              target={{ kind: 'skill', skillId: row.id }}
+              testId="skill-detail-pack-origin"
+            />
+          ) : undefined
+        }
+      />
+      {row.status === 'draft' ? (
         <PublishableStepper status={row.status} testId="skill-detail-stepper" />
-      </header>
+      ) : null}
 
       {versionNote}
 
-      <KeyValue items={items} />
+      <CatalogSection title={t('做什么', 'What it does')}>
+        <p className="catalog-detail-text">{row.description}</p>
+        {applies.length > 0 ? <CatalogFacts items={applies} /> : null}
+      </CatalogSection>
 
-      <div className="stack-s">
-        <span className="section-title">{t('正文', 'SKILL.md body')}</span>
+      <CatalogWrittenBy status={row.status} items={written} testId="skill-detail-written" />
+
+      <CatalogSection title={t('正文', 'SKILL.md body')}>
         {skillDetail.state.status === 'loading' ? (
           <SkeletonRows count={2} label="Loading body" testId="skill-detail-body-loading" />
         ) : skillDetail.state.status === 'ready' && skillDetail.state.data ? (
@@ -289,7 +340,7 @@ function SkillDetailView({
         ) : (
           <span className="text-3">—</span>
         )}
-      </div>
+      </CatalogSection>
 
       {/* S11 W1a E2-1: the family's statistics — builders and up only (the section decides). */}
       <SkillUsageSection http={http} skillId={row.id} />
@@ -322,23 +373,6 @@ function SkillDetailView({
         />
       ) : null}
       <div className="row-wrap">
-        {/* S11 W1a E2-0: a published Skill's next version keeps its id and name; a draft is
-            published or discarded first (409 draft_pending), so only the copy is offered on one. */}
-        {canPropose && row.status === 'published' ? (
-          <Button
-            variant="ghost"
-            size="s"
-            onClick={onEditAsNewVersion}
-            data-testid="catalog-edit-as-draft"
-          >
-            {t('编辑（新版本草稿）', 'Edit as new draft version')}
-          </Button>
-        ) : null}
-        {canPropose ? (
-          <Button variant="ghost" size="s" onClick={onSaveAsNew} data-testid="catalog-save-as-new">
-            {t('另存为新的 Skill', 'Save as a new Skill')}
-          </Button>
-        ) : null}
         {canPublish && row.status === 'draft' ? (
           // ux-lint-allow-disabled: the line at the end of this row says why (`skill-actions-held`).
           <Button
@@ -351,15 +385,13 @@ function SkillDetailView({
           >
             {t('发布', 'Publish')}
           </Button>
-        ) : canDeprecate && row.status === 'published' ? (
-          <DeprecateConfirm
-            busy={busy}
-            target={row.name}
-            onConfirm={onDeprecate}
-            testId={`skill-deprecate-confirm-${row.id}`}
-          />
         ) : proposerOnly !== null ? (
           <ProposerOnlyHint action={proposerOnly} />
+        ) : null}
+        {canPropose && row.status === 'draft' ? (
+          <Button variant="ghost" size="s" onClick={onSaveAsNew} data-testid="catalog-save-as-new">
+            {t('另存为新的 Skill', 'Save as a new Skill')}
+          </Button>
         ) : null}
         {canDiscard && row.status === 'draft' ? (
           <DiscardDraftConfirm
@@ -409,7 +441,7 @@ function SkillDetailView({
   );
 }
 
-export function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
+export function SkillsTab({ http, itemId, onSelectItem, onCount }: CatalogTabProps) {
   const t = useT();
   const permissions = usePermissions();
   const can = useRoleCan(http);
@@ -426,6 +458,7 @@ export function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   const [rejectionsRead, setRejectionsRead] = useState(0);
 
   const rows = skills.state.status === 'ready' ? skills.state.data.items : [];
+  useReportCount(onCount, listedCount(skills.state));
   useCatalogTabFocusFallback(
     skills.state.status === 'ready' ? listedKey(itemId, rows, (row: SkillRow) => row.id) : null,
   );
@@ -640,24 +673,28 @@ export function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
     </div>
   ) : null;
 
+  const toolbar =
+    skills.state.status === 'ready' ? (
+      <DraftToolbar
+        canPropose={canPropose}
+        onNewDraft={() => openEditor({ kind: 'new' })}
+        onRefresh={refresh}
+        refreshing={skills.state.refreshing}
+        testId="skills-new-draft"
+        nothingYet={rows.length === 0 && itemId === undefined}
+      />
+    ) : null;
+
   const list =
     skills.state.status !== 'ready' ? (
       <DegradedList
         status={skills.state.status === 'loading' ? 'loading' : 'error'}
         error={skills.state.status === 'error' ? skills.state.error : undefined}
         reload={() => void skills.reload()}
-        capabilityLabel="list_skills"
+        what={t('Skill', 'Skills')}
       />
     ) : (
       <div className="stack-s">
-        <DraftToolbar
-          canPropose={canPropose}
-          onNewDraft={() => openEditor({ kind: 'new' })}
-          onRefresh={refresh}
-          refreshing={skills.state.refreshing}
-          testId="skills-new-draft"
-          nothingYet={rows.length === 0 && itemId === undefined}
-        />
         <DraftExpiryNote testId="skills-draft-expiry-note" />
         {rows.length === 0 ? (
           <EmptyState
@@ -669,28 +706,22 @@ export function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
             testId="catalog-empty"
           />
         ) : (
-          <List ariaLabel="Skills" testId="catalog-list">
+          <List ariaLabel="Skills" testId="catalog-list" className={CATALOG_LIST}>
             {rows.map((row) => (
-              <ListRow
+              <CatalogRow
                 key={row.id}
                 testId="catalog-row"
                 selected={row.id === itemId}
                 onSelect={() => selectRow(row.id)}
-              >
-                <span
-                  className="row"
-                  style={{ justifyContent: 'space-between', alignItems: 'flex-start', minWidth: 0 }}
-                >
-                  <span className="row-wrap grow">
-                    <span className="wrap-anywhere">{row.name}</span>
-                    <AgentDraftMark origin={row.origin} status={row.status} />
+                name={row.name}
+                status={row.status}
+                mark={<AgentDraftMark origin={row.origin} status={row.status} />}
+                line={
+                  <span>
+                    {familyVersionLine(row, t)} · {row.description}
                   </span>
-                  <StatusChip machine="publishable" status={row.status} size="s" />
-                </span>
-                <span className="truncate text-3">
-                  {familyVersionLine(row, t)} · {row.description}
-                </span>
-              </ListRow>
+                }
+              />
             ))}
           </List>
         )}
@@ -813,6 +844,7 @@ export function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
 
   return (
     <MasterDetail
+      filters={toolbar}
       list={list}
       autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
       detail={
