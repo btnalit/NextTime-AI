@@ -8,6 +8,7 @@ import type {
   GatekeeperDetailWire,
   GatekeeperListItemWire,
   Operation,
+  PackWire,
   PreviewGateInstanceEnableResultWire,
   Role,
 } from '@nexttime/shared';
@@ -294,7 +295,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     }
 
     /** A platform gate instance offered to every workspace. */
-    async function platformInstance(endpoint?: string): Promise<string> {
+    async function platformInstance(endpoint?: string, connector?: string): Promise<string> {
       const gateId = `detach-${randomUUID().slice(0, 8)}`;
       const client = await pool.connect();
       try {
@@ -303,7 +304,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           client,
           {
             gateId,
-            connector: `${gateId}-system`,
+            connector: connector ?? `${gateId}-system`,
             transportKind: 'http',
             endpoint: endpoint ?? `https://${gateId}.example.invalid`,
             displayName: `Gate ${gateId}`,
@@ -890,10 +891,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         (
           await rowsOf<{ status: string }>('select status from action_requests where id = $1', id)
         )[0]?.status;
-      /** Reattached: the queue drains, and the gate is sent none of what was approved before. */
-      async function drainedWithoutCalling(gatekeeperId: string, requestId: string) {
+      /** The gate's queue drains; what became of the request. */
+      async function drained(gatekeeperId: string, requestId: string) {
         expect(await statusOf(requestId)).toBe('auto_approved');
-        await asOwner('reattach_gatekeeper', { gatekeeperId });
         gate.calls.length = 0;
         const withTransaction = createAdminWithTransaction(pool);
         const executor = createGatekeeperActionExecutor({
@@ -905,17 +905,24 @@ describe.runIf(DATABASE_URL !== undefined)(
           ownerId,
           gatekeeperId,
         );
+        return inWorkspace((client) => getActionRequest(client, workspaceId, requestId));
+      }
+      /** Reattached: the gate is sent none of what was approved before. */
+      async function drainedWithoutCalling(gatekeeperId: string, requestId: string) {
+        await asOwner('reattach_gatekeeper', { gatekeeperId });
+        expect(await drained(gatekeeperId, requestId)).toMatchObject({
+          status: 'failed',
+          failureKind: 'refused',
+        });
         expect(gate.calls).toEqual([]);
-        const row = await inWorkspace((client) => getActionRequest(client, workspaceId, requestId));
-        expect(row).toMatchObject({ status: 'failed', failureKind: 'refused' });
+      }
+      async function grantAndAllow(gatekeeperId: string) {
+        await asOwner('connect_gatekeeper', { gatekeeperId, principalId: memberId });
+        await allow(gatekeeperId);
       }
       async function allowedGate() {
         const made = await selfGate();
-        await asOwner('connect_gatekeeper', {
-          gatekeeperId: made.gatekeeperId,
-          principalId: memberId,
-        });
-        await allow(made.gatekeeperId);
+        await grantAndAllow(made.gatekeeperId);
         return made;
       }
 
@@ -926,11 +933,20 @@ describe.runIf(DATABASE_URL !== undefined)(
         await detach(gatekeeperId);
         expect(await statusOf(front.id)).toBe('rejected');
         await drainedWithoutCalling(gatekeeperId, behind.id);
+
+        // One made since, on authority given anew, is sent — whatever became of another gate.
+        await grantAndAllow(gatekeeperId);
+        const since = await inWorkspace((client) => requestOn(client, gatekeeperId));
+        await detach((await selfGate()).gatekeeperId);
+        await drained(gatekeeperId, since.id);
+        expect(gate.calls).toEqual([expect.stringMatching(/^apply /)]);
       });
 
       it('made after the detach’s transaction began, before it had the gate’s lock: refused', async () => {
         const { gatekeeperId } = await allowedGate();
         const request = await inWorkspace(async (client) => {
+          // A request's time is read to the millisecond: apart enough to tell the two starts.
+          await client.query('select pg_sleep(0.01)');
           const made = await inWorkspace((other) => requestOn(other, gatekeeperId));
           await openGateDetachment(client, workspaceId, gatekeeperId, ownerId);
           return made;
@@ -1129,6 +1145,28 @@ describe.runIf(DATABASE_URL !== undefined)(
         state: 'connected',
         gatekeepers: [ofGate],
       });
+    });
+
+    it('list_packs: a pack that needs the system names the detached gate, the one to reattach', async () => {
+      const gatekeeperId = await enable(await platformInstance(undefined, 'docker'));
+      const needed = async () =>
+        (await asOwner<{ items: PackWire[] }>('list_packs', {})).items.find(
+          (pack) => pack.name === 'ops-base',
+        )?.requirements;
+      const ofGate = { id: gatekeeperId, name: expect.any(String) };
+      const connected = [{ connector: 'docker', state: 'connected', gatekeepers: [ofGate] }];
+      expect(await needed()).toMatchObject(connected);
+      expect((await needed())?.[0]).not.toHaveProperty('detached');
+      await detach(gatekeeperId);
+      expect(await needed()).toMatchObject([
+        {
+          connector: 'docker',
+          state: 'can_enable',
+          gatekeepers: [],
+          offered: [],
+          detached: [ofGate],
+        },
+      ]);
     });
 
     it('a detached gate the workspace connected itself, now at a platform instance’s address: enabling the instance links it and reattaches it', async () => {
