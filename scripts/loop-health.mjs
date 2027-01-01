@@ -1037,7 +1037,12 @@ export function saveActs(file, acts) {
  * is not such a list.
  */
 export function saveReadings(file, day, findings) {
-  const days = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  let days = [];
+  try {
+    days = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
   if (!Array.isArray(days) || !days.every((d) => isRecord(d) && typeof d.day === 'string')) throw new TypeError('not a list of { day, readings }');
   const readings = Object.fromEntries(findings.filter((f) => f.values).map((f) => [f.key.split(':')[0], f.values]));
   const kept = [...days.filter((d) => d.day !== day), { day, readings }].sort((a, b) => (a.day < b.day ? -1 : 1));
