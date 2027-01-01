@@ -33,7 +33,7 @@ const template = readFileSync(
 const RUNNING = template.replace('${BIND_CONFIG}', ':2375');
 // Lines as haproxy writes them: what the gate asks, this check's own probes, the Engine's own 403.
 const line = (server, times, status, flags, request) =>
-  `172.18.0.3:38358 [01/Jan/2027:08:03:58.427] dockerfrontend ${server} ${times} ${status} 0 - - ${flags} 2/2/0/0/0 0/0 "${request} HTTP/1.1"`;
+  `192.0.2.3:38358 [01/Jan/2027:08:03:58.427] dockerfrontend ${server} ${times} ${status} 0 - - ${flags} 2/2/0/0/0 0/0 "${request} HTTP/1.1"`;
 const served = (status, request) =>
   line('dockerbackend/dockersocket', '0/0/0/7/7', status, '----', request);
 const refused = (request) => line('dockerfrontend/<NOSRV>', '0/-1/-1/-1/0', 403, 'PR--', request);
