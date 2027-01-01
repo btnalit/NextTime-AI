@@ -1275,7 +1275,7 @@ export function WorkersTab({ http, itemId, onSelectItem, onCount }: CatalogTabPr
   );
 
   const list = (
-    <div className="stack-s">
+    <div className="stack">
       {myDraftRows.length > 0 ? (
         <div className="stack-s" data-testid="workers-my-drafts-section">
           <span className="section-title">{t('我的草稿', 'My drafts')}</span>

@@ -3149,6 +3149,42 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   padding: 14px 16px;
 }
 
+/* Wide, a row's marks and its button stand on one line, against both lines of text. */
+@media (min-width: 768px) {
+  .pack-card > li > button {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 8px;
+  }
+
+  .pack-card .catalog-row-line {
+    display: contents;
+  }
+
+  .pack-card .catalog-row-name {
+    grid-area: 1 / 1;
+  }
+
+  .pack-card .catalog-row-facts {
+    grid-area: 2 / 1;
+  }
+
+  .pack-card .catalog-row-name + * {
+    grid-area: 1 / 2 / 3;
+  }
+
+  .pack-card .catalog-row-name + * + * {
+    grid-area: 1 / 3 / 3;
+  }
+}
+
+/* The names inside 能力目录 and 能力包 are said as they are spelled: 「Worker 定义」, not 「WORKER」. */
+:is(.catalog-page, .packs-page) .section-title {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 /* What a pack row says is the reason to open it: shown whole. */
 .packs-page .catalog-row-facts {
   white-space: normal;

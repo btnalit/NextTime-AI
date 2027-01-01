@@ -511,7 +511,11 @@ function OperationDetailView({
           <>
             <span className="mono">{actionKindTagText(row.name)}</span>
             {' · '}
-            <RouteLink href={hrefs.gatekeeper(row.gatekeeperId)} testId="operation-detail-system">
+            <RouteLink
+              href={hrefs.gatekeeper(row.gatekeeperId)}
+              className="link-inline"
+              testId="operation-detail-system"
+            >
               {nameOf(gatekeeperNames, row.gatekeeperId) ?? shortId(row.gatekeeperId)}
             </RouteLink>
             <SameNameId id={row.gatekeeperId} same={gateSame} />

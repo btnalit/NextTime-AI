@@ -532,7 +532,7 @@ function PackDetail({
       </header>
       {newer.length > 0 ? (
         <CatalogSection
-          title={t(`v${pack.latestVersion} 改了什么`, `What v${pack.latestVersion} changes`)}
+          title={t('升级会改什么', 'What upgrading changes')}
           testId="catalog-pack-newer"
         >
           <PackVersions versions={newer} pack={pack} />
