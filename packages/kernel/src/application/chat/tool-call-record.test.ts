@@ -10,6 +10,9 @@ import {
   redactToolArgs,
   redactToolResult,
   rescrubStoredToolCallResult,
+  shownToolCallId,
+  shownToolName,
+  storedToolCallIdentityHides,
   storedToolCallResultTailUnproven,
 } from './tool-call-record.js';
 
@@ -278,7 +281,114 @@ describe('legacy 185 — a result never shows what the same call’s args hid', 
   });
 });
 
+describe('shownToolCallId, shownToolName — one rule for every copy', () => {
+  const TOKEN = `ghp_${'F'.repeat(36)}`;
+  const REPLACED = /^redacted-[0-9a-f]{12}$/;
+
+  it.each([
+    ['Anthropic', 'toolu_01A09q90qw90lq917835lq9x'],
+    ['OpenAI chat', 'call_abcDEF123ghiJKL456mnoPQ7'],
+    [
+      'OpenAI responses, as pi joins the two',
+      `call_abcDEF123ghiJKL456mnoPQ7|fc_${'0a1b2c3d'.repeat(6)}`,
+    ],
+    ['43 characters of base64url', 'q7Lm2Xv9Kp4Rt8Wn3YbZ-5Hs6Jd1Fg0_cVbNmAeRtYu'],
+    ['worker mode’s, for a call with none', '(no id)'],
+    ['the longest one read', 'x'.repeat(256)],
+  ])('an id of a provider stays as it is: %s', (_provider, id) => {
+    expect(shownToolCallId(id)).toEqual({ value: id, redactedValues: 0 });
+  });
+
+  it('a replaced id is the same text each time, and another id another text', () => {
+    const shown = shownToolCallId(`call_1 ${TOKEN}`);
+    expect(shown).toEqual({ value: expect.stringMatching(REPLACED), redactedValues: 1 });
+    expect(shownToolCallId(`call_1 ${TOKEN}`)).toEqual(shown);
+    expect(shownToolCallId(`call_2 ${TOKEN}`).value).not.toBe(shown.value);
+    // Read again, it stays.
+    expect(shownToolCallId(shown.value)).toEqual({ value: shown.value, redactedValues: 0 });
+  });
+
+  it('an id over the bound is told apart by all of it, and counts no value', () => {
+    const long = 'x'.repeat(257);
+    expect(shownToolCallId(long)).toEqual({
+      value: expect.stringMatching(REPLACED),
+      redactedValues: 0,
+    });
+    expect(shownToolCallId(`${long}a`).value).not.toBe(shownToolCallId(`${long}b`).value);
+  });
+
+  it('a name keeps the rest of its text, up to its bound', () => {
+    expect(shownToolName('list_facts')).toEqual({ value: 'list_facts', redactedValues: 0 });
+    expect(shownToolName(`run ${TOKEN} now`)).toEqual({
+      value: `run ${REDACTED} now`,
+      redactedValues: 1,
+    });
+    expect(shownToolName('n'.repeat(300)).value).toBe('n'.repeat(256));
+  });
+
+  it('a record shows both the same way, and counts them with its payloads', () => {
+    const stored = record({
+      toolCallId: TOKEN,
+      name: `tool ${TOKEN}`,
+      hasArgs: true,
+      args: { note: TOKEN },
+    });
+    expect(ToolCallMessageContentSchema.parse(stored)).toMatchObject({
+      text: `tool ${REDACTED}`,
+      toolCallId: shownToolCallId(TOKEN).value,
+      name: `tool ${REDACTED}`,
+      args: { text: `{"note":"${REDACTED}"}` },
+      redactedValues: 3,
+    });
+    expect(JSON.stringify(stored)).not.toContain('ghp_');
+  });
+
+  it('a name counts its tail (redaction boundary stage 1b)', () => {
+    const stored = record({ name: 'run password="abc def' });
+    expect(stored.name).toBe(`run password=${REDACTED}`);
+    expect(stored).toMatchObject({ redactedValues: 1, redactedTails: 1 });
+  });
+
+  it('storedToolCallIdentityHides agrees with both, but for the length bound', () => {
+    const clean = { ...record() } as Record<string, unknown>;
+    expect(storedToolCallIdentityHides(clean)).toBe(false);
+    expect(storedToolCallIdentityHides({ ...clean, name: null })).toBe(false);
+    expect(storedToolCallIdentityHides({ ...clean, toolCallId: 'x'.repeat(300) })).toBe(false);
+    expect(storedToolCallIdentityHides({ ...clean, toolCallId: TOKEN })).toBe(true);
+    expect(storedToolCallIdentityHides({ ...clean, name: `tool ${TOKEN}` })).toBe(true);
+    // One written now is never one of them.
+    const now = { ...record({ toolCallId: TOKEN, name: `tool ${TOKEN}` }) };
+    expect(storedToolCallIdentityHides(now as Record<string, unknown>)).toBe(false);
+  });
+});
+
 describe('redactMessageContent — a stored reply', () => {
+  it('reads every field of a reply, and keeps them apart', () => {
+    const TOKEN = `ghp_${'F'.repeat(36)}`;
+    const read = redactMessageContent({
+      text: 'done',
+      parts: [{ note: `see ${TOKEN}`, password: 'FAKE-plain-word' }, 3, null],
+      token: 'FAKE-plain-word',
+      [TOKEN]: 'a',
+      [`${TOKEN}x`]: 'b',
+    });
+    expect(read).toEqual({
+      value: {
+        text: 'done',
+        parts: [{ note: `see ${REDACTED}`, password: REDACTED }, 3, null],
+        token: REDACTED,
+        [REDACTED]: 'a',
+        // Two names that come out the same stay two fields.
+        [`${REDACTED} (2)`]: 'b',
+      },
+      redactedValues: 5,
+      cut: false,
+    });
+    const long = redactMessageContent({ text: 'ok', parts: ['a'.repeat(MESSAGE_TEXT_MAX_CHARS)] });
+    expect(long.cut).toBe(true);
+    expect(JSON.stringify(long.value).length).toBeLessThan(MESSAGE_TEXT_MAX_CHARS + 100);
+  });
+
   it('scrubs a Handle the agent repeated, and cuts a reply past its bound before scrubbing', () => {
     expect(redactMessageContent({ text: `我的 Handle 是 ${HANDLE}` })).toEqual({
       value: { text: `我的 Handle 是 ${REDACTED}` },

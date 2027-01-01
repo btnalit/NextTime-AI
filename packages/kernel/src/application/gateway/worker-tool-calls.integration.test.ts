@@ -6,14 +6,26 @@ import {
   AUDIT_WITHHELD_VALUE,
   type CapabilityScope,
   MAX_WORKER_RUN_TOOL_CALL_RECORDS,
+  ReportToolCallsParamsSchema,
   type ReportedToolCall,
   type Role,
   type ToolCallMessageContent,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import {
+  type FieldPath,
+  probe,
+  probesFor,
+  textFields,
+  withField,
+} from '../chat/text-field-probes.js';
+import {
+  TOOL_CALL_ARGS_PREVIEW_CHARS,
+  TOOL_CALL_RESULT_PREVIEW_CHARS,
+} from '../chat/tool-call-record.js';
 import { storeWorkerToolCalls } from '../task/index.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
@@ -721,6 +733,27 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await reach(taskId)).toEqual({ taken: 'read', escaped: 'read', triage: 'unknown' });
       });
 
+      it('a read names the call as its record does', async () => {
+        const { taskId, sessionId, workerRunId } = await seedTask(requesterId);
+        await load(workerRunId, ['hidden-id']);
+        await report(handleCaller(requesterId, sessionId), [
+          call(`call ${FAKE_TOKEN}`, { name: 'read', args: { path: file('hidden-id') } }),
+        ]);
+        expect(await reach(taskId)).toEqual({ 'hidden-id': 'read' });
+        const named = await admin((client) =>
+          client.query<{ read_id: string; record_id: string }>(
+            `select s.tool_call_id as read_id, c.tool_call_id as record_id
+               from worker_run_skill_reads s
+               join worker_run_tool_calls c using (workspace_id, worker_run_id)
+              where s.workspace_id = $1 and s.worker_run_id = $2`,
+            [workspaceId, workerRunId],
+          ),
+        );
+        expect(named.rows).toEqual([
+          { read_id: named.rows[0]?.record_id, record_id: expect.stringMatching(/^redacted-/) },
+        ]);
+      });
+
       it('get_task says which Skill had no room in the prompt', async () => {
         const { taskId, workerRunId } = await seedTask(requesterId);
         await load(workerRunId, ['fitted', 'too-long']);
@@ -777,6 +810,110 @@ describe.runIf(DATABASE_URL !== undefined)(
              values ('${workspaceId}', '${workerRunId}', '${unread.rows[0]?.id}', 'planted')`,
           ),
         ).rejects.toThrow(/row-level security/);
+      });
+    });
+
+    describe('legacy 1239 — every field of a report, in turn', () => {
+      const CONSOLE = ['debug', 'info', 'log', 'warn', 'error'] as const;
+      // In every probe of this file's run, so a row of another run is never taken for one.
+      const TAG = randomUUID().replaceAll('-', '').slice(0, 12);
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
+      /** The tables of this workspace with a row that holds the tag anywhere. */
+      async function tablesHolding(tag: string): Promise<string[]> {
+        return admin(async (client) => {
+          const tables = await client.query<{ name: string }>(
+            `select quote_ident(table_name) as name from information_schema.columns
+              where table_schema = 'public' and column_name = 'workspace_id'
+                and table_name in (select tablename from pg_tables where schemaname = 'public')`,
+          );
+          expect(tables.rows.map((row) => row.name)).toEqual(
+            expect.arrayContaining([
+              'audit_records',
+              'worker_run_skill_reads',
+              'worker_run_tool_calls',
+            ]),
+          );
+          const found = await client.query<{ name: string }>(
+            tables.rows
+              .map(
+                ({ name }) =>
+                  `select '${name}' as name where exists
+                     (select 1 from ${name} t where t.workspace_id = $1 and t::text like '%' || $2 || '%')`,
+              )
+              .join(' union all '),
+            [workspaceId, tag],
+          );
+          return found.rows.map((row) => row.name);
+        });
+      }
+
+      /** How much of a payload its record shows; any other field is at most 256. */
+      const SHOWN: Record<string, number> = {
+        args: TOOL_CALL_ARGS_PREVIEW_CHARS,
+        result: TOOL_CALL_RESULT_PREVIEW_CHARS,
+      };
+      const cases = textFields(ReportToolCallsParamsSchema).flatMap(({ path: at, takes }) =>
+        probesFor(takes, probe(TAG), SHOWN[String(at.at(-1))]).map(
+          ([name, given]): [string, FieldPath, unknown] => [`${at.join('.')}, ${name}`, at, given],
+        ),
+      );
+
+      it('the probe is found where it is', async () => {
+        const planted = probe(`${TAG.slice(0, 11)}z`);
+        await admin((client) =>
+          client.query(
+            'update principals set display_name = $3 where workspace_id = $1 and id = $2',
+            [workspaceId, builderId, planted],
+          ),
+        );
+        expect(await tablesHolding(`${TAG.slice(0, 11)}z`)).toEqual(['principals']);
+      });
+
+      it.each(cases)('%s', async (_title, at, given) => {
+        const logged = CONSOLE.map((level) =>
+          vi.spyOn(console, level).mockImplementation(() => {}),
+        );
+        const { taskId, sessionId } = await seedTask(requesterId);
+        const params = withField({ calls: [call('call-1')] }, at, given);
+        const answer = dispatchCapability(
+          { pool },
+          handleCaller(requesterId, sessionId),
+          'report_tool_calls',
+          params,
+        );
+        const taken = ReportToolCallsParamsSchema.safeParse(params).success;
+        // A time and an id past its bound are refused, and the refusal repeats nothing.
+        const said = await answer.then(
+          (counts) => ({ counts, stored: (counts as Counts).stored }),
+          (error: Error) => ({ refused: `${error.name} ${error.message} ${error.stack}` }),
+        );
+        expect(said).toEqual(
+          taken ? expect.objectContaining({ stored: 1 }) : { refused: expect.any(String) },
+        );
+        const page = await read(humanCaller(requesterId, 'member'), { taskId });
+        expect(page.items).toHaveLength(taken ? 1 : 0);
+        const out = JSON.stringify([said, page, logged.map((spy) => spy.mock.calls)]);
+        expect(out).not.toContain(TAG);
+        // Kept, with what stands for the value or the text before it: not a case that shows nothing.
+        if (taken) expect(out).toMatch(/\[redacted\]|redacted-[0-9a-f]{12}|a{200}/);
+        expect(await tablesHolding(TAG)).toEqual([]);
+      });
+
+      it('two calls of one report are two records, and a second report of one is known by its own id', async () => {
+        const { sessionId, workerRunId } = await seedTask(requesterId);
+        const worker = handleCaller(requesterId, sessionId);
+        const [first, second] = [call(`a ${FAKE_TOKEN}`), call(`b ${FAKE_TOKEN}`)];
+        expect(await report(worker, [first, second])).toEqual({
+          workerRunId,
+          stored: 2,
+          alreadyStored: 0,
+          overLimit: 0,
+        });
+        expect(await report(worker, [second])).toMatchObject({ stored: 0, alreadyStored: 1 });
       });
     });
 
