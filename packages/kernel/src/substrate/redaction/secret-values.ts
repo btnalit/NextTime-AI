@@ -2930,6 +2930,7 @@ function childPath(
 function shownKey(
   key: string,
   taken: ReadonlyMap<string, unknown>,
+  nextAlike: Map<string, number>,
   state: WalkState,
   path: string | undefined,
   options: RedactSecretsOptions,
@@ -2946,7 +2947,10 @@ function shownKey(
     scrubbed = `${scrubbedCut(key, length, (read) => scrubInto(read, state))}…`;
   }
   let shown = scrubbed;
-  for (let n = 2; taken.has(shown); n += 1) shown = `${scrubbed} (${n})`;
+  // Where the last key that came out the same stopped: every number before it is taken.
+  let n = nextAlike.get(scrubbed) ?? 2;
+  for (; taken.has(shown); n += 1) shown = `${scrubbed} (${n})`;
+  nextAlike.set(scrubbed, n);
   noted(state, childPath(path, shown, options), before);
   return shown;
 }
@@ -3018,6 +3022,7 @@ function redactInto(
   // The copy's fields, in the order read, become its own data properties only at the end
   // (`Object.fromEntries`): a `"__proto__"` key stays a field, never the copy's prototype.
   const out = new Map<string, unknown>();
+  const nextAlike = new Map<string, number>();
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
     if (spent(state)) {
@@ -3039,7 +3044,7 @@ function redactInto(
     else
       innerWithin =
         options.schemaLiterals === true && namesASecretField(key) ? 'property' : 'plain';
-    const written = shownKey(key, out, state, path, options);
+    const written = shownKey(key, out, nextAlike, state, path, options);
     out.set(
       written,
       redactInto(inner, options, state, innerWithin, childPath(path, written, options)),
