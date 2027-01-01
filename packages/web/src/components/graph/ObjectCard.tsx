@@ -93,12 +93,12 @@ export function ObjectCard({
       </div>
       <h2 className="graph-object-title">{name ?? shortId(object.id)}</h2>
       <p className="graph-object-line">
-        <span title={formatDateTime(object.lastObservedAt)}>
+        <span title={formatDateTime(object.lastObservedAt)} data-volatile="">
           {object.lastObservedAt
             ? t(zhJoin(seen, '观测'), `Observed ${seen}`)
             : t('没有观测过', 'Never observed')}
         </span>
-        <span title={formatDateTime(object.updatedAt)}>
+        <span title={formatDateTime(object.updatedAt)} data-volatile="">
           {t(`${changed} 更新`, `updated ${changed}`)}
         </span>
         {identity.length > 0 ? (

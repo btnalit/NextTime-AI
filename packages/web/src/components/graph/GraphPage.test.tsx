@@ -80,6 +80,8 @@ describe('GraphPage', () => {
       const time = within(row as HTMLElement).getByText(/(观测|更新)$/);
       expect(time.hasAttribute('data-volatile')).toBe(true);
     }
+    const card = await screen.findByTestId('graph-object-card');
+    expect(within(card).getByText(/更新$/).hasAttribute('data-volatile')).toBe(true);
   });
 
   it('follows nextCursor with 加载更多', async () => {
