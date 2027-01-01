@@ -50,6 +50,9 @@ export const READINGS = {
   'goal-quality': { escapes: { what: '合入之后才发现的 P1、P2', better: 'down' } },
   'merged-without-review-gate': { pulls: { what: '合入时席位裁定没过门的 PR', better: 'down' } },
   'ci-minutes': { 'per-pull': { what: '代码 PR 合入的 head 上可选跑的作业平均分钟', better: 'down' } },
+  'usage-item': { tokens: { what: '每个合入队列项的 token', better: 'down' } },
+  'usage-verdict': { tokens: { what: '每条裁定的 token', better: 'down' } },
+  'usage-context': { 'over-line': { what: '超过轮换线的常驻会话', better: 'down' } },
   'loop-changes': {
     concluded: { what: '有了结论的流程改动', better: 'up' },
     missing: { what: '近 7 天合入、过了一天还缺账本行的流程改动', better: 'down' },
