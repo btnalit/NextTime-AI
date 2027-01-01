@@ -1330,6 +1330,49 @@ describe.runIf(DATABASE_URL !== undefined)(
         await quiet(goalRunId);
       });
 
+      it.each([
+        ['ran', undefined],
+        ['was not delivered', 'not_delivered'],
+        ['was refused by its gate', 'refused'],
+        ['ended with its outcome unknown', 'outcome_unknown'],
+      ] as const)(
+        'changed by a revision while its action runs: the new step asks for its own once the old one %s',
+        async (_name, failureKind) => {
+          const goalRunId = await start([act()]);
+          await advance(goalRunId);
+          const request = await requestOf(goalRunId);
+          await as(ownerId, (client) =>
+            startActionRequestExecution(client, workspaceId, request.id),
+          );
+          await revise(goalRunId, [act({ params: { host: 'web-2' } })]);
+          expect(await advance(goalRunId)).toEqual(RUNNING);
+          expect(await advance(goalRunId)).toEqual(RUNNING);
+          expect(await requestsOf(goalRunId)).toMatchObject([
+            { id: request.id, status: 'executing' },
+          ]);
+          expect(await stepOf(goalRunId)).toMatchObject({ status: 'ready', attempt_count: 0 });
+          await quiet(goalRunId);
+
+          await as(ownerId, (client) =>
+            failureKind === undefined
+              ? markActionRequestExecuted(client, workspaceId, request.id)
+              : markActionRequestFailed(client, workspaceId, request.id, { failureKind }),
+          );
+          if (failureKind === 'outcome_unknown') {
+            expect(await advance(goalRunId)).toEqual(paused('awaiting_reconcile'));
+            expect(await requestsOf(goalRunId)).toHaveLength(1);
+            await found(goalRunId, request.id, { verdict: 'effect_absent' });
+            await call('resume_goal', { goalRunId });
+          }
+          expect(await advance(goalRunId)).toEqual(RUNNING);
+          expect(await requestsOf(goalRunId)).toMatchObject([
+            { id: request.id, params: { host: 'web-1' } },
+            { params: { host: 'web-2' }, step_attempt: 1 },
+          ]);
+          await quiet(goalRunId);
+        },
+      );
+
       it('kept by a revision, it goes on waiting on the same request, whatever was published since', async () => {
         const { goalRunId, request } = await pending();
         const digest = request.operation_digest;
