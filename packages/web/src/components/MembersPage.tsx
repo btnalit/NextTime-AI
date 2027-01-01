@@ -139,7 +139,7 @@ export function MembersPage({
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
   const activeRef = useRef<HTMLDivElement>(null);
-  /** The member whose drawer was opened by 「停用…」 in its row. */
+  /** The member whose drawer was opened by 「移出…」 or 「停用…」 in its row. */
   const [askDisableId, setAskDisableId] = useState<string | null>(null);
   /** The service account whose key is on screen: created, whichever way its drawer closes. */
   const createdRef = useRef<PrincipalRow | null>(null);
@@ -299,7 +299,7 @@ export function MembersPage({
     if (canManage && roleIsEditable(row, ownPrincipalId, lastActiveOwnerId)) {
       items.push({
         id: 'disable',
-        label: t('停用…', 'Disable…'),
+        label: row.kind === 'human' ? t('移出工作区…', 'Remove…') : t('停用…', 'Disable…'),
         danger: true,
         onSelect: () => openDetail(row, { askDisable: true }),
       });
@@ -486,21 +486,21 @@ export function MembersPage({
             <details className="disclosure" data-testid="members-disabled">
               <summary ref={disabledRef}>
                 {t(
-                  `已停用的成员（${disabledRows.length}）`,
-                  `Disabled members (${disabledRows.length})`,
+                  `已移出和停用的（${disabledRows.length}）`,
+                  `Removed and disabled (${disabledRows.length})`,
                 )}
               </summary>
               <div className="stack-s disclosure-body">
                 <p className="text-3 text-small">
                   {t(
-                    '停用的成员留作审计溯源，不能再改角色，也不会再启用。有人被加回来的话，上面是新的那条成员资格，这里是之前的那条。',
-                    'Disabled members are kept for audit lineage: their role cannot change and they are not enabled again. When someone was added back, their new membership is above and the one they had before is here.',
+                    '移出的人和停用的服务账号留作审计溯源，不能再改角色。移出的人可以打开详情让 TA 重新加入，那是一条新的成员资格：新的在上面，这里是之前的那条。',
+                    'Removed people and disabled service accounts are kept for audit lineage, and their role cannot change. Open a removed person to add them back: that is a new membership, shown above, and the one they had before stays here.',
                   )}
                 </p>
                 <MembersTable
                   {...table}
                   rows={disabledRows}
-                  ariaLabel={t('已停用的成员', 'Disabled members')}
+                  ariaLabel={t('已移出和停用的', 'Removed and disabled')}
                   testId="members-disabled-list"
                 />
               </div>
@@ -717,9 +717,16 @@ export function MembersPage({
               notify={toast.push}
               onCompareRoles={() => setRolesOpen(true)}
               askDisable={askDisableId === detailPrincipal.id}
-              onAddAgain={() => {
+              onAddedBack={(added) => {
                 closeDetail();
-                setDrawer({ kind: 'addMember' });
+                toast.push({
+                  tone: 'ok',
+                  title: t(
+                    `${added.displayName} 已重新加入，角色是${roleLabel(added.role, t)}`,
+                    `${added.displayName} was added back as ${roleLabel(added.role, t)}`,
+                  ),
+                });
+                refreshList();
               }}
             />
           ) : null}

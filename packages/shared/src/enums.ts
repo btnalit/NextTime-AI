@@ -675,7 +675,9 @@ export const ProcedureStepReferenceReasonSchema = asEnum(PROCEDURE_STEP_REFERENC
  * platform service account), `human_api_key` (a person signs in with a password, not an API key),
  * `reserved_name` (a display name reserved for platform identities), `disabled` (the Principal is
  * disabled — a removed membership — and its role no longer means anything: a person who should be
- * back is added again, as a new membership, legacy 730). The console's copy is keyed by this type,
+ * back is added again, as a new membership, legacy 730), `not_addable_back` (C-010: `add_member` with
+ * a `principalId` that is no person's removed membership — a service account, or one that stopped
+ * belonging to the person since). The console's copy is keyed by this type,
  * so a new reason does not compile until it has copy. Values are only ever added.
  */
 export const PRINCIPAL_REFUSAL_REASON_VALUES = [
@@ -685,6 +687,7 @@ export const PRINCIPAL_REFUSAL_REASON_VALUES = [
   'human_api_key',
   'reserved_name',
   'disabled',
+  'not_addable_back',
 ] as const;
 export type PrincipalRefusalReason = (typeof PRINCIPAL_REFUSAL_REASON_VALUES)[number];
 export const PrincipalRefusalReasonSchema = asEnum(PRINCIPAL_REFUSAL_REASON_VALUES);

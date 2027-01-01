@@ -107,7 +107,8 @@ const PRINCIPAL_REFUSAL_TITLES: Readonly<Record<PrincipalRefusalReason, string>>
   platform_managed: 'Managed by the platform',
   human_api_key: 'People sign in with a password',
   reserved_name: 'Name reserved',
-  disabled: 'Disabled',
+  disabled: 'Removed or disabled',
+  not_addable_back: 'Cannot be added back from here',
 };
 
 const PRINCIPAL_REFUSAL_TITLES_ZH: Readonly<Record<PrincipalRefusalReason, string>> = {
@@ -116,7 +117,8 @@ const PRINCIPAL_REFUSAL_TITLES_ZH: Readonly<Record<PrincipalRefusalReason, strin
   platform_managed: '由平台管理',
   human_api_key: '人类用户用密码登录',
   reserved_name: '名称被保留',
-  disabled: '已停用',
+  disabled: '已移出或停用',
+  not_addable_back: '不能从这里加回来',
 };
 
 /** The platform plane's own `last_owner` / `self_disable` keep their `lib/platform-errors.ts` copy,
@@ -148,8 +150,12 @@ const PRINCIPAL_REFUSAL_NEXT_STEPS: Readonly<
   // (`PrincipalDetail`, which reads the member again on this refusal) — #1198 UX P3.
   // `set_principal_role` and `rotate_api_key` (legacy 734) both refuse a disabled member.
   disabled: {
-    zh: '这个成员已停用，角色和 API key 都不能再改，什么也没有改。',
-    en: 'This member is disabled, so neither their role nor their API key can change, and nothing changed.',
+    zh: '这个成员已被移出或停用，角色和 API key 都不能再改，什么也没有改。',
+    en: 'This member was removed or disabled, so neither their role nor their API key can change, and nothing changed.',
+  },
+  not_addable_back: {
+    zh: '这条成员资格已经不属于任何账号（这个人已经加回来，或者账号已合并、清除），什么也没有改。成员列表里没有这个人的话，用「添加成员」按登录名添加。',
+    en: 'This membership no longer belongs to an account (the person was already added back, or the account was merged or purged), so nothing changed. If they are not in the list, add them by login with Add member.',
   },
 };
 

@@ -107,6 +107,7 @@ const enumsUnderTest = [
       'human_api_key',
       'reserved_name',
       'disabled',
+      'not_addable_back',
     ],
   ],
   ['Role', ROLE_VALUES, RoleSchema, ['owner', 'builder', 'operator', 'member', 'auditor']],

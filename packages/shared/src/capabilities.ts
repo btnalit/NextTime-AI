@@ -3640,10 +3640,21 @@ const membersCapabilities = [
     mode: 'write',
     channel: 'human',
     minRole: 'owner',
-    paramsSchema: z.object({ login: z.string().min(1), role: RoleSchema }).strict(),
+    // C-010: `principalId` names a removed membership of this workspace instead of a login — the
+    // owner adds the person back from the row they removed, with the same outcome.
+    paramsSchema: z
+      .object({
+        login: z.string().min(1).optional(),
+        principalId: id.optional(),
+        role: RoleSchema,
+      })
+      .strict()
+      .refine((params) => (params.login === undefined) !== (params.principalId === undefined), {
+        message: 'give exactly one of login and principalId',
+      }),
     resultSchema: wire.PrincipalWireSchema,
     description:
-      'Add an existing platform user to this workspace by login with a role (P-A1) — creates the membership Principal (no API key). 404 user_not_found for an unknown or disabled login, 409 already_member if they already belong here. A removed membership does not count: adding the person back creates a new membership, and the removed one stops belonging to them (the row stays, as do the drafts and goals made under it; they do not get those back). The audit row lists it under `detachedPrincipals`.',
+      'Add an existing platform user to this workspace with a role (P-A1) — creates the membership Principal (no API key). Name the person by login, or, to add a removed member back, by the principalId of the removed membership (list_principals says canBeAddedBack). 404 user_not_found for an unknown or disabled user, 409 already_member if they already belong here, 409 conflict (not_addable_back) when the Principal is not a person’s removed membership. A removed membership does not count as belonging: adding the person back creates a new membership with the role given here, and the removed one stops belonging to them (the row stays, as do the grants, drafts and goals under it; they do not get those back). The audit row lists it under `detachedPrincipals`.',
   },
   // Legacy 150 (#517 field inventory): the owner's side of `add_member` — pick the person instead
   // of typing a login blind. A person's read (HUMAN_ONLY_CAPABILITY_NAMES): no agent searches the
@@ -3701,7 +3712,7 @@ const membersCapabilities = [
     paramsSchema: z.object({ principalId: id }).strict(),
     resultSchema: wire.PrincipalWireSchema,
     description:
-      'Disable a human or service Principal: its API key is cleared and every Handle issued on its behalf stops working immediately. Refuses the workspace’s last active human owner, an agent or internal Principal, and disabling oneself. A Principal already disabled is left as it is: nothing is revoked again and the audit row says the call changed nothing.',
+      'Disable a human or service Principal — for a person this is their removal from the workspace, the same as the platform’s remove_membership; they come back only as a new membership (add_member). Its API key is cleared and every Handle issued on its behalf stops working immediately. Refuses the workspace’s last active human owner, an agent or internal Principal, and disabling oneself. A Principal already disabled is left as it is: nothing is revoked again and the audit row says the call changed nothing.',
   },
   {
     name: 'get_workspace',

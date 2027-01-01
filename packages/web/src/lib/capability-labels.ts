@@ -1412,8 +1412,8 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   add_member: {
     zh: '添加成员',
     en: 'Add member',
-    zhHint: '按登录名把平台用户加入本工作区。',
-    enHint: 'Adds a platform user to this workspace by login.',
+    zhHint: '把平台用户加入本工作区，或让被移出的人重新加入。',
+    enHint: 'Adds a platform user to this workspace, or adds a removed member back.',
   },
   lookup_users: {
     zh: '查找可添加的用户',
@@ -1436,10 +1436,11 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: "Rotates a service principal's key; the old one stops working at once.",
   },
   disable_principal: {
-    zh: '停用成员',
-    en: 'Disable member',
-    zhHint: '停用成员或服务账号，它的密钥和凭证立即失效。',
-    enHint: 'Disables a principal; its key and Handles stop working at once.',
+    zh: '移出成员或停用服务账号',
+    en: 'Remove member or disable service account',
+    zhHint: '把一个人移出本工作区，或停用一个服务账号；会话、密钥和凭证立即失效。',
+    enHint:
+      'Removes a person from this workspace, or disables a service account; sessions, keys and Handles stop working at once.',
   },
   get_workspace: {
     zh: '查看工作区信息',

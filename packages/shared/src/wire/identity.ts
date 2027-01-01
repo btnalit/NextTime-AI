@@ -26,6 +26,10 @@ export const PrincipalWireSchema = z
      *  never from a client-side name list. Consumers (the Access page's service-Handle picker,
      *  the Members page) filter these out or label them distinctly rather than guessing. */
     internal: z.boolean(),
+    /** C-010: only on a removed person (`kind: 'human'`, `disabledAt` set) — whether `add_member`
+     *  takes this row's id to add the same person back. `false` once the removed membership no
+     *  longer belongs to them (they were added back, or their account was merged or purged). */
+    canBeAddedBack: z.boolean().optional(),
   })
   .strict();
 export type PrincipalWire = z.infer<typeof PrincipalWireSchema>;

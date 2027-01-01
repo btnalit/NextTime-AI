@@ -40,6 +40,8 @@ export interface PrincipalRow {
   readonly displayName: string;
   readonly createdAt: string;
   readonly disabledAt?: string | null;
+  /** C-010: on a removed person only — whether `add_member` takes this row's id to add them back. */
+  readonly canBeAddedBack?: boolean;
   /** Set only for `kind: 'agent'` principals (a Worker's own identity) — links back to the
    *  WorkerDefinition that spawns it. */
   readonly workerDefinitionId?: string | null;
