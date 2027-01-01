@@ -1,7 +1,7 @@
 import type { PlatformOverviewWire } from '@nexttime/shared';
-import { actionLabel } from '../../lib/capability-labels.js';
+import { recordActionLabel } from '../../lib/capability-labels.js';
 import { formatAuditActor, formatDateTime, formatRelative } from '../../lib/format.js';
-import { type Translate, useT } from '../../lib/i18n.js';
+import { useT } from '../../lib/i18n.js';
 import { AuditFailedAfterCommitChip } from '../audit/AuditFailedAfterCommitChip.js';
 import { AuditRefusedChip } from '../audit/AuditRefusedChip.js';
 import { AuditUnchangedChip } from '../audit/AuditUnchangedChip.js';
@@ -26,23 +26,6 @@ export function changedName(payload: PlatformAuditRow['payload']): string | null
   return null;
 }
 
-/** What was done. Two actions turn an account or a workspace off and on again; the status asked for
- *  is in the record, so the row says which of the two it was. */
-export function changeLabel(row: Pick<PlatformAuditRow, 'action' | 'payload'>, t: Translate) {
-  const params = (row.payload as { readonly params?: { readonly status?: unknown } | null }).params;
-  const status = params?.status;
-  if (status === 'active' || status === 'disabled') {
-    const off = status === 'disabled';
-    if (row.action === 'set_user_status') {
-      return off ? t('停用用户', 'Disable user') : t('启用用户', 'Enable user');
-    }
-    if (row.action === 'set_workspace_status') {
-      return off ? t('停用工作区', 'Disable workspace') : t('启用工作区', 'Enable workspace');
-    }
-  }
-  return actionLabel(row.action, t);
-}
-
 /**
  * components/platform/PlatformChangeRow (console redesign batch 10b, design page 10 §04): the two
  * lines of one of 最近平台改动's rows, the same on 概览 and 运行状态 — what was done and to what,
@@ -54,7 +37,7 @@ export function PlatformChangeTitle({ row }: { readonly row: PlatformAuditRow })
   return (
     <>
       <span>
-        {changeLabel(row, t)}
+        {recordActionLabel(row, t)}
         {name === null ? null : (
           <span className="wrap-anywhere" data-volatile="" data-testid="platform-change-name">
             {t(`「${name}」`, ` “${name}”`)}

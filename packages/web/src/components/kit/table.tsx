@@ -13,14 +13,27 @@ import { cn } from '../../lib/cn.js';
  * on top of this shell and adds the responsive card/sticky-column behaviour — reach for that
  * unless a page genuinely needs only the bare shell with hand-written `<thead>`/`<tbody>` markup.
  */
-export const Table = forwardRef<HTMLTableElement, HTMLAttributes<HTMLTableElement>>(function Table(
-  { className, ...rest },
+export interface TableProps extends HTMLAttributes<HTMLTableElement> {
+  /** For a table that scrolls sideways and holds nothing to focus: names its scroller and gives it
+   *  a tab stop, so the arrow keys can reach the columns past the edge (WCAG 2.1.1). */
+  readonly scrollerLabel?: string | undefined;
+}
+
+export const Table = forwardRef<HTMLTableElement, TableProps>(function Table(
+  { className, scrollerLabel, ...rest },
   ref,
 ) {
-  return (
-    <div className="relative w-full overflow-x-auto">
-      <table ref={ref} className={cn('w-full border-collapse text-13', className)} {...rest} />
-    </div>
+  const table = (
+    <table ref={ref} className={cn('w-full border-collapse text-13', className)} {...rest} />
+  );
+  const scroller = 'relative w-full overflow-x-auto';
+  return scrollerLabel === undefined ? (
+    <div className={scroller}>{table}</div>
+  ) : (
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: the scroller is what the arrow keys move.
+    <section className={scroller} aria-label={scrollerLabel} tabIndex={0}>
+      {table}
+    </section>
   );
 });
 

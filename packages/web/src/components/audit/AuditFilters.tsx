@@ -245,11 +245,14 @@ function withTyped(
 /** `approve_action`, `goal_run.pause`: never a word of a label. */
 const isActionName = (text: string) => /^[a-z][a-z0-9]*([._][a-z0-9]+)+$/i.test(text);
 
-function ActionFilter({
+/** An action by its label or its name; also 平台审计's (batch 10c). */
+export function ActionFilter({
+  id = 'audit-action',
   options,
   value,
   onChange,
 }: {
+  readonly id?: string;
   readonly options: readonly ComboboxOption[];
   readonly value: string;
   readonly onChange: (action: string) => void;
@@ -261,9 +264,9 @@ function ActionFilter({
       ? options
       : [{ value, label: actionLabel(value, t), secondary: value }, ...options];
   return (
-    <FilterField id="audit-action" label={t('动作', 'Action')}>
+    <FilterField id={id} label={t('动作', 'Action')}>
       <Combobox
-        id="audit-action"
+        id={id}
         options={withTyped(known, typed, isActionName, (text) =>
           t(`动作名就是「${text}」`, `The action named “${text}”`),
         )}
@@ -273,7 +276,7 @@ function ActionFilter({
         onInputValueChange={setTyped}
         onBlur={() => setTyped('')}
         placeholder={t('全部', 'Any')}
-        testId="audit-action"
+        testId={id}
       />
     </FilterField>
   );

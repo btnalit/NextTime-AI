@@ -140,7 +140,7 @@ describe('lib/labels', () => {
       // A platform-only type is not also a workspace one (the workspace `<select>` would offer it).
       expect((AUDIT_RESOURCE_TYPES as readonly string[]).includes(type)).toBe(false);
     }
-    expect(auditResourceTypeLabel('llm_provider', zhT)).toBe('模型服务商');
+    expect(auditResourceTypeLabel('llm_provider', zhT)).toBe('供应商');
     expect(AUDIT_RESOURCE_TYPES).toContain('gate_instance');
     expect(AUDIT_RESOURCE_TYPES).toContain('module');
     expect(auditResourceTypeLabel('gate_instance', zhT)).toBe('门实例');

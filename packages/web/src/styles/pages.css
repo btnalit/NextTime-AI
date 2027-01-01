@@ -2247,13 +2247,11 @@
  * and the time each move to the next line as a whole, and a monospace name or code too long for
  * the line breaks anywhere. The recent-audit lists (overview, status) use `DataRow`, whose title
  * row they reach through the row's `audit-row` class. */
-.audit-row-title,
 .audit-row > .data-row-main > .data-row-title {
   flex-wrap: wrap;
   row-gap: 2px;
 }
 
-.audit-row-title > .mono,
 .audit-refused-code {
   min-width: 0;
   overflow-wrap: anywhere;
