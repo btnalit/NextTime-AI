@@ -397,6 +397,21 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **应用后**：本机的门在升级的 `up` 里一起换到新版本的 `nexttime-ai-gate-host` 镜像。已有的 ssh 门显示健康、每次读取却报 `command classifies as unclassified` 的，按 `add-gatekeeper.md` §12 补策略文件，并在服务块里设 `GATE_SSH_POLICY_FILE`，再跑一次清单的启动命令（只 `restart` 不会读新加的环境变量），不用重新登记或授权。
 - **回滚**：只回退代码。叠加文件不在检出里，上一版的 compose 同样会读它，门留着。
 
+### 3.278 步骤报告的读数可以拿平台看到的值来对照，回滚底线是 v0.81.0（OC-1，迁移 goal 0030，0.81.0 之后的下一版）
+
+> 主机步骤：窗口前；维护者本人：否
+
+- **变了什么**：Worker 步的验收多了一种检查：步骤报告之后，平台用计划里写好的一次只读调用自己看一次，和报告里的那个值比。对上才往下走；对不上，这一步失败，目标暂停等请求人。
+  两边的值只有人在控制台和接口里读得到，智能体只知道结论。现有的计划都没有这种检查，行为不变。
+- **升级前**：能只回退代码的最早版本从这一版起是 v0.81.0，主机没跑过它的话先把镜像备好（§5 回滚底线）。
+- **应用后**（只读）：验收里 `PASS s19-agrees`、`PASS s19-differs`、`PASS s19-drifted`、`PASS s19-not-seen` 四行都在。
+- **回滚**：见 §6 goal 0030 一行。回退前先数正在等这种检查的步骤，不是 0 就等它们看完（平台不再重试之前最多约 7.5 分钟），或者告诉请求人目标会暂停：
+
+  ```bash
+  docker compose exec -T postgres psql -U nexttime -d nexttime -tAc \
+    "select count(*) from step_acceptance_checks where kind = 'observe_compare' and status = 'pending'"
+  ```
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -432,7 +447,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
      主机上除底线和目标外还有比底线新的版本时，底线的镜像会被清掉，应用后要核对它还在。
   3. 演练过从目标版本退到底线：`from=<底线>`、`to=<目标>`、开着 `rollback_drill` 的绿 staging run，日志有 `STEP rollback-code ok`
      （这一步不通过只记 `NOTE`，run 照样是绿的，所以要看这一行）。它也让底线的内核读了一遍目标版本留下的目标，行尾列出计划里有哪些字段：
-     底线 `what` 里属于目标计划的那几项要在里面（步骤的种类列在 `step kinds`）。流程和原因码不会出现在这一行，它们以当初那个「只读得懂」的 PR 的测试为准。
+     底线 `what` 里属于目标计划的那几项要在里面（步骤的种类列在 `step kinds`，步骤验收检查的种类列在 `step check kinds`）。流程和原因码不会出现在这一行，它们以当初那个「只读得懂」的 PR 的测试为准。
      该在而不在，说明目标版本的验收没有留下它：先给验收补一个场景再演练一次，补之前按「不能只回退代码」准备窗口。
 
   要退到底线之前，只能连同升级前的 dump 一起恢复，升级之后写入的数据会丢。应用后起始版本的镜像也可能已被清掉，要重新拉。
@@ -523,6 +538,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.79.0 之后的下一版 | worker `0017_worker_run_skill_prompt`（遗留 1238）：`worker_run_skills` 加一个可空列 `prompt_placement` | 可逆 | 上一版不读也不写它；那段时间的运行为 null，也确实没有放正文 | 只需回退代码。要撤 schema：删这一列，再删 `schema_migrations` 里 worker 17 那一行 |
 | 0.79.0 之后的下一版 | goal `0029_check_baselines`（RS2-1）：`goal_runs` 加列 `baselines_required`（默认 false，重述 goal 0023 的 `goal_runs_status_guard`，只有确认能写它）；新表 `goal_check_baselines`（守卫 `goal_check_baselines_guard`、按工作区的 RLS、三个索引，应用角色只有 select / insert / update），函数 `goal_steps_started`、`goal_check_baseline_supports`，`goal_acceptance_checks` 加触发器 `goal_acceptance_checks_baseline`（I-BL1、I-BL2） | 可逆 | 上一版不读不写新表，它确认的目标没有标记，新触发器不管它们。新版确认、基线已经看成的目标，在上一版上照常通过。基线还没看成的，在上一版上停在「运行中」不动（没有东西会再推进它），请求人暂停再继续后照样开步骤；它和回退期间修订了检查的目标一样，验收过不了，试满次数后 `paused(needs_decision)`，不会被记成达成。因为检查和计划说的不一样而停在第一步之前的目标，上一版自己不会推进；请求人在上一版上按「继续」，步骤会不看检查直接开始，同样验收过不了：回退期间别按，等升回来再决定，或者取消。演练里看 `STEP rollback-held` 一行。新表对 `observations` 的外键让上一版的观察压缩拒绝运行，退回去那次 `apply-release.sh` 的结果是 `RESULT degraded=observations-compaction`：没有删任何东西，不用补做，升回来那次照常跑；`reversibility-deltas.json` 记了这一处 | 只需回退代码，最早退到 v0.76.0（见 goal 0026 那一行；带 `intent` 的计划自己要求的是 v0.75.0）。回退前先看有没有还没看成基线的目标：`select distinct goal_run_id from goal_check_baselines where status = 'pending'`，有就等它们看完（正常几秒）再停内核。回退期间，计划里写了 `hold` 的目标暂停后不能在控制台修订（上一版的修订输入不认这个字段，只能把整条检查去掉）：等升回来再修订，或者取消。升回来后请求人按「继续」，缺的基线会补看，这时步骤已经开始过，记录里会写明。要撤 schema：内核停着、没有计划含 `intent: "hold"` 时，按迁移头部的次序删触发器、表、四个函数，重跑 goal 0023 的 `goal_runs_status_guard`，删列，再删 `schema_migrations` 里 goal 29 那一行 |
 | 0.79.0 之后的下一版 | core `0073_audit_unattributed_login_lock`（遗留 1248）：约束 `audit_records_actor_shape` 对没有操作人的平台行多放宽一个动作 `user.login_locked`，以 `not valid` 重建 | 可逆 | 只放宽。上一版从不写这个动作，读这种行和读别的平台行一样（上一版控制台把操作者写成「主机操作员（未署名）」） | 只需回退代码，审计行留着 |
+| 0.81.0 之后的下一版 | goal `0030_observe_compare`（OC-1）：`step_acceptance_checks` 加列 `compare_check`、`reading`，约束 `step_acceptance_checks_kind` 与 `step_acceptance_checks_shape` 加一支；新函数 `goal_compared_agree`；重述 goal 0011 的 `step_acceptance_checks_guard` | 可逆 | 上一版（带 OC-0 的 v0.81.0）读得懂这种检查，自己不做：正在等它的步骤，目标被补漏的扫描叫醒后 `paused(needs_decision)`（几十秒内），还没开始的步骤到它那里就停，不建 Task；请求人按「继续」会再停一次，不报错；别的检查照常做。读数和两边的值，上一版读不出来，只给结论和原因码。演练里看 `STEP rollback-readings` 一行 | 只需回退代码，最早退到 v0.81.0：更早的版本读不了存着这种检查的计划，已结束的目标也一样。回退前先数正在等的（§3.278 的命令）。升回来后请求人按「继续」，平台开新一轮重看，隔得越久越可能因为东西变了而对不上，那时重做这一步。要撤 schema：内核停着、没有计划含这种检查时，重跑 goal 0011 的那个守卫函数和两条约束，删函数 `goal_compared_agree` 和两列，再删 `schema_migrations` 里 goal 30 那一行 |
 
 **带着等人的检查点只回代码（v0.79.0，GO19a-2）**：不需要先清掉等人的目标。回到 v0.78.0，检查点继续等，但那一版没有地方回答，会一直等到到期；
 回到 v0.76.0，目标暂停为「需要决定」，升回来后请求人点「继续」。v0.77.0 同样不认得检查点，按同样的结果推断，没有单独走过。演练里看 `STEP rollback-checkpoints` 一行。

@@ -31,3 +31,7 @@ a2be1ff045fdbcb38ca605216d05d0f7ac99d77a:packages/kernel/src/application/attachm
 # #1875 (legacy 1174): synthetic private-key markers in the open-key-block tests of the PR's first
 # commit; the next commit spelled the BEGIN / END markers from a word.
 8fbee1723dca5ee9552e292cebe3a0a267b3f1d3:packages/kernel/src/substrate/redaction/secret-values.test.ts:private-key:4943
+#
+# #2043 (OC-1): a made-up `API_KEY=` value in the masking tests of the PR's first commit; a later
+# commit spelled it from the alphabet.
+5715834497e211f1fdd0edf5f0453fe99e72b0db:packages/kernel/src/application/goal/compare.test.ts:generic-api-key:27

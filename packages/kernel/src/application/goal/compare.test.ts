@@ -24,7 +24,7 @@ describe('application/goal/compare (OC-1)', () => {
         name: 'web',
         state: 'running',
         cmd: 'run --password hunter2hunter2',
-        env: ['TZ=UTC', 'API_KEY=abcdefgh12345678'],
+        env: ['TZ=UTC', 'API_KEY=abcdefghijklmnopqrstuvwxyz'],
       },
       { name: 'db', state: 'exited', cmd: 'postgres', env: [] },
     ],
