@@ -4262,6 +4262,13 @@ html:has(.md-layout--wide .approval-footer) {
   color: var(--text-2);
 }
 
+/* As wide in every month (「12月1日」 is a digit longer): the bar beside it would end elsewhere, and
+ * the screenshot gate, which masks the date, would turn red when the month does. */
+.eval-budget-figures > time {
+  display: inline-block;
+  min-width: 10em;
+}
+
 .eval-budget-notes {
   margin: 0;
   font-size: var(--fs-13);
