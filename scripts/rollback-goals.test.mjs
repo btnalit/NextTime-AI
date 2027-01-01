@@ -345,7 +345,7 @@ test('goals still held are 0; one that began its work, or was not read, is 1', (
   }
 });
 
-test('the goals with a reading not checked are listed, none where the release has no such table', () => {
+test('the goals with a reading still to be checked are listed, none where the release has no such table', () => {
   assert.deepEqual(overPsql('readings_waiting', { has: 'echo f' }), { rc: 0, out: '', sql: '' });
   const two = overPsql('readings_waiting', { rows: 'echo g-1; echo g-2' });
   assert.deepEqual([two.rc, two.out], [0, 'g-1\ng-2']);
@@ -359,10 +359,10 @@ test('such goals held for a person are 0; one that still runs, or was not read, 
   const both = kept("echo '2 held'");
   assert.deepEqual([both.rc, both.out], [0, '2 held']);
   assert.match(both.sql, /unnest\(array\['g-1','g-2'\]::uuid\[\]\)/);
-  const running = kept("echo '1 goal running steps waiting 1 checks pending 1, 1 held'");
+  const running = kept("echo '1 goal running checks pending 1 set aside 0, 1 held'");
   assert.deepEqual(
     [running.rc, running.out],
-    [1, '1 goal running steps waiting 1 checks pending 1, 1 held'],
+    [1, '1 goal running checks pending 1 set aside 0, 1 held'],
   );
   const gone = kept("echo '1 gone, 1 held'");
   assert.deepEqual([gone.rc, gone.out], [1, '1 gone, 1 held']);

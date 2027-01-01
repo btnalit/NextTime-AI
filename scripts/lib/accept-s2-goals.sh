@@ -40,7 +40,7 @@
 # too) before the gates go, the same way it ends step 9's, and revokes any gate S17 or S9 granted bob
 # and did not get to revoke itself. Three goals are left on purpose, and only with
 # ACCEPT_LEAVE_CHECKPOINT=1: S17's, waiting for a person, S18's, paused before its first step, and
-# S19's, whose step waits on a check that cannot be made. Before any of that — with --keep too — it
+# S19's, whose step waits on a check still to be made. Before any of that — with --keep too — it
 # starts again a service S2 left down, ends every row lock still held and releases every held turn
 # (goal_cleanup_live_work).
 #
@@ -1997,9 +1997,9 @@ goal_s18_baseline() {
 #     step redone, its Worker is told nothing of what the platform saw, and the two agree;
 #   - `s19-not-seen`: a misspelt field and a hidden one are neither agreement nor difference: each
 #     says by its code why it was not seen, and what was hidden is nowhere in the goal's records.
-# With ACCEPT_LEAVE_CHECKPOINT=1 one more goal is left with such a check that cannot be made — the
-# gate never answers for it — for the rollback drill (readings_waiting / readings_kept,
-# scripts/lib/rollback-goals.sh).
+# With ACCEPT_LEAVE_CHECKPOINT=1 one more goal is left with such a check still to be made — the gate
+# never answers for it, and its next look is put off — for the rollback drill (readings_waiting /
+# readings_kept, scripts/lib/rollback-goals.sh).
 
 # How the goal stands at its step `read`: status, pause reason, the step with what it waits for or
 # failed on, its attempts, those of the step after it, and the checks of the step's latest round.
@@ -2083,8 +2083,7 @@ goal_s19_reading() {
   goal_s19_stands "s19-drifted" "paused,needs_decision,failed,verification_failed,1,0,count:failed:reading_differs"
   out=$(cap "$ALICE_KEY" resume_goal "{\"goalRunId\":\"$S19_GOAL_ID\",\"retrySteps\":[\"read\"]}" "[d.result.status, d.result.retriedStepRunIds.length].join(',')")
   [ "$(parse_kv "$out" HTTP_STATUS),$(parse_kv "$out" EXTRACTED)" = "200,running,1" ] || goal_fail "s19-drifted" "$S19_GOAL_ID" "resume_goal redoing the step HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
-  fake_llm_wait_hold "s19-$n" 180 || goal_fail "s19-drifted" "$S19_GOAL_ID" "the Worker that redoes the step did not come to report within 180s"
-  fake_llm_release "s19-$n" >/dev/null
+  # Its Worker is not held again: fake-llm holds a name once.
   goal_s19_stands "s19-drifted" "verifying,,succeeded,,2,1,count:passed:"
   told=$(psql_ws "select count(*) || ',' || count(distinct t.input::text) from tasks t join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$S19_GOAL_ID' and s.step_key = 'read'")
   [ "$told" = "2,1" ] || goal_fail "s19-drifted" "$S19_GOAL_ID" "the step's Tasks and their different inputs read '$told', expected 2,1: the second is told nothing the first was not"
@@ -2105,15 +2104,26 @@ goal_s19_reading() {
   [ "$ACCEPT_LEAVE_CHECKPOINT" = 1 ] || return 0
   n=$(real_token)
   s19_started=$GOALS_STARTED
+  s19_budget=$GOAL_BUDGET
+  GOAL_BUDGET='{"maxTokens":200000,"maxSteps":6,"maxRevisions":1,"maxWallClockSeconds":21600}'
   goal_s19_propose s19-left "$n" "LEDGER_KEY=s19-$n" "$(goal_s19_check_json count count equals "mute-$n" count)"
+  GOAL_BUDGET=$s19_budget
   goal_wait "$S19_GOAL_ID" 240 "$S19_AT_EXPR" 'running,,waiting,acceptance,1,0,count:pending:?*' 'paused,*' 'completed,*' 'cancelled,*' 'failed,*' \
     || goal_fail "s19-left" "$S19_GOAL_ID" "goal $S19_GOAL_ID reads '$GOAL_WAIT_VALUE' after 240s, expected its step waiting on a look that got no answer"
   case "$GOAL_WAIT_VALUE" in
     running,*) : ;;
     *) goal_fail "s19-left" "$S19_GOAL_ID" "goal $S19_GOAL_ID reads '$GOAL_WAIT_VALUE', expected its step waiting on a look that got no answer" ;;
   esac
+  # The platform gives up after some minutes and pauses the goal, and the drill would then find it
+  # as the other release is to leave it. So its next look is put off, between two looks: the check is
+  # still to be made when that release's kernel takes over.
+  s19_deadline=$(($(date +%s) + 90))
+  until [ "$(psql_ws "with put as (update step_acceptance_checks set next_attempt_at = now() + interval '1 day' where workspace_id = '$WORKSPACE_ID' and goal_run_id = '$S19_GOAL_ID' and status = 'pending' and lease_until is null returning 1) select count(*) from put")" = 1 ]; do
+    [ "$(date +%s)" -lt "$s19_deadline" ] || goal_fail "s19-left" "$S19_GOAL_ID" "the next look of goal $S19_GOAL_ID's check could not be put off within 90s"
+    sleep 2
+  done
   GOALS_STARTED=$s19_started
-  pass "s19-left" "alice's goal $S19_GOAL_ID has a step waiting on a check the gate never answers for, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)"
+  pass "s19-left" "alice's goal $S19_GOAL_ID has a step waiting on a check the platform has still to make, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)"
 }
 
 # --- RS3: the requester says afterwards that an achieved goal was not ---------------------------

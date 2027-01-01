@@ -100,27 +100,28 @@ goals_kept_held() {
   case "$_rg_stand" in *goal* | *gone* | '') return 1 ;; esac
 }
 
-# readings_waiting [log] prints the id of every goal not ended that has a step waiting on a check of
-# what its Worker reported against what the platform sees — not made yet, or one that could not be
-# (`observe_compare`, OC-1; accept-s2-goals.sh S19 leaves one with ACCEPT_LEAVE_CHECKPOINT=1), one a
-# line. None, and 0, on a database that never held such a check. The ids are for readings_kept, not
-# for a log.
+# readings_waiting [log] prints the id of every goal that runs and has a step waiting on a check of
+# what its Worker reported against what the platform sees, one still to be made (`observe_compare`,
+# OC-1; accept-s2-goals.sh S19 leaves one with ACCEPT_LEAVE_CHECKPOINT=1), one a line. None, and 0, on
+# a database that never held such a check. One the platform has given up on is not listed: its goal
+# is paused already, as the other release is to leave it. The ids are for readings_kept, not for a log.
 readings_waiting() {
   _rg_log=${1:-/dev/null}
   _rg_has=$(_rollback_goals_psql "select to_regclass('step_acceptance_checks') is not null") || return 1
   [ "$_rg_has" = t ] || return 0
-  _rollback_goals_psql "select g.id from goal_runs g where g.status in ('running', 'paused') and exists (select from step_runs s join step_acceptance_checks c on c.workspace_id = s.workspace_id and c.step_run_id = s.id where s.workspace_id = g.workspace_id and s.goal_run_id = g.id and s.superseded_in_revision is null and s.status = 'waiting' and s.waiting_reason in ('acceptance', 'acceptance_unavailable') and c.kind = 'observe_compare' and c.status <> 'passed' and c.round = (select max(l.round) from step_acceptance_checks l where l.workspace_id = s.workspace_id and l.step_run_id = s.id)) order by g.created_at"
+  _rollback_goals_psql "select g.id from goal_runs g where g.status = 'running' and exists (select from step_runs s join step_acceptance_checks c on c.workspace_id = s.workspace_id and c.step_run_id = s.id where s.workspace_id = g.workspace_id and s.goal_run_id = g.id and s.superseded_in_revision is null and s.status = 'waiting' and s.waiting_reason = 'acceptance' and c.kind = 'observe_compare' and c.status = 'pending') order by g.created_at"
 }
 
 # readings_kept <ids> [log]: how those goals stand under the kernel now running, which has had the
-# time of its own acceptance to make the check or to find that it makes none: `held` — paused
-# needs_decision, a step still waiting on its acceptance, no check pending — for a person to resume
-# once the target is back. Returns 0 when each is; else 1, naming how the others stand, `gone` when
-# its row is not there any more. One line of counts and statuses.
+# time of its own acceptance to find that it makes no such check: `held` — paused needs_decision, the
+# step still waiting, its check set aside unmade by that pause (`superseded`; one the target had
+# still made or given up on is not) and none pending — for a person to resume once the target is
+# back. Returns 0 when each is; else 1, naming how the others stand, `gone` when its row is not there
+# any more. One line of counts and statuses.
 readings_kept() {
   _rg_log=${2:-/dev/null}
   _rg_ids=$(printf '%s' "$1" | tr -s ' \n' ',,' | sed "s/,\$//; s/,/','/g")
-  _rg_stand=$(_rollback_goals_psql "select string_agg(n || ' ' || stand, ', ' order by stand) from (select count(*) as n, case when g.id is null then 'gone' when g.status = 'paused' and g.pause_reason = 'needs_decision' and s.n > 0 and c.n = 0 then 'held' else 'goal ' || g.status || ' steps waiting ' || s.n || ' checks pending ' || c.n end as stand from unnest(array['$_rg_ids']::uuid[]) as asked(id) left join goal_runs g on g.id = asked.id left join lateral (select count(*) as n from step_runs where workspace_id = g.workspace_id and goal_run_id = g.id and superseded_in_revision is null and status = 'waiting' and waiting_reason in ('acceptance', 'acceptance_unavailable')) s on true left join lateral (select count(*) as n from step_acceptance_checks where workspace_id = g.workspace_id and goal_run_id = g.id and status = 'pending') c on true group by 2) x") || _rg_stand=
+  _rg_stand=$(_rollback_goals_psql "select string_agg(n || ' ' || stand, ', ' order by stand) from (select count(*) as n, case when g.id is null then 'gone' when g.status = 'paused' and g.pause_reason = 'needs_decision' and c.aside > 0 and c.pending = 0 then 'held' else 'goal ' || g.status || ' checks pending ' || c.pending || ' set aside ' || c.aside end as stand from unnest(array['$_rg_ids']::uuid[]) as asked(id) left join goal_runs g on g.id = asked.id left join lateral (select count(*) filter (where k.status = 'pending') as pending, count(*) filter (where k.status = 'superseded' and k.kind = 'observe_compare') as aside from step_runs s join step_acceptance_checks k on k.workspace_id = s.workspace_id and k.step_run_id = s.id where s.workspace_id = g.workspace_id and s.goal_run_id = g.id and s.superseded_in_revision is null and s.status = 'waiting' and k.round = (select max(l.round) from step_acceptance_checks l where l.workspace_id = s.workspace_id and l.step_run_id = s.id)) c on true group by 2) x") || _rg_stand=
   echo "${_rg_stand:-not read}"
   case "$_rg_stand" in *goal* | *gone* | '') return 1 ;; esac
 }
