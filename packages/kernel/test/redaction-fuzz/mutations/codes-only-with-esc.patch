@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/terminal-codes.ts b/packages/kernel/src/substrate/redaction/terminal-codes.ts
---- a/packages/kernel/src/substrate/redaction/terminal-codes.ts
-+++ b/packages/kernel/src/substrate/redaction/terminal-codes.ts
+diff --git a/packages/shared/src/redaction/terminal-codes.ts b/packages/shared/src/redaction/terminal-codes.ts
+--- a/packages/shared/src/redaction/terminal-codes.ts
++++ b/packages/shared/src/redaction/terminal-codes.ts
 @@ -41,7 +41,7 @@
  const NUMBERS = String.raw`\d{1,3}(?:[;:]\d{1,3}){0,15}`;
  const WITHOUT_ESC = String.raw`\[(?:${NUMBERS}m(?:\[[0-2]?K)?|m\[[0-2]?K)`;

@@ -1,12 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { namesASecretField } from '@nexttime/shared';
+import { FLOOR_EXCEPTIONS, namesASecretValue } from '@nexttime/shared/redaction';
 import { describe, expect, it } from 'vitest';
 import { STREAM_HOLD_MAX_CHARS } from '../../src/governance/redaction/secret-stream.js';
-import {
-  FLOOR_EXCEPTIONS,
-  namesASecretValue,
-} from '../../src/substrate/redaction/secret-values.js';
 import { CORPUS, GENERATORS } from './generators/index.js';
 import {
   FIELD_RULE_NAMES,

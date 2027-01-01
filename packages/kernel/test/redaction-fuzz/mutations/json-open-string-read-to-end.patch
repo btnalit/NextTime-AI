@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/secret-values.ts b/packages/kernel/src/substrate/redaction/secret-values.ts
---- a/packages/kernel/src/substrate/redaction/secret-values.ts
-+++ b/packages/kernel/src/substrate/redaction/secret-values.ts
+diff --git a/packages/shared/src/redaction/secret-values.ts b/packages/shared/src/redaction/secret-values.ts
+--- a/packages/shared/src/redaction/secret-values.ts
++++ b/packages/shared/src/redaction/secret-values.ts
 @@ -2414,7 +2414,7 @@
     *  (`hiddenToTheCut`): only this read sees the string end. */
    const rewrite = (start: number, quote: number): void => {

@@ -192,12 +192,12 @@ describe('renderToolResult: long strings', () => {
   });
 
   it("find a private-key block by the kernel's own rule (review #493 on #1629)", () => {
-    // Read as text: the kernel is a separate package, and the rule is a plain literal there.
-    const kernel = readFileSync(
-      new URL('../../../kernel/src/substrate/redaction/secret-values.ts', import.meta.url),
+    // Read as text: the rule is a plain literal there, and not exported.
+    const rules = readFileSync(
+      new URL('../../../shared/src/redaction/secret-values.ts', import.meta.url),
       'utf8',
     );
-    expect(kernel).toContain(`/${PRIVATE_KEY_BLOCK.source}/g`);
+    expect(rules).toContain(`/${PRIVATE_KEY_BLOCK.source}/g`);
   });
 
   it('are cut at code points: no half of a surrogate pair is left, and the count is in code points', () => {

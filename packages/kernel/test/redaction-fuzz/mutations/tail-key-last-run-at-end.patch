@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
---- a/packages/kernel/src/substrate/redaction/tail-check.ts
-+++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+diff --git a/packages/shared/src/redaction/tail-check.ts b/packages/shared/src/redaction/tail-check.ts
+--- a/packages/shared/src/redaction/tail-check.ts
++++ b/packages/shared/src/redaction/tail-check.ts
 @@ -194,7 +194,7 @@
   *  `session_handle` nor the key whole. A key closed by more backslashes than opened it (legacy
   *  938: `"session\\handle\": …`) ends with the extra ones, `\8` matching only the opening's: the

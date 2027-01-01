@@ -160,8 +160,8 @@ function plainKey(key: string, place: number): string {
 }
 
 /**
- * The kernel's private-key rule, as it is in kernel `substrate/redaction/secret-values.ts` (a test
- * here reads it there): a block runs from its BEGIN line to the first END line after it, or to the
+ * The kernel's private-key rule, as it is in `shared/redaction/secret-values.ts` (a test here
+ * reads it there): a block runs from its BEGIN line to the first END line after it, or to the
  * end of the text when none comes. Exported for that test.
  */
 export const PRIVATE_KEY_BLOCK =

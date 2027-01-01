@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { namesASecretField } from '@nexttime/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { namesASecretField } from '../secret-field-name.js';
 import {
   CUT_LOOKAHEAD_CHARS,
   FLOOR_EXCEPTIONS,
