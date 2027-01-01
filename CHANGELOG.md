@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.80.0](https://github.com/btnalit/NextTime-AI/compare/v0.79.0...v0.80.0) (2027-01-01)
+
+
+### Features
+
+* **goal:** look at a goal's own checks before its work, and pause when one is not as it says (RS2-1) ([#1986](https://github.com/btnalit/NextTime-AI/issues/1986)) ([d50a163](https://github.com/btnalit/NextTime-AI/commit/d50a163970b990b073598024037cbc19669c7468))
+* **goal:** the agents write what a goal's checks expect, and staging holds it to them (RS2-3) ([#2015](https://github.com/btnalit/NextTime-AI/issues/2015)) ([093cf3e](https://github.com/btnalit/NextTime-AI/commit/093cf3e0e8220f84db9ddce987a9e4dcf950afff))
+* **loop:** a seat is not asked again about a commit that changed none of its files (loop-review-rounds) ([#2013](https://github.com/btnalit/NextTime-AI/issues/2013)) ([c5fd10a](https://github.com/btnalit/NextTime-AI/commit/c5fd10abaad1658a554be121d4cac7a025813388))
+* **task:** put the text of the Skills a WorkerDefinition names into the Worker's system prompt (legacy 1238) ([#1988](https://github.com/btnalit/NextTime-AI/issues/1988)) ([3e2dd8d](https://github.com/btnalit/NextTime-AI/commit/3e2dd8df13725462f561d892d6c149c05e99c9a2))
+* **web:** audit opens on its records, one table with the filters above it (console-9d) ([#2003](https://github.com/btnalit/NextTime-AI/issues/2003)) ([8d29b88](https://github.com/btnalit/NextTime-AI/commit/8d29b88bde56fc73d45ed137fd5aa199f778026d))
+* **web:** members table with roles in the row, what a member can do, and the role matrix (console-9a) ([#2000](https://github.com/btnalit/NextTime-AI/issues/2000)) ([b05f5cd](https://github.com/btnalit/NextTime-AI/commit/b05f5cde9423e6707b836eafc20588c78769ba8d))
+* **web:** platform users and workspaces follow the design (console-10a) ([#2005](https://github.com/btnalit/NextTime-AI/issues/2005)) ([61d3906](https://github.com/btnalit/NextTime-AI/commit/61d390636e43b658a9520b7f43f4592333c52d3d))
+* **web:** show what the platform saw of a goal's checks before its work (RS2-2) ([#2007](https://github.com/btnalit/NextTime-AI/issues/2007)) ([41c37c7](https://github.com/btnalit/NextTime-AI/commit/41c37c75dd30c10759678cf789a542a191826071))
+* **web:** sign-in pages as designed (console-11c) ([#1990](https://github.com/btnalit/NextTime-AI/issues/1990)) ([a703e5c](https://github.com/btnalit/NextTime-AI/commit/a703e5c5c78776adcbab05915a87078024425e01))
+* **web:** split models and quotas into four tabs, with rule filters and the always-allow list ([#2001](https://github.com/btnalit/NextTime-AI/issues/2001)) ([6e2c145](https://github.com/btnalit/NextTime-AI/commit/6e2c145c2362b432519853511fdbed6c0d6042fb))
+* **web:** systems & access as designed (console-9c) ([#1993](https://github.com/btnalit/NextTime-AI/issues/1993)) ([752e3ee](https://github.com/btnalit/NextTime-AI/commit/752e3ee6411bd1fa5ccdf1bbff9db93fb289ffe6))
+
+
+### Bug Fixes
+
+* **auth:** one answer for every sign-in that is turned down, and an audit row for a locked account (legacy 1248) ([#1998](https://github.com/btnalit/NextTime-AI/issues/1998)) ([1c8dcf2](https://github.com/btnalit/NextTime-AI/commit/1c8dcf2f141febdae6f4d7a69645146bf284daf1))
+* **deps:** raise ws, minimatch, hono and grpc-js past the advisories of 2026-12-31 ([#2014](https://github.com/btnalit/NextTime-AI/issues/2014)) ([7ba849b](https://github.com/btnalit/NextTime-AI/commit/7ba849bcc435a4b3b4c4272ee229282a883f02ea))
+* make the ssh onboarding checklist work end to end and rehearse it on staging ([#1999](https://github.com/btnalit/NextTime-AI/issues/1999)) ([3adcba4](https://github.com/btnalit/NextTime-AI/commit/3adcba49073172678ba951dcbe6341dd8b2e2481))
+* **policy:** how an approval rule for one system joins the one for every system (legacy 1251) ([#2002](https://github.com/btnalit/NextTime-AI/issues/2002)) ([1d36112](https://github.com/btnalit/NextTime-AI/commit/1d361128bf53c45d2167fa52e8b3d0642e611baa))
+* **staging:** right answers of real-model runs no longer read as failures ([#1979](https://github.com/btnalit/NextTime-AI/issues/1979)) ([f43a466](https://github.com/btnalit/NextTime-AI/commit/f43a46643b8121fc4f73f89934720be9926ff0ed))
+* **web:** a list that arrives late no longer undoes a click or a change ([#2012](https://github.com/btnalit/NextTime-AI/issues/2012)) ([bc86dcf](https://github.com/btnalit/NextTime-AI/commit/bc86dcfb1219de5eec5033313f070efbd8c5529b))
+* **web:** say whom a goal at a checkpoint waits for, and clear six small console legacies ([#1996](https://github.com/btnalit/NextTime-AI/issues/1996)) ([d29e23e](https://github.com/btnalit/NextTime-AI/commit/d29e23e28d637d167c1f98d025ec46d5484d1586))
+
 ## [0.79.0](https://github.com/btnalit/NextTime-AI/compare/v0.78.0...v0.79.0) (2026-12-26)
 
 
