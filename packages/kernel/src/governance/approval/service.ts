@@ -96,6 +96,7 @@ export {
   listExecutingStepActions,
   listStepActionOutcomes,
   listStepsActionOutcomes,
+  readStepActionOutcome,
   listUnresolvedStepActions,
   lockWithdrawableStepActions,
   withdrawStepActions,
