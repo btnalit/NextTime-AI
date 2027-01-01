@@ -11,7 +11,7 @@ import {
   explainView,
   isReadAuditAction,
 } from '../../lib/audit.js';
-import { actionLabel } from '../../lib/capability-labels.js';
+import { recordActionLabel } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { decisionNotFoundText } from '../../lib/decision-visibility.js';
 import { isForbiddenError } from '../../lib/errors.js';
@@ -340,7 +340,7 @@ function HistoryRecords({
               </time>
               <span>
                 {nameOf(record.actorPrincipalId) ?? shortId(record.actorPrincipalId)}{' '}
-                {actionLabel(record.action, t)}
+                {recordActionLabel(record, t)}
               </span>
               <AuditResultChip row={record} />
             </li>

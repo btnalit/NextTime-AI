@@ -1,11 +1,6 @@
 import { useState } from 'react';
 import { auditCsv } from '../../lib/audit-export.js';
-import {
-  type AuditFilter,
-  type AuditRecordRow,
-  downloadJson,
-  downloadName,
-} from '../../lib/audit.js';
+import { type AuditRecordRow, downloadJson, downloadName } from '../../lib/audit.js';
 import { downloadBlob } from '../../lib/download.js';
 import { useT } from '../../lib/i18n.js';
 import { Button } from '../kit/button.js';
@@ -22,7 +17,15 @@ import { useToast } from '../kit/toast.js';
 
 export interface AuditExportDialogProps {
   readonly rows: readonly AuditRecordRow[];
-  readonly filter: AuditFilter;
+  /** The records as the kernel gave them, for the JSON file; `rows` when they are the same. */
+  readonly records?: readonly unknown[];
+  /** The file's name begins with it; also says which audit this is (default the workspace's). */
+  readonly name?: 'audit' | 'platform-audit';
+  readonly filter: {
+    readonly action?: string;
+    readonly resourceType?: string;
+    readonly resourceId?: string;
+  };
   readonly readsShown: boolean;
   /** Older rows match too and are not loaded. */
   readonly more: boolean;
@@ -37,6 +40,8 @@ export interface AuditExportDialogProps {
  */
 export function AuditExportDialog({
   rows,
+  records = rows,
+  name: prefix = 'audit',
   filter,
   readsShown,
   more,
@@ -49,7 +54,7 @@ export function AuditExportDialog({
 
   function save(): void {
     const name = downloadName(
-      'audit',
+      prefix,
       filter.resourceId ?? filter.action ?? filter.resourceType ?? 'all',
     );
     const saved =
@@ -60,7 +65,7 @@ export function AuditExportDialog({
             readsShown,
             truncated: more,
             count: rows.length,
-            items: rows,
+            items: records,
           })
         : downloadBlob(
             name.replace(/\.json$/, '.csv'),
@@ -125,10 +130,15 @@ export function AuditExportDialog({
           ))}
         </fieldset>
         <Notice tone="warn" testId="audit-export-note">
-          {t(
-            '文件在浏览器里生成，这次导出本身不会记入审计。要交给外部审计归档，请展开一条记录，用「导出 PROV」导出它的溯源图，那次导出会记入审计。',
-            'The browser makes this file, and this export itself is not audited. For an outside audit archive, open a record and use “Export PROV” for its provenance graph; that export is audited.',
-          )}
+          {prefix === 'platform-audit'
+            ? t(
+                '文件在浏览器里生成，这次导出本身不会记入审计。',
+                'The browser makes this file, and this export itself is not audited.',
+              )
+            : t(
+                '文件在浏览器里生成，这次导出本身不会记入审计。要交给外部审计归档，请展开一条记录，用「导出 PROV」导出它的溯源图，那次导出会记入审计。',
+                'The browser makes this file, and this export itself is not audited. For an outside audit archive, open a record and use “Export PROV” for its provenance graph; that export is audited.',
+              )}
         </Notice>
         <DialogFooter>
           <Button variant="primary" onClick={save} data-testid="audit-export-save">

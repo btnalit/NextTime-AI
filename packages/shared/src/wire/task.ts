@@ -358,8 +358,9 @@ export const TaskWireSchema = z
      *  platform meta-ontology a Handle may not write; `relevant` ones first, those an Operation the
      *  Handle may call reads or writes (`*`, any type, counts as one); at most 100 ObjectTypes and
      *  200 signatures, the rest counted in `omitted*`. `null` when the workspace has published no
-     *  ontology, so no Link it writes is checked. Absent for an evaluation trial's Worker, whose
-     *  world is the suite's fixtures (review #501 on #1633). */
+     *  ontology, so no Link it writes is checked. Empty, ontology or not, for a Worker not declared
+     *  to write Facts (legacy 1186): its report's are all refused. Absent for an evaluation trial's
+     *  Worker, whose world is the suite's fixtures (review #501 on #1633). */
     ontologyVocabulary: WorkerVocabularyWireSchema.nullable().optional(),
     /** C-006 (TR1 contract): the scheduled task (Trigger) run whose goal this Task works for.
      *  Absent on every other Task. Set from TR4 on. */
@@ -397,9 +398,9 @@ export const CancelTaskResultWireSchema = TaskWireSchema.pick({ id: true, status
 
 /** One `factsToAssert[]` entry the kernel refused and recorded instead of writing
  *  (application/task/result.ts `RejectedResultFact`): `index` is its position in the contract,
- *  `reason` the kernel's own reason (the ontology guard's, `meta_ontology_type`, `object_not_found`),
- *  the ontology fields present for the guard's reasons, `detail` a sentence. Every string is the
- *  bounded, visible echo `tasks.result` stores (legacy 232). */
+ *  `reason` the kernel's own reason (the ontology guard's, `meta_ontology_type`, `object_not_found`,
+ *  `assert_fact_not_declared`), the ontology fields present for the guard's reasons, `detail` a
+ *  sentence. Every string is the bounded, visible echo `tasks.result` stores (legacy 232). */
 export const ReportedFactRejectionWireSchema = z
   .object({
     index: z.number().int().nonnegative(),

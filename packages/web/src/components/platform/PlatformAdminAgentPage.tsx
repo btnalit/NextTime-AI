@@ -168,6 +168,7 @@ export function PlatformAdminAgentPage({
                 key={workspace.workspaceId}
                 http={http}
                 workspace={workspace}
+                only={data.workspaces.length === 1}
                 focused={workspace.workspaceId === focusWorkspaceId}
                 openTargets={workspace.workspaceId === focusWorkspaceId && targetsLink}
                 onTargetsLinkDone={() => setTargetsLink(false)}
@@ -193,6 +194,7 @@ export function PlatformAdminAgentPage({
 function TrialWorkspaceCard({
   http,
   workspace,
+  only,
   focused,
   openTargets,
   onTargetsLinkDone,
@@ -202,6 +204,8 @@ function TrialWorkspaceCard({
 }: {
   readonly http: CapabilityCaller;
   readonly workspace: AdminAgentTrialWorkspaceWire;
+  /** The page's one trial workspace: opening its chat is then the page's one primary action. */
+  readonly only: boolean;
   readonly focused: boolean;
   readonly openTargets: boolean;
   /** The dialog the targets link opened was closed: the page drops the link. */
@@ -245,7 +249,7 @@ function TrialWorkspaceCard({
         actions={
           refusal === null ? (
             <Button
-              variant="primary"
+              variant={only ? 'primary' : 'secondary'}
               size="s"
               onClick={() => onOpenChats(workspace.workspaceId, 'open')}
               data-testid="admin-agent-open-chat"

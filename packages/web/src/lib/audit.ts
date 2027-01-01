@@ -32,6 +32,10 @@ export interface AuditEntry {
    *  with the reads listed and '0' with them left out, absent for the default. */
   readonly actingThrough?: string;
   readonly reads?: string;
+  /** C-021: when (`lib/audit-time.ts`). */
+  readonly within?: string;
+  readonly from?: string;
+  readonly to?: string;
   /** The object whose history is open (`reconstruct`). */
   readonly historyOf?: string;
 }
@@ -45,6 +49,9 @@ const ENTRY_KEYS = [
   'actionRequestId',
   'actingThrough',
   'reads',
+  'within',
+  'from',
+  'to',
   'historyOf',
 ] as const satisfies readonly (keyof AuditEntry)[];
 

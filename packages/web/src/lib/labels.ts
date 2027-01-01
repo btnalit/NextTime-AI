@@ -223,9 +223,9 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
 export const PLATFORM_AUDIT_RESOURCE_TYPE_LABELS: Readonly<
   Record<PlatformAuditResourceType, BilingualLabel>
 > = {
-  connector: { zh: '连接器', en: 'Connector' },
+  connector: { zh: '接入包', en: 'Connector' },
   llm_admin_token: { zh: '模型管理令牌', en: 'LLM admin token' },
-  llm_provider: { zh: '模型服务商', en: 'LLM provider' },
+  llm_provider: { zh: '供应商', en: 'Provider' },
   observations: { zh: '观测', en: 'Observations' },
   platform: { zh: '平台', en: 'Platform' },
   platform_settings: { zh: '平台设置', en: 'Platform settings' },
