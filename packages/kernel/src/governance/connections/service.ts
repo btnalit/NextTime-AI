@@ -3,7 +3,11 @@ import { CONNECTION_REQUEST_TRANSITIONS, transition } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import type { CapabilityGrantOutcome } from '../../governance/capability/index.js';
 import { ensureCapabilityGrant } from '../../governance/capability/index.js';
-import { GatekeeperNotFoundError, getGatekeeper } from '../../governance/gatekeepers/index.js';
+import {
+  GatekeeperNotFoundError,
+  assertGatekeeperAttached,
+  getGatekeeper,
+} from '../../governance/gatekeepers/index.js';
 import type { GatekeeperRecord } from '../../governance/gatekeepers/index.js';
 import { GATEKEEPER_RESOURCE_SCOPE_KEY } from '../../governance/policy/index.js';
 import { redactedForAudit } from '../../governance/redaction/index.js';
@@ -575,6 +579,7 @@ export async function connectGatekeeper(
     input.gatekeeperId,
   );
   if (!gatekeeper) throw new GatekeeperNotFoundError(input.gatekeeperId);
+  await assertGatekeeperAttached(client, workspaceId, input.gatekeeperId);
 
   return ensureCapabilityGrant(client, workspaceId, {
     principalId: input.principalId,

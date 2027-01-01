@@ -586,7 +586,7 @@ describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
     expect(docker.textContent).toMatch(/docker-a没确认能用/);
     expect(result.textContent).not.toContain('不可达');
     expect(within(result).getByTestId('catalog-change-requirement-ragflow').textContent).toMatch(
-      /待启用平台已经提供，工作区还没启用。去能力包页启用/,
+      /待启用平台已经提供，工作区还没启用，或者启用后断开了。去能力包页处理/,
     );
     // S11 P1-F: a pack it builds on, rolled back below the version it needs since the install.
     const dependency = within(result).getByTestId('catalog-change-dependency-ops-assets');

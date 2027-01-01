@@ -823,6 +823,39 @@ describe('AdminProposalsTab (审批中心 · 管理员提案, S11 AA4a)', () => 
     expect(screen.queryByTestId('catalog-proposal-blockers')).toBeNull();
   });
 
+  it('C-011: a system a proposed Worker names that the workspace disconnected leads to where it is reconnected', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_admin_proposal_segments: () => ({ items: [received()] }),
+      preview_admin_proposal_segment: () =>
+        preview({
+          digest: null,
+          items: [],
+          blockers: [
+            {
+              ordinal: 2,
+              kind: 'worker_definition_version',
+              reason: 'worker_system_not_connected',
+              gateAvailability: 'can_enable',
+              connector: 'docker',
+              offered: [],
+              detached: [{ id: 'gk-7', name: 'Docker prod' }],
+            },
+          ],
+        }),
+    });
+    renderTab(http, SEGMENT);
+
+    const blocker = await screen.findByTestId('catalog-proposal-blocker-2');
+    expect(blocker.textContent).toContain(
+      'Worker ops-runner：它要用的系统 docker 已从本工作区断开。接回后再来看这份提案。',
+    );
+    expect(within(blocker).getByRole('link', { name: '去重新接回' }).getAttribute('href')).toBe(
+      '#/govern/systems/gk-7',
+    );
+    expect(within(blocker).queryByRole('button')).toBeNull();
+  });
+
   it('a system a proposed Worker names that the platform does not offer says a platform administrator offers it first', async () => {
     const http = scriptedHttp({
       get_workspace: () => OWNER_WORKSPACE,

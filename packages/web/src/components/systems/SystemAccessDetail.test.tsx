@@ -110,6 +110,9 @@ function Harness({
         retry: () => undefined,
       }}
       canManage
+      canDisconnect
+      canReconnect
+      onConnectionChanged={async () => undefined}
       onGrant={() => undefined}
       onRevoke={async () => undefined}
       selfPrincipalId="p-owner"

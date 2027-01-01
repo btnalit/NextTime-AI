@@ -23,6 +23,7 @@ import {
   deprecateOperation,
   getPublishedOperation,
   importManifest,
+  openGateDetachment,
   operationRecordDigest,
   proposeOperation,
   publishOperation,
@@ -450,6 +451,16 @@ describe.runIf(DATABASE_URL !== undefined)(
               disabledOperations: [RESTART.name],
             }),
           expected: 'disabled_by_platform',
+        },
+        {
+          name: 'the workspace’s owner detached the gate (C-011)',
+          change: async (at) => {
+            await linkToCatalog(at, { kind: 'http', trust: 'vetted' });
+            await inScene(at, (client) =>
+              openGateDetachment(client, at.workspaceId, at.gatekeeperId, at.ownerId),
+            );
+          },
+          expected: 'gatekeeper_detached',
         },
         {
           name: 'the requester turned autoApproveLow off',

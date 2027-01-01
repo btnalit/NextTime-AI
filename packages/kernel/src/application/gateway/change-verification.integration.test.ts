@@ -278,7 +278,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         readPackRequirements(client, ws.workspaceId, names, presets),
       );
       const gate = (id: string) => ({ id, name: expect.stringMatching(/^gate-/) });
-      const none = { gatekeepers: [], offered: [], platformPreset: false };
+      const none = { gatekeepers: [], offered: [], detached: [], platformPreset: false };
       // A self-serve connector the workspace has not connected (`open`) or whose connection the
       // platform suspended (`cut`) is not something a pack's owner could connect on their own: a
       // workspace connects the generic transports only (P1-E2 dropped `can_connect`).
@@ -288,6 +288,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           state: 'connected',
           gatekeepers: [gate(linked)],
           offered: [],
+          detached: [],
           platformPreset: false,
         },
         { connector: connector('off'), state: 'needs_platform', ...none },
@@ -298,6 +299,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           offered: [
             { gateId: `${connector('offered')}-a`, displayName: `${connector('offered')}-a` },
           ],
+          detached: [],
           platformPreset: false,
         },
         { connector: connector('open'), state: 'needs_platform', ...none },
@@ -306,6 +308,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           state: 'connected',
           gatekeepers: [gate(self.gatekeeperId)],
           offered: [],
+          detached: [],
           platformPreset: false,
         },
         { connector: connector('cut'), state: 'needs_platform', ...none },

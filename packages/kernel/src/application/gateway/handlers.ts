@@ -136,6 +136,7 @@ import {
 import {
   GatekeeperNotFoundError,
   OperationNotFoundError,
+  assertGatekeeperAttached,
   findPublishedOperationVersionByDigest,
   getGatekeeper,
   getPublishedOperation,
@@ -361,6 +362,11 @@ import {
   withdrawGateAddressChangeHandler,
 } from './gate-address-change-handlers.js';
 import {
+  detachGatekeeperHandler,
+  previewGatekeeperDetachHandler,
+  reattachGatekeeperHandler,
+} from './gate-detachment-handlers.js';
+import {
   enableGateInstanceHandler,
   issueGateCredentialTokenHandler,
   listAvailableGateInstancesHandler,
@@ -375,6 +381,8 @@ import {
   listGatekeepersHandler,
   listOperationsHandler,
 } from './gatekeeper-read-handlers.js';
+// RS4-3 — what goals spent on model calls, the owner's.
+import { getGoalCostHandler, getGoalCostStatsHandler } from './goal-cost-handlers.js';
 // S11 GO5a: the `goal` reads; S11 GO5b: a person's operations on a run; S11 GO5c: proposing one
 // (goal-handlers.ts).
 import {
@@ -2341,6 +2349,7 @@ const setAutoApprovedActionKindHandler: CapabilityHandler = async (client, works
       published.version,
     );
   }
+  await assertGatekeeperAttached(client, workspaceId, gatekeeperId);
   const result = await setAutoApprovedActionKind(client, workspaceId, {
     gatekeeperId,
     actionKind: actionKindTag,
@@ -2469,6 +2478,7 @@ const setPolicyHandler: CapabilityHandler = async (client, workspaceId, params) 
         operationDigest: operationRecordDigest(published),
         operationVersion: published.version,
       };
+      await assertGatekeeperAttached(client, workspaceId, payload.gatekeeperId);
     }
   } else if (!(await isPublishedOperationName(client, workspaceId, payload.actionKindTag))) {
     throw new SetPolicyValidationError(
@@ -2500,6 +2510,8 @@ const grantCapabilityHandler: CapabilityHandler = async (client, workspaceId, pa
     resourceType: 'gatekeeper';
     resourceId: string;
   };
+  // C-011: a detached gate holds no Grant (`governance/gatekeepers/detachments.ts`).
+  await assertGatekeeperAttached(client, workspaceId, resourceId);
   const grantedBy = await currentPrincipalId(client);
   const { grant, created, expiredGrantIds } = await ensureCapabilityGrant(client, workspaceId, {
     principalId,
@@ -3418,6 +3430,8 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['list_goals', listGoalsHandler],
   // RS4 and AN5 — read-time goal statistics (eval-handlers.ts).
   ['get_goal_stats', getGoalStatsHandler],
+  ['get_goal_cost_stats', getGoalCostStatsHandler],
+  ['get_goal_cost', getGoalCostHandler],
   ['find_goal_precedents', findGoalPrecedentsHandler],
   ['get_goal_revision', getGoalRevisionHandler],
   ['list_goal_unresolved_actions', listGoalUnresolvedActionsHandler],
@@ -3623,6 +3637,9 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['observe_operation', observeOperationHandler],
   ['create_connection', createConnectionHandler],
   ['connect_gatekeeper', connectGatekeeperHandler],
+  ['preview_gatekeeper_detach', previewGatekeeperDetachHandler],
+  ['detach_gatekeeper', detachGatekeeperHandler],
+  ['reattach_gatekeeper', reattachGatekeeperHandler],
   ['list_connection_requests', listConnectionRequestsHandler],
   ['cancel_connection_request', cancelConnectionRequestHandler],
   // R-01 (maintainer decision D-01) — a self-connected gate's own secret, connection-handlers.ts.

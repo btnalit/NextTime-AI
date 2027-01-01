@@ -455,7 +455,11 @@ function AvailableGateWorkspaceCell({
         <div className="stack-s">
           {/* Legacy 388: on a card this cell has no 本工作区 header over it, and 平台状态 also
               reads 已启用 — so the link says whose. */}
-          <a href={hrefs.gatekeeper(row.gatekeeperId)}>{t('本工作区已启用', 'Enabled here')}</a>
+          <a href={hrefs.gatekeeper(row.gatekeeperId)}>
+            {row.detached === true
+              ? t('本工作区已断开，去接回', 'Disconnected here: reconnect it')
+              : t('本工作区已启用', 'Enabled here')}
+          </a>
           {/* Legacy 1025: only an instance that runs on each member's own account takes one; the
               kernel refuses the token for any other (`credential_mode_mismatch`). */}
           {canEnterCredential && row.credentialMode === 'connected_account' ? (

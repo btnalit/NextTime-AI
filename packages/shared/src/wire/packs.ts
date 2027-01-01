@@ -118,7 +118,9 @@ export type PackGateRefWire = z.infer<typeof PackGateRefWireSchema>;
  *  health is checked when an install is verified (`verify_change_segment`). `gatekeepers`: for
  *  `connected`, the workspace's gates on it (what a Worker of the pack acting on it may be bound
  *  to); `offered`: for `can_enable`, the platform's instances the owner may enable here
- *  (`preview_gate_instance_enable` / `enable_gate_instance`, by `gateId`). Each empty otherwise. */
+ *  (`preview_gate_instance_enable` / `enable_gate_instance`, by `gateId`). Each empty otherwise.
+ *  `detached` (C-011): for `can_enable`, the workspace's gates on it its owner detached, which the
+ *  owner may reattach (`reattach_gatekeeper`); absent when there is none. */
 export const PackRequirementWireSchema = z
   .object({
     connector: z.string(),
@@ -132,6 +134,7 @@ export const PackRequirementWireSchema = z
         })
         .strict(),
     ),
+    detached: z.array(PackGateRefWireSchema).optional(),
     /** S11 P1-F: for `needs_platform`, the platform ships a connector preset of this name
      *  (`list_connector_presets`) and no packaged gate holds its connector — a platform
      *  administrator connects it from the preset by typing its address and key. `false` otherwise. */
