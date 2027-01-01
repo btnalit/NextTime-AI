@@ -271,13 +271,18 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
     index === all.length - 1 ? { ...crumb, href: hrefs.goals() } : crumb,
   );
   const refreshing = detail.state.status === 'ready' && detail.state.refreshing;
+  const [refreshes, setRefreshes] = useState(0);
+  const refresh = () => {
+    reloadAll();
+    setRefreshes((n) => n + 1);
+  };
   /** `name` once the goal is read: the title, and the trail's last crumb after the list's. */
   const header = (name: string | null) => (
     <PageHeader
       breadcrumb={name === null ? breadcrumb : [...breadcrumb, { label: name }]}
       title={name ?? t('目标', 'Goal')}
       actions={
-        <Button variant="ghost" aria-busy={refreshing} disabled={refreshing} onClick={reloadAll}>
+        <Button variant="ghost" aria-busy={refreshing} disabled={refreshing} onClick={refresh}>
           {t('刷新', 'Refresh')}
         </Button>
       }
@@ -523,7 +528,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
           })}
         />
       </DashboardCard>
-      <GoalCostCard http={http} goal={goal} />
+      <GoalCostCard http={http} goal={goal} refreshes={refreshes} />
 
       <GoalUnresolvedSection
         state={

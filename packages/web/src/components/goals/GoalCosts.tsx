@@ -95,7 +95,7 @@ function modelColumns(
       ? [number('goals', t('用到它的目标', 'Goals'), (row) => formatCount(row.goals ?? 0, lang))]
       : []),
     number('calls', t('调用', 'Calls'), (row) => formatCount(row.calls, lang)),
-    number('tokens', t('token', 'Tokens'), (row) => formatTokens(tokensOf(row), lang)),
+    number('tokens', t('Token', 'Tokens'), (row) => formatTokens(tokensOf(row), lang)),
     number('cache', t('其中读缓存', 'Of them cache reads'), (row) =>
       formatTokens(row.cacheReadTokens, lang),
     ),
@@ -125,6 +125,24 @@ function UnknownCosts({
   );
 }
 
+/** Which goals 「一半」 and 「九成」 are over, and why they are fewer than the completed ones. */
+function medianOver(
+  { completed, perCompletedGoal: each }: GoalOriginCostStatsWire,
+  t: Translate,
+): string {
+  if (each.medianUsd === null)
+    return t(
+      `调用过模型、费用也都知道的只有 ${each.goals} 个，不到 ${STATS_MINIMUM_SAMPLE} 个不给`,
+      `Only ${each.goals} called a model with every cost known; not given below ${STATS_MINIMUM_SAMPLE}`,
+    );
+  if (each.goals === completed.goals)
+    return t(`按 ${each.goals} 个执行完的算`, `Over ${each.goals} goals that ran to their end`);
+  return t(
+    `按 ${each.goals} 个执行完的算：只算调用过模型、费用也都知道的`,
+    `Over ${each.goals} goals that ran to their end: those that called a model with every cost known`,
+  );
+}
+
 function OriginCosts({
   origin,
   title,
@@ -137,25 +155,23 @@ function OriginCosts({
   const t = useT();
   const { completed, notCompleted, perCompletedGoal: each, models } = origin;
   if (completed.goals + notCompleted.goals === 0) return null;
-  const enough = each.medianUsd !== null && each.p90Usd !== null;
   const unknownCostCalls = completed.totals.unknownCostCalls + notCompleted.totals.unknownCostCalls;
   return (
     <section className="stack-s" aria-label={title} data-testid={testId}>
       <h3 className="text-small">{title}</h3>
       <Wells
         items={[
-          {
-            key: 'median',
-            label: t('一半目标不超过', 'Half cost at most'),
-            value: each.medianUsd === null ? '—' : formatCost(each.medianUsd),
-            sub: enough
-              ? t(`按 ${each.goals} 个执行完的算`, `Over ${each.goals} goals that ran to their end`)
-              : t(
-                  `算得出费用的只有 ${each.goals} 个，不到 ${STATS_MINIMUM_SAMPLE} 个不给`,
-                  `Only ${each.goals} with a known cost; not given below ${STATS_MINIMUM_SAMPLE}`,
-                ),
-            testId: `${testId}-median`,
-          },
+          ...(completed.goals === 0
+            ? []
+            : [
+                {
+                  key: 'median',
+                  label: t('一半目标不超过', 'Half cost at most'),
+                  value: each.medianUsd === null ? '—' : formatCost(each.medianUsd),
+                  sub: medianOver(origin, t),
+                  testId: `${testId}-median`,
+                },
+              ]),
           ...(each.p90Usd === null
             ? []
             : [
@@ -166,13 +182,17 @@ function OriginCosts({
                   testId: `${testId}-p90`,
                 },
               ]),
-          {
-            key: 'completed',
-            label: t('执行完的，一共', 'Ran to their end, in all'),
-            value: costText(completed.totals, t),
-            sub: goalsText(completed.goals, t),
-            testId: `${testId}-completed`,
-          },
+          ...(completed.goals === 0
+            ? []
+            : [
+                {
+                  key: 'completed',
+                  label: t('执行完的，一共', 'Ran to their end, in all'),
+                  value: costText(completed.totals, t),
+                  sub: goalsText(completed.goals, t),
+                  testId: `${testId}-completed`,
+                },
+              ]),
           ...(notCompleted.goals === 0
             ? []
             : [
@@ -241,8 +261,8 @@ export function GoalCostStatsCard({ costs }: { readonly costs: Resource<GoalCost
           />
           <p className="text-3 text-small">
             {t(
-              '只有所有者看得到。算的是步骤、它们派出的任务、规划器和评审的调用，不算提出目标的那轮对话。一个目标的费用全算在它结束那天，所以和「模型」页按天的用量对不上。',
-              'Only the owner sees this. It counts the calls of the steps, the tasks they handed on, the planner and the reviews, not the conversation that proposed the goal. A goal’s whole cost counts on the day it ended, so it does not match the daily usage under Models.',
+              '只有所有者看得到。算的是步骤、它们派出的任务、规划器和评审的调用，不算提出目标的那轮对话。一个目标的费用全算在它结束那天，所以和「模型与配额 → 配额」里的用量趋势对不上。',
+              'Only the owner sees this. It counts the calls of the steps, the tasks they handed on, the planner and the reviews, not the conversation that proposed the goal. A goal’s whole cost counts on the day it ended, so it does not match the usage trend under Models & Quotas → Quotas.',
             )}
           </p>
         </div>
@@ -252,13 +272,16 @@ export function GoalCostStatsCard({ costs }: { readonly costs: Resource<GoalCost
 }
 
 /** 「模型费用」 of one goal's page: nothing for who may not read it, or before it was confirmed. Read
- *  again whenever the goal's own read says it used more or moved on. */
+ *  again whenever the goal's own read says it used more or moved on, and when 刷新 was pressed. */
 export function GoalCostCard({
   http,
   goal,
+  refreshes,
 }: {
   readonly http: CapabilityCaller;
   readonly goal: GoalDetailWire;
+  /** How often the page's 刷新 was pressed. */
+  readonly refreshes: number;
 }) {
   const t = useT();
   const { lang } = useLang();
@@ -270,7 +293,7 @@ export function GoalCostCard({
     { enabled: shown },
   );
   const { state, reload } = costs;
-  const moved = `${goal.status} ${goal.usage.tokens}`;
+  const moved = `${goal.status} ${goal.usage.tokens} ${refreshes}`;
   const readAt = useRef(moved);
   useEffect(() => {
     if (!shown || readAt.current === moved) return;
@@ -319,7 +342,7 @@ export function GoalCostCard({
                   },
                   {
                     key: 'tokens',
-                    label: t('token', 'Tokens'),
+                    label: t('Token', 'Tokens'),
                     value: formatTokens(tokensOf(state.data.totals), lang),
                   },
                 ]}

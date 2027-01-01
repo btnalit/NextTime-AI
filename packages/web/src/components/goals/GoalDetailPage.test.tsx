@@ -3223,16 +3223,17 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     }
   });
 
+  const used = {
+    calls: 2,
+    inputTokens: 10,
+    outputTokens: 5,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0.25,
+    unknownCostCalls: 0,
+  };
+
   it('the owner reads what the goal cost beside its budget; the requester has no such card (RS4-3)', async () => {
-    const used = {
-      calls: 2,
-      inputTokens: 10,
-      outputTokens: 5,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      costUsd: 0.25,
-      unknownCostCalls: 0,
-    };
     const goal = goalDetail({ confirmedAt: '2026-12-01T06:00:00Z' });
     for (const [id, role, cards] of [
       ['p-owner', 'owner', 1],
@@ -3254,5 +3255,23 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       if (cards === 1) expect(budget.nextElementSibling).toBe(screen.getByTestId('goal-cost'));
       cleanup();
     }
+  });
+
+  it('刷新 reads the cost again too, also after it could not be read', async () => {
+    const goal = goalDetail({ confirmedAt: '2027-01-01T00:00:00.000Z' });
+    let works = false;
+    const http = scriptedHttp({
+      ...baseHandlers(goal),
+      get_workspace: reader('p-alice', 'owner'),
+      get_goal_cost: () => {
+        if (!works) throw new Error('down');
+        return { goalRunId: goal.id, totals: used, models: [] };
+      },
+    });
+    renderPage(http);
+    await screen.findByTestId('goal-cost-error');
+    works = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await screen.findByTestId('goal-cost-total');
   });
 });

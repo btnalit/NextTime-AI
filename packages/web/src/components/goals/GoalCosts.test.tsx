@@ -145,7 +145,9 @@ describe('目标 → 成效: what the goals cost (RS4-3)', () => {
     await screen.findByTestId('goal-costs-requested');
     expect(asked('get_goal_cost_stats')[0]?.params).toEqual(asked('get_goal_stats')[0]?.params);
     expect(text('goal-costs-requested-median-value')).toBe('$1.10');
-    expect(text('goal-costs-requested-median-sub')).toBe('按 27 个执行完的算');
+    expect(text('goal-costs-requested-median-sub')).toBe(
+      '按 27 个执行完的算：只算调用过模型、费用也都知道的',
+    );
     expect(text('goal-costs-requested-p90-value')).toBe('$3.76');
     expect(text('goal-costs-requested-completed')).toBe('执行完的，一共$41.5030 个');
     expect(text('goal-costs-requested-not-completed')).toBe('取消或失败的，一共至少 $3.2510 个');
@@ -165,11 +167,34 @@ describe('目标 → 成效: what the goals cost (RS4-3)', () => {
     open('owner');
     const scheduled = await screen.findByTestId('goal-costs-scheduled');
     expect(text('goal-costs-scheduled-median-value')).toBe('—');
-    expect(text('goal-costs-scheduled-median-sub')).toBe('算得出费用的只有 4 个，不到 10 个不给');
+    expect(text('goal-costs-scheduled-median-sub')).toBe(
+      '调用过模型、费用也都知道的只有 4 个，不到 10 个不给',
+    );
     expect(within(scheduled).queryByTestId('goal-costs-scheduled-p90')).toBeNull();
     expect(within(scheduled).queryByTestId('goal-costs-scheduled-not-completed')).toBeNull();
     expect(within(scheduled).queryByTestId('goal-costs-scheduled-unknown')).toBeNull();
     expect(text('goal-costs-scheduled-completed')).toContain('<$0.01');
+  });
+
+  it('every completed goal counted: no reason why some are not', async () => {
+    const all = origin({
+      completed: { goals: 12, withCalls: 12, totals: figures({ calls: 12, costUsd: 3 }) },
+      perCompletedGoal: { goals: 12, medianUsd: 0.2, p90Usd: 0.5 },
+    });
+    open('owner', () => costStats({ requested: all }));
+    await screen.findByTestId('goal-costs-requested');
+    expect(text('goal-costs-requested-median-sub')).toBe('按 12 个执行完的算');
+  });
+
+  it('with none that ran to its end, only what the others cost', async () => {
+    const cancelled = origin({
+      notCompleted: { goals: 2, withCalls: 1, totals: figures({ calls: 3, costUsd: 0.4 }) },
+    });
+    open('owner', () => costStats({ requested: cancelled }));
+    await screen.findByTestId('goal-costs-requested');
+    expect(text('goal-costs-requested-not-completed')).toBe('取消或失败的，一共$0.402 个');
+    expect(screen.queryByTestId('goal-costs-requested-median')).toBeNull();
+    expect(screen.queryByTestId('goal-costs-requested-completed')).toBeNull();
   });
 
   it('a builder sees the results without it, and nothing is asked', async () => {
@@ -226,7 +251,7 @@ describe('a goal’s page: what it cost (RS4-3)', () => {
     const { http, asked } = caller(role, { get_goal_cost: answer });
     const page = (of: GoalDetailWire) => (
       <PermissionsProvider>
-        <GoalCostCard http={http} goal={of} />
+        <GoalCostCard http={http} goal={of} refreshes={0} />
       </PermissionsProvider>
     );
     const { rerender } = render(page(shown));
