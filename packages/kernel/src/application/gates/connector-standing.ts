@@ -20,9 +20,10 @@ import {
  *                    cut it off: a catalog instance it is linked to is `enabled`, or its own
  *                    connection is not suspended (`gatekeepers` lists them — the gates a Worker of
  *                    that system may be bound to) — and the workspace's owner has not detached it;
- *   can_enable     — the platform offers an `enabled` instance of it the workspace has not linked,
- *                    or has detached (C-011) (`offered` lists them, for the owner to enable — or
- *                    reattach — where they are);
+ *   can_enable     — the platform offers an `enabled` instance of it the workspace has not linked
+ *                    (`offered` lists them, for the owner to enable), or a Gatekeeper that would
+ *                    be `connected` is one the owner detached (C-011; `detached` lists them, for
+ *                    the owner to reattach — `enable_gate_instance` refuses a detached one);
  *   needs_platform — neither (no such connector, it is not offered to workspaces, or every instance
  *                    is off).
  *
@@ -56,6 +57,9 @@ export interface ConnectorStanding {
   /** The instances the platform offers, for `can_enable` (in the catalog's order); empty
    *  otherwise. */
   readonly offered: readonly ConnectorOffer[];
+  /** C-011: the workspace's Gatekeepers on it its owner detached, for `can_enable` (in id order);
+   *  empty otherwise. */
+  readonly detached: readonly ConnectorGate[];
 }
 
 /** Whether the platform leaves a workspace's Gatekeeper connected, by its platform record: a catalog
@@ -87,19 +91,19 @@ export async function readConnectorStandings(
   );
   const standings: ConnectorStanding[] = [];
   for (const connector of connectors) {
-    const gatekeeperIds = [...policies]
-      .filter(
-        ([, policy]) =>
-          policy.connector === connector && gateConnectedByPlatform(policy) && !policy.detached,
-      )
-      .map(([gatekeeperId]) => gatekeeperId)
-      .sort();
-    if (gatekeeperIds.length > 0) {
-      const gatekeepers: ConnectorGate[] = gatekeeperIds.map((id) => ({
-        id,
-        name: names[id] ?? instanceNames.get(id) ?? id,
-      }));
-      standings.push({ connector, state: 'connected', gatekeepers, offered: [] });
+    const gatesThat = (detached: boolean): ConnectorGate[] =>
+      [...policies]
+        .filter(
+          ([, policy]) =>
+            policy.connector === connector &&
+            gateConnectedByPlatform(policy) &&
+            policy.detached === detached,
+        )
+        .map(([id]) => ({ id, name: names[id] ?? instanceNames.get(id) ?? id }))
+        .sort((a, b) => (a.id < b.id ? -1 : 1));
+    const gatekeepers = gatesThat(false);
+    if (gatekeepers.length > 0) {
+      standings.push({ connector, state: 'connected', gatekeepers, offered: [], detached: [] });
       continue;
     }
     const offered = available
@@ -107,15 +111,20 @@ export async function readConnectorStandings(
         (instance) =>
           instance.connector === connector &&
           instance.status === 'enabled' &&
-          (instance.gatekeeperId === null ||
-            policies.get(instance.gatekeeperId)?.detached === true),
+          instance.gatekeeperId === null,
       )
       .map((instance) => ({ gateId: instance.gateId, displayName: instance.displayName }));
+    // A catalog one only while its connector is still offered to workspaces: reattaching asks for
+    // that, as enabling does.
+    const detached = gatesThat(true).filter(
+      (gate) => policies.get(gate.id)?.origin !== 'catalog' || instanceNames.has(gate.id),
+    );
     standings.push({
       connector,
-      state: offered.length > 0 ? 'can_enable' : 'needs_platform',
+      state: offered.length > 0 || detached.length > 0 ? 'can_enable' : 'needs_platform',
       gatekeepers: [],
       offered,
+      detached,
     });
   }
   return standings;

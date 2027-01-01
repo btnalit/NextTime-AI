@@ -60,7 +60,8 @@ export const GatekeeperDetachPreviewWireSchema = z
             })
             .strict(),
         ),
-        /** Approved and not started: refused when its turn comes, nothing is sent to the gate. */
+        /** Approved and not started: refused when its turn comes, also once the gate is reattached;
+         *  nothing is sent to the gate. */
         approvedCount: z.number().int().nonnegative(),
         /** Already running at the gate: it ends as it would have. */
         executingCount: z.number().int().nonnegative(),
@@ -93,3 +94,14 @@ export const GatekeeperReattachResultWireSchema = z
   .object({ gatekeeperId: z.string(), reattachedAt: z.string() })
   .strict();
 export type GatekeeperReattachResultWire = z.infer<typeof GatekeeperReattachResultWireSchema>;
+
+/** The reason `detach_gatekeeper` records on each request it rejects, where a person's decision has
+ *  the words they typed: the code, then a sentence naming the system. */
+export function gateDetachedDecisionReason(systemName: string): string {
+  return `gatekeeper_detached: "${systemName}" was detached from the workspace`;
+}
+
+/** The system {@link gateDetachedDecisionReason} names; `null` for any other reason. */
+export function gateDetachedReasonSystem(reason: string): string | null {
+  return /^gatekeeper_detached: "(.*)" was detached from the workspace$/s.exec(reason)?.[1] ?? null;
+}

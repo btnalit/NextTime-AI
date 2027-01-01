@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import type {
-  GatekeeperDetachPreviewWire,
-  GatekeeperDetachResultWire,
-  GatekeeperReattachResultWire,
+import {
+  type GatekeeperDetachPreviewWire,
+  type GatekeeperDetachResultWire,
+  type GatekeeperReattachResultWire,
+  gateDetachedDecisionReason,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { rejectPendingActionRequestsOfGate } from '../../governance/approval/index.js';
@@ -24,6 +25,7 @@ import {
 import { turnOffGateAutoApprovals } from '../../governance/policy/index.js';
 import { currentPrincipalId } from '../chat/index.js';
 import {
+  type SelfConnectionRow,
   assertSelfConnectionNotSuspended,
   canonicalJson,
   findGateLinkByGatekeeper,
@@ -114,7 +116,23 @@ async function requireAttached(
   if (await findOpenGateDetachment(client, workspaceId, gatekeeper.gatekeeperId)) {
     throw new GatekeeperDetachedError(gatekeeper.gatekeeperId);
   }
+  if (!(await findGateLinkByGatekeeper(client, workspaceId, gatekeeper.gatekeeperId))) {
+    await requireSelfConnection(client, workspaceId, gatekeeper.gatekeeperId);
+  }
   return gatekeeper;
+}
+
+/** The record of a gate the workspace connected itself. Every gate has that or a link to a platform
+ *  instance; one with neither is refused here, as an error, because a call reads whether its gate is
+ *  detached from those two (`gates/store.ts`): detaching it would end nothing. */
+async function requireSelfConnection(
+  client: PoolClient,
+  workspaceId: string,
+  gatekeeperId: string,
+): Promise<SelfConnectionRow> {
+  const connection = await findSelfConnection(client, workspaceId, gatekeeperId);
+  if (!connection) throw new Error(`Gatekeeper ${gatekeeperId} has no origin record`);
+  return connection;
 }
 
 const callerOf = async (client: PoolClient, ctx: CapabilityHandlerContext | undefined) =>
@@ -203,7 +221,7 @@ export const detachGatekeeperHandler: CapabilityHandler = async (
   const rejected = await rejectPendingActionRequestsOfGate(client, workspaceId, {
     gatekeeperId,
     decidedBy: detachedBy,
-    reason: `"${name}" was detached from the workspace`,
+    reason: gateDetachedDecisionReason(name),
   });
   // The platform's cut-offs do the same (`revokeEntryHandlesInWorkspace`): every entry agent's next
   // Turn is issued a Handle, and a tool list, without this gate.
@@ -262,10 +280,7 @@ async function assertMayReattach(
     return;
   }
   const { gatekeeperId, endpoint } = gatekeeper;
-  const connection = await findSelfConnection(client, workspaceId, gatekeeperId);
-  if (!connection) {
-    throw new Error(`reattach_gatekeeper: Gatekeeper ${gatekeeperId} has no origin record`);
-  }
+  const connection = await requireSelfConnection(client, workspaceId, gatekeeperId);
   await assertSelfConnectionNotSuspended(client, workspaceId, gatekeeperId);
   const kind = connection.connector as ConnectionRequestKind;
   const { trialException } = await assertConnectorAllowsSelfConnection(

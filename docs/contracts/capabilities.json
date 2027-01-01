@@ -3405,6 +3405,25 @@
                     "connector": {
                       "type": "string"
                     },
+                    "detached": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "gatekeepers": {
                       "items": {
                         "additionalProperties": false,
@@ -48607,6 +48626,25 @@
                   "connector": {
                     "type": "string"
                   },
+                  "detached": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
                   "gatekeepers": {
                     "items": {
                       "additionalProperties": false,
@@ -58878,6 +58916,25 @@
                   "properties": {
                     "connector": {
                       "type": "string"
+                    },
+                    "detached": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     },
                     "gatekeepers": {
                       "items": {
@@ -70598,6 +70655,25 @@
               "connector": {
                 "type": "string"
               },
+              "detached": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "fromPlatformSegment": {
                 "type": "boolean"
               },
@@ -74691,6 +74767,25 @@
                 "properties": {
                   "connector": {
                     "type": "string"
+                  },
+                  "detached": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
                   },
                   "gatekeepers": {
                     "items": {

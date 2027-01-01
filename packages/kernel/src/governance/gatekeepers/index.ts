@@ -40,6 +40,7 @@ export {
   assertGatekeeperAttached,
   closeGateDetachment,
   findOpenGateDetachment,
+  gateDetachedSince,
   openGateDetachment,
 } from './detachments.js';
 export type { GateDetachmentRow } from './detachments.js';

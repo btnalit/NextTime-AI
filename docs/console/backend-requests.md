@@ -277,9 +277,9 @@ P3 的候选先不登记：置顶跨设备同步、失败任务的重试、头�
 
 **契约**（已实现，字段说明在 `packages/shared/src/wire/gate-detachment.ts`；三个能力都只给所有者，只走人工通道）
 
-- `preview_gatekeeper_detach`：只读。会结束的：授权、自动批准、等待审批的请求、没批的换地址申请；已批准还没开始的请求不会执行。还在用它的：Worker、Skill、流程、定时任务、进行中的目标，它们不会被暂停，用到它的那一步会失败。Skill 里没有声明用哪个系统，所以分两种写明：挂它的 Worker 用了这个 Skill，或者文字里提到它的动作。
-- `detach_gatekeeper`：要系统名（`confirmName`）和预览的摘要（`previewDigest`）。预览之后有变化就是 409 `gatekeeper_detach_preview_changed`，重新看过再确认；目标和请求自己会往前走，不算在摘要里，按断开那一刻的算。正在执行的请求照常跑完。结束了什么写进审计。
-- 断开期间：每条调用路径都在同一处被拒（`operation_disabled`，原因 `gatekeeper_detached`），平台也不再探测它的健康；给人授权、打开自动批准、提交动作请求、启用和重新对齐动作、换地址都是 409 `gatekeeper_detached`。换连接密钥不拒（它只让旧密钥失效，不让谁能用这个系统），界面上不显示。`list_gatekeepers`、`list_available_gate_instances` 带 `detached`，`get_gatekeeper` 带 `detachment`（什么时候、谁），`execution_readiness` 的原因是 `detached`。
+- `preview_gatekeeper_detach`：只读。会结束的：授权、自动批准、等待审批的请求、没批的换地址申请；已批准还没开始的请求不会执行，接回以后也不会。还在用它的：Worker、Skill、流程、定时任务、进行中的目标，它们不会被暂停，用到它的那一步会失败。Skill 里没有声明用哪个系统，所以分两种写明：挂它的 Worker 用了这个 Skill，或者文字里提到它的动作。
+- `detach_gatekeeper`：要系统名（`confirmName`）和预览的摘要（`previewDigest`）。预览之后有变化就是 409 `gatekeeper_detach_preview_changed`，重新看过再确认；目标和请求自己会往前走，不算在摘要里，按断开那一刻的算。正在执行的请求照常跑完。被驳回的请求，理由由平台写（`gatekeeper_detached: …`），界面显示成「断开「X」时一起驳回的」，不当成所有者打的字。结束了什么写进审计。
+- 断开期间：每条调用路径都在同一处被拒（`operation_disabled`，原因 `gatekeeper_detached`），平台也不再探测它的健康；给人授权、打开自动批准、提交动作请求、启用和重新对齐动作、换地址都是 409 `gatekeeper_detached`。换连接密钥不拒（它只让旧密钥失效，不让谁能用这个系统），界面上不显示。`list_gatekeepers`、`list_available_gate_instances` 带 `detached`，`get_gatekeeper` 带 `detachment`（什么时候、谁），`execution_readiness` 的原因是 `detached`。能力包要用的系统（`list_packs` 的 `requirements`）和提案里 Worker 要用的系统，断开的列在 `detached` 里：那里该做的是接回，不是启用。
 - `reattach_gatekeeper`：条件和现在重新接入它一样：平台仍然提供它，或者仍然允许工作区自己接这类系统、地址仍在允许范围、没有被平台暂停。授权和自动批准不恢复。
 - 什么都不删。系统的凭证在门里，平台和界面都不经手；要清除，找管这个门的人。
 

@@ -25,6 +25,7 @@ import {
 } from '../../governance/approval/index.js';
 import {
   OperationDefinitionUnreadableError,
+  gateDetachedSince,
   getGatekeeper,
   getPublishedOperation,
   operationRecordDigest,
@@ -422,7 +423,7 @@ export function createGatekeeperActionExecutor(
 
   return {
     async execute(actionRequest: ActionRequestRow): Promise<ActionExecutorResult> {
-      const { gate, cutOff, approved } = await deps.withTransaction(
+      const { gate, cutOff, detachedSince, approved } = await deps.withTransaction(
         actionRequest.workspaceId,
         actionRequest.onBehalfOf,
         async (client) => {
@@ -447,6 +448,12 @@ export function createGatekeeperActionExecutor(
               ? await resolveGateTarget(client, actionRequest.workspaceId, record)
               : null,
             cutOff: operationPlatformStatus(link, actionRequest.actionKind),
+            detachedSince: await gateDetachedSince(
+              client,
+              actionRequest.workspaceId,
+              actionRequest.gatekeeperId,
+              actionRequest.requestedAt,
+            ),
             approved: await approvedOperationDigest(client, actionRequest),
           };
         },
@@ -465,16 +472,20 @@ export function createGatekeeperActionExecutor(
       // another. Nothing was sent; asking again unchanged gets the same answer.
       const moved = gateAddressChangedReason(actionRequest, gate);
       if (moved !== null) return { ok: false, failureKind: 'refused', reason: moved };
+      // C-011: detaching the gate ended what authorized this request, and reattaching it brings no
+      // authority back — so it is refused whether the gate is still detached or not.
+      if (detachedSince || cutOff.reason === 'gatekeeper_detached') {
+        return {
+          ok: false,
+          failureKind: 'refused',
+          reason: `operation_disabled: ${quotedName(actionRequest.actionKind)} cannot run: a workspace owner detached this system after this request was made — make the request again once it is reattached`,
+        };
+      }
       if (cutOff.disabled) {
         return {
           ok: false,
           failureKind: 'refused',
-          reason: `operation_disabled: ${quotedName(actionRequest.actionKind)} ${
-            // C-011: a request still queued when the workspace's owner detached the gate.
-            cutOff.reason === 'gatekeeper_detached'
-              ? 'cannot run: a workspace owner detached this system'
-              : 'was disabled by the platform'
-          } after this request was made`,
+          reason: `operation_disabled: ${quotedName(actionRequest.actionKind)} was disabled by the platform after this request was made`,
         };
       }
       if ('refusal' in approved) {

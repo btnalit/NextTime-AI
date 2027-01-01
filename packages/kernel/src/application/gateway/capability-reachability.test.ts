@@ -264,6 +264,19 @@ describe('firstGap', () => {
   });
 
   // C-011
+  it('each Operation of a gate the workspace detached reads detached, whatever else holds', () => {
+    const r = reach([
+      gate({ gateId: 'g', detached: true, directOperations: ['op'], disabledOperations: ['op'] }),
+    ]);
+    for (const mode of ['observe', 'execute']) {
+      expect(operationReachability(r, 'g', mode, 'op')).toEqual({
+        status: 'unreachable',
+        reason: 'detached',
+      });
+    }
+  });
+
+  // C-011
   it('a gate the workspace detached reads detached ahead of every gap but the platform’s suspension', () => {
     for (const gap of [
       { observeOperationCount: 0, executeOperationCount: 0 },
