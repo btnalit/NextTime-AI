@@ -100,7 +100,11 @@ export function CreatePrincipalForm({
     {},
     { autoLoadAll: true, enabled: step === 'systems' },
   );
-  const systems = gatekeepers.state.status === 'ready' ? gatekeepers.state.data.items : [];
+  // C-011: a disconnected system takes no grant until it is reconnected.
+  const systems =
+    gatekeepers.state.status === 'ready'
+      ? gatekeepers.state.data.items.filter((row) => row.detached !== true)
+      : [];
   const same = sameNameIds(
     systems,
     (row) => row.id,

@@ -88,6 +88,7 @@ import {
   useExecutionReadiness,
   useReadinessGateHealth,
 } from '../readiness/useExecutionReadiness.js';
+import { DisconnectedNotice } from './DisconnectSystem.js';
 import {
   type IssuedConnectionSecret,
   NO_HELD_BACK,
@@ -537,6 +538,15 @@ export function SystemsPage({
     void grantsList.reload();
   }
 
+  /** C-011: a system was disconnected or reconnected: every list of this page reads it again. */
+  async function rereadConnection(): Promise<void> {
+    announceReadinessChange(http);
+    reloadGrants();
+    void available.reload();
+    rereadMoves();
+    await readiness.reload();
+  }
+
   async function handleRevoke(grantId: string): Promise<void> {
     try {
       await http.call('revoke_capability', { grantId });
@@ -877,6 +887,9 @@ export function SystemsPage({
             directory={directoryOf(selectedGate.gateId)}
             members={{ ...memberReadiness, byPrincipal: readinessByPrincipal }}
             canManage={canManage}
+            canDisconnect={can('detach_gatekeeper') !== false}
+            canReconnect={can('reattach_gatekeeper') !== false}
+            onConnectionChanged={rereadConnection}
             onGrant={() =>
               setGrantAfter({
                 gatekeeper: { id: selectedGate.gateId, name: selectedGate.name },
@@ -1527,6 +1540,7 @@ function UnlistedSystem({
       {gate.platformSuspension ? (
         <GateSuspensionNotice suspension={gate.platformSuspension} />
       ) : null}
+      {gate.detachment ? <DisconnectedNotice detachment={gate.detachment} /> : null}
       <SystemAccessOperations gate={gate} />
     </article>
   );

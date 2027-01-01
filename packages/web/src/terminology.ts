@@ -157,7 +157,7 @@ export const TERMS: readonly Term[] = [
     zh: '批准、拒绝',
     en: 'approve, reject',
     means: '「驳回」用于提议的目标、计划和更换门地址的申请',
-    retired: { zh: /驳回[^，。；]{0,10}动作/ },
+    retired: { zh: /驳回[^，。；]{0,16}(动作|请求(?!人))/ },
   },
   {
     concept: 'Task',

@@ -57,6 +57,7 @@ import { StatusChip } from '../kit/status-chip.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import { Textarea } from '../kit/textarea.js';
 import { announceReadinessChange } from '../readiness/useExecutionReadiness.js';
+import { DisconnectedGateLinks } from './ChangeVerification.js';
 import {
   changeSubjectText,
   contentFieldText,
@@ -315,6 +316,12 @@ function blockerText(
       );
     case 'worker_system_not_connected': {
       const system = blocker.connector ?? '';
+      if ((blocker.detached ?? []).length > 0 && (blocker.offered ?? []).length === 0) {
+        return t(
+          `${subject}：它要用的系统 ${system} 已从本工作区断开。接回后再来看这份提案。`,
+          `${subject}: this workspace disconnected the system it acts on (${system}). Reconnect it, then come back to this proposal.`,
+        );
+      }
       return blocker.gateAvailability === 'can_enable'
         ? t(
             `${subject}：它要用的系统 ${system} 平台已经提供，本工作区还没启用。可以在下面直接启用，启用后会重新检查。`,
@@ -1553,6 +1560,10 @@ function BlockerLine({
           </span>
         ) : null
       ) : null}
+      <DisconnectedGateLinks
+        gates={blocker.detached ?? []}
+        testId={`catalog-proposal-blocker-${blocker.ordinal}-reconnect`}
+      />
       {blocker.reason === 'worker_system_not_connected' &&
       blocker.gateAvailability === 'can_enable' &&
       (blocker.offered ?? []).length > 0 ? (

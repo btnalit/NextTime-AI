@@ -61,8 +61,8 @@ interface Power {
 const POWERS: readonly Power[] = [
   {
     roles: ['owner'],
-    zh: '管理成员与凭证（添加、停用、改角色，签发 API key 与会话凭证）',
-    en: 'Manage members and credentials: add, disable, change roles, issue API keys and session credentials',
+    zh: '管理成员与凭证（添加、移出、改角色，签发 API key 与会话凭证）',
+    en: 'Manage members and credentials: add, remove, change roles, issue API keys and session credentials',
   },
   {
     roles: ['owner'],

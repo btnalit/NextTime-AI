@@ -125,6 +125,44 @@ describe('ExecutionReadinessCard', () => {
     expect(screen.getAllByTestId('execution-readiness-missing-item')).toHaveLength(1);
   });
 
+  it('C-011: a system the owner disconnected is not counted; it is named only while a Worker uses it', async () => {
+    const off = { granted: false, inEntryScope: false, status: 'unreachable', reason: 'detached' };
+    const gates = [
+      gate({ gateId: 'g-1', name: 'CRM' }),
+      gate({ gateId: 'g-2', name: 'Billing', ...off } as GateWire),
+      gate({ gateId: 'g-3', name: 'Warehouse', ...off } as GateWire),
+    ];
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({ gates, missing: [{ code: 'detached', gateId: 'g-3' }], workers: [OPS_RUNNER] }),
+    });
+    render(<ExecutionReadinessCard http={http} />);
+    expect((await screen.findByTestId('execution-readiness-summary')).textContent).toContain(
+      '1 / 1',
+    );
+    expect(screen.queryByTestId('execution-readiness-gates')).toBeNull();
+    const line = screen.getByTestId('execution-readiness-missing-item');
+    expect(line.textContent).toContain('工作区已断开「Warehouse」，但还有 Worker 在用它');
+    expect(line.querySelector('a')?.getAttribute('href')).toBe('#/govern/systems/g-3');
+    expect(screen.getByTestId('execution-readiness-body').textContent).not.toContain('Billing');
+  });
+
+  it('C-011: every system disconnected: the first step says so, not that there never was one', async () => {
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({
+          ready: false,
+          gates: [gate({ gateId: 'g-1', name: 'CRM', status: 'unreachable', reason: 'detached' })],
+          missing: [{ code: 'no_enabled_gate' }],
+          workers: [OPS_RUNNER],
+        }),
+    });
+    render(<ExecutionReadinessCard http={http} />);
+    const step = await screen.findByTestId('execution-readiness-missing-item');
+    expect(step.textContent).toContain('工作区断开了所有系统。重新接回一个，或者接入新的。');
+    expect(step.querySelector('a')?.getAttribute('href')).toBe('#/govern/systems');
+  });
+
   it('all systems usable: the count alone, no row, no toggle, and 设置 leads to the agent', async () => {
     const http = scriptedHttp({
       execution_readiness: () =>

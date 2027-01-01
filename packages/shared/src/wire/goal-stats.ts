@@ -149,13 +149,40 @@ export const GoalOriginStatsWireSchema = z
 export type GoalOriginStatsWire = z.infer<typeof GoalOriginStatsWireSchema>;
 
 /**
- * The checks the platform made of goals no Procedure's version was the plan of, grouped by what they
- * look at. The unit is one goal's check (its key) in one shape, however often it was looked at: a
- * check a revision made `hold`, or to look at something else, counts under both shapes. `before` is
- * the first look at that shape before the work (`held` there is not `alreadyTrue`, which goes by the
- * look the plan went by); `after` is the last round and `overridden` the requester's word over it,
- * of the shape in force at the end. `before` and `after` each add up to `goals`.
+ * How often a check was used, and what came of it. One use is one goal's check (its key) in one
+ * shape, however often it was looked at: a check a revision made `hold`, or to look at something
+ * else, is another use from then on. `before` is the first look at that shape before the work
+ * (`held` there is not `alreadyTrue`, which goes by the look the plan went by); `after` is the last
+ * round and `overridden` the requester's word over it, of the shape in force at the end. `before`
+ * and `after` each add up to `uses`.
  */
+export const checkTallyShape = {
+  uses: count,
+  before: z
+    .object({
+      held: count,
+      notHeld: count,
+      /** The answer had nothing the predicate reads. */
+      undetermined: count,
+      /** There was no Fact to judge. */
+      noFact: count,
+      /** The platform looked and could not see: the gate refused or did not answer. */
+      notSeen: count,
+      /** No look settled before the first step started. */
+      notLookedAt: count,
+      notRecorded: count,
+    })
+    .strict(),
+  after: z.object({ passed: count, notPassed: count, notReached: count }).strict(),
+  /** The requester recorded the goal achieved over it. */
+  overridden: count,
+  /** It passed, and the requester has since said the goal had not been achieved then, or not by
+   *  this run. */
+  passedThenRefuted: count,
+};
+
+/** The checks the platform made of goals no Procedure's version was the plan of, grouped by what
+ *  they look at. A Procedure's own are in `get_procedure_stats`. */
 export const GoalCheckShapeStatsWireSchema = z
   .object({
     kind: GoalAcceptanceCheckKindSchema,
@@ -167,28 +194,7 @@ export const GoalCheckShapeStatsWireSchema = z
     /** A fact check's link type, when the workspace's ontology declares it: a plan may name any, in its
      *  author's own words. `null` on a fact check: one it does not. */
     linkType: z.string().nullable(),
-    goals: count,
-    before: z
-      .object({
-        held: count,
-        notHeld: count,
-        /** The answer had nothing the predicate reads. */
-        undetermined: count,
-        /** There was no Fact to judge. */
-        noFact: count,
-        /** The platform looked and could not see: the gate refused or did not answer. */
-        notSeen: count,
-        /** No look settled before the first step started. */
-        notLookedAt: count,
-        notRecorded: count,
-      })
-      .strict(),
-    after: z.object({ passed: count, notPassed: count, notReached: count }).strict(),
-    /** The requester recorded the goal achieved over it. */
-    overridden: count,
-    /** It passed, and the requester has since said the goal had not been achieved then, or not by
-     *  this run. */
-    passedThenRefuted: count,
+    ...checkTallyShape,
   })
   .strict();
 export type GoalCheckShapeStatsWire = z.infer<typeof GoalCheckShapeStatsWireSchema>;

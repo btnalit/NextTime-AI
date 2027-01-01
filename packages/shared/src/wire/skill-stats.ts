@@ -6,6 +6,7 @@ import {
   TaskRefusalSchema,
 } from '../enums.js';
 import { ObjectiveOutcomeBasisSchema } from './attribution.js';
+import { DraftEvaluationVerdictSchema } from './eval.js';
 
 /**
  * wire/skill-stats (S11 W1a E2-1; S10 §5.4, docs/global-roadmap-2026-10-16.md W1a E2): how a Skill
@@ -103,12 +104,27 @@ export const SkillStatsSegmentWireSchema = z
   .strict();
 export type SkillStatsSegmentWire = z.infer<typeof SkillStatsSegmentWireSchema>;
 
+/**
+ * RS4-2 (docs/goal-stats-read-models-design-2027-01-01.md §3.3): what the evaluation a version was
+ * published on had found, to stand beside how it has done since — `get_skill`'s `publishEvidence`
+ * without the cases and reasons. `evaluation` `null`: published with none of that content finished;
+ * its `verdict` `null`: it ended without one, or with one the vocabulary no longer has.
+ */
+export const SkillPublishVerdictWireSchema = z
+  .object({
+    evaluation: z.object({ verdict: DraftEvaluationVerdictSchema.nullable() }).strict().nullable(),
+  })
+  .strict();
+export type SkillPublishVerdictWire = z.infer<typeof SkillPublishVerdictWireSchema>;
+
 /** One version of the family, with its segments (most recently used first). `reviewSuggested`:
- *  some segment suggests it. */
+ *  some segment suggests it. `publishEvidence`: for a person only, as in `get_skill`; `null` for a
+ *  version not published, and one whose publish kept no record of an evaluation. */
 export const SkillVersionStatsWireSchema = z
   .object({
     version: z.number().int().positive(),
     status: PublishableStatusSchema,
+    publishEvidence: SkillPublishVerdictWireSchema.nullable().optional(),
     usage: SkillUsageWireSchema,
     outcomes: OutcomeTallyWireSchema,
     outcomesWithoutText: OutcomeTallyWireSchema,

@@ -155,7 +155,7 @@ export const BUSY_STATS = goalStats({
       gateName: '主站监控',
       operation: 'http_status',
       linkType: null,
-      goals: 14,
+      uses: 14,
       before: {
         held: 2,
         notHeld: 8,
@@ -176,7 +176,7 @@ export const BUSY_STATS = goalStats({
       gateName: null,
       operation: 'disk_free_percent_of_every_mounted_volume',
       linkType: null,
-      goals: 5,
+      uses: 5,
       before: {
         held: 5,
         notHeld: 0,
@@ -197,7 +197,7 @@ export const BUSY_STATS = goalStats({
       gateName: null,
       operation: null,
       linkType: null,
-      goals: 2,
+      uses: 2,
       before: {
         held: 0,
         notHeld: 0,

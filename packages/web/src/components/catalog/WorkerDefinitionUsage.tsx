@@ -112,8 +112,8 @@ function UsageBody({
     <div className="stack">
       <span className="text-3 text-small" data-testid="worker-usage-attribution">
         {t(
-          '统计整个工作区的任务，评测和规划的不算。达成率是联合归因：记的是任务所在的对话轮、目标步骤或目标被判达成，不是这个 Worker 让它达成；只算请求人确认和平台验收检查。',
-          'Counted over the workspace’s tasks, evaluation and planning ones aside. Attainment is joint: it records that the conversation turn, goal step or goal a task ran in was judged achieved, not that this Worker achieved it; only the requester’s word and the platform’s checks count.',
+          '统计整个工作区的任务，评测和规划的不算。达成率是联合归因：记的是任务所在的对话轮、目标步骤或目标被判达成，不是这个 Worker 让它达成；只算请求人确认和平台验收检查，不到 10 个结果时只写个数。',
+          'Counted over the workspace’s tasks, evaluation and planning ones aside. Attainment is joint: it records that the conversation turn, goal step or goal a task ran in was judged achieved, not that this Worker achieved it; only the requester’s word and the platform’s checks count, and below 10 outcomes it is given in counts only.',
         )}
       </span>
       {used.map((version) => (

@@ -1,5 +1,4 @@
 import type { MyActionRequestWire } from '@nexttime/shared';
-import { visibleLines } from '@nexttime/shared';
 import { useMemo, useState } from 'react';
 import { useAnsweredFilter } from '../../hooks/useAnsweredFilter.js';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
@@ -7,6 +6,7 @@ import { useCapabilityList } from '../../hooks/useCapability.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { chatTitle } from '../../lib/chat-lifecycle.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
+import { decisionReasonText } from '../../lib/decision-reason.js';
 import { isInvalidParamsError } from '../../lib/errors.js';
 import {
   actionKindLabel,
@@ -460,7 +460,7 @@ function MyRequestDetail({
           )}
           {row.decisionReason !== null ? (
             <span className="pre-wrap" data-testid="my-request-reason">
-              {visibleLines(row.decisionReason)}
+              {decisionReasonText(row.decisionReason, t).text}
             </span>
           ) : null}
           <RedactedNote value={row.decisionReason} testId="my-request-reason-redacted" />

@@ -107,7 +107,8 @@ const PRINCIPAL_REFUSAL_TITLES: Readonly<Record<PrincipalRefusalReason, string>>
   platform_managed: 'Managed by the platform',
   human_api_key: 'People sign in with a password',
   reserved_name: 'Name reserved',
-  disabled: 'Disabled',
+  disabled: 'Removed or disabled',
+  not_addable_back: 'Cannot be added back from here',
 };
 
 const PRINCIPAL_REFUSAL_TITLES_ZH: Readonly<Record<PrincipalRefusalReason, string>> = {
@@ -116,7 +117,8 @@ const PRINCIPAL_REFUSAL_TITLES_ZH: Readonly<Record<PrincipalRefusalReason, strin
   platform_managed: '由平台管理',
   human_api_key: '成员用密码登录',
   reserved_name: '名称被保留',
-  disabled: '已停用',
+  disabled: '已移出或停用',
+  not_addable_back: '不能从这里加回来',
 };
 
 /** The platform plane's own `last_owner` / `self_disable` keep their `lib/platform-errors.ts` copy,
@@ -148,8 +150,12 @@ const PRINCIPAL_REFUSAL_NEXT_STEPS: Readonly<
   // (`PrincipalDetail`, which reads the member again on this refusal) — #1198 UX P3.
   // `set_principal_role` and `rotate_api_key` (legacy 734) both refuse a disabled member.
   disabled: {
-    zh: '这个成员已停用，角色和 API key 都不能再改，什么也没有改。',
-    en: 'This member is disabled, so neither their role nor their API key can change, and nothing changed.',
+    zh: '这个成员已被移出或停用，角色和 API key 都不能再改，什么也没有改。',
+    en: 'This member was removed or disabled, so neither their role nor their API key can change, and nothing changed.',
+  },
+  not_addable_back: {
+    zh: '这条成员资格已经不属于任何账号（这个人已经加回来，或者账号已合并、清除），什么也没有改。成员列表里没有这个人的话，用「添加成员」按登录名添加。',
+    en: 'This membership no longer belongs to an account (the person was already added back, or the account was merged or purged), so nothing changed. If they are not in the list, add them by login with Add member.',
   },
 };
 
@@ -265,6 +271,11 @@ export const CODE_TITLES: Readonly<Record<string, string>> = {
   connection_target_refused: 'Address not allowed',
   endpoint_already_connected: 'Already connected',
   self_connection_suspended: 'Suspended by the platform',
+  // C-011: an owner detached the system from the workspace (`detach_gatekeeper`).
+  gatekeeper_detached: 'Disconnected',
+  gatekeeper_not_detached: 'Not disconnected',
+  gatekeeper_name_mismatch: 'Name does not match',
+  gatekeeper_detach_preview_changed: 'Impact changed',
   // Legacy 701: moving a self-connected gate to a new address.
   connection_secret_in_use: 'Connection secret already used',
   // Legacy 711: a secret serves one connection or one move, within 24 hours of minting it.
@@ -405,6 +416,11 @@ export const CODE_TITLES_ZH: Readonly<Record<string, string>> = {
   connection_target_refused: '这个地址不允许接入',
   endpoint_already_connected: '这个地址已经接入',
   self_connection_suspended: '已被平台暂停',
+  // C-011: an owner detached the system from the workspace (`detach_gatekeeper`).
+  gatekeeper_detached: '系统已断开',
+  gatekeeper_not_detached: '系统没有断开',
+  gatekeeper_name_mismatch: '名称对不上',
+  gatekeeper_detach_preview_changed: '影响范围变了',
   // Legacy 701: moving a self-connected gate to a new address.
   connection_secret_in_use: '连接密钥已经用过',
   // Legacy 711: a secret serves one connection or one move, within 24 hours of minting it.
@@ -744,6 +760,23 @@ export const ERROR_NEXT_STEPS: Readonly<
   connection_target_refused: {
     zh: '这个地址不能接入：它指向平台内部网络、主机名解析不出来，或是用 http:// 连公网地址。换成外部系统的最终地址（不经过跳转），公网地址用 https://。',
     en: 'This address cannot be connected: it points into the platform network, its host name does not resolve, or it uses http:// to a public internet address. Use the external system’s final address (no redirect), and https:// for a public one.',
+  },
+  // C-011: what reaches a system an owner disconnected, and the disconnect's own refusals.
+  gatekeeper_detached: {
+    zh: '工作区已断开这个系统，什么都没有执行。要再用它，需要工作区所有者在「系统与授权」里重新接回。',
+    en: 'This workspace disconnected the system, so nothing ran. To use it again, a workspace owner reconnects it under Systems & access.',
+  },
+  gatekeeper_not_detached: {
+    zh: '这个系统现在没有断开，可能有人刚接回它。刷新后查看最新状态。',
+    en: 'The system is not disconnected now; someone may have just reconnected it. Refresh to see the latest.',
+  },
+  gatekeeper_name_mismatch: {
+    zh: '键入的名称和这个系统的名称不一样，什么都没有改。',
+    en: 'The name typed is not this system’s name, so nothing was changed.',
+  },
+  gatekeeper_detach_preview_changed: {
+    zh: '你看过之后，用到这个系统的授权、任务或流程变了，所以没有断开。重新看一遍影响范围再确认。',
+    en: 'The grants, tasks or procedures that use this system changed since you looked, so it was not disconnected. Look at the impact again, then confirm.',
   },
   // Legacy 701: moving a self-connected gate to a new address (`*_gate_address_change`), and a
   // request refused because its gate moved since it was made (`gate_address_changed`, I-GA3).

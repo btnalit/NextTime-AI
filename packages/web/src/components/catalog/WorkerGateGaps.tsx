@@ -17,15 +17,16 @@ import {
 } from '../readiness/readiness-copy.js';
 import { useExecutionReadiness } from '../readiness/useExecutionReadiness.js';
 
-type GapCode = 'no_grant' | 'excluded_by_policy' | 'excluded_by_profile';
+type GapCode = 'detached' | 'no_grant' | 'excluded_by_policy' | 'excluded_by_profile';
 
 /** Legacy 633: how one published Worker version stands for the reader's own entry agent. */
 export interface WorkerGateGaps {
   /** Whether `invoke_worker` on this version would go through for the reader's entry agent. */
   readonly delegable: boolean;
-  /** Each declared gate outside the entry agent's gate scope, by why: never granted, granted but
-   *  left out by the workspace policy's cap, or unticked on 我的智能体 — the same three causes the
-   *  kernel's `execution_readiness` names (`gateGap`). Such a gate is dropped from the Worker's
+  /** Each declared gate outside the entry agent's gate scope, by why: detached from the workspace
+   *  (C-011: no grant helps until it is reattached), never granted, granted but left out by the
+   *  workspace policy's cap, or unticked on 我的智能体 — the same four causes the kernel's
+   *  `execution_readiness` names (`gateGap`). Such a gate is dropped from the Worker's
    *  Handle when it is delegated, or, for a Worker that needs to act, refuses the delegation. */
   readonly gates: ReadonlyMap<string, GapCode>;
   /** What stops the delegation, from `blockedBy` (empty when `delegable`): the Worker itself
@@ -77,11 +78,13 @@ export function workerGateGaps(
     if (gate === undefined || gate.inEntryScope) continue;
     gates.set(
       gateId,
-      !gate.granted
-        ? 'no_grant'
-        : gate.excludedByPolicy
-          ? 'excluded_by_policy'
-          : 'excluded_by_profile',
+      gate.reason === 'detached'
+        ? 'detached'
+        : !gate.granted
+          ? 'no_grant'
+          : gate.excludedByPolicy
+            ? 'excluded_by_policy'
+            : 'excluded_by_profile',
     );
   }
   const blocking: ExecutionReadinessMissingWire[] = entry.delegable
@@ -126,6 +129,11 @@ function blockingText(
   const name = item.gateId !== undefined ? gateNames.get(item.gateId) : undefined;
   if (name !== undefined) {
     switch (item.code) {
+      case 'detached':
+        return t(
+          `它要在「${name}」上执行动作，但工作区已断开这个系统。`,
+          `It acts on “${name}”, which this workspace disconnected.`,
+        );
       case 'no_grant':
         return t(
           `它要在门「${name}」上执行动作，但这个门还没有授权给你的智能体。`,
@@ -146,6 +154,22 @@ function blockingText(
     }
   }
   return missingCauseText(item, gateNames, t);
+}
+
+/** A gate the delegated Worker would go without: `missingCauseText`, but for one the workspace
+ *  disconnected — that line says a Worker still uses it, and here it is the Worker in question. */
+function unusableText(
+  item: ExecutionReadinessMissingWire,
+  gateNames: ReadonlyMap<string, string>,
+  t: Translate,
+): string {
+  const name = item.gateId !== undefined ? gateNames.get(item.gateId) : undefined;
+  return item.code === 'detached' && name !== undefined
+    ? t(
+        `工作区已断开「${name}」，接回并重新授权后才能用。`,
+        `This workspace disconnected “${name}”; it works again once reconnected and granted.`,
+      )
+    : missingCauseText(item, gateNames, t);
 }
 
 /** Legacy 633: under a published Worker's 「可作用的门」, why the reader's entry agent cannot hand
@@ -218,7 +242,7 @@ export function WorkerGateGapsNotice({
                 )}
           </strong>
           <ul className="stack-s" style={list} data-testid="worker-detail-gate-gaps-unusable">
-            {unusable.map((item) => line(item, missingCauseText(item, gaps.gateNames, t)))}
+            {unusable.map((item) => line(item, unusableText(item, gaps.gateNames, t)))}
           </ul>
         </>
       ) : null}

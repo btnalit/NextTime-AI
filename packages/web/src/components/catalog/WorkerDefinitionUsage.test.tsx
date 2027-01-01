@@ -212,9 +212,7 @@ describe('WorkerDefinitionUsageSection (S11 GO16a)', () => {
     const v2 = await screen.findByTestId('worker-usage-version-2');
     expect(v2.textContent).toContain('7 次');
     expect(v2.textContent).toContain('完成 4 · 失败 2 · 取消 0 · 进行中 1');
-    expect(within(v2).getAllByTestId('worker-usage-attainment')[0]?.textContent).toBe(
-      '60%（3 / 5）',
-    );
+    expect(within(v2).getAllByTestId('worker-usage-attainment')[0]?.textContent).toBe('3 / 5');
     expect(within(v2).getAllByTestId('worker-usage-proxy')[0]?.textContent).toContain(
       '不计入达成率',
     );
@@ -263,9 +261,7 @@ describe('WorkerDefinitionUsageSection (S11 GO16a)', () => {
     expect(
       within(asDefined).queryByTestId('worker-usage-version-2-combination-as-defined-review'),
     ).toBeNull();
-    expect(within(asDefined).getByTestId('worker-usage-attainment').textContent).toBe(
-      '100%（3 / 3）',
-    );
+    expect(within(asDefined).getByTestId('worker-usage-attainment').textContent).toBe('3 / 3');
   });
 
   it('「建议复核」 on the version points at the two lists; by run environment works as the Skill’s', async () => {

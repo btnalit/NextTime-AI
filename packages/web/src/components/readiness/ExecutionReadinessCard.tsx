@@ -129,15 +129,29 @@ function ReadinessCardBody({
       </CardShell>
     );
   }
-  const data = readiness.state.data;
+  // C-011: a system the owner disconnected is not one this workspace has: it is not counted, and
+  // named only where a published Worker still uses it (`missing[]`'s `detached`).
+  const read = readiness.state.data;
+  const data = { ...read, gates: read.gates.filter((gate) => gate.reason !== 'detached') };
   const known = { ...reader, owners: data.owners };
   return (
     <CardShell>
       <div data-testid="execution-readiness-body" data-ready={data.ready}>
         {data.gates.length === 0 ? (
-          <FirstSteps data={data} reader={known} trialWorkspace={trialWorkspace} />
+          <FirstSteps
+            data={data}
+            reader={known}
+            trialWorkspace={trialWorkspace}
+            allDisconnected={read.gates.length > 0}
+          />
         ) : (
-          <Systems data={data} health={health} reader={known} trialWorkspace={trialWorkspace} />
+          <Systems
+            data={data}
+            gateNames={new Map(read.gates.map((gate) => [gate.gateId, gate.name]))}
+            health={health}
+            reader={known}
+            trialWorkspace={trialWorkspace}
+          />
         )}
       </div>
     </CardShell>
@@ -202,10 +216,13 @@ function FirstSteps({
   data,
   reader,
   trialWorkspace,
+  allDisconnected,
 }: {
   readonly data: ExecutionReadinessWire;
   readonly reader: ReadinessReader;
   readonly trialWorkspace: boolean;
+  /** C-011: it had systems, and its owner disconnected each. */
+  readonly allDisconnected: boolean;
 }) {
   const t = useT();
   const connect: ExecutionReadinessMissingWire = { code: 'no_enabled_gate' };
@@ -226,12 +243,17 @@ function FirstSteps({
           mark={step(1, false)}
           title={t('接入一个系统', 'Connect a system')}
           text={
-            trialWorkspace
+            allDisconnected
               ? t(
-                  '这个试验工作区还没有接入系统。管理员智能体会在对话里申请接入，你在「系统与授权」里完成连接后就接上了；也可以自己启用一个门。智能体（新对话）同样要等有了系统才能用。',
-                  'This trial workspace has no system connected yet. The admin agent asks to connect one in its chat, and it is connected once you complete the connection under Systems & access; you can also enable a gate yourself. The agent (New chat) needs a system too before it can act.',
+                  '工作区断开了所有系统。重新接回一个，或者接入新的。',
+                  'Every system of this workspace was disconnected. Reconnect one, or connect another.',
                 )
-              : missingCauseText(connect, NO_NAMES, t)
+              : trialWorkspace
+                ? t(
+                    '这个试验工作区还没有接入系统。管理员智能体会在对话里申请接入，你在「系统与授权」里完成连接后就接上了；也可以自己启用一个门。智能体（新对话）同样要等有了系统才能用。',
+                    'This trial workspace has no system connected yet. The admin agent asks to connect one in its chat, and it is connected once you complete the connection under Systems & access; you can also enable a gate yourself. The agent (New chat) needs a system too before it can act.',
+                  )
+                : missingCauseText(connect, NO_NAMES, t)
           }
           href={missingLinkHref(connect, reader)}
           label={missingLinkLabel(connect, t, reader)}
@@ -263,11 +285,14 @@ function FirstSteps({
 
 function Systems({
   data,
+  gateNames,
   health,
   reader,
   trialWorkspace,
 }: {
   readonly data: ExecutionReadinessWire;
+  /** Of every gate the read has, a disconnected one's too. */
+  readonly gateNames: ReadonlyMap<string, string>;
   /** Legacy 253: gate id → health (`useReadinessGateHealth`); empty while unknown. */
   readonly health: ReadonlyMap<string, GateHealthWire>;
   readonly reader: ReadinessReader;
@@ -287,13 +312,13 @@ function Systems({
       ),
     [gates],
   );
-  const gateNames = new Map(gates.map((gate) => [gate.gateId, gate.name]));
   const refusalKinds = refusalKindsOf(gates);
   const viaWorker = usable.filter((gate) => gate.status === 'via_worker').length;
-  // Workspace-wide gaps no one system's row can say; every other item in `missing[]` restates one
-  // gate's own reason, which its row gives.
+  // Workspace-wide gaps no one system's row can say — a disconnected system a Worker still uses has
+  // no row; every other item in `missing[]` restates one gate's own reason, which its row gives.
   const gaps = data.missing.filter(
-    (item) => item.gateId === undefined && item.code !== 'no_enabled_gate',
+    (item) =>
+      item.code === 'detached' || (item.gateId === undefined && item.code !== 'no_enabled_gate'),
   );
   const shown = expanded ? unusable : unusable.slice(0, UNUSABLE_SHOWN);
   const folded = unusable.length - UNUSABLE_SHOWN;

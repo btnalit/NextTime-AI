@@ -554,7 +554,7 @@ describe('AuditPage entry points', () => {
       .map((option) => (option as HTMLOptionElement).value);
     expect(top).toEqual(['', 'p-1', 'p-new-bob']);
     const group = screen.getByTestId('audit-actor-disabled') as HTMLOptGroupElement;
-    expect(group.label).toBe('已停用的成员（含之前的成员资格）');
+    expect(group.label).toBe('已移出和停用的（含之前的成员资格）');
     expect([...group.querySelectorAll('option')].map((option) => option.value)).toEqual([
       'p-old-bob',
     ]);

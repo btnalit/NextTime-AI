@@ -1,6 +1,7 @@
 import type {
   OutcomeTallyWire,
   SkillFailureGroupWire,
+  SkillPublishVerdictWire,
   SkillStatsSegmentWire,
   SkillStatsWire,
   SkillUsageWire,
@@ -38,6 +39,8 @@ import {
  *   - legacy 1238: in how many of those runs the version's text reached the Worker — in its system
  *     prompt, or by opening the file when it was too long for that — and, beside the rate and
  *     outside it, the outcomes of Tasks whose Worker is not known to have had it;
+ *   - RS4-2: what the evaluation the version was published on had found, on the line above its rate
+ *     and never compared with it;
  *   - under it, the same numbers per run environment (unknown is its own segment), the review
  *     suggestion on the segment it comes from;
  *   - failed Tasks grouped by Skill version × WorkerDefinition version × failure category × what
@@ -105,8 +108,8 @@ function UsageBody({ stats, t }: { readonly stats: SkillStatsWire; readonly t: T
     <div className="stack">
       <span className="text-3 text-small" data-testid="skill-usage-attribution">
         {t(
-          '统计整个工作区。达成率是联合归因：记的是任务所在的对话轮、目标步骤或目标被判达成，不是这个 Skill 让它达成；只算请求人确认和平台验收检查，而且只算 Worker 拿到过正文的任务（正文在它的系统提示里，或它自己打开读过）；其余的单独列出。',
-          'Counted across the workspace. Attainment is joint: it records that the conversation turn, goal step or goal a task ran in was judged achieved, not that this Skill achieved it; only the requester’s word and the platform’s checks count, and only for Tasks whose Worker had the Skill’s text (in its system prompt, or read by opening it); the others are listed apart.',
+          '统计整个工作区。达成率是联合归因：记的是任务所在的对话轮、目标步骤或目标被判达成，不是这个 Skill 让它达成；只算请求人确认和平台验收检查，而且只算 Worker 拿到过正文的任务（正文在它的系统提示里，或它自己打开读过）；其余的单独列出。不到 10 个结果时只写个数。',
+          'Counted across the workspace. Attainment is joint: it records that the conversation turn, goal step or goal a task ran in was judged achieved, not that this Skill achieved it; only the requester’s word and the platform’s checks count, and only for tasks whose Worker had the Skill’s text (in its system prompt, or read by opening it); the others are listed apart. Below 10 outcomes it is given in counts only.',
         )}
       </span>
       {loaded.map((version) => (
@@ -164,6 +167,7 @@ function skillNumbers(
     readonly outcomesWithoutText: OutcomeTallyWire;
   },
   t: Translate,
+  publishEvidence?: SkillPublishVerdictWire | null,
 ): KeyValueItem[] {
   const { inPrompt, read, notRead, unknown } = usage.text;
   const { primary, proxy } = outcomesWithoutText;
@@ -183,7 +187,18 @@ function skillNumbers(
         </span>
       ),
     },
-    ...rest,
+    ...rest.flatMap((item) =>
+      item.key === 'attainment' && publishEvidence !== undefined
+        ? [
+            {
+              key: 'publish-verdict',
+              label: t('发布时的评测', 'Evaluation at publish'),
+              value: <PublishVerdict evidence={publishEvidence} t={t} />,
+            },
+            item,
+          ]
+        : [item],
+    ),
     ...(leftOut
       ? [
           {
@@ -221,6 +236,32 @@ function skillNumbers(
   ];
 }
 
+/** The verdict, or why there is none to show. */
+function PublishVerdict({
+  evidence,
+  t,
+}: {
+  readonly evidence: SkillPublishVerdictWire | null;
+  readonly t: Translate;
+}) {
+  const verdict = evidence?.evaluation?.verdict;
+  return (
+    <span data-testid="skill-usage-publish-verdict">
+      {verdict ? (
+        <StatusChip machine="draftEvaluation" status={verdict} size="s" />
+      ) : (
+        <span className="text-3">
+          {evidence === null
+            ? t('没有记录', 'Not recorded')
+            : evidence.evaluation === null
+              ? t('没有评测过', 'Not evaluated')
+              : t('评测没有给出结果', 'It gave no result')}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function VersionBlock({
   version,
   reviewStreak,
@@ -240,7 +281,15 @@ function VersionBlock({
           <ReviewSuggested reviewStreak={reviewStreak} t={t} testId={`${testId}-review`} />
         ) : null}
       </div>
-      <KeyValue items={skillNumbers(version, t)} testId={`${testId}-numbers`} />
+      <KeyValue
+        items={skillNumbers(
+          version,
+          t,
+          // A draft has not been published on anything yet.
+          version.status === 'draft' ? undefined : version.publishEvidence,
+        )}
+        testId={`${testId}-numbers`}
+      />
       {version.segments.length > 0 ? (
         <details
           className="disclosure"
