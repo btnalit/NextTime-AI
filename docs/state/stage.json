@@ -101,19 +101,19 @@
         { "id": "RS3", "plan": "A4", "what": "事后反证最小版：内核两片", "design": "docs/goal-refutation-design-2026-12-23.md", "host": true, "mergedIn": 1940 },
         { "id": "GO19a-1", "plan": "A5", "what": "审批步（检查点）的内核", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needsTag": "v0.75.0", "host": true, "mergedIn": 1959 },
         { "id": "GO19a-2", "plan": "A5", "what": "审批步（检查点）的控制台，放开入口；带 staging 场景 S17", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19a-1"], "host": true, "mergedIn": 1976 },
-        { "id": "RS2", "plan": "A6", "what": "开工前基线推广：契约 #1904、内核 #1986、控制台 #2007、提示词与 staging 场景 #2015；附一页「读数对照类检查」的设计", "design": "docs/pre-work-baseline-design-2026-12-23.md", "needs": ["GO19a-2"], "host": true, "mergedIn": 2015, "awaitsReal": { "since": "2026-12-31", "round": "v0.80.0 发版前的真实模型回归，带一个「重启」目标" } },
-        { "id": "遗留 1186", "plan": "A7", "what": "一步可以声明不写事实，这一步就不给断言事实的能力", "needs": ["goal-deliverable"] },
-        { "id": "OC-0", "what": "读数对照检查：存下来的计划与流程读得懂它，输入仍然拒收，内核遇到就暂停；不带行为。内核、凭据席位对方案都通过后才开工；#2022 已过评审，等 v0.80.0 的 tag 打出后合，随再下一版（协调线程 2026-12-31 定）", "pr": 2022, "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["RS2"], "brief": "docs/briefs/OC-0.md" },
+        { "id": "RS2", "plan": "A6", "what": "开工前基线推广：契约 #1904、内核 #1986、控制台 #2007、提示词与 staging 场景 #2015；附一页「读数对照类检查」的设计", "design": "docs/pre-work-baseline-design-2026-12-23.md", "needs": ["GO19a-2"], "host": true, "mergedIn": 2015 },
+        { "id": "遗留 1186", "plan": "A7", "what": "一步可以声明不写事实，这一步就不给断言事实的能力", "needs": ["goal-deliverable"], "mergedIn": 2028 },
+        { "id": "OC-0", "what": "读数对照检查：存下来的计划与流程读得懂它，输入仍然拒收，内核遇到就暂停；不带行为。随 v0.80.0 之后的下一版", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["RS2"], "mergedIn": 2022 },
         { "id": "OC-1", "what": "读数对照检查的内核与迁移（R3）。带 OC-0 的那一版发出之后才合入（版本定了由合并线程填 needsTag），合入后那一版是回滚底线", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["OC-0", "遗留 1186"], "brief": "docs/briefs/OC-1.md" },
         { "id": "OC-2", "what": "读数对照检查的控制台：确认卡、目标页步骤区、计划编辑器", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["OC-1"] },
         { "id": "OC-3", "what": "读数对照检查的提示词与旅程：入口与规划器提示词，巡检、盘点两条旅程，真实模型一轮", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["OC-2"] },
-        { "id": "GO19b-1", "plan": "A8", "what": "操作步：共用的受治理请求函数（R3）；验收带一条测试：参数里有遮蔽标记时停下等人", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19a-2"] },
+        { "id": "GO19b-1", "plan": "A8", "what": "操作步：共用的受治理请求函数（R3）；验收带一条测试：参数里有遮蔽标记时停下等人", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19a-2"], "mergedIn": 2047 },
         { "id": "GO19b-2", "plan": "A8", "what": "操作步第二片", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-1"] },
         { "id": "GO19b-3", "plan": "A8", "what": "操作步第三片", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-2"] },
         { "id": "GO19b-4", "plan": "A8", "what": "操作步第四片", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-3"] },
         { "id": "GO19-p", "plan": "A8", "what": "GO19 的流程一侧", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-4"] },
         { "id": "GO19-v", "plan": "A8", "what": "GO19 的目标场景（S17 起）", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19-p"] },
-        { "id": "RS4", "plan": "A9", "what": "RS4 与 AN5：三个读模型", "needs": ["RS2", "RS3"] }
+        { "id": "RS4", "plan": "A9", "what": "RS4 与 AN5：三个读模型", "needs": ["RS2", "RS3"], "mergedIn": 2055, "design": "docs/goal-stats-read-models-design-2027-01-01.md" }
       ]
     },
     "B": {
@@ -138,11 +138,11 @@
         { "id": "console-9a", "plan": "B7", "what": "第 9 批 a：成员。接口还没有的动作先不画（C-010）", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-8"], "mergedIn": 2000 },
         { "id": "console-9b", "plan": "B7", "what": "第 9 批 b：模型与配额", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-8"], "mergedIn": 2001 },
         { "id": "console-9d", "plan": "B7", "what": "第 9 批 d：审计。接口还没有的先不画（C-017）", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-8"], "mergedIn": 2003 },
-        { "id": "console-10", "plan": "B7", "what": "第 10 批：平台管理（10a 用户与工作区 #2005 已合入，还剩 10b、10c）", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-9a", "console-9b", "console-9c", "console-9d"] },
-        { "id": "console-14b", "what": "第 14 批 b：能力目录的列表行与详情分段，能力包的已安装、可安装、安装记录三个标签", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-8"] },
-        { "id": "console-14c", "what": "第 14 批 c：图谱的搜索行、对象头部、事实行", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-8"] },
-        { "id": "console-14d", "what": "第 14 批 d：设置 · 连接、工作区下拉、评测预算一行、评测两次运行对比", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-8"] },
-        { "id": "console-12", "plan": "B8", "what": "第 12 批：提示与词表；类遗留 1144、1145 与遗留 1249 并进来", "design": "docs/console/design-gap-2026-12-23.md" }
+        { "id": "console-10", "plan": "B7", "what": "第 10 批：平台管理（10a 用户与工作区 #2005，10b 概览、运行状态与设置 #2019，10c 其余页面 #2037）", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-9a", "console-9b", "console-9c", "console-9d"], "mergedIn": 2037 },
+        { "id": "console-14b", "what": "第 14 批 b：能力目录的列表行与详情分段，能力包的已安装、可安装、安装记录三个标签", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-8"], "mergedIn": 2027 },
+        { "id": "console-14c", "what": "第 14 批 c：图谱的搜索行、对象头部、事实行", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-8"], "mergedIn": 2035 },
+        { "id": "console-14d", "what": "第 14 批 d：设置 · 连接、工作区下拉、评测预算一行、评测两次运行对比", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-8"], "mergedIn": 2044 },
+        { "id": "console-12", "plan": "B8", "what": "第 12 批：提示与词表；类遗留 1144、1145 与遗留 1249 并进来", "design": "docs/console/design-gap-2026-12-23.md", "mergedIn": 2053 }
       ]
     },
     "C": {
@@ -165,13 +165,15 @@
         { "id": "遗留 1238", "what": "记录每次运行有没有读技能正文，达成率、归因、草稿评测分开计数；点名挂载的技能正文直接放进系统提示（pi、内核、凭证三席位）", "host": true, "mergedIn": 1988 },
         { "id": "遗留 1251", "what": "审批规则：某个系统的规则暂停后，和针对所有系统的规则怎么接上（内核、凭证两个席位）；必须进 v0.80.0", "host": true, "mergedIn": 2002 },
         { "id": "遗留 1248", "what": "登录失败的回答统一（内核、凭证两个席位）", "host": true, "mergedIn": 1998 },
-        { "id": "遗留 1185", "plan": "C5", "what": "接入一个 SSH 系统的正式路径：清单三条、主机本地叠加文件的约定、接入演练（第一片 #1999，已合入）；第二片：策略没配好的门不再显示健康（#2023），v0.80.0 的 tag 打出后合，赶在下一个上机版本之前", "host": true, "pr": 2023 },
-        { "id": "遗留 1016", "what": "类遗留 1016 与遗留 1239：先出一页设计找共同边界，凭证席位定，再改", "needs": ["遗留 1248"] },
-        { "id": "C-010", "what": "工作区侧重新启用、移出成员（协调线程 2026-12-26 定：排在遗留 1185 之后、1164 之前）" },
-        { "id": "C-011", "what": "工作区侧断开系统（同上）" },
-        { "id": "C-017", "what": "成员看自己发起的动作请求（同上）" },
-        { "id": "C-021", "plan": "C4", "what": "控制台契约项 C-021（协调线程 2026-12-26 定：排在遗留 1185 之后、1164 之前）" },
-        { "id": "遗留 1164", "plan": "C6", "what": "docker socket 代理读写拆开；定 docker 门能不能读平台自己的容器", "host": true },
+        { "id": "遗留 1185", "plan": "C5", "what": "接入一个 SSH 系统的正式路径：清单三条、主机本地叠加文件的约定、接入演练（第一片 #1999，已合入）；第二片：策略没配好的门不再显示健康（#2023）", "host": true, "mergedIn": 2023 },
+        { "id": "遗留 1016", "what": "类遗留 1016 与遗留 1239：设计 #2025 分三片：1239（#2030）和 1016 的片 2a（#2032）已合入，剩片 2b，不急", "design": "docs/redaction-write-entry-design-2027-01-01.md", "needs": ["遗留 1248"] },
+        { "id": "C-010", "what": "工作区侧重新启用、移出成员（协调线程 2026-12-26 定：排在遗留 1185 之后、1164 之前）", "mergedIn": 2026 },
+        { "id": "C-011", "what": "工作区侧断开系统（同上）", "mergedIn": 2026 },
+        { "id": "C-017", "what": "成员看自己发起的动作请求（同上；协调线程 2027-01-01 改成和 1185 并行）", "mergedIn": 2029 },
+        { "id": "C-021", "plan": "C4", "what": "控制台契约项 C-021（协调线程 2026-12-26 定：排在遗留 1185 之后、1164 之前；2027-01-01 改成并行）。后端与工作区审计页 #2029，平台审计页随 10c #2037", "mergedIn": 2037 },
+        { "id": "遗留 1164", "plan": "C6", "what": "docker 门前面的代理只放行门用到的七种请求（片 1）；片 2 另列一项", "design": "docs/docker-gate-proxy-design-2027-01-01.md", "host": true, "mergedIn": 2045 },
+        { "id": "遗留 1281", "what": "采集器前面的 docker 代理照 1164 片 1 的做法收窄，随同一版（另外两个代理还没排，见遗留表）", "design": "docs/docker-gate-proxy-design-2027-01-01.md", "needs": ["遗留 1164"], "host": true, "mergedIn": 2057 },
+        { "id": "docker-platform-logs", "what": "1164 片 2：经 docker 门读平台自己服务的日志，要平台管理员在门实例上点名，默认一个都不给（维护者 2027-01-01 定；本阶段多收的一处机制，协调线程 2027-01-01 定）；由做片 1 的实现线程做", "design": "docs/docker-gate-proxy-design-2027-01-01.md", "needs": ["遗留 1281"], "host": true },
         { "id": "trigger-real", "what": "定时任务在真实模型下的整条链：提议、确认、到点、跑完（计划 4.2 第 6 项，原先没有排进任何队列；协调线程 2026-12-23 定：记在本车道、随上机版本，这一项例外由自动测试线程做）", "host": true, "mergedIn": 1960 },
         { "id": "at3-real", "what": "文档附件在真实模型下的预演（AT3）：脚本 #1997，结果 #2006", "mergedIn": 2006 },
         { "id": "C-037", "plan": "C4", "what": "验收留下的已激活账户按来源标记（与遗留 230、531 一起做）" },
@@ -211,8 +213,8 @@
         { "id": "loop-remerge", "what": "席位通过之后 main 改了同一个 R3 文件的，这个席位对新 head 再给一次裁定", "needs": ["loop-journeys"], "mergedIn": 1952 },
         { "id": "loop-review-check", "what": "席位裁定写成 PR 上的状态 `review-gate`，巡检列出没过它就合入的 PR；先不设为必过，稳定跑一周后由协调线程请维护者在分支保护里加上（诊断 docs/retrospective-2026-12-23-dev-loop.md 整改清单第 6 条）", "needs": ["loop-remerge"], "mergedIn": 1955 },
         { "id": "loop-review-rounds", "what": "席位通过之后的提交没改到它管的文件的，合并门不再要它重给裁定；裁定说的是这个 head 能不能照现在的样子合入；巡检报评审轮数（维护者 2026-12-31 要：借鉴 pi-agent-suite 的做法，门槛和三个目标不变，少花 token）", "needs": ["loop-review-check"], "mergedIn": 2013 },
-        { "id": "loop-gates", "what": "跑顺了的固定步骤不靠记得：提交信息和 PR 标题正文里的内网地址进 CI 守卫和 `review-gate` 状态，交接一节和 release PR 的发版说明、阻塞遗留、冻结并进这个状态，发版审计进 CI，1.0.0 之前破坏性标记只升 minor（维护者 2026-12-31 要：已跑顺的步骤靠规则和门禁，不靠记忆和文档；没有 hook 就用规则和门禁；门禁不能打断现有的自动化）", "needs": ["loop-review-rounds"] },
-        { "id": "loop-change-ledger", "what": "流程改动账本与守卫：每项流程改动写明预期读数、护栏和回看日，巡检到期报结论（维护者 2026-12-31 选「分步开工，先量两周」）。排在 #2018（loop-gates）合入之后，它们改同一个 pr-gate.mjs", "needs": ["loop-review-rounds"] },
+        { "id": "loop-gates", "what": "跑顺了的固定步骤不靠记得：提交信息和 PR 标题正文里的内网地址进 CI 守卫和 `review-gate` 状态，交接一节和 release PR 的发版说明、阻塞遗留、冻结并进这个状态，发版审计进 CI，1.0.0 之前破坏性标记只升 minor（维护者 2026-12-31 要：已跑顺的步骤靠规则和门禁，不靠记忆和文档；没有 hook 就用规则和门禁；门禁不能打断现有的自动化）", "needs": ["loop-review-rounds"], "mergedIn": 2018 },
+        { "id": "loop-change-ledger", "what": "流程改动账本与守卫：每项流程改动写明预期读数、护栏和回看日，巡检到期报结论（维护者 2026-12-31 选「分步开工，先量两周」）。排在 #2018（loop-gates）合入之后，它们改同一个 pr-gate.mjs", "needs": ["loop-review-rounds"], "mergedIn": 2033 },
         { "id": "loop-usage-reading", "what": "用量读数：巡检从快照算每个合入项、每条裁定的 token，报常驻会话过线；默认只报不拦。同样排在 #2018 合入之后，和 loop-change-ledger 互不依赖", "needs": ["loop-review-rounds"] }
       ]
     }
