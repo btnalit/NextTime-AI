@@ -22,12 +22,12 @@
     },
     {
       "id": "LC-002",
-      "what": "常驻会话过了轮换线就在任务边界换新线程，评审席位按批新开，巡检每次新开",
+      "what": "常驻会话过了轮换线就在任务边界换新线程，评审席位按批新开，巡检每次新开。每条裁定的基线 332 万：五个席位量到 17.73 亿 token、490 条；文档席位窗口内的用量分不出来，按它新会话的每条 145 万估 79 条",
       "pr": null,
       "tier": "T1",
       "approvedBy": "协调线程 2026-12-31",
       "expects": [
-        { "reading": "usage-verdict", "field": "tokens", "baseline": 3620000, "direction": "down" },
+        { "reading": "usage-verdict", "field": "tokens", "baseline": 3320000, "direction": "down" },
         { "reading": "usage-context", "field": "over-line", "baseline": 9, "direction": "down" }
       ],
       "guardrails": [

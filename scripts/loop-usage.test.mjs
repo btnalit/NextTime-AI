@@ -112,6 +112,14 @@ test('misallocated: a model or an effort the table does not give the role; a rol
   assert.equal(misallocated(parsed({ ...FIRST[2], effort: 'high' }, LATER[1]), CFG.allocation).length, 0); // what it was before does not matter
 });
 
+test('misallocated: of a role only the session that has it now, but every author', () => {
+  const of = (role, ...models) => misallocated(parsed(...models.map((model, i) => ({ ...FIRST[4], role, model, session: `s${i}`, since: `2026-12-${30 - i}T00:00Z` }))), { ...CFG.allocation, author: CFG.allocation.patrol }).length;
+  const [right, wrong] = ['claude-sonnet-5-6', 'claude-opus-5-6'];
+  assert.equal(of('patrol', right, wrong), 0); // the newest first: the wrong one is over
+  assert.equal(of('patrol', wrong, right), 1);
+  assert.equal(of('author', right, wrong, wrong), 2);
+});
+
 test('assessUsage: tokens for each item, verdict and merge, and the shares', () => {
   const found = report([...FIRST, ...LATER]);
   assert.equal(found.usage, undefined);
@@ -120,7 +128,7 @@ test('assessUsage: tokens for each item, verdict and merge, and the shares', () 
   assert.match(found['usage-verdict'].message, /每条裁定 500 万 token（8 条）：ux 500 万（8 条）；每次合入 300 万（10 次）/);
   assert.deepEqual(found['usage-verdict'].values, { samples: 8, tokens: 5_000_000 });
   assert.deepEqual([found['usage-loop-share'].level, found['usage-loop-share'].values], ['ok', { samples: 1, percent: 0, total: 100_000_000 }]);
-  assert.match(found['usage-context'].message, /2 个里 2 个超过轮换线 15 万；看到过线还不到一天的：merge 34 万、seat:ux 34 万/);
+  assert.match(found['usage-context'].message, /2 个里 2 个超过轮换线 15 万；看到过线还不到 20 小时的：merge 34 万、seat:ux 34 万/);
   assert.deepEqual([found['usage-context'].level, found['usage-context'].values], ['ok', { samples: 2, 'over-line': 2 }]);
   assert.equal(found['usage-allocation'].level, 'ok');
   assert.ok(Object.values(found).every((f) => !/cost|usd|\$/i.test(JSON.stringify(f))));
@@ -130,8 +138,10 @@ test('assessUsage: a resident that stays over the line for a day, a wrong model 
   const next = LATER.map((r) => ({ ...r, at: '2027-01-02T03:51Z' }));
   const patrol = { ...next[4], cache_read: 40_000_000, model: 'claude-opus-5-6' };
   const found = report([...FIRST, ...LATER, ...next.slice(0, 4), patrol], { now: Date.parse('2027-01-02T04:00Z') });
-  assert.equal(found['usage-context'].level, 'act');
-  assert.match(found['usage-context'].message, /一天以上没换的 2 个：merge 34 万、seat:ux 34 万$/);
+  assert.deepEqual(Object.keys(found).filter((k) => k.startsWith('usage-context:')), ['usage-context:merge', 'usage-context:seat:ux']);
+  assert.deepEqual([found['usage-context:merge'].level, found['usage-context:merge'].owner], ['act', '协调线程']);
+  assert.match(found['usage-context:merge'].message, /merge 的上下文 34 万，过了轮换线 15 万，至少 34 小时没换/);
+  assert.match(found['usage-context'].message, /2 个里 2 个超过轮换线 15 万$/); // none of them is new to it
   assert.deepEqual([found['usage-allocation'].level, found['usage-allocation'].owner], ['act', '协调线程']);
   assert.match(found['usage-allocation'].message, /patrol p1（claude-opus-5-6 medium）/);
   assert.equal(found['usage-loop-share'].level, 'watch');

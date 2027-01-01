@@ -108,15 +108,22 @@ export function usedSince(rows, since) {
   return { from: first.to, to: last.to, byRole, back, uncounted };
 }
 
+/** The session of `role` among `rows` that began last: a role's old session may still be listed. */
+const newest = (rows, role) =>
+  rows
+    .filter((r) => r.role === role)
+    .sort((a, b) => a.since - b.since)
+    .at(-1);
+
 /**
- * The session that has each of `roles` now, from the last batch: the one that began last, as a
- * role's old session may still be listed. `{ role, session, context, overSince }`; `overSince` is the
- * first of the snapshots in a row, up to the last, that have more context than `line`.
+ * The session that has each of `roles` now, from the last batch: `{ role, session, context,
+ * overSince }`; `overSince` is the first of the snapshots in a row, up to the last, that have more
+ * context than `line`.
  */
 export function residents(rows, roles, line) {
   const latest = batchesOf(rows).at(-1)?.rows ?? [];
   return roles.flatMap((role) => {
-    const now = latest.filter((r) => r.role === role).sort((a, b) => a.since - b.since).at(-1);
+    const now = newest(latest, role);
     if (now === undefined) return [];
     let overSince;
     for (const row of rows.filter((r) => r.session === now.session && r.context !== undefined)) {
@@ -129,11 +136,14 @@ export function residents(rows, roles, line) {
 /**
  * The sessions of the last batch that run on a model or an effort that `allocation` does not give
  * their role: `{ <role>: { <model>: [<effort>, ...] } }`, no effort listed means any. `seat` is for the
- * seats (`seat:<id>`) without a row of their own. A role without a row is not judged.
+ * seats (`seat:<id>`) without a row of their own. A role without a row is not judged, and of a role
+ * only the session that has it now: there is nothing to put right in one that is over. Of authors
+ * there are several at a time; one that is done is `other`.
  */
 export function misallocated(rows, allocation) {
   const latest = new Map((batchesOf(rows).at(-1)?.rows ?? []).map((r) => [r.session, r]));
-  return [...latest.values()].filter((r) => {
+  const holds = (r) => r.role === 'author' || newest([...latest.values()], r.role) === r;
+  return [...latest.values()].filter(holds).filter((r) => {
     const allowed = allocation[r.role] ?? (r.role.startsWith('seat:') ? allocation.seat : undefined);
     if (allowed === undefined || r.model === undefined) return false;
     const efforts = allowed[r.model];
@@ -227,7 +237,7 @@ export function assessUsage({ snapshots, cfg, days, now, count }, add) {
   }
 
   // Residents over the rotation line. A new session may pass it within its first hours, so the line
-  // asks for a rotation only when a day went by, which has task boundaries in it.
+  // asks for a rotation only after `overLineHours`: two daily snapshots, with task boundaries between them.
   const held = residents(rows, cfg.residentRoles, cfg.contextLine);
   const readable = held.filter((r) => r.context !== undefined);
   if (readable.length === 0) {
@@ -237,14 +247,22 @@ export function assessUsage({ snapshots, cfg, days, now, count }, add) {
     const due = over.filter((r) => r.at - r.overSince >= cfg.overLineHours * HOUR);
     const name = (r) => `${r.role} ${tokens(r.context)}`;
     const fresh = over.filter((r) => !due.includes(r));
+    // One key for each role: another role that is due tomorrow is not this finding for a second day.
+    for (const r of due) {
+      add(
+        `usage-context:${r.role}`,
+        'act',
+        '协调线程',
+        `常驻会话 ${r.role} 的上下文 ${tokens(r.context)}，过了轮换线 ${tokens(cfg.contextLine)}，至少 ${Math.floor((r.at - r.overSince) / HOUR)} 小时没换`,
+        '在它手上的任务做完时换新线程，交接页照已有规则写；换了这一条就消失（项目说明 §9）',
+      );
+    }
     add(
       'usage-context',
-      due.length > 0 ? 'act' : 'ok',
+      'ok',
       '协调线程',
-      `常驻会话的上下文：${readable.length} 个里 ${over.length} 个超过轮换线 ${tokens(cfg.contextLine)}` +
-        (due.length > 0 ? `，其中过线一天以上没换的 ${due.length} 个：${due.map(name).join('、')}` : '') +
-        (fresh.length > 0 ? `；看到过线还不到一天的：${fresh.map(name).join('、')}` : ''),
-      due.length > 0 ? '在它手上的任务做完时换新线程，交接页照已有规则写；换了这一条就消失（项目说明 §9）' : '',
+      `常驻会话的上下文：${readable.length} 个里 ${over.length} 个超过轮换线 ${tokens(cfg.contextLine)}` + (fresh.length > 0 ? `；看到过线还不到 ${cfg.overLineHours} 小时的：${fresh.map(name).join('、')}` : ''),
+      '',
       { samples: readable.length, 'over-line': over.length },
     );
   }
