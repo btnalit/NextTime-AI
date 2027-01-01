@@ -1286,7 +1286,7 @@ describe('RefreshOperationGovernanceConfirm', () => {
       // UX acceptance of #612: what the new Operation may do is said before it is imported, and
       // the flow says 同步 throughout, never 对齐.
       expect(confirm.textContent).toContain(
-        'stock.count：门新增的 Operation（观察 · 低影响 · 可自动批准），导入为草稿',
+        'stock.count：门新增的 Operation（只读 · 低影响 · 可自动批准），导入为草稿',
       );
       expect(confirm.textContent).toContain('同步只会为它们打开修订草稿');
       expect(confirm.textContent).not.toContain('对齐');

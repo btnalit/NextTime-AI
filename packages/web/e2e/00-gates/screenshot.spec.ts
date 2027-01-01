@@ -182,7 +182,7 @@ test.describe('S8 W1-B screenshot gate', () => {
   // Legacy 1022: the states below show a page with the data a change was about, which the stack
   // has none of while the gates run (`stand-ins.ts` says why and what each one stands in for).
 
-  // #1669: 能力目录 · Operation with rows — the filter bar, its count, and two gates sharing a
+  // #1669: 能力目录 · 动作 with rows — the filter bar, its count, and two gates sharing a
   // name, each marked with its short id in the rows and the system filter.
   test('state: operations with rows', async ({ page }) => {
     test.slow();
@@ -192,10 +192,9 @@ test.describe('S8 W1-B screenshot gate', () => {
     await standIn(page, 'list_gatekeepers', { items: GATEKEEPERS });
     await loginAsOwner(page);
     await page.goto('/#/govern/catalog/operations');
-    await expect(page.getByTestId('operation-filter-count')).toHaveText(
-      `共 ${OPERATIONS.length} 条`,
-      { timeout: 20_000 },
-    );
+    await expect(page.getByTestId('operation-filter-count')).toHaveText(`${OPERATIONS.length} 个`, {
+      timeout: 20_000,
+    });
     await expect(page.getByTestId('catalog-row')).toHaveCount(50);
     await captureWidths(page, 'state-operations-rows');
   });

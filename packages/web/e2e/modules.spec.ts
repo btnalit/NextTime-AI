@@ -14,7 +14,7 @@ import { type Page, expect, test } from './lib/test.js';
  * pack's latest version, reviewed in the install confirm first — `install_pack` always targets the
  * latest directly, never v1 first); the platform 模块 page's own "installed in n workspaces" count
  * reflects it afterward. S11 P1-B: the part's 查看安装记录 link then opens the install record in
- * 能力包's 安装历史 tab, whose 撤销 rolls the install back (preview inside the confirm first) and
+ * 能力包's 安装记录 tab, whose 撤销 rolls the install back (preview inside the confirm first) and
  * the pack reads 未安装 again. S11 P1-E: the install verifies itself as it finishes, so the record
  * reads 已核验 by then.
  *
@@ -182,14 +182,14 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     // which re-derives `selectedWorkspaceId` and would drop back out of workspace B (admin now
     // has 2+ memberships, so the "auto-select the only one" rule this file's own comment on
     // `signInAsAdmin` relies on no longer applies once B exists).
-    // Batch 4b: 能力包 is its own nav item; it opens on 可安装.
+    // Batch 4b: 能力包 is its own nav item. Batch 14b: it opens on 已安装; a pack not installed is
+    // listed under 可安装.
     await clickNav(page, '能力包');
+    await page.getByRole('tab', { name: /^可安装/ }).click();
     const catalogRow = page
-      .getByRole('list', { name: '能力包', exact: true })
+      .getByRole('list', { name: '可安装的能力包', exact: true })
       .getByRole('button', { name: /^ops-assets/ });
     await expect(catalogRow).toBeVisible({ timeout: 15_000 });
-    // S8 W1-A10: the status chip is bilingual (t(zh, en)); default zh-CN renders one language.
-    await expect(catalogRow).toContainText('未安装');
 
     await openRow(catalogRow);
     const packDetail = page.getByTestId('catalog-pack-detail');
@@ -210,6 +210,8 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     await expect(packDetail.getByTestId('catalog-pack-status')).toHaveText('已是最新', {
       timeout: 15_000,
     });
+    // It is listed under 已安装 now, and its page stayed open.
+    await expect(page.getByTestId('packs-tab-installed')).toHaveAttribute('aria-selected', 'true');
 
     // --- back on the platform 模块 page: installed-in count went up by one -----------------
     await clickNav(page, '模块');
@@ -225,10 +227,14 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
       )
       .toBe(baselineInstalledCount + 1);
 
-    // --- S11 P1-B: the install left an install record; roll it back from 安装历史 ----------
+    // --- S11 P1-B: the install left an install record; roll it back from 安装记录 ----------
     // Same client-side navigation as above: the govern sidebar stays while workspace B is in scope.
     await clickNav(page, '能力包');
-    await openRow(catalogRow);
+    await openRow(
+      page
+        .getByRole('list', { name: '已安装的能力包', exact: true })
+        .getByRole('button', { name: /^ops-assets/ }),
+    );
     const provenanceLink = page.getByTestId('catalog-pack-provenance-link-ops-assets');
     await expect(provenanceLink).toBeVisible({ timeout: 15_000 });
     await provenanceLink.click();
@@ -250,9 +256,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     });
     await expect(page.getByTestId('catalog-change-rolled-back')).toBeVisible();
 
-    await page.getByRole('tab', { name: '可安装' }).click();
-    await expect(catalogRow).toContainText('未安装', {
-      timeout: 15_000,
-    });
+    await page.getByRole('tab', { name: /^可安装/ }).click();
+    await expect(catalogRow).toBeVisible({ timeout: 15_000 });
   });
 });

@@ -159,7 +159,7 @@ API 不可用，正在跑的入口 agent 会断线重连，每个 Task 容器短
    `worker/added`、`operation.blast_radius/loosened`）；Worker 在这里还没有门，这次应用把它绑到这个系统在这里唯一连上的门，
    也就是生产 Gatekeeper（`gateBinding.source = apply`；所有者不持有它，启用门不给任何人授权，绑门也不授权）。逐项确认、应用；
    应用提交后它自己以所有者身份验证一次（`trigger: system`，S11 AA5f：四项都 `in_effect`；探这一段经过的门，这里只有生产
-   Gatekeeper，要 `ok`，遗留 630），记录是 `verified`，人不用再去「安装历史」点验证。应用后 Worker 已发布、`origin = agent`、
+   Gatekeeper，要 `ok`，遗留 630），记录是 `verified`，人不用再去「安装记录」点验证。应用后 Worker 已发布、`origin = agent`、
    绑着生产 Gatekeeper，`tickets.create` 是 low、仍不可自动批准；
 5. 智能体用 `agent_get_admin_proposal` 读回自己的提案：两部分都是 `applied`。平台读到的和智能体读到的都不带所有者预览里的东西
    （`before` / `after` / `classification` / `confirmedBy` 这类键，脚本的 `TICKETS_DRY_RUN_KEYS`）。

@@ -24,7 +24,7 @@ import {
  *   3. 登出，以目标工作区所有者登入、切到自己的工作区：「审批中心 → 管理员提案」里有这份提案；打开它，
  *      写明它请求装哪个能力包的哪一版，「安装 vN…」审阅会改动什么（和在「能力包」页安装时同一个审阅），
  *      确认安装。这一部分记为已应用；「待确认」下已经没有它。
- *   4. 跟着它留下的「在「安装历史」查看」到「能力包 → 安装历史」里这条安装记录，「撤销这条安装记录…」
+ *   4. 跟着它留下的「在「安装记录」查看」到「能力包 → 安装记录」里这条安装记录，「撤销这条安装记录…」
  *      确认撤销：记录已撤销。
  *   5. 回到「审批中心 → 管理员提案」，筛「全部」：这份提案的这一部分随之记为已撤销（同一个事务，rollback.ts），
  *      写明是应用后又撤销的。
@@ -198,11 +198,11 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     // --- 4. 安装记录：来源是这个能力包；整条撤销 -------------------------------------------------
     await segmentDetail
       .getByTestId('catalog-proposal-record')
-      .getByRole('link', { name: '在「安装历史」查看' })
+      .getByRole('link', { name: '在「安装记录」查看' })
       .click();
     const change = page.getByTestId('catalog-change-detail');
     await expect(change).toContainText(`能力包 ${packName} v${version}`, { timeout: 15_000 });
-    // The record opens on 能力包's own page (batch 4b), its 安装历史 tab.
+    // The record opens on 能力包's own page (batch 4b), its 安装记录 tab.
     await expect(page.getByRole('heading', { level: 1, name: '能力包' })).toBeVisible();
     await expect(page.getByTestId('packs-tab-changes')).toHaveAttribute('aria-selected', 'true');
     await change.getByRole('button', { name: '撤销这条安装记录…' }).click();

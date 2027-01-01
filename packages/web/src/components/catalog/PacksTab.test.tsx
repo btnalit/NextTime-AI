@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
-import { PacksTab } from './PacksTab.js';
+import type { PackTab } from '../../lib/router.js';
+import { PacksPage } from './PacksPage.js';
 
 afterEach(cleanup);
 
@@ -132,19 +133,28 @@ function scriptedHttp(
   };
 }
 
+/** The page, so that the list a pack is on follows what the workspace has of it. */
 function Harness({
   http,
   initialItemId,
+  initialTab,
   platformAdmin,
 }: {
   http: CapabilityCaller;
   initialItemId?: string;
+  initialTab: PackTab;
   platformAdmin?: boolean;
 }) {
+  const [tab, setTab] = useState<PackTab>(initialTab);
   const [itemId, setItemId] = useState<string | undefined>(initialItemId);
   return (
-    <PacksTab
+    <PacksPage
       http={http}
+      tab={tab}
+      onTabChange={(next) => {
+        setTab(next);
+        setItemId(undefined);
+      }}
       itemId={itemId}
       onSelectItem={(id) => setItemId(id ?? undefined)}
       platformAdmin={platformAdmin}
@@ -155,11 +165,16 @@ function Harness({
 function renderTab(
   http: CapabilityCaller,
   initialItemId?: string,
-  options: { readonly platformAdmin?: boolean } = {},
+  options: { readonly platformAdmin?: boolean; readonly tab?: PackTab } = {},
 ) {
   return render(
     <PermissionsProvider>
-      <Harness http={http} initialItemId={initialItemId} platformAdmin={options.platformAdmin} />
+      <Harness
+        http={http}
+        initialItemId={initialItemId}
+        initialTab={options.tab ?? 'installed'}
+        platformAdmin={options.platformAdmin}
+      />
     </PermissionsProvider>,
   );
 }
@@ -167,7 +182,104 @@ function renderTab(
 const named = <T extends { readonly name: string }>(calls: readonly T[], name: string) =>
   calls.filter((call) => call.name === name);
 
-describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
+describe('PacksTab (能力包 · 已安装 / 可安装, batch 14b)', () => {
+  const kit = (patch: Partial<PackWire>) => pack({ name: 'kit', ...patch });
+  const notInstalled = kit({
+    status: 'not_installed',
+    installedVersion: null,
+    components: [
+      component({
+        status: 'not_installed',
+        installedVersion: null,
+        provenance: { status: 'not_installed' },
+      }),
+    ],
+  });
+
+  it('opens no pack by itself: the list is the whole page, without an empty half beside it', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_packs: () => ({ items: [pack(), notInstalled] }),
+    });
+    renderTab(http);
+    await screen.findByTestId('catalog-pack-row-ops-assets');
+    expect(screen.queryByTestId('catalog-detail')).toBeNull();
+    expect(screen.queryByTestId('catalog-detail-empty')).toBeNull();
+    // The one not installed is on the other tab, and each tab says how many it has.
+    expect(screen.queryByTestId('catalog-pack-row-kit')).toBeNull();
+    expect(screen.getByTestId('packs-tab-installed').textContent).toBe('已安装1');
+    expect(screen.getByTestId('packs-tab-packs').textContent).toBe('可安装1');
+    fireEvent.click(screen.getByTestId('packs-tab-packs'));
+    expect((await screen.findByTestId('catalog-pack-row-kit')).textContent).toContain(
+      `v2 · 带来 1 个本体 · ${'Hosts and the services on them'}`,
+    );
+    expect(screen.queryByTestId('catalog-pack-row-ops-assets')).toBeNull();
+  });
+
+  it('「看改了什么」 opens the pack on what the newer version changes, apart from the versions it had', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_packs: () => ({ items: [pack()] }),
+    });
+    renderTab(http);
+    fireEvent.click(await screen.findByRole('button', { name: '看 ops-assets 改了什么' }));
+    const newer = await screen.findByTestId('catalog-pack-newer');
+    // The button went with the page it was on: focus goes on to the pack, not back to the page.
+    expect(document.activeElement).toBe(screen.getByTestId('catalog-pack-title'));
+    expect(within(newer).getByRole('heading', { level: 3 }).textContent).toBe('升级会改什么');
+    expect(within(newer).getByTestId('catalog-pack-version-2').textContent).toContain(
+      '新增 Disk 与 restart 动作',
+    );
+    const known = screen.getByTestId('catalog-pack-versions');
+    expect(within(known).getByTestId('catalog-pack-version-1')).toBeTruthy();
+    expect(within(known).queryByTestId('catalog-pack-version-2')).toBeNull();
+  });
+
+  it('a pack open at its address shows under the tab that lists it, and stays open when installed', async () => {
+    let installed = false;
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_packs: () => ({
+        items: [installed ? kit({ status: 'up_to_date', installedVersion: 2 }) : notInstalled],
+      }),
+      list_admin_proposal_segments: () => ({ items: [] }),
+      preview_pack_install: () => preview({ pack: notInstalled, breaking: false }),
+      install_pack: () => {
+        installed = true;
+        return {
+          pack: kit({ status: 'up_to_date', installedVersion: 2 }),
+          segmentId: NEW_SEGMENT_ID,
+          verification: null,
+        };
+      },
+    });
+    // The address came from 已安装's tab; the pack is not installed, so 可安装 is the tab shown.
+    renderTab(http, 'kit', { tab: 'installed' });
+    fireEvent.click(await screen.findByTestId('catalog-pack-install-trigger'));
+    expect(screen.getByTestId('packs-tab-packs').getAttribute('aria-selected')).toBe('true');
+    const confirm = await screen.findByTestId('catalog-pack-install-confirm');
+    await within(confirm).findByTestId('catalog-pack-preview');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await screen.findByTestId('catalog-pack-installed');
+    await waitFor(() =>
+      expect(screen.getByTestId('packs-tab-installed').getAttribute('aria-selected')).toBe('true'),
+    );
+    expect(screen.getByTestId('catalog-pack-installed')).toBeTruthy();
+  });
+
+  it('nothing installed yet leads to the packs that can be', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_packs: () => ({ items: [notInstalled] }),
+    });
+    renderTab(http);
+    await screen.findByTestId('catalog-packs-none-installed');
+    fireEvent.click(screen.getByRole('button', { name: '看可安装的能力包' }));
+    await screen.findByTestId('catalog-pack-row-kit');
+  });
+});
+
+describe('PacksTab (能力包, S11 P1-C)', () => {
   it('lists packs; a pack shows its parts with the record behind each, and its versions', async () => {
     const http = scriptedHttp({
       get_workspace: () => OWNER_WORKSPACE,
@@ -212,8 +324,9 @@ describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
     renderTab(http);
 
     const row = await screen.findByTestId('catalog-pack-row-ops-assets');
-    expect(row.textContent).toMatch(/已装 v1 · 最新 v2/);
-    expect(within(row).getByText('有新版')).toBeTruthy();
+    // Batch 14b: what is here, since when and from whom, and what it brings.
+    expect(row.textContent).toMatch(/v1 · Ada 刚刚 安装 · 带来 1 个本体/);
+    expect(within(row).getByText('可升级到 v2')).toBeTruthy();
     fireEvent.click(screen.getByTestId('catalog-pack-row-kit'));
 
     const pane = await screen.findByTestId('catalog-pack-detail');
@@ -241,7 +354,11 @@ describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
     );
 
     const versions = within(pane).getByTestId('catalog-pack-versions');
-    expect(versions.firstElementChild?.getAttribute('data-testid')).toBe('catalog-pack-version-2');
+    expect(
+      within(versions)
+        .getAllByTestId(/^catalog-pack-version-\d+$/)
+        .map((entry) => entry.getAttribute('data-testid')),
+    ).toEqual(['catalog-pack-version-2', 'catalog-pack-version-1']);
     expect(within(pane).getByTestId('catalog-pack-version-2').textContent).toMatch(/不兼容升级/);
     expect(within(pane).getByTestId('catalog-pack-install-trigger').textContent).toBe(
       '换成 v2 的标准内容…',
@@ -534,7 +651,7 @@ describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
     // UX acceptance of #1141 (legacy 668): the cause, then 「所以」, then what to do — both
     // remedies are needed here, so no 「都」.
     expect(banner.textContent).toContain(
-      '所以现在装不上，什么也没有改。先装好提供这些类型的能力包，再在「安装历史」里撤销装上那个本体的记录或改动那个本体；做不到时请平台管理员处理。',
+      '所以现在装不上，什么也没有改。先装好提供这些类型的能力包，再在「安装记录」里撤销装上那个本体的记录或改动那个本体；做不到时请平台管理员处理。',
     );
     expect(banner.textContent).not.toContain('都做不到');
     expect((screen.getByRole('button', { name: '安装' }) as HTMLButtonElement).disabled).toBe(true);
@@ -582,7 +699,7 @@ describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
     fireEvent.click(await screen.findByTestId('catalog-pack-install-trigger'));
     banner = await screen.findByTestId('catalog-pack-preview-error');
     expect(banner.textContent).toContain(
-      '所以现在装不上，什么也没有改。先在「安装历史」里撤销装上那个本体的记录，或改动那个本体；都做不到时请平台管理员处理。',
+      '所以现在装不上，什么也没有改。先在「安装记录」里撤销装上那个本体的记录，或改动那个本体；都做不到时请平台管理员处理。',
     );
   });
 
