@@ -174,13 +174,15 @@ export function textWidth(text: string): number {
   return width;
 }
 
-/** `text`, cut with 「…」 to what fits in `room` pixels. */
+/** `text`, cut in the middle with 「…」 to what fits in `room` pixels: the names of one fleet start
+ *  alike and differ at the end. */
 export function clipToRoom(text: string, room: number): string {
   if (textWidth(text) <= room) return text;
-  let kept = '';
-  for (const char of text) {
-    if (textWidth(`${kept}${char}…`) > room) break;
-    kept += char;
+  const chars = [...text];
+  for (let kept = chars.length - 1; kept > 0; kept--) {
+    const head = Math.ceil(kept / 2);
+    const cut = `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (kept - head)).join('')}`;
+    if (textWidth(cut) <= room) return cut;
   }
-  return `${kept}…`;
+  return '…';
 }

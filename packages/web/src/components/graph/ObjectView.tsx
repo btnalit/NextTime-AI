@@ -1,6 +1,7 @@
 import type { ConflictWire, FactWire, ObjectWire } from '@nexttime/shared';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCapability } from '../../hooks/useCapability.js';
+import type { ResourceState } from '../../hooks/useResource.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime, shortId } from '../../lib/format.js';
 import { groupFacts } from '../../lib/graph-view.js';
@@ -16,7 +17,7 @@ import { SkeletonRows } from '../kit/skeleton.js';
 import { Tabs } from '../kit/tabs.js';
 import { useToast } from '../kit/toast.js';
 import { AsOfPicker } from './AsOfPicker.js';
-import { ConflictList } from './ConflictsPanel.js';
+import { ConflictList, ConflictsRead } from './ConflictsPanel.js';
 import { useGraphObjects, useResolvedObjects } from './GraphObjectsContext.js';
 import { NeighbourList } from './NeighbourList.js';
 import { NeighbourhoodView } from './NeighbourhoodView.js';
@@ -32,6 +33,8 @@ export interface ObjectViewProps {
   readonly timeTravel: boolean;
   readonly identityKeys: ReadonlyMap<string, readonly string[]>;
   readonly conflicts: ReadonlyMap<string, readonly ConflictWire[]>;
+  /** How the read behind `conflicts` stands: unread, they are not zero. */
+  readonly conflictsState: ResourceState<unknown>;
   /** The focus trail (Object ids, oldest first, the current one last) — breadcrumb chips. */
   readonly trail: readonly string[];
   /** Whether there is a way back to show: to the Object walked from, to the relationship's Facts,
@@ -45,7 +48,8 @@ export interface ObjectViewProps {
   readonly onProvenance: (fact: FactWire) => void;
   readonly onRefresh: () => void;
   readonly onAsOfChange: (atIso: string | undefined) => void;
-  readonly onConflictResolved: () => void;
+  /** Reads the open Conflicts again: one was resolved here, or the last read failed. */
+  readonly onReloadConflicts: () => void;
 }
 
 type ObjectTab = 'facts' | 'properties' | 'conflicts';
@@ -53,6 +57,22 @@ type ObjectTab = 'facts' | 'properties' | 'conflicts';
 interface StateAtResult {
   readonly object: ObjectWire | null;
   readonly facts: readonly FactWire[];
+}
+
+/** What was read, and of which Object, at now or at an instant the reader picked. */
+interface Shown extends StateAtResult {
+  readonly objectId: string;
+  readonly live: boolean;
+}
+
+/** Where the focus goes when a write takes the row it stood on: that row if it is still there, else
+ *  the one after it, else the one before. `[data-fact-id]`, `[data-conflict-id]`. */
+function rowsFrom(view: HTMLElement | null, attribute: string, id: string): readonly string[] {
+  const ids = [...(view?.querySelectorAll(`li[${attribute}]`) ?? [])].map(
+    (row) => row.getAttribute(attribute) ?? '',
+  );
+  const index = ids.indexOf(id);
+  return [...ids.slice(index), ...ids.slice(0, Math.max(index, 0)).reverse()];
 }
 
 /**
@@ -68,7 +88,8 @@ interface StateAtResult {
  * the 「看某个时刻」 time travel (§5.7 item 5), so that comes for free. `at` is frozen by the page
  * (`useCapability` keys its cache on the serialized params — a per-render `new Date()` would
  * reload forever), so going back along the trail renders from cache at once and only revalidates
- * in the background.
+ * in the background. Read again at a later now (after a write, 「刷新」), the Object stays on show until
+ * the answer is there, so an open group, the scroll position and the row in hand stay put.
  */
 export function ObjectView({
   http,
@@ -77,6 +98,7 @@ export function ObjectView({
   timeTravel,
   identityKeys,
   conflicts,
+  conflictsState,
   trail,
   showTrail,
   onFocus,
@@ -85,11 +107,22 @@ export function ObjectView({
   onProvenance,
   onRefresh,
   onAsOfChange,
-  onConflictResolved,
+  onReloadConflicts,
 }: ObjectViewProps) {
   const t = useT();
   const toast = useToast();
-  const state = useCapability<StateAtResult>(http, 'state_at', { objectId, at });
+  const state = useCapability<Shown>(
+    http,
+    'state_at',
+    { objectId, at },
+    {
+      load: async () => ({
+        ...(await http.call<StateAtResult>('state_at', { objectId, at })),
+        objectId,
+        live: !timeTravel,
+      }),
+    },
+  );
   const { prime, nameOf } = useGraphObjects();
   const asOf = useMemo(() => Date.parse(at), [at]);
   const [showPicture, setShowPicture] = useState(true);
@@ -97,9 +130,29 @@ export function ObjectView({
 
   // The page reads at the instant it was opened, when a Fact just replaced or retired still stood as
   // it was: after a write it reads at now, or the reader sees no change.
-  const afterWrite = () => (timeTravel ? void state.reload() : onRefresh());
+  const readAgain = () => (timeTravel ? void state.reload() : onRefresh());
 
-  const data = state.state.status === 'ready' ? state.state.data : undefined;
+  const read = state.state.status === 'ready' ? state.state.data : undefined;
+  const lastLive = useRef<Shown | undefined>(undefined);
+  if (read?.live && read.object?.id === read.objectId) lastLive.current = read;
+  const data =
+    read ?? (!timeTravel && lastLive.current?.objectId === objectId ? lastLive.current : undefined);
+  const refreshing = state.state.status === 'ready' ? state.state.refreshing : data !== undefined;
+  const refreshError =
+    state.state.status === 'ready'
+      ? state.state.refreshError
+      : state.state.status === 'error'
+        ? state.state.error
+        : null;
+
+  const view = useRef<HTMLDivElement>(null);
+  const written = useRef<{ readonly attribute: string; readonly ids: readonly string[] } | null>(
+    null,
+  );
+  const afterWrite = (attribute: 'data-fact-id' | 'data-conflict-id', id: string): void => {
+    written.current = { attribute, ids: rowsFrom(view.current, attribute, id) };
+    readAgain();
+  };
   useEffect(() => {
     if (data?.object) prime([data.object]);
   }, [data, prime]);
@@ -118,6 +171,25 @@ export function ObjectView({
     return [...byId.values()];
   }, [data, conflicts]);
 
+  // What a write changed is on show: the button that made it may be gone, and the focus with it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when what is on show changes.
+  useEffect(() => {
+    const from = written.current;
+    if (from === null || state.state.status === 'loading') return;
+    const row = from.ids
+      .map((id) => view.current?.querySelector<HTMLElement>(`li[${from.attribute}="${id}"]`))
+      .find((element) => element != null);
+    // A resolved Conflict goes with its own read, which may come after the Object's.
+    if (from.attribute === 'data-conflict-id' && row?.getAttribute(from.attribute) === from.ids[0])
+      return;
+    written.current = null;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    if (row) row.tabIndex = -1;
+    (row ?? view.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus({
+      preventScroll: row !== undefined,
+    });
+  }, [data, ownConflicts]);
+
   const objectName = data?.object ? nameOf(data.object.id) : undefined;
 
   async function copyId(): Promise<void> {
@@ -135,6 +207,7 @@ export function ObjectView({
 
   return (
     <div
+      ref={view}
       className="stack graph-object-view"
       data-testid="graph-object-view"
       data-object-id={objectId}
@@ -202,20 +275,20 @@ export function ObjectView({
         </Notice>
       ) : null}
 
-      {state.state.status === 'loading' ? (
+      {data === undefined && state.state.status !== 'error' ? (
         <SkeletonRows
           count={6}
           label={t('正在读取对象', 'Loading the Object')}
           testId="graph-object-loading"
         />
-      ) : state.state.status === 'error' ? (
+      ) : data === undefined ? (
         <ErrorBanner
-          error={state.state.error}
+          error={refreshError}
           title={t('无法读取对象', 'Could not load this Object')}
           onRetry={() => void state.reload()}
           testId="graph-object-error"
         />
-      ) : state.state.data.object === null ? (
+      ) : data.object === null ? (
         <EmptyState
           title={t('对象不存在或不可见', 'Object not found or not visible')}
           body={
@@ -239,31 +312,24 @@ export function ObjectView({
       ) : (
         <>
           <ObjectCard
-            object={state.state.data.object}
-            identityKeys={identityKeys.get(state.state.data.object.objectType)}
+            object={data.object}
+            identityKeys={identityKeys.get(data.object.objectType)}
             asOf={asOf}
             testId="graph-object-card"
             actions={
               <>
-                <AsOfPicker
-                  at={at}
-                  since={state.state.data.object.createdAt}
-                  onPick={onAsOfChange}
-                />
+                <AsOfPicker at={at} since={data.object.createdAt} onPick={onAsOfChange} />
                 <Button
                   size="s"
                   variant="ghost"
                   className="w-7 px-0"
-                  onClick={onRefresh}
+                  onClick={readAgain}
                   aria-label={t('刷新', 'Refresh')}
                   title={t('刷新', 'Refresh')}
-                  aria-busy={state.state.refreshing || undefined}
+                  aria-busy={refreshing || undefined}
                   data-testid="graph-refresh"
                 >
-                  <Icon
-                    name="refresh"
-                    className={state.state.refreshing ? 'animate-spin' : undefined}
-                  />
+                  <Icon name="refresh" className={refreshing ? 'animate-spin' : undefined} />
                 </Button>
                 <RowMenu
                   rowName={objectName ?? shortId(objectId)}
@@ -289,11 +355,15 @@ export function ObjectView({
             }
           />
 
-          {state.state.refreshError !== null ? (
+          {refreshError !== null ? (
             <ErrorBanner
-              error={state.state.refreshError}
-              title={t('刷新失败', 'Refresh failed')}
+              error={refreshError}
+              title={t(
+                '刷新失败，下面是上一次读到的内容',
+                'Refresh failed; below is what was last read',
+              )}
               onRetry={() => void state.reload()}
+              testId="graph-refresh-error"
             />
           ) : null}
 
@@ -306,19 +376,19 @@ export function ObjectView({
               {
                 value: 'facts',
                 label: t('邻居与事实', 'Neighbours & Facts'),
-                count: state.state.data.facts.length,
+                count: data.facts.length,
                 testId: 'graph-tab-facts',
               },
               {
                 value: 'properties',
                 label: t('属性', 'Properties'),
-                count: Object.keys(state.state.data.object.properties).length,
+                count: Object.keys(data.object.properties).length,
                 testId: 'graph-tab-properties',
               },
               {
                 value: 'conflicts',
                 label: t('冲突', 'Conflicts'),
-                count: ownConflicts.length,
+                count: conflictsState.status === 'ready' ? ownConflicts.length : undefined,
                 testId: 'graph-tab-conflicts',
               },
             ]}
@@ -333,28 +403,30 @@ export function ObjectView({
             }
           >
             {tab === 'properties' ? (
-              <ObjectProperties properties={state.state.data.object.properties} />
+              <ObjectProperties properties={data.object.properties} />
             ) : tab === 'conflicts' ? (
-              ownConflicts.length === 0 ? (
-                <EmptyState
-                  title={t('没有未解决的冲突', 'No open Conflicts')}
-                  body={t(
-                    '两个来源对同一条关系说法不一时，会在这里对比和解决。',
-                    'When two sources disagree on one relation, it is compared and resolved here.',
-                  )}
-                  testId="graph-object-conflicts-empty"
-                />
-              ) : (
-                <ConflictList
-                  http={http}
-                  conflicts={ownConflicts}
-                  onResolved={() => {
-                    onConflictResolved();
-                    afterWrite();
-                  }}
-                />
-              )
-            ) : state.state.data.facts.length === 0 ? (
+              <ConflictsRead state={conflictsState} onRetry={onReloadConflicts}>
+                {ownConflicts.length === 0 ? (
+                  <EmptyState
+                    title={t('没有未解决的冲突', 'No open Conflicts')}
+                    body={t(
+                      '两个来源对同一条关系说法不一时，会在这里对比和解决。',
+                      'When two sources disagree on one relation, it is compared and resolved here.',
+                    )}
+                    testId="graph-object-conflicts-empty"
+                  />
+                ) : (
+                  <ConflictList
+                    http={http}
+                    conflicts={ownConflicts}
+                    onResolved={(conflictId) => {
+                      onReloadConflicts();
+                      afterWrite('data-conflict-id', conflictId);
+                    }}
+                  />
+                )}
+              </ConflictsRead>
+            ) : data.facts.length === 0 ? (
               <EmptyState
                 title={t('没有关联事实', 'No Facts touch this Object')}
                 body={
@@ -373,7 +445,7 @@ export function ObjectView({
                   <NeighbourhoodView
                     objectId={objectId}
                     objectName={objectName}
-                    facts={state.state.data.facts}
+                    facts={data.facts}
                     asOf={asOf}
                     conflicts={conflicts}
                     onFocus={onFocus}
@@ -388,7 +460,7 @@ export function ObjectView({
                   onExpand={onFocus}
                   onProvenance={onProvenance}
                   http={http}
-                  onFactChanged={afterWrite}
+                  onFactChanged={(factId) => afterWrite('data-fact-id', factId)}
                 />
               </div>
             )}

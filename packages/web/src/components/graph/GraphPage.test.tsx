@@ -5,7 +5,7 @@ import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import { HttpError } from '../../lib/http-client.js';
 import { pickRowAction } from '../kit/row-menu.test-helpers.js';
 import { GraphPage } from './GraphPage.js';
-import { CONFLICT, FACTS, HOST, WEB, scriptedHttp } from './test-fixtures.js';
+import { CONFLICT, EXPLAIN_F1, FACTS, HOST, WEB, scriptedHttp } from './test-fixtures.js';
 
 afterEach(() => {
   cleanup();
@@ -106,6 +106,8 @@ describe('GraphPage', () => {
     expect(http.callsTo('search').slice(before)).toEqual([{ query: 'id', limit: 25 }]);
     expect(box.value).toBe('id');
 
+    // Pressing the type filter is not picking a row: the list goes on choosing what is open.
+    fireEvent.click(screen.getByTestId('graph-type-select'));
     fireEvent.change(screen.getByTestId('graph-type-select'), { target: { value: 'Container' } });
     expect(http.callsTo('search').at(-1)).toMatchObject({ query: 'id' });
     await waitFor(() =>
@@ -234,6 +236,9 @@ describe('GraphPage', () => {
     ]);
     expect(properties.textContent).toContain('[redacted]');
     expect(properties.textContent).not.toContain('secret-value');
+    // A character that cannot be seen is spelled out.
+    expect(properties.textContent).not.toContain('\u200b');
+    expect(properties.textContent).toContain('li');
     fireEvent.click(screen.getByTestId('graph-tab-conflicts'));
     const pane = screen.getByTestId('graph-object-pane');
     expect(within(pane).getByTestId('graph-conflict-row').getAttribute('data-conflict-id')).toBe(
@@ -314,7 +319,92 @@ describe('GraphPage', () => {
     }
   });
 
-  it('reads at now after a Fact is retired, so that it goes, and keeps the focus in the pane', async () => {
+  it('says the Conflicts are still being read, and reads them again on retry', async () => {
+    let answer: 'hang' | 'fail' | 'ok' = 'hang';
+    window.location.hash = '#/work/graph?objectId=h-1';
+    const script = scriptedHttp({
+      list_conflicts: () => {
+        if (answer === 'hang') return new Promise(() => undefined);
+        if (answer === 'fail') throw new HttpError('capability_error', 'boom', 'internal_error');
+        return { items: [CONFLICT] };
+      },
+    });
+    renderPage(script);
+    await screen.findByTestId('graph-object-card');
+    expect(screen.getByTestId('graph-tab-conflicts').textContent).toBe('冲突');
+    fireEvent.click(screen.getByTestId('graph-tab-conflicts'));
+    expect(screen.getByTestId('graph-conflicts-loading')).toBeTruthy();
+    cleanup();
+
+    answer = 'fail';
+    renderPage(script);
+    await screen.findByTestId('graph-object-card');
+    fireEvent.click(screen.getByTestId('graph-tab-conflicts'));
+    const error = within(screen.getByTestId('graph-object-pane')).getByTestId(
+      'graph-conflicts-error',
+    );
+    answer = 'ok';
+    fireEvent.click(within(error).getByRole('button', { name: '重试' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('graph-tab-conflicts').textContent).toBe('冲突1'),
+    );
+  });
+
+  it('keeps the Object on show while it is read again: open group, no jump, and a failed read', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      ...(FACTS[0] as (typeof FACTS)[number]),
+      id: `m-${i}`,
+    }));
+    let verified = false;
+    let fail = false;
+    let release: () => void = () => undefined;
+    const http = scriptedHttp({
+      verify_fact: () => {
+        verified = true;
+        return { ...many[9], epistemicStatus: 'verified' };
+      },
+      state_at: async () => {
+        if (verified)
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        if (fail) throw new HttpError('capability_error', 'boom', 'internal_error');
+        return {
+          object: HOST,
+          facts: many.map((f) =>
+            verified && f.id === 'm-9' ? { ...f, epistemicStatus: 'verified' } : f,
+          ),
+        };
+      },
+    });
+    await openHost(http);
+    fireEvent.click(screen.getByTestId('graph-group-show-all'));
+    const row = () => document.querySelector('[data-fact-id="m-9"]') as HTMLElement;
+    within(row()).getByTestId('graph-fact-verify').focus();
+    fireEvent.click(within(row()).getByTestId('graph-fact-verify'));
+    const confirm = await screen.findByTestId('graph-fact-verify-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await waitFor(() => expect(http.callsTo('state_at')).toHaveLength(2));
+    // Being read: all twelve rows are still there, and the focus did not go to the pane.
+    expect(screen.queryByTestId('graph-object-loading')).toBeNull();
+    expect(screen.getAllByTestId('graph-fact-row')).toHaveLength(12);
+    expect(document.activeElement).not.toBe(screen.getByTestId('graph-object-pane'));
+    expect(screen.getByTestId('graph-refresh').getAttribute('aria-busy')).toBe('true');
+    await act(async () => release());
+    await waitFor(() => expect(row().textContent).toContain('已验证'));
+    expect(screen.getAllByTestId('graph-fact-row')).toHaveLength(12);
+    // 「验证」 went with the write; the focus stays on its row.
+    expect(document.activeElement).toBe(row());
+
+    fail = true;
+    fireEvent.click(screen.getByTestId('graph-refresh'));
+    await waitFor(() => expect(http.callsTo('state_at')).toHaveLength(3));
+    await act(async () => release());
+    expect(await screen.findByTestId('graph-refresh-error')).toBeTruthy();
+    expect(screen.getAllByTestId('graph-fact-row')).toHaveLength(12);
+  });
+
+  it('reads at now after a Fact is retired, so that it goes, and the focus goes to the next row', async () => {
     let retiredAt = Number.POSITIVE_INFINITY;
     const http = scriptedHttp({
       invalidate_fact: () => {
@@ -345,6 +435,58 @@ describe('GraphPage', () => {
     await waitFor(() =>
       expect(screen.getByTestId('graph-tab-facts').textContent).toBe('邻居与事实2'),
     );
+    expect(document.activeElement?.getAttribute('data-fact-id')).toBe('f-2');
+  });
+
+  it('reads the same instant again after a write while viewing an earlier one', async () => {
+    const at = '2026-12-20T00:00:00.000Z';
+    window.location.hash = `#/work/graph?objectId=h-1&at=${encodeURIComponent(at)}`;
+    const http = scriptedHttp({ invalidate_fact: () => FACTS[0] });
+    renderPage(http);
+    await screen.findByTestId('graph-object-card');
+    const before = http.callsTo('state_at').length;
+    pickRowAction(
+      screen.getAllByTestId('graph-fact-row')[0] as HTMLElement,
+      'graph-fact-menu',
+      'graph-fact-invalidate',
+    );
+    fireEvent.change(await screen.findByTestId('graph-fact-invalidate-reason'), {
+      target: { value: 'gone' },
+    });
+    fireEvent.click(
+      within(screen.getByTestId('graph-fact-invalidate-confirm')).getByTestId('confirm-button'),
+    );
+    await waitFor(() => expect(http.callsTo('state_at')).toHaveLength(before + 1));
+    expect(http.callsTo('state_at').at(-1)).toEqual({ objectId: 'h-1', at });
+  });
+
+  it('leaves the focus on the 冲突 tab when the last Conflict there is resolved', async () => {
+    let open = true;
+    const http = scriptedHttp({
+      list_conflicts: () => ({ items: open ? [CONFLICT] : [] }),
+      explain: () => EXPLAIN_F1,
+      resolve_conflict: () => {
+        open = false;
+        return { ...CONFLICT, status: 'resolved' };
+      },
+    });
+    await openHost(http);
+    const tab = screen.getByTestId('graph-tab-conflicts');
+    fireEvent.click(tab);
+    const pane = within(screen.getByTestId('graph-object-pane'));
+    fireEvent.click(pane.getByTestId('graph-conflict-review'));
+    const resolve = await pane.findByTestId('graph-conflict-resolve');
+    resolve.focus();
+    fireEvent.click(resolve);
+    fireEvent.change(await screen.findByTestId('graph-conflict-reason'), {
+      target: { value: 'newer' },
+    });
+    fireEvent.click(
+      within(screen.getByTestId('graph-conflict-resolve-confirm')).getByTestId('confirm-button'),
+    );
+    await pane.findByTestId('graph-object-conflicts-empty');
+    expect(tab.textContent).toBe('冲突0');
+    await waitFor(() => expect(document.activeElement).toBe(tab));
   });
 
   it('time-travels with 看某个时刻: picked from lists, refused ahead of now, one press back', async () => {
@@ -466,7 +608,13 @@ describe('GraphPage without list_types / list_conflicts', () => {
     );
     await screen.findByTestId('graph-object-card');
     expect(screen.getByTestId('graph-type-input')).toBeTruthy();
-    expect(screen.getByTestId('graph-tab-conflicts').textContent).toBe('冲突0');
+    // Not read is not zero: no number on the tab, and it says so inside and in the search pane.
+    expect(screen.getByTestId('graph-tab-conflicts').textContent).toBe('冲突');
+    expect(screen.getByTestId('graph-conflicts-count').textContent).toBe('没有读到');
+    fireEvent.click(screen.getByTestId('graph-tab-conflicts'));
+    const pane = screen.getByTestId('graph-object-pane');
+    expect(within(pane).getByTestId('graph-conflicts-error')).toBeTruthy();
+    expect(screen.queryByTestId('graph-object-conflicts-empty')).toBeNull();
     // Without the ontology's identity keys the name still comes from the stored identity.
     expect(
       screen.getByTestId('graph-object-card').querySelector('.graph-object-title')?.textContent,

@@ -139,8 +139,10 @@ describe('clipToRoom', () => {
   it('cuts a name to its room, an ideograph taking twice a letter', () => {
     expect(clipToRoom('billing-sync', 90)).toBe('billing-sync');
     const cut = clipToRoom('supervisor-of-many-workers', 90);
-    expect(cut.endsWith('…')).toBe(true);
+    // Cut in the middle: what tells one of a fleet from the next is at the end.
+    expect(cut).toBe('superv…orkers');
     expect(textWidth(cut)).toBeLessThanOrEqual(90);
-    expect(clipToRoom('故障排查员的工作台', 60)).toBe('故障排查…');
+    expect(clipToRoom('故障排查员的工作台', 60)).toBe('故障…作台');
+    expect(clipToRoom('web', 5)).toBe('…');
   });
 });

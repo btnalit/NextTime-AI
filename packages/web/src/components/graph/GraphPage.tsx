@@ -140,7 +140,7 @@ export function GraphPage({ http }: GraphPageProps) {
     setObjectPane(element);
   }, []);
   const openRow = useRef<HTMLElement | null>(null);
-  const lastShown = useRef({ objectId, relation, at });
+  const lastShown = useRef({ objectId, relation, at: query.at });
 
   // Side by side, the first result is open from the start, and follows the search until the reader
   // has picked a row or used what is open (`kit/master-detail`).
@@ -153,7 +153,7 @@ export function GraphPage({ http }: GraphPageProps) {
       selectedId: objectId ?? (relation !== undefined ? `relation/${relation}` : undefined),
       select: (id, options) => {
         // Nobody asked for it, so it takes neither the focus nor the scroll position.
-        lastShown.current = { objectId: id ?? undefined, relation: undefined, at };
+        lastShown.current = { objectId: id ?? undefined, relation: undefined, at: query.at };
         setQuery({ ...query, objectId: id ?? undefined }, options);
       },
       filter: { key: filterKey, answered },
@@ -167,13 +167,14 @@ export function GraphPage({ http }: GraphPageProps) {
   // UX #1455 M1: opening an Object or a relationship type — from far down the search pane's list,
   // from a relationship row or a neighbour deep in the pane, or above the pane on a narrow screen —
   // brings the object pane's top into view and moves focus there, so the result never opens
-  // off-screen and focus never drops to the page body with the unmounted row. Another instant reads
-  // the pane anew, the button that asked for it included. Back at the list on a narrow screen, where
+  // off-screen and focus never drops to the page body with the unmounted row. Another instant the
+  // reader picks reads the pane anew, the button that asked for it included. Back at the list on a narrow screen, where
   // the pane goes, the focus returns to the row that was open. Not on first load.
   useEffect(() => {
     const before = lastShown.current;
-    if (before.objectId === objectId && before.relation === relation && before.at === at) return;
-    lastShown.current = { objectId, relation, at };
+    if (before.objectId === objectId && before.relation === relation && before.at === query.at)
+      return;
+    lastShown.current = { objectId, relation, at: query.at };
     const pane = objectPaneRef.current;
     if (pane === null) {
       const row = openRow.current;
@@ -185,7 +186,7 @@ export function GraphPage({ http }: GraphPageProps) {
     const { top } = pane.getBoundingClientRect();
     if (top < 0 || top > window.innerHeight * 0.5) pane.scrollIntoView?.({ block: 'start' });
     pane.focus({ preventScroll: true });
-  }, [objectId, relation, at]);
+  }, [objectId, relation, query.at]);
   const closeProvenance = useCallback(() => setProvenanceFact(null), []);
 
   const walk = useCallback(
@@ -200,10 +201,11 @@ export function GraphPage({ http }: GraphPageProps) {
     setQuery({ ...query, objectId: previous });
   }, [query, setQuery, trail]);
 
-  // The workspace's Conflicts are listed once there is one, and stay listed when the last is
-  // resolved, so that what the reader just used does not vanish from under them.
+  // The workspace's Conflicts are listed once there is one, or once they could not be read, and stay
+  // listed from then on, so that what the reader just used does not vanish from under them.
   const hadConflicts = useRef(false);
-  if (conflictRows !== undefined && conflictRows.length > 0) hadConflicts.current = true;
+  if (conflicts.state.status === 'error' || (conflictRows?.length ?? 0) > 0)
+    hadConflicts.current = true;
 
   const paneShown =
     objectId !== undefined ||
@@ -280,8 +282,8 @@ export function GraphPage({ http }: GraphPageProps) {
               <ConflictsPanel
                 http={http}
                 conflicts={conflictRows ?? []}
-                loading={conflicts.state.status === 'loading'}
-                onResolved={() => void conflicts.reload()}
+                state={conflicts.state}
+                onReload={() => void conflicts.reload()}
               />
             ) : null}
             <FreshnessLegend />
@@ -313,6 +315,7 @@ export function GraphPage({ http }: GraphPageProps) {
                   timeTravel={timeTravel}
                   identityKeys={identityKeys}
                   conflicts={conflictsByFact}
+                  conflictsState={conflicts.state}
                   trail={trail}
                   showTrail={stacked || trail.length > 1 || relation !== undefined}
                   onFocus={walk}
@@ -321,7 +324,7 @@ export function GraphPage({ http }: GraphPageProps) {
                   onProvenance={setProvenanceFact}
                   onRefresh={() => setSessionAt(new Date().toISOString())}
                   onAsOfChange={(iso) => setQuery({ ...query, at: iso })}
-                  onConflictResolved={() => void conflicts.reload()}
+                  onReloadConflicts={() => void conflicts.reload()}
                 />
               )}
             </section>

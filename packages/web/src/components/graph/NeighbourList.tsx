@@ -15,7 +15,7 @@ export interface NeighbourListProps {
   readonly onProvenance: (fact: FactWire) => void;
   /** Threaded straight through to each `FactRow` — see its own doc comment. */
   readonly http?: CapabilityCaller;
-  readonly onFactChanged?: () => void;
+  readonly onFactChanged?: (factId: string) => void;
 }
 
 /** Rows shown per group before 「显示全部」 — a Host's `runs_on` group can be hundreds of

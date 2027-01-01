@@ -36,7 +36,7 @@ export interface FactRowProps {
   /** Called after a write that changes the Fact row itself (`verify_fact`, `supersede_fact`,
    *  `invalidate_fact`) — the caller re-reads `state_at` so the Object's Facts reflect it without
    *  a full page reload. An attestation changes no Fact field and does not call it. */
-  readonly onFactChanged?: () => void;
+  readonly onFactChanged?: (factId: string) => void;
 }
 
 const DIRECTION_GLYPH: Readonly<Record<FactDirection, string>> = {
@@ -239,7 +239,14 @@ export function FactRow({
             confirmLabel={t('验证', 'Verify')}
             onConfirm={async () => {
               await (http as CapabilityCaller).call('verify_fact', { factId: fact.id });
-              onFactChanged?.();
+              toast.push({ tone: 'ok', title: t('已验证', 'Verified'), description: factLabel });
+              onFactChanged?.(fact.id);
+            }}
+            errorOverrides={{
+              conflict: t(
+                '还不能验证：这条事实没有证据，或刚被取代、作废。没有证据时，先附人工确认再验证。',
+                'Not verifiable yet: the Fact has no Evidence, or was just superseded or invalidated. Without Evidence, add a human attestation first.',
+              ),
             }}
             testId="graph-fact-verify-confirm"
           />
@@ -278,7 +285,7 @@ export function FactRow({
                 reason: invalidateReason.trim(),
               });
               toast.push({ tone: 'ok', title: t('已作废', 'Invalidated'), description: factLabel });
-              onFactChanged?.();
+              onFactChanged?.(fact.id);
             }}
             testId="graph-fact-invalidate-confirm"
           >
@@ -332,7 +339,7 @@ export function FactRow({
             onClose={() => setSupersedeOpen(false)}
             onSuperseded={() => {
               toast.push({ tone: 'ok', title: t('已取代', 'Superseded'), description: factLabel });
-              onFactChanged?.();
+              onFactChanged?.(fact.id);
             }}
           />
         </>
