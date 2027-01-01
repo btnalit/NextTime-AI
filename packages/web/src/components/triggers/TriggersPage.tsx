@@ -109,8 +109,8 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
               )
         }
         more={t(
-          '每次可以运行一个已发布的流程，或把一段话交给只读 Worker。结果写回它自己的对话。',
-          'A run can be a published Procedure, or a sentence handed to the read-only Worker. It reports back to its own conversation.',
+          '每次可以运行一个已发布的流程，或把一段话交给只读 Worker。结果写回这个定时任务自己的对话。',
+          'A run can be a published Procedure, or a sentence handed to the read-only Worker. Results are written back to the scheduled task’s own conversation.',
         )}
         primaryAction={
           mayCreate ? (
