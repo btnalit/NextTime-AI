@@ -665,14 +665,15 @@ function HealthCard({
             {
               key: 'migrations',
               label: t('已应用迁移', 'Migrations applied'),
-              value: data.version.migrationsApplied,
+              // Volatile: every new migration changes both, and the name's length moves the page.
+              value: <span data-volatile="">{data.version.migrationsApplied}</span>,
               sub:
-                data.version.latestMigration === null
-                  ? undefined
-                  : t(
-                      `最新 ${data.version.latestMigration}`,
-                      `Latest ${data.version.latestMigration}`,
-                    ),
+                data.version.latestMigration === null ? undefined : (
+                  <>
+                    {t('最新 ', 'Latest ')}
+                    <span data-volatile="">{data.version.latestMigration}</span>
+                  </>
+                ),
               testId: 'platform-version-migrations',
             },
             {
