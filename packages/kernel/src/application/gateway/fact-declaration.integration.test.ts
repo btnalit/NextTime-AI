@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { HandleClaims, WorkerSpec } from '@nexttime/shared';
+import type { GoalPlan, HandleClaims, WorkerSpec } from '@nexttime/shared';
 import type { Pool, PoolClient, QueryResult } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -108,9 +108,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         return (await client.query(sql, [...params])).rows as T[];
       });
 
-    async function publishWorker(capabilities?: readonly string[]) {
+    /** A published WorkerDefinition; with `definitionId`, the next version of that one. */
+    async function publishWorker(capabilities?: readonly string[], definitionId?: string) {
       const proposed = await as(ownerId, (client) =>
         proposeWorkerDefinition(client, workspaceId, ownerId, {
+          ...(definitionId ? { definitionId } : {}),
           origin: 'human',
           kind: 'worker',
           definition: {
@@ -144,16 +146,18 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     /** A goal of one step run by `worker` with `spec`, confirmed, its first attempt started. */
-    async function startGoal(
+    const startGoal = (
       worker: { definitionId: string; version: number },
       spec?: WorkerSpec,
-    ): Promise<string> {
+    ): Promise<string> => startPlan(planOf(worker, spec));
+
+    async function startPlan(plan: GoalPlan): Promise<string> {
       const { goalRunId } = await as(ownerId, (client) =>
         createGoalRun(client, workspaceId, {
           requesterId: ownerId,
           proposedBy: ownerId,
           statement: `look at it ${randomUUID()}`,
-          plan: planOf(worker, spec),
+          plan,
           budget: BUDGET,
         }),
       );
@@ -177,11 +181,13 @@ describe.runIf(DATABASE_URL !== undefined)(
       },
     });
 
-    async function latestTask(goalRunId: string): Promise<string> {
+    async function latestTask(goalRunId: string, stepKey = 'look'): Promise<string> {
       const [row] = await raw<{ id: string }>(
-        `select id from tasks where workspace_id = $1 and goal_run_id = $2
-          order by plan_revision desc, step_attempt desc limit 1`,
-        [workspaceId, goalRunId],
+        `select t.id from tasks t
+           join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id
+          where t.workspace_id = $1 and t.goal_run_id = $2 and s.step_key = $3
+          order by t.plan_revision desc, t.step_attempt desc limit 1`,
+        [workspaceId, goalRunId, stepKey],
       );
       if (!row) throw new Error('the step has no attempt');
       return row.id;
@@ -414,6 +420,17 @@ describe.runIf(DATABASE_URL !== undefined)(
         await expectWritten(await latestTask(await startGoal(plain)));
       });
 
+      it('goes by its own step’s list, not another step’s of the plan', async () => {
+        const goalRunId = await startPlan({
+          steps: [
+            { key: 'write', worker: plain, spec: { capabilities: ['assert_fact'] } },
+            { key: 'look', worker: plain, spec: { capabilities: ['get_object'] } },
+          ],
+        });
+        await expectRefused(await latestTask(goalRunId, 'look'), BY_STEP);
+        await expectWritten(await latestTask(goalRunId, 'write'));
+      });
+
       it('goes by the plan its attempt was started under: a revision that leaves assert_fact out holds from its first attempt', async () => {
         const goalRunId = await startGoal(plain, { capabilities: ['assert_fact'] });
         const first = await latestTask(goalRunId);
@@ -465,6 +482,32 @@ describe.runIf(DATABASE_URL !== undefined)(
       await expectRefused(await delegate(readsOnly), BY_DEFINITION);
       await expectWritten(await delegate(writes));
       await expectWritten(await delegate(plain));
+    });
+
+    it('goes by the version of the definition its run was started with, not a newer one', async () => {
+      const first = await publishWorker(['get_object']);
+      const before = await delegate(first);
+      const next = await publishWorker(['get_object', 'assert_fact'], first.definitionId);
+      expect(next).toEqual({ definitionId: first.definitionId, version: first.version + 1 });
+      await expectRefused(before, BY_DEFINITION);
+      await expectWritten(await delegate(next));
+    });
+
+    it('is the first reason asked for: an Object it names is not even looked up', async () => {
+      const taskId = await delegate(readsOnly);
+      const missing = { objectId: randomUUID() };
+      const answer = (await dispatchCapability(
+        { pool },
+        await workerOf(taskId),
+        'report_task_result',
+        {
+          summary: 'names an Object that is not there',
+          factsToAssert: [{ linkType: 'observed_state', source: missing, target: missing }],
+        },
+      )) as ReportAnswer;
+      expect(answer.factsRejected.map((entry) => entry.reason)).toEqual([
+        'assert_fact_not_declared',
+      ]);
     });
 
     it('get_task tells its own Worker it has no LinkType to write with, ontology or not; one that may write is told as before', async () => {

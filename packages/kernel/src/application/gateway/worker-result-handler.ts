@@ -149,8 +149,9 @@ const FACTS_UNDECLARED_DETAIL: Readonly<Record<FactsUndeclaredBy, string>> = {
  *  1186), a model-generated entry that names a meta-ontology type (I16), a missing `objectId`, a
  *  `gatekeeperId` that is no Gatekeeper, a proposal `proposeOperation` would refuse (a new name
  *  breaking the name rule, an identity `proposerId` may not write over — review #493 on #593), or
- *  an `evidence[].factIndex` out of range costs that entry, not the Task's result. Nothing here throws for a per-entry problem;
- *  contract-level shape errors are already the capability boundary's Zod validation. */
+ *  an `evidence[].factIndex` out of range costs that entry, not the Task's result. Nothing here
+ *  throws for a per-entry problem; contract-level shape errors are already the capability
+ *  boundary's Zod validation. */
 async function validateContract(
   client: PoolClient,
   workspaceId: string,
