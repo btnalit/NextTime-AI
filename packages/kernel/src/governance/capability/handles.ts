@@ -1120,6 +1120,46 @@ export async function lockIssuingAuthority(
 }
 
 /**
+ * GO19b-1: throws unless this transaction holds the issuance locks for `principalId`
+ * ({@link lockIssuingAuthority}: its workspace, its user when it has one, itself) — for code that
+ * decides by the Principal's authority but runs after row locks, where taking them itself would
+ * turn the lock order around. A programming error, never an answer to a caller: nothing catches it
+ * by type.
+ */
+export async function assertIssuingAuthorityHeld(
+  client: PoolClient,
+  workspaceId: string,
+  principalId: string,
+): Promise<void> {
+  // `7241034`: governance 0043's lock class, registered in adapters/db/advisory-lock-namespaces.ts
+  // (which governance may not import; its test refuses a number the registry does not list).
+  // `pg_locks` shows the two keys of an advisory lock unsigned (`classid`, `objid`, with `objsubid`
+  // 2), and `authority_lock_instance` is a signed hash: compared modulo 2^32. Shared or exclusive
+  // alike, and only this backend's own: a transaction-level lock lasts until the transaction ends.
+  const result = await client.query<{ held: boolean }>(
+    `select not exists (
+       select from (
+         select authority_lock_instance('workspace', $1::uuid) as key
+         union all select authority_lock_instance('principal', $2::uuid)
+         union all select authority_lock_instance('user', p.user_id) from principals p
+                    where p.workspace_id = $1::uuid and p.id = $2::uuid and p.user_id is not null
+       ) wanted
+       where not exists (
+         select from pg_locks l
+          where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted
+            and l.database = (select oid from pg_database where datname = current_database())
+            and l.classid = 7241034 and l.objsubid = 2
+            and l.objid = (wanted.key::bigint & 4294967295)::oid)) as held`,
+    [workspaceId, principalId],
+  );
+  if (result.rows[0]?.held !== true) {
+    throw new Error(
+      `the issuance locks for principal ${principalId} are not held — lockIssuingAuthority comes first in this transaction`,
+    );
+  }
+}
+
+/**
  * Legacy 702 (governance 0043): every writer of an authority — a disable, a role or platform-role
  * change, a membership moved to another user — takes its exclusive locks here first, before it
  * reads or locks any row: in one call, or in several that follow the global order (workspaces,

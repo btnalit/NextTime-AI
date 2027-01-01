@@ -2222,8 +2222,8 @@ const governanceCapabilities = [
     // `auditor` — it is deliberately *not* the real gate. A non-owner human caller (this
     // capability's channel is `handle`, but §9.3 "human 通道调用同样允许" — see authorize.ts's own
     // module doc comment) must additionally hold an active `capability='gatekeeper'` Grant for
-    // the target Gatekeeper, checked by `request-action-handler.ts`'s
-    // `assertHumanGatekeeperAccess`, which excludes `auditor` outright regardless of any grant —
+    // the target Gatekeeper, checked by `application/gates/governed-request.ts`'s
+    // `raiseGovernedRequest`, which excludes `auditor` outright regardless of any grant —
     // a role-hierarchy `minRole` cannot express either rule (I14 is resource-scoped, and
     // `roleSatisfiesMinRole('auditor', 'member')` is `true` by design, see authorize.ts). Added
     // here mainly so this capability's own declaration is not silently missing one, matching
@@ -2262,7 +2262,7 @@ const governanceCapabilities = [
     //     "观察免审") — the same shape `observe_operation` returns (`gateObserveResultSchema`
     //     above; found missing from this union entirely by this task's own first CI run — real
     //     Postgres, not reproducible locally, `KERNEL_VALIDATE_RESULTS=1`).
-    //   - `mode: 'execute'`, `runGovernedRequest` resolves with no `afterCommit` (a terminal/no-op
+    //   - `mode: 'execute'`, `followGovernedRequest` resolves with no `afterCommit` (a terminal/no-op
     //     status, or `pending_approval && !awaitDecision`) → the full ActionRequest wire
     //     projection, optionally with a `simulate` field.
     //   - `mode: 'execute'`, `afterCommit` present (auto_approved/approved/executing/executed/
