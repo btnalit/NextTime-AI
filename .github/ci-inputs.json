@@ -58,6 +58,7 @@
             "/config/llm-providers*.yaml",
             "/deploy/accept-s2/openapi-fixture/",
             "/deploy/accept-s2/tickets-gate-manifest.json",
+            "/deploy/docker-proxy-collector/",
             "/deploy/docker-proxy-gate/",
             "/deploy/fake-llm/",
             "/deploy/worker-runtime/",
@@ -82,6 +83,7 @@
         "docker-proxy": {
           "reads": [
             "/docker-compose.yml",
+            "/deploy/docker-proxy-collector/",
             "/deploy/docker-proxy-gate/",
             "/scripts/check-docker-proxy-rules.mjs"
           ]

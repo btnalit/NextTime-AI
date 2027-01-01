@@ -378,9 +378,9 @@ test('host without IPv6: refused when a proxy network enables IPv6', () => {
 
 const SHAPE = 'docker socket proxies (legacy 1164): ';
 
-test('docker socket proxies: the checkout passes, with the one that has a rule file named', () => {
+test('docker socket proxies: the checkout passes, with the ones that have a rule file named', () => {
   assert.deepEqual(checked(original, SHAPE), [
-    `${SHAPE}4, each on its own internal network and open to what is listed here; with a rule file: docker-socket-proxy-gate`,
+    `${SHAPE}4, each on an internal network with its clients alone and open to what is listed here; with a rule file: docker-socket-proxy-gate, docker-socket-proxy-collector`,
   ]);
 });
 
@@ -392,7 +392,7 @@ const NETWORK_OF = {
   'docker-socket-proxy-collector': 'dockerapi-collector',
 };
 const gate = 'docker-socket-proxy-gate';
-const collector = 'docker-socket-proxy-collector';
+const images = 'docker-socket-proxy-images';
 const once = (from, to) => (text) => {
   assert.equal(text.split(from).length, 2, `${from} is not once in the file`);
   return text.replace(from, to);
@@ -441,6 +441,11 @@ const everyProxy = [
     /'s environment must be/,
   ],
   [
+    'on a network with one more service',
+    (t, n) => withSidecar(t, `    image: busybox\n    networks: [control, ${NETWORK_OF[n]}]\n`),
+    /'s clients must be \[".*\], not \[.*"sidecar".*\]/,
+  ],
+  [
     'on another image than the rest',
     (t, n) => inService(t, n, '@sha256:1f50', '@sha256:2f50'),
     /^the proxies do not all run one and the same image/,
@@ -460,13 +465,13 @@ for (const name of PROXIES) {
 for (const [what, change, says] of [
   [
     'a switch turned on',
-    (t) => inService(t, collector, 'POST: "0"', 'POST: "1"'),
-    /^docker-socket-proxy-collector's environment must be/,
+    (t) => inService(t, images, 'POST: "0"', 'POST: "1"'),
+    /^docker-socket-proxy-images's environment must be/,
   ],
   [
     'a switch left to the image',
-    (t) => inService(t, collector, '        EVENTS: "0",\n', ''),
-    /^docker-socket-proxy-collector's environment must be/,
+    (t) => inService(t, images, '        EVENTS: "0",\n', ''),
+    /^docker-socket-proxy-images's environment must be/,
   ],
   [
     'no rule file',
@@ -492,12 +497,37 @@ for (const [what, change, says] of [
     SOCKET,
     '"/run:/x:ro"',
     '"/var/run/:/x:ro"',
+    '"//var//run:/x"',
+    '"/var/./run:/x"',
+    '"${X}/run:/x"',
     '{ type: bind, source: /run/docker.sock, target: /x }',
   ].map((mount) => [
     `another service with ${mount}`,
     (t) => withSidecar(t, `    image: busybox\n    volumes: [${mount}]\n`),
     /^sidecar names docker.sock or mounts what holds it/,
   ]),
+  ...[
+    ['the mounts of a proxy', 'volumes_from: [docker-socket-proxy-gate]', 'volumes_from'],
+    ['the block of a proxy', 'extends: { service: docker-socket-proxy-gate }', 'extends'],
+    ["compose's own way to the socket", 'use_api_socket: true', 'use_api_socket'],
+  ].map(([with_, line, key]) => [
+    `another service with ${with_}`,
+    (t) => withSidecar(t, `    image: busybox\n    ${line}\n`),
+    new RegExp(`^sidecar has ${key}, by which it could reach Docker`),
+  ]),
+  [
+    'another service on the network of a proxy by its name',
+    (t) => withSidecar(t, '    image: x\n    network_mode: service:docker-socket-proxy-gate\n'),
+    /^sidecar's network_mode may only be none, not service:docker-socket-proxy-gate/,
+  ],
+  [
+    'a volume that is the directory of the socket',
+    once(
+      '\nvolumes:\n',
+      '\nvolumes:\n  v: { driver: local, driver_opts: { type: none, o: bind, device: /var//run } }\n',
+    ),
+    /^a top-level volume, secret or config names docker.sock or what holds it/,
+  ],
   [
     'a secret that is the socket',
     once('\nsecrets:\n', '\nsecrets:\n  s: { file: /var/run/docker.sock }\n'),
@@ -512,13 +542,18 @@ for (const [what, change, says] of [
 }
 
 const RULES = 'deploy/docker-proxy-gate/haproxy.cfg.template';
-const ownRules = readFileSync(new URL(`../${RULES}`, import.meta.url), 'utf8');
-/** What the check says of the checkout's compose file with this text as the gate's rule file. */
-function withRules(text) {
+const COLLECTOR_RULES = 'deploy/docker-proxy-collector/haproxy.cfg.template';
+const own = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+const ownRules = own(RULES);
+/** What the check says of the checkout's compose file with this text as one proxy's rule file. */
+function withRules(text, changed = RULES) {
   copies += 1;
   const at = path.join(dir, `rules-${copies}`);
-  mkdirSync(path.join(at, path.dirname(RULES)), { recursive: true });
-  if (text !== undefined) writeFileSync(path.join(at, RULES), text);
+  for (const file of [RULES, COLLECTOR_RULES]) {
+    mkdirSync(path.join(at, path.dirname(file)), { recursive: true });
+    const content = file === changed ? text : own(file);
+    if (content !== undefined) writeFileSync(path.join(at, file), content);
+  }
   return checked(original, SHAPE, [at]).map((line) => line.slice(SHAPE.length));
 }
 
@@ -568,12 +603,42 @@ for (const [what, change, says] of [
   });
 }
 
+for (const [what, change, says] of [
+  [
+    'a path more',
+    once('/_ping /info', '/_ping /version /info'),
+    /^docker-socket-proxy-collector's rules, the last 7 lines of /,
+  ],
+  [
+    'paths matched by their start',
+    once('path -m str', 'path -m beg'),
+    /^docker-socket-proxy-collector's rules, the last 7 lines of /,
+  ],
+  [
+    "the gate's rules",
+    () => ownRules,
+    /^docker-socket-proxy-collector's rules, the last 7 lines of /,
+  ],
+  [
+    'another default',
+    once('timeout client 10m', 'timeout client 1h'),
+    /^docker-socket-proxy-collector's global and defaults in /,
+  ],
+]) {
+  test(`docker socket proxies: the collector's rule file is refused with ${what}`, () => {
+    const lines = withRules(change(own(COLLECTOR_RULES)), COLLECTOR_RULES);
+    assert.match(lines[0], says);
+    assert.ok(lines.every((line) => line.startsWith("docker-socket-proxy-collector's ")));
+  });
+}
+
 test('docker socket proxies: a rule file may be commented and indented otherwise; a missing one is refused', () => {
   assert.match(
     withRules(ownRules.replace(/^ +/gm, '\t').replace('\nglobal', '\n  # a word\n\nglobal'))[0],
     /^4, each/,
   );
-  assert.deepEqual(withRules(undefined), [`./${RULES} cannot be read: ENOENT`]);
+  for (const file of [RULES, COLLECTOR_RULES])
+    assert.deepEqual(withRules(undefined, file), [`./${file} cannot be read: ENOENT`]);
 });
 
 const IMAGES = 'runtime images: ';
