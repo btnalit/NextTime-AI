@@ -37,9 +37,8 @@ const VOCABULARY_LEAD =
   'goes in `findings`, with what backs it in `evidence`.';
 
 const NO_VOCABULARY =
-  'This workspace’s ontology declares no LinkType a Worker can write a Fact with: leave ' +
-  '`factsToAssert` empty and put your conclusions in `findings`, with what backs them in ' +
-  '`evidence`.';
+  'There is no LinkType you can write a Fact with: leave `factsToAssert` empty and put your ' +
+  'conclusions in `findings`, with what backs them in `evidence`.';
 
 const OBJECT_TYPES_HEADING = 'ObjectTypes (identity key):';
 const LINK_TYPES_HEADING = 'LinkTypes (source -> target, * is any type):';
@@ -129,7 +128,8 @@ function entriesOf(vocabulary: Record<string, unknown>): Entry[] {
 /** The vocabulary section of a Worker's context (module doc comment), at most `maxChars`
  *  characters; `undefined` when `get_task` gave none — a kernel before 968, an evaluation trial's
  *  Worker, or a workspace with no published ontology, where no Link is checked. With no LinkType to
- *  write — ObjectTypes or not — it says to leave `factsToAssert` empty (review #481 on #1633). */
+ *  write — ObjectTypes or not — it says to leave `factsToAssert` empty (review #481 on #1633): the
+ *  ontology declares none, or the Worker is not declared to write Facts (legacy 1186). */
 export function renderVocabulary(
   ontologyVocabulary: unknown,
   maxChars: number = VOCABULARY_MAX_CHARS,

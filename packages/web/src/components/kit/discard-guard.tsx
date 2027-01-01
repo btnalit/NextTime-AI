@@ -36,6 +36,9 @@ import { INFO_TIP_TRIGGER_ATTR } from './info-tip.js';
  * - typing something and deleting it again, or a form that clears itself after saving, is not an
  *   edit; a form submitted and replaced by its result (a draft proposed) is gone from the page.
  *
+ * A form whose edits the page's fields do not show — a filter can take a changed row off the page,
+ * a button can change many at once — says so itself: `data-unsaved` on its element while it has any.
+ *
  * A secret shown once (a new API key), under `data-shown-once`, is the other thing a stray close
  * loses for good: the same guard asks, in its own words, until the reader has said they copied it.
  */
@@ -56,6 +59,11 @@ function asField(target: EventTarget | null): FieldElement | null {
   if (target.closest('form, [data-discard-guard]') === null) return null;
   if (target.closest('[data-no-discard-guard]') !== null) return null;
   return target;
+}
+
+/** The form that says it has unsaved edits, while it does. */
+function unsaved(root: HTMLElement | null): HTMLElement | null {
+  return root?.querySelector<HTMLElement>('[data-unsaved]') ?? null;
 }
 
 /** What a drawer shows once and never again, while it does. */
@@ -155,6 +163,7 @@ export function useDiscardGuard(): DiscardGuard {
   const edited = useCallback(
     () =>
       shownOnce(attached.current) !== null ||
+      unsaved(attached.current) !== null ||
       [...touched.current].some(
         (field) => field.isConnected && fieldValue(field) !== before.current.get(field),
       ),
@@ -172,6 +181,7 @@ export function useDiscardGuard(): DiscardGuard {
           ? active
           : (lastEdited.current ??
             shownOnce(attached.current)?.querySelector<HTMLElement>('button') ??
+            unsaved(attached.current)?.querySelector<HTMLElement>(FIELD) ??
             null);
       setAskingAboutSecret(shownOnce(attached.current) !== null);
       setPending(() => close);

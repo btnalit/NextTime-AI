@@ -328,6 +328,7 @@ export {
 
 export type { LoadedSkillRef, ResolvedRunSkills, TrialDraftRef } from './definition-content.js';
 export { readDefinitionContent } from './definition-content.js';
+export { type FactsUndeclaredBy, factsUndeclaredBy } from './fact-declaration.js';
 export {
   type RunEnvironment,
   type RunRuntimeReport,

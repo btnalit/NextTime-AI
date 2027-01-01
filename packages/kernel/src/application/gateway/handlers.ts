@@ -65,6 +65,7 @@ import {
   type TaskRow,
   type WorkerRunRow,
   cancelTaskRow,
+  factsUndeclaredBy,
   findGoalPlannerFamily,
   findGoalReviewerFamily,
   findOperations,
@@ -2928,12 +2929,19 @@ function toWireVocabulary(vocabulary: WorkerVocabulary | null) {
 /** Legacy 968: the vocabulary a Worker writes its Facts with — the workspace's published ontology
  *  less what a Handle may not write, the types its own Operations read and write first
  *  (`substrate/ontology/vocabulary.ts`). `null` when the workspace has published no ontology at
- *  all: then no Link write is checked (`ontology-guard.ts`) and there is no vocabulary to keep to. */
+ *  all: then no Link write is checked (`ontology-guard.ts`) and there is no vocabulary to keep to.
+ *  Legacy 1186: empty, ontology or not, for a Worker not declared to write Facts — its report's
+ *  are all refused (`worker-result-handler.ts`), so its context tells it to leave them out and put
+ *  what it found in `findings`. */
 async function readWorkerVocabulary(
   client: PoolClient,
   workspaceId: string,
+  taskId: string,
   ctx: Parameters<CapabilityHandler>[3],
 ): Promise<WorkerVocabulary | null> {
+  if ((await factsUndeclaredBy(client, workspaceId, taskId)) !== null) {
+    return { objectTypes: [], linkTypes: [], omittedObjectTypes: 0, omittedLinkTypes: 0 };
+  }
   const ontology = await loadPublishedOntology(client, workspaceId);
   if (ontology.linkTypes.size === 0) return null;
   const allowed = await readAllowedOperations(client, workspaceId, ctx);
@@ -3021,7 +3029,7 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
       // evaluation trial's Worker (review #501 on #1633): its world is the suite's fixtures, closed
       // to the workspace (application/eval-session), and its report writes no Fact.
       ...(ownWorker && task.purpose !== 'evaluation'
-        ? { ontologyVocabulary: await readWorkerVocabulary(client, workspaceId, ctx) }
+        ? { ontologyVocabulary: await readWorkerVocabulary(client, workspaceId, task.id, ctx) }
         : {}),
     }),
     resourceType: 'task',

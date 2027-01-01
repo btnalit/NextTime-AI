@@ -858,7 +858,9 @@ ontology_step() {
 # — not seeded by create-workspace, unlike entry-agent.yaml) with `capabilities`/`gates` extended
 # to what this script's Workers need: `request_action` (execute-class — omitted defaults to the
 # worker ceiling *minus* every execute-class capability, packages/shared/src/worker-definition.ts's
-# own doc comment) and the three Gatekeeper ids just connected above. Reads the real checked-in
+# own doc comment), `assert_fact` (legacy 1186: a list without it declares a Worker that writes no
+# Facts, and the docker restart's report writes the one step 7 reads) and the three Gatekeeper ids
+# just connected above. Reads the real checked-in
 # YAML (via the `yaml` package already vendored in the kernel image) rather than reinventing its
 # prompt text. `name`/`description` (optional per that same schema) are added here — the literal
 # word "restart" in the description is what makes `find_workers({need:"restart"})` (S2.12 step 2's
@@ -876,7 +878,7 @@ import('yaml').then(({ parse }) => import('node:fs/promises').then(async ({ read
   delete doc.kind;
   doc.name = 'ops-runner';
   doc.description = 'General-purpose Worker for delegated tasks: restart containers, run commands on connected systems, and observe connected APIs.';
-  doc.capabilities = ['request_action'];
+  doc.capabilities = ['request_action', 'assert_fact'];
   doc.gates = ['$GATEKEEPER_ID_SSH', '$GATEKEEPER_ID_HTTP', '$GATEKEEPER_ID_DOCKER'];
   // Same fake model as alice's entry agent — a Worker without \`model\` falls back to the host's
   // default provider, which is the real one outside this script.

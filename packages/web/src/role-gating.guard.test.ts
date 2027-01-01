@@ -817,7 +817,8 @@ const AUDIT_PICKER_IMPORTERS: Readonly<Record<string, string>> = {
   'components/audit/AuditAdvanced.tsx': 'the audit route',
   'components/audit/AuditFilters.tsx': 'the audit route',
   'components/audit/ProvenanceToolsSection.tsx': 'the audit route',
-  'components/platform/PlatformAuditPage.tsx': 'only the static platformAuditActionSuggestions()',
+  'components/platform/audit/PlatformAuditFilters.tsx':
+    'only the static platformAuditActionSuggestions()',
   'lib/audit-id-picker.tsx': 'the picker component: types and optionMatches, no loader',
 };
 
@@ -1039,6 +1040,7 @@ const ROUTE_LINK_ALLOWED: Readonly<Record<string, string>> = {
   'lib/nav.ts': "the sidebar's items; Sidebar filters them with roleMayOpen",
   'lib/graph-route.ts': 'builds auditHrefForNode; its callers render it through the table',
   'lib/platform-workspaces.ts': 'builds the residue href for the platform pages',
+  'lib/platform-audit.ts': "builds 平台审计's filtered links for that page",
   'components/platform/PlatformOverviewPage.tsx':
     'a platform page (requireAdmin): every platform route is open to its reader',
   'components/platform/PlatformModelsPage.tsx': 'a platform page, as above',
