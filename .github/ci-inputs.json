@@ -45,6 +45,7 @@
         "test-packages": {
           "reads": [
             "/vitest.base.ts",
+            "/docker-compose.yml",
             "/packages/*/",
             "!/packages/kernel/",
             "!/packages/web/",
