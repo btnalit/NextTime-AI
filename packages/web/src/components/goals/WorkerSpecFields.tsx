@@ -104,8 +104,8 @@ export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpe
       return against(
         field === 'capabilities'
           ? t(
-              '定义没有列出能力（Worker 默认只有观察和提议类能力）；这一步改为上面这些',
-              'The definition lists no capabilities (by default a Worker holds observe and propose ones only); this step sets the ones above',
+              '定义没有列出能力（Worker 默认能观察、提议和写事实，不能执行动作）；这一步改为上面这些',
+              'The definition lists no capabilities (by default a Worker observes, proposes and writes facts, and takes no action); this step sets the ones above',
             )
           : field === 'skills'
             ? t(

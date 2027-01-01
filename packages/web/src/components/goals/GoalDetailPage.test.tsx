@@ -851,7 +851,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       (5000).toLocaleString(),
     );
     expect(within(spec).getByTestId('goal-step-spec-combination').textContent).toBe(
-      'Skill、门、能力范围、模型替换 Worker 原有的设定；职责说明加在 Worker 原有的系统提示之后；观察范围限定这一步的任务能读取哪些门；这一步能做的不会超出 Worker 能有的上限和请求人现在的权限；Token 上限取代 Worker 自己的预算，不超出工作区设的上限和目标剩下的预算。',
+      'Skill、门、能力范围、模型替换 Worker 原有的设定；职责说明加在 Worker 原有的系统提示之后；观察范围限定这一步的任务能读取哪些门；这一步能做的不会超出 Worker 能有的上限和请求人现在的权限；能力范围里没有「断言事实」，所以这一步不写事实，它报告的事实不会进图谱；Token 上限取代 Worker 自己的预算，不超出工作区设的上限和目标剩下的预算。',
     );
     // The step without one shows none.
     const apply = screen

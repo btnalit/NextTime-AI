@@ -188,8 +188,8 @@ function SpecFields({
     if (field === 'capabilities') {
       if (items === undefined) {
         return t(
-          '定义：没有列出能力（Worker 默认只有观察和提议类能力）',
-          'Definition: no capabilities listed (by default a Worker holds observe and propose ones only)',
+          '定义：没有列出能力（Worker 默认能观察、提议和写事实，不能执行动作）',
+          'Definition: no capabilities listed (by default a Worker observes, proposes and writes facts, and takes no action)',
         );
       }
       const shown = items.slice(0, 6).map((name) => actionLabel(name, t));
@@ -270,8 +270,8 @@ function SpecFields({
           ? t('一个都没选：这一步不作用于任何门。', 'None ticked: the step acts on no gate.')
           : field === 'capabilities'
             ? t(
-                '一个都没选：这一步只有每个 Worker 都有的几项基础能力（报告结果、读自己的 Task 等）。',
-                'None ticked: the step holds only what every Worker has (reporting its result, reading its Task and the like).',
+                '一个都没选：这一步只有每个 Worker 都有的几项基础能力（报告结果、读自己的 Task 等），也不写事实。',
+                'None ticked: the step holds only what every Worker has (reporting its result, reading its Task and the like), and writes no facts.',
               )
             : t('一个都没选：这一步不能观察任何门。', 'None ticked: the step may observe no gate.');
     return (
@@ -431,6 +431,14 @@ function SpecFields({
           'capabilities',
           capabilityNames.state.status === 'ready' && capabilityNames.state.data.items.length > 0,
         )}
+        {(spec.capabilities ?? []).length > 0 && !spec.capabilities?.includes('assert_fact') ? (
+          <span className="text-3 text-small" data-testid="goal-plan-spec-no-facts">
+            {t(
+              '没有勾选「断言事实」：这一步不写事实，它报告的事实不会进图谱。',
+              '“Assert fact” is not ticked: the step writes no facts, and those it reports do not go into the graph.',
+            )}
+          </span>
+        ) : null}
         {listError('capabilities')}
       </div>
 

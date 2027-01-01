@@ -522,7 +522,14 @@ describe('lib/goals', () => {
         en,
       ),
     ).toBe(
-      'The gates and the capabilities replace the Worker’s own; the observation scope is the gatekeepers this step’s task may read through; what the step may do never goes past what a Worker may hold and what the requester holds now.',
+      'The gates and the capabilities replace the Worker’s own; the observation scope is the gatekeepers this step’s task may read through; what the step may do never goes past what a Worker may hold and what the requester holds now; the capabilities leave out “Assert fact”, so the step writes no facts: those it reports do not go into the graph.',
+    );
+    // Legacy 1186: a list with it says nothing of facts; an empty one is a list too.
+    expect(workerSpecCombination({ capabilities: ['assert_fact'] }, zh)).toBe(
+      '能力范围替换 Worker 原有的设定；这一步能做的不会超出 Worker 能有的上限和请求人现在的权限。',
+    );
+    expect(workerSpecCombination({ capabilities: [] }, zh)).toBe(
+      '能力范围替换 Worker 原有的设定；这一步能做的不会超出 Worker 能有的上限和请求人现在的权限；能力范围里没有「断言事实」，所以这一步不写事实，它报告的事实不会进图谱。',
     );
   });
 

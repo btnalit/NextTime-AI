@@ -6,10 +6,12 @@ import { type Translate, useT } from '../lib/i18n.js';
 import { outputTexts } from '../lib/output-text.js';
 import { hrefs } from '../lib/router.js';
 import {
+  type RefusedFactView,
   type ResultContractView,
   type TaskReviewView,
   type TaskSummary,
   asResultContract,
+  refusedFactReason,
   taskReview,
 } from '../lib/tasks.js';
 import { KeyValue } from './kit/key-value.js';
@@ -190,6 +192,41 @@ function shortFieldText(value: unknown, t: Translate): ReactNode {
   return <span className="pre-wrap">{typeof value === 'string' ? value : String(value)}</span>;
 }
 
+/** Facts the report asserted that are not in the graph, by why: a reader who looks for them there
+ *  finds nothing, so the page says it, with the way to have them written where there is one. */
+function RefusedFacts({
+  facts,
+  t,
+}: {
+  readonly facts: readonly RefusedFactView[];
+  readonly t: Translate;
+}) {
+  const byReason = new Map<string, string[]>();
+  for (const { linkType, reason } of facts) {
+    byReason.set(reason, [...(byReason.get(reason) ?? []), linkType]);
+  }
+  return (
+    <details className="disclosure" data-testid="task-facts-refused">
+      <summary>
+        {t(
+          `${facts.length} 条事实没有写进图谱`,
+          `${facts.length} fact(s) not written to the graph`,
+        )}
+      </summary>
+      <div className="disclosure-body stack-s">
+        {[...byReason].map(([reason, linkTypes]) => (
+          <p key={reason} className="text-small" data-testid="task-facts-refused-reason">
+            <span className="mono">{[...new Set(linkTypes)].join(t('、', ', '))}</span>
+            {t('：', ': ')}
+            {refusedFactReason(reason, t)}
+            {t('。', '.')}
+          </p>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 /** What came with the result, only what there is of it. */
 function ResultExtras({
   contract,
@@ -198,9 +235,10 @@ function ResultExtras({
   readonly contract: ResultContractView;
   readonly t: Translate;
 }) {
-  const { factsToAssert, evidence, artifacts, proposedOperations, proposedSkill } = contract;
+  const { factIds, factsRejected, evidence, artifacts, proposedOperations, proposedSkill } =
+    contract;
   const counts = [
-    [factsToAssert.length, t('条事实', 'fact(s) written')],
+    [factIds.length, t('条事实写进图谱', 'fact(s) written to the graph')],
     [evidence.length, t('条证据', 'evidence ref(s)')],
     [artifacts.length, t('个产物', 'artifact(s)')],
     [proposedOperations.length, t('个提议的操作', 'proposed Operation(s)')],
@@ -214,16 +252,7 @@ function ResultExtras({
           {present.map(([count, noun]) => `${count} ${noun}`).join(' · ')}
         </span>
       ) : null}
-      {factsToAssert.length > 0 ? (
-        <details className="disclosure">
-          <summary>{t('事实与证据', 'Facts and evidence')}</summary>
-          <div className="disclosure-body">
-            <pre className="code-block">
-              {prettyJsonVisible({ facts: factsToAssert, evidence })}
-            </pre>
-          </div>
-        </details>
-      ) : null}
+      {factsRejected.length > 0 ? <RefusedFacts facts={factsRejected} t={t} /> : null}
       {artifacts.length > 0 ? (
         <details className="disclosure" data-testid="task-artifacts">
           <summary>{t('产物', 'Artifacts')}</summary>

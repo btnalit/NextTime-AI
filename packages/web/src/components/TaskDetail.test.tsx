@@ -185,17 +185,76 @@ describe('TaskDetail', () => {
       result: {
         summary: 'Restarted web-1.',
         findings: ['it was slow'],
-        factsToAssert: [{ a: 1 }],
-        evidence: [],
+        factIds: ['f-1'],
+        factsRejected: [],
         artifacts: [],
       },
     });
     expect(screen.getByText('Restarted web-1.')).toBeTruthy();
     expect(screen.getByText('it was slow')).toBeTruthy();
-    expect(screen.getByText(/1 条事实/)).toBeTruthy();
+    expect(screen.getByTestId('task-result-counts').textContent).toBe('1 条事实写进图谱');
+    expect(screen.queryByTestId('task-facts-refused')).toBeNull();
     cleanup();
     renderDetail({ status: 'completed', result: { raw: true } });
     expect(document.querySelector('.code-block')?.textContent).toContain('"raw": true');
+  });
+
+  it('says which facts of the report are not in the graph, by why, and what would have them written (legacy 1186)', () => {
+    const undeclared = { reason: 'assert_fact_not_declared', detail: 'kernel words' };
+    renderDetail({
+      status: 'completed',
+      result: {
+        summary: 'looked',
+        factIds: [],
+        factsRejected: [
+          { index: 0, linkType: 'runs_on', ...undeclared },
+          { index: 1, linkType: 'mentions', ...undeclared },
+          { index: 2, linkType: 'runs_on', ...undeclared },
+        ],
+      },
+    });
+    expect(screen.queryByTestId('task-result-counts')).toBeNull();
+    const refused = screen.getByTestId('task-facts-refused');
+    expect(refused.querySelector('summary')?.textContent).toBe('3 条事实没有写进图谱');
+    const reasons = () =>
+      within(screen.getByTestId('task-facts-refused'))
+        .getAllByTestId('task-facts-refused-reason')
+        .map((line) => {
+          const named = line.querySelector('.mono')?.textContent ?? '';
+          return [line.textContent?.slice(named.length), named];
+        });
+    expect(reasons()).toEqual([
+      [
+        '：这个 Worker 的能力清单里没有「断言事实」，所以它报告的事实不写进图谱。要写，就在步骤或 Worker 定义的能力里加上「断言事实」。',
+        'runs_on、mentions',
+      ],
+    ]);
+    cleanup();
+
+    // Some written, the others refused for reasons of their own; a code this console does not know
+    // is not shown.
+    renderDetail({
+      status: 'completed',
+      result: {
+        summary: 'looked',
+        factIds: ['f-1', 'f-2'],
+        factsRejected: [
+          { index: 0, linkType: 'made_up', reason: 'undeclared_link_type' },
+          { index: 2, linkType: 'runs_on', reason: 'domain_range_violation' },
+          { index: 3, linkType: 'guards', reason: 'meta_ontology_type' },
+          { index: 4, linkType: 'mentions', reason: 'object_not_found' },
+          { index: 5, linkType: 'later', reason: 'a_newer_reason' },
+        ],
+      },
+    });
+    expect(screen.getByTestId('task-result-counts').textContent).toBe('2 条事实写进图谱');
+    expect(reasons()).toEqual([
+      ['：工作区的本体里没有这种关系。', 'made_up'],
+      ['：工作区的本体里，这种关系连接的不是这两类对象。', 'runs_on'],
+      ['：它指向平台自己的记录，Worker 不能写。', 'guards'],
+      ['：它指向的对象不存在。', 'mentions'],
+      ['：平台没有接受。', 'later'],
+    ]);
   });
 
   it('counts only what came with the result, and nothing when nothing did', () => {
@@ -330,7 +389,6 @@ describe('TaskDetail', () => {
       result: {
         summary: 'Restarted web-1 with PGPASSWORD=[redacted].',
         findings: [],
-        factsToAssert: [],
         evidence: [],
         artifacts: [],
       },
@@ -344,7 +402,6 @@ describe('TaskDetail', () => {
       result: {
         summary: 'Restarted web-1.',
         findings: [],
-        factsToAssert: [],
         evidence: [],
         artifacts: [],
       },
@@ -358,7 +415,6 @@ describe('TaskDetail', () => {
       result: {
         summary: 'ok',
         findings: [],
-        factsToAssert: [],
         evidence: [],
         artifacts: [
           { path: '/workspace/report.md', description: 'inventory', content: '# Report\nok' },
