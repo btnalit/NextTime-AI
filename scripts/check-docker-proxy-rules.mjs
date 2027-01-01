@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Runs every docker-socket-proxy of docker-compose.yml that has a rule file of its own (legacy
-// 1164) from the image compose pins, with the settings compose gives it, and sends it requests:
+// Runs every docker-socket-proxy of docker-compose.yml that has a rule file of its own (legacies
+// 1164, 1281) from the image compose pins, with the settings compose gives it, and sends it requests:
 //
 //   1. in front of a stand-in for the Docker Engine that only records what reaches it: every line of
 //      the requests.txt beside the rule file, and a few that one line cannot say (a second request on
@@ -32,7 +32,7 @@ const docker = (args, how = {}) =>
   execFileSync('docker', args, { encoding: 'utf8', timeout: 60_000, ...how }).trim();
 const started = new Set();
 const removeAll = () => {
-  for (const name of started) spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' });
+  for (const name of started) spawnSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' });
   started.clear();
 };
 
@@ -386,7 +386,53 @@ async function gateOnEngine(port, image) {
   );
   return 'list, inspect, log, restart, stop and start of a container made for it, with the 204, 304 and 404 of the Engine';
 }
-const ON_ENGINE = { 'docker-socket-proxy-gate': gateOnEngine };
+
+/** Part 2, the host inventory collector's: its six requests, against what the docker command says. */
+async function collectorOnEngine(port, image) {
+  const target = `${NAME}-target`;
+  started.add(target);
+  // `-v /data`: a volume of its own, removed with it.
+  const id = docker([
+    'run',
+    '-d',
+    '--name',
+    target,
+    '--network',
+    'none',
+    '-v',
+    '/data',
+    '--entrypoint',
+    'sleep',
+    image,
+    '60',
+  ]);
+  const volume = docker(['inspect', '-f', '{{(index .Mounts 0).Name}}', id]);
+  const json = async (target) => {
+    const { status, body } = await send(port, `GET ${target}`);
+    return status === 200 ? JSON.parse(body.toString('utf8')) : `status ${status}`;
+  };
+  const holds = (what, list, has) =>
+    check(
+      Array.isArray(list) && list.some(has),
+      `the list of ${what} does not hold the one asked for`,
+    );
+  check(
+    (await json('/info')).Name === docker(['info', '-f', '{{.Name}}']),
+    "the Engine's name did not come back",
+  );
+  holds('containers', await json('/containers/json?all=true'), (c) => c.Id === id);
+  const used = docker(['inspect', '-f', '{{.Image}}', id]);
+  holds('images', await json('/images/json'), (i) => i.Id === used);
+  const none = docker(['network', 'inspect', '-f', '{{.Id}}', 'none']);
+  holds('networks', await json('/networks'), (n) => n.Id === none);
+  holds('volumes', (await json('/volumes')).Volumes, (v) => v.Name === volume);
+  return 'its name, and the lists of containers, images, networks and volumes, each with the one it has to hold';
+}
+
+const ON_ENGINE = {
+  'docker-socket-proxy-gate': gateOnEngine,
+  'docker-socket-proxy-collector': collectorOnEngine,
+};
 
 /** Part 2: a real Engine answers through the proxy, and the proxy refuses nothing of it. */
 async function againstEngine(proxy) {

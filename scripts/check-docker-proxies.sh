@@ -1,6 +1,6 @@
 #!/bin/sh
-# check-docker-proxies.sh — does each docker-socket-proxy that has a rule file of its own (legacy
-# 1164) run under the rules of this checkout, and does nothing it serves run into them? Asked of a
+# check-docker-proxies.sh — does each docker-socket-proxy that has a rule file of its own (legacies
+# 1164, 1281) run under the rules of this checkout, and does nothing it serves run into them? Asked of a
 # running stack; read-only.
 #
 # Usage (from the checkout root, against a stack that is up):
@@ -13,18 +13,22 @@
 # For each proxy:
 #   PASS/FAIL healthy   its container is healthy
 #   PASS/FAIL rules     the configuration it runs under is the checkout's file, listening on :2375
-#   PASS/FAIL log       it refused nothing: a 403 of its own is a request its client does not make
 #   PASS/FAIL probes    asked from its client's container, what the client needs is a 200 and what
 #                       the rules do not name is a 403
+#   PASS/FAIL log       it refused nothing but those probes: a 403 of its own is a request its client
+#                       does not make
 # Prints statuses and counts only, nothing a container or a log holds. The refused probes would be
 # harmless under any rules: the Engine's version, and a container that does not exist. They carry
-# the name of this check, so that a later run does not count them.
+# the name of this check, and only these very two requests are not counted.
 # Exit 0 only when every check passes.
 
 set -u
 
 COMPOSE=${COMPOSE:-docker compose}
 MARK=nexttime-proxy-check
+# The two refused probes as the log has them.
+version="\"GET /version?$MARK HTTP/1.1\""
+nobody="\"GET /containers/$MARK/top HTTP/1.1\""
 failed=0
 pass() { echo "PASS $1 $2"; }
 fail() { echo "FAIL $1 $2"; failed=1; }
@@ -51,15 +55,6 @@ check() {
     fail rules "$proxy does not run under this checkout's $rules"
   fi
 
-  if ! $COMPOSE logs --no-color --no-log-prefix ${LOGS_SINCE:+--since "$LOGS_SINCE"} "$proxy" >"$tmp" 2>/dev/null </dev/null; then
-    fail log "$proxy: could not read its log"
-  else
-    # `<NOSRV>`: the proxy's own answer, not one the Engine gave.
-    refused=$(grep '/<NOSRV> [-+0-9/]* 403 ' "$tmp" | grep -vc "$MARK")
-    [ "$refused" -eq 0 ] && pass log "$proxy refused=0" ||
-      fail log "$proxy refused=$refused — requests $client is not known to make; read them: $COMPOSE logs $proxy | grep ' 403 '"
-  fi
-
   # shellcheck disable=SC2016 # JavaScript, not shell
   answers=$($COMPOSE exec -T "$client" node -e '
     const [base, ...paths] = process.argv.slice(1);
@@ -78,9 +73,31 @@ check() {
   expected="${expected}403 403"
   [ "$answers" = "$expected" ] && pass probes "$proxy from $client: $answers" ||
     fail probes "$proxy from $client: '$answers', expected '$expected' ($* /version /containers/$MARK/top)"
+
+  # After the probes: the two just refused must be in it, or a count of 0 only says that this no
+  # longer reads the log's format. `<NOSRV>`: the proxy's own answer, not one the Engine gave.
+  for wait in 0 1 2; do
+    sleep "$wait"
+    if ! $COMPOSE logs --no-color --no-log-prefix ${LOGS_SINCE:+--since "$LOGS_SINCE"} "$proxy" >"$tmp" 2>/dev/null </dev/null; then
+      fail log "$proxy: could not read its log"
+      return
+    fi
+    own=$(grep '/<NOSRV> [-+0-9/]* 403 ' "$tmp" | grep -cF -e "$version" -e "$nobody")
+    [ "$own" -lt 2 ] || break
+  done
+  refused=$(grep '/<NOSRV> [-+0-9/]* 403 ' "$tmp" | grep -vcF -e "$version" -e "$nobody")
+  if [ "$refused" -ne 0 ]; then
+    fail log "$proxy refused=$refused — requests $client is not known to make; read them: $COMPOSE logs $proxy | grep ' 403 '"
+  elif [ "$own" -lt 2 ]; then
+    fail log "$proxy: the two probes it has to refuse are not in its log as refused, so refused=0 says nothing"
+  else
+    pass log "$proxy refused=0"
+  fi
 }
 
 check docker-socket-proxy-gate gatekeeper-docker deploy/docker-proxy-gate/haproxy.cfg.template \
   /_ping /containers/json
+check docker-socket-proxy-collector collector-host-inventory deploy/docker-proxy-collector/haproxy.cfg.template \
+  /_ping /info /containers/json /images/json /networks /volumes
 
 exit "$failed"
