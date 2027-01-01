@@ -376,6 +376,22 @@ export function compareVersions(a, b) {
   return 0;
 }
 
+/** Problems of `usage` in docs/state/loop.json (read by scripts/loop-usage.mjs), without the file's name. */
+function lintUsage(usage) {
+  const problems = [];
+  const need = (ok, message) => ok || problems.push(message);
+  for (const key of ['contextLine', 'overLineHours', 'loopSharePercentMax']) need(Number.isInteger(usage?.[key]) && usage[key] > 0, `"usage.${key}" must be a positive integer`);
+  need(usage?.itemOverMedianPercent === null, '"usage.itemOverMedianPercent" must be null: nothing reads it until the line is drawn from two weeks of readings');
+  const words = (v) => Array.isArray(v) && v.every((w) => typeof w === 'string' && w !== '');
+  need(words(usage?.residentRoles) && usage.residentRoles.length > 0, '"usage.residentRoles" must list at least one role');
+  const roles = Object.entries(usage?.allocation ?? {});
+  need(roles.length > 0, '"usage.allocation" must have at least one role');
+  for (const [role, models] of roles) {
+    need(Object.keys(models ?? {}).length > 0 && Object.values(models).every(words), `"usage.allocation.${role}" must be { <model>: [<effort>, ...] }`);
+  }
+  return problems;
+}
+
 /** Shape problems of docs/state/loop.json as printable lines. */
 export function lintConfig(cfg) {
   const problems = [];
@@ -442,6 +458,12 @@ export function lintConfig(cfg) {
   for (const key of ['speedDays', 'qualityDays']) {
     need(isCount(cfg?.goals?.[key]) && cfg.goals[key] > 0, `"goals.${key}" must be a positive integer`);
   }
+  // Work that comes back and is never a queue item: a pull request that claims its id is not asked for one.
+  need(
+    cfg?.standingWork === undefined || (Array.isArray(cfg.standingWork) && cfg.standingWork.every((id) => /^[a-z]+(-[a-z]+)+$/.test(id))),
+    '"standingWork" must list ids such as weekly-maintenance',
+  );
+  if (cfg?.usage !== undefined) problems.push(...lintUsage(cfg.usage).map((p) => `${LOOP_STATE}: ${p}`));
   for (const key of ['hostStepTagFromSection', 'hostConfigDepFromSection']) {
     need(isCount(cfg?.release?.[key]) && cfg.release[key] > 0, `"release.${key}" must be a positive integer`);
   }

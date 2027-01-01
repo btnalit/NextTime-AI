@@ -21,6 +21,25 @@
       "state": "active"
     },
     {
+      "id": "LC-002",
+      "what": "常驻会话过了轮换线就在任务边界换新线程，评审席位按批新开，巡检每次新开。每条裁定的基线 332 万：五个席位量到 17.73 亿 token、490 条；文档席位窗口内的用量分不出来，按它新会话的每条 145 万估 79 条",
+      "pr": null,
+      "tier": "T1",
+      "approvedBy": "协调线程 2026-12-31",
+      "expects": [
+        { "reading": "usage-verdict", "field": "tokens", "baseline": 3320000, "direction": "down" },
+        { "reading": "usage-context", "field": "over-line", "baseline": 9, "direction": "down" }
+      ],
+      "guardrails": [
+        { "reading": "goal-quality", "field": "escapes", "limit": 17 },
+        { "reading": "merged-without-review-gate", "field": "pulls", "limit": 5 }
+      ],
+      "baselineWindow": ["2026-12-21", "2026-12-31"],
+      "evaluateAfter": { "date": "2027-01-14", "minSamples": 7 },
+      "revert": "常驻线程不按线轮换，继续用旧线程",
+      "state": "active"
+    },
+    {
       "id": "LC-003",
       "what": "流程改动记进账本，到期由巡检按读数下结论（这套回路自己也是一项流程改动）",
       "pr": 2033,
@@ -74,6 +93,10 @@
     {
       "pr": 2057,
       "why": "docker-proxy 作业和升级演练多管一个代理，没有读数会动"
+    },
+    {
+      "pr": 2050,
+      "why": "只加观察：巡检多报用量读数，不改谁被叫到、什么被检查；它要量的是 LC-002 和以后省花费的改动"
     }
   ]
 }
