@@ -3301,6 +3301,27 @@ export function actionLabel(name: string, t: Translate): string {
   return copy ? t(copy.zh, copy.en) : name;
 }
 
+/** What an audit record says was done. Two actions turn an account or a workspace off and on again;
+ *  the status asked for is in the record, so it reads as the one of the two it was. */
+export function recordActionLabel(
+  record: { readonly action: string; readonly payload: unknown },
+  t: Translate,
+): string {
+  const params = (record.payload as { readonly params?: { readonly status?: unknown } } | null)
+    ?.params;
+  const status = params?.status;
+  if (status === 'active' || status === 'disabled') {
+    const off = status === 'disabled';
+    if (record.action === 'set_user_status') {
+      return off ? t('停用用户', 'Disable user') : t('启用用户', 'Enable user');
+    }
+    if (record.action === 'set_workspace_status') {
+      return off ? t('停用工作区', 'Disable workspace') : t('启用工作区', 'Enable workspace');
+    }
+  }
+  return actionLabel(record.action, t);
+}
+
 /** One-line description of a capability name or audit action, or null when the table has none. */
 export function actionHint(name: string, t: Translate): string | null {
   const copy = ownEntry(ACTION_COPY, name);

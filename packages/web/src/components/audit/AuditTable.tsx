@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { auditTime } from '../../lib/audit-result.js';
 import { type AuditRecordRow, auditMigrationSource, auditResourceName } from '../../lib/audit.js';
-import { actionLabel } from '../../lib/capability-labels.js';
+import { recordActionLabel } from '../../lib/capability-labels.js';
 import { formatRelative, shortId } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { auditResourceTypeLabel } from '../../lib/labels.js';
@@ -21,6 +21,8 @@ export interface AuditTableProps {
   readonly workspaceNames: ReadonlyMap<string, string>;
   /** What an open row shows (`AuditRowDetail`). */
   readonly detail: (row: AuditRecordRow) => ReactNode;
+  /** Test ids: `<prefix>-list` and `<prefix>-row`; 平台审计's are its own (batch 10c). */
+  readonly idPrefix?: string;
 }
 
 /**
@@ -28,7 +30,13 @@ export interface AuditTableProps {
  * table: when, who, through what, what they did, to what, and what came of it. A row's notes
  * (`AuditPayloadNotes`) stand under it without opening anything; opening it shows the rest.
  */
-export function AuditTable({ rows, nameOf, workspaceNames, detail }: AuditTableProps) {
+export function AuditTable({
+  rows,
+  nameOf,
+  workspaceNames,
+  detail,
+  idPrefix = 'audit',
+}: AuditTableProps) {
   const t = useT();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
@@ -101,7 +109,7 @@ export function AuditTable({ rows, nameOf, workspaceNames, detail }: AuditTableP
       id: 'what',
       header: t('做了什么', 'What'),
       priority: 'primary',
-      cell: (row) => <span className="audit-what">{actionLabel(row.action, t)}</span>,
+      cell: (row) => <span className="audit-what">{recordActionLabel(row, t)}</span>,
     },
     {
       id: 'object',
@@ -136,12 +144,12 @@ export function AuditTable({ rows, nameOf, workspaceNames, detail }: AuditTableP
       data={rows}
       getRowId={(row) => row.id}
       ariaLabel={t('审计记录', 'Audit records')}
-      testId="audit-list"
-      rowTestId={() => 'audit-row'}
+      testId={`${idPrefix}-list`}
+      rowTestId={() => `${idPrefix}-row`}
       rowDataAttrs={(row) => ({ 'data-action': row.action })}
       rowClassName={(row) => (open.has(row.id) ? 'audit-row audit-row-open' : 'audit-row')}
       rowActions={(row) => {
-        const label = actionLabel(row.action, t);
+        const label = recordActionLabel(row, t);
         return (
           <Button
             variant="ghost"
