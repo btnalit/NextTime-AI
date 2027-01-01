@@ -5351,6 +5351,152 @@ html:has(.md-layout--wide .approval-footer) {
   }
 }
 
+/* ---- 目标 → 成效 (RS4-1) ------------------------------------------------------------- */
+
+.goal-results-period {
+  align-items: center;
+}
+
+.goal-results-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-3);
+}
+
+.goal-results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+/* Two columns fit: the longest of the three breakdowns stands beside the other two. */
+@media (min-width: 640px) and (max-width: 1243px) {
+  .goal-results-breakdown > :first-child {
+    grid-row: span 2;
+  }
+}
+
+/* A class of goals a row: what it is, how many, and under both its part of the whole. */
+.goal-results-counts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goal-results-counts > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-3);
+}
+
+.goal-results-count-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.goal-results-count-number {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-results-count-bar {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+/* A card of its own across the page: as many columns as fit. */
+.goal-results-counts.is-quiet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-4) var(--space-6);
+}
+
+.goal-results-counts.is-quiet > li {
+  align-content: space-between;
+}
+
+.goal-results-counts.is-quiet .usage-share-fill {
+  background: var(--muted);
+}
+
+/* A fact a row, its figure at the right; `is-stacked`: the figure under it, for a longer one. */
+.goal-results-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.goal-results-facts > div {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+}
+
+.goal-results-facts > div:first-child {
+  padding-top: 0;
+}
+
+.goal-results-facts > div:last-child {
+  padding-bottom: 0;
+}
+
+.goal-results-facts > div + div {
+  border-top: 1px solid var(--border);
+}
+
+.goal-results-facts dt,
+.goal-results-facts dd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+}
+
+.goal-results-facts dd {
+  flex-shrink: 0;
+  align-items: flex-end;
+  max-width: 55%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-results-facts dd > span:first-child:not(.text-3) {
+  font-weight: 600;
+}
+
+.goal-results-facts.is-stacked > div {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.goal-results-facts.is-stacked dt {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.goal-results-facts.is-stacked dd {
+  align-items: flex-start;
+  max-width: none;
+  text-align: left;
+}
+
+.goal-results-check {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 /* ---- 目标 list (console batch 11b) ---------------------------------------------------- */
 
 /* Two lines of what the goal is; the rest is on its own page. */
@@ -5408,6 +5554,9 @@ td .goal-row-standing {
 
 .goal-row-budget {
   gap: 4px;
+}
+
+td .goal-row-budget {
   min-width: 130px;
   white-space: nowrap;
 }

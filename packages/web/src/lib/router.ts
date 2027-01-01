@@ -158,6 +158,11 @@ export interface GoalListFilter {
 
 export const NO_GOAL_FILTER: GoalListFilter = { scope: 'all', status: 'all', requester: null };
 
+/** RS4-1: how far back 目标 → 成效 counts — the last 30 or 90 UTC days, or everything. */
+export const GOAL_RESULTS_PERIODS = ['30', '90', 'all'] as const;
+export type GoalResultsPeriod = (typeof GOAL_RESULTS_PERIODS)[number];
+const DEFAULT_GOAL_RESULTS_PERIOD: GoalResultsPeriod = '90';
+
 export type Route =
   | { readonly kind: 'login' }
   | { readonly kind: 'today' }
@@ -452,6 +457,11 @@ export const hrefs = {
     const query = params.toString();
     return query === '' ? '#/work/goals' : `#/work/goals?${query}`;
   },
+  /** RS4-1: 目标's 成效 tab, on a period. */
+  goalResults: (period: GoalResultsPeriod = DEFAULT_GOAL_RESULTS_PERIOD) =>
+    period === DEFAULT_GOAL_RESULTS_PERIOD
+      ? '#/work/goals?view=results'
+      : `#/work/goals?view=results&period=${period}`,
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
   /** Console batch 11d: a goal's page at its 验收 — on one check of one round when the link names
    *  them (a review Task does). */
@@ -617,6 +627,18 @@ export function readGoalListFilter(hash: string): GoalListFilter {
       : 'all',
     requester: params.get('requester') || null,
   };
+}
+
+/** The period of 目标's 成效 tab `hrefs.goalResults` names, `null` when the address is not that tab. */
+export function readGoalResults(hash: string): GoalResultsPeriod | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const params = new URLSearchParams(hash.slice(query + 1));
+  if (params.get('view') !== 'results') return null;
+  const period = params.get('period') ?? '';
+  return (GOAL_RESULTS_PERIODS as readonly string[]).includes(period)
+    ? (period as GoalResultsPeriod)
+    : DEFAULT_GOAL_RESULTS_PERIOD;
 }
 
 /** Where in a goal's 验收 `hrefs.goalAcceptance` points, `null` when the address names no such

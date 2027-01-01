@@ -301,11 +301,15 @@ export function DataTable<T>({
                 {rowActions ? <div className="shrink-0">{rowActions(row)}</div> : null}
               </div>
               {low.length > 0 ? (
-                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-13">
+                // Header and value both wrap: nothing else shows what would be cut off. On a phone
+                // the value also gives up the indent a browser gives every `dd`.
+                <dl className="mt-2 grid grid-cols-[minmax(0,max-content)_auto] gap-x-3 gap-y-1 text-13">
                   {low.map((col) => (
                     <Fragment key={col.id}>
                       <dt className="text-text-3">{col.header}</dt>
-                      <dd className="min-w-0 truncate text-text">{col.cell(row)}</dd>
+                      <dd className="min-w-0 text-text [overflow-wrap:anywhere] max-sm:ml-0">
+                        {col.cell(row)}
+                      </dd>
                     </Fragment>
                   ))}
                 </dl>
