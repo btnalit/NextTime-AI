@@ -1,6 +1,8 @@
 import type { PlatformAuditRecordWire, PlatformWorkspaceWire, UserWire } from '@nexttime/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
+import { useFocusWhenKeyLost } from '../../hooks/useFocusWhenLost.js';
+import { isAuditTimeBackwards } from '../../lib/audit-time.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import {
   auditPayloadShown,
@@ -61,15 +63,17 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
   const [exporting, setExporting] = useState(false);
   const showReadsToggle = useRef<HTMLInputElement>(null);
   const showReads = platformAuditShowsReads(entry);
-  const filtered = Object.keys(platformAuditFilter(entry)).length > 0;
+  // C-021: a span counts back from when it was asked for, not from each render.
+  const filter = useMemo(() => platformAuditFilter(entry, Date.now()), [entry]);
+  const filtered = Object.keys(filter).length > 0;
 
   const params = useMemo(
     () => ({
       limit: PAGE_SIZE,
-      ...platformAuditFilter(entry),
+      ...filter,
       ...(showReads ? {} : { excludeReads: true }),
     }),
-    [entry, showReads],
+    [filter, showReads],
   );
   const audit = useCapabilityList<PlatformAuditRecordWire>(http, 'platform_audit_query', params);
   const workspaces = useCapabilityList<PlatformWorkspaceWire>(http, 'list_workspaces', {});
@@ -91,6 +95,14 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
 
   const rows = audit.state.status === 'ready' ? audit.state.data.items : [];
   const more = audit.state.status === 'ready' && audit.state.data.nextCursor !== undefined;
+  // The last page takes 「加载更多」 away: focus goes to the count beside it.
+  const loaded = useRef<HTMLSpanElement>(null);
+  useFocusWhenKeyLost(audit.state.status === 'ready' ? String(more) : null, (before) =>
+    before === 'true' ? loaded.current : null,
+  );
+  // 「只看这个用户的记录」 goes away as it is followed: focus stays on the list while its rows reload.
+  const section = useRef<HTMLElement>(null);
+  useFocusWhenKeyLost(platformAuditHref(entry), () => section.current);
   const byId = new Map(rows.map((row) => [row.id, row]));
   const logins = new Map(
     rows.flatMap((row) =>
@@ -149,99 +161,121 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
         showReadsRef={showReadsToggle}
       />
 
-      {audit.state.status === 'loading' ? (
-        <SkeletonRows
-          count={5}
-          label={t('正在加载平台审计…', 'Loading platform audit')}
-          testId="platform-audit-loading"
-        />
-      ) : audit.state.status === 'error' ? (
-        <ErrorBanner
-          error={audit.state.error}
-          title={t('无法加载平台审计', 'Could not load the platform audit')}
-          onRetry={() => void audit.reload()}
-          testId="platform-audit-error"
-        />
-      ) : rows.length === 0 ? (
-        <EmptyState
-          icon="search"
-          title={t('没有匹配的平台审计记录', 'No matching platform audit rows')}
-          {...(showReads
-            ? filtered
-              ? {
-                  body: t(
-                    '现在带着筛选条件，可以清除几项再看。',
-                    'Filters are on; clear some to see more.',
-                  ),
-                }
-              : {}
-            : {
-                body: filtered
-                  ? t(
-                      '现在带着筛选条件，可以清除几项再看；读操作默认也不列出，勾选「显示读操作」可一并查看。',
-                      'Filters are on; clear some to see more. Reads are not listed by default either; check “Show reads” to include them.',
-                    )
-                  : t(
-                      '读操作默认不列出；勾选「显示读操作」可一并查看。',
-                      'Reads are not listed by default; check “Show reads” to include them.',
+      <section
+        ref={section}
+        tabIndex={-1}
+        className="section audit-log"
+        aria-label={t('平台审计记录', 'Platform audit records')}
+      >
+        {audit.state.status === 'loading' ? (
+          <SkeletonRows
+            count={5}
+            label={t('正在加载平台审计…', 'Loading platform audit')}
+            testId="platform-audit-loading"
+          />
+        ) : audit.state.status === 'error' ? (
+          <ErrorBanner
+            error={audit.state.error}
+            title={t('无法加载平台审计', 'Could not load the platform audit')}
+            onRetry={() => void audit.reload()}
+            testId="platform-audit-error"
+          />
+        ) : rows.length === 0 ? (
+          <EmptyState
+            icon="search"
+            title={t('没有匹配的平台审计记录', 'No matching platform audit rows')}
+            // A stretch that ends before it starts holds no reads either; the filters say so.
+            {...(showReads || isAuditTimeBackwards(entry)
+              ? filtered
+                ? {
+                    body: t(
+                      '现在带着筛选条件，可以清除几项再看。',
+                      'Filters are on; clear some to see more.',
                     ),
-                action: (
-                  <Button
-                    variant="secondary"
-                    size="s"
-                    data-testid="platform-audit-empty-show-reads"
-                    onClick={() => {
-                      setEntry({ ...entry, reads: '1' });
-                      // Legacy 479 (same class): this button goes away as the reads show; focus
-                      // lands on the toggle that now says they are shown.
-                      showReadsToggle.current?.focus();
-                    }}
-                  >
-                    {t('显示读操作', 'Show reads')}
-                  </Button>
-                ),
-              })}
-          testId="platform-audit-empty"
-        />
-      ) : (
-        <AuditTable
-          idPrefix="platform-audit"
-          rows={tableRows}
-          nameOf={nameOf}
-          workspaceNames={workspaceNames}
-          detail={(row) => {
-            const record = byId.get(row.id);
-            return record ? (
-              <PlatformAuditDetail row={record} nameOf={nameOf} entry={entry} />
-            ) : null;
-          }}
-        />
-      )}
+                  }
+                : {}
+              : {
+                  body: filtered
+                    ? t(
+                        '现在带着筛选条件，可以清除几项再看；读操作默认也不列出，勾选「显示读操作」可一并查看。',
+                        'Filters are on; clear some to see more. Reads are not listed by default either; check “Show reads” to include them.',
+                      )
+                    : t(
+                        '读操作默认不列出；勾选「显示读操作」可一并查看。',
+                        'Reads are not listed by default; check “Show reads” to include them.',
+                      ),
+                  action: (
+                    <Button
+                      variant="secondary"
+                      size="s"
+                      data-testid="platform-audit-empty-show-reads"
+                      onClick={() => {
+                        setEntry({ ...entry, reads: '1' });
+                        // Legacy 479 (same class): this button goes away as the reads show; focus
+                        // lands on the toggle that now says they are shown.
+                        showReadsToggle.current?.focus();
+                      }}
+                    >
+                      {t('显示读操作', 'Show reads')}
+                    </Button>
+                  ),
+                })}
+            testId="platform-audit-empty"
+          />
+        ) : (
+          <AuditTable
+            idPrefix="platform-audit"
+            rows={tableRows}
+            nameOf={nameOf}
+            workspaceNames={workspaceNames}
+            detail={(row) => {
+              const record = byId.get(row.id);
+              return record ? (
+                <PlatformAuditDetail row={record} nameOf={nameOf} entry={entry} />
+              ) : null;
+            }}
+          />
+        )}
 
-      {more ? (
-        <div className="audit-more">
-          <Button
-            variant="secondary"
-            loading={audit.loadingMore}
-            onClick={() => void audit.loadMore()}
-          >
-            {t('加载更多', 'Load more')}
-          </Button>
-        </div>
-      ) : null}
-      {audit.loadMoreError !== null ? (
-        <ErrorBanner
-          error={audit.loadMoreError}
-          title={t('无法加载更多平台审计记录', 'Could not load more platform audit rows')}
-          testId="platform-audit-load-more-error"
-        />
-      ) : null}
+        {rows.length > 0 ? (
+          <div className="audit-more">
+            <span
+              ref={loaded}
+              tabIndex={-1}
+              className="text-3 text-small"
+              aria-live="polite"
+              data-testid="platform-audit-count"
+            >
+              {more
+                ? t(`已加载 ${rows.length} 条，从新到旧`, `${rows.length} loaded, newest first`)
+                : t(`共 ${rows.length} 条，从新到旧`, `${rows.length} in all, newest first`)}
+            </span>
+            {more ? (
+              <Button
+                variant="secondary"
+                onClick={() => void audit.loadMore()}
+                aria-busy={audit.loadingMore}
+                data-testid="platform-audit-load-more"
+              >
+                {audit.loadingMore ? t('正在加载…', 'Loading…') : t('加载更多', 'Load more')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {audit.loadMoreError !== null ? (
+          <ErrorBanner
+            error={audit.loadMoreError}
+            title={t('无法加载更多平台审计记录', 'Could not load more platform audit rows')}
+            testId="platform-audit-load-more-error"
+          />
+        ) : null}
+      </section>
       {exporting ? (
         <AuditExportDialog
           name="platform-audit"
           rows={tableRows}
           records={rows}
-          filter={platformAuditFilter(entry)}
+          filter={filter}
           readsShown={showReads}
           more={more}
           nameOf={nameOf}

@@ -548,6 +548,46 @@ describe('PlatformAuditPage', () => {
     expect(window.location.hash).toBe('#/platform/audit');
   });
 
+  it('C-021: 时间 is in the address as it is understood, and asked for as a start and an end', async () => {
+    window.history.replaceState(null, '', '#/platform/audit?within=7d');
+    const http = scriptedHttp({
+      list_users: () => ({ items: [] }),
+      list_workspaces: () => ({ items: [] }),
+      platform_audit_query: () => ({ items: [] }),
+    });
+    renderPage(http);
+    await screen.findByTestId('platform-audit-empty');
+    const asked = lastQuery(http) as { readonly createdFrom: string };
+    expect(Object.keys(asked).sort()).toEqual(['createdFrom', 'excludeReads', 'limit']);
+    const age = Date.now() - Date.parse(asked.createdFrom);
+    expect(Math.abs(age - 7 * 24 * 3_600_000)).toBeLessThan(60_000);
+
+    const time = screen.getByTestId<HTMLSelectElement>('platform-audit-time');
+    expect(time.value).toBe('7d');
+    fireEvent.change(time, { target: { value: '' } });
+    await waitFor(() => expect(lastQuery(http)).toEqual({ limit: 50, excludeReads: true }));
+    expect(window.location.hash).toBe('#/platform/audit');
+  });
+
+  it('batch 10c: the last page takes 「加载更多」 away and leaves focus on the count', async () => {
+    const http = scriptedHttp({
+      list_users: () => ({ items: [] }),
+      list_workspaces: () => ({ items: [] }),
+      platform_audit_query: (params) =>
+        (params as { readonly cursor?: string }).cursor
+          ? { items: [row({ id: 'audit-2' })] }
+          : { items: [row()], nextCursor: 'next' },
+    });
+    renderPage(http);
+    const button = await screen.findByTestId('platform-audit-load-more');
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByTestId('platform-audit-load-more')).toBeNull());
+    const count = screen.getByTestId('platform-audit-count');
+    expect(count.textContent).toBe('共 2 条，从新到旧');
+    expect(document.activeElement).toBe(count);
+  });
+
   it('batch 10c: an open row has the raw action name, its payload, and the way to its user’s records', async () => {
     const http = scriptedHttp({
       list_users: () => ({ items: [user({ id: 'u-2', login: 'bob', displayName: 'Bob' })] }),

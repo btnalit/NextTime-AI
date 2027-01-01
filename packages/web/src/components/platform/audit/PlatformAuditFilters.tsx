@@ -8,6 +8,7 @@ import {
 } from '../../../lib/acting-through.js';
 import { useDebounced } from '../../../lib/audit-id-picker.js';
 import { platformAuditActionSuggestions } from '../../../lib/audit-pickers.js';
+import { isAuditTimeBackwards } from '../../../lib/audit-time.js';
 import { actionLabel } from '../../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../../lib/clients.js';
 import { isForbiddenError } from '../../../lib/errors.js';
@@ -16,6 +17,7 @@ import { useT } from '../../../lib/i18n.js';
 import { type PlatformAuditEntry, platformAuditShowsReads } from '../../../lib/platform-audit.js';
 import { sameNameIds, withSameNameId } from '../../../lib/same-name.js';
 import { ActionFilter } from '../../audit/AuditFilters.js';
+import { AuditTimeFilter } from '../../audit/AuditTimeFilter.js';
 import { Combobox, type ComboboxOption } from '../../kit/combobox.js';
 import { ErrorBanner } from '../../kit/error-banner.js';
 import { FilterBar, FilterCheckbox, FilterField, FilterSelect } from '../../kit/filter-bar.js';
@@ -38,7 +40,7 @@ export interface PlatformAuditFiltersProps {
 /**
  * components/platform/audit/PlatformAuditFilters (console redesign batch 10c, design round 4 page 7):
  * the workspace audit's filter row with the platform's own dimensions: who, what, to which user, to
- * which workspace, through what. A choice takes effect at once and is written into the address.
+ * which workspace, through what, when. A choice takes effect at once and is written into the address.
  */
 export function PlatformAuditFilters({
   http,
@@ -131,6 +133,7 @@ export function PlatformAuditFilters({
             </option>
           ))}
         </FilterSelect>
+        <AuditTimeFilter idPrefix="platform-audit" value={entry} onChange={change} />
         <FilterCheckbox
           label={t('显示读操作', 'Show reads')}
           checked={platformAuditShowsReads(entry)}
@@ -157,6 +160,14 @@ export function PlatformAuditFilters({
       {entry.actingThrough ? (
         <p className="text-3 text-small" data-testid="platform-audit-acting-through-note">
           {actingThroughFilterNote(entry.actingThrough, t)}
+        </p>
+      ) : null}
+      {isAuditTimeBackwards(entry) ? (
+        <p className="text-warn text-small" data-testid="platform-audit-time-backwards">
+          {t(
+            '「到」不晚于「从」，这段时间里不会有记录。',
+            '“To” is not after “From”, so no record falls in between.',
+          )}
         </p>
       ) : null}
     </div>

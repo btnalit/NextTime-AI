@@ -1,9 +1,10 @@
+import { type AuditTime, auditTimeParams } from './audit-time.js';
 import { type AuditRecordRow, isReadAuditAction } from './audit.js';
 import { hrefs } from './router.js';
 
 /** What 平台审计 is filtered by, as its address carries it: `platform_audit_query`'s own params,
- *  plus whether the reads are asked for. */
-export interface PlatformAuditEntry {
+ *  plus when (`lib/audit-time.ts`) and whether the reads are asked for. */
+export interface PlatformAuditEntry extends AuditTime {
   readonly actorUserId?: string;
   readonly action?: string;
   readonly targetUserId?: string;
@@ -19,6 +20,9 @@ const KEYS = [
   'targetUserId',
   'targetWorkspaceId',
   'actingThrough',
+  'within',
+  'from',
+  'to',
   'reads',
 ] as const satisfies readonly (keyof PlatformAuditEntry)[];
 
@@ -54,12 +58,12 @@ export function platformAuditShowsReads(entry: PlatformAuditEntry): boolean {
   return entry.action !== undefined && isReadAuditAction(entry.action);
 }
 
-/** `platform_audit_query`'s filter params. */
-export function platformAuditFilter({
-  reads: _reads,
-  ...filter
-}: PlatformAuditEntry): Omit<PlatformAuditEntry, 'reads'> {
-  return filter;
+/** `platform_audit_query`'s filter params. `now`: see `auditTimeParams`. */
+export function platformAuditFilter(
+  { reads: _reads, within, from, to, ...filter }: PlatformAuditEntry,
+  now: number,
+): Omit<PlatformAuditEntry, 'reads' | keyof AuditTime> & ReturnType<typeof auditTimeParams> {
+  return { ...filter, ...auditTimeParams({ within, from, to }, now) };
 }
 
 /** Whose membership a row is about: its object is the Principal, which only the workspace knows by
