@@ -1,4 +1,3 @@
-import { visibleLines } from '@nexttime/shared';
 import { useMemo } from 'react';
 import { useAskForAccess } from '../../hooks/useAskForAccess.js';
 import { useCapabilityList } from '../../hooks/useCapability.js';
@@ -24,6 +23,7 @@ import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { ActionFailureLine } from './ActionFailure.js';
 import { ActionWaitingLine } from './ActionWaiting.js';
+import { DecisionReasonCut } from './DecisionReason.js';
 import { nameOf, resourceScopeLabel } from './useDirectoryNames.js';
 
 export interface LinkedApprovalsProps {
@@ -119,7 +119,7 @@ function LinkedApprovalsList({
       <span className="text-3 text-small" data-testid="linked-approvals-empty">
         {t(
           '该任务的 Worker 尚未提出任何执行类动作。',
-          'No WorkerRun of this Task has raised an ActionRequest.',
+          'No Worker run of this task has raised an action request.',
         )}
       </span>
     );
@@ -171,9 +171,7 @@ function LinkedApprovalsList({
                 {row.decisionReason ? (
                   <>
                     <span className="meta-sep" />
-                    <span className="truncate" title={visibleLines(row.decisionReason)}>
-                      “{visibleLines(row.decisionReason)}”
-                    </span>
+                    <DecisionReasonCut reason={row.decisionReason} />
                   </>
                 ) : null}
               </span>

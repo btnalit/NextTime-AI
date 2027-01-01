@@ -119,7 +119,7 @@ export const FRESHNESS_LEGEND: readonly {
     kind: 'unobserved',
     tone: 'neutral',
     label: LABELS.unobserved,
-    description: { zh: '人工或 agent 断言，没有观测时钟', en: 'Asserted, no observation clock' },
+    description: { zh: '人工或智能体断言，没有观测时钟', en: 'Asserted, no observation clock' },
   },
   {
     kind: 'not_reobserved',

@@ -769,7 +769,7 @@ export function suspendedText(
   if (policy.operationVersion === policy.publishedOperationVersion) {
     return t(
       `这条「总是允许」给的是 v${policy.operationVersion}，之后这个版本的影响被调高了，所以已暂停，不再起作用。有针对所有系统的规则就按那条处理，没有就按默认办法。新的影响不是高影响时，选「总是允许」并保存，即按新的影响重新确认；高影响不能设为「总是允许」。`,
-      `This “Always allow” was given for v${policy.operationVersion}, whose blast radius has since been raised, so it is suspended and no longer applies. The rule for every system does, or the default if there is none. Unless the new blast radius is high, save it with “Always allow” chosen to reconfirm it at that blast radius; a high-impact action can never be always allowed.`,
+      `This “Always allow” was given for v${policy.operationVersion}, whose impact has since been raised, so it is suspended and no longer applies. The rule for every system does, or the default if there is none. Unless the new impact is high, save it with “Always allow” chosen to reconfirm it at that impact; a high-impact action can never be always allowed.`,
     );
   }
   return t(

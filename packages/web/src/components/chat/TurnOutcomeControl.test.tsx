@@ -152,7 +152,7 @@ describe('TurnOutcomeControl (S10 E1)', () => {
       />,
     );
     expect(screen.getByTestId('turn-outcome-procedure').textContent).toContain('diagnose-flow v2');
-    expect(screen.getByText('agent 自报')).toBeTruthy();
+    expect(screen.getByText('智能体自报')).toBeTruthy();
   });
 
   it('offers one correction through a confirm, and none after it', async () => {

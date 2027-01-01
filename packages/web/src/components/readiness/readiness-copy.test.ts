@@ -39,6 +39,8 @@ const MISSING_FIX: Record<string, string | null> = {
   definition_mismatch: 'get_gatekeeper',
   // Legacy 675: likewise — the drawer says when and why, and that a platform administrator lifts it.
   suspended_by_platform: 'get_gatekeeper',
+  // C-011: an owner reconnects it, in the drawer the link opens.
+  detached: 'reattach_gatekeeper',
 };
 
 const GATE_REASON_FIX: Record<string, string | null> = {
@@ -51,6 +53,7 @@ const GATE_REASON_FIX: Record<string, string | null> = {
   // Said on the system's own row (no link); no one to ask from here.
   definition_mismatch: null,
   suspended_by_platform: null,
+  detached: null,
 };
 
 /** What the kernel would authorize: the role predicate, plus `set_agent_profile`'s own rule — a
@@ -161,7 +164,7 @@ describe('legacy 675: a gate the platform suspended', () => {
     const names = new Map([['g-1', '库存']]);
     const cause = missingCauseText({ code: 'suspended_by_platform', gateId: 'g-1' }, names, t);
     expect(cause).toBe(
-      '平台管理员暂停了门「库存」，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。',
+      '平台管理员暂停了门「库存」，对它的每次调用都被拒绝。工作区里解除不了，需要平台管理员恢复。',
     );
     expect(cause).not.toContain('平台 · 集成');
     const reason = gateReasonText('suspended_by_platform', t);
@@ -200,13 +203,37 @@ describe('legacy 675: a gate the platform suspended', () => {
   });
 });
 
+describe('C-011: a gate the workspace disconnected', () => {
+  it('says who cut it off and that a Worker still uses it, and sends the owner to reconnect it', () => {
+    const names = new Map([['g-1', '库存']]);
+    const item = { code: 'detached' as const, gateId: 'g-1' };
+    expect(missingCauseText(item, names, t)).toBe(
+      '工作区已断开「库存」，但还有 Worker 在用它，对它的每次调用都被拒绝。',
+    );
+    expect(missingCauseText({ code: 'detached' }, names, t)).toContain('工作区断开了一个系统');
+    expect(gateReasonText('detached', t)).toContain('工作区已断开这个系统');
+    expect(missingLinkHref(item, { role: 'owner' })).toBe(hrefs.gatekeeper('g-1'));
+    expect(gateReasonHref('detached', { role: 'owner' }, 'me', 'g-1')).toBe(
+      hrefs.gatekeeper('g-1'),
+    );
+    expect(missingLinkLabel(item, t)).toBe('去重新接回');
+    expect(gateReasonLink('detached', t)).toBe('去重新接回');
+    // Only an owner reconnects it: anyone else is told whom to ask, not sent to a button they lack.
+    for (const role of ROLE_VALUES.filter((value) => value !== 'owner')) {
+      const reader: ReadinessReader = { role, memberCanEditProfile: true };
+      expect(missingLinkHref(item, reader), role).toBeUndefined();
+      expect(gateReasonAsk('detached', reader, t), role).toContain('所有者');
+    }
+  });
+});
+
 describe('legacy 253 / 872: a gate that is down, about the reader or another member', () => {
   it('says calls fail now and that the access comes back with the gate, for whose agent and how', () => {
     expect(gateDownText('unreachable', 'direct', t)).toBe(
       '门现在没有回应，调用它会失败；门恢复后，你的智能体照常可以直接调用它。',
     );
     expect(gateDownText('unauthorized', 'via_worker', t)).toBe(
-      '门拒绝了平台调用它用的凭据，调用它会失败；凭据对上后，你的智能体照常可以委派 Worker 用它。',
+      '门拒绝了平台调用它用的凭证，调用它会失败；凭证对上后，你的智能体照常可以委派 Worker 用它。',
     );
     expect(gateDownText('unreachable', 'via_worker', t, 'them')).toBe(
       '门现在没有回应，调用它会失败；门恢复后，这位成员的智能体照常可以委派 Worker 用它。',
@@ -240,11 +267,11 @@ describe('legacy 301: definition_mismatch copy says what the refused Operations 
     const cause = (gateId: string) =>
       missingCauseText({ code: 'definition_mismatch', gateId }, names, t, kinds);
     expect(cause('g-dropped')).toBe(
-      '门「库存」已不再提供其中一些已发布的操作，对它们的调用正被拒绝。',
+      '门「库存」已不再提供其中一些已发布的动作，对它们的调用正被拒绝。',
     );
-    expect(cause('g-mixed')).toContain('已不再提供其中一些已发布的操作，另一些运行的定义');
+    expect(cause('g-mixed')).toContain('已不再提供其中一些已发布的动作，另一些运行的定义');
     expect(cause('g-changed')).toBe(
-      '门「工单」运行的定义和已发布的不一样，对其中的操作调用正被拒绝。',
+      '门「工单」运行的定义和已发布的不一样，对其中的动作调用正被拒绝。',
     );
   });
 });

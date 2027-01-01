@@ -85,8 +85,8 @@ export function CredentialDraftsNotice({
       <span className="stack-s">
         <span>
           {t(
-            `${drafts.length} 个 Operation 没有发布，还是草稿：它们的定义里有看起来像密钥、令牌或密码的值，发布后会原样提供给使用它的 agent，要由人核对后发布。`,
-            `${drafts.length} operation(s) were not published and stay drafts: their definitions hold values that look like a key, token or password, which publishing gives as they are to every agent that uses them, so a person checks each before publishing.`,
+            `${drafts.length} 个动作没有发布，还是草稿：它们的定义里有看起来像密钥、令牌或密码的值，发布后会原样提供给使用它的智能体，要由人核对后发布。`,
+            `${drafts.length} action(s) were not published and stay drafts: their definitions hold values that look like a key, token or password, which publishing gives as they are to every agent that uses them, so a person checks each before publishing.`,
           )}
         </span>
         <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>
@@ -131,8 +131,8 @@ export function CredentialHeldPreview({
       <span className="stack-s">
         <span>
           {t(
-            `${operations.length} 个 Operation 只导入为草稿，不会发布：它们的定义里有看起来像密钥、令牌或密码的值。启用后到能力目录逐个核对，确认是示例或本来就该带的，再发布。`,
-            `${operations.length} operation(s) will only be imported as drafts, not published: their definitions hold values that look like a key, token or password. After enabling, check each one in the catalog and publish it once you have confirmed they are examples or meant to be there.`,
+            `${operations.length} 个动作只导入为草稿，不会发布：它们的定义里有看起来像密钥、令牌或密码的值。启用后到能力目录逐个核对，确认是示例或本来就该带的，再发布。`,
+            `${operations.length} action(s) will only be imported as drafts, not published: their definitions hold values that look like a key, token or password. After enabling, check each one in the catalog and publish it once you have confirmed they are examples or meant to be there.`,
           )}
         </span>
         <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>

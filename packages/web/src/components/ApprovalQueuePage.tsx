@@ -1,8 +1,4 @@
-import {
-  ACTION_REQUEST_FAILURE_KIND_VALUES,
-  ACTION_REQUEST_STATUS_VALUES,
-  visibleLines,
-} from '@nexttime/shared';
+import { ACTION_REQUEST_FAILURE_KIND_VALUES, ACTION_REQUEST_STATUS_VALUES } from '@nexttime/shared';
 import type { ActionRequestFailureKind, ActionRequestStatus } from '@nexttime/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAdminProposalCountValue } from '../hooks/useAdminProposalCount.js';
@@ -40,6 +36,7 @@ import { ActionFailureLine } from './approvals/ActionFailure.js';
 import { ActionWaitingLine } from './approvals/ActionWaiting.js';
 import { ApprovalDetail } from './approvals/ApprovalDetail.js';
 import { ConnectionRequestsTab } from './approvals/ConnectionRequestsTab.js';
+import { DecisionReasonCut } from './approvals/DecisionReason.js';
 import { MyRequestsTab } from './approvals/MyRequestsTab.js';
 import { useApprovalQueue } from './approvals/useApprovalQueue.js';
 import {
@@ -89,7 +86,7 @@ const SECTION_KIND: Readonly<
     shortZh: '动作',
     shortEn: 'actions',
     zh: 'Worker 提出的执行类动作（批准后由门执行）',
-    en: 'execute-class actions Workers propose (approving lets the Gatekeeper run them)',
+    en: 'execute-class actions Workers propose (approving lets the gate run them)',
   },
   checkpoints: {
     shortZh: '检查点',
@@ -329,7 +326,7 @@ function ApprovalCenter({
         )
       : t(
           'Worker 在你的授权范围内提出的执行类动作；批准后由门执行。',
-          'Execute-class actions Workers proposed within your scope. Approving lets the Gatekeeper run them.',
+          'Execute-class actions Workers proposed within your scope. Approving lets the gate run them.',
         );
 
   const detailContent = (
@@ -1035,7 +1032,7 @@ function ApprovalHistoryTab({
           title={t('还没有审批历史', 'No approval history yet')}
           body={t(
             '已决定、已执行的请求会出现在这里。',
-            'Decided and executed ActionRequests will appear here.',
+            'Decided and executed action requests will appear here.',
           )}
           testId="approval-history-empty"
         />
@@ -1108,13 +1105,10 @@ function ApprovalHistoryTab({
                         </time>
                       ) : null}
                       {row.decisionReason ? (
-                        <span
-                          className="truncate"
-                          title={visibleLines(row.decisionReason)}
-                          data-testid="approval-history-reason"
-                        >
-                          “{visibleLines(row.decisionReason)}”
-                        </span>
+                        <DecisionReasonCut
+                          reason={row.decisionReason}
+                          testId="approval-history-reason"
+                        />
                       ) : null}
                     </span>
                   ) : null}

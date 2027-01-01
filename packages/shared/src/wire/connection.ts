@@ -142,6 +142,8 @@ export type GatekeeperSummaryWire = z.infer<typeof GatekeeperSummaryWireSchema>;
  *  platform-catalog gate, whose address is the platform instance's. */
 export const GatekeeperListItemWireSchema = GatekeeperSummaryWireSchema.extend({
   addressChangePending: z.boolean().optional(),
+  /** C-011: the workspace's owner detached this gate (`detach_gatekeeper`); absent otherwise. */
+  detached: z.literal(true).optional(),
 });
 export type GatekeeperListItemWire = z.infer<typeof GatekeeperListItemWireSchema>;
 
@@ -261,13 +263,25 @@ export type GatekeeperPlatformSuspensionWire = z.infer<
   typeof GatekeeperPlatformSuspensionWireSchema
 >;
 
+/** C-011: `get_gatekeeper` while the workspace's owner has the gate detached — since when, and the
+ *  name of the owner who did it. */
+export const GatekeeperDetachmentWireSchema = z
+  .object({ detachedAt: z.string(), detachedByName: z.string() })
+  .strict();
+export type GatekeeperDetachmentWire = z.infer<typeof GatekeeperDetachmentWireSchema>;
+
 /** `get_gatekeeper`'s result: the summary plus its Operations and a live health probe. */
 export const GatekeeperDetailWireSchema = GatekeeperSummaryWireSchema.extend({
   operations: z.array(OperationSummaryWireSchema),
   /** The gate's own `/gate/health`, probed for this read. Legacy 872: absent while the platform
    *  suspends this self-connected gate (`platformSuspension`) — the kernel does not contact it on
-   *  the workspace's behalf then, and no call to it gets through whatever it would answer. */
-  health: z.enum(['ok', 'unreachable', 'unauthorized']).optional(),
+   *  the workspace's behalf then, and no call to it gets through whatever it would answer. C-011:
+   *  absent the same way while the gate is detached (`detachment`). */
+  health: z.enum(['ok', 'misconfigured', 'unreachable', 'unauthorized']).optional(),
+  /** Legacy 1185: the Operations the gate says its own configuration refuses, of those the caller
+   *  sees in `operations`. Only when `health` is `misconfigured`; absent then too when the caller
+   *  sees none of them. */
+  unusableOperations: z.array(z.string()).optional(),
   /** Legacy 215: from the same live probe — `declared` when the gate says it refuses every call
    *  whose `operationDigest` is not its own definition's (legacy K; the gate's own word);
    *  `undeclared` when it answered without saying so — either a gate on `gatekeeper-base` from
@@ -279,6 +293,9 @@ export const GatekeeperDetailWireSchema = GatekeeperSummaryWireSchema.extend({
   /** Legacy 674: present only while the platform suspends this self-connected gate. Its
    *  Operations stay listed — kept, and refused on every call until it is resumed. */
   platformSuspension: GatekeeperPlatformSuspensionWireSchema.optional(),
+  /** C-011: present only while the workspace's owner has this gate detached. Its Operations stay
+   *  listed the same way — kept, and refused on every call until an owner reattaches it. */
+  detachment: GatekeeperDetachmentWireSchema.optional(),
   /** Legacy 701: the address the kernel calls this gate at, user info, query and fragment cut out
    *  — for a workspace owner only (absent for anyone else, and for a platform-catalog gate, whose
    *  address is the platform instance's). */

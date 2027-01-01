@@ -106,7 +106,7 @@ export function ReviewOutcome({
     return (
       <span className="row-wrap text-small text-3" data-testid="goal-review-pending">
         {review.taskId
-          ? t('评审任务：', 'Reviewer Task: ')
+          ? t('评审任务：', 'Reviewer task: ')
           : t(
               '这一轮的平台检查全部通过后才开评审。',
               'The review starts once every check the platform makes in this round has passed.',

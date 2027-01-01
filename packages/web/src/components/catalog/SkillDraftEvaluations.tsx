@@ -365,12 +365,12 @@ function StartDraftEvaluationSheet({
           <SheetDescription>
             {inUseVersion !== undefined
               ? t(
-                  `草稿组加载这个草稿，基线组加载在用的 v${inUseVersion}；两组用同一个钉住的 Worker 版本和同样的其他 Skill，跑用例集里的用例。对夹具门的调用由用例的夹具规则作答，不调用真实系统，不能出网。`,
-                  `The draft arm loads this draft and the baseline arm v${inUseVersion}, the one in use; both run the suite’s cases on the same pinned Worker version with the same other Skills. Fixture gate calls are answered by the cases’ fixture rules: no real system is called and there is no network access.`,
+                  `草稿组加载这个草稿，基线组加载在用的 v${inUseVersion}；两组用同一个钉住的 Worker 版本和同样的其他 Skill，跑用例集里的用例。对模拟系统的调用由用例的模拟规则作答，不调用真实系统，不能出网。`,
+                  `The draft arm loads this draft and the baseline arm v${inUseVersion}, the one in use; both run the suite’s cases on the same pinned Worker version with the same other Skills. Test system calls are answered by the cases’ simulation rules: no real system is called and there is no network access.`,
                 )
               : t(
-                  '这是新 Skill：草稿组加载它，基线组是不加载它的同一个 Worker；两组跑用例集里的用例。对夹具门的调用由用例的夹具规则作答，不调用真实系统，不能出网。',
-                  'A new Skill: the draft arm loads it and the baseline arm is the same Worker without it; both run the suite’s cases. Fixture gate calls are answered by the cases’ fixture rules: no real system is called and there is no network access.',
+                  '这是新 Skill：草稿组加载它，基线组是不加载它的同一个 Worker；两组跑用例集里的用例。对模拟系统的调用由用例的模拟规则作答，不调用真实系统，不能出网。',
+                  'A new Skill: the draft arm loads it and the baseline arm is the same Worker without it; both run the suite’s cases. Test system calls are answered by the cases’ simulation rules: no real system is called and there is no network access.',
                 )}
           </SheetDescription>
         </SheetHeader>

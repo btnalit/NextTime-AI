@@ -87,8 +87,8 @@ export function GateAddressChanges({ http, onApplied, onDecided }: GateAddressCh
       </span>
       <p className="text-3 text-small" style={{ margin: 0 }}>
         {t(
-          '工作区所有者申请把自己接入的门换到新地址。门换过去还是同一扇门，下面列出的会全部跟过去。批准时会用新地址的连接密钥再问一次那里的门，它提供的 Operation 和申请时不一样就不会生效。24 小时内没人审批就过期。',
-          'A workspace owner asks to move a gate they connected themselves to a new address. It stays the same gate, so everything listed below follows it. Approving asks the gate at the new address once more, with its connection secret; if it no longer offers the Operations it offered when proposed, nothing changes. A move nobody decides within 24 hours expires.',
+          '工作区所有者申请把自己接入的门换到新地址。门换过去还是同一扇门，下面列出的会全部跟过去。批准时会用新地址的连接密钥再问一次那里的门，它提供的动作和申请时不一样就不会生效。24 小时内没人审批就过期。',
+          'A workspace owner asks to move a gate they connected themselves to a new address. It stays the same gate, so everything listed below follows it. Approving asks the gate at the new address once more, with its connection secret; if it no longer offers the actions it offered when proposed, nothing changes. A move nobody decides within 24 hours expires.',
         )}
       </p>
       <ul className="stack-s" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -211,8 +211,8 @@ function GateAddressChangeRow({
           }
           title={t(`批准换到 ${change.toEndpoint}`, `Approve the move to ${change.toEndpoint}`)}
           description={t(
-            '先用新地址的连接密钥再问一次那里的门；它提供的 Operation 和申请时一致，内核从下一次调用起改用新地址。',
-            'The gate at the new address is asked once more, with its connection secret; if it offers the Operations it offered when proposed, the kernel calls the new address from the next call on.',
+            '先用新地址的连接密钥再问一次那里的门；它提供的动作和申请时一致，内核从下一次调用起改用新地址。',
+            'The gate at the new address is asked once more, with its connection secret; if it offers the actions it offered when proposed, the kernel calls the new address from the next call on.',
           )}
           target={target}
           impact={impact}

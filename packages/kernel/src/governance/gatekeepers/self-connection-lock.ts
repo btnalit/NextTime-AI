@@ -9,6 +9,10 @@ import type { PoolClient } from 'pg';
  * review M1, and the same check-then-act class). Shared for a check (many at once), exclusive for a
  * change. A held check delays a change by at most that transaction.
  *
+ * C-011: the workspace's own detaching and reattaching of a gate (`detachments.ts`) is a change
+ * too, and a new Grant or auto-approval rule a check. The key is the Gatekeeper's id, so it serves
+ * a gate enabled from the catalog as well as a self connection.
+ *
  * Here, below `governance/approval` and `application/gates` alike, so both take the one lock.
  */
 export async function lockSelfConnectionState(
@@ -21,6 +25,7 @@ export async function lockSelfConnectionState(
     mode === 'change'
       ? 'select pg_advisory_xact_lock(hashtext($1::text))'
       : 'select pg_advisory_xact_lock_shared(hashtext($1::text))',
-    [`self_connection:${workspaceId}:${gatekeeperObjectId}`],
+    // An id as Postgres writes it: a caller may spell a uuid in capitals, and it is the same gate.
+    [`self_connection:${workspaceId}:${gatekeeperObjectId.toLowerCase()}`],
   );
 }

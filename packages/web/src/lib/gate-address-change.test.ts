@@ -22,9 +22,9 @@ const impact: GateAddressChangeImpactWire = {
 describe('gateAddressChangeImpactLines (legacy 701)', () => {
   it('names what follows the gate, in the order the owner checks it, and no in-flight line at zero', () => {
     expect(gateAddressChangeImpactLines(impact, zh)).toEqual([
-      '2 个已发布的 Operation：新地址上的门必须原样提供',
+      '2 个已发布的动作：新地址上的门必须原样提供',
       '3 个授权：被授权的成员在新地址照样能调用',
-      '自动批准的 Operation：notes.list、notes.read，在新地址同样不经审批',
+      '自动批准的动作：notes.list、notes.read，在新地址同样不经审批',
       '1 个已发布的 Worker 定义用到它',
     ]);
   });
@@ -34,7 +34,7 @@ describe('gateAddressChangeImpactLines (legacy 701)', () => {
       { ...impact, autoApprovedOperations: [], inFlightActionRequestCount: 4 },
       zh,
     );
-    expect(lines.some((line) => /^没有自动批准的 Operation$/.test(line))).toBe(true);
+    expect(lines.some((line) => /^没有自动批准的动作$/.test(line))).toBe(true);
     expect(lines.at(-1)).toBe(
       '4 个请求还没执行：它们只在旧地址执行，换地址之后会被拒绝，要重新发起',
     );
@@ -69,7 +69,7 @@ describe('gateAddressManifestProblems (legacy 701)', () => {
 
   it('still says why when the kernel names nothing', () => {
     expect(gateAddressManifestProblems({ ...base, matches: false }, zh)).toEqual([
-      '新地址上的门描述的 Operation 和已发布的不一致',
+      '新地址上的门描述的动作和已发布的不一致',
     ]);
   });
 });
@@ -95,7 +95,7 @@ describe('legacy 701: words UX acceptance of #1158 asked for', () => {
     const none = { ...impact, publishedOperationCount: 0, grantCount: 0, workerDefinitionCount: 0 };
     const lines = gateAddressChangeImpactLines(none, zh);
     expect(lines).toHaveLength(4);
-    expect(lines[0]).toMatch(/^还没有已发布的 Operation$/);
+    expect(lines[0]).toMatch(/^还没有已发布的动作$/);
     expect(lines[1]).toBe('没有授权');
     expect(lines[3]).toMatch(/^没有已发布的 Worker 定义用到它$/);
     expect(gateAddressChangeImpactLines(none, en)[0]).not.toMatch(/\b0\b/);
@@ -112,7 +112,7 @@ describe('legacy 701: words UX acceptance of #1158 asked for', () => {
     const text = approveGateAddressChangeErrors(zh).gate_address_change_blocked ?? '';
     expect(text).toContain('所以没有批准，什么也没改。');
     expect(text).toContain('平台管理员看不到也处理不了');
-    expect(text).toContain('请那个工作区的所有者在「审批」页处理它们');
+    expect(text).toContain('需要那个工作区的所有者在「审批」页处理它们');
     expect(text).not.toContain('处理掉）');
   });
 });

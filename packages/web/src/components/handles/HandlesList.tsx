@@ -97,7 +97,7 @@ export function distinctShortIds(
 export function sessionKindLabel(kind: SessionKind, t: Translate): string {
   switch (kind) {
     case 'entry':
-      return t('入口智能体（对话）', 'Entry agent (chat)');
+      return t('智能体（对话）', 'Agent (chat)');
     case 'worker_run':
       return t('Worker 运行', 'Worker run');
     case 'admin_agent':
@@ -187,7 +187,7 @@ export function HandlesList({
     return (
       <SkeletonRows
         count={2}
-        label={t('正在读取会话凭证', 'Loading Handles')}
+        label={t('正在读取会话凭证', 'Loading session credentials')}
         testId={`handles-${scope}-loading`}
       />
     );
@@ -196,7 +196,7 @@ export function HandlesList({
     return (
       <ErrorBanner
         error={state.error}
-        title={t('无法读取会话凭证', 'Could not read the Handles')}
+        title={t('无法读取会话凭证', 'Could not read the session credentials')}
         onRetry={() => void handles.reload()}
         testId={`handles-${scope}-error`}
       />
@@ -210,11 +210,11 @@ export function HandlesList({
         {scope === 'service'
           ? t(
               '这个服务账号现在有效的会话凭证，按会话列出，最新的在前；不显示凭证本身。客户端持有的会话可以在这里撤销。',
-              'This service account’s live Handles, by session, newest first — never the token itself. A session a client holds can be revoked here.',
+              'This service account’s live session credentials, by session, newest first — never the token itself. A session a client holds can be revoked here.',
             )
           : t(
               '现在代表你的会话凭证，按会话列出，最新的在前；不显示凭证本身。平台为智能体和 Worker 持有的随对话或任务结束；平台外客户端（如 Claude Code）持有的可以在这里撤销。',
-              'The Handles acting for you now, by session, newest first — never the token itself. Those the platform holds for your agents and Workers end with their chat or Task; one a client outside the platform holds (such as Claude Code) can be revoked here.',
+              'The session credentials acting for you now, by session, newest first — never the token itself. Those the platform holds for your agents and Workers end with their chat or task; one a client outside the platform holds (such as Claude Code) can be revoked here.',
             )}
       </p>
       {ended !== null ? (
@@ -236,14 +236,14 @@ export function HandlesList({
           {more
             ? t(
                 '已读到的会话凭证里还没有这一类的，点「加载更多」接着读。',
-                'None of the Handles read so far is of this kind; load more to read on.',
+                'None of the session credentials read so far is of this kind; load more to read on.',
               )
             : scope === 'service'
               ? t(
                   '这个服务账号现在没有有效的会话凭证。',
-                  'This service account has no live Handle now.',
+                  'This service account has no live session credential now.',
                 )
-              : t('现在没有代表你的会话凭证。', 'No Handle is acting for you now.')}
+              : t('现在没有代表你的会话凭证。', 'No session credential is acting for you now.')}
         </p>
       ) : (
         <ul className="stack-s" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -279,7 +279,7 @@ export function HandlesList({
       {handles.loadMoreError !== null ? (
         <ErrorBanner
           error={handles.loadMoreError}
-          title={t('无法加载更多会话凭证', 'Could not load more Handles')}
+          title={t('无法加载更多会话凭证', 'Could not load more session credentials')}
           testId={`handles-${scope}-more-error`}
         />
       ) : null}
@@ -302,21 +302,21 @@ function endedText(ended: { count: number; kind: SessionKind }, t: Translate): s
     return service
       ? t(
           `已撤销：这个${kind}的凭证已失效，用它的自动化会被拒绝，要再用需要重新签发并换上新凭证。`,
-          `Revoked: the Handle of that ${lowerFirst(kind)} no longer works; automation using it is refused until a new one is issued and swapped in.`,
+          `Revoked: the session credential of that ${lowerFirst(kind)} no longer works; automation using it is refused until a new one is issued and swapped in.`,
         )
       : t(
           `已撤销：这个${kind}的凭证已失效，用它的客户端会被拒绝，要再用需要重新签发。`,
-          `Revoked: the Handle of that ${lowerFirst(kind)} no longer works; a client using it is refused and needs a new one.`,
+          `Revoked: the session credential of that ${lowerFirst(kind)} no longer works; a client using it is refused and needs a new one.`,
         );
   }
   return service
     ? t(
         `已撤销：这个${kind}下的 ${ended.count} 个凭证已失效，用它们的自动化会被拒绝，要再用需要重新签发并换上新凭证。`,
-        `Revoked: the ${ended.count} Handles of that ${lowerFirst(kind)} no longer work; automation using them is refused until new ones are issued and swapped in.`,
+        `Revoked: the ${ended.count} session credentials of that ${lowerFirst(kind)} no longer work; automation using them is refused until new ones are issued and swapped in.`,
       )
     : t(
         `已撤销：这个${kind}下的 ${ended.count} 个凭证已失效，用它们的客户端会被拒绝，要再用需要重新签发。`,
-        `Revoked: the ${ended.count} Handles of that ${lowerFirst(kind)} no longer work; a client using them is refused and needs a new one.`,
+        `Revoked: the ${ended.count} session credentials of that ${lowerFirst(kind)} no longer work; a client using them is refused and needs a new one.`,
       );
 }
 
@@ -386,7 +386,7 @@ function SessionRow({
           <When at={issuedAt} />
           {t('，到期 ', '; expires ')}
           <When at={expiresAt} />
-          {count > 1 ? t(` · ${count} 个凭证`, ` · ${count} Handles`) : null}
+          {count > 1 ? t(` · ${count} 个凭证`, ` · ${count} session credentials`) : null}
         </span>
         <details className="disclosure">
           <summary>
@@ -406,13 +406,13 @@ function SessionRow({
             {group.holder === 'container'
               ? t(
                   '随它的对话或任务结束，不能在这里撤销；要提前结束，停止那个对话或任务。',
-                  'It ends with its chat or Task and cannot be revoked here; to end it sooner, stop that chat or Task.',
+                  'It ends with its chat or task and cannot be revoked here; to end it sooner, stop that chat or task.',
                 )
               : revocable === undefined
                 ? t('你不能撤销这个会话。', 'You cannot revoke this session.')
                 : t(
-                    '你的角色只能查看，不能撤销；要提前结束，请平台管理员在「集成 → 外部运行时」里吊销。',
-                    'Your role can only look, not revoke; to end it sooner, ask a platform administrator to revoke it under Integrations → External runtimes.',
+                    '你的角色只能查看，不能撤销；要提前结束，需要平台管理员在「集成 → 外部运行时」里吊销。',
+                    'Your role can only look, not revoke; to end it sooner, a platform administrator can revoke it under Integrations → External runtimes.',
                   )}
           </span>
         ) : (
@@ -451,9 +451,9 @@ function SessionRow({
                 count > 1
                   ? t(
                       `会话下的 ${count} 个凭证立即失效`,
-                      `Its ${count} Handles stop working at once`,
+                      `Its ${count} session credentials stop working at once`,
                     )
-                  : t('这个凭证立即失效', 'Its Handle stops working at once'),
+                  : t('这个凭证立即失效', 'Its session credential stops working at once'),
                 service
                   ? t(
                       '用这个凭证的自动化（如采集器、脚本）立即被拒绝，直到重新签发并换上新凭证',
@@ -469,7 +469,7 @@ function SessionRow({
               errorOverrides={{
                 handle_container_held: t(
                   '这个凭证由平台为智能体或 Worker 持有，随它的对话或任务结束，不能在这里撤销。',
-                  'The platform holds this Handle for an agent or a Worker; it ends with its chat or Task and cannot be revoked here.',
+                  'The platform holds this session credential for an agent or a Worker; it ends with its chat or task and cannot be revoked here.',
                 ),
               }}
               onConfirm={async () => {

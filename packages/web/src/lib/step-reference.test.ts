@@ -20,7 +20,7 @@ describe('legacy 493: invalid_step_reference read as which step and why', () => 
       operationName: 'orders."lookup"',
     });
     expect(refusal && stepReferenceText(refusal, zh)).toMatch(
-      /^第 2 步（Operation「orders\."lookup"」）：这个 Operation 没有发布/,
+      /^第 2 步（动作「orders\."lookup"」）：这个动作没有发布/,
     );
   });
 

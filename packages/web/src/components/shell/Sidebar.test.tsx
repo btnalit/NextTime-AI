@@ -890,7 +890,7 @@ describe('Sidebar', () => {
           .getAllByRole('group')
           .map((group) => group.getAttribute('aria-label')),
       ).toEqual(['最近', '其他工作区']);
-      expect(optionTexts()).toEqual(['BBeta成员', 'AAcme所有者 · 当前', 'GGamma操作员']);
+      expect(optionTexts()).toEqual(['BBeta成员', 'AAcme所有者 · 当前', 'GGamma运维']);
 
       const box = screen.getByRole('combobox', { name: '搜索工作区' });
       fireEvent.keyDown(box, { key: 'ArrowUp' });
@@ -900,7 +900,7 @@ describe('Sidebar', () => {
       fireEvent.change(box, { target: { value: 'nope' } });
       expect(screen.getByText('没有找到「nope」')).toBeTruthy();
       fireEvent.change(box, { target: { value: 'gam' } });
-      expect(optionTexts()).toEqual(['GGamma操作员']);
+      expect(optionTexts()).toEqual(['GGamma运维']);
       fireEvent.keyDown(box, { key: 'Enter' });
       expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-3');
     });
@@ -1057,7 +1057,7 @@ describe('MobileTopBar', () => {
       />,
     );
     // Legacy 354: in the viewer's language.
-    expect(screen.getByText('NextTime AI · Acme · 操作员及以上')).toBeTruthy();
+    expect(screen.getByText('NextTime AI · Acme · 运维及以上')).toBeTruthy();
   });
 
   // Legacy 596 (UX on #924, P2-1): at this width the top bar is the only place the workspace shows

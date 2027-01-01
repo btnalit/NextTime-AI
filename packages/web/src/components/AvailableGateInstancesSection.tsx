@@ -153,8 +153,8 @@ export function AvailableGateInstancesSection({
             `Enabled in this workspace: ${row.displayName}`,
           ),
       description: t(
-        `已发布 ${result.publishedOperationNames.length} 个 Operation${skipped > 0 ? `，跳过 ${skipped} 个已存在的` : ''}${held > 0 ? `，${held} 个没有发布（见下方）` : ''}。`,
-        `Published ${result.publishedOperationNames.length} operation(s)${skipped > 0 ? `, skipped ${skipped} already there` : ''}${held > 0 ? `, ${held} not published (see below)` : ''}.`,
+        `已发布 ${result.publishedOperationNames.length} 个动作${skipped > 0 ? `，跳过 ${skipped} 个已存在的` : ''}${held > 0 ? `，${held} 个没有发布（见下方）` : ''}。`,
+        `Published ${result.publishedOperationNames.length} action(s)${skipped > 0 ? `, skipped ${skipped} already there` : ''}${held > 0 ? `, ${held} not published (see below)` : ''}.`,
       ),
     });
     available.mutate((data) => ({
@@ -211,10 +211,16 @@ export function AvailableGateInstancesSection({
                 'This gate does not run on each member’s own account, so there is no credential for you to enter: it uses one the platform shares, or the gate’s own.',
               )
             : canEnterCredential
-              ? t(
-                  '要录入凭证的那个门不在下面的平台实例里，这里没有它的「录入我的凭证」。请找工作区所有者确认这个门是怎么接入的。',
-                  'The gate to enter a credential for is not among the platform instances below, so there is no “Enter my credential” for it here. Ask a workspace owner how that gate is connected.',
-                )
+              ? // Legacy 1144: only an owner can enable here, and an owner has nobody to ask.
+                canEnable
+                ? t(
+                    '要录入凭证的那个门不在下面的平台实例里，这里没有它的「录入我的凭证」。到「已接入」里打开它，可以看到它是怎么接入的。',
+                    'The gate to enter a credential for is not among the platform instances below, so there is no “Enter my credential” for it here. Open it under “Connected” to see how it is connected.',
+                  )
+                : t(
+                    '要录入凭证的那个门不在下面的平台实例里，这里没有它的「录入我的凭证」。请找工作区所有者确认这个门是怎么接入的。',
+                    'The gate to enter a credential for is not among the platform instances below, so there is no “Enter my credential” for it here. Ask a workspace owner how that gate is connected.',
+                  )
               : t(
                   '你的角色不能在这里录入自己的凭证。',
                   'Your role cannot enter its own credential here.',
@@ -392,7 +398,7 @@ function availableGateColumns(
     },
     {
       id: 'operations',
-      header: 'Operation 数',
+      header: '动作数',
       cellClassName: 'mono',
       cell: (row) => row.operationCount,
     },
@@ -449,7 +455,11 @@ function AvailableGateWorkspaceCell({
         <div className="stack-s">
           {/* Legacy 388: on a card this cell has no 本工作区 header over it, and 平台状态 also
               reads 已启用 — so the link says whose. */}
-          <a href={hrefs.gatekeeper(row.gatekeeperId)}>{t('本工作区已启用', 'Enabled here')}</a>
+          <a href={hrefs.gatekeeper(row.gatekeeperId)}>
+            {row.detached === true
+              ? t('本工作区已断开，去接回', 'Disconnected here: reconnect it')
+              : t('本工作区已启用', 'Enabled here')}
+          </a>
           {/* Legacy 1025: only an instance that runs on each member's own account takes one; the
               kernel refuses the token for any other (`credential_mode_mismatch`). */}
           {canEnterCredential && row.credentialMode === 'connected_account' ? (
@@ -472,8 +482,8 @@ function AvailableGateWorkspaceCell({
       ) : !announcedOperations ? (
         <span className="muted" data-testid={`available-gate-not-ready-${row.gateId}`}>
           {t(
-            '还没有声明任何 Operation，暂不能启用：等门自注册后再来。',
-            'No Operations announced yet, so it cannot be enabled — come back once the gate announces.',
+            '还没有声明任何动作，暂不能启用：等门自注册后再来。',
+            'No actions announced yet, so it cannot be enabled — come back once the gate announces.',
           )}
         </span>
       ) : canEnable ? (
@@ -507,9 +517,7 @@ function AvailableGateWorkspaceCell({
         />
       )}
       {published !== null ? (
-        <Notice>
-          {t(`已发布 ${published} 个 Operation`, `Published ${published} operation(s)`)}
-        </Notice>
+        <Notice>{t(`已发布 ${published} 个动作`, `Published ${published} action(s)`)}</Notice>
       ) : null}
       {enabledResult !== null ? (
         <>
@@ -584,8 +592,8 @@ function EmptyCatalogForAdmin({ http }: { readonly http: CapabilityCaller }) {
           `${notEnabled.length} gate instance(s) on the platform are not enabled yet`,
         )}
         body={t(
-          '打开实例，确认它公布的 Operation 后点「启用」；接入包是「平台预置」时，它随即出现在这里供本工作区启用。',
-          'Open the instance, check the operations it announces and press Enable; once its connector is platform preset it shows up here for this workspace.',
+          '打开实例，确认它公布的动作后点「启用」；接入包是「平台预置」时，它随即出现在这里供本工作区启用。',
+          'Open the instance, check the actions it announces and press Enable; once its connector is platform preset it shows up here for this workspace.',
         )}
         action={
           <span className="row row-wrap">

@@ -517,6 +517,32 @@ describe('GatekeeperBase', () => {
       checksOperationDigest: true,
     });
   });
+
+  it('is degraded while its own configuration refuses an Operation it lists, and names it (legacy 1185)', async () => {
+    const gate = new GatekeeperBase({
+      manifest: [],
+      transport: { ...fakeTransport(), unusableOperations: () => ['host.uptime'] },
+      credentialResolver: { resolve: async () => ({}) },
+      idempotencyStore: new InMemoryIdempotencyStore(),
+    });
+    await expect(gate.health()).resolves.toEqual({
+      status: 'degraded',
+      unusableOperations: ['host.uptime'],
+      checksOperationDigest: true,
+    });
+    // A target that is down stays down.
+    const down = new GatekeeperBase({
+      manifest: [],
+      transport: {
+        ...fakeTransport(),
+        health: async () => ({ status: 'down' }),
+        unusableOperations: () => ['host.uptime'],
+      },
+      credentialResolver: { resolve: async () => ({}) },
+      idempotencyStore: new InMemoryIdempotencyStore(),
+    });
+    await expect(down.health()).resolves.toMatchObject({ status: 'down' });
+  });
 });
 
 describe('GatekeeperBase: the approved definition (legacy K)', () => {

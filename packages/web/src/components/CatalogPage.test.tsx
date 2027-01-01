@@ -345,7 +345,7 @@ describe('CatalogPage', () => {
         .map((heading) => heading.textContent),
     ).toEqual(['做什么', '怎么管', '参数', '谁在用']);
     expect(within(detail).getByTestId('catalog-detail-approval').textContent).toBe(
-      '可以自动批准：审批策略允许时直接执行，不允许时要有人批准。',
+      '可以自动批准：审批规则允许时直接执行，不允许时要有人批准。',
     );
     expect(
       within(within(detail).getByTestId('operation-detail-params'))
@@ -1348,7 +1348,7 @@ describe('CatalogPage', () => {
     });
     renderPage(http, 'operations', 'gk-1::stock.reserve');
     const notice = await screen.findByTestId('operation-gate-owned-params');
-    await waitFor(() => expect(notice.textContent).toContain('agent 或成员提议的'));
+    await waitFor(() => expect(notice.textContent).toContain('智能体或成员提议的'));
     expect(screen.queryByTestId('operation-gate-owned-resync')).toBeNull();
   });
 
@@ -1718,7 +1718,7 @@ describe('CatalogPage', () => {
       const detail = await selectRow(await screen.findByTestId('catalog-row'));
       const notice = await within(detail).findByTestId('worker-detail-gate-gaps');
       expect(notice.textContent).toContain(
-        '你的入口 agent 能委派这一版，但委派出去的 Worker 用不了下面的门',
+        '你的智能体能委派这一版，但委派出去的 Worker 用不了下面的门',
       );
       const lines = within(notice).getAllByTestId('worker-detail-gate-gap');
       expect(lines).toHaveLength(2);
@@ -1733,6 +1733,55 @@ describe('CatalogPage', () => {
         tags.map((tag) => tag.closest('[data-gate-id]')?.getAttribute('data-gate-id')),
       ).toEqual(['gk-2', 'gk-3']);
       expect(tags.map((tag) => tag.textContent)).toEqual(['未授权', '工作区策略未包含']);
+    });
+
+    it('C-011: a gate the workspace disconnected says so, and leads to where it is reconnected', async () => {
+      const off = {
+        granted: false,
+        inEntryScope: false,
+        status: 'unreachable',
+        reason: 'detached',
+      };
+      const http = scriptedHttp({
+        list_worker_definitions: definitions,
+        execution_readiness: () => ({
+          principalId: 'p-1',
+          ready: false,
+          missing: [],
+          gates: [
+            gate('gk-1', 'prod-docker'),
+            gate('gk-2', 'billing', off),
+            gate('gk-3', 'crm', off),
+          ],
+          workers: [
+            {
+              definitionId: 'wd-1',
+              version: 2,
+              name: 'Fixer',
+              delegable: false,
+              reachableGateCount: 0,
+              blockedBy: [{ code: 'detached', gateId: 'gk-2', workerDefinitionId: 'wd-1' }],
+            },
+          ],
+        }),
+      });
+      renderPage(http, 'workers');
+      const detail = await selectRow(await screen.findByTestId('catalog-row'));
+      const notice = await within(detail).findByTestId('worker-detail-gate-gaps');
+      const lines = within(notice).getAllByTestId('worker-detail-gate-gap');
+      expect(lines.map((line) => line.textContent)).toEqual([
+        expect.stringContaining('它要在「billing」上执行动作，但工作区已断开这个系统。'),
+        expect.stringContaining('工作区已断开「crm」，接回并重新授权后才能用。'),
+      ]);
+      for (const [index, id] of ['gk-2', 'gk-3'].entries()) {
+        const link = within(lines[index] as HTMLElement).getByRole('link', { name: '去重新接回' });
+        expect(link.getAttribute('href')).toBe(`#/govern/systems/${id}`);
+      }
+      expect(
+        within(detail)
+          .getAllByTestId('worker-detail-gate-gap-tag')
+          .map((tag) => tag.textContent),
+      ).toEqual(['已断开', '已断开']);
     });
 
     it('says the reader’s entry agent cannot delegate the version at all when readiness says so', async () => {
@@ -1761,7 +1810,7 @@ describe('CatalogPage', () => {
       renderPage(http, 'workers');
       const detail = await selectRow(await screen.findByTestId('catalog-row'));
       const notice = await within(detail).findByTestId('worker-detail-gate-gaps');
-      expect(notice.textContent).toContain('你的入口 agent 现在委派不了这一版');
+      expect(notice.textContent).toContain('你的智能体现在委派不了这一版');
       // UX acceptance of #1523 P2-1: what stops the delegation comes first, naming this Worker,
       // then a gate it needs to act on; the gate that only goes missing is listed apart, after.
       const blocking = within(
@@ -1769,7 +1818,7 @@ describe('CatalogPage', () => {
       ).getAllByTestId('worker-detail-gate-gap');
       expect(blocking.map((line) => line.textContent)).toEqual([
         expect.stringContaining('这个 Worker 在「我的智能体」里被取消了勾选'),
-        expect.stringContaining('它要在门「billing」上执行操作，但这个门还没有授权给你的'),
+        expect.stringContaining('它要在门「billing」上执行动作，但这个门还没有授权给你的'),
       ]);
       expect(notice.textContent).toContain('另外，委派出去后它也用不了这些门');
       const unusable = within(
@@ -2073,7 +2122,7 @@ describe('CatalogPage', () => {
     );
     const plain = await selectRow(rowOf('Plain'));
     expect(within(plain).getByTestId('worker-detail-token-budget-default').textContent).toBe(
-      '没有声明，按工作区的每 Task 预算',
+      '没有声明，按工作区的每任务预算',
     );
     // An entry definition declares no budget.
     const entry = await selectRow(
@@ -2126,7 +2175,7 @@ describe('CatalogPage', () => {
     }
     const old = await selectRow(byVersion(1));
     expect(within(old).getByTestId('worker-detail-not-in-use').textContent).toMatch(
-      /入口 agent 用的是 v3。/,
+      /智能体用的是 v3。/,
     );
     fireEvent.click(within(old).getByTestId('worker-detail-open-in-use'));
     const inUse = await screen.findByTestId('worker-detail-in-use');
@@ -2663,7 +2712,7 @@ describe('CatalogPage', () => {
     renderPage(http, 'workers');
     const entrySection = await screen.findByTestId('workers-entry-section');
     const row = within(entrySection).getByTestId('catalog-row');
-    expect(row.textContent).toMatch(/入口 agent/);
+    expect(row.textContent).toMatch(/智能体/);
     expect(row.textContent).not.toMatch(/未命名/);
     expect(row.textContent).not.toContain(uuid);
   });
@@ -4683,7 +4732,7 @@ describe('CatalogPage — confirming the answers that mean “not there” on Pu
     // "Confirmed", not "confirmed when publishing": a revision carries the confirmation it replaces.
     expect(reviewed.textContent).toContain('确认于');
     expect(reviewed.textContent).not.toContain('发布时确认');
-    expect(reviewed.textContent).toContain('门用的凭据看得到要查的东西');
+    expect(reviewed.textContent).toContain('门用的凭证看得到要查的东西');
     expect(within(detail).queryByTestId('operation-absent-review')).toBeNull();
 
     detail = await selectRow(await rowNamed('unit.show'));
@@ -5803,7 +5852,7 @@ describe('CatalogPage — Skill usage (S11 W1a E2-1)', () => {
     const detail = await selectRow(await screen.findByTestId('catalog-row'));
     const usage = await within(detail).findByTestId('skill-usage-version-1');
     expect(usage.textContent).toContain('完成 3 · 失败 1');
-    expect(within(usage).getByTestId('skill-usage-attainment').textContent).toBe('67%（2 / 3）');
+    expect(within(usage).getByTestId('skill-usage-attainment').textContent).toBe('2 / 3');
     expect(http.calls.find((call) => call.name === 'get_skill_stats')?.params).toEqual({
       skillId: 'sk-1',
     });
@@ -5902,7 +5951,7 @@ describe('CatalogPage — Worker usage (S11 GO16a)', () => {
       within(within(usage).getByTestId('worker-usage-version-1-numbers')).getByTestId(
         'worker-usage-attainment',
       ).textContent,
-    ).toBe('50%（1 / 2）');
+    ).toBe('1 / 2');
     expect(http.calls.find((call) => call.name === 'get_worker_definition_stats')?.params).toEqual({
       definitionId: 'wd-1',
     });
@@ -5977,6 +6026,7 @@ describe('CatalogPage — Procedure usage (S11 W1a E2-2)', () => {
               refuted: 0,
             },
             claims: { turns: 0, achieved: 0, notAchieved: 0, lastClaimedAt: null },
+            checks: [],
             reviewSuggested: false,
             segments: [],
           },
@@ -5992,9 +6042,7 @@ describe('CatalogPage — Procedure usage (S11 W1a E2-2)', () => {
     const detail = await selectRow(await screen.findByTestId('catalog-row'));
     const usage = await within(detail).findByTestId('procedure-usage-version-1');
     expect(usage.textContent).toContain('进行中 1 · 已结束 3');
-    expect(within(usage).getByTestId('procedure-usage-attainment').textContent).toBe(
-      '67%（2 / 3）',
-    );
+    expect(within(usage).getByTestId('procedure-usage-attainment').textContent).toBe('2 / 3');
     expect(http.calls.find((call) => call.name === 'get_procedure_stats')?.params).toEqual({
       procedureId: 'pr-1',
     });

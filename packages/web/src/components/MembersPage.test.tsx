@@ -563,7 +563,7 @@ describe('MembersPage', () => {
     expect(within(drawer).queryByRole('button', { name: /轮换/ })).toBeNull();
     expect(within(drawer).getByTestId('principal-no-person-key').textContent).toContain('密码');
     expect(within(drawer).getByLabelText(/角色/)).toBeTruthy();
-    expect(within(drawer).getByRole('button', { name: '停用…' })).toBeTruthy();
+    expect(within(drawer).getByRole('button', { name: '移出工作区…' })).toBeTruthy();
     expect(http.calls.some((call) => call.name === 'rotate_api_key')).toBe(false);
   });
 
@@ -576,7 +576,7 @@ describe('MembersPage', () => {
     openMember((await screen.findAllByTestId('member-row'))[0] as HTMLElement);
     const drawer = await screen.findByTestId('principal-detail');
 
-    expect(within(drawer).queryByRole('button', { name: '停用…' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: '移出工作区…' })).toBeNull();
     expect(within(drawer).getByTestId('principal-self-no-disable').textContent).toContain(
       '另一位所有者',
     );
@@ -601,7 +601,7 @@ describe('MembersPage', () => {
     const drawer = await screen.findByTestId('principal-detail');
 
     expect(within(drawer).queryByLabelText(/角色/)).toBeNull();
-    expect(within(drawer).queryByRole('button', { name: '停用…' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: '移出工作区…' })).toBeNull();
     expect(within(drawer).getByTestId('principal-last-owner').textContent).toContain(
       '最后一位有效的所有者',
     );
@@ -609,7 +609,7 @@ describe('MembersPage', () => {
 
   // Legacy 729 (#1193 UX P3): someone added back after a removal has a new membership; the old,
   // disabled one would read as a duplicate of it, so the disabled ones fold away below.
-  it('disabled members fold into a closed 「已停用的成员（N）」 section below the active ones, still openable', async () => {
+  it('disabled members fold into a closed 「已移出和停用的（N）」 section below the active ones, still openable', async () => {
     const bobNow = principal({ id: 'p-2', displayName: 'Bob' });
     const bobBefore = principal({
       id: 'p-1',
@@ -627,14 +627,14 @@ describe('MembersPage', () => {
         .getAllByTestId('member-row')
         .map((row) => row.textContent),
     ).toEqual([expect.stringContaining('Carol'), expect.stringContaining('Bob')]);
-    expect(within(list).queryByText('已停用')).toBeNull();
+    expect(within(list).queryByText('已移出')).toBeNull();
 
     const folded = screen.getByTestId('members-disabled') as HTMLDetailsElement;
     expect(folded.open).toBe(false);
-    expect(folded.querySelector('summary')?.textContent).toBe('已停用的成员（1）');
+    expect(folded.querySelector('summary')?.textContent).toBe('已移出和停用的（1）');
     const old = within(folded).getByTestId('member-row');
     expect(old.textContent).toContain('Bob');
-    expect(within(old).getByText('已停用')).toBeTruthy();
+    expect(within(old).getByText('已移出')).toBeTruthy();
     openMember(old);
     expect(await screen.findByTestId('principal-detail')).toBeTruthy();
   });
@@ -656,7 +656,7 @@ describe('MembersPage', () => {
     const drawer = await screen.findByTestId('principal-detail');
 
     expect(within(drawer).queryByTestId('principal-last-owner')).toBeNull();
-    expect(within(drawer).getByRole('button', { name: '停用…' })).toBeTruthy();
+    expect(within(drawer).getByRole('button', { name: '移出工作区…' })).toBeTruthy();
   });
 
   it('R-06: promoting a service credential to owner opens the irreversible confirm; cancelling calls nothing', async () => {
@@ -811,7 +811,7 @@ describe('MembersPage', () => {
     expect(drawer.textContent).toContain('不能自己改回来');
     fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'operator' } });
     const confirm = await screen.findByTestId('principal-role-confirm');
-    expect(confirm.textContent).toContain('把你自己改为操作员');
+    expect(confirm.textContent).toContain('把你自己改为运维');
     expect(confirm.textContent).toContain('把角色改回来也不恢复');
     expect(confirm.textContent).toContain('管理成员与凭证');
     expect(confirm.textContent).not.toContain('批准或驳回动作请求');
@@ -819,7 +819,7 @@ describe('MembersPage', () => {
   });
 
   // #1198 UX P2: disabled after the drawer read it — the refusal reads the members again, so the
-  // drawer says 已停用, offers no role change or disable, and keeps the refusal on screen.
+  // drawer says 已移出, offers no role change or disable, and keeps the refusal on screen.
   it('a role change refused as disabled reads the members again; the drawer turns read-only and keeps the refusal', async () => {
     const bob = principal({ role: 'operator' });
     let disabledNow = false;
@@ -848,12 +848,12 @@ describe('MembersPage', () => {
       }),
     );
 
-    await waitFor(() => expect(screen.getByTestId('principal-status').textContent).toBe('已停用'));
+    await waitFor(() => expect(screen.getByTestId('principal-status').textContent).toBe('已移出'));
     expect(http.calls.filter((call) => call.name === 'list_principals')).toHaveLength(2);
     expect(within(drawer).queryByLabelText(/角色/)).toBeNull();
-    expect(within(drawer).queryByRole('button', { name: '停用…' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: '移出工作区…' })).toBeNull();
     expect(within(drawer).getByTestId('principal-disabled-readonly').textContent).toContain(
-      '按登录名重新添加成员',
+      '已移出工作区',
     );
     expect(within(drawer).getByText(/都不能再改，什么也没有改/)).toBeTruthy();
   });
@@ -920,7 +920,7 @@ describe('MembersPage', () => {
   });
 
   it('a disabled member’s drawer says why the role cannot change, and the way back for its kind', async () => {
-    const person = principal({ disabledAt: '2026-09-02T00:00:00.000Z' });
+    const person = principal({ disabledAt: '2026-09-02T00:00:00.000Z', canBeAddedBack: true });
     const service = principal({
       id: 'p-svc',
       kind: 'service',
@@ -937,9 +937,11 @@ describe('MembersPage', () => {
 
     openMember(personRow);
     let note = await screen.findByTestId('principal-disabled-readonly');
-    expect(note.textContent).toContain('按登录名重新添加成员，会新建一条成员资格');
+    expect(note.textContent).toContain('重新加入会新建一条成员资格');
     expect(note.textContent).not.toContain('服务账号');
-    expect(screen.queryByLabelText(/角色/)).toBeNull();
+    // No picker for the role it had: only the one for coming back.
+    expect(screen.queryByLabelText('角色')).toBeNull();
+    expect(within(note).getByLabelText(/重新加入后的角色/)).toBeTruthy();
 
     openMember(serviceRow);
     await waitFor(() =>
@@ -949,6 +951,122 @@ describe('MembersPage', () => {
     );
     note = screen.getByTestId('principal-disabled-readonly');
     expect(note.textContent).not.toContain('登录名');
+    expect(within(note).queryByTestId('member-add-back')).toBeNull();
+  });
+
+  describe('C-010: adding a removed person back from their row', () => {
+    const me = principal({ id: 'p-owner', role: 'owner', displayName: 'Alice' });
+    const removed = principal({
+      id: 'p-1',
+      role: 'operator',
+      displayName: 'Bob',
+      disabledAt: '2026-09-02T00:00:00.000Z',
+      canBeAddedBack: true,
+    });
+
+    async function openRemoved(http: ReturnType<typeof scriptedHttp>): Promise<HTMLElement> {
+      renderPage(http);
+      openMember(within(await screen.findByTestId('members-disabled')).getByTestId('member-row'));
+      return screen.findByTestId('principal-detail');
+    }
+
+    it('adds them back by the removed membership’s id with the role shown, then says so and reads the list again', async () => {
+      let back = false;
+      const http = scriptedHttp({
+        list_principals: () => ({
+          items: back
+            ? [me, { ...removed, canBeAddedBack: false }, principal({ id: 'p-9', role: 'builder' })]
+            : [me, removed],
+        }),
+        add_member: () => {
+          back = true;
+          return principal({ id: 'p-9', role: 'builder', displayName: 'Bob' });
+        },
+      });
+      const drawer = await openRemoved(http);
+      const picker = within(drawer).getByLabelText(/重新加入后的角色/) as HTMLSelectElement;
+      expect(picker.value).toBe('operator');
+      fireEvent.change(picker, { target: { value: 'builder' } });
+      // Picking a role sends nothing.
+      expect(http.calls.some((call) => call.name === 'add_member')).toBe(false);
+      const button = within(drawer).getByRole('button', { name: '重新加入工作区' });
+      fireEvent.click(button);
+      fireEvent.click(button);
+
+      await waitFor(() => expect(screen.queryByTestId('principal-detail')).toBeNull());
+      expect(http.calls.filter((call) => call.name === 'add_member').map((c) => c.params)).toEqual([
+        { principalId: 'p-1', role: 'builder' },
+      ]);
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId('members-list')).getAllByTestId('member-row'),
+        ).toHaveLength(2),
+      );
+      // The button that did it is gone: focus is on the row they have now.
+      await waitFor(() =>
+        expect(document.activeElement?.closest('[data-principal-id]')).toBe(
+          screen.getByTestId('members-list').querySelector('[data-principal-id="p-9"]'),
+        ),
+      );
+    });
+
+    it('added back past the page the list has read: focus goes to the folded group they were opened from', async () => {
+      const http = scriptedHttp({
+        list_principals: () => ({ items: [me, removed], nextCursor: 'next' }),
+        add_member: () => principal({ id: 'p-9', role: 'operator', displayName: 'Bob' }),
+      });
+      const drawer = await openRemoved(http);
+      fireEvent.click(within(drawer).getByRole('button', { name: '重新加入工作区' }));
+      await waitFor(() => expect(screen.queryByTestId('principal-detail')).toBeNull());
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByTestId('members-disabled').querySelector('summary'),
+        ),
+      );
+    });
+
+    it('a former owner is offered back as a member, not as an owner', async () => {
+      const drawer = await openRemoved(
+        scriptedHttp({
+          list_principals: () => ({ items: [me, { ...removed, role: 'owner' }] }),
+        }),
+      );
+      expect((within(drawer).getByLabelText(/重新加入后的角色/) as HTMLSelectElement).value).toBe(
+        'member',
+      );
+    });
+
+    it('a row that is no longer theirs says so and offers nothing', async () => {
+      const drawer = await openRemoved(
+        scriptedHttp({
+          list_principals: () => ({ items: [me, { ...removed, canBeAddedBack: false }] }),
+        }),
+      );
+      expect(within(drawer).getByTestId('principal-not-addable-back').textContent).toContain(
+        '已经加回来',
+      );
+      expect(within(drawer).queryByTestId('member-add-back')).toBeNull();
+    });
+
+    it('a platform account that is off is named as the reason; a refusal as out of date reads the list again', async () => {
+      let refusal = new HttpError('capability_error', 'no such user', 'user_not_found');
+      let gone = false;
+      const http = scriptedHttp({
+        list_principals: () => ({ items: [me, { ...removed, canBeAddedBack: !gone }] }),
+        add_member: () => Promise.reject(refusal),
+      });
+      const drawer = await openRemoved(http);
+      fireEvent.click(within(drawer).getByTestId('principal-add-back'));
+      expect((await screen.findByTestId('add-back-account-off')).textContent).toContain(
+        '需要平台管理员先启用账号',
+      );
+      refusal = new HttpError('capability_error', 'not addable back', 'conflict', {
+        reason: 'not_addable_back',
+      });
+      gone = true;
+      fireEvent.click(within(drawer).getByTestId('principal-add-back'));
+      expect(await screen.findByTestId('principal-not-addable-back')).toBeTruthy();
+    });
   });
 
   it('R-06: an agent Principal’s drawer shows no role / rotate / disable controls', async () => {
@@ -971,7 +1089,7 @@ describe('MembersPage', () => {
 
     expect(within(drawer).queryByLabelText(/角色/)).toBeNull();
     expect(within(drawer).queryByRole('button', { name: /轮换/ })).toBeNull();
-    expect(within(drawer).queryByRole('button', { name: '停用…' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: /停用…|移出工作区…/ })).toBeNull();
   });
 
   it('changing a member role calls set_principal_role and updates the row', async () => {
@@ -992,8 +1110,8 @@ describe('MembersPage', () => {
 
     // Asked first (it gives more), then the drawer and the row behind it follow.
     const confirm = await screen.findByTestId('principal-role-confirm');
-    fireEvent.click(within(confirm).getByRole('button', { name: '改为操作员' }));
-    await waitFor(() => expect(within(drawer).getByText('角色：操作员')).toBeTruthy());
+    fireEvent.click(within(confirm).getByRole('button', { name: '改为运维' }));
+    await waitFor(() => expect(within(drawer).getByText('角色：运维')).toBeTruthy());
     expect((within(row).getByLabelText('Bob 的角色') as HTMLSelectElement).value).toBe('operator');
   });
 
@@ -1076,10 +1194,10 @@ describe('MembersPage', () => {
     openMember(await screen.findByTestId('member-row'));
     const drawer = await screen.findByTestId('principal-detail');
 
-    fireEvent.click(within(drawer).getByRole('button', { name: '停用…' }));
-    fireEvent.click(within(drawer).getByRole('button', { name: '确认停用' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: '移出工作区…' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: '确认移出' }));
 
-    await waitFor(() => expect(screen.getByTestId('principal-status').textContent).toBe('已停用'));
+    await waitFor(() => expect(screen.getByTestId('principal-status').textContent).toBe('已移出'));
     expect(http.calls.some((call) => call.name === 'disable_principal')).toBe(true);
   });
 
@@ -1160,13 +1278,13 @@ describe('MembersPage', () => {
       fireEvent.change(picker, { target: { value: 'member' } });
       const confirm = await screen.findByTestId('principal-role-confirm');
       fireEvent.click(within(confirm).getByRole('button', { name: '改为成员' }));
-      const summary = await screen.findByText('已停用的成员（1）');
+      const summary = await screen.findByText('已移出和停用的（1）');
       await waitFor(() => expect(document.activeElement).toBe(summary));
       // The confirm went with the row: the toast is where the refusal is read.
       expect(pushToast).toHaveBeenCalledWith(
         expect.objectContaining({
           title: '没能修改「Bob」的角色',
-          description: '这个成员已停用，角色和 API key 都不能再改，什么也没有改。',
+          description: '这个成员已被移出或停用，角色和 API key 都不能再改，什么也没有改。',
         }),
       );
     });
@@ -1275,8 +1393,8 @@ describe('MembersPage', () => {
       const [, row] = await screen.findAllByTestId('member-row');
       openMember(row as HTMLElement);
       const drawer = await screen.findByTestId('principal-detail');
-      fireEvent.click(within(drawer).getByRole('button', { name: '停用…' }));
-      fireEvent.click(within(drawer).getByRole('button', { name: '确认停用' }));
+      fireEvent.click(within(drawer).getByRole('button', { name: '移出工作区…' }));
+      fireEvent.click(within(drawer).getByRole('button', { name: '确认移出' }));
       await screen.findByTestId('principal-status');
       fireEvent.click(screen.getByTestId('drawer-close'));
       await waitFor(() => expect(screen.queryByTestId('principal-detail')).toBeNull());
@@ -1287,15 +1405,15 @@ describe('MembersPage', () => {
       );
     });
 
-    it('「停用…」 in a row opens the drawer already asking, with nothing sent', async () => {
+    it('「移出工作区…」 in a row opens the drawer already asking, with nothing sent', async () => {
       const http = scriptedHttp({ list_principals: () => ({ items: [me, bob] }) });
       renderPage(http);
       const [, row] = await screen.findAllByTestId('member-row');
       const menu = within(row as HTMLElement).getByTestId('member-row-menu');
       fireEvent.pointerDown(menu, { button: 0 });
-      fireEvent.click(await screen.findByRole('menuitem', { name: '停用…' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: '移出工作区…' }));
       const drawer = await screen.findByTestId('principal-detail');
-      expect(within(drawer).getByRole('button', { name: '确认停用' })).toBeTruthy();
+      expect(within(drawer).getByRole('button', { name: '确认移出' })).toBeTruthy();
       expect(http.calls.some((call) => call.name === 'disable_principal')).toBe(false);
     });
 
@@ -1333,6 +1451,19 @@ describe('MembersPage', () => {
       await within(form).findByLabelText('tickets');
       return form;
     }
+
+    it('C-011: a system the workspace disconnected is not offered', async () => {
+      const form = await openForm(
+        scriptedHttp({
+          list_principals: () => ({ items: [principal()] }),
+          list_gatekeepers: () => ({
+            items: [...systems, { id: 'g-3', name: 'old wiki', detached: true }],
+          }),
+        }),
+      );
+      expect(within(form).getByLabelText('staging')).toBeTruthy();
+      expect(within(form).queryByLabelText('old wiki')).toBeNull();
+    });
 
     it('shows the key first, then grants what was picked; one refused is named and tried again alone', async () => {
       let refuse = true;
@@ -1457,7 +1588,7 @@ describe('MembersPage', () => {
           list_gatekeepers: () => ({ items: systems }),
         }),
       );
-      expect(form.textContent).toContain('不授权也能用已接入系统的只读操作');
+      expect(form.textContent).toContain('不授权也能用已接入系统的只读动作');
       const role = within(form).getByLabelText('角色');
       fireEvent.change(role, { target: { value: 'auditor' } });
       expect(form.textContent).toContain('审计员不能用任何系统');

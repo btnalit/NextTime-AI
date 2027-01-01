@@ -358,7 +358,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
       const row = page.getByTestId(`connector-row-${CONNECTOR}`);
       await expect(row).toBeVisible({ timeout: 15_000 });
       await row.getByRole('button', { name: /的操作$/ }).click();
-      await page.getByRole('menuitem', { name: '允许调用的操作' }).click();
+      await page.getByRole('menuitem', { name: '允许调用的动作' }).click();
     }
 
     async function catalogHasOperation(name: string): Promise<boolean> {

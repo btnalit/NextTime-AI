@@ -424,7 +424,7 @@ describe('GoalsPage (S11 GO6)', () => {
       list_principals: () => PRINCIPALS,
     });
     renderPage(http);
-    expect((await screen.findByTestId('goals-empty')).textContent).toMatch(/入口智能体/);
+    expect((await screen.findByTestId('goals-empty')).textContent).toMatch(/智能体/);
   });
 
   it('design review P3-9: an auditor’s empty list does not tell them to hand the agent a task', async () => {

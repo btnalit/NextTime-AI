@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GOAL_RESULTS_PERIODS,
   NO_GOAL_FILTER,
   type Route,
   hrefs,
@@ -12,6 +13,7 @@ import {
   readGateCredentialLink,
   readGoalAcceptance,
   readGoalListFilter,
+  readGoalResults,
   readIntegrationsTab,
   readModelsTab,
   readOpenAdminAgentChat,
@@ -332,6 +334,19 @@ describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
     expect(routeFromHash(hrefs.goals(filter))).toEqual({ kind: 'goals' });
     expect(readGoalListFilter(hrefs.goals(filter))).toEqual(filter);
     expect(readGoalListFilter('#/work/goals?status=nope&scope=x')).toEqual(NO_GOAL_FILTER);
+  });
+
+  it('RS4-1: 目标’s 成效 tab and its period are in the address; the list’s addresses are not it', () => {
+    for (const period of GOAL_RESULTS_PERIODS) {
+      expect(readGoalResults(hrefs.goalResults(period))).toBe(period);
+      expect(routeFromHash(hrefs.goalResults(period))).toEqual({ kind: 'goals' });
+    }
+    expect(readGoalResults(hrefs.goalResults())).toBe('90');
+    expect(readGoalResults('#/work/goals?view=results&period=7')).toBe('90');
+    expect(readGoalResults(hrefs.goals())).toBeNull();
+    expect(
+      readGoalResults(hrefs.goals({ scope: 'mine', status: 'paused', requester: null })),
+    ).toBeNull();
   });
 
   it('11d: a link into a goal’s 验收 is the goal’s page, and names the round and check', () => {

@@ -157,7 +157,7 @@ export function ApprovalCard({
         <dd data-testid="approval-target">{target}</dd>
         {gatekeeper ? (
           <>
-            <dt>{t('门', 'Gatekeeper')}</dt>
+            <dt>{t('门', 'Gate')}</dt>
             <dd>
               <RefChip
                 kind="gatekeeper"
@@ -212,7 +212,7 @@ export function ApprovalCard({
             hint={
               required
                 ? t(
-                    '高影响操作：批准时必须说明理由，理由会记入审计。',
+                    '高影响动作：批准时必须说明理由，理由会记入审计。',
                     'High-impact action: approving requires a reason, and it is recorded in the audit log.',
                   )
                 : t('可选；拒绝或批准时一并记入审计。', 'Optional; recorded with the decision.')

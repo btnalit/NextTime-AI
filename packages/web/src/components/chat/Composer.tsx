@@ -127,7 +127,7 @@ export function Composer({
   return (
     <div className="composer-wrap">
       <form className="composer" onSubmit={composer.handleSubmit}>
-        <ChatModelHealthNotice running={runningModel} />
+        <ChatModelHealthNotice running={runningModel} http={http} />
         {/* S11 AA4e (UX P3-3 on #947): inside the composer, so it lines up with the input. */}
         {adminAgent ? <AdminAgentTargetsHint http={http} /> : null}
         {children}

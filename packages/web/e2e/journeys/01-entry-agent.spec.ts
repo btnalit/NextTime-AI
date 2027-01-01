@@ -129,10 +129,9 @@ const FAKE_DELEGATE_MARKER = '__nexttime_fake_delegate__';
 // The exact zh cause text `readiness-copy.ts`'s `missingCauseText` renders for each code — asserted
 // on directly (never the raw `code`, per this lane's own dispatch instruction and the component's
 // own doc comment "ui-audit S14 内部术语外泄").
-const READINESS_NO_ENABLED_GATE_TEXT =
-  '入口 agent 还没有任何可以作用的系统，先在系统接入启用一个门。';
+const READINESS_NO_ENABLED_GATE_TEXT = '智能体还没有任何可以作用的系统，先在系统接入启用一个门。';
 const READINESS_NO_PUBLISHED_WORKER_TEXT =
-  '入口 agent 委派任务时找不到可用的 Worker。安装能力包 ops-base 就有一个通用运维 Worker，也可以自己发布一个 Worker 定义。';
+  '智能体委派任务时找不到可用的 Worker。安装能力包 ops-base 就有一个通用运维 Worker，也可以自己发布一个 Worker 定义。';
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

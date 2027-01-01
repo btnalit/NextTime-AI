@@ -7,8 +7,8 @@ import {
   isSecretFieldValue,
   namesASecretField,
   secretFieldLiterals,
-  sliceKeepingPairs,
-} from '@nexttime/shared';
+} from '../secret-field-name.js';
+import { sliceKeepingPairs } from '../storable-text.js';
 import * as released from './secret-values-v0.70.0.js';
 import { AFTER_JSON_ESCAPE, FLAG_SEPARATOR } from './separators.js';
 import {
@@ -24,10 +24,10 @@ import {
 import { type PlacedReading, codesIn, readPastCodes, withoutCodes } from './terminal-codes.js';
 
 /**
- * substrate/redaction/secret-values: the kernel's one definition of "a value that looks like a
- * secret", and the scrubs that keep one out of anything an agent produced before a person sees it.
- * (It lives in the substrate so the graph store can apply it where it writes; governance/redaction
- * re-exports it.)
+ * redaction/secret-values: the platform's one definition of "a value that looks like a secret", and
+ * the scrubs that keep one out of anything an agent produced before a person sees it. (It lives in
+ * the domain layer so that what runs beside an agent can read with the kernel's own rule; the kernel
+ * imports it through its substrate/redaction and governance/redaction.)
  *
  * **Why the kernel scrubs.** An agent container runs pi's built-in `bash`/`read` next to its own
  * Handle (`CAPABILITY_HANDLE` in its environment), and the model can be talked — by a user or by an
@@ -120,7 +120,7 @@ export function scrubbedCut(text: string, length: number, scrub: (read: string) 
 /** A field name that names a secret (`apiKey0`, `x-api-key`, `PGPASSWORD`, `accessToken` —
  *  `maxTokens` stays): `@nexttime/shared`'s `namesASecretField`, the one rule the kernel's scrubs,
  *  its suspected-credential count and the console's display mask share. */
-export { namesASecretField } from '@nexttime/shared';
+export { namesASecretField } from '../secret-field-name.js';
 
 /** The words that make a name name a secret, as sources: in an upper-case env name anywhere
  *  (`ENV_SECRET_NAME`); as a name's last word, in any case (`LAST_WORD_SECRET_NAME`) or camel-cased

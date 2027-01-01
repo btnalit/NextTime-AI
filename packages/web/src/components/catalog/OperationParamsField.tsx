@@ -162,14 +162,14 @@ export function OperationParamsField({
       <div className="stack-s">
         <Field
           id={id}
-          label={t('Operation 参数（JSON，可空）', 'Operation params (JSON, optional)')}
+          label={t('动作参数（JSON，可空）', 'Action params (JSON, optional)')}
           hint={hint}
           error={error}
         >
           <Textarea
             className="input-mono"
             id={id}
-            aria-label={t('Operation 参数', 'Operation params')}
+            aria-label={t('动作参数', 'Action params')}
             value={text}
             onChange={(event) => onChange(event.target.value)}
             minRows={2}
@@ -200,8 +200,8 @@ export function OperationParamsField({
           ) : (
             <p className="text-3 text-small" data-testid={`${testPrefix}-json-only`}>
               {t(
-                '这段 JSON 里有这个 Operation 没有声明的参数、门自己设置的参数，或者类型对不上的值，只能用 JSON 编辑。',
-                'This JSON has a param the Operation does not declare, one only the gate sets, or a value of another type, so it can only be edited as JSON.',
+                '这段 JSON 里有这个动作没有声明的参数、门自己设置的参数，或者类型对不上的值，只能用 JSON 编辑。',
+                'This JSON has a param the action does not declare, one only the gate sets, or a value of another type, so it can only be edited as JSON.',
               )}
             </p>
           )
@@ -222,7 +222,7 @@ export function OperationParamsField({
         undefined
       }
     >
-      <legend className="text-small">{t('Operation 参数', 'Operation params')}</legend>
+      <legend className="text-small">{t('动作参数', 'Action params')}</legend>
       {hint !== undefined ? (
         <p className="field-hint" id={hintId}>
           {hint}
@@ -230,7 +230,7 @@ export function OperationParamsField({
       ) : null}
       {fillable.length === 0 ? (
         <p className="text-3 text-small" data-testid={`${testPrefix}-none`}>
-          {t('这个 Operation 没有要填的参数。', 'This Operation has no params to fill in.')}
+          {t('这个动作没有要填的参数。', 'This action has no params to fill in.')}
         </p>
       ) : (
         fillable.map((param) => {

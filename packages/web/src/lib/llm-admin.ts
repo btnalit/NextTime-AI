@@ -250,8 +250,8 @@ export function llmAdminErrorMessage(error: unknown, t: Translate): string | nul
     // the 「技术细节」 disclosure (`lib/errors.ts` `presentError`), not in this body (P1-1).
     case 'network':
       return t(
-        '无法连接模型代理：检查网络，或请平台管理员确认模型代理正在运行。',
-        'Could not reach the model proxy. Check the network, or ask a platform administrator to confirm the model proxy is running.',
+        '无法连接模型代理。先检查网络；网络没问题的话，需要平台管理员确认模型代理正在运行。',
+        'Could not reach the model proxy. Check the network first; if that is fine, a platform administrator needs to confirm the model proxy is running.',
       );
     case 'invalid_response':
       return t(
@@ -265,7 +265,7 @@ export function llmAdminErrorMessage(error: unknown, t: Translate): string | nul
       );
     case 'store_unwritable':
       return t(
-        '模型代理的状态目录不可写——请操作员在主机上运行 scripts/host-llm-proxy-init.sh 后重建 llm-proxy。',
+        '模型代理的状态目录不可写——请能登录主机的人运行 scripts/host-llm-proxy-init.sh 后重建 llm-proxy。',
         'The model proxy cannot write its state directory — the operator must run scripts/host-llm-proxy-init.sh on the host and recreate llm-proxy.',
       );
     case 'credential_missing':
@@ -338,7 +338,7 @@ export function llmAdminErrorMessage(error: unknown, t: Translate): string | nul
       return t('已存在同名供应商。', 'A provider with this id already exists.');
     case 'provider_from_file':
       return t(
-        '该供应商来自主机上的 llm-providers.yaml，不能在此删除——可停用它，或由操作员改 yaml。',
+        '该供应商来自主机上的 llm-providers.yaml，不能在此删除——可停用它，或由能登录主机的人改 yaml。',
         'This provider comes from llm-providers.yaml on the host — disable it here, or have the operator edit the yaml.',
       );
     case 'reserved_id':

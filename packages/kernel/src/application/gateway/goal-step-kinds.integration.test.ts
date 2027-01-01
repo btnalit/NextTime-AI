@@ -24,10 +24,11 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * (docs/procedure-steps-in-goals-design-2026-12-22.md §12): this version is what a later one, which
  * runs `operation` steps, is rolled back to. So a goal holding them — written here straight to the
  * tables, as nothing in this version writes one — reads whole on every goal read, ended or not, with
- * its text masked; an advance that reaches such a step pauses the run for a person and starts, fails
- * and retries nothing; and nobody can propose, revise into or confirm one. An `approval` step runs
- * (GO19a, `goal-step-approvals.integration.test.ts`); here it is read, and still refused from a
- * person.
+ * its text masked; and an advance that reaches such a step pauses the run for a person and starts,
+ * fails and retries nothing. What a plan may hold of one is
+ * `goal-step-operations.integration.test.ts`'s (GO19b). An `approval` step runs (GO19a,
+ * `goal-step-approvals.integration.test.ts`); here it is read, and refused with a credential in its
+ * question.
  * A stored check's `intent` (RS2) reads as it is stored, and only the goal's own checks take one.
  * A Worker step's `observe_compare` check (OC-0, docs/reading-compare-check-design-2026-12-31.md §7)
  * is one a later version makes: the same holds of its step as of an `operation` one. What a
@@ -691,7 +692,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    it('confirming, proposing or revising into such a step is refused, naming it', async () => {
+    it('confirming, proposing or revising into a question with a credential in it is refused, naming it', async () => {
       const goalRunId = await proposeStored([fetchStep(), GO, ACT]);
       const confirmed = await refusal(call('confirm_goal', { goalRunId, revision: 1 }));
       expect(confirmed).toMatchObject({
@@ -699,7 +700,6 @@ describe.runIf(DATABASE_URL !== undefined)(
         details: {
           problems: [
             'step "go": the prompt looks like it carries a credential (1 suspected) — a plan does not carry credentials',
-            'step "act": this version does not run operation steps',
           ],
         },
       });

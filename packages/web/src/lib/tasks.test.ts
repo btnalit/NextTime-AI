@@ -87,7 +87,7 @@ describe('workerDefinitionChoices (#541 acceptance: same-name Workers)', () => {
       kind: 'entry',
     };
     const [choice] = workerDefinitionChoices([unnamed], zh);
-    expect(choice?.label).toMatch(/^入口 agent$/);
+    expect(choice?.label).toMatch(/^智能体$/);
     expect(choice?.distinguisher).toBe('dddddddd');
   });
 });

@@ -41,6 +41,8 @@ export interface PrincipalRow {
   readonly displayName: string;
   readonly createdAt: string;
   readonly disabledAt?: string | null;
+  /** C-010: on a removed person only — whether `add_member` takes this row's id to add them back. */
+  readonly canBeAddedBack?: boolean;
   /** Set only for `kind: 'agent'` principals (a Worker's own identity) — links back to the
    *  WorkerDefinition that spawns it. */
   readonly workerDefinitionId?: string | null;
@@ -103,10 +105,10 @@ export function ownerCredentialConfirmCopy(t: Translate): {
     ),
     impact: [
       t(
-        '管理成员与凭证（添加、停用、改角色，签发 API key 与 Handle）',
-        'Manage members and credentials: add, disable, change roles, issue API keys and Handles',
+        '管理成员与凭证（添加、移出、改角色，签发 API key 与会话凭证）',
+        'Manage members and credentials: add, remove, change roles, issue API keys and session credentials',
       ),
-      t('批准或驳回动作请求', 'Approve or reject action requests'),
+      t('批准或拒绝动作请求', 'Approve or reject action requests'),
       t('修改授权、策略、配额与系统接入', 'Change grants, policies, quotas and system connections'),
     ],
   };
@@ -156,6 +158,8 @@ export interface GatekeeperListRow {
   readonly manifestVersion?: number | null;
   readonly operationCount: number;
   readonly createdAt: string;
+  /** C-011: an owner disconnected it from the workspace — it takes no grant until reconnected. */
+  readonly detached?: true;
 }
 
 export interface GatekeeperDetailOperation {
@@ -170,7 +174,7 @@ export interface GatekeeperDetailOperation {
 }
 
 /** `get_gatekeeper`'s live health probe (`GatekeeperDetailWireSchema.health`): `'ok' |
- *  'unreachable' | 'unauthorized'`, rendered with the same `gateHealth` chip every other gate
+ *  'misconfigured' | 'unreachable' | 'unauthorized'`, rendered with the same `gateHealth` chip every other gate
  *  health in the console uses (legacy 271 — an earlier lenient reader of guessed shapes showed
  *  every gate as 未知). */
 export type GatekeeperHealth = NonNullable<GatekeeperDetailWire['health']>;
@@ -180,12 +184,16 @@ export interface GatekeeperDetail extends GatekeeperListRow {
   /** Legacy 872: absent while the platform suspends this self-connected gate
    *  (`platformSuspension`) — the kernel does not probe it then. */
   readonly health?: GatekeeperHealth;
+  /** Legacy 1185: the Operations the gate's own configuration refuses, of those listed here. */
+  readonly unusableOperations?: GatekeeperDetailWire['unusableOperations'];
   /** Legacy 215: from the same probe — whether the gate says it checks each call against the
    *  definition the platform approved. Absent when the gate gave no answer. */
   readonly operationDigestCheck?: GatekeeperDetailWire['operationDigestCheck'];
   /** Legacy 674: present only while the platform suspends this self-connected gate — when, and
    *  the reason the administrator gave. Never who. */
   readonly platformSuspension?: { readonly suspendedAt: string; readonly reason?: string };
+  /** C-011: present only while the workspace has it disconnected — since when, and by whom. */
+  readonly detachment?: GatekeeperDetailWire['detachment'];
   /** Legacy 701, for a workspace owner only: the address the kernel calls this self-connected
    *  gate at (user info, query and fragment cut out). */
   readonly endpoint?: GatekeeperDetailWire['endpoint'];
@@ -193,6 +201,28 @@ export interface GatekeeperDetail extends GatekeeperListRow {
   readonly pendingAddressChange?: GatekeeperDetailWire['pendingAddressChange'];
   /** Legacy 715: how the gate's latest proposal to move ended — owners only. */
   readonly lastAddressChangeOutcome?: GatekeeperDetailWire['lastAddressChangeOutcome'];
+}
+
+/** Legacy 1185: how much of a system the gate's own configuration refuses — every published
+ *  Operation (`all`), every read (`reads`), or not that much (`some`: also while the names are not
+ *  known). `undefined` for a gate that is not `misconfigured`. */
+export type GateRefusal = 'all' | 'reads' | 'some';
+
+export function gateRefusal(
+  health: string | undefined,
+  detail: Pick<GatekeeperDetail, 'operations' | 'unusableOperations'> | undefined,
+  /** What the platform's own check refuses already (`definitionMismatch`): not left to call. */
+  mismatched: readonly { readonly operation: string }[],
+): GateRefusal | undefined {
+  if (health !== 'misconfigured') return undefined;
+  const refused = new Set(detail?.unusableOperations ?? []);
+  const isRefused = (op: GatekeeperDetailOperation) => refused.has(op.name);
+  const published = (detail?.operations ?? []).filter(
+    (op) => op.status === 'published' && !mismatched.some((entry) => entry.operation === op.name),
+  );
+  if (published.length > 0 && published.every(isRefused)) return 'all';
+  const reads = published.filter((op) => op.mode !== 'execute');
+  return reads.length > 0 && reads.every(isRefused) ? 'reads' : 'some';
 }
 
 // -------------------------------------------------------------------------------------------

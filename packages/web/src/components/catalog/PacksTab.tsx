@@ -1191,8 +1191,8 @@ function packLinkEndpointText(error: unknown, t: Translate): string {
   const refusal = ontologyLinkEndpointRefusalOf(error);
   if (!refusal) {
     return t(
-      '这个能力包的本体里有关系类型指向的对象类型，工作区里没有任何本体声明它（多半是它依赖的能力包还没装），或者装上会去掉别的本体还在用的对象类型，所以现在装不上，什么也没有改。「技术细节」里写着是哪个关系类型和对象类型；先装好提供这个类型的能力包，或请平台管理员处理。',
-      'A link type in this pack’s ontology points at an object type no ontology in the workspace declares (usually a pack it builds on is not installed yet), or installing it would drop an object type another ontology still uses, so it cannot be installed now and nothing changed. The technical details name the link type and object type; install the pack that provides that type first, or ask a platform administrator.',
+      '这个能力包的本体里有关系类型指向的对象类型，工作区里没有任何本体声明它（多半是它依赖的能力包还没装），或者装上会去掉别的本体还在用的对象类型，所以现在装不上，什么也没有改。「技术细节」里写着是哪个关系类型和对象类型；先装好提供这个类型的能力包；做不到时需要平台管理员处理。',
+      'A link type in this pack’s ontology points at an object type no ontology in the workspace declares (usually a pack it builds on is not installed yet), or installing it would drop an object type another ontology still uses, so it cannot be installed now and nothing changed. The technical details name the link type and object type; install the pack that provides that type first; if that is not possible, it needs a platform administrator.',
     );
   }
   const { undeclared, orphaned } = refusal;
@@ -1221,22 +1221,22 @@ function packLinkEndpointText(error: unknown, t: Translate): string {
   en.push('So it cannot be installed now and nothing changed.');
   if (undeclared.length > 0 && orphaned.length > 0) {
     zh.push(
-      '先装好提供这些类型的能力包，再在「安装记录」里撤销装上那个本体的记录或改动那个本体；做不到时请平台管理员处理。',
+      '先装好提供这些类型的能力包，再在「安装记录」里撤销装上那个本体的记录或改动那个本体；做不到时需要平台管理员处理。',
     );
     en.push(
-      'Install the pack that provides those types, and roll back the record that installed that other ontology under Install records or change that ontology, first; if that is not possible, ask a platform administrator.',
+      'Install the pack that provides those types, and roll back the record that installed that other ontology under Install records or change that ontology, first; if that is not possible, it needs a platform administrator.',
     );
   } else if (undeclared.length > 0) {
-    zh.push('先装好提供这些类型的能力包；做不到时请平台管理员处理。');
+    zh.push('先装好提供这些类型的能力包；做不到时需要平台管理员处理。');
     en.push(
-      'Install the pack that provides those types first; if that is not possible, ask a platform administrator.',
+      'Install the pack that provides those types first; if that is not possible, it needs a platform administrator.',
     );
   } else {
     zh.push(
-      '先在「安装记录」里撤销装上那个本体的记录，或改动那个本体；都做不到时请平台管理员处理。',
+      '先在「安装记录」里撤销装上那个本体的记录，或改动那个本体；都做不到时需要平台管理员处理。',
     );
     en.push(
-      'Roll back the record that installed that ontology under Install records, or change that ontology, first; if neither is possible, ask a platform administrator.',
+      'Roll back the record that installed that ontology under Install records, or change that ontology, first; if neither is possible, it needs a platform administrator.',
     );
   }
   return t(zh.join(''), en.join(' '));
@@ -1250,15 +1250,15 @@ function packLinkEndpointOutsideRequiresText(error: unknown, t: Translate): stri
   const ends = ontologyLinkEndpointOutsideRequiresOf(error);
   if (!ends) {
     return t(
-      '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以现在装不上，什么也没有改。这要改能力包本身，在工作区里改不了；「技术细节」里写着是哪个关系类型，请平台管理员处理。',
-      'A link type of this pack ends on an object type of an ontology it does not declare it builds on. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so it cannot be installed and nothing changed. The pack itself needs changing, which cannot be done from the workspace; the technical details name the link type. Ask a platform administrator.',
+      '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以现在装不上，什么也没有改。这要改能力包本身，在工作区里改不了；「技术细节」里写着是哪个关系类型，需要平台管理员处理。',
+      'A link type of this pack ends on an object type of an ontology it does not declare it builds on. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so it cannot be installed and nothing changed. The pack itself needs changing, which cannot be done from the workspace; the technical details name the link type. It needs a platform administrator.',
     );
   }
   const shown = ends.map((end) => ontologyLinkEndOutsideRequiresText(end, t)).join(t('；', '; '));
   const packs = packsOutsideRequires(ends);
   return t(
-    `这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型：${shown}。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以现在装不上，什么也没有改。这要改能力包本身，在工作区里改不了${packs.length > 0 ? `（要让它依赖 ${packs.join('、')}）` : ''}；请平台管理员处理。`,
-    `A link type of this pack ends on an object type of an ontology it does not declare it builds on: ${shown}. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so it cannot be installed and nothing changed. The pack itself needs changing, which cannot be done from the workspace${packs.length > 0 ? ` (it needs to require ${packs.join(', ')})` : ''}; ask a platform administrator.`,
+    `这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型：${shown}。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以现在装不上，什么也没有改。这要改能力包本身，在工作区里改不了${packs.length > 0 ? `（要让它依赖 ${packs.join('、')}）` : ''}；需要平台管理员处理。`,
+    `A link type of this pack ends on an object type of an ontology it does not declare it builds on: ${shown}. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so it cannot be installed and nothing changed. The pack itself needs changing, which cannot be done from the workspace${packs.length > 0 ? ` (it needs to require ${packs.join(', ')})` : ''}; it needs a platform administrator.`,
   );
 }
 
@@ -1502,8 +1502,8 @@ export function InstallPack({
             title={t('无法检查会改动什么', 'Could not check what it changes')}
             overrides={{
               ontology_namespace_conflict: t(
-                '这个能力包里有对象类型或动作类型的名字已经被工作区里另一个本体用了，装上会让两个本体重名，所以现在装不上，什么也没有改。「技术细节」里写着是哪个类型；占用它的本体是从能力包装上的话，可以在「安装记录」里撤销那条记录，否则请平台管理员处理。',
-                'A type name in this pack is already used by another ontology in the workspace; installing it would give the name two owners, so it cannot be installed now and nothing changed. The technical details name the type. If the ontology holding it came from a pack, roll that record back under Install records; otherwise ask a platform administrator.',
+                '这个能力包里有对象类型或动作类型的名字已经被工作区里另一个本体用了，装上会让两个本体重名，所以现在装不上，什么也没有改。「技术细节」里写着是哪个类型；占用它的本体是从能力包装上的话，可以在「安装记录」里撤销那条记录，否则需要平台管理员处理。',
+                'A type name in this pack is already used by another ontology in the workspace; installing it would give the name two owners, so it cannot be installed now and nothing changed. The technical details name the type. If the ontology holding it came from a pack, roll that record back under Install records; otherwise it needs a platform administrator.',
               ),
               ontology_link_endpoint_undeclared: packLinkEndpointText(preview.error, t),
               ontology_link_endpoint_outside_requires: packLinkEndpointOutsideRequiresText(
@@ -1902,7 +1902,7 @@ function ContentItemChanges({
             {t('能力范围：', 'Capabilities: ')}
             {item.worker.capabilities === null
               ? t(
-                  '平台默认：查询台账、只读查看已接入的系统、提出建议；不能执行需要审批的操作',
+                  '平台默认：查询台账、只读查看已接入的系统、提出建议；不能执行需要审批的动作',
                   'the platform default: read the records, read connected systems, propose; it cannot run anything that needs approval',
                 )
               : item.worker.capabilities
@@ -1913,10 +1913,7 @@ function ContentItemChanges({
           <span className="text-3 text-small" data-testid={`${prefix}-token-budget`}>
             {t('Token 预算：', 'Token budget: ')}
             {item.worker.tokenBudget === null
-              ? t(
-                  '没有声明，按工作区的每 Task 预算',
-                  'not declared: the workspace’s per-Task budget',
-                )
+              ? t('没有声明，按工作区的每任务预算', 'not declared: the workspace’s per-task budget')
               : `${item.worker.tokenBudget.toLocaleString('en-US')} tokens`}
           </span>
           {item.worker.egressDeny.length > 0 ? (

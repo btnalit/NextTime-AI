@@ -1,3 +1,4 @@
+import { gateDetachedReasonSystem, visibleLines } from '@nexttime/shared';
 import type { Translate } from './i18n.js';
 
 /**
@@ -28,4 +29,23 @@ export function decisionReasonCountText(length: number, t: Translate): string | 
     `还能输入 ${left} 字（上限 ${DECISION_REASON_MAX_LENGTH}）。`,
     `${left} characters left (limit ${DECISION_REASON_MAX_LENGTH}).`,
   );
+}
+
+/** A decision's reason as it reads. `quoted`: the words a person typed, which a row sets in quotation
+ *  marks; a reason the platform recorded is the console's own sentence (C-011: disconnecting a
+ *  system rejects what was waiting on it). */
+export function decisionReasonText(
+  reason: string,
+  t: Translate,
+): { readonly text: string; readonly quoted: boolean } {
+  const system = gateDetachedReasonSystem(reason);
+  if (system === null) return { text: visibleLines(reason), quoted: true };
+  const name = visibleLines(system);
+  return {
+    text: t(
+      `断开「${name}」时一起拒绝的`,
+      `Rejected when “${name}” was disconnected from the workspace`,
+    ),
+    quoted: false,
+  };
 }

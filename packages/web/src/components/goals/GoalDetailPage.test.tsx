@@ -832,7 +832,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     renderPage(scriptedHttp(baseHandlers(detail)));
     const spec = await screen.findByTestId('goal-step-spec');
     expect(spec.textContent).toContain(
-      '这一步对 Worker 的调整：职责说明、Skill、门、能力范围、模型、观察范围、每次尝试的 Token 上限',
+      '这一步对 Worker 的调整：职责说明、Skill、门、能力范围、模型、读取范围、每次尝试的 Token 上限',
     );
     expect(within(spec).getByTestId('goal-step-spec-instructions').textContent).toBe(
       'Only the hosts in the input.',
@@ -851,7 +851,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       (5000).toLocaleString(),
     );
     expect(within(spec).getByTestId('goal-step-spec-combination').textContent).toBe(
-      'Skill、门、能力范围、模型替换 Worker 原有的设定；职责说明加在 Worker 原有的系统提示之后；观察范围限定这一步的任务能读取哪些门；这一步能做的不会超出 Worker 能有的上限和请求人现在的权限；Token 上限取代 Worker 自己的预算，不超出工作区设的上限和目标剩下的预算。',
+      'Skill、门、能力范围、模型替换 Worker 原有的设定；职责说明加在 Worker 原有的系统提示之后；读取范围限定这一步的任务能读取哪些门；这一步能做的不会超出 Worker 能有的上限和请求人现在的权限；Token 上限取代 Worker 自己的预算，不超出工作区设的上限和目标剩下的预算。',
     );
     // The step without one shows none.
     const apply = screen
@@ -966,7 +966,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       expect(within(spec).getByTestId('goal-step-spec-definition-link').getAttribute('href')).toBe(
         hrefs.catalog('workers', `${WORKER_ID}@2`),
       );
-      expect(against(spec, 'observeScope')).toBe('Worker 定义不限观察范围；这一步只读上面这些');
+      expect(against(spec, 'observeScope')).toBe('Worker 定义不限读取范围；这一步只读上面这些');
       expect(against(spec, 'tokenBudget')).toBe('定义没有声明预算：不调整时按工作区默认');
       await waitFor(() =>
         expect(within(spec).getByTestId('goal-step-spec-inherited').textContent).toBe(
@@ -1253,11 +1253,11 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     });
     renderPage(scriptedHttp(baseHandlers(detail)));
     expect((await screen.findByTestId('goal-state-note')).textContent).toBe(
-      '需要人决定：步骤「fetch」第 1 次尝试没有启动。评测防泄漏暂停了代请求人行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「治理 → 评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。',
+      '需要人决定：步骤「fetch」第 1 次尝试没有启动。评测防泄漏暂停了代请求人行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。',
     );
     const failure = screen.getByTestId('goal-step-failure');
     expect(failure.textContent).toBe(
-      '智能体已暂停Worker 没有启动：评测防泄漏暂停了代请求人行动的智能体。平台不自动重试；工作区所有者在「治理 → 评测」解除暂停后，可以重试这一步。',
+      '智能体已暂停Worker 没有启动：评测防泄漏暂停了代请求人行动的智能体。平台不自动重试；工作区所有者在「评测」解除暂停后，可以重试这一步。',
     );
     expect(failure.textContent).not.toContain('自动重试，');
     const attempt = screen.getByTestId('goal-step-attempt-failure');
@@ -1275,7 +1275,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     renderPage(scriptedHttp(baseHandlers(detail)));
     const note = (await screen.findByTestId('goal-state-note')).textContent;
     expect(note).toBe(
-      '需要人决定：评测防泄漏暂停了代请求人行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「治理 → 评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。',
+      '需要人决定：评测防泄漏暂停了代请求人行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。',
     );
     expect(note).not.toContain('现在没有失败的步骤');
     expect(screen.getByTestId('goal-step-held').textContent).toBe('没有开始（被拦下）');
@@ -1504,7 +1504,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     await waitFor(() =>
       expect(lines('apply')).toEqual([
         '最多尝试次数 2 → 4',
-        '观察范围限定为门 cert-gate（原来不限）',
+        '读取范围限定为门 cert-gate（原来不限）',
         '读取步骤 fetch 留下的文件',
       ]),
     );
@@ -1908,7 +1908,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       HTMLElement,
     ];
     expect(lookup.getAttribute('data-basis')).toBe('unreadable');
-    expect(lookup.textContent).toContain('这个 Operation 没读出来');
+    expect(lookup.textContent).toContain('这个动作没读出来');
     expect(lookup.textContent).not.toContain('平台做不了这条检查');
     expect(retired.getAttribute('data-basis')).toBe('none');
     expect(retired.textContent).toContain('没有已发布版本，平台做不了这条检查');
@@ -2073,7 +2073,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(line.getAttribute('data-baseline')).toBe('unavailable');
     expect(line.textContent).toBe(
       // The look count beside the look, not stacked on the parenthesis (#799 UX P3-1).
-      '开始前平台看了（第 2 次看），门也回答了，但回答里看不出它在（空结果，或者不符合 Operation 声明的结果映射）：参数可能没指向要删的东西。所以目标暂停，步骤没有开始。核对参数后修订计划，或者继续运行再看一次。',
+      '开始前平台看了（第 2 次看），门也回答了，但回答里看不出它在（空结果，或者不符合动作声明的结果映射）：参数可能没指向要删的东西。所以目标暂停，步骤没有开始。核对参数后修订计划，或者继续运行再看一次。',
     );
 
     const step = (await screen.findAllByTestId('goal-step'))[1] as HTMLElement;
@@ -2542,7 +2542,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
 
     const steps = await screen.findAllByTestId('goal-step');
     const kinds = steps.map((step) => within(step).getByTestId('goal-step-kind').textContent);
-    expect(kinds).toEqual(['检查点', '操作步', '检查点']);
+    expect(kinds).toEqual(['检查点', '动作步', '检查点']);
     expect(steps[0]?.querySelector('[data-ref-kind="workerDefinition"]')).toBeNull();
     expect(within(steps[0] as HTMLElement).getByTestId('goal-step-approval').textContent).toMatch(
       /^三台都换吗？由请求人以外、能审批门「.+」动作的人决定，最多等 1 小时。这是计划里的检查点，不批准任何动作。$/,
@@ -2559,9 +2559,9 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect((revise as HTMLButtonElement).disabled).toBe(true);
     expect(
       document.getElementById(revise.getAttribute('aria-describedby') ?? '')?.textContent,
-    ).toBe('修订计划…：计划里有这个版本的平台不执行的操作步，编辑器装不下它：等平台升级后再修订。');
+    ).toBe('修订计划…：计划里有这个版本的平台不执行的动作步，编辑器装不下它：等平台升级后再修订。');
     expect(document.body.textContent).toContain(
-      '步骤「act」是操作步，这个版本的平台不执行这种步骤',
+      '步骤「act」是动作步，这个版本的平台不执行这种步骤',
     );
   });
 
@@ -3221,5 +3221,57 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       expect(source.querySelector('[data-ref-kind="task"]')).toBeNull();
       unmount();
     }
+  });
+
+  const used = {
+    calls: 2,
+    inputTokens: 10,
+    outputTokens: 5,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0.25,
+    unknownCostCalls: 0,
+  };
+
+  it('the owner reads what the goal cost beside its budget; the requester has no such card (RS4-3)', async () => {
+    const goal = goalDetail({ confirmedAt: '2026-12-01T06:00:00Z' });
+    for (const [id, role, cards] of [
+      ['p-owner', 'owner', 1],
+      ['p-alice', 'member', 0],
+    ] as const) {
+      const http = scriptedHttp({
+        ...baseHandlers(goal),
+        get_workspace: reader(id, role),
+        get_goal_cost: () => ({
+          goalRunId: goal.id,
+          totals: used,
+          models: [{ provider: 'example', model: 'model-a', ...used }],
+        }),
+      });
+      renderPage(http);
+      const budget = await screen.findByTestId('goal-budget');
+      if (cards === 1) await screen.findByTestId('goal-cost-total');
+      expect(screen.queryAllByTestId('goal-cost')).toHaveLength(cards);
+      if (cards === 1) expect(budget.nextElementSibling).toBe(screen.getByTestId('goal-cost'));
+      cleanup();
+    }
+  });
+
+  it('刷新 reads the cost again too, also after it could not be read', async () => {
+    const goal = goalDetail({ confirmedAt: '2027-01-01T00:00:00.000Z' });
+    let works = false;
+    const http = scriptedHttp({
+      ...baseHandlers(goal),
+      get_workspace: reader('p-alice', 'owner'),
+      get_goal_cost: () => {
+        if (!works) throw new Error('down');
+        return { goalRunId: goal.id, totals: used, models: [] };
+      },
+    });
+    renderPage(http);
+    await screen.findByTestId('goal-cost-error');
+    works = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await screen.findByTestId('goal-cost-total');
   });
 });

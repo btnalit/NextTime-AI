@@ -6,11 +6,12 @@ import type { Translate } from './i18n.js';
  * `info-tips.test.ts`: at most 40 characters of Chinese, no link, and never the only place
  * something essential is said (that stays in the visible hint or description beside it).
  *
- * The review's rows for pages the console does not have (scheduled tasks, chat attachments, roles
- * and permissions), and the ones whose page already says the same thing in view (always-allow,
- * credential review, pack authority widening, install roll-back, modules, environment
- * administrators, Handles, freshness, the runtime roll-back), have no entry here on purpose; nor
- * does the platform's default daily call limit, whose page still uses the legacy form field.
+ * Round 4 (page 9, section 02) lists thirty places. The ones with no entry here have none on
+ * purpose. Their page says the same thing in view: always-allow, credential review, the workspace
+ * switch for auto-approval, a step's trial, pack authority widening, install roll-back, verifying
+ * and attesting a Fact, the connection secret, who sees whose goals, the evaluation seal's pauses,
+ * environment administrators. Or there is nothing to explain yet: the agent's own reason for a
+ * request is not on the wire (C-043). The quotas' are in `lib/quotas.ts`.
  */
 export interface InfoTipCopy {
   /** What the "!" is about — names the button ("关于「…」"). */
@@ -29,7 +30,7 @@ export const INFO_TIPS = {
     // #1671 review: the visible word is 「代表」, and a shared-credential gate does not run the action
     // as this person's own account (`enums.ts` credential modes) — so the tip says both ways.
     topic: { zh: '代表', en: 'On behalf of' },
-    zh: '动作替这个人发起；门用共享凭证或这个人自己连上的账户执行，智能体拿不到凭证。',
+    zh: '动作替这个人发起；门用共享凭证或这个人自己连的账户执行，智能体拿不到系统的凭证。',
     en: 'The action is made for this person; the gate runs it with a shared credential or their own connected account, never one the agent holds.',
   },
   requesterSelfApprove: {
@@ -86,6 +87,26 @@ export const INFO_TIPS = {
     topic: { zh: '审计', en: 'Audit' },
     zh: '审计只增不减：任何人都不能修改或删除审计记录。',
     en: 'The audit only grows: nobody can change or delete an audit record.',
+  },
+  gate: {
+    topic: { zh: '门', en: 'Gate' },
+    zh: '每个系统前面有一扇门：它替智能体连接这个系统并保管它的凭证，智能体拿不到。',
+    en: 'Each system has a gate in front of it: the gate connects to it for agents and keeps the credential, which no agent holds.',
+  },
+  memberAccess: {
+    topic: { zh: '实际能做什么', en: 'What they can do' },
+    zh: '由角色、系统授权、智能体的排除项和审批规则四层合起来决定。',
+    en: 'Decided by four layers together: the role, the granted systems, what the agent leaves out, and the approval rules.',
+  },
+  graphFreshness: {
+    topic: { zh: '新鲜度', en: 'Freshness' },
+    zh: '「新鲜」「陈旧」看距离上次采集或确认过了多久；越久没再看到，越可能过时。',
+    en: '“Fresh” and “aging” say how long ago it was last collected or confirmed; the longer, the likelier it is out of date.',
+  },
+  triggerCreator: {
+    topic: { zh: '以谁的身份运行', en: 'Whose identity it runs as' },
+    zh: '每次按创建人当时的权限运行；创建人角色不够或被停用后，下次运行时自动暂停。',
+    en: 'Each run has the rights its creator has at that moment; if the creator no longer has the role or is disabled, it pauses by itself at the next run.',
   },
   provExport: {
     topic: { zh: '导出溯源图', en: 'Export PROV-JSON' },

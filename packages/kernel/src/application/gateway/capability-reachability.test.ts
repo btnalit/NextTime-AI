@@ -24,6 +24,7 @@ function gate(
     excludedByProfile: false,
     inEntryScope: true,
     platformSuspended: false,
+    detached: false,
     observeOperationCount: 1,
     executeOperationCount: 1,
     disabledOperations: [],
@@ -232,6 +233,7 @@ describe('operationReachability', () => {
 describe('firstGap', () => {
   const open = {
     platformSuspended: false,
+    detached: false,
     granted: true,
     excludedByPolicy: false,
     excludedByProfile: false,
@@ -259,6 +261,37 @@ describe('firstGap', () => {
         'suspended_by_platform',
       );
     }
+  });
+
+  // C-011
+  it('each Operation of a gate the workspace detached reads detached, whatever else holds', () => {
+    const r = reach([
+      gate({ gateId: 'g', detached: true, directOperations: ['op'], disabledOperations: ['op'] }),
+    ]);
+    for (const mode of ['observe', 'execute']) {
+      expect(operationReachability(r, 'g', mode, 'op')).toEqual({
+        status: 'unreachable',
+        reason: 'detached',
+      });
+    }
+  });
+
+  // C-011
+  it('a gate the workspace detached reads detached ahead of every gap but the platform’s suspension', () => {
+    for (const gap of [
+      { observeOperationCount: 0, executeOperationCount: 0 },
+      { disabledOperations: ['op', 'write_op'] },
+      { granted: false },
+      { excludedByPolicy: true },
+      { excludedByProfile: true },
+    ]) {
+      expect(firstGap({ ...open, ...gap, detached: true }, 1), JSON.stringify(gap)).toBe(
+        'detached',
+      );
+    }
+    expect(firstGap({ ...open, detached: true, platformSuspended: true }, 0)).toBe(
+      'suspended_by_platform',
+    );
   });
 
   it('without a suspension, a gate with nothing published reads no_published_operation first', () => {

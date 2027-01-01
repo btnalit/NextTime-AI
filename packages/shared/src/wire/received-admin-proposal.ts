@@ -137,7 +137,8 @@ export type AdminProposalGateOfferWire = z.infer<typeof AdminProposalGateOfferWi
  *  creates — only then does the owner wait for that part; any other system the platform has to
  *  offer some other way. On `worker_system_not_connected` (S11 AA5f) only: `connector`, the system
  *  with no connected gate here, and `offered`, the instances of it the platform offers this
- *  workspace (for `can_enable`; empty otherwise). */
+ *  workspace (for `can_enable`; empty otherwise), and `detached` (C-011), this workspace's gates on
+ *  it its owner detached and may reattach (for `can_enable`; absent when there is none). */
 export const AdminProposalItemBlockerWireSchema = z
   .object({
     ordinal: z.number().int().positive(),
@@ -147,6 +148,7 @@ export const AdminProposalItemBlockerWireSchema = z
     fromPlatformSegment: z.boolean().optional(),
     connector: z.string().optional(),
     offered: z.array(AdminProposalGateOfferWireSchema).optional(),
+    detached: z.array(ChangeGateRefWireSchema).optional(),
   })
   .strict();
 export type AdminProposalItemBlockerWire = z.infer<typeof AdminProposalItemBlockerWireSchema>;

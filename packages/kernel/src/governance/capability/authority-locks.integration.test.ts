@@ -6,6 +6,7 @@ import type { CapabilityScope, Role } from '@nexttime/shared';
 import type { CryptoKey } from 'jose';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ADVISORY_LOCK_NAMESPACES } from '../../adapters/db/advisory-lock-namespaces.js';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { withPlatform } from '../../adapters/db/platform-context.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
@@ -24,7 +25,9 @@ import {
   HandleIssuanceError,
   type IssuanceBasis,
   type IssuedHandle,
+  assertIssuingAuthorityHeld,
   issueHandle,
+  lockAuthoritiesForChange,
   lockIssuingAuthority,
   revokeGateGrantScopedSessionHandles,
 } from './handles.js';
@@ -1022,6 +1025,101 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(sessions.rows.map((row) => row.status)).toEqual(['revoked', 'revoked']);
         },
       );
+    });
+
+    describe('assertIssuingAuthorityHeld (GO19b-1): code that runs after row locks checks that its caller took the locks', () => {
+      const NOT_HELD = /the issuance locks for principal .* are not held/;
+
+      /** Takes the shared lock of one authority, as `lock_issuing_authority` does — `namespace`
+       *  aside. */
+      const take = (
+        client: PoolClient,
+        kind: 'workspace' | 'user' | 'principal',
+        id: string,
+        namespace: number = ADVISORY_LOCK_NAMESPACES.authority,
+      ) =>
+        client.query(
+          'select pg_advisory_xact_lock_shared($1::int, authority_lock_instance($2, $3::uuid))',
+          [namespace, kind, id],
+        );
+
+      const held = (client: PoolClient, at: Member) =>
+        assertIssuingAuthorityHeld(client, at.workspaceId, at.principalId);
+
+      it('holds after lockIssuingAuthority, whatever the sign of the lock numbers', async () => {
+        const signs = new Set<string>();
+        for (let attempt = 0; attempt < 64 && signs.size < 6; attempt += 1) {
+          const at = await member();
+          const { rows } = await asApp(at, async (client) => {
+            await expect(held(client, at)).rejects.toThrow(NOT_HELD);
+            await lockIssuingAuthority(client, at.workspaceId, at.principalId);
+            await held(client, at);
+            return client.query<{ sign: string }>(
+              `select kind || sign(authority_lock_instance(kind, id::uuid)) as sign
+                 from (values ('workspace', $1), ('user', $2), ('principal', $3)) v (kind, id)`,
+              [at.workspaceId, at.userId, at.principalId],
+            );
+          });
+          for (const row of rows) signs.add(row.sign);
+        }
+        expect(signs.size).toBe(6);
+      });
+
+      it('holds under the exclusive locks of a change, and for a Principal without a user', async () => {
+        const at = await member();
+        await asApp(at, async (client) => {
+          await lockAuthoritiesForChange(client, {
+            workspaceIds: [at.workspaceId],
+            userIds: [at.userId],
+            principalIds: [at.principalId],
+          });
+          await held(client, at);
+        });
+        const service = { ...at, principalId: randomUUID() };
+        await asOwner(at.workspaceId, (client) =>
+          client.query(
+            `insert into principals (workspace_id, id, kind, role, display_name)
+             values ($1, $2, 'service', 'member', 'Authority Fixture')`,
+            [at.workspaceId, service.principalId],
+          ),
+        );
+        await asApp(service, async (client) => {
+          await lockIssuingAuthority(client, service.workspaceId, service.principalId);
+          await held(client, service);
+        });
+      });
+
+      it.each(['workspace', 'user', 'principal'] as const)(
+        'does not hold while the %s’s lock is missing, or is one of another class',
+        async (missing) => {
+          const at = await member();
+          const ids = { workspace: at.workspaceId, user: at.userId, principal: at.principalId };
+          await asApp(at, async (client) => {
+            for (const kind of ['workspace', 'user', 'principal'] as const) {
+              if (kind !== missing) await take(client, kind, ids[kind]);
+            }
+            await expect(held(client, at)).rejects.toThrow(NOT_HELD);
+            await take(
+              client,
+              missing,
+              ids[missing],
+              ADVISORY_LOCK_NAMESPACES.actionRequestExecution,
+            );
+            await expect(held(client, at)).rejects.toThrow(NOT_HELD);
+            await take(client, missing, ids[missing]);
+            await held(client, at);
+          });
+        },
+      );
+
+      it('does not hold by another transaction’s locks, nor after the one that took them ended', async () => {
+        const at = await member();
+        await asApp(at, async (client) => {
+          await lockIssuingAuthority(client, at.workspaceId, at.principalId);
+          await asApp(at, (other) => expect(held(other, at)).rejects.toThrow(NOT_HELD));
+        });
+        await asApp(at, (client) => expect(held(client, at)).rejects.toThrow(NOT_HELD));
+      });
     });
 
     describe('Handles left valid under an authority disabled before this release', () => {

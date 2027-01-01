@@ -159,8 +159,8 @@ export function PresetGateInstanceForm({
         <p style={{ margin: 0 }}>{preset.summary}</p>
         <span className="field-label">
           {t(
-            `它提供的 ${preset.operations.length} 个操作（创建后由门宿主公布，平台启用它之前还会逐个列出）`,
-            `The ${preset.operations.length} operations it offers (the gate host announces them once it exists; they are listed again before the platform enables it)`,
+            `它提供的 ${preset.operations.length} 个动作（创建后由门宿主公布，平台启用它之前还会逐个列出）`,
+            `The ${preset.operations.length} actions it offers (the gate host announces them once it exists; they are listed again before the platform enables it)`,
           )}
         </span>
         <ul className="stack-s" style={{ margin: 0 }} data-testid="preset-operations">

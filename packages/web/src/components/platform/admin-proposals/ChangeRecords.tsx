@@ -561,17 +561,17 @@ function ConnectorCutOff({
   const text =
     count === null
       ? t(
-          `也可以在「集成 → 接入包」停用 ${connector} 的 Operation，但那会切断这个接入包下所有门宿主实例的调用，不只 ${gateName}。`,
-          `Disabling ${connector}’s Operations under Integrations → Connectors also works, but it cuts off every gate-host instance of that connector, not just ${gateName}.`,
+          `也可以在「集成 → 接入包」停用 ${connector} 的动作，但那会切断这个接入包下所有门宿主实例的调用，不只 ${gateName}。`,
+          `Disabling ${connector}’s actions under Integrations → Connectors also works, but it cuts off every gate-host instance of that connector, not just ${gateName}.`,
         )
       : count > 1
         ? t(
-            `也可以在「集成 → 接入包」停用 ${connector} 的 Operation，但那会切断这个接入包下全部 ${count} 个门宿主实例的调用，不只 ${gateName}。`,
-            `Disabling ${connector}’s Operations under Integrations → Connectors also works, but it cuts off all ${count} gate-host instances of that connector, not just ${gateName}.`,
+            `也可以在「集成 → 接入包」停用 ${connector} 的动作，但那会切断这个接入包下全部 ${count} 个门宿主实例的调用，不只 ${gateName}。`,
+            `Disabling ${connector}’s actions under Integrations → Connectors also works, but it cuts off all ${count} gate-host instances of that connector, not just ${gateName}.`,
           )
         : t(
-            `也可以在「集成 → 接入包」停用 ${connector} 的 Operation：这个接入包下现在只有 ${gateName} 这一个门宿主实例，之后加进来的实例也会被拒绝这些 Operation。`,
-            `Disabling ${connector}’s Operations under Integrations → Connectors also works: ${gateName} is the only gate-host instance of that connector now, and any instance added later is refused those Operations too.`,
+            `也可以在「集成 → 接入包」停用 ${connector} 的动作：这个接入包下现在只有 ${gateName} 这一个门宿主实例，之后加进来的实例也会被拒绝这些动作。`,
+            `Disabling ${connector}’s actions under Integrations → Connectors also works: ${gateName} is the only gate-host instance of that connector now, and any instance added later is refused those actions too.`,
           );
   return (
     <span
@@ -681,8 +681,8 @@ function RollBack({
           }
           title={t('撤销这条平台变更记录', 'Roll back this platform change record')}
           description={t(
-            '撤销会停用它新建的门宿主实例，之后没有工作区能再启用它们；实例本身和它们的 Operation 留着。这份提案还在待确认的工作区部分会随之撤回。',
-            'Rolling back disables the gate-host instances it created, so no workspace can enable them any more; the instances and their Operations stay. The workspace parts of this proposal still awaiting a decision are withdrawn with it.',
+            '撤销会停用它新建的门宿主实例，之后没有工作区能再启用它们；实例本身和它们的动作留着。这份提案还在待确认的工作区部分会随之撤回。',
+            'Rolling back disables the gate-host instances it created, so no workspace can enable them any more; the instances and their actions stay. The workspace parts of this proposal still awaiting a decision are withdrawn with it.',
           )}
           target={t(
             `新建门宿主实例 ${recordSubject(record)}`,
@@ -698,8 +698,8 @@ function RollBack({
             <div className="stack-s" data-testid="platform-change-record-enabled-in">
               <span className="text-small">
                 {t(
-                  '下面这些工作区已经启用了它们：撤销后不能再新启用，但已启用的会继续调用。要切断某个工作区的调用，请那个工作区的所有者在「能力目录 → Operation」里停用这个门的 Operation，只影响他们自己的工作区。',
-                  'The workspaces below have enabled them: once rolled back no workspace can newly enable them, but those that did keep calling them. To cut one workspace off, ask its owner to disable this gate’s Operations under Catalog → Operations, which affects their workspace only.',
+                  '下面这些工作区已经启用了它们：撤销后不能再新启用，但已启用的会继续调用。要切断某个工作区的调用，需要那个工作区的所有者在「能力目录 → 动作」里停用这个门的动作，只影响他们自己的工作区。',
+                  'The workspaces below have enabled them: once rolled back no workspace can newly enable them, but those that did keep calling them. To cut one workspace off, its owner can disable this gate’s actions under Catalog → Actions, which affects their workspace only.',
                 )}
               </span>
               {used.map((item) => {

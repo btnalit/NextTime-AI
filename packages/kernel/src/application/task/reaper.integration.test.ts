@@ -178,7 +178,7 @@ describe.runIf(DATABASE_URL !== undefined)(
              workspace_id, status, gatekeeper_id, action_kind, blast_radius, policy_decision,
              await_decision, on_behalf_of, parent_worker_run_id, actor_runtime
            ) values ($1, 'pending_approval', $2, 'test.restart', 'medium', 'require_approval',
-             $5, $3, $4, 'worker')
+             $5, $3, $4, 'pi')
            returning id`,
             [workspaceId, gatekeeperObjectId, ownerId, workerRunId, awaitDecision],
           );
@@ -261,7 +261,7 @@ describe.runIf(DATABASE_URL !== undefined)(
              workspace_id, status, gatekeeper_id, action_kind, blast_radius, policy_decision,
              await_decision, on_behalf_of, parent_worker_run_id, actor_runtime
            ) values ($1, 'pending_approval', $2, 'test.restart', 'medium', 'require_approval',
-             true, $3, $4, 'worker')
+             true, $3, $4, 'pi')
            returning id`,
             [workspaceId, gatekeeperObjectId, ownerId, workerRunId],
           );

@@ -160,10 +160,10 @@ describe('ontology_link_endpoint_outside_requires', () => {
     });
     const message = ontologyLinkEndpointOutsideRequiresMessage(err, zh);
     expect(message).toBe(
-      '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型：关系类型 ticket_on_host 的 range 是 Host，由能力包 ops-hosts-pack 的本体 ops-hosts 声明；关系类型 ticket_from_host 的 domain 是 Host，由能力包 ops-hosts-pack 的本体 ops-hosts 声明。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以本次没有安装任何内容。这要改能力包本身（要在这个能力包的 requires.packs 里加上 ops-hosts-pack），请平台管理员处理。',
+      '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型：关系类型 ticket_on_host 的 range 是 Host，由能力包 ops-hosts-pack 的本体 ops-hosts 声明；关系类型 ticket_from_host 的 domain 是 Host，由能力包 ops-hosts-pack 的本体 ops-hosts 声明。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以本次没有安装任何内容。这要改能力包本身（要在这个能力包的 requires.packs 里加上 ops-hosts-pack），需要平台管理员处理。',
     );
     expect(presentError(err, zh).message).toContain(
-      'requires.packs 里加上 ops-hosts-pack），请平台管理员处理',
+      'requires.packs 里加上 ops-hosts-pack），需要平台管理员处理',
     );
     // No pack has the family: no pack to name.
     expect(

@@ -163,8 +163,8 @@ function ProposalAction({
           <RefChip kind="workerDefinition" id={action.workerDefinitionId} http={http} size="s" />
         ) : null}
         {t(
-          '由工作区的只读 Worker 来做，不是你的入口智能体：只能读和报告',
-          'Carried by the workspace’s read-only Worker, not your entry agent: it can only read and report',
+          '由工作区的只读 Worker 来做，不是你的智能体：只能读和报告',
+          'Carried by the workspace’s read-only Worker, not your agent: it can only read and report',
         )}
       </span>
     </span>

@@ -40,6 +40,7 @@ function link(disabledOperations: readonly string[]): GatekeeperPlatformPolicy {
     trust: 'vetted',
     instanceStatus: 'enabled',
     disabledOperations: [...disabledOperations],
+    detached: false,
   };
 }
 
@@ -111,6 +112,7 @@ describe('observeRefusal', () => {
       origin: 'self',
       connector: 'http',
       suspended,
+      detached: false,
     });
     expect(
       observeRefusal(NO_OBSERVE_EXCLUSIONS, target({ platformPolicy: self(false) })),
@@ -120,6 +122,32 @@ describe('observeRefusal', () => {
       connector: 'http',
       cutoff: 'self_connection_suspended',
     });
+  });
+
+  // C-011: the workspace's own word on the gate, said as such — not as the platform's.
+  it('a gate the workspace detached: every Operation refused, whatever its origin; the platform’s cut-off is said first', () => {
+    const detached = { ...link(['items.delete']), detached: true };
+    expect(observeRefusal(NO_OBSERVE_EXCLUSIONS, target({ platformPolicy: detached }))).toEqual({
+      reason: 'gatekeeper_detached',
+    });
+    expect(
+      observeRefusal(
+        NO_OBSERVE_EXCLUSIONS,
+        target({ platformPolicy: detached, operationName: 'items.delete' }),
+      ),
+    ).toEqual({
+      reason: 'disabled_by_platform',
+      connector: 'fixture',
+      cutoff: 'connector_deny_list',
+    });
+    expect(
+      observeRefusal(
+        NO_OBSERVE_EXCLUSIONS,
+        target({
+          platformPolicy: { origin: 'self', connector: 'http', suspended: false, detached: true },
+        }),
+      ),
+    ).toEqual({ reason: 'gatekeeper_detached' });
   });
 });
 

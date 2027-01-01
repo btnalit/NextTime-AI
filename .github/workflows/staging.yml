@@ -50,6 +50,7 @@ on:
       - scripts/derive-internal-tokens.sh
       - scripts/check-backup-freshness.sh
       - scripts/check-caddy-log-redaction.sh
+      - scripts/check-docker-proxies.sh
       - scripts/drill-connect-ssh.sh
       - scripts/journey-prompt.sh
       - scripts/journey-recheck.sh
@@ -61,6 +62,8 @@ on:
       - deploy/accept-s2/**
       - deploy/backup/**
       - deploy/caddy/**
+      - deploy/docker-proxy-collector/**
+      - deploy/docker-proxy-gate/**
       - deploy/fake-llm/**
       - deploy/update-feed/**
       - deploy/worker-runtime/**

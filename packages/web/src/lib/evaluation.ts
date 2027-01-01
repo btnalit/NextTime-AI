@@ -106,18 +106,18 @@ export function suiteChangeText(change: EvalSuiteChangeWire, t: Translate): stri
     }
     case 'fixture_gate_added': {
       const gate = shownName(change.gateName);
-      return t(`添加夹具门 ${gate}`, `Added fixture gate ${gate}`);
+      return t(`添加模拟系统 ${gate}`, `Added test system ${gate}`);
     }
     case 'fixture_gate_removed': {
       const gate = shownName(change.gateName);
-      return t(`移除夹具门 ${gate}`, `Removed fixture gate ${gate}`);
+      return t(`移除模拟系统 ${gate}`, `Removed test system ${gate}`);
     }
     case 'fixture_gate_synced': {
       const gate = shownName(change.gateName);
       const parts = operationDiffParts(change, t);
       return t(
-        `同步夹具门 ${gate}${parts.length > 0 ? `：${parts.join('；')}` : ''}`,
-        `Synced fixture gate ${gate}${parts.length > 0 ? `: ${parts.join('; ')}` : ''}`,
+        `同步模拟系统 ${gate}${parts.length > 0 ? `：${parts.join('；')}` : ''}`,
+        `Synced test system ${gate}${parts.length > 0 ? `: ${parts.join('; ')}` : ''}`,
       );
     }
     case 'case_added': {
@@ -208,13 +208,13 @@ export function liveStateNotice(state: EvalFixtureGateLiveState, t: Translate): 
       return null;
     case 'changed':
       return t(
-        '门的已发布操作在冻结之后变了。评测仍按冻结的定义作答；要按门现在的定义评测，点「同步」。',
-        'The gate’s published operations changed after they were frozen. Evaluation still answers from the frozen definitions; to evaluate against the gate as it is now, sync it.',
+        '门的已发布动作在冻结之后变了。评测仍按冻结的定义作答；要按门现在的定义评测，点「同步」。',
+        'The gate’s published actions changed after they were frozen. Evaluation still answers from the frozen definitions; to evaluate against the gate as it is now, sync it.',
       );
     case 'unavailable':
       return t(
-        '这个门现在没有已发布的操作（或已不在工作区里），无法同步。评测仍按冻结的定义作答；不再需要它时可以移除。',
-        'This gate has no published operation now (or is gone from the workspace), so it cannot be synced. Evaluation still answers from the frozen definitions; remove it when it is no longer needed.',
+        '这个门现在没有已发布的动作（或已不在工作区里），无法同步。评测仍按冻结的定义作答；不再需要它时可以移除。',
+        'This gate has no published action now (or is gone from the workspace), so it cannot be synced. Evaluation still answers from the frozen definitions; remove it when it is no longer needed.',
       );
   }
 }

@@ -23,7 +23,8 @@
 #     rehearsal, so also each pull request its path filter matches; no cost): `journey-patrol`, the
 #     whole patrol with fake-llm's scripted Worker reading the real gate, `journey-credential`,
 #     a step that reports a log line with its credential, which the platform must not hand to the
-#     next step, `journey-log-window`, the gate's own answer for a log since a moment, and
+#     next step, `journey-log-window`, the gate's own answer for a log since a moment,
+#     `journey-compose`, a compose project stopped and started through the gate, and
 #     `journey-checkpoint`, the real scenario of a goal that stops for its requester, driven and
 #     judged by the same functions with the plan scripted;
 #   - accept-s2-real-journeys.sh (`--real <model> --journeys`, instead of the regression
@@ -443,7 +444,54 @@ journey_docker_gate_current() {
     out=$(publish_manifest_as_read "$ALICE_KEY" "$GATEKEEPER_ID_DOCKER")
     [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-docker-gate" "publishing the revisions of $jdg_revised HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
   fi
-  pass "journey-docker-gate" "the workspace holds the Operations the docker gate runs (new manifest adopted: $jdg_adopted; revisions published: ${jdg_revised:-none})"
+  # publish_manifest answers 200 as well when it leaves a draft for a person to look at (legacy 1245).
+  out=$(cap "$ALICE_KEY" list_operations "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\"}" "d.result.items.filter((o) => o.status === 'draft').map((o) => o.name).join(',') || 'none'")
+  jdg_left=$(parse_kv "$out" EXTRACTED)
+  [ "$jdg_left" = none ] || fail "journey-docker-gate" "still a draft after publishing (revisions: ${jdg_revised:-none}): ${jdg_left:-list_operations HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)}"
+  pass "journey-docker-gate" "the workspace holds the Operations the docker gate runs (new manifest adopted: $jdg_adopted; revisions published: ${jdg_revised:-none}; drafts left: none)"
+}
+
+# journey_compose_apply <operation> <running after>: bob asks the docker gate for it on the restart
+# target's own compose project, alice approves it, it ends executed, and Docker says the same
+# container is running, or not.
+journey_compose_apply() {
+  out=$(cap "$BOB_KEY" request_action "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"operation\":\"$1\",\"params\":{\"project\":\"$RESTART_TARGET_PROJECT\"}}" "d.result.id")
+  jca_id=$(parse_kv "$out" EXTRACTED)
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] && [ -n "$jca_id" ] || fail "journey-compose" "request_action($1) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  out=$(cap "$ALICE_KEY" approve "{\"actionRequestId\":\"$jca_id\",\"reason\":\"accept_s2: this project is its own test container\"}" "")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-compose" "approve($1) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  jca_end=""
+  attempt=0
+  while [ "$attempt" -lt 20 ]; do
+    out=$(cap "$ALICE_KEY" get_action "{\"actionRequestId\":\"$jca_id\"}" "d.result.status+' '+(d.result.failureReason||'')")
+    jca_end=$(parse_kv "$out" EXTRACTED)
+    case "$jca_end" in executed* | failed*) break ;; esac
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+  case "$jca_end" in executed*) ;; *) fail "journey-compose" "$1 of $RESTART_TARGET_PROJECT, approved, must end executed; $jca_id reads '$jca_end'" ;; esac
+  jca_running=$(docker inspect -f '{{.State.Running}}' "$RESTART_TARGET_ID" 2>/dev/null </dev/null)
+  [ "$jca_running" = "$2" ] || fail "journey-compose" "after $1 the container of $RESTART_TARGET_PROJECT has running='$jca_running', expected $2"
+}
+
+# journey_compose: the docker gate stops a compose project and starts it again, on real Docker and
+# through its proxy (legacy 1164). S2 itself only ever restarts one container, so without this two
+# of the seven requests the proxy lets through would first be made on a host. The project is the
+# restart target's: S2 has it on the gate's list until it cleans up. Both Operations are of high
+# impact: nobody approves their own request for one (I8), and the approval says why. So bob asks,
+# with the docker gate granted to him for this alone, and alice approves. Should it stop half-way,
+# goal_cleanup_grants revokes the grant.
+journey_compose() {
+  out=$(cap "$ALICE_KEY" connect_gatekeeper "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"principalId\":\"$BOB_PRINCIPAL_ID\"}" "d.result.id")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-compose" "connect_gatekeeper for bob HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  jcp_grant=$(parse_kv "$out" EXTRACTED)
+  S9_GRANTS="$S9_GRANTS $jcp_grant"
+  journey_compose_apply compose.down false
+  journey_compose_apply compose.up true
+  out=$(cap "$ALICE_KEY" revoke_capability "{\"grantId\":\"$jcp_grant\"}" "d.result.status")
+  [ "$(parse_kv "$out" HTTP_STATUS) $(parse_kv "$out" EXTRACTED)" = "200 revoked" ] || fail "journey-compose" "revoke_capability($jcp_grant) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  S9_GRANTS=""
+  pass "journey-compose" "compose.down and compose.up of $RESTART_TARGET_PROJECT, each asked for by bob, approved by alice and executed: its container stopped, and the same one runs again"
 }
 
 # journey_log_read <what> <more params> <expected>: reads the log of $jlw_name through the docker
@@ -499,6 +547,7 @@ journey_scenarios_step() {
     return 0
   fi
   journey_docker_gate_current
+  journey_compose
   journey_seed_up
   journey_log_window
   goal_planner_model "\"${ACCEPT_S2_MODEL:-fake/fake-echo}\""

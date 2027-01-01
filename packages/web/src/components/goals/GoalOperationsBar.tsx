@@ -323,8 +323,8 @@ export function GoalOperationsBar({
             invalid_params:
               confirmRefusedText(goal.planRevision.hints, t) ??
               t(
-                '计划复查没通过（比如用到的 Worker 已经停用），具体问题见技术细节。这个提议不能再确认了，请在对话里让入口智能体重新提一个目标。',
-                'The plan no longer passes its checks (a Worker it uses was deprecated, for example); the problems are under technical details. This proposal cannot be confirmed any more: ask the entry agent in a chat for a new goal.',
+                '计划复查没通过（比如用到的 Worker 已经停用），具体问题见技术细节。这个提议不能再确认了，请在对话里让智能体重新提一个目标。',
+                'The plan no longer passes its checks (a Worker it uses was deprecated, for example); the problems are under technical details. This proposal cannot be confirmed any more: ask the agent in a chat for a new goal.',
               ),
           }}
           onConfirm={() =>
@@ -388,8 +388,8 @@ export function GoalOperationsBar({
             'The proposal is rejected and the goal cancelled; it never ran and nothing happens',
           ),
           t(
-            '想换个做法，在对话里让入口智能体重新提一个目标',
-            'For another approach, ask the entry agent in a chat for a new goal',
+            '想换个做法，在对话里让智能体重新提一个目标',
+            'For another approach, ask the agent in a chat for a new goal',
           ),
         ]}
         confirmLabel={t('驳回', 'Reject')}
@@ -969,7 +969,7 @@ function PlannerChoice({
           </li>
           <li>
             {t(
-              '其余修订暂停目标，等你决定：改验收、新增能执行动作的步骤、让步骤用到原来没有的 gate（哪怕只是读取）、需要有人批准才能开始、或会停下还在跑的工作。',
+              '其余修订暂停目标，等你决定：改验收、新增能执行动作的步骤、让步骤用到原来没有的门（哪怕只是读取）、需要有人批准才能开始、或会停下还在跑的工作。',
               'Any other revision pauses the goal for your decision: one that changes acceptance, adds a step that can act, gives a step a gate it did not reach (even only to read), needs a person to start, or would stop work still running.',
             )}
           </li>

@@ -1,11 +1,11 @@
 // Tests for scripts/validate-compose.mjs's attachment-parser check (C-005 AT4,
 // docs/attachment-parser-design-2026-12-11.md §10.1, I-AP1) and, at the end, its checks that the
-// docker socket proxies start on a host without IPv6 and that worker-supervisor is given the
-// runtime-image allowlist: each change below is one a check exists to refuse, made to a copy of the
+// docker socket proxies start on a host without IPv6 and let through what they are meant to, and
+// that worker-supervisor is given the runtime-image allowlist: each change below is one a check exists to refuse, made to a copy of the
 // checkout's docker-compose.yml; the controls are changes it must let through.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -20,12 +20,13 @@ const PREFIX = 'attachment parser (AT4, I-AP1): ';
 const PASSED = `${PREFIX}no network`;
 
 let copies = 0;
-/** One check's own lines (the attachment parser's by default) for a compose file with this text. */
-function checked(text, prefix = PREFIX) {
+/** One check's own lines (the attachment parser's by default) for a compose file with this text, and
+ *  the rule files it mounts read from `rulesDir` when that is given. */
+function checked(text, prefix = PREFIX, rulesDir = []) {
   copies += 1;
   const file = path.join(dir, `compose-${copies}.yml`);
   writeFileSync(file, text);
-  const run = spawnSync(process.execPath, [script, file], { encoding: 'utf8' });
+  const run = spawnSync(process.execPath, [script, file].concat(rulesDir), { encoding: 'utf8' });
   return `${run.stdout}\n${run.stderr}`.split('\n').filter((line) => line.startsWith(prefix));
 }
 
@@ -373,6 +374,271 @@ test('host without IPv6: refused when a proxy network enables IPv6', () => {
   assert.deepEqual(checked(changed, NO_IPV6), [
     `${NO_IPV6}docker-socket-proxy's network dockerapi enables IPv6`,
   ]);
+});
+
+const SHAPE = 'docker socket proxies (legacy 1164): ';
+
+test('docker socket proxies: the checkout passes, with the ones that have a rule file named', () => {
+  assert.deepEqual(checked(original, SHAPE), [
+    `${SHAPE}4, each on an internal network with its clients alone and open to what is listed here; with a rule file: docker-socket-proxy-gate, docker-socket-proxy-collector`,
+  ]);
+});
+
+const SOCKET = '"/var/run/docker.sock:/var/run/docker.sock:ro"';
+const NETWORK_OF = {
+  'docker-socket-proxy': 'dockerapi',
+  'docker-socket-proxy-images': 'dockerapi-images',
+  'docker-socket-proxy-gate': 'dockerapi-gate',
+  'docker-socket-proxy-collector': 'dockerapi-collector',
+};
+const gate = 'docker-socket-proxy-gate';
+const images = 'docker-socket-proxy-images';
+const once = (from, to) => (text) => {
+  assert.equal(text.split(from).length, 2, `${from} is not once in the file`);
+  return text.replace(from, to);
+};
+
+// Each way round a proxy, made to every one of them: [what, the change, what the check says].
+const everyProxy = [
+  ['published on the host', (t, n) => addTo(t, n, '    ports: ["2375:2375"]\n'), /'s keys must be/],
+  [
+    'on the network of the host',
+    (t, n) => addTo(t, n, '    network_mode: host\n'),
+    /'s keys must be/,
+  ],
+  ['started otherwise', (t, n) => addTo(t, n, '    command: ["sh"]\n'), /'s keys must be/],
+  [
+    'started from another entrypoint',
+    (t, n) => addTo(t, n, '    entrypoint: ["haproxy"]\n'),
+    /'s keys must be/,
+  ],
+  ['given switches from a file', (t, n) => addTo(t, n, '    env_file: .env\n'), /'s keys must be/],
+  [
+    'on a second network',
+    (t, n) =>
+      inService(t, n, `networks: [${NETWORK_OF[n]}]`, `networks: [${NETWORK_OF[n]}, control]`),
+    /'s networks must be/,
+  ],
+  [
+    'on a network that is not internal',
+    (t, n) => once(`\n  ${NETWORK_OF[n]}: { internal: true }\n`, `\n  ${NETWORK_OF[n]}: {}\n`)(t),
+    /'s network dockerapi\S* must be true/,
+  ],
+  [
+    'given the socket to write',
+    (t, n) => inService(t, n, SOCKET, SOCKET.replace(':ro', '')),
+    /'s volumes must be/,
+  ],
+  [
+    'given one switch more',
+    (t, n) =>
+      inService(
+        t,
+        n,
+        '        DISABLE_IPV6: "1",\n',
+        '        DISABLE_IPV6: "1",\n        X: "1",\n',
+      ),
+    /'s environment must be/,
+  ],
+  [
+    'on a network with one more service',
+    (t, n) => withSidecar(t, `    image: busybox\n    networks: [control, ${NETWORK_OF[n]}]\n`),
+    /'s clients must be \[".*\], not \[.*"sidecar".*\]/,
+  ],
+  [
+    'on another image than the rest',
+    (t, n) => inService(t, n, '@sha256:1f50', '@sha256:2f50'),
+    /^the proxies do not all run one and the same image/,
+  ],
+];
+for (const name of PROXIES) {
+  for (const [what, change, says] of everyProxy) {
+    test(`docker socket proxies: refused when ${name} is ${what}`, () => {
+      const lines = checked(change(original, name), SHAPE).map((line) => line.slice(SHAPE.length));
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], says);
+      if (!says.source.startsWith('^')) assert.ok(lines[0].startsWith(`${name}'s `), lines[0]);
+    });
+  }
+}
+
+for (const [what, change, says] of [
+  [
+    'a switch turned on',
+    (t) => inService(t, images, 'POST: "0"', 'POST: "1"'),
+    /^docker-socket-proxy-images's environment must be/,
+  ],
+  [
+    'a switch left to the image',
+    (t) => inService(t, images, '        EVENTS: "0",\n', ''),
+    /^docker-socket-proxy-images's environment must be/,
+  ],
+  [
+    'no rule file',
+    (t) => inService(t, gate, 'target: /usr/local/etc/haproxy/haproxy.cfg.template', 'target: /x'),
+    /^docker-socket-proxy-gate's volumes must be/,
+  ],
+  [
+    'a rule file the container may write',
+    (t) => inService(t, gate, '        read_only: true\n', ''),
+    /^docker-socket-proxy-gate's volumes must be/,
+  ],
+  [
+    'a rule file Docker may make a directory of',
+    (t) => inService(t, gate, 'create_host_path: false', 'create_host_path: true'),
+    /^docker-socket-proxy-gate's volumes must be/,
+  ],
+  [
+    'a fifth proxy',
+    (t) => withSidecar(t, '    image: x/docker-socket-proxy:1\n'),
+    /^sidecar runs the proxy image/,
+  ],
+  ...[
+    SOCKET,
+    '"/run:/x:ro"',
+    '"/var/run/:/x:ro"',
+    '"//var//run:/x"',
+    '"/var/./run:/x"',
+    '"${X}/run:/x"',
+    '{ type: bind, source: /run/docker.sock, target: /x }',
+  ].map((mount) => [
+    `another service with ${mount}`,
+    (t) => withSidecar(t, `    image: busybox\n    volumes: [${mount}]\n`),
+    /^sidecar names docker.sock or mounts what holds it/,
+  ]),
+  ...[
+    ['the mounts of a proxy', 'volumes_from: [docker-socket-proxy-gate]', 'volumes_from'],
+    ['the block of a proxy', 'extends: { service: docker-socket-proxy-gate }', 'extends'],
+    ["compose's own way to the socket", 'use_api_socket: true', 'use_api_socket'],
+  ].map(([with_, line, key]) => [
+    `another service with ${with_}`,
+    (t) => withSidecar(t, `    image: busybox\n    ${line}\n`),
+    new RegExp(`^sidecar has ${key}, by which it could reach Docker`),
+  ]),
+  [
+    'another service on the network of a proxy by its name',
+    (t) => withSidecar(t, '    image: x\n    network_mode: service:docker-socket-proxy-gate\n'),
+    /^sidecar's network_mode may only be none, not service:docker-socket-proxy-gate/,
+  ],
+  [
+    'a volume that is the directory of the socket',
+    once(
+      '\nvolumes:\n',
+      '\nvolumes:\n  v: { driver: local, driver_opts: { type: none, o: bind, device: /var//run } }\n',
+    ),
+    /^a top-level volume, secret or config names docker.sock or what holds it/,
+  ],
+  [
+    'a secret that is the socket',
+    once('\nsecrets:\n', '\nsecrets:\n  s: { file: /var/run/docker.sock }\n'),
+    /^a top-level volume, secret or config names docker.sock/,
+  ],
+]) {
+  test(`docker socket proxies: refused with ${what}`, () => {
+    const lines = checked(change(original), SHAPE).map((line) => line.slice(SHAPE.length));
+    assert.equal(lines.length, 1, lines.join(' | '));
+    assert.match(lines[0], says);
+  });
+}
+
+const RULES = 'deploy/docker-proxy-gate/haproxy.cfg.template';
+const COLLECTOR_RULES = 'deploy/docker-proxy-collector/haproxy.cfg.template';
+const own = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+const ownRules = own(RULES);
+/** What the check says of the checkout's compose file with this text as one proxy's rule file. */
+function withRules(text, changed = RULES) {
+  copies += 1;
+  const at = path.join(dir, `rules-${copies}`);
+  for (const file of [RULES, COLLECTOR_RULES]) {
+    mkdirSync(path.join(at, path.dirname(file)), { recursive: true });
+    const content = file === changed ? text : own(file);
+    if (content !== undefined) writeFileSync(path.join(at, file), content);
+  }
+  return checked(original, SHAPE, [at]).map((line) => line.slice(SHAPE.length));
+}
+
+const LAST = /^docker-socket-proxy-gate's rules, the last 9 lines of /;
+const FIRST = /^docker-socket-proxy-gate's global and defaults in /;
+const GET = 'http-request allow if { method GET }';
+for (const [what, change, says] of [
+  ['a path more', once('/_ping /containers/json', '/_ping /containers/json /version'), [LAST]],
+  ['a verb more', once('(restart|start|stop)', '(restart|start|stop|kill)'), [LAST]],
+  ['a pattern without its end', once('(json|logs)$', '(json|logs)'), [LAST]],
+  [
+    'a pattern without its start',
+    once(
+      'reg ^/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json',
+      'reg /containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json',
+    ),
+    [LAST],
+  ],
+  [
+    'HEAD let through as well',
+    once(`${GET} { path -m str`, 'http-request allow if METH_GET { path -m str'),
+    [LAST],
+  ],
+  ['no refusal at the end', once('    http-request deny\n', ''), [LAST, FIRST]],
+  ['a fixed address', once('bind ${BIND_CONFIG}', 'bind [::]:2375 v4v6'), [LAST]],
+  [
+    'a second address',
+    once('    bind ${BIND_CONFIG}\n', '    bind ${BIND_CONFIG}\n    bind :2376\n'),
+    [LAST, FIRST],
+  ],
+  [
+    'a second way in',
+    (t) => `${t}\nlisten more\n    bind :2376\n    server s $SOCKET_PATH\n`,
+    [LAST, FIRST],
+  ],
+  ['a rule in defaults', once('\ndefaults\n', '\ndefaults\n    http-request allow\n'), [FIRST]],
+  [
+    'an admin socket in global',
+    once('\nglobal\n', '\nglobal\n    stats socket :9999 level admin\n'),
+    [FIRST],
+  ],
+]) {
+  test(`docker socket proxies: a rule file is refused with ${what}`, () => {
+    const lines = withRules(change(ownRules));
+    assert.equal(lines.length, says.length, lines.join(' | '));
+    for (const [i, line] of lines.entries()) assert.match(line, says[i]);
+  });
+}
+
+for (const [what, change, says] of [
+  [
+    'a path more',
+    once('/_ping /info', '/_ping /version /info'),
+    /^docker-socket-proxy-collector's rules, the last 7 lines of /,
+  ],
+  [
+    'paths matched by their start',
+    once('path -m str', 'path -m beg'),
+    /^docker-socket-proxy-collector's rules, the last 7 lines of /,
+  ],
+  [
+    "the gate's rules",
+    () => ownRules,
+    /^docker-socket-proxy-collector's rules, the last 7 lines of /,
+  ],
+  [
+    'another default',
+    once('timeout client 10m', 'timeout client 1h'),
+    /^docker-socket-proxy-collector's global and defaults in /,
+  ],
+]) {
+  test(`docker socket proxies: the collector's rule file is refused with ${what}`, () => {
+    const lines = withRules(change(own(COLLECTOR_RULES)), COLLECTOR_RULES);
+    assert.match(lines[0], says);
+    assert.ok(lines.every((line) => line.startsWith("docker-socket-proxy-collector's ")));
+  });
+}
+
+test('docker socket proxies: a rule file may be commented and indented otherwise; a missing one is refused', () => {
+  assert.match(
+    withRules(ownRules.replace(/^ +/gm, '\t').replace('\nglobal', '\n  # a word\n\nglobal'))[0],
+    /^4, each/,
+  );
+  for (const file of [RULES, COLLECTOR_RULES])
+    assert.deepEqual(withRules(undefined, file), [`./${file} cannot be read: ENOENT`]);
 });
 
 const IMAGES = 'runtime images: ';

@@ -11,7 +11,7 @@ import {
   transition,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { lockSelfConnectionState, normalizeGateEndpoint } from '../gatekeepers/index.js';
+import { assertGatekeeperAttached, normalizeGateEndpoint } from '../gatekeepers/index.js';
 import {
   evaluate,
   hasGatekeeperScope,
@@ -128,6 +128,10 @@ export interface RequestActionInput {
    *  the request's identity is the step's ({@link stepIdempotencyKey}) and `idempotencyKey` is not
    *  used (this module's doc comment). */
   readonly stepRunId?: string;
+  /** GO19b-2 (migrations/governance/0052): which attempt of the step the platform makes the request
+   *  for — given with `stepRunId` by a request of the platform itself, and by no other. A request
+   *  this call is given back keeps the attempt it was made for. */
+  readonly stepAttempt?: number;
   /** Legacy 967 stage 3 (W3-3d): outside a goal, when the requesting Worker's segment continues
    *  earlier work — its Task's id (the refusal is audited against it), and the WorkerRuns of the
    *  segments before (never empty). Ignored with `stepRunId`, whose identity already spans the
@@ -358,13 +362,17 @@ async function assertNoContinuationActionInDoubt(
  * Object's own endpoint in the same spelling (I-GA1: the key is that endpoint, normalized), so only
  * requests made before governance 0044 stay unbound. A catalog gate (no self connection): its
  * address is the platform instance's and never moves here — `null`.
+ *
+ * C-011: refused when the workspace has the gate detached. The call's own check said it was attached
+ * (`operationPlatformStatus`); this one holds until the request commits, so a detach either sees the
+ * request and rejects it, or is seen here.
  */
 async function gateEndpointBinding(
   client: PoolClient,
   workspaceId: string,
   gatekeeperId: string,
 ): Promise<string | null> {
-  await lockSelfConnectionState(client, workspaceId, gatekeeperId, 'check');
+  await assertGatekeeperAttached(client, workspaceId, gatekeeperId);
   const result = await client.query<{ endpoint_key: string | null; endpoint: string | null }>(
     `select s.endpoint_key, o.properties ->> 'endpoint' as endpoint
        from workspace_self_connections s
@@ -394,9 +402,9 @@ async function insertActionRequestRow(
        workspace_id, status, gatekeeper_id, action_kind, resource_scope, blast_radius,
        policy_decision, await_decision, on_behalf_of, parent_worker_run_id, actor_runtime,
        idempotency_key, params, requester_can_approve, operation_digest, step_run_id, target,
-       gate_endpoint_key
+       gate_endpoint_key, step_attempt
      ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17::jsonb,
-       $18)
+       $18, $19)
      returning ${ACTION_REQUEST_ROW_COLUMNS}`,
     [
       workspaceId,
@@ -417,6 +425,7 @@ async function insertActionRequestRow(
       input.stepRunId ?? null,
       input.target ? JSON.stringify(input.target) : null,
       gateEndpointKey,
+      input.stepAttempt ?? null,
     ],
   );
   const row = result.rows[0];
@@ -562,6 +571,16 @@ export async function requestAction(
       actionKind: input.actionKind,
       resourceScope: input.resourceScope ?? null,
     },
+    // No WorkerRun to tell it by: what the platform asked for itself, its record says so.
+    ...(input.stepAttempt !== undefined
+      ? {
+          extraAuditPayload: {
+            actorRuntime: input.actorRuntime,
+            stepRunId: input.stepRunId,
+            stepAttempt: input.stepAttempt,
+          },
+        }
+      : {}),
   });
 
   return mapped;

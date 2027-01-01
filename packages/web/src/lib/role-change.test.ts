@@ -43,7 +43,7 @@ describe('roleChangeTier (design review P1-8)', () => {
 
 describe('roleGains / roleLosses', () => {
   it('lists only what the new role adds', () => {
-    expect(roleGains('operator', 'owner', t)).not.toContain('批准或驳回动作请求');
+    expect(roleGains('operator', 'owner', t)).not.toContain('批准或拒绝动作请求');
     expect(roleGains('operator', 'owner', t)).toContain('修改授权、策略、配额与系统接入');
     expect(roleGains('auditor', 'member', t)).toEqual(['用已授权的系统，申请接入新系统']);
     expect(roleGains('member', 'auditor', t)).toEqual([
@@ -54,14 +54,14 @@ describe('roleGains / roleLosses', () => {
 
   it('a sideways move gains one thing and loses another', () => {
     expect(roleGains('operator', 'builder', t)).toEqual([
-      '在能力目录里提议、发布和下线 Operation、Worker、Skill 与流程定义',
+      '在能力目录里提议、发布和下线动作、Worker、Skill 与流程定义',
     ]);
     expect(roleLosses('operator', 'builder', t)).toEqual([
-      '批准或驳回动作请求',
+      '批准或拒绝动作请求',
       '查看授权、策略和配额',
     ]);
     expect(roleGains('builder', 'operator', t)).toEqual([
-      '批准或驳回动作请求',
+      '批准或拒绝动作请求',
       '查看授权、策略和配额',
     ]);
   });

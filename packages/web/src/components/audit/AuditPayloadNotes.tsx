@@ -19,7 +19,7 @@ const WITHHELD_PARAM_LABELS: Readonly<
   title: { zh: '标题', en: 'title' },
   mechanism: { zh: '机制', en: 'mechanism' },
   input: { zh: '输入', en: 'input' },
-  fixtures: { zh: '夹具规则', en: 'fixture rules' },
+  fixtures: { zh: '模拟规则', en: 'simulation rules' },
   assertions: { zh: '断言', en: 'assertions' },
 };
 
@@ -253,6 +253,27 @@ function loginLockedNote(
   };
 }
 
+/** C-011: what a `detach_gatekeeper` row's call ended — the grants, the automatic approvals and the
+ *  requests awaiting a decision — counted, each listed in the payload below (`detached`). A refused
+ *  call has no `detached`. */
+function disconnectedNote(
+  record: Readonly<Record<string, unknown>>,
+  action: string | undefined,
+): { readonly zh: string; readonly en: string } | undefined {
+  if (action !== 'detach_gatekeeper') return undefined;
+  const detached = asRecord(record.detached);
+  if (detached === undefined) return undefined;
+  const count = (key: string) => (Array.isArray(detached[key]) ? detached[key].length : 0);
+  const grants = count('revokedGrants');
+  const rules = count('autoApprovalsTurnedOff');
+  const requests = count('rejectedActionRequestIds');
+  const moved = typeof detached.withdrawnAddressChangeId === 'string';
+  return {
+    zh: `断开时撤销了 ${grants} 个授权，关闭了 ${rules} 条自动批准，拒绝了 ${requests} 个等待审批的请求${moved ? '，并撤回了换地址的申请' : ''}。`,
+    en: `Ended with it: ${grants} grant(s) revoked, ${rules} automatic approval(s) turned off, ${requests} pending request(s) rejected${moved ? ', and the proposal to move it withdrawn' : ''}.`,
+  };
+}
+
 /** Legacy 719 (`merge_user`, `platform.membership_restored`): the merge deletes the source user
  *  row, so the two logins are what still say whose memberships these were; the workspace's name,
  *  when the row is about one; the removed memberships that no longer belong to any account —
@@ -325,8 +346,8 @@ function sealNote(
       };
     case 'entry_start':
       return {
-        zh: '入口智能体这一轮要读的系统提示词或技能里有评测用例集保留的内容，这一轮没有开始。',
-        en: 'The system prompt or Skills the entry agent would have started this turn with held content an evaluation suite keeps back, so the turn did not start.',
+        zh: '智能体这一轮要读的系统提示词或技能里有评测用例集保留的内容，这一轮没有开始。',
+        en: 'The system prompt or Skills the agent would have started this turn with held content an evaluation suite keeps back, so the turn did not start.',
       };
     default:
       return undefined;
@@ -455,12 +476,12 @@ function MergeDetached({ detached }: { readonly detached: readonly DetachedMembe
   const named = namedDetached(detached);
   return named !== undefined
     ? t(
-        `；${detached.length} 条已停用的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户：${named.zh}。`,
-        `; ${detached.length} disabled membership(s) no longer belong to any account, as the other account holds one in the same workspace: ${named.en}.`,
+        `；${detached.length} 条已移出的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户：${named.zh}。`,
+        `; ${detached.length} removed membership(s) no longer belong to any account, as the other account holds one in the same workspace: ${named.en}.`,
       )
     : t(
-        `；${detached.length} 条已停用的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户（原来属于谁见负载）。`,
-        `; ${detached.length} disabled membership(s) no longer belong to any account, as the other account holds one in the same workspace (whose they were is in the payload).`,
+        `；${detached.length} 条已移出的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户（原来属于谁见负载）。`,
+        `; ${detached.length} removed membership(s) no longer belong to any account, as the other account holds one in the same workspace (whose they were is in the payload).`,
       );
 }
 
@@ -494,6 +515,7 @@ export function auditPayloadNotes(payload: unknown, action: string | undefined) 
   const notContinued = notContinuedNote(record, action);
   const retryWithheld = retryWithheldNote(record, action);
   const loginLocked = loginLockedNote(record, action);
+  const disconnected = disconnectedNote(record, action);
   // Looked for in what the page shows below.
   const { params, ...rest } = auditPayloadShown(record) as Record<string, unknown>;
   const masked = showsRedaction(rest) || (redacted === undefined && showsRedaction(params));
@@ -510,6 +532,7 @@ export function auditPayloadNotes(payload: unknown, action: string | undefined) 
     notContinued === undefined &&
     retryWithheld === undefined &&
     loginLocked === undefined &&
+    disconnected === undefined &&
     !masked
   ) {
     return null;
@@ -529,6 +552,7 @@ export function auditPayloadNotes(payload: unknown, action: string | undefined) 
     notContinued,
     retryWithheld,
     loginLocked,
+    disconnected,
     masked,
   };
 }
@@ -554,6 +578,7 @@ export function auditPayloadNotes(payload: unknown, action: string | undefined) 
  * goals. Legacy 735: and, on a `workspace.create_failed` row, why no workspace was made. Legacy 967
  * stage 3: and, on a `task.not_continued` row, why its Task was not carried on. Legacy 1248: and, on
  * a `user.login_locked` row, whose account it was, until when, and where the passwords were typed.
+ * C-011: and, on a `detach_gatekeeper` row, how much disconnecting the system ended.
  * Renders nothing when the payload has none of them.
  */
 export function AuditPayloadNotes({
@@ -586,6 +611,7 @@ export function AuditPayloadNotes({
     notContinued,
     retryWithheld,
     loginLocked,
+    disconnected,
     masked,
   } = notes;
   return (
@@ -617,8 +643,8 @@ export function AuditPayloadNotes({
       {withheld !== undefined ? (
         <li data-testid="audit-withheld-params">
           {t(
-            `评测用例的${withheld.map((name) => (Object.hasOwn(WITHHELD_PARAM_LABELS, name) ? WITHHELD_PARAM_LABELS[name]?.zh : name)).join('、')}不写进审计记录，只存在用例集里（智能体读不到），在「治理 → 评测」打开用例查看。`,
-            `The evaluation case's ${withheld.map((name) => (Object.hasOwn(WITHHELD_PARAM_LABELS, name) ? WITHHELD_PARAM_LABELS[name]?.en : name)).join(', ')} are not kept in the audit record: they live in the suite only (no agent reads them); open the case under Govern → Evaluation.`,
+            `评测用例的${withheld.map((name) => (Object.hasOwn(WITHHELD_PARAM_LABELS, name) ? WITHHELD_PARAM_LABELS[name]?.zh : name)).join('、')}不写进审计记录，只存在用例集里（智能体读不到），在「评测」打开用例查看。`,
+            `The evaluation case's ${withheld.map((name) => (Object.hasOwn(WITHHELD_PARAM_LABELS, name) ? WITHHELD_PARAM_LABELS[name]?.en : name)).join(', ')} are not kept in the audit record: they live in the suite only (no agent reads them); open the case under Evaluation.`,
           )}
         </li>
       ) : null}
@@ -654,6 +680,9 @@ export function AuditPayloadNotes({
       {loginLocked !== undefined ? (
         <li data-testid="audit-login-locked">{t(loginLocked.zh, loginLocked.en)}</li>
       ) : null}
+      {disconnected !== undefined ? (
+        <li data-testid="audit-disconnected">{t(disconnected.zh, disconnected.en)}</li>
+      ) : null}
       {readded.length > 0 ? (
         <li data-testid="audit-readded">
           {readded.map((entry, index) => (
@@ -664,7 +693,10 @@ export function AuditPayloadNotes({
       ) : null}
       {revokedHandles !== undefined ? (
         <li data-testid="audit-revoked-handles">
-          {t(`吊销了 ${revokedHandles} 个凭证（Handle）。`, `${revokedHandles} Handle(s) revoked.`)}
+          {t(
+            `吊销了 ${revokedHandles} 个会话凭证。`,
+            `${revokedHandles} session credential(s) revoked.`,
+          )}
         </li>
       ) : null}
       {masked ? (

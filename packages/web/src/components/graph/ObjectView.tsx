@@ -190,6 +190,23 @@ export function ObjectView({
     });
   }, [data, ownConflicts]);
 
+  // The banner that says a refresh failed stands above the Facts, out of sight of a row far down a
+  // long list, whose 「已验证」 would be the last word read.
+  const warnedOf = useRef<unknown>(null);
+  useEffect(() => {
+    if (refreshError === null || written.current === null || warnedOf.current === refreshError)
+      return;
+    warnedOf.current = refreshError;
+    toast.push({
+      tone: 'warn',
+      title: t('改动已保存，但页面没有刷新成功', 'Saved, but the page could not be refreshed'),
+      description: t(
+        '现在看到的还是改动前的内容。点对象上方的刷新再读一次。',
+        'What you see is from before the change. Use Refresh above the Object to read it again.',
+      ),
+    });
+  }, [refreshError, toast, t]);
+
   const objectName = data?.object ? nameOf(data.object.id) : undefined;
 
   async function copyId(): Promise<void> {

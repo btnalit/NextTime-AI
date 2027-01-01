@@ -423,7 +423,7 @@ describe('Procedures the form offers', () => {
     ]);
     // Each Worker step's plan key, to name it by its place (#1720 UX P3).
     expect([...(choices[0]?.stepNumbers ?? [])]).toEqual([['step-1', 1]]);
-    expect(procedureNoPlanLabel('manual_step', zh)).toBe('有门操作或审批步骤，不能定时运行');
+    expect(procedureNoPlanLabel('manual_step', zh)).toBe('有门动作或审批步骤，不能定时运行');
     expect(procedureNoPlanLabel('no_worker', zh)).toBe('没有 Worker 步骤，不能定时运行');
   });
 
@@ -477,7 +477,7 @@ describe('triggerFormProblem (#1718 UX P2)', () => {
         zh,
       ),
     ).toEqual({
-      text: '这个流程的第 2 步是门操作步骤：这种流程只能由人照着做，建不成目标，不能定时运行',
+      text: '这个流程的第 2 步是门动作步骤：这种流程只能由人照着做，建不成目标，不能定时运行',
       raw: null,
     });
     expect(
@@ -515,7 +515,7 @@ describe('triggerFormProblem (#1718 UX P2)', () => {
     );
     expect(holdOnly.raw).toBeNull();
     expect(holdOnly.text).toMatch(
-      /^这个流程现在不能这样定时运行：平台做的检查每一条都是「要求保持」，第 1 步却会动手.*或者勾选「每次运行只能观察」。$/,
+      /^这个流程现在不能这样定时运行：平台做的检查每一条都是「要求保持」，第 1 步却会动手.*或者勾选「每次运行只读」。$/,
     );
     expect(triggerFormProblem('something new', zh)).toEqual({
       text: '这个流程现在建不成目标',

@@ -193,8 +193,8 @@ function CandidateCard({
       {candidate.spec === null || candidate.definition === null || candidate.specDigest === null ? (
         <span className="text-3 text-small" data-testid={`${testId}-unreadable`}>
           {t(
-            '这份调整只用在你看不到的目标里，所以看不到它写了什么，也不能由你沉淀。请工作区 owner 或这些目标的请求人来沉淀。',
-            'These adjustments ran only in goals you cannot see, so what they say is not shown and you cannot keep them. Ask the workspace owner or one of those goals’ requesters.',
+            '这份调整只用在你看不到的目标里，所以看不到它写了什么，也不能由你沉淀。需要工作区所有者或这些目标的请求人来沉淀。',
+            'These adjustments ran only in goals you cannot see, so what they say is not shown and you cannot keep them. The workspace owner or one of those goals’ requesters can.',
           )}
         </span>
       ) : (
@@ -295,7 +295,7 @@ function KeepAsDefinition({
           </strong>
           <span>
             {t(
-              '它原本只在目标里，只有目标的请求人和 owner 看得到。请先确认里面没有只该留在目标里的内容。',
+              '它原本只在目标里，只有目标的请求人和所有者看得到。请先确认里面没有只该留在目标里的内容。',
               'Until now it was only in goals, seen by their requesters and the owner. Check it holds nothing that should stay in a goal.',
             )}
           </span>

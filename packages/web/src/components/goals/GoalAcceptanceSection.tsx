@@ -462,11 +462,11 @@ function CheckRow({
         ) : null}
         {check.observationId ? (
           <span className="row-wrap">
-            {t('观察', 'Observation')}
+            {t('观测', 'Observation')}
             <span className="mono">{shortId(check.observationId)}</span>
             <CopyButton
               value={check.observationId}
-              label={t('复制观察 ID', 'Copy observation id')}
+              label={t('复制观测 ID', 'Copy observation id')}
             />
           </span>
         ) : null}

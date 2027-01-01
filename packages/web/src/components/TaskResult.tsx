@@ -254,7 +254,7 @@ function ResultExtras({
     [factIds.length, t('条事实写进图谱', 'fact(s) written to the graph')],
     [evidence.length, t('条证据', 'evidence ref(s)')],
     [artifacts.length, t('个产物', 'artifact(s)')],
-    [proposedOperations.length, t('个提议的操作', 'proposed Operation(s)')],
+    [proposedOperations.length, t('个提议的动作', 'proposed action(s)')],
     [proposedSkill === undefined ? 0 : 1, t('个提议的技能', 'proposed Skill')],
   ] as const;
   const present = counts.filter(([count]) => count > 0);

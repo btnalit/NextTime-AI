@@ -161,7 +161,7 @@ describe('PlatformUsersPage', () => {
     const workspaces = within(table).getAllByTestId('platform-user-workspace');
     expect(workspaces[0]?.textContent).toBe('Acme · 成员');
     // A disabled membership is greyed rather than hidden, and says so.
-    expect(workspaces[1]?.textContent).toBe('Beta · 操作员（已移出）');
+    expect(workspaces[1]?.textContent).toBe('Beta · 运维（已移出）');
     expect(workspaces[1]?.className).toContain('text-3');
 
     // One 账户 column: the name, then the login it signs in with.
@@ -392,8 +392,8 @@ describe('PlatformUsersPage', () => {
     const cells = screen.getAllByTestId('platform-user-workspace');
     expect(cells.map((cell) => cell.querySelector('.truncate')?.textContent)).toEqual([name, name]);
     expect(cells.map((cell) => cell.querySelector('.shrink-0')?.textContent)).toEqual([
-      ' · 操作员',
-      ' · 操作员（已移出）',
+      ' · 运维',
+      ' · 运维（已移出）',
     ]);
   });
 
@@ -892,7 +892,7 @@ describe('PlatformUsersPage', () => {
     expect(candidates).toHaveLength(2);
     expect(listCalls.at(-1)).toEqual({ pendingOnly: true, limit: 200 });
     // S8 W1-A10: the role half is bilingual via roleLabel() now; default zh-CN renders zh.
-    expect(candidates[1]?.textContent).toContain('accept-s3@操作员');
+    expect(candidates[1]?.textContent).toContain('accept-s3@运维');
 
     // Nothing chosen → the batch button is disabled; select all → "清理 2 个".
     const next = within(dialog).getByTestId('purge-users-continue');

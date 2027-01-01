@@ -1335,6 +1335,78 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await steps()).toMatchObject([{ kind: 'approval', introducedInRevision: 2 }]);
     });
 
+    it('GO19b: a planner keeps an operation step as it is; one it adds or changes is refused, and its round runs on', async () => {
+      const requester = await newPrincipal('member');
+      const gatekeeperId = await acceptanceGate();
+      const act = {
+        key: 'act',
+        kind: 'operation',
+        operation: { gatekeeperId, name: RESTART_OPERATION.name },
+        params: { host: 'web-1' },
+        dependsOn: ['renew'],
+      };
+      const start = planOf([{ key: 'renew' }]);
+      const goalRunId = await startGoal(requester, 'propose', { steps: [...start.steps, act] });
+      await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
+      await advanceOnce(goalRunId, requester);
+      const [round] = await rounds(goalRunId);
+      if (!round) throw new Error('no round');
+      const task = await plannerTask(round.id);
+      const plan = (await getGoal(goalRunId, requester)).planRevision.plan;
+      const [renew, kept] = plan.steps;
+      if (!renew || !kept) throw new Error('the plan has two steps');
+      const revise = (...steps: readonly object[]) =>
+        report(task.id, { decision: 'revise', plan: { ...plan, steps }, reason: 'Another way.' });
+      const other = { ...renew, worker: otherWorker };
+      for (const [named, step] of [
+        ['act', { ...kept, params: { host: 'web-2' } }],
+        ['more', { ...kept, key: 'more' }],
+      ] as const) {
+        const steps = named === 'act' ? [other, step] : [other, kept, step];
+        const refused = await refusal(revise(...steps));
+        expect(refused, named).toMatchObject({ status: 400 });
+        expect(JSON.stringify(refused.details)).toContain(
+          `step \\"${named}\\": a planner adds or changes no operation step`,
+        );
+      }
+      expect(await rounds(goalRunId)).toMatchObject([{ status: 'running' }]);
+      await revise(other, kept);
+      await advanceOnce(goalRunId, requester);
+      expect(await rounds(goalRunId)).toMatchObject([{ status: 'proposed', revision: 2 }]);
+    });
+
+    it('GO19b: a changed operation step is refused when the round settles too', async () => {
+      const requester = await newPrincipal('member');
+      const act = {
+        key: 'act',
+        kind: 'operation',
+        operation: { gatekeeperId: await acceptanceGate(), name: RESTART_OPERATION.name },
+        params: { host: 'web-1' },
+        dependsOn: ['renew'],
+      };
+      const start = planOf([{ key: 'renew' }]);
+      const goalRunId = await startGoal(requester, 'propose', { steps: [...start.steps, act] });
+      await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
+      await advanceOnce(goalRunId, requester);
+      const [round] = await rounds(goalRunId);
+      if (!round) throw new Error('no round');
+      const task = await plannerTask(round.id);
+      const plan = (await getGoal(goalRunId, requester)).planRevision.plan;
+      const [renew, kept] = plan.steps;
+      const steps = [{ ...renew, worker: otherWorker }, kept];
+      await report(task.id, { decision: 'revise', plan: { ...plan, steps }, reason: 'Another.' });
+      // The report was held to this already: the stored one is changed behind it.
+      await raw(
+        `update tasks set result = jsonb_set(result, '{output,plan,steps,1,params,host}', '"web-2"')
+          where workspace_id = $1 and id = $2`,
+        [workspaceId, task.id],
+      );
+      await advanceOnce(goalRunId, requester);
+      const [settled] = await rounds(goalRunId);
+      expect(settled).toMatchObject({ status: 'failed', outcome_reason: 'invalid_revision' });
+      expect(settled?.detail).toContain('step "act": a planner adds or changes no operation step');
+    });
+
     it('a rejected proposal stays rejected: no accepting it after, no new round for the same failure', async () => {
       const requester = await newPrincipal('member');
       const { goalRunId } = await proposed(requester);
@@ -2882,9 +2954,16 @@ describe.runIf(DATABASE_URL !== undefined)(
       reads: [],
       writes: [],
     };
+    const RESTART_OPERATION: Operation = {
+      ...STATUS_OPERATION,
+      name: 'svc.restart',
+      binding: { kind: 'http', method: 'POST', path: '/restart' },
+      mode: 'execute',
+    };
     let statusGate: string | undefined;
 
-    /** A gate with a published observe-class `svc.status`, for the goal's acceptance check. */
+    /** A gate with a published observe-class `svc.status`, for the goal's acceptance check, and an
+     *  execute-class `svc.restart`, for an operation step. */
     async function acceptanceGate(): Promise<string> {
       if (statusGate) return statusGate;
       statusGate = await admin(async (client) => {
@@ -2903,15 +2982,17 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         await importManifest(client, workspaceId, {
           gatekeeperId: registered.gatekeeperId,
-          operations: [STATUS_OPERATION],
+          operations: [STATUS_OPERATION, RESTART_OPERATION],
           proposedBy: { id: ownerId, kind: 'human' },
           activityId: activity.id,
         });
-        await publishOperation(client, workspaceId, {
-          gatekeeperId: registered.gatekeeperId,
-          name: STATUS_OPERATION.name,
-          actor: { principalId: ownerId, role: 'owner' },
-        });
+        for (const { name } of [STATUS_OPERATION, RESTART_OPERATION]) {
+          await publishOperation(client, workspaceId, {
+            gatekeeperId: registered.gatekeeperId,
+            name,
+            actor: { principalId: ownerId, role: 'owner' },
+          });
+        }
         return registered.gatekeeperId;
       });
       return statusGate;
@@ -3041,6 +3122,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
       expect(JSON.stringify(task.input)).not.toContain(failed.observation_id as string);
       expect(task.input.budget).toMatchObject({ plannerRoundsLeft: BUDGET.maxRevisions - 1 });
+      // RS4-3: what was spent in money is the owner's to read, never the planner's.
+      expect(JSON.stringify(task.input)).not.toMatch(/"[^"]*(usd|price)[^"]*":/i);
 
       const before = await getGoal(goalRunId, requester);
       expect(before.planningRounds).toMatchObject([
