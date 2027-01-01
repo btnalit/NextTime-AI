@@ -5,7 +5,13 @@ import {
   type LogScopeReader,
   LogScopeUnavailableError,
 } from '@nexttime/gatekeeper-base';
-import { type GateLogRefusalRule, type Operation, gateLogRefusalRuleOf } from '@nexttime/shared';
+import {
+  GATE_LOG_SCOPE_LIMIT,
+  GateAnnouncedLogScopeSchema,
+  type GateLogRefusalRule,
+  type Operation,
+  gateLogRefusalRuleOf,
+} from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { createChangeScope } from './change-scope.js';
 import { createHostView } from './host-view.js';
@@ -264,6 +270,19 @@ describe('docker gate: what a heartbeat reports of the log scope (legacy 1164)',
       ownContainerId: GATE_HOSTNAME,
     });
     expect((await host.scan()).services).toEqual(['gatekeeper-docker']);
+  });
+
+  it('reports no more names than a list can hold: one too many must not have it refused either', async () => {
+    const services = Array.from({ length: GATE_LOG_SCOPE_LIMIT }, (_, n) =>
+      seed(n.toString(16).padStart(12, '0'), `many-${n}`, of(PLATFORM, `many-${n}`, 'False')),
+    );
+    const host = createHostView({
+      client: createFakeDockerClient([GATE, ...services]),
+      ownContainerId: GATE_HOSTNAME,
+    });
+    const announced = await createLogScope({ host, readAllowed: mustNotAsk }).announced();
+    expect(announced?.available).toHaveLength(GATE_LOG_SCOPE_LIMIT);
+    expect(GateAnnouncedLogScopeSchema.safeParse(announced).success).toBe(true);
   });
 
   it('says so when it cannot tell the platform’s project, rather than that it has no services', async () => {

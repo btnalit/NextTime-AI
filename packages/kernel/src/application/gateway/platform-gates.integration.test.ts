@@ -4854,6 +4854,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         await announce({ ...loggedBody, logScope });
         await name(['kernel']);
         expect((await instance()).logScope).toEqual({ announced: logScope, allowed: ['kernel'] });
+        // One nobody has enabled yet, with no list set, has nothing left of it.
+        expect((await instance('logged-at-once')).logScope?.announced).toEqual(logScope);
+        await announce({ ...loggedBody, gateId: 'logged-at-once' });
+        expect((await instance('logged-at-once')).logScope).toBeNull();
       });
 
       it('only a packaged gate reads it, and only of a packaged instance', async () => {

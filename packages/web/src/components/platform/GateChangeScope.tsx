@@ -137,8 +137,8 @@ function changesNow(scope: GateChangeScopeWire, t: Translate): string {
   if (count === 0) return t('现在：一个都不许改。', 'Now: none may be changed.');
   return scope.platform === null
     ? t(
-        `现在：名单上有 ${count} 个项目，但门一个都不改，原因见上方的说明。`,
-        `Now: ${count} project(s) on the list, but the gate changes none of them; the note above says why.`,
+        `现在：名单上有 ${count} 个项目，但门认不出平台自己的项目，一个都不改。`,
+        `Now: ${count} project(s) on the list, but the gate cannot tell the platform's own project and changes none of them.`,
       )
     : t(`现在：允许改动 ${count} 个项目。`, `Now: ${count} project(s) may be changed.`);
 }

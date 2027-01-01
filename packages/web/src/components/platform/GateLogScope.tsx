@@ -38,8 +38,8 @@ function readableNow(scope: GateLogScopeWire, t: Translate): string {
   if (count === 0) return t('现在：一个都不给读。', 'Now: none can be read.');
   return scope.announced.available === null
     ? t(
-        `现在：名单上有 ${count} 个服务，但门什么日志都不给读，原因见上方的说明。`,
-        `Now: ${count} service(s) on the list, but the gate reads no log at all; the note above says why.`,
+        `现在：名单上有 ${count} 个服务，但门认不出平台自己的项目，什么日志都不给读。`,
+        `Now: ${count} service(s) on the list, but the gate cannot tell the platform's own project and reads no log at all.`,
       )
     : t(`现在：${count} 个服务的日志读得到。`, `Now: the logs of ${count} service(s) can be read.`);
 }

@@ -173,7 +173,42 @@ describe('GateLogScope (legacy 1164)', () => {
     expect(screen.getByTestId('gate-instance-changes-blocked').textContent).toContain(
       '这个门现在拒绝一切改动和日志读取',
     );
-    expect(state()).toBe('现在：名单上有 1 个服务，但门什么日志都不给读，原因见上方的说明。');
+    expect(state()).toBe('现在：名单上有 1 个服务，但门认不出平台自己的项目，什么日志都不给读。');
+  });
+
+  it('the line beside the list gives that reason itself where no notice stands at the top: no workspace uses the gate', () => {
+    renderDrawer(
+      dockerGate(
+        { announced: { ...ANNOUNCED, available: null }, allowed: ['kernel'] },
+        {
+          status: 'disabled',
+          enabledWorkspaceCount: 0,
+          changeScope: {
+            kind: 'compose_project',
+            platform: null,
+            available: [],
+            allowed: ['shop'],
+          },
+        },
+      ),
+    );
+    expect(screen.queryByTestId('gate-instance-changes-blocked')).toBeNull();
+    expect(state()).toContain('门认不出平台自己的项目');
+    expect(screen.getByTestId('gate-change-scope-state').textContent).toContain(
+      '门认不出平台自己的项目',
+    );
+  });
+
+  it('a save from the keyboard keeps the focus in the box, and its outcome is announced', async () => {
+    renderDrawer(dockerGate({ announced: ANNOUNCED, allowed: [] }));
+    fireEvent.click(box(/^kernel/));
+    saveButton().focus();
+    fireEvent.click(saveButton());
+    const fieldset = box(/^kernel/).closest('fieldset');
+    expect(document.activeElement).toBe(fieldset);
+    await waitFor(() => expect(state()).toBe('现在：1 个服务的日志读得到。'));
+    expect(document.activeElement).toBe(fieldset);
+    expect(screen.getAllByRole('status')).toContain(screen.getByTestId('gate-log-scope-state'));
   });
 
   it('a refused save says why in the viewer’s language and keeps the ticks', async () => {

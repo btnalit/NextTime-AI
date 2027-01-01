@@ -1,5 +1,5 @@
 import type { GateInstanceWire } from '@nexttime/shared';
-import { type ReactNode, type RefObject, useState } from 'react';
+import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { useT } from '../../lib/i18n.js';
 import { Button } from '../kit/button.js';
@@ -69,6 +69,8 @@ export function ScopeNameList({
   const [picked, setPicked] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
+  const ownRef = useRef<HTMLFieldSetElement>(null);
+  const boxRef = fieldsetRef ?? ownRef;
 
   const options = [...new Set([...available, ...allowed, ...picked.keys()])]
     .filter((name) => name !== excluded)
@@ -83,6 +85,8 @@ export function ScopeNameList({
 
   async function save(): Promise<void> {
     if (!dirty || saving) return;
+    // The save button is off while it saves and after it: the focus would fall to the page.
+    boxRef.current?.focus({ preventScroll: true });
     setSaving(true);
     setError(null);
     try {
@@ -99,7 +103,7 @@ export function ScopeNameList({
 
   return (
     <div className="stack-s" data-testid={testId}>
-      <fieldset className="stack-s fieldset-box" ref={fieldsetRef} tabIndex={-1}>
+      <fieldset className="stack-s fieldset-box" ref={boxRef} tabIndex={-1}>
         <legend className="field-label">{legend}</legend>
         {intro}
         {options.length === 0 && emptyNote !== undefined ? (
@@ -130,9 +134,9 @@ export function ScopeNameList({
       </fieldset>
       <PlatformError error={error} title={errorTitle} testId={`${testId}-error`} />
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="text-small text-2 wrap-anywhere" data-testid={`${testId}-state`}>
+        <output className="text-small text-2 wrap-anywhere" data-testid={`${testId}-state`}>
           {changed ? changeLine(added, removed) : nowLine}
-        </span>
+        </output>
         {/* ux-lint-allow-disabled: the line beside it says what is set now, and nothing differs. */}
         <Button
           variant="secondary"
