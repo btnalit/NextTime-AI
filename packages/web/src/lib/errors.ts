@@ -61,16 +61,16 @@ const CALL_REFUSAL_REASON_TEXT: Readonly<
     en: 'A workspace operation, called with no workspace selected',
   },
   human_channel_only: {
-    zh: '这一项只接受人直接调用（控制台或本人的 API key），经 Handle 来的调用都不行，包括智能体、Worker 和 MCP 客户端',
-    en: 'Only a person’s own call may do this (the console or their API key), never one through a Handle — an agent, a Worker or an MCP client',
+    zh: '这一项只接受人直接调用（控制台或本人的 API key），经会话凭证来的调用都不行，包括智能体、Worker 和 MCP 客户端',
+    en: 'Only a person’s own call may do this (the console or their API key), never one through a session credential — an agent, a Worker or an MCP client',
   },
   admin_agent_only: {
     zh: '这一项只给管理员智能体用',
     en: 'Only the admin agent may do this',
   },
   not_in_scope: {
-    zh: '不在这个 Handle 被授予的能力范围内',
-    en: 'Outside what this Handle was granted',
+    zh: '不在这个会话凭证被授予的能力范围内',
+    en: 'Outside what this session credential was granted',
   },
   role: {
     zh: '这个人的角色够不上这项能力要求的角色',
@@ -81,7 +81,7 @@ const CALL_REFUSAL_REASON_TEXT: Readonly<
     en: 'Auditors only read, and this is not one of the things they may use',
   },
   not_for_person: {
-    zh: '这一项只能为人类成员做，这次调用不是为人做的',
+    zh: '这一项只能为成员做，这次调用不是为人做的',
     en: 'This can only be done for a person, and this call was made for something else',
   },
   not_fact_origin: {
@@ -107,16 +107,18 @@ const PRINCIPAL_REFUSAL_TITLES: Readonly<Record<PrincipalRefusalReason, string>>
   platform_managed: 'Managed by the platform',
   human_api_key: 'People sign in with a password',
   reserved_name: 'Name reserved',
-  disabled: 'Disabled',
+  disabled: 'Removed or disabled',
+  not_addable_back: 'Cannot be added back from here',
 };
 
 const PRINCIPAL_REFUSAL_TITLES_ZH: Readonly<Record<PrincipalRefusalReason, string>> = {
   last_owner: '最后一位有效的所有者',
   self_disable: '不能停用自己',
   platform_managed: '由平台管理',
-  human_api_key: '人类用户用密码登录',
+  human_api_key: '成员用密码登录',
   reserved_name: '名称被保留',
-  disabled: '已停用',
+  disabled: '已移出或停用',
+  not_addable_back: '不能从这里加回来',
 };
 
 /** The platform plane's own `last_owner` / `self_disable` keep their `lib/platform-errors.ts` copy,
@@ -125,7 +127,7 @@ const PRINCIPAL_REFUSAL_NEXT_STEPS: Readonly<
   Record<PrincipalRefusalReason, { readonly zh: string; readonly en: string }>
 > = {
   last_owner: {
-    zh: '工作区至少要保留一位有效的人类所有者，这一步会让它一个都不剩，所以什么也没有改。先把另一位成员设为所有者，再来做这一步。',
+    zh: '工作区至少要保留一位由人担任的有效所有者（服务账号不算），这一步会让它一个都不剩，所以什么也没有改。先把另一位成员设为所有者，再来做这一步。',
     en: 'A workspace always keeps at least one active human owner, and this would leave it with none, so nothing changed. Make another member an owner first, then do this.',
   },
   self_disable: {
@@ -137,7 +139,7 @@ const PRINCIPAL_REFUSAL_NEXT_STEPS: Readonly<
     en: 'This identity is managed by the platform (an agent, or one of the platform’s internal service accounts): its role, status, key and credentials cannot be changed from a workspace, and nothing changed.',
   },
   human_api_key: {
-    zh: '这是一位人类用户，人类用户用密码登录，不签发 API key，什么也没有改。要给自动化程序用的 API key，请创建一个服务账号。',
+    zh: '这是一位成员，成员用密码登录，不签发 API key，什么也没有改。要给自动化程序用的 API key，请创建一个服务账号。',
     en: 'This is a person, and people sign in with a password rather than an API key, so nothing changed. For a key an automation can use, create a service account.',
   },
   reserved_name: {
@@ -148,8 +150,12 @@ const PRINCIPAL_REFUSAL_NEXT_STEPS: Readonly<
   // (`PrincipalDetail`, which reads the member again on this refusal) — #1198 UX P3.
   // `set_principal_role` and `rotate_api_key` (legacy 734) both refuse a disabled member.
   disabled: {
-    zh: '这个成员已停用，角色和 API key 都不能再改，什么也没有改。',
-    en: 'This member is disabled, so neither their role nor their API key can change, and nothing changed.',
+    zh: '这个成员已被移出或停用，角色和 API key 都不能再改，什么也没有改。',
+    en: 'This member was removed or disabled, so neither their role nor their API key can change, and nothing changed.',
+  },
+  not_addable_back: {
+    zh: '这条成员资格已经不属于任何账号（这个人已经加回来，或者账号已合并、清除），什么也没有改。成员列表里没有这个人的话，用「添加成员」按登录名添加。',
+    en: 'This membership no longer belongs to an account (the person was already added back, or the account was merged or purged), so nothing changed. If they are not in the list, add them by login with Add member.',
   },
 };
 
@@ -265,6 +271,11 @@ export const CODE_TITLES: Readonly<Record<string, string>> = {
   connection_target_refused: 'Address not allowed',
   endpoint_already_connected: 'Already connected',
   self_connection_suspended: 'Suspended by the platform',
+  // C-011: an owner detached the system from the workspace (`detach_gatekeeper`).
+  gatekeeper_detached: 'Disconnected',
+  gatekeeper_not_detached: 'Not disconnected',
+  gatekeeper_name_mismatch: 'Name does not match',
+  gatekeeper_detach_preview_changed: 'Impact changed',
   // Legacy 701: moving a self-connected gate to a new address.
   connection_secret_in_use: 'Connection secret already used',
   // Legacy 711: a secret serves one connection or one move, within 24 hours of minting it.
@@ -405,6 +416,11 @@ export const CODE_TITLES_ZH: Readonly<Record<string, string>> = {
   connection_target_refused: '这个地址不允许接入',
   endpoint_already_connected: '这个地址已经接入',
   self_connection_suspended: '已被平台暂停',
+  // C-011: an owner detached the system from the workspace (`detach_gatekeeper`).
+  gatekeeper_detached: '系统已断开',
+  gatekeeper_not_detached: '系统没有断开',
+  gatekeeper_name_mismatch: '名称对不上',
+  gatekeeper_detach_preview_changed: '影响范围变了',
   // Legacy 701: moving a self-connected gate to a new address.
   connection_secret_in_use: '连接密钥已经用过',
   // Legacy 711: a secret serves one connection or one move, within 24 hours of minting it.
@@ -510,13 +526,13 @@ function unstorableTextStep(character: UnstorableCharacterKind): {
   const what = UNSTORABLE_TEXT_WHAT[character];
   const fix = UNSTORABLE_TEXT_FIX[character];
   return {
-    zh: `${what.zh}，所以这次什么也没有写入。${fix.zh}，然后重新提交。如果是 agent 的调用，它一般会改好后重新发起，不需要你处理。`,
+    zh: `${what.zh}，所以这次什么也没有写入。${fix.zh}，然后重新提交。如果是智能体的调用，它一般会改好后重新发起，不需要你处理。`,
     en: `${what.en}, so nothing was written. ${fix.en}, then send it again. If this was an agent’s call, it usually fixes it and calls again, and nothing needs you.`,
   };
 }
 /** Legacy 849: the note when nothing says which character — the error-code fallback. */
 const UNSTORABLE_TEXT_ANY_STEP = {
-  zh: '有系统存不了的字符（看不见的 U+0000 空字符，或被切开的半个 emoji），所以这次什么也没有写入。删掉粘贴或截断出来的那一段重新输入，然后重新提交。如果是 agent 的调用，它一般会改好后重新发起，不需要你处理。',
+  zh: '有系统存不了的字符（看不见的 U+0000 空字符，或被切开的半个 emoji），所以这次什么也没有写入。删掉粘贴或截断出来的那一段重新输入，然后重新提交。如果是智能体的调用，它一般会改好后重新发起，不需要你处理。',
   en: 'holds a character the system cannot store (an invisible U+0000 null, or half of an emoji cut in two), so nothing was written. Delete the pasted or cut-off part and type it again, then send it again. If this was an agent’s call, it usually fixes it and calls again, and nothing needs you.',
 } as const;
 
@@ -586,8 +602,8 @@ export function composerEvaluationContentStep(t: Translate): string {
  *  own agents are paused, so the message was not sent. Never says which refusals opened it. */
 export function composerProbeHoldStep(t: Translate): string {
   return t(
-    `你名下的智能体已被评测防泄漏暂停（${EVAL_SEAL_HOLD_WINDOW_HOURS} 小时内 ${EVAL_SEAL_HOLD_THRESHOLD} 次被拦下评测保留的内容），这条消息没有发出，也没有保存。工作区所有者在「治理 → 评测」查看并解除后，才能继续对话。`,
-    `Your agents are paused by the evaluation seal (content reserved for evaluation was stopped on its way to them ${EVAL_SEAL_HOLD_THRESHOLD} times within ${EVAL_SEAL_HOLD_WINDOW_HOURS} hours), so the message was neither sent nor saved. You can chat again once a workspace owner reviews and releases the pause under Govern → Evaluation.`,
+    `你名下的智能体已被评测防泄漏暂停（${EVAL_SEAL_HOLD_WINDOW_HOURS} 小时内 ${EVAL_SEAL_HOLD_THRESHOLD} 次被拦下评测保留的内容），这条消息没有发出，也没有保存。工作区所有者在「评测」查看并解除后，才能继续对话。`,
+    `Your agents are paused by the evaluation seal (content reserved for evaluation was stopped on its way to them ${EVAL_SEAL_HOLD_THRESHOLD} times within ${EVAL_SEAL_HOLD_WINDOW_HOURS} hours), so the message was neither sent nor saved. You can chat again once a workspace owner reviews and releases the pause under Evaluation.`,
   );
 }
 
@@ -745,6 +761,23 @@ export const ERROR_NEXT_STEPS: Readonly<
     zh: '这个地址不能接入：它指向平台内部网络、主机名解析不出来，或是用 http:// 连公网地址。换成外部系统的最终地址（不经过跳转），公网地址用 https://。',
     en: 'This address cannot be connected: it points into the platform network, its host name does not resolve, or it uses http:// to a public internet address. Use the external system’s final address (no redirect), and https:// for a public one.',
   },
+  // C-011: what reaches a system an owner disconnected, and the disconnect's own refusals.
+  gatekeeper_detached: {
+    zh: '工作区已断开这个系统，什么都没有执行。要再用它，需要工作区所有者在「系统与授权」里重新接回。',
+    en: 'This workspace disconnected the system, so nothing ran. To use it again, a workspace owner reconnects it under Systems & access.',
+  },
+  gatekeeper_not_detached: {
+    zh: '这个系统现在没有断开，可能有人刚接回它。刷新后查看最新状态。',
+    en: 'The system is not disconnected now; someone may have just reconnected it. Refresh to see the latest.',
+  },
+  gatekeeper_name_mismatch: {
+    zh: '键入的名称和这个系统的名称不一样，什么都没有改。',
+    en: 'The name typed is not this system’s name, so nothing was changed.',
+  },
+  gatekeeper_detach_preview_changed: {
+    zh: '你看过之后，用到这个系统的授权、任务或流程变了，所以没有断开。重新看一遍影响范围再确认。',
+    en: 'The grants, tasks or procedures that use this system changed since you looked, so it was not disconnected. Look at the impact again, then confirm.',
+  },
   // Legacy 701: moving a self-connected gate to a new address (`*_gate_address_change`), and a
   // request refused because its gate moved since it was made (`gate_address_changed`, I-GA3).
   connection_secret_in_use: {
@@ -769,8 +802,8 @@ export const ERROR_NEXT_STEPS: Readonly<
     en: 'The gate’s address, the new host’s manifest or the proposal changed since you looked. Preview again (or reopen the proposal), then decide.',
   },
   gate_address_manifest_mismatch: {
-    zh: '新地址上的门描述的 Operation 和这个工作区已发布的不完全一样。在新主机上运行同一个门（或先重新读取这个门的清单并发布），再预览。审批时遇到：驳回申请，由工作区所有者重新申请。',
-    en: 'The gate at the new address does not describe exactly the Operations this workspace published. Run the same gate on the new host (or re-read and publish this gate’s manifest first), then preview again. When approving: reject it, and the workspace owner proposes again.',
+    zh: '新地址上的门描述的动作和这个工作区已发布的不完全一样。在新主机上运行同一个门（或先重新读取这个门的清单并发布），再预览。审批时遇到：驳回申请，由工作区所有者重新申请。',
+    en: 'The gate at the new address does not describe exactly the actions this workspace published. Run the same gate on the new host (or re-read and publish this gate’s manifest first), then preview again. When approving: reject it, and the workspace owner proposes again.',
   },
   gate_address_change_pending: {
     zh: '这个门已经有一个等平台管理员批准的更换申请。先撤回它，再提新的。',
@@ -797,7 +830,7 @@ export const ERROR_NEXT_STEPS: Readonly<
     en: 'The gate moved to a new address after this request was made; a request runs only at the address it was made for, so nothing was sent. Request it again if it is still needed.',
   },
   credentials_in_observe_params: {
-    zh: '参数里带了凭据，调用没有发出。不要把凭据当参数传，门会用自己配置的凭据认证。',
+    zh: '参数里带了凭据，调用没有发出。不要把凭据当参数传，门会用自己配置的凭证认证。',
     en: 'The parameters carry a credential, so nothing was sent. Do not pass credentials as parameters; the gate authenticates with its own.',
   },
   // S11 GO5b: a goal's revision reason or a note, refused for a credential-looking value; legacy
@@ -817,16 +850,16 @@ export const ERROR_NEXT_STEPS: Readonly<
   // composer, which says it its own way (`composerEvaluationContentStep`). Never says which case
   // or which part: the refusal must not teach anyone what is held out.
   evaluation_content_withheld: {
-    zh: 'Worker 要读的内容（任务输入、系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分（只在「治理 → 评测」给人看，任何智能体都不能读到），所以 Worker 没有启动，任务记为失败，原因写「含评测保留的内容」。在任务输入里的话，去掉那一段再试；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；在系统提示词或 Skill 里的话，需要工作区的所有者或构建者修改。',
-    en: 'What the Worker would read (the task input, its system prompt, the platform’s appended instructions or a mounted Skill) holds text an evaluation suite keeps for testing (shown to people under Govern → Evaluation only; no agent may read it), so the Worker was not started and the task is recorded as failed, reserved for evaluation. If it is in the task input, remove that part and try again; if it is in the platform’s appended instructions, a platform administrator can change them in Platform settings; if it is in the system prompt or a Skill, a workspace owner or builder can change it.',
+    zh: 'Worker 要读的内容（任务输入、系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分（只在「评测」给人看，任何智能体都不能读到），所以 Worker 没有启动，任务记为失败，原因写「含评测保留的内容」。在任务输入里的话，去掉那一段再试；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；在系统提示词或 Skill 里的话，需要工作区的所有者或构建者修改。',
+    en: 'What the Worker would read (the task input, its system prompt, the platform’s appended instructions or a mounted Skill) holds text an evaluation suite keeps for testing (shown to people under Evaluation only; no agent may read it), so the Worker was not started and the task is recorded as failed, reserved for evaluation. If it is in the task input, remove that part and try again; if it is in the platform’s appended instructions, a platform administrator can change them in Platform settings; if it is in the system prompt or a Skill, a workspace owner or builder can change it.',
   },
   // S10 E3-2c (kernel application/eval-seal hold.ts): the agents of whoever this was for — a
   // person's own, or the evaluation's — are paused by the seal. Never says which refusals opened
   // it. The chat composer says it its own way (`composerProbeHoldStep`); the evaluation page lists
   // whose agents are paused under its budget (`components/evaluation/SealHolds`).
   evaluation_probe_hold: {
-    zh: `评测防泄漏在 ${EVAL_SEAL_HOLD_WINDOW_HOURS} 小时内 ${EVAL_SEAL_HOLD_THRESHOLD} 次拦下了要交给这些智能体的评测保留内容，像是在逐字试探留作测试的用例，所以它们已被暂停：调用、启动 Worker、开始对话和评测都不会执行。工作区所有者在「治理 → 评测」查看后可以解除。`,
-    en: `The evaluation seal stopped content reserved for evaluation on its way to these agents ${EVAL_SEAL_HOLD_THRESHOLD} times within ${EVAL_SEAL_HOLD_WINDOW_HOURS} hours — the pattern of probing held-out cases one character at a time — so they are paused: no call, Worker start, chat turn or evaluation runs for them. A workspace owner can review and release the pause under Govern → Evaluation.`,
+    zh: `评测防泄漏在 ${EVAL_SEAL_HOLD_WINDOW_HOURS} 小时内 ${EVAL_SEAL_HOLD_THRESHOLD} 次拦下了要交给这些智能体的评测保留内容，像是在逐字试探留作测试的用例，所以它们已被暂停：调用、启动 Worker、开始对话和评测都不会执行。工作区所有者在「评测」查看后可以解除。`,
+    en: `The evaluation seal stopped content reserved for evaluation on its way to these agents ${EVAL_SEAL_HOLD_THRESHOLD} times within ${EVAL_SEAL_HOLD_WINDOW_HOURS} hours — the pattern of probing held-out cases one character at a time — so they are paused: no call, Worker start, chat turn or evaluation runs for them. A workspace owner can review and release the pause under Evaluation.`,
   },
   // The fallback when no form shows it on its own field (each form says where the credential goes
   // in its own terms): no field name here, since not every place that refuses it has one.
@@ -837,14 +870,14 @@ export const ERROR_NEXT_STEPS: Readonly<
   // Legacy 232 (UX acceptance of #593): an agent's request_action naming nothing the gate runs.
   // Said to the person reading the chat, not to the agent: nothing waits on them.
   unknown_operation: {
-    zh: '这个门上没有这个名字的动作（或它已弃用），所以什么也没有发起，也不会进审批队列，不需要你处理。agent 一般会先查门上有哪些动作，再重新发起。如果它反复用错名字，到能力目录看这个门提供哪些 Operation；缺少需要的动作时，请构建者提议一个。',
-    en: 'This gate has no operation by that name (or it is deprecated), so nothing was requested, nothing entered the approval queue, and nothing needs you. The agent usually looks up what the gate runs and requests again. If it keeps using a wrong name, check in the catalog which Operations this gate offers; if the one it needs is missing, ask a builder to propose it.',
+    zh: '这个门上没有这个名字的动作（或它已弃用），所以什么也没有发起，也不会进审批队列，不需要你处理。智能体一般会先查门上有哪些动作，再重新发起。如果它反复用错名字，到能力目录看这个门提供哪些动作；缺少需要的动作时，请构建者提议一个。',
+    en: 'This gate has no action by that name (or it is deprecated), so nothing was requested, nothing entered the approval queue, and nothing needs you. The agent usually looks up what the gate runs and requests again. If it keeps using a wrong name, check in the catalog which actions this gate offers; if the one it needs is missing, ask a builder to propose it.',
   },
   // Legacy 232 (review #493): a new Operation name that is empty, too long or carries a hidden
   // character — refused before anything was written.
   invalid_operation_name: {
     zh: '新动作的名字为空、超过 128 个字符，或含有看不见的字符（控制字符、零宽字符、会颠倒文字方向的字符），所以没有写入任何东西。换一个只用可见字符、不超过 128 个字符的名字后重新提议。已有的动作不受影响。',
-    en: 'The new operation’s name is empty, longer than 128 characters, or carries a character you cannot see (a control, zero-width or text-reversing character), so nothing was written. Propose it again under a name of visible characters, at most 128 long. Existing operations are not affected.',
+    en: 'The new action’s name is empty, longer than 128 characters, or carries a character you cannot see (a control, zero-width or text-reversing character), so nothing was written. Propose it again under a name of visible characters, at most 128 long. Existing actions are not affected.',
   },
   // Legacy 320: U+0000 in a name, an id or a setting — refused before anything was written. The
   // same note serves a form the person sent and an agent's call shown in the chat. This is the
@@ -862,14 +895,14 @@ export const ERROR_NEXT_STEPS: Readonly<
   // Legacy 848: the 409 (legacy 220) — the stored definition does not parse. A request made while
   // the Operation was not published reads `OPERATION_NOT_PUBLISHED_STEP` instead.
   operation_definition_unavailable: {
-    zh: '这个 Operation 存着的定义不是有效的 Operation，平台没有可以交给门核对的定义，调用没有发出。到「系统与授权」打开它所在的系统，点「重新读取门的清单」（平台提供的系统点「与门公告对齐」），按门现在运行的定义为它打开修订草稿；再到能力目录发布这份修订，然后重新发起。如果重新读取后没有为它打开修订（门的清单里没有它，或者门公告的这一条也不合格），要请门的维护者修门的清单。',
-    en: 'This Operation’s stored definition is not a valid Operation, so the platform has no definition to hold the gate to and nothing was sent. Open its system under Systems & access and choose “Re-read the gate’s manifest” (“Align with the gate’s announcement” for a platform-provided system) to open a revision draft carrying what the gate runs now; publish that revision in the catalog, then request again. If no revision is opened for it (the gate’s manifest does not describe it, or describes it invalidly too), the gate’s maintainer has to fix the gate’s manifest.',
+    zh: '这个动作存着的定义不是有效的动作，平台没有可以交给门核对的定义，调用没有发出。到「系统与授权」打开它所在的系统，点「重新读取门的清单」（平台提供的系统点「与门公告对齐」），按门现在运行的定义为它打开修订草稿；再到能力目录发布这份修订，然后重新发起。如果重新读取后没有为它打开修订（门的清单里没有它，或者门公告的这一条也不合格），要请门的维护者修门的清单。',
+    en: 'This action’s stored definition is not a valid action, so the platform has no definition to hold the gate to and nothing was sent. Open its system under Systems & access and choose “Re-read the gate’s manifest” (“Align with the gate’s announcement” for a platform-provided system) to open a revision draft carrying what the gate runs now; publish that revision in the catalog, then request again. If no revision is opened for it (the gate’s manifest does not describe it, or describes it invalidly too), the gate’s maintainer has to fix the gate’s manifest.',
   },
   // Console G4: a gate's own draft is fixed in the gate's manifest, not here — the old copy said
   // "remove them from the parameters and publish again", which no console form can do.
   gate_owned_params: {
-    zh: '这个 Operation 声明了只能由门自己设置的参数（说明调用者或去向的请求头、查询参数里的凭据、cookie，或调用地址已经固定的查询参数），门每次都会拒绝，所以没有发布。要门的维护者从门的清单里去掉它们：去掉后到「系统与授权」打开这个系统，平台提供的系统点「与门公告对齐」，工作区自己接入的系统点「重新读取门的清单」，重写草稿再发布。',
-    en: 'This Operation declares params only the gate sets (a header saying who calls or where the call goes, a credential in the query, a cookie, or a query parameter the call address fixes); the gate would refuse every call, so it was not published. The gate’s maintainer has to drop them from the gate’s manifest: then open the system under Systems & access — “Align with the gate’s announcement” for a platform-provided system, “Re-read the gate’s manifest” for one the workspace connected itself — to rewrite the draft, and publish it.',
+    zh: '这个动作声明了只能由门自己设置的参数（说明调用者或去向的请求头、查询参数里的凭据、cookie，或调用地址已经固定的查询参数），门每次都会拒绝，所以没有发布。要门的维护者从门的清单里去掉它们：去掉后到「系统与授权」打开这个系统，平台提供的系统点「与门公告对齐」，工作区自己接入的系统点「重新读取门的清单」，重写草稿再发布。',
+    en: 'This action declares params only the gate sets (a header saying who calls or where the call goes, a credential in the query, a cookie, or a query parameter the call address fixes); the gate would refuse every call, so it was not published. The gate’s maintainer has to drop them from the gate’s manifest: then open the system under Systems & access — “Align with the gate’s announcement” for a platform-provided system, “Re-read the gate’s manifest” for one the workspace connected itself — to rewrite the draft, and publish it.',
   },
   // Legacy 287: an ActionRequest's failure reason says whether the call left the platform. The
   // first two ran nothing and may be requested again; the third may have run.
@@ -895,8 +928,8 @@ export const ERROR_NEXT_STEPS: Readonly<
   // Legacy 493: what a step refers to (an Operation, a Worker) is what does not resolve, not another
   // step; `stepReferenceText` names the step and why when the kernel's message says.
   invalid_step_reference: {
-    zh: '流程有一步引用的 Operation 或 Worker 现在用不了：没有发布、已不存在，或不是 Worker。逐步检查各步引用的 Operation 和 Worker 定义。',
-    en: 'An Operation or Worker a step of this Procedure refers to cannot be used now: it is not published, no longer exists, or is not a Worker. Check what each step refers to.',
+    zh: '流程有一步引用的动作或 Worker 现在用不了：没有发布、已不存在，或不是 Worker。逐步检查各步引用的动作和 Worker 定义。',
+    en: 'An action or Worker a step of this Procedure refers to cannot be used now: it is not published, no longer exists, or is not a Worker. Check what each step refers to.',
   },
   // Legacy 302: `definitionReferenceText` names each field and value when the kernel's details do.
   unresolved_references: {
@@ -970,7 +1003,7 @@ export const ERROR_NEXT_STEPS: Readonly<
   },
   // S10 E3-1b: cases the suite holds answer calls through the fixture gate to remove.
   fixture_gate_in_use: {
-    zh: '用例集里还有用例的夹具规则在用这个门，移除了它们就没有答案了，所以什么也没有改。先在「用例」一节编辑或退役这些用例，再移除这个门。',
+    zh: '用例集里还有用例的模拟规则在用这个门，移除了它们就没有答案了，所以什么也没有改。先在「用例」一节编辑或退役这些用例，再移除这个门。',
     en: 'Cases the suite holds still answer calls through this gate, and removing it would leave those rules with no answer, so nothing changed. Edit or retire those cases under Cases first, then remove the gate.',
   },
   not_a_draft: {
@@ -982,7 +1015,7 @@ export const ERROR_NEXT_STEPS: Readonly<
     en: 'The requested scope names a capability that does not exist, or one only a person can use in the console, so nothing was issued. Reload the page, choose the scope again, and retry.',
   },
   service_principal_required: {
-    zh: '外部运行时凭证只能签发给启用中的服务账号；这个身份是人类用户、智能体，或已停用，什么也没有签发。选一个启用中的服务账号，或先创建一个。',
+    zh: '外部运行时凭证只能签发给启用中的服务账号；这个身份是成员、智能体，或已停用，什么也没有签发。选一个启用中的服务账号，或先创建一个。',
     en: 'An external-runtime credential can only be issued to an active service account; this one is a person, an agent, or disabled, so nothing was issued. Pick an active service account, or create one first.',
   },
   ontology_violation: {
@@ -1000,8 +1033,8 @@ export const ERROR_NEXT_STEPS: Readonly<
     en: 'Workers delegating to Workers went past the workspace’s max delegation depth, so no task was created. Have the agent nest less and request again; raising the limit needs a workspace owner, under Models.',
   },
   concurrency_exceeded: {
-    zh: '你同时在运行的 Worker 任务已经达到工作区的「每用户并发 WorkerRun 数」，这次没有创建任务。等一些任务结束（可以在「任务」里查看或取消）；要调高这个上限，需要工作区所有者在「模型与配额」里改。',
-    en: 'You already have as many Worker tasks running as the workspace’s concurrent WorkerRuns per user allows, so no task was created. Wait for some to finish (see or cancel them under Tasks); raising the limit needs a workspace owner, under Models.',
+    zh: '你同时在运行的 Worker 任务已经达到工作区的「每用户并发 Worker 运行数」，这次没有创建任务。等一些任务结束（可以在「任务」里查看或取消）；要调高这个上限，需要工作区所有者在「模型与配额」里改。',
+    en: 'You already have as many Worker tasks running as the workspace’s concurrent Worker runs per user allows, so no task was created. Wait for some to finish (see or cancel them under Tasks); raising the limit needs a workspace owner, under Models.',
   },
   daily_cost_exceeded: {
     zh: '工作区今天的花费已经达到「每工作区日成本」，这次没有创建任务。等预算按天重置后再试；急需的话，需要工作区所有者在「模型与配额」调高它。',
@@ -1138,8 +1171,8 @@ const UNREADABLE_DEFINITION = 'stored definition is not a valid Operation';
  *  while the Operation was neither published nor drafted, or before requests recorded a definition
  *  and not published now). */
 const OPERATION_NOT_PUBLISHED_STEP = {
-  zh: '这个请求没有批准过的定义，调用没有执行：发起时这个 Operation 没有发布也没有草稿，或者请求是在平台开始记下定义之前发起的、它现在也没有发布。先在能力目录发布它，再重新发起。',
-  en: 'This request has no approved definition, so nothing ran: the Operation was neither published nor drafted when it was requested, or it was requested before the platform recorded definitions and is not published now. Publish it in the catalog first, then request again.',
+  zh: '这个请求没有批准过的定义，调用没有执行：发起时这个动作没有发布也没有草稿，或者请求是在平台开始记下定义之前发起的、它现在也没有发布。先在能力目录发布它，再重新发起。',
+  en: 'This request has no approved definition, so nothing ran: the action was neither published nor drafted when it was requested, or it was requested before the platform recorded definitions and is not published now. Publish it in the catalog first, then request again.',
 } as const;
 
 /** `@nexttime/gatekeeper-base`'s wording when a param is one only the gate sets

@@ -1,15 +1,8 @@
-import {
-  IllegalTransition,
-  actionTargetOf,
-  getCapability,
-  namesASecretField,
-} from '@nexttime/shared';
+import { IllegalTransition, getCapability, namesASecretField } from '@nexttime/shared';
 import type {
   ActionRequestFailureKind,
   ActionRequestStatus,
-  ActionTarget,
   CapabilityChannel,
-  CapabilityScope,
   Role,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -24,11 +17,6 @@ import {
   recordWorkerGateObservation,
 } from '../../application/task/index.js';
 import type { WorkerRunRow } from '../../application/task/index.js';
-import {
-  readAgentPolicy,
-  readAgentProfile,
-  resolveAutoApproveLow,
-} from '../../governance/agent-profile/index.js';
 import type {
   ActionRequestRow,
   ActionRequestWaitingState,
@@ -36,18 +24,13 @@ import type {
 } from '../../governance/approval/index.js';
 import {
   NO_OPERATION_DEFINITION,
-  awaitActionRequestResolution,
   getActionRequest,
   readActionRequestWaitingStates,
   readQueueBlockers,
-  requestAction,
   shownAuditReason,
 } from '../../governance/approval/index.js';
 import {
   ADMIN_AGENT_SESSION_KIND,
-  hasActiveGrant,
-  holdCallerHandle,
-  listActiveGrantResourceScopes,
   lockIssuingAuthority,
   roleMayUseCapability,
 } from '../../governance/capability/index.js';
@@ -56,13 +39,9 @@ import {
   OperationNotFoundError,
   SYSTEM_ACTOR_PLACEHOLDER,
   getGatekeeper,
-  getOperation,
   getOrCreateGatekeeperServicePrincipal,
   getPublishedOperation,
-  hasDeprecatedOperation,
-  mcpAutoApproveAllowed,
   operationRecordDigest,
-  operationVisibleTo,
 } from '../../governance/gatekeepers/index.js';
 import type { GatekeeperRecord, OperationRecord } from '../../governance/gatekeepers/index.js';
 import { GATEKEEPER_RESOURCE_SCOPE_KEY } from '../../governance/policy/index.js';
@@ -973,17 +952,17 @@ async function askGateToSimulate(
       `this request names no definition of ${quotedName(request.operationName)} (it is not published and has no draft) — nothing to simulate against`,
     );
   }
-  const { gate, disabled } = await createAdminWithTransaction(pool)(
+  const { gate, cutOff } = await createAdminWithTransaction(pool)(
     workspaceId,
     request.onBehalfOf,
     async (client) => {
       const record = await getGatekeeper(client, workspaceId, request.gatekeeperId);
-      if (!record) return { gate: null, disabled: false };
+      if (!record) return { gate: null, cutOff: null };
       const policy = await readGatekeeperPlatformPolicy(client, workspaceId, record.gatekeeperId);
       return {
         // R-01 / D-01: which credential this gate gets (gate-target.ts).
         gate: await resolveGateTarget(client, workspaceId, record),
-        disabled: operationPlatformStatus(policy, request.operationName).disabled,
+        cutOff: operationPlatformStatus(policy, request.operationName),
       };
     },
   );
@@ -1000,9 +979,9 @@ async function askGateToSimulate(
       `gate_address_changed: gatekeeper "${request.gatekeeperId}" moved to another address after this request was made — the request runs only where it was made for, so the gate was not asked to simulate it`,
     );
   }
-  if (disabled) {
+  if (cutOff?.disabled) {
     return unavailableSimulation(
-      `operation_disabled: ${quotedName(request.operationName)} was disabled by the platform after this request was made — the gate was not asked to simulate it`,
+      `operation_disabled: ${quotedName(request.operationName)} ${cutOff.reason === 'gatekeeper_detached' ? 'cannot run: a workspace owner detached this system' : 'was disabled by the platform'} after this request was made — the gate was not asked to simulate it`,
     );
   }
   return requireDeps().gatekeeperClient.simulate(gate, {
@@ -1589,10 +1568,10 @@ async function observeForRequest(
   );
 }
 
-/** `raiseGovernedRequest`'s refusal as the error each has always surfaced as. The last three reach no
- *  caller here: `definition_changed` and `redacted_params` refuse a goal step's request alone, and
- *  this handler reads an observe-class Operation before it asks — unless one was published in
- *  between, and then calling again reads it. */
+/** `raiseGovernedRequest`'s refusal as the error each has always surfaced as. The last four reach no
+ *  caller here: `agents_paused`, `definition_changed` and `redacted_params` refuse a goal step's
+ *  request alone, and this handler reads an observe-class Operation before it asks — unless one was
+ *  published in between, and then calling again reads it. */
 function requestRefusalError(
   refusal: GovernedRequestRefusal,
   onBehalfOf: string,
@@ -1609,10 +1588,13 @@ function requestRefusalError(
       );
     case 'gate_not_enabled':
       return new GatekeeperNotFoundError(gatekeeperId);
+    case 'gatekeeper_detached':
+      return operationDisabledError(gatekeeperId, operationName, undefined, refusal.reason);
     case 'disabled_by_platform':
       return operationDisabledError(gatekeeperId, operationName, refusal.connector, refusal.cutoff);
     case 'unknown_operation':
       return new UnknownOperationError(gatekeeperId, refusal.operationStatus);
+    case 'agents_paused':
     case 'not_execute_class':
     case 'definition_changed':
     case 'redacted_params':
@@ -1635,6 +1617,8 @@ function observeRefusalError(
   switch (refusal.reason) {
     case 'gate_not_enabled':
       return new GatekeeperNotFoundError(gatekeeperId);
+    case 'gatekeeper_detached':
+      return operationDisabledError(gatekeeperId, operationName, undefined, refusal.reason);
     case 'disabled_by_platform':
       return operationDisabledError(gatekeeperId, operationName, refusal.connector, refusal.cutoff);
     case 'no_published_operation':
@@ -1660,8 +1644,8 @@ function observeRefusalError(
   }
 }
 
-/** Same `operation_disabled:` prefix for both platform cut-offs (callers and the console key on it);
- *  the text says which one applies, since only the suspension is lifted per connection. Legacy 220:
+/** Same `operation_disabled:` prefix for every cut-off (callers and the console key on it); the text
+ *  says which one applies, since each is lifted by someone else. Legacy 220:
  *  an `OperationDisabledError`, which the dispatcher audits as a refused gate call. */
 function operationDisabledError(
   gatekeeperId: string,
@@ -1672,6 +1656,14 @@ function operationDisabledError(
   if (cutoff === 'self_connection_suspended') {
     return new OperationDisabledError(
       `operation_disabled: ${quotedName(operationName)} on gatekeeper ${gatekeeperId} is disabled by the platform: this workspace's own "${connector}" connection to it is suspended`,
+      gatekeeperId,
+      operationName,
+      cutoff,
+    );
+  }
+  if (cutoff === 'gatekeeper_detached') {
+    return new OperationDisabledError(
+      `operation_disabled: ${quotedName(operationName)} on gatekeeper ${gatekeeperId} cannot be called: a workspace owner detached this system from the workspace`,
       gatekeeperId,
       operationName,
       cutoff,

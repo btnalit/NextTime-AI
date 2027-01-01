@@ -88,6 +88,7 @@ import {
   useExecutionReadiness,
   useReadinessGateHealth,
 } from '../readiness/useExecutionReadiness.js';
+import { DisconnectedNotice } from './DisconnectSystem.js';
 import {
   type IssuedConnectionSecret,
   NO_HELD_BACK,
@@ -537,6 +538,15 @@ export function SystemsPage({
     void grantsList.reload();
   }
 
+  /** C-011: a system was disconnected or reconnected: every list of this page reads it again. */
+  async function rereadConnection(): Promise<void> {
+    announceReadinessChange(http);
+    reloadGrants();
+    void available.reload();
+    rereadMoves();
+    await readiness.reload();
+  }
+
   async function handleRevoke(grantId: string): Promise<void> {
     try {
       await http.call('revoke_capability', { grantId });
@@ -700,7 +710,7 @@ export function SystemsPage({
         button: t('取消', 'Cancel'),
         title: t('取消连接申请', 'Cancel this connection request'),
         description: t(
-          '申请回到「已取消」；门与已导入的 Operation 不受影响。只能取消自己的申请，所有者可取消任何申请。',
+          '申请回到「已取消」；门与已导入的动作不受影响。只能取消自己的申请，所有者可取消任何申请。',
           'The request becomes cancelled; nothing registered is touched. Only your own request — the owner may cancel any.',
         ),
         confirm: t('取消申请', 'Cancel request'),
@@ -877,6 +887,9 @@ export function SystemsPage({
             directory={directoryOf(selectedGate.gateId)}
             members={{ ...memberReadiness, byPrincipal: readinessByPrincipal }}
             canManage={canManage}
+            canDisconnect={can('detach_gatekeeper') !== false}
+            canReconnect={can('reattach_gatekeeper') !== false}
+            onConnectionChanged={rereadConnection}
             onGrant={() =>
               setGrantAfter({
                 gatekeeper: { id: selectedGate.gateId, name: selectedGate.name },
@@ -1141,8 +1154,8 @@ export function SystemsPage({
                       : t('没有连接申请', 'No connection requests')
                   }
                   body={t(
-                    '智能体（或你自己）可以申请接入一个系统；在这里完成申请，会注册这个门，并把它的 Operation 导入为草稿。',
-                    'An agent (or you) can request a system; completing the request here registers the Gatekeeper and imports its Operations as drafts.',
+                    '智能体（或你自己）可以申请接入一个系统；在这里完成申请，会注册这个门，并把它的动作导入为草稿。',
+                    'An agent (or you) can request a system; completing the request here registers the gate and imports its actions as drafts.',
                   )}
                   action={
                     <Button variant="secondary" onClick={() => setDrawer({ kind: 'request' })}>
@@ -1327,7 +1340,7 @@ export function SystemsPage({
                   'The system is connected. Whoever asked for it can use it once it is granted to them: check the member and choose Grant — or close this and grant it later under the system’s “Access”.',
                 )
               : t(
-                  '系统已经启用。选谁能请求它的写操作，也可以先关掉，以后在这个系统的「授权」里做。',
+                  '系统已经启用。选谁能请求它的执行类动作，也可以先关掉，以后在这个系统的「授权」里做。',
                   'The system is enabled. Choose who may request its writes — or close this and do it later under the system’s “Access”.',
                 )
         }
@@ -1379,7 +1392,7 @@ export function SystemsPage({
             <SheetDescription>
               {t(
                 '注册一个已在跑的门实例、把清单导入为草稿；凭证只存在门里。',
-                'Registers the Gatekeeper, imports its manifest as drafts, and stores the credential in the gate only.',
+                'Registers the gate, imports its manifest as drafts, and stores the credential in the gate only.',
               )}
               {drawer.kind === 'complete' && !drawer.request
                 ? // Legacy 668 (UX acceptance of #1046): the menu's 「不经申请」 says what is left out.
@@ -1453,8 +1466,8 @@ export function SystemsPage({
             <SheetTitle>{t('接入向导', 'Onboarding wizard')}</SheetTitle>
             <SheetDescription>
               {t(
-                '类型 → 目标/凭证 → 导入清单 → 复核 Operation → 完成。',
-                'Kind → target/credential → import manifest → review operations → done.',
+                '类型 → 目标/凭证 → 导入清单 → 复核动作 → 完成。',
+                'Kind → target/credential → import manifest → review actions → done.',
               )}
             </SheetDescription>
           </SheetHeader>
@@ -1527,6 +1540,7 @@ function UnlistedSystem({
       {gate.platformSuspension ? (
         <GateSuspensionNotice suspension={gate.platformSuspension} />
       ) : null}
+      {gate.detachment ? <DisconnectedNotice detachment={gate.detachment} /> : null}
       <SystemAccessOperations gate={gate} />
     </article>
   );

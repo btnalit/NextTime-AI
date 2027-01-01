@@ -1,5 +1,5 @@
+import { codesIn, codesSoFar, withoutCodes } from '@nexttime/shared/redaction';
 import { describe, expect, it } from 'vitest';
-import { codesIn, codesSoFar, withoutCodes } from '../../substrate/redaction/terminal-codes.js';
 import {
   HIGH_CONFIDENCE_SECRET_PATTERNS,
   PLATFORM_KEY_SHAPE_PATTERNS,
@@ -17,7 +17,7 @@ import {
 /**
  * governance/redaction/coloured-lines.test (pure, no DB) — legacy 1273: a text with a terminal's
  * style codes in it hides what the same text hides without them, and never less than it hides as it
- * came (substrate/redaction/terminal-codes.ts). The rows are lines times the ways of colouring one;
+ * came (shared/redaction/terminal-codes.ts). The rows are lines times the ways of colouring one;
  * every line is also read plain, so a line no reader hides proves nothing here. FAKE values only.
  */
 const K = 'FAKEq7Lm2Xv9Kp4Rt8Wn3Yb';

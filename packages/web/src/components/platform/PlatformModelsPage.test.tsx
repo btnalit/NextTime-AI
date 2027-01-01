@@ -782,9 +782,7 @@ describe('PlatformModelsPage', () => {
     expect(lines.map((line) => line.textContent)).toEqual([
       '上下文 1,000,000（供应商返回），单次最多输出 32,768（平台上限），到 600,000 自动压缩',
       '上下文 128,000（默认值），单次最多输出 16,384（默认值），到 111,616 自动压缩',
-      expect.stringMatching(
-        /^上下文 32,000（管理员填写）.*到 24,000 自动压缩 · .*不适合作入口智能体/,
-      ),
+      expect.stringMatching(/^上下文 32,000（管理员填写）.*到 24,000 自动压缩 · .*不适合作智能体/),
     ]);
     expect(lines.map((line) => line.className.includes('text-warn'))).toEqual([false, true, false]);
 

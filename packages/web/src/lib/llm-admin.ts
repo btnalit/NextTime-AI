@@ -265,7 +265,7 @@ export function llmAdminErrorMessage(error: unknown, t: Translate): string | nul
       );
     case 'store_unwritable':
       return t(
-        '模型代理的状态目录不可写——请操作员在主机上运行 scripts/host-llm-proxy-init.sh 后重建 llm-proxy。',
+        '模型代理的状态目录不可写——请能登录主机的人运行 scripts/host-llm-proxy-init.sh 后重建 llm-proxy。',
         'The model proxy cannot write its state directory — the operator must run scripts/host-llm-proxy-init.sh on the host and recreate llm-proxy.',
       );
     case 'credential_missing':
@@ -338,7 +338,7 @@ export function llmAdminErrorMessage(error: unknown, t: Translate): string | nul
       return t('已存在同名供应商。', 'A provider with this id already exists.');
     case 'provider_from_file':
       return t(
-        '该供应商来自主机上的 llm-providers.yaml，不能在此删除——可停用它，或由操作员改 yaml。',
+        '该供应商来自主机上的 llm-providers.yaml，不能在此删除——可停用它，或由能登录主机的人改 yaml。',
         'This provider comes from llm-providers.yaml on the host — disable it here, or have the operator edit the yaml.',
       );
     case 'reserved_id':

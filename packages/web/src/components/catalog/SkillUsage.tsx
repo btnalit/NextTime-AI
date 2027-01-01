@@ -108,8 +108,8 @@ function UsageBody({ stats, t }: { readonly stats: SkillStatsWire; readonly t: T
     <div className="stack">
       <span className="text-3 text-small" data-testid="skill-usage-attribution">
         {t(
-          '统计整个工作区。达成率是联合归因：记的是 Task 所在的对话轮、目标步骤或目标被判达成，不是这个 Skill 让它达成；只算请求人确认和平台验收检查，而且只算 Worker 拿到过正文的 Task（正文在它的系统提示里，或它自己打开读过）；其余的单独列出。不到 10 个结果时只写个数。',
-          'Counted across the workspace. Attainment is joint: it records that the conversation turn, goal step or goal a Task ran in was judged achieved, not that this Skill achieved it; only the requester’s word and the platform’s checks count, and only for Tasks whose Worker had the Skill’s text (in its system prompt, or read by opening it); the others are listed apart. Below 10 outcomes it is given in counts only.',
+          '统计整个工作区。达成率是联合归因：记的是任务所在的对话轮、目标步骤或目标被判达成，不是这个 Skill 让它达成；只算请求人确认和平台验收检查，而且只算 Worker 拿到过正文的任务（正文在它的系统提示里，或它自己打开读过）；其余的单独列出。不到 10 个结果时只写个数。',
+          'Counted across the workspace. Attainment is joint: it records that the conversation turn, goal step or goal a task ran in was judged achieved, not that this Skill achieved it; only the requester’s word and the platform’s checks count, and only for tasks whose Worker had the Skill’s text (in its system prompt, or read by opening it); the others are listed apart. Below 10 outcomes it is given in counts only.',
         )}
       </span>
       {loaded.map((version) => (
@@ -357,7 +357,7 @@ function FailureGroups({
         <strong>{t('失败分组', 'Failure groups')}</strong>
       </span>
       {groups.length === 0 ? (
-        <span className="text-3 text-small">{t('没有失败的 Task。', 'No failed Tasks.')}</span>
+        <span className="text-3 text-small">{t('没有失败的任务。', 'No failed tasks.')}</span>
       ) : (
         <ul className="stack-s">
           {groups.map((group) => {
@@ -371,7 +371,7 @@ function FailureGroups({
               >
                 <span>
                   {t(
-                    `v${group.skillVersion} · Worker ${workerName} v${worker.version} · ${group.tasks} 个 Task · 最近一次 ${formatRelative(group.lastFailedAt, t)}`,
+                    `v${group.skillVersion} · Worker ${workerName} v${worker.version} · ${group.tasks} 个任务 · 最近一次 ${formatRelative(group.lastFailedAt, t)}`,
                     `v${group.skillVersion} · Worker ${workerName} v${worker.version} · ${group.tasks} Task(s) · last failed ${formatRelative(group.lastFailedAt, t)}`,
                   )}
                 </span>

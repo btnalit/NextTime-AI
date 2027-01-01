@@ -32,6 +32,7 @@ import {
 } from '../../governance/capability/index.js';
 import {
   importManifest,
+  openGateDetachment,
   publishOperation,
   registerGatekeeper,
 } from '../../governance/gatekeepers/index.js';
@@ -1339,11 +1340,18 @@ describe.runIf(DATABASE_URL !== undefined)(
       const target = await newTarget();
       const offeredSystem = await seedSystem('aa5f-offered');
       const missingSystem = await seedSystem('aa5f-missing');
+      const detachedSystem = await seedSystem('aa5f-detached');
       const offered = await seedGate(undefined, offeredSystem); // enabled, not linked here
+      const detached = await seedGate(target, detachedSystem); // here, and its owner detached it
+      const detachedId = detached.gatekeeperId ?? '';
+      await inTarget(target, (client) =>
+        openGateDetachment(client, target.workspaceId, detachedId, target.ownerPrincipalId),
+      );
       const { segmentId } = await proposeFor(agent, target, [
         workerItem({ name: 'blocked-worker', systemPrompt: 'You wait for gates.' }, [
           offeredSystem,
           missingSystem,
+          detachedSystem,
         ]),
       ]);
       const dryRun = await preview(target, segmentId);
@@ -1367,6 +1375,16 @@ describe.runIf(DATABASE_URL !== undefined)(
           gateAvailability: 'needs_platform',
           fromPlatformSegment: false,
           offered: [],
+        },
+        {
+          ordinal: 1,
+          kind: 'worker_definition_version',
+          reason: 'worker_system_not_connected',
+          connector: detachedSystem,
+          gateAvailability: 'can_enable',
+          fromPlatformSegment: false,
+          offered: [],
+          detached: [{ id: detachedId, name: detached.gateId }],
         },
       ]);
       const refused = await thrownBy(

@@ -364,7 +364,7 @@ describe('AuditPage entry points', () => {
     const objects = await screen.findAllByTestId('audit-object');
     expect(objects.map((object) => object.textContent)).toEqual([
       '目标0f8c3706',
-      'Operationcontainer_restart',
+      '动作container_restart',
     ]);
     expect(screen.getAllByTestId('audit-row')[0]?.textContent).toContain('已暂停');
   });
@@ -554,7 +554,7 @@ describe('AuditPage entry points', () => {
       .map((option) => (option as HTMLOptionElement).value);
     expect(top).toEqual(['', 'p-1', 'p-new-bob']);
     const group = screen.getByTestId('audit-actor-disabled') as HTMLOptGroupElement;
-    expect(group.label).toBe('已停用的成员（含之前的成员资格）');
+    expect(group.label).toBe('已移出和停用的（含之前的成员资格）');
     expect([...group.querySelectorAll('option')].map((option) => option.value)).toEqual([
       'p-old-bob',
     ]);
@@ -578,7 +578,7 @@ describe('AuditPage entry points', () => {
     });
     renderPage(http, { actionRequestId: 'ar-1' });
     const notice = await screen.findByTestId('approval-context-unavailable');
-    expect(notice.textContent).toContain('操作员和工作区所有者');
+    expect(notice.textContent).toContain('运维和工作区所有者');
     const detail = openRow(await screen.findByTestId('audit-row'));
     expect(within(detail).getByTestId('audit-request-not-readable')).toBeTruthy();
     expect(within(detail).queryByTestId('audit-row-open')).toBeNull();
@@ -745,7 +745,7 @@ describe('AuditPage entry points', () => {
       '全部',
       '本人',
       '管理员智能体',
-      '入口智能体',
+      '智能体',
       'Worker',
       '服务账号',
       '成员的 MCP 会话',
@@ -1047,7 +1047,7 @@ describe('AuditPage entry points', () => {
     );
     // Legacy 666: why authorization refused it, in words (lib/errors.ts), beside the code.
     expect(within(rowOf('list_grants')).getByTestId('audit-refused-reason').textContent).toBe(
-      '不在这个 Handle 被授予的能力范围内',
+      '不在这个会话凭证被授予的能力范围内',
     );
     // Review of #1038 (P3-2): the admin agent's own refusal records `admin_agent_only` as its code
     // and no reason; it is worded all the same.

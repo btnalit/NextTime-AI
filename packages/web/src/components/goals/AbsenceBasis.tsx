@@ -48,8 +48,8 @@ export function AbsenceBasis({
         data-basis="unreadable"
       >
         {t(
-          '这个 Operation 没读出来，看不到这条检查依据什么。刷新页面再试。',
-          'The Operation could not be read, so what this check rests on is not shown. Reload the page to try again.',
+          '这个动作没读出来，看不到这条检查依据什么。刷新页面再试。',
+          'The action could not be read, so what this check rests on is not shown. Reload the page to try again.',
         )}
       </span>
     );
@@ -63,12 +63,12 @@ export function AbsenceBasis({
       >
         {operation === null
           ? t(
-              '这个 Operation 现在没有已发布版本，平台做不了这条检查。',
-              'The Operation has no published version now; the platform cannot make this check.',
+              '这个动作现在没有已发布版本，平台做不了这条检查。',
+              'The action has no published version now; the platform cannot make this check.',
             )
           : t(
-              '这个 Operation 现在的版本没有声明哪些回答表示不存在，平台做不了这条检查。',
-              'The Operation’s version in force declares no answer that means “not there”; the platform cannot make this check.',
+              '这个动作现在的版本没有声明哪些回答表示不存在，平台做不了这条检查。',
+              'The action’s version in force declares no answer that means “not there”; the platform cannot make this check.',
             )}
       </span>
     );
@@ -202,11 +202,11 @@ export function AbsenceBaselineLine({
           ) : null}
           {baseline.observationId ? (
             <span className="row-wrap">
-              {t('观察', 'Observation')}
+              {t('观测', 'Observation')}
               <span className="mono">{shortId(baseline.observationId)}</span>
               <CopyButton
                 value={baseline.observationId}
-                label={t('复制观察 ID', 'Copy observation id')}
+                label={t('复制观测 ID', 'Copy observation id')}
               />
             </span>
           ) : null}
@@ -241,12 +241,12 @@ export function AbsenceBaselineLine({
           >
             {afterWork
               ? t(
-                  `目标往下做之前平台看了${take}，门也回答了，但回答里看不出它在（空结果，或者不符合 Operation 声明的结果映射）：参数可能没指向要删的东西。所以目标暂停，没有往下做。核对参数后修订计划，或者继续运行再看一次。`,
-                  `Before the goal went on the platform looked${take} and the gate answered, but its answer does not show the thing there (an empty result, or not the shape the Operation’s result mapping declares): the params may name nothing to remove. So the goal paused and did not go on. Check the params and revise the plan, or resume to look again.`,
+                  `目标往下做之前平台看了${take}，门也回答了，但回答里看不出它在（空结果，或者不符合动作声明的结果映射）：参数可能没指向要删的东西。所以目标暂停，没有往下做。核对参数后修订计划，或者继续运行再看一次。`,
+                  `Before the goal went on the platform looked${take} and the gate answered, but its answer does not show the thing there (an empty result, or not the shape the action’s result mapping declares): the params may name nothing to remove. So the goal paused and did not go on. Check the params and revise the plan, or resume to look again.`,
                 )
               : t(
-                  `开始前平台看了${take}，门也回答了，但回答里看不出它在（空结果，或者不符合 Operation 声明的结果映射）：参数可能没指向要删的东西。所以目标暂停，步骤没有开始。核对参数后修订计划，或者继续运行再看一次。`,
-                  `Before the work the platform looked${take} and the gate answered, but its answer does not show the thing there (an empty result, or not the shape the Operation’s result mapping declares): the params may name nothing to remove. So the goal paused before any step. Check the params and revise the plan, or resume to look again.`,
+                  `开始前平台看了${take}，门也回答了，但回答里看不出它在（空结果，或者不符合动作声明的结果映射）：参数可能没指向要删的东西。所以目标暂停，步骤没有开始。核对参数后修订计划，或者继续运行再看一次。`,
+                  `Before the work the platform looked${take} and the gate answered, but its answer does not show the thing there (an empty result, or not the shape the action’s result mapping declares): the params may name nothing to remove. So the goal paused before any step. Check the params and revise the plan, or resume to look again.`,
                 )}
           </span>
         );

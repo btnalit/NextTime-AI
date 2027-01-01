@@ -498,7 +498,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         const [action] = await raw<{ id: string }>(
           `insert into action_requests (workspace_id, gatekeeper_id, action_kind, blast_radius,
                                         on_behalf_of, actor_runtime, step_run_id)
-           values ($1, $2, 'fixture.act', 'low', $3, 'worker', $4)
+           values ($1, $2, 'fixture.act', 'low', $3, 'pi', $4)
            returning id`,
           [workspaceId, randomUUID(), requesterId, stepRunId],
         );
@@ -509,7 +509,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             `insert into action_requests (workspace_id, gatekeeper_id, action_kind, blast_radius,
                                           on_behalf_of, actor_runtime, step_run_id, status,
                                           policy_decision, failure_kind, failed_at)
-             values ($1, $2, 'fixture.act', 'low', $3, 'worker', $4, 'failed', 'allow', 'refused',
+             values ($1, $2, 'fixture.act', 'low', $3, 'pi', $4, 'failed', 'allow', 'refused',
                      now())
              returning id`,
             [workspaceId, randomUUID(), requesterId, stepRunId],

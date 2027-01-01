@@ -872,6 +872,51 @@ describe('PacksTab (能力包, S11 P1-C)', () => {
     );
   });
 
+  it('C-011: a system the workspace disconnected is reconnected on its own page, not enabled again', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_packs: () => ({
+        items: [
+          pack({
+            requirements: [
+              {
+                connector: 'docker',
+                state: 'can_enable',
+                gatekeepers: [],
+                offered: [],
+                detached: [{ id: 'gk-7', name: '容器主机甲' }],
+                platformPreset: false,
+              },
+              {
+                connector: 'ragflow',
+                state: 'can_enable',
+                gatekeepers: [],
+                offered: [{ gateId: 'ragflow-b', displayName: '知识库乙' }],
+                detached: [{ id: 'gk-8', name: '知识库甲' }],
+                platformPreset: false,
+              },
+            ],
+          }),
+        ],
+      }),
+    });
+    renderTab(http, 'ops-assets');
+
+    const docker = await screen.findByTestId('catalog-pack-requirements-docker');
+    expect(docker.textContent).toBe(
+      'docker已断开工作区已断开它，接回后就能用。容器主机甲去重新接回',
+    );
+    expect(within(docker).queryByRole('button')).toBeNull();
+    expect(within(docker).getByRole('link').getAttribute('href')).toBe('#/govern/systems/gk-7');
+    // One gate of the system disconnected, another instance offered: both ways are there.
+    const ragflow = screen.getByTestId('catalog-pack-requirements-ragflow');
+    expect(ragflow.textContent).toContain('平台已经提供，工作区还没启用。');
+    expect(within(ragflow).getByRole('link').getAttribute('href')).toBe('#/govern/systems/gk-8');
+    expect(
+      within(ragflow).getByTestId('catalog-pack-requirements-ragflow-enable-ragflow-b'),
+    ).toBeTruthy();
+  });
+
   it('a pack that builds on another: the review waits for it, and it is installed right on the pack’s page (P1-F)', async () => {
     let assetsInstalled = false;
     let knowledgeInstalled = false;
@@ -1206,14 +1251,14 @@ describe('PacksTab (能力包, S11 P1-C)', () => {
       /^挂载的 Skill：docker-triage$/,
     );
     expect(within(workerItem).getByTestId('catalog-pack-item-2-capabilities').textContent).toMatch(
-      /平台默认.*不能执行需要审批的操作/,
+      /平台默认.*不能执行需要审批的动作/,
     );
     // Legacy 967 stage 4: the budget the pack's Worker declares is shown before installing.
     expect(within(workerItem).getByTestId('catalog-pack-item-2-token-budget').textContent).toBe(
       'Token 预算：600,000 tokens',
     );
     expect(screen.getByTestId('catalog-pack-confirm-item-2').closest('label')?.textContent).toMatch(
-      /新增这个 Worker：能委派任务的助手都可以调用它/,
+      /新增这个 Worker：能委派任务的智能体都可以调用它/,
     );
 
     fireEvent.click(screen.getByTestId('catalog-pack-confirm-item-1'));
@@ -1368,7 +1413,7 @@ describe('PacksTab (能力包, S11 P1-C)', () => {
       const choice = await screen.findByTestId('catalog-pack-item-1-binding-choice');
       expect(choice.textContent).toMatch(/默认全部接上，可以取消勾选/);
       expect(screen.getByTestId('catalog-pack-item-1-token-budget').textContent).toBe(
-        'Token 预算：没有声明，按工作区的每 Task 预算',
+        'Token 预算：没有声明，按工作区的每任务预算',
       );
       const north = within(choice).getByTestId(
         'catalog-pack-item-1-binding-gate-gk-north',

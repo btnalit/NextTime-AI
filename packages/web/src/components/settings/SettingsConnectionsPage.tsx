@@ -48,7 +48,7 @@ export function SettingsConnectionsPage({ http }: SettingsConnectionsPageProps) 
           issues
             ? t(
                 '你在各个系统上的账户，和给本机客户端用的凭证。',
-                'Your accounts on each system, and a Handle for a client on your own machine.',
+                'Your accounts on each system, and a session credential for a client on your own machine.',
               )
             : t('你在各个系统上的账户。', 'Your accounts on each system.')
         }
@@ -205,11 +205,11 @@ function ClaudeCodeSection({ http }: { readonly http: CapabilityCaller }) {
     <SettingsSection
       title={t(
         '给本机的 Claude Code 等客户端签发凭证',
-        'Issue a Handle for Claude Code on your machine',
+        'Issue a session credential for Claude Code on your machine',
       )}
       description={t(
         '让你电脑上的客户端通过 MCP 以你的身份访问这个工作区。凭证只显示一次。',
-        'A client on your computer reaches this workspace as you, over MCP. The Handle is shown once.',
+        'A client on your computer reaches this workspace as you, over MCP. The session credential is shown once.',
       )}
       testId="settings-claude-code"
     >

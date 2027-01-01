@@ -115,7 +115,7 @@ export function TriggerProposalCard({
                     '这里提议过一个定时任务，现在读不到它',
                     'A scheduled task was proposed here; it cannot be read now',
                   )
-                : t('入口智能体提议了一个定时任务', 'The entry agent proposed a scheduled task')}
+                : t('智能体提议了一个定时任务', 'The agent proposed a scheduled task')}
           </span>
         </div>
         <StatusChip machine="triggerRevision" status={status} size="s" />

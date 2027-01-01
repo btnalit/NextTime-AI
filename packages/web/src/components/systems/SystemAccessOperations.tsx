@@ -50,8 +50,8 @@ export function GateSuspensionNotice({
       <RedactedNote value={suspension.reason} testId="gatekeeper-platform-suspension-redacted" />
       <p className="text-small">
         {t(
-          '暂停期间，它的每个 Operation 都会被拒绝，智能体也调用不了；连接、Operation 和历史都保留。工作区里没有办法解除。',
-          'While it is suspended, every Operation on it is refused, agents included; the connection, its Operations and their history are kept. Nothing in this workspace lifts it.',
+          '暂停期间，它的每个动作都会被拒绝，智能体也调用不了；连接、动作和历史都保留。工作区里没有办法解除。',
+          'While it is suspended, every action on it is refused, agents included; the connection, its actions and their history are kept. Nothing in this workspace lifts it.',
         )}
         {sentenceGap(t)}
         <RouteLink
@@ -132,7 +132,7 @@ export function SystemAccessOperations({
         ) : null}
         <dt>{t('清单版本', 'Manifest version')}</dt>
         <dd>{gate.manifestVersion ?? '—'}</dd>
-        <dt>{t('操作', 'Operation')}</dt>
+        <dt>{t('动作', 'Action')}</dt>
         <dd data-testid="gatekeeper-op-counts">
           {operationCountsText(gate.operations, counts, hiddenDisabled.length, t)}
         </dd>
@@ -146,8 +146,8 @@ export function SystemAccessOperations({
         <Notice tone="warn" testId="gatekeeper-platform-disabled">
           <p className="text-small wrap-anywhere">
             {t(
-              `平台停用了这个门上已发布的 ${hiddenDisabled.length} 个 Operation：${hiddenDisabled.map(actionKindTagText).join('、')}。${one ? '它' : '它们'}不在下面列出，工作区里谁都调用不了，智能体也不行；上面的已发布数包括${one ? '它' : '它们'}。`,
-              `The platform disabled ${hiddenDisabled.length === 1 ? 'a published Operation' : `${hiddenDisabled.length} published Operations`} on this gate: ${hiddenDisabled.map(actionKindTagText).join(', ')}. ${hiddenDisabled.length === 1 ? 'It is' : 'They are'} not listed below, and nobody in this workspace can call ${hiddenDisabled.length === 1 ? 'it' : 'them'}, agents included; the published counts above include ${hiddenDisabled.length === 1 ? 'it' : 'them'}.`,
+              `平台停用了这个门上已发布的 ${hiddenDisabled.length} 个动作：${hiddenDisabled.map(actionKindTagText).join('、')}。${one ? '它' : '它们'}不在下面列出，工作区里谁都调用不了，智能体也不行；上面的已发布数包括${one ? '它' : '它们'}。`,
+              `The platform disabled ${hiddenDisabled.length === 1 ? 'a published action' : `${hiddenDisabled.length} published actions`} on this gate: ${hiddenDisabled.map(actionKindTagText).join(', ')}. ${hiddenDisabled.length === 1 ? 'It is' : 'They are'} not listed below, and nobody in this workspace can call ${hiddenDisabled.length === 1 ? 'it' : 'them'}, agents included; the published counts above include ${hiddenDisabled.length === 1 ? 'it' : 'them'}.`,
             )}
             {sentenceGap(t)}
             <RouteLink
@@ -173,10 +173,10 @@ export function SystemAccessOperations({
           title={
             hiddenDisabled.length > 0
               ? t(
-                  '没有可列出的 Operation：已发布的都被平台停用了',
-                  'Nothing to list: the platform disabled every published operation',
+                  '没有可列出的动作：已发布的都被平台停用了',
+                  'Nothing to list: the platform disabled every published action',
                 )
-              : t('这个门没有 Operation', 'No operations on this gate')
+              : t('这个门没有动作', 'No actions on this gate')
           }
         />
       ) : (

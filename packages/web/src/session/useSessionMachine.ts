@@ -390,42 +390,6 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
     [openCookieSession, openPlatformOnlySession, syncRoute],
   );
 
-  /** R-16: the login is fine but its membership in this workspace is gone (WS `-32002`). Re-read
-   *  `/api/auth/me` and choose a workspace again through `proceedAfterCookieAuth` — another
-   *  membership, the no-workspace page, or the platform plane; login only if `/me` itself is now
-   *  refused. An API-key session has no login to fall back on, so it goes to login. */
-  const membershipGone = useCallback(
-    async (gen: number): Promise<void> => {
-      const current = currentSession(gen);
-      if (!current) return;
-      if (current.authMode !== 'cookie') {
-        sessionInvalid(gen);
-        return;
-      }
-      let me: MeResult;
-      try {
-        // Legacy 868: a network blip while re-reading is tried again before giving up.
-        me = await getMeRetrying(() => getMe());
-      } catch {
-        sessionInvalid(gen);
-        return;
-      }
-      if (!currentSession(gen)) return;
-      await proceedAfterCookieAuth(me.user, me.memberships, current.ws);
-    },
-    [currentSession, sessionInvalid, proceedAfterCookieAuth],
-  );
-
-  // R-16: the published session's socket reports the kernel ending it for good.
-  useEffect(() => {
-    if (!session) return;
-    const gen = session.generation;
-    return session.ws.onSessionEnded((reason) => {
-      if (reason === 'membership_gone') void membershipGone(gen);
-      else sessionInvalid(gen);
-    });
-  }, [session, sessionInvalid, membershipGone]);
-
   const bootUnauthenticated = useCallback(async (): Promise<void> => {
     setPreSession({ kind: 'login' });
     const stored = loadApiKey();
@@ -449,6 +413,47 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
     if (attempt.current === myAttempt) await bootUnauthenticated();
     return true;
   }, [bootUnauthenticated]);
+
+  /** R-16: the login is fine but its membership in this workspace is gone (WS `-32002`). Re-read
+   *  `/api/auth/me` and choose a workspace again through `proceedAfterCookieAuth` — another
+   *  membership, the no-workspace page, or the platform plane; login only if `/me` itself is now
+   *  refused. An API-key session has no login to fall back on, so it goes to login. */
+  const membershipGone = useCallback(
+    async (gen: number): Promise<void> => {
+      const current = currentSession(gen);
+      if (!current) return;
+      if (current.authMode !== 'cookie') {
+        sessionInvalid(gen);
+        return;
+      }
+      let me: MeResult;
+      try {
+        // Legacy 868: a network blip while re-reading is tried again before giving up.
+        me = await getMeRetrying(() => getMe());
+      } catch {
+        sessionInvalid(gen);
+        return;
+      }
+      if (!currentSession(gen)) return;
+      if (isSignOutPending()) {
+        sessionInvalid(gen);
+        await finishedPendingSignOut();
+        return;
+      }
+      await proceedAfterCookieAuth(me.user, me.memberships, current.ws);
+    },
+    [currentSession, sessionInvalid, proceedAfterCookieAuth, finishedPendingSignOut],
+  );
+
+  // R-16: the published session's socket reports the kernel ending it for good.
+  useEffect(() => {
+    if (!session) return;
+    const gen = session.generation;
+    return session.ws.onSessionEnded((reason) => {
+      if (reason === 'membership_gone') void membershipGone(gen);
+      else sessionInvalid(gen);
+    });
+  }, [session, sessionInvalid, membershipGone]);
 
   /** Legacy 868: reads `/api/auth/me` (tried again on a failure that is not a signed-out answer)
    *  and goes on from it. Only the kernel's 401 lands on sign-in; still not reached after the

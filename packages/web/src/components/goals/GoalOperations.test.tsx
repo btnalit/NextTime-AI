@@ -409,7 +409,7 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() =>
       expect(confirm.textContent).toContain(
-        '计划用到的模型「gone-model」现在不在模型目录里，确认没有通过。平台管理员在「平台 → 模型与供应商」里重新提供它之后，可以再确认；也可以驳回，让助手换个做法。',
+        '计划用到的模型「gone-model」现在不在模型目录里，确认没有通过。平台管理员在「平台 → 模型与供应商」里重新提供它之后，可以再确认；也可以驳回，让智能体换个做法。',
       ),
     );
     expect(confirm.textContent).not.toContain('不能再确认了');

@@ -165,7 +165,7 @@ export function ModelSwitcher({
   const disabled = turnRunning || saving || roleRefused || policyRefused;
   const disabledReason = turnRunning
     ? t(
-        'Turn 进行中不能切换模型 — 等本轮结束。',
+        '这一轮还没结束，不能切换模型，等它结束。',
         'Cannot switch while a turn is running — wait for it to finish.',
       )
     : roleRefused

@@ -1141,7 +1141,7 @@ describe('CompleteConnectionForm: a credential left on the gate', () => {
     await screen.findByText('平台没有接受这次连接');
     const note = await screen.findByTestId('cc-credential-left-on-gate');
     expect(note.textContent).toBe(
-      '凭据已经存到门上，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+      '凭证已经存到门上，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
     );
     expect(note.getAttribute('role')).toBe('alert');
     expect(note.className).toContain('field-error');
@@ -1161,7 +1161,7 @@ describe('CompleteConnectionForm: a credential left on the gate', () => {
     expect(fieldError?.textContent).toContain('已经接入了这个地址上的门');
     const note = screen.getByTestId('cc-credential-left-on-gate');
     expect(note.textContent).toBe(
-      '门可能已经存下了凭据，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+      '门可能已经存下了凭证，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
     );
     // Under the field's own error, before its 「技术细节」.
     const position = fieldError?.compareDocumentPosition(note) ?? 0;

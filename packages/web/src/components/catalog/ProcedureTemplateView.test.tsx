@@ -190,7 +190,7 @@ describe('ProcedureTemplateView (S11 GO5d-2)', () => {
       />,
     );
     expect(screen.getByTestId('procedure-holds-only').textContent).toMatch(
-      /有步骤会动手的话，用这个流程提目标会被拒绝，只能给勾选了「每次运行只能观察」的定时任务用/,
+      /有步骤会动手的话，用这个流程提目标会被拒绝，只能给勾选了「每次运行只读」的定时任务用/,
     );
   });
 

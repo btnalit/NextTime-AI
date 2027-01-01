@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CapabilityListResult } from '../hooks/useCapability.js';
 import type { CapabilityCaller } from '../lib/clients.js';
+import { hrefs } from '../lib/router.js';
 import { AvailableGateInstancesSection } from './AvailableGateInstancesSection.js';
 
 afterEach(cleanup);
@@ -45,7 +46,7 @@ describe('AvailableGateInstancesSection — a platform instance this workspace h
     );
     expect(screen.queryByTestId('enable-gate-ci-fixture-mcp')).toBeNull();
     expect(screen.getByTestId('available-gate-not-ready-ci-fixture-mcp').textContent).toMatch(
-      /还没有声明任何 Operation/,
+      /还没有声明任何动作/,
     );
   });
 
@@ -244,6 +245,13 @@ describe('AvailableGateInstancesSection — a platform instance this workspace h
           available={ready([
             ROW,
             { ...ROW, gateId: 'docker-prod', displayName: 'Docker prod', gatekeeperId: 'gk-1' },
+            {
+              ...ROW,
+              gateId: 'docker-old',
+              displayName: 'Docker old',
+              gatekeeperId: 'gk-2',
+              detached: true as const,
+            },
           ])}
           onEnabled={vi.fn()}
           canEnable
@@ -257,6 +265,12 @@ describe('AvailableGateInstancesSection — a platform instance this workspace h
       // No 本工作区 header over it on a card, and 平台状态 also reads 已启用: the link says whose.
       const linked = screen.getByTestId('available-gate-docker-prod');
       expect(within(linked).getByRole('link', { name: '本工作区已启用' })).toBeTruthy();
+      // C-011: linked all the same, and the way back is on its own detail.
+      const detached = screen.getByTestId('available-gate-docker-old');
+      expect(
+        within(detached).getByRole('link', { name: '本工作区已断开，去接回' }).getAttribute('href'),
+      ).toBe(hrefs.gatekeeper('gk-2'));
+      expect(within(detached).queryByTestId('enable-gate-docker-old')).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

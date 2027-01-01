@@ -586,7 +586,7 @@ describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
     expect(docker.textContent).toMatch(/docker-a没确认能用/);
     expect(result.textContent).not.toContain('不可达');
     expect(within(result).getByTestId('catalog-change-requirement-ragflow').textContent).toMatch(
-      /待启用平台已经提供，工作区还没启用。去能力包页启用/,
+      /待启用平台已经提供，工作区还没启用，或者启用后断开了。去能力包页处理/,
     );
     // S11 P1-F: a pack it builds on, rolled back below the version it needs since the install.
     const dependency = within(result).getByTestId('catalog-change-dependency-ops-assets');
@@ -692,7 +692,7 @@ describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
 
     renderTab(withRequirements([]), FIRST);
     expect((await screen.findByTestId('catalog-change-verification-result')).textContent).toContain(
-      '这个提案写入的改动项都不经过门（没有 Operation，也没有带门的 Worker），只核验改动项是否还在生效。',
+      '这个提案写入的改动项都不经过门（没有动作，也没有带门的 Worker），只核验改动项是否还在生效。',
     );
     expect(screen.queryByTestId('catalog-change-requirements')).toBeNull();
   });
@@ -814,21 +814,19 @@ describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
     renderTab(http, FIRST);
 
     const item = await screen.findByTestId('catalog-change-item-1');
-    expect(item.textContent).toContain('Operation container.restart（门 docker-a）');
+    expect(item.textContent).toContain('动作 container.restart（门 docker-a）');
     expect(item.textContent).toContain(
-      '能力包 v2 带来的 Operation 版本（与能力包版本分开编号）：第 1 版 → 第 2 版',
+      '能力包 v2 带来的动作版本（与能力包版本分开编号）：第 1 版 → 第 2 版',
     );
     expect(screen.getByTestId('catalog-change-item-1-fields').textContent).toBe(
-      '是否可自动批准：否 → 是影响级：高影响 → 中影响写入的资源：Container → 无',
+      '是否可自动批准：否 → 是影响级别：高影响 → 中影响写入的资源：Container → 无',
     );
-    expect(item.textContent).toMatch(
-      /改变了权限边界：Operation 改为可自动批准（Owner 已逐项确认）/,
-    );
+    expect(item.textContent).toMatch(/改变了权限边界：动作改为可自动批准（Owner 已逐项确认）/);
 
     fireEvent.click(screen.getByTestId('catalog-change-rollback-trigger'));
     const preview = await screen.findByTestId('catalog-change-preview-1');
     expect(preview.textContent).toBe(
-      'Operation container.restart（门 docker-a）：第 2 版 → 第 1 版撤销会把第 1 版的审批设置作为新的一版重新发布；停用的版本不会再启用。',
+      '动作 container.restart（门 docker-a）：第 2 版 → 第 1 版撤销会把第 1 版的审批设置作为新的一版重新发布；停用的版本不会再启用。',
     );
   });
 
@@ -1106,7 +1104,7 @@ describe('typeNamesText', () => {
     }
     render(<Probe />);
     expect(screen.getByTestId('probe').textContent).toBe(
-      '新增这个 Skill：挂载它的 Worker 会读到它的全文 | Skill 正文有改动 | Worker 挂载的 Skill 增加 | Worker 禁止访问的地址减少 | Worker Token 预算增加 | Worker Token 预算有改动 | Worker 字段 extra：无法识别 | 新增这个 Operation：助手可以请求调用它 | Operation 不再等审批结果 | Operation 说明有改动 | Operation 模式放宽',
+      '新增这个 Skill：挂载它的 Worker 会读到它的全文 | Skill 正文有改动 | Worker 挂载的 Skill 增加 | Worker 禁止访问的地址减少 | Worker Token 预算增加 | Worker Token 预算有改动 | Worker 字段 extra：无法识别 | 新增这个动作：智能体可以请求调用它 | 动作不再等审批结果 | 动作说明有改动 | 动作模式放宽',
     );
   });
 });

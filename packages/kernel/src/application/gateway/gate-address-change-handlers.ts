@@ -22,9 +22,12 @@ import {
   redactConnectionAddress,
 } from '../../governance/connections/index.js';
 import {
+  GatekeeperDetachedError,
   GatekeeperNotFoundError,
+  assertGatekeeperAttached,
   findGatekeeperIdByConnectionSecretSalt,
   findGatekeepersByEndpoint,
+  findOpenGateDetachment,
   gateAddressOrigin,
   getGatekeeper,
   listPublishedOperationsForGatekeepers,
@@ -492,6 +495,11 @@ async function previewChange(
       `${capability}: Gatekeeper "${params.gatekeeperId}" is not a gate this workspace connected itself — a gate enabled from the platform catalog is at the platform instance's address, which the platform administrator changes`,
     );
   }
+  // C-011: no new address for a gate the workspace has detached (the proposal checks again, under
+  // the gate's lock, which this must not hold while it asks the new host).
+  if (await findOpenGateDetachment(client, workspaceId, params.gatekeeperId)) {
+    throw new GatekeeperDetachedError(params.gatekeeperId);
+  }
   const toEndpointKey = normalizeGateEndpoint(params.endpoint);
   if (toEndpointKey === normalizeGateEndpoint(record.endpoint)) {
     throw new GateAddressChangeError(
@@ -590,6 +598,7 @@ export const proposeGateAddressChangeHandler: CapabilityHandler = async (
       `${capability}: the gate at the new address does not describe exactly the Operations this workspace published for it — run the same gate there (or re-sync this one first), then preview again`,
     );
   }
+  await assertGatekeeperAttached(client, workspaceId, input.gatekeeperId);
   // Legacy 711: the proposal uses the secret up, whatever becomes of it (the unique `new_salt`
   // index says the same); of two proposals presenting it at once, one gets past this.
   await consumeIssuedConnectionSecret(client, workspaceId, preview.newSalt, capability);

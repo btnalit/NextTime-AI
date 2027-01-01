@@ -70,14 +70,14 @@ export function AbsentAnswerDraftsNotice({
       <span className="stack-s">
         <span>
           {t(
-            `${drafts.length} 个 Operation 留作草稿，等人确认后发布：它们声明了哪些回答表示要查的东西不存在，目标验收会把这种回答当作“已经删掉”的证据。`,
-            `${drafts.length} operation(s) stay drafts until a person confirms them: they declare which answers mean the thing looked up does not exist, and goal acceptance takes such an answer as evidence that something was removed.`,
+            `${drafts.length} 个动作留作草稿，等人确认后发布：它们声明了哪些回答表示要查的东西不存在，目标验收会把这种回答当作“已经删掉”的证据。`,
+            `${drafts.length} action(s) stay drafts until a person confirms them: they declare which answers mean the thing looked up does not exist, and goal acceptance takes such an answer as evidence that something was removed.`,
           )}
         </span>
         <HeldList entries={drafts} gatekeeperId={gatekeeperId} testId={testId} />
         <span className="text-3">
           {t(
-            '逐个打开，确认门用的凭据看得到要查的东西，目标系统不会因为没权限、地址配错或别的错误给出同样的回答，勾选后发布。',
+            '逐个打开，确认门用的凭证看得到要查的东西，目标系统不会因为没权限、地址配错或别的错误给出同样的回答，勾选后发布。',
             'Open each one, confirm the gate’s credentials can see what it looks up and that the target does not give the same answer for no permission, a wrong address or any other failure, tick it and publish.',
           )}
         </span>
@@ -101,8 +101,8 @@ export function AbsentAnswersHeldPreview({
       <span className="stack-s">
         <span>
           {t(
-            `${operations.length} 个 Operation 只导入为草稿，不会发布：它们声明了哪些回答表示要查的东西不存在。启用后到能力目录逐个确认门用的凭据看得到要查的东西，再发布。`,
-            `${operations.length} operation(s) will only be imported as drafts, not published: they declare which answers mean the thing looked up does not exist. After enabling, confirm each one in the catalog (the gate’s credentials can see what it looks up), then publish.`,
+            `${operations.length} 个动作只导入为草稿，不会发布：它们声明了哪些回答表示要查的东西不存在。启用后到能力目录逐个确认门用的凭证看得到要查的东西，再发布。`,
+            `${operations.length} action(s) will only be imported as drafts, not published: they declare which answers mean the thing looked up does not exist. After enabling, confirm each one in the catalog (the gate’s credentials can see what it looks up), then publish.`,
           )}
         </span>
         <HeldList entries={operations} gatekeeperId={null} testId={testId} />

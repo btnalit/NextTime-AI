@@ -362,7 +362,7 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
 
     // --- 7. Operation：门导入的 Operation 没有描述，补写一个 -----------------------------------
     await openSection(page, '动作');
-    const operations = page.getByRole('list', { name: 'Operations', exact: true });
+    const operations = page.getByRole('list', { name: '动作', exact: true });
     const operationRow = operations.getByRole('button', { name: new RegExp(OBSERVE_OP) });
     await openRow(operationRow);
     await expect(detail).toContainText('未填写描述', { timeout: 15_000 });

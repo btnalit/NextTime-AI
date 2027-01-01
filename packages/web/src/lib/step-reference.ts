@@ -109,8 +109,8 @@ export function stepReferenceReasonText(refusal: StepReferenceRefusal, t: Transl
   switch (refusal.reason) {
     case 'operation_not_published':
       return t(
-        '这个 Operation 没有发布，或已不存在。先到能力目录发布它，或换一个已发布的 Operation。',
-        'This Operation is not published, or no longer exists. Publish it in the catalog first, or choose a published one.',
+        '这个动作没有发布，或已不存在。先到能力目录发布它，或换一个已发布的动作。',
+        'This action is not published, or no longer exists. Publish it in the catalog first, or choose a published one.',
       );
     case 'worker_not_published':
       return t(
@@ -143,7 +143,7 @@ export function stepReferenceText(refusal: StepReferenceRefusal, t: Translate): 
   const step = refusal.stepIndex + 1;
   const what =
     refusal.reason === 'operation_not_published' && refusal.operationName !== undefined
-      ? t(`（Operation「${refusal.operationName}」）`, ` (Operation “${refusal.operationName}”)`)
+      ? t(`（动作「${refusal.operationName}」）`, ` (action “${refusal.operationName}”)`)
       : refusal.reason === 'worker_not_published' || refusal.reason === 'not_worker_kind'
         ? t('（Worker 定义）', ' (Worker definition)')
         : '';

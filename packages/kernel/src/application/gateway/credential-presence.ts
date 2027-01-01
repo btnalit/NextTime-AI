@@ -4,7 +4,7 @@ import type { GateTarget, GatekeeperClient } from '../../adapters/gatekeeper-cli
 import { getGatekeeper } from '../../governance/gatekeepers/index.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
 import { guardExternalPort } from '../../substrate/tx-external-call/index.js';
-import { readGatekeeperPlatformPolicy, selfConnectionSuspended } from '../gates/index.js';
+import { gateCutOff, readGatekeeperPlatformPolicy } from '../gates/index.js';
 import type { CapabilityHandlerContext } from './capability-handler.js';
 import { resolveGateTarget } from './gate-target.js';
 
@@ -28,8 +28,8 @@ import { resolveGateTarget } from './gate-target.js';
  * self-connected gate with no connection secret) is left out of the answer, and the reader shows
  * nothing for it — the same as before this check existed. A self connection the platform suspended
  * is not asked either (#501 on #1765): the request would carry its connection secret and the
- * member's id, and no read contacts a suspended gate on the workspace's behalf
- * (`selfConnectionSuspended`).
+ * member's id, and no read contacts a suspended gate on the workspace's behalf; nor is a gate the
+ * workspace's owner detached (C-011; `gateCutOff`).
  */
 
 /** A member's account on one `connected_account` gate. A `shared` gate, or one whose answer is not
@@ -191,13 +191,11 @@ export async function prepareConnectedAccountPresenceOf(
     let target = targets.get(account.gatekeeperId);
     if (target === undefined) {
       const record = await getGatekeeper(client, workspaceId, account.gatekeeperId);
-      const suspended =
+      const cutOff =
         record !== null &&
-        selfConnectionSuspended(
-          await readGatekeeperPlatformPolicy(client, workspaceId, account.gatekeeperId),
-        );
+        gateCutOff(await readGatekeeperPlatformPolicy(client, workspaceId, account.gatekeeperId));
       const resolved =
-        record && !suspended ? await resolveGateTarget(client, workspaceId, record) : null;
+        record && !cutOff ? await resolveGateTarget(client, workspaceId, record) : null;
       target = resolved && resolved.credential.kind !== 'none' ? resolved : null;
       targets.set(account.gatekeeperId, target);
     }

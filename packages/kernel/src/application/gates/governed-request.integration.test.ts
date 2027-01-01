@@ -23,6 +23,7 @@ import {
   deprecateOperation,
   getPublishedOperation,
   importManifest,
+  openGateDetachment,
   operationRecordDigest,
   proposeOperation,
   publishOperation,
@@ -40,13 +41,16 @@ import {
  * application/gates/governed-request.integration.test (GO19b-1, docs/procedure-steps-in-goals-
  * design-2026-12-22.md §9.2), on real Postgres and without a gate: the function calls none. What a
  * request through `request_action` does is proved by application/gateway/request-action*.test.ts;
- * here is what those cannot reach, because nothing raises a request as the platform yet (GO19b-2):
+ * here is what those cannot reach — the platform's own request, for a goal's operation step:
  *   - I-G11: the platform gets no request a Worker of the same requester would not get — every
  *     check, in one table, for both;
  *   - it refuses to run without the requester's authority locks, and a disable waits for it;
  *   - I-G13: the definition compared with the confirmed one is the one the request is written from;
  *   - params that hold `[redacted]` raise nothing and name where, for a person to settle;
- *   - I-G4: a step's identity replays its request, and an outcome in doubt is refused.
+ *   - I-G4: a step's identity replays its request, and an outcome in doubt is refused;
+ *   - I-G11, I-G12 whoever writes: the database takes a platform request only for the attempt an
+ *     operation step of the requester's own running goal is about to start, once, and only of the
+ *     Operation and definition its plan entry names (governance/0052).
  */
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -101,7 +105,8 @@ interface Scene {
   readonly gatekeeperId: string;
   /** The requester's Grant for the gate; absent when the scene gives none. */
   readonly grantId: string | undefined;
-  /** A running goal step of the requester's. */
+  /** An operation step of a running goal of the requester's, about to start its first attempt. What it
+   *  calls is written into its plan entry as a call is made ({@link Call}). */
   readonly stepRunId: string;
 }
 
@@ -202,8 +207,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       return { workspaceId, ownerId, requesterId, gatekeeperId, grantId, stepRunId };
     }
 
-    /** A running goal with one running step — written with the guards off, as the advancer would
-     *  leave them. */
+    /** A running goal with one operation step, `ready` — written with the guards off, as the advancer
+     *  would leave them. */
     const seedStep = (workspaceId: string, requesterId: string) =>
       asOwnerOfTables(workspaceId, async (client) => {
         await client.query('set local session_replication_role = replica');
@@ -218,17 +223,40 @@ describe.runIf(DATABASE_URL !== undefined)(
         await client.query(
           `insert into plan_revisions (workspace_id, goal_run_id, revision, status, plan,
              proposed_by, decided_by, decided_at)
-           values ($1, $2, 1, 'accepted', '{"steps":[{"key":"s"}]}', $3, $3, now())`,
+           values ($1, $2, 1, 'accepted', '{"steps":[{"key":"s","kind":"operation"}]}', $3, $3, now())`,
           [workspaceId, goalRunId, requesterId],
         );
         const step = await client.query<{ id: string }>(
-          `insert into step_runs (workspace_id, goal_run_id, step_key, introduced_in_revision,
+          `insert into step_runs (workspace_id, goal_run_id, step_key, introduced_in_revision, kind,
              status, attempt_count)
-           values ($1, $2, 's', 1, 'running', 1) returning id`,
+           values ($1, $2, 's', 1, 'operation', 'ready', 0) returning id`,
           [workspaceId, goalRunId],
         );
         return step.rows[0]?.id as string;
       });
+
+    /** Writes with the guards off. */
+    const raw = (at: Scene, sql: string, params: readonly unknown[]) =>
+      asOwnerOfTables(at.workspaceId, async (client) => {
+        await client.query('set local session_replication_role = replica');
+        await client.query(sql, [...params]);
+      });
+
+    /** The step's plan entry names this Operation, in this definition. */
+    const confirmStep = (at: Scene, operation: object) =>
+      raw(
+        at,
+        `update plan_revisions p
+            set plan = jsonb_build_object('steps', jsonb_build_array(jsonb_build_object(
+                  'key', 's', 'kind', 'operation', 'operation', $2::jsonb)))
+           from step_runs s
+          where s.id = $1 and p.workspace_id = s.workspace_id and p.goal_run_id = s.goal_run_id`,
+        [at.stepRunId, JSON.stringify(operation)],
+      );
+
+    /** The step made its attempts up to this one, and is about to start the next. */
+    const attemptsMade = (at: Scene, attempts: number) =>
+      raw(at, 'update step_runs set attempt_count = $2 where id = $1', [at.stepRunId, attempts]);
 
     /** A live Handle of the requester's that covers the gate — what a Worker started while they
      *  could act on it holds. */
@@ -266,6 +294,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       readonly gatekeeperId?: string;
       /** For the platform: the digest the step was confirmed with. */
       readonly digest?: string;
+      /** For the platform: the attempt of the step, its first without. */
+      readonly attempt?: number;
       /** Whose authority locks the transaction takes first; `null`: none. */
       readonly locked?: string | null;
     }
@@ -287,6 +317,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           ? {
               kind,
               stepRunId: at.stepRunId,
+              stepAttempt: call.attempt ?? 1,
               operationDigest: call.digest ?? SOME_DIGEST,
             }
           : kind === 'handle' && call.handle
@@ -303,6 +334,14 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     async function raise(at: Scene, kind: 'human' | 'handle' | 'platform', call: Call = {}) {
       const handle = kind === 'handle' ? await openHandle(at) : undefined;
+      if (kind === 'platform') {
+        await confirmStep(at, {
+          gatekeeperId: call.gatekeeperId ?? at.gatekeeperId,
+          name: call.operationName ?? RESTART.name,
+          digest: call.digest ?? SOME_DIGEST,
+        });
+        await attemptsMade(at, (call.attempt ?? 1) - 1);
+      }
       return inScene(at, (client) => raiseIn(client, at, kind, { ...call, handle }));
     }
 
@@ -452,6 +491,16 @@ describe.runIf(DATABASE_URL !== undefined)(
           expected: 'disabled_by_platform',
         },
         {
+          name: 'the workspace’s owner detached the gate (C-011)',
+          change: async (at) => {
+            await linkToCatalog(at, { kind: 'http', trust: 'vetted' });
+            await inScene(at, (client) =>
+              openGateDetachment(client, at.workspaceId, at.gatekeeperId, at.ownerId),
+            );
+          },
+          expected: 'gatekeeper_detached',
+        },
+        {
           name: 'the requester turned autoApproveLow off',
           change: (at) =>
             inScene(at, (client) =>
@@ -599,6 +648,31 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    it('a requester whose agents the evaluation seal pauses: no step of theirs acts, until it is released', async () => {
+      const at = await scene();
+      const digest = await publishedDigest(at, RESTART.name);
+      await raw(
+        at,
+        `insert into eval_seal_holds (workspace_id, principal_id, hits, places)
+         values ($1, $2, 3, '{}')`,
+        [at.workspaceId, at.requesterId],
+      );
+      expect(refusalOf(await raise(at, 'platform', { digest }))).toEqual({
+        reason: 'agents_paused',
+      });
+      expect(await requestsIn(at)).toBe(0);
+      // The person themselves is not paused, and a Handle's call is refused before it gets here.
+      expect(requested(await raise(at, 'human')).status).toBe('auto_approved');
+      await raw(
+        at,
+        `update eval_seal_holds
+            set status = 'released', released_at = now(), released_by = $2, release_reason = 'looked'
+          where workspace_id = $1`,
+        [at.workspaceId, at.ownerId],
+      );
+      expect(requested(await raise(at, 'platform', { digest })).status).toBe('auto_approved');
+    });
+
     describe('the authority locks the caller takes first', () => {
       it.each(['handle', 'platform'] as const)(
         '%s: refuses to run without them, or with another Principal’s, and writes nothing',
@@ -622,6 +696,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       it('a disable of the requester waits for a request the platform is raising', async () => {
         const at = await scene();
         const digest = await publishedDigest(at, RESTART.name);
+        await confirmStep(at, {
+          gatekeeperId: at.gatekeeperId,
+          name: RESTART.name,
+          digest,
+        });
         const raised = latch();
         const release = latch();
         const order: string[] = [];
@@ -700,6 +779,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       it('another version is published the moment the definition has been read: the request carries the one that was compared, never the new', async () => {
         const at = await scene();
         const confirmed = await publishedDigest(at, RESTART.name);
+        await confirmStep(at, {
+          gatekeeperId: at.gatekeeperId,
+          name: RESTART.name,
+          digest: confirmed,
+        });
         const row = await inScene(at, async (client) => {
           const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
           let published = false;
@@ -782,15 +866,44 @@ describe.runIf(DATABASE_URL !== undefined)(
           );
         });
 
+      const attemptOf = async (at: Scene, id: string) =>
+        (
+          await inScene(at, (client) =>
+            client.query<{ step_attempt: number | null }>(
+              'select step_attempt from action_requests where id = $1',
+              [id],
+            ),
+          )
+        ).rows[0]?.step_attempt;
+
+      it('a request given back is held to the confirmed definition too (I-G13)', async () => {
+        const at = await scene();
+        const digest = await publishedDigest(at, RESTART.name);
+        const first = requested(await raise(at, 'platform', { digest }));
+        await settle(at, first.id, 'executed');
+        await raw(at, 'update action_requests set operation_digest = $2 where id = $1', [
+          first.id,
+          `sha256:${SOME_DIGEST}`,
+        ]);
+        expect(refusalOf(await raise(at, 'platform', { digest, attempt: 2 }))).toEqual({
+          reason: 'definition_changed',
+        });
+      });
+
       it('the same action of one step is its one request, executed or not; other params are another', async () => {
         const at = await scene();
         const digest = await publishedDigest(at, RESTART.name);
         const first = requested(await raise(at, 'platform', { digest }));
         expect(requested(await raise(at, 'platform', { digest })).id).toBe(first.id);
         await settle(at, first.id, 'executed');
-        const replayed = requested(await raise(at, 'platform', { digest }));
+        // A later attempt gets it back with the number of the one it was made for.
+        const replayed = requested(await raise(at, 'platform', { digest, attempt: 2 }));
         expect(replayed).toMatchObject({ id: first.id, status: 'executed' });
-        const other = requested(await raise(at, 'platform', { digest, params: { id: 'db' } }));
+        expect(await attemptOf(at, first.id)).toBe(1);
+        const other = requested(
+          await raise(at, 'platform', { digest, attempt: 2, params: { id: 'db' } }),
+        );
+        expect(await attemptOf(at, other.id)).toBe(2);
         expect(other.id).not.toBe(first.id);
         expect(await requestsIn(at)).toBe(2);
       });
@@ -801,13 +914,355 @@ describe.runIf(DATABASE_URL !== undefined)(
         const first = requested(await raise(at, 'platform', { digest }));
         await settle(at, first.id, 'failed', 'outcome_unknown');
         await expect(
-          raise(at, 'platform', { digest, params: { id: 'db' } }),
+          raise(at, 'platform', { digest, attempt: 2, params: { id: 'db' } }),
         ).rejects.toBeInstanceOf(ActionInDoubtError);
         expect(await requestsIn(at)).toBe(1);
         const row = await inScene(at, (client) =>
           getActionRequest(client, at.workspaceId, first.id),
         );
         expect(row?.status).toBe('failed');
+      });
+    });
+
+    describe('the database holds it whoever writes (governance/0052, goal/0031)', () => {
+      const refusedBy = (attempt: Promise<unknown>) =>
+        attempt.then(
+          () => 'written',
+          (err: Error) => err.message,
+        );
+
+      describe('a platform request', () => {
+        const goalSet = (at: Scene, columns: string) =>
+          raw(
+            at,
+            `update goal_runs g set ${columns} from step_runs s
+              where s.id = $1 and g.workspace_id = s.workspace_id and g.id = s.goal_run_id`,
+            [at.stepRunId],
+          );
+        const stepSet = (at: Scene, columns: string) =>
+          raw(at, `update step_runs set ${columns} where id = $1`, [at.stepRunId]);
+
+        it.each<[string, (at: Scene) => Promise<unknown>, RegExp]>([
+          [
+            'a paused goal',
+            (at) => goalSet(at, `status = 'paused', pause_reason = 'needs_decision'`),
+            /acts only for a running goal run, not paused \(I-G11\)/,
+          ],
+          [
+            'a read-only goal',
+            (at) =>
+              goalSet(
+                at,
+                'read_only = true, trigger_id = gen_random_uuid(), trigger_run_id = gen_random_uuid()',
+              ),
+            /a read-only goal run takes no action \(I-G11\)/,
+          ],
+          [
+            'another person’s goal',
+            (at) => goalSet(at, `on_behalf_of = '${at.ownerId}'`),
+            /acts for the goal run's requester, nobody else \(I-G11\)/,
+          ],
+          [
+            'a Worker’s step',
+            (at) => stepSet(at, `kind = 'worker'`),
+            /acts only for an operation step, not worker \(I-G11\)/,
+          ],
+          [
+            'an ended step',
+            (at) => stepSet(at, `status = 'cancelled', ended_at = now()`),
+            /the attempt its step is about to start, not attempt 1 of a cancelled step with 0 made \(I-G12\)/,
+          ],
+          [
+            'an attempt under way',
+            (at) => stepSet(at, `status = 'running', attempt_count = 1`),
+            /not attempt 1 of a running step with 1 made \(I-G12\)/,
+          ],
+          [
+            'an attempt that is not the next',
+            (at) => stepSet(at, 'attempt_count = 1'),
+            /not attempt 1 of a ready step with 1 made \(I-G12\)/,
+          ],
+          [
+            'another definition than the plan’s',
+            (at) =>
+              confirmStep(at, {
+                gatekeeperId: at.gatekeeperId,
+                name: RESTART.name,
+                digest: SOME_DIGEST,
+              }),
+            /in the definition confirmed there \(I-G13\)/,
+          ],
+          [
+            'another Operation than the plan’s',
+            async (at) =>
+              confirmStep(at, {
+                gatekeeperId: at.gatekeeperId,
+                name: REMOVE.name,
+                digest: await publishedDigest(at, RESTART.name),
+              }),
+            /requests the Operation its step's plan entry names/,
+          ],
+          [
+            // Two gates may publish the same definition, under one digest.
+            'another gate than the plan’s',
+            async (at) =>
+              confirmStep(at, {
+                gatekeeperId: randomUUID(),
+                name: RESTART.name,
+                digest: await publishedDigest(at, RESTART.name),
+              }),
+            /requests the Operation its step's plan entry names/,
+          ],
+          [
+            'a plan entry that names no definition',
+            (at) => confirmStep(at, { gatekeeperId: at.gatekeeperId, name: RESTART.name }),
+            /in the definition confirmed there \(I-G13\)/,
+          ],
+        ])('is not taken for %s: an error, no row', async (_name, change, message) => {
+          const at = await scene();
+          const digest = await publishedDigest(at, RESTART.name);
+          await confirmStep(at, { gatekeeperId: at.gatekeeperId, name: RESTART.name, digest });
+          await change(at);
+          expect(
+            await refusedBy(inScene(at, (client) => raiseIn(client, at, 'platform', { digest }))),
+          ).toMatch(message);
+          expect(await requestsIn(at)).toBe(0);
+        });
+
+        it('names a definition, even where the plan entry names none (I-G13)', async () => {
+          const at = await scene();
+          await confirmStep(at, { gatekeeperId: at.gatekeeperId, name: RESTART.name });
+          const insert = (digest: string | null) =>
+            refusedBy(
+              inScene(at, (client) =>
+                client.query(
+                  `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
+                     blast_radius, policy_decision, on_behalf_of, actor_runtime, step_run_id,
+                     step_attempt, operation_digest)
+                   values ($1, 'pending_approval', $2, $3, 'low', 'require_approval', $4, 'platform',
+                     $5, 1, $6)`,
+                  [
+                    at.workspaceId,
+                    at.gatekeeperId,
+                    RESTART.name,
+                    at.requesterId,
+                    at.stepRunId,
+                    digest,
+                  ],
+                ),
+              ),
+            );
+          expect(await insert(null)).toMatch(/in the definition confirmed there \(I-G13\)/);
+          const digest = await publishedDigest(at, RESTART.name);
+          await confirmStep(at, { gatekeeperId: at.gatekeeperId, name: RESTART.name, digest });
+          expect(await insert(null)).toMatch(/in the definition confirmed there \(I-G13\)/);
+          expect(await insert(digest)).toBe('written');
+        });
+
+        it('says in the audit that the platform asked, for which step and attempt; a person’s request says none of it', async () => {
+          const at = await scene();
+          const digest = await publishedDigest(at, RESTART.name);
+          const asked = requested(await raise(at, 'platform', { digest }));
+          const own = requested(await raise(at, 'human', { params: { id: 'db' } }));
+          const payloadOf = async (id: string) =>
+            (
+              await asOwnerOfTables(at.workspaceId, (client) =>
+                client.query<{ payload: Record<string, unknown> }>(
+                  `select payload from audit_records
+                    where workspace_id = $1 and resource_id = $2
+                      and action = 'action_request.request'`,
+                  [at.workspaceId, id],
+                ),
+              )
+            ).rows.map((row) => row.payload);
+          expect(await payloadOf(asked.id)).toEqual([
+            expect.objectContaining({
+              actorRuntime: 'platform',
+              stepRunId: at.stepRunId,
+              stepAttempt: 1,
+            }),
+          ]);
+          const [plain] = await payloadOf(own.id);
+          expect(plain).toBeDefined();
+          for (const key of ['actorRuntime', 'stepRunId', 'stepAttempt']) {
+            expect(plain).not.toHaveProperty(key);
+          }
+        });
+
+        it('is one per attempt (I-G12), and keeps its step, its attempt, its origin and whom it is for', async () => {
+          const at = await scene();
+          const digest = await publishedDigest(at, RESTART.name);
+          const row = requested(await raise(at, 'platform', { digest }));
+          expect(await refusedBy(raise(at, 'platform', { digest, params: { id: 'db' } }))).toMatch(
+            /action_requests_step_attempt_uidx/,
+          );
+          const set = (columns: string) =>
+            refusedBy(
+              inScene(at, (client) =>
+                client.query(`update action_requests set ${columns} where id = $1`, [row.id]),
+              ),
+            );
+          expect(await set('step_attempt = 2')).toMatch(/the step a request was raised in/);
+          expect(await set(`actor_runtime = 'pi'`)).toMatch(/where a request came from/);
+          expect(await set(`on_behalf_of = '${at.ownerId}'`)).toMatch(
+            /whom the platform requested/,
+          );
+        });
+
+        it('names its step and attempt and no WorkerRun; no other request names an attempt; there are three origins', async () => {
+          const at = await scene();
+          const insert = (runtime: string, columns: Record<string, unknown>) => {
+            const names = [
+              'workspace_id',
+              'status',
+              'gatekeeper_id',
+              'action_kind',
+              'blast_radius',
+              'policy_decision',
+            ];
+            const values: unknown[] = [
+              at.workspaceId,
+              'pending_approval',
+              at.gatekeeperId,
+              RESTART.name,
+              'low',
+              'require_approval',
+            ];
+            for (const [name, value] of Object.entries({
+              on_behalf_of: at.requesterId,
+              actor_runtime: runtime,
+              ...columns,
+            })) {
+              names.push(name);
+              values.push(value);
+            }
+            return refusedBy(
+              asOwnerOfTables(at.workspaceId, async (client) => {
+                // Triggers off: what is left are the table's own constraints.
+                await client.query('set local session_replication_role = replica');
+                await client.query(
+                  `insert into action_requests (${names.join(', ')})
+                   values (${values.map((_, i) => `$${i + 1}`).join(', ')})`,
+                  values,
+                );
+              }),
+            );
+          };
+          const step = { step_run_id: at.stepRunId };
+          const run = { parent_worker_run_id: randomUUID() };
+          expect(await insert('platform', {})).toMatch(/action_requests_platform_origin/);
+          expect(await insert('platform', step)).toMatch(/action_requests_platform_origin/);
+          expect(await insert('platform', { ...step, step_attempt: 1, ...run })).toMatch(
+            /action_requests_platform_origin/,
+          );
+          expect(await insert('platform', { ...step, step_attempt: 0 })).toMatch(
+            /action_requests_step_attempt_origin/,
+          );
+          expect(await insert('pi', { ...step, step_attempt: 1, ...run })).toMatch(
+            /action_requests_step_attempt_origin/,
+          );
+          expect(await insert('pi', { ...step, ...run })).toBe('written');
+          expect(await insert('human', {})).toBe('written');
+        });
+      });
+
+      describe('an operation step', () => {
+        /** A step with a request of its first attempt, not started. */
+        async function asked(): Promise<{ at: Scene; id: string }> {
+          const at = await scene();
+          const digest = await publishedDigest(at, RESTART.name);
+          return { at, id: requested(await raise(at, 'platform', { digest })).id };
+        }
+        const move = (at: Scene, columns: string) =>
+          refusedBy(
+            inScene(at, (client) =>
+              client.query(`update step_runs set ${columns} where id = $1`, [at.stepRunId]),
+            ),
+          );
+        const start = (id: string | null, attempt = 1) =>
+          `status = 'running', attempt_count = ${attempt}, action_request_id = ${id === null ? 'null' : `'${id}'`}`;
+        const outcome = (at: Scene, id: string, columns: string) =>
+          raw(at, `update action_requests set ${columns} where id = $1`, [id]);
+
+        it('starts only with a request the platform made for it', async () => {
+          const { at, id } = await asked();
+          const none = /starts with a request the platform made for that step, not/;
+          expect(await move(at, start(null))).toMatch(none);
+          expect(await move(at, start(randomUUID()))).toMatch(none);
+          const persons = requested(await raise(at, 'human', { params: { id: 'db' } }));
+          expect(await move(at, start(persons.id))).toMatch(none);
+          const other = { ...at, stepRunId: await seedStep(at.workspaceId, at.requesterId) };
+          const digest = await publishedDigest(at, RESTART.name);
+          const others = requested(await raise(other, 'platform', { digest }));
+          expect(await move(at, start(others.id))).toMatch(none);
+          expect(await move(at, start(id))).toBe('written');
+        });
+
+        it('keeps the request of an attempt until the next starts, which may be given it back', async () => {
+          const { at, id } = await asked();
+          expect(await move(at, start(id))).toBe('written');
+          const kept = /the request of an attempt is recorded when the attempt starts/;
+          expect(await move(at, 'action_request_id = null')).toMatch(kept);
+          expect(
+            await move(
+              at,
+              `status = 'failed', failure_category = 'verification_failed', action_request_id = null`,
+            ),
+          ).toMatch(kept);
+          expect(
+            await move(at, `status = 'failed', failure_category = 'verification_failed'`),
+          ).toBe('written');
+          expect(await move(at, `status = 'ready', failure_category = null`)).toBe('written');
+          expect(await move(at, start(id, 2))).toBe('written');
+        });
+
+        it.each([
+          ['executed', `status = 'executed'`, true],
+          ['verified', `status = 'verified'`, true],
+          [
+            'of unknown outcome, its effect seen',
+            `status = 'failed', failure_kind = 'outcome_unknown', reconciliation = 'effect_seen',
+             reconciliation_decision_id = gen_random_uuid()`,
+            true,
+          ],
+          [
+            'of unknown outcome, its effect absent',
+            `status = 'failed', failure_kind = 'outcome_unknown', reconciliation = 'effect_absent',
+             reconciliation_decision_id = gen_random_uuid()`,
+            false,
+          ],
+          ['of unknown outcome', `status = 'failed', failure_kind = 'outcome_unknown'`, false],
+          ['refused by its gate', `status = 'failed', failure_kind = 'refused'`, false],
+          ['withdrawn', `status = 'withdrawn'`, false],
+          ['rejected', `status = 'rejected', approval_decision_id = gen_random_uuid()`, false],
+          ['expired', `status = 'expired'`, false],
+          ['still executing', `status = 'executing'`, false],
+          [
+            'approved, not run',
+            `status = 'approved', approval_decision_id = gen_random_uuid()`,
+            false,
+          ],
+        ])('with its request %s: succeeds only when that ran', async (_name, columns, ran) => {
+          const { at, id } = await asked();
+          expect(await move(at, start(id))).toBe('written');
+          await outcome(at, id, columns);
+          expect(await move(at, `status = 'succeeded', ended_at = now()`)).toMatch(
+            ran ? /^written$/ : /succeeds only once its request ran, not .* \(I-G12\)/,
+          );
+        });
+
+        it('a step of another kind records no request', async () => {
+          const { at, id } = await asked();
+          expect(
+            await refusedBy(
+              raw(
+                at,
+                `update step_runs set kind = 'worker', action_request_id = $2 where id = $1`,
+                [at.stepRunId, id],
+              ),
+            ),
+          ).toMatch(/step_runs_action_request_kind/);
+        });
       });
     });
   },

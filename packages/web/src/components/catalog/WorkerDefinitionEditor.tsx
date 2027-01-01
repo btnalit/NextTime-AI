@@ -608,8 +608,8 @@ export function WorkerDefinitionEditor({
               id="wd-kind"
               label={t('类型', 'Kind')}
               hint={t(
-                '入口定义 = 用户的入口智能体（能力有上限）；Worker 定义 = 被委派执行任务的 Worker。新建只能是 Worker 定义，入口定义只能由已有的入口定义续写下一版本。',
-                "Entry definition = the user's entry agent (capability ceiling); Worker definition = a Worker tasks are delegated to. A new draft can only be a Worker definition — an entry definition only continues as the next version of an existing one.",
+                '入口定义 = 用户的智能体（能力有上限）；Worker 定义 = 被委派执行任务的 Worker。新建只能是 Worker 定义，入口定义只能由已有的入口定义续写下一版本。',
+                "Entry definition = the user's agent (capability ceiling); Worker definition = a Worker tasks are delegated to. A new draft can only be a Worker definition — an entry definition only continues as the next version of an existing one.",
               )}
             >
               <Select
@@ -727,8 +727,8 @@ export function WorkerDefinitionEditor({
                         'way (auto-approved by policy, or by a person).',
                     )
                   : t(
-                      '必须在 entry 上限之内（内核校验）。',
-                      'Must fit the entry ceiling (kernel-checked).',
+                      '不能超出平台给智能体定的上限（由内核检查）。',
+                      'Must stay within what the platform lets an agent do (checked by the kernel).',
                     )
               }
               error={fieldError('capabilities')}
@@ -1032,8 +1032,8 @@ function TokenBudgetField({
       id="wd-token-budget"
       label={t('Token 预算', 'Token budget')}
       hint={t(
-        '委派给这个 Worker 的任务按这里的预算开跑，取代工作区的每 Task 预算；不超过工作区的声明预算上限，在目标里也不超过目标剩下的。',
-        'Tasks delegated to this Worker start with this budget instead of the workspace’s per-Task budget — never above the workspace’s cap on declared budgets, nor, inside a goal, what is left of the goal’s.',
+        '委派给这个 Worker 的任务按这里的预算开跑，取代工作区的每任务预算；不超过工作区的声明预算上限，在目标里也不超过目标剩下的。',
+        'Tasks delegated to this Worker start with this budget instead of the workspace’s per-task budget — never above the workspace’s cap on declared budgets, nor, inside a goal, what is left of the goal’s.',
       )}
       error={error}
     >
@@ -1051,10 +1051,7 @@ function TokenBudgetField({
           data-testid="wd-token-budget"
         >
           <option value="">
-            {t(
-              '不声明（按工作区的每 Task 预算）',
-              'Not declared (the workspace’s per-Task budget)',
-            )}
+            {t('不声明（按工作区的每任务预算）', 'Not declared (the workspace’s per-task budget)')}
           </option>
           {WORKER_TOKEN_BUDGET_PRESETS.map((budget) => (
             <option key={budget} value={String(budget)}>

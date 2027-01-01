@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/secret-values.ts b/packages/kernel/src/substrate/redaction/secret-values.ts
---- a/packages/kernel/src/substrate/redaction/secret-values.ts
-+++ b/packages/kernel/src/substrate/redaction/secret-values.ts
+diff --git a/packages/shared/src/redaction/secret-values.ts b/packages/shared/src/redaction/secret-values.ts
+--- a/packages/shared/src/redaction/secret-values.ts
++++ b/packages/shared/src/redaction/secret-values.ts
 @@ -850,7 +850,7 @@
   * such a value in that history is counted by row id (`PLATFORM_KEY_SHAPE_PATTERNS`), never masked.
   */

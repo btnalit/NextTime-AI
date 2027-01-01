@@ -282,7 +282,7 @@ describe.runIf(DATABASE_URL !== undefined)(
            blast_radius, policy_decision, approval_decision_id, on_behalf_of,
            parent_worker_run_id, actor_runtime, requested_at)
          values ($1, 'rejected', $2, 'svc.restart', 'medium', 'require_approval', $3, $4, $5,
-           'worker', $6)`,
+           'pi', $6)`,
         [workspaceId, randomUUID(), randomUUID(), ownerId, runId, requestedAt],
       );
     }

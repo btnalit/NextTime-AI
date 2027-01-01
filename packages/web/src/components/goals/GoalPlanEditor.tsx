@@ -589,8 +589,8 @@ export function GoalPlanEditor({
           ) : null}
           <span className="text-3 text-small">
             {t(
-              '平台观察和图谱事实这两类检查，这里可以改开工前的要求、移除，改不了查什么；要换成别的检查，取消这个目标，在对话里让入口智能体重新提一个。请求人确认和独立评审可以在这里加、改。',
-              'Of the checks the platform observes or judges on the graph you can change here what they ask of the time before the work, or remove them, but not what they look at; for another check, cancel this goal and have the entry agent propose it again in a chat. The requester’s confirmation and independent reviews are written here.',
+              '平台观察和图谱事实这两类检查，这里可以改开工前的要求、移除，改不了查什么；要换成别的检查，取消这个目标，在对话里让智能体重新提一个。请求人确认和独立评审可以在这里加、改。',
+              'Of the checks the platform observes or judges on the graph you can change here what they ask of the time before the work, or remove them, but not what they look at; for another check, cancel this goal and have the agent propose it again in a chat. The requester’s confirmation and independent reviews are written here.',
             )}
           </span>
           <div className="row-wrap">
@@ -769,12 +769,12 @@ function refusalText(credential: boolean, at: FieldKey, path: string | null, t: 
     /^step:[^:]+$/.test(at) || /^check:[^:]+$/.test(at)
       ? at.startsWith('step:')
         ? t(
-            '这一处在这一步的动作核对声明或步骤验收检查里，这里改不了：把这一步移除（它的记录仍然保留），或者在对话里让入口智能体修订。',
-            'This is in the step’s reconcile declarations or acceptance checks, which cannot change here: remove the step (its record stays), or ask the entry agent to revise it in a chat.',
+            '这一处在这一步的动作核对声明或步骤验收检查里，这里改不了：把这一步移除（它的记录仍然保留），或者在对话里让智能体修订。',
+            'This is in the step’s reconcile declarations or acceptance checks, which cannot change here: remove the step (its record stays), or ask the agent to revise it in a chat.',
           )
         : t(
-            '这一处在这条检查里，这里改不了：移除它，或者在对话里让入口智能体修订。',
-            'This is inside the check, which cannot change here: remove it, or ask the entry agent to revise it in a chat.',
+            '这一处在这条检查里，这里改不了：移除它，或者在对话里让智能体修订。',
+            'This is inside the check, which cannot change here: remove it, or ask the agent to revise it in a chat.',
           )
       : null;
   const where = at === 'plan' && path ? t(`（位置：${path}）`, ` (at ${path})`) : '';
@@ -1285,7 +1285,7 @@ function StepEditor({
             label={t('输入（JSON，可空）', 'Input (JSON, optional)')}
             hint={[
               t(
-                '交给 Worker 的参数。不要写凭据的值：Worker 用的凭据由平台配置。',
+                '交给 Worker 的参数。不要写凭据的值：Worker 用的凭证由平台配置。',
                 'What the Worker is given. Never a credential’s value: the credentials Workers use are configured on the platform.',
               ),
               keptAsRead(
@@ -1317,8 +1317,8 @@ function StepEditor({
           {kept.length > 0 ? (
             <span className="text-3 text-small">
               {t(
-                `${kept.join('、')}保持不变（要改，在对话里让入口智能体修订）。`,
-                `${capitalized(kept.join(', '))} stay as they are (to change them, ask the entry agent in a chat).`,
+                `${kept.join('、')}保持不变（要改，在对话里让智能体修订）。`,
+                `${capitalized(kept.join(', '))} stay as they are (to change them, ask the agent in a chat).`,
               )}
             </span>
           ) : null}
@@ -1856,8 +1856,8 @@ function RemovalEditor({
               />
               <span>
                 {t(
-                  '终止它的任务，撤回它还没执行的动作（默认）',
-                  'Terminate its task and withdraw its actions not yet run (default)',
+                  '停止它的任务，撤回它还没执行的动作（默认）',
+                  'Stop its task and withdraw its actions not yet run (default)',
                 )}
               </span>
             </label>

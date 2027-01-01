@@ -382,6 +382,29 @@ describe('GrantGateForm', () => {
     await waitFor(() => expect(calls.sort()).toEqual(['gk-1', 'gk-2']));
   });
 
+  it('C-011: a system the workspace disconnected is not offered', async () => {
+    render(
+      <GrantGateForm
+        http={scriptedHttp({
+          list_gatekeepers: () => ({
+            items: ['gk-1', 'gk-2'].map((id) => ({
+              id,
+              name: id,
+              kind: 'http',
+              status: 'active',
+              operationCount: 1,
+              createdAt: '2026-09-01T00:00:00.000Z',
+              ...(id === 'gk-2' ? { detached: true } : {}),
+            })),
+          }),
+        })}
+        onGranted={vi.fn()}
+      />,
+    );
+    await screen.findByTestId('ggf-gate-gk-1');
+    expect(screen.queryByTestId('ggf-gate-gk-2')).toBeNull();
+  });
+
   it('submit is disabled until a member and a target are both chosen', async () => {
     const http = scriptedHttp({});
     render(<GrantGateForm http={http} onGranted={vi.fn()} />);
@@ -426,7 +449,7 @@ describe('GrantGateForm', () => {
     );
     // The always-visible hint states the effect for operators too.
     expect((await screen.findByTestId('ggf-operations-scope')).textContent).toContain(
-      '授予操作员时，这位成员同时成为这个门上所有动作的审批者',
+      '授予运维时，这位成员同时成为这个门上所有动作的审批者',
     );
 
     await selectMember('p-1');

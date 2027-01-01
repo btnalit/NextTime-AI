@@ -131,7 +131,7 @@ export function PlatformSegmentReview({
     .filter((item) => item.connector.created)
     .map((item) => item.connector.name);
   const staleText = t(
-    '在你查看之后，平台上的情况变了（例如 gate id 或接入包被占用），所以什么也没有应用。上面已经换成现在的样子，请重新看一遍再确认。',
+    '在你查看之后，平台上的情况变了（例如门 ID 或接入包被占用），所以什么也没有应用。上面已经换成现在的样子，请重新看一遍再确认。',
     'Things on the platform changed after you looked (a gate id or a connector was taken, say), so nothing was applied. The review above now shows how things are; look it over again before confirming.',
   );
 
@@ -499,7 +499,7 @@ function PlatformItemCard({
           <span>
             {t('我确认这会改变权限边界：', 'I confirm this moves an authority boundary: ')}
             {t(
-              '平台多一个外部地址，为这个实例录入的凭据会发到这个地址',
+              '平台多一个外部地址，为这个实例录入的凭证会发到这个地址',
               'the platform gains an outside address, and the credential entered for this instance is sent to it',
             )}
           </span>
@@ -552,12 +552,12 @@ export function InstanceFacts({
         },
         {
           key: 'credential',
-          label: t('凭据方式', 'Credential mode'),
+          label: t('凭证方式', 'Credential mode'),
           value: credentialModeText(definition, t),
         },
         {
           key: 'operations',
-          label: t('Operation 来源', 'Operations from'),
+          label: t('动作来源', 'Actions from'),
           value: (
             <span className="wrap-anywhere">{operationSourceText(definition, t, presetLabel)}</span>
           ),

@@ -1,7 +1,7 @@
-diff --git a/packages/kernel/src/substrate/redaction/secret-values.ts b/packages/kernel/src/substrate/redaction/secret-values.ts
+diff --git a/packages/shared/src/redaction/secret-values.ts b/packages/shared/src/redaction/secret-values.ts
 index 8f3e23cc..40398f7c 100644
---- a/packages/kernel/src/substrate/redaction/secret-values.ts
-+++ b/packages/kernel/src/substrate/redaction/secret-values.ts
+--- a/packages/shared/src/redaction/secret-values.ts
++++ b/packages/shared/src/redaction/secret-values.ts
 @@ -2285,7 +2285,7 @@ function openValueAtTheCut(decoded: string): number {
    for (const pair of decoded.slice(lineStart).matchAll(SECRET_NAME_AND_OPENING_QUOTE)) {
      quoteAt = lineStart + pair.index + pair[0].length - 1;

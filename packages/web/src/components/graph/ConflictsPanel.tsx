@@ -40,8 +40,8 @@ type Resolution = 'keep_a' | 'keep_b' | 'invalidate_both';
 
 const RESOLUTION_LABEL: Readonly<Record<Resolution, { readonly zh: string; readonly en: string }>> =
   {
-    keep_a: { zh: '保留 Fact A（使 B 失效）', en: 'Keep Fact A (invalidate B)' },
-    keep_b: { zh: '保留 Fact B（使 A 失效）', en: 'Keep Fact B (invalidate A)' },
+    keep_a: { zh: '保留事实 A（使 B 失效）', en: 'Keep fact A (invalidate B)' },
+    keep_b: { zh: '保留事实 B（使 A 失效）', en: 'Keep fact B (invalidate A)' },
     invalidate_both: { zh: '两者都失效', en: 'Invalidate both' },
   };
 
@@ -425,7 +425,7 @@ function ResolveConflictButton({
         }
         title={t('解决这个冲突', 'Resolve this Conflict')}
         description={t(
-          '对照上面两条事实，选择保留哪一侧（另一侧失效），或让两侧都失效；这个选择与理由会写入审计与一条 Decision。',
+          '对照上面两条事实，选择保留哪一侧（另一侧失效），或让两侧都失效；这个选择与理由会写入审计，并记成一条决定。',
           'Using the two Facts above, choose which side to keep (the other is invalidated), or invalidate both; the choice and reason are recorded in the audit log and a Decision.',
         )}
         confirmLabel={t('解决', 'Resolve')}

@@ -36,15 +36,16 @@ import { StatusChip } from '../kit/status-chip.js';
  * most once every `CHANGE_VERIFICATION_COOLDOWN_SECONDS`).
  */
 
-/** Where a system in `state` stands, in a sentence, or `null` when it is connected. */
+/** Where a system in `state` stands, in a sentence, or `null` when it is connected: as much as an
+ *  install record's run says, which does not keep whether it was disconnected (C-011). */
 export function requirementHint(state: PackRequirementState, t: Translate): string | null {
   switch (state) {
     case 'connected':
       return null;
     case 'can_enable':
       return t(
-        '平台已经提供，工作区还没启用。',
-        'The platform offers it; the workspace has not enabled it yet.',
+        '平台已经提供，工作区还没启用，或者启用后断开了。',
+        'The platform offers it; the workspace has not enabled it yet, or disconnected it since.',
       );
     case 'needs_platform':
       // Also every instance of it disabled (UX acceptance of #705, P3-3).
@@ -53,6 +54,26 @@ export function requirementHint(state: PackRequirementState, t: Translate): stri
         'The platform does not offer it, or its gate instances are disabled; a platform administrator connects or re-enables one first.',
       );
   }
+}
+
+/** C-011: the gates of a system this workspace disconnected, each leading to its own page, where an
+ *  owner reconnects it — `enable_gate_instance` refuses one that was enabled here before. */
+export function DisconnectedGateLinks({
+  gates,
+  testId,
+}: {
+  readonly gates: readonly { readonly id: string; readonly name: string }[];
+  readonly testId: string;
+}) {
+  const t = useT();
+  return gates.map((gate) => (
+    <span className="row-wrap text-small" key={gate.id}>
+      <span>{gate.name}</span>
+      <RouteLink href={hrefs.gatekeeper(gate.id)} testId={`${testId}-${gate.id}`}>
+        {t('去重新接回', 'Reconnect it')}
+      </RouteLink>
+    </span>
+  ));
 }
 
 /** The version a pack needs of a pack it builds on (S11 P1-F): 「v2 或更高」. */
@@ -110,7 +131,20 @@ export function PackRequirementList({
   return (
     <div className="stack-s" data-testid={testId}>
       {requirements.map((requirement) => {
-        const hint = requirementHint(requirement.state, t);
+        const disconnected = requirement.detached ?? [];
+        // Nothing to enable: the workspace had it, and disconnected it.
+        const onlyReconnect = disconnected.length > 0 && requirement.offered.length === 0;
+        const hint = onlyReconnect
+          ? t(
+              '工作区已断开它，接回后就能用。',
+              'This workspace disconnected it; it works again once reconnected.',
+            )
+          : requirement.state === 'can_enable'
+            ? t(
+                '平台已经提供，工作区还没启用。',
+                'The platform offers it; the workspace has not enabled it yet.',
+              )
+            : requirementHint(requirement.state, t);
         const rowId = `${testId}-${requirement.connector}`;
         return (
           <div
@@ -125,7 +159,13 @@ export function PackRequirementList({
           >
             <span className="row-wrap" role={onChanged ? 'status' : undefined}>
               <span className="mono">{requirement.connector}</span>
-              <StatusChip machine="packRequirement" status={requirement.state} size="s" />
+              {onlyReconnect ? (
+                <span className="chip chip-s chip-neutral" data-testid={`${rowId}-disconnected`}>
+                  {t('已断开', 'Disconnected')}
+                </span>
+              ) : (
+                <StatusChip machine="packRequirement" status={requirement.state} size="s" />
+              )}
             </span>
             {requirement.state === 'connected' && requirement.gatekeepers.length > 0 ? (
               <span className="row-wrap text-3 text-small" data-testid={`${rowId}-gates`}>
@@ -146,7 +186,10 @@ export function PackRequirementList({
               </span>
             ) : null}
             {hint ? <span className="text-3 text-small">{hint}</span> : null}
-            {onChanged && requirement.state === 'can_enable' ? (
+            {onChanged ? (
+              <DisconnectedGateLinks gates={disconnected} testId={`${rowId}-reconnect`} />
+            ) : null}
+            {onChanged && requirement.state === 'can_enable' && !onlyReconnect ? (
               canEnable ? (
                 requirement.offered.map((offer) => (
                   <span className="row-wrap text-small" key={offer.gateId}>
@@ -267,8 +310,8 @@ function RequirementCheck({
               className="chip chip-s chip-danger"
               data={{ 'data-status': gate.health, 'data-tone': 'danger' }}
               tip={t(
-                '核验时它没有应答，或者说自己有操作不放行。点门名看它现在的状态。',
-                'When verified it did not answer, or said it refuses some of its own operations. Open the gate to see how it stands now.',
+                '核验时它没有应答，或者说自己有动作不放行。点门名看它现在的状态。',
+                'When verified it did not answer, or said it refuses some of its own actions. Open the gate to see how it stands now.',
               )}
             >
               {t('没确认能用', 'Not confirmed usable')}
@@ -283,7 +326,7 @@ function RequirementCheck({
           <span>{hint}</span>
           {requirement.state === 'can_enable' ? (
             <RouteLink href={packHref} testId={`${testId}-link`}>
-              {t('去能力包页启用', 'Enable it on the pack’s page')}
+              {t('去能力包页处理', 'See what to do on the pack’s page')}
             </RouteLink>
           ) : null}
         </span>
@@ -384,8 +427,8 @@ function VerificationResult({
         <span className="text-3 text-small">
           {segment.source.kind === 'admin_proposal'
             ? t(
-                '这个提案写入的改动项都不经过门（没有 Operation，也没有带门的 Worker），只核验改动项是否还在生效。',
-                'Nothing this proposal wrote runs through a gate (no Operation, no Worker with gates), so only whether its changes are still in effect is checked.',
+                '这个提案写入的改动项都不经过门（没有动作，也没有带门的 Worker），只核验改动项是否还在生效。',
+                'Nothing this proposal wrote runs through a gate (no action, no Worker with gates), so only whether its changes are still in effect is checked.',
               )
             : t('这个能力包没有写明要用到的系统。', 'This pack names no systems it needs.')}
         </span>
@@ -524,20 +567,20 @@ export function ChangeVerificationSection({
           ? // UX P3-2 on #1478: a rolled-back record is not verified again — what a run checked.
             segment.source.kind === 'admin_proposal'
             ? t(
-                '核验当时检查的是这次应用写入的内容是否还在生效。它只读，不执行任何操作。',
+                '核验当时检查的是这次应用写入的内容是否还在生效。它只读，不执行任何动作。',
                 'Verification checked whether what this apply wrote was still in effect. It only read; it ran nothing.',
               )
             : t(
-                '核验当时检查的是这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不执行任何操作。',
+                '核验当时检查的是这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不执行任何动作。',
                 'Verification checked whether what this install wrote was still in effect, and whether the systems the pack needs were connected and usable. It only asked each gate how it stood; it ran nothing.',
               )
           : segment.source.kind === 'admin_proposal'
             ? t(
-                '核验会检查这次应用写入的内容是否还在生效。它只读，不会执行任何操作。',
+                '核验会检查这次应用写入的内容是否还在生效。它只读，不会执行任何动作。',
                 'Verification checks that what this apply wrote is still in effect. It only reads; it runs nothing.',
               )
             : t(
-                '核验会检查这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不会执行任何操作。',
+                '核验会检查这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不会执行任何动作。',
                 'Verification checks that what this install wrote is still in effect, and that the systems the pack needs are connected and usable. It only asks each gate how it stands; it runs nothing.',
               )}
       </p>

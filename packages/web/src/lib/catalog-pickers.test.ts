@@ -25,7 +25,7 @@ describe('catalog-pickers', () => {
       ['zz-mode', ['odd']],
     ]);
     expect(groupCapabilitiesByMode(rows, ' GET ').map((group) => group.mode)).toEqual(['observe']);
-    expect(capabilityModeLabel('observe', t)).toBe('观察（只读）');
+    expect(capabilityModeLabel('observe', t)).toBe('只读');
     expect(capabilityModeLabel('zz-mode', t)).toBe('zz-mode');
   });
 

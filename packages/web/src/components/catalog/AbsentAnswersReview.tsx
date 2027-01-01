@@ -134,7 +134,7 @@ export function AbsentAnswersReviewSlot({
         />
         <span>
           {t(
-            `门用的凭据看得到要查的东西；${onlyWhen}，${notFor}。确认后记下是你确认的。`,
+            `门用的凭证看得到要查的东西；${onlyWhen}，${notFor}。确认后记下是你确认的。`,
             `The gate’s credentials can see what this looks up; ${onlyWhen}, ${notFor}. Your confirmation is recorded.`,
           )}
         </span>
@@ -161,7 +161,7 @@ export function AbsentAnswersReviewedLine({
     return (
       <span className="text-3 text-small" data-testid="catalog-detail-absent-unreviewed">
         {t(
-          '这个版本发布时没有人确认过门用的凭据看得到要查的东西（它发布于需要确认之前）。',
+          '这个版本发布时没有人确认过门用的凭证看得到要查的东西（它发布于需要确认之前）。',
           'Nobody confirmed, when this version was published, that the gate’s credentials can see what it looks up (it was published before that was asked).',
         )}
       </span>
@@ -172,7 +172,7 @@ export function AbsentAnswersReviewedLine({
       <RefChip kind="principal" id={review.reviewedBy} http={http} size="s" />
       <span title={review.reviewedAt}>
         {t(
-          `确认于 ${formatRelative(review.reviewedAt, t)}：门用的凭据看得到要查的东西，只有它不存在时目标系统才这样回答。`,
+          `确认于 ${formatRelative(review.reviewedAt, t)}：门用的凭证看得到要查的东西，只有它不存在时目标系统才这样回答。`,
           `confirmed ${formatRelative(review.reviewedAt, t)}: the gate’s credentials can see what it looks up, and the target answers this way only when it is not there.`,
         )}
       </span>

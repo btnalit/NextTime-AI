@@ -17,15 +17,16 @@ import {
 } from '../readiness/readiness-copy.js';
 import { useExecutionReadiness } from '../readiness/useExecutionReadiness.js';
 
-type GapCode = 'no_grant' | 'excluded_by_policy' | 'excluded_by_profile';
+type GapCode = 'detached' | 'no_grant' | 'excluded_by_policy' | 'excluded_by_profile';
 
 /** Legacy 633: how one published Worker version stands for the reader's own entry agent. */
 export interface WorkerGateGaps {
   /** Whether `invoke_worker` on this version would go through for the reader's entry agent. */
   readonly delegable: boolean;
-  /** Each declared gate outside the entry agent's gate scope, by why: never granted, granted but
-   *  left out by the workspace policy's cap, or unticked on 我的智能体 — the same three causes the
-   *  kernel's `execution_readiness` names (`gateGap`). Such a gate is dropped from the Worker's
+  /** Each declared gate outside the entry agent's gate scope, by why: detached from the workspace
+   *  (C-011: no grant helps until it is reattached), never granted, granted but left out by the
+   *  workspace policy's cap, or unticked on 我的智能体 — the same four causes the kernel's
+   *  `execution_readiness` names (`gateGap`). Such a gate is dropped from the Worker's
    *  Handle when it is delegated, or, for a Worker that needs to act, refuses the delegation. */
   readonly gates: ReadonlyMap<string, GapCode>;
   /** What stops the delegation, from `blockedBy` (empty when `delegable`): the Worker itself
@@ -77,11 +78,13 @@ export function workerGateGaps(
     if (gate === undefined || gate.inEntryScope) continue;
     gates.set(
       gateId,
-      !gate.granted
-        ? 'no_grant'
-        : gate.excludedByPolicy
-          ? 'excluded_by_policy'
-          : 'excluded_by_profile',
+      gate.reason === 'detached'
+        ? 'detached'
+        : !gate.granted
+          ? 'no_grant'
+          : gate.excludedByPolicy
+            ? 'excluded_by_policy'
+            : 'excluded_by_profile',
     );
   }
   const blocking: ExecutionReadinessMissingWire[] = entry.delegable
@@ -113,32 +116,37 @@ function blockingText(
 ): string {
   if (item.gateId === undefined && item.code === 'excluded_by_profile') {
     return t(
-      '这个 Worker 在「我的智能体」里被取消了勾选，入口 agent 不会委派它。',
-      'This Worker is unticked on My Agent, so your entry agent does not delegate to it.',
+      '这个 Worker 在「我的智能体」里被取消了勾选，智能体不会委派它。',
+      'This Worker is unticked on My Agent, so your agent does not delegate to it.',
     );
   }
   if (item.gateId === undefined && item.code === 'no_grant') {
     return t(
-      '这个 Worker 要执行操作，但你的入口 agent 还没有任何门的写操作授权。',
-      'This Worker needs to act on a system, but your entry agent holds no write grant on any gate.',
+      '这个 Worker 要执行动作，但你的智能体还没有任何门的执行类动作授权。',
+      'This Worker needs to act on a system, but your agent holds no write grant on any gate.',
     );
   }
   const name = item.gateId !== undefined ? gateNames.get(item.gateId) : undefined;
   if (name !== undefined) {
     switch (item.code) {
+      case 'detached':
+        return t(
+          `它要在「${name}」上执行动作，但工作区已断开这个系统。`,
+          `It acts on “${name}”, which this workspace disconnected.`,
+        );
       case 'no_grant':
         return t(
-          `它要在门「${name}」上执行操作，但这个门还没有授权给你的入口 agent。`,
-          `It acts on the “${name}” gate, which your entry agent has not been granted.`,
+          `它要在门「${name}」上执行动作，但这个门还没有授权给你的智能体。`,
+          `It acts on the “${name}” gate, which your agent has not been granted.`,
         );
       case 'excluded_by_policy':
         return t(
-          `它要在门「${name}」上执行操作，但工作区策略的门上限没有包含这个门。`,
+          `它要在门「${name}」上执行动作，但工作区策略的门上限没有包含这个门。`,
           `It acts on the “${name}” gate, which the workspace policy’s gate limit leaves out.`,
         );
       case 'excluded_by_profile':
         return t(
-          `它要在门「${name}」上执行操作，但这个门在「我的智能体」里被取消了勾选。`,
+          `它要在门「${name}」上执行动作，但这个门在「我的智能体」里被取消了勾选。`,
           `It acts on the “${name}” gate, which is unticked on My Agent.`,
         );
       default:
@@ -146,6 +154,22 @@ function blockingText(
     }
   }
   return missingCauseText(item, gateNames, t);
+}
+
+/** A gate the delegated Worker would go without: `missingCauseText`, but for one the workspace
+ *  disconnected — that line says a Worker still uses it, and here it is the Worker in question. */
+function unusableText(
+  item: ExecutionReadinessMissingWire,
+  gateNames: ReadonlyMap<string, string>,
+  t: Translate,
+): string {
+  const name = item.gateId !== undefined ? gateNames.get(item.gateId) : undefined;
+  return item.code === 'detached' && name !== undefined
+    ? t(
+        `工作区已断开「${name}」，接回并重新授权后才能用。`,
+        `This workspace disconnected “${name}”; it works again once reconnected and granted.`,
+      )
+    : missingCauseText(item, gateNames, t);
 }
 
 /** Legacy 633: under a published Worker's 「可作用的门」, why the reader's entry agent cannot hand
@@ -195,8 +219,8 @@ export function WorkerGateGapsNotice({
         <>
           <strong>
             {t(
-              '你的入口 agent 现在委派不了这一版：',
-              'Your entry agent cannot delegate this version right now:',
+              '你的智能体现在委派不了这一版：',
+              'Your agent cannot delegate this version right now:',
             )}
           </strong>
           <ul className="stack-s" style={list} data-testid="worker-detail-gate-gaps-blocking">
@@ -209,8 +233,8 @@ export function WorkerGateGapsNotice({
           <strong>
             {gaps.delegable
               ? t(
-                  '你的入口 agent 能委派这一版，但委派出去的 Worker 用不了下面的门：',
-                  'Your entry agent can delegate this version, but the delegated Worker cannot use the gates below:',
+                  '你的智能体能委派这一版，但委派出去的 Worker 用不了下面的门：',
+                  'Your agent can delegate this version, but the delegated Worker cannot use the gates below:',
                 )
               : t(
                   '另外，委派出去后它也用不了这些门：',
@@ -218,7 +242,7 @@ export function WorkerGateGapsNotice({
                 )}
           </strong>
           <ul className="stack-s" style={list} data-testid="worker-detail-gate-gaps-unusable">
-            {unusable.map((item) => line(item, missingCauseText(item, gaps.gateNames, t)))}
+            {unusable.map((item) => line(item, unusableText(item, gaps.gateNames, t)))}
           </ul>
         </>
       ) : null}

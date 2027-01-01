@@ -214,7 +214,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     // Options are looked for in the Procedure list only: a role query over the whole form is slow.
     const procedures = within(await screen.findByTestId('trigger-form-procedure'));
     const option = (await procedures.findByRole('option', {
-      name: '手动巡检 · v2（有门操作或审批步骤，不能定时运行）',
+      name: '手动巡检 · v2（有门动作或审批步骤，不能定时运行）',
     })) as HTMLOptionElement;
     expect(option.disabled).toBe(true);
     expect(
@@ -245,7 +245,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     );
     renderForm(pinnedToManual, TRIGGER_ID);
     expect((await screen.findByTestId('trigger-form-no-plan')).textContent).toMatch(
-      /有门操作或审批步骤.*换一个流程才能保存/,
+      /有门动作或审批步骤.*换一个流程才能保存/,
     );
     expect(
       (
@@ -285,7 +285,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
         .getAllByRole('listitem')
         .map((item) => item.firstChild?.textContent),
     ).toEqual([
-      '这个流程的第 2 步是门操作步骤：这种流程只能由人照着做，建不成目标，不能定时运行',
+      '这个流程的第 2 步是门动作步骤：这种流程只能由人照着做，建不成目标，不能定时运行',
       '这个流程现在建不成目标',
     ]);
     expect(within(rest).getByTestId('trigger-form-problem-detail').textContent).toBe(

@@ -23,7 +23,8 @@ import { loadPackState } from './state.js';
  *                    connection is not suspended (`gatekeepers` lists them — the gates a pack's
  *                    Worker of that system may be bound to, `install.ts`);
  *   can_enable     — the platform offers an `enabled` instance of it the workspace has not linked
- *                    (`offered` lists them, for the owner to enable from the pack, P1-E2);
+ *                    (`offered` lists them, for the owner to enable from the pack, P1-E2), or the
+ *                    owner detached a gate of it here (`detached` lists them, C-011);
  *   needs_platform — neither (no such connector, it is not offered to workspaces, or every instance
  *                    is off). A workspace connects only the generic transports itself
  *                    (`create_connection`), and a pack never requires one, so a pack's system is
@@ -56,6 +57,9 @@ export interface PackRequirementStatus {
   /** The instances the platform offers, for `can_enable` (in the catalog's order); empty
    *  otherwise. */
   readonly offered: readonly PackRequirementOffer[];
+  /** C-011: the workspace's Gatekeepers on it its owner detached, for `can_enable`; empty
+   *  otherwise. */
+  readonly detached: readonly PackRequirementGate[];
   /** For `needs_platform`: a platform administrator can connect it from a preset (see above);
    *  `false` otherwise. */
   readonly platformPreset: boolean;

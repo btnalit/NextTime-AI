@@ -153,13 +153,13 @@ export function GateOwnedParamsNotice({
           {draft
             ? rewrite === 'proposal'
               ? `${t(
-                  '这份草稿是 agent 或成员提议的，不是门自己导入的，按门的清单重写不会改它。要发布，需要提议者去掉这些参数后重新提议一份。',
+                  '这份草稿是智能体或成员提议的，不是门自己导入的，按门的清单重写不会改它。要发布，需要提议者去掉这些参数后重新提议一份。',
                   'This draft was proposed by an agent or a member, not imported by the gate, so rewriting from the gate’s manifest never changes it. To publish, its proposer has to propose it again without these params.',
                 )}${discardLine}`
               : rewrite === 'gone'
                 ? `${t(
-                    '门的当前清单里已经没有这个 Operation，没有可以重写成的新版本，这份草稿也就发布不了。草稿不会被调用。',
-                    'The gate’s current manifest no longer announces this Operation, so there is no new version to rewrite this draft to, and it cannot be published. A draft is never called.',
+                    '门的当前清单里已经没有这个动作，没有可以重写成的新版本，这份草稿也就发布不了。草稿不会被调用。',
+                    'The gate’s current manifest no longer announces this action, so there is no new version to rewrite this draft to, and it cannot be published. A draft is never called.',
                   )}${discardLine}`
                 : gateOwnedParamsNextStep(fix, t)
             : t(

@@ -3,7 +3,7 @@ import { createSecretStreamScrubber, scrubSecretValues } from './index.js';
 
 /**
  * governance/redaction/separators.test (pure, no DB) — legacy 994: what stands between a secret's
- * name and its value is written once (substrate/redaction/separators.ts), and the value rules, the
+ * name and its value is written once (shared/redaction/separators.ts), and the value rules, the
  * tail check and the stream read it alike. A `--flag` with blanks before its `=` (`--token = <密钥>`)
  * or with `:` after it (`--token: <密钥>`) read the `=` or `:` as its value, in every reader, and the
  * value showed. Now its value is read after a name's separator, and a bare one, where more stands

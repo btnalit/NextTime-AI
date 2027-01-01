@@ -815,6 +815,9 @@ async function resolveIntents(
                 gateId: offer.gateId,
                 displayName: offer.displayName,
               })),
+              ...(standing.detached.length > 0
+                ? { detached: standing.detached.map((gate) => ({ id: gate.id, name: gate.name })) }
+                : {}),
             });
           }
           break;

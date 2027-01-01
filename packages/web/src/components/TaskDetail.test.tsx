@@ -167,7 +167,7 @@ describe('TaskDetail', () => {
     // UI copy the i18n guard would otherwise flag.
     const impactText = within(confirm).getByTestId('confirm-impact').textContent;
     expect(impactText).toContain('运行中的');
-    expect(impactText).toContain('WorkerRun');
+    expect(impactText).toContain('Worker');
     expect(impactText).toContain('1');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() =>
@@ -267,7 +267,7 @@ describe('TaskDetail', () => {
       result: { summary: 'done', evidence: [{}, {}], proposedOperations: [{}], proposedSkill: {} },
     });
     expect(screen.getByTestId('task-result-counts').textContent).toBe(
-      '2 条证据 · 1 个提议的操作 · 1 个提议的技能',
+      '2 条证据 · 1 个提议的动作 · 1 个提议的技能',
     );
   });
 
@@ -581,13 +581,13 @@ describe('TaskDetail', () => {
       // An agent's verify-step report reads as the agent's, acting for Alice — not Alice's own call.
       const taskOutcome = within(section).getByTestId('outcome-value');
       expect(taskOutcome.getAttribute('data-basis')).toBe('agent_reported');
-      expect(taskOutcome.textContent).toContain('agent 校验步骤上报（代表 Alice）');
+      expect(taskOutcome.textContent).toContain('智能体校验步骤上报（代表 Alice）');
       // S11 W1a: the agent's own report is shown, and said not to count toward attainment.
       const proxyNote = within(taskOutcome).getByTestId('outcome-proxy-note').textContent;
       expect(proxyNote).toContain('代理指标，不计入达成率');
       expect(proxyNote).toContain('达成率只算请求人的确认和平台验收检查');
       expect(within(section).getByText('diagnose-flow v3')).toBeTruthy();
-      expect(within(section).getByText('agent 自报')).toBeTruthy();
+      expect(within(section).getByText('智能体自报')).toBeTruthy();
       expect(screen.getByTestId('task-turn-link').getAttribute('href')).toBe('#/work/chats/chat-1');
       // The Turn's own outcome: nobody marked it yet.
       expect(within(section).getAllByText('未记录')).toHaveLength(1);
@@ -857,7 +857,7 @@ describe('TaskDetail observation scope', () => {
       }),
     );
     const scope = await screen.findByTestId('task-observe-scope');
-    expect(screen.getByText('观察范围')).toBeTruthy();
+    expect(screen.getByText('读取范围')).toBeTruthy();
     await waitFor(() => expect(scope.textContent).toContain('Fixture CMDB'));
     expect(within(scope).getAllByTestId('task-observe-scope-gate')).toHaveLength(1);
     expect(scope.textContent).toContain('只能读取这些门');
@@ -879,7 +879,7 @@ describe('TaskDetail observation scope', () => {
     renderDetail();
     await screen.findByTestId('task-detail');
     expect(screen.queryByTestId('task-observe-scope')).toBeNull();
-    expect(screen.queryByText('观察范围')).toBeNull();
+    expect(screen.queryByText('读取范围')).toBeNull();
   });
 });
 
@@ -890,7 +890,7 @@ describe('TaskDetail evaluation purpose', () => {
     const purpose = await screen.findByTestId('task-purpose');
     expect(purpose.textContent).toContain('评测试跑');
     expect(purpose.textContent).toContain('不能出网');
-    expect(purpose.textContent).toContain('治理 → 评测');
+    expect(purpose.textContent).toContain('评测');
     expect(screen.getByTestId('task-on-behalf-of').textContent).toContain('评测服务');
     expect(screen.getByTestId('task-on-behalf-of').textContent).not.toContain('__');
   });

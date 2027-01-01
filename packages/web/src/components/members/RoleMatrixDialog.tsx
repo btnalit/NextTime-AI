@@ -84,7 +84,7 @@ function RoleMatrix() {
         </li>
         <li>
           {t(
-            '能用不等于对谁都能用：只有所有者看得到所有人的目标，其他人只看自己的；操作员只能审批自己有授权的系统。',
+            '能用不等于对谁都能用：只有所有者看得到所有人的目标，其他人只看自己的；运维只能审批自己有授权的系统。',
             'May use does not mean on everything: only the owner sees everyone’s goals, others see their own; an operator approves only on systems granted to them.',
           )}
         </li>
