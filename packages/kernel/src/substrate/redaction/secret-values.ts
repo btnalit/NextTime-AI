@@ -10,7 +10,7 @@ import {
   sliceKeepingPairs,
 } from '@nexttime/shared';
 import * as released from './secret-values-v0.70.0.js';
-import { FLAG_SEPARATOR } from './separators.js';
+import { AFTER_JSON_ESCAPE, FLAG_SEPARATOR } from './separators.js';
 import {
   type Segment,
   TailMasker,
@@ -550,17 +550,6 @@ const PEM_PRIVATE_KEY: ValuePattern = {
   redact: () => REDACTED,
 };
 
-/**
- * What, written just before a secret, stands for a character the text was encoded from rather
- * than ending a word, though it ends in a letter or a digit: a JSON string escape (`\n`, `\t`,
- * `\r`, `\b`, `\f`, `\u4e2d`). A tool's result is JSON text, so a secret alone on its line of
- * output (`cat` of a file holding only a key) reaches a scrub as `…\nntk_…` or `…\neyJ…`; Python's
- * `json.dumps` writes Chinese as `\uXXXX`, so `密钥：` before it becomes `…\uff1a`. Review #493
- * and #501 on #1571. The rules that start where a run of a secret's characters starts take it as
- * a start too.
- */
-const AFTER_JSON_ESCAPE = String.raw`(?<=\\[bfnrt]|\\u[0-9A-Fa-f]{4})`;
-
 /** A URL-encoded byte (`%20`, `%3D`, `%2F`) just before a secret, likewise: a query string
  *  `q=my%20key%20…` or an encoded path. Not for a rule that is never taken after `/` or `+`
  *  (`MINTED_PLATFORM_KEY`), which `%2F` and `%2B` stand for. */
@@ -577,11 +566,12 @@ const COMPACT_JWT: ValuePattern = {
   redact: () => REDACTED,
 };
 
-// A vendor's key by its prefix, where a word starts (`\b`), or after a JSON escape or a
-// URL-encoded byte.
+// A vendor's key by its prefix, found where `PREFIXED_PLATFORM_KEY` finds a platform key: inside a
+// longer run after `_`, `-` or `/` too, not after a letter or a digit, where the prefix ends some
+// other word (`task-…` is no `sk-…`), unless it ends a JSON escape or a URL-encoded byte.
 const VENDOR_KEY: ValuePattern = {
   pattern: new RegExp(
-    String.raw`(?:\b|${AFTER_JSON_ESCAPE}|${AFTER_URL_ENCODED_BYTE})(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{30,})`,
+    String.raw`(?:(?<![A-Za-z0-9])|${AFTER_JSON_ESCAPE}|${AFTER_URL_ENCODED_BYTE})(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{30,})`,
     'g',
   ),
   redact: () => REDACTED,
@@ -659,7 +649,10 @@ const PLACEHOLDER = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/;
 // `PGPASSWORD=…`, `export API_TOKEN="…"` — an `env` / `.env` line. Upper case only, the env-var
 // convention; the name is matched whole and judged afterwards.
 const ENV_PAIR: ValuePattern = {
-  pattern: /(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{0,127})=/g,
+  pattern: new RegExp(
+    String.raw`(?:(?<![A-Za-z0-9_])|${AFTER_JSON_ESCAPE})([A-Z][A-Z0-9_]{0,127})=`,
+    'g',
+  ),
   value: {
     names: (name) => ENV_SECRET_NAME.test(name),
     pattern: new RegExp(`${NOT_ALREADY_REDACTED}${ENV_VALUE}`, 'y'),
@@ -685,7 +678,7 @@ const NAME_PAIR: ValuePattern = {
 // `--password hunter2`, `--api-key=…`.
 const FLAG_PAIR: ValuePattern = {
   pattern: new RegExp(
-    String.raw`(?<![A-Za-z0-9-])(--[A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})`,
+    String.raw`(?:(?<![A-Za-z0-9-])|${AFTER_JSON_ESCAPE})(--[A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})`,
     'g',
   ),
   value: {
@@ -829,13 +822,18 @@ export const SECRET_VALUE_PATTERNS: readonly SecretPattern[] = [
   // that is only `[redacted]` (this pattern's own output) is left as it is (legacy 420); anything
   // after it on the line is not.
   {
-    pattern:
-      /(?<![A-Za-z0-9-])((?:proxy-)?authorization|(?:set-)?cookie)([ \t]{0,8}:[ \t]{0,8})(?![ \t]*\[redacted\][ \t]*(?:[\r\n]|$))[^\r\n]+/gi,
+    pattern: new RegExp(
+      String.raw`(?:(?<![A-Za-z0-9-])|${AFTER_JSON_ESCAPE})((?:proxy-)?authorization|(?:set-)?cookie)([ \t]{0,8}:[ \t]{0,8})(?![ \t]*\[redacted\][ \t]*(?:[\r\n]|$))[^\r\n]+`,
+      'gi',
+    ),
     redact: (_match, [name, separator]) => `${name}${separator}${REDACTED}`,
   },
   COMPACT_JWT,
   {
-    pattern: /\b(Bearer|Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})/gi,
+    pattern: new RegExp(
+      String.raw`(?:\b|${AFTER_JSON_ESCAPE})(Bearer|Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})`,
+      'gi',
+    ),
     redact: (_match, [scheme, space, value]) =>
       value !== undefined &&
       (looksIssued(value) || (scheme?.toLowerCase() === 'basic' && decodesToUserPass(value)))
@@ -973,20 +971,28 @@ export const HIGH_CONFIDENCE_SECRET_PATTERNS: readonly ValuePattern[] = [
   PEM_PRIVATE_KEY,
   COMPACT_JWT,
   {
-    pattern: /\b(Bearer)([ \t]{1,16})([A-Za-z0-9._~+/=-]{20,})/gi,
+    pattern: new RegExp(
+      String.raw`(?:\b|${AFTER_JSON_ESCAPE})(Bearer)([ \t]{1,16})([A-Za-z0-9._~+/=-]{20,})`,
+      'gi',
+    ),
     redact: (_match, [scheme, space, value]) =>
       value !== undefined && /\d/.test(value) ? `${scheme}${space}${REDACTED}` : undefined,
   },
   {
-    pattern: /\b(Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})/gi,
+    pattern: new RegExp(
+      String.raw`(?:\b|${AFTER_JSON_ESCAPE})(Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})`,
+      'gi',
+    ),
     redact: (_match, [scheme, space, value]) =>
       value !== undefined && decodesToUserPass(value) ? `${scheme}${space}${REDACTED}` : undefined,
   },
   // `Authorization: token …` (GitHub's scheme). Only right after the header's name: `token` alone
   // is an ordinary word in text.
   {
-    pattern:
-      /(?<=(?<![A-Za-z0-9-])(?:proxy-)?authorization[ \t]{0,8}:[ \t]{0,8})(token)([ \t]{1,16})([A-Za-z0-9._~+/=-]{20,})/gi,
+    pattern: new RegExp(
+      String.raw`(?<=(?:(?<![A-Za-z0-9-])|${AFTER_JSON_ESCAPE})(?:proxy-)?authorization[ \t]{0,8}:[ \t]{0,8})(token)([ \t]{1,16})([A-Za-z0-9._~+/=-]{20,})`,
+      'gi',
+    ),
     redact: (_match, [scheme, space, value]) =>
       value !== undefined && /\d/.test(value) ? `${scheme}${space}${REDACTED}` : undefined,
   },

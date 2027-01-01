@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
+--- a/packages/kernel/src/substrate/redaction/tail-check.ts
++++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+@@ -926,7 +926,7 @@
+     this.state = read.state;
+     // Keep the line from as far before `resume` as a name there looks back: to the start of an
+     // escape (`AFTER_JSON_ESCAPE`).
+-    const keepAt = Math.max(this.lineAt, this.resume - JSON_ESCAPE_MAX);
++    const keepAt = Math.max(this.lineAt, this.resume - 1);
+     this.text = this.text.slice(keepAt - this.textAt);
+     this.textAt = keepAt;
+   }
