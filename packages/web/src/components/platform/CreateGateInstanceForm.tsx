@@ -574,10 +574,7 @@ function CustomGateInstanceForm({
               onChange={() => setTransportKind('http')}
               disabled={submitting}
             />
-            {t(
-              'http — Operation 从 OpenAPI 文档导入',
-              'http — imports Operations from an OpenAPI document',
-            )}
+            {t('http — 动作从 OpenAPI 文档导入', 'http — imports actions from an OpenAPI document')}
           </label>
           <label className="radio-option">
             <input
@@ -685,8 +682,8 @@ function CustomGateInstanceForm({
           hint={
             <>
               {t(
-                '必填：OpenAPI 文档的 URL，门宿主从这里导入 Operation。',
-                'Required — the OpenAPI document URL the host imports Operations from.',
+                '必填：OpenAPI 文档的 URL，门宿主从这里导入动作。',
+                'Required — the OpenAPI document URL the host imports actions from.',
               )}
               {manifestSchemeAdded ? (
                 <>

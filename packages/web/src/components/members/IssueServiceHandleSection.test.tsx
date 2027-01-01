@@ -62,7 +62,7 @@ describe('IssueServiceHandleSection — picked, not typed', () => {
     expect(ticked.length).toBeGreaterThan(0);
     for (const box of boxes) {
       const mode = box.closest('label')?.textContent ?? '';
-      expect(box.checked).toBe(mode.includes('观察'));
+      expect(box.checked).toBe(mode.includes('只读'));
     }
     fireEvent.click(screen.getByTestId('ish-preset-clear'));
     expect(boxes.some((box) => box.checked)).toBe(false);

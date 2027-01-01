@@ -314,8 +314,8 @@ export function turnNotStartedText(
 ): string {
   if (line.reason === 'evaluation_paused') {
     return t(
-      '评测防泄漏暂停了代你行动的智能体，这条消息没有交给智能体，所以没有回复。工作区所有者在「治理 → 评测」查看后可以解除。',
-      'The evaluation seal has paused the agents acting for you, so this message was not handed to an agent and there is no reply. A workspace owner can review and release the pause under Govern → Evaluation.',
+      '评测防泄漏暂停了代你行动的智能体，这条消息没有交给智能体，所以没有回复。工作区所有者在「评测」查看后可以解除。',
+      'The evaluation seal has paused the agents acting for you, so this message was not handed to an agent and there is no reply. A workspace owner can review and release the pause under Evaluation.',
     );
   }
   if (line.reason === 'evaluation_withheld' && agentKind === 'admin_agent') {

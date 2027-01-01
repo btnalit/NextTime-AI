@@ -138,8 +138,8 @@ export function HeldDraftsNotice({
       <span className="stack-s">
         <span>
           {t(
-            `${drafts.length} 个 Operation 没有发布，还是草稿：它们声明了只能由门自己设置的参数，门会拒绝带这些参数的每一次调用。`,
-            `${drafts.length} operation(s) were not published and stay drafts: they declare params only the gate sets, and the gate refuses every call that passes one.`,
+            `${drafts.length} 个动作没有发布，还是草稿：它们声明了只能由门自己设置的参数，门会拒绝带这些参数的每一次调用。`,
+            `${drafts.length} action(s) were not published and stay drafts: they declare params only the gate sets, and the gate refuses every call that passes one.`,
           )}
         </span>
         <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>
@@ -191,8 +191,8 @@ export function ManifestPublishResultNotice({
     <span className="stack-s" data-testid={testId}>
       <Notice testId={testId ? `${testId}-published` : undefined}>
         {t(
-          `已发布 ${result.publishedOperationNames.length} 个 Operation。`,
-          `Published ${result.publishedOperationNames.length} operation(s).`,
+          `已发布 ${result.publishedOperationNames.length} 个动作。`,
+          `Published ${result.publishedOperationNames.length} action(s).`,
         )}
       </Notice>
       <HeldDraftsNotice
@@ -217,7 +217,7 @@ export function ManifestPublishResultNotice({
           <span className="stack-s">
             <span>
               {t(
-                `${skipped.length} 份草稿是 agent 或成员提出的，不随清单一起发布：到能力目录逐个核对后再发布。`,
+                `${skipped.length} 份草稿是智能体或成员提出的，不随清单一起发布：到能力目录逐个核对后再发布。`,
                 `${skipped.length} draft(s) were proposed by an agent or a member and are not published with the manifest — check each in the catalog and publish it there.`,
               )}
             </span>

@@ -1,5 +1,5 @@
 import { namesASecretField, visibleLines } from '@nexttime/shared';
-import { redactSecrets, scrubSecretValues } from './secret-values.js';
+import { redactSecrets, scrubSecretValues } from '@nexttime/shared/redaction';
 
 /**
  * substrate/redaction/shown-text (legacy 420): free text the kernel keeps as it was written and

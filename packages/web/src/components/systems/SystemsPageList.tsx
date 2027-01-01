@@ -18,7 +18,7 @@ import { gateHealthDown } from '../readiness/useExecutionReadiness.js';
 import { useGovernanceDriftCount } from './GovernanceDriftNotice.js';
 import type { SystemAccessHealth } from './SystemAccessDetail.js';
 import type { SystemAccessDirectory } from './SystemAccessGrants.js';
-import { downNow, gateStatusLabel } from './SystemAccessReachability.js';
+import { downNow, gateStatusLabel, gateSuspendedLabel } from './SystemAccessReachability.js';
 
 export interface SystemsPageListProps {
   readonly http: CapabilityCaller;
@@ -259,7 +259,7 @@ function SystemRow({
         {suspended ? (
           // Legacy 675: said in the list itself; the detail says when, why and who lifts it.
           <span className="chip chip-s chip-warn" data-testid="gatekeeper-platform-suspended-tag">
-            {t('平台已暂停', 'Suspended')}
+            {gateSuspendedLabel(t)}
           </span>
         ) : detached ? (
           // C-011: nobody here can call it, and nothing is wrong with it — so not a warning.

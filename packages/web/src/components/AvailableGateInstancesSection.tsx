@@ -153,8 +153,8 @@ export function AvailableGateInstancesSection({
             `Enabled in this workspace: ${row.displayName}`,
           ),
       description: t(
-        `已发布 ${result.publishedOperationNames.length} 个 Operation${skipped > 0 ? `，跳过 ${skipped} 个已存在的` : ''}${held > 0 ? `，${held} 个没有发布（见下方）` : ''}。`,
-        `Published ${result.publishedOperationNames.length} operation(s)${skipped > 0 ? `, skipped ${skipped} already there` : ''}${held > 0 ? `, ${held} not published (see below)` : ''}.`,
+        `已发布 ${result.publishedOperationNames.length} 个动作${skipped > 0 ? `，跳过 ${skipped} 个已存在的` : ''}${held > 0 ? `，${held} 个没有发布（见下方）` : ''}。`,
+        `Published ${result.publishedOperationNames.length} action(s)${skipped > 0 ? `, skipped ${skipped} already there` : ''}${held > 0 ? `, ${held} not published (see below)` : ''}.`,
       ),
     });
     available.mutate((data) => ({
@@ -398,7 +398,7 @@ function availableGateColumns(
     },
     {
       id: 'operations',
-      header: 'Operation 数',
+      header: '动作数',
       cellClassName: 'mono',
       cell: (row) => row.operationCount,
     },
@@ -482,8 +482,8 @@ function AvailableGateWorkspaceCell({
       ) : !announcedOperations ? (
         <span className="muted" data-testid={`available-gate-not-ready-${row.gateId}`}>
           {t(
-            '还没有声明任何 Operation，暂不能启用：等门自注册后再来。',
-            'No Operations announced yet, so it cannot be enabled — come back once the gate announces.',
+            '还没有声明任何动作，暂不能启用：等门自注册后再来。',
+            'No actions announced yet, so it cannot be enabled — come back once the gate announces.',
           )}
         </span>
       ) : canEnable ? (
@@ -517,9 +517,7 @@ function AvailableGateWorkspaceCell({
         />
       )}
       {published !== null ? (
-        <Notice>
-          {t(`已发布 ${published} 个 Operation`, `Published ${published} operation(s)`)}
-        </Notice>
+        <Notice>{t(`已发布 ${published} 个动作`, `Published ${published} action(s)`)}</Notice>
       ) : null}
       {enabledResult !== null ? (
         <>
@@ -594,8 +592,8 @@ function EmptyCatalogForAdmin({ http }: { readonly http: CapabilityCaller }) {
           `${notEnabled.length} gate instance(s) on the platform are not enabled yet`,
         )}
         body={t(
-          '打开实例，确认它公布的 Operation 后点「启用」；接入包是「平台预置」时，它随即出现在这里供本工作区启用。',
-          'Open the instance, check the operations it announces and press Enable; once its connector is platform preset it shows up here for this workspace.',
+          '打开实例，确认它公布的动作后点「启用」；接入包是「平台预置」时，它随即出现在这里供本工作区启用。',
+          'Open the instance, check the actions it announces and press Enable; once its connector is platform preset it shows up here for this workspace.',
         )}
         action={
           <span className="row row-wrap">

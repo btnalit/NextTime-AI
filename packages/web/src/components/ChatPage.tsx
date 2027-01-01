@@ -603,7 +603,7 @@ export function ChatPage({
                       className="link-inline"
                       testId="composer-probe-hold-open"
                     >
-                      {t('去「治理 → 评测」查看暂停', 'See the pause under Govern → Evaluation')}
+                      {t('去「评测」查看暂停', 'See the pause under Evaluation')}
                     </RouteLink>
                   ) : undefined
                 }

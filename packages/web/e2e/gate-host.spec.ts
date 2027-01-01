@@ -394,7 +394,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
       // Legacy 347: the confirm's buttons are in view without scrolling it.
       await expect(confirm.getByTestId('confirm-button')).toBeInViewport({ ratio: 1 });
       await confirm.getByTestId('confirm-button').click();
-      await expect(availableRow).toContainText('已发布 2 个 Operation', {
+      await expect(availableRow).toContainText('已发布 2 个动作', {
         timeout: 15_000,
       });
     }
@@ -460,7 +460,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
       const connectorRow = page.getByTestId(`connector-row-${CONNECTOR}`);
       await expect(connectorRow).toBeVisible({ timeout: 15_000 });
       await connectorRow.getByRole('button', { name: /的操作$/ }).click();
-      await page.getByRole('menuitem', { name: '允许调用的操作' }).click();
+      await page.getByRole('menuitem', { name: '允许调用的动作' }).click();
     }
 
     async function catalogHasOperation(name: string): Promise<boolean> {

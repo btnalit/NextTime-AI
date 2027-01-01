@@ -269,28 +269,28 @@ export function missingCauseText(
   switch (item.code) {
     case 'no_enabled_gate':
       return t(
-        '入口 agent 还没有任何可以作用的系统，先在系统接入启用一个门。',
-        'Your entry agent has no system to act on yet — enable a gate under Systems first.',
+        '智能体还没有任何可以作用的系统，先在系统接入启用一个门。',
+        'Your agent has no system to act on yet — enable a gate under Systems first.',
       );
     case 'no_grant': {
       const name = item.gateId ? gateNames.get(item.gateId) : undefined;
       if (name) {
         return t(
-          `门「${name}」还没有授权给你的入口 agent。`,
-          `Your entry agent has not been granted the “${name}” gate yet.`,
+          `门「${name}」还没有授权给你的智能体。`,
+          `Your agent has not been granted the “${name}” gate yet.`,
         );
       }
       // Audit P1-4: reads need no grant, so "no grant at all" next to a 可直接调用 chip read as a
       // contradiction — it is the write operations that are not granted.
       return t(
-        '你的入口 agent 还没有任何门的写操作授权（只读操作不需要授权，可以直接用）。',
-        'Your entry agent has no write grant on any gate yet (read operations need no grant and work already).',
+        '你的智能体还没有任何门的执行类动作授权（只读动作不需要授权，可以直接用）。',
+        'Your agent has no write grant on any gate yet (read actions need no grant and work already).',
       );
     }
     case 'no_published_worker':
       return t(
-        '入口 agent 委派任务时找不到可用的 Worker。安装能力包 ops-base 就有一个通用运维 Worker，也可以自己发布一个 Worker 定义。',
-        'Your entry agent finds no Worker to delegate to. Installing the ops-base pack adds a general ops Worker; a Worker definition of your own works too.',
+        '智能体委派任务时找不到可用的 Worker。安装能力包 ops-base 就有一个通用运维 Worker，也可以自己发布一个 Worker 定义。',
+        'Your agent finds no Worker to delegate to. Installing the ops-base pack adds a general ops Worker; a Worker definition of your own works too.',
       );
     case 'no_worker_gate':
       return t(
@@ -301,8 +301,8 @@ export function missingCauseText(
       const name = item.gateId ? gateNames.get(item.gateId) : undefined;
       return name
         ? t(
-            `门「${name}」在「我的智能体」里被取消了勾选，入口 agent 用不了它。`,
-            `The “${name}” gate is unticked on My Agent, so your entry agent cannot use it.`,
+            `门「${name}」在「我的智能体」里被取消了勾选，智能体用不了它。`,
+            `The “${name}” gate is unticked on My Agent, so your agent cannot use it.`,
           )
         : t(
             '有系统或 Worker 在「我的智能体」里被取消了勾选。',
@@ -325,12 +325,12 @@ export function missingCauseText(
       const name = item.gateId ? gateNames.get(item.gateId) : undefined;
       return name
         ? t(
-            `门「${name}」的操作被平台管理员在「平台 · 集成」停用了，这不是工作区能修复的。`,
-            `Operations on the “${name}” gate were disabled by a platform administrator under Platform · Integrations — a workspace cannot fix this.`,
+            `门「${name}」的动作被平台管理员在「平台 · 集成」停用了，这不是工作区能修复的。`,
+            `Actions on the “${name}” gate were disabled by a platform administrator under Platform · Integrations — a workspace cannot fix this.`,
           )
         : t(
-            '一个系统的操作被平台管理员停用了，这不是工作区能修复的。',
-            'A system’s operations were disabled by a platform administrator — a workspace cannot fix this.',
+            '一个系统的动作被平台管理员停用了，这不是工作区能修复的。',
+            'A system’s actions were disabled by a platform administrator — a workspace cannot fix this.',
           );
     }
     case 'suspended_by_platform': {
@@ -364,29 +364,29 @@ export function missingCauseText(
       if (kind === 'dropped') {
         return name
           ? t(
-              `门「${name}」已不再提供其中一些已发布的操作，对它们的调用正被拒绝。`,
-              `The “${name}” gate no longer provides some of its published operations, so calls to them are refused.`,
+              `门「${name}」已不再提供其中一些已发布的动作，对它们的调用正被拒绝。`,
+              `The “${name}” gate no longer provides some of its published actions, so calls to them are refused.`,
             )
           : t(
-              '有系统已不再提供一些已发布的操作，对它们的调用正被拒绝。',
-              'A system no longer provides some of its published operations, so calls to them are refused.',
+              '有系统已不再提供一些已发布的动作，对它们的调用正被拒绝。',
+              'A system no longer provides some of its published actions, so calls to them are refused.',
             );
       }
       if (kind === 'mixed') {
         return name
           ? t(
-              `门「${name}」已不再提供其中一些已发布的操作，另一些运行的定义和已发布的不一样，对它们的调用正被拒绝。`,
-              `The “${name}” gate no longer provides some of its published operations and runs another definition for others, so calls to them are refused.`,
+              `门「${name}」已不再提供其中一些已发布的动作，另一些运行的定义和已发布的不一样，对它们的调用正被拒绝。`,
+              `The “${name}” gate no longer provides some of its published actions and runs another definition for others, so calls to them are refused.`,
             )
           : t(
-              '有系统已不再提供一些已发布的操作，另一些运行的定义和已发布的不一样，对它们的调用正被拒绝。',
-              'A system no longer provides some of its published operations and runs another definition for others, so calls to them are refused.',
+              '有系统已不再提供一些已发布的动作，另一些运行的定义和已发布的不一样，对它们的调用正被拒绝。',
+              'A system no longer provides some of its published actions and runs another definition for others, so calls to them are refused.',
             );
       }
       return name
         ? t(
-            `门「${name}」运行的定义和已发布的不一样，对其中的操作调用正被拒绝。`,
-            `The “${name}” gate runs another definition than the published one, so calls to some of its operations are refused.`,
+            `门「${name}」运行的定义和已发布的不一样，对其中的动作调用正被拒绝。`,
+            `The “${name}” gate runs another definition than the published one, so calls to some of its actions are refused.`,
           )
         : t(
             '有系统运行的定义和已发布的不一样，对它的调用正被拒绝。',
@@ -499,7 +499,7 @@ export function gateDownText(
         `The gate is not answering right now, so calls to it fail; once it is back, ${back}.`,
       )
     : t(
-        `门拒绝了平台调用它用的凭据，调用它会失败；凭据对上后，${back}。`,
+        `门拒绝了平台调用它用的凭证，调用它会失败；凭证对上后，${back}。`,
         `The gate rejects the credentials the platform calls it with, so calls to it fail; once they match again, ${back}.`,
       );
 }
@@ -518,8 +518,8 @@ export function gateReasonText(
   if (about === 'them') {
     if (reason === 'not_granted') {
       return t(
-        '写操作还没有授权给这位成员——需要工作区所有者授权（只读操作不需要授权）。',
-        'Its write operations are not granted to this member yet — a workspace owner has to grant them (read operations need no grant).',
+        '执行类动作还没有授权给这位成员——需要工作区所有者授权（只读动作不需要授权）。',
+        'Its write actions are not granted to this member yet — a workspace owner has to grant them (read actions need no grant).',
       );
     }
     if (reason === 'excluded_by_profile') {
@@ -531,11 +531,11 @@ export function gateReasonText(
   }
   switch (reason) {
     case 'no_published_operation':
-      return t('这个系统还没有已发布的操作。', 'This system has no published operation yet.');
+      return t('这个系统还没有已发布的动作。', 'This system has no published action yet.');
     case 'not_granted':
       return t(
-        '写操作还没有授权给你——需要工作区所有者授权（只读操作不需要授权）。',
-        'Its write operations are not granted to you yet — a workspace owner has to grant them (read operations need no grant).',
+        '执行类动作还没有授权给你——需要工作区所有者授权（只读动作不需要授权）。',
+        'Its write actions are not granted to you yet — a workspace owner has to grant them (read actions need no grant).',
       );
     case 'excluded_by_policy':
       return t(
@@ -551,8 +551,8 @@ export function gateReasonText(
       );
     case 'disabled_by_platform':
       return t(
-        '平台管理员在「平台 · 集成」停用了这个系统的操作，这不是工作区能修复的。',
-        'A platform administrator disabled operations on this system under Platform · Integrations — a workspace cannot fix this.',
+        '平台管理员在「平台 · 集成」停用了这个系统的动作，这不是工作区能修复的。',
+        'A platform administrator disabled actions on this system under Platform · Integrations — a workspace cannot fix this.',
       );
     // Legacy 675: the gate's own drawer says when and why (`platformSuspension`).
     case 'suspended_by_platform':
@@ -568,14 +568,14 @@ export function gateReasonText(
     case 'definition_mismatch':
       if (refusal === 'dropped') {
         return t(
-          '门已不再提供这个系统已发布的操作，对它们的调用正被拒绝。',
-          'The gate no longer provides this system’s published operations, so calls to them are refused.',
+          '门已不再提供这个系统已发布的动作，对它们的调用正被拒绝。',
+          'The gate no longer provides this system’s published actions, so calls to them are refused.',
         );
       }
       if (refusal === 'mixed') {
         return t(
-          '门已不再提供其中一些已发布的操作，其余运行的定义和已发布的不一样，对它们的调用正被拒绝。',
-          'The gate no longer provides some of the published operations and runs another definition for the rest, so calls to them are refused.',
+          '门已不再提供其中一些已发布的动作，其余运行的定义和已发布的不一样，对它们的调用正被拒绝。',
+          'The gate no longer provides some of the published actions and runs another definition for the rest, so calls to them are refused.',
         );
       }
       return t(

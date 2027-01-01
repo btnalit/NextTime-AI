@@ -75,7 +75,7 @@ describe('kit/RefChip', () => {
       </>,
     );
     await waitFor(() => expect(screen.getByTestId('named').textContent).toContain('ops-runner'));
-    expect(screen.getByTestId('entry').textContent).toMatch(/^入口定义入口\sagent/);
+    expect(screen.getByTestId('entry').textContent).toMatch(/^入口定义智能体/);
     expect(screen.getByTestId('unnamed').textContent).toContain('Worker未命名 Worker 定义');
     expect(screen.getByTestId('named').textContent).not.toContain('(worker)');
     expect(screen.queryByText(/未知 \/ 已删除/)).toBeNull();
@@ -193,7 +193,7 @@ describe('kit/RefChip', () => {
     expect(screen.getByTestId('given').textContent).not.toContain('__evaluation_service__');
     expect(screen.getByTestId('given').getAttribute('title')).not.toContain('__');
     await waitFor(() => expect(screen.getByTestId('resolved').textContent).toContain('评测服务'));
-    expect(screen.getByTestId('resolved').textContent).toMatch(/^服务评测服务/);
+    expect(screen.getByTestId('resolved').textContent).toMatch(/^服务账号评测服务/);
     // Only a Principal's name is read this way; any other ref keeps its own name.
     expect(screen.getByTestId('object').textContent).toContain('__evaluation_service__');
   });

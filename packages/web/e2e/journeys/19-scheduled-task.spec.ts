@@ -361,7 +361,7 @@ test.describe('Journey ⑲: 定时任务的一生', () => {
             timeout: 15_000,
           },
         );
-        await expect(page.getByRole('checkbox', { name: '每次运行只能观察' })).toBeChecked();
+        await expect(page.getByRole('checkbox', { name: '每次运行只读' })).toBeChecked();
         await page.getByRole('button', { name: '建好并生效', exact: true }).click();
         await expect(page.getByRole('heading', { level: 1, name: SENTENCE_NAME })).toBeVisible({
           timeout: 15_000,

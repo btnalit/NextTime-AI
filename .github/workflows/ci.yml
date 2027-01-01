@@ -505,8 +505,8 @@ jobs:
     name: docker-proxy
     # Each docker-socket-proxy that has a rule file of its own (legacy 1164), run from the image compose
     # pins: what its requests.txt allows arrives, everything else is a 403, and the runner's own Docker
-    # Engine answers through it. What the gate's client sends is held against the same rules in
-    # test-packages (gatekeepers/docker/src/proxy-rules.test.ts).
+    # Engine answers through it. What the gate's and the collector's clients send is held against the
+    # same rules in test-packages (their proxy-rules.test.ts).
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docker-proxy != 'false' }}
     runs-on: ubuntu-latest

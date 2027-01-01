@@ -152,7 +152,7 @@ function contentWideningText(
           'adds this Skill: a Worker that mounts it reads all of it',
         )
       : t(
-          '新增这个 Worker：能委派任务的助手都可以调用它',
+          '新增这个 Worker：能委派任务的智能体都可以调用它',
           'adds this Worker: any agent that delegates may invoke it',
         );
   }
@@ -171,7 +171,7 @@ function contentWideningText(
 
 const CONTENT_WIDENING_PATH = /^(skill|worker)(?:\.(.+))?$/;
 
-/** 「Operation 改为可自动批准」 — an Operation's widening reason (path `operation` or one of its
+/** 「动作改为可自动批准」 — an Operation's widening reason (path `operation` or one of its
  *  fields, S11 P1-E): the looser way of each governance field in words, other fields by label. */
 function operationWideningText(
   field: string | undefined,
@@ -180,35 +180,35 @@ function operationWideningText(
 ): string {
   if (field === undefined) {
     return t(
-      '新增这个 Operation：助手可以请求调用它',
-      'adds this Operation: agents may request calls of it',
+      '新增这个动作：智能体可以请求调用它',
+      'adds this action: agents may request calls of it',
     );
   }
   if (reason === 'loosened') {
     switch (field) {
       case 'auto_approvable':
-        return t('Operation 改为可自动批准', 'Operation becomes auto-approvable');
+        return t('动作改为可自动批准', 'Action becomes auto-approvable');
       case 'await_decision':
-        return t('Operation 不再等审批结果', 'Operation no longer waits for the decision');
+        return t('动作不再等审批结果', 'Action no longer waits for the decision');
       case 'blast_radius':
-        return t('Operation 影响级调低', 'Operation blast radius lowered');
+        return t('动作影响级别调低', 'Action impact lowered');
       case 'reads':
-        return t('Operation 读取的资源增加', 'Operation reads more');
+        return t('动作读取的资源增加', 'Action reads more');
       case 'writes':
-        return t('Operation 写入的资源增加', 'Operation writes more');
+        return t('动作写入的资源增加', 'Action writes more');
       case 'target':
         return t(
-          'Operation 改为按目标排队：别的目标上的请求不再等它',
-          'Operation queues per target: requests on other targets no longer wait for it',
+          '动作改为按目标排队：别的目标上的请求不再等它',
+          'Action queues per target: requests on other targets no longer wait for it',
         );
     }
   }
   const label = operationFieldLabel(field, t);
   return reason === 'unrecognized'
-    ? t(`Operation 字段 ${field}：无法识别`, `Operation field ${field}: not recognized`)
+    ? t(`动作字段 ${field}：无法识别`, `Action field ${field}: not recognized`)
     : reason === 'loosened'
-      ? t(`Operation ${zhJoin(label, '放宽')}`, `Operation ${label} loosened`)
-      : t(`Operation ${zhJoin(label, '有改动')}`, `Operation ${label} changed`);
+      ? t(`动作${zhJoin(label, '放宽')}`, `Action ${label} loosened`)
+      : t(`动作${zhJoin(label, '有改动')}`, `Action ${label} changed`);
 }
 
 const OPERATION_WIDENING_PATH = /^operation(?:\.(.+))?$/;
@@ -240,7 +240,7 @@ export function wideningText(widening: ChangeWideningReasonWire, t: Translate): 
 }
 
 /** What a change item changes, by kind: 「本体 ops-assets」, 「Skill docker-triage」, 「Worker
- *  ops-runner」 (S11 P1-D), 「Operation container.restart（门 docker）」 (P1-E). */
+ *  ops-runner」 (S11 P1-D), 「动作 container.restart（门 docker）」 (P1-E). */
 export type ChangeSubject =
   | { readonly kind: 'ontology_version'; readonly target: { readonly family: string } }
   | {
@@ -262,8 +262,8 @@ export function changeSubjectText(item: ChangeSubject, t: Translate): string {
       return `Worker ${item.target.name}`;
     case 'operation_version':
       return t(
-        `Operation ${item.target.name}（门 ${item.target.gatekeeperName}）`,
-        `Operation ${item.target.name} (gate ${item.target.gatekeeperName})`,
+        `动作 ${item.target.name}（门 ${item.target.gatekeeperName}）`,
+        `Action ${item.target.name} (gate ${item.target.gatekeeperName})`,
       );
   }
 }
@@ -278,7 +278,7 @@ function familyNoun(kind: ChangeItemWire['kind'], t: Translate): string {
     case 'worker_definition_version':
       return 'Worker';
     case 'operation_version':
-      return 'Operation';
+      return t('动作', 'Action');
   }
 }
 
@@ -1242,7 +1242,7 @@ function RollBackSegment({
                               'Afterwards the workspace no longer has this Skill; no Worker mounts it.',
                             )
                           : t(
-                              '撤销后工作区里不再有这个 Worker，助手不能再调用它。',
+                              '撤销后工作区里不再有这个 Worker，智能体不能再调用它。',
                               'Afterwards the workspace no longer has this Worker; no agent can invoke it.',
                             )}
                       </span>

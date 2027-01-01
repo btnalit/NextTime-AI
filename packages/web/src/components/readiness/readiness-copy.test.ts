@@ -233,7 +233,7 @@ describe('legacy 253 / 872: a gate that is down, about the reader or another mem
       '门现在没有回应，调用它会失败；门恢复后，你的智能体照常可以直接调用它。',
     );
     expect(gateDownText('unauthorized', 'via_worker', t)).toBe(
-      '门拒绝了平台调用它用的凭据，调用它会失败；凭据对上后，你的智能体照常可以委派 Worker 用它。',
+      '门拒绝了平台调用它用的凭证，调用它会失败；凭证对上后，你的智能体照常可以委派 Worker 用它。',
     );
     expect(gateDownText('unreachable', 'via_worker', t, 'them')).toBe(
       '门现在没有回应，调用它会失败；门恢复后，这位成员的智能体照常可以委派 Worker 用它。',
@@ -267,11 +267,11 @@ describe('legacy 301: definition_mismatch copy says what the refused Operations 
     const cause = (gateId: string) =>
       missingCauseText({ code: 'definition_mismatch', gateId }, names, t, kinds);
     expect(cause('g-dropped')).toBe(
-      '门「库存」已不再提供其中一些已发布的操作，对它们的调用正被拒绝。',
+      '门「库存」已不再提供其中一些已发布的动作，对它们的调用正被拒绝。',
     );
-    expect(cause('g-mixed')).toContain('已不再提供其中一些已发布的操作，另一些运行的定义');
+    expect(cause('g-mixed')).toContain('已不再提供其中一些已发布的动作，另一些运行的定义');
     expect(cause('g-changed')).toBe(
-      '门「工单」运行的定义和已发布的不一样，对其中的操作调用正被拒绝。',
+      '门「工单」运行的定义和已发布的不一样，对其中的动作调用正被拒绝。',
     );
   });
 });

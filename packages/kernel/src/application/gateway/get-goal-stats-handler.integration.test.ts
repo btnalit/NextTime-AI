@@ -909,7 +909,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         await w.raw(
           `insert into action_requests (workspace_id, id, status, gatekeeper_id, action_kind,
              blast_radius, policy_decision, on_behalf_of, actor_runtime, step_run_id)
-           values ($1, $2, 'executed', $3, 'x', 'low', 'allow', $4, 'worker', $5)`,
+           values ($1, $2, 'executed', $3, 'x', 'low', 'allow', $4, 'pi', $5)`,
           [w.workspaceId, requestId, GATE, w.principals.member, stepRunId],
         );
         const { owner } = w.principals;
@@ -1193,6 +1193,29 @@ describe.runIf(DATABASE_URL !== undefined)(
           overridden: 1,
         },
       ]);
+    });
+
+    it('compares link types as the plan wrote them, and only shows the undeclared ones as one', async () => {
+      const w = await workspace();
+      const first = factOf('f1', FREE_LINK_TYPE);
+      const then = factOf('f1', `other ${FREE_LINK_TYPE}`);
+      await w.goal({
+        revisions: [[first], [then]],
+        looks: [
+          { check: first, seen: 'held' },
+          { check: then, seen: 'noFact' },
+        ],
+        round: { f1: 'passed' },
+      });
+      const { checkShapes } = await w.stats();
+      expect(checkShapes).toHaveLength(1);
+      expect(checkShapes[0]).toMatchObject({
+        kind: 'fact_predicate',
+        linkType: null,
+        uses: 2,
+        before: { held: 1, noFact: 1, notLookedAt: 0 },
+        after: { passed: 1, notPassed: 0, notReached: 1 },
+      });
     });
 
     it('goes by the first look that settled, where a check was looked at more than once', async () => {
@@ -1752,7 +1775,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
              blast_radius, policy_decision, on_behalf_of, actor_runtime, approval_decision_id,
              requested_at, failure_kind)
-           values ($1, $2, $3, 'x', 'low', $8, $4, 'worker', $5, $6, $7)`,
+           values ($1, $2, $3, 'x', 'low', $8, $4, 'pi', $5, $6, $7)`,
           [
             w.workspaceId,
             status,
@@ -1931,7 +1954,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         w.raw(
           `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
              blast_radius, policy_decision, on_behalf_of, actor_runtime, parent_worker_run_id)
-           values ($1, 'auto_approved', $2, 'x', 'low', 'allow', $3, 'worker', $4)`,
+           values ($1, 'auto_approved', $2, 'x', 'low', 'allow', $3, 'pi', $4)`,
           [w.workspaceId, GATE, w.principals.member, runId],
         );
 

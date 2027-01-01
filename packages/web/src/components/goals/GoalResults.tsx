@@ -2,12 +2,14 @@ import type {
   DecisionTimesWire,
   DelegationStatsWire,
   GoalCheckShapeStatsWire,
+  GoalCostStatsWire,
   GoalInterventionsWire,
   GoalOriginStatsWire,
   GoalStatsWire,
   SkillPublishStatsWire,
 } from '@nexttime/shared';
 import { useCapability } from '../../hooks/useCapability.js';
+import type { Resource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { checkIntentLabel } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -36,6 +38,7 @@ import { InfoTip } from '../kit/info-tip.js';
 import { DashboardCard } from '../kit/section.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { Tabs } from '../kit/tabs.js';
+import { GoalCostStatsCard } from './GoalCosts.js';
 import { type HeaderRefresh, useHeaderRefresh } from './useHeaderRefresh.js';
 
 /**
@@ -49,7 +52,8 @@ import { type HeaderRefresh, useHeaderRefresh } from './useHeaderRefresh.js';
  * see what a percentage leaves out. Below ten there is no percentage (`sampleShare`) and no time.
  * The kinds of intervention are never one sum: answering a gate is not steering.
  *
- * Counts only, builders and the owner. Nothing on this page is acted on by itself.
+ * Counts only, builders and the owner; what the goals cost (RS4-3, `GoalCosts`) the owner alone.
+ * Nothing on this page is acted on by itself.
  */
 export function GoalResults({
   http,
@@ -61,13 +65,21 @@ export function GoalResults({
   readonly offerRefresh: (refresh: HeaderRefresh) => void;
 }) {
   const t = useT();
-  const allowed = useRoleCan(http)('get_goal_stats') === true;
+  const can = useRoleCan(http);
   const stats = useCapability<GoalStatsWire>(http, 'get_goal_stats', goalStatsParams(period), {
-    enabled: allowed,
+    enabled: can('get_goal_stats') === true,
   });
+  const seesCosts = can('get_goal_cost_stats') === true;
+  const costs = useCapability<GoalCostStatsWire>(
+    http,
+    'get_goal_cost_stats',
+    goalStatsParams(period),
+    { enabled: seesCosts },
+  );
   const { state } = stats;
   useHeaderRefresh(offerRefresh, state.status === 'ready' && state.refreshing, () => {
     void stats.reload();
+    if (seesCosts) void costs.reload();
   });
   return (
     <>
@@ -109,7 +121,7 @@ export function GoalResults({
           {state.refreshError ? (
             <ErrorBanner error={state.refreshError} onRetry={() => void stats.reload()} />
           ) : null}
-          <ResultsBody stats={state.data} period={period} t={t} />
+          <ResultsBody stats={state.data} costs={seesCosts ? costs : null} period={period} t={t} />
         </>
       )}
     </>
@@ -118,10 +130,13 @@ export function GoalResults({
 
 function ResultsBody({
   stats,
+  costs,
   period,
   t,
 }: {
   readonly stats: GoalStatsWire;
+  /** `null` for who may not read them. */
+  readonly costs: Resource<GoalCostStatsWire> | null;
   readonly period: GoalResultsPeriod;
   readonly t: Translate;
 }) {
@@ -168,6 +183,7 @@ function ResultsBody({
             </>
           ) : null}
           {scheduled.goals.ended > 0 ? <ScheduledCard origin={scheduled} t={t} /> : null}
+          {costs ? <GoalCostStatsCard costs={costs} /> : null}
         </>
       )}
       {stats.checkShapes.length > 0 ? <ChecksCard shapes={stats.checkShapes} t={t} /> : null}

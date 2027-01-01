@@ -315,11 +315,11 @@ describe('SkillUsageSection (S11 W1a E2-1)', () => {
     show(scriptedHttp('owner', () => stats()));
     const groups = await screen.findAllByTestId('skill-usage-failure-group');
     expect(groups).toHaveLength(2);
-    expect(groups[0]?.textContent).toMatch(/v2 · Worker fixer v1 · 2 个 Task/);
+    expect(groups[0]?.textContent).toMatch(/v2 · Worker fixer v1 · 2 个任务/);
     expect(groups[0]?.textContent).toContain('超出时长或 token 预算');
-    expect(groups[0]?.textContent).toContain('没有被拒绝的操作');
+    expect(groups[0]?.textContent).toContain('没有被拒绝的动作');
     expect(groups[1]?.textContent).toContain('未命名的定义');
-    expect(groups[1]?.textContent).toContain('有操作被策略拒绝');
+    expect(groups[1]?.textContent).toContain('有动作被策略拒绝');
   });
 
   it('legacy 1238: how many runs read the text, and what the rate leaves out for want of it', async () => {

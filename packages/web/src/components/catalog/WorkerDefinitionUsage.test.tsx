@@ -222,7 +222,7 @@ describe('WorkerDefinitionUsageSection (S11 GO16a)', () => {
     expect(attribution).toContain('评测和规划的不算');
     // A version no Task used has no block, only a line.
     expect(screen.queryByTestId('worker-usage-version-1')).toBeNull();
-    expect(screen.getByTestId('worker-usage-unused').textContent).toBe('v1 还没有接过 Task。');
+    expect(screen.getByTestId('worker-usage-unused').textContent).toBe('v1 还没有接过任务。');
     expect(http.calls.filter((name) => name === 'get_worker_definition_stats')).toHaveLength(1);
   });
 
@@ -344,13 +344,11 @@ describe('WorkerDefinitionUsageSection (S11 GO16a)', () => {
     show(scriptedHttp('owner', () => stats()));
     const groups = await screen.findAllByTestId('worker-usage-failure-group');
     expect(groups).toHaveLength(2);
-    expect(groups[0]?.textContent).toMatch(
-      new RegExp(`v2 · 步骤调整（编号 ${REF_A}） · 2 个 Task`),
-    );
+    expect(groups[0]?.textContent).toMatch(new RegExp(`v2 · 步骤调整（编号 ${REF_A}） · 2 个任务`));
     // Ended another way after its result was refused: both are said.
     expect(groups[0]?.textContent).toContain('超出时长或 token 预算 · 交回的结果被拒');
-    expect(groups[1]?.textContent).toMatch(/v2 · 原样 · 1 个 Task/);
-    expect(groups[1]?.textContent).toContain('有操作被策略拒绝');
+    expect(groups[1]?.textContent).toMatch(/v2 · 原样 · 1 个任务/);
+    expect(groups[1]?.textContent).toContain('有动作被策略拒绝');
   });
 
   it('says so when no version has taken a Task', async () => {
@@ -360,7 +358,7 @@ describe('WorkerDefinitionUsageSection (S11 GO16a)', () => {
       ),
     );
     expect((await screen.findByTestId('worker-usage-empty')).textContent).toContain(
-      '还没有接过 Task（评测和规划的 Task 不算）',
+      '还没有接过任务（评测和规划的任务不算）',
     );
     expect(screen.queryByTestId('worker-usage-failures')).toBeNull();
   });

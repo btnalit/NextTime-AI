@@ -141,7 +141,7 @@ export function planCheckpointSentence(
 
 const PROMPT_AUTHOR: Readonly<Record<StepApprovalPromptAuthor, readonly [string, string]>> = {
   requester: ['问题由请求人写', 'Written by the requester'],
-  entry_agent: ['问题由入口智能体写', 'Written by the entry agent'],
+  entry_agent: ['问题由智能体写', 'Written by the agent'],
   planner: ['问题由目标规划器写', 'Written by the goal planner'],
 };
 

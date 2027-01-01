@@ -139,6 +139,8 @@ const HUMAN_ONLY_NAMES = [
   'decide_step_approval',
   // Counts of the whole workspace: never an agent's to read.
   'get_goal_stats',
+  'get_goal_cost_stats',
+  'get_goal_cost',
 ];
 
 describe('CAPABILITY_REGISTRY', () => {

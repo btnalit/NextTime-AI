@@ -36,7 +36,7 @@ const TOOL_COPY: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   propose_admin_proposal: ['提交管理员提案', 'Make an admin proposal'],
   propose_pack_install: ['提议安装能力包', 'Propose a pack install'],
   // …and two that do not start with a verb.
-  find_operations: ['查找可用的操作', 'Find operations'],
+  find_operations: ['查找可用的动作', 'Find operations'],
   get_skill_draft_verdicts: ['查看草稿的评测结论', 'Read draft verdicts'],
 };
 

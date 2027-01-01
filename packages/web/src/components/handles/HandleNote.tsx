@@ -20,7 +20,7 @@ export function isNoteRefused(err: unknown): boolean {
 export function handleNoteHint(t: Translate): string {
   return t(
     '写这个凭证给谁用、做什么，比如「笔记本上的 Claude Code」「备份采集器」。会显示在「会话凭证」列表里，也会写进本工作区的审计记录：能看本工作区审计的人（所有者、审计员）在那里看得到，凭证结束后也不会删除。平台管理员在「集成 → 外部运行时」里也看得到。不要写凭证，也不要写不想让他们看到的内容。',
-    'Who uses this Handle and for what, such as "Claude Code on my laptop" or "backup collector". It is shown in the Handles list and written to this workspace’s audit log, where whoever can read that audit (owners, auditors) sees it, and it is not deleted when the Handle ends. Platform administrators also see it under Integrations → External runtimes. Never put a credential here, or anything you would not want them to read.',
+    'Who uses this session credential and for what, such as "Claude Code on my laptop" or "backup collector". It is shown in the session credentials list and written to this workspace’s audit log, where whoever can read that audit (owners, auditors) sees it, and it is not deleted when the session credential ends. Platform administrators also see it under Integrations → External runtimes. Never put a credential here, or anything you would not want them to read.',
   );
 }
 
@@ -111,7 +111,10 @@ export function IssuedSession({
           <span data-testid={`${testId}-note`}>{note}</span>
         </>
       ) : null}
-      {t('。在「会话凭证」列表里按这个编号找到它。', '. Find it by this id in the Handles list.')}
+      {t(
+        '。在「会话凭证」列表里按这个编号找到它。',
+        '. Find it by this id in the session credentials list.',
+      )}
     </p>
   );
 }

@@ -196,11 +196,11 @@ export function TurnProcedure({ turn }: { readonly turn: TurnAttributionWire }) 
       <InfoLabel
         className="turn-outcome-basis"
         tip={t(
-          '入口 agent 自己报告的，内核没有核验它是否真的照做',
-          'Reported by the entry agent itself; the kernel did not verify it was followed',
+          '智能体自己报告的，内核没有核验它是否真的照做',
+          'Reported by the agent itself; the kernel did not verify it was followed',
         )}
       >
-        {t('agent 自报', 'agent-reported')}
+        {t('智能体自报', 'agent-reported')}
       </InfoLabel>
     </span>
   );

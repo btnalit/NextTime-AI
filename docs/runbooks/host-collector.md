@@ -102,7 +102,9 @@ docker compose ps docker-socket-proxy-collector collector-host-inventory
 ```
 
 `docker-socket-proxy-collector` 的 healthcheck 通过后 `collector-host-inventory` 才会启动
-（`depends_on: {condition: service_healthy}`，`docker-compose.yml`）。首次运行按
+（`depends_on: {condition: service_healthy}`，`docker-compose.yml`）。这个代理只放行采集器自己会发的六种只读请求
+（遗留 1281，规则在 `deploy/docker-proxy-collector/haproxy.cfg.template`），核对和 403 怎么看与 docker 门的一样，见
+`host-gatekeepers.md` 「docker 门前面的代理」。首次运行按
 `HOST_INVENTORY_INTERVAL_MS`（默认 15 分钟）循环；要立即触发一次并看到退出码：
 
 ```bash

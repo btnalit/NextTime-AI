@@ -62,6 +62,7 @@ on:
       - deploy/accept-s2/**
       - deploy/backup/**
       - deploy/caddy/**
+      - deploy/docker-proxy-collector/**
       - deploy/docker-proxy-gate/**
       - deploy/fake-llm/**
       - deploy/update-feed/**

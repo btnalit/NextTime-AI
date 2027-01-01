@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
---- a/packages/kernel/src/substrate/redaction/tail-check.ts
-+++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+diff --git a/packages/shared/src/redaction/tail-check.ts b/packages/shared/src/redaction/tail-check.ts
+--- a/packages/shared/src/redaction/tail-check.ts
++++ b/packages/shared/src/redaction/tail-check.ts
 @@ -79,7 +79,7 @@
   *  one run before what follows it is tried. Each form starts with a `-`, a letter, a backslash or a
   *  quote: the lookahead in front passes over every other position before a lookbehind is tried. */

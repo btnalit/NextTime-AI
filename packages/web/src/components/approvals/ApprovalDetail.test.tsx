@@ -212,7 +212,7 @@ describe('ApprovalDetail (S6-A B2 / B3 / C25)', () => {
     expect(step.textContent).toContain('门的地址不允许调用');
     expect(step.textContent).toContain('用门的 https:// 地址重新接入它');
     // The generic examples give way to the reason's own next step.
-    expect(notice.textContent).not.toContain('例如操作已被停用');
+    expect(notice.textContent).not.toContain('例如动作已被停用');
     // The kernel's own text is still there, inside the closed disclosure.
     const reason = screen.getByTestId('approval-failure-reason-text');
     expect(reason.textContent).toBe(`原因：${refusedReason}`);
@@ -260,7 +260,7 @@ describe('ApprovalDetail (S6-A B2 / B3 / C25)', () => {
     third.unmount();
     renderDetail({ ...failed, failureKind: 'refused', failureReason: 'apply_timeout: no answer' });
     expect(screen.queryByTestId('approval-failure-next-step')).toBeNull();
-    expect(screen.getByTestId('approval-failure').textContent).toContain('例如操作已被停用');
+    expect(screen.getByTestId('approval-failure').textContent).toContain('例如动作已被停用');
   });
 
   it('legacy 339: a long reason starts folded with a toggle; a truncated one says where the whole is, by what the reader may open', async () => {

@@ -858,8 +858,7 @@ describe('ChatPage send and stream (C22)', () => {
     const assistantMeta = document.querySelector('.message-assistant .message-meta')?.textContent;
     // Split across two assertions (rather than the literal product term as one string) so this
     // reads as a check on rendered content, not as UI copy the i18n guard would otherwise flag.
-    expect(assistantMeta).toContain('入口');
-    expect(assistantMeta).toContain('agent');
+    expect(assistantMeta).toContain('智能体');
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).disabled).toBe(false);
     // The 执行类动作提示 for a persisted action update is the status line with the shared chip.
     const line = screen.getByTestId('system-status-line');
@@ -1346,7 +1345,7 @@ describe('ChatPage send refused while the person’s agents are paused (S10 E3-2
     const body = banner.querySelector('.error-banner-message')?.textContent ?? '';
     expect(banner.textContent).toContain('智能体已暂停');
     expect(body).toContain('这条消息没有发出，也没有保存');
-    expect(body).toContain('治理 → 评测');
+    expect(body).toContain('评测');
     expect(body).not.toContain('权限');
     for (const place of ['调用结果', '调用报错', 'Worker 启动']) expect(body).not.toContain(place);
   });
@@ -1357,7 +1356,7 @@ describe('ChatPage send refused while the person’s agents are paused (S10 E3-2
     ['owner', true],
     ['auditor', true],
     ['member', false],
-  ] as const)('a %s is linked to 治理 → 评测: %s', async (role, linked) => {
+  ] as const)('a %s is linked to 评测: %s', async (role, linked) => {
     const fake = fakeClient();
     (fake.client.sendChatMessage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
       new RpcError(-32019, 'paused'),
@@ -1694,7 +1693,9 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
     await waitFor(() =>
       expect((screen.getByTestId('chat-model-select') as HTMLSelectElement).disabled).toBe(true),
     );
-    expect(tipOf(screen.getByTestId('chat-model-select'))).toContain('Turn 进行中不能切换模型');
+    expect(tipOf(screen.getByTestId('chat-model-select'))).toContain(
+      '这一轮还没结束，不能切换模型',
+    );
     act(() => handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'completed' }));
     await waitFor(() =>
       expect((screen.getByTestId('chat-model-select') as HTMLSelectElement).disabled).toBe(false),
@@ -2684,7 +2685,7 @@ describe('ChatPage in an admin agent chat (S11 AA4c-3, UX P2-1 on #943)', () => 
     expect(screen.queryByTestId('chat-admin-agent-elsewhere')).toBeNull();
     act(() => fake.deliver(persisted(1, 'assistant', 'ok')));
     expect(document.querySelector('.message-assistant .message-meta-lead')?.textContent).toMatch(
-      /入口\sagent/,
+      /智能体/,
     );
   });
 });

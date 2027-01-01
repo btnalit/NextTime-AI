@@ -1085,7 +1085,7 @@ describe('the planner card after the UX review of #866', () => {
       ).toEqual([
         '改了目标的验收',
         '新增或改动的步骤能执行动作，或能让别的 Worker 替它做事（步骤 fetch-other；执行类能力：发起动作请求）',
-        '新增或改动的步骤用到了原来这一步没有的 gate，哪怕只是读取（步骤 fetch-other；gate：cert-gate）',
+        '新增或改动的步骤用到了原来这一步没有的门，哪怕只是读取（步骤 fetch-other；门：cert-gate）',
       ]),
     );
     const diff = await screen.findByTestId('goal-planner-acceptance-diff');

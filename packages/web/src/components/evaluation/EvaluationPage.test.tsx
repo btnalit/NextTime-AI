@@ -174,7 +174,7 @@ describe('EvaluationPage (S10 E3-1a)', () => {
     expect(row.textContent).toContain('restart drills');
     await waitFor(() => expect(row.textContent).toContain('restarter'));
     expect(row.textContent).toContain('v1');
-    expect(row.textContent).toContain('1 个夹具门');
+    expect(row.textContent).toContain('1 个模拟系统');
     expect(within(row).queryByTestId('eval-suite-row-attention')).toBeNull();
     fireEvent.click(row);
     expect(onSelect).toHaveBeenCalledWith('s-1');
@@ -197,7 +197,7 @@ describe('EvaluationPage (S10 E3-1a)', () => {
     expect(within(gateCard).queryByTestId('eval-fixture-gate-sync-trigger')).toBeNull();
     const entries = within(detail).getAllByTestId('eval-suite-history-entry');
     expect(entries.map((entry) => entry.getAttribute('data-version'))).toEqual(['2', '1']);
-    expect(entries[0]?.textContent).toMatch(/添加夹具门 inventory/);
+    expect(entries[0]?.textContent).toMatch(/添加模拟系统 inventory/);
   });
 
   it('an auditor reads everything, people by name, and is offered no change', async () => {

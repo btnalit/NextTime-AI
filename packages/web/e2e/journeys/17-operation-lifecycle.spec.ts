@@ -21,7 +21,7 @@ import {
  * 步骤:
  *   1. 所有者在「系统与授权」打开「接入一个系统」，选「使用已接入的系统」里已在本工作区启用的 CI fixture
  *      门，直接到「能力与策略」；在「审核 Operation 分类」里给只读的那个 Operation 点「提议重分类」，把
- *      影响范围从低调到高，提交（`propose_operation`）。
+ *      影响级别从低调到高，提交（`propose_operation`）。
  *   2. 内核答复这次改动收紧了治理，于是弹出「发布这次重分类」确认框、列出改动；所有者改了主意，点取消——
  *      页面说草稿已保留、未发布。
  *   3. 「能力目录 → Operation」里打开这份第 2 版草稿，写上丢弃原因，丢弃（`discard_operation_draft`）。
@@ -37,8 +37,8 @@ import {
  * 成功判据:
  *   - 三个动作都由真实内核答复：确认框里的改动是内核判定的「收紧」，取消后页面说「草稿已保留、未发布」；
  *     丢弃与弃用各有页面的提示（「名称 v2 已丢弃」「名称 已弃用 v1」）。并从页面外读 `list_operations`
- *     确认真的变了：提议之后这个 Operation 有一份第 2 版、影响范围为高的草稿，在用的第 1 版没变；丢弃后
- *     草稿不再列出，在用的仍是影响范围为低的第 1 版；弃用后另一个 Operation 的第 1 版是已弃用。
+ *     确认真的变了：提议之后这个 Operation 有一份第 2 版、影响级别为高的草稿，在用的第 1 版没变；丢弃后
+ *     草稿不再列出，在用的仍是影响级别为低的第 1 版；弃用后另一个 Operation 的第 1 版是已弃用。
  *
  * 准备工作在页面外做，不算控制台操作：启用 CI 的 fixture 门（旅程 ① ② 在控制台里走过；启用即导入并
  * 发布它公告的两个 Operation——门自己的导入草稿在发布前不能重分类，所以从已发布的版本开始）。只有页面发出
@@ -52,7 +52,7 @@ const OBSERVE_OP = 'list_things';
 const EXECUTE_OP = 'restart_thing';
 
 const RUN = Date.now().toString(36);
-const DISCARD_REASON = `影响范围先不改，等评估完再说（${RUN}）`;
+const DISCARD_REASON = `影响级别先不改，等评估完再说（${RUN}）`;
 
 interface CapResult {
   readonly ok: boolean;
@@ -120,7 +120,7 @@ test.describe('Journey ⑰: 一个 Operation 的去留', () => {
       expect.objectContaining({ status: 'published', version: 1 }),
     ]);
 
-    // --- 1. 接入一个系统 → 已接入的 fixture 门 → 审核分类：把只读 Operation 的影响范围调高，提交 ---
+    // --- 1. 接入一个系统 → 已接入的 fixture 门 → 审核分类：把只读 Operation 的影响级别调高，提交 ---
     await goToByLabel(page, '系统与授权');
     await page.getByRole('button', { name: '接入一个系统', exact: true }).click();
     const drawer = page.getByTestId('connect-system-drawer');
@@ -136,7 +136,7 @@ test.describe('Journey ⑰: 一个 Operation 的去留', () => {
       .getByRole('button', { name: '提议重分类', exact: true })
       .click({ timeout: 15_000 });
     const reclassify = drawer.getByTestId('wizard-review-reclassify-form');
-    const blastRadius = reclassify.getByRole('combobox', { name: '影响范围', exact: true });
+    const blastRadius = reclassify.getByRole('combobox', { name: '影响级别', exact: true });
     await expect(blastRadius).toHaveValue('low');
     await blastRadius.selectOption('high');
     await reclassify.getByRole('button', { name: '提交', exact: true }).click();
@@ -179,7 +179,7 @@ test.describe('Journey ⑰: 一个 Operation 的去留', () => {
       .getByRole('tablist', { name: 'Catalog section' })
       .getByRole('tab', { name: /^动作/ })
       .click();
-    const operations = page.getByRole('list', { name: 'Operations', exact: true });
+    const operations = page.getByRole('list', { name: '动作', exact: true });
     const observeRows = operations.getByRole('button', { name: new RegExp(OBSERVE_OP) });
     await openRow(observeRows.filter({ hasText: `v${draftVersion}` }));
     const detail = page.getByTestId('catalog-detail');

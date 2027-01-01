@@ -91,8 +91,8 @@ describe('GateAddressChanges (legacy 701)', () => {
     expect(row.textContent).toContain('Alice');
     expect(screen.getByTestId('gate-address-change-suspended-gac-1').textContent).toBe('已暂停');
     const impact = screen.getByTestId('gate-address-change-impact-gac-1').textContent ?? '';
-    expect(impact).toContain('3 个已发布的 Operation：新地址上的门必须原样提供');
-    expect(impact).toMatch(/没有自动批准的 Operation/);
+    expect(impact).toContain('3 个已发布的动作：新地址上的门必须原样提供');
+    expect(impact).toMatch(/没有自动批准的动作/);
     expect(impact).toContain('1 个请求还没执行');
 
     fireEvent.click(within(row).getByTestId('gate-address-change-approve-gac-1'));
@@ -171,7 +171,7 @@ describe('GateAddressChanges (legacy 701)', () => {
     fireEvent.click(within(confirm).getByRole('button', { name: '批准' }));
 
     const error = await within(confirm).findByTestId('confirm-error');
-    expect(error.textContent).toContain('新地址上的门描述的 Operation 和申请时不一样了');
+    expect(error.textContent).toContain('新地址上的门描述的动作和申请时不一样了');
     expect(error.textContent).toContain('驳回这个申请；工作区所有者可以重新申请。');
     expect(error.getAttribute('data-error-code')).toBe('gate_address_manifest_mismatch');
     expect(onApplied).not.toHaveBeenCalled();

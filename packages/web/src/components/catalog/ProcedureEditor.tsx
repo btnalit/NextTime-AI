@@ -95,7 +95,7 @@ type View = 'form' | 'json';
 const STEP_KIND_LABEL: Readonly<
   Record<ProcedureStepKind, { readonly zh: string; readonly en: string }>
 > = {
-  operation: { zh: '门', en: 'Operation' },
+  operation: { zh: '门', en: 'Action' },
   worker: { zh: 'Worker', en: 'Worker' },
   approval: { zh: '审批', en: 'Approval' },
   verify: { zh: '验证', en: 'Verify' },
@@ -352,14 +352,14 @@ export function ProcedureEditor({
               为 <strong>{nextVersionOf.name}</strong> 提议新版本（当前 v{nextVersionOf.version}
               ，已预填它的内容）：仍是同一个流程（同一个
               ID），名称可以改；发布后，从这个流程发起的目标默认用新版本。发布前草稿只有你、工作区所有者和构建者可见；发布时每个
-              Operation / Worker 步骤引用的对象必须已发布。
+              动作 / Worker 步骤引用的对象必须已发布。
             </>,
             <>
               Proposing a new version of <strong>{nextVersionOf.name}</strong> (current v
               {nextVersionOf.version}, its content pre-filled): the same Procedure (same id), the
               name may change; once published, goals started from it use the new version by default.
               Until then the draft is visible only to you, the workspace owner and builders;
-              publishing resolves every Operation / Worker step against published objects.
+              publishing resolves every action / Worker step against published objects.
             </>,
           )}
         </Notice>
@@ -379,8 +379,8 @@ export function ProcedureEditor({
       ) : (
         <Notice testId="procedure-private-notice">
           {t(
-            '草稿只有你（提议者）、工作区所有者和构建者可见，发布后所有成员可见；发布时每个 Operation / Worker 步骤引用的对象必须已发布。',
-            'Until published, the draft is visible only to you, the workspace owner and builders; publishing resolves every Operation / Worker step against published objects.',
+            '草稿只有你（提议者）、工作区所有者和构建者可见，发布后所有成员可见；发布时每个动作 / Worker 步骤引用的对象必须已发布。',
+            'Until published, the draft is visible only to you, the workspace owner and builders; publishing resolves every action / Worker step against published objects.',
           )}
         </Notice>
       )}

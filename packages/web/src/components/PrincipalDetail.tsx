@@ -305,7 +305,7 @@ export function PrincipalDetail({
         )}
 
         {principal.kind === 'service' && editable ? (
-          <DrawerSection title={t('API key 与会话凭证', 'API key and Handles')}>
+          <DrawerSection title={t('API key 与会话凭证', 'API key and session credentials')}>
             <div className="member-key-row">
               <span>
                 {t('API key：', 'API key: ')}
@@ -384,7 +384,7 @@ export function PrincipalDetail({
                 ? null
                 : t(
                     '会话凭证只有本人能看和撤销；移出工作区会立即结束这个人在这里的全部会话与凭证。',
-                    'Only they can see and revoke their session Handles; removing them ends all of their sessions and Handles here at once. ',
+                    'Only they can see and revoke their session credentials; removing them ends all of their sessions and credentials here at once. ',
                   )}
               {t(
                 '成员用密码登录，不签发 API key；自动化请用服务账号。',
@@ -414,11 +414,11 @@ export function PrincipalDetail({
                 {principal.kind === 'human'
                   ? t(
                       '移出会立即结束这个人在本工作区的全部会话与凭证，正在跑的任务也会停下；平台账号和 TA 在别的工作区不受影响。之后可以让 TA 重新加入，但那是一条新的成员资格，原来的对话、草稿、目标和授权不带回来。',
-                      'Removing ends all of their sessions and Handles in this workspace at once, and running tasks stop. Their platform account and other workspaces are not affected. They can be added back later, but as a new membership: their chats, drafts, goals and grants from before do not come back.',
+                      'Removing ends all of their sessions and session credentials in this workspace at once, and running tasks stop. Their platform account and other workspaces are not affected. They can be added back later, but as a new membership: their chats, drafts, goals and grants from before do not come back.',
                     )
                   : t(
-                      '停用会立即清掉这个服务账号的 API key 并撤销它的全部 Handle，用它的自动化会被拒绝。停用后不能再启用，需要时新建一个。',
-                      'Disabling clears this service account’s API key and revokes its Handles at once, and automation that uses it is refused. It cannot be enabled again; create a new one if needed.',
+                      '停用会立即清掉这个服务账号的 API key 并撤销它的全部会话凭证，用它的自动化会被拒绝。停用后不能再启用，需要时新建一个。',
+                      'Disabling clears this service account’s API key and revokes its session credentials at once, and automation that uses it is refused. It cannot be enabled again; create a new one if needed.',
                     )}
               </Notice>
               {disableError !== null ? (

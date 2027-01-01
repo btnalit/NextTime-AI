@@ -143,7 +143,7 @@ export function EnableGateConfirm({
             <span>
               {t(
                 '工作区里有不止一个门与该实例端点相同，无法确定关联哪一个：',
-                'More than one Gatekeeper in this workspace shares this endpoint — cannot tell which one to link:',
+                'More than one gate in this workspace shares this endpoint — cannot tell which one to link:',
               )}
             </span>
             <span className="row-wrap">
@@ -153,8 +153,8 @@ export function EnableGateConfirm({
             </span>
             <span className="text-3 text-small">
               {t(
-                '内核没有撤销 Gatekeeper 的能力——请先在「已注册系统」里核实并清理重复的注册，再重试启用。',
-                'The kernel has no way to retire a Gatekeeper — verify and clean up the duplicate registrations in Registered systems first, then try again.',
+                '内核没有撤销门的能力——请先在「已注册系统」里核实并清理重复的注册，再重试启用。',
+                'The kernel has no way to retire a gate — verify and clean up the duplicate registrations in Registered systems first, then try again.',
               )}
             </span>
           </div>
@@ -278,7 +278,7 @@ function EnablePreviewBody({
             <RefChip kind="gatekeeper" id={preview.wouldLink.gatekeeperId} http={http} size="s" />
             {t(
               '。启用后不新建门，它改由这个平台实例接入：不再是「自己接入」，以后按平台的公告对齐，不再重新读取门的清单。',
-              '. Enabling creates no new Gatekeeper — that one comes from this platform instance instead: it is no longer self-connected, and from then on it aligns with the platform’s announcement rather than re-reading the gate’s own manifest.',
+              '. Enabling creates no new gate — that one comes from this platform instance instead: it is no longer self-connected, and from then on it aligns with the platform’s announcement rather than re-reading the gate’s own manifest.',
             )}
           </span>
           <DriftList drift={preview.wouldLink.drift} />
@@ -287,7 +287,7 @@ function EnablePreviewBody({
       {toPublish.length > 0 ? (
         <div className="stack-s" data-testid="enable-preview-import">
           <span className="text-12 font-medium text-text-2">
-            {t(`将发布 ${toImportCount} 个 Operation`, `Will publish ${toImportCount}`)}
+            {t(`将发布 ${toImportCount} 个动作`, `Will publish ${toImportCount}`)}
           </span>
           <ul className="stack-s" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {toPublish.map((operation) => (
@@ -305,8 +305,8 @@ function EnablePreviewBody({
           <span className="stack-s">
             <span>
               {t(
-                `${heldBack.length} 个 Operation 不会发布，只导入为草稿：门的清单给它们声明了只能由门自己设置的参数，门会拒绝带这些参数的每一次调用。`,
-                `${heldBack.length} operation(s) will not be published, only imported as drafts: the gate’s manifest declares params on them that only the gate sets, and the gate refuses every call that passes one.`,
+                `${heldBack.length} 个动作不会发布，只导入为草稿：门的清单给它们声明了只能由门自己设置的参数，门会拒绝带这些参数的每一次调用。`,
+                `${heldBack.length} action(s) will not be published, only imported as drafts: the gate’s manifest declares params on them that only the gate sets, and the gate refuses every call that passes one.`,
               )}
             </span>
             <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>
@@ -327,7 +327,7 @@ function EnablePreviewBody({
       {preview.operationsAlreadyPresent.length > 0 ? (
         <div className="stack-s" data-testid="enable-preview-present">
           <span className="text-12 font-medium text-text-2">
-            {t(`已存在 ${presentCount} 个 Operation`, `${presentCount} operation(s) already there`)}
+            {t(`已存在 ${presentCount} 个动作`, `${presentCount} action(s) already there`)}
           </span>
           <ul className="stack-s" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {preview.operationsAlreadyPresent.map((operation) => (
@@ -347,8 +347,8 @@ function EnablePreviewBody({
       {noOperations ? (
         <p className="text-3" data-testid="enable-preview-empty">
           {t(
-            '该门实例还没有公布任何操作（Operation）。',
-            'This gate instance has not announced any operations yet.',
+            '该门实例还没有公布任何动作。',
+            'This gate instance has not announced any actions yet.',
           )}
         </p>
       ) : null}

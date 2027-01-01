@@ -142,8 +142,8 @@ export function SystemAccessGrants(props: SystemAccessGrantsProps) {
         ) : null}
         <p className="access-toolbar-hint">
           {t(
-            '授权决定谁能请求写操作，批不批仍按审批策略；只读操作不需要授权。',
-            'A grant decides who may request writes; whether one runs still follows the approval policy. Reads need no grant.',
+            '授权决定谁能请求执行类动作，批不批仍按审批规则；只读动作不需要授权。',
+            'A grant decides who may request writes; whether one runs still follows the approval rules. Reads need no grant.',
           )}
         </p>
         {canManage ? (
@@ -233,11 +233,11 @@ function GrantsByMember({
         body={
           refusal === 'all' || refusal === 'reads'
             ? t(
-                '成员的智能体现在用不了这个系统：它的只读操作都被门自己的配置拒绝，见上方的提示。',
+                '成员的智能体现在用不了这个系统：它的只读动作都被门自己的配置拒绝，见上方的提示。',
                 'Members’ agents cannot use this system for now: the gate’s own configuration refuses all of its reads — see the notice above.',
               )
             : t(
-                '成员的智能体现在只能用这个系统的只读操作。',
+                '成员的智能体现在只能用这个系统的只读动作。',
                 'Members’ agents can only use this system’s reads for now.',
               )
         }
@@ -280,7 +280,7 @@ function GrantsByMember({
               className="tag access-approver"
               testId="system-access-approver-tag"
               tip={t(
-                '授权给操作员时，这位成员同时成为这个系统上所有动作的审批者，能批准或驳回其他成员的写操作；所有者本来就能审批一切。',
+                '授权给运维时，这位成员同时成为这个系统上所有动作的审批者，能批准或拒绝其他成员的执行类动作；所有者本来就能审批一切。',
                 'A grant to an operator also makes them an approver of every action on this system: they can approve or reject other members’ writes. Owners can approve everything anyway.',
               )}
             >
@@ -390,12 +390,12 @@ function RevokeGrant({
       description={
         isApprover(row)
           ? t(
-              '该成员将不能再经 Worker 对这个系统执行写操作，也不再是这个门上动作的审批者；只读操作不需要授权，不受影响。',
-              'This member will no longer be able to act on this system through a Worker, and is no longer an approver of actions on this gate; read operations need no grant and are unaffected.',
+              '该成员将不能再经 Worker 对这个系统执行动作，也不再是这个门上动作的审批者；只读动作不需要授权，不受影响。',
+              'This member will no longer be able to act on this system through a Worker, and is no longer an approver of actions on this gate; read actions need no grant and are unaffected.',
             )
           : t(
-              '该成员将不能再经 Worker 对这个系统执行写操作；只读操作不需要授权，不受影响。',
-              'This member will no longer be able to act on this system through a Worker; read operations need no grant and are unaffected.',
+              '该成员将不能再经 Worker 对这个系统执行动作；只读动作不需要授权，不受影响。',
+              'This member will no longer be able to act on this system through a Worker; read actions need no grant and are unaffected.',
             )
       }
       danger
@@ -473,7 +473,7 @@ function GrantsByAction({
     },
     {
       id: 'blast',
-      header: t('影响范围', 'Blast radius'),
+      header: t('影响级别', 'Impact'),
       cell: (op) => <StatusChip machine="blastRadius" status={op.blastRadius} size="s" />,
     },
     {

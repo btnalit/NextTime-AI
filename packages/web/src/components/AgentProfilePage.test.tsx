@@ -445,7 +445,7 @@ describe('AgentProfilePage', () => {
     expect(down.textContent).toBe('不可达');
     expect(down.closest('label')?.textContent).toContain('stock');
     const self = within(gates).getByTestId('agent-profile-gatekeepers-health-gk-self');
-    expect(self.textContent).toBe('凭据被拒');
+    expect(self.textContent).toBe('凭证被拒');
     expect(self.closest('label')?.textContent).toContain('local');
     // #1429 UX P2-1: a healthy gate is marked too, so every row holds a mark's place.
     expect(within(gates).getByTestId('agent-profile-gatekeepers-health-gk-up').textContent).toBe(
@@ -459,7 +459,7 @@ describe('AgentProfilePage', () => {
     ).toBe('不可达');
     expect(
       within(effective).getByTestId('agent-profile-effective-health-gk-self').textContent,
-    ).toBe('凭据被拒');
+    ).toBe('凭证被拒');
     expect(within(effective).getByTestId('agent-profile-effective-health-gk-up').textContent).toBe(
       '健康',
     );

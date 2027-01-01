@@ -273,7 +273,7 @@ function DisconnectImpact({ preview }: { readonly preview: GatekeeperDetachPrevi
         key="pending"
         testId="disconnect-impact-pending"
         title={t(
-          `驳回 ${requests.pendingCount} 个等待审批的请求`,
+          `拒绝 ${requests.pendingCount} 个等待审批的请求`,
           `Rejects ${plural(requests.pendingCount, 'request')} awaiting approval`,
         )}
         items={requests.pending.map((request) => ({

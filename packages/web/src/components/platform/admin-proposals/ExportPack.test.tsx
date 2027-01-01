@@ -77,9 +77,9 @@ describe('ExportPack', () => {
     const summary = screen.getByTestId('part-2-export-summary') as HTMLTextAreaElement;
     const notes = screen.getByTestId('part-2-export-notes') as HTMLTextAreaElement;
     expect(summary.value).toBe('Ticket triage everywhere');
-    expect(notes.value).toContain('不带下面这些 Operation 改动');
+    expect(notes.value).toContain('不带下面这些动作改动');
     expect(notes.value).toContain('- tickets-prod · ticket.close');
-    expect(screen.getByText(/已经写好了它不带的 Operation 改动/)).toBeTruthy();
+    expect(screen.getByText(/已经写好了它不带的动作改动/)).toBeTruthy();
     expect(screen.getByTestId('part-2-export-dialog').textContent).toContain('ticket-desk');
 
     fireEvent.change(summary, { target: { value: '  Ticket triage, from the admin agent.  ' } });

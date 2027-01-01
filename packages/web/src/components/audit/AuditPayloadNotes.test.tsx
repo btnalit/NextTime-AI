@@ -44,7 +44,9 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
         }}
       />,
     );
-    expect(screen.getByTestId('audit-revoked-handles').textContent).toContain('吊销了 4 个凭证');
+    expect(screen.getByTestId('audit-revoked-handles').textContent).toContain(
+      '吊销了 4 个会话凭证',
+    );
   });
 
   it('legacy 719: names the merged accounts by login, the workspace, and the memberships let go', () => {
@@ -230,7 +232,7 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
     );
     const note = screen.getByTestId('audit-withheld-params').textContent;
     expect(note).toContain('评测用例的输入、断言不写进审计记录');
-    expect(note).toContain('治理 → 评测');
+    expect(note).toContain('评测');
     // Not a credential note: nothing was masked.
     expect(screen.queryByTestId('audit-redacted-values')).toBeNull();
   });
@@ -528,7 +530,7 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
       rejectedActionRequestIds: [],
     };
     expect(shown({ detached })).toBe(
-      '断开时撤销了 2 个授权，关闭了 1 条自动批准，驳回了 0 个等待审批的请求。',
+      '断开时撤销了 2 个授权，关闭了 1 条自动批准，拒绝了 0 个等待审批的请求。',
     );
     expect(shown({ detached: { ...detached, withdrawnAddressChangeId: 'gac-1' } })).toContain(
       '并撤回了换地址的申请',

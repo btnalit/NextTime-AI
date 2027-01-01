@@ -56,7 +56,7 @@ export function useGovernanceDriftCount(
  *
  * Read only by whoever may align (`preview_gate_instance_enable` and `refresh_operation_governance`
  * are both the owner's); nothing shows while it loads or when it cannot be read — 「动作」's
- * own 「已部署 Operation 的治理字段」 stays the way in.
+ * own 「已部署动作的治理字段」 stays the way in.
  */
 export function GovernanceDriftNotice({
   http,
@@ -98,8 +98,8 @@ export function GovernanceDriftNotice({
       <div ref={alignedRef} tabIndex={-1}>
         <Notice testId="gatekeeper-governance-aligned">
           {t(
-            `已对齐 ${shownAligned.refreshed.length} 个 Operation 的分类，现在按平台最新清单执行。`,
-            `Aligned the classification of ${shownAligned.refreshed.length} operation(s); they now follow the platform’s latest manifest.`,
+            `已对齐 ${shownAligned.refreshed.length} 个动作的分类，现在按平台最新清单执行。`,
+            `Aligned the classification of ${shownAligned.refreshed.length} action(s); they now follow the platform’s latest manifest.`,
           )}
           {shownAligned.revisionDrafts.length > 0
             ? t(
@@ -124,8 +124,8 @@ export function GovernanceDriftNotice({
         <span className="stack-s">
           <span>
             {t(
-              `${drift.length} 个已部署的 Operation 分类与平台最新清单不一致，需对齐：`,
-              `${drift.length} deployed operation(s) are classified otherwise than the platform’s latest manifest and need aligning:`,
+              `${drift.length} 个已部署的动作分类与平台最新清单不一致，需对齐：`,
+              `${drift.length} deployed action(s) are classified otherwise than the platform’s latest manifest and need aligning:`,
             )}
           </span>
           <ul className="stack-s" data-testid="gatekeeper-governance-drift-items">
