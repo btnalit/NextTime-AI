@@ -12,7 +12,6 @@ import { describe, expect, it } from 'vitest';
 const SRC = fileURLToPath(new URL('.', import.meta.url));
 const MAX = 40;
 const STILL_LONG = [
-  'components/CatalogPage.tsx', // 14b
   'components/triggers/TriggerFormPage.tsx', // 12
 ];
 

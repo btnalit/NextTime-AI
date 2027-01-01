@@ -649,7 +649,7 @@ function GateOperationPicker({
                       `${actionKindTagText(op.name)}（名字里有看不见的字符，不能用在用例里）`,
                       `${actionKindTagText(op.name)} (its name holds characters a reader cannot see; not usable in a case)`,
                     )
-                  : `${actionKindTagText(op.name)}（${op.mode === 'execute' ? t('执行', 'execute') : t('观察', 'observe')}）`}
+                  : `${actionKindTagText(op.name)}（${op.mode === 'execute' ? t('执行', 'execute') : t('只读', 'read-only')}）`}
               </option>
             );
           })}
