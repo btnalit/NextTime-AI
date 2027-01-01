@@ -182,7 +182,7 @@ export function runNumbers(
           </span>
           <span className="text-3 text-small">
             {t(
-              'Agent 自报与独立评审，不计入达成率',
+              '智能体自报与独立评审，不计入达成率',
               'Agent reports and independent reviews, not counted toward attainment',
             )}
           </span>

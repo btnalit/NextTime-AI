@@ -110,14 +110,14 @@ describe('CombinationCandidatesSection (S11 GO16b)', () => {
     show(http);
     const card = await screen.findByTestId(cardId);
     expect(within(card).getByTestId(`${cardId}-label`).textContent).toBe(
-      `v2 · 调整了职责说明、能力范围、观察范围、每次尝试的 Token 上限 · 编号 ${DIGEST.slice(0, 12)}`,
+      `v2 · 调整了职责说明、能力范围、读取范围、每次尝试的 Token 上限 · 编号 ${DIGEST.slice(0, 12)}`,
     );
     expect(within(card).getByTestId(`${cardId}-evidence`).textContent).toBe(
       '近 90 天达成 4 次，来自 3 个目标，达成率 80%（4 / 5）',
     );
     // Legacy 967 stage 4: a definition declares a token budget now, so it carries over.
     const stepOnly = within(card).getByTestId(`${cardId}-step-only`).textContent;
-    expect(stepOnly).toContain('观察范围只对目标步骤生效');
+    expect(stepOnly).toContain('读取范围只对目标步骤生效');
     expect(stepOnly).not.toContain('Token');
     // The rule it was judged by, the executor's word excluded.
     expect(screen.getByTestId('combination-candidates-rule').textContent).toContain(

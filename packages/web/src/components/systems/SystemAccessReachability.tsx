@@ -40,8 +40,14 @@ export function gateStatusLabel(
     case 'via_worker':
       return t('需委派', 'Via a Worker');
     case 'unreachable':
-      return t('用不了', 'Unusable');
+      return t('用不了', 'Not usable');
   }
+}
+
+/** Legacy 874: one word for a gate the platform suspended, in the list and in its detail. It is so
+ *  for everyone, so it names no reader. */
+export function gateSuspendedLabel(t: Translate): string {
+  return t('平台已暂停', 'Suspended');
 }
 
 /** Bugfix (PR #324 review, "remove the reason link that points to the page you are already
@@ -93,7 +99,7 @@ function ExceptRefused({ refusal }: { readonly refusal: GateRefusal | undefined 
   const t = useT();
   return refusal !== undefined ? (
     <span className="text-3 text-small">
-      {t('门自己不放行的操作除外', 'except the operations the gate itself refuses')}
+      {t('门自己不放行的动作除外', 'except the actions the gate itself refuses')}
     </span>
   ) : null;
 }
@@ -111,17 +117,17 @@ export function refusedNow(
 }
 
 function refusedLabel(refused: 'all' | 'reads', t: Translate): string {
-  return refused === 'all' ? t('用不了', 'Unusable') : t('只读用不了', 'Reads unusable');
+  return refused === 'all' ? t('用不了', 'Not usable') : t('只读用不了', 'Reads not usable');
 }
 
 function refusedText(refused: 'all' | 'reads', t: Translate): string {
   return refused === 'all'
     ? t(
-        '门自己的配置不放行它的任何操作，每次调用都会被拒绝；授权解决不了。',
-        'The gate’s own configuration refuses every one of its operations; no grant changes that.',
+        '门自己的配置不放行它的任何动作，每次调用都会被拒绝；授权解决不了。',
+        'The gate’s own configuration refuses every one of its actions; no grant changes that.',
       )
     : t(
-        '门自己的配置不放行它的任何只读操作，每次调用都会被拒绝。',
+        '门自己的配置不放行它的任何只读动作，每次调用都会被拒绝。',
         'The gate’s own configuration refuses every one of its reads.',
       );
 }
@@ -157,7 +163,9 @@ export function MyReachability({
         data-health={down?.health ?? (refused ? health : undefined)}
       >
         {/* Legacy 245 e: whose it is, so it never reads as a member's or the system's own. */}
-        {t(`你：${label}`, `You: ${label}`)}
+        {gate.reason === 'suspended_by_platform'
+          ? gateSuspendedLabel(t)
+          : t(`你：${label}`, `You: ${label}`)}
       </span>
       {down ? (
         <span className="text-3 text-small">{gateDownText(down.health, down.status, t)}</span>
@@ -250,8 +258,8 @@ export function MemberReachability({
           <InfoLabel
             className="chip chip-info chip-s"
             tip={t(
-              '写操作由 Worker 去做，入口智能体不能直接调用。',
-              'Writes go through a Worker; the entry agent cannot call it directly.',
+              '执行类动作由 Worker 去做，智能体不能直接调用。',
+              'Writes go through a Worker; the agent cannot call it directly.',
             )}
           >
             {t('需委派', 'Via a Worker')}
@@ -260,7 +268,11 @@ export function MemberReachability({
         </>
       ) : (
         <>
-          <span className="chip chip-warn chip-s">{t('用不了', 'Not usable')}</span>
+          <span className="chip chip-warn chip-s">
+            {gateStatus.reason === 'suspended_by_platform'
+              ? gateSuspendedLabel(t)
+              : t('用不了', 'Not usable')}
+          </span>
           <span className="text-3 text-small">
             {reasonHere(gateStatus.reason, t, about, gateStatus.definitionMismatch)}
           </span>

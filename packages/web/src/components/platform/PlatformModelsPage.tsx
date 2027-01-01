@@ -537,7 +537,7 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
       {meta && meta.storeWritable === false ? (
         <Notice tone="warn" testId="providers-store-unwritable">
           {t(
-            '模型代理的状态目录不可写，新增 / 编辑 / 删除都会失败——请操作员在主机上运行 scripts/host-llm-proxy-init.sh 后 docker compose up -d --force-recreate llm-proxy。',
+            '模型代理的状态目录不可写，新增 / 编辑 / 删除都会失败——请能登录主机的人运行 scripts/host-llm-proxy-init.sh 后 docker compose up -d --force-recreate llm-proxy。',
             'The proxy’s state directory is not writable; run scripts/host-llm-proxy-init.sh on the host, then recreate llm-proxy.',
           )}
         </Notice>
@@ -545,7 +545,7 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
       {meta?.modelsJsonError ? (
         <Notice tone="warn" testId="providers-models-json-error">
           {t(
-            `最近一次重写 models.json 失败（${meta.modelsJsonError}）：代理已按新目录路由，但内核投影与新容器仍看旧文件——操作员运行 scripts/host-llm-proxy-init.sh（config/ 归 10001）后重建 llm-proxy，或手动 make gen-models。`,
+            `最近一次重写 models.json 失败（${meta.modelsJsonError}）：代理已按新目录路由，但内核投影与新容器仍看旧文件——要能登录主机的人运行 scripts/host-llm-proxy-init.sh（config/ 归 10001）后重建 llm-proxy，或手动 make gen-models。`,
             `The last models.json rewrite failed (${meta.modelsJsonError}): the proxy routes the new catalog, but the kernel projection and new containers still see the old file; run scripts/host-llm-proxy-init.sh and recreate llm-proxy, or make gen-models.`,
           )}
         </Notice>
@@ -593,7 +593,7 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
             icon="cpu"
             title={t('还没有供应商', 'No providers yet')}
             body={t(
-              '点“新增供应商”，或由操作员在主机 llm-providers.yaml 里配置。',
+              '点“新增供应商”，或由能登录主机的人在 llm-providers.yaml 里配置。',
               'Add one here, or have the operator configure llm-providers.yaml on the host.',
             )}
             testId="providers-empty"

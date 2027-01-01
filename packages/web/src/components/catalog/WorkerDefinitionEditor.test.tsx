@@ -372,7 +372,7 @@ describe('WorkerDefinitionEditor (S6-A A2, S8 W2 U2)', () => {
     const select = screen.getByTestId('wd-token-budget') as HTMLSelectElement;
     expect(select.value).toBe('');
     expect([...select.options].map((option) => option.textContent)).toEqual([
-      '不声明（按工作区的每 Task 预算）',
+      '不声明（按工作区的每任务预算）',
       '200,000 tokens',
       '600,000 tokens',
       '2,000,000 tokens',
@@ -589,7 +589,7 @@ describe('WorkerDefinitionEditor (S6-A A2, S8 W2 U2)', () => {
       group.getAttribute('aria-label'),
     );
     // Registry mode order, then the selected name the directory does not list.
-    expect(groupOrder).toEqual(['观察（只读）', '写入', '执行', '目录外（已选）']);
+    expect(groupOrder).toEqual(['只读', '写入', '执行', '目录外（已选）']);
     expect(
       (within(field).getByLabelText(capabilityName('legacy_cap')) as HTMLInputElement).checked,
     ).toBe(true);

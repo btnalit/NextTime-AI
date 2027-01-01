@@ -108,17 +108,10 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
                 'Goals started on a schedule, each run as its creator and within its budget.',
               )
         }
-        more={
-          reader.seesOnlyOwn
-            ? t(
-                '按时间表建目标：运行一个已发布的流程，或把一段话交给只读 Worker。每次都以创建人的名义、在预算内运行，结果写回它的对话。你只能看到自己建的。',
-                'Start a goal on a schedule: run a published Procedure, or hand a sentence to the read-only Worker. Each run is in its creator’s name and within its budget, and reports back to its conversation. You see only the ones you made.',
-              )
-            : t(
-                '按时间表建目标：运行一个已发布的流程，或把一段话交给只读 Worker。每次都以创建人的名义、在预算内运行，结果写回它的对话。',
-                'Start a goal on a schedule: run a published Procedure, or hand a sentence to the read-only Worker. Each run is in its creator’s name and within its budget, and reports back to its conversation.',
-              )
-        }
+        more={t(
+          '每次可以运行一个已发布的流程，或把一段话交给只读 Worker。结果写回这个定时任务自己的对话。',
+          'A run can be a published Procedure, or a sentence handed to the read-only Worker. Results are written back to the scheduled task’s own conversation.',
+        )}
         primaryAction={
           mayCreate ? (
             <Button variant="primary" asChild>

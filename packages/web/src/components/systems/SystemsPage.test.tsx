@@ -1506,8 +1506,9 @@ describe('SystemsPage', () => {
     const card = (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
     const tag = within(card).getByTestId('gatekeeper-platform-suspended-tag');
     expect(tag.textContent).toBe('平台已暂停');
+    // Legacy 874: the same word as in the list.
     const chip = within(await systemDetail()).getByTestId('gatekeeper-reachability');
-    expect(chip.textContent).toBe('你：用不了');
+    expect(chip.textContent).toBe('平台已暂停');
 
     const drawer = await systemDetail();
     const detail = within(drawer).getByTestId('system-access-my-reachability');
@@ -1752,7 +1753,7 @@ describe('SystemsPage', () => {
     );
     expect((await chipOf()).textContent).toBe('你：用不了');
     expect((await chipOf()).nextElementSibling?.textContent).toBe(
-      '门拒绝了平台调用它用的凭据，调用它会失败；凭据对上后，你的智能体照常可以直接调用它。',
+      '门拒绝了平台调用它用的凭证，调用它会失败；凭证对上后，你的智能体照常可以直接调用它。',
     );
   });
 
@@ -1820,12 +1821,12 @@ describe('SystemsPage', () => {
     const chip = within(await systemDetail()).getByTestId('gatekeeper-reachability');
     expect(chip.textContent).toBe('你：用不了');
     expect(chip.nextElementSibling?.textContent).toBe(
-      '门已不再提供这个系统已发布的操作，对它们的调用正被拒绝。',
+      '门已不再提供这个系统已发布的动作，对它们的调用正被拒绝。',
     );
 
     const drawer = await systemDetail();
     const detail = within(drawer).getByTestId('system-access-my-reachability');
-    expect(detail.textContent).toContain('门已不再提供这个系统已发布的操作');
+    expect(detail.textContent).toContain('门已不再提供这个系统已发布的动作');
     expect(detail.textContent).not.toContain('定义和已发布的不一样');
   });
 
@@ -1854,7 +1855,7 @@ describe('SystemsPage', () => {
       within(await systemDetail()).getByTestId('gatekeeper-reachability').nextElementSibling
         ?.textContent,
     ).toBe(
-      '门已不再提供其中一些已发布的操作，其余运行的定义和已发布的不一样，对它们的调用正被拒绝。',
+      '门已不再提供其中一些已发布的动作，其余运行的定义和已发布的不一样，对它们的调用正被拒绝。',
     );
   });
 
@@ -2450,12 +2451,12 @@ describe('SystemsPage', () => {
     await openView('actions');
     fireEvent.click(await screen.findByTestId('gatekeeper-publish-manifest'));
     const confirm = await screen.findByTestId('gatekeeper-publish-manifest-confirm');
-    expect(confirm.textContent).toContain('将发布 1 个 Operation；下面这些留作草稿，不会发布。');
+    expect(confirm.textContent).toContain('将发布 1 个动作；下面这些留作草稿，不会发布。');
     expect(confirm.textContent).toContain(
       'stock.token 留作草稿：声明了只能由门自己设置的参数，要等门的维护者去掉后才能发布',
     );
     expect(confirm.textContent).toContain(
-      'stock.exists 留作草稿：声明了表示不存在的回答，要人在能力目录里确认门用的凭据看得到要查的东西后发布',
+      'stock.exists 留作草稿：声明了表示不存在的回答，要人在能力目录里确认门用的凭证看得到要查的东西后发布',
     );
     expect(http.calls.some((c) => c.name === 'publish_manifest')).toBe(false);
     fireEvent.click(within(confirm).getByRole('button', { name: '发布' }));
@@ -2587,7 +2588,7 @@ describe('SystemsPage', () => {
       create_connection: () => {
         throw new HttpError(
           'capability_error',
-          'this workspace already has Gatekeeper "Grafana 生产" (gk-2) at endpoint "https://gate.example"',
+          'this workspace already has 门 "Grafana 生产" (gk-2) at endpoint "https://gate.example"',
           'endpoint_already_connected',
           { gatekeeperId: 'gk-2', gatekeeperName: 'Grafana 生产' },
         );
@@ -2721,13 +2722,11 @@ describe('SystemsPage', () => {
     expect((await screen.findByTestId('gatekeeper-drift-mark')).textContent).toContain('1');
     const detail = await systemDetail();
     const notice = await within(detail).findByTestId('gatekeeper-governance-drift-notice');
-    expect(notice.textContent).toMatch(
-      /^1 个已部署的 Operation 分类与平台最新清单不一致，需对齐：/,
-    );
+    expect(notice.textContent).toMatch(/^1 个已部署的动作分类与平台最新清单不一致，需对齐：/);
     const items = within(notice).getAllByRole('listitem');
     expect(items).toHaveLength(1);
     expect(items[0]?.textContent).toMatch(
-      /^stock\.adjust：影响级 低影响 → 中影响；自动批准 可自动批准 → .+$/,
+      /^stock\.adjust：影响级别 低影响 → 中影响；自动批准 可自动批准 → .+$/,
     );
     expect(notice.textContent).toMatch(
       /对齐之前，这个工作区仍按旧分类执行，收紧的部分还没有生效。/,
@@ -2750,7 +2749,7 @@ describe('SystemsPage', () => {
     await waitFor(() => expect(screen.queryByTestId('gatekeeper-drift-mark')).toBeNull());
     // UX P3 on #733: what was done is said in its place, and focus lands on it.
     const done = await within(detail).findByTestId('gatekeeper-governance-aligned');
-    expect(done.textContent).toBe('已对齐 1 个 Operation 的分类，现在按平台最新清单执行。');
+    expect(done.textContent).toBe('已对齐 1 个动作的分类，现在按平台最新清单执行。');
     await waitFor(() => expect(document.activeElement).toBe(done.parentElement));
   });
 

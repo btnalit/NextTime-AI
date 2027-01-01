@@ -333,7 +333,7 @@ export function formatAuditActor(
   if (row.actorLogin) return row.actorLogin;
   if (row.actorUserId) return shortId(row.actorUserId);
   if (row.actingThrough === 'system') return t('平台（自动）', 'Platform (automatic)');
-  return t('主机操作员（未署名）', 'Host operator (unattributed)');
+  return t('能登录主机的人（未署名）', 'Host operator (unattributed)');
 }
 
 /** 「挂载的 Skill 增加」, 「带来的 Skill 版本」, 「正文有改动」, 「调整了 Skill」: a space only where a

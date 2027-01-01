@@ -99,7 +99,7 @@ function HandlesSection({ http }: { readonly http: CapabilityCaller }) {
   if (can('list_handles') === false) return null;
   return (
     <SettingsSection
-      title={t('会话凭证', 'Handles')}
+      title={t('会话凭证', 'Session credentials')}
       description={t(
         '代表你在这个工作区里做事的凭证，包括你签发给 Claude Code 的。撤销后立即失效。',
         'Credentials acting for you in this workspace, including the ones you issued to Claude Code. Revoking one ends it at once.',

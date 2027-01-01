@@ -1,0 +1,85 @@
+# What docker-socket-proxy-collector must let through (allow: it reaches the Docker Engine) and what
+# it must refuse (deny: 403, and it does not). One request a line: the word, the method, the target
+# as it stands in the request line. Read by collectors/host-inventory/src/proxy-rules.test.ts, which
+# holds the rule beside this file to it, and by scripts/check-docker-proxy-rules.mjs, which sends
+# every line to the image.
+
+# The six requests of the collector's client, with the query strings it sends.
+allow GET /_ping
+allow GET /info
+allow GET /containers/json?all=true
+allow GET /images/json
+allow GET /networks
+allow GET /volumes
+
+# The same paths with another method.
+deny HEAD /_ping
+deny HEAD /containers/json
+deny OPTIONS /info
+deny POST /_ping
+deny POST /info
+deny POST /containers/json
+deny POST /images/json
+deny POST /networks
+deny PUT /volumes
+deny DELETE /volumes
+
+# The rest of the Engine's API: one container, image, network or volume, and what is beside them.
+deny GET /containers/0123456789ab/json
+deny GET /containers/0123456789ab/logs?stdout=true
+deny GET /containers/0123456789ab/top
+deny GET /containers/0123456789ab/stats
+deny GET /containers/0123456789ab/changes
+deny GET /containers/0123456789ab/export
+deny GET /containers/0123456789ab/archive?path=/
+deny PUT /containers/0123456789ab/archive?path=/
+deny GET /containers/0123456789ab/attach/ws
+deny POST /containers/0123456789ab/attach
+deny POST /containers/0123456789ab/exec
+deny POST /containers/0123456789ab/restart
+deny POST /containers/0123456789ab/start
+deny POST /containers/0123456789ab/stop
+deny DELETE /containers/0123456789ab
+deny POST /containers/create
+deny POST /containers/prune
+deny GET /images/0123456789ab/json
+deny GET /images/0123456789ab/get
+deny GET /images/get?names=x
+deny GET /images/search?term=x
+deny POST /images/create?fromImage=x
+deny DELETE /images/0123456789ab
+deny GET /networks/0123456789ab
+deny POST /networks/create
+deny POST /networks/0123456789ab/connect
+deny GET /volumes/data
+deny POST /volumes/create
+deny DELETE /volumes/data
+deny GET /version
+deny GET /events
+deny GET /system/df
+deny GET /swarm
+deny GET /secrets
+deny GET /configs
+deny GET /plugins
+deny POST /build
+deny POST /exec/0123456789ab/start
+
+# A path that is not exactly one of the six.
+deny GET /
+deny GET /v1.43/_ping
+deny GET /v1.43/info
+deny GET /v1.43/containers/json
+deny GET /INFO
+deny GET /info/
+deny GET /infox
+deny GET //info
+deny GET /info%2F
+deny GET /inf%6f
+deny GET /networks/
+deny GET /volumes/
+deny GET /containers
+deny GET /containers//json
+deny GET /containers/json/
+deny GET /containers/json%0a
+deny GET /containers/../version
+deny GET /containers/../info

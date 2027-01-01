@@ -885,7 +885,7 @@ describe('PlatformWorkspacesPage', () => {
     expect(previewCalls()[0]?.params).toEqual({ workspaceId: 'ws-2' });
 
     const warning = await within(drawer).findByTestId('purge-warning-service-handle');
-    expect(warning.textContent).toContain('service Handle 仍在使用');
+    expect(warning.textContent).toContain('服务账号的会话凭证仍在使用');
     expect(within(warning).getByTestId('purge-warning-principal').textContent).toContain(
       'collector',
     );

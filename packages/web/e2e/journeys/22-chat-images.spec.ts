@@ -310,7 +310,7 @@ test.describe('Journey ㉒: 在对话里给入口智能体看图片', () => {
           timeout: 15_000,
         });
         await expect(refusedChip.getByTestId('composer-file-why')).toContainText(
-          '入口智能体现在用的模型看不了图片',
+          '智能体现在用的模型看不了图片',
         );
         await expect(refusedChip.getByTestId('attachment-thumb')).toHaveCount(0);
         await refusedChip.getByRole('button', { name: `不带上 ${REFUSED}` }).click();

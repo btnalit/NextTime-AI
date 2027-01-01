@@ -242,7 +242,7 @@ describe('disconnecting a system (C-011)', () => {
     expect(text('disconnect-impact-grants')).toBe('撤销 2 个成员的授权小王小李');
     expect(text('disconnect-impact-auto-approvals')).toContain('关闭 1 条自动批准');
     // Three wait, one is listed: the others are counted, not left out.
-    expect(text('disconnect-impact-pending')).toContain('驳回 3 个等待审批的请求');
+    expect(text('disconnect-impact-pending')).toContain('拒绝 3 个等待审批的请求');
     expect(text('disconnect-impact-pending')).toContain('还有 2 个');
     expect(text('disconnect-impact-approved')).toBe('1 个已批准、还没开始的请求不会执行');
     expect(text('disconnect-impact-move')).toBe('撤回等待批准的换地址申请');
@@ -326,7 +326,7 @@ describe('disconnecting a system (C-011)', () => {
     expect(notice.textContent).toContain('工作区已断开这个系统');
     expect(notice.textContent).toContain('老板');
     expect(screen.getByTestId('system-disconnected-ended').textContent).toBe(
-      '撤销了 2 个授权，关闭了 1 条自动批准，驳回了 3 个等待审批的请求，撤回了换地址的申请。',
+      '撤销了 2 个授权，关闭了 1 条自动批准，拒绝了 3 个等待审批的请求，撤回了换地址的申请。',
     );
     // The button pressed is gone with the sheet's opener: the focus is on what took its place.
     await waitFor(() => expect(notice.parentElement).toBe(document.activeElement));

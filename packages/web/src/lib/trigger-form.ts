@@ -761,8 +761,8 @@ export function procedureNoPlanLabel(
 ): string {
   return reason === 'manual_step'
     ? t(
-        '有门操作或审批步骤，不能定时运行',
-        'has an Operation or approval step: cannot run on a schedule',
+        '有门动作或审批步骤，不能定时运行',
+        'has an action or approval step: cannot run on a schedule',
       )
     : t('没有 Worker 步骤，不能定时运行', 'no Worker step: cannot run on a schedule');
 }
@@ -794,8 +794,8 @@ export function triggerFormProblem(
       text:
         kind === 'operation'
           ? t(
-              `这个流程的第 ${n} 步是门操作步骤：这种流程只能由人照着做，建不成目标，不能定时运行`,
-              `Step ${n} of this Procedure is an Operation step: such a Procedure is followed by hand and makes no goal, so it cannot run on a schedule`,
+              `这个流程的第 ${n} 步是门动作步骤：这种流程只能由人照着做，建不成目标，不能定时运行`,
+              `Step ${n} of this Procedure is an action step: such a Procedure is followed by hand and makes no goal, so it cannot run on a schedule`,
             )
           : t(
               `这个流程的第 ${n} 步是审批步骤：这种流程只能由人照着做，建不成目标，不能定时运行`,
@@ -818,8 +818,8 @@ export function triggerFormProblem(
   if (holdOnly !== null) {
     return {
       text: t(
-        `这个流程现在不能这样定时运行：${holdOnly}先改流程再选它，或者勾选「每次运行只能观察」。`,
-        `This Procedure cannot run on a schedule like this: ${holdOnly} Change the Procedure first, or tick “Each run may only observe”.`,
+        `这个流程现在不能这样定时运行：${holdOnly}先改流程再选它，或者勾选「每次运行只读」。`,
+        `This Procedure cannot run on a schedule like this: ${holdOnly} Change the Procedure first, or tick “Each run only reads”.`,
       ),
       raw: null,
     };

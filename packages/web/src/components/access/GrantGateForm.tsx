@@ -344,14 +344,14 @@ function GrantGateFormBody({
       {selectedPrincipal && gateGrantMakesApprover(selectedPrincipal.role) ? (
         <Notice tone="warn" testId="ggf-approver-notice">
           {t(
-            `${selectedPrincipal.displayName} 的角色是${roleLabel(selectedPrincipal.role, t)}：授予门的同时，这位成员也会成为所授予门上所有动作的审批者——能批准或驳回其他成员经 Worker 提出的写操作。撤销授权会同时收回这份审批权。`,
+            `${selectedPrincipal.displayName} 的角色是${roleLabel(selectedPrincipal.role, t)}：授予门的同时，这位成员也会成为所授予门上所有动作的审批者——能批准或拒绝其他成员经 Worker 提出的执行类动作。撤销授权会同时收回这份审批权。`,
             `${selectedPrincipal.displayName} has the ${roleLabel(selectedPrincipal.role, t)} role: a gate grant also makes them an approver of every action on the granted gate(s) — they can approve or reject the writes other members request through a Worker. Revoking the grant removes that approval right too.`,
           )}
         </Notice>
       ) : null}
 
       {lockedGatekeeper ? (
-        <Field id="ggf-locked-gate" label={t('门', 'Gatekeeper')}>
+        <Field id="ggf-locked-gate" label={t('门', 'Gate')}>
           <div>
             <RefChip
               kind="gatekeeper"
@@ -367,7 +367,7 @@ function GrantGateFormBody({
         <div className="stack-s" data-testid="ggf-gate-picker">
           <Field
             id="ggf-gate-query"
-            label={t('门', 'Gatekeeper')}
+            label={t('门', 'Gate')}
             required
             hint={t('可多选。', 'Pick one or more.')}
           >
@@ -427,13 +427,11 @@ function GrantGateFormBody({
 
       {singleTargetGateId ? (
         <div className="stack-s" data-testid="ggf-operations-scope">
-          <span className="field-label">
-            {t('授权覆盖的 Operation', 'Operations this grant covers')}
-          </span>
+          <span className="field-label">{t('授权覆盖的动作', 'Actions this grant covers')}</span>
           <p className="field-hint">
             {t(
-              '授权针对整个门的执行类 Operation：成员的入口 agent 可以经 Worker 请求这个门的全部已发布执行类 Operation（包括以后新发布的），仍按审批规则处理。授予操作员时，这位成员同时成为这个门上所有动作的审批者。只读 Operation 不需要授权，工作区里每个成员都能调用。',
-              'A grant covers the gate’s execute-class operations: the member’s entry agent may request every published one through a Worker, including ones published later, still following the approval rules. Granted to an operator, it also makes them an approver of every action on this gate. Read operations need no grant — every member of the workspace can call them.',
+              '授权针对整个门的执行类动作：成员的智能体可以经 Worker 请求这个门的全部已发布执行类动作（包括以后新发布的），仍按审批规则处理。授予运维时，这位成员同时成为这个门上所有动作的审批者。只读动作不需要授权，工作区里每个成员都能调用。',
+              'A grant covers the gate’s execute-class actions: the member’s agent may request every published one through a Worker, including ones published later, still following the approval rules. Granted to an operator, it also makes them an approver of every action on this gate. Read actions need no grant — every member of the workspace can call them.',
             )}
           </p>
           {operations.state.status === 'loading' ? (
@@ -441,13 +439,13 @@ function GrantGateFormBody({
           ) : operations.state.status === 'error' ? (
             <ErrorBanner
               error={operations.state.error}
-              title={t('无法加载这个门的 Operation', "Could not load this gate's operations")}
+              title={t('无法加载这个门的动作', "Could not load this gate's actions")}
               onRetry={() => void operations.reload()}
               testId="ggf-operations-error"
             />
           ) : operationOptions.length === 0 ? (
             <p className="text-3 text-small">
-              {t('这个门还没有已发布的 Operation。', 'This gate has no published operations yet.')}
+              {t('这个门还没有已发布的动作。', 'This gate has no published actions yet.')}
             </p>
           ) : (
             <ul

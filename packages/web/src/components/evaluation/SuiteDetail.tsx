@@ -268,12 +268,12 @@ export function SuiteDetail({
       <section
         ref={gatesSection}
         tabIndex={-1}
-        aria-label={t('夹具门', 'Fixture gates')}
+        aria-label={t('模拟系统', 'Test systems')}
         className="stack-s"
         data-testid="eval-suite-fixture-gates"
       >
         <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-          <span className="section-title">{t('夹具门', 'Fixture gates')}</span>
+          <span className="section-title">{t('模拟系统', 'Test systems')}</span>
           {can('add_eval_fixture_gate') !== false ? (
             <AddFixtureGateConfirm
               http={http}
@@ -289,13 +289,13 @@ export function SuiteDetail({
         </div>
         <p className="text-3 text-small">
           {t(
-            '夹具门冻结一个门的名字和已发布操作：评测时 Worker 看到同样的工具，由夹具作答，不会调用真实系统。',
-            'A fixture gate freezes a gate’s name and published operations: under evaluation the Worker sees the same tools, answered by fixtures, and no real system is called.',
+            '模拟系统冻结一个门的名字和已发布动作：评测时 Worker 看到同样的工具，由模拟规则作答，不会调用真实系统。',
+            'A test system freezes a gate’s name and published actions: under evaluation the Worker sees the same tools, answered by its simulation rules, and no real system is called.',
           )}
         </p>
         {data.fixtureGates.length === 0 ? (
           <p className="text-3" data-testid="eval-suite-fixture-gates-empty">
-            {t('还没有夹具门。', 'No fixture gate yet.')}
+            {t('还没有模拟系统。', 'No test system yet.')}
           </p>
         ) : (
           data.fixtureGates.map((gate) => (
@@ -550,9 +550,7 @@ function AddFixtureGateConfirm({
   const nothingPublished = operations.status === 'ready' && (operations.data ?? []).length === 0;
   const missing = [
     gateId === '' ? t('选择一个门', 'choose a gate') : null,
-    nothingPublished
-      ? t('选一个有已发布操作的门', 'choose a gate with a published operation')
-      : null,
+    nothingPublished ? t('选一个有已发布动作的门', 'choose a gate with a published action') : null,
   ].filter((item): item is string => item !== null);
 
   return (
@@ -570,13 +568,13 @@ function AddFixtureGateConfirm({
           onClick={() => setOpen(true)}
           data-testid="eval-suite-add-gate-trigger"
         >
-          {t('添加夹具门', 'Add fixture gate')}
+          {t('添加模拟系统', 'Add test system')}
         </Button>
       }
-      title={t('添加夹具门', 'Add fixture gate')}
+      title={t('添加模拟系统', 'Add test system')}
       description={t(
-        '把这个门的名字和它现在已发布的操作冻结进用例集。之后门再变，夹具门不跟着变，需要时再同步。',
-        'Freezes the gate’s name and the operations it publishes now into the suite. Later changes to the gate do not follow; sync it when needed.',
+        '把这个门的名字和它现在已发布的动作冻结进用例集。之后门再变，模拟系统不跟着变，需要时再同步。',
+        'Freezes the gate’s name and the actions it publishes now into the suite. Later changes to the gate do not follow; sync it when needed.',
       )}
       target={chosen === undefined ? undefined : shownName(chosen.name)}
       impact={[suiteVersionStep(suiteVersion, t)]}
@@ -625,14 +623,14 @@ function AddFixtureGateConfirm({
         nothingPublished ? (
           <Notice tone="warn" testId="eval-suite-add-gate-unpublished">
             {t(
-              '这个门还没有已发布的操作，没有可冻结的内容。先在「系统与授权」发布它的操作。',
-              'This gate publishes no operation yet, so there is nothing to freeze. Publish its operations under Systems & access first.',
+              '这个门还没有已发布的动作，没有可冻结的内容。先在「系统与授权」发布它的动作。',
+              'This gate publishes no action yet, so there is nothing to freeze. Publish its actions under Systems & access first.',
             )}
           </Notice>
         ) : (
           <div className="stack-s" data-testid="eval-suite-add-gate-preview">
             <span className="text-small text-2">
-              {t('将冻结这些已发布的操作：', 'These published operations will be frozen:')}
+              {t('将冻结这些已发布的动作：', 'These published actions will be frozen:')}
             </span>
             <OperationList operations={operations.data ?? []} />
           </div>
@@ -701,7 +699,7 @@ function FixtureGateCard({
     <div
       ref={card}
       tabIndex={-1}
-      aria-label={t(`夹具门 ${gateName}`, `Fixture gate ${gateName}`)}
+      aria-label={t(`模拟系统 ${gateName}`, `Test system ${gateName}`)}
       className="stack-s rounded-m border border-border p-3"
       data-testid="eval-fixture-gate"
       data-gate-id={gate.gatekeeperId}
@@ -827,10 +825,10 @@ function SyncFixtureGateConfirm({
           {t('同步', 'Sync')}
         </Button>
       }
-      title={t(`同步夹具门 ${gateName}`, `Sync fixture gate ${gateName}`)}
+      title={t(`同步模拟系统 ${gateName}`, `Sync test system ${gateName}`)}
       description={t(
-        '按门现在已发布的操作重新冻结。之前的用例集版本仍保留原来冻结的定义。',
-        'Freezes the gate again from the operations it publishes now. Earlier suite versions keep the definitions frozen before.',
+        '按门现在已发布的动作重新冻结。之前的用例集版本仍保留原来冻结的定义。',
+        'Freezes the gate again from the actions it publishes now. Earlier suite versions keep the definitions frozen before.',
       )}
       target={gateName}
       impact={[
@@ -838,8 +836,8 @@ function SyncFixtureGateConfirm({
         ...(stranded > 0
           ? [
               t(
-                `${stranded} 条用例的规则用到要移除的操作，同步后会对不上`,
-                `${stranded} case(s) have rules on an operation the sync removes; they will no longer match`,
+                `${stranded} 条用例的规则用到要移除的动作，同步后会对不上`,
+                `${stranded} case(s) have rules on an action the sync removes; they will no longer match`,
               ),
             ]
           : []),
@@ -855,8 +853,8 @@ function SyncFixtureGateConfirm({
       ) : now.status === 'ready' && parts.length === 0 ? (
         <p className="text-3 text-small" data-testid="eval-fixture-gate-sync-same-names">
           {t(
-            '操作的名字和版本都没有变，变的是门本身（比如门改了名字）；同步后以门现在的样子为准。',
-            'No operation name or version changed; the gate itself did (it was renamed, for instance). After syncing, the gate as it is now applies.',
+            '动作的名字和版本都没有变，变的是门本身（比如门改了名字）；同步后以门现在的样子为准。',
+            'No action name or version changed; the gate itself did (it was renamed, for instance). After syncing, the gate as it is now applies.',
           )}
         </p>
       ) : null}
@@ -916,7 +914,7 @@ function RemoveFixtureGateConfirm({
           />
         </span>
       }
-      title={t(`移除夹具门 ${gateName}`, `Remove fixture gate ${gateName}`)}
+      title={t(`移除模拟系统 ${gateName}`, `Remove test system ${gateName}`)}
       description={t(
         '之后的评测不再有这个门的工具；之前的用例集版本仍保留它。原因记入变更记录。',
         'Later evaluation has none of this gate’s tools; earlier suite versions still hold it. The reason is kept in the history.',

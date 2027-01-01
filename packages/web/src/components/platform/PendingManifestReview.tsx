@@ -163,8 +163,8 @@ export function PendingManifestReview({
           : unrecoverable.length > 0
             ? t('门已经在按新清单运行。', 'The gate already runs its new manifest.')
             : t(
-                `门公布了与生效清单不同的 Operation（${pending.operationCount} 个），采用之前不生效。`,
-                `The gate announced operations that differ from the manifest in effect (${pending.operationCount}); they take no effect until adopted.`,
+                `门公布了与生效清单不同的动作（${pending.operationCount} 个），采用之前不生效。`,
+                `The gate announced actions that differ from the manifest in effect (${pending.operationCount}); they take no effect until adopted.`,
               )}
         {/* UX acceptance of #577 P3: Chinese sentences run on with no half-width space between. */}
         {unrecoverable.map((line) => (
@@ -201,8 +201,8 @@ export function PendingManifestReview({
           }
           title={t('采用门的新清单', "Adopt the gate's new manifest")}
           description={t(
-            '采用后，之后在工作区启用这个门会导入这份清单，工作区所有者也可以按它对齐已部署的 Operation；已部署的不会自动改变。',
-            'Once adopted, later workspace enables import this manifest and workspace owners can align their deployed operations to it; nothing deployed changes on its own.',
+            '采用后，之后在工作区启用这个门会导入这份清单，工作区所有者也可以按它对齐已部署的动作；已部署的不会自动改变。',
+            'Once adopted, later workspace enables import this manifest and workspace owners can align their deployed actions to it; nothing deployed changes on its own.',
           )}
           target={displayName}
           impact={impact}

@@ -251,7 +251,7 @@ export function DeprecateConfirm({
       description={
         description ??
         t(
-          '弃用后 Agent 不能再使用它；已发生的调用与审计不受影响。弃用不能撤销：以后要再用，需要重新提议并发布。',
+          '弃用后智能体不能再使用它；已发生的调用与审计不受影响。弃用不能撤销：以后要再用，需要重新提议并发布。',
           'Once deprecated, agents can no longer reach it; past calls and the audit trail are unaffected. It cannot be undone: to use it again, propose it again and publish it.',
         )
       }

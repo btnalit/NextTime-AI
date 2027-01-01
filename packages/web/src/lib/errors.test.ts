@@ -134,9 +134,7 @@ describe('legacy 493: invalid_step_reference', () => {
       new HttpError('capability_error', message, 'invalid_step_reference'),
       zh,
     );
-    expect(shown.message).toMatch(
-      /^第 1 步（Operation「orders\.lookup」）：这个 Operation 没有发布/,
-    );
+    expect(shown.message).toMatch(/^第 1 步（动作「orders\.lookup」）：这个动作没有发布/);
     expect(shown.raw).toBe(message);
   });
 
@@ -145,7 +143,7 @@ describe('legacy 493: invalid_step_reference', () => {
       new HttpError('capability_error', 'something else', 'invalid_step_reference'),
       zh,
     );
-    expect(shown.message).toMatch(/有一步引用的 Operation 或 Worker 现在用不了/);
+    expect(shown.message).toMatch(/有一步引用的动作或 Worker 现在用不了/);
   });
 });
 

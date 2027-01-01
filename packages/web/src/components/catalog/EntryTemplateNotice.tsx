@@ -171,8 +171,8 @@ export function EntryTemplateNotice({
         </p>
         <p>
           {t(
-            `当前生效的 v${current.version} 与这个平台版本自带的入口模板不同：${fieldsText(data.differs, t)}。平台升级会带来新模板，但已有工作区的入口定义不会跟着变；在这里改过入口定义也会显示不同。按模板生成新版本草稿不会改变正在用的入口 agent，草稿由所有者发布后才生效。`,
-            `v${current.version}, the one in use, differs from the entry template this release ships: ${fieldsText(data.differs, t)}. A platform upgrade brings a new template but leaves an existing workspace’s entry definition as it is, and edits made here also show as a difference. A draft from the template changes nothing the entry agent runs with; it takes effect once the owner publishes it.`,
+            `当前生效的 v${current.version} 与这个平台版本自带的入口模板不同：${fieldsText(data.differs, t)}。平台升级会带来新模板，但已有工作区的入口定义不会跟着变；在这里改过入口定义也会显示不同。按模板生成新版本草稿不会改变正在用的智能体，草稿由所有者发布后才生效。`,
+            `v${current.version}, the one in use, differs from the entry template this release ships: ${fieldsText(data.differs, t)}. A platform upgrade brings a new template but leaves an existing workspace’s entry definition as it is, and edits made here also show as a difference. A draft from the template changes nothing the agent runs with; it takes effect once the owner publishes it.`,
           )}
         </p>
         <p>
@@ -187,8 +187,8 @@ export function EntryTemplateNotice({
           <span className="section-title">{t('能力的变化', 'Capability changes')}</span>
           <p className="text-small text-3">
             {t(
-              `按模板生成的草稿发布后，入口 agent 能做的事与 v${current.version} 相比：`,
-              `Once a draft from the template is published, what the entry agent may do, against v${current.version}:`,
+              `按模板生成的草稿发布后，智能体能做的事与 v${current.version} 相比：`,
+              `Once a draft from the template is published, what the agent may do, against v${current.version}:`,
             )}
           </p>
           <CapabilityChangeList added={changes.added} removed={changes.removed} />
@@ -409,8 +409,8 @@ export function EntryDraftChanges({
         <>
           <p className="text-small text-3">
             {t(
-              '发布后，入口 agent 能做的事会这样变：',
-              'Once published, what the entry agent may do changes like this:',
+              '发布后，智能体能做的事会这样变：',
+              'Once published, what the agent may do changes like this:',
             )}
           </p>
           <CapabilityChangeList added={changes.added} removed={changes.removed} />

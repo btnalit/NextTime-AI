@@ -46,8 +46,8 @@ export function AwaitingWorkspaces({ instance }: { readonly instance: GateInstan
       <div className="stack-s">
         <strong>
           {t(
-            `${count} 个工作区还没对齐，门正拒绝它们对下列 Operation 的调用`,
-            `${count} workspace(s) have not aligned; the gate is refusing their calls to the Operations below`,
+            `${count} 个工作区还没对齐，门正拒绝它们对下列动作的调用`,
+            `${count} workspace(s) have not aligned; the gate is refusing their calls to the actions below`,
           )}
         </strong>
         <span>

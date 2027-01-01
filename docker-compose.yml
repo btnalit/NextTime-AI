@@ -716,9 +716,7 @@ services:
     # Dockerfile runs the proxy as root, which already owns docker.sock's OWNER permission bits.
     networks: [dockerapi-gate]
     healthcheck:
-      # Same UNVERIFIED-on-a-real-host caveat as `docker-socket-proxy` above (no Docker locally to
-      # confirm `wget` exists in this image's userland) — see this PR's own host verification
-      # steps; swap for `nc -z localhost 2375` if this shows `unhealthy` on the target host.
+      # `wget` is in the image; scripts/check-docker-proxy-rules.mjs runs this very command in CI.
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
       interval: 10s
       timeout: 5s
@@ -726,7 +724,7 @@ services:
       start_period: 5s
     restart: unless-stopped
     # read_only/tmpfs/cap_drop/security_opt: same reasoning as `docker-socket-proxy` above (same
-    # image, same entrypoint/haproxy startup path — UNVERIFIED ON A REAL HOST, same caveat).
+    # image, same entrypoint/haproxy startup path); the CI check above starts it with these.
     read_only: true
     tmpfs: ["/tmp", "/run"]
     cap_drop: [ALL]
@@ -914,58 +912,32 @@ services:
   # /_ping (`ping`, also this service's own healthcheck target below). No POST anywhere in this
   # package — no restart/start/stop/exec, matching S3.3's own "批准：否（只读）" acceptance.
   #
-  # Flags (same v0.5.0 image/digest as the other two proxy instances — haproxy.cfg semantics
-  # already verified there):
-  #   CONTAINERS=1, IMAGES=1, NETWORKS=1, VOLUMES=1, INFO=1: covers every GET path above.
-  #   POST=0: no write verb granted at all — the one thing that most distinguishes this proxy
-  #     instance from both of its siblings, each of which grants at least one.
-  #   PING=1 / VERSION=1: image defaults, left as-is (harmless) — PING backs this service's own
-  #     healthcheck below.
-  #   Everything else (AUTH, BUILD, COMMIT, CONFIGS, DISTRIBUTION, EVENTS, EXEC, GRPC, NODES,
-  #   PLUGINS, SECRETS, SERVICES, SESSION, SWARM, SYSTEM, TASKS, ALLOW_*): 0, unused.
+  # What gets through (legacy 1281): those six requests, each by its whole path, and nothing else, by
+  # a rule file of its own as the docker gate's proxy has (see its comment above):
+  # deploy/docker-proxy-collector/haproxy.cfg.template, with requests.txt beside it. Held by the same
+  # checks, and by collectors/host-inventory/src/proxy-rules.test.ts (the collector's client against
+  # it). A 403 in this proxy's log is a request the collector does not make: always worth a look.
   docker-socket-proxy-collector:
     logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-docker-socket-proxy@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    # Nothing but DISABLE_IPV6: with a rule file the image's switches are not read.
     environment:
       {
         DISABLE_IPV6: "1",
-        CONTAINERS: "1",
-        IMAGES: "1",
-        NETWORKS: "1",
-        VOLUMES: "1",
-        INFO: "1",
-        POST: "0",
-        PING: "1",
-        VERSION: "1",
-        ALLOW_RESTARTS: "0",
-        ALLOW_START: "0",
-        ALLOW_STOP: "0",
-        ALLOW_PAUSE: "0",
-        ALLOW_UNPAUSE: "0",
-        EXEC: "0",
-        BUILD: "0",
-        COMMIT: "0",
-        SWARM: "0",
-        SYSTEM: "0",
-        SECRETS: "0",
-        CONFIGS: "0",
-        PLUGINS: "0",
-        TASKS: "0",
-        SERVICES: "0",
-        NODES: "0",
-        AUTH: "0",
-        DISTRIBUTION: "0",
-        GRPC: "0",
-        SESSION: "0",
-        EVENTS: "0",
       }
-    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      # create_host_path: as on docker-socket-proxy-gate above.
+      - type: bind
+        source: ./deploy/docker-proxy-collector/haproxy.cfg.template
+        target: /usr/local/etc/haproxy/haproxy.cfg.template
+        read_only: true
+        bind: { create_host_path: false }
     # No group_add/DOCKER_GID: same reasoning as the other two proxy instances — this image's own
     # entrypoint runs as root, which already owns docker.sock's OWNER permission bits.
     networks: [dockerapi-collector]
     healthcheck:
-      # Same UNVERIFIED-on-a-real-host caveat as the other two proxy instances (no Docker locally
-      # to confirm `wget` exists in this image's userland).
+      # As on docker-socket-proxy-gate above.
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
       interval: 10s
       timeout: 5s

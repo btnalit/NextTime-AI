@@ -194,7 +194,7 @@ function admissionReason(
     const names = gates.map((id) => gateNames.get(id) ?? shortId(id));
     return t(
       `请求人不能操作门 ${names.join('、')}`,
-      `The requester cannot act on Gatekeeper${names.length > 1 ? 's' : ''} ${names.join(', ')}`,
+      `The requester cannot act on gate${names.length > 1 ? 's' : ''} ${names.join(', ')}`,
     );
   }
   return (

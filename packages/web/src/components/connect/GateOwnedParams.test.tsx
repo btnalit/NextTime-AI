@@ -25,7 +25,7 @@ describe('HeldDraftsNotice', () => {
   it('names each held draft with its params, links it to the catalog, and says the platform gate’s next step', () => {
     render(<HeldDraftsNotice drafts={HELD} gatekeeperId="gk-1" fix="align" testId="held" />);
     const notice = screen.getByTestId('held');
-    expect(notice.textContent).toContain('1 个 Operation 没有发布');
+    expect(notice.textContent).toContain('1 个动作没有发布');
     expect(notice.textContent).toContain(
       'stock.reserve：Authorization（请求头）、access_token（查询参数里的凭据）',
     );
@@ -73,12 +73,12 @@ describe('ManifestPublishResultNotice', () => {
     expect(screen.getByTestId('result-published').textContent).toContain('已发布 1 个');
     expect(screen.getByTestId('result-held').textContent).toContain('stock.reserve');
     const proposals = screen.getByTestId('result-proposals');
-    expect(proposals.textContent).toContain('1 份草稿是 agent 或成员提出的');
+    expect(proposals.textContent).toContain('1 份草稿是智能体或成员提出的');
     expect(within(proposals).getByText('stock.export').closest('a')?.getAttribute('href')).toBe(
       '#/govern/catalog/operations/gk-1%3A%3Astock.export',
     );
     const absent = screen.getByTestId('result-absent');
-    expect(absent.textContent).toContain('1 个 Operation 留作草稿，等人确认后发布');
+    expect(absent.textContent).toContain('1 个动作留作草稿，等人确认后发布');
     expect(absent.textContent).toContain('目标系统回答 404 时表示不存在');
     expect(within(absent).getByText('stock.lookup').closest('a')?.getAttribute('href')).toBe(
       '#/govern/catalog/operations/gk-1%3A%3Astock.lookup',
@@ -111,7 +111,7 @@ describe('ManifestPublishResultNotice — legacy 800', () => {
     );
     const held = screen.getByTestId('result-credentials');
     expect(held.getAttribute('data-tone')).toBe('warn');
-    expect(held.textContent).toContain('2 个 Operation 没有发布，还是草稿');
+    expect(held.textContent).toContain('2 个动作没有发布，还是草稿');
     const login = screen.getAllByTestId('result-credentials-item')[0];
     expect(login?.textContent).toContain('stock.login：2 处疑似凭据，在');
     // UX acceptance of #1370: the definition's top-level fields read as words.

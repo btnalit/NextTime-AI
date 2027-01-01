@@ -793,6 +793,6 @@ function staleText(before: GoalMark, goal: GoalDetailWire, t: Translate): string
   }
   return t(
     `刚才的操作此刻不能执行，什么也没改；目标仍是「${now}」。通常是还有步骤在运行或等待、任务还没结束，或者有动作在进行或结果不明：先看下面的「步骤」和「待核对的动作」。`,
-    `That cannot be done right now, and nothing changed; the goal is still ${now}. Usually a step still runs or waits, a Task is still live, or an action is in flight or of unknown outcome: see Steps and Actions to check below.`,
+    `That cannot be done right now, and nothing changed; the goal is still ${now}. Usually a step still runs or waits, a task is still live, or an action is in flight or of unknown outcome: see Steps and Actions to check below.`,
   );
 }

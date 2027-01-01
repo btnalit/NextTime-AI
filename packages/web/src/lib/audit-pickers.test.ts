@@ -75,7 +75,7 @@ describe('resourceIdSource', () => {
     const options = await resourceIdSource('worker_definition', t)?.load(http, '');
     const shown = options?.map((option) => `${option.label} / ${option.detail}`) ?? [];
     expect(shown).toHaveLength(2);
-    expect(shown[0]).toMatch(/^入口\sagent \/ 入口定义$/);
+    expect(shown[0]).toMatch(/^智能体 \/ 入口定义$/);
     expect(shown[1]).toBe('未命名 Worker 定义 / Worker 定义');
   });
 

@@ -116,7 +116,7 @@ function workerKey(row: Pick<WorkerDefinitionSummary, 'id' | 'version'>): string
 }
 
 /** A Worker definition's display name: its own name, else what its kind calls an unnamed one
- *  (legacy 472: an entry definition is 「入口 agent」, not 「未命名 · <short id>」). Two unnamed of
+ *  (legacy 472: an entry definition is 「智能体」, not 「未命名 · <short id>」). Two unnamed of
  *  one kind are told apart by the short id the list shows beside them (`sameNameDefinitionIds`).
  *  Never a raw UUID in a title — the copy guard rejects one. */
 export function workerLabel(row: WorkerDefinitionSummary, t: Translate): string {
@@ -223,7 +223,7 @@ function definitionItems(
           </span>
         ) : (
           <span className="text-3" data-testid="worker-detail-token-budget-default">
-            {t('没有声明，按工作区的每 Task 预算', 'Not declared: the workspace’s per-Task budget')}
+            {t('没有声明，按工作区的每任务预算', 'Not declared: the workspace’s per-task budget')}
           </span>
         ),
     });
@@ -433,8 +433,8 @@ function WorkerVersionNote({
       return (
         <p className="text-small" data-testid="worker-detail-in-use">
           {t(
-            '入口 agent 正在用这一版：它是最近发布的入口定义的最新一版。',
-            'The entry agent runs with this version: the latest version of the most recently published entry definition.',
+            '智能体正在用这一版：它是最近发布的入口定义的最新一版。',
+            'The agent runs with this version: the latest version of the most recently published entry definition.',
           )}
         </p>
       );
@@ -443,8 +443,8 @@ function WorkerVersionNote({
       <Notice testId="worker-detail-not-in-use">
         <p>
           {t(
-            `这一版已发布，但没有生效：入口 agent 用的是 v${inUseEntry.version}。`,
-            `This version is published but not in use: the entry agent runs with v${inUseEntry.version}.`,
+            `这一版已发布，但没有生效：智能体用的是 v${inUseEntry.version}。`,
+            `This version is published but not in use: the agent runs with v${inUseEntry.version}.`,
           )}
         </p>
         <Button
@@ -1386,8 +1386,8 @@ export function WorkersTab({ http, itemId, onSelectItem, onCount }: CatalogTabPr
           <EmptyState
             title={t('还没有 Worker', 'No Workers yet')}
             body={t(
-              '入口 agent 委派任务时找不到可用的 Worker——发布至少一个 Worker 定义，委派才能成功。可以用上面的「从模板创建（ops-runner）」快速开始。',
-              'The entry agent has nothing to delegate to — publish at least one Worker definition so delegation can succeed. Use “Create from template (ops-runner)” above to get started quickly.',
+              '智能体委派任务时找不到可用的 Worker——发布至少一个 Worker 定义，委派才能成功。可以用上面的「从模板创建（ops-runner）」快速开始。',
+              'The agent has nothing to delegate to — publish at least one Worker definition so delegation can succeed. Use “Create from template (ops-runner)” above to get started quickly.',
             )}
             testId="catalog-empty"
           />

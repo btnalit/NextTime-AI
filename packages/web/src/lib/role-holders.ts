@@ -16,7 +16,7 @@ export function holderRoles(capability: CapabilityName): readonly Role[] {
 }
 
 /**
- * 「操作员和工作区所有者」 / 「操作员或工作区所有者」: who may use `capability`, named with the role
+ * 「运维和工作区所有者」 / 「运维或工作区所有者」: who may use `capability`, named with the role
  * labels the rest of the console shows (`lib/status-tone` `ROLE_TONES`), read from the registry
  * instead of written into each sentence (#541 review, legacy 243 ③). `'or'` for "one of them
  * does it", `'and'` for "they can see it".

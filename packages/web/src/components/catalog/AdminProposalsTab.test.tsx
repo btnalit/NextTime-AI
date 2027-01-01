@@ -289,7 +289,7 @@ describe('AdminProposalsTab (审批中心 · 管理员提案, S11 AA4a)', () => 
       '能力范围',
     );
     const operation = within(items).getByTestId('catalog-proposal-item-3');
-    expect(operation.textContent).toContain('Operation container.restart（门 Docker prod）');
+    expect(operation.textContent).toContain('动作 container.restart（门 Docker prod）');
     expect(within(operation).getByTestId('catalog-proposal-item-3-fields').textContent).toContain(
       '否 → 是',
     );
@@ -408,11 +408,11 @@ describe('AdminProposalsTab (审批中心 · 管理员提案, S11 AA4a)', () => 
 
     const blocker = await screen.findByTestId('catalog-proposal-blocker-3');
     expect(blocker.textContent).toContain(
-      'Operation container.restart（门 Docker prod）：它要改的系统平台已经提供，本工作区还没启用',
+      '动作 container.restart（门 Docker prod）：它要改的系统平台已经提供，本工作区还没启用',
     );
     // Nothing is planned while a blocker is there: the intents show as proposed.
     expect(screen.getByTestId('catalog-proposal-intent-3').textContent).toBe(
-      'Operation container.restart（门 Docker prod）',
+      '动作 container.restart（门 Docker prod）',
     );
     expect(
       (screen.getByTestId('catalog-proposal-apply-trigger') as HTMLButtonElement).disabled,
@@ -1237,7 +1237,7 @@ describe('AdminProposalsTab (审批中心 · 管理员提案, S11 AA4a)', () => 
     );
     // Without a gate offered here, the Operation's gate reads by its id.
     expect(within(pane).getByTestId('catalog-proposal-intent-3').textContent).toBe(
-      'Operation container.restart（门 docker-a）',
+      '动作 container.restart（门 docker-a）',
     );
     expect(within(pane).queryByTestId('catalog-proposal-apply-trigger')).toBeNull();
     expect(named(http.calls, 'preview_admin_proposal_segment')).toEqual([]);

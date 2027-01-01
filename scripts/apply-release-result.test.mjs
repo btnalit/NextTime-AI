@@ -94,6 +94,7 @@ for (const mounted of [
   'deploy/backup/backup.sh',
   'deploy/update-feed/update-feed.sh',
   'deploy/docker-proxy-gate/haproxy.cfg.template',
+  'deploy/docker-proxy-collector/haproxy.cfg.template',
 ]) {
   file(path.join(repo, mounted), 'current\n');
 }
@@ -252,25 +253,27 @@ test('the docker proxy check runs over the log lines since the apply began; fail
     ok.log,
     /^STEP docker-proxies PASS rules stub since=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m,
   );
-  // After S2, which is what sends requests through the docker gate.
+  // After the acceptance, which is what sends requests through the proxies.
   assert.ok(ok.log.indexOf('STEP docker-proxies') > ok.log.indexOf('STEP S3 '), ok.log);
   const r = apply({ STUB_PROXIES_FAIL: '1' });
   assert.equal(r.result, 'RESULT degraded=docker-proxies');
   assert.match(r.log, /^STEP docker-proxies FAIL rules stub$/m);
   assert.match(
     r.log,
-    /^STEP docker-proxies WARNING .* docker compose up -d --no-deps --no-build --force-recreate --wait docker-socket-proxy-gate && sh scripts\/check-docker-proxies\.sh$/m,
+    /^STEP docker-proxies WARNING .* docker compose up -d --no-deps --no-build --force-recreate --wait docker-socket-proxy-gate docker-socket-proxy-collector && sh scripts\/check-docker-proxies\.sh$/m,
   );
 });
 
-test('a docker socket proxy still reading its old rules is recreated', () => {
-  const r = apply({ STUB_STALE_MOUNT: 'docker-socket-proxy-gate' });
-  assert.equal(r.result, 'RESULT ok');
-  assert.match(
-    r.calls,
-    /^docker compose up -d --no-deps --no-build --force-recreate docker-socket-proxy-gate$/m,
-  );
-});
+for (const proxy of ['docker-socket-proxy-gate', 'docker-socket-proxy-collector']) {
+  test(`${proxy} still reading its old rules is recreated, and only it`, () => {
+    const r = apply({ STUB_STALE_MOUNT: proxy });
+    assert.equal(r.result, 'RESULT ok');
+    const recreated = r.calls.match(/^docker compose up -d .*--force-recreate .*$/gm);
+    assert.deepEqual(recreated, [
+      `docker compose up -d --no-deps --no-build --force-recreate ${proxy}`,
+    ]);
+  });
+}
 
 test('an IPv6 KERNEL_BIND_ADDR goes in brackets in the caddy check URL', () => {
   const env = path.join(repo, '.env');

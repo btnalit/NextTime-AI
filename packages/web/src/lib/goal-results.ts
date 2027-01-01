@@ -248,7 +248,7 @@ export function checkShapeName(
     };
   }
   return {
-    name: shape.operation ?? t('未知操作', 'Unknown operation'),
+    name: shape.operation ?? t('未知动作', 'Unknown action'),
     code: shape.operation !== null,
     on:
       shape.gateName ??

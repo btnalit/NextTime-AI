@@ -116,14 +116,14 @@ function blockingText(
 ): string {
   if (item.gateId === undefined && item.code === 'excluded_by_profile') {
     return t(
-      '这个 Worker 在「我的智能体」里被取消了勾选，入口 agent 不会委派它。',
-      'This Worker is unticked on My Agent, so your entry agent does not delegate to it.',
+      '这个 Worker 在「我的智能体」里被取消了勾选，智能体不会委派它。',
+      'This Worker is unticked on My Agent, so your agent does not delegate to it.',
     );
   }
   if (item.gateId === undefined && item.code === 'no_grant') {
     return t(
-      '这个 Worker 要执行操作，但你的入口 agent 还没有任何门的写操作授权。',
-      'This Worker needs to act on a system, but your entry agent holds no write grant on any gate.',
+      '这个 Worker 要执行动作，但你的智能体还没有任何门的执行类动作授权。',
+      'This Worker needs to act on a system, but your agent holds no write grant on any gate.',
     );
   }
   const name = item.gateId !== undefined ? gateNames.get(item.gateId) : undefined;
@@ -131,22 +131,22 @@ function blockingText(
     switch (item.code) {
       case 'detached':
         return t(
-          `它要在「${name}」上执行操作，但工作区已断开这个系统。`,
+          `它要在「${name}」上执行动作，但工作区已断开这个系统。`,
           `It acts on “${name}”, which this workspace disconnected.`,
         );
       case 'no_grant':
         return t(
-          `它要在门「${name}」上执行操作，但这个门还没有授权给你的入口 agent。`,
-          `It acts on the “${name}” gate, which your entry agent has not been granted.`,
+          `它要在门「${name}」上执行动作，但这个门还没有授权给你的智能体。`,
+          `It acts on the “${name}” gate, which your agent has not been granted.`,
         );
       case 'excluded_by_policy':
         return t(
-          `它要在门「${name}」上执行操作，但工作区策略的门上限没有包含这个门。`,
+          `它要在门「${name}」上执行动作，但工作区策略的门上限没有包含这个门。`,
           `It acts on the “${name}” gate, which the workspace policy’s gate limit leaves out.`,
         );
       case 'excluded_by_profile':
         return t(
-          `它要在门「${name}」上执行操作，但这个门在「我的智能体」里被取消了勾选。`,
+          `它要在门「${name}」上执行动作，但这个门在「我的智能体」里被取消了勾选。`,
           `It acts on the “${name}” gate, which is unticked on My Agent.`,
         );
       default:
@@ -219,8 +219,8 @@ export function WorkerGateGapsNotice({
         <>
           <strong>
             {t(
-              '你的入口 agent 现在委派不了这一版：',
-              'Your entry agent cannot delegate this version right now:',
+              '你的智能体现在委派不了这一版：',
+              'Your agent cannot delegate this version right now:',
             )}
           </strong>
           <ul className="stack-s" style={list} data-testid="worker-detail-gate-gaps-blocking">
@@ -233,8 +233,8 @@ export function WorkerGateGapsNotice({
           <strong>
             {gaps.delegable
               ? t(
-                  '你的入口 agent 能委派这一版，但委派出去的 Worker 用不了下面的门：',
-                  'Your entry agent can delegate this version, but the delegated Worker cannot use the gates below:',
+                  '你的智能体能委派这一版，但委派出去的 Worker 用不了下面的门：',
+                  'Your agent can delegate this version, but the delegated Worker cannot use the gates below:',
                 )
               : t(
                   '另外，委派出去后它也用不了这些门：',

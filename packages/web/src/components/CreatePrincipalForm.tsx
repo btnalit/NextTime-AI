@@ -406,7 +406,7 @@ function systemsHint(role: Role, t: Translate): string {
         'Tasks an owner starts directly need no grant; grant a system an agent must act on.',
       )}${later}`
     : `${t(
-        '不授权也能用已接入系统的只读操作；要执行动作的才授权。',
+        '不授权也能用已接入系统的只读动作；要执行动作的才授权。',
         'Reads of connected systems need no grant; grant a system it must act on.',
       )}${later}`;
 }

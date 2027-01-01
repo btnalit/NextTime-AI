@@ -223,8 +223,8 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
                   />
                   <span className="text-3">
                     {t(
-                      `v${trigger.action.workerVersion ?? ''} · 工作区的只读 Worker，不是你的入口智能体：只能读和报告`,
-                      `v${trigger.action.workerVersion ?? ''} · the workspace’s read-only Worker, not your entry agent: it can only read and report`,
+                      `v${trigger.action.workerVersion ?? ''} · 工作区的只读 Worker，不是你的智能体：只能读和报告`,
+                      `v${trigger.action.workerVersion ?? ''} · the workspace’s read-only Worker, not your agent: it can only read and report`,
                     )}
                   </span>
                 </span>
@@ -509,10 +509,10 @@ function WaitingProposal({
     <DashboardCard
       title={
         isNew
-          ? t('入口智能体提议的定时任务', 'Proposed by the entry agent')
+          ? t('智能体提议的定时任务', 'Proposed by the agent')
           : t(
-              `入口智能体提议的改动 · 第 ${proposal.revision} 版`,
-              `Change proposed by the entry agent · revision ${proposal.revision}`,
+              `智能体提议的改动 · 第 ${proposal.revision} 版`,
+              `Change proposed by the agent · revision ${proposal.revision}`,
             )
       }
       data-testid="trigger-proposal"
@@ -568,7 +568,7 @@ function TriggerRevisions({ revisions }: { readonly revisions: readonly TriggerR
             <span className="text-3">
               {revision.author === 'person'
                 ? t('本人写的', 'Written by its person')
-                : t('入口智能体提议的', 'Proposed by the entry agent')}
+                : t('智能体提议的', 'Proposed by the agent')}
             </span>
             <time className="text-3" title={formatDateTime(revision.createdAt)}>
               {formatRelative(revision.createdAt, t)}
