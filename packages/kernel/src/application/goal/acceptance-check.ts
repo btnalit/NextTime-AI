@@ -187,7 +187,9 @@ export type AcceptanceCheckOutcome =
 
 /** Pending checks the platform makes (observations, fact checks) of a verifying run's latest round,
  *  and of the latest round of a step waiting on its acceptance in a running run, that are due and
- *  not leased; and pending rows whose round ended (any kind) — oldest first. */
+ *  not leased; and pending rows whose round ended (any kind) — oldest first. A step's check of a
+ *  kind this version does not make (OC-0) is not among the first: it would take a place in every
+ *  batch and never settle. */
 export async function listDueAcceptanceChecks(
   pool: PoolLike,
   limit = DEFAULT_ACCEPTANCE_CHECK_BATCH,
@@ -228,7 +230,8 @@ export async function listDueAcceptanceChecks(
                     and s.attempt_count = c.step_attempt as open) open
           where c.status = 'pending'
             and (not open.open
-                 or (c.next_attempt_at <= now()
+                 or (c.kind in ('observe_predicate', 'observe_absent', 'fact_predicate')
+                     and c.next_attempt_at <= now()
                      and (c.lease_until is null or c.lease_until <= now())
                      and c.round = (select max(m.round) from step_acceptance_checks m
                                      where m.workspace_id = c.workspace_id

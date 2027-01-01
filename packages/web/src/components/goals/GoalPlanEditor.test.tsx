@@ -3,6 +3,7 @@ import type {
   AcceptanceCheck,
   ApprovalPlanStep,
   GoalDetailWire,
+  PlanStep,
   WorkerPlanStep,
 } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -2259,5 +2260,30 @@ describe('the plan editor across an unmount (legacy 662)', () => {
     await screen.findByTestId('goal-detail');
     await waitFor(() => expect(sessionStorage.getItem('nexttime.drafts')).toBeNull());
     expect(screen.queryByTestId('goal-plan-editor')).toBeNull();
+  });
+
+  it('OC-0: nor while its plan has a check this version does not make; what was changed is kept for the upgrade', async () => {
+    const first = renderPage(scriptedHttp(handlers(paused(), workspace('p-alice', 'member'))));
+    await openEditor();
+    fireEvent.change(attempts(), { target: { value: '3' } });
+    await waitFor(() => expect(sessionStorage.getItem('nexttime.drafts')).not.toBeNull());
+    first.unmount();
+
+    const { planRevision } = goalDetail();
+    const [fetch, ...rest] = planRevision.plan.steps;
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'expiring' },
+      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+      relation: 'equals',
+    };
+    const steps = [{ ...fetch, acceptance: [compare] } as PlanStep, ...rest];
+    const later = paused({ planRevision: { ...planRevision, plan: { steps } } });
+    renderPage(scriptedHttp(handlers(later, workspace('p-alice', 'member'))));
+    const revise = (await screen.findByTestId('goal-op-revise')) as HTMLButtonElement;
+    expect(revise.disabled).toBe(true);
+    expect(screen.queryByTestId('goal-plan-editor')).toBeNull();
+    expect(sessionStorage.getItem('nexttime.drafts')).not.toBeNull();
   });
 });
