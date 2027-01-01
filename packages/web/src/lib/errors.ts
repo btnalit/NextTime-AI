@@ -125,7 +125,7 @@ const PRINCIPAL_REFUSAL_NEXT_STEPS: Readonly<
   Record<PrincipalRefusalReason, { readonly zh: string; readonly en: string }>
 > = {
   last_owner: {
-    zh: '工作区至少要保留一位有效的所有者，这一步会让它一个都不剩，所以什么也没有改。先把另一位成员设为所有者，再来做这一步。',
+    zh: '工作区至少要保留一位由人担任的有效所有者（服务账号不算），这一步会让它一个都不剩，所以什么也没有改。先把另一位成员设为所有者，再来做这一步。',
     en: 'A workspace always keeps at least one active human owner, and this would leave it with none, so nothing changed. Make another member an owner first, then do this.',
   },
   self_disable: {

@@ -613,8 +613,8 @@ export function ApprovalDetail({
       {blocking && !ownRequestLocked ? (
         <Notice tone="warn" icon={<Icon name="clock" size="s" />} testId="approval-blocking">
           {t(
-            'Worker 已暂停，等待你的决定。批准后由门执行，智能体拿不到凭证。',
-            'The Worker is blocked until you decide. Once approved the gate runs it; the agent never gets the credential.',
+            'Worker 已暂停，等待你的决定。批准后由门执行，智能体拿不到系统的凭证。',
+            'The Worker is blocked until you decide. Once approved the gate runs it; the agent never gets the system’s credential.',
           )}
         </Notice>
       ) : null}

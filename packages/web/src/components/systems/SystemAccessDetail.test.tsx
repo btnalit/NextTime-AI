@@ -296,6 +296,47 @@ describe('SystemAccessDetail', () => {
       expect(row.querySelector('.chip')?.textContent).toContain(chip);
       expect(row.textContent).not.toContain('可直接调用');
     });
+
+    it.each([
+      ['suspended_by_platform', '平台已暂停'],
+      ['not_granted', '用不了'],
+    ] as const)('a member who cannot reach the gate (%s) reads %s', async (reason, chip) => {
+      renderDetail(
+        callerReturning(() => gateWith({ operations: OPERATIONS })),
+        {
+          initialView: 'access',
+          props: {
+            directory: {
+              status: 'ready',
+              rows: [
+                {
+                  grantId: 'g-1',
+                  principalId: 'p-2',
+                  principalName: 'Lin',
+                  grantedBy: 'p-owner',
+                  createdAt: '2026-09-01T00:00:00.000Z',
+                },
+              ],
+            },
+            members: {
+              byPrincipal: new Map([
+                [
+                  'p-2',
+                  {
+                    gates: [{ ...readinessGate(NO_COUNTS), status: 'unreachable', reason }],
+                  } as unknown as ExecutionReadinessWire,
+                ],
+              ]),
+              failed: new Set(),
+              loading: false,
+              retry: () => undefined,
+            },
+          },
+        },
+      );
+      const row = await screen.findByTestId('system-access-reachability');
+      expect(row.querySelector('.chip')?.textContent).toBe(chip);
+    });
   });
 
   describe('legacy 215: whether the gate checks the definition the platform approved', () => {
