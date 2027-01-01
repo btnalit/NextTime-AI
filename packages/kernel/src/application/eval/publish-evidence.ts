@@ -17,11 +17,13 @@ import {
   type SkillPublishEvidenceWire,
   type SkillPublishFamilyEntryWire,
   type SkillPublishRecordWire,
+  type SkillPublishStatsWire,
   publishAcknowledgesVerdict,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { seesEveryDraft } from '../../governance/capability/index.js';
 import { shownFreeText } from '../../governance/redaction/index.js';
+import { type StatsPeriod, inPeriodSql } from '../task/index.js';
 import { skillDraftDigest } from '../worker/index.js';
 import {
   DRAFT_EVALUATION_VISIBLE_TO,
@@ -448,4 +450,45 @@ export async function readSkillPublishRecord(
         : [];
     }),
   };
+}
+
+/**
+ * RS4 (docs/goal-stats-read-models-design-2027-01-01.md §3.2): the Skill versions published in the
+ * period (by `published_at`), by what the evaluation their publish named had
+ * found — the record {@link readSkillPublishRecord} reads, counted: only its fixed columns, never the
+ * words of an acknowledgement.
+ */
+export async function readSkillPublishStats(
+  client: PoolClient,
+  workspaceId: string,
+  period: StatsPeriod,
+): Promise<SkillPublishStatsWire> {
+  const result = await client.query<Record<keyof SkillPublishStatsWire, number>>(
+    `select count(*)::int as published,
+            count(*) filter (where kept.evaluated and kept.verdict = 'inconclusive')::int
+              as inconclusive,
+            count(*) filter (where not kept.evaluated)::int as "noEvaluation",
+            count(*) filter (where kept.evaluated is null)::int as "notRecorded",
+            count(*) filter (where s.status = 'deprecated')::int as deprecated
+       from skills s
+       left join lateral (
+         select jsonb_typeof(a.payload -> 'evaluation' -> 'id') is not distinct from 'string'
+                  as evaluated,
+                a.payload -> 'evaluation' ->> 'verdict' as verdict
+           from audit_records a
+          where a.workspace_id = s.workspace_id and a.resource_id = s.id
+            and a.resource_type = 'skill' and a.action = $4
+            and a.payload -> 'params' -> 'version' = to_jsonb(s.version)
+            and not a.payload ? 'afterCommit'
+            and jsonb_typeof(a.payload -> 'acknowledgedFailures') = 'number'
+          order by a.created_at desc, a.id desc
+          limit 1
+       ) kept on true
+      where s.workspace_id = $1 and s.published_at is not null
+        and ${inPeriodSql('s.published_at', 2, 3)}`,
+    [workspaceId, period.from ?? null, period.before ?? null, PUBLISH_SKILL_AUDIT_ACTION],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error('readSkillPublishStats: an aggregate returned no row');
+  return row;
 }

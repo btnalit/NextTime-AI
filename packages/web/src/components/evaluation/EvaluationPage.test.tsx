@@ -147,12 +147,17 @@ function baseHandlers(role = 'builder', current: () => EvalSuiteWire = () => sui
   };
 }
 
-function renderPage(http: CapabilityCaller, suiteId?: string, onSelectSuite = vi.fn()) {
+function renderPage(
+  http: CapabilityCaller,
+  suiteId?: string,
+  onSelectSuite = vi.fn(),
+  tab: 'suites' | 'holds' = 'suites',
+) {
   render(
     <PermissionsProvider>
       <EvaluationPage
         http={http}
-        tab="suites"
+        tab={tab}
         itemId={suiteId}
         onNavigate={(_tab, id) => onSelectSuite(id)}
       />
@@ -678,31 +683,37 @@ describe('EvaluationPage (S10 E3-1a)', () => {
 });
 
 describe('EvaluationPage — the month’s evaluation budget (S10 E3-2a)', () => {
-  it('shows what is spent and left, what a trial costs and when the month resets', async () => {
+  it('says in one row what is spent of how much and when it resets; what qualifies it follows', async () => {
     const http = scriptedHttp({
       ...baseHandlers(),
       get_eval_budget: () => ({ ...BUDGET, unpricedTrials: 2 }),
     });
     renderPage(http);
-    const card = await screen.findByTestId('eval-budget');
+    const row = await screen.findByTestId('eval-budget');
     await waitFor(() =>
-      expect(within(card).getByTestId('eval-budget-line').textContent).toBe(
-        '本月已用 $2.50 / $10.00，剩余 $7.50',
+      expect(within(row).getByTestId('eval-budget-line').textContent).toBe(
+        '已用 $2.50 / $10.00 · 11月1日（UTC）重置',
       ),
     );
-    expect(within(card).getByTestId('eval-budget-estimate').textContent).toMatch(
-      /一次试跑约 \$0\.40/,
-    );
-    expect(within(card).getByTestId('eval-budget-estimate').textContent).toMatch(/UTC 自然月/);
+    expect(within(row).getByRole('img', { name: '已用 25%' })).toBeTruthy();
     // Legacy 1137: the reset date changes every month, so it is a `<time>`, which the screenshot
     // gate masks; as plain text it would turn the gate red on the first run of the next month.
-    expect(within(card).getByTestId('eval-budget-estimate').querySelector('time')?.dateTime).toBe(
+    expect(within(row).getByTestId('eval-budget-line').querySelector('time')?.dateTime).toBe(
       '2026-11-01T00:00:00.000Z',
     );
-    expect(within(card).getByTestId('eval-budget-unpriced').textContent).toMatch(/2 次试跑/);
-    expect(within(card).queryByTestId('eval-budget-exhausted')).toBeNull();
+    expect(within(row).getByTestId('eval-budget-notes').textContent).toMatch(/2 次试跑/);
+    expect(within(row).queryByTestId('eval-budget-exhausted')).toBeNull();
     // Only the owner sets it.
-    expect(within(card).queryByTestId('eval-budget-raise')).toBeNull();
+    expect(within(row).queryByTestId('eval-budget-adjust')).toBeNull();
+    // How the month runs is the page's own explanation (design 2026-12-24 §11.5 rule 1).
+    expect(screen.getByTestId('page-header-more').textContent).toMatch(/UTC 自然月/);
+  });
+
+  it('with nothing to add the row stands alone, and the owner changes the budget from it', async () => {
+    renderPage(scriptedHttp(baseHandlers('owner')));
+    const adjust = await screen.findByTestId('eval-budget-adjust');
+    expect(adjust.getAttribute('href')).toBe('#/govern/models?tab=quotas');
+    expect(screen.queryByTestId('eval-budget-notes')).toBeNull();
   });
 
   it('says how much of what is left the trials not ended yet hold (#833 review)', async () => {
@@ -711,11 +722,8 @@ describe('EvaluationPage — the month’s evaluation budget (S10 E3-2a)', () =>
       get_eval_budget: () => ({ ...BUDGET, committedUsd: 1.2 }),
     });
     renderPage(http);
-    const card = await screen.findByTestId('eval-budget');
-    await waitFor(() =>
-      expect(within(card).getByTestId('eval-budget-line').textContent).toBe(
-        '本月已用 $2.50 / $10.00，剩余 $7.50，其中约 $1.20 留给还没跑完的试跑',
-      ),
+    expect((await screen.findByTestId('eval-budget-notes')).textContent).toBe(
+      '剩下的里面约 $1.20 留给还没跑完的试跑。',
     );
   });
 
@@ -725,11 +733,9 @@ describe('EvaluationPage — the month’s evaluation budget (S10 E3-2a)', () =>
       get_eval_budget: () => ({ ...BUDGET, spentUsd: 10.2, trialCostUsd: null }),
     });
     renderPage(http);
-    const card = await screen.findByTestId('eval-budget');
-    const exhausted = await within(card).findByTestId('eval-budget-exhausted');
+    const row = await screen.findByTestId('eval-budget');
+    const exhausted = await within(row).findByTestId('eval-budget-exhausted');
     expect(exhausted.textContent).toMatch(/已经用完/);
-    expect(within(card).getByTestId('eval-budget-line').textContent).toMatch(/剩余 \$0\.00/);
-    expect(within(card).getByTestId('eval-budget-estimate').textContent).toMatch(/估不出/);
     await waitFor(() => expect(within(exhausted).getByTestId('eval-budget-raise')).toBeTruthy());
   });
 
@@ -787,17 +793,25 @@ const EVAL_HOLD = hold({
 describe('EvaluationPage — the evaluation seal’s pauses (S10 E3-2c, legacy 514)', () => {
   it('the owner sees whose agents are paused, how many refusals and where, and releases one with a required reason', async () => {
     let active = [hold(), EVAL_HOLD];
+    let reread: Promise<void> | undefined;
+    let answerReread = () => {};
     const http = scriptedHttp({
       ...baseHandlers('owner'),
-      list_eval_seal_holds: () => ({ items: active }),
+      list_eval_seal_holds: async () => {
+        await reread;
+        return { items: active };
+      },
       release_eval_seal_hold: (params) => {
         const { holdId } = params as { holdId: string };
         const released = active.find((row) => row.id === holdId);
         active = active.filter((row) => row.id !== holdId);
+        reread = new Promise((resolve) => {
+          answerReread = resolve;
+        });
         return { ...released, status: 'released' };
       },
     });
-    renderPage(http);
+    renderPage(http, undefined, vi.fn(), 'holds');
     const notice = await screen.findByTestId('eval-seal-holds');
     const rows = within(notice).getAllByTestId('eval-seal-hold-row');
     expect(rows).toHaveLength(2);
@@ -844,14 +858,17 @@ describe('EvaluationPage — the evaluation seal’s pauses (S10 E3-2c, legacy 5
         reason: 'the probing Skill is retired',
       }),
     );
+    // The line that says so has the focus while the list is read again, and keeps it after.
+    const said = await screen.findByTestId('eval-seal-hold-released');
+    await waitFor(() => expect(document.activeElement).toBe(said));
+    answerReread();
     await waitFor(() =>
       expect(screen.getAllByTestId('eval-seal-hold-row').map((row) => row.textContent)).toEqual([
         expect.stringContaining('bob'),
       ]),
     );
-    const said = screen.getByTestId('eval-seal-hold-released');
     expect(said.textContent).toContain('已解除：评测自己的智能体');
-    await waitFor(() => expect(document.activeElement).toBe(said));
+    expect(document.activeElement).toBe(said);
     // The evaluation's queued trials start once released, so its runs are read again.
     await waitFor(() =>
       expect(http.calls.filter((c) => c.name === 'list_draft_evaluations').length).toBeGreaterThan(
@@ -873,7 +890,7 @@ describe('EvaluationPage — the evaluation seal’s pauses (S10 E3-2c, legacy 5
         throw kernelError('conflict', 'hold already released');
       },
     });
-    renderPage(http);
+    renderPage(http, undefined, vi.fn(), 'holds');
     const row = await screen.findByTestId('eval-seal-hold-row');
     expect(row.textContent).toContain('你名下的智能体');
     expect(row.textContent).not.toContain('Me 名下');
@@ -906,7 +923,7 @@ describe('EvaluationPage — the evaluation seal’s pauses (S10 E3-2c, legacy 5
       },
       list_eval_seal_holds: () => ({ items: [hold()] }),
     });
-    renderPage(http);
+    renderPage(http, undefined, vi.fn(), 'holds');
     const notice = await screen.findByTestId('eval-seal-holds');
     expect(within(notice).queryByTestId('eval-seal-hold-release')).toBeNull();
     expect(within(notice).getByTestId('eval-seal-holds-owner-only').textContent).toContain(
@@ -914,12 +931,59 @@ describe('EvaluationPage — the evaluation seal’s pauses (S10 E3-2c, legacy 5
     );
   });
 
+  it('above the other tabs one line says agents are paused and leads to the tab, which counts them', async () => {
+    renderPage(
+      scriptedHttp({
+        ...baseHandlers('owner'),
+        list_eval_seal_holds: () => ({ items: [hold(), EVAL_HOLD] }),
+      }),
+    );
+    const line = await screen.findByTestId('eval-seal-holds-pointer');
+    expect(line.textContent).toContain('暂停了 2 组智能体');
+    expect(within(line).getByRole('link').getAttribute('href')).toBe('#/govern/evaluation/holds');
+    expect(screen.getByTestId('eval-tab-holds').textContent).toMatch(/暂停中的封存\s*2/);
+    // The list, and 解除, are in the tab only.
+    expect(screen.queryByTestId('eval-seal-holds')).toBeNull();
+  });
+
+  it('following that line puts the focus on the tab it leads to, since the line leaves', async () => {
+    const http = scriptedHttp({
+      ...baseHandlers('owner'),
+      list_eval_seal_holds: () => ({ items: [hold()] }),
+    });
+    const page = (tab: 'suites' | 'holds') => (
+      <PermissionsProvider>
+        <EvaluationPage http={http} tab={tab} onNavigate={vi.fn()} />
+      </PermissionsProvider>
+    );
+    const { rerender } = render(page('suites'));
+    fireEvent.click(within(await screen.findByTestId('eval-seal-holds-pointer')).getByRole('link'));
+    rerender(page('holds'));
+    expect(screen.queryByTestId('eval-seal-holds-pointer')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('eval-tab-holds'));
+  });
+
+  it('with nothing paused the tab says so; to who may not read the pauses it says who can', async () => {
+    renderPage(scriptedHttp(baseHandlers('owner')), undefined, vi.fn(), 'holds');
+    expect((await screen.findByTestId('eval-seal-holds-empty')).textContent).toContain(
+      '没有暂停中的智能体',
+    );
+    cleanup();
+    const builder = scriptedHttp(baseHandlers('builder'));
+    renderPage(builder, undefined, vi.fn(), 'holds');
+    expect((await screen.findByTestId('eval-seal-holds-not-yours')).textContent).toContain(
+      '审计员',
+    );
+    expect(builder.calls.some((c) => c.name === 'list_eval_seal_holds')).toBe(false);
+  });
+
   it('a builder never reads the pauses, and with nothing paused nothing shows', async () => {
     const builder = scriptedHttp(baseHandlers('builder'));
     renderPage(builder);
     await screen.findByTestId('eval-suite-row');
     expect(builder.calls.some((c) => c.name === 'list_eval_seal_holds')).toBe(false);
-    expect(screen.queryByTestId('eval-seal-holds')).toBeNull();
+    expect(screen.queryByTestId('eval-seal-holds-pointer')).toBeNull();
+    expect(screen.queryByTestId('eval-tab-holds')).toBeNull();
     cleanup();
 
     const owner = scriptedHttp(baseHandlers('owner'));
@@ -928,6 +992,6 @@ describe('EvaluationPage — the evaluation seal’s pauses (S10 E3-2c, legacy 5
       expect(owner.calls.some((c) => c.name === 'list_eval_seal_holds')).toBe(true),
     );
     await screen.findByTestId('eval-suite-row');
-    expect(screen.queryByTestId('eval-seal-holds')).toBeNull();
+    expect(screen.queryByTestId('eval-seal-holds-pointer')).toBeNull();
   });
 });

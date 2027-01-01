@@ -36,7 +36,7 @@
 | 设置 · 账户 | `#/settings`、`#/settings/account`（旧 `#/me/account` 永久保留为别名） | 显示名、登录名与平台角色（只读）、我的工作区（各自的角色，可就地切换）。API key 会话下换成「设置密码以启用密码登录」 | 全员；没有工作区的平台管理员也能打开 | `PATCH /api/auth/me`、`POST /api/auth/claim`、`get_workspace` |
 | 设置 · 外观 | `#/settings/appearance` | 主题（跟随系统、浅色、深色，第 6 批）与界面语言，即点即生效，存在这台浏览器 | 全员；没有工作区也能打开 | 无 |
 | 设置 · 我的智能体 | `#/settings/agent`（旧 `#/me/agent` 永久保留为别名） | 自己入口智能体的模型、能力排除清单、提示词、低风险自动批准；右侧「当前生效」。别人的由所有者在成员详情里改（第 5 批） | 全员 | `get_agent_profile`、`set_agent_profile`、`get_agent_policy`、`list_models`、`list_skills`、`list_worker_definitions`、`execution_readiness` |
-| 设置 · 连接 | `#/settings/connections` | 我在各系统上的账户（本工作区从平台启用的系统，逐个「录入我的凭证」）；接 Claude Code / MCP | 全员；签发自己的 Handle 只有所有者 | `list_available_gate_instances`、`issue_gate_credential_token`、`issue_handle` |
+| 设置 · 连接 | `#/settings/connections` | 我在各系统上的账户（本工作区从平台启用的系统；按成员各自账户执行的那些带「录入我的凭证」，用共享凭证或门自己凭证的写明不用录）；给本机的 Claude Code 等客户端签发凭证；页头的工作区菜单（属于两个以上工作区时） | 全员；签发自己的 Handle 只有所有者 | `list_available_gate_instances`、`issue_gate_credential_token`、`issue_handle` |
 | 设置 · 安全 | `#/settings/security` | 密码、绑定 API key（只给密码会话）、会话凭证（列出与撤销）、这台浏览器登出 / 清除密钥 | 全员；没有工作区也能打开 | `POST /api/auth/password`、`POST /api/auth/bind-api-key`、`list_handles`、`revoke_handle` |
 
 ### 1.3 能力、管理（原「治理」组的页面，作用于当前工作区：能力目录、能力包与评测在「能力」，其余在「管理」；Explorer 外链在图谱页头，见 1.2 图谱一行）
@@ -47,7 +47,7 @@
 | 系统与授权 | `#/govern/systems`、`#/govern/systems/<门 id>`，参数 `tab`（`available`、`requests`）、`complete`、`credential`，打开的系统用 `view`（`actions`、`secret`、`address`，`access` 或不带就是授权）；旧地址 `#/govern/access` 同页 | 三个标签（第 5 批）：已接入——左边系统列表，右边打开的系统，分动作、授权（按成员、按动作）两个标签，自接的门多连接密钥、地址两个标签；可启用——待启用的平台实例、录入我的凭证；连接申请。页头「接入一个系统」向导 | 页面全员可开；授权、接入、看连接申请队列：所有者；提申请、录入自己的凭证：成员及以上 | `execution_readiness`、`list_gatekeepers`、`get_gatekeeper`、`list_grants`、`grant_capability`、`revoke_capability`、`list_connection_requests`、`request_connection`、`cancel_connection_request`、`create_connection`、`list_available_gate_instances`、`enable_gate_instance`、`request_gate_instance_enable`、`mint_connection_secret`、`rotate_connection_secret`、`issue_gate_credential_token`、`propose_gate_address_change` |
 | 能力目录 | `#/govern/catalog/<标签>[/<条目>]` | 4 个标签，四类定义：Operation、Worker、Skill、流程，见 1.5 | 读：全员；提议与发布：构建者及以上 | 见 1.5 |
 | 能力包 | `#/govern/catalog/installed`（默认）、`#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]` | 3 个标签：已安装、可安装、安装记录，见 1.5；一个包装没装，地址都是 `packs/<包名>` | 读：全员；安装、升级、撤销：所有者 | 见 1.5 |
-| 评测 | `#/govern/evaluation/<suites\|drafts>[/<id>]` | 用例集与用例、试跑、月度评测预算、草稿评测、评测封存暂停的解除 | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
+| 评测 | `#/govern/evaluation/<suites\|drafts\|holds>[/<id>]` | 用例集与用例、试跑、同一条用例的两次试跑对比、月度评测预算、草稿评测、暂停中的封存与解除（`holds`，只有所有者和审计员有这个标签） | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
 | 模型与配额 | `#/govern/models`（`?tab=quotas`、`policies`、`agent`） | 四个标签：模型（三层「谁能选什么」加平台接入的模型，只读）、配额（花费与存储、任务两张卡，日成本和评测预算带已用；用量趋势只给所有者）、审批策略（规则表、「总是允许」清单与收回）、智能体策略；每个标签底部一行「最近变更」 | 模型、智能体策略：全员可看；配额、审批策略：运维及以上可看；修改：所有者，其他人看不到修改入口 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
 | 审计 | `#/govern/audit`（筛选参数 `actorPrincipalId`、`action`、`resourceType`、`resourceId`、`actingThrough`、`reads`、`actionRequestId`，时间用 `within`（`1h`、`24h`、`7d`、`30d`）或 `from`、`to`；抽屉参数 `nodeId`、`historyOf`） | 一排筛选加审计记录表格，行展开看审批上下文和原始负载；溯源、对象的历史在抽屉里；「高级」里按编号查溯源和历史、追因果、找先例；导出当前结果；保存筛选（只在这个浏览器） | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
 
@@ -81,7 +81,7 @@
 | 能力包 | 可安装 | `packs`（旧名 `modules` 仍可用） | 同上 |
 | 能力包 | 安装记录 | `changes` | `list_change_segments`、`get_change_segment`、`preview_roll_back_change_segment`、`roll_back_change_segment`、`verify_change_segment` |
 | 审批中心 | 管理员提案（只给所有者；旧地址 `#/govern/catalog/proposals[/<段 id>]` 替换到这里） | `?tab=proposals[&item=<段 id>]` | `list_admin_proposal_segments`、`preview_admin_proposal_segment`、`apply_admin_proposal_segment`、`reject_admin_proposal_segment` |
-| 评测 | 用例集、草稿评测 | `suites`、`drafts` | 见 1.3 |
+| 评测 | 用例集、草稿评测、暂停中的封存 | `suites`、`drafts`、`holds` | 见 1.3 |
 | 集成 | 连接器、门实例、自己接入的门、外部运行时 | `?tab=connectors\|instances\|self\|runtimes` | 见 1.4 |
 | 管理员提案（平台） | 提案、平台变更记录 | 路径段 `records` | 见 1.4 |
 
