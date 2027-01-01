@@ -181,6 +181,9 @@ real_journey_run() {
   journey=$1
   i=$2
   since=$(psql_ws "select now()")
+  # Kept where JOURNEY_ARCHIVE_DIR says (staging-rehearsal.sh): this run's line, and what its check
+  # was given, for scripts/journey-replay.mjs.
+  JOURNEY_ARCHIVE=${JOURNEY_ARCHIVE_DIR:+$JOURNEY_ARCHIVE_DIR/$(printf '%s' "$WORKSPACE_ID" | cut -c1-8)-$journey-$i}
   plan=none state=none review=none checked=not_run kinds=none outcome=none agree=na forms=unseen stored=not_run ok=0
   real_journey_ask "$(real_journey_prompt "$journey")"
   if [ -n "$goal" ]; then
@@ -227,7 +230,11 @@ real_journey_run() {
   fi
   REAL_SCREEN_DETAIL=""
   [ "${REAL_SCREEN:-0}" -eq 0 ] || real_screen_detail "$goal"
-  real_run_line "journey_$journey" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} goals=$goals propose_goal_calls=${calls%%,*} failed=${calls#*,} plan=$plan state=$state check=$checked kinds=$kinds stored=$stored review=$review agree=$agree credentials=$forms outcome=$outcome turn_tools=${tc:-0}/${te:-0} tokens=$(real_journey_tokens "$since")$REAL_SCREEN_DETAIL"
+  rjr_line=$(real_run_line "journey_$journey" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} goals=$goals propose_goal_calls=${calls%%,*} failed=${calls#*,} plan=$plan state=$state check=$checked kinds=$kinds stored=$stored review=$review agree=$agree credentials=$forms outcome=$outcome turn_tools=${tc:-0}/${te:-0} tokens=$(real_journey_tokens "$since")$REAL_SCREEN_DETAIL")
+  printf '%s\n' "$rjr_line"
+  [ -z "$JOURNEY_ARCHIVE" ] || { mkdir -p "$(dirname "$JOURNEY_ARCHIVE")" && printf '%s\n' "$rjr_line" >"$JOURNEY_ARCHIVE.run"; } ||
+    echo "NOTE journey-archive could not keep the RUN line of $journey $i"
+  JOURNEY_ARCHIVE=""
   real_stat_add "journey_$journey" "$ok" "${tc:-0}" "${te:-0}" 0 0
   return 0
 }

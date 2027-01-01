@@ -60,13 +60,15 @@ function conflictHttp(overrides: Parameters<typeof scriptedHttp>[0] = {}): Scrip
   });
 }
 
-function renderPanel(http: ScriptedHttp, onResolved = vi.fn()) {
+const READ = { status: 'ready', data: null, refreshing: false, refreshError: null } as const;
+
+function renderPanel(http: ScriptedHttp, onReload = vi.fn()) {
   render(
     <GraphObjectsProvider http={http} identityKeys={new Map([['Host', ['hostname']]])}>
-      <ConflictsPanel http={http} conflicts={[CONFLICT]} loading={false} onResolved={onResolved} />
+      <ConflictsPanel http={http} conflicts={[CONFLICT]} state={READ} onReload={onReload} />
     </GraphObjectsProvider>,
   );
-  return onResolved;
+  return onReload;
 }
 
 describe('ConflictsPanel — R-47: the two Facts are on screen before a side is chosen', () => {
@@ -140,7 +142,7 @@ describe('ConflictsPanel — R-47: the two Facts are on screen before a side is 
 
   it('resolves from under the comparison with the chosen side and a reason, then reloads', async () => {
     const http = conflictHttp();
-    const onResolved = renderPanel(http);
+    const onReload = renderPanel(http);
     fireEvent.click(screen.getByTestId('graph-conflict-review'));
     await screen.findAllByTestId('graph-conflict-side');
 
@@ -152,7 +154,7 @@ describe('ConflictsPanel — R-47: the two Facts are on screen before a side is 
     });
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
 
-    await waitFor(() => expect(onResolved).toHaveBeenCalled());
+    await waitFor(() => expect(onReload).toHaveBeenCalled());
     expect(http.callsTo('resolve_conflict')).toEqual([
       {
         conflictId: CONFLICT.id,

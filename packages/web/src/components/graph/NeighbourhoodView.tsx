@@ -1,7 +1,8 @@
 import type { ConflictWire, FactWire } from '@nexttime/shared';
-import type { KeyboardEvent } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { shortId } from '../../lib/format.js';
 import { type Freshness, freshnessLabel, freshnessOf } from '../../lib/graph-freshness.js';
+import { CENTRE_R, NODE_R, type RingPoint, clipToRoom, ringLayout } from '../../lib/graph-ring.js';
 import { neighbourId } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
 import { ownEntry } from '../../lib/own.js';
@@ -16,27 +17,15 @@ export interface NeighbourhoodViewProps {
   readonly onFocus: (objectId: string) => void;
 }
 
-/** Neighbours drawn on the ring; the rest are counted in the centre label. A ring of more is
- *  unreadable at this size — the list below is the complete view. */
+/** Neighbours drawn on the ring; the rest are counted in the centre. A ring of more is unreadable
+ *  at this size — the list of Facts is the complete view. */
 export const RING_MAX = 24;
 
-const WIDTH = 520;
-const HEIGHT = 360;
-const CX = WIDTH / 2;
-const CY = HEIGHT / 2;
-const RING_R = 128;
-const NODE_R = 12;
-const CENTRE_R = 18;
-const LABEL_MAX = 16;
+/** The picture's size until it is measured (and where nothing measures it: a unit test). */
+const UNMEASURED = { width: 440, height: 400 };
 
-function clip(text: string): string {
-  return text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX - 1)}…` : text;
-}
-
-interface RingNode {
+interface RingNode extends RingPoint {
   readonly id: string;
-  readonly x: number;
-  readonly y: number;
   /** Freshness tone of the strongest edge to this neighbour (danger > warn > neutral > ok). */
   readonly edgeTone: string;
   /** The worst freshness among the Facts to this neighbour — the node's mark and its name. */
@@ -51,13 +40,14 @@ const TONE_RANK: Readonly<Record<string, number>> = { danger: 3, warn: 2, neutra
 const TONE_MARK: Readonly<Record<string, string>> = { ok: '✓', warn: '!', danger: '×' };
 
 /**
- * components/graph/NeighbourhoodView (plan §5.7 "compact neighbourhood picture", optional):
- * the focused Object in the centre and up to `RING_MAX` distinct neighbours on a ring, one edge
- * per neighbour coloured by the worst freshness among the Facts joining them — drawn with inline
- * SVG and a fixed layout (no physics, no dependency: plan §3 "不做"). Each neighbour is a
- * focusable `role="button"` group (Enter / Space / click focuses it — the same action as the list's
- * "展开"), so the picture is a shortcut, never the only path (§5.9 principle 6). Colours come
- * from `styles/graph.css` classes over the semantic tokens; every node also carries its label.
+ * components/graph/NeighbourhoodView (plan §5.7 "compact neighbourhood picture"): the focused
+ * Object in the centre and up to `RING_MAX` distinct neighbours on a ring, one line per neighbour
+ * coloured by the worst freshness among the Facts joining them — inline SVG and a fixed layout
+ * (`lib/graph-ring.ts`: no name where a line passes), drawn at the size the card has, so its text
+ * is the page's own 12px at every width. Each neighbour is a focusable `role="button"` group
+ * (Enter / Space / click focuses it — the same action as its name in the list), so the picture is
+ * a shortcut, never the only path (§5.9 principle 6). Colours come from `styles/graph.css` classes
+ * over the semantic tokens; every node also carries its name and its mark.
  */
 export function NeighbourhoodView({
   objectId,
@@ -100,17 +90,31 @@ export function NeighbourhoodView({
   const shown = all.slice(0, RING_MAX);
   const overflow = all.length - shown.length;
   useResolvedObjects(shown.map(([id]) => id));
-  const nodes: RingNode[] = shown.map(([id, edge], index) => {
-    const angle = (index / shown.length) * Math.PI * 2 - Math.PI / 2;
-    return {
-      id,
-      x: CX + Math.cos(angle) * RING_R,
-      y: CY + Math.sin(angle) * RING_R,
-      edgeTone: edge.tone,
-      edgeLabel: edge.label,
-      edgeCount: edge.count,
+  const frame = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState(UNMEASURED);
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (element === null || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = element;
+      if (width === 0 || height === 0) return;
+      setSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      );
     };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const ring = ringLayout(shown.length, size.width, size.height);
+  const nodes: RingNode[] = ring.points.flatMap((point, index) => {
+    const entry = shown[index];
+    if (entry === undefined) return [];
+    const [id, edge] = entry;
+    return [{ ...point, id, edgeTone: edge.tone, edgeLabel: edge.label, edgeCount: edge.count }];
   });
+  const conflicted = all.some(([, edge]) => edge.tone === 'danger');
 
   function onNodeKey(event: KeyboardEvent<SVGGElement>, id: string): void {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -125,95 +129,105 @@ export function NeighbourhoodView({
   const neighbourLabelEn = `${centreLabel} with ${neighbourCount} neighbours`;
   return (
     <figure className="graph-picture" data-testid="graph-picture">
-      <svg
-        className="graph-svg"
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        role="img"
-        aria-label={t(neighbourLabelZh, neighbourLabelEn)}
-      >
-        <title>
-          {centreLabel} — {all.length} {t('邻居', 'neighbours')}
-        </title>
-        {nodes.map((node) => (
-          <line
-            key={`edge-${node.id}`}
-            className={`graph-edge graph-edge-${node.edgeTone}`}
-            x1={CX}
-            y1={CY}
-            x2={node.x}
-            y2={node.y}
-            strokeWidth={node.edgeCount > 1 ? 2.5 : 1.5}
-          />
-        ))}
-        <g className="graph-node graph-node-centre" data-testid="graph-node-centre">
-          <circle cx={CX} cy={CY} r={CENTRE_R} />
-          <text x={CX} y={CY + CENTRE_R + 14} textAnchor="middle" className="graph-node-label">
-            {clip(centreLabel)}
-          </text>
-          {overflow > 0 ? (
-            <text x={CX} y={CY + 4} textAnchor="middle" className="graph-node-overflow">
-              +{overflow}
-            </text>
-          ) : null}
-        </g>
-        {nodes.map((node) => {
-          const name = nameOf(node.id);
-          const label = name ?? shortId(node.id);
-          const freshness = freshnessLabel(node.edgeLabel, t);
-          const mark = ownEntry(TONE_MARK, node.edgeTone);
-          return (
-            <g
-              key={node.id}
-              className={`graph-node graph-node-${node.edgeTone}${name === undefined ? ' graph-node-bare' : ''}`}
-              // biome-ignore lint/a11y/useSemanticElements: an SVG node cannot be a <button>; the group carries role / tabIndex / Enter+Space itself, and the same action is a real button in the list below.
-              role="button"
-              tabIndex={0}
-              aria-label={t(
-                `聚焦 ${label}（${freshness}，${node.edgeCount} 条事实）`,
-                `Focus ${label} (${freshness}, ${node.edgeCount} facts)`,
-              )}
-              data-freshness={node.edgeTone}
-              data-testid="graph-node"
-              data-object-id={node.id}
-              onClick={() => onFocus(node.id)}
-              onKeyDown={(event) => onNodeKey(event, node.id)}
-            >
-              <title>
-                {t(
-                  `${label} · ${freshness} · ${node.edgeCount} 条事实`,
-                  `${label} · ${freshness} · ${node.edgeCount} facts`,
-                )}
-              </title>
-              <circle cx={node.x} cy={node.y} r={NODE_R} />
-              {mark !== undefined ? (
-                <text x={node.x} y={node.y + 4} textAnchor="middle" className="graph-node-mark">
-                  {mark}
-                </text>
-              ) : null}
+      <div className="graph-picture-frame" ref={frame}>
+        <svg
+          className="graph-svg"
+          viewBox={`0 0 ${size.width} ${size.height}`}
+          // biome-ignore lint/a11y/useSemanticElements: an SVG element; `img` would hide the nodes inside it, which are controls.
+          role="group"
+          aria-label={t(neighbourLabelZh, neighbourLabelEn)}
+        >
+          {nodes.map((node) => (
+            <line
+              key={`edge-${node.id}`}
+              className={`graph-edge graph-edge-${node.edgeTone}`}
+              x1={ring.cx}
+              y1={ring.cy}
+              x2={node.edge.x}
+              y2={node.edge.y}
+            />
+          ))}
+          <g className="graph-node graph-node-centre" data-testid="graph-node-centre">
+            <title>{centreLabel}</title>
+            <circle cx={ring.cx} cy={ring.cy} r={CENTRE_R} />
+            {ring.centreLabel !== null ? (
               <text
-                x={node.x}
-                y={node.y + NODE_R + 12}
-                textAnchor="middle"
+                x={ring.centreLabel.x}
+                y={ring.centreLabel.y}
+                textAnchor={ring.centreLabel.anchor}
                 className="graph-node-label"
               >
-                {clip(label)}
+                {clipToRoom(centreLabel, ring.centreLabel.room)}
               </text>
-            </g>
-          );
-        })}
-      </svg>
-      <figcaption className="text-3 text-small">
-        {t(
-          <>
-            环上最多 {RING_MAX} 个邻居。每个邻居标出它与中心之间各事实里最差的新鲜度：✓ 新鲜，!
-            陈旧（点线），× 冲突（粗线），空心为无观测或已失效（虚线）。
-          </>,
-          <>
-            At most {RING_MAX} on the ring. Each neighbour shows the worst freshness among the Facts
-            joining it to the centre: ✓ fresh, ! aging (dotted), × conflict (heavy), hollow for no
-            observation or invalidated (dashed).
-          </>,
-        )}
+            ) : null}
+            {overflow > 0 ? (
+              <text x={ring.cx} y={ring.cy + 4} textAnchor="middle" className="graph-node-overflow">
+                +{overflow}
+              </text>
+            ) : null}
+          </g>
+          {nodes.map((node) => {
+            const name = nameOf(node.id);
+            const label = name ?? shortId(node.id);
+            const freshness = freshnessLabel(node.edgeLabel, t);
+            const mark = ownEntry(TONE_MARK, node.edgeTone);
+            return (
+              <g
+                key={node.id}
+                className={`graph-node graph-node-${node.edgeTone}${name === undefined ? ' graph-node-bare' : ''}`}
+                // biome-ignore lint/a11y/useSemanticElements: an SVG node cannot be a <button>; the group carries role / tabIndex / Enter+Space itself, and the same action is a real link in the list beside it.
+                role="button"
+                tabIndex={0}
+                aria-label={t(
+                  `聚焦 ${label}（${freshness}，${node.edgeCount} 条事实）`,
+                  `Focus ${label} (${freshness}, ${node.edgeCount} facts)`,
+                )}
+                data-freshness={node.edgeTone}
+                data-testid="graph-node"
+                data-object-id={node.id}
+                onClick={() => onFocus(node.id)}
+                onKeyDown={(event) => onNodeKey(event, node.id)}
+              >
+                <title>
+                  {t(
+                    `${label} · ${freshness} · ${node.edgeCount} 条事实`,
+                    `${label} · ${freshness} · ${node.edgeCount} facts`,
+                  )}
+                </title>
+                <circle cx={node.x} cy={node.y} r={NODE_R} />
+                {mark !== undefined ? (
+                  <text x={node.x} y={node.y + 4} textAnchor="middle" className="graph-node-mark">
+                    {mark}
+                  </text>
+                ) : null}
+                <text
+                  x={node.label.x}
+                  y={node.label.y}
+                  textAnchor={node.label.anchor}
+                  className="graph-node-label"
+                >
+                  {clipToRoom(label, node.label.room)}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      {/* One line a neighbour, in the worst freshness among its Facts; the stroke says it without
+          the colour. */}
+      <figcaption className="graph-picture-key">
+        <span>{t('实线 新鲜', 'Solid: fresh')}</span>
+        <span>{t('点线 陈旧', 'Dotted: aging')}</span>
+        <span>{t('虚线 无观测', 'Dashed: no observation')}</span>
+        {conflicted ? <span>{t('粗线 冲突', 'Heavy: conflict')}</span> : null}
+        {overflow > 0 ? (
+          <span>
+            {t(
+              `另有 ${overflow} 个没有画出，都在事实列表里`,
+              `${overflow} more are in the list of Facts only`,
+            )}
+          </span>
+        ) : null}
       </figcaption>
     </figure>
   );

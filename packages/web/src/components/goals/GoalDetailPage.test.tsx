@@ -1045,6 +1045,74 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       expect(within(spec).getByTestId('goal-step-spec-model').textContent).toBe('small-model');
     });
 
+    it('each step that writes no facts says so in one sentence, whoever’s capabilities leave 断言事实 out (legacy 1186)', async () => {
+      const SILENT_WORKER = '77777777-7777-4777-8777-777777777777';
+      const HIDDEN_WORKER = '88888888-8888-4888-8888-888888888888';
+      const writes = { definitionId: WORKER_ID, version: 2 };
+      const silent = { definitionId: SILENT_WORKER, version: 1 };
+      const hidden = { definitionId: HIDDEN_WORKER, version: 1 };
+      const steps = [
+        { key: 'own-list', worker: writes, spec: { capabilities: ['get_object'] } },
+        { key: 'own-empty', worker: writes, spec: { capabilities: [] } },
+        { key: 'kept-list', worker: silent, spec: { instructions: 'Look only.' } },
+        { key: 'nothing-set', worker: silent },
+        { key: 'kept-unread', worker: hidden, spec: { instructions: 'Look only.' } },
+        { key: 'nothing-set-unread', worker: hidden },
+        { key: 'own-writes', worker: silent, spec: { capabilities: ['assert_fact'] } },
+        { key: 'default-writes', worker: writes },
+      ];
+      const goal = (status: 'proposed' | 'completed') => {
+        const base = goalDetail();
+        return goalDetail({
+          status,
+          steps: [],
+          planRevision: {
+            ...base.planRevision,
+            plan: { ...base.planRevision.plan, steps },
+          },
+        });
+      };
+      const handlers = (status: 'proposed' | 'completed') => ({
+        ...baseHandlers(goal(status)),
+        get_worker_definition: (params: unknown) => {
+          const { definitionId } = params as { definitionId: string };
+          if (definitionId === HIDDEN_WORKER) return null;
+          return definitionId === SILENT_WORKER
+            ? { ...definition, id: SILENT_WORKER, definition: { capabilities: ['get_object'] } }
+            : definition;
+        },
+      });
+      const lines = () =>
+        screen.getAllByTestId('goal-step').map((row) => [
+          row.dataset.stepKey,
+          ...within(row)
+            .queryAllByTestId('goal-step-facts')
+            .map((line) => line.textContent),
+        ]);
+      const none = '这一步不写事实：它的能力里没有「断言事实」，报告的事实不会进图谱。';
+      const unknown = '看不出这一步写不写事实：它沿用 Worker 定义的能力，而这个版本的定义读不到。';
+      const { unmount } = renderPage(scriptedHttp(handlers('proposed')));
+      await waitFor(() =>
+        expect(lines()).toEqual([
+          ['own-list', none],
+          ['own-empty', none],
+          ['kept-list', none],
+          ['nothing-set', none],
+          ['kept-unread', unknown],
+          ['nothing-set-unread', unknown],
+          ['own-writes'],
+          ['default-writes'],
+        ]),
+      );
+      unmount();
+      // A goal that ended may have run before the kernel went by this: nothing is claimed of it.
+      renderPage(scriptedHttp(handlers('completed')));
+      await waitFor(() =>
+        expect(screen.getAllByTestId('goal-step-spec-base-unreadable')).toHaveLength(1),
+      );
+      expect(screen.queryByTestId('goal-step-facts')).toBeNull();
+    });
+
     it('on a running goal, a step with a WorkerSpec says it was admitted when it started', async () => {
       const base = goalDetail();
       const detail = goalDetail({
