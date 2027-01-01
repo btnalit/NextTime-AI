@@ -335,6 +335,7 @@ export function DataTable<T>({
   const tableElement = (
     <Table
       aria-label={ariaLabel}
+      scrollerLabel={sticky && !rowActions && !onRowClick ? ariaLabel : undefined}
       data-testid={testId}
       className={sticky ? 'w-max min-w-full bg-surface-1' : undefined}
     >

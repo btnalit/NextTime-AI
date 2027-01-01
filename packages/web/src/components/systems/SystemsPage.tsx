@@ -5,7 +5,7 @@ import type {
   OperationSummaryWire,
   Role,
 } from '@nexttime/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   invalidateCapability,
   useCapability,
@@ -623,7 +623,7 @@ export function SystemsPage({
   }
   // The button pressed is gone with the row it was on, so focus goes on to the next step.
   const nextStepButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (justEnabled !== null) nextStepButton.current?.focus();
   }, [justEnabled]);
   // 「找系统…」 in the list.
