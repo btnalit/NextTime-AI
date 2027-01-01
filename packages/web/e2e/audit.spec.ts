@@ -69,6 +69,43 @@ test.describe('audit page', () => {
       .toEqual([1, 0]);
   });
 
+  test('C-021: 时间 narrows the stream to a span or a stretch, and the address holds it', async ({
+    page,
+  }) => {
+    await login(page, API_KEY as string);
+    // Signing in reads the workspace: there is a record of the last minutes, and none of 2020.
+    await page.goto('/#/govern/audit?reads=1');
+    await page.getByLabel('时间', { exact: true }).selectOption({ label: '最近 1 小时' });
+    await expect(page).toHaveURL(/within=1h/);
+    await expect(page.getByTestId('audit-row').first()).toBeVisible({ timeout: 15_000 });
+
+    await page.getByLabel('时间', { exact: true }).selectOption({ label: '指定时间…' });
+    await page.getByLabel('从', { exact: true }).fill('2020-01-01T00:00');
+    await page.getByLabel('到', { exact: true }).fill('2020-01-02T00:00');
+    await expect(page).toHaveURL(/from=2020-01-01.*to=2020-01-02|from=2019-12-31.*to=2020-01-01/);
+    await expect(page.getByTestId('audit-empty')).toBeVisible({ timeout: 15_000 });
+    // Opened again from its address, the same stretch is asked.
+    await page.reload();
+    await expect(page.getByLabel('从', { exact: true })).toHaveValue('2020-01-01T00:00', {
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId('audit-empty')).toBeVisible({ timeout: 15_000 });
+
+    // By keyboard, as a person gives it: a date and no time is taken away, and the page says so
+    // instead of showing an end the list does not have; typed through, the year stops at four digits.
+    const to = page.getByLabel('到', { exact: true });
+    await page.goto('/#/govern/audit?reads=1&from=2020-01-01T00:00:00.000Z');
+    await expect(to).toHaveValue('', { timeout: 15_000 });
+    await to.pressSequentially('12312019');
+    await page.getByRole('heading', { level: 1 }).click();
+    await expect(page.getByTestId('audit-time-to-dropped')).toContainText('没有填全');
+    await expect(page).not.toHaveURL(/to=/);
+    await to.pressSequentially('123120190530P');
+    await expect(to).toHaveValue('2019-12-31T17:30');
+    await expect(page.getByTestId('audit-time-backwards')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('audit-time-to-dropped')).toHaveCount(0);
+  });
+
   test('a record opens in place, and its object’s history opens over the same list', async ({
     page,
   }) => {

@@ -125,6 +125,7 @@ export {
   GoalRunStateError,
   DEFAULT_MAX_PROPOSED_GOALS_PER_REQUESTER,
   ProposedGoalLimitError,
+  TurnAlreadyProposedGoalError,
   type RejectGoalRunInput,
   confirmGoalRun,
   createGoalRun,

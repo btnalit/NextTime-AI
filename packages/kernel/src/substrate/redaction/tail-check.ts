@@ -1,6 +1,14 @@
 import { SECRET_FIELD_MASK, namesASecretField } from '@nexttime/shared';
 import { namesASecretValue } from './secret-values.js';
-import { ASSIGN, BLANKS, BLANKS_MAX, FLAG_SEPARATOR } from './separators.js';
+import {
+  AFTER_JSON_ESCAPE,
+  ASSIGN,
+  BLANKS,
+  BLANKS_MAX,
+  FLAG_SEPARATOR,
+  JSON_ESCAPE_MAX,
+  nameAfterEscape,
+} from './separators.js';
 
 /**
  * substrate/redaction/tail-check: the check that a value read after a secret's name closed
@@ -64,11 +72,14 @@ const QUOTE_MAX = 8;
  *  (`-API_TOKEN=x`). Read from where a name character stood before them, as the second form did,
  *  those two were no name here while the value rules hid a value after them, and where that value
  *  stopped at a quote, the rest of it showed (`.--password x"<密钥>\"`, legacy 990).
+ *  Right after an escape of the string it is written in (`AFTER_JSON_ESCAPE`), a `--flag` starts
+ *  too; a bare name takes the escape's letters in, and `isSecretName` reads it without them as well
+ *  (`nameAfterEscape`).
  *  Linear: a name starts only where none of its own characters stands before it, and is matched as
  *  one run before what follows it is tried. Each form starts with a `-`, a letter, a backslash or a
  *  quote: the lookahead in front passes over every other position before a lookbehind is tried. */
 const NAME = new RegExp(
-  String.raw`(?=[-A-Za-z\\"'])(?:(?<![A-Za-z0-9-])(--)([A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})|(?:(?<![A-Za-z0-9_.-])|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,${NAME_MAX - 1}}=))((?:\\{0,${QUOTE_MAX - 1}}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,${NAME_MAX - 1}})((?:\\{0,${QUOTE_MAX - 1}}["'])?)${BLANKS}(${ASSIGN})${BLANKS}|(?<![A-Za-z0-9_.-])(\\{0,${QUOTE_MAX - 1}})"([^"'\s:=]{1,${NAME_MAX}}?)\8"${BLANKS}(${ASSIGN})${BLANKS})`,
+  String.raw`(?=[-A-Za-z\\"'])(?:(?:(?<![A-Za-z0-9-])|${AFTER_JSON_ESCAPE})(--)([A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})|(?:(?<![A-Za-z0-9_.-])|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,${NAME_MAX - 1}}=))((?:\\{0,${QUOTE_MAX - 1}}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,${NAME_MAX - 1}})((?:\\{0,${QUOTE_MAX - 1}}["'])?)${BLANKS}(${ASSIGN})${BLANKS}|(?<![A-Za-z0-9_.-])(\\{0,${QUOTE_MAX - 1}})"([^"'\s:=]{1,${NAME_MAX}}?)\8"${BLANKS}(${ASSIGN})${BLANKS})`,
   'g',
 );
 
@@ -243,7 +254,13 @@ function isSecretName(match: RegExpExecArray): boolean {
   const key = match[9];
   if (key === undefined) {
     const name = match[5] ?? '';
-    return namesASecretInText(name) || endsWithASecretEnvName(match, name);
+    // Bare, it may start with the letters of an escape the line before it ends with.
+    const own = match[4] === '' ? nameAfterEscape(match.input, match.index, name) : undefined;
+    return (
+      namesASecretInText(name) ||
+      (own !== undefined && namesASecretInText(own)) ||
+      endsWithASecretEnvName(match, name)
+    );
   }
   const last = LAST_NAME_IN_KEY.exec(key)?.[0];
   return namesASecretInText(key) || (last !== undefined && namesASecretInText(last));
@@ -657,7 +674,7 @@ export interface LineRead {
 
 /** `line` read from `from`, a point `state` describes (the line's start, or where an earlier read
  *  said to `resume`); `ended`: the line ends where `line` does, else more of it may come. The
- *  character before `from`, where there is one, is in `line`. */
+ *  `JSON_ESCAPE_MAX` characters before `from`, or as many as there are, are in `line`. */
 export function readLine(line: string, from: number, state: TailState, ended: boolean): LineRead {
   const reading: Line = { text: line, ended };
   const hide: [number, number][] = [];
@@ -907,8 +924,9 @@ export class TailReader {
     this.safeAt = this.textAt + read.safe;
     this.resume = this.textAt + read.resume;
     this.state = read.state;
-    // Keep the line from the character before `resume`: a name there looks back at it.
-    const keepAt = Math.max(this.lineAt, this.resume - 1);
+    // Keep the line from as far before `resume` as a name there looks back: to the start of an
+    // escape (`AFTER_JSON_ESCAPE`).
+    const keepAt = Math.max(this.lineAt, this.resume - JSON_ESCAPE_MAX);
     this.text = this.text.slice(keepAt - this.textAt);
     this.textAt = keepAt;
   }

@@ -274,6 +274,40 @@ describe('createChatEventSink — a Turn’s tool calls are stored, redacted (to
     expect(received.filter((e) => e.type === 'chat.message')).toHaveLength(1);
   });
 
+  it('a call has one id, live and stored, and its record is its own start’s', async () => {
+    const ids = ['a', 'b'].map((tag) => `call-${tag} ghp_${'F'.repeat(36)}`) as [string, string];
+    const log: string[] = [];
+    const { pool, rows } = toolRecordPool(log);
+    const received: ChatPushEvent[] = [];
+    subscribeToChatPushEvents('chat1', (e) => received.push(e));
+    const sink = createChatEventSink({ pool, log: () => {} });
+
+    await sink.handle(started(ids[0], 'bash', { command: 'first' }));
+    await sink.handle(started(ids[1], 'search', { query: 'second' }));
+    await sink.handle(ended(ids[1], text('2')));
+    await sink.handle(ended(ids[0], text('1')));
+
+    const stream = received.flatMap((e) =>
+      e.type === 'chat.stream' && e.payload.streamKind !== 'textDelta'
+        ? [(e.payload as { toolCallId: string }).toolCallId]
+        : [],
+    );
+    const [first, second] = [stream[0], stream[1]];
+    expect(first).not.toBe(second);
+    expect(stream).toEqual([first, second, second, first]);
+    // Each record under the id its live call had, with its own start's name and arguments.
+    expect(
+      rows.map(({ content }) => [
+        content.toolCallId,
+        content.name,
+        (content.args as { text: string }).text,
+      ]),
+    ).toEqual([
+      [second, 'search', '{"query":"second"}'],
+      [first, 'bash', '{"command":"first"}'],
+    ]);
+  });
+
   it(`stores at most ${MAX_TOOL_CALL_RECORDS_PER_TURN} records per Turn and says so once`, async () => {
     const { pool, rows } = toolRecordPool([]);
     const lines: string[] = [];

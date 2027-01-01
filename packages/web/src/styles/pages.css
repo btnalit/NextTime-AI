@@ -5568,6 +5568,250 @@ td .goal-row-standing {
   padding-inline-start: var(--space-4);
 }
 
+/* Console redesign batch 10b: 平台 · 概览 and 运行状态. */
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.overview-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.overview-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* A list inside a card: the card is its edge. */
+.overview-column .data-list,
+.flush-list > .data-list {
+  border: 0;
+  border-radius: 0 0 var(--radius-l) var(--radius-l);
+  box-shadow: none;
+}
+
+.setup-head + .data-list {
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 1100px) {
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.attention-panel {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-inner);
+  background: var(--warn-soft);
+}
+
+.attention-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.attention-title .icon {
+  flex: none;
+  color: var(--warn);
+}
+
+.attention {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.attention-unread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inner);
+  color: var(--text);
+  font-size: var(--fs-13);
+}
+
+.attention-unread p {
+  display: flex;
+  flex: 1 1 240px;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+}
+
+.attention-unread .icon {
+  flex: none;
+  align-self: center;
+  color: var(--warn);
+}
+
+.settings-saved {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-m);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-13);
+}
+
+.settings-saved .icon {
+  color: var(--ok);
+}
+
+.attention-panel ul {
+  margin: var(--space-1) 0 0;
+  padding: 0 0 0 26px;
+  list-style: none;
+}
+
+.attention-panel li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--text);
+  font-size: var(--fs-13);
+}
+
+.attention-panel li > span {
+  min-width: 0;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.attention-panel li > a {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 36px;
+}
+
+.attention-clear {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.attention-clear .icon {
+  color: var(--ok);
+}
+
+/* The names under a count are what the cell is for: they wrap, never cut. */
+.health-strip .dp-strip-sub {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.cost-figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-figure strong {
+  color: var(--text);
+  font-size: var(--fs-24);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.cost-figure strong[data-none] {
+  font-size: var(--fs-16);
+  letter-spacing: 0;
+}
+
+.setup-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.setup-done {
+  border-top: 1px solid var(--border);
+}
+
+.setup-done > summary {
+  padding: 10px var(--space-4);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--space-4);
+}
+
+.health-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  column-gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.health-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.health-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+
+/* Two short values side by side, each still with its own hint and error. */
+.settings-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.status-grid .dp-wells {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 /* ---- 审计 (console batch 9d) ------------------------------------------------------------ */
 .audit-filters {
   display: flex;
@@ -5581,6 +5825,11 @@ td .goal-row-standing {
 
 .audit-filters .filter-select select {
   max-width: 220px;
+}
+
+/* A date and a time, as wide as they are: the row keeps both ends of a stretch together. */
+.audit-filters .filter-field:has(> input[type="datetime-local"]) {
+  flex: 0 1 auto;
 }
 
 /* A suggestion list that failed says so on a line of its own under the filters. */
