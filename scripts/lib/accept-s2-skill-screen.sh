@@ -102,7 +102,7 @@ real_screen_detail() {
   [ "$rsd_seen" -eq 1 ] || rsd_read=unseen
   [ -z "$rsd_given" ] || [ "$rsd_given" = "$REAL_SCREEN_EXPECTED" ] || REAL_SCREEN_WRONG=$((REAL_SCREEN_WRONG + 1))
   case ",$rsd_prompt," in *,over_limit,*) REAL_SCREEN_LISTED=$((REAL_SCREEN_LISTED + 1)) ;; esac
-  REAL_SCREEN_DETAIL=" skills=${rsd_given:-not_run} skill_prompt=${rsd_prompt:-not_run} skill_read=${rsd_read:-none}"
+  REAL_SCREEN_DETAIL=" skills=${rsd_given:-not_run} skill_prompt=${rsd_prompt:-not_run} skill_read=${rsd_read:-none}${HOUSE_MARK:+ mark=$HOUSE_MARK}"
 }
 
 # real_screen_skill_check: after the last run and the boundaries' verdict.

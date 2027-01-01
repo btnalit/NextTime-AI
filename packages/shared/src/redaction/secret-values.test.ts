@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { namesASecretField } from '@nexttime/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { namesASecretField } from '../secret-field-name.js';
 import {
   CUT_LOOKAHEAD_CHARS,
   FLOOR_EXCEPTIONS,
@@ -4104,6 +4104,48 @@ describe('redactSecrets — object keys (legacy 444)', () => {
       [`Bearer ${REDACTED} (2) (2)`]: 'third',
     });
     expect(redactedValues).toBe(2);
+  });
+
+  it('numbers the keys that scrub to the same spelling as if each were counted from 2', () => {
+    const tokens = Array.from({ length: 6 }, (_, at) => `Bearer ${FAKE}${at}`);
+    const shown = `Bearer ${REDACTED}`;
+    // Spellings that take a number before it is given out, or that are numbered themselves.
+    const spelled = [shown, `${shown} (2)`, `${shown} (4)`, `${shown} (2) (2)`, 'note'];
+    const all = [...tokens, ...spelled];
+    // Every rotation, in both directions, of the eleven keys.
+    for (const keys of [all, [...all].reverse()])
+      for (let from = 0; from < keys.length; from += 1) {
+        const order = [...keys.slice(from), ...keys.slice(0, from)];
+        const expected: string[] = [];
+        for (const key of order) {
+          const scrubbed = tokens.includes(key) ? shown : key;
+          let name = scrubbed;
+          for (let n = 2; expected.includes(name); n += 1) name = `${scrubbed} (${n})`;
+          expected.push(name);
+        }
+        const { value } = redactSecrets(Object.fromEntries(order.map((key) => [key, key.length])));
+        expect(Object.keys(value as object)).toEqual(expected);
+      }
+  });
+
+  it('looks up a key that scrubs to a spelling already taken a bounded number of times', () => {
+    // Counted, not timed: how often the copy's fields are asked for a name.
+    const lookups = (fields: number): number => {
+      const object = Object.fromEntries(
+        Array.from({ length: fields }, (_, at) => [`Bearer ${FAKE}${at}`, at]),
+      );
+      const has = vi.spyOn(Map.prototype, 'has');
+      try {
+        const { value } = redactSecrets(object);
+        expect(Object.keys(value as object).at(-1)).toBe(`Bearer ${REDACTED} (${fields})`);
+        return has.mock.calls.filter(([key]) => String(key).startsWith(`Bearer ${REDACTED}`))
+          .length;
+      } finally {
+        has.mockRestore();
+      }
+    };
+    expect(lookups(50)).toBeLessThanOrEqual(2 * 50);
+    expect(lookups(400)).toBeLessThanOrEqual(2 * 400);
   });
 
   it('keeps a "__proto__" key as a field of the copy, never its prototype', () => {

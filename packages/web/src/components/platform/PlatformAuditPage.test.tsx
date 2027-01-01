@@ -7,12 +7,18 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import {
   comboboxOptionTexts,
+  comboboxOptionValues,
   findComboboxOption,
+  openCombobox,
   pickComboboxOption,
+  pickComboboxValue,
 } from '../kit/combobox.test-helpers.js';
 import { PlatformAuditPage } from './PlatformAuditPage.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '#/platform/audit');
+});
 
 function scriptedHttp(
   handlers: Record<string, (params: unknown) => unknown | Promise<unknown>>,
@@ -71,6 +77,11 @@ function user(overrides: Partial<UserWire> = {}): UserWire {
   };
 }
 
+/** The params of the last `platform_audit_query`: other reads go on beside it. */
+function lastQuery(http: ReturnType<typeof scriptedHttp>): unknown {
+  return http.calls.filter((c) => c.name === 'platform_audit_query').at(-1)?.params;
+}
+
 describe('PlatformAuditPage', () => {
   it('queries with a default limit of 50 and renders action/actor/resource rows', async () => {
     const http = scriptedHttp({
@@ -82,30 +93,48 @@ describe('PlatformAuditPage', () => {
     renderPage(http);
 
     const list = await screen.findByTestId('platform-audit-list');
-    expect(list.textContent).toContain('create_user');
+    expect(list.textContent).toContain('创建用户');
     expect(list.textContent).toContain('admin');
     // Legacy sweep (console batch, 2026-10-16): the resource type reads as a label.
-    expect(list.textContent).toContain('用户:u-2');
+    expect(list.textContent).toContain('用户u-2');
     expect(list.textContent).not.toContain('user:u-2');
   });
 
-  it('applying the action/actorUserId filters re-queries with only the non-empty ones', async () => {
+  it('a row says whether an account or a workspace was turned off or on', async () => {
+    const status = (id: string, action: string, to: string) =>
+      row({ id, action, payload: { params: { status: to } } });
+    renderPage(
+      scriptedHttp({
+        platform_audit_query: () => ({
+          items: [
+            status('a-1', 'set_user_status', 'disabled'),
+            status('a-2', 'set_user_status', 'active'),
+            status('a-3', 'set_workspace_status', 'disabled'),
+            row({ id: 'a-4', action: 'set_workspace_status', payload: {} }),
+          ],
+        }),
+      }),
+    );
+    const list = await screen.findByTestId('platform-audit-list');
+    expect(
+      Array.from(list.querySelectorAll('.audit-what')).map((cell) => cell.textContent),
+    ).toEqual(['停用用户', '启用用户', '停用工作区', '停用或启用工作区']);
+  });
+
+  it('a chosen action asks again at once with only the filters set, and is in the address', async () => {
     const http = scriptedHttp({
       platform_audit_query: () => ({ items: [] }),
     });
     renderPage(http);
     await screen.findByTestId('platform-audit-empty');
 
-    const form = screen.getByTestId('platform-audit-filter-form');
-    fireEvent.change(within(form).getByLabelText('动作'), {
-      target: { value: 'update_platform_settings' },
-    });
-    fireEvent.click(within(form).getByRole('button', { name: '应用' }));
+    await pickComboboxValue(screen.getByLabelText('动作'), 'update_platform_settings');
 
     await waitFor(() =>
-      expect(http.calls.at(-1)).toEqual({
-        name: 'platform_audit_query',
-        params: { limit: 50, action: 'update_platform_settings', excludeReads: true },
+      expect(lastQuery(http)).toEqual({
+        limit: 50,
+        action: 'update_platform_settings',
+        excludeReads: true,
       }),
     );
   });
@@ -123,10 +152,10 @@ describe('PlatformAuditPage', () => {
     renderPage(http);
     const rows = await screen.findAllByTestId('platform-audit-row');
     expect(within(rows[0] as HTMLElement).getByTestId('audit-acting-through').textContent).toBe(
-      '经由 本人',
+      '本人',
     );
     expect(within(rows[1] as HTMLElement).getByTestId('audit-acting-through').textContent).toBe(
-      '经由 平台后台任务',
+      '平台后台任务',
     );
     expect(within(rows[2] as HTMLElement).getByTestId('audit-admin-agent')).toBeTruthy();
 
@@ -134,11 +163,11 @@ describe('PlatformAuditPage', () => {
     const through = within(form).getByLabelText('经由') as HTMLSelectElement;
     expect(through.tagName).toBe('SELECT');
     fireEvent.change(through, { target: { value: 'admin_agent_session' } });
-    fireEvent.click(within(form).getByRole('button', { name: '应用' }));
     await waitFor(() =>
-      expect(http.calls.at(-1)).toEqual({
-        name: 'platform_audit_query',
-        params: { limit: 50, actingThrough: 'admin_agent_session', excludeReads: true },
+      expect(lastQuery(http)).toEqual({
+        limit: 50,
+        actingThrough: 'admin_agent_session',
+        excludeReads: true,
       }),
     );
     // 管理员智能体 also keeps the older rows whose payload names the agent, and says so.
@@ -147,13 +176,7 @@ describe('PlatformAuditPage', () => {
     );
     // Back to 任意: the param goes.
     fireEvent.change(through, { target: { value: '' } });
-    fireEvent.click(within(form).getByRole('button', { name: '应用' }));
-    await waitFor(() =>
-      expect(http.calls.at(-1)).toEqual({
-        name: 'platform_audit_query',
-        params: { limit: 50, excludeReads: true },
-      }),
-    );
+    await waitFor(() => expect(lastQuery(http)).toEqual({ limit: 50, excludeReads: true }));
     expect(screen.queryByTestId('platform-audit-acting-through-note')).toBeNull();
   });
 
@@ -205,7 +228,7 @@ describe('PlatformAuditPage', () => {
     // The row's own actorUserId ('u-admin') resolves through list_users, not a truncated id.
     expect(list.textContent).toContain('Administrator (admin)');
     // resourceId is truncated (shortId), never the full UUID.
-    expect(list.textContent).toContain('用户:12345678');
+    expect(list.textContent).toContain('用户12345678');
     expect(list.textContent).not.toContain('12345678-abcd-4321-8888-000000000000');
   });
 
@@ -226,8 +249,7 @@ describe('PlatformAuditPage', () => {
 
     const list = await screen.findByTestId('platform-audit-list');
     expect(within(list).getAllByTestId('platform-audit-row')).toHaveLength(1);
-    expect(list.textContent).toContain('create_user');
-    expect(list.textContent).not.toContain('list_users');
+    expect(list.textContent).toContain('创建用户');
     expect(screen.queryByTestId('platform-audit-hidden-reads-note')).toBeNull();
 
     fireEvent.click(screen.getByTestId('platform-audit-show-reads-toggle') as HTMLInputElement);
@@ -256,9 +278,7 @@ describe('PlatformAuditPage', () => {
     const list = await screen.findByTestId('platform-audit-list');
     const rows = within(list).getAllByTestId('platform-audit-row');
     const rowOf = (action: string) => {
-      const found = rows.find((r) =>
-        Array.from(r.querySelectorAll('.mono')).some((el) => el.textContent === action),
-      );
+      const found = rows.find((r) => r.getAttribute('data-action') === action);
       if (!found) throw new Error(`no row for ${action}`);
       return found;
     };
@@ -298,9 +318,7 @@ describe('PlatformAuditPage', () => {
     const list = await screen.findByTestId('platform-audit-list');
     const rows = within(list).getAllByTestId('platform-audit-row');
     const rowOf = (action: string) => {
-      const found = rows.find((r) =>
-        Array.from(r.querySelectorAll('.mono')).some((el) => el.textContent === action),
-      );
+      const found = rows.find((r) => r.getAttribute('data-action') === action);
       if (!found) throw new Error(`no row for ${action}`);
       return found;
     };
@@ -312,11 +330,6 @@ describe('PlatformAuditPage', () => {
     const write = rowOf('set_user_status');
     expect(within(write).getByTestId('audit-refused').textContent).toBe('被拦下');
     expect(within(write).getByTestId('audit-refused-code').textContent).toBe('admin_agent_only');
-    // UX P2-1 on #964: the chip and its code wrap as one group, in a title row that wraps.
-    const group = within(write).getByTestId('audit-refused').parentElement;
-    expect(group?.className).toBe('audit-refused');
-    expect(group?.contains(within(write).getByTestId('audit-refused-code'))).toBe(true);
-    expect(group?.parentElement?.classList.contains('audit-row-title')).toBe(true);
     expect(within(rowOf('list_users')).getByTestId('audit-refused-code').textContent).toBe(
       'forbidden',
     );
@@ -333,15 +346,8 @@ describe('PlatformAuditPage', () => {
     renderPage(http);
     await screen.findByTestId('platform-audit-empty');
     const toggle = screen.getByTestId('platform-audit-show-reads-toggle') as HTMLInputElement;
-    const form = screen.getByTestId('platform-audit-filter-form');
-    fireEvent.change(within(form).getByLabelText('动作'), { target: { value: 'list_users' } });
-    fireEvent.click(within(form).getByRole('button', { name: '应用' }));
-    await waitFor(() =>
-      expect(http.calls.at(-1)).toEqual({
-        name: 'platform_audit_query',
-        params: { limit: 50, action: 'list_users' },
-      }),
-    );
+    await pickComboboxValue(screen.getByLabelText('动作'), 'list_users');
+    await waitFor(() => expect(lastQuery(http)).toEqual({ limit: 50, action: 'list_users' }));
     expect(toggle.checked).toBe(true);
   });
 
@@ -388,7 +394,7 @@ describe('PlatformAuditPage', () => {
     renderPage(http);
 
     const list = await screen.findByTestId('platform-audit-list');
-    expect(list.textContent).toContain('主机操作员（未署名）');
+    expect(list.textContent).toContain('能登录主机的人（未署名）');
     expect(list.textContent).not.toContain('null');
   });
 
@@ -419,7 +425,7 @@ describe('PlatformAuditPage', () => {
     const list = await screen.findByTestId('platform-audit-list');
     expect(list.textContent).toContain('账户已锁定');
     expect(list.textContent).toContain('平台（自动）');
-    expect(list.textContent).not.toContain('主机操作员');
+    expect(list.textContent).not.toContain('主机运维');
     // Whose account, without opening the payload.
     expect(screen.getByTestId('audit-login-locked').textContent).toContain('锁的是 alice，到 ');
   });
@@ -431,11 +437,9 @@ describe('PlatformAuditPage', () => {
     });
     renderPage(http);
     await screen.findByTestId('platform-audit-empty');
-    const input = screen.getByLabelText('动作') as HTMLInputElement;
-    expect(input.getAttribute('list')).toBe('platform-audit-action-options');
-    const values = Array.from(
-      screen.getByTestId('platform-audit-action-options').querySelectorAll('option'),
-    ).map((option) => option.getAttribute('value'));
+    const input = screen.getByLabelText('动作');
+    openCombobox(input);
+    const values = comboboxOptionValues(input);
     expect(values).toContain('create_user');
     expect(values).toContain('platform_audit_query');
     expect(values).toContain('platform.workspace_purged');
@@ -471,16 +475,8 @@ describe('PlatformAuditPage', () => {
     expect(comboboxOptionTexts(select)).toContain('Bob (bob)');
     expect((select as HTMLInputElement).value).toBe('Bob (bob)');
 
-    fireEvent.click(
-      within(screen.getByTestId('platform-audit-filter-form')).getByRole('button', {
-        name: '应用',
-      }),
-    );
     await waitFor(() =>
-      expect(http.calls.at(-1)).toEqual({
-        name: 'platform_audit_query',
-        params: { limit: 50, actorUserId: 'u-bob', excludeReads: true },
-      }),
+      expect(lastQuery(http)).toEqual({ limit: 50, actorUserId: 'u-bob', excludeReads: true }),
     );
   });
 
@@ -493,7 +489,7 @@ describe('PlatformAuditPage', () => {
     renderPage(http);
     const select = await screen.findByTestId('platform-audit-actor-select');
     fireEvent.change(select, { target: { value: 'nobody' } });
-    await screen.findByTestId('platform-audit-actor-empty');
+    await screen.findByTestId('platform-audit-actor-select-empty');
   });
 
   it('list_users refused → the id box with a one-line note; any other failure → the id box plus a retryable banner', async () => {
@@ -519,5 +515,169 @@ describe('PlatformAuditPage', () => {
     fail = false;
     fireEvent.click(within(banner).getByRole('button', { name: '重试' }));
     await screen.findByTestId('platform-audit-actor-select');
+  });
+
+  it('batch 10c: the address carries the filter; a user and a workspace are targets of their own; 清除 takes all of it off', async () => {
+    window.history.replaceState(null, '', '#/platform/audit?targetUserId=u-bob');
+    const http = scriptedHttp({
+      list_users: () => ({ items: [user({ id: 'u-bob', login: 'bob', displayName: 'Bob' })] }),
+      list_workspaces: () => ({ items: [{ id: 'ws-1', name: '值班' }] }),
+      platform_audit_query: () => ({ items: [] }),
+    });
+    renderPage(http);
+    await screen.findByTestId('platform-audit-empty');
+    expect(lastQuery(http)).toEqual({ limit: 50, targetUserId: 'u-bob', excludeReads: true });
+    const target = screen.getByLabelText<HTMLInputElement>('目标用户');
+    await waitFor(() => expect(target.value).toBe('Bob (bob)'));
+
+    const workspace = screen.getByLabelText('目标工作区');
+    await within(workspace).findByRole('option', { name: '值班' });
+    fireEvent.change(workspace, { target: { value: 'ws-1' } });
+    await waitFor(() =>
+      expect(lastQuery(http)).toEqual({
+        limit: 50,
+        targetUserId: 'u-bob',
+        targetWorkspaceId: 'ws-1',
+        excludeReads: true,
+      }),
+    );
+    expect(window.location.hash).toBe('#/platform/audit?targetUserId=u-bob&targetWorkspaceId=ws-1');
+
+    fireEvent.click(screen.getByTestId('platform-audit-reset'));
+    await waitFor(() => expect(lastQuery(http)).toEqual({ limit: 50, excludeReads: true }));
+    expect(window.location.hash).toBe('#/platform/audit');
+  });
+
+  it('C-021: 时间 is in the address as it is understood, and asked for as a start and an end', async () => {
+    window.history.replaceState(null, '', '#/platform/audit?within=7d');
+    const http = scriptedHttp({
+      list_users: () => ({ items: [] }),
+      list_workspaces: () => ({ items: [] }),
+      platform_audit_query: () => ({ items: [] }),
+    });
+    renderPage(http);
+    await screen.findByTestId('platform-audit-empty');
+    const asked = lastQuery(http) as { readonly createdFrom: string };
+    expect(Object.keys(asked).sort()).toEqual(['createdFrom', 'excludeReads', 'limit']);
+    const age = Date.now() - Date.parse(asked.createdFrom);
+    expect(Math.abs(age - 7 * 24 * 3_600_000)).toBeLessThan(60_000);
+
+    const time = screen.getByTestId<HTMLSelectElement>('platform-audit-time');
+    expect(time.value).toBe('7d');
+    fireEvent.change(time, { target: { value: '' } });
+    await waitFor(() => expect(lastQuery(http)).toEqual({ limit: 50, excludeReads: true }));
+    expect(window.location.hash).toBe('#/platform/audit');
+  });
+
+  it('batch 10c: the last page takes 「加载更多」 away and leaves focus on the count', async () => {
+    const http = scriptedHttp({
+      list_users: () => ({ items: [] }),
+      list_workspaces: () => ({ items: [] }),
+      platform_audit_query: (params) =>
+        (params as { readonly cursor?: string }).cursor
+          ? { items: [row({ id: 'audit-2' })] }
+          : { items: [row()], nextCursor: 'next' },
+    });
+    renderPage(http);
+    const button = await screen.findByTestId('platform-audit-load-more');
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByTestId('platform-audit-load-more')).toBeNull());
+    const count = screen.getByTestId('platform-audit-count');
+    expect(count.textContent).toBe('共 2 条，从新到旧');
+    expect(document.activeElement).toBe(count);
+  });
+
+  it('batch 10c: an open row has the raw action name, its payload, and the way to its user’s records', async () => {
+    const http = scriptedHttp({
+      list_users: () => ({ items: [user({ id: 'u-2', login: 'bob', displayName: 'Bob' })] }),
+      platform_audit_query: () => ({ items: [row()] }),
+    });
+    renderPage(http);
+    const line = await screen.findByTestId('platform-audit-row');
+    expect(line.textContent).not.toContain('create_user');
+    fireEvent.click(within(line).getByTestId('audit-row-toggle'));
+    const detail = screen.getByTestId('audit-row-detail');
+    expect(detail.textContent).toContain('create_user');
+    expect(detail.textContent).toContain('Bob (bob)');
+    expect(within(detail).getByTestId('platform-audit-payload').textContent).toContain('"bob"');
+    expect(
+      within(detail).getByRole('link', { name: '只看这个用户的记录' }).getAttribute('href'),
+    ).toBe('#/platform/audit?targetUserId=u-2');
+  });
+
+  it('batch 10c: an open row’s payload keeps a secret-named field masked', async () => {
+    const http = scriptedHttp({
+      platform_audit_query: () => ({
+        items: [row({ payload: { params: { login: 'bob', password: 'hunter2-hunter2' } } })],
+      }),
+    });
+    renderPage(http);
+    fireEvent.click(
+      within(await screen.findByTestId('platform-audit-row')).getByTestId('audit-row-toggle'),
+    );
+    const payload = screen.getByTestId('platform-audit-payload').textContent ?? '';
+    expect(payload).toContain('"password"');
+    expect(payload).not.toContain('hunter2');
+  });
+
+  it('batch 10c: a membership row names the person, who is in its params, not the Principal’s id', async () => {
+    const member = (id: string, action: string, params: Record<string, string>) =>
+      row({
+        id,
+        action,
+        resourceType: 'principal',
+        resourceId: `07ab4282-0000-4000-8000-00000000000${id}`,
+        payload: { params: { workspaceId: 'ws-1', ...params } },
+      });
+    renderPage(
+      scriptedHttp({
+        list_users: () => ({ items: [user({ id: 'u-2', login: 'bob', displayName: 'Bob' })] }),
+        list_workspaces: () => ({ items: [] }),
+        platform_audit_query: () => ({
+          items: [
+            member('1', 'add_membership', { userId: 'u-2' }),
+            member('2', 'set_membership_role', { userId: 'u-2' }),
+            member('3', 'remove_membership', { userId: 'u-2' }),
+            member('4', 'platform.membership_restored', {
+              sourceUserId: 'u-9',
+              targetUserId: 'u-2',
+            }),
+            member('5', 'remove_membership', { userId: 'u-8' }),
+          ],
+        }),
+      }),
+    );
+    const rows = await screen.findAllByTestId('platform-audit-row');
+    await waitFor(() =>
+      expect(rows.map((line) => within(line).getByTestId('audit-object').textContent)).toEqual([
+        ...Array(4).fill('账号Bob (bob)'),
+        '账号07ab4282',
+      ]),
+    );
+    fireEvent.click(within(rows[0] as HTMLElement).getByTestId('audit-row-toggle'));
+    expect(screen.getByRole('link', { name: '只看这个用户的记录' }).getAttribute('href')).toBe(
+      '#/platform/audit?targetUserId=u-2',
+    );
+  });
+
+  it('batch 10c: nothing found under a filter says a filter is on', async () => {
+    window.history.replaceState(null, '', '#/platform/audit?targetUserId=abc');
+    renderPage(scriptedHttp({ platform_audit_query: () => ({ items: [] }) }));
+    expect((await screen.findByTestId('platform-audit-empty')).textContent).toContain(
+      '现在带着筛选条件',
+    );
+  });
+
+  it('batch 10c: the export says it is not audited, and offers no PROV', async () => {
+    const http = scriptedHttp({
+      list_users: () => ({ items: [] }),
+      platform_audit_query: () => ({ items: [row()] }),
+    });
+    renderPage(http);
+    fireEvent.click(await screen.findByTestId('platform-audit-export'));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('这次导出本身不会记入审计');
+    expect(dialog.textContent).not.toContain('PROV');
   });
 });

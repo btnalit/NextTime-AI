@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 import {
   invalidateCapability,
   useCapability,
@@ -16,12 +16,14 @@ import {
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { errorToast, isForbiddenError } from '../../lib/errors.js';
 import type { ModelRow } from '../../lib/governance.js';
-import { useT } from '../../lib/i18n.js';
+import { sentenceGap, useT } from '../../lib/i18n.js';
 import { type ProviderStatus, describeProviderHealth } from '../../lib/provider-status.js';
+import { hrefs } from '../../lib/router.js';
 import { Icon } from '../kit/icon.js';
 import { InfoTip } from '../kit/info-tip.js';
 import { ModelHealthTag, ModelOption, modelHealth } from '../kit/model-health.js';
 import { Notice } from '../kit/notice.js';
+import { RouteLink } from '../kit/route-link.js';
 import { Select } from '../kit/select.js';
 import { useToast } from '../ui/Toast.js';
 
@@ -163,7 +165,7 @@ export function ModelSwitcher({
   const disabled = turnRunning || saving || roleRefused || policyRefused;
   const disabledReason = turnRunning
     ? t(
-        'Turn 进行中不能切换模型 — 等本轮结束。',
+        '这一轮还没结束，不能切换模型，等它结束。',
         'Cannot switch while a turn is running — wait for it to finish.',
       )
     : roleRefused
@@ -173,8 +175,8 @@ export function ModelSwitcher({
         )
       : policyRefused
         ? t(
-            '工作区策略不允许成员修改自己的模型；要换模型，请找工作区所有者。',
-            'Workspace policy does not let members change their model; ask the workspace owner.',
+            '工作区策略不允许成员修改自己的模型；要换模型，需要工作区所有者处理。',
+            'Workspace policy does not let members change their model; a workspace owner can.',
           )
         : undefined;
 
@@ -289,8 +291,14 @@ export function ModelSwitcher({
  */
 export function ChatModelHealthNotice({
   running,
-}: { readonly running: RunningModelHealth | null }) {
+  http,
+}: {
+  readonly running: RunningModelHealth | null;
+  /** Whose role decides which of the two steps the reader takes themselves. */
+  readonly http?: CapabilityCaller;
+}) {
   const t = useT();
+  const can = useRoleCan(http);
   if (!running || running.health.usability === 'ok') return null;
   const { health, provider, modelId } = running;
   const fails = health.usability === 'blocked';
@@ -298,35 +306,76 @@ export function ChatModelHealthNotice({
     `模型 ${modelId} 的供应商「${provider}」：${health.zh}（${health.detailZh}）。`,
     `Model ${modelId}, provider "${provider}": ${health.en} (${health.detailEn}).`,
   );
-  const next =
-    running.source === 'override'
-      ? fails
-        ? t(
-            '这个模型现在调不通，发送会失败：在输入框左下角换一个模型，或选「工作区默认」。',
-            'This model fails right now and sending will fail: pick another model in the message box, or choose Workspace default.',
-          )
-        : running.anyWorking
-          ? t(
-              '发送可能失败；要稳妥，在输入框左下角换一个状态为可用的模型。',
-              'Sending may fail; to be safe, pick a working model in the message box.',
-            )
-          : t(
-              '发送可能失败；现在没有哪个模型确认可用，请平台管理员检查供应商状态。',
-              'Sending may fail; no model is confirmed working right now — ask a platform administrator to check the providers.',
-            )
-      : fails
-        ? t(
-            '发送会失败：请工作区管理员换默认模型，或请平台管理员修复这个供应商。',
-            'Sending will fail: ask a workspace administrator to change the default model, or a platform administrator to fix the provider.',
-          )
-        : t(
-            '发送可能失败：请平台管理员测试这个供应商，或请工作区管理员换默认模型。',
-            'Sending may fail: ask a platform administrator to test the provider, or a workspace administrator to change the default model.',
-          );
+  // Legacy 1144: whoever holds the step is offered it; the others read who does.
+  const providerStep = (
+    <RouteLink
+      href={hrefs.platformModelsProvider(provider)}
+      className="link-inline"
+      testId="chat-model-health-provider"
+      refused={
+        fails
+          ? t('请平台管理员修复这个供应商', 'ask a platform administrator to fix the provider')
+          : t('请平台管理员测试这个供应商', 'ask a platform administrator to test the provider')
+      }
+    >
+      {fails ? t('修复这个供应商', 'fix the provider') : t('测试这个供应商', 'test the provider')}
+    </RouteLink>
+  );
+  const defaultStep =
+    can('set_agent_policy') === true ? (
+      <RouteLink
+        href={hrefs.modelsTab('agent')}
+        className="link-inline"
+        testId="chat-model-health-default"
+      >
+        {t('换工作区的默认模型', 'change the workspace’s default model')}
+      </RouteLink>
+    ) : (
+      <span data-testid="chat-model-health-default">
+        {t('请工作区所有者换默认模型', 'ask a workspace owner to change the default model')}
+      </span>
+    );
+  let next: ReactNode;
+  if (running.source === 'workspace_default') {
+    next = (
+      <>
+        {fails
+          ? t('发送会失败。要恢复：', 'Sending will fail. To get it working, ')
+          : t('发送可能失败；要稳妥：', 'Sending may fail. To be safe, ')}
+        {defaultStep}
+        {t('，或', ', or ')}
+        {providerStep}
+        {t('。', '.')}
+      </>
+    );
+  } else if (fails) {
+    next = t(
+      '这个模型现在调不通，发送会失败：在输入框左下角换一个模型，或选「工作区默认」。',
+      'This model fails right now and sending will fail: pick another model in the message box, or choose Workspace default.',
+    );
+  } else if (running.anyWorking) {
+    next = t(
+      '发送可能失败；要稳妥，在输入框左下角换一个状态为可用的模型。',
+      'Sending may fail; to be safe, pick a working model in the message box.',
+    );
+  } else {
+    next = (
+      <>
+        {t(
+          '发送可能失败；现在没有哪个模型确认可用：',
+          'Sending may fail; no model is confirmed working right now: ',
+        )}
+        {providerStep}
+        {t('。', '.')}
+      </>
+    );
+  }
   return (
     <Notice tone="warn" testId="chat-model-health-notice">
       <span data-health={health.kind} data-source={running.source}>
-        {status} {next}
+        {status}
+        {sentenceGap(t)}
+        {next}
       </span>
     </Notice>
   );

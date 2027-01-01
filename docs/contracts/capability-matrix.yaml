@@ -227,6 +227,11 @@ capabilities:
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"
+  detach_gatekeeper:
+    console: required
+    agents: []
+    e2e: observed
+    repeat: "conflict: gatekeeper_detached" # detached already: nothing is revoked, re-issued or written again
   disable_principal:
     console: required
     agents: []
@@ -351,9 +356,18 @@ capabilities:
   get_goal:
     console: required
     agents: [entry, admin]
+  get_goal_cost:
+    console: required
+    agents: []  # 花费是所有者的读数，智能体不读
+  get_goal_cost_stats:
+    console: required
+    agents: []
   get_goal_revision:
     console: required
     agents: [entry, admin]
+  get_goal_stats:
+    console: required
+    agents: []
   get_llm_usage_daily:
     console: required
     agents: []  # 按人列出的花费是所有者的读数，智能体不读
@@ -721,6 +735,9 @@ capabilities:
   preview_gate_instance_enable:
     console: required
     agents: []
+  preview_gatekeeper_detach:
+    console: required
+    agents: []
   preview_gatekeeper_resync:
     console: required
     agents: []
@@ -841,6 +858,11 @@ capabilities:
     console: required  # AT4d：上传人在附件里「预览」读到的文字（取原件仍走下载路由）
     agents: [entry]  # AT2：消息带来的文件，按需读一段
     repeat: repeats  # 每次读都记进 Turn 的读取记录（usedAttachments 里同一段只列一次），返回同样的文本
+  reattach_gatekeeper:
+    console: required
+    agents: []
+    e2e: observed
+    repeat: "conflict: gatekeeper_not_detached" # attached already: nothing is re-issued or written again
   reconcile_goal_action:
     console: required
     agents: []

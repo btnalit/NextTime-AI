@@ -65,23 +65,58 @@ export async function listStepsActionOutcomes(
   return queryStepActionOutcomes(client, workspaceId, stepRunIds, undefined);
 }
 
+/** GO19b: the request `actionRequestId` of `stepRunId`, as the advancer splits an operation step on
+ *  it — that one row whatever else the step raised; `null` when the step has no such request. */
+export async function readStepActionOutcome(
+  client: PoolClient,
+  workspaceId: string,
+  stepRunId: string,
+  actionRequestId: string,
+): Promise<StepActionOutcome | null> {
+  const result = await client.query<StepActionDbRow>(
+    `select ${STEP_ACTION_COLUMNS} from action_requests a
+      where a.workspace_id = $1 and a.step_run_id = $2 and a.id = $3`,
+    [workspaceId, stepRunId, actionRequestId],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  const { stepRunId: _stepRunId, ...outcome } = mapStepAction(row);
+  return outcome;
+}
+
+interface StepActionDbRow {
+  id: string;
+  step_run_id: string;
+  status: ActionRequestStatus;
+  failure_kind: ActionRequestFailureKind | null;
+  reconciliation: ActionRequestReconciliation | null;
+  reexecuted: boolean;
+  idempotency_key: string | null;
+}
+
+const STEP_ACTION_COLUMNS = `a.id, a.step_run_id, a.status, a.failure_kind, a.reconciliation,
+            a.reexecute_decision_id is not null as reexecuted, a.idempotency_key`;
+
+function mapStepAction(row: StepActionDbRow): StepActionOutcome & { readonly stepRunId: string } {
+  return {
+    id: row.id,
+    stepRunId: row.step_run_id,
+    status: row.status,
+    failureKind: row.failure_kind,
+    reconciliation: row.reconciliation,
+    reexecuted: row.reexecuted,
+    idempotencyKey: row.idempotency_key,
+  };
+}
+
 async function queryStepActionOutcomes(
   client: PoolClient,
   workspaceId: string,
   stepRunIds: readonly string[],
   raisedBy: readonly string[] | undefined,
 ): Promise<readonly (StepActionOutcome & { readonly stepRunId: string })[]> {
-  const result = await client.query<{
-    id: string;
-    step_run_id: string;
-    status: ActionRequestStatus;
-    failure_kind: ActionRequestFailureKind | null;
-    reconciliation: ActionRequestReconciliation | null;
-    reexecuted: boolean;
-    idempotency_key: string | null;
-  }>(
-    `select a.id, a.step_run_id, a.status, a.failure_kind, a.reconciliation,
-            a.reexecute_decision_id is not null as reexecuted, a.idempotency_key
+  const result = await client.query<StepActionDbRow>(
+    `select ${STEP_ACTION_COLUMNS}
        from action_requests a
      where a.workspace_id = $1 and a.step_run_id = any($2::uuid[])
        and ($3::uuid[] is null or a.parent_worker_run_id = any($3::uuid[]))
@@ -97,15 +132,7 @@ async function queryStepActionOutcomes(
      order by a.step_run_id, a.requested_at, a.id`,
     [workspaceId, [...stepRunIds], raisedBy === undefined ? null : [...raisedBy]],
   );
-  return result.rows.map((row) => ({
-    id: row.id,
-    stepRunId: row.step_run_id,
-    status: row.status,
-    failureKind: row.failure_kind,
-    reconciliation: row.reconciliation,
-    reexecuted: row.reexecuted,
-    idempotencyKey: row.idempotency_key,
-  }));
+  return result.rows.map(mapStepAction);
 }
 
 /** S11 GO3c: a request of a step whose outcome is unknown and that still needs a person — a finding

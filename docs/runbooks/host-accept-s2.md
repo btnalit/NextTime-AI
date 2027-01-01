@@ -162,7 +162,7 @@ API 不可用，正在跑的入口 agent 会断线重连，每个 Task 容器短
    `worker/added`、`operation.blast_radius/loosened`）；Worker 在这里还没有门，这次应用把它绑到这个系统在这里唯一连上的门，
    也就是生产 Gatekeeper（`gateBinding.source = apply`；所有者不持有它，启用门不给任何人授权，绑门也不授权）。逐项确认、应用；
    应用提交后它自己以所有者身份验证一次（`trigger: system`，S11 AA5f：四项都 `in_effect`；探这一段经过的门，这里只有生产
-   Gatekeeper，要 `ok`，遗留 630），记录是 `verified`，人不用再去「安装历史」点验证。应用后 Worker 已发布、`origin = agent`、
+   Gatekeeper，要 `ok`，遗留 630），记录是 `verified`，人不用再去「安装记录」点验证。应用后 Worker 已发布、`origin = agent`、
    绑着生产 Gatekeeper，`tickets.create` 是 low、仍不可自动批准；
 5. 智能体用 `agent_get_admin_proposal` 读回自己的提案：两部分都是 `applied`。平台读到的和智能体读到的都不带所有者预览里的东西
    （`before` / `after` / `classification` / `confirmedBy` 这类键，脚本的 `TICKETS_DRY_RUN_KEYS`）。
@@ -306,7 +306,9 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 （项目 `orderdesk` 五个、不属于任何项目的 `ledger-export` 一个；不接网络、不重启、带标签 `nexttime.seed=journey`，结束时按标签删掉），
 状态和日志都是脚本定的，然后：
 
-1. 平台管理员采用 docker 门的新清单，alice 对齐并发布修订（升级没有改这扇门的清单时什么也不做；`journey-docker-gate`）；
+1. 平台管理员采用 docker 门的新清单，alice 对齐并发布修订（升级没有改这扇门的清单时什么也不做），发布后不许还剩草稿（`journey-docker-gate`）；
+   接着经 docker 门停掉再启动重启目标自己的 compose 项目，每次都由 bob 请求、alice 批准（影响面高的操作不能自己批自己的），
+   每次都看 Docker 里的状态，给 bob 的门用完收回（`journey-compose`）；
 2. 往一个容器的日志里写一行，经门按「从这个时刻起」读，只能读到这一行；不按时间读能读到全部；每行都以时间开头（`journey-log-window`）；
 3. alice 提出并确认一个两步目标：`collect` 经真的 docker 门读容器清单并报告结构化输出，`report` 只凭绑定进来的那份输出写报告；
    独立评审给两步打分，目标停在等她确认；
@@ -316,6 +318,8 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 7. 入口智能体从对话里提出一个「先看后写」的目标（两步之间一个由 alice 决定的检查点）：确认后停在检查点，停着的时候不开始下一步，
    alice 同意后才继续，走到达成（`journey-checkpoint`）。走的就是真实模型那条场景的代码（`host-accept-real-model.md` §10），只有计划是写好的；
    再拿几份答案已知的计划核对判定：没有检查点的、由别人决定的、没人要求却有的，都要认得出（`journey-checkpoint-told-apart`）。
+
+平时还多一行 `NOTE journey-house-rule not run: …`：本地约定的巡检只在演练带 `--house-rule` 时跑，见 `host-accept-real-model.md` §13。
 
 没设 `ACCEPT_JOURNEYS=1` 时什么也不埋，日志里一行 `NOTE journeys the journey scenarios not run: …`，最后照样是 `S2 OK`。
 `scripts/staging-rehearsal.sh` 设了这一项，所以每次预演都跑。**不要在生产主机上设**：埋的容器里有几个是故意坏的，会出现在维护者的巡检里。
@@ -590,7 +594,8 @@ PASS s2-kernel-killed-advance a's Task completed with its held turn's report; th
 PASS s2-advance-redone the new kernel advanced the run <n>s after the lock ended: a succeeded on its one attempt, b started once (Task <uuid>), one Task per attempt
 PASS s2-supervisor-restarted worker-supervisor restarted while b's Worker was held and answered /healthz in <n>s; 35s later (past one Task-reaper look) b's Task <uuid> and its WorkerRun <uuid> are the same, still running
 PASS s2-achieved goal <uuid> completed(achieved) through two kernel crashes and a worker-supervisor restart: a, b, c each succeeded on one attempt, each after the one before, one Task each; b's Task <uuid> completed with its held turn's report
-PASS journey-docker-gate the workspace holds the Operations the docker gate runs (new manifest adopted: no; revisions published: none)
+PASS journey-docker-gate the workspace holds the Operations the docker gate runs (new manifest adopted: no; revisions published: none; drafts left: none)
+PASS journey-compose compose.down and compose.up of nexttime-accept-target, each approved and executed: its container stopped, and the same one runs again
 PASS journey-seeds planted in Docker: ledger-export=Exited (2) <n> seconds ago;orderdesk-api-1=Up <n> seconds;…
 PASS journey-log-window since <time> the log of orderdesk-cache-1 is its one line written after that; without since it is all of it; every line starts with its time
 PASS journey-patrol-steps goal <uuid>: collect read the docker gate, report was given its whole output

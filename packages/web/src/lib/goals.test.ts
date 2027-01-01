@@ -187,7 +187,7 @@ describe('lib/goals', () => {
     const names = new Map([['g-1', '内网主机']]);
     // The requester reads this, and may be the one person who approves on that gate.
     expect(planHintText(asksGate, zh, names)).toBe(
-      '检查点「go」要由能审批门「内网主机」动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标会停在这里等人处理。工作区所有者可以给另一位成员这个权限，或者驳回，让助手改由请求人决定。',
+      '检查点「go」要由能审批门「内网主机」动作的人决定，计划没写明「请求人也可以」时请求人自己不算，现在没有这样的人：目标会停在这里等人处理。工作区所有者可以给另一位成员这个权限，或者驳回，让智能体改由请求人决定。',
     );
     expect(planHintText(asksGate, en, names, 'revision')).toMatch(
       /^Checkpoint “go” is for whoever may approve actions on gate “内网主机” — not the requester, unless the plan says they may too — and there is nobody now: the goal would pause there/,
@@ -302,7 +302,7 @@ describe('lib/goals', () => {
     expect(zhText).toMatch(/^步骤「apply」的 Worker 要操作门「prod-cert-gate」、「99999999」，/);
     expect(zhText).not.toContain('99999999-8888-4777-8666-555555555555');
     expect(zhText).toContain('请求人现在没有这些门的权限');
-    expect(zhText).toContain('可以请工作区所有者在「成员」给请求人开通，或者驳回');
+    expect(zhText).toContain('可以由工作区所有者在「成员」给请求人开通，或者驳回');
     // Under a revision the requester made there is nothing to turn down: revise again instead.
     const revised = planHintText(gate, zh, gateNames, 'revision');
     expect(revised).toContain('或者再修订计划，换掉或移除这一步。');
@@ -430,7 +430,7 @@ describe('lib/goals', () => {
       skillRefs: ['legacy-scan'],
     };
     expect(planHintText(deprecated, zh)).toMatch(
-      /^步骤「old」的 Worker 要用的 Skill「legacy-scan」已经弃用，没有能用的版本：这一步不会开始，.*可以驳回，让助手换一个已发布的 Skill。$/,
+      /^步骤「old」的 Worker 要用的 Skill「legacy-scan」已经弃用，没有能用的版本：这一步不会开始，.*可以驳回，让智能体换一个已发布的 Skill。$/,
     );
     expect(planHintText(deprecated, zh, new Map(), 'revision')).toMatch(
       /可以在「修订计划…」里改这一步对 Worker 的调整，换一个已发布的 Skill，或者移除这一步。$/,
@@ -459,7 +459,7 @@ describe('lib/goals', () => {
     // On a proposal (the catalog dropped it since it was proposed): confirming would be refused
     // (UX P3-5 on #853).
     expect(planHintText(notOffered, zh)).toBe(
-      '步骤「think」给 Worker 设定的模型「big-model」已经不在模型目录里：现在确认会被拒绝。平台管理员可以在「平台 → 模型与供应商」里重新提供它再确认，或者驳回，让助手换个做法。',
+      '步骤「think」给 Worker 设定的模型「big-model」已经不在模型目录里：现在确认会被拒绝。平台管理员可以在「平台 → 模型与供应商」里重新提供它再确认，或者驳回，让智能体换个做法。',
     );
     expect(planHintText(notOffered, en)).toMatch(
       /no longer offers — confirming would be refused now\. .* before you confirm, or turn the plan down/,
@@ -467,7 +467,7 @@ describe('lib/goals', () => {
     // Confirming it refused: the models named once, offered again it can be confirmed; nothing
     // to say for a refusal the hints do not explain.
     expect(confirmRefusedText([notOffered, { ...notOffered, stepKey: 'other' }], en)).toBe(
-      'The plan sets model “big-model”, which the model catalog does not offer now, so confirming was refused. Once a platform administrator offers it again under Platform → Models & providers, confirm again; or turn the plan down so the assistant tries another way.',
+      'The plan sets model “big-model”, which the model catalog does not offer now, so confirming was refused. Once a platform administrator offers it again under Platform → Models & providers, confirm again; or turn the plan down so the agent tries another way.',
     );
     expect(confirmRefusedText([model, draft], zh)).toBeNull();
     // A step waiting to be tried again would not be tried again, as the pause note says (UX P3-6).
@@ -646,10 +646,10 @@ describe('lib/goals', () => {
       'A person must decide: step “report” did not start. It takes what step “collect” handed back, which holds a suspected credential, and the platform hands none on. Resuming alone pauses it here again; see the note under Steps for what you can do.',
     );
     expect(planHintText(redacted, zh, new Map(), 'revision')).toBe(
-      '步骤「report」的输入取不到步骤「collect」输出的「items」（里面有疑似密钥的内容，交回时已经遮住）：平台不把疑似密钥的内容交给下一步，这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让助手重新提一个，说明步骤「collect」交回的结果里不要带密钥；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
+      '步骤「report」的输入取不到步骤「collect」输出的「items」（里面有疑似密钥的内容，交回时已经遮住）：平台不把疑似密钥的内容交给下一步，这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让智能体重新提一个，说明步骤「collect」交回的结果里不要带密钥；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
     );
     expect(planHintText(redacted, en, new Map(), 'revision')).toBe(
-      'Step “report” cannot take into its input “items” of step “collect”’s output (it holds a suspected credential, masked when that step reported it); the platform hands no suspected credential on — the step would not start, and the goal would pause there for a person. Resuming alone pauses it there again, and so does changing the step’s own input. End this goal and ask the assistant in a chat for a new one, with no credential in what step “collect” hands back; or remove the step under “Revise plan…” and add one that does not take this value.',
+      'Step “report” cannot take into its input “items” of step “collect”’s output (it holds a suspected credential, masked when that step reported it); the platform hands no suspected credential on — the step would not start, and the goal would pause there for a person. Resuming alone pauses it there again, and so does changing the step’s own input. End this goal and ask the agent in a chat for a new one, with no credential in what step “collect” hands back; or remove the step under “Revise plan…” and add one that does not take this value.',
     );
     expect(stepHintChipLabel(redacted, zh)).toBe('输入里有疑似密钥');
     expect(isStepAuthorityHint(redacted)).toBe(true);
@@ -662,7 +662,7 @@ describe('lib/goals', () => {
       '需要人决定：步骤「report」没有开始。它要取步骤「collect」交回的结果，但要的内容取不到。只按「继续」还会停在这里；可以怎么做，见下面「步骤」里的说明。',
     );
     expect(planHintText(missing, zh, new Map(), 'revision')).toBe(
-      '步骤「report」的输入取不到步骤「collect」输出的「items」（输出里没有这一项）：这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让助手重新提一个；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
+      '步骤「report」的输入取不到步骤「collect」输出的「items」（输出里没有这一项）：这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让智能体重新提一个；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
     );
     expect(stepHintChipLabel(missing, zh)).toBe('取不到输入');
 
@@ -785,10 +785,10 @@ describe('lib/goals', () => {
     );
     const { requesterAgentsPaused: _read, ...notRead } = pausedAgents;
     expect(goalStateNote(notRead, undefined, budget, zh)?.text).toBe(
-      '需要人决定：步骤「fetch」第 1 次尝试没有启动，因为评测防泄漏暂停了代请求人行动的智能体。工作区所有者在「治理 → 评测」查看并解除暂停后，可以重试这一步；在此之前重试也会被拒。也可以取消目标。',
+      '需要人决定：步骤「fetch」第 1 次尝试没有启动，因为评测防泄漏暂停了代请求人行动的智能体。工作区所有者在「评测」查看并解除暂停后，可以重试这一步；在此之前重试也会被拒。也可以取消目标。',
     );
     expect(goalStateNote(notRead, undefined, budget, en)?.text).toMatch(
-      /^A person must decide: step fetch’s attempt 1 did not start, because the evaluation seal has paused the agents acting for the requester\. Once a workspace owner reviews and releases the pause under Govern → Evaluation/,
+      /^A person must decide: step fetch’s attempt 1 did not start, because the evaluation seal has paused the agents acting for the requester\. Once a workspace owner reviews and releases the pause under Evaluation/,
     );
     // The planner's round under this pause (which the seal may refuse too) does not hide it.
     const planning = paused([refused('evaluation_withheld')], {
@@ -914,12 +914,12 @@ describe('lib/goals', () => {
       [
         'proposed',
         { ...goalDetail(), status: 'proposed', requesterAgentsPaused: true },
-        '等你确认计划、验收检查和预算；确认之后才开始。另外，评测防泄漏暂停了代你行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「治理 → 评测」解除暂停。',
+        '等你确认计划、验收检查和预算；确认之后才开始。另外，评测防泄漏暂停了代你行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「评测」解除暂停。',
       ],
       [
         'running, the seal ahead',
         { ...goalDetail(), status: 'running', requesterAgentsPaused: true },
-        '评测防泄漏暂停了代你行动的智能体：暂停解除之前，这个目标的步骤都不会启动，目标会停下等人决定。工作区所有者在「治理 → 评测」查看并解除暂停。',
+        '评测防泄漏暂停了代你行动的智能体：暂停解除之前，这个目标的步骤都不会启动，目标会停下等人决定。工作区所有者在「评测」查看并解除暂停。',
       ],
       [
         'paused by the requester',
@@ -937,7 +937,7 @@ describe('lib/goals', () => {
           'authority_lost',
           withHints([{ code: 'requester_cannot_start_workers', message: 'm' }]),
         ),
-        '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员」查看你的角色和状态；恢复之后才能继续。',
+        '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以由工作区所有者在「成员」查看你的角色和状态；恢复之后才能继续。',
       ],
       [
         'lost a step’s authority',
@@ -970,7 +970,7 @@ describe('lib/goals', () => {
       [
         'the seal paused the agents',
         paused('needs_decision', { steps: ready, requesterAgentsPaused: true }),
-        '需要人决定：评测防泄漏暂停了代你行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「治理 → 评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。',
+        '需要人决定：评测防泄漏暂停了代你行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。',
       ],
       [
         // Read without the pause's state (another caller of the note).
@@ -978,7 +978,7 @@ describe('lib/goals', () => {
         (({ requesterAgentsPaused: _notRead, ...rest }) => rest as GoalDetailWire)(
           paused('needs_decision', { steps: sealRefused('evaluation_paused') }),
         ),
-        '需要人决定：步骤「fetch」第 1 次尝试没有启动，因为评测防泄漏暂停了代你行动的智能体。工作区所有者在「治理 → 评测」查看并解除暂停后，可以重试这一步；在此之前重试也会被拒。也可以取消目标。',
+        '需要人决定：步骤「fetch」第 1 次尝试没有启动，因为评测防泄漏暂停了代你行动的智能体。工作区所有者在「评测」查看并解除暂停后，可以重试这一步；在此之前重试也会被拒。也可以取消目标。',
       ],
       [
         'the seal refused a start, released since',
@@ -1029,10 +1029,10 @@ describe('lib/goals', () => {
       ...extra,
     });
     expect(goalStateNote(held(), undefined, budget, zh)?.text).toBe(
-      '需要人决定：评测防泄漏暂停了代请求人行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「治理 → 评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。',
+      '需要人决定：评测防泄漏暂停了代请求人行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。',
     );
     expect(goalStateNote(held(), undefined, budget, en)?.text).toBe(
-      'A person must decide: The evaluation seal has paused the agents acting for the requester: until the pause is released no step of this goal starts, and resuming it only stops it again. It can go on once a workspace owner reviews and releases the pause under Govern → Evaluation; you can also revise the plan or end the goal.',
+      'A person must decide: The evaluation seal has paused the agents acting for the requester: until the pause is released no step of this goal starts, and resuming it only stops it again. It can go on once a workspace owner reviews and releases the pause under Evaluation; you can also revise the plan or end the goal.',
     );
     // Its step reads as held back, as the pause says — not 「可以开始」.
     expect(stepHeldLabel(held(), 'fetch', zh)).toBe('没有开始（被拦下）');
@@ -1065,7 +1065,7 @@ describe('lib/goals', () => {
       ],
     });
     expect(goalStateNote(withheld, undefined, budget, zh)?.text).toBe(
-      '需要人决定：步骤「fetch」第 1 次尝试没有启动。评测防泄漏暂停了代请求人行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「治理 → 评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。另外，这一步的 Worker 要读的内容里有评测用例集留作测试的部分，解除暂停后直接重试也会被同样拦下，怎么处理见下面这一步的说明。',
+      '需要人决定：步骤「fetch」第 1 次尝试没有启动。评测防泄漏暂停了代请求人行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。另外，这一步的 Worker 要读的内容里有评测用例集留作测试的部分，解除暂停后直接重试也会被同样拦下，怎么处理见下面这一步的说明。',
     );
     expect(goalStateNote(withheld, undefined, budget, en)?.text).toMatch(
       /^A person must decide: step fetch’s attempt 1 did not start\. The evaluation seal has paused .* Besides, what this step’s Worker would read holds text an evaluation suite keeps for testing/,
@@ -1122,17 +1122,17 @@ describe('lib/goals', () => {
     const running = { ...goalDetail(), status: 'running' as const, requesterAgentsPaused: true };
     expect(goalStateNote(running, undefined, budget, zh)).toEqual({
       tone: 'warn',
-      text: '评测防泄漏暂停了代请求人行动的智能体：暂停解除之前，这个目标的步骤都不会启动，目标会停下等人决定。工作区所有者在「治理 → 评测」查看并解除暂停。',
+      text: '评测防泄漏暂停了代请求人行动的智能体：暂停解除之前，这个目标的步骤都不会启动，目标会停下等人决定。工作区所有者在「评测」查看并解除暂停。',
     });
     expect(
       goalStateNote({ ...running, requesterAgentsPaused: false }, undefined, budget, zh),
     ).toBeNull();
     const proposed = { ...goalDetail(), status: 'proposed' as const, requesterAgentsPaused: true };
     expect(goalStateNote(proposed, undefined, budget, zh)?.text).toBe(
-      '等请求人确认计划、验收检查和预算；确认之后才开始。另外，评测防泄漏暂停了代请求人行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「治理 → 评测」解除暂停。',
+      '等请求人确认计划、验收检查和预算；确认之后才开始。另外，评测防泄漏暂停了代请求人行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「评测」解除暂停。',
     );
     expect(goalStateNote(proposed, undefined, budget, en)?.text).toBe(
-      'Waiting for the requester to confirm the plan, its checks and budget; nothing starts before that. Besides, the evaluation seal has paused the agents acting for the requester: even once confirmed, no step starts until a workspace owner releases the pause under Govern → Evaluation.',
+      'Waiting for the requester to confirm the plan, its checks and budget; nothing starts before that. Besides, the evaluation seal has paused the agents acting for the requester: even once confirmed, no step starts until a workspace owner releases the pause under Evaluation.',
     );
   });
 
@@ -1157,7 +1157,7 @@ describe('lib/goals', () => {
     expect(withheld.detail).not.toContain('平台会在尝试次数内自动重试');
     const paused = stepFailureText('transient', en, 'evaluation_paused');
     expect(paused.short).toBe('Agents paused');
-    expect(paused.detail).toContain('Govern → Evaluation');
+    expect(paused.detail).toContain('Evaluation');
     expect(stepFailureText('transient', zh).detail).toContain('平台会在尝试次数内自动重试');
   });
 
@@ -1340,7 +1340,7 @@ describe('lib/goals', () => {
   it('legacy 544: a step pinned to a Worker or Skill version no longer published is named', () => {
     const worker = { code: 'step_worker_unavailable' as const, message: 'm', stepKey: 'scan' };
     expect(planHintText(worker, zh)).toBe(
-      '步骤「scan」用的 Worker 版本已经不再发布（弃用了，或者不存在）：现在确认会被拒绝。可以驳回，让助手换一个已发布的 Worker。',
+      '步骤「scan」用的 Worker 版本已经不再发布（弃用了，或者不存在）：现在确认会被拒绝。可以驳回，让智能体换一个已发布的 Worker。',
     );
     expect(planHintText(worker, en, new Map(), 'revision')).toMatch(
       /^Step “scan” uses a Worker version that is no longer published \(deprecated, or not there\) — the step would not start, and the goal would pause there for a person\. You can pick a published Worker version for the step under “Revise plan…”, or remove the step there\.$/,
@@ -1349,7 +1349,7 @@ describe('lib/goals', () => {
     expect(stepHintChipLabel(worker, en)).toBe('Worker no longer published');
     // Confirming it was refused: the proposal cannot be confirmed any more, whatever else it says.
     expect(confirmRefusedText([worker], zh)).toBe(
-      '步骤「scan」用的 Worker 版本已经不再发布，确认没有通过，这个提议不能再确认了。驳回它，或者在对话里让入口智能体重新提一个目标。',
+      '步骤「scan」用的 Worker 版本已经不再发布，确认没有通过，这个提议不能再确认了。驳回它，或者在对话里让智能体重新提一个目标。',
     );
     expect(
       confirmRefusedText(
@@ -1960,10 +1960,10 @@ describe('lib/goals', () => {
     });
     const act = { stepKey: 'act', kind: 'operation', status: 'waiting' } as const;
     expect(goalStateNote(paused({ status: 'succeeded' }, act), undefined, budget, zh)?.text).toBe(
-      '需要人决定：步骤「act」是操作步，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。',
+      '需要人决定：步骤「act」是动作步，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。',
     );
     expect(goalStateNote(paused(act), undefined, budget, en)?.text).toBe(
-      'A person must decide: step “act” is a kind this version of the platform does not run (operation step). Resume once the platform runs a version that does, or end the goal.',
+      'A person must decide: step “act” is a kind this version of the platform does not run (action step). Resume once the platform runs a version that does, or end the goal.',
     );
     // One that is done, not reached yet or replaced is not why it paused; a failed step is.
     for (const other of [
@@ -1971,7 +1971,7 @@ describe('lib/goals', () => {
       { ...act, status: 'pending' },
       { ...act, supersededInRevision: 2 },
     ] as const) {
-      expect(goalStateNote(paused(other), undefined, budget, zh)?.text).not.toContain('操作步');
+      expect(goalStateNote(paused(other), undefined, budget, zh)?.text).not.toContain('动作步');
     }
     expect(goalStateNote(paused({ status: 'failed' }, act), undefined, budget, zh)?.text).toMatch(
       /^需要人决定：验收没通过、动作被拒绝或过期/,
@@ -2004,7 +2004,7 @@ describe('lib/goals', () => {
     };
     expect(note([worker], true)).toBe('等你确认计划、验收检查和预算；确认之后才开始。');
     expect(note([worker, act], true)).toBe(
-      '计划里有这个版本的平台不执行的操作步：等平台升级后你才能确认，现在只能驳回。',
+      '计划里有这个版本的平台不执行的动作步：等平台升级后你才能确认，现在只能驳回。',
     );
     // OC-1: one with a reading-compare check is confirmed as any other is.
     expect(note([{ ...worker, acceptance: [compare] }], false)).toBe(
@@ -2295,7 +2295,7 @@ describe('lib/goals', () => {
     const fact = '评审看不到步骤「collect」的产出，判断不了它评的步骤有没有漏掉或写错其中的内容。';
     expect(lines(['collect'], 'proposed')).toEqual([
       planHintText(confirm, zh),
-      `${fact}要评这一点，可以驳回，让助手把「collect」也选进评审。`,
+      `${fact}要评这一点，可以驳回，让智能体把「collect」也选进评审。`,
     ]);
     expect(lines(['collect'], 'paused')[1]).toBe(
       `${fact}要评这一点，在「修订计划…」的「评审哪些步骤的产出」里勾上「collect」。`,
@@ -2308,7 +2308,7 @@ describe('lib/goals', () => {
     }
     expect(lines(['a', 'b', 'c'], 'proposed')).toEqual([
       planHintText(confirm, zh),
-      '评审看不到步骤「a」、「b」、「c」的产出，判断不了它评的步骤有没有漏掉或写错其中的内容。要评这一点，可以驳回，让助手把这几步也选进评审。',
+      '评审看不到步骤「a」、「b」、「c」的产出，判断不了它评的步骤有没有漏掉或写错其中的内容。要评这一点，可以驳回，让智能体把这几步也选进评审。',
     ]);
     expect(lines(['a', 'b'], 'cancelled', en)[1]).toBe(
       'The review cannot see what steps “a”, “b” produced, so it cannot tell whether the steps it scores left out or got wrong any of it.',
@@ -2324,7 +2324,7 @@ describe('lib/goals', () => {
       message: 'm',
     });
     expect(planHintText(hint('up'), zh)).toBe(
-      '这个计划的步骤都不能动手，验收检查「up」却期望目标带来变化：平台会在开工前先看一次，已经成立的话，目标在第一步之前就停下。只是要确认现状的话，可以驳回，让助手把它写成「要求保持」。',
+      '这个计划的步骤都不能动手，验收检查「up」却期望目标带来变化：平台会在开工前先看一次，已经成立的话，目标在第一步之前就停下。只是要确认现状的话，可以驳回，让智能体把它写成「要求保持」。',
     );
     // One that holds already is enough to stop the goal.
     expect(planHintText(hint('up', 'open'), zh)).toContain('先看一次，有一条已经成立的话，目标');
@@ -2400,7 +2400,7 @@ describe('lib/goals', () => {
     expect(checkKindLabel('observe_absent', zh)).toBe('平台确认不存在');
     expect(checkKindLabel('observe_absent', en)).toBe('Platform confirms it is not there');
     expect(checkErrorLabel('presence_not_confirmed', zh)).toBe(
-      '门回答了，但回答里看不出它在（空结果，或者不符合 Operation 声明的结果映射）',
+      '门回答了，但回答里看不出它在（空结果，或者不符合动作声明的结果映射）',
     );
     expect(checkErrorLabel('target_still_present', zh)).toBe(
       '它还在：门返回了它，而不是回答它不存在',

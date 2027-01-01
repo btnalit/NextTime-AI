@@ -272,10 +272,11 @@ export async function checkRevisionCandidate(
   goal: GoalRunRow,
   input: RevisionCandidateInput,
 ): Promise<RevisionCandidate> {
+  const base = await readBasePlan(client, workspaceId, goal);
   const submitted =
     input.reviewed === true
       ? planShape(input.plan)
-      : reviewRevisedPlan(planShape(input.plan), await readBasePlan(client, workspaceId, goal));
+      : reviewRevisedPlan(planShape(input.plan), base);
   const budget = parseBudget(input.budget) ?? goal.budget;
   const accepted = await client.query<{ accepted: number; next: number }>(
     `select count(*) filter (where status = 'accepted')::int as accepted,
@@ -294,6 +295,7 @@ export async function checkRevisionCandidate(
   const plan = await validatePlan(client, workspaceId, submitted, goal.onBehalfOf, {
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
     readOnly: goal.readOnly,
+    base,
   });
   const acting = await actingStepKeys(client, workspaceId, plan, { readOnly: goal.readOnly });
 
@@ -467,6 +469,18 @@ export async function adoptRevision(
     );
   }
 
+  // Before the steps end, as a cancel does (I-G9).
+  const released = releases.map((release) => release.id);
+  const withdrawn = await withdrawStepActions(
+    client,
+    workspaceId,
+    superseded.map((step) => step.id),
+    {
+      actorPrincipalId: options.actorId,
+      reason: GOAL_REVISED_WITHDRAW_REASON,
+      keep: released,
+    },
+  );
   const actor = { principalId: options.actorId, by } as const;
   for (const step of superseded) {
     await moveStepRun(client, actor, step, 'supersede', {
@@ -496,17 +510,6 @@ export async function adoptRevision(
     });
     created.push(stepRunId);
   }
-  const released = releases.map((release) => release.id);
-  const withdrawn = await withdrawStepActions(
-    client,
-    workspaceId,
-    superseded.map((step) => step.id),
-    {
-      actorPrincipalId: options.actorId,
-      reason: GOAL_REVISED_WITHDRAW_REASON,
-      keep: released,
-    },
-  );
   for (const release of releases) {
     await writeAudit(client, {
       workspaceId,

@@ -1,26 +1,18 @@
 import type { ConflictWire, FactWire } from '@nexttime/shared';
-import { useId, useState } from 'react';
+import { type MouseEvent, useId, useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { formatDateTime, formatRelative } from '../../lib/format.js';
+import { formatDateTime, formatSeen, shortId, zhJoin } from '../../lib/format.js';
 import { freshnessOf } from '../../lib/graph-freshness.js';
 import { type FactDirection, factDirection, neighbourId } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
 import { epistemicStatusLabel } from '../../lib/labels.js';
+import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '../kit/dropdown-menu.js';
 import { Field, describedBy } from '../kit/field.js';
+import { RowMenu } from '../kit/row-menu.js';
 import { Textarea } from '../kit/textarea.js';
-import { Button } from '../ui/Button.js';
-import { RefChip } from '../ui/RefChip.js';
-// `useToast` stays on `components/ui/Toast` — `App.tsx` mounts that provider (CatalogPage's note).
-import { useToast } from '../ui/Toast.js';
+import { useToast } from '../kit/toast.js';
 import { AttestFactDialog } from './AttestFactDialog.js';
 import { FreshnessChip } from './FreshnessChip.js';
 import { useGraphObjects, useResolvedObjects } from './GraphObjectsContext.js';
@@ -33,19 +25,18 @@ export interface FactRowProps {
   readonly asOf: number;
   /** Open Conflicts this Fact is a side of (`lib/graph-view.ts` `conflictsByFactId`). */
   readonly conflicts?: readonly ConflictWire[];
-  /** "展开 Expand": focus the neighbour (its own neighbours load; the trail grows). */
+  /** A click on the neighbour's name: walk to it (its own neighbours load; the trail grows). */
   readonly onExpand: (neighbourObjectId: string) => void;
   /** "溯源 Provenance": open the drawer with `explain{nodeId: fact.id}`. */
   readonly onProvenance: (fact: FactWire) => void;
   /** S8 W4-A (ui-audit epistemic gap "verify_fact"): present only when the row can offer its
-   *  write actions (验证 Verify, and the 更多 menu: 附人工确认 / 取代 / 作废) — omitted (e.g. a
-   *  read-only rendering, a test fixture) simply hides them, same degrade as `onExpand`'s own
-   *  self-loop check above. */
+   *  write actions (验证, and in the menu 附人工确认 / 取代 / 作废) — omitted (e.g. a read-only
+   *  rendering, a test fixture) simply hides them. */
   readonly http?: CapabilityCaller;
   /** Called after a write that changes the Fact row itself (`verify_fact`, `supersede_fact`,
    *  `invalidate_fact`) — the caller re-reads `state_at` so the Object's Facts reflect it without
    *  a full page reload. An attestation changes no Fact field and does not call it. */
-  readonly onFactChanged?: () => void;
+  readonly onFactChanged?: (factId: string) => void;
 }
 
 const DIRECTION_GLYPH: Readonly<Record<FactDirection, string>> = {
@@ -57,19 +48,17 @@ const DIRECTION_GLYPH: Readonly<Record<FactDirection, string>> = {
 const DIRECTION_LABEL: Readonly<
   Record<FactDirection, { readonly zh: string; readonly en: string }>
 > = {
-  out: { zh: '出', en: 'outgoing' },
-  in: { zh: '入', en: 'incoming' },
-  self: { zh: '自', en: 'self' },
+  out: { zh: '指向', en: 'to' },
+  in: { zh: '来自', en: 'from' },
+  self: { zh: '指向', en: 'to' },
 };
 
 /**
- * components/graph/FactRow: one Fact (Link) touching the focused Object — direction glyph,
- * the neighbour as a `RefChip` (name from the page's Object cache, bare while unresolved),
- * `epistemicStatus`, `confidence`, validity, freshness (`lib/graph-freshness.ts`, judged as of
- * the page's frozen instant) and the open-Conflict mark, with the two row actions as real
- * buttons (§5.9 principle 6: every row action has a keyboard path — nothing here is a click-only
- * `<li>`). The Fact's own id is copyable through its chip so "溯源" can be cross-checked on the
- * audit page.
+ * components/graph/FactRow (docs/console/modules-design-2026-12-24.md 11.6 图谱): one Fact (Link)
+ * touching the focused Object, on two lines — the relation, its direction and the neighbour; under
+ * them how the platform knows it and when it was last seen — with one mark (its freshness, or that
+ * it is in conflict). 「验证」 stands on the row; 溯源 and the three rarer writes are in its menu.
+ * Validity, confidence and the Fact's id are in the 溯源 drawer.
  */
 export function FactRow({
   fact,
@@ -90,7 +79,7 @@ export function FactRow({
   useResolvedObjects(otherId === objectId ? [] : [otherId]);
   const inConflict = conflicts !== undefined && conflicts.length > 0;
   const [verifyOpen, setVerifyOpen] = useState(false);
-  // STATUS leftover 89 + coverage gap G2: the 更多 menu's three writes — each its own surface.
+  // STATUS leftover 89 + coverage gap G2: the menu's three writes — each its own surface.
   const [attestOpen, setAttestOpen] = useState(false);
   const [supersedeOpen, setSupersedeOpen] = useState(false);
   const [invalidateOpen, setInvalidateOpen] = useState(false);
@@ -99,7 +88,7 @@ export function FactRow({
   // Only an active Fact can be attested, superseded or invalidated (the kernel refuses the rest:
   // `attest_fact`'s FactNotActiveError, the Fact lifecycle table for the other two).
   const isActive = fact.supersededAt === null && fact.invalidatedAt === null;
-  // #541 review M3: the 更多 menu's writes only for a role that may make them (not the auditor).
+  // #541 review M3: the menu's writes only for a role that may make them (not the auditor).
   const can = useRoleCan(http);
   const canChange =
     http !== undefined &&
@@ -108,7 +97,7 @@ export function FactRow({
     can('supersede_fact') !== false &&
     can('invalidate_fact') !== false;
   const neighbourLabel =
-    otherId === objectId ? t('自身', 'self') : (nameOf(otherId) ?? otherId.slice(0, 8));
+    otherId === objectId ? t('自身', 'self') : (nameOf(otherId) ?? shortId(otherId));
   // How a person reads this Fact in a dialog: the relation, then the Object on the other end.
   const factLabel = `${fact.linkType} ${DIRECTION_GLYPH[direction]} ${neighbourLabel}`;
   // "验证 Verify" is offered only for an active, not-yet-verified Fact (I3.6's own `verify_fact`
@@ -132,97 +121,101 @@ export function FactRow({
     },
     asOf,
   );
-  const observedRelative = formatRelative(fact.lastObservedAt, t, asOf);
-  const recordedRelative = formatRelative(fact.recordedAt, t, asOf);
+  const seen = formatSeen(fact.lastObservedAt, t, asOf);
+  const recorded = formatSeen(fact.recordedAt, t, asOf);
+  // When it was last seen; without an observation, that nobody has checked it, or since when the
+  // platform holds it.
   const clock = fact.lastObservedAt
-    ? t(`观测 ${observedRelative}`, `Observed ${observedRelative}`)
-    : t(`记录 ${recordedRelative}`, `Recorded ${recordedRelative}`);
-  const validFrom = formatDateTime(fact.validFrom);
-  const validity =
-    fact.validUntil === null
-      ? t(`有效期自 ${validFrom}`, `Valid from ${validFrom}`)
-      : t(
-          `有效期 ${validFrom} – ${formatDateTime(fact.validUntil)}`,
-          `Valid ${validFrom} – ${formatDateTime(fact.validUntil)}`,
-        );
+    ? seen
+    : isActive && fact.epistemicStatus !== 'verified' && fact.epistemicStatus !== 'contradicted'
+      ? t('还没验证', 'not verified yet')
+      : t(zhJoin(recorded, '记录'), `recorded ${recorded}`);
+
+  function walk(event: MouseEvent<HTMLAnchorElement>): void {
+    // A new tab or window is the browser's own business.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return;
+    event.preventDefault();
+    onExpand(otherId);
+  }
+
+  const actions = [
+    {
+      id: 'provenance',
+      label: t('溯源', 'Provenance'),
+      onSelect: () => onProvenance(fact),
+      testId: 'graph-fact-provenance',
+    },
+    ...(canChange
+      ? [
+          {
+            id: 'attest',
+            label: t('附人工确认', 'Add a human attestation'),
+            onSelect: () => setAttestOpen(true),
+            testId: 'graph-fact-attest',
+          },
+          {
+            id: 'supersede',
+            label: t('取代…', 'Supersede…'),
+            onSelect: () => setSupersedeOpen(true),
+            testId: 'graph-fact-supersede',
+          },
+          {
+            id: 'invalidate',
+            label: t('作废…', 'Invalidate…'),
+            onSelect: () => setInvalidateOpen(true),
+            danger: true,
+            testId: 'graph-fact-invalidate',
+          },
+        ]
+      : []),
+  ];
 
   return (
     <li
-      className="data-row graph-fact-row"
+      className="graph-fact-row"
       data-testid="graph-fact-row"
       data-fact-id={fact.id}
       data-direction={direction}
       data-freshness={freshness.kind}
     >
-      <div
-        className="data-row-leading graph-fact-direction"
-        title={t(DIRECTION_LABEL[direction].zh, DIRECTION_LABEL[direction].en)}
-      >
-        <span aria-hidden>{DIRECTION_GLYPH[direction]}</span>
-        <span className="visually-hidden">
-          {t(DIRECTION_LABEL[direction].zh, DIRECTION_LABEL[direction].en)}
-        </span>
-      </div>
-      <div className="data-row-main">
-        <div className="data-row-title row-wrap">
-          <RefChip
-            kind="object"
-            id={otherId}
-            name={otherId === objectId ? `（${t('自身', 'self')}）` : nameOf(otherId)}
-            href={otherId === objectId ? undefined : hrefFor(otherId)}
-            size="s"
-            testId="graph-fact-neighbour"
-          />
-          <FreshnessChip freshness={freshness} size="s" testId="graph-fact-freshness" />
-          {inConflict ? (
-            <span className="chip chip-danger chip-s" data-testid="graph-fact-conflict">
-              {t('冲突', 'Conflict')} ×{conflicts?.length}
-            </span>
-          ) : null}
+      <div className="graph-fact-main">
+        <div className="graph-fact-line">
+          <span className="graph-fact-relation">{fact.linkType}</span>{' '}
+          <span className="graph-fact-direction" aria-hidden>
+            {DIRECTION_GLYPH[direction]}
+          </span>
+          <span className="visually-hidden">
+            {t(DIRECTION_LABEL[direction].zh, DIRECTION_LABEL[direction].en)}
+          </span>{' '}
+          {otherId === objectId ? (
+            <span data-testid="graph-fact-neighbour">{neighbourLabel}</span>
+          ) : (
+            <a
+              className="graph-fact-neighbour"
+              href={hrefFor(otherId)}
+              title={otherId}
+              onClick={walk}
+              data-testid="graph-fact-neighbour"
+            >
+              {neighbourLabel}
+            </a>
+          )}
         </div>
-        <div className="data-row-meta">
-          <span
-            className="tag"
-            title={t('认知状态', 'Epistemic status')}
-            data-testid="graph-fact-epistemic-status"
-          >
+        <div className="graph-fact-facts">
+          <span data-testid="graph-fact-epistemic-status">
             {epistemicStatusLabel(fact.epistemicStatus, t)}
           </span>
-          {fact.confidence !== null ? (
-            <span className="meta-sep">
-              {t('置信', 'Confidence')} {fact.confidence.toFixed(2)}
+          <span title={formatDateTime(fact.lastObservedAt ?? fact.recordedAt)}>{clock}</span>
+          {conflicts !== undefined && conflicts.length > 1 ? (
+            <span data-testid="graph-fact-conflicts">
+              {t(`${conflicts.length} 个冲突`, `${conflicts.length} Conflicts`)}
             </span>
           ) : null}
-          <span className="meta-sep">{validity}</span>
-          <span className="meta-sep" title={formatDateTime(fact.lastObservedAt ?? fact.recordedAt)}>
-            {clock}
-          </span>
-          <span className="meta-sep">
-            <RefChip kind="object" id={fact.id} name="Fact" size="s" />
-          </span>
         </div>
       </div>
-      <div className="data-row-trailing">
-        <Button
-          variant="ghost"
-          size="s"
-          icon="search"
-          onClick={() => onProvenance(fact)}
-          data-testid="graph-fact-provenance"
-        >
-          {t('溯源', 'Provenance')}
-        </Button>
-        {otherId === objectId ? null : (
-          <Button
-            variant="ghost"
-            size="s"
-            icon="chevron-right"
-            onClick={() => onExpand(otherId)}
-            data-testid="graph-fact-expand"
-          >
-            {t('展开', 'Expand')}
-          </Button>
-        )}
+      <FreshnessChip freshness={freshness} size="s" testId="graph-fact-freshness" />
+      <div className="graph-fact-tools">
         {canVerify ? (
           <Confirm
             tier="medium"
@@ -232,7 +225,6 @@ export function FactRow({
               <Button
                 variant="ghost"
                 size="s"
-                icon="check"
                 onClick={() => setVerifyOpen(true)}
                 data-testid="graph-fact-verify"
               >
@@ -241,13 +233,20 @@ export function FactRow({
             }
             title={t('把该事实标记为已验证', 'Mark this Fact as verified')}
             description={t(
-              '把认知状态提升为“已验证”——需要该事实已经附有证据（机器证据，或「更多 → 附人工确认」），否则会被拒绝。此操作会写入审计。',
-              'Promotes the epistemic status to “verified” — the Fact must already have Evidence on file (machine evidence, or More → Add a human attestation), or the call is refused. Recorded in the audit log.',
+              '把认知状态提升为“已验证”——需要该事实已经附有证据（机器证据，或这一行菜单里的「附人工确认」），否则会被拒绝。此操作会写入审计。',
+              'Promotes the epistemic status to “verified” — the Fact must already have Evidence on file (machine evidence, or Add a human attestation in this row’s menu), or the call is refused. Recorded in the audit log.',
             )}
             confirmLabel={t('验证', 'Verify')}
             onConfirm={async () => {
               await (http as CapabilityCaller).call('verify_fact', { factId: fact.id });
-              onFactChanged?.();
+              toast.push({ tone: 'ok', title: t('已验证', 'Verified'), description: factLabel });
+              onFactChanged?.(fact.id);
+            }}
+            errorOverrides={{
+              conflict: t(
+                '没有验证：这条事实还没有证据，或者它的状态刚变过（例如别人已经验证，或它有了矛盾）。没有证据时，先附人工确认再验证；有证据就刷新后再看。',
+                'Not verified: the Fact has no Evidence yet, or its status just changed (someone else verified it, or it is now contradicted). Without Evidence, add a human attestation first; otherwise refresh and look again.',
+              ),
             }}
             testId="graph-fact-verify-confirm"
           />
@@ -261,44 +260,7 @@ export function FactRow({
               setInvalidateOpen(open);
               if (!open) setInvalidateReason('');
             }}
-            anchor={
-              // `modal={false}`: the menu hands off to a dialog / popover on select — a modal menu
-              // would keep its outside-pointer lock while the next surface opens.
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="s"
-                    icon="more"
-                    iconOnly
-                    aria-label={t('更多操作', 'More actions')}
-                    data-testid="graph-fact-menu"
-                  />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    data-testid="graph-fact-attest"
-                    onSelect={() => setAttestOpen(true)}
-                  >
-                    {t('附人工确认', 'Add a human attestation')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="graph-fact-supersede"
-                    onSelect={() => setSupersedeOpen(true)}
-                  >
-                    {t('取代…', 'Supersede…')}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    className="text-danger"
-                    data-testid="graph-fact-invalidate"
-                    onSelect={() => setInvalidateOpen(true)}
-                  >
-                    {t('作废…', 'Invalidate…')}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            }
+            anchor={<RowMenu rowName={factLabel} items={actions} testId="graph-fact-menu" />}
             title={t('作废该事实', 'Invalidate this Fact')}
             target={factLabel}
             impact={[
@@ -323,7 +285,7 @@ export function FactRow({
                 reason: invalidateReason.trim(),
               });
               toast.push({ tone: 'ok', title: t('已作废', 'Invalidated'), description: factLabel });
-              onFactChanged?.();
+              onFactChanged?.(fact.id);
             }}
             testId="graph-fact-invalidate-confirm"
           >
@@ -341,7 +303,16 @@ export function FactRow({
               />
             </Field>
           </Confirm>
-        ) : null}
+        ) : (
+          <Button
+            variant="ghost"
+            size="s"
+            onClick={() => onProvenance(fact)}
+            data-testid="graph-fact-provenance"
+          >
+            {t('溯源', 'Provenance')}
+          </Button>
+        )}
       </div>
       {http !== undefined ? (
         <>
@@ -368,7 +339,7 @@ export function FactRow({
             onClose={() => setSupersedeOpen(false)}
             onSuperseded={() => {
               toast.push({ tone: 'ok', title: t('已取代', 'Superseded'), description: factLabel });
-              onFactChanged?.();
+              onFactChanged?.(fact.id);
             }}
           />
         </>

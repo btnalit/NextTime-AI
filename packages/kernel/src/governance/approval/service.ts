@@ -96,6 +96,7 @@ export {
   listExecutingStepActions,
   listStepActionOutcomes,
   listStepsActionOutcomes,
+  readStepActionOutcome,
   listUnresolvedStepActions,
   lockWithdrawableStepActions,
   withdrawStepActions,
@@ -154,6 +155,7 @@ export {
   approveActionRequest,
   assertMayApprove,
   rejectActionRequest,
+  rejectPendingActionRequestsOfGate,
 } from './decide.js';
 
 export {

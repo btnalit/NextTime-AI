@@ -218,8 +218,20 @@ GATEKEEPER_ID=<gatekeeper-uuid>
 被拒的请求以 `failed` 结束，失败原因是 `operation_refused: change_scope_<规则>: docker gate: …`，规则是
 `list_unset`（没设过名单）、`not_listed`（不在名单上）、`platform_project`（平台自己的项目）、`no_project`
 （不属于任何项目）、`platform_unknown`（认不出平台项目）、`list_unavailable`（取不到名单）之一。审批详情按规则
-说明原因和该找谁，原文在审批历史和审计里。待审批时看不到会不会被拒。门后面的 `docker-socket-proxy-gate` 不分容器：它按路径和
-方法放行 `/containers/*`，所以上面这些只由门的代码保证。
+说明原因和该找谁，原文在审批历史和审计里。待审批时看不到会不会被拒。门后面的 `docker-socket-proxy-gate` 只放行门自己会发的
+七种请求（列出、详情、读日志、重启、启动、停止、`_ping`，遗留 1164），但仍不分容器，所以能改哪些容器只由门的代码保证。
+
+**docker 门前面的代理（遗留 1164）**：规则在 `deploy/docker-proxy-gate/haproxy.cfg.template`，旁边的 `requests.txt` 列出哪些该放行、
+哪些不该。不要在主机上手改它或 compose。
+
+- **核对**（只读，`apply-release.sh` 第 7 步每次都跑）：在检出目录 `sh scripts/check-docker-proxies.sh`，每个代理四行（门的和采集器的，共八行），都是 `PASS` 才算对：
+  代理健康；跑着的规则就是检出里的这份；从用它的容器里问，该通的通、该拒的拒；除了这两个试探，它没有拒绝过请求。
+- **日志里平时不该有 403。** 代理每个请求记一行，被拒的那行状态是 403，带方法和路径：`docker compose logs docker-socket-proxy-gate | grep ' 403 '`。
+  `GET /version?nexttime-proxy-check` 和 `GET /containers/nexttime-proxy-check/top` 是核对脚本自己发的。别的 403 都要查：不是规则少放了一条，就是门在发它不该发的请求。
+- **门报错或显示连不上，又说不出原因**：先看上面那条命令。有 403，就是规则挡住了门要用的请求：退回上一个版本，或先停用 docker 门等修好的版本；
+  门坏着的时候只是读不了也改不了，不会放宽什么。
+- **规则文件换了但代理没重建**时它照样显示健康，核对脚本的 `rules` 一行会是 `FAIL`。按它后面给的命令单独重建代理：
+  门的请求中断不到一秒，约六秒后显示健康（2027-01-01 在 Docker Engine 29.10.2 上量的）。
 
 **升级到日志带时间的版本之后（遗留 1187）**：`container.logs_tail` 多了一个参数 `since`（从什么时间起），它的定义
 因此变了。新的门起来以后，已经启用它的工作区调用 `container.logs_tail` 会被拒绝（409 `operation_definition_mismatch`），
@@ -608,13 +620,8 @@ docker compose logs --since 1m gatekeeper-ragflow | grep -ci 'NODE_TLS_REJECT_UN
 - **镜像构建未在本机验证**（Docker 不在这台开发机上）：`docker compose build gatekeeper-docker
   gatekeeper-ragflow`（§2）、`docker compose up`（§3）及之后所有步骤都需要在目标主机上首次跑一
   遍——这正是本 runbook 存在的原因。
-- **`docker-socket-proxy-gate` 的 healthcheck/hardening 未在真实主机验证**（fix/gate-docker-
-  socket-proxy，同 Docker 不在这台开发机上的限制）：`wget` 是否存在于该镜像的 userland、
-  `cap_drop: [ALL]` 是否会让 haproxy 启动失败——两者都是照抄已有 `docker-socket-proxy` 服务自己已
-  记录的同一条 UNVERIFIED 说明（该服务的 image/Dockerfile/entrypoint 与新实例完全相同，只是
-  environment/network 不同），不是重新验证；第一个实例部署时若已经确认这两点在目标主机上没问题，
-  第二个实例大概率也没问题，但仍建议 `docker compose up -d docker-socket-proxy-gate` 后单独确认
-  一次 `docker compose ps docker-socket-proxy-gate` 是 `healthy` 而不是重启循环。
+- **`docker-socket-proxy-gate` 的 healthcheck 和加固是跑过的**：镜像里有 `wget`，`cap_drop: [ALL]` 加只读根文件系统下 haproxy 能起来。
+  CI 的 `docker-proxy` 作业每次都照 compose 的这几项起这个镜像、跑一次它的 healthcheck；staging 预演起的是整套栈。
 
 
 ## 13. S3.4：`ragflow` v2 清单（真实文件上传 + `document.parse` 自动批准）+ 本体 v2 + 采集器 phase 4

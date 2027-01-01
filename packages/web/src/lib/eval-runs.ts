@@ -1,5 +1,6 @@
 import {
   type EvalBudgetWire,
+  type EvalRunSummaryWire,
   type EvalTrialCallWire,
   type EvalTrialError,
   type EvalTrialWire,
@@ -34,6 +35,16 @@ export function trialOutcomeStatus(
   if (trialVoided(trial)) return 'voided';
   if (trial.status === 'errored') return 'errored';
   return trial.verdict === 'passed' ? 'passed' : 'failed';
+}
+
+/** A 试跑's run in one status, from its counts (a run of one trial). */
+export function runOutcomeStatus(
+  run: Pick<EvalRunSummaryWire, 'running' | 'queued' | 'errored' | 'failed'>,
+): EvalTrialOutcome {
+  if (run.running > 0) return 'running';
+  if (run.queued > 0) return 'queued';
+  if (run.errored > 0) return 'errored';
+  return run.failed > 0 ? 'failed' : 'passed';
 }
 
 /** Why an `errored` trial ended without a verdict, in a sentence. */
@@ -74,7 +85,10 @@ export function trialErrorText(error: EvalTrialError, t: Translate): string {
 /** What answered a fixture call, in a sentence. */
 export function callAnswerText(call: EvalTrialCallWire, t: Translate): string {
   if (call.ruleIndex === null || call.answer === 'unanswered') {
-    return t('没有规则匹配，得到“夹具没有答案”', 'No rule matched: “the fixture has no answer”');
+    return t(
+      '没有规则匹配，得到“模拟系统没有答案”',
+      'No rule matched: “the test system has no answer”',
+    );
   }
   const rule = call.ruleIndex + 1;
   switch (call.answer) {
@@ -140,8 +154,8 @@ export function budgetStanding(budget: EvalBudgetWire, trials = 1): BudgetStandi
  *  own agents — whose agents, and who releases them (the generic note speaks of "these agents"). */
 export function evaluationPausedStartText(t: Translate): string {
   return t(
-    '评测自己的智能体（替所有评测跑试跑的那些）已被评测防泄漏暂停，所以什么也没有启动，暂停期间不能开始试跑或草稿评测。工作区所有者在「治理 → 评测」查看并解除后再试。',
-    'The evaluation’s own agents (the ones that run every evaluation’s trials) are paused by the evaluation seal, so nothing was started; no trial or draft evaluation starts while they are paused. Try again once a workspace owner reviews and releases the pause under Govern → Evaluation.',
+    '评测自己的智能体（替所有评测跑试跑的那些）已被评测防泄漏暂停，所以什么也没有启动，暂停期间不能开始试跑或草稿评测。工作区所有者在「评测」查看并解除后再试。',
+    'The evaluation’s own agents (the ones that run every evaluation’s trials) are paused by the evaluation seal, so nothing was started; no trial or draft evaluation starts while they are paused. Try again once a workspace owner reviews and releases the pause under Evaluation.',
   );
 }
 
@@ -157,8 +171,8 @@ export function trialStartErrors(t: Translate): ErrorOverrides {
       'This case is no longer in the suite (retired, or replaced by an edit), or the pinned Worker version is no longer published, so nothing was started. Refresh and try the case as the suite holds it now.',
     ),
     concurrency_exceeded: t(
-      '同时在跑的评测任务已经到了工作区的「每用户并发 WorkerRun 数」（所有评测共用一个评测服务主体），什么也没有启动。等正在跑的试跑结束后再试。',
-      'As many evaluation tasks are running as the workspace’s concurrent WorkerRuns per user allows (every evaluation runs for one evaluation service principal), so nothing was started. Wait for the running trials to finish, then try again.',
+      '同时在跑的评测任务已经到了工作区的「每用户并发 Worker 运行数」（所有评测共用一个评测服务账号），什么也没有启动。等正在跑的试跑结束后再试。',
+      'As many evaluation tasks are running as the workspace’s concurrent Worker runs per user allows (every evaluation runs for one evaluation service account), so nothing was started. Wait for the running trials to finish, then try again.',
     ),
   };
 }

@@ -801,7 +801,7 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
         const [row] = await adminQuery<{ id: string }>(
           `insert into action_requests (workspace_id, gatekeeper_id, action_kind, blast_radius,
              on_behalf_of, actor_runtime, status, policy_decision)
-           values ($1, $2, 'x', 'low', $3, 'entry', $4, 'allow') returning id`,
+           values ($1, $2, 'x', 'low', $3, 'pi', $4, 'allow') returning id`,
           [homeWorkspaceId, gatekeeper?.id, here, status],
         );
         return row?.id as string;

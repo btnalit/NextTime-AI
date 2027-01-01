@@ -1,7 +1,7 @@
 import { HANDLE_NOTE_MAX_LENGTH } from '@nexttime/shared';
 import { useEffect, useRef } from 'react';
 import { describeError } from '../../lib/errors.js';
-import { useT } from '../../lib/i18n.js';
+import { type Translate, useT } from '../../lib/i18n.js';
 import { Field, describedBy } from '../kit/field.js';
 
 /**
@@ -13,6 +13,15 @@ import { Field, describedBy } from '../kit/field.js';
 export function isNoteRefused(err: unknown): boolean {
   if (err === null || err === undefined) return false;
   return describeError(err).code === 'credentials_in_text';
+}
+
+/** Who reads a Handle's note, where and for how long: under the field, or, where the field says it
+ *  short (`hint`), in the form's own explanation. */
+export function handleNoteHint(t: Translate): string {
+  return t(
+    '写这个凭证给谁用、做什么，比如「笔记本上的 Claude Code」「备份采集器」。会显示在「会话凭证」列表里，也会写进本工作区的审计记录：能看本工作区审计的人（所有者、审计员）在那里看得到，凭证结束后也不会删除。平台管理员在「集成 → 外部运行时」里也看得到。不要写凭证，也不要写不想让他们看到的内容。',
+    'Who uses this session credential and for what, such as "Claude Code on my laptop" or "backup collector". It is shown in the session credentials list and written to this workspace’s audit log, where whoever can read that audit (owners, auditors) sees it, and it is not deleted when the session credential ends. Platform administrators also see it under Integrations → External runtimes. Never put a credential here, or anything you would not want them to read.',
+  );
 }
 
 /**
@@ -27,6 +36,8 @@ export function HandleNoteField({
   onChange,
   disabled,
   error,
+  hint,
+  example,
 }: {
   readonly id: string;
   readonly value: string;
@@ -34,6 +45,10 @@ export function HandleNoteField({
   readonly disabled?: boolean;
   /** The last issuing error; said here when it was the note's. */
   readonly error: unknown;
+  /** A short form of `handleNoteHint`, where the form says the whole of it nearby. */
+  readonly hint?: string;
+  /** What a note may look like, in the empty field. */
+  readonly example?: string;
 }) {
   const t = useT();
   const refused = isNoteRefused(error);
@@ -46,10 +61,7 @@ export function HandleNoteField({
     <Field
       id={id}
       label={t('备注（可选）', 'Note (optional)')}
-      hint={t(
-        '写这个凭证给谁用、做什么，比如「笔记本上的 Claude Code」「备份采集器」。会显示在「会话凭证」列表里，也会写进本工作区的审计记录：能看本工作区审计的人（所有者、审计员）在那里看得到，凭证结束后也不会删除。平台管理员在「集成 → 外部运行时」里也看得到。不要写凭证，也不要写不想让他们看到的内容。',
-        'Who uses this Handle and for what, such as "Claude Code on my laptop" or "backup collector". It is shown in the Handles list and written to this workspace’s audit log, where whoever can read that audit (owners, auditors) sees it, and it is not deleted when the Handle ends. Platform administrators also see it under Integrations → External runtimes. Never put a credential here, or anything you would not want them to read.',
-      )}
+      hint={hint ?? handleNoteHint(t)}
       error={
         refused
           ? t(
@@ -64,6 +76,7 @@ export function HandleNoteField({
         id={id}
         className="input"
         value={value}
+        placeholder={example}
         maxLength={HANDLE_NOTE_MAX_LENGTH}
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled}
@@ -98,7 +111,10 @@ export function IssuedSession({
           <span data-testid={`${testId}-note`}>{note}</span>
         </>
       ) : null}
-      {t('。在「会话凭证」列表里按这个编号找到它。', '. Find it by this id in the Handles list.')}
+      {t(
+        '。在「会话凭证」列表里按这个编号找到它。',
+        '. Find it by this id in the session credentials list.',
+      )}
     </p>
   );
 }

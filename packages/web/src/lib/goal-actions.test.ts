@@ -59,7 +59,7 @@ describe('lib/goal-actions', () => {
     const proposal = { status: 'proposed', currentRevision: null } as const;
     expect(ops(withStep(act, proposal), ALICE)).toEqual(['confirm', 'reject']);
     expect(goalOperations(withStep(act, proposal), ALICE, zh).confirm?.disabledReason).toMatch(
-      /^计划里有这个版本的平台不执行的操作步/,
+      /^计划里有这个版本的平台不执行的动作步/,
     );
     expect(goalOperations(withStep(go, proposal), ALICE, zh).confirm?.disabledReason).toBeNull();
     const paused = { status: 'paused', pauseReason: 'needs_decision' } as const;
@@ -67,7 +67,7 @@ describe('lib/goal-actions', () => {
     const stopped = withStep(act, paused);
     // Shown, and why it waits: what the page says elsewhere sends its requester to it.
     expect(goalOperations(stopped, ALICE, zh).revise?.disabledReason).toMatch(
-      /^计划里有这个版本的平台不执行的操作步，编辑器装不下它/,
+      /^计划里有这个版本的平台不执行的动作步，编辑器装不下它/,
     );
     expect(ops(stopped, OWNER)).not.toContain('revise');
     // What is left to its requester: resume after an upgrade, or stop it.

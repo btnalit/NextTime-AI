@@ -153,6 +153,10 @@ export const HealthResponseSchema = z.object({
    *  `gatekeeper-base` from v0.46.0 up to legacy 215 checks without saying so; one on an earlier
    *  base, or not built on it, does not check. */
   checksOperationDigest: z.literal(true).optional(),
+  /** Legacy 1185: the names of the Operations this gate's own configuration refuses whatever their
+   *  params are (an ssh gate whose command policy has no rule for them). Present, and `status`
+   *  `degraded`, only when there are some. */
+  unusableOperations: z.array(z.string()).optional(),
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 

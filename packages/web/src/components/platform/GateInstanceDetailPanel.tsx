@@ -16,6 +16,7 @@ import { transportKindLabel } from '../../lib/labels.js';
 import { hrefs } from '../../lib/router.js';
 import { deriveGateInstanceStatus } from '../../lib/status-tone.js';
 import { GateOwnedParamsMark } from '../connect/GateOwnedParams.js';
+import { UnusableOperationsNotice } from '../connect/UnusableOperations.js';
 import { Confirm } from '../kit/confirm.js';
 import { DrawerSection, DrawerSections } from '../kit/drawer-section.js';
 import { StillNeeded } from '../kit/still-needed.js';
@@ -43,6 +44,7 @@ import {
 interface GateInstanceTestResult {
   readonly gateId: string;
   readonly health: GateInstanceWire['health'];
+  readonly unusableOperations?: GateInstanceWire['unusableOperations'];
   readonly describedOperationCount: number | null;
   readonly checkedAt: string;
 }
@@ -122,6 +124,8 @@ export function GateInstanceDetailPanel({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<GateInstanceTestResult | null>(null);
   const [testError, setTestError] = useState<unknown | null>(null);
+  const currentInstance = useRef(instance);
+  currentInstance.current = instance;
 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -188,9 +192,18 @@ export function GateInstanceDetailPanel({
     setTesting(true);
     setTestError(null);
     try {
-      setTestResult(
-        await http.call<GateInstanceTestResult>('test_gate_instance', { gateId: instance.gateId }),
-      );
+      const result = await http.call<GateInstanceTestResult>('test_gate_instance', {
+        gateId: instance.gateId,
+      });
+      setTestResult(result);
+      // The kernel stored what the test found: this drawer and the list behind it say the same
+      // (legacy 1185). Onto the row as it is now — a rename may have come back meanwhile.
+      onChanged({
+        ...currentInstance.current,
+        health: result.health,
+        unusableOperations: result.unusableOperations,
+        lastCheckedAt: result.checkedAt,
+      });
     } catch (err) {
       setTestError(err);
     } finally {
@@ -219,6 +232,14 @@ export function GateInstanceDetailPanel({
       {instance.hosted && instance.definition ? (
         <HostedNextSteps instance={instance} credentialMode={instance.definition.credentialMode} />
       ) : null}
+      <UnusableOperationsNotice
+        health={instance.health}
+        operations={instance.unusableOperations}
+        operationCount={instance.operationCount}
+        transportKind={instance.transportKind}
+        reader="keeper"
+        testId="gate-instance-unusable-operations"
+      />
       <ChangesBlockedNotice
         instance={instance}
         onGoToSetting={() => {
@@ -272,14 +293,12 @@ export function GateInstanceDetailPanel({
           <div className="stack-s">
             <span>
               {t(
-                `生效清单中的 Operation（${instance.operations.length}）`,
-                `Operations in effect (${instance.operations.length})`,
+                `生效清单中的动作（${instance.operations.length}）`,
+                `Actions in effect (${instance.operations.length})`,
               )}
             </span>
             {instance.operations.length === 0 ? (
-              <p className="text-3">
-                {t('这个实例还没有公布任何操作（Operation）。', 'No Operations announced.')}
-              </p>
+              <p className="text-3">{t('这个实例还没有公布任何动作。', 'No actions announced.')}</p>
             ) : (
               <div className="table-scroll">
                 <table
@@ -290,7 +309,7 @@ export function GateInstanceDetailPanel({
                     <tr>
                       <th>{t('名称', 'Name')}</th>
                       <th>{t('模式', 'Mode')}</th>
-                      <th>{t('影响级', 'Blast radius')}</th>
+                      <th>{t('影响级别', 'Impact')}</th>
                       <th>{t('提示', 'Hints')}</th>
                     </tr>
                   </thead>
@@ -307,7 +326,7 @@ export function GateInstanceDetailPanel({
                         <td data-label={t('模式', 'Mode')}>
                           <StatusChip machine="operationMode" status={operation.mode} size="s" />
                         </td>
-                        <td data-label={t('影响级', 'Blast radius')}>
+                        <td data-label={t('影响级别', 'Impact')}>
                           <div className="row-wrap">
                             <StatusChip
                               machine="blastRadius"
@@ -501,7 +520,7 @@ export function GateInstanceDetailPanel({
                     testId="gate-instance-test-health"
                   />
                 </dd>
-                <dt>{t('描述的 Operation 数', 'Described operations')}</dt>
+                <dt>{t('描述的动作数', 'Described actions')}</dt>
                 <dd className="mono">{testResult.describedOperationCount ?? '—'}</dd>
                 <dt>{t('检查时间', 'Checked')}</dt>
                 <dd>
@@ -510,7 +529,14 @@ export function GateInstanceDetailPanel({
                   </time>
                 </dd>
               </dl>
-              {testResult.health !== 'ok' ? (
+              {testResult.health === 'misconfigured' ? (
+                <p className="text-3 text-small" data-testid="gate-instance-test-misconfigured">
+                  {t(
+                    '门在运行，但不放行它自己的一些动作：是哪些、怎么改，见上方的提示。',
+                    'The gate is running but refuses some of its own actions — the notice above says which, and what to change.',
+                  )}
+                </p>
+              ) : testResult.health !== 'ok' ? (
                 <p className="text-3 text-small" data-testid="gate-instance-test-no-reason">
                   {testResult.health === 'unreachable'
                     ? t(
@@ -561,8 +587,8 @@ export function GateInstanceDetailPanel({
                       {t('接入预设 ', 'Connector preset ')}
                       <span className="mono">{instance.definition.preset}</span>
                       {t(
-                        '：Operation 随预设下发，不从目标导入',
-                        ': its Operations come with the preset, never imported from the target',
+                        '：动作随预设下发，不从目标导入',
+                        ': its actions come with the preset, never imported from the target',
                       )}
                     </dd>
                   ) : (
@@ -622,7 +648,7 @@ export function GateInstanceDetailPanel({
                     `Delete gate instance ${instance.displayName}`,
                   )}
                   description={t(
-                    '门宿主下一次拉取定义时会丢弃这个实例，并销毁它存储的全部凭证。凭证不在备份里，无法恢复；以后用同一个 gate ID 新建也不会继承。',
+                    '门宿主下一次拉取定义时会丢弃这个实例，并销毁它存储的全部凭证。凭证不在备份里，无法恢复；以后用同一个门 ID 新建也不会继承。',
                     'On its next definition pull the gate host drops this instance and destroys every credential it stored. The credentials are not in any backup and cannot be restored; a new instance with the same gate id does not inherit them.',
                   )}
                   target={instance.gateId}

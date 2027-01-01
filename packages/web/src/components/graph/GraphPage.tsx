@@ -1,6 +1,8 @@
-import type { ConflictWire, FactWire, OntologyTypeWire } from '@nexttime/shared';
+import type { ConflictWire, FactWire, ObjectWire, OntologyTypeWire } from '@nexttime/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAnsweredFilter } from '../../hooks/useAnsweredFilter.js';
 import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
+import { useMediaQuery } from '../../hooks/useMediaQuery.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import {
   conflictsByFactId,
@@ -11,14 +13,15 @@ import {
 import { useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { Button } from '../kit/button.js';
+import { useAutoSelect } from '../kit/master-detail.js';
 import { PageHeader } from '../kit/page-header.js';
-import { EmptyState } from '../ui/EmptyState.js';
+import { SkeletonRows } from '../kit/skeleton.js';
 import { ConflictsPanel } from './ConflictsPanel.js';
 import { ExplorerLink } from './ExplorerLink.js';
 import { FreshnessLegend } from './FreshnessLegend.js';
 import { GraphFreshnessNotice } from './GraphFreshnessNotice.js';
-import { GraphObjectsProvider } from './GraphObjectsContext.js';
-import { ObjectSearch } from './ObjectSearch.js';
+import { GraphObjectsProvider, useGraphObjects } from './GraphObjectsContext.js';
+import { ObjectSearch, SEARCH_PAGE_SIZE } from './ObjectSearch.js';
 import { ObjectView } from './ObjectView.js';
 import { OntologyTypesDrawer } from './OntologyTypesDrawer.js';
 import { ProvenanceDrawer } from './ProvenanceDrawer.js';
@@ -35,16 +38,21 @@ export interface GraphPageProps {
  *  Conflicts than this shows marks for the first page only; reported as a kernel gap). */
 const CONFLICT_PAGE = 200;
 
+/** Where the two panes stand one above the other (styles/graph.css), and the list is the page until
+ *  an Object is opened. */
+const STACKED_QUERY = '(max-width: 960px)';
+
 /**
  * components/graph/GraphPage: 图谱 Graph (`#/work/graph`, S6-D — docs/console-completion-plan.md
  * §5.7 / §12 item 1): the native object browser replacing the third-party Explorer bundle (which
- * stays as a transition behind the sidebar's secondary link). Search & browse on the left
+ * stays as a transition behind the header's secondary link). Search & browse on the left
  * (`ObjectSearch`: `list_types` + `search`), the focused Object on the right (`ObjectView`:
- * `state_at`, neighbours grouped by link type, "展开" walks to a neighbour with a breadcrumb trail,
- * "溯源" opens `ProvenanceDrawer`: `explain`), freshness colouring by `last_observed_at` everywhere
- * (`lib/graph-freshness.ts`, legend at the bottom of the search pane). Navigational state lives in
- * the hash query (`lib/graph-route.ts`): `?objectId=` is the deep link every object `RefChip` in
- * the console can point at; `?q=&type=` is the submitted search; `?at=` is time travel.
+ * `state_at`; a neighbour's name walks to it with a breadcrumb trail, 「溯源」 opens
+ * `ProvenanceDrawer`: `explain`), freshness colouring by `last_observed_at` everywhere
+ * (`lib/graph-freshness.ts`, legend at the bottom of the search pane). Side by side, the first
+ * result is open from the start. Navigational state lives in the hash query
+ * (`lib/graph-route.ts`): `?objectId=` is the deep link every object `RefChip` in the console can
+ * point at; `?q=&type=` is the search; `?at=` is time travel.
  *
  * The "now" every `state_at` call and every freshness age uses is frozen once per page mount
  * (`sessionAt`) and advanced only by "刷新 Refresh" — so walking the trail back is a cache hit and
@@ -59,6 +67,7 @@ export function GraphPage({ http }: GraphPageProps) {
   const asOf = Date.parse(at);
 
   const types = useCapabilityList<OntologyTypeWire>(http, 'list_types', { kind: 'object' });
+  const typesFailed = types.state.status === 'error';
   const typeRows = types.state.status === 'ready' ? types.state.data.items : undefined;
   const typeOptions = useMemo(
     () => (typeRows ? objectTypeOptions(typeRows) : undefined),
@@ -96,47 +105,112 @@ export function GraphPage({ http }: GraphPageProps) {
       ? overview.state.data.factCountsByLinkType.find((row) => row.linkType === relation)?.count
       : undefined;
 
-  // The focus trail: grows on "展开" / a result click, truncates when a crumb (or Back) is
-  // chosen, and is cleared when the reader leaves the object pane. Derived from the hash's
-  // `objectId` so a browser Back also walks it.
-  const [trail, setTrail] = useState<readonly string[]>([]);
+  const q = query.q ?? '';
+  const type = query.type ?? '';
+  const searchParams = useMemo(
+    () => ({ query: q, ...(type !== '' ? { objectType: type } : {}), limit: SEARCH_PAGE_SIZE }),
+    [q, type],
+  );
+  const results = useCapabilityList<ObjectWire>(http, 'search', searchParams);
+  const found = results.state.status === 'ready' ? results.state.data.items : undefined;
+
   const objectId = query.objectId;
+  // The focus trail: grows when the reader walks to a neighbour, truncates when a crumb (or Back)
+  // is chosen, and starts over with an Object opened any other way. Derived from the hash's
+  // `objectId`, so a browser Back also walks it.
+  const [trail, setTrail] = useState<readonly string[]>([]);
+  const walkingTo = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const walked = walkingTo.current === objectId;
+    walkingTo.current = undefined;
     setTrail((prev) => {
       if (objectId === undefined) return prev.length === 0 ? prev : [];
       const index = prev.indexOf(objectId);
-      if (index !== -1 && index === prev.length - 1) return prev;
-      return index === -1 ? [...prev, objectId] : prev.slice(0, index + 1);
+      if (index !== -1) return index === prev.length - 1 ? prev : prev.slice(0, index + 1);
+      return walked ? [...prev, objectId] : [objectId];
     });
   }, [objectId]);
 
   const [provenanceFact, setProvenanceFact] = useState<FactWire | null>(null);
+  const searchPaneRef = useRef<HTMLElement>(null);
+  const [objectPane, setObjectPane] = useState<HTMLElement | null>(null);
+  const objectPaneRef = useRef<HTMLElement | null>(null);
+  const takeObjectPane = useCallback((element: HTMLElement | null) => {
+    objectPaneRef.current = element;
+    setObjectPane(element);
+  }, []);
+  const openRow = useRef<HTMLElement | null>(null);
+  const lastShown = useRef({ objectId, relation, at: query.at });
+
+  // Side by side, the first result is open from the start, and follows the search until the reader
+  // has picked a row or used what is open (`kit/master-detail`).
+  const stacked = useMediaQuery(STACKED_QUERY);
+  const filterKey = JSON.stringify([q, type]);
+  const answered = useAnsweredFilter(filterKey, results.state);
+  useAutoSelect(
+    {
+      firstId: found?.[0]?.id,
+      selectedId: objectId ?? (relation !== undefined ? `relation/${relation}` : undefined),
+      select: (id, options) => {
+        // Nobody asked for it, so it takes neither the focus nor the scroll position.
+        lastShown.current = { objectId: id ?? undefined, relation: undefined, at: query.at };
+        setQuery({ ...query, objectId: id ?? undefined }, options);
+      },
+      filter: { key: filterKey, answered },
+    },
+    stacked,
+    stacked,
+    searchPaneRef,
+    objectPane,
+  );
+
   // UX #1455 M1: opening an Object or a relationship type — from far down the search pane's list,
   // from a relationship row or a neighbour deep in the pane, or above the pane on a narrow screen —
   // brings the object pane's top into view and moves focus there, so the result never opens
-  // off-screen and focus never drops to the page body with the unmounted row. Not on first load.
-  const objectPaneRef = useRef<HTMLElement>(null);
-  const shownPane = `${objectId ?? ''}|${relation ?? ''}`;
-  const lastShownPane = useRef(shownPane);
+  // off-screen and focus never drops to the page body with the unmounted row. Another instant the
+  // reader picks reads the pane anew, the button that asked for it included. Back at the list on a narrow screen, where
+  // the pane goes, the focus returns to the row that was open. Not on first load.
   useEffect(() => {
-    if (lastShownPane.current === shownPane) return;
-    lastShownPane.current = shownPane;
+    const before = lastShown.current;
+    if (before.objectId === objectId && before.relation === relation && before.at === query.at)
+      return;
+    lastShown.current = { objectId, relation, at: query.at };
     const pane = objectPaneRef.current;
-    if (pane === null) return;
+    if (pane === null) {
+      const row = openRow.current;
+      (row?.isConnected ? row : searchPaneRef.current?.querySelector('input'))?.focus();
+      return;
+    }
+    openRow.current =
+      searchPaneRef.current?.querySelector<HTMLElement>('[aria-current="true"]') ?? null;
     const { top } = pane.getBoundingClientRect();
     if (top < 0 || top > window.innerHeight * 0.5) pane.scrollIntoView?.({ block: 'start' });
     pane.focus({ preventScroll: true });
-  }, [shownPane]);
+  }, [objectId, relation, query.at]);
   const closeProvenance = useCallback(() => setProvenanceFact(null), []);
 
-  const focus = useCallback(
-    (id: string) => setQuery({ ...query, objectId: id }),
+  const walk = useCallback(
+    (id: string) => {
+      walkingTo.current = id;
+      setQuery({ ...query, objectId: id });
+    },
     [query, setQuery],
   );
   const back = useCallback(() => {
     const previous = trail.length > 1 ? trail[trail.length - 2] : undefined;
     setQuery({ ...query, objectId: previous });
   }, [query, setQuery, trail]);
+
+  // The workspace's Conflicts are listed once there is one, or once they could not be read, and stay
+  // listed from then on, so that what the reader just used does not vanish from under them.
+  const hadConflicts = useRef(false);
+  if (conflicts.state.status === 'error' || (conflictRows?.length ?? 0) > 0)
+    hadConflicts.current = true;
+
+  const paneShown =
+    objectId !== undefined ||
+    relation !== undefined ||
+    (!stacked && results.state.status === 'loading');
 
   return (
     <div className="page graph-page">
@@ -161,30 +235,41 @@ export function GraphPage({ http }: GraphPageProps) {
               onClick={() => setQuery({ ...query, types: '1' })}
               data-testid="graph-open-types"
             >
-              {t('类型', 'Types')}
+              {t('对象类型', 'Object types')}
             </Button>
           </>
         }
       />
       <GraphFreshnessNotice http={http} />
       <GraphObjectsProvider http={http} identityKeys={identityKeys} baseQuery={query}>
+        <PrimeNames rows={found} />
         <div
           className="graph-layout"
           data-object-open={objectId !== undefined || relation !== undefined}
+          data-pane={paneShown ? 'shown' : 'none'}
         >
-          <aside className="graph-search-pane" aria-label="Search">
+          <aside
+            className="graph-search-pane"
+            aria-label={t('搜索与浏览', 'Search and browse')}
+            ref={searchPaneRef}
+          >
             <ObjectSearch
-              http={http}
-              q={query.q ?? ''}
-              type={query.type ?? ''}
-              onSubmit={(q, type) =>
-                setQuery({ ...query, q: q || undefined, type: type || undefined })
+              results={results}
+              q={q}
+              type={type}
+              onFilter={(nextQ, nextType) =>
+                setQuery(
+                  { ...query, q: nextQ || undefined, type: nextType || undefined },
+                  { replace: true },
+                )
               }
-              onOpen={focus}
+              onOpen={(id) => setQuery({ ...query, relation: undefined, objectId: id })}
               selectedId={objectId}
               types={typeOptions}
+              typesFailed={typesFailed}
               identityKeys={identityKeys}
-              asOf={asOf}
+              // The search reads the graph as it is now, whatever instant the Object is viewed at.
+              asOf={Date.parse(sessionAt)}
             />
             <RelationTypes
               overview={overview}
@@ -193,58 +278,57 @@ export function GraphPage({ http }: GraphPageProps) {
                 setQuery({ ...query, relation: linkType, objectId: undefined })
               }
             />
-            <ConflictsPanel
-              http={http}
-              conflicts={conflictRows ?? []}
-              loading={conflicts.state.status === 'loading'}
-              onResolved={() => void conflicts.reload()}
-            />
+            {hadConflicts.current ? (
+              <ConflictsPanel
+                http={http}
+                conflicts={conflictRows ?? []}
+                state={conflicts.state}
+                onReload={() => void conflicts.reload()}
+              />
+            ) : null}
             <FreshnessLegend />
           </aside>
-          <section
-            className="graph-object-pane"
-            aria-label={t('对象', 'Object')}
-            ref={objectPaneRef}
-            tabIndex={-1}
-            data-testid="graph-object-pane"
-          >
-            {objectId === undefined && relation !== undefined ? (
-              <RelationFactsView
-                http={http}
-                linkType={relation}
-                total={relationTotal}
-                asOf={asOf}
-                onClose={() => setQuery({ ...query, relation: undefined })}
-                onProvenance={setProvenanceFact}
-              />
-            ) : objectId === undefined ? (
-              <EmptyState
-                icon="link"
-                title={t('选择一个对象', 'Pick an Object')}
-                body={t(
-                  '左侧搜索或浏览，点击一行查看它的邻居与事实。',
-                  'Search or browse on the left; open a row to see its neighbours and Facts.',
-                )}
-                testId="graph-no-object"
-              />
-            ) : (
-              <ObjectView
-                http={http}
-                objectId={objectId}
-                at={at}
-                timeTravel={timeTravel}
-                identityKeys={identityKeys}
-                conflicts={conflictsByFact}
-                trail={trail}
-                onFocus={focus}
-                onBack={back}
-                backToRelation={relation}
-                onProvenance={setProvenanceFact}
-                onRefresh={() => setSessionAt(new Date().toISOString())}
-                onAsOfChange={(iso) => setQuery({ ...query, at: iso })}
-              />
-            )}
-          </section>
+          {paneShown ? (
+            <section
+              className="graph-object-pane"
+              aria-label={t('对象', 'Object')}
+              ref={takeObjectPane}
+              tabIndex={-1}
+              data-testid="graph-object-pane"
+            >
+              {objectId === undefined && relation !== undefined ? (
+                <RelationFactsView
+                  http={http}
+                  linkType={relation}
+                  total={relationTotal}
+                  asOf={asOf}
+                  onClose={() => setQuery({ ...query, relation: undefined })}
+                  onProvenance={setProvenanceFact}
+                />
+              ) : objectId === undefined ? (
+                <SkeletonRows count={6} label={t('正在读取对象', 'Loading Objects')} />
+              ) : (
+                <ObjectView
+                  http={http}
+                  objectId={objectId}
+                  at={at}
+                  timeTravel={timeTravel}
+                  identityKeys={identityKeys}
+                  conflicts={conflictsByFact}
+                  conflictsState={conflicts.state}
+                  trail={trail}
+                  showTrail={stacked || trail.length > 1 || relation !== undefined}
+                  onFocus={walk}
+                  onBack={back}
+                  backToRelation={relation}
+                  onProvenance={setProvenanceFact}
+                  onRefresh={() => setSessionAt(new Date().toISOString())}
+                  onAsOfChange={(iso) => setQuery({ ...query, at: iso })}
+                  onReloadConflicts={() => void conflicts.reload()}
+                />
+              )}
+            </section>
+          ) : null}
         </div>
         <ProvenanceDrawer
           http={http}
@@ -295,4 +379,13 @@ export function GraphPage({ http }: GraphPageProps) {
       />
     </div>
   );
+}
+
+/** Names the page already has: a neighbour that is also a result is not read a second time. */
+function PrimeNames({ rows }: { readonly rows: readonly ObjectWire[] | undefined }) {
+  const { prime } = useGraphObjects();
+  useEffect(() => {
+    if (rows) prime(rows);
+  }, [rows, prime]);
+  return null;
 }

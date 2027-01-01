@@ -22,6 +22,7 @@ import {
   MAX_STEP_ACCEPTANCE_CHECKS,
   MAX_STEP_ATTEMPTS,
   nestedProblem,
+  newOperationStepProblems,
   parsePlan,
   planAsRead,
   planHints,
@@ -179,11 +180,172 @@ describe('a plan with steps that are not a Worker’s (GO19)', () => {
   };
   const stored = { steps: [step('a'), go, act] };
 
-  it('refuses the operation step, which this version does not run, and a question with a credential in it', () => {
+  it('refuses a question with a credential in it', () => {
     expect(problemsOf(stored)).toEqual([
       'step "go": the prompt looks like it carries a credential (1 suspected) — a plan does not carry credentials',
-      'step "act": this version does not run operation steps',
     ]);
+  });
+
+  describe('an operation step (GO19b)', () => {
+    const outputSchema = {
+      type: 'object',
+      properties: { serial: { type: 'string' } },
+      required: ['serial'],
+      additionalProperties: false,
+    };
+    const issue = step('issue', { outputSchema });
+    const observe = (extra: object = {}) => ({
+      gatekeeperId,
+      operation: 'cert.get',
+      params: { host: 'web-1' },
+      ...extra,
+    });
+    const expect_ = { path: 'data.serial', op: 'eq', value: 'new' };
+    const op = (extra: Record<string, unknown> = {}) => ({
+      key: 'act',
+      kind: 'operation',
+      operation: { gatekeeperId, name: 'cert.replace', digest: 'sha256:one' },
+      params: { host: 'web-1' },
+      dependsOn: ['issue'],
+      ...extra,
+    });
+
+    it('is taken as it is, in its place, with what a Worker step may say of its bindings, checks and attempts', () => {
+      const act = op({
+        bindings: [{ from: 'issue', path: 'serial', to: 'serial' }],
+        maxAttempts: 2,
+        reconcile: { check: observe({ expect: expect_ }) },
+        acceptance: [
+          { kind: 'observe_predicate', key: 'served', check: observe({ expect: expect_ }) },
+        ],
+      });
+      const after = step('after', { dependsOn: ['act'] });
+      expect(parsePlan({ steps: [issue, act, after] }).steps).toEqual([issue, act, after]);
+    });
+
+    it.each([
+      [
+        'a binding from a step that declares no output',
+        [step('issue'), op({ bindings: [{ from: 'issue', path: 'serial', to: 'serial' }] })],
+        'step "act": bindings[0]: step "issue" declares no outputSchema — a binding takes only from a declared output',
+      ],
+      [
+        'a binding where the params have a value already',
+        [issue, op({ bindings: [{ from: 'issue', path: 'serial', to: 'host' }] })],
+        'step "act": bindings[0]: the params already have a value at "host" — take it out of the params, or bind another field',
+      ],
+      [
+        'a binding of a field the upstream closes off',
+        [issue, op({ bindings: [{ from: 'issue', path: 'nothing', to: 'serial' }] })],
+        /^step "act": bindings\[0\]: .* of step "issue"$/,
+      ],
+      [
+        'a binding from an operation step: it hands nothing on',
+        [
+          issue,
+          op(),
+          step('b', {
+            dependsOn: ['act'],
+            bindings: [{ from: 'act', path: 'serial', to: 'serial' }],
+          }),
+        ],
+        'step "b": bindings[0]: step "act" declares no outputSchema — a binding takes only from a declared output',
+      ],
+      [
+        'its files: it has none',
+        [issue, op(), step('b', { dependsOn: ['act'], filesFrom: ['act'] })],
+        'step "b": filesFrom[0]: names step "act", an operation step — it has no files',
+      ],
+      [
+        'a reconcile check that would pass without showing anything',
+        [
+          issue,
+          op({
+            reconcile: {
+              check: observe({
+                expect: { path: 'data.serial', op: 'eq', value: `Bearer ${FAKE}` },
+              }),
+            },
+          }),
+        ],
+        /^step "act": reconcile: a value compared at path "data.serial" looks like a credential/,
+      ],
+      [
+        'an absence reconcile check no baseline is taken for',
+        [issue, op({ reconcile: { check: observe() } })],
+        /^step "act": reconcile: an absence check shows the action took effect only if/,
+      ],
+      [
+        'two acceptance checks under one key',
+        [
+          issue,
+          op({
+            acceptance: [1, 2].map(() => ({
+              kind: 'observe_predicate',
+              key: 'served',
+              check: observe({ expect: expect_ }),
+            })),
+          }),
+        ],
+        'step "act": acceptance[1] "served": the key appears more than once',
+      ],
+    ])('refuses %s', (_name, steps, problem) => {
+      expect(problemsOf({ steps })).toEqual([
+        typeof problem === 'string' ? problem : expect.stringMatching(problem),
+      ]);
+    });
+
+    it('may rest its absence reconcile check on an observe_absent check of its own or of the goal', () => {
+      const absent = { kind: 'observe_absent', key: 'gone', check: observe() };
+      const reconcile = { check: observe() };
+      for (const plan of [
+        { steps: [issue, op({ reconcile, acceptance: [absent] })] },
+        { steps: [issue, op({ reconcile })], acceptance: [absent] },
+      ]) {
+        expect(() => parsePlan(plan)).not.toThrow();
+      }
+    });
+
+    it('is nothing a review can score', () => {
+      expect(
+        problemsOf({
+          steps: [issue, op()],
+          acceptance: [
+            {
+              kind: 'review',
+              key: 'good',
+              subjects: ['act'],
+              criteria: [{ key: 'c', description: 'It is good.', weight: 1 }],
+              passAt: 75,
+            },
+            { kind: 'requester_confirm', key: 'ok', prompt: 'Ok?' },
+          ],
+        }),
+      ).toEqual([
+        'acceptance[0] "good": reviews step "act", an operation step — it produces nothing to review',
+      ]);
+    });
+
+    it('a planner keeps one or takes it out, and adds or changes none', () => {
+      const base = parsePlan({ steps: [issue, op()] });
+      const refusedFor = (...steps: unknown[]) =>
+        newOperationStepProblems(base, parsePlan({ steps }));
+      expect(refusedFor(issue, op(), step('after', { dependsOn: ['act'] }))).toEqual([]);
+      expect(refusedFor(issue)).toEqual([]);
+      const problem = (key: string) =>
+        `step "${key}": a planner adds or changes no operation step — keep the one of the plan in force as it is, take it out, or do the work in a Worker's step`;
+      for (const change of [
+        { params: { host: 'web-2' } },
+        { operation: { gatekeeperId, name: 'cert.replace' } },
+        { dependsOn: [] },
+        { maxAttempts: 2 },
+      ]) {
+        expect(refusedFor(issue, op(change)), JSON.stringify(change)).toEqual([problem('act')]);
+      }
+      expect(refusedFor(issue, op(), op({ key: 'more' }))).toEqual([problem('more')]);
+      // One in the place of a step of another kind is a new one.
+      expect(refusedFor(op({ key: 'issue', dependsOn: [] }))).toEqual([problem('issue')]);
+    });
   });
 
   it('takes an approval step as it is, in its place, and a worker step without its kind (GO19a)', () => {
@@ -1291,7 +1453,7 @@ describe("parsePlan — the goal's deliverable (A3)", () => {
     expect(problemsOf(plan)).toEqual([expect.stringContaining(problem)]);
   });
 
-  it('is a Worker step’s: an approval step has nothing to hand over, an operation step is refused once', () => {
+  it('is a Worker step’s: an approval step has nothing to hand over, neither has an operation step', () => {
     const approval = {
       key: 'go',
       kind: 'approval',
@@ -1307,7 +1469,7 @@ describe("parsePlan — the goal's deliverable (A3)", () => {
       operation: { gatekeeperId: randomUUID(), name: 'cert.replace' },
     };
     expect(problemsOf(named([step('a'), operation], 'text', 'act'))).toEqual([
-      expect.stringContaining('step "act": this version does not run operation steps'),
+      'deliverable: names step "act", an operation step — it produces nothing to hand over',
     ]);
   });
 });

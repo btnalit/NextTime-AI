@@ -11,12 +11,12 @@ import { useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { assertionSentence } from '../../lib/eval-cases.js';
+import { endedRuns } from '../../lib/eval-compare.js';
 import {
   budgetStanding,
-  callAnswerText,
-  callTargetText,
   formatUsd,
   reportSummary,
+  runOutcomeStatus,
   trialErrorText,
   trialOutcomeStatus,
   trialStartErrors,
@@ -32,10 +32,12 @@ import { hrefs } from '../../lib/router.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { Icon } from '../kit/icon.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
+import { CompareTrials } from './CompareTrials.js';
 import {
   RaiseBudgetHint,
   budgetLine,
@@ -44,6 +46,7 @@ import {
   useEvalBudget,
   useIsOwner,
 } from './EvalBudget.js';
+import { TrialCallItem } from './TrialCallItem.js';
 
 /** How often a running trial is read again. */
 const RUNNING_POLL_MS = 3000;
@@ -63,7 +66,7 @@ export interface CaseTrialsProps {
  * starts. The latest run is shown whole and read again while it runs: its outcome, each assertion
  * as the case states it and whether it held, every fixture call in order with the rule that
  * answered it, the Worker's report, cost and tokens. Earlier runs of this case row are listed
- * below it and open in its place.
+ * below it and open in its place, and two that ended can be compared (`CompareTrials`).
  *
  * The evaluation Task itself acts for the workspace's evaluation service principal, so only the
  * owner can open it under 任务; everyone else reads the trial here.
@@ -86,6 +89,7 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
   const [shownId, setShownId] = useState<string | null>(null);
   const [startOpen, setStartOpen] = useState(false);
   const runRows = runs.state.status === 'ready' ? runs.state.data : [];
+  const ended = endedRuns(runRows);
   const selectedId = shownId ?? runRows[0]?.id ?? null;
   const live = evalCase.retiredInVersion === null;
   const canStart = live && can('start_eval_case_trial') !== false;
@@ -122,8 +126,8 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
             }
             title={t(`试跑「${evalCase.title}」`, `Try “${evalCase.title}”`)}
             description={t(
-              '用钉住的 Worker 版本把这条用例跑一次。它对夹具门的调用由上面的夹具规则作答，不会调用真实系统，也不能出网；它汇报后用断言判分。',
-              'Runs this case once with the pinned Worker version. Its calls to the fixture gates are answered by the fixture rules above — no real system is called and it has no network access — and its report is judged by the assertions.',
+              '用钉住的 Worker 版本把这条用例跑一次。它对模拟系统的调用由上面的模拟规则作答，不会调用真实系统，也不能出网；它汇报后用断言判分。',
+              'Runs this case once with the pinned Worker version. Its calls to the test systems are answered by the simulation rules above — no real system is called and it has no network access — and its report is judged by the assertions.',
             )}
             target={evalCase.title}
             impact={[
@@ -177,8 +181,8 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
       <p className="text-3 text-small">
         {live
           ? t(
-              '试跑用钉住的 Worker 版本把这条用例跑一次：调用夹具门由夹具规则作答，不调用真实系统，不能出网；跑完用断言判分。会花模型费用，计入本月评测预算。',
-              'A trial runs this case once with the pinned Worker version: calls to the fixture gates are answered by the fixture rules, no real system is called and there is no network access; the assertions then judge it. It spends model cost against this month’s evaluation budget.',
+              '试跑用钉住的 Worker 版本把这条用例跑一次：调用模拟系统由模拟规则作答，不调用真实系统，不能出网；跑完用断言判分。会花模型费用，计入本月评测预算。',
+              'A trial runs this case once with the pinned Worker version: calls to the test systems are answered by the simulation rules, no real system is called and there is no network access; the assertions then judge it. It spends model cost against this month’s evaluation budget.',
             ) +
             (canStart
               ? ''
@@ -240,9 +244,18 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
             isOwner={isOwner}
             onEnded={onRunEnded}
           />
+          {ended.length > 1 ? (
+            <CompareTrials
+              http={http}
+              runs={ended}
+              evalCase={evalCase}
+              gates={suite.fixtureGates}
+            />
+          ) : null}
           {runRows.length > 1 ? (
             <details className="disclosure" data-testid="eval-case-trials-earlier">
               <summary>
+                <Icon name="chevron-right" className="icon-chevron" />
                 {t(`全部试跑（${runRows.length}）`, `All trial runs (${runRows.length})`)}
               </summary>
               <ul className="eval-suite-history">
@@ -273,14 +286,7 @@ function RunRow({
   readonly onOpen: () => void;
 }) {
   const t = useT();
-  const status =
-    run.running > 0
-      ? 'running'
-      : run.errored > 0
-        ? 'errored'
-        : run.failed > 0
-          ? 'failed'
-          : 'passed';
+  const status = runOutcomeStatus(run);
   return (
     <li data-testid="eval-case-trial-row" data-run-id={run.id}>
       <span className="row-wrap">
@@ -489,34 +495,18 @@ export function TrialView({
 
       <section className="stack-s" data-testid="eval-case-trial-calls">
         <span className="text-2" style={{ fontWeight: 600 }}>
-          {t(`夹具调用（${trial.calls.length}）`, `Fixture calls (${trial.calls.length})`)}
+          {t(`模拟调用（${trial.calls.length}）`, `Simulated calls (${trial.calls.length})`)}
         </span>
         {trial.calls.length === 0 ? (
           <p className="text-3 text-small">
             {trial.status === 'running' || trial.status === 'queued'
-              ? t('还没有调用夹具门。', 'No fixture gate called yet.')
-              : t('Worker 没有调用夹具门。', 'The Worker called no fixture gate.')}
+              ? t('还没有调用模拟系统。', 'No test system called yet.')
+              : t('Worker 没有调用模拟系统。', 'The Worker called no test system.')}
           </p>
         ) : (
           <ol className="eval-suite-history">
             {trial.calls.map((call) => (
-              <li key={call.seq} data-testid="eval-case-trial-call" data-answer={call.answer}>
-                <span className="row-wrap">
-                  <span className="tag tabular">{call.seq}</span>
-                  <span className="mono wrap-anywhere">{callTargetText(call)}</span>
-                </span>
-                <span
-                  className={`text-small${call.answer === 'unanswered' ? ' text-warn' : ' text-2'}`}
-                >
-                  {callAnswerText(call, t)}
-                </span>
-                {Object.keys(call.params).length > 0 ? (
-                  <details className="disclosure">
-                    <summary>{t('调用参数', 'Parameters')}</summary>
-                    <pre className="code-block">{prettyJsonVisible(call.params)}</pre>
-                  </details>
-                ) : null}
-              </li>
+              <TrialCallItem key={call.seq} item={call} />
             ))}
           </ol>
         )}

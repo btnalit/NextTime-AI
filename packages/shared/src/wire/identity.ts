@@ -26,6 +26,10 @@ export const PrincipalWireSchema = z
      *  never from a client-side name list. Consumers (the Access page's service-Handle picker,
      *  the Members page) filter these out or label them distinctly rather than guessing. */
     internal: z.boolean(),
+    /** C-010: only on a removed person (`kind: 'human'`, `disabledAt` set) — whether `add_member`
+     *  takes this row's id to add the same person back. `false` once the removed membership no
+     *  longer belongs to them (they were added back, or their account was merged or purged). */
+    canBeAddedBack: z.boolean().optional(),
   })
   .strict();
 export type PrincipalWire = z.infer<typeof PrincipalWireSchema>;
@@ -118,7 +122,7 @@ const EffectiveAgentProfileWireSchema = z
  *      `unknown` until one has been seen;
  *    - a gate the workspace connected itself: probed live, as `get_gatekeeper` probes it (the gate's
  *      own `/gate/health`, 3 s timeout, all gates at once, after the read's transaction has
- *      ended) — `ok`, `unreachable` or `unauthorized`, never `unknown`.
+ *      ended) — `ok`, `misconfigured`, `unreachable` or `unauthorized`, never `unknown`.
  *  Legacy 872: absent for a gate the workspace connected itself that the platform suspended — it is
  *  not probed then, and no call to it gets through whatever it would answer. */
 export const AvailableGatekeeperWireSchema = z

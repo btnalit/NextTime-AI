@@ -289,7 +289,7 @@ describe('AdminProposalsTab (审批中心 · 管理员提案, S11 AA4a)', () => 
       '能力范围',
     );
     const operation = within(items).getByTestId('catalog-proposal-item-3');
-    expect(operation.textContent).toContain('Operation container.restart（门 Docker prod）');
+    expect(operation.textContent).toContain('动作 container.restart（门 Docker prod）');
     expect(within(operation).getByTestId('catalog-proposal-item-3-fields').textContent).toContain(
       '否 → 是',
     );
@@ -408,11 +408,11 @@ describe('AdminProposalsTab (审批中心 · 管理员提案, S11 AA4a)', () => 
 
     const blocker = await screen.findByTestId('catalog-proposal-blocker-3');
     expect(blocker.textContent).toContain(
-      'Operation container.restart（门 Docker prod）：它要改的系统平台已经提供，本工作区还没启用',
+      '动作 container.restart（门 Docker prod）：它要改的系统平台已经提供，本工作区还没启用',
     );
     // Nothing is planned while a blocker is there: the intents show as proposed.
     expect(screen.getByTestId('catalog-proposal-intent-3').textContent).toBe(
-      'Operation container.restart（门 Docker prod）',
+      '动作 container.restart（门 Docker prod）',
     );
     expect(
       (screen.getByTestId('catalog-proposal-apply-trigger') as HTMLButtonElement).disabled,
@@ -823,6 +823,39 @@ describe('AdminProposalsTab (审批中心 · 管理员提案, S11 AA4a)', () => 
     expect(screen.queryByTestId('catalog-proposal-blockers')).toBeNull();
   });
 
+  it('C-011: a system a proposed Worker names that the workspace disconnected leads to where it is reconnected', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_admin_proposal_segments: () => ({ items: [received()] }),
+      preview_admin_proposal_segment: () =>
+        preview({
+          digest: null,
+          items: [],
+          blockers: [
+            {
+              ordinal: 2,
+              kind: 'worker_definition_version',
+              reason: 'worker_system_not_connected',
+              gateAvailability: 'can_enable',
+              connector: 'docker',
+              offered: [],
+              detached: [{ id: 'gk-7', name: 'Docker prod' }],
+            },
+          ],
+        }),
+    });
+    renderTab(http, SEGMENT);
+
+    const blocker = await screen.findByTestId('catalog-proposal-blocker-2');
+    expect(blocker.textContent).toContain(
+      'Worker ops-runner：它要用的系统 docker 已从本工作区断开。接回后再来看这份提案。',
+    );
+    expect(within(blocker).getByRole('link', { name: '去重新接回' }).getAttribute('href')).toBe(
+      '#/govern/systems/gk-7',
+    );
+    expect(within(blocker).queryByRole('button')).toBeNull();
+  });
+
   it('a system a proposed Worker names that the platform does not offer says a platform administrator offers it first', async () => {
     const http = scriptedHttp({
       get_workspace: () => OWNER_WORKSPACE,
@@ -1204,7 +1237,7 @@ describe('AdminProposalsTab (审批中心 · 管理员提案, S11 AA4a)', () => 
     );
     // Without a gate offered here, the Operation's gate reads by its id.
     expect(within(pane).getByTestId('catalog-proposal-intent-3').textContent).toBe(
-      'Operation container.restart（门 docker-a）',
+      '动作 container.restart（门 docker-a）',
     );
     expect(within(pane).queryByTestId('catalog-proposal-apply-trigger')).toBeNull();
     expect(named(http.calls, 'preview_admin_proposal_segment')).toEqual([]);
@@ -1331,7 +1364,7 @@ describe('AdminProposalsTab — a proposal asking for a pack install (S11 AA5g-3
     expect(screen.getByTestId('catalog-proposal-intent-1').textContent).toMatch(
       /^能力包 ops-base v2$/,
     );
-    expect(screen.getByTestId('catalog-proposal-record').textContent).toMatch(/安装历史/);
+    expect(screen.getByTestId('catalog-proposal-record').textContent).toMatch(/安装记录/);
     expect(named(http.calls, 'apply_admin_proposal_segment')).toEqual([]);
   });
 
@@ -1364,7 +1397,7 @@ describe('AdminProposalsTab — a proposal asking for a pack install (S11 AA5g-3
       expect(named(http.calls, 'get_change_segment').map((call) => call.params)).toEqual([
         { segmentId: RECORD },
       ]);
-      expect(screen.getByTestId('catalog-proposal-record').textContent).toMatch(/安装历史/);
+      expect(screen.getByTestId('catalog-proposal-record').textContent).toMatch(/安装记录/);
       cleanup();
     }
     // Rolled back: the record says what that means; nothing is read here.

@@ -67,24 +67,23 @@ export function AgentProfilePage({ http }: AgentProfilePageProps) {
       <PageHeader
         breadcrumb={breadcrumbFor('agent', t)}
         title={t('我的智能体', 'My Agent')}
-        description={
-          <>
-            {workspaceName !== null
-              ? t(
-                  `你在「${workspaceName}」的入口智能体：模型、Skill、已接入系统、提示词附加。它能做的不会超过工作区给的上限。`,
-                  `Your entry agent in ${workspaceName}: model, Skills, connected systems, prompt addendum. It never goes past what the workspace allows.`,
-                )
-              : t(
-                  '每个用户各自的 Agent 配置——模型、Skill、已接入系统、提示词附加。',
-                  'Per-user Agent configuration — model, Skills, connected systems, prompt addendum.',
-                )}
-            {policy.state.status === 'ready' ? (
-              <PolicyChangedLine http={http} policy={policy.state.data} />
-            ) : null}
-          </>
+        description={t(
+          '你在这个工作区的智能体用哪个模型、哪些 Skill 和系统。',
+          'The model, Skills and systems your agent in this workspace uses.',
+        )}
+        more={
+          workspaceName !== null
+            ? t(
+                `你在「${workspaceName}」的智能体：模型、Skill、已接入系统、提示词附加。它能做的不会超过工作区给的上限。`,
+                `Your agent in ${workspaceName}: model, Skills, connected systems, prompt addendum. It never goes past what the workspace allows.`,
+              )
+            : undefined
         }
         actions={<WorkspaceContext http={http} />}
       />
+      {policy.state.status === 'ready' ? (
+        <PolicyChangedLine http={http} policy={policy.state.data} />
+      ) : null}
       <AgentProfileEditor http={http} />
     </div>
   );
@@ -188,7 +187,7 @@ export function AgentProfileEditor({ http, principalId }: AgentProfileEditorProp
   return profile.state.status === 'loading' ? (
     <SkeletonRows
       count={4}
-      label={t('正在加载 Agent profile…', 'Loading Agent profile')}
+      label={t('正在加载智能体设置…', 'Loading Agent profile')}
       testId="agent-profile-loading"
     />
   ) : profile.state.status === 'error' ? (
@@ -213,7 +212,7 @@ export function AgentProfileEditor({ http, principalId }: AgentProfileEditorProp
     ) : (
       <ErrorBanner
         error={profile.state.error}
-        title={t('无法加载该 Agent profile', 'Could not load this Agent profile')}
+        title={t('无法加载该智能体设置', 'Could not load this Agent profile')}
         onRetry={() => void profile.reload()}
         testId="agent-profile-error"
       />
@@ -223,7 +222,7 @@ export function AgentProfileEditor({ http, principalId }: AgentProfileEditorProp
       {policy.state.status === 'error' ? (
         <Notice tone="warn" testId="agent-policy-load-warning">
           {t(
-            '无法加载工作区 AgentPolicy —— 下面的选项按未收窄显示。',
+            '无法加载工作区智能体策略 —— 下面的选项按未收窄显示。',
             'Could not load workspace AgentPolicy — options below are shown unnarrowed.',
           )}
         </Notice>
@@ -283,14 +282,14 @@ function PolicyChangedLine({
   // A fresh workspace runs on the defaults: nobody has changed the policy, so there is no line.
   if (!policy.updatedBy || !policy.updatedAt) return null;
   return (
-    <span className="agent-policy-changed" data-testid="agent-policy-changed">
+    <p className="agent-policy-changed" data-testid="agent-policy-changed">
       {t('工作区策略上次由', 'The workspace policy was last changed by')}{' '}
       <RefChip kind="principal" id={policy.updatedBy} http={http} size="s" /> {t('修改于', 'on')}{' '}
       <time dateTime={policy.updatedAt} data-volatile="">
         {formatDateTime(policy.updatedAt)}
       </time>
       {t('。', '.')}
-    </span>
+    </p>
   );
 }
 

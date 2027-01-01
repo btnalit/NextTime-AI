@@ -51,7 +51,7 @@ const ROLE_BADGE_LABEL: Readonly<
   Record<InferredRole, { readonly zh: string; readonly en: string }>
 > = {
   owner: { zh: '所有者', en: 'Owner' },
-  'operator+': { zh: '操作员及以上', en: 'Operator+' },
+  'operator+': { zh: '运维及以上', en: 'Operator+' },
   member: { zh: '成员', en: 'Member' },
   unknown: { zh: '—', en: '—' },
 };

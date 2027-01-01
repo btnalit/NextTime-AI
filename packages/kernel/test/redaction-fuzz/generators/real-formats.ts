@@ -322,7 +322,7 @@ function shell(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
 
 // ---- --flags, their separators as the grammar writes them (legacy 994) ---------------------------
 
-/** What stands between a `--flag` and its value (substrate/redaction/separators.ts): blanks alone,
+/** What stands between a `--flag` and its value (shared/redaction/separators.ts): blanks alone,
  *  the command line's way, or a name's separator, blanks on either side of a sign
  *  (`--token = x`, `--token: x`, `--api-key := x`, `--password => x`). */
 const FLAG_SEPARATORS = [
@@ -413,7 +413,14 @@ function secretLine(r: Rng, doc: Doc): void {
         .secret(issued(r));
       return;
     case 2:
-      doc.add(pick(r, ['Cookie: theme=dark; sid=', 'Set-Cookie: sid=', 'cookie: sid=']));
+      doc.add(
+        pick(r, [
+          'Cookie: theme=dark; sid=',
+          'Set-Cookie: sid=',
+          'cookie: sid=',
+          'cookie : theme=dark; sid=',
+        ]),
+      );
       doc.secret(word(r, 16, 40));
       if (r() < 0.5) doc.add('; Path=/');
       return;
@@ -485,6 +492,81 @@ function logLines(r: Rng): Row {
   const at = doc.t.length;
   doc.add(line.t).add(pick(r, ['', '\ndone', '\nexit status 1']));
   for (const [s, e] of line.spans) doc.spans.push([s + at, e + at]);
+  return doc.row();
+}
+
+// ---- a program's output with a terminal's style codes in it (legacy 1273) --------------------------
+
+const STYLES = [
+  '[32m',
+  '[1;31m',
+  '[38;5;214m',
+  '[1;38;2;255;255;255;48;2;255;255;255m',
+  '[90m',
+  '[1m',
+  '[01;31m\u001b[K',
+];
+const PLAIN_AGAIN = ['[0m', '[0m', '[39m', '[m\u001b[K', '[m', '(B\u001b[m'];
+/** Those of them that are known for one with nothing written for their `ESC`. */
+const KNOWN_WITHOUT_ESC = 4;
+const MOVES = ['[20G', '[5;10H', '[10C'];
+/** `ESC` as it is, as a script writes it, and as a program that does not pass it on does. */
+const ESC_WRITTEN = [
+  ...['\u001b', '\u001b', '\u001b', '\u001b', '\u001b', '\u001b'],
+  ...['\\033', '\\x1b', '\\e'],
+  ...['#033', '^[', 'ESC', '\ufffd', '', ''],
+];
+
+/** `doc` with some of its stretches coloured — whole lines, words, or a few characters of one (what
+ *  a search marks) — or with some of its blanks written as a move of the cursor. A code in a secret
+ *  is no part of it. */
+function coloured(r: Rng, doc: Doc): Doc {
+  const esc = pick(r, ESC_WRITTEN);
+  const codes = new Map<number, string>();
+  const moved = new Set<number>();
+  const secret = (at: number) => doc.spans.some(([s, e]) => s <= at && at < e);
+  const written = (code: string) => `${esc}${code.replace('\u001b', esc)}`;
+  const again = esc === '' ? PLAIN_AGAIN.slice(0, KNOWN_WITHOUT_ESC) : PLAIN_AGAIN;
+  const colour = (from: number, to: number) => {
+    codes.set(from, (codes.get(from) ?? '') + written(pick(r, STYLES)));
+    codes.set(to, written(pick(r, again)) + (codes.get(to) ?? ''));
+  };
+  const form = int(r, esc === '' ? 3 : 4);
+  const stretch = form === 0 ? /[^\r\n]+/g : form === 3 ? / /g : /[\w.-]{2,}/g;
+  for (const { 0: found, index } of doc.t.matchAll(stretch)) {
+    if (r() < 0.4) continue;
+    if (form === 3) {
+      if (secret(index)) continue;
+      codes.set(index, written(pick(r, MOVES)));
+      moved.add(index);
+      continue;
+    }
+    const from = form === 2 ? int(r, found.length) : 0;
+    const to = form === 2 ? between(r, from + 1, found.length) : found.length;
+    colour(index + from, index + to);
+  }
+  const out = new Doc();
+  for (let at = 0; at <= doc.t.length; at += 1) {
+    out.add(codes.get(at) ?? '');
+    const char = doc.t.slice(at, at + 1);
+    if (char === '') break;
+    if (moved.has(at)) continue;
+    const last = out.spans.at(-1);
+    if (!secret(at)) out.add(char);
+    else if (last?.[1] === out.t.length) {
+      out.add(char);
+      out.spans[out.spans.length - 1] = [last[0], last[1] + 1];
+    } else out.secret(char);
+  }
+  return out;
+}
+
+/** Coloured output as it is, as a tool's JSON holds it, or as one of its lines does. */
+function colouredLines(r: Rng): Row {
+  const doc = coloured(r, message(r));
+  const form = int(r, 4);
+  if (form === 0) return within('{"exitCode":0,"stdout":"', doc, '","stderr":""}').row();
+  if (form === 1) return within('up\n{"level":"info","msg":"', doc, '"}\ndone').row();
   return doc.row();
 }
 
@@ -600,4 +682,5 @@ export const REAL_FORMAT_GENERATORS: Record<string, Generator> = {
   'formats/field-names': of(fieldNames),
   'formats/key-spellings': of(keySpellings),
   'formats/log-lines': of(logLines),
+  'formats/coloured-lines': of(colouredLines),
 };

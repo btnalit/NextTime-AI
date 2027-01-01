@@ -186,13 +186,13 @@ export function platformBlockerText(
   switch (reason) {
     case 'gate_id_taken':
       return t(
-        `${subject}：平台上已经有这个 gate id 的门宿主实例。只能拒绝，或请提议它的平台管理员换个 id 重新提议。`,
-        `${subject}: a gate-host instance with that gate id already exists on the platform. Reject it, or ask the platform administrator who proposed it to propose it again under another id.`,
+        `${subject}：平台上已经有这个门 ID 的门宿主实例。只能拒绝；要换个 ID，需要提议它的平台管理员重新提议。`,
+        `${subject}: a gate-host instance with that gate id already exists on the platform. Reject it; the platform administrator who proposed it can propose it again under another id.`,
       );
     case 'connector_preset_not_found':
       return t(
-        `${subject}：它用的预设在这个部署里没有。只能拒绝，或请提议它的平台管理员改用已有的预设。`,
-        `${subject}: this deployment ships no connector preset by that name. Reject it, or ask the platform administrator who proposed it to use a preset that exists.`,
+        `${subject}：它用的预设在这个部署里没有。只能拒绝；要改用已有的预设，需要提议它的平台管理员重新提议。`,
+        `${subject}: this deployment ships no connector preset by that name. Reject it; the platform administrator who proposed it can use a preset that exists.`,
       );
     case 'connector_kind_mismatch':
       return t(
@@ -216,14 +216,14 @@ export function platformBlockerText(
 export function nextStepText(step: GateInstanceNextStep, t: Translate): string {
   switch (step) {
     case 'enter_shared_credential':
-      return t('在门宿主上录入共享凭据', 'enter the shared credential on the gate host');
+      return t('在门宿主上录入共享凭证', 'enter the shared credential on the gate host');
     case 'await_announce':
       return t(
-        '等门宿主接管它并上报 Operation 清单',
-        'wait for the gate host to take it over and announce its Operations',
+        '等门宿主接管它并上报动作清单',
+        'wait for the gate host to take it over and announce its actions',
       );
     case 'review_and_enable':
-      return t('审阅这些 Operation 后启用它', 'review those Operations, then enable it');
+      return t('审阅这些动作后启用它', 'review those actions, then enable it');
   }
 }
 
@@ -234,7 +234,7 @@ export function transportText(definition: GateHostedDefinitionWire, t: Translate
 export function credentialModeText(definition: GateHostedDefinitionWire, t: Translate): string {
   return definition.credentialMode === 'shared'
     ? t(
-        '共享凭据：平台管理员录入一份，所有工作区共用',
+        '共享凭证：平台管理员录入一份，所有工作区共用',
         'Shared: one credential a platform administrator enters, for every workspace',
       )
     : t('各自的账号：每个成员录入自己的', 'Connected account: each member enters their own');
@@ -282,7 +282,7 @@ const DRIFT_FIELD_LABEL: Readonly<
   connector: { zh: '接入包', en: 'connector' },
   transportKind: { zh: '接入方式', en: 'transport' },
   target: { zh: '地址', en: 'address' },
-  credentialMode: { zh: '凭据方式', en: 'credential mode' },
+  credentialMode: { zh: '凭证方式', en: 'credential mode' },
   manifestSource: { zh: '清单来源', en: 'manifest source' },
   preset: { zh: '预设', en: 'preset' },
 };

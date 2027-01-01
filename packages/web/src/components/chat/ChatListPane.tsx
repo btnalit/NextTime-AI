@@ -331,8 +331,8 @@ export function ChatListPane({
             <EmptyState
               title={t('还没有对话', 'No chats yet')}
               body={t(
-                '开始一段对话——入口 agent 可以观察系统、提出动作并代表你派发 Worker。',
-                'Start a conversation — the entry agent can observe systems, propose actions and spawn Workers on your behalf.',
+                '开始一段对话——智能体可以查看系统、提出动作并代表你派发 Worker。',
+                'Start a conversation — the agent can look at systems, propose actions and spawn Workers on your behalf.',
               )}
               testId="chats-empty"
             />
@@ -340,8 +340,8 @@ export function ChatListPane({
             <EmptyState
               title={t('没有已归档的对话', 'No archived chats')}
               body={t(
-                '归档只影响列表可见性；对话的 Turn、决定与溯源链保持可查。',
-                'Archiving only hides a chat from the list; its Turns, decisions and provenance stay resolvable.',
+                '归档只影响列表可见性；对话的每一轮、决定与溯源链保持可查。',
+                'Archiving only hides a chat from the list; its turns, decisions and provenance stay resolvable.',
               )}
               testId="chats-archived-empty"
             />

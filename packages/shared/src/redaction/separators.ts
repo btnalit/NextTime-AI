@@ -1,5 +1,5 @@
 /**
- * substrate/redaction/separators: what stands between a secret's name and its value, written once
+ * redaction/separators: what stands between a secret's name and its value, written once
  * (redaction boundary design §4.2). The value rules of secret-values.ts, the tail check and the
  * stream's held names each wrote their own, and where they differed or were all too narrow the
  * value showed: a `--flag` with blanks before its `=` (`--token = <密钥>`), or with `:` after it
@@ -36,8 +36,8 @@ export const FLAG_SEPARATOR = String.raw`(?:${NAME_SEPARATOR}|[ \t]{1,${BLANKS_M
  * #493 and #501 on #1571. Every rule that starts where a word or a run of a secret's characters
  * starts takes it as a start too (legacy 1016: some did not), and so do the tail check's `--flag`
  * and the stream's hold on a scheme word. A bare name takes the escape's letters in instead: the
- * tail check reads it without them as well (`nameAfterEscape`), in a stream too, so the stream's
- * holds on a name need neither. A lookbehind: it takes nothing in.
+ * tail check and the stream's hold on a name read it without them as well (`nameAfterEscape`). A
+ * lookbehind: it takes nothing in.
  */
 export const AFTER_JSON_ESCAPE = String.raw`(?<=\\[bfnrt]|\\u[0-9A-Fa-f]{4})`;
 

@@ -378,8 +378,8 @@ export function AgentProfileForm({
           empty={
             <>
               {t(
-                '只读操作不需要授权；工作区所有者授权后，你的智能体才能经 Worker 执行写操作。',
-                'Read operations need no grant; a workspace owner has to grant a system before your agent can act on it through a Worker.',
+                '只读动作不需要授权；工作区所有者授权后，你的智能体才能经 Worker 执行动作。',
+                'Read actions need no grant; a workspace owner has to grant a system before your agent can act on it through a Worker.',
               )}
               {sentenceGap(t)}
               <a href={hrefs.access()} className="link-inline">
@@ -481,7 +481,7 @@ export function AgentProfileForm({
       {submitError !== null ? (
         <ErrorBanner
           error={submitError}
-          title={t('无法保存该 Agent profile', 'Could not save this Agent profile')}
+          title={t('无法保存该智能体设置', 'Could not save this Agent profile')}
         />
       ) : null}
 

@@ -74,11 +74,16 @@ function humanCaller(workspaceId: string, principalId: string, role: Role): Reso
 }
 
 /** A health client answering by endpoint; anything else is unreachable. */
-function fakeHealthClient(answers: ReadonlyMap<string, 'ok' | 'unauthorized'>): GatekeeperClient {
+function fakeHealthClient(
+  answers: ReadonlyMap<string, 'ok' | 'misconfigured' | 'unauthorized'>,
+): GatekeeperClient {
   return {
     health: async (target: GateTarget) => {
       const answer = answers.get(target.endpoint);
       if (answer === 'ok') return { status: 'ok' };
+      if (answer === 'misconfigured') {
+        return { status: 'degraded', unusableOperations: ['host.uptime'] };
+      }
       if (answer === 'unauthorized') {
         throw new GatekeeperClientError('no', { code: 'unauthorized', status: 401 });
       }
@@ -273,7 +278,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         readPackRequirements(client, ws.workspaceId, names, presets),
       );
       const gate = (id: string) => ({ id, name: expect.stringMatching(/^gate-/) });
-      const none = { gatekeepers: [], offered: [], platformPreset: false };
+      const none = { gatekeepers: [], offered: [], detached: [], platformPreset: false };
       // A self-serve connector the workspace has not connected (`open`) or whose connection the
       // platform suspended (`cut`) is not something a pack's owner could connect on their own: a
       // workspace connects the generic transports only (P1-E2 dropped `can_connect`).
@@ -283,6 +288,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           state: 'connected',
           gatekeepers: [gate(linked)],
           offered: [],
+          detached: [],
           platformPreset: false,
         },
         { connector: connector('off'), state: 'needs_platform', ...none },
@@ -293,6 +299,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           offered: [
             { gateId: `${connector('offered')}-a`, displayName: `${connector('offered')}-a` },
           ],
+          detached: [],
           platformPreset: false,
         },
         { connector: connector('open'), state: 'needs_platform', ...none },
@@ -301,6 +308,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           state: 'connected',
           gatekeepers: [gate(self.gatekeeperId)],
           offered: [],
+          detached: [],
           platformPreset: false,
         },
         { connector: connector('cut'), state: 'needs_platform', ...none },
@@ -419,6 +427,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       await addConnector(connector('ap-unused'), 'self_serve');
       const up = await connectSelf(ws, connector('ap-runs'));
       const down = await connectSelf(ws, connector('ap-runs'));
+      const partial = await connectSelf(ws, connector('ap-runs'));
       const suspended = await connectSelf(ws, connector('ap-cut'), true);
       const alsoCut = await connectSelf(ws, connector('ap-cut'));
       const disabled = await linkCatalogGate(ws, connector('ap-catalog'), 'disabled');
@@ -428,6 +437,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         gatekeeperClient: fakeHealthClient(
           new Map([
             [up.endpoint, 'ok'],
+            [partial.endpoint, 'misconfigured'],
             [alsoCut.endpoint, 'ok'],
             [untouched.endpoint, 'ok'],
           ]),
@@ -453,6 +463,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       const found = await check([
         { id: up.gatekeeperId, name: 'up' },
         { id: down.gatekeeperId, name: 'down' },
+        { id: partial.gatekeeperId, name: 'partial' },
         { id: suspended.gatekeeperId, name: 'suspended' },
         { id: alsoCut.gatekeeperId, name: 'also-cut' },
         { id: disabled, name: 'disabled' },
@@ -474,6 +485,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         new Map([
           [up.gatekeeperId, 'ok'],
           [down.gatekeeperId, 'unreachable'],
+          // Legacy 1185: it refuses some of its own Operations. Recorded as not confirmed, in a
+          // value the previous release can read back.
+          [partial.gatekeeperId, 'unreachable'],
         ]),
       );
       // A suspended connection makes its system the platform's to bring back; the other listed gate

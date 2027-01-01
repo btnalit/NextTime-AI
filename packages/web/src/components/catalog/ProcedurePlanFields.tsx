@@ -376,7 +376,7 @@ export function WorkerPlanFields({
           id={`${id}-input`}
           label={t('输入（JSON，可空）', 'Input (JSON, optional)')}
           hint={t(
-            '交给 Worker 的参数里写定的部分；有输入绑定时必须是对象，绑定往它的字段里填值。不要写凭据的值：Worker 用的凭据由平台配置。',
+            '交给 Worker 的参数里写定的部分；有输入绑定时必须是对象，绑定往它的字段里填值。不要写凭据的值：Worker 用的凭证由平台配置。',
             'The fixed part of what the Worker is given; with bindings it must be an object, whose fields they fill. Never a credential’s value: the credentials Workers use are configured on the platform.',
           )}
           error={inputError}
@@ -758,10 +758,7 @@ function StepDeliverableField({
 
 const CHECK_KIND_LABEL: Readonly<Record<ProcedureCheckKind, readonly [string, string]>> = {
   none: ['请求人看着上面的说明确认', 'The requester confirms the description above'],
-  observe_predicate: [
-    '平台观察一个门 Operation 的结果',
-    'The platform observes a gate’s Operation',
-  ],
+  observe_predicate: ['平台观察一个门动作的结果', 'The platform observes a gate’s action'],
   observe_absent: [
     '平台在门上确认要查的东西不存在',
     'The platform confirms on a gate that the thing is not there',

@@ -821,6 +821,7 @@ function mapGateHealth(health: GateHealthWire): ServiceHealthWire['status'] {
       return 'ok';
     case 'unreachable':
       return 'down';
+    case 'misconfigured':
     case 'unauthorized':
       return 'degraded';
     default:
@@ -923,7 +924,17 @@ export const platformStatusHandler: CapabilityHandler = async (client) => {
     (instance): ServiceHealthWire => ({
       service: `gate:${instance.displayName || instance.gateId}`,
       status: mapGateHealth(instance.health),
-      detail: `trust=${instance.trust}; lastCheckedAt=${instance.lastCheckedAt ?? 'never'}`,
+      detail: [
+        // Legacy 1185: why it is degraded; the instance itself names the Operations.
+        ...(instance.health === 'misconfigured'
+          ? [
+              'health=misconfigured',
+              `refusedOperations=${instance.unusableOperations?.length ?? 0}/${instance.operationCount}`,
+            ]
+          : []),
+        `trust=${instance.trust}`,
+        `lastCheckedAt=${instance.lastCheckedAt ?? 'never'}`,
+      ].join('; '),
     }),
   );
 

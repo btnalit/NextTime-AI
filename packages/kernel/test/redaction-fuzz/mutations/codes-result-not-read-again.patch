@@ -1,0 +1,12 @@
+diff --git a/packages/shared/src/redaction/terminal-codes.ts b/packages/shared/src/redaction/terminal-codes.ts
+--- a/packages/shared/src/redaction/terminal-codes.ts
++++ b/packages/shared/src/redaction/terminal-codes.ts
+@@ -228,7 +228,7 @@
+   const masker = new TailMasker();
+   masker.add(own.segments);
+   const value = masker.compose(text.length, hidden.marksFrom(0)) + masker.finish();
+-  const again = tailCheck ? tailChecked(value) : undefined;
++  const again = tailCheck && codes.length < 0 ? tailChecked(value) : undefined;
+   return {
+     value: again?.value ?? value,
+     redactedValues: own.redactedValues + masker.redactedValues + (again?.redactedValues ?? 0),

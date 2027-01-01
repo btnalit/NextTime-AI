@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { BlastRadius, Operation, OperationMode } from '@nexttime/shared';
+import { z } from 'zod';
 import {
   BindingKindMismatchError,
   OperationRefusedError,
@@ -63,6 +64,28 @@ export interface SshPolicyRule {
   readonly blastRadius: BlastRadius;
   readonly autoApprovable: boolean;
 }
+
+/** Legacy 1185: a policy file as written by a person, checked before the gate starts. A rule whose
+ *  mode or blast radius is not one of the known words would compare as neither higher nor lower
+ *  than any other and hold nothing back; a pattern that does not compile would fail every call. */
+export const SshPolicyTableSchema = z.array(
+  z.object({
+    pattern: z
+      .string()
+      .min(1)
+      .superRefine((pattern, ctx) => {
+        try {
+          new RegExp(pattern);
+        } catch {
+          ctx.addIssue({ code: 'custom', message: 'not a valid regular expression' });
+        }
+      }),
+    mode: z.enum(['observe', 'execute']),
+    blastRadius: z.enum(['low', 'medium', 'high']),
+    // Left out reads as it always has: not auto-approvable.
+    autoApprovable: z.boolean().default(false),
+  }),
+);
 
 export interface SshClassification {
   readonly mode: OperationMode;
@@ -550,6 +573,36 @@ export function assertClassificationAllowed(
   }
 }
 
+/**
+ * Legacy 1185: whether the policy table refuses `operation` whatever its params are, so that a gate
+ * whose policy was never written, or misses an Operation, says so instead of reading as healthy and
+ * refusing every call. Only what is certain: a command without placeholders is classified as a call
+ * would be; for any other the table is asked whether it holds a rule that could let the Operation
+ * run at all — a rule that is there but does not match a given value shows in that call's refusal.
+ */
+function policyAlwaysRefuses(operation: Operation, policyTable: readonly SshPolicyRule[]): boolean {
+  if (operation.binding.kind !== 'ssh') return false;
+  const template = operation.binding.command_template;
+  if (template !== undefined && template.trim() !== '' && !/\{[^{}]+\}/.test(template)) {
+    try {
+      assertCommandShape(template);
+      assertClassificationAllowed(operation, classifyCommand(template, policyTable));
+      return false;
+    } catch (err) {
+      if (err instanceof SshCommandRejectedError) return true;
+      throw err;
+    }
+  }
+  const declared = BLAST_RADIUS_RANK[operation.blast_radius];
+  const withinDeclared = policyTable.filter(
+    (rule) => BLAST_RADIUS_RANK[rule.blastRadius] <= declared,
+  );
+  if (operation.mode === 'observe') return !withinDeclared.some((rule) => rule.mode === 'observe');
+  return (
+    BLAST_RADIUS_RANK[UNCLASSIFIED_DEFAULT.blastRadius] > declared && withinDeclared.length === 0
+  );
+}
+
 /** An Operation's `command_pattern` as a RegExp that must match the **whole** command (legacy 195):
  *  the command goes to the remote shell as one line, so a pattern found anywhere in it — `^show\b`
  *  in `show x; reboot` — would let a second command ride along. The declared source is compiled on
@@ -620,6 +673,12 @@ export class SshTransport implements Transport {
 
   constructor(options: SshTransportOptions) {
     this.options = options;
+  }
+
+  unusableOperations(operations: readonly Operation[]): string[] {
+    return operations
+      .filter((operation) => policyAlwaysRefuses(operation, this.options.policyTable))
+      .map((operation) => operation.name);
   }
 
   async invoke(

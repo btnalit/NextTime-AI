@@ -25,6 +25,7 @@ import {
   type ObserveCompareCheck,
   type ObserveCompareDeclaration,
   type ObserveCompareRelation,
+  type OperationPlanStep,
   type PlanHint,
   type PlanStep,
   PlanStepSchema,
@@ -43,7 +44,6 @@ import {
   isWorkerPlanStep,
   namesASecretField,
   operationAbsentAnswers,
-  planStepKind,
   quotedName,
   visibleText,
 } from '@nexttime/shared';
@@ -53,6 +53,7 @@ import {
   existingGatekeeperIds,
   getGatekeeper,
   getPublishedOperation,
+  operationRecordDigestOrNull,
 } from '../../governance/gatekeepers/index.js';
 import {
   RedactedTextSubmittedError,
@@ -82,6 +83,7 @@ import { getType } from '../../substrate/ontology/index.js';
 import {
   NO_OBSERVE_EXCLUSIONS,
   observeRefusal,
+  operationPlatformStatus,
   readGatekeeperPlatformPolicy,
 } from '../gates/index.js';
 import {
@@ -160,10 +162,18 @@ import { actingStepKeys } from './plan-acts.js';
  * what an entry that names no kind is. An `approval` step (GO19a) is a checkpoint: `prompt` is asked
  * of `approver` — the requester, or whoever may approve actions on a gate, which must be there — and
  * the steps that depend on it start once they approve (`step-approvals.ts`). It hands nothing on, so
- * no binding, `filesFrom`, review or deliverable names one. The schema also knows `operation` steps,
- * so a goal a later version made still reads here — masked as every plan is ({@link planAsRead}) —
- * but this version does not run them: `parsePlan` refuses a plan that holds one
- * ({@link kindNotRun}), and a running goal that reaches one pauses for a person (`advance.ts`).
+ * no binding, `filesFrom`, review or deliverable names one.
+ *
+ * An `operation` step (GO19b) is one call the platform makes itself, as an ActionRequest of the
+ * goal's requester (`application/gates` `raiseGovernedRequest`): a published execute-class Operation
+ * of an enabled gate, its `params` with the values its `bindings` take put in, and — as for a Worker
+ * step — `maxAttempts`, `acceptance` and a `reconcile.check`, whose action is the step's own. It hands
+ * nothing on either. `operation.digest` is the definition the plan was made against (I-G13):
+ * {@link validatePlan} writes the one published now where the entry names none, and refuses an entry
+ * that names another; the step starts only while that definition is still the published one. In a
+ * revision the entries it leaves alone keep theirs, whatever was published since. Neither
+ * `propose_goal`, `revise_goal` (`ProposedPlanStepSchema`) nor the goal planner
+ * ({@link newOperationStepProblems}) takes one yet.
  *
  * The plan's `acceptance` (S11 GO4a, plan §4.6, I-G5) — what has to hold before the goal is
  * achieved, checked once every step is done (`advance.ts` phase V, `acceptance-check.ts`); each
@@ -215,7 +225,7 @@ import { actingStepKeys } from './plan-acts.js';
  * `validatePlan` checks what a plan refers to as of now — keys unique, dependencies known and
  * acyclic, every worker a published worker-kind version; every reconcile declaration's action a
  * published execute-class Operation and its check a published observe-class one the platform does
- * not cut off, with params that carry no credential and a predicate the lint accepts
+ * not cut off (an operation step's own Operation likewise), with params that carry no credential and a predicate the lint accepts
  * (`substrate/epistemic`'s `lintPredicate`: one that would pass without the observation showing the
  * target is refused here, before any person is asked to confirm it) and whose literals carry no
  * suspected credential ({@link predicateCredentialProblems}); the last two are `parsePlan`'s. Every
@@ -248,8 +258,8 @@ export {
 };
 export type { AcceptanceCheck, GoalPlan, PlanHint, PlanStep, StepAcceptanceCheck, StepReconcile };
 
-/** A step this version runs (GO19): a Worker's, or a person's to decide. */
-export type RunnablePlanStep = WorkerPlanStep | ApprovalPlanStep;
+/** A step a plan may hold (GO19): a Worker's, the platform's own, or a person's to decide. */
+export type RunnablePlanStep = WorkerPlanStep | OperationPlanStep | ApprovalPlanStep;
 
 /** A plan this version runs. */
 export type RunnablePlan = Omit<GoalPlan, 'steps'> & { readonly steps: RunnablePlanStep[] };
@@ -291,12 +301,6 @@ export function nestedProblem(key: string): string {
   return `step "${key}": nested is not supported — a step's Worker has no invoke_worker or find_workers tool, so it cannot start Workers of its own; leave nested out and add the work as steps of the plan`;
 }
 
-/** GO19: why a plan with `step`, of a kind this version does not run, is refused, and what a goal
- *  whose plan already holds it pauses with. */
-export function kindNotRun(step: PlanStep): string {
-  return `step "${step.key}": this version does not run ${planStepKind(step)} steps`;
-}
-
 /** RS2: `check` but for its `intent`. */
 function withoutIntent<T extends object>(check: T): T {
   if (!('intent' in check)) return check;
@@ -325,9 +329,10 @@ export function parsePlan(plan: unknown): RunnablePlan {
   for (const step of shaped.steps) {
     if (keys.has(step.key)) problems.push(`step "${step.key}": the key appears more than once`);
     keys.add(step.key);
-    if (step.kind === 'operation') problems.push(kindNotRun(step));
-    else if (step.kind === 'approval') problems.push(...approvalPromptProblems(step));
-    else if (step.nested === true) problems.push(nestedProblem(step.key));
+    if (step.kind === 'approval') problems.push(...approvalPromptProblems(step));
+    else if (step.kind !== 'operation' && step.nested === true) {
+      problems.push(nestedProblem(step.key));
+    }
   }
   for (const step of shaped.steps) {
     for (const dependency of step.dependsOn ?? []) {
@@ -345,13 +350,14 @@ export function parsePlan(plan: unknown): RunnablePlan {
   }
   const lintBudget: PredicateLintBudget = { remaining: PREDICATE_LINT_PLAN_WORK };
   const byStepKey = new Map(shaped.steps.map((step) => [step.key, step]));
-  for (const step of shaped.steps.filter(isWorkerPlanStep)) {
+  for (const step of shaped.steps) {
+    if (step.kind === 'approval') continue;
     problems.push(...bindingProblems(step, byStepKey));
-    problems.push(...filesFromProblems(step, byStepKey));
+    if (isWorkerPlanStep(step)) problems.push(...filesFromProblems(step, byStepKey));
     problems.push(...reconcileShapeProblems(step, shaped.acceptance ?? [], lintBudget));
     problems.push(
       ...acceptanceShapeProblems(step.acceptance ?? [], lintBudget, `step "${step.key}": `),
-      ...compareShapeProblems(step, lintBudget),
+      ...(isWorkerPlanStep(step) ? compareShapeProblems(step, lintBudget) : []),
     );
   }
   problems.push(...acceptanceShapeProblems(shaped.acceptance ?? [], lintBudget, ''));
@@ -360,11 +366,10 @@ export function parsePlan(plan: unknown): RunnablePlan {
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
   return {
     ...shaped,
-    steps: shaped.steps.flatMap((step): RunnablePlanStep[] => {
-      if (step.kind === 'operation') return [];
-      if (step.kind === 'approval') return [step];
+    steps: shaped.steps.map((step): RunnablePlanStep => {
+      if (!isWorkerPlanStep(step)) return step;
       const { kind, ...entry } = step;
-      return [entry];
+      return entry;
     }),
     ...(shaped.acceptance ? { acceptance: shaped.acceptance.map(withoutDefaultIntent) } : {}),
   };
@@ -551,9 +556,9 @@ function reviewShapeProblems(
         problems.push(`${where}: reviews step "${subject}" more than once`);
       } else if (!reviewed) {
         problems.push(`${where}: reviews step "${subject}", which is not in the plan`);
-      } else if (reviewed.kind === 'approval') {
+      } else if (!isWorkerPlanStep(reviewed)) {
         problems.push(
-          `${where}: reviews step "${subject}", an approval step — it produces nothing to review`,
+          `${where}: reviews step "${subject}", an ${reviewed.kind} step — it produces nothing to review`,
         );
       }
       subjects.add(subject);
@@ -757,15 +762,18 @@ const MAX_STEP_PATH_VISITS = 256;
  * the same field or one inside the other, and none where the written input already has a value —
  * one of them would silently win. Together their paths do no more than
  * {@link MAX_STEP_PATH_VISITS}: they are evaluated one after another when an attempt starts.
+ *
+ * GO19b: an operation step's bindings fill its `params` by the same rules.
  */
 function bindingProblems(
-  step: WorkerPlanStep,
+  step: WorkerPlanStep | OperationPlanStep,
   steps: ReadonlyMap<string, PlanStep>,
 ): readonly string[] {
   const bindings = step.bindings ?? [];
   if (bindings.length === 0) return [];
   const problems: string[] = [];
-  const input = step.input;
+  const [input, filled]: [unknown, string] =
+    step.kind === 'operation' ? [step.params, 'params'] : [step.input, 'input'];
   if (input !== undefined && !isRecord(input)) {
     problems.push(
       `step "${step.key}": the input must be an object when the step has bindings — a binding fills a field of it`,
@@ -811,7 +819,7 @@ function bindingProblems(
     const written = isRecord(input) ? writtenValueAt(input, binding.to) : null;
     if (written !== null) {
       problems.push(
-        `${where}: the input already has a value at "${written}" — take it out of the input, or bind another field`,
+        `${where}: the ${filled} already ${filled === 'params' ? 'have' : 'has'} a value at "${written}" — take it out of the ${filled}, or bind another field`,
       );
     }
   });
@@ -843,11 +851,9 @@ function deliverableProblems(
   const named = steps.get(deliverable.step);
   const step = `step "${deliverable.step}"`;
   if (!named) return [`deliverable: names ${step}, which is not in the plan`];
-  if (named.kind === 'approval') {
-    return [`deliverable: names ${step}, an approval step — it produces nothing to hand over`];
+  if (!isWorkerPlanStep(named)) {
+    return [`deliverable: names ${step}, an ${named.kind} step — it produces nothing to hand over`];
   }
-  // A step of a kind this version does not run is refused already ({@link kindNotRun}).
-  if (!isWorkerPlanStep(named)) return [];
   const schema = named.outputSchema;
   if (!schema) {
     return [
@@ -906,6 +912,7 @@ function filesFromProblems(
   const seen = new Set<string>();
   filesFrom.forEach((from, index) => {
     const where = `step "${step.key}": filesFrom[${index}]`;
+    const source = steps.get(from);
     if (seen.has(from)) {
       problems.push(`${where}: names step "${from}" again — name each step once`);
       return;
@@ -915,14 +922,14 @@ function filesFromProblems(
       problems.push(
         `${where}: names this step itself — a step reads the files of a step it depends on`,
       );
-    } else if (!steps.has(from)) {
+    } else if (!source) {
       problems.push(`${where}: names step "${from}", which is not in the plan`);
     } else if (!dependsOn.has(from)) {
       problems.push(
         `${where}: names step "${from}", which this step does not depend on — add it to dependsOn`,
       );
-    } else if (steps.get(from)?.kind === 'approval') {
-      problems.push(`${where}: names step "${from}", an approval step — it has no files`);
+    } else if (!isWorkerPlanStep(source)) {
+      problems.push(`${where}: names step "${from}", an ${source.kind} step — it has no files`);
     }
   });
   return problems;
@@ -953,13 +960,27 @@ export function writtenValueAt(input: Record<string, unknown>, to: string): stri
 /** A step's reconcile declarations: one per action identity, each predicate accepted by the lint
  *  (spending from the plan's `lintBudget`); an absence call (no predicate) only as the call of an
  *  `observe_absent` acceptance check of the step or of the goal (`goalAcceptance`), whose baseline
- *  is what its "not there" is weighed against. */
+ *  is what its "not there" is weighed against. An operation step (GO19b) declares its check alone:
+ *  the action is its own. */
 function reconcileShapeProblems(
-  step: WorkerPlanStep,
+  step: WorkerPlanStep | OperationPlanStep,
   goalAcceptance: readonly AcceptanceCheck[],
   lintBudget: PredicateLintBudget,
 ): readonly string[] {
   const problems: string[] = [];
+  const check = (declared: StepReconcile['check'], where: string) => {
+    for (const problem of reconcileCheckShapeProblems(
+      declared,
+      [...(step.acceptance ?? []), ...goalAcceptance],
+      lintBudget,
+    )) {
+      problems.push(`${where}: ${problem}`);
+    }
+  };
+  if (step.kind === 'operation') {
+    if (step.reconcile) check(step.reconcile.check, `step "${step.key}": reconcile`);
+    return problems;
+  }
   const declarations = step.reconcile ?? [];
   declarations.forEach((declaration, index) => {
     const where = `step "${step.key}": reconcile[${index}]`;
@@ -970,30 +991,30 @@ function reconcileShapeProblems(
         isDeepStrictEqual(other.action.params ?? {}, declaration.action.params ?? {}),
     );
     if (same !== index) problems.push(`${where}: declares the same action as reconcile[${same}]`);
-    const { check } = declaration;
-    if (!('expect' in check)) {
-      // S11 「门确认不存在」 reconcile: "not there" shows the removal took effect only if the platform
-      // saw the thing there before the action (I-AB1) — the baseline of an absence acceptance check
-      // with the same call, taken before the step starts (`absence-baselines.ts`, governance/0029).
-      const baselined = [...(step.acceptance ?? []), ...goalAcceptance].some(
-        (accepted) =>
-          accepted.kind === 'observe_absent' && isDeepStrictEqual(accepted.check, check),
-      );
-      if (!baselined) {
-        problems.push(
-          `${where}: an absence check shows the action took effect only if the platform saw the thing there before it — make the same call (Gatekeeper, Operation and params) in an observe_absent acceptance check of this step or of the goal: the platform looks with it before the step starts`,
-        );
-      }
-      return;
-    }
-    for (const problem of lintPredicate(check.expect, lintBudget)) {
-      problems.push(`${where}: ${problem}`);
-    }
-    for (const problem of predicateCredentialProblems(check.expect)) {
-      problems.push(`${where}: ${problem}`);
-    }
+    check(declaration.check, where);
   });
   return problems;
+}
+
+/** One reconcile check; `accepted`: the acceptance checks whose baselines it may rest on. */
+function reconcileCheckShapeProblems(
+  check: StepReconcile['check'],
+  accepted: readonly (AcceptanceCheck | WorkerStepAcceptanceCheck)[],
+  lintBudget: PredicateLintBudget,
+): readonly string[] {
+  if (!('expect' in check)) {
+    // S11 「门确认不存在」 reconcile: "not there" shows the removal took effect only if the platform
+    // saw the thing there before the action (I-AB1) — the baseline of an absence acceptance check
+    // with the same call, taken before the step starts (`absence-baselines.ts`, governance/0029).
+    return accepted.some(
+      (one) => one.kind === 'observe_absent' && isDeepStrictEqual(one.check, check),
+    )
+      ? []
+      : [
+          'an absence check shows the action took effect only if the platform saw the thing there before it — make the same call (Gatekeeper, Operation and params) in an observe_absent acceptance check of this step or of the goal: the platform looks with it before the step starts',
+        ];
+  }
+  return [...lintPredicate(check.expect, lintBudget), ...predicateCredentialProblems(check.expect)];
 }
 
 /**
@@ -1463,9 +1484,12 @@ export interface PlanValidationOptions extends PlanReferenceSources {
   /** The steps of the run only observe, whatever they declare (`GoalRunRow.readOnly`, I-T3). Left
    *  out: they may act. */
   readonly readOnly?: boolean;
+  /** The plan in force, when this one revises it. */
+  readonly base?: GoalPlan;
 }
 
-/** {@link parsePlan}, then every approval step's gate must be there, and every other step's worker a
+/** {@link parsePlan}, then every approval step's gate must be there, every operation step's Operation
+ *  one it can call ({@link pinnedOperation}), and every other step's worker a
  *  published `kind='worker'` version in the
  *  workspace — what `invoke_worker` would accept today. `requester` (legacy 492): the goal's
  *  requester, whom the problems are for — another principal's WorkerDefinition draft does not
@@ -1477,7 +1501,13 @@ export interface PlanValidationOptions extends PlanReferenceSources {
  *
  *  RS2 (I-BL3): a plan that can act has a check that expects a change among those the platform makes
  *  ({@link holdOnlyProblems}). One with no such check at all is taken: whoever confirms it decides,
- *  and its hints say so. */
+ *  and its hints say so.
+ *
+ *  GO19b (I-G13): the plan returned names, in each operation step, the definition it is pinned to. An
+ *  entry `base` holds just so is left as it is, whatever became of its Operation since: a gate that
+ *  refreshes its interface would otherwise let nobody revise a plan that used it, not even its
+ *  budget, and naming the new definition on a step that already acted makes it another step, which
+ *  would act again. One that has not started is held to its definition when it does. */
 export async function validatePlan(
   client: PoolClient,
   workspaceId: string,
@@ -1485,9 +1515,10 @@ export async function validatePlan(
   requester: string,
   options: PlanValidationOptions = {},
 ): Promise<RunnablePlan> {
-  const { readOnly = false, ...sources } = options;
+  const { readOnly = false, base, ...sources } = options;
   const parsed = parsePlan(plan);
   const problems: string[] = [];
+  const steps: RunnablePlanStep[] = [];
   /** Steps whose definition is not there for the requester: nothing else is said of it. */
   const unseen = new Set<string>();
   let viewer: DraftViewer | null | undefined;
@@ -1509,8 +1540,33 @@ export async function validatePlan(
           `step "${step.key}": approver: Gatekeeper ${approver.gatekeeperId} is not enabled in this workspace`,
         );
       }
+      steps.push(step);
       continue;
     }
+    if (step.kind === 'operation') {
+      const where = `step "${step.key}"`;
+      if (readOnly) {
+        problems.push(`${where}: a read-only run takes no action — leave its operation steps out`);
+      }
+      const pinned =
+        base !== undefined && samePlanEntry(base, parsed, step.key)
+          ? { operation: step.operation }
+          : await pinnedOperation(client, workspaceId, step.operation);
+      if ('problem' in pinned) problems.push(`${where}: operation: ${pinned.problem}`);
+      else steps.push({ ...step, operation: pinned.operation });
+      if (step.reconcile) {
+        for (const problem of await observationCheckProblems(
+          client,
+          workspaceId,
+          step.reconcile.check,
+        )) {
+          problems.push(`${where}: reconcile: check: ${problem}`);
+        }
+      }
+      problems.push(...(await stepAcceptanceProblems(client, workspaceId, requester, step)));
+      continue;
+    }
+    steps.push(step);
     const definition = await getWorkerDefinition(client, workspaceId, step.worker);
     const ref = `${step.worker.definitionId}@${step.worker.version}`;
     if (!definition || (definition.status === 'draft' && definition.proposedBy !== requester)) {
@@ -1547,17 +1603,7 @@ export async function validatePlan(
         problems.push(`${where}: ${problem}`);
       }
     }
-    for (const [index, check] of (step.acceptance ?? []).entries()) {
-      const where = `step "${step.key}": acceptance[${index}] "${check.key}"`;
-      for (const problem of await acceptanceReferenceProblems(
-        client,
-        workspaceId,
-        requester,
-        check,
-      )) {
-        problems.push(`${where}: ${problem}`);
-      }
-    }
+    problems.push(...(await stepAcceptanceProblems(client, workspaceId, requester, step)));
   }
   for (const [index, check] of (parsed.acceptance ?? []).entries()) {
     const where = `acceptance[${index}] "${check.key}"`;
@@ -1575,7 +1621,84 @@ export async function validatePlan(
     ),
   );
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
-  return parsed;
+  return { ...parsed, steps };
+}
+
+/** What a step's acceptance checks refer to ({@link acceptanceReferenceProblems}). */
+async function stepAcceptanceProblems(
+  client: PoolClient,
+  workspaceId: string,
+  requester: string,
+  step: { readonly key: string; readonly acceptance?: readonly WorkerStepAcceptanceCheck[] },
+): Promise<readonly string[]> {
+  const problems: string[] = [];
+  for (const [index, check] of (step.acceptance ?? []).entries()) {
+    const where = `step "${step.key}": acceptance[${index}] "${check.key}"`;
+    for (const problem of await acceptanceReferenceProblems(
+      client,
+      workspaceId,
+      requester,
+      check,
+    )) {
+      problems.push(`${where}: ${problem}`);
+    }
+  }
+  return problems;
+}
+
+/** GO19b (I-G13): the Operation an operation step calls, with the definition published now — or why it
+ *  cannot be one: its gate not enabled, no published Operation of that name, one the platform cut
+ *  off or one that only observes, or the entry names a definition that is not the published one. What
+ *  the requester may do on the gate is theirs to lose at any time, and is asked when the step starts
+ *  (`raiseGovernedRequest`). */
+async function pinnedOperation(
+  client: PoolClient,
+  workspaceId: string,
+  operation: OperationPlanStep['operation'],
+): Promise<{ readonly operation: OperationPlanStep['operation'] } | { readonly problem: string }> {
+  const { gatekeeperId, name, digest } = operation;
+  const named = JSON.stringify(name);
+  if (!(await getGatekeeper(client, workspaceId, gatekeeperId))) {
+    return { problem: `Gatekeeper ${gatekeeperId} is not enabled in this workspace` };
+  }
+  const published = await getPublishedOperation(client, workspaceId, gatekeeperId, name);
+  if (!published) return { problem: `${named} is not a published Operation of its Gatekeeper` };
+  const { mode } = published.operation;
+  if (mode !== 'execute') {
+    return {
+      problem: `${named} is ${mode}-class — an operation step acts; what only looks is an acceptance check, or a Worker's step`,
+    };
+  }
+  const policy = await readGatekeeperPlatformPolicy(client, workspaceId, gatekeeperId);
+  const cutOff = operationPlatformStatus(policy, name);
+  if (cutOff.disabled) {
+    return {
+      problem:
+        cutOff.reason === 'gatekeeper_detached'
+          ? `${named}: its Gatekeeper is detached from this workspace`
+          : `${named} is disabled by the platform`,
+    };
+  }
+  const live = operationRecordDigestOrNull(published);
+  if (live === null) return { problem: `the published definition of ${named} is unreadable` };
+  if (digest !== undefined && digest !== live) {
+    return {
+      problem: `${named} is not published in the definition the step names (digest) — leave digest out to take the one published now`,
+    };
+  }
+  return { operation: { ...operation, digest: live } };
+}
+
+/** GO19b: why the goal planner's `candidate` is refused for an operation step `base` does not hold just
+ *  so. It may keep one or take it out; whoever adds or changes one is a person, until the
+ *  proposals' own schema takes them (GO19b-4, design §12). */
+export function newOperationStepProblems(base: GoalPlan, candidate: GoalPlan): readonly string[] {
+  return candidate.steps
+    .filter((step) => step.kind === 'operation' && !samePlanEntry(base, candidate, step.key))
+    .map(
+      (step) =>
+        `step "${step.key}": a planner adds or changes no operation step — keep the one of the plan in force as it is, take it out, or do the work in a Worker's step`,
+    );
 }
 
 /** Who reads the Skill registry for the plan's requester (`null`: they are not a principal of the

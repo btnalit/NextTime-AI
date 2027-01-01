@@ -49,7 +49,10 @@ import type { GoalRunRow } from './types.js';
  *     here never says it — the check stays for a plan read any other way), `reconcile` checks (it
  *     raises actions), or its Worker would hold an execute-class capability with the requester's
  *     authority (`resolveStepAuthority`, `isExecuteClassCapability`: `request_action`, a gate's
- *     execute Operations), named on the reason (`capabilities`);
+ *     execute Operations), named on the reason (`capabilities`). GO19b: an operation step is one
+ *     action, so adding, changing or taking one out is always this; and so is changing a step an
+ *     operation step takes its params from — what it would be run with is another thing then. Named
+ *     with the operation step;
  *   - `gate_added`: a step the revision adds or changes declares a gate (its WorkerSpec's, else its
  *     Worker's) that the plan in force's step under the same key did not — a new key had none —
  *     even one the requester holds and only reads through (the coordinator's call on #866: what
@@ -68,9 +71,8 @@ import type { GoalRunRow } from './types.js';
  *   - `approval_step_changed` (GO19a): it adds, changes or takes out an approval step, or a step that
  *     waited for one no longer does (`approval-step-changes.ts`) — who has to say yes, and before
  *     what, is the requester's to change.
- * GO19: a revision that takes out or replaces an operation step of the plan in force is an
- * `execution_step`. This version writes none, so a planner's revision of a goal a later version made
- * can only take one out, and never does so on its own.
+ * (Until GO19b-4 the planner writes no operation step at all: `planner.ts`
+ * `refuseNewOperationSteps`.)
  * Otherwise `minor`: a different Worker, input, order or retry limit for work that only reads,
  * thinks and reports, on checks that still hold — or different files read (`filesFrom`, S11 GO14
  * F4: they only ever come from steps of the same goal run that have ended, so reading them widens
@@ -212,9 +214,14 @@ export function classifyPlannerRevision(
   }
 
   for (const step of candidate.steps) {
+    if (step.kind === 'operation') {
+      const fed = (step.bindings ?? []).some((binding) => changed.has(binding.from));
+      if (changed.has(step.key) || (fed && !ended(step.key))) add('execution_step', step.key);
+      continue;
+    }
     // An approval step can do nothing: what matters of it is above.
     if (!changed.has(step.key) || step.kind === 'approval') continue;
-    if (isWorkerPlanStep(step) && (step.nested === true || (step.reconcile ?? []).length > 0)) {
+    if (step.nested === true || (step.reconcile ?? []).length > 0) {
       add('execution_step', step.key);
     }
     const ability = abilities.get(step.key);

@@ -1,4 +1,4 @@
-import { SECRET_FIELD_MASK, namesASecretField } from '@nexttime/shared';
+import { SECRET_FIELD_MASK, namesASecretField } from '../secret-field-name.js';
 import { namesASecretValue } from './secret-values.js';
 import {
   AFTER_JSON_ESCAPE,
@@ -11,7 +11,7 @@ import {
 } from './separators.js';
 
 /**
- * substrate/redaction/tail-check: the check that a value read after a secret's name closed
+ * redaction/tail-check: the check that a value read after a secret's name closed
  * cleanly — `T` of the redaction boundary design (`docs/redaction-boundary-design-2026-11-27.md`
  * §4.2; class legacy 962). The value rules of secret-values.ts each decide where a value ends,
  * and every way of writing one they did not foresee showed the rest of it. This check decides
@@ -834,7 +834,7 @@ export class TailReader {
   /** Where a tail on the current line starts, `-1` for none yet. */
   private tailAt = -1;
   private safeAt = 0;
-  private readonly closed: TailMark[] = [];
+  private closed: TailMark[] = [];
   tails = 0;
   tailChars = 0;
 
@@ -871,6 +871,13 @@ export class TailReader {
     const endAt = this.textAt + this.text.length;
     this.close(this.text);
     this.nextLine(endAt);
+  }
+
+  /** As it stands, to go on from here apart from this one. */
+  fork(): TailReader {
+    const fork: TailReader = Object.assign(new TailReader(), this);
+    fork.closed = [...this.closed];
+    return fork;
   }
 
   /** The marks that end after `from`, in order — an open tail as far as `safe`. Those that end at
@@ -961,6 +968,67 @@ export interface Segment {
   readonly text: string;
 }
 
+/** The characters of `segments`. */
+export function textOf(segments: readonly Segment[]): string {
+  let text = '';
+  for (const segment of segments) text += segment.text;
+  return text;
+}
+
+/**
+ * Two readings, one of what the other made: places what the second kept in the text the first
+ * read. `add` takes what the first made, `through` what the second made of that, each in order.
+ */
+export class SegmentsThrough {
+  private made: Segment[] = [];
+  private next = 0;
+  /** Where `made[next]` starts in what the first made. */
+  private nextAt = 0;
+
+  add(segments: readonly Segment[]): void {
+    for (const segment of segments) if (segment.text !== '') this.made.push(segment);
+  }
+
+  through(segments: readonly Segment[]): Segment[] {
+    const out: Segment[] = [];
+    for (const { at, text } of segments) {
+      if (at < 0) {
+        out.push({ at, text });
+        continue;
+      }
+      const end = at + text.length;
+      for (let from = at; from < end; ) {
+        const first = this.made[this.next];
+        if (first === undefined) throw new Error('a reading kept text that was not read');
+        const firstEnd = this.nextAt + first.text.length;
+        if (firstEnd <= from) {
+          this.nextAt = firstEnd;
+          this.next += 1;
+          continue;
+        }
+        const to = Math.min(end, firstEnd);
+        out.push({
+          at: first.at < 0 ? first.at : first.at + (from - this.nextAt),
+          text: text.slice(from - at, to - at),
+        });
+        from = to;
+      }
+    }
+    if (this.next > 1024 && this.next * 2 > this.made.length) {
+      this.made = this.made.slice(this.next);
+      this.next = 0;
+    }
+    return out;
+  }
+
+  /** As it stands, to go on from here apart from this one. */
+  fork(): SegmentsThrough {
+    const fork: SegmentsThrough = Object.assign(new SegmentsThrough(), this);
+    fork.made = [...this.made];
+    return fork;
+  }
+}
+
 /**
  * The composition (`docs/redaction-boundary-design-2026-11-27.md` §4.3): the value rules' reading
  * of a text, with what the check hides in that text hidden too. Every character it shows is one
@@ -982,7 +1050,7 @@ export class TailMasker {
   /** 0: no stretch open; 1: masks of the value rules held, nothing hidden against them yet;
    *  2: a hidden stretch, its `[redacted]` still to be written. */
   private group: 0 | 1 | 2 = 0;
-  private heldText = '';
+  private heldMasks: Segment[] = [];
   private tookMasks = false;
   /** Where composing has got to, in the text read. */
   done = 0;
@@ -998,13 +1066,18 @@ export class TailMasker {
 
   /** The characters held: queued, and masks of the value rules held for a stretch to come. */
   get held(): number {
-    return this.queued - this.head + this.heldText.length;
+    return this.queued - this.head + textOf(this.heldMasks).length;
   }
 
   /** Composes the segments as far as `limit`, with `marks` — the check's, in order, final before
    *  `limit`; those that end at `done` or before may be left out. */
   compose(limit: number, marks: readonly TailMark[]): string {
-    let out = '';
+    return textOf(this.composePlaced(limit, marks));
+  }
+
+  /** `compose`, each stretch with where it comes from in the text read (`-1`: a mask). */
+  composePlaced(limit: number, marks: readonly TailMark[]): Segment[] {
+    const out: Segment[] = [];
     let mark = 0;
     while (this.next < this.queue.length) {
       const segment = this.queue[this.next] as Segment;
@@ -1012,7 +1085,7 @@ export class TailMasker {
         if (this.group === 2) {
           this.tookMasks = true;
         } else {
-          this.heldText += segment.text;
+          this.heldMasks.push(segment);
           this.group = 1;
         }
         this.taken(segment);
@@ -1029,7 +1102,7 @@ export class TailMasker {
           at = Math.min(hidden.end, until);
         } else {
           const to = Math.min(hidden?.start ?? until, until);
-          out += this.show(segment.text.slice(at - segment.at, to - segment.at));
+          this.show(out, { at, text: segment.text.slice(at - segment.at, to - segment.at) });
           at = to;
         }
       }
@@ -1049,7 +1122,21 @@ export class TailMasker {
 
   /** Everything composed, nothing more to come: what is held, written. */
   finish(): string {
-    return this.show('');
+    return textOf(this.finishPlaced());
+  }
+
+  finishPlaced(): Segment[] {
+    const out: Segment[] = [];
+    this.show(out);
+    return out;
+  }
+
+  /** As it stands, to go on from here apart from this one. */
+  fork(): TailMasker {
+    const fork: TailMasker = Object.assign(new TailMasker(), this);
+    fork.queue = [...this.queue];
+    fork.heldMasks = [...this.heldMasks];
+    return fork;
   }
 
   private taken(segment: Segment): void {
@@ -1061,21 +1148,20 @@ export class TailMasker {
   private hide(): void {
     if (this.group === 2) return;
     this.tookMasks = this.group === 1;
-    this.heldText = '';
+    this.heldMasks = [];
     this.group = 2;
   }
 
-  private show(text: string): string {
-    let out = '';
-    if (this.group === 1) out = this.heldText;
+  private show(out: Segment[], kept?: Segment): void {
+    if (this.group === 1) out.push(...this.heldMasks);
     else if (this.group === 2) {
-      out = MASK;
+      out.push({ at: -1, text: MASK });
       if (!this.tookMasks) this.redactedValues += 1;
     }
-    this.heldText = '';
+    this.heldMasks = [];
     this.group = 0;
     this.tookMasks = false;
-    return out + text;
+    if (kept !== undefined) out.push(kept);
   }
 }
 
@@ -1090,10 +1176,19 @@ export interface TailChecked {
 }
 
 export function tailChecked(text: string): TailChecked {
+  const { segments, ...checked } = tailCheckedPlaced(text);
+  return { value: textOf(segments), ...checked };
+}
+
+/** `tailChecked`, each stretch with where it comes from in `text` (`-1`: a mask). */
+export function tailCheckedPlaced(
+  text: string,
+): Omit<TailChecked, 'value'> & { readonly segments: readonly Segment[] } {
   const { marks, tails, tailChars } = tailMarks(text);
-  if (marks.length === 0) return { value: text, redactedValues: 0, tails: 0, tailChars: 0 };
+  const all = [{ at: 0, text }];
+  if (marks.length === 0) return { segments: all, redactedValues: 0, tails: 0, tailChars: 0 };
   const masker = new TailMasker();
-  masker.add([{ at: 0, text }]);
-  const value = masker.compose(text.length, marks) + masker.finish();
-  return { value, redactedValues: masker.redactedValues, tails, tailChars };
+  masker.add(all);
+  const segments = [...masker.composePlaced(text.length, marks), ...masker.finishPlaced()];
+  return { segments, redactedValues: masker.redactedValues, tails, tailChars };
 }

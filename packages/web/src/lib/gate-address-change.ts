@@ -30,10 +30,10 @@ export function gateAddressChangeImpactLines(
   const lines = [
     impact.publishedOperationCount > 0
       ? t(
-          `${impact.publishedOperationCount} 个已发布的 Operation：新地址上的门必须原样提供`,
-          `${impact.publishedOperationCount} published Operation(s): the gate at the new address must describe each as published`,
+          `${impact.publishedOperationCount} 个已发布的动作：新地址上的门必须原样提供`,
+          `${impact.publishedOperationCount} published action(s): the gate at the new address must describe each as published`,
         )
-      : t('还没有已发布的 Operation', 'No Operation is published yet'),
+      : t('还没有已发布的动作', 'No action is published yet'),
     impact.grantCount > 0
       ? t(
           `${impact.grantCount} 个授权：被授权的成员在新地址照样能调用`,
@@ -42,10 +42,10 @@ export function gateAddressChangeImpactLines(
       : t('没有授权', 'No grants'),
     autoApproved.length > 0
       ? t(
-          `自动批准的 Operation：${autoApproved.join('、')}，在新地址同样不经审批`,
+          `自动批准的动作：${autoApproved.join('、')}，在新地址同样不经审批`,
           `Approved automatically: ${autoApproved.join(', ')} — at the new address too, without review`,
         )
-      : t('没有自动批准的 Operation', 'No Operation is approved automatically'),
+      : t('没有自动批准的动作', 'No action is approved automatically'),
     impact.workerDefinitionCount > 0
       ? t(
           `${impact.workerDefinitionCount} 个已发布的 Worker 定义用到它`,
@@ -94,8 +94,8 @@ export function gateAddressManifestProblems(
   if (lines.length === 0) {
     lines.push(
       t(
-        '新地址上的门描述的 Operation 和已发布的不一致',
-        'The gate at the new address does not describe the published Operations as published',
+        '新地址上的门描述的动作和已发布的不一致',
+        'The gate at the new address does not describe the published actions as published',
       ),
     );
   }
@@ -147,8 +147,8 @@ export function approveGateAddressChangeErrors(t: Translate): ErrorOverrides {
       '这个门还有升级前发起、没有结束的请求，它们没有记录发起时的地址，',
       'The gate still has requests made before the upgrade that have not finished, and they do not record the address they were made for, ',
     )}${notApproved}${t(
-      '这些请求在申请换地址的工作区里，平台管理员看不到也处理不了：请那个工作区的所有者在「审批」页处理它们，或等它们结束，之后再批准。',
-      'Those requests are in the workspace that proposed the move, where a platform administrator can neither see nor settle them: ask its owner to deal with them on the Approvals page, or wait for them to finish, then approve.',
+      '这些请求在申请换地址的工作区里，平台管理员看不到也处理不了：需要那个工作区的所有者在「审批」页处理它们，或等它们结束，之后再批准。',
+      'Those requests are in the workspace that proposed the move, where a platform administrator can neither see nor settle them: its owner can deal with them on the Approvals page, or wait for them to finish, then approve.',
     )}`,
     connection_secret_in_use: `${t(
       '申请里的新连接密钥现在属于这个工作区的另一个门，或已经用于另一次更换申请，',
@@ -177,8 +177,8 @@ export function approveGateAddressChangeErrors(t: Translate): ErrorOverrides {
       'If it is only down for now, approve again later; if it keeps failing, reject it and the workspace owner can propose again.',
     )}`,
     gate_address_manifest_mismatch: `${t(
-      '新地址上的门描述的 Operation 和申请时不一样了，或者工作区已发布的 Operation 在申请之后变了，',
-      'The gate at the new address describes other Operations than when it was proposed, or what the workspace published changed since, ',
+      '新地址上的门描述的动作和申请时不一样了，或者工作区已发布的动作在申请之后变了，',
+      'The gate at the new address describes other actions than when it was proposed, or what the workspace published changed since, ',
     )}${notApproved}${rejectIt}`,
     gate_address_preview_changed: `${t(
       '这个申请或门的地址在你打开之后变了，',
@@ -237,8 +237,8 @@ export function proposeGateAddressChangeErrors(err: unknown, t: Translate): Erro
       'The new address cannot carry a user name, password, query string (?) or fragment (#), so nothing changed: enter only the gate’s own address.',
     ),
     gate_address_manifest_mismatch: t(
-      '新地址上的门描述的 Operation 和这个工作区已发布的不完全一样，什么也没改。在新主机上运行同一个门（或先重新读取这个门的清单并发布），再预览。',
-      'The gate at the new address does not describe exactly the Operations this workspace published, so nothing changed. Run the same gate on the new host (or re-read and publish this gate’s manifest first), then preview again.',
+      '新地址上的门描述的动作和这个工作区已发布的不完全一样，什么也没改。在新主机上运行同一个门（或先重新读取这个门的清单并发布），再预览。',
+      'The gate at the new address does not describe exactly the actions this workspace published, so nothing changed. Run the same gate on the new host (or re-read and publish this gate’s manifest first), then preview again.',
     ),
   };
 }

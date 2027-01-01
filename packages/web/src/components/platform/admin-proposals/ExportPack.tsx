@@ -86,8 +86,8 @@ export function omittedNotes(segment: AdminProposalSegmentWire, t: Translate): s
   if (operations.length === 0) return '';
   return [
     t(
-      '这个能力包不带下面这些 Operation 改动；装到别的工作区后，那些门保持各自的设置：',
-      'This pack does not carry these Operation changes; installed elsewhere, those gates keep their own settings:',
+      '这个能力包不带下面这些动作改动；装到别的工作区后，那些门保持各自的设置：',
+      'This pack does not carry these action changes; installed elsewhere, those gates keep their own settings:',
     ),
     ...operations,
   ].join('\n');
@@ -106,8 +106,8 @@ export function exportProblemText(
       );
     case 'not_verified':
       return t(
-        '它应用的东西在那个工作区里最近一次核验没通过（比如之后又改过）。请那里的所有者在「安装历史」里重新核验，通过后再导出。',
-        'What it applied did not pass its latest verification in that workspace (it may have changed since). Ask that workspace’s owner to verify it again under Install history, then export once it passes.',
+        '它应用的东西在那个工作区里最近一次核验没通过（比如之后又改过）。请那里的所有者在「安装记录」里重新核验，通过后再导出。',
+        'What it applied did not pass its latest verification in that workspace (it may have changed since). That workspace’s owner can verify it again under Install records, then export once it passes.',
       );
     case 'suspected_credentials':
       return t(
@@ -136,8 +136,8 @@ export function exportProblemText(
       );
     case 'no_components':
       return t(
-        '这个部分只有 Operation 改动，能力包里没有可带的东西。',
-        'This part only changes Operations, so a pack would have nothing in it.',
+        '这个部分只有动作改动，能力包里没有可带的东西。',
+        'This part only changes actions, so a pack would have nothing in it.',
       );
     case 'not_a_valid_pack':
       return t(
@@ -259,8 +259,8 @@ function ExportPackDialog({
                       'Optional, kept in the pack for workspace owners.',
                     )
                   : t(
-                      '选填，写进能力包，给工作区所有者看。已经写好了它不带的 Operation 改动，可以改。',
-                      'Optional, kept in the pack for workspace owners. It starts with the Operation changes the pack does not carry; edit as you like.',
+                      '选填，写进能力包，给工作区所有者看。已经写好了它不带的动作改动，可以改。',
+                      'Optional, kept in the pack for workspace owners. It starts with the action changes the pack does not carry; edit as you like.',
                     )
               }
             >
@@ -325,7 +325,7 @@ function ExportPackDialog({
             </ul>
             {pack.omitted.length > 0 ? (
               <p className="text-small" data-testid={`${prefix}-omitted`}>
-                {t('没有带的 Operation 改动：', 'Operation changes not carried: ')}
+                {t('没有带的动作改动：', 'Action changes not carried: ')}
                 {pack.omitted.map((item) => `${item.gateId} · ${item.name}`).join(t('、', ', '))}
               </p>
             ) : null}

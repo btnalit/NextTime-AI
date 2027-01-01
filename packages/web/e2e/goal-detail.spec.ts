@@ -377,7 +377,7 @@ const GOALS = [
 const NAMES: Record<string, { kind: string; name: string }> = {
   [ALICE]: { kind: 'principal', name: 'alice' },
   [BOB]: { kind: 'principal', name: 'bob' },
-  [AGENT]: { kind: 'principal', name: '入口智能体' },
+  [AGENT]: { kind: 'principal', name: '智能体' },
   [GATE]: { kind: 'gatekeeper', name: 'cert-gate' },
   [WORKER]: { kind: 'workerDefinition', name: 'cert-rotator' },
   [ACTION]: { kind: 'actionRequest', name: 'cert.replace' },
@@ -810,9 +810,9 @@ test.describe('GO19: a goal with a kind of step this version does not run (stand
 
       const steps = page.getByTestId('goal-step');
       await expect(steps).toHaveCount(3, { timeout: 15_000 });
-      await expect(page.getByTestId('goal-step-kind')).toHaveText(['检查点', '操作步']);
+      await expect(page.getByTestId('goal-step-kind')).toHaveText(['检查点', '动作步']);
       await expect(page.getByTestId('goal-state-note')).toContainText(
-        '步骤「apply」是操作步，这个版本的平台不执行这种步骤',
+        '步骤「apply」是动作步，这个版本的平台不执行这种步骤',
       );
       await expect(steps.nth(1)).toContainText('确认现在可以换吗？');
       await expect(steps.nth(1)).toContainText('最多等 24 小时');

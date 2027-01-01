@@ -163,7 +163,7 @@ describe('OnboardingWizard', () => {
     expect(absent.textContent).toContain('另有 1 个草稿暂不发布');
     expect(absent.textContent).toContain('accept_s2_mcp_lookup');
     expect(absent.textContent).not.toContain('accept_s2_mcp_token_lookup');
-    expect(absent.textContent).toContain('确认门用的凭据看得到要查的东西');
+    expect(absent.textContent).toContain('确认门用的凭证看得到要查的东西');
     // Legacy 801: the draft rows say which carry suspected credentials, so they are named here and
     // not counted among what the manifest publishes.
     const credentials = within(publishStep).getByTestId('wizard-publish-credentials');
@@ -420,7 +420,7 @@ describe('OnboardingWizard', () => {
     fireEvent.click(screen.getByRole('button', { name: /提议重分类/ }));
     const form = await screen.findByTestId('wizard-review-reclassify-form');
     fireEvent.change(within(form).getByLabelText('模式'), { target: { value: 'execute' } });
-    fireEvent.change(within(form).getByLabelText('影响范围'), {
+    fireEvent.change(within(form).getByLabelText('影响级别'), {
       target: { value: 'medium' },
     });
     fireEvent.click(within(form).getByRole('button', { name: /提交/ }));

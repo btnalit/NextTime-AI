@@ -116,7 +116,7 @@ describe('HandlesList', () => {
     expect(mcp.querySelector('summary')?.textContent).toBe('能调用 3 项能力');
 
     const entry = screen.getByTestId('handle-session-session-entry');
-    expect(entry.textContent).toContain('入口智能体（对话）');
+    expect(entry.textContent).toContain('智能体（对话）');
     expect(entry.textContent).toContain('平台持有');
     expect(screen.getByTestId('handle-session-ends-session-entry').textContent).toContain(
       '随它的对话或任务结束',
@@ -245,7 +245,7 @@ describe('HandlesList', () => {
     show(http);
     const ends = await screen.findByTestId('handle-session-ends-session-mcp');
     await waitFor(() =>
-      expect(ends.textContent).toContain('请平台管理员在「集成 → 外部运行时」里吊销'),
+      expect(ends.textContent).toContain('需要平台管理员在「集成 → 外部运行时」里吊销'),
     );
     expect(screen.queryByTestId('handle-session-revoke-session-mcp')).toBeNull();
     expect(calls.map((call) => call.name)).toEqual(['list_handles']);
@@ -334,7 +334,7 @@ describe('HandlesList', () => {
       (await screen.findByTestId('handle-session-revoke-confirm-session-mcp')).textContent,
     ).toContain('Revoke session sessionm: client outside the platform (MCP)');
     expect(screen.getByTestId('handle-session-ends-session-entry').textContent).toContain(
-      'ends with its chat or Task',
+      'ends with its chat or task',
     );
   });
 });

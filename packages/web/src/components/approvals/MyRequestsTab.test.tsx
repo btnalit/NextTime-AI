@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { MyActionRequestWire } from '@nexttime/shared';
+import { type MyActionRequestWire, gateDetachedDecisionReason } from '@nexttime/shared';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -135,7 +135,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     await waitFor(() => expect(row.textContent).toContain('测试容器'));
     expect(row.textContent).toContain('docker container restart');
     expect(row.textContent).toContain('已等 3 小时');
-    expect(row.textContent).toContain('等所有者 1 人、持有授权的操作员 2 人批准');
+    expect(row.textContent).toContain('等所有者 1 人、持有授权的运维 2 人批准');
     expect(screen.queryByTestId('approvals-section-actions')).toBeNull();
     expect(screen.queryByRole('button', { name: /^(批准|拒绝)/ })).toBeNull();
     expect(names(k)).not.toContain('list_pending');
@@ -225,7 +225,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     render(<Page http={k.http} start="ar-1" />);
     const detail = await screen.findByTestId('my-request-detail');
     expect(within(detail).getByTestId('my-request-deciders').textContent).toBe(
-      '所有者 1 人、持有授权的操作员 2 人，任何一位批准就行。',
+      '所有者 1 人、持有授权的运维 2 人，任何一位批准就行。',
     );
     expect(detail.textContent).toContain('自动过期');
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -248,7 +248,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     render(<Page http={k.http} start="ar-1" />);
     const nobody = await screen.findByTestId('my-request-nobody');
     expect(nobody.textContent).toContain('现在没有人能批准它');
-    expect(nobody.textContent).toContain('请工作区所有者');
+    expect(nobody.textContent).toContain('需要工作区所有者给一位运维授权');
     expect(screen.queryByTestId('my-request-grant')).toBeNull();
     expect(screen.queryByTestId('my-request-nudge')).toBeNull();
   });
@@ -259,8 +259,8 @@ describe('审批中心 · 我发起的 (C-017)', () => {
     ]);
     render(<Page http={k.http} start="ar-1" />);
     const nobody = await screen.findByTestId('my-request-nobody');
-    expect(nobody.textContent).toContain('你可以给一位操作员授权');
-    expect(nobody.textContent).not.toContain('请工作区所有者');
+    expect(nobody.textContent).toContain('你可以给一位运维授权');
+    expect(nobody.textContent).not.toContain('需要工作区所有者给一位运维授权');
     expect(screen.getByTestId('my-request-grant').getAttribute('href')).toBe('#/govern/systems');
     expect(screen.getByTestId('my-request-add-owner').getAttribute('href')).toBe(
       '#/govern/members',
@@ -287,11 +287,18 @@ describe('审批中心 · 我发起的 (C-017)', () => {
         decisionReason: '今晚不动生产',
       }),
       ended({ id: 'ar-3', status: 'expired', chat: null }),
+      ended({
+        id: 'ar-4',
+        status: 'rejected',
+        decidedBy: 'p-owner',
+        decidedAt: '2026-12-30T00:00:00.000Z',
+        decisionReason: gateDetachedDecisionReason('知识库'),
+      }),
     ]);
     render(<Page http={k.http} />);
     expect(await screen.findAllByTestId('my-request-row')).toHaveLength(1);
     fireEvent.click(screen.getByTestId('my-requests-over'));
-    await waitFor(() => expect(screen.getAllByTestId('my-request-row')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('my-request-row')).toHaveLength(3));
     expect(
       k.calls.some(
         (call) =>
@@ -300,7 +307,7 @@ describe('审批中心 · 我发起的 (C-017)', () => {
             JSON.stringify({ status: MY_REQUEST_VIEWS.over, limit: 50 }),
       ),
     ).toBe(true);
-    const [rejected, expired] = screen.getAllByTestId('my-request-row');
+    const [rejected, expired, disconnected] = screen.getAllByTestId('my-request-row');
     fireEvent.click(rejected as HTMLElement);
     const decision = await screen.findByTestId('my-request-decision');
     await waitFor(() => expect(decision.textContent).toContain('欧文'));
@@ -310,6 +317,13 @@ describe('审批中心 · 我发起的 (C-017)', () => {
       expect(screen.getByTestId('my-request-decision').textContent).toContain('没有人决定'),
     );
     expect(screen.getByTestId('my-request-detail').textContent).toContain('没有对应的对话');
+    // C-011: recorded when an owner disconnects a system.
+    fireEvent.click(disconnected as HTMLElement);
+    await waitFor(() =>
+      expect(screen.getByTestId('my-request-reason').textContent).toBe(
+        '断开「知识库」时一起拒绝的',
+      ),
+    );
   });
 
   it('a link to one that is in neither page read so far reads it by id; one of somebody else says so', async () => {

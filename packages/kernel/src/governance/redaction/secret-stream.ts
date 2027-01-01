@@ -1,29 +1,33 @@
 import {
   AFTER_JSON_ESCAPE,
-  FLAG_SEPARATOR,
-  NAME_SEPARATOR,
-} from '../../substrate/redaction/separators.js';
-import {
-  type Segment,
-  TailMasker,
-  TailReader,
-  namesASecretInText,
-} from '../../substrate/redaction/tail-check.js';
-import {
+  type Code,
   ESCAPED_JSON_SECRET_PAIR,
+  FLAG_SEPARATOR,
+  HiddenWithoutCodes,
   JSON_SECRET_PAIR,
+  NAME_SEPARATOR,
   REDACTED,
   SECRET_VALUE_PATTERNS,
   type Scrubbed,
   type SecretMatch,
+  type Segment,
+  SegmentsThrough,
+  TailMasker,
+  TailReader,
   bareValueEndsToCome,
+  codesIn,
+  codesSoFar,
   endsAQuotedValue,
   floorReadSpans,
+  nameAfterEscape,
   namesASecretField,
+  namesASecretInText,
   namesASecretValue,
   placedSecretValues,
   secretMatches,
-} from './secret-values.js';
+  textOf,
+  withoutCodes,
+} from '@nexttime/shared/redaction';
 
 /**
  * governance/redaction/secret-stream: `scrubSecretValues` for text that arrives in pieces — a
@@ -50,6 +54,8 @@ import {
  *   - a `,`, `;`, `&` or `|` before the next pair whose value opens with, or may yet open with, a
  *     secret's key (`token=x,password: "api_key": …`): a bare value ends there or reads on past
  *     it as that key decides.
+ * A text with terminal codes in it is held by what either of its two readings holds
+ * (`ReadingPastCodes`), and the start of a code still to come is held as well.
  * The text before that point holds only whole matches, so scrubbing it on its own gives what
  * scrubbing the whole text would: the concatenated output equals `scrubSecretValues` of the whole
  * text. The unit test checks this for every pattern, separator and quoting, split in two at every
@@ -120,7 +126,9 @@ function secretNameStart(before: string): number | undefined {
   const named = NAME_AND_SEPARATOR_AT_END.exec(slice);
   const name = named?.[2];
   if (named !== null && name !== undefined) {
-    if (namesASecretInText(name)) return offset + named.index;
+    const own = named[1] === undefined ? nameAfterEscape(slice, named.index, name) : undefined;
+    if (namesASecretInText(name) || (own !== undefined && namesASecretInText(own)))
+      return offset + named.index;
   }
   for (const pattern of [FLAG_AND_SEPARATOR_AT_END, ENV_NAME_AND_EQUALS_AT_END]) {
     const at = pattern.exec(slice);
@@ -369,98 +377,265 @@ export interface SecretStreamScrubber {
   flush(): Scrubbed<string>;
 }
 
+/** What a stream's reading has counted since the last flush. */
+interface Counts {
+  readonly values: number;
+  readonly tails: number;
+  readonly tailChars: number;
+}
+
+/** The tail check's reading of a text already composed, as it comes: what it hides there is hidden
+ *  too. Places count in that text. */
+class TailStage {
+  private reader = new TailReader();
+  private masker = new TailMasker();
+  private length = 0;
+
+  fork(): TailStage {
+    const fork: TailStage = Object.assign(new TailStage(), this);
+    fork.reader = this.reader.fork();
+    fork.masker = this.masker.fork();
+    return fork;
+  }
+
+  get holding(): number {
+    return this.masker.held;
+  }
+
+  get counts(): Counts {
+    const { tails, tailChars } = this.reader;
+    return { values: this.masker.redactedValues, tails, tailChars };
+  }
+
+  /** Reads `text`, which was given out before this stage began: nothing in it is hidden here. */
+  passed(text: string): void {
+    this.reader.push(text);
+    this.length += text.length;
+  }
+
+  /** `text`, then, with `ended`, the end: what is final. */
+  take(text: string, ended: boolean): Segment[] {
+    const { reader, masker } = this;
+    if (text !== '') {
+      reader.push(text);
+      masker.add([{ at: this.length, text }]);
+      this.length += text.length;
+    }
+    if (ended) reader.end();
+    const out = masker.composePlaced(
+      ended ? Number.POSITIVE_INFINITY : reader.safe,
+      reader.marksFrom(masker.done),
+    );
+    if (ended) out.push(...masker.finishPlaced());
+    return out;
+  }
+}
+
 /**
- * The stream composes as a whole text does (`docs/redaction-boundary-design-2026-11-27.md` §4.3),
- * in steps that each hold what they cannot settle yet:
+ * One reading of a stream. It composes as a whole text does
+ * (`docs/redaction-boundary-design-2026-11-27.md` §4.3), in steps that each hold what they cannot
+ * settle yet:
  *   1. the value rules read the text up to `safeCut` — what they made of it, placed in the text
  *      (`placedBefore`);
  *   2. the tail check reads the text as it came (`TailReader`, its line's state carried across
  *      pieces), and what it hides is hidden in what the rules kept, as far as its marks are final
  *      (`TailMasker`);
  *   3. the check reads that composed text once more, as a whole text's second reading does.
- * What all three hold together is bounded by `STREAM_HOLD_MAX_CHARS` as the rules' hold alone was:
- * past it, what is final is emitted, then one `[redacted]`, and the stream pauses.
+ * What it gives is final, each stretch with where it comes from in the text (`Segment`).
  */
-export function createSecretStreamScrubber(): SecretStreamScrubber {
-  let held = '';
-  /** Where `held` starts in the text since the last flush. */
-  let heldAt = 0;
-  let dropping = false;
-  let steps = freshSteps();
+class StreamReading {
+  private held = '';
+  /** Where `held` starts in the text. */
+  private heldAt = 0;
+  private ruleValues = 0;
+  private reader = new TailReader();
+  private masker = new TailMasker();
+  /** The composed text, placed in the text. */
+  private first = new SegmentsThrough();
+  private again = new TailStage();
+  /** Where the last character of the text given out ends. */
+  shownTo = 0;
+  /** What was given out of the current line. */
+  line = '';
 
-  /** What the pieces so far said, and what was read since. */
-  function freshSteps() {
+  /** As it stands, to go on from here apart from this one. */
+  fork(): StreamReading {
+    const fork: StreamReading = Object.assign(new StreamReading(), this);
+    fork.reader = this.reader.fork();
+    fork.masker = this.masker.fork();
+    fork.first = this.first.fork();
+    fork.again = this.again.fork();
+    return fork;
+  }
+
+  /** How many characters have come. */
+  get length(): number {
+    return this.heldAt + this.held.length;
+  }
+
+  /** The characters held back. */
+  get holding(): number {
+    return this.held.length + this.masker.held + this.again.holding;
+  }
+
+  get counts(): Counts {
+    const again = this.again.counts;
     return {
-      reader: new TailReader(),
-      masker: new TailMasker(),
-      again: new TailReader(),
-      againMasker: new TailMasker(),
-      /** Characters of the composed text handed to the second reading. */
-      composed: 0,
-      ruleValues: 0,
-      said: { values: 0, tails: 0, tailChars: 0 },
+      values: this.ruleValues + this.masker.redactedValues + again.values,
+      tails: this.reader.tails + again.tails,
+      tailChars: this.reader.tailChars + again.tailChars,
     };
   }
 
-  /** The rules' reading of the text before `cut`, handed to the masker. */
-  function place(read: Placed): void {
-    const segments: Segment[] = read.segments.map((segment) =>
-      segment.at < 0 ? segment : { at: heldAt + segment.at, text: segment.text },
-    );
-    steps.masker.add(segments);
-    steps.ruleValues += read.redactedValues;
+  take(slice: string): Segment[] {
+    this.held += slice;
+    this.reader.push(slice);
+    const cut = safeCut(this.held);
+    if (cut > 0) {
+      this.place(placedBefore(this.held, cut));
+      this.held = this.held.slice(cut);
+      this.heldAt += cut;
+    }
+    return this.composeTo(false);
   }
 
-  /** What is final of the composition, as far as `limit` (`Infinity` at the end). */
-  function composeTo(ended: boolean): string {
-    const { reader, masker, again, againMasker } = steps;
+  /** The text ended: what was held back. */
+  end(): Segment[] {
+    this.place(placedSecretValues(this.held));
+    this.heldAt += this.held.length;
+    this.held = '';
+    return this.composeTo(true);
+  }
+
+  /** The rules' reading of the start of `held`, handed to the masker. */
+  private place(read: Placed): void {
+    this.masker.add(
+      read.segments.map((segment) =>
+        segment.at < 0 ? segment : { at: this.heldAt + segment.at, text: segment.text },
+      ),
+    );
+    this.ruleValues += read.redactedValues;
+  }
+
+  /** What is final of the composition. */
+  private composeTo(ended: boolean): Segment[] {
+    const { reader, masker, first, again } = this;
     if (ended) reader.end();
-    let first = masker.compose(
+    const composed = masker.composePlaced(
       ended ? Number.POSITIVE_INFINITY : reader.safe,
       reader.marksFrom(masker.done),
     );
-    if (ended) first += masker.finish();
-    if (first !== '') {
-      again.push(first);
-      againMasker.add([{ at: steps.composed, text: first }]);
-      steps.composed += first.length;
+    if (ended) composed.push(...masker.finishPlaced());
+    first.add(composed);
+    const out = first.through(again.take(textOf(composed), ended));
+    for (const { at, text } of out) {
+      if (at >= 0) this.shownTo = at + text.length;
+      const lineAt = text.lastIndexOf('\n') + 1;
+      this.line = lineAt === 0 ? this.line + text : text.slice(lineAt);
     }
-    if (ended) again.end();
-    let out = againMasker.compose(
-      ended ? Number.POSITIVE_INFINITY : again.safe,
-      again.marksFrom(againMasker.done),
-    );
-    if (ended) out += againMasker.finish();
     return out;
   }
+}
+
+/**
+ * A stream read as it came and, from its first terminal code on, without its codes as well: what
+ * either reading hides is hidden, as in a whole text (`readPastCodes` in
+ * shared/redaction/terminal-codes.ts). Until that code the two are one reading.
+ */
+class ReadingPastCodes {
+  private readonly own: StreamReading;
+  private readonly bare: StreamReading;
+  private readonly hidden: HiddenWithoutCodes;
+  private readonly masker = new TailMasker();
+  private readonly again = new TailStage();
+
+  constructor(own: StreamReading) {
+    this.own = own;
+    this.bare = own.fork();
+    this.hidden = new HiddenWithoutCodes(own.shownTo);
+    this.again.passed(own.line);
+  }
+
+  get holding(): number {
+    return Math.max(this.own.holding, this.bare.holding) + this.masker.held + this.again.holding;
+  }
+
+  get counts(): Counts {
+    const own = this.own.counts;
+    const bare = this.bare.counts;
+    const again = this.again.counts;
+    return {
+      values: own.values + this.masker.redactedValues + again.values,
+      tails: Math.max(own.tails, bare.tails) + again.tails,
+      tailChars: Math.max(own.tailChars, bare.tailChars) + again.tailChars,
+    };
+  }
+
+  take(slice: string, codes: readonly Code[]): Segment[] {
+    this.hidden.pass(codes, this.bare.length);
+    this.masker.add(this.own.take(slice));
+    this.hidden.add(this.bare.take(withoutCodes(slice, codes)));
+    return this.again.take(textOf(this.compose(this.hidden.limit)), false);
+  }
+
+  end(): Segment[] {
+    this.masker.add(this.own.end());
+    this.hidden.add(this.bare.end());
+    this.hidden.end(this.bare.length);
+    const last = [...this.compose(Number.POSITIVE_INFINITY), ...this.masker.finishPlaced()];
+    return this.again.take(textOf(last), true);
+  }
+
+  private compose(limit: number): Segment[] {
+    return this.masker.composePlaced(limit, this.hidden.marksFrom(this.masker.done));
+  }
+}
+
+/**
+ * A stream's pieces, read (`StreamReading`; `ReadingPastCodes` once one holds a terminal code). The
+ * start of what may yet be such a code is held back, and read with what comes next. What all of it
+ * holds together is bounded by `STREAM_HOLD_MAX_CHARS`: past it, what is final is emitted, then one
+ * `[redacted]`, and the stream pauses.
+ */
+export function createSecretStreamScrubber(): SecretStreamScrubber {
+  const nothing: Counts = { values: 0, tails: 0, tailChars: 0 };
+  let reading: StreamReading | ReadingPastCodes = new StreamReading();
+  /** The start of a code, perhaps. */
+  let toCome = '';
+  let dropping = false;
+  /** What the pieces so far said. */
+  let before = nothing;
 
   /** `value`, with the counts read since the last piece. */
   function said(value: string, extraValues = 0): StreamPiece {
-    const { reader, masker, again, againMasker, said: before } = steps;
-    const values =
-      steps.ruleValues + masker.redactedValues + againMasker.redactedValues + extraValues;
-    const tails = reader.tails + again.tails;
-    const tailChars = reader.tailChars + again.tailChars;
-    const piece: StreamPiece = { value, redactedValues: values - before.values };
-    const newTails = tails - before.tails;
-    const newChars = tailChars - before.tailChars;
-    steps.said = { values, tails, tailChars };
+    const counts = reading.counts;
+    const piece: StreamPiece = {
+      value,
+      redactedValues: counts.values + extraValues - before.values,
+    };
+    const newTails = counts.tails - before.tails;
+    const newChars = counts.tailChars - before.tailChars;
+    before = counts;
     return newTails > 0 || newChars > 0
       ? { ...piece, redactedTails: newTails, redactedTailChars: newChars }
       : piece;
   }
 
-  function take(slice: string): StreamPiece {
-    held += slice;
-    steps.reader.push(slice);
-    const cut = safeCut(held);
-    if (cut > 0) {
-      place(placedBefore(held, cut));
-      held = held.slice(cut);
-      heldAt += cut;
+  /** `text`, with all the codes in it. */
+  function read(text: string, codes: readonly Code[]): Segment[] {
+    if (reading instanceof StreamReading) {
+      if (codes.length === 0) return reading.take(text);
+      reading = new ReadingPastCodes(reading);
     }
-    const out = composeTo(false);
-    if (held.length + steps.masker.held + steps.againMasker.held > STREAM_HOLD_MAX_CHARS) {
+    return reading.take(text, codes);
+  }
+
+  function take(slice: string): StreamPiece {
+    const text = toCome + slice;
+    const { codes, to } = codesSoFar(text);
+    toCome = text.slice(to);
+    const out = textOf(read(text.slice(0, to), codes));
+    if (reading.holding + toCome.length > STREAM_HOLD_MAX_CHARS) {
       const piece = said(out + REDACTED, 1);
       restart();
       dropping = true;
@@ -470,9 +645,9 @@ export function createSecretStreamScrubber(): SecretStreamScrubber {
   }
 
   function restart(): void {
-    held = '';
-    heldAt = 0;
-    steps = freshSteps();
+    reading = new StreamReading();
+    toCome = '';
+    before = nothing;
   }
 
   return {
@@ -498,8 +673,8 @@ export function createSecretStreamScrubber(): SecretStreamScrubber {
     flush() {
       let out: StreamPiece = { value: '', redactedValues: 0 };
       if (!dropping) {
-        place(placedSecretValues(held));
-        out = said(composeTo(true));
+        const last = toCome === '' ? [] : read(toCome, codesIn(toCome));
+        out = said(textOf([...last, ...reading.end()]));
       }
       restart();
       dropping = false;

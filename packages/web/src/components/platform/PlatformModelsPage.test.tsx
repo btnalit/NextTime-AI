@@ -782,9 +782,7 @@ describe('PlatformModelsPage', () => {
     expect(lines.map((line) => line.textContent)).toEqual([
       '上下文 1,000,000（供应商返回），单次最多输出 32,768（平台上限），到 600,000 自动压缩',
       '上下文 128,000（默认值），单次最多输出 16,384（默认值），到 111,616 自动压缩',
-      expect.stringMatching(
-        /^上下文 32,000（管理员填写）.*到 24,000 自动压缩 · .*不适合作入口智能体/,
-      ),
+      expect.stringMatching(/^上下文 32,000（管理员填写）.*到 24,000 自动压缩 · .*不适合作智能体/),
     ]);
     expect(lines.map((line) => line.className.includes('text-warn'))).toEqual([false, true, false]);
 
@@ -1599,6 +1597,9 @@ describe('PlatformModelsPage', () => {
 
   // S7-E E5: 平台默认入口模型 (`DefaultModelControl`, mounted on this page — design §6.2).
   describe('platform default entry model', () => {
+    const noProviders = () =>
+      scriptedProxy({ 'GET /providers': () => ({ status: 200, body: listWire([]) }) }).fetchImpl;
+
     it('lists the catalog and shows the currently-set default', async () => {
       const http = scriptedHttp({
         get_platform_settings: () =>
@@ -1626,7 +1627,7 @@ describe('PlatformModelsPage', () => {
       ).toEqual(['__pi_default__', 'anthropic/claude-sonnet-5', 'anthropic/claude-haiku-5']);
     });
 
-    it('picking a model calls set_platform_default_model and shows Saved', async () => {
+    it('picking a model saves nothing; 保存 calls set_platform_default_model and shows Saved', async () => {
       const calls: unknown[] = [];
       const http = scriptedHttp({
         get_platform_settings: () => platformSettings(),
@@ -1649,9 +1650,13 @@ describe('PlatformModelsPage', () => {
         'platform-default-model-select',
       )) as HTMLSelectElement;
       fireEvent.change(select, { target: { value: 'anthropic/claude-sonnet-5' } });
+      expect(calls).toEqual([]);
+      fireEvent.click(screen.getByTestId('platform-default-model-save'));
 
       await screen.findByTestId('platform-default-model-saved');
       expect(calls).toEqual([{ model: 'anthropic/claude-sonnet-5' }]);
+      // 「保存」 is gone: the focus is on what it saved, not lost.
+      expect(document.activeElement).toBe(select);
     });
 
     it('picking 运行时自带的默认模型', async () => {
@@ -1678,9 +1683,51 @@ describe('PlatformModelsPage', () => {
         'platform-default-model-select',
       )) as HTMLSelectElement;
       fireEvent.change(select, { target: { value: '__pi_default__' } });
+      expect(calls).toEqual([]);
+      fireEvent.click(screen.getByTestId('platform-default-model-save'));
 
       await screen.findByTestId('platform-default-model-saved');
       expect(calls).toEqual([{ model: null }]);
+    });
+
+    it('a default the catalog does not hold is still shown as the default', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => platformSettings({ defaultEntryModel: 'old/gone-model' }),
+        list_platform_models: () => ({
+          items: [{ id: 'anthropic/claude-haiku-5', provider: 'anthropic', model: 'x' }],
+        }),
+      });
+      renderPage(http, noProviders());
+      const select = (await screen.findByTestId(
+        'platform-default-model-select',
+      )) as HTMLSelectElement;
+      expect(await screen.findByTestId('platform-default-model-gone')).toBeTruthy();
+      expect(select.selectedOptions[0]?.textContent).toBe('old/gone-model · 不在清单里');
+      expect(screen.queryByTestId('platform-default-model-save')).toBeNull();
+    });
+
+    it('with the catalog unread it keeps the default’s name, says so, and can ask again', async () => {
+      let fail = true;
+      const http = scriptedHttp({
+        get_platform_settings: () =>
+          platformSettings({ defaultEntryModel: 'anthropic/claude-haiku-5' }),
+        list_platform_models: () => {
+          if (fail) throw new Error('boom');
+          return { items: [{ id: 'anthropic/claude-haiku-5', provider: 'anthropic', model: 'x' }] };
+        },
+      });
+      renderPage(http, noProviders());
+      const error = await screen.findByTestId('platform-default-model-catalog-error');
+      const select = screen.getByTestId('platform-default-model-select') as HTMLSelectElement;
+      expect(select.selectedOptions[0]?.textContent).toBe('anthropic/claude-haiku-5');
+      expect(screen.queryByTestId('platform-default-model-gone')).toBeNull();
+      fail = false;
+      fireEvent.click(within(error).getByRole('button'));
+      expect(document.activeElement).toBe(select);
+      await waitFor(() =>
+        expect(screen.queryByTestId('platform-default-model-catalog-error')).toBeNull(),
+      );
+      expect(select.value).toBe('anthropic/claude-haiku-5');
     });
 
     it('a kernel refusal (e.g. unknown_model) renders inline without crashing the page', async () => {
@@ -1704,10 +1751,17 @@ describe('PlatformModelsPage', () => {
         'platform-default-model-select',
       )) as HTMLSelectElement;
       fireEvent.change(select, { target: { value: 'anthropic/claude-sonnet-5' } });
+      fireEvent.click(screen.getByTestId('platform-default-model-save'));
 
       const error = await screen.findByTestId('platform-default-model-error');
       expect(error.textContent).toContain('not in the llm-proxy catalog');
       expect(screen.queryByTestId('platform-default-model-saved')).toBeNull();
+      expect(document.activeElement).toBe(screen.getByTestId('platform-default-model-save'));
+      // The refused choice stays, to be saved again or left.
+      expect(select.value).toBe('anthropic/claude-sonnet-5');
+      fireEvent.click(screen.getByRole('button', { name: '不改了' }));
+      expect(select.value).toBe('__pi_default__');
+      expect(screen.queryByTestId('platform-default-model-save')).toBeNull();
     });
   });
 });
@@ -1770,6 +1824,76 @@ describe('PlatformModelsPage workspace × model matrix (PMo1)', () => {
     const betaCells = betaRow.querySelectorAll('td');
     expect(betaCells[2]?.querySelector('svg')).toBeTruthy();
     expect(betaCells[3]?.querySelector('svg')).toBeTruthy();
+  });
+});
+
+describe('PlatformModelsPage — 哪些工作区能用 (batch 10c)', () => {
+  it('names eight and counts the rest; two of one name are told apart', async () => {
+    const http = scriptedHttp({
+      list_workspaces: () => ({
+        items: [
+          ...Array.from({ length: 10 }, (_, i) => ({
+            id: `ws-${i}`,
+            name: i < 2 ? 'Same' : `W${i}`,
+            allowedModels: [],
+          })),
+          { id: 'ws-none', name: 'None', allowedModels: ['other/model'] },
+        ],
+      }),
+      list_platform_models: () => ({ items: [] }),
+    });
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({ status: 200, body: listWire([provider()]) }),
+    });
+    renderPage(http, proxy.fetchImpl);
+    const table = await screen.findByTestId('providers-table');
+    const row = within(table).getByTestId('provider-row-openai');
+    pickRowAction(row, 'provider-actions', 'provider-open');
+    expect((await screen.findByTestId('provider-workspaces')).textContent).toBe(
+      '10 个：Same · ws-0、Same · ws-1、W2、W3、W4、W5、W6、W7，还有 2 个，都在本页的「每个工作区能用哪些模型」里。',
+    );
+  });
+
+  it('a model counts by provider and id, only active workspaces are asked for, and a disabled provider names none', async () => {
+    const asked: unknown[] = [];
+    const http = scriptedHttp({
+      list_workspaces: (params) => {
+        asked.push(params);
+        return {
+          items: [
+            { id: 'ws-1', name: '运维组', allowedModels: [`openai/${provider().models[0]?.id}`] },
+            // The same model id at another provider is not this one's.
+            { id: 'ws-2', name: 'Other', allowedModels: [`other/${provider().models[0]?.id}`] },
+          ],
+        };
+      },
+      list_platform_models: () => ({ items: [] }),
+    });
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({
+        status: 200,
+        body: listWire([provider(), provider({ id: 'off', enabled: false })]),
+      }),
+    });
+    renderPage(http, proxy.fetchImpl);
+    const table = await screen.findByTestId('providers-table');
+    const open = (id: string) =>
+      pickRowAction(
+        within(table).getByTestId(`provider-row-${id}`),
+        'provider-actions',
+        'provider-open',
+      );
+    open('openai');
+    expect((await screen.findByTestId('provider-workspaces')).textContent).toBe('1 个：运维组');
+    expect(asked.length).toBeGreaterThan(0);
+    for (const params of asked) expect(params).toEqual({ status: 'active', includeExpired: false });
+    open('off');
+    await waitFor(() =>
+      expect(screen.getByTestId('provider-workspaces').textContent).toContain(
+        '停用期间哪个工作区都用不了',
+      ),
+    );
+    expect(screen.getByTestId('provider-workspaces').textContent).not.toContain('运维组');
   });
 });
 

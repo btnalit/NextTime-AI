@@ -9,6 +9,7 @@ import type {
   CheckSourceRequirements,
   PreparedSourceRequirements,
   RequirementCheck,
+  RequirementGateCheck,
   SourceRequirements,
 } from '../change-plan/index.js';
 import {
@@ -23,7 +24,7 @@ import {
   readPackRequirements,
 } from '../packs/index.js';
 import { resolveGateTarget } from './gate-target.js';
-import { probeGatekeeperHealth } from './gatekeeper-read-handlers.js';
+import { type GatekeeperHealth, probeGatekeeperHealth } from './gatekeeper-read-handlers.js';
 
 /**
  * application/gateway/change-verification: what a segment's verification needs from outside the
@@ -116,7 +117,7 @@ function prepared(
             requirement.gates.map(async ({ id, name, target }) => ({
               id,
               name,
-              health: await probeGatekeeperHealth(target),
+              health: verifiedHealth(await probeGatekeeperHealth(target)),
             })),
           ),
         })),
@@ -124,6 +125,15 @@ function prepared(
       dependencies: dependencies.map((dependency) => ({ ...dependency })),
     }),
   };
+}
+
+/** What a verification records of a gate, in the three values it has had since S11 P1-E: the record
+ *  is stored, and the previous release refuses to read any other value. A gate that refuses some of
+ *  its own Operations (legacy 1185) is recorded `unreachable`, which here means "not confirmed
+ *  usable": before the gate said so it was recorded `ok`, so a change that runs through one now
+ *  fails its verification. The gate's own page says which Operations, and what to change. */
+function verifiedHealth(health: GatekeeperHealth): RequirementGateCheck['health'] {
+  return health === 'misconfigured' ? 'unreachable' : health;
 }
 
 /** Whether a workspace Gatekeeper can be acted through now, by the platform's cut-offs — the one
@@ -138,7 +148,9 @@ function gateUsable(policy: GatekeeperPlatformPolicy | undefined): boolean {
  *  name), in system order. A system is `connected` while every one of its listed gates can be acted
  *  through, each probed; one cut off by the platform (its instance disabled, its connection
  *  suspended) or no longer there makes the system `needs_platform` — only a platform
- *  administrator brings it back — and is not probed, so the requirement is not met. */
+ *  administrator brings it back — and is not probed, so the requirement is not met. One the
+ *  workspace's owner detached (C-011) is the workspace's to bring back: `can_enable`, not met
+ *  either. */
 async function gateRequirements(
   client: PoolClient,
   workspaceId: string,
@@ -146,15 +158,16 @@ async function gateRequirements(
 ): Promise<PlannedRequirement[]> {
   if (segmentGates.length === 0) return [];
   const policies = await readGatekeeperPlatformPolicies(client, workspaceId);
-  const systems = new Map<string, { usable: string[]; cutOff: boolean }>();
+  const systems = new Map<string, { usable: string[]; cutOff: boolean; detached: boolean }>();
   for (const gate of segmentGates) {
     const gatekeeper = await getGatekeeper(client, workspaceId, gate.id);
     const policy = policies.get(gate.id);
     const connector = policy?.connector ?? gatekeeper?.name ?? gate.name;
-    const system = systems.get(connector) ?? { usable: [], cutOff: false };
+    const system = systems.get(connector) ?? { usable: [], cutOff: false, detached: false };
     systems.set(connector, system);
-    if (gatekeeper !== null && gateUsable(policy)) system.usable.push(gate.id);
-    else system.cutOff = true;
+    if (gatekeeper === null || !gateUsable(policy)) system.cutOff = true;
+    else if (policy?.detached) system.detached = true;
+    else system.usable.push(gate.id);
   }
   const requirements: PlannedRequirement[] = [];
   for (const connector of [...systems.keys()].sort()) {
@@ -162,7 +175,7 @@ async function gateRequirements(
     if (!system) continue;
     requirements.push({
       connector,
-      state: system.cutOff ? 'needs_platform' : 'connected',
+      state: system.cutOff ? 'needs_platform' : system.detached ? 'can_enable' : 'connected',
       gates: await planGates(client, workspaceId, system.usable),
     });
   }

@@ -9,3 +9,4 @@
  */
 export * from './service.js';
 export * from './daily.js';
+export * from './goals.js';

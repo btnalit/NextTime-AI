@@ -15,7 +15,11 @@ import {
   quotedName,
   redactedForAudit,
 } from '../redaction/index.js';
-import { approverHasScope, getActionRequestForUpdateOrThrow } from './reads.js';
+import {
+  approverHasScope,
+  getActionRequestForUpdateOrThrow,
+  lockPendingActionRequestsOfGate,
+} from './reads.js';
 import { updateActionRequestStatusConditional } from './status-transition.js';
 import { recordTransition } from './transition-log.js';
 import {
@@ -345,11 +349,52 @@ export async function rejectActionRequest(
     'reject',
   );
 
-  const reason = normalizeReason(input.reason);
+  return rejectLockedActionRequest(client, workspaceId, existing, {
+    decidedBy: input.approverPrincipalId,
+    reason: normalizeReason(input.reason),
+  });
+}
+
+/**
+ * C-011: rejects every request of one gate awaiting a decision, because a workspace owner is
+ * detaching the gate (`detach_gatekeeper`) — each with its own Approval Decision, audit and event,
+ * as a rejection in the queue leaves. Returns their ids, oldest first.
+ *
+ * `rejected`, not `withdrawn`: a withdrawn request reads as "nothing left to do" to the goal step
+ * that made it, and the step could then pass as done; a rejected one asks for a decision.
+ *
+ * The owner holds every scope (I14). R-17 applies: a service Principal that owns the workspace
+ * cannot detach a gate with a request only a person may decide. The self-approval rule
+ * (`requesterCanApprove: false`) does not: it keeps a requester from releasing their own request,
+ * and nothing is released here — the gate is refused to everyone from this transaction on.
+ */
+export async function rejectPendingActionRequestsOfGate(
+  client: PoolClient,
+  workspaceId: string,
+  input: { readonly gatekeeperId: string; readonly decidedBy: string; readonly reason: string },
+): Promise<readonly string[]> {
+  const pending = await lockPendingActionRequestsOfGate(client, workspaceId, input.gatekeeperId);
+  for (const request of pending) {
+    await assertPersonDecidesWhenRequired(client, workspaceId, input.decidedBy, request, 'reject');
+    await rejectLockedActionRequest(client, workspaceId, request, {
+      decidedBy: input.decidedBy,
+      reason: input.reason,
+    });
+  }
+  return pending.map((request) => request.id);
+}
+
+/** Steps 2–5 of a rejection (module comment), on a row the caller locked and checked. */
+async function rejectLockedActionRequest(
+  client: PoolClient,
+  workspaceId: string,
+  existing: ActionRequestRow,
+  { decidedBy, reason }: { readonly decidedBy: string; readonly reason: string | undefined },
+): Promise<ActionRequestRow> {
   const nextStatus = transition(ACTION_REQUEST_TRANSITIONS, existing.status, 'reject');
   const approvalDecisionId = await writeApprovalDecision(client, workspaceId, {
     actionRequest: existing,
-    decidedBy: input.approverPrincipalId,
+    decidedBy,
     event: 'reject',
     reason,
   });
@@ -360,7 +405,7 @@ export async function rejectActionRequest(
   });
 
   await recordTransition(client, workspaceId, {
-    actorPrincipalId: input.approverPrincipalId,
+    actorPrincipalId: decidedBy,
     action: 'action_request.reject',
     actionRequestId: existing.id,
     resultingStatus: nextStatus,

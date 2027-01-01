@@ -100,7 +100,11 @@ export function CreatePrincipalForm({
     {},
     { autoLoadAll: true, enabled: step === 'systems' },
   );
-  const systems = gatekeepers.state.status === 'ready' ? gatekeepers.state.data.items : [];
+  // C-011: a disconnected system takes no grant until it is reconnected.
+  const systems =
+    gatekeepers.state.status === 'ready'
+      ? gatekeepers.state.data.items.filter((row) => row.detached !== true)
+      : [];
   const same = sameNameIds(
     systems,
     (row) => row.id,
@@ -402,7 +406,7 @@ function systemsHint(role: Role, t: Translate): string {
         'Tasks an owner starts directly need no grant; grant a system an agent must act on.',
       )}${later}`
     : `${t(
-        '不授权也能用已接入系统的只读操作；要执行动作的才授权。',
+        '不授权也能用已接入系统的只读动作；要执行动作的才授权。',
         'Reads of connected systems need no grant; grant a system it must act on.',
       )}${later}`;
 }

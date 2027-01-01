@@ -6,24 +6,10 @@ import { describe, expect, it } from 'vitest';
 /**
  * Console redesign batch 8b guard (docs/console/modules-design-2026-12-24.md 11.5 rule 1): a page
  * header says one thing, in at most 40 Chinese characters. What it leaves out goes to the header's
- * `more`, behind 「了解更多」. The pages below still have a longer one and are rewritten with their
- * own batch: the list only gets shorter.
+ * `more`, behind 「了解更多」.
  */
 const SRC = fileURLToPath(new URL('.', import.meta.url));
 const MAX = 40;
-const STILL_LONG = [
-  'components/AgentProfilePage.tsx', // 14d
-  'components/CatalogPage.tsx', // 14b
-  'components/evaluation/EvaluationPage.tsx', // 14d
-  'components/platform/PlatformAdminProposalsPage.tsx', // 10
-  'components/platform/PlatformAuditPage.tsx', // 10
-  'components/platform/PlatformIntegrationsPage.tsx', // 10
-  'components/platform/PlatformModelsPage.tsx', // 10
-  'components/platform/PlatformModulesPage.tsx', // 10
-  'components/platform/PlatformResiduePage.tsx', // 10
-  'components/settings/SettingsConnectionsPage.tsx', // 14d
-  'components/triggers/TriggerFormPage.tsx', // 12
-];
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -74,7 +60,7 @@ describe('page descriptions (console redesign batch 8b)', () => {
     expect(files.filter(({ text }) => headerDescriptions(text).length > 0).length).toBeGreaterThan(
       25,
     );
-    expect(files.filter(({ text }) => tooLong(text)).map(({ path }) => path)).toEqual(STILL_LONG);
+    expect(files.filter(({ text }) => tooLong(text)).map(({ path }) => path)).toEqual([]);
   });
 
   it('reads the description only, not the `more` after it', () => {

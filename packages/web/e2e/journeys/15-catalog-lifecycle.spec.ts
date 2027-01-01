@@ -31,7 +31,7 @@ import {
  *   4. 「Skill」里有一份构建者提议的草稿：所有者打开它，写上拒绝原因，拒绝（`reject_draft`）。
  *   5. 打开一个已发布的 Skill，弃用它（`deprecate_skill`）。
  *   6. 「Worker」里打开一个已发布的 Worker 定义，弃用它（`deprecate_worker_definition`）。
- *   7. 「Operation」里打开门导入的一个 Operation，编辑描述、保存（`update_operation_description`）。
+ *   7. 「动作」里打开门导入的一个 Operation，编辑描述、保存（`update_operation_description`）。
  * 状态覆盖:
  *   - 空: 第 1 步之前——全新工作区的「流程」说还没有流程。
  *   - 错: 跳过——发布被拒（模板问题、步骤引用未发布、草稿已变）、拒绝被拒（not_proposer）与描述里带
@@ -138,11 +138,11 @@ async function listedSkill(page: Page, id: string): Promise<SkillSummaryWire | u
   return items.find((row) => row.id === id);
 }
 
-/** 「能力目录」's section tab. */
+/** 「能力目录」's section tab; its name ends with how many it lists. */
 async function openSection(page: Page, label: string): Promise<void> {
   await page
     .getByRole('tablist', { name: 'Catalog section' })
-    .getByRole('tab', { name: label, exact: true })
+    .getByRole('tab', { name: new RegExp(`^${label}`) })
     .click();
 }
 
@@ -361,11 +361,11 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
     expect(retired).toMatchObject({ status: 'deprecated' });
 
     // --- 7. Operation：门导入的 Operation 没有描述，补写一个 -----------------------------------
-    await openSection(page, 'Operation');
-    const operations = page.getByRole('list', { name: 'Operations', exact: true });
+    await openSection(page, '动作');
+    const operations = page.getByRole('list', { name: '动作', exact: true });
     const operationRow = operations.getByRole('button', { name: new RegExp(OBSERVE_OP) });
-    await expect(operationRow).toContainText('未填写描述', { timeout: 15_000 });
     await openRow(operationRow);
+    await expect(detail).toContainText('未填写描述', { timeout: 15_000 });
     await detail.getByRole('button', { name: '编辑描述', exact: true }).click();
     const editDescription = page.getByRole('dialog', { name: '编辑描述' });
     await editDescription
@@ -374,7 +374,7 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
     await editDescription.getByRole('button', { name: '保存', exact: true }).click();
     await expect(page.getByText('描述已更新', { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(editDescription).toBeHidden();
-    await expect(operationRow).toContainText(OPERATION_DESCRIPTION, { timeout: 15_000 });
+    await expect(detail).toContainText(OPERATION_DESCRIPTION, { timeout: 15_000 });
 
     // Read right after the save: a workspace's Operation rows are written by enabling, aligning
     // and this edit only — the gate's heartbeat re-announce updates the platform's instance, not

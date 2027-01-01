@@ -78,7 +78,7 @@ export const DropdownMenuRadioItem = forwardRef<
       )}
       {...rest}
     >
-      <span className="inline-flex w-4 justify-center" aria-hidden="true">
+      <span className="inline-flex w-4 shrink-0 justify-center" aria-hidden="true">
         <DropdownMenuPrimitive.ItemIndicator>
           <svg viewBox="0 0 24 24" width="14" height="14" focusable="false" aria-hidden="true">
             <path

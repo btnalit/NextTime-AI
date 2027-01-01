@@ -12,7 +12,9 @@ import {
   type CredentialDraft,
   type GateOwnedParamDraft,
   type GatekeeperByEndpointEntry,
+  closeGateDetachment,
   findGatekeepersByEndpoint,
+  findOpenGateDetachment,
   importManifest,
   normalizeGateEndpoint,
   publishImportedDrafts,
@@ -64,7 +66,9 @@ import { insertGateLink } from './store.js';
  * instance's, or a registration from the removed CLI) converts its origin: the self-connection row
  * is deleted and the link written, with a `gatekeeper.self_connection_linked` audit row. A
  * suspended self connection is never converted (`self_connection_suspended`): the platform cut it
- * off, and enabling a catalog instance must not be a way around that.
+ * off, and enabling a catalog instance must not be a way around that. One the workspace's own owner
+ * detached (C-011) is reattached by it: `reattach_gatekeeper` refuses an address that is a platform
+ * gate's, and the owner enabling the instance passes what reattaching a catalog gate asks.
  *
  * Preconditions stay with the callers, before any I/O they would gate: the connector mode (D-19),
  * the catalog address guard, the connection secret and the outbound-target predicate (R-01, R-27)
@@ -161,7 +165,7 @@ export async function assertEndpointFreeForSelfConnection(
   throw new GatekeeperLandingRefusedError(
     'endpoint_already_connected',
     existing.gatekeeperId,
-    `this workspace already has Gatekeeper "${existing.name}" (${existing.gatekeeperId}) at endpoint "${endpoint}" — re-sync it (preview_gatekeeper_resync) or give its gate a new secret (rotate_connection_secret) instead of connecting it again`,
+    `this workspace already has Gatekeeper "${existing.name}" (${existing.gatekeeperId}) at endpoint "${endpoint}" — re-sync it (preview_gatekeeper_resync) or give its gate a new secret (rotate_connection_secret), or reattach it if it was detached (reattach_gatekeeper), instead of connecting it again`,
     existing.name,
   );
 }
@@ -184,7 +188,7 @@ function selfConnectionSuspended(gatekeeperId: string): GatekeeperLandingRefused
   return new GatekeeperLandingRefusedError(
     'self_connection_suspended',
     gatekeeperId,
-    `Gatekeeper ${gatekeeperId} is a self connection the platform administrator suspended — it cannot be linked to a platform gate instance or re-synced until the administrator resumes it`,
+    `Gatekeeper ${gatekeeperId} is a self connection the platform administrator suspended — it cannot be linked to a platform gate instance, re-synced or reattached until the administrator resumes it`,
   );
 }
 
@@ -220,6 +224,8 @@ export async function landGatekeeper(
 
   let convertedSelfConnection = false;
   if (source.kind === 'catalog' && source.existing) {
+    // As a change, not a check: its origin is replaced below, and a detachment of it closed.
+    await lockSelfConnectionState(client, workspaceId, source.existing.gatekeeperId, 'change');
     await assertSelfConnectionNotSuspended(client, workspaceId, source.existing.gatekeeperId);
   }
 
@@ -311,6 +317,8 @@ export async function landGatekeeper(
         throw selfConnectionSuspended(gatekeeperId);
       }
       convertedSelfConnection = true;
+      const detachment = await findOpenGateDetachment(client, workspaceId, gatekeeperId);
+      if (detachment) await closeGateDetachment(client, workspaceId, gatekeeperId, actor.id);
       await writeAudit(client, {
         workspaceId,
         actorPrincipalId: actor.id,
@@ -327,6 +335,14 @@ export async function landGatekeeper(
             connectedBy: before.connectedBy,
             connectedAt: before.connectedAt.toISOString(),
           },
+          ...(detachment
+            ? {
+                reattached: {
+                  detachedBy: detachment.detachedBy,
+                  detachedAt: detachment.detachedAt.toISOString(),
+                },
+              }
+            : {}),
         },
       });
     }

@@ -113,8 +113,8 @@ test.describe
       const issue = page.getByTestId('issue-own-handle-section');
       await expect(issue).toBeVisible({ timeout: 15_000 });
       await issue.getByLabel('备注（可选）').fill(HANDLE_NOTE);
-      await issue.getByRole('button', { name: '签发', exact: true }).click();
-      const issued = page.getByRole('dialog', { name: '你的 Handle' });
+      await issue.getByRole('button', { name: '签发凭证', exact: true }).click();
+      const issued = page.getByRole('dialog', { name: '你的会话凭证' });
       await expect(issued).toBeVisible({ timeout: 15_000 });
       await expect(issued.getByTestId('issue-own-handle-token')).not.toHaveText('');
       await issued.getByRole('button', { name: '我已保存' }).click();

@@ -10,7 +10,7 @@ import {
  * governance/redaction/escaped-lines.test (pure, no DB) — legacy 1016, slice 2a
  * (docs/redaction-write-entry-design-2027-01-01.md §3): a line written inside a string is read as
  * the line itself is. What stands before it there is an escape (`AFTER_JSON_ESCAPE` in
- * substrate/redaction/separators.ts), which the value rules, the tail check and the stream each
+ * shared/redaction/separators.ts), which the value rules, the tail check and the stream each
  * take for a start, or none does. The rows are lines times the ways of writing one inside a string;
  * every line is also read on its own, so a line no reader hides proves nothing here. FAKE values
  * only.
@@ -35,6 +35,7 @@ const RULE_LINES: readonly Line[] = [
   [`Authorization: Bearer ${K}`],
   [`Proxy-Authorization: Negotiate ${K}`],
   [`Cookie: theme=dark; sid=${K}`],
+  [`cookie : theme=dark; sid=${K}`],
   [`Set-Cookie: theme=dark; sid=${K}; Path=/`],
   [`API_TOKEN=${K}`],
   [`PGPASSWORD=${K}`],

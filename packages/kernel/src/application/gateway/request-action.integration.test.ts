@@ -1039,8 +1039,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
 
       it('a grant for a different gatekeeper does not authorize this one', async () => {
-        // The human-caller gate (assertHumanGatekeeperAccess) still runs before any Gatekeeper
-        // lookup for anything but a published observe-class Operation (leftover 97), so an
+        // A person's own Grant is asked for before any Gatekeeper lookup (`raiseGovernedRequest`)
+        // for anything but a published observe-class Operation (leftover 97), so an
         // arbitrary id that names no real Gatekeeper is enough to prove the grant is scoped,
         // without registering a second real gate.
         const otherGate = randomUUID();
@@ -2375,6 +2375,56 @@ describe.runIf(DATABASE_URL !== undefined)(
           }),
         },
       ]);
+    });
+
+    it('GO19b (I-G11): a Worker’s request holds its requester’s authority before it waits for its step — the order the advancer takes them in', async () => {
+      const seeded = await seedGoalStepWorker('running', 'running');
+      const now = Math.floor(Date.now() / 1000);
+      const caller = await liveHandle({
+        channel: 'handle',
+        claims: {
+          ws: workspaceId,
+          sid: seeded.sessionId,
+          obo: ownerId,
+          scope: { capabilities: ['request_action'], resources: { gatekeeper: [gatekeeperId] } },
+          jti: randomUUID(),
+          iat: now,
+          exp: now + 600,
+        },
+      });
+      // Somebody has the step: the request waits for it with every lock it took before.
+      const step = await pool.connect();
+      try {
+        await step.query('begin');
+        await step.query('select 1 from step_runs where id = $1 for update', [seeded.stepRunId]);
+        const requesting = dispatchCapability({ pool }, caller, 'request_action', {
+          gatekeeperId,
+          operation: PENDING_OP.name,
+          params: { qty: 1912 },
+        });
+        let held: boolean | undefined;
+        for (let attempt = 0; attempt < 200 && held === undefined; attempt += 1) {
+          const { rows } = await pool.query<{ held: boolean }>(
+            `select exists (
+                select from pg_locks l
+                 where l.pid = a.pid and l.granted and l.locktype = 'advisory'
+                   and l.classid = 7241034 and l.objsubid = 2
+                   and l.objid = (authority_lock_instance('principal', $1::uuid)::bigint
+                                  & 4294967295)::oid) as held
+               from pg_stat_activity a
+              where a.datname = current_database() and a.wait_event_type = 'Lock'
+                and a.query like '%step_runs%'`,
+            [ownerId],
+          );
+          held = rows[0]?.held;
+          if (held === undefined) await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        await step.query('rollback');
+        await requesting;
+        expect(held).toBe(true);
+      } finally {
+        step.release();
+      }
     });
 
     it('S11 GO3a (I-G9): a Worker of a cancelled goal step raises nothing — refused 409, no request written', async () => {

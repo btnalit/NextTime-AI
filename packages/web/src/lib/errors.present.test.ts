@@ -96,14 +96,14 @@ describe('presentError', () => {
       });
       expect(shown.message).toContain('已被暂停');
       expect(shown.message).toContain('工作区所有者');
-      expect(shown.message).toContain('治理 → 评测');
+      expect(shown.message).toContain('评测');
       expect(shown.message).not.toContain('权限');
       for (const place of ['调用结果', '调用报错', 'Worker 启动', '系统提示词', '任务输入']) {
         expect(shown.message).not.toContain(place);
       }
       expect(shown.raw).toBe(message);
       expect(presentError(err, en).title).toBe('Agents paused');
-      expect(presentError(err, en).message).toContain('Govern → Evaluation');
+      expect(presentError(err, en).message).toContain('under Evaluation');
     }
   });
 
@@ -711,7 +711,7 @@ describe('legacy 700: the gate address is not an allowed target', () => {
     // Review #501: never sends the reader to the allow list (it skips every check).
     expect(general).not.toContain('允许列表');
     expect(ERROR_NEXT_STEPS.target_refused?.en).not.toContain('allow list');
-    expect(general).toContain('请平台管理员把它做成平台提供的门');
+    expect(general).toContain('需要平台管理员把它做成平台提供的门');
     expect(
       presentError(refused('platform-subnet', { reason: 'platform-subnet' }), zh).message,
     ).toBe(general);
@@ -790,7 +790,7 @@ describe('kernel codes with no console copy before', () => {
     ['runtime_unreachable', '「运行状态」'],
     ['no_previous_settings_version', '没有另一个活动镜像可以回滚'],
     ['depth_exceeded', '「派生链深度上限」'],
-    ['concurrency_exceeded', '「每用户并发 WorkerRun 数」'],
+    ['concurrency_exceeded', '「每用户并发 Worker 运行数」'],
     ['daily_cost_exceeded', '「每工作区日成本」'],
   ])('%s has a Chinese title and a next step', (code, step) => {
     const err = new HttpError('capability_error', 'kernel text in English', code);
@@ -816,9 +816,10 @@ describe('member-management refusals', () => {
     ['last_owner', '最后一位有效的所有者', '先把另一位成员设为所有者'],
     ['self_disable', '不能停用自己', '请另一位所有者来停用'],
     ['platform_managed', '由平台管理', '平台自己管理的身份'],
-    ['human_api_key', '人类用户用密码登录', '创建一个服务账号'],
+    ['human_api_key', '成员用密码登录', '创建一个服务账号'],
     ['reserved_name', '名称被保留', '换一个名字'],
-    ['disabled', '已停用', '角色和 API key 都不能再改'],
+    ['disabled', '已移出或停用', '角色和 API key 都不能再改'],
+    ['not_addable_back', '不能从这里加回来', '用「添加成员」按登录名添加'],
   ])('%s reads as its own refusal, not a generic conflict', (reason, title, step) => {
     const err = new HttpError('capability_error', 'kernel text in English', 'conflict', {
       reason,

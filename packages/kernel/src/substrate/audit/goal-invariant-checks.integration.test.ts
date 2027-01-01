@@ -15,6 +15,8 @@ import {
   checkIG6,
   checkIG9,
   checkIG10,
+  checkIG11,
+  checkIG12,
   checkIG15,
   checkIG17,
   checkIG18,
@@ -2340,6 +2342,237 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    describe('I-G11, I-G12 (GO19b): a step that is an action', () => {
+      const GATE = randomUUID();
+      const DIGEST = `sha256:${'a'.repeat(64)}`;
+      const ACT = {
+        key: 'act',
+        kind: 'operation',
+        operation: { gatekeeperId: GATE, name: 'cert.replace', digest: DIGEST },
+      };
+
+      /** A goal whose operation step stands at `status` after one attempt, the request that attempt
+       *  acts through at `requestStatus` — none for `null`. */
+      async function acting(
+        status: string,
+        requestStatus: string | null,
+        fields: {
+          readonly request?: Record<string, unknown>;
+          readonly goal?: GoalFields;
+          readonly kind?: 'operation' | 'worker';
+          /** What the step names as its request: the one made, by default. */
+          readonly named?: string | null;
+        } = {},
+      ) {
+        const goalRunId = await goal(fields.goal);
+        await revision(goalRunId, 1, [fields.kind === 'worker' ? 'act' : ACT]);
+        const act = await step(goalRunId, 'act', {
+          kind: fields.kind ?? 'operation',
+          status,
+          attemptCount: 1,
+        });
+        const id =
+          requestStatus === null ? null : await platformRequest(act, requestStatus, fields);
+        const named = fields.named === undefined ? id : fields.named;
+        if (fields.kind !== 'worker') {
+          await raw(
+            'update step_runs set action_request_id = $3 where workspace_id = $1 and id = $2',
+            [workspaceId, act, named],
+          );
+        }
+        return { goalRunId, act, id: id ?? '' };
+      }
+
+      async function platformRequest(
+        stepRunId: string,
+        status: string,
+        fields: { readonly request?: Record<string, unknown> } = {},
+      ): Promise<string> {
+        const row = {
+          on_behalf_of: ownerId,
+          step_attempt: 1,
+          gatekeeper_id: GATE,
+          action_kind: 'cert.replace',
+          operation_digest: DIGEST,
+          failure_kind: null,
+          reconciliation: null,
+          ...fields.request,
+        };
+        const rows = await raw<{ id: string }>(
+          `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
+             blast_radius, policy_decision, await_decision, on_behalf_of, actor_runtime,
+             step_run_id, step_attempt, operation_digest, failure_kind, reconciliation,
+             reconciliation_decision_id, requested_at)
+           values ($1, $2, $3, $4, 'low', $5, false, $6, 'platform', $7, $8, $9, $10, $11, $12,
+             now() - interval '1 hour')
+           returning id`,
+          [
+            workspaceId,
+            status,
+            row.gatekeeper_id,
+            row.action_kind,
+            status === 'pending_approval' ? 'require_approval' : 'allow',
+            row.on_behalf_of,
+            stepRunId,
+            row.step_attempt,
+            row.operation_digest,
+            row.failure_kind,
+            row.reconciliation,
+            row.reconciliation === null ? null : randomUUID(),
+          ],
+        );
+        return rows[0]?.id as string;
+      }
+
+      it('a step that waits for its action, ran it, or lost it: counted by none of them', async () => {
+        const healthy = [
+          await acting('waiting', 'pending_approval'),
+          await acting('waiting', 'auto_approved'),
+          await acting('running', 'executing'),
+          await acting('succeeded', 'executed'),
+          await acting('succeeded', 'verified'),
+          await acting('succeeded', 'failed', {
+            request: { failure_kind: 'outcome_unknown', reconciliation: 'effect_seen' },
+          }),
+          // Undone after the step succeeded.
+          await acting('succeeded', 'compensated', {
+            request: { failure_kind: 'outcome_unknown', reconciliation: 'effect_seen' },
+          }),
+          await acting('failed', 'failed', { request: { failure_kind: 'refused' } }),
+          await acting('cancelled', 'withdrawn'),
+        ];
+        for (const run of [checkIG1, checkIG9, checkIG10, checkIG11, checkIG12]) {
+          const result = await check((client) => run(client, ALL));
+          for (const { act, id } of healthy) {
+            expect(mentioned(result, act), result.invariant).toBe(false);
+            expect(mentioned(result, id), result.invariant).toBe(false);
+          }
+        }
+      });
+
+      it('I-G11 counts a platform request of a Worker’s step, for another person, or of a read-only goal', async () => {
+        const broken = [
+          await acting('running', 'executing', { kind: 'worker' }),
+          await acting('waiting', 'pending_approval', { request: { on_behalf_of: randomUUID() } }),
+          await acting('waiting', 'pending_approval', { goal: { fromTrigger: true } }),
+        ];
+        const result = await check((client) => checkIG11(client, ALL));
+        expect(result.invariant).toBe('I-G11');
+        for (const { id } of broken) expect(flagged(result, 'not-of-its-step', id)).toBe(true);
+      });
+
+      it('I-G11 counts a platform request for anything but what the plan was confirmed with (I-G13)', async () => {
+        const broken = [
+          await acting('waiting', 'pending_approval', { request: { gatekeeper_id: randomUUID() } }),
+          await acting('waiting', 'pending_approval', { request: { action_kind: 'cert.revoke' } }),
+          await acting('waiting', 'pending_approval', { request: { operation_digest: null } }),
+          await acting('waiting', 'pending_approval', {
+            request: { operation_digest: `sha256:${'b'.repeat(64)}` },
+          }),
+        ];
+        const result = await check((client) => checkIG11(client, ALL));
+        for (const { id } of broken) expect(flagged(result, 'not-as-confirmed', id)).toBe(true);
+      });
+
+      it('I-G12 counts a step that does not go by a request of its own, and a request no attempt started with', async () => {
+        const another = await acting('waiting', 'pending_approval');
+        const nameless = await acting('waiting', null);
+        const borrowed = await acting('waiting', null, { named: another.id });
+        const later = await acting('waiting', 'pending_approval', { request: { step_attempt: 2 } });
+        const result = await check((client) => checkIG12(client, ALL));
+        expect(result.invariant).toBe('I-G12');
+        for (const { act } of [nameless, borrowed, later]) {
+          expect(flagged(result, 'request-not-its-own', act)).toBe(true);
+        }
+        expect(flagged(result, 'attempt-not-started', later.id)).toBe(true);
+        expect(mentioned(result, another.act)).toBe(false);
+        expect(mentioned(result, another.id)).toBe(false);
+      });
+
+      it('I-G12 counts a second attempt that goes by the first one’s request though it made its own; not one given the first back', async () => {
+        const secondAttempt = (act: string) =>
+          raw('update step_runs set attempt_count = 2 where workspace_id = $1 and id = $2', [
+            workspaceId,
+            act,
+          ]);
+        const undelivered = { failure_kind: 'not_delivered' };
+        const overtaken = await acting('waiting', 'failed', { request: undelivered });
+        await secondAttempt(overtaken.act);
+        await platformRequest(overtaken.act, 'pending_approval', { request: { step_attempt: 2 } });
+        const givenBack = await acting('waiting', 'executed');
+        await secondAttempt(givenBack.act);
+        const result = await check((client) => checkIG12(client, ALL));
+        expect(flagged(result, 'request-not-its-own', overtaken.act)).toBe(true);
+        expect(mentioned(result, givenBack.act)).toBe(false);
+      });
+
+      it('I-G12 counts a step that succeeded though its action did not run', async () => {
+        const broken = [
+          await acting('succeeded', 'withdrawn'),
+          await acting('succeeded', 'auto_approved'),
+          await acting('succeeded', 'failed', { request: { failure_kind: 'refused' } }),
+          await acting('succeeded', 'failed', { request: { failure_kind: 'outcome_unknown' } }),
+          await acting('succeeded', 'failed', {
+            request: { failure_kind: 'outcome_unknown', reconciliation: 'effect_absent' },
+          }),
+          await acting('succeeded', null),
+        ];
+        const result = await check((client) => checkIG12(client, ALL));
+        for (const { act } of broken) {
+          expect(flagged(result, 'succeeded-without-running', act)).toBe(true);
+        }
+      });
+
+      it('counts the guards switched off, and the index gone with the attempts that made two', async () => {
+        for (const [table, trigger, run] of [
+          ['action_requests', 'action_requests_platform_guard', checkIG11],
+          ['step_runs', 'step_runs_operation_guard', checkIG12],
+        ] as const) {
+          for (const breach of [
+            `alter table ${table} disable trigger ${trigger}`,
+            `alter table ${table} enable replica trigger ${trigger}`,
+          ]) {
+            const result = await checkRolledBack(breach, (client) => run(client, ALL));
+            expect(result.sample, breach).toContain(
+              `guard ${table}:${trigger} (missing or not enabled)`,
+            );
+          }
+        }
+        const { act, id } = await acting('waiting', 'pending_approval');
+        const result = await checkRolledBack(
+          `drop index action_requests_step_attempt_uidx;
+           set local session_replication_role = replica;
+           insert into action_requests
+           select (jsonb_populate_record(a, jsonb_build_object('id', gen_random_uuid()))).*
+             from action_requests a where id = '${id}'`,
+          (client) => checkIG12(client, ALL),
+        );
+        expect(result.sample).toContain(
+          'index action_requests:action_requests_step_attempt_uidx (missing or not a valid unique index)',
+        );
+        expect(flagged(result, 'several-of-an-attempt', act)).toBe(true);
+        const intact = await check((client) => checkIG12(client, ALL));
+        expect(intact.sample.some((line) => /^(guard|index) /.test(line))).toBe(false);
+      });
+
+      it('I-G6: tokens spent stop nothing while every Worker step waits behind an action', async () => {
+        const overspent = async (workStatus: string) => {
+          const goalRunId = await goal({ maxTokens: 100, updatedAgo: 7200 });
+          await revision(goalRunId, 1, ['first', ACT, { key: 'then', dependsOn: ['act'] }]);
+          const first = await step(goalRunId, 'first', { status: 'succeeded', attemptCount: 1 });
+          await task(goalRunId, first, { attempt: 1, tokens: 500, endedAgo: 7200 });
+          await step(goalRunId, 'act', { kind: 'operation', status: 'waiting', attemptCount: 1 });
+          await step(goalRunId, 'then', { status: workStatus });
+          return goalRunId;
+        };
+        const waits = await overspent('pending');
+        const works = await overspent('ready');
+        const result = await check((client) => checkIG6(client, ALL, DEFAULT_GOAL_BUDGET_GRACE_MS));
+        expect(mentioned(result, waits)).toBe(false);
+        expect(flagged(result, 'usage', works)).toBe(true);
+      });
+    });
+
     describe('I-G17, I-G18, I-G19 (RS3): the requester’s word that an achieved goal was not', () => {
       async function refutation(
         goalRunId: string,
@@ -2448,6 +2681,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         'I-G6',
         'I-G9',
         'I-G10',
+        'I-G11',
+        'I-G12',
         'I-G15',
         'I-G17',
         'I-G18',
@@ -2465,6 +2700,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         'I-G6',
         'I-G9',
         'I-G10',
+        'I-G11',
+        'I-G12',
         'I-G15',
         'I-G17',
         'I-G18',

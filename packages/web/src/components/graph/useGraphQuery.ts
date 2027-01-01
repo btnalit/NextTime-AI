@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { type GraphQuery, graphHref, parseGraphHash } from '../../lib/graph-route.js';
-import { navigate } from '../../lib/router.js';
+import { type NavigateOptions, navigate } from '../../lib/router.js';
 
 /**
  * components/graph/useGraphQuery: the page's hash query (`lib/graph-route.ts`) in React state.
@@ -10,7 +10,8 @@ import { navigate } from '../../lib/router.js';
  */
 export function useGraphQuery(): {
   readonly query: GraphQuery;
-  readonly setQuery: (next: GraphQuery) => void;
+  /** `replace` for what the reader did not go to: a filter typed, a row opened for them. */
+  readonly setQuery: (next: GraphQuery, options?: NavigateOptions) => void;
 } {
   const [query, setState] = useState<GraphQuery>(() => parseGraphHash(window.location.hash) ?? {});
   useEffect(() => {
@@ -21,8 +22,8 @@ export function useGraphQuery(): {
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
   }, []);
-  const setQuery = useCallback((next: GraphQuery): void => {
-    navigate(graphHref(next));
+  const setQuery = useCallback((next: GraphQuery, options?: NavigateOptions): void => {
+    navigate(graphHref(next), options);
     // `hashchange` is asynchronous; mirror the state now so a test (or a fast second click) sees
     // the new query without waiting for the event — the event then sets the identical value.
     setState(next);

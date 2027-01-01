@@ -338,7 +338,7 @@ function PrecedentsTool({ http }: { readonly http: CapabilityCaller }) {
           value={actionKindTag}
           onChange={setActionKindTag}
           source={operations}
-          placeholder={t('输入操作名搜索', 'Type an operation name')}
+          placeholder={t('输入动作名搜索', 'Type an action name')}
           disabled={state.busy}
           testId="precedents-action-kind"
         />

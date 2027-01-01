@@ -130,7 +130,7 @@ describe('PlatformSettingsPage', () => {
     });
     renderPage(http);
     await screen.findByTestId('platform-settings-form');
-    expect(screen.getByText(/这会附加到所有 agent 的/)).toBeTruthy();
+    expect(screen.getByText(/这会附加到所有智能体的/)).toBeTruthy();
   });
 
   it('saves only the changed fields and shows a success banner', async () => {
@@ -494,7 +494,7 @@ describe('PlatformSettingsPage', () => {
 
       fireEvent.click(box);
       const warning = within(form).getByTestId('platform-settings-attachments-turning-on');
-      expect(warning.textContent).toContain('查过才给入口智能体读');
+      expect(warning.textContent).toContain('查过才给智能体读');
       expect(warning.textContent).toContain('附件存储配额');
       fireEvent.click(within(form).getByRole('button', { name: '保存' }));
 
