@@ -68,7 +68,7 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     tipEn: 'How many Workers one person may run at once; new tasks are refused at the limit.',
   },
   'task.default_token_budget': {
-    zh: '每 Task token 预算',
+    zh: '每任务 token 预算',
     en: 'Per-Task token budget',
     unit: 'tokens',
     min: 0,
@@ -80,7 +80,7 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
       'The most model usage (tokens) a single task may spend, unless its Worker definition or goal step declares a budget of its own.',
   },
   'task.default_duration_limit_sec': {
-    zh: '每 Task 时长上限',
+    zh: '每任务时长上限',
     en: 'Per-Task duration limit',
     unit: 's',
     min: 1,
@@ -156,6 +156,6 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     nullable: true,
     tipZh: '定义或目标步骤给一个任务声明的预算最多到这里；没声明的任务不受它限制。',
     tipEn:
-      'The most a Worker definition or a goal step may give one task as its declared token budget; a task with none declared takes the per-Task budget, which this does not cap.',
+      'The most a Worker definition or a goal step may give one task as its declared token budget; a task with none declared takes the per-task budget, which this does not cap.',
   },
 };

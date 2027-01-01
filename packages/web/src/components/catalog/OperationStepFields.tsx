@@ -244,7 +244,7 @@ export function OperationStepFields({
             data-testid={`${testPrefix}-operations-empty`}
           >
             {t(
-              `门「${gate.name}」上没有能确认“不存在”的动作：要用的动作得声明哪些回答表示要查的东西不存在，并在发布时有人确认过门用的凭据看得到要查的东西。`,
+              `门「${gate.name}」上没有能确认“不存在”的动作：要用的动作得声明哪些回答表示要查的东西不存在，并在发布时有人确认过门用的凭证看得到要查的东西。`,
               `Gate “${gate.name}” has no action that can confirm something is not there: the action must declare which answers mean the thing looked up does not exist, and someone must have confirmed at publish that the gate’s credentials can see what it looks up.`,
             )}{' '}
             <RouteLink href={hrefs.catalog('operations')}>

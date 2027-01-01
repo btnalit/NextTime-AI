@@ -106,18 +106,18 @@ export function suiteChangeText(change: EvalSuiteChangeWire, t: Translate): stri
     }
     case 'fixture_gate_added': {
       const gate = shownName(change.gateName);
-      return t(`添加模拟系统 ${gate}`, `Added simulated system ${gate}`);
+      return t(`添加模拟系统 ${gate}`, `Added test system ${gate}`);
     }
     case 'fixture_gate_removed': {
       const gate = shownName(change.gateName);
-      return t(`移除模拟系统 ${gate}`, `Removed simulated system ${gate}`);
+      return t(`移除模拟系统 ${gate}`, `Removed test system ${gate}`);
     }
     case 'fixture_gate_synced': {
       const gate = shownName(change.gateName);
       const parts = operationDiffParts(change, t);
       return t(
         `同步模拟系统 ${gate}${parts.length > 0 ? `：${parts.join('；')}` : ''}`,
-        `Synced simulated system ${gate}${parts.length > 0 ? `: ${parts.join('; ')}` : ''}`,
+        `Synced test system ${gate}${parts.length > 0 ? `: ${parts.join('; ')}` : ''}`,
       );
     }
     case 'case_added': {

@@ -285,7 +285,7 @@ function OnboardingWizardReviewBody({
               <tr>
                 <th>{t('名称', 'Name')}</th>
                 <th>{t('模式', 'Mode')}</th>
-                <th>{t('影响范围', 'Blast radius')}</th>
+                <th>{t('影响级别', 'Impact')}</th>
                 <th>{t('可自动批准', 'Auto-approvable')}</th>
                 <th>{t('参数 schema', 'Params schema')}</th>
                 <th />
@@ -494,7 +494,7 @@ function OperationReviewRow({
         <td data-label={t('模式', 'Mode')}>
           <StatusChip machine="operationMode" status={row.mode} size="s" />
         </td>
-        <td data-label={t('影响范围', 'Blast radius')}>
+        <td data-label={t('影响级别', 'Impact')}>
           <StatusChip machine="blastRadius" status={row.blastRadius} size="s" />
         </td>
         <td data-label={t('可自动批准', 'Auto-approvable')}>
@@ -530,7 +530,7 @@ function OperationReviewRow({
             <span className="stack-s text-small" data-testid="wizard-review-reclassify-absent">
               <span className="text-3">
                 {t(
-                  `${absentAnswersWhenText(declaredAbsent, t)}表示要查的东西不存在。先到能力目录确认门用的凭据看得到要查的东西并发布，之后才能重分类。`,
+                  `${absentAnswersWhenText(declaredAbsent, t)}表示要查的东西不存在。先到能力目录确认门用的凭证看得到要查的东西并发布，之后才能重分类。`,
                   `It declares that ${absentAnswersWhenText(declaredAbsent, t)}, the thing looked up does not exist. Confirm in the catalog that the gate’s credentials can see what it looks up and publish it first; it can be reclassified after that.`,
                 )}
               </span>
@@ -572,7 +572,7 @@ function OperationReviewRow({
                 </Field>
                 <Field
                   id={`wizard-reclassify-blast-${row.objectId}`}
-                  label={t('影响范围', 'Blast radius')}
+                  label={t('影响级别', 'Impact')}
                 >
                   <Select
                     id={`wizard-reclassify-blast-${row.objectId}`}

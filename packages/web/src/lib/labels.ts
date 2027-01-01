@@ -52,9 +52,9 @@ export function label(entry: BilingualLabel, t: Translate): string {
 // -------------------------------------------------------------------------------------------
 
 export const PRINCIPAL_KIND_LABELS: Readonly<Record<PrincipalKind, BilingualLabel>> = {
-  human: { zh: '成员', en: 'Human' },
+  human: { zh: '成员', en: 'Member' },
   agent: { zh: '智能体', en: 'Agent' },
-  service: { zh: '服务', en: 'Service' },
+  service: { zh: '服务账号', en: 'Service account' },
 };
 
 export function principalKindLabel(kind: PrincipalKind, t: Translate): string {
@@ -201,7 +201,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
   ontology_version: { zh: '本体版本', en: 'Ontology version' },
   operation: { zh: '动作', en: 'Action' },
   plan_revision: { zh: '目标计划版本', en: 'Goal plan revision' },
-  policy: { zh: '审批策略', en: 'Approval policy' },
+  policy: { zh: '审批规则', en: 'Approval rules' },
   // Legacy 615: a Principal is an account (person, agent or service); 「成员」 reads as the role.
   principal: { zh: '账号', en: 'Account' },
   procedure: { zh: '流程', en: 'Procedure' },
@@ -315,7 +315,7 @@ const ROLE_DESCRIPTIONS: Readonly<Record<string, BilingualLabel>> = {
     en: 'Manages members, grants, policies, quotas and system connections; can approve every action.',
   },
   operator: {
-    zh: '查看授权、策略和配额，处理审批队列（批准或驳回动作请求）。',
+    zh: '查看授权、策略和配额，处理审批队列（批准或拒绝动作请求）。',
     en: 'Sees grants, policies and quotas; works the approval queue (approves or rejects action requests).',
   },
   builder: {
@@ -411,7 +411,7 @@ export const OPERATION_FIELD_LABELS: Readonly<Record<string, BilingualLabel>> = 
   result_mapping: { zh: '结果映射', en: 'Result mapping' },
   mode: { zh: '模式', en: 'Mode' },
   reversibility: { zh: '可撤销性', en: 'Reversibility' },
-  blast_radius: { zh: '影响级', en: 'Blast radius' },
+  blast_radius: { zh: '影响级别', en: 'Impact' },
   auto_approvable: { zh: '是否可自动批准', en: 'Auto-approvable' },
   await_decision: { zh: '是否等审批结果', en: 'Waits for the decision' },
   reads: { zh: '读取的资源', en: 'Reads' },

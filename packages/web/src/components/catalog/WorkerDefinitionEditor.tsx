@@ -1032,8 +1032,8 @@ function TokenBudgetField({
       id="wd-token-budget"
       label={t('Token 预算', 'Token budget')}
       hint={t(
-        '委派给这个 Worker 的任务按这里的预算开跑，取代工作区的每 Task 预算；不超过工作区的声明预算上限，在目标里也不超过目标剩下的。',
-        'Tasks delegated to this Worker start with this budget instead of the workspace’s per-Task budget — never above the workspace’s cap on declared budgets, nor, inside a goal, what is left of the goal’s.',
+        '委派给这个 Worker 的任务按这里的预算开跑，取代工作区的每任务预算；不超过工作区的声明预算上限，在目标里也不超过目标剩下的。',
+        'Tasks delegated to this Worker start with this budget instead of the workspace’s per-task budget — never above the workspace’s cap on declared budgets, nor, inside a goal, what is left of the goal’s.',
       )}
       error={error}
     >
@@ -1051,10 +1051,7 @@ function TokenBudgetField({
           data-testid="wd-token-budget"
         >
           <option value="">
-            {t(
-              '不声明（按工作区的每 Task 预算）',
-              'Not declared (the workspace’s per-Task budget)',
-            )}
+            {t('不声明（按工作区的每任务预算）', 'Not declared (the workspace’s per-task budget)')}
           </option>
           {WORKER_TOKEN_BUDGET_PRESETS.map((budget) => (
             <option key={budget} value={String(budget)}>

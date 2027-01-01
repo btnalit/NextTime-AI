@@ -499,7 +499,7 @@ function PlatformItemCard({
           <span>
             {t('我确认这会改变权限边界：', 'I confirm this moves an authority boundary: ')}
             {t(
-              '平台多一个外部地址，为这个实例录入的凭据会发到这个地址',
+              '平台多一个外部地址，为这个实例录入的凭证会发到这个地址',
               'the platform gains an outside address, and the credential entered for this instance is sent to it',
             )}
           </span>
@@ -552,7 +552,7 @@ export function InstanceFacts({
         },
         {
           key: 'credential',
-          label: t('凭据方式', 'Credential mode'),
+          label: t('凭证方式', 'Credential mode'),
           value: credentialModeText(definition, t),
         },
         {

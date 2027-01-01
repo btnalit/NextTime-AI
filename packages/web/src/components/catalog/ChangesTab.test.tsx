@@ -819,7 +819,7 @@ describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
       '能力包 v2 带来的动作版本（与能力包版本分开编号）：第 1 版 → 第 2 版',
     );
     expect(screen.getByTestId('catalog-change-item-1-fields').textContent).toBe(
-      '是否可自动批准：否 → 是影响级：高影响 → 中影响写入的资源：Container → 无',
+      '是否可自动批准：否 → 是影响级别：高影响 → 中影响写入的资源：Container → 无',
     );
     expect(item.textContent).toMatch(/改变了权限边界：动作改为可自动批准（Owner 已逐项确认）/);
 

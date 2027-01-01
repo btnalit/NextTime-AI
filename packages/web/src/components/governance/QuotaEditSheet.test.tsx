@@ -43,7 +43,7 @@ describe('QuotaEditSheet', () => {
     await screen.findByTestId('quota-edit-confirm');
     // Clearing a cap is loosening → irreversible tier: retype the target, acknowledge.
     fireEvent.change(screen.getByTestId('confirm-typed-name'), {
-      target: { value: '每 Task token 预算' },
+      target: { value: '每任务 token 预算' },
     });
     fireEvent.click(screen.getByTestId('confirm-acknowledge'));
     fireEvent.click(screen.getByTestId('confirm-button'));

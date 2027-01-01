@@ -925,7 +925,7 @@ function heldBackText(
   if (held.absentAnswers.length > 0) {
     lines.push(
       t(
-        `${names(held.absentAnswers)} 留作草稿：声明了表示不存在的回答，要人在能力目录里确认门用的凭据看得到要查的东西后发布`,
+        `${names(held.absentAnswers)} 留作草稿：声明了表示不存在的回答，要人在能力目录里确认门用的凭证看得到要查的东西后发布`,
         one(held.absentAnswers)
           ? `${names(held.absentAnswers)} stays a draft: it declares answers that mean absent, so a person confirms in the catalog that the gate's credentials can see what it looks up, then publishes it`
           : `${names(held.absentAnswers)} stay drafts: they declare answers that mean absent, so a person confirms in the catalog that the gate's credentials can see what they look up, then publishes them`,

@@ -356,7 +356,7 @@ export function CaseEditor({ gates, editing, onSave, onCancel }: CaseEditorProps
                 : draft.inputMode === 'text'
                   ? t(
                       '和派活时给 Worker 的输入一样：要它做的事。',
-                      'As a Task’s input when work is delegated: what it is asked to do.',
+                      'As a task’s input when work is delegated: what it is asked to do.',
                     )
                   : t('任意 JSON 值（不能是 null）。', 'Any JSON value (not null).')
             }
@@ -382,14 +382,14 @@ export function CaseEditor({ gates, editing, onSave, onCancel }: CaseEditorProps
           <p className="text-3 text-small">
             {t(
               '按顺序匹配：第一条匹配的规则回答这次调用；没有规则匹配的调用得到固定的“模拟系统没有答案”错误。执行类动作只模拟结果，不会真的执行。',
-              'Matched in order: the first rule that matches answers the call; a call no rule matches gets a fixed “the simulated system has no answer” error. An execute action’s outcome is only simulated, never carried out.',
+              'Matched in order: the first rule that matches answers the call; a call no rule matches gets a fixed “the test system has no answer” error. An execute action’s outcome is only simulated, never carried out.',
             )}
           </p>
           {gates.length === 0 ? (
             <Notice tone="info" testId="eval-case-rules-no-gates">
               {t(
                 '用例集还没有模拟系统，Worker 的调用都会得到“模拟系统没有答案”。要回答调用，先给用例集添加模拟系统。',
-                'The suite has no simulated system yet, so every call the Worker makes gets “the simulated system has no answer”. To answer calls, add a simulated system to the suite first.',
+                'The suite has no test system yet, so every call the Worker makes gets “the test system has no answer”. To answer calls, add a test system to the suite first.',
               )}
             </Notice>
           ) : null}
@@ -439,7 +439,7 @@ export function CaseEditor({ gates, editing, onSave, onCancel }: CaseEditorProps
             <StillNeeded
               reason={
                 gates.length === 0
-                  ? t('用例集还没有模拟系统', 'the suite has no simulated system yet')
+                  ? t('用例集还没有模拟系统', 'the suite has no test system yet')
                   : draft.fixtures.length >= EVAL_CASE_MAX_FIXTURE_RULES
                     ? t(
                         `一条用例最多 ${EVAL_CASE_MAX_FIXTURE_RULES} 条规则`,
@@ -601,10 +601,10 @@ function GateOperationPicker({
   const opGone = operation !== '' && !operations.some((op) => op.name === operation);
   return (
     <div className="row-wrap" style={{ alignItems: 'flex-start' }}>
-      <Field id={`${id}-gate`} label={t('模拟系统', 'Simulated system')} required>
+      <Field id={`${id}-gate`} label={t('模拟系统', 'Test system')} required>
         <Select
           id={`${id}-gate`}
-          aria-label={t('模拟系统', 'Simulated system')}
+          aria-label={t('模拟系统', 'Test system')}
           value={gatekeeperId}
           onChange={(event) => {
             const next = gates.find((candidate) => candidate.gatekeeperId === event.target.value);
@@ -615,7 +615,7 @@ function GateOperationPicker({
           disabled={busy}
           data-testid={`${testId}-gate`}
         >
-          <option value="">{t('选择模拟系统', 'Choose a simulated system')}</option>
+          <option value="">{t('选择模拟系统', 'Choose a test system')}</option>
           {gates.map((candidate) => (
             <option key={candidate.gatekeeperId} value={candidate.gatekeeperId}>
               {shownName(candidate.gateName)}
@@ -1213,7 +1213,7 @@ function AssertionEditor({
           <p className="text-3 text-small">
             {t(
               '路径从 result（Worker 报告的结果：summary、output 等）或 calls（它对模拟系统的每次调用：gatekeeperId、operation、params、answer）开始。',
-              'Paths start at result (the result the Worker reported: summary, output, …) or calls (each call it made to a simulated system: gatekeeperId, operation, params, answer).',
+              'Paths start at result (the result the Worker reported: summary, output, …) or calls (each call it made to a test system: gatekeeperId, operation, params, answer).',
             )}
           </p>
         </div>

@@ -87,7 +87,7 @@ export function governanceFieldChanges(
   }
   if (before.blastRadius !== after.blastRadius) {
     changes.push({
-      label: t('影响级', 'Blast radius'),
+      label: t('影响级别', 'Impact'),
       before: labelText(statusChipStyle('blastRadius', before.blastRadius), t),
       after: labelText(statusChipStyle('blastRadius', after.blastRadius), t),
     });
@@ -244,7 +244,7 @@ export function firstPublishConsequence(
   if (fields.mode === 'observe') {
     return t(
       `${zhShown}是只读调用：发布后不需要审批也不需要授权，每个成员的智能体都能直接调用`,
-      `${shown} is an observe call: once published it needs no approval and no grant — every member's agent can call it directly`,
+      `${shown} is a read-only call: once published it needs no approval and no grant — every member's agent can call it directly`,
     );
   }
   if (fields.blastRadius === 'high') {
@@ -314,7 +314,7 @@ export function governanceConsequences(
     lines.push(
       t(
         `${zhName}改为只读调用：不再需要审批，也不再需要授权，每个成员的智能体都能直接调用它`,
-        `${name} becomes an observe call: no approval and no grant needed — every member's agent can call it directly`,
+        `${name} becomes a read-only call: no approval and no grant needed — every member's agent can call it directly`,
       ),
     );
     return lines;

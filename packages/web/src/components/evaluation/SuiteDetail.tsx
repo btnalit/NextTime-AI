@@ -268,12 +268,12 @@ export function SuiteDetail({
       <section
         ref={gatesSection}
         tabIndex={-1}
-        aria-label={t('模拟系统', 'Simulated systems')}
+        aria-label={t('模拟系统', 'Test systems')}
         className="stack-s"
         data-testid="eval-suite-fixture-gates"
       >
         <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-          <span className="section-title">{t('模拟系统', 'Simulated systems')}</span>
+          <span className="section-title">{t('模拟系统', 'Test systems')}</span>
           {can('add_eval_fixture_gate') !== false ? (
             <AddFixtureGateConfirm
               http={http}
@@ -290,12 +290,12 @@ export function SuiteDetail({
         <p className="text-3 text-small">
           {t(
             '模拟系统冻结一个门的名字和已发布动作：评测时 Worker 看到同样的工具，由模拟规则作答，不会调用真实系统。',
-            'A simulated system freezes a gate’s name and published actions: under evaluation the Worker sees the same tools, answered by its simulation rules, and no real system is called.',
+            'A test system freezes a gate’s name and published actions: under evaluation the Worker sees the same tools, answered by its simulation rules, and no real system is called.',
           )}
         </p>
         {data.fixtureGates.length === 0 ? (
           <p className="text-3" data-testid="eval-suite-fixture-gates-empty">
-            {t('还没有模拟系统。', 'No simulated system yet.')}
+            {t('还没有模拟系统。', 'No test system yet.')}
           </p>
         ) : (
           data.fixtureGates.map((gate) => (
@@ -568,10 +568,10 @@ function AddFixtureGateConfirm({
           onClick={() => setOpen(true)}
           data-testid="eval-suite-add-gate-trigger"
         >
-          {t('添加模拟系统', 'Add simulated system')}
+          {t('添加模拟系统', 'Add test system')}
         </Button>
       }
-      title={t('添加模拟系统', 'Add simulated system')}
+      title={t('添加模拟系统', 'Add test system')}
       description={t(
         '把这个门的名字和它现在已发布的动作冻结进用例集。之后门再变，模拟系统不跟着变，需要时再同步。',
         'Freezes the gate’s name and the actions it publishes now into the suite. Later changes to the gate do not follow; sync it when needed.',
@@ -699,7 +699,7 @@ function FixtureGateCard({
     <div
       ref={card}
       tabIndex={-1}
-      aria-label={t(`模拟系统 ${gateName}`, `Simulated system ${gateName}`)}
+      aria-label={t(`模拟系统 ${gateName}`, `Test system ${gateName}`)}
       className="stack-s rounded-m border border-border p-3"
       data-testid="eval-fixture-gate"
       data-gate-id={gate.gatekeeperId}
@@ -825,7 +825,7 @@ function SyncFixtureGateConfirm({
           {t('同步', 'Sync')}
         </Button>
       }
-      title={t(`同步模拟系统 ${gateName}`, `Sync simulated system ${gateName}`)}
+      title={t(`同步模拟系统 ${gateName}`, `Sync test system ${gateName}`)}
       description={t(
         '按门现在已发布的动作重新冻结。之前的用例集版本仍保留原来冻结的定义。',
         'Freezes the gate again from the actions it publishes now. Earlier suite versions keep the definitions frozen before.',
@@ -914,7 +914,7 @@ function RemoveFixtureGateConfirm({
           />
         </span>
       }
-      title={t(`移除模拟系统 ${gateName}`, `Remove simulated system ${gateName}`)}
+      title={t(`移除模拟系统 ${gateName}`, `Remove test system ${gateName}`)}
       description={t(
         '之后的评测不再有这个门的工具；之前的用例集版本仍保留它。原因记入变更记录。',
         'Later evaluation has none of this gate’s tools; earlier suite versions still hold it. The reason is kept in the history.',

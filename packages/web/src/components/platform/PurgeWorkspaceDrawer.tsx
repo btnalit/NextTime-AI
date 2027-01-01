@@ -92,7 +92,7 @@ export function PurgeWorkspaceDrawer({
       ),
       t(
         `${result.activeHandles} 个有效会话凭证将被吊销`,
-        `${result.activeHandles} live Handle(s) revoked`,
+        `${result.activeHandles} live session credential(s) revoked`,
       ),
       ...(result.purgedUsers.length > 0
         ? [
@@ -105,7 +105,7 @@ export function PurgeWorkspaceDrawer({
       ...result.warnings.map((warning) =>
         t(
           `服务账号的会话凭证仍在使用：${warning.name ?? warning.principalId}（${warning.activeHandles} 个有效）`,
-          `A service Handle is still in use: ${warning.name ?? warning.principalId} (${warning.activeHandles} live)`,
+          `A service credential is still in use: ${warning.name ?? warning.principalId} (${warning.activeHandles} live)`,
         ),
       ),
     ];
@@ -199,7 +199,7 @@ function PreviewBody({ result }: { readonly result: PurgeWorkspaceResultWire }) 
             <strong>
               {t(
                 <>服务账号的会话凭证仍在使用 —— {warning.activeHandles} 个有效</>,
-                <>A service Handle is still in use — {warning.activeHandles} live</>,
+                <>A service credential is still in use — {warning.activeHandles} live</>,
               )}
             </strong>
             <RefChip
@@ -227,7 +227,7 @@ function PreviewBody({ result }: { readonly result: PurgeWorkspaceResultWire }) 
           <StatusChip machine="workspaceStatus" status={result.status} size="s" />{' '}
           <StatusChip machine="workspacePurpose" status={result.purpose} size="s" />
         </dd>
-        <dt>{t('有效会话凭证', 'Live Handles')}</dt>
+        <dt>{t('有效会话凭证', 'Live session credentials')}</dt>
         <dd className="mono" data-testid="purge-preview-active-handles">
           {result.activeHandles}
         </dd>

@@ -134,7 +134,7 @@ function credentialPlace(credentialKind: CredentialKind, t: Translate): string {
   return credentialKind === 'connected_account'
     ? t('凭据填到下面的「凭证」里。', 'Put the credential in Credentials below.')
     : t(
-        '凭据配置在门上（共享方式下由门自己持有）。',
+        '凭证配置在门上（共享方式下由门自己持有）。',
         'Configure the credential on the gate (in shared mode the gate holds it).',
       );
 }
@@ -665,7 +665,7 @@ export function CompleteConnectionForm({
               <span data-testid="cc-target-masked-note">
                 {sentenceGap(t)}
                 {t(
-                  '这个申请填的地址里带有凭据，平台显示时去掉了凭据，所以不替你预填；请填写不带凭据的地址，凭据放在下面的「凭据」里。',
+                  '这个申请填的地址里带有凭据，平台显示时去掉了凭据，所以不替你预填；请填写不带凭据的地址，凭据放在下面的「凭证」里。',
                   'The address in this request carried a credential, which the platform leaves out when showing it, so it is not filled in for you — enter the address without the credential, and put the credential in Credentials below.',
                 )}
               </span>

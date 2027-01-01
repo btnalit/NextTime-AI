@@ -100,7 +100,7 @@ export function WorkerSpecFields({
         field === 'capabilities'
           ? t(
               '定义没有列出能力（Worker 默认能读取、提议和写事实，不能执行动作）；这一步改为上面这些',
-              'The definition lists no capabilities (by default a Worker observes, proposes and writes facts, and takes no action); this step sets the ones above',
+              'The definition lists no capabilities (by default a Worker reads, proposes and writes facts, and takes no action); this step sets the ones above',
             )
           : field === 'skills'
             ? t(

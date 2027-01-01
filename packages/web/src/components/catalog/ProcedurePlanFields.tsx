@@ -376,7 +376,7 @@ export function WorkerPlanFields({
           id={`${id}-input`}
           label={t('输入（JSON，可空）', 'Input (JSON, optional)')}
           hint={t(
-            '交给 Worker 的参数里写定的部分；有输入绑定时必须是对象，绑定往它的字段里填值。不要写凭据的值：Worker 用的凭据由平台配置。',
+            '交给 Worker 的参数里写定的部分；有输入绑定时必须是对象，绑定往它的字段里填值。不要写凭据的值：Worker 用的凭证由平台配置。',
             'The fixed part of what the Worker is given; with bindings it must be an object, whose fields they fill. Never a credential’s value: the credentials Workers use are configured on the platform.',
           )}
           error={inputError}

@@ -624,7 +624,7 @@ describe('RefreshOperationGovernanceConfirm', () => {
     // The impact line names what changes; the list under it gives old → new, from the shared
     // status labels (UX acceptance of #710, P3-1: the line no longer repeats the values).
     expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
-      'db.restart 的影响级',
+      'db.restart 的影响级别',
     );
     expect(within(confirm).getByTestId('governance-diff-list').textContent).toContain(
       '高影响→低影响',

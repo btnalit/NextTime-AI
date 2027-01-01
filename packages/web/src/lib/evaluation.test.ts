@@ -68,7 +68,7 @@ describe('lib/evaluation (S10 E3-1a)', () => {
         { ...base, kind: 'fixture_gate_removed', gatekeeperId: 'g', gateName: 'inventory' },
         en,
       ),
-    ).toBe('Removed simulated system inventory');
+    ).toBe('Removed test system inventory');
     expect(
       suiteChangeText(
         {

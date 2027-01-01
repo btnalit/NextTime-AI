@@ -295,9 +295,9 @@ function ApprovalsLayer({
           'A service account cannot approve high-impact actions, nor any that may never be approved automatically.',
         )
       : principal.role === 'owner'
-        ? t('能批准或驳回所有系统上的动作。', 'Can approve or reject actions on every system.')
+        ? t('能批准或拒绝所有系统上的动作。', 'Can approve or reject actions on every system.')
         : t(
-            '能批准或驳回已授权系统上的动作。',
+            '能批准或拒绝已授权系统上的动作。',
             'Can approve or reject actions on the systems granted to them.',
           );
   const title = t(
@@ -308,10 +308,7 @@ function ApprovalsLayer({
     return (
       <Layer title={title} testId="member-access-approvals">
         <span>{decides}</span>
-        <Unread
-          read={policies}
-          what={t('读不到审批策略', 'Could not read the approval policies')}
-        />
+        <Unread read={policies} what={t('读不到审批规则', 'Could not read the approval rules')} />
       </Layer>
     );
   }

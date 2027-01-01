@@ -429,7 +429,7 @@ function StopAdminAgent({
       impact={[
         t(
           '它的会话和会话凭证立刻吊销，管理员对话里正在跑的这一轮会停下。',
-          'Its session and Handle are revoked at once, and a running turn in an admin agent chat stops.',
+          'Its session and the credential under it are revoked at once, and a running turn in an admin agent chat stops.',
         ),
         t(
           '对话都还在；之后再发消息，会开一个新会话。',

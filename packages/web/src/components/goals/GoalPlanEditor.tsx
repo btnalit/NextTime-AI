@@ -1285,7 +1285,7 @@ function StepEditor({
             label={t('输入（JSON，可空）', 'Input (JSON, optional)')}
             hint={[
               t(
-                '交给 Worker 的参数。不要写凭据的值：Worker 用的凭据由平台配置。',
+                '交给 Worker 的参数。不要写凭据的值：Worker 用的凭证由平台配置。',
                 'What the Worker is given. Never a credential’s value: the credentials Workers use are configured on the platform.',
               ),
               keptAsRead(

@@ -491,7 +491,7 @@ describe('GateInstanceDetailPanel', () => {
     const detail = screen.getByTestId('gate-instance-detail');
     expect(detail.textContent).toContain('CLI');
     const table = screen.getByTestId('gate-instance-operations-table');
-    expect(table.textContent).toContain('影响级');
+    expect(table.textContent).toContain('影响级别');
     expect(table.textContent).toContain('提示');
   });
   // R-18 (decision D-18): a decided gate's changed re-announce waits for an administrator.
@@ -586,7 +586,7 @@ describe('GateInstanceDetailPanel', () => {
       const { onChanged } = renderPanel(http, gateInstance({ status: 'enabled', pendingManifest }));
       const block = screen.getByTestId('gate-instance-pending-manifest');
       expect(block.textContent).toContain('container_remove');
-      expect(block.textContent).toContain('container_restart：影响级');
+      expect(block.textContent).toContain('container_restart：影响级别');
       // Field names read as words, never the manifest's own key.
       expect(block.textContent).toContain('调用目标');
       expect(block.textContent).not.toContain('binding');

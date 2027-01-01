@@ -11,7 +11,7 @@ describe('principalDisplayRole', () => {
   it('shows the bare (bilingual) role for a human principal, role + kind otherwise', () => {
     expect(principalDisplayRole({ role: 'owner', kind: 'human' }, zhT)).toBe('所有者');
     expect(principalDisplayRole({ role: 'member', kind: 'agent' }, zhT)).toBe('成员 · 智能体');
-    expect(principalDisplayRole({ role: 'member', kind: 'service' }, zhT)).toBe('成员 · 服务');
+    expect(principalDisplayRole({ role: 'member', kind: 'service' }, zhT)).toBe('成员 · 服务账号');
   });
 });
 

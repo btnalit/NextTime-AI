@@ -52,7 +52,7 @@ const PRINCIPAL_KIND_LABEL: Readonly<Record<string, { readonly zh: string; reado
     // the same on every page (most pages hold a name, not a kind).
     human: { zh: '账号', en: 'Account' },
     agent: { zh: '智能体', en: 'Agent' },
-    service: { zh: '服务', en: 'Service' },
+    service: { zh: '服务账号', en: 'Service account' },
   };
 
 function kindLabel(

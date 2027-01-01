@@ -203,7 +203,7 @@ export function PackagedGateChecklist({
             <span>
               {t(
                 <>
-                  写动作清单：门能做的每一个动作。先用这一条只读的把门接通，再按{' '}
+                  写好动作清单：门能做的每一个动作。先用这一条只读的把门接通，再按{' '}
                   <code>docs/runbooks/add-gatekeeper.md</code> 第 6 节加你要的。
                   {ssh ? '目标不是 Linux 时，把命令换成它自己的只读命令。' : ''}
                 </>,

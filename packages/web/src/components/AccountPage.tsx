@@ -158,7 +158,7 @@ function HandleCards({ http }: { readonly http: CapabilityCaller }) {
       ) : null}
       {/* Legacy 168: every role may list the Handles acting for it (an auditor too). */}
       {can('list_handles') !== false ? (
-        <Card title={t('会话凭证', 'Handles')}>
+        <Card title={t('会话凭证', 'Session credentials')}>
           <HandlesList http={http} scope="self" revision={issuedRevision} />
         </Card>
       ) : null}

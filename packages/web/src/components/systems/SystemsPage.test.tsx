@@ -1660,7 +1660,7 @@ describe('SystemsPage', () => {
     );
     expect((await chipOf()).textContent).toBe('你：用不了');
     expect((await chipOf()).nextElementSibling?.textContent).toBe(
-      '门拒绝了平台调用它用的凭据，调用它会失败；凭据对上后，你的智能体照常可以直接调用它。',
+      '门拒绝了平台调用它用的凭证，调用它会失败；凭证对上后，你的智能体照常可以直接调用它。',
     );
   });
 
@@ -2363,7 +2363,7 @@ describe('SystemsPage', () => {
       'stock.token 留作草稿：声明了只能由门自己设置的参数，要等门的维护者去掉后才能发布',
     );
     expect(confirm.textContent).toContain(
-      'stock.exists 留作草稿：声明了表示不存在的回答，要人在能力目录里确认门用的凭据看得到要查的东西后发布',
+      'stock.exists 留作草稿：声明了表示不存在的回答，要人在能力目录里确认门用的凭证看得到要查的东西后发布',
     );
     expect(http.calls.some((c) => c.name === 'publish_manifest')).toBe(false);
     fireEvent.click(within(confirm).getByRole('button', { name: '发布' }));
@@ -2633,7 +2633,7 @@ describe('SystemsPage', () => {
     const items = within(notice).getAllByRole('listitem');
     expect(items).toHaveLength(1);
     expect(items[0]?.textContent).toMatch(
-      /^stock\.adjust：影响级 低影响 → 中影响；自动批准 可自动批准 → .+$/,
+      /^stock\.adjust：影响级别 低影响 → 中影响；自动批准 可自动批准 → .+$/,
     );
     expect(notice.textContent).toMatch(
       /对齐之前，这个工作区仍按旧分类执行，收紧的部分还没有生效。/,

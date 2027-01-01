@@ -142,8 +142,8 @@ export function SystemAccessGrants(props: SystemAccessGrantsProps) {
         ) : null}
         <p className="access-toolbar-hint">
           {t(
-            '授权决定谁能请求执行类动作，批不批仍按审批策略；只读动作不需要授权。',
-            'A grant decides who may request writes; whether one runs still follows the approval policy. Reads need no grant.',
+            '授权决定谁能请求执行类动作，批不批仍按审批规则；只读动作不需要授权。',
+            'A grant decides who may request writes; whether one runs still follows the approval rules. Reads need no grant.',
           )}
         </p>
         {canManage ? (
@@ -280,7 +280,7 @@ function GrantsByMember({
               className="tag access-approver"
               testId="system-access-approver-tag"
               tip={t(
-                '授权给运维时，这位成员同时成为这个系统上所有动作的审批者，能批准或驳回其他成员的执行类动作；所有者本来就能审批一切。',
+                '授权给运维时，这位成员同时成为这个系统上所有动作的审批者，能批准或拒绝其他成员的执行类动作；所有者本来就能审批一切。',
                 'A grant to an operator also makes them an approver of every action on this system: they can approve or reject other members’ writes. Owners can approve everything anyway.',
               )}
             >
@@ -473,7 +473,7 @@ function GrantsByAction({
     },
     {
       id: 'blast',
-      header: t('影响范围', 'Blast radius'),
+      header: t('影响级别', 'Impact'),
       cell: (op) => <StatusChip machine="blastRadius" status={op.blastRadius} size="s" />,
     },
     {

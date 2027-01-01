@@ -206,7 +206,7 @@ describe('legacy 253 / 872: a gate that is down, about the reader or another mem
       '门现在没有回应，调用它会失败；门恢复后，你的智能体照常可以直接调用它。',
     );
     expect(gateDownText('unauthorized', 'via_worker', t)).toBe(
-      '门拒绝了平台调用它用的凭据，调用它会失败；凭据对上后，你的智能体照常可以委派 Worker 用它。',
+      '门拒绝了平台调用它用的凭证，调用它会失败；凭证对上后，你的智能体照常可以委派 Worker 用它。',
     );
     expect(gateDownText('unreachable', 'via_worker', t, 'them')).toBe(
       '门现在没有回应，调用它会失败；门恢复后，这位成员的智能体照常可以委派 Worker 用它。',

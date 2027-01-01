@@ -193,7 +193,7 @@ describe('kit/RefChip', () => {
     expect(screen.getByTestId('given').textContent).not.toContain('__evaluation_service__');
     expect(screen.getByTestId('given').getAttribute('title')).not.toContain('__');
     await waitFor(() => expect(screen.getByTestId('resolved').textContent).toContain('评测服务'));
-    expect(screen.getByTestId('resolved').textContent).toMatch(/^服务评测服务/);
+    expect(screen.getByTestId('resolved').textContent).toMatch(/^服务账号评测服务/);
     // Only a Principal's name is read this way; any other ref keeps its own name.
     expect(screen.getByTestId('object').textContent).toContain('__evaluation_service__');
   });

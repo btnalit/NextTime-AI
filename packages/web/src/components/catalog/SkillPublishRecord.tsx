@@ -119,11 +119,11 @@ function RecordBody({
               className="row-wrap text-3 text-small"
               data-testid="skill-publish-record-observation"
             >
-              {t('图谱里的评测摘要观察', 'Summary observation in the graph')}
+              {t('图谱里的评测摘要观测', 'Summary observation in the graph')}
               <span className="mono">{shortId(evaluation.observationId)}</span>
               <CopyButton
                 value={evaluation.observationId}
-                label={t('复制观察 ID', 'Copy observation id')}
+                label={t('复制观测 ID', 'Copy observation id')}
               />
             </span>
           ) : null}

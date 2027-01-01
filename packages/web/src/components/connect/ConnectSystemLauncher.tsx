@@ -990,7 +990,7 @@ function PolicyStep({
                 <tr>
                   <th>{t('名称', 'Name')}</th>
                   <th>{t('模式', 'Mode')}</th>
-                  <th>{t('影响', 'Blast radius')}</th>
+                  <th>{t('影响级别', 'Impact')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1008,7 +1008,7 @@ function PolicyStep({
                     <td data-label={t('模式', 'Mode')}>
                       <StatusChip machine="operationMode" status={operation.mode} size="s" />
                     </td>
-                    <td data-label={t('影响', 'Blast radius')}>
+                    <td data-label={t('影响级别', 'Impact')}>
                       <StatusChip machine="blastRadius" status={operation.blastRadius} size="s" />
                     </td>
                   </tr>

@@ -375,7 +375,7 @@ export function MembersPage({
                     data-testid="issue-service-handle-trigger"
                     onSelect={() => setDrawer({ kind: 'issueHandle' })}
                   >
-                    {t('签发外部运行时凭证', 'Issue a service Handle')}
+                    {t('签发外部运行时凭证', 'Issue a service credential')}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -635,7 +635,7 @@ export function MembersPage({
       >
         <SheetContent data-testid="issue-service-handle-drawer">
           <SheetHeader>
-            <SheetTitle>{t('签发外部运行时凭证', 'Issue a service Handle')}</SheetTitle>
+            <SheetTitle>{t('签发外部运行时凭证', 'Issue a service credential')}</SheetTitle>
           </SheetHeader>
           {drawer.kind === 'issueHandle' ? (
             <IssueServiceHandleSection

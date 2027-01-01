@@ -248,7 +248,7 @@ describe('ExecutionReadinessCard', () => {
     expect(row('g-1')?.textContent).not.toContain('可直接调用');
     expect(row('g-1')?.querySelector('a')?.getAttribute('href')).toBe('#/govern/systems/g-1');
     expect(row('g-1')?.querySelector('a')?.textContent).toBe('看门详情');
-    expect(row('g-2')?.textContent).toContain('门拒绝了平台调用它用的凭据');
+    expect(row('g-2')?.textContent).toContain('门拒绝了平台调用它用的凭证');
     expect(row('g-2')?.textContent).toContain('照常可以委派');
   });
 

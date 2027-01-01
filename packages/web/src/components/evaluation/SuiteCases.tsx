@@ -145,7 +145,7 @@ export function SuiteCases({
       <p className="text-3 text-small">
         {t(
           '每条用例给 Worker 一个输入，用模拟规则回答它对模拟系统的调用，再用断言判断这次运行。',
-          'Each case gives the Worker an input, answers its calls to the simulated systems with simulation rules, and judges the run with assertions.',
+          'Each case gives the Worker an input, answers its calls to the test systems with simulation rules, and judges the run with assertions.',
         )}
       </p>
       {attention > 0 ? (
@@ -153,11 +153,11 @@ export function SuiteCases({
           {canEdit
             ? t(
                 `${attention} 条用例的模拟规则在模拟系统同步后对不上了，打开它们编辑。`,
-                `${attention} case(s) have simulation rules a simulated system sync left without a match; open them to edit.`,
+                `${attention} case(s) have simulation rules a test system sync left without a match; open them to edit.`,
               )
             : t(
                 `${attention} 条用例的模拟规则在模拟系统同步后对不上了，打开它们查看。`,
-                `${attention} case(s) have simulation rules a simulated system sync left without a match; open them to see which.`,
+                `${attention} case(s) have simulation rules a test system sync left without a match; open them to see which.`,
               )}
         </Notice>
       ) : null}
@@ -517,7 +517,7 @@ function CaseView({
           <p className="text-3 text-small">
             {t(
               '没有规则：Worker 的每次调用都得到“模拟系统没有答案”。',
-              'No rule: every call the Worker makes gets “the simulated system has no answer”.',
+              'No rule: every call the Worker makes gets “the test system has no answer”.',
             )}
           </p>
         ) : (
@@ -554,7 +554,7 @@ function CaseView({
         <p className="text-3 text-small">
           {t(
             '按顺序匹配，第一条匹配的规则作答；没有规则匹配的调用得到“模拟系统没有答案”。',
-            'Matched in order; the first rule that matches answers. A call no rule matches gets “the simulated system has no answer”.',
+            'Matched in order; the first rule that matches answers. A call no rule matches gets “the test system has no answer”.',
           )}
         </p>
       </section>

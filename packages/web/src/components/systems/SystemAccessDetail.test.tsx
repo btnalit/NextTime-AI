@@ -780,7 +780,7 @@ describe('SystemAccessDetail', () => {
     expect(screen.getByText('这个门没有动作')).toBeTruthy();
   });
 
-  it('legacy 271: a gate whose credential is refused reads 凭据被拒 (#1394 UX P2)', async () => {
+  it('legacy 271: a gate whose credential is refused reads 凭证被拒 (#1394 UX P2)', async () => {
     const http = callerReturning({
       id: 'gk-1',
       name: 'docker',
@@ -793,7 +793,7 @@ describe('SystemAccessDetail', () => {
     });
     renderDetail(http);
     const health = await screen.findByTestId('gatekeeper-health');
-    expect(health.textContent).toBe('凭据被拒');
+    expect(health.textContent).toBe('凭证被拒');
     expect(health.getAttribute('data-status')).toBe('unauthorized');
     expect(health.className).toContain('chip-danger');
   });

@@ -1357,11 +1357,11 @@ function SelfConnectionAction({
         suspended
           ? t(
               '它已发布的动作从下一次调用起恢复可调用，这个工作区的智能体凭证会重新签发。',
-              'Its published actions run again from the next call, and this workspace’s agent Handles are re-issued.',
+              'Its published actions run again from the next call, and this workspace’s agent session credentials are re-issued.',
             )
           : t(
               '从下一次调用起，这个门的全部动作都被拒绝，这个工作区的智能体凭证会重新签发。连接、它的动作和历史都保留，随时可以恢复。',
-              'From the next call on, every action of this gate is refused, and this workspace’s agent Handles are re-issued. The connection, its actions and their history stay; you can resume it at any time.',
+              'From the next call on, every action of this gate is refused, and this workspace’s agent session credentials are re-issued. The connection, its actions and their history stay; you can resume it at any time.',
             )
       }
       target={`${connection.workspaceName} · ${targetText}`}
@@ -1453,7 +1453,7 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
           title={t('还没有外部运行时', 'No external runtimes yet')}
           body={t(
             'Claude Code、通过 /mcp 连接的本机 pi，或一个 collector 在签发会话凭证并建立会话后会出现在这里。',
-            'Claude Code, a local pi connected over /mcp, or a collector shows up here once it holds an issued Handle and has an open session.',
+            'Claude Code, a local pi connected over /mcp, or a collector shows up here once it holds an issued session credential and has an open session.',
           )}
           testId="external-runtimes-empty"
         />
@@ -1575,12 +1575,12 @@ function revokeRuntimeEffect(kind: string, t: Translate): string {
   if (kind === 'mcp_session' || kind === 'service') {
     return t(
       '它的会话凭证从下一次调用起被拒绝，不能恢复；还要用，就重新签发一份。',
-      'Its Handle is refused from the next call and cannot be restored; issue a new one to use it again.',
+      'Its session credential is refused from the next call and cannot be restored; issue a new one to use it again.',
     );
   }
   return t(
     '它的会话凭证从下一次调用起被拒绝，不能恢复。',
-    'Its Handle is refused from the next call and cannot be restored.',
+    'Its session credential is refused from the next call and cannot be restored.',
   );
 }
 

@@ -48,7 +48,7 @@ export const TERMS: readonly Term[] = [
     means: '和成员对话、替他做事的那个。「入口模板」「入口定义」「入口模型」说的是它的配置',
     retired: {
       zh: /入口\s?(agent|智能体|助手)|助手|(?<![\w./-])[aA]gents?(?![\w./-])/,
-      en: /\b[eE]ntry[- ]agents?\b/,
+      en: /\b[eE]ntry[- ]agents?\b|\bassistants?\b/i,
     },
   },
   {
@@ -94,17 +94,20 @@ export const TERMS: readonly Term[] = [
   {
     concept: 'Fixture gate, fixture rule',
     zh: '模拟系统、模拟规则',
-    en: 'simulated system, simulation rule',
+    en: 'test system, simulation rule',
     means: '评测时代替真实系统作答的那一个，和它按什么作答',
-    retired: { zh: /夹具/, en: /\b[fF]ixtures?\b(?![_./])/ },
+    retired: { zh: /夹具/, en: /\b[fF]ixtures?\b(?![_./])|\bsimulated systems?\b/i },
   },
   {
     concept: 'CapabilityHandle',
     zh: '会话凭证',
-    en: 'Handle',
+    en: 'session credential',
     means:
-      '智能体、Worker 和平台外的客户端调用平台用的，限定范围、会到期。系统的凭证是另一回事：只在门里，智能体拿不到',
-    retired: { zh: /(?<![\w./-])Handles?(?![\w./-])/, en: /\bsession credentials?\b/ },
+      '智能体、Worker 和平台外的客户端调用平台用的，限定范围、会到期。系统的凭证是另一回事：只在门里，智能体拿不到。「凭据」只说混进文字里的密码、密钥（疑似凭据）',
+    retired: {
+      zh: /(?<![\w./-])Handles?(?![\w./-])|凭据(方式|被拒)|共享凭据|门用的凭据/,
+      en: /\bHandles?\b/,
+    },
   },
   {
     concept: 'WorkerRun',
@@ -129,17 +132,60 @@ export const TERMS: readonly Term[] = [
     concept: 'Capability mode observe',
     zh: '只读',
     en: 'read-only',
-    means: '「观察」留给平台自己去看一次（平台观察）和记下来的观察',
+    means: '「观察」留给平台自己去看一次（平台观察）；看到后记下来的那一条叫「观测」',
     retired: {
       zh: /只能观察|观察（只读）|观察范围|观察系统|只观察/,
-      en: /\bonly observe\b|[oO]bservation scope|\bobserve systems\b/,
+      en: /\bonly observe\b|[oO]bservation scope|\bobserve (systems|calls?)\b|\bWorkers? observes?\b/,
     },
   },
   {
     concept: 'blast_radius',
-    zh: '低影响、中影响、高影响',
-    en: 'low, medium, high impact',
-    retired: { zh: /低风险/ },
+    zh: '影响级别：低影响、中影响、高影响',
+    en: 'impact: low, medium, high',
+    means: '动作声明的级别。「影响范围」说的是这一次会影响到什么，用在确认框里',
+    retired: { zh: /低风险|影响级(?!别)/, en: /\bblast radius\b/i },
+  },
+  {
+    concept: 'ApprovalPolicy',
+    zh: '审批规则',
+    en: 'approval rule',
+    means: '「审批策略」只是平台「模型与策略」页上那个标签的名字，指路时带「」写',
+    retired: { zh: /(?<!「)审批策略(?!」)/, en: /(?<!auto-)\bapproval polic(y|ies)\b/i },
+  },
+  {
+    concept: 'Decision on an ActionRequest',
+    zh: '批准、拒绝',
+    en: 'approve, reject',
+    means: '「驳回」用于提议的目标、计划和更换门地址的申请',
+    retired: { zh: /驳回[^，。；]{0,10}动作/ },
+  },
+  {
+    concept: 'Task',
+    zh: '任务',
+    en: 'task',
+    retired: { zh: /(?<![\w./-])Tasks?(?![\w./-])/ },
+  },
+  {
+    concept: 'Principal (service)',
+    zh: '服务账号',
+    en: 'service account',
+    means: '给脚本和验收工具用的账号，不是人，也不是智能体',
+    retired: {},
+  },
+  {
+    concept: 'Ontology',
+    zh: '本体',
+    en: 'ontology',
+    means:
+      '一个版本里的全部声明：对象类型、关系和动作类型，能力包带的、按版本发布的是它。只说其中的对象类型时用「对象类型」',
+    retired: {},
+  },
+  {
+    concept: 'Degraded',
+    zh: '部分可用',
+    en: 'degraded',
+    means: '服务还在答，但有一部分不行。「降级」只用于把人的角色调低',
+    retired: {},
   },
   {
     concept: 'Unusable gate',

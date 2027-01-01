@@ -340,7 +340,7 @@ function GrantGateFormBody({
       {selectedPrincipal && gateGrantMakesApprover(selectedPrincipal.role) ? (
         <Notice tone="warn" testId="ggf-approver-notice">
           {t(
-            `${selectedPrincipal.displayName} 的角色是${roleLabel(selectedPrincipal.role, t)}：授予门的同时，这位成员也会成为所授予门上所有动作的审批者——能批准或驳回其他成员经 Worker 提出的执行类动作。撤销授权会同时收回这份审批权。`,
+            `${selectedPrincipal.displayName} 的角色是${roleLabel(selectedPrincipal.role, t)}：授予门的同时，这位成员也会成为所授予门上所有动作的审批者——能批准或拒绝其他成员经 Worker 提出的执行类动作。撤销授权会同时收回这份审批权。`,
             `${selectedPrincipal.displayName} has the ${roleLabel(selectedPrincipal.role, t)} role: a gate grant also makes them an approver of every action on the granted gate(s) — they can approve or reject the writes other members request through a Worker. Revoking the grant removes that approval right too.`,
           )}
         </Notice>

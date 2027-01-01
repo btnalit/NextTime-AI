@@ -17,8 +17,11 @@ const SRC = fileURLToPath(new URL('.', import.meta.url));
 
 /** Texts that keep a retired word, each with its reason. It only shrinks: an entry that no longer
  *  matches fails too. */
-const KEPT: Readonly<Record<string, readonly { readonly text: string; readonly why: string }[]>> =
-  {};
+const KEPT: Readonly<Record<string, readonly { readonly text: string; readonly why: string }[]>> = {
+  'components/ModelsPage.tsx': [
+    { text: '审批策略', why: 'the tab’s own name; texts that point to it quote it' },
+  ],
+};
 
 const CJK = /[一-鿿]/;
 
@@ -159,7 +162,7 @@ describe('console terminology guard', () => {
     expect(texts("const column = { header: 'Operation' }")).toEqual(['动作']);
     expect(texts("const kind = ['门动作', 'Operation']")).toEqual(['action']);
     expect(texts('<p>Gatekeeper</p>')).toEqual(['gate']);
-    expect(texts('t(`${n} 个夹具门`, `${n} simulated system(s)`)')).toEqual(['模拟系统、模拟规则']);
+    expect(texts('t(`${n} 个夹具门`, `${n} test system(s)`)')).toEqual(['模拟系统、模拟规则']);
     expect(texts("if (kind === 'Operation') call('Gatekeeper') // 操作员")).toEqual([]);
     expect(texts("t('此操作不可逆', 'Cannot be undone')")).toEqual([]);
   });

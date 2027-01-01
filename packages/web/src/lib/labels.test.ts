@@ -166,7 +166,7 @@ describe('lib/labels', () => {
     }
     expect(auditResourceTypeLabel('procedure', zhT)).toBe('流程');
     expect(auditResourceTypeLabel('agent_profile', zhT)).toBe('智能体配置');
-    expect(auditResourceTypeLabel('policy', zhT)).toBe('审批策略');
+    expect(auditResourceTypeLabel('policy', zhT)).toBe('审批规则');
   });
 
   it('auditResourceTypeLabel falls back to the raw value for an unrecognized type (visible, not hidden)', () => {

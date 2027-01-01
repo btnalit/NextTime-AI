@@ -62,7 +62,7 @@ const CALL_REFUSAL_REASON_TEXT: Readonly<
   },
   human_channel_only: {
     zh: '这一项只接受人直接调用（控制台或本人的 API key），经会话凭证来的调用都不行，包括智能体、Worker 和 MCP 客户端',
-    en: 'Only a person’s own call may do this (the console or their API key), never one through a Handle — an agent, a Worker or an MCP client',
+    en: 'Only a person’s own call may do this (the console or their API key), never one through a session credential — an agent, a Worker or an MCP client',
   },
   admin_agent_only: {
     zh: '这一项只给管理员智能体用',
@@ -70,7 +70,7 @@ const CALL_REFUSAL_REASON_TEXT: Readonly<
   },
   not_in_scope: {
     zh: '不在这个会话凭证被授予的能力范围内',
-    en: 'Outside what this Handle was granted',
+    en: 'Outside what this session credential was granted',
   },
   role: {
     zh: '这个人的角色够不上这项能力要求的角色',
@@ -797,7 +797,7 @@ export const ERROR_NEXT_STEPS: Readonly<
     en: 'The gate moved to a new address after this request was made; a request runs only at the address it was made for, so nothing was sent. Request it again if it is still needed.',
   },
   credentials_in_observe_params: {
-    zh: '参数里带了凭据，调用没有发出。不要把凭据当参数传，门会用自己配置的凭据认证。',
+    zh: '参数里带了凭据，调用没有发出。不要把凭据当参数传，门会用自己配置的凭证认证。',
     en: 'The parameters carry a credential, so nothing was sent. Do not pass credentials as parameters; the gate authenticates with its own.',
   },
   // S11 GO5b: a goal's revision reason or a note, refused for a credential-looking value; legacy

@@ -216,7 +216,7 @@ export function platformBlockerText(
 export function nextStepText(step: GateInstanceNextStep, t: Translate): string {
   switch (step) {
     case 'enter_shared_credential':
-      return t('在门宿主上录入共享凭据', 'enter the shared credential on the gate host');
+      return t('在门宿主上录入共享凭证', 'enter the shared credential on the gate host');
     case 'await_announce':
       return t(
         '等门宿主接管它并上报动作清单',
@@ -234,7 +234,7 @@ export function transportText(definition: GateHostedDefinitionWire, t: Translate
 export function credentialModeText(definition: GateHostedDefinitionWire, t: Translate): string {
   return definition.credentialMode === 'shared'
     ? t(
-        '共享凭据：平台管理员录入一份，所有工作区共用',
+        '共享凭证：平台管理员录入一份，所有工作区共用',
         'Shared: one credential a platform administrator enters, for every workspace',
       )
     : t('各自的账号：每个成员录入自己的', 'Connected account: each member enters their own');
@@ -282,7 +282,7 @@ const DRIFT_FIELD_LABEL: Readonly<
   connector: { zh: '接入包', en: 'connector' },
   transportKind: { zh: '接入方式', en: 'transport' },
   target: { zh: '地址', en: 'address' },
-  credentialMode: { zh: '凭据方式', en: 'credential mode' },
+  credentialMode: { zh: '凭证方式', en: 'credential mode' },
   manifestSource: { zh: '清单来源', en: 'manifest source' },
   preset: { zh: '预设', en: 'preset' },
 };

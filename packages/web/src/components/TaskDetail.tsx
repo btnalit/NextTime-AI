@@ -213,7 +213,7 @@ export function TaskDetail({
                 <span className="text-3 text-small">
                   {t(
                     '这个任务是一次评测试跑：Worker 只能读自己的任务、调用用例集的模拟系统（由用例的模拟规则作答，不调用真实系统）和汇报结果，不能出网；结果和判分在「评测」的用例里查看，不进入知识图谱，也不计入技能的使用统计。',
-                    'This task is an evaluation trial: its Worker can only read its own task, call the suite’s simulated systems (answered by the case’s simulation rules, never a real system) and report, with no network access. Its result and verdict are on the case under Evaluation; nothing from it enters the knowledge graph or a Skill’s usage statistics.',
+                    'This task is an evaluation trial: its Worker can only read its own task, call the suite’s test systems (answered by the case’s simulation rules, never a real system) and report, with no network access. Its result and verdict are on the case under Evaluation; nothing from it enters the knowledge graph or a Skill’s usage statistics.',
                   )}
                 </span>
               </span>
@@ -370,7 +370,7 @@ export function TaskDetail({
                 title={t('取消任务', 'Cancel task')}
                 description={t(
                   '取消后任务停止，正在运行的 Worker 会停下；已执行的动作不会撤销，已写入的事实与审计不受影响。',
-                  'The Task stops and its Worker runs in progress are stopped. Actions already executed are not undone; facts already written and the audit trail stay.',
+                  'The task stops and its Worker runs in progress are stopped. Actions already executed are not undone; facts already written and the audit trail stay.',
                 )}
                 target={definitionName ?? task.id}
                 impact={[

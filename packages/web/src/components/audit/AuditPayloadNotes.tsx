@@ -664,7 +664,10 @@ export function AuditPayloadNotes({
       ) : null}
       {revokedHandles !== undefined ? (
         <li data-testid="audit-revoked-handles">
-          {t(`吊销了 ${revokedHandles} 个会话凭证。`, `${revokedHandles} Handle(s) revoked.`)}
+          {t(
+            `吊销了 ${revokedHandles} 个会话凭证。`,
+            `${revokedHandles} session credential(s) revoked.`,
+          )}
         </li>
       ) : null}
       {masked ? (

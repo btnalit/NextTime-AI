@@ -340,7 +340,7 @@ export const GATE_HEALTH_TONES: Readonly<Record<GateHealthWire, ChipStyle>> = {
   unreachable: { tone: 'danger', label: { zh: '不可达', en: 'Unreachable' } },
   // #1394 UX P2: 「未授权」 also means "no Grant" (the systems checklist's 只读（未授权）), so one
   // row read 「只读（未授权） 未授权」; the gate refused the platform's credential, so say that.
-  unauthorized: { tone: 'danger', label: { zh: '凭据被拒', en: 'Credentials rejected' } },
+  unauthorized: { tone: 'danger', label: { zh: '凭证被拒', en: 'Credentials rejected' } },
   unknown: { tone: 'neutral', label: { zh: '未知', en: 'Unknown' } },
 };
 
@@ -362,7 +362,7 @@ export const CONNECTOR_MODE_TONES: Readonly<Record<ConnectorModeWire, ChipStyle>
 type ServiceHealthStatus = (typeof ServiceHealthWireSchema.shape.status.options)[number];
 export const SERVICE_HEALTH_TONES: Readonly<Record<ServiceHealthStatus, ChipStyle>> = {
   ok: { tone: 'ok', label: { zh: '健康', en: 'Healthy' } },
-  degraded: { tone: 'warn', label: { zh: '降级', en: 'Degraded' } },
+  degraded: { tone: 'warn', label: { zh: '部分可用', en: 'Degraded' } },
   down: { tone: 'danger', label: { zh: '不可用', en: 'Down' } },
   unknown: { tone: 'neutral', label: { zh: '未知', en: 'Unknown' } },
 };

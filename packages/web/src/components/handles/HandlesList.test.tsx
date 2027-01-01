@@ -334,7 +334,7 @@ describe('HandlesList', () => {
       (await screen.findByTestId('handle-session-revoke-confirm-session-mcp')).textContent,
     ).toContain('Revoke session sessionm: client outside the platform (MCP)');
     expect(screen.getByTestId('handle-session-ends-session-entry').textContent).toContain(
-      'ends with its chat or Task',
+      'ends with its chat or task',
     );
   });
 });

@@ -212,7 +212,7 @@ describe('PlatformOverviewPage', () => {
 
     // Batch 10b: one strip; a status that is not 健康 names its services.
     expect(healthCell('ok')).toBe('2健康');
-    expect(healthCell('degraded')).toBe('1降级llm-proxy');
+    expect(healthCell('degraded')).toBe('1部分可用llm-proxy');
     expect(healthCell('down')).toBe('0不可用');
     expect(healthCell('unknown')).toBeUndefined();
     expect(screen.getByTestId('platform-health').textContent).toContain('3 个服务');
@@ -1039,7 +1039,7 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     expect(rows).toEqual([
       ['门实例「Docker prod」离线，先恢复它的门进程', '#/platform/integrations/g-3'],
       ['门实例「Monitor」不可用', '#/platform/integrations/g-1'],
-      ['门实例「Tickets」降级', '#/platform/integrations/g-2'],
+      ['门实例「Tickets」部分可用', '#/platform/integrations/g-2'],
       ['门实例「Twin」不可用', '#/platform/status'],
       ['门实例「Twin」不可用', '#/platform/status'],
     ]);

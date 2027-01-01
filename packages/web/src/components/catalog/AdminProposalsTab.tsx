@@ -242,7 +242,7 @@ const DRIFT_FIELD_LABEL: Readonly<
   connector: { zh: '接入包', en: 'connector' },
   transportKind: { zh: '接入方式', en: 'transport' },
   target: { zh: '地址', en: 'address' },
-  credentialMode: { zh: '凭据方式', en: 'credential mode' },
+  credentialMode: { zh: '凭证方式', en: 'credential mode' },
   manifestSource: { zh: '清单来源', en: 'manifest source' },
   preset: { zh: '预设', en: 'preset' },
 };
@@ -275,7 +275,7 @@ function blockerText(
   switch (blocker.reason) {
     case 'name_taken':
       return t(
-        `${subject}：这个名字在本工作区是智能体配置的，不能当作 Worker 发布。只能拒绝；要换个名字，需要平台管理员重新提议。`,
+        `${subject}：这个名字在本工作区已经是智能体的配置在用，不能当作 Worker 发布。只能拒绝；要换个名字，需要平台管理员重新提议。`,
         `${subject}: here that name is the agent configuration’s, so it cannot be published as a Worker. Reject it; a platform administrator can propose it again under another name.`,
       );
     case 'name_ambiguous':

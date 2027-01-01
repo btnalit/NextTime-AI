@@ -292,7 +292,7 @@ export function PrincipalDetail({
         )}
 
         {principal.kind === 'service' && editable ? (
-          <DrawerSection title={t('API key 与会话凭证', 'API key and Handles')}>
+          <DrawerSection title={t('API key 与会话凭证', 'API key and session credentials')}>
             <div className="member-key-row">
               <span>
                 {t('API key：', 'API key: ')}
@@ -371,7 +371,7 @@ export function PrincipalDetail({
                 ? null
                 : t(
                     '会话凭证只有本人能看和撤销；停用会立即结束这个人的全部会话与凭证。',
-                    'Only they can see and revoke their session Handles; disabling ends all of their sessions and Handles at once. ',
+                    'Only they can see and revoke their session credentials; disabling ends all of their sessions and credentials at once. ',
                   )}
               {t(
                 '成员用密码登录，不签发 API key；自动化请用服务账号。',
@@ -398,8 +398,8 @@ export function PrincipalDetail({
             <div className="stack-s">
               <Notice tone="warn">
                 {t(
-                  '停用会吊销该成员持有的全部会话凭证与对话会话，且不能从这里撤销。',
-                  'Disabling revokes every Handle and entry session this member holds. This cannot be undone from here.',
+                  '停用会吊销该成员的全部会话凭证和对话，且不能从这里撤销。',
+                  'Disabling revokes every session credential and entry session this member holds. This cannot be undone from here.',
                 )}
                 {/* Legacy 725: a person can be added back, as a new membership. */}
                 {principal.kind === 'human'

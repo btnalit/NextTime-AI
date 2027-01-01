@@ -114,7 +114,7 @@ export function CreateSuiteSheet({
           <SheetDescription>
             {t(
               '用例集钉住一个已发布的 Worker 版本。新建后再把它要用的门冻结成模拟系统；用例集的内容只给人看，智能体读不到。',
-              'A suite pins a published Worker version. Freeze the gates it uses as simulated systems once it exists; a suite is shown to people only, never to an agent.',
+              'A suite pins a published Worker version. Freeze the gates it uses as test systems once it exists; a suite is shown to people only, never to an agent.',
             )}
           </SheetDescription>
         </SheetHeader>

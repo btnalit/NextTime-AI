@@ -199,11 +199,11 @@ function BaselineEvidence({ baseline }: { readonly baseline: GoalCheckBaselineWi
       </time>
       {baseline.observationId ? (
         <span className="row-wrap">
-          {t('观察', 'Observation')}
+          {t('观测', 'Observation')}
           <span className="mono">{shortId(baseline.observationId)}</span>
           <CopyButton
             value={baseline.observationId}
-            label={t('复制观察 ID', 'Copy observation id')}
+            label={t('复制观测 ID', 'Copy observation id')}
           />
         </span>
       ) : null}

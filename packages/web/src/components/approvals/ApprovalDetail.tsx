@@ -1154,7 +1154,7 @@ function confirmImpact(
       (row.resourceScope ? t('整个门', 'the whole gate') : t('未限定', 'no resource scope'))
     }`,
     `${t('门', 'Gate')}: ${gatekeeperNames?.get(row.gatekeeperId) ?? row.gatekeeperId}`,
-    `${t('影响范围', 'Blast radius')}: ${labelText(statusChipStyle('blastRadius', row.blastRadius), t)}`,
+    `${t('影响级别', 'Impact')}: ${labelText(statusChipStyle('blastRadius', row.blastRadius), t)}`,
   ];
   if (row.onBehalfOf) {
     lines.push(

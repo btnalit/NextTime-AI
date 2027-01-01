@@ -127,7 +127,7 @@ describe('OnboardingWizardReview', () => {
     expect(screen.getByText('first_op')).toBeTruthy();
     expect(screen.queryByText('这个门没有导入任何动作')).toBeNull();
     // Table headers are translated, not English-only.
-    expect(screen.getByText('影响范围')).toBeTruthy();
+    expect(screen.getByText('影响级别')).toBeTruthy();
   });
 
   it('still says so when the gate really has no Operations', async () => {

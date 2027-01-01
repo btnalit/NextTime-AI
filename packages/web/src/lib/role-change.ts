@@ -46,7 +46,7 @@ export function roleChangeEnds(from: Role, to: Role, t: Translate): string | nul
   if (roleLosses(from, to, t).length === 0) return null;
   return t(
     '超出新角色的运行中任务和会话凭证立即结束，把角色改回来也不恢复',
-    'Running tasks and Handles that hold more than the new role end at once, and putting the role back does not bring them back',
+    'Running tasks and session credentials that hold more than the new role end at once, and putting the role back does not bring them back',
   );
 }
 
@@ -62,7 +62,7 @@ const POWERS: readonly Power[] = [
   {
     roles: ['owner'],
     zh: '管理成员与凭证（添加、停用、改角色，签发 API key 与会话凭证）',
-    en: 'Manage members and credentials: add, disable, change roles, issue API keys and Handles',
+    en: 'Manage members and credentials: add, disable, change roles, issue API keys and session credentials',
   },
   {
     roles: ['owner'],
@@ -76,7 +76,7 @@ const POWERS: readonly Power[] = [
   },
   {
     roles: ['owner', 'operator'],
-    zh: '批准或驳回动作请求',
+    zh: '批准或拒绝动作请求',
     en: 'Approve or reject action requests',
   },
   {

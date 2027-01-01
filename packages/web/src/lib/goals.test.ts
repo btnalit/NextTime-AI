@@ -467,7 +467,7 @@ describe('lib/goals', () => {
     // Confirming it refused: the models named once, offered again it can be confirmed; nothing
     // to say for a refusal the hints do not explain.
     expect(confirmRefusedText([notOffered, { ...notOffered, stepKey: 'other' }], en)).toBe(
-      'The plan sets model “big-model”, which the model catalog does not offer now, so confirming was refused. Once a platform administrator offers it again under Platform → Models & providers, confirm again; or turn the plan down so the assistant tries another way.',
+      'The plan sets model “big-model”, which the model catalog does not offer now, so confirming was refused. Once a platform administrator offers it again under Platform → Models & providers, confirm again; or turn the plan down so the agent tries another way.',
     );
     expect(confirmRefusedText([model, draft], zh)).toBeNull();
     // A step waiting to be tried again would not be tried again, as the pause note says (UX P3-6).
@@ -649,7 +649,7 @@ describe('lib/goals', () => {
       '步骤「report」的输入取不到步骤「collect」输出的「items」（里面有疑似密钥的内容，交回时已经遮住）：平台不把疑似密钥的内容交给下一步，这一步不会开始，目标会停在这里等人处理。只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让智能体重新提一个，说明步骤「collect」交回的结果里不要带密钥；也可以在「修订计划…」里移除这一步，换一个不取这项内容的新步骤。',
     );
     expect(planHintText(redacted, en, new Map(), 'revision')).toBe(
-      'Step “report” cannot take into its input “items” of step “collect”’s output (it holds a suspected credential, masked when that step reported it); the platform hands no suspected credential on — the step would not start, and the goal would pause there for a person. Resuming alone pauses it there again, and so does changing the step’s own input. End this goal and ask the assistant in a chat for a new one, with no credential in what step “collect” hands back; or remove the step under “Revise plan…” and add one that does not take this value.',
+      'Step “report” cannot take into its input “items” of step “collect”’s output (it holds a suspected credential, masked when that step reported it); the platform hands no suspected credential on — the step would not start, and the goal would pause there for a person. Resuming alone pauses it there again, and so does changing the step’s own input. End this goal and ask the agent in a chat for a new one, with no credential in what step “collect” hands back; or remove the step under “Revise plan…” and add one that does not take this value.',
     );
     expect(stepHintChipLabel(redacted, zh)).toBe('输入里有疑似密钥');
     expect(isStepAuthorityHint(redacted)).toBe(true);

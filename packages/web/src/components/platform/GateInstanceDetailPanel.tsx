@@ -309,7 +309,7 @@ export function GateInstanceDetailPanel({
                     <tr>
                       <th>{t('名称', 'Name')}</th>
                       <th>{t('模式', 'Mode')}</th>
-                      <th>{t('影响级', 'Blast radius')}</th>
+                      <th>{t('影响级别', 'Impact')}</th>
                       <th>{t('提示', 'Hints')}</th>
                     </tr>
                   </thead>
@@ -326,7 +326,7 @@ export function GateInstanceDetailPanel({
                         <td data-label={t('模式', 'Mode')}>
                           <StatusChip machine="operationMode" status={operation.mode} size="s" />
                         </td>
-                        <td data-label={t('影响级', 'Blast radius')}>
+                        <td data-label={t('影响级别', 'Impact')}>
                           <div className="row-wrap">
                             <StatusChip
                               machine="blastRadius"

@@ -176,7 +176,7 @@ export function OperationFilterBar({
       ) : null}
       {impacts.length > 1 ? (
         <FilterSelect
-          label={t('影响', 'Impact')}
+          label={t('影响级别', 'Impact')}
           aria-label={t('按影响筛选', 'Filter by impact')}
           value={value.blastRadius}
           onChange={(next) => set({ blastRadius: next })}

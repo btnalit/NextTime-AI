@@ -294,7 +294,7 @@ export function PlatformWorkspacesPage({
       title: t(`已清除工作区 ${result.name}`, `Purged ${result.name}`),
       description: t(
         `${result.totalRows} 行 · ${result.activeHandles} 个会话凭证已吊销${users}`,
-        `${result.totalRows} rows · ${result.activeHandles} Handle(s) revoked${users}`,
+        `${result.totalRows} rows · ${result.activeHandles} session credential(s) revoked${users}`,
       ),
       key: `purge-workspace:${result.workspaceId}`,
     });

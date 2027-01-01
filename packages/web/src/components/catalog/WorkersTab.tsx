@@ -223,7 +223,7 @@ function definitionItems(
           </span>
         ) : (
           <span className="text-3" data-testid="worker-detail-token-budget-default">
-            {t('没有声明，按工作区的每 Task 预算', 'Not declared: the workspace’s per-Task budget')}
+            {t('没有声明，按工作区的每任务预算', 'Not declared: the workspace’s per-task budget')}
           </span>
         ),
     });

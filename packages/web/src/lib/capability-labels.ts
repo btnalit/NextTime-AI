@@ -461,9 +461,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
   issue_service_handle: {
     zh: '签发外部运行时凭证',
-    en: 'Issue service Handle',
+    en: 'Issue service credential',
     zhHint: '为服务账号签发长期有效的会话凭证。',
-    enHint: 'Issues a long-lived Handle for a service account.',
+    enHint: 'Issues a long-lived session credential for a service account.',
   },
   list_available_gate_instances: {
     zh: '查看可启用门实例',
@@ -496,7 +496,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint:
       '按门当前的公告（自己接入的门：门现在运行的清单）更新已部署动作的模式与影响面，并为定义变了的动作打开修订草稿。',
     enHint:
-      "Updates deployed actions' mode and blast radius to the gate's announcement (for a self-connected gate, what it runs now) and opens revision drafts for changed definitions.",
+      "Updates deployed actions' mode and impact to the gate's announcement (for a self-connected gate, what it runs now) and opens revision drafts for changed definitions.",
   },
   preview_gatekeeper_resync: {
     zh: '预览门清单同步',
@@ -617,8 +617,8 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   get_skill_stats: {
     zh: 'Skill 使用情况',
     en: 'Skill usage',
-    zhHint: '统计一个 Skill 各版本的运行次数、Task 结果、达成率和失败分组。',
-    enHint: "Counts a skill's runs, Task results, attainment and failure groups per version.",
+    zhHint: '统计一个 Skill 各版本的运行次数、任务结果、达成率和失败分组。',
+    enHint: "Counts a skill's runs, task results, attainment and failure groups per version.",
   },
   get_skill_draft_verdicts: {
     zh: '我的草稿评测结论',
@@ -788,8 +788,8 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: 'Revokes a capability grant.',
   },
   set_policy: {
-    zh: '设置审批策略',
-    en: 'Set approval policy',
+    zh: '设置审批规则',
+    en: 'Set approval rules',
     zhHint: '写入一条策略规则：哪些动作自动批准。',
     enHint: 'Writes a policy rule on which actions auto-approve.',
   },
@@ -801,25 +801,25 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
   issue_handle: {
     zh: '签发会话凭证',
-    en: 'Issue session Handle',
+    en: 'Issue session credential',
     zhHint: '为外部交互式客户端签发受限的会话凭证。',
-    enHint: 'Issues a scoped Handle for an external interactive client.',
+    enHint: 'Issues a scoped session credential for an external interactive client.',
   },
   list_handles: {
     zh: '查看我的会话凭证',
-    en: 'List my Handles',
+    en: 'List my session credentials',
     zhHint:
       '列出代表你的会话凭证（所有者还能看到服务账号的），含持有方式与到期时间，不含凭证本身。',
     enHint:
-      'Lists the Handles acting for you (an owner also sees service accounts’), with how each is held and when it expires — never the token.',
+      'Lists the session credentials acting for you (an owner also sees service accounts’), with how each is held and when it expires — never the token.',
   },
   revoke_handle: {
     zh: '撤销会话凭证',
-    en: 'Revoke Handle',
+    en: 'Revoke session credential',
     zhHint:
       '结束客户端持有的凭证所在的会话，会话下的凭证一起失效；平台为智能体持有的不能在这里撤销。',
     enHint:
-      "Ends the session of a Handle a client holds, and every Handle under it; one the platform holds for an agent can't be revoked here.",
+      "Ends a session a client holds, and every credential under it; one the platform holds for an agent can't be revoked here.",
   },
   list_grants: {
     zh: '查看授权',
@@ -828,7 +828,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: 'Lists capability grants, optionally for one principal.',
   },
   list_policies: {
-    zh: '查看审批策略',
+    zh: '查看审批规则',
     en: 'List policies',
     zhHint: '列出工作区的全部策略规则。',
     enHint: 'Lists every policy rule in the workspace.',
@@ -908,7 +908,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '查看可调用动作',
     en: 'List allowed actions',
     zhHint: '列出当前凭证范围内可以调用的门动作。',
-    enHint: "Lists the gate actions within the calling Handle's scope.",
+    enHint: "Lists the gate actions within the calling session credential's scope.",
   },
   report_task_result: {
     zh: '提交任务结果',
@@ -988,7 +988,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint:
       '智能体替你（或你自己）提议一个目标：说明要什么、分步计划和预算；你在控制台确认之前什么都不会执行。',
     enHint:
-      'Your assistant (or you) proposes a goal: what is wanted, a step-by-step plan and a budget; nothing runs until you confirm it in the console.',
+      'Your agent (or you) proposes a goal: what is wanted, a step-by-step plan and a budget; nothing runs until you confirm it in the console.',
   },
   confirm_goal: {
     zh: '确认目标',
@@ -1125,7 +1125,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     en: 'List evaluation suites',
     zhHint: '列出工作区的评测用例集：钉住的 Worker 版本、用例集版本、模拟系统是否还和门一致。',
     enHint:
-      'Lists the workspace’s evaluation suites: the Worker version each pins, its suite version, whether its simulated systems still match their gates.',
+      'Lists the workspace’s evaluation suites: the Worker version each pins, its suite version, whether its test systems still match their gates.',
   },
   get_eval_suite: {
     zh: '查看用例集详情',
@@ -1133,7 +1133,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint:
       '查看一个用例集：钉住的 Worker 版本、canary、模拟系统冻结的动作，以及每个版本的变更记录。',
     enHint:
-      'Reads one evaluation suite: its pinned Worker version, canary, the actions its simulated systems froze, and every version’s change.',
+      'Reads one evaluation suite: its pinned Worker version, canary, the actions its test systems froze, and every version’s change.',
   },
   create_eval_suite: {
     zh: '新建用例集',
@@ -1150,24 +1150,24 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
   add_eval_fixture_gate: {
     zh: '添加模拟系统',
-    en: 'Add simulated system',
+    en: 'Add test system',
     zhHint: '把一个门的名字和已发布动作冻结进用例集，评测时由模拟规则作答，不调用这个门。',
     enHint:
       'Freezes a gate’s name and published actions into the suite; evaluation answers by simulation rules and never calls the gate.',
   },
   sync_eval_fixture_gate: {
     zh: '同步模拟系统',
-    en: 'Sync simulated system',
+    en: 'Sync test system',
     zhHint: '门的已发布动作变了时，按门现在的定义重新冻结，用例集版本加 1。',
     enHint:
-      'Freezes a simulated system again from the gate’s published actions now; the suite moves one version on.',
+      'Freezes a test system again from the gate’s published actions now; the suite moves one version on.',
   },
   remove_eval_fixture_gate: {
     zh: '移除模拟系统',
-    en: 'Remove simulated system',
+    en: 'Remove test system',
     zhHint: '带原因把模拟系统移出用例集；之前的用例集版本仍保留它。',
     enHint:
-      'Removes a simulated system from the suite with a reason; earlier suite versions still hold it.',
+      'Removes a test system from the suite with a reason; earlier suite versions still hold it.',
   },
   get_eval_case: {
     zh: '查看用例',
@@ -1203,7 +1203,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint:
       '用钉住的 Worker 版本把一条用例跑一次：调用模拟系统由用例的模拟规则作答，不调用真实系统，不能出网；跑完用断言判分，花费计入本月评测预算。',
     enHint:
-      'Runs one case once with the pinned Worker version: simulated system calls are answered by the case’s simulation rules, no real system is called and there is no network access; the assertions then judge it, and its cost counts against this month’s evaluation budget.',
+      'Runs one case once with the pinned Worker version: test system calls are answered by the case’s simulation rules, no real system is called and there is no network access; the assertions then judge it, and its cost counts against this month’s evaluation budget.',
   },
   get_eval_run: {
     zh: '查看评测运行',
@@ -1351,9 +1351,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: 'Worker 使用情况',
     en: 'Worker usage',
     zhHint:
-      '统计一个 Worker 各版本的运行次数、Task 结果、达成率和失败分组，按运行环境和按组合（原样或带某个步骤调整）分开列。',
+      '统计一个 Worker 各版本的运行次数、任务结果、达成率和失败分组，按运行环境和按组合（原样或带某个步骤调整）分开列。',
     enHint:
-      "Counts a Worker's runs, Task results, attainment and failure groups per version, by run environment and by combination (as defined, or with a step's adjustments).",
+      "Counts a Worker's runs, task results, attainment and failure groups per version, by run environment and by combination (as defined, or with a step's adjustments).",
   },
   get_combination_candidates: {
     zh: '查看可沉淀的组合',
@@ -1454,7 +1454,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '停用成员',
     en: 'Disable member',
     zhHint: '停用成员或服务账号，它的密钥和凭证立即失效。',
-    enHint: 'Disables a principal; its key and Handles stop working at once.',
+    enHint: 'Disables a principal; its key and session credentials stop working at once.',
   },
   get_workspace: {
     zh: '查看工作区信息',
@@ -1728,7 +1728,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '吊销外部运行时',
     en: 'Revoke external runtime',
     zhHint: '立即吊销一个外部运行时的会话及其凭证。',
-    enHint: "Revokes an external runtime's session and its Handles at once.",
+    enHint: "Revokes an external runtime's session and its credentials at once.",
   },
   list_self_connections: {
     zh: '查看自己接入的门',
@@ -1941,7 +1941,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint:
       '停止本人的管理员智能体：吊销它的会话和会话凭证，停掉正在跑的一轮。对话保留，下一条消息会开新会话。',
     enHint:
-      'Stops your admin agent: its sessions and Handles are revoked and its running turns stopped. Its chats stay; the next message starts a new session.',
+      'Stops your admin agent: its sessions and their credentials are revoked and its running turns stopped. Its chats stay; the next message starts a new session.',
   },
   agent_list_proposal_targets: {
     zh: '管理员智能体查看目标',
@@ -2384,14 +2384,14 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '连接没有建成',
     en: 'Connection not created',
     zhHint:
-      '连接通过了检查，但在读清单、存凭据或落库时停下，没有建成；记录停在哪一步和原因代码。凭据已存到门上或可能已存（门没回话）的，还记录是否已从门上撤回。',
+      '连接通过了检查，但在读清单、存凭证或落库时停下，没有建成；记录停在哪一步和原因代码。凭证已存到门上或可能已存（门没回话）的，还记录是否已从门上撤回。',
     enHint:
       'The connection passed its checks but stopped while reading the manifest, storing the credential or landing, and was not created; records the stage and the reason code, and, if the credential had or may have reached the gate (the gate did not answer), whether it was withdrawn.',
   },
   'gatekeeper.self_connected': {
     zh: '自接入的门已建成',
     en: 'Self-connected gate created',
-    zhHint: '工作区自己接入的系统建成了门；记录凭据存在谁名下，以及它完成的连接申请。',
+    zhHint: '工作区自己接入的系统建成了门；记录凭证存在谁名下，以及它完成的连接申请。',
     enHint:
       'A system the workspace connected itself now has its gate; records whose account holds the credential and the connection request it completed.',
   },
@@ -2862,7 +2862,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     en: 'Evaluation simulated call',
     zhHint: '评测试跑的 Worker 调用了模拟系统，由用例的模拟规则作答，没有调用真实系统。',
     enHint:
-      'An evaluation trial’s Worker called a simulated system; the case’s simulation rules answered it and no real system was called.',
+      'An evaluation trial’s Worker called a test system; the case’s simulation rules answered it and no real system was called.',
   },
   'evaluation.trial_end': {
     zh: '评测试跑结束',
@@ -2990,7 +2990,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '动作治理设置已同步',
     en: 'Action governance synced',
     zhHint: '动作的模式与影响面已按门的公告更新。',
-    enHint: "An action's mode and blast radius were aligned to the gate.",
+    enHint: "An action's mode and impact were aligned to the gate.",
   },
   'gatekeeper.address_changed': {
     zh: '门已换到新地址',
@@ -3056,29 +3056,29 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
   'principal.auditor_handles_revoked': {
     zh: '审计员凭证已吊销',
-    en: 'Auditor Handles revoked',
+    en: 'Auditor session credentials revoked',
     zhHint: '升级时吊销了审计员的旧凭证，下一轮重新签发。',
-    enHint: "An upgrade revoked an auditor's old Handles; new ones come next turn.",
+    enHint: "An upgrade revoked an auditor's old session credentials; new ones come next turn.",
   },
   'principal.container_handles_revoked': {
     zh: '容器旧凭证已吊销',
-    en: 'Container Handles revoked',
+    en: 'Container session credentials revoked',
     zhHint: '升级时吊销了放在容器环境变量里的旧凭证。',
-    enHint: "An upgrade revoked old Handles kept in a container's environment.",
+    enHint: "An upgrade revoked old session credentials kept in a container's environment.",
   },
   'principal.revoked_session_handles_revoked': {
     zh: '已结束会话的凭证已吊销',
-    en: 'Ended sessions’ Handles revoked',
+    en: 'Ended sessions’ credentials revoked',
     zhHint: '升级时吊销了会话已结束、却仍然有效的凭证（停用工作区、换角色留下的）。',
     enHint:
-      'An upgrade revoked Handles still valid under sessions that had ended (left by a disabled workspace or a role change).',
+      'An upgrade revoked session credentials still valid under sessions that had ended (left by a disabled workspace or a role change).',
   },
   'principal.disabled_authority_handles_revoked': {
     zh: '已停用者的凭证已吊销',
-    en: 'Disabled authority’s Handles revoked',
+    en: 'Disabled authority’s session credentials revoked',
     zhHint: '升级时吊销了仍然有效、却代表已停用的成员、用户或工作区的凭证。',
     enHint:
-      'An upgrade revoked Handles still valid while acting for a member, user or workspace that had been disabled.',
+      'An upgrade revoked session credentials still valid while acting for a member, user or workspace that had been disabled.',
   },
   'principal.disabled_api_key_cleared': {
     zh: '停用成员 key 已清除',
@@ -3119,7 +3119,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint:
       '用户自己改了登录密码：这个人的其他控制台会话、各工作区成员身份的 API key 与入口凭证随之吊销，正在运行的 Worker 不受影响。',
     enHint:
-      "A user changed their own password: their other console sessions and every membership's API key and Handles were revoked; running Workers kept theirs.",
+      "A user changed their own password: their other console sessions and every membership's API key and session credentials were revoked; running Workers kept theirs.",
   },
   // Legacy 1248: `checkPassword` (`application/identity/users.ts`).
   'user.login_locked': {
@@ -3146,9 +3146,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
   'connector.entry_handles_revoked': {
     zh: '入口凭证已吊销',
-    en: 'Entry Handles revoked',
+    en: 'Entry session credentials revoked',
     zhHint: '接入包变更后，相关工作区的入口凭证被吊销。',
-    enHint: "A connector change revoked the affected workspaces' entry Handles.",
+    enHint: "A connector change revoked the affected workspaces' entry session credentials.",
   },
   'connector.created': {
     zh: '接入包已新建',
@@ -3159,10 +3159,10 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
   'self_connection.entry_handles_revoked': {
     zh: '暂停或恢复后凭证已吊销',
-    en: 'Entry Handles revoked on suspension',
+    en: 'Entry session credentials revoked on suspension',
     zhHint: '平台暂停或恢复一个自己接入的门后，该工作区的入口凭证被吊销，下一轮重新签发。',
     enHint:
-      "Suspending or resuming a self-connected gate revoked that workspace's entry Handles; new ones come next turn.",
+      "Suspending or resuming a self-connected gate revoked that workspace's entry session credentials; new ones come next turn.",
   },
   'gate_instance.created': {
     zh: '管理员提案新建门实例',
@@ -3270,9 +3270,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
   'cli.service_handle_issued': {
     zh: '命令行签发服务凭证',
-    en: 'Service Handle issued via CLI',
+    en: 'Service credential issued via CLI',
     zhHint: '主机命令行为服务账号签发了凭证。',
-    enHint: 'The host CLI issued a Handle for a service account.',
+    enHint: 'The host CLI issued a session credential for a service account.',
   },
   'cli.platform_admin_created': {
     zh: '命令行创建管理员',

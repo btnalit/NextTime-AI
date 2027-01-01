@@ -456,11 +456,11 @@ export function credentialLeftOnGateOf(err: unknown): CredentialLeftOnGate | nul
 export function credentialLeftOnGateMessage(left: CredentialLeftOnGate, t: Translate): string {
   return left === 'stored'
     ? t(
-        '凭据已经存到门上，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+        '凭证已经存到门上，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
         'The credential was stored on the gate and could not be withdrawn: clear it on the gate, or connect again with the same connection secret — the new one overwrites it.',
       )
     : t(
-        '门可能已经存下了凭据，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+        '门可能已经存下了凭证，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
         'The gate may have stored the credential, and it could not be withdrawn: clear it on the gate, or connect again with the same connection secret — the new one overwrites it.',
       );
 }

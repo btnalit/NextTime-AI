@@ -127,7 +127,7 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
             title={t(`试跑「${evalCase.title}」`, `Try “${evalCase.title}”`)}
             description={t(
               '用钉住的 Worker 版本把这条用例跑一次。它对模拟系统的调用由上面的模拟规则作答，不会调用真实系统，也不能出网；它汇报后用断言判分。',
-              'Runs this case once with the pinned Worker version. Its calls to the simulated systems are answered by the simulation rules above — no real system is called and it has no network access — and its report is judged by the assertions.',
+              'Runs this case once with the pinned Worker version. Its calls to the test systems are answered by the simulation rules above — no real system is called and it has no network access — and its report is judged by the assertions.',
             )}
             target={evalCase.title}
             impact={[
@@ -182,7 +182,7 @@ export function CaseTrials({ http, suite, evalCase }: CaseTrialsProps) {
         {live
           ? t(
               '试跑用钉住的 Worker 版本把这条用例跑一次：调用模拟系统由模拟规则作答，不调用真实系统，不能出网；跑完用断言判分。会花模型费用，计入本月评测预算。',
-              'A trial runs this case once with the pinned Worker version: calls to the simulated systems are answered by the simulation rules, no real system is called and there is no network access; the assertions then judge it. It spends model cost against this month’s evaluation budget.',
+              'A trial runs this case once with the pinned Worker version: calls to the test systems are answered by the simulation rules, no real system is called and there is no network access; the assertions then judge it. It spends model cost against this month’s evaluation budget.',
             ) +
             (canStart
               ? ''
@@ -500,8 +500,8 @@ export function TrialView({
         {trial.calls.length === 0 ? (
           <p className="text-3 text-small">
             {trial.status === 'running' || trial.status === 'queued'
-              ? t('还没有调用模拟系统。', 'No simulated system called yet.')
-              : t('Worker 没有调用模拟系统。', 'The Worker called no simulated system.')}
+              ? t('还没有调用模拟系统。', 'No test system called yet.')
+              : t('Worker 没有调用模拟系统。', 'The Worker called no test system.')}
           </p>
         ) : (
           <ol className="eval-suite-history">

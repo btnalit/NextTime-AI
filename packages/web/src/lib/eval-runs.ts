@@ -87,7 +87,7 @@ export function callAnswerText(call: EvalTrialCallWire, t: Translate): string {
   if (call.ruleIndex === null || call.answer === 'unanswered') {
     return t(
       '没有规则匹配，得到“模拟系统没有答案”',
-      'No rule matched: “the simulated system has no answer”',
+      'No rule matched: “the test system has no answer”',
     );
   }
   const rule = call.ruleIndex + 1;

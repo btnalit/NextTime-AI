@@ -842,7 +842,7 @@ function GraphFreshnessCard({
       titleInfo={{
         topic: t('图谱新鲜度', 'Graph freshness'),
         text: t(
-          `一个来源观察过、但超过 ${hours} 小时没有新的观察，就算陈旧。从没观察过的来源不算。`,
+          `一个来源观测过、但超过 ${hours} 小时没有新的观测，就算陈旧。从没观测过的来源不算。`,
           `A source that has observed before but not in the last ${hours} hours is stale. One that never observed does not count.`,
         ),
       }}
@@ -995,7 +995,7 @@ function buildAttentionItems(
         title:
           entry.status === 'down'
             ? t(`门实例「${name}」不可用`, `Gate instance "${name}" is down`)
-            : t(`门实例「${name}」降级`, `Gate instance "${name}" is degraded`),
+            : t(`门实例「${name}」部分可用`, `Gate instance "${name}" is degraded`),
         href:
           only !== undefined && others.length === 1
             ? hrefs.platformGateInstance(only.gateId)

@@ -93,7 +93,7 @@ export function holdoutTextNotice(t: Translate): string {
   const n = HOLDOUT_SEAL_SPAN_CHARS;
   return t(
     `holdout 用例的文字（标题、机制、输入、规则的条件和断言）会对智能体封闭：交给智能体的任何内容里，只要原样出现其中连续 ${n} 个字符，就会被拦下。所以要写得具体，不要用常见套话或通用说明，也不要整段照抄真实数据或日志，否则真实工作里出现同样的文字也会被拦。模拟系统应答的数据不算在内。`,
-    `A holdout case’s text (title, mechanism, input, rule conditions and assertions) is withheld from agents: anything an agent is given that carries ${n} characters of it in a row is stopped. Write it specifically — no stock phrases or generic instructions, and no passages copied whole from real data or logs — or the same text in real work is stopped too. What a simulated system answers does not count.`,
+    `A holdout case’s text (title, mechanism, input, rule conditions and assertions) is withheld from agents: anything an agent is given that carries ${n} characters of it in a row is stopped. Write it specifically — no stock phrases or generic instructions, and no passages copied whole from real data or logs — or the same text in real work is stopped too. What a test system answers does not count.`,
   );
 }
 
@@ -114,12 +114,12 @@ export function fixtureProblemText(problem: EvalFixtureProblemKind, t: Translate
     case 'gate_not_in_suite':
       return t(
         '这条规则的模拟系统已不在用例集里，它不会再回答任何调用。',
-        'This rule’s simulated system is no longer in the suite; it answers no call any more.',
+        'This rule’s test system is no longer in the suite; it answers no call any more.',
       );
     case 'operation_not_on_gate':
       return t(
         '模拟系统同步后已没有这个动作，这条规则不会再回答任何调用。',
-        'Since a sync the simulated system no longer has this action; this rule answers no call any more.',
+        'Since a sync the test system no longer has this action; this rule answers no call any more.',
       );
     case 'absent_not_declared':
       return t(

@@ -177,7 +177,7 @@ function SpecFields({
       if (items === undefined) {
         return t(
           '定义：没有列出能力（Worker 默认能读取、提议和写事实，不能执行动作）',
-          'Definition: no capabilities listed (by default a Worker observes, proposes and writes facts, and takes no action)',
+          'Definition: no capabilities listed (by default a Worker reads, proposes and writes facts, and takes no action)',
         );
       }
       const shown = items.slice(0, 6).map((name) => actionLabel(name, t));
@@ -258,8 +258,8 @@ function SpecFields({
           ? t('一个都没选：这一步不作用于任何门。', 'None ticked: the step acts on no gate.')
           : field === 'capabilities'
             ? t(
-                '一个都没选：这一步只有每个 Worker 都有的几项基础能力（报告结果、读自己的 Task 等）。',
-                'None ticked: the step holds only what every Worker has (reporting its result, reading its Task and the like).',
+                '一个都没选：这一步只有每个 Worker 都有的几项基础能力（报告结果、读自己的任务等）。',
+                'None ticked: the step holds only what every Worker has (reporting its result, reading its task and the like).',
               )
             : t('一个都没选：这一步不能读取任何门。', 'None ticked: the step may read no gate.');
     return (

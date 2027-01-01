@@ -345,7 +345,7 @@ describe('CatalogPage', () => {
         .map((heading) => heading.textContent),
     ).toEqual(['做什么', '怎么管', '参数', '谁在用']);
     expect(within(detail).getByTestId('catalog-detail-approval').textContent).toBe(
-      '可以自动批准：审批策略允许时直接执行，不允许时要有人批准。',
+      '可以自动批准：审批规则允许时直接执行，不允许时要有人批准。',
     );
     expect(
       within(within(detail).getByTestId('operation-detail-params'))
@@ -2073,7 +2073,7 @@ describe('CatalogPage', () => {
     );
     const plain = await selectRow(rowOf('Plain'));
     expect(within(plain).getByTestId('worker-detail-token-budget-default').textContent).toBe(
-      '没有声明，按工作区的每 Task 预算',
+      '没有声明，按工作区的每任务预算',
     );
     // An entry definition declares no budget.
     const entry = await selectRow(
@@ -4683,7 +4683,7 @@ describe('CatalogPage — confirming the answers that mean “not there” on Pu
     // "Confirmed", not "confirmed when publishing": a revision carries the confirmation it replaces.
     expect(reviewed.textContent).toContain('确认于');
     expect(reviewed.textContent).not.toContain('发布时确认');
-    expect(reviewed.textContent).toContain('门用的凭据看得到要查的东西');
+    expect(reviewed.textContent).toContain('门用的凭证看得到要查的东西');
     expect(within(detail).queryByTestId('operation-absent-review')).toBeNull();
 
     detail = await selectRow(await rowNamed('unit.show'));

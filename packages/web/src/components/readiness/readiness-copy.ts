@@ -477,7 +477,7 @@ export function gateDownText(
         `The gate is not answering right now, so calls to it fail; once it is back, ${back}.`,
       )
     : t(
-        `门拒绝了平台调用它用的凭据，调用它会失败；凭据对上后，${back}。`,
+        `门拒绝了平台调用它用的凭证，调用它会失败；凭证对上后，${back}。`,
         `The gate rejects the credentials the platform calls it with, so calls to it fail; once they match again, ${back}.`,
       );
 }

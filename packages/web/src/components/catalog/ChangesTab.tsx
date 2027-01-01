@@ -191,7 +191,7 @@ function operationWideningText(
       case 'await_decision':
         return t('动作不再等审批结果', 'Action no longer waits for the decision');
       case 'blast_radius':
-        return t('动作影响级调低', 'Action blast radius lowered');
+        return t('动作影响级别调低', 'Action impact lowered');
       case 'reads':
         return t('动作读取的资源增加', 'Action reads more');
       case 'writes':
