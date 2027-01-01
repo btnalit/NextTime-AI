@@ -20,6 +20,20 @@ const PLAN = {
   deliverable: { step: 'report', field: 'report' },
   acceptance: [{ key: 'seen', kind: 'observe', intent: 'hold' }],
 };
+/** The same with a check on each of two steps, of different kinds. */
+const CHECKED = {
+  ...PLAN,
+  steps: [
+    { key: 'gather', acceptance: [{ key: 'n', kind: 'observe_predicate' }] },
+    {
+      key: 'read',
+      acceptance: [
+        { key: 'a', kind: 'observe_compare' },
+        { key: 'b', kind: 'observe_compare' },
+      ],
+    },
+  ],
+};
 const stored = (goal, plan = PLAN, revision = 1) => ({ goal, revision, plan });
 /** A kernel that answers each goal's plan as `served` makes it, at revision 1. */
 const kernel =
@@ -36,8 +50,16 @@ test('a plan served whole is read, and the line names the fields that were there
   );
   assert.equal(
     line,
-    'ok 2 goals (plan: acceptance deliverable steps; step: dependsOn key kind; step kinds: approval worker; check: intent key kind)',
+    'ok 2 goals (plan: acceptance deliverable steps; step: dependsOn key kind; step kinds: approval worker; check: intent key kind; step check kinds: none)',
   );
+});
+
+test('the line names the kinds of the checks the steps have, a plan that has none beside it', async () => {
+  const line = await readGoals(
+    [{ key: 'k', plans: [stored('g1'), stored('g2', CHECKED)] }],
+    kernel((goal) => (goal === 'g2' ? CHECKED : PLAN)),
+  );
+  assert.match(line, /^ok 2 goals .*; step check kinds: observe_compare observe_predicate\)$/);
 });
 
 test('a plan served without a field it was stored with is not read', async () => {
@@ -221,10 +243,14 @@ test('an acceptance that left a goal for the drill is told from one that did not
     "PASS s17-waiting alice's goal 0199aaaa-0000-7000-8000-000000000001 waits at a checkpoint of her own, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)\n";
   const s18 =
     "PASS s18-left alice's goal 0199aaaa-0000-7000-8000-000000000002 stands paused before its first step, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)\n";
+  const s19 =
+    "PASS s19-left alice's goal 0199aaaa-0000-7000-8000-000000000003 has a step waiting on a check the gate never answers for, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)\n";
   assert.equal(left('s17-waiting', s17 + s18), 0);
   assert.equal(left('s18-left', s17 + s18), 0);
+  assert.equal(left('s19-left', s17 + s18 + s19), 0);
   for (const [scenario, log] of [
     ['s18-left', s17],
+    ['s19-left', s17 + s18],
     ['s17-waiting', "PASS s17-waiting alice's goal g waited; cancelled, its request is withdrawn\n"],
     ['s18-left', s18.replace('PASS', 'FAIL')],
     ['s18-left', ''],
@@ -237,7 +263,7 @@ test('an acceptance that left a goal for the drill is told from one that did not
 // The two sentences the drill looks for are the ones the scenarios print.
 test('the scenarios say what they left in the words the drill reads', () => {
   const scenarios = readFileSync(path.join(LIB, 'accept-s2-goals.sh'), 'utf8');
-  for (const scenario of ['s17-waiting', 's18-left']) {
+  for (const scenario of ['s17-waiting', 's18-left', 's19-left']) {
     assert.match(
       scenarios,
       new RegExp(`pass "${scenario}" ".* is left there \\(ACCEPT_LEAVE_CHECKPOINT=1\\)"`),
@@ -312,6 +338,32 @@ test('goals still held are 0; one that began its work, or was not read, is 1', (
   assert.match(both.sql, /unnest\(array\['g-1','g-2'\]::uuid\[\]\)/);
   const begun = kept("echo '1 goal running tasks 1, 1 held'");
   assert.deepEqual([begun.rc, begun.out], [1, '1 goal running tasks 1, 1 held']);
+  const gone = kept("echo '1 gone, 1 held'");
+  assert.deepEqual([gone.rc, gone.out], [1, '1 gone, 1 held']);
+  for (const unread of ['true', 'exit 1']) {
+    assert.deepEqual([kept(unread).rc, kept(unread).out], [1, 'not read']);
+  }
+});
+
+test('the goals with a reading not checked are listed, none where the release has no such table', () => {
+  assert.deepEqual(overPsql('readings_waiting', { has: 'echo f' }), { rc: 0, out: '', sql: '' });
+  const two = overPsql('readings_waiting', { rows: 'echo g-1; echo g-2' });
+  assert.deepEqual([two.rc, two.out], [0, 'g-1\ng-2']);
+  for (const broken of [{ has: 'exit 1' }, { rows: 'exit 1' }]) {
+    assert.equal(overPsql('readings_waiting', broken).rc, 1);
+  }
+});
+
+test('such goals held for a person are 0; one that still runs, or was not read, is 1', () => {
+  const kept = (line) => overPsql(`readings_kept 'g-1\ng-2'`, { rows: line });
+  const both = kept("echo '2 held'");
+  assert.deepEqual([both.rc, both.out], [0, '2 held']);
+  assert.match(both.sql, /unnest\(array\['g-1','g-2'\]::uuid\[\]\)/);
+  const running = kept("echo '1 goal running steps waiting 1 checks pending 1, 1 held'");
+  assert.deepEqual(
+    [running.rc, running.out],
+    [1, '1 goal running steps waiting 1 checks pending 1, 1 held'],
+  );
   const gone = kept("echo '1 gone, 1 held'");
   assert.deepEqual([gone.rc, gone.out], [1, '1 gone, 1 held']);
   for (const unread of ['true', 'exit 1']) {

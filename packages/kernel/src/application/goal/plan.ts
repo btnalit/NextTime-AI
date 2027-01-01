@@ -1918,9 +1918,10 @@ async function reconcileReferenceProblems(
  *  check — refers to, as of now: what `observe_operation` would let anyone in the workspace call
  *  (`observeRefusal` without a member's own exclusions — the requester's are applied when the
  *  observation is made, `platform-observation.ts`), with params the credential review lets
- *  through; for an absence check (no predicate, nor the path of a value to compare), an Operation whose published definition declares
- *  which answers mean "does not exist" (`operationAbsentAnswers`, part A) and whose publisher
- *  confirmed the gate's credentials can see what it looks up (`absentAnswersReview`, B-a). */
+ *  through; for an absence check (no predicate, nor the path of a value to compare), an Operation
+ *  whose published definition declares which answers mean "does not exist"
+ *  (`operationAbsentAnswers`, part A) and whose publisher confirmed the gate's credentials can see
+ *  what it looks up (`absentAnswersReview`, B-a). */
 async function observationCheckProblems(
   client: PoolClient,
   workspaceId: string,

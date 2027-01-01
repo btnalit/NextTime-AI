@@ -183,6 +183,18 @@ async function run(base) {
     ledger.status === 200 && ledger.json?.count === 1,
     JSON.stringify(ledger),
   );
+  const sheet = await call(base, 'GET', '/ledger/sheet-selftest', { token: TRIAL_TOKEN });
+  check(
+    'a sheet- key answers its rows and a text with a password in it',
+    sheet.json?.count === 0 &&
+      JSON.stringify(sheet.json?.rows?.map((row) => row.name)) === '["a","b"]' &&
+      String(sheet.json?.note).includes('password='),
+    JSON.stringify(sheet.json),
+  );
+  const mute = await call(base, 'GET', '/ledger/mute-selftest', { token: TRIAL_TOKEN }).catch(
+    () => 'no answer',
+  );
+  check('a mute- key answers nothing', mute === 'no answer', JSON.stringify(mute));
 }
 
 const port = await freePort();

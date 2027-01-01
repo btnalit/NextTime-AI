@@ -71,6 +71,11 @@ describe('application/goal/compare (OC-1)', () => {
       expect(seen(answer, "contains(containers[0].env, 'TZ=UTC')")).toEqual(value(true));
     });
 
+    it('a path that writes the mark itself sees nothing', () => {
+      expect(seen(answer, `version && '${MARK}'`)).toEqual(none('observed_credential'));
+      expect(seen(answer, `[version, '${MARK}']`, 'same_set')).toEqual(none('observed_credential'));
+    });
+
     it('a mark the gate put there, and one in a field’s name, count as the platform’s own', () => {
       const masked = { rows: [{ cmd: `run ${MARK}`, n: 'a' }], labels: { [MARK]: 1, tier: 2 } };
       expect(seen(masked, "length(rows[?contains(cmd, 'x')])")).toEqual(

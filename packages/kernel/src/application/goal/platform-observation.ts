@@ -59,7 +59,8 @@ import { predicateCredentialProblems } from './plan.js';
  * confirms the thing looked up is not there (an `observe_absent` acceptance check, plan.ts;
  * reconcile does not use it yet); or (OC-1) a {@link ComparedCall} — the call of an
  * `observe_compare` check, asked for one value, which `compare.ts` takes and holds to what the step
- * reported. Each caller owns its row, its claim and what a settled outcome means; this module owns the three steps every such observation takes and the rules they keep:
+ * reported. Each caller owns its row, its claim and what a settled outcome means; this module owns
+ * the three steps every such observation takes and the rules they keep:
  *
  *   1. {@link preparePlatformObservation} — in the requester's workspace context, before any call:
  *      the predicate passes the plan's lint and credential review again (either may have learned
@@ -93,8 +94,8 @@ import { predicateCredentialProblems } from './plan.js';
  *      the version's `absentAnswersReview`, and an `observe_predicate` one only on one that records
  *      `expect` and no `absent` (goal/0011). A {@link ComparedCall} is kept by
  *      {@link recordComparedObservation}: its `path` and the value taken, in place of a predicate and
- *      an outcome — and nothing of what the step reported (I-OC8). No graph Facts are written: the observation answers
- *      one question, and its result mapping is the gate's business.
+ *      an outcome — and nothing of what the step reported (I-OC8). No graph Facts are written: the
+ *      observation answers one question, and its result mapping is the gate's business.
  *
  * {@link platformObservationRetryDelayMs} is the one backoff rule both callers retry under: 30 s
  * doubling to {@link PLATFORM_OBSERVATION_MAX_BACKOFF_MS}, capped by attempts and by duration from

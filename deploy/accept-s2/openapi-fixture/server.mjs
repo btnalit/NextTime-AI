@@ -34,6 +34,10 @@
 //                         lost (S11 GO7a S4). The gate cannot tell whether it ran, records the
 //                         call as outcome unknown and answers every repeat of it the same way, so
 //                         the platform has to reconcile by observing the ledger.
+//                         A GET under a key starting `mute-` drops the connection without
+//                         answering, and one under a key starting `sheet-` answers two fields more:
+//                         `rows`, two named rows, and `note`, a text with a password in it, which
+//                         the platform hides wherever it keeps an answer (OC-1 S19).
 //   GET  /tickets/openapi.json -> S11 AA5c: the ticket system's own OpenAPI document
 //                         (tickets-openapi.json next to this file) — the second "system" this
 //                         fixture plays, for the admin agent journey (scripts/lib/
@@ -262,7 +266,17 @@ const server = createServer(async (req, res) => {
       req.socket.destroy();
       return;
     }
-    sendJson(res, 200, { key: ledgerKey, count: ledger.get(ledgerKey) ?? 0 });
+    if (ledgerKey.startsWith('mute-')) {
+      req.socket.destroy();
+      return;
+    }
+    sendJson(res, 200, {
+      key: ledgerKey,
+      count: ledger.get(ledgerKey) ?? 0,
+      ...(ledgerKey.startsWith('sheet-')
+        ? { rows: [{ name: 'a' }, { name: 'b' }], note: 'sign in with password=accept-s2-hidden' }
+        : {}),
+    });
     return;
   }
 

@@ -35,7 +35,9 @@ export function shapesOf(plans) {
   const steps = plans.flatMap((plan) => plan.steps ?? []);
   const kinds = [...new Set(steps.map((step) => step.kind ?? 'worker'))].sort();
   const checks = plans.flatMap((plan) => plan.acceptance ?? []);
-  return `plan: ${keys(plans).join(' ')}; step: ${keys(steps).join(' ')}; step kinds: ${kinds.join(' ')}; check: ${keys(checks).join(' ')}`;
+  const stepChecks = steps.flatMap((step) => step.acceptance ?? []);
+  const stepCheckKinds = [...new Set(stepChecks.map((check) => check.kind))].sort();
+  return `plan: ${keys(plans).join(' ')}; step: ${keys(steps).join(' ')}; step kinds: ${kinds.join(' ')}; check: ${keys(checks).join(' ')}; step check kinds: ${stepCheckKinds.join(' ') || 'none'}`;
 }
 
 /** `workspaces`: `[{key, plans}]`; `getGoal(key, goalRunId)` resolves to `{status, body}`. */

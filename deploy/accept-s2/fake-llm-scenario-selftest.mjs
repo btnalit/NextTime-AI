@@ -1597,6 +1597,57 @@ async function main() {
       }
     }
 
+    // 6m'. OC-1 goalReadingStepScenario: the step's Worker reads the ledger through its gate and
+    //      reports what it read — or the number its input has it say instead.
+    for (const [name, said, output] of [
+      ['goal-reading-worker', '', { count: 3 }],
+      [
+        'goal-reading-worker-says',
+        ' GOAL_COUNT=7 GOAL_NAMES=b.a.b',
+        { count: 7, names: ['b', 'a', 'b'] },
+      ],
+    ]) {
+      const history = [
+        {
+          role: 'custom',
+          content: `### Task input\nACCEPT_S2_SCENARIO=goal_reading GOAL_NONCE=o42 LEDGER_KEY=sheet-o42${said}`,
+        },
+        { role: 'user', content: 'Begin working on your assigned Task now' },
+      ];
+      const first = toolCallOf((await post(history)).json);
+      check(
+        `${name}-turn1`,
+        first?.name === 'accept_s2_api_ledger_get' && first.args.key === 'sheet-o42',
+        JSON.stringify(first),
+      );
+      history.push(
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call_or',
+              type: 'function',
+              function: { name: 'accept_s2_api_ledger_get', arguments: '{"key":"sheet-o42"}' },
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          tool_call_id: 'call_or',
+          content: '{"status":"ok","data":{"key":"sheet-o42","count":3}}',
+        },
+      );
+      const second = toolCallOf((await post(history)).json);
+      check(
+        `${name}-turn2`,
+        second?.name === 'report_result' &&
+          JSON.stringify(second.args.output) === JSON.stringify(output),
+        JSON.stringify(second),
+      );
+      checkToolCallAgainstRegistry(`${name}-turn2`, second);
+    }
+
     // 6n. S11 GO7a-3 held turns: a goal step with HOLD=<name> is not answered until the name is
     //     released; while held it is listed and its response headers are already out (its body
     //     waits); once released it never holds again; a turn asked again past the end of the script
@@ -1920,7 +1971,11 @@ async function main() {
           role: 'assistant',
           content: null,
           tool_calls: [
-            { id: `r${n}`, type: 'function', function: { name: 'read_attachment', arguments: '{}' } },
+            {
+              id: `r${n}`,
+              type: 'function',
+              function: { name: 'read_attachment', arguments: '{}' },
+            },
           ],
         },
         { role: 'tool', tool_call_id: `r${n}`, content: JSON.stringify({ text, next }) },

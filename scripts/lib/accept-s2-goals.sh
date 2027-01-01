@@ -3,7 +3,8 @@
 # GO9a/GO9b (legacy 549) — S14 — files between a goal's steps (GO14) — S15 — a quality goal
 # judged by an independent review (GO18) — S16 — the deliverable a plan declares (A3) — S17 — a plan
 # that stops for a person (GO19a) — S18 — a goal whose checks do not stand as it says before its
-# work (RS2) — and RS3 — an achieved goal its requester refutes afterwards — run by scripts/accept_s2.sh in its
+# work (RS2) — S19 — what a step's Worker reported held to what the platform sees (OC-1) — and RS3
+# — an achieved goal its requester refutes afterwards — run by scripts/accept_s2.sh in its
 # fake-provider path after step 9 (which covers proposing from chat, confirming, the platform's
 # acceptance and S3's idempotent propose/confirm). Sourced by accept_s2.sh right after
 # accept-common.sh; POSIX sh, same conventions (pass/fail, cap, parse_kv, no temp file, no jq).
@@ -16,7 +17,7 @@
 # rather than the platform's own record of it; under a `lose-` key it adds the entry and drops the
 # answer (S4). No credential is involved beyond the fixture token accept_s2.sh already generates.
 #
-# S2, S8 and S12 need a Worker kept alive at a moment the script picks: a step's input may carry
+# S2, S8, S12 and S19 need a Worker kept alive at a moment the script picks: a step's input may carry
 # `HOLD=<name>`, and fake-llm then keeps that Worker's model turn back until the script releases
 # the name (fake_llm_release; fake-llm answers by itself after 120 s). S12 and S2 also lock one row
 # of their own goal the way an advance does (goal_row_lock_take: goal_runs or step_runs, a row
@@ -37,17 +38,19 @@
 # Every goal proposed here is recorded in GOALS_STARTED, and cleanup_step ends whichever is still
 # live (proposed: rejected; running, paused or verifying: cancelled — alice is the owner, so bob's
 # too) before the gates go, the same way it ends step 9's, and revokes any gate S17 or S9 granted bob
-# and did not get to revoke itself. Two goals are left on purpose, and only with
-# ACCEPT_LEAVE_CHECKPOINT=1: S17's, waiting for a person, and S18's, paused before its first step. Before any of that — with --keep too — it starts again a service S2
-# left down, ends every row lock still held and releases every held turn (goal_cleanup_live_work).
+# and did not get to revoke itself. Three goals are left on purpose, and only with
+# ACCEPT_LEAVE_CHECKPOINT=1: S17's, waiting for a person, S18's, paused before its first step, and
+# S19's, whose step waits on a check that cannot be made. Before any of that — with --keep too — it
+# starts again a service S2 left down, ends every row lock still held and releases every held turn
+# (goal_cleanup_live_work).
 #
 # Order (`goal_scenarios_step`): S6's goal and the reverse half of S4 start first and wait in the
 # background on checks that fail on purpose — the platform retries an unmet acceptance check
 # (GOAL_ACCEPTANCE_CHECK_MAX_ATTEMPTS / _MAX_DURATION_MS) and an unmet reconcile check
 # (GOAL_RECONCILE_CHECK_MAX_ATTEMPTS / _MAX_DURATION_MS) with backoff, by default 5 attempts within
-# about 7.5 minutes, before it pauses the run — while S1, S11, S13, S14, S15, S16, S17, S18, S5, S4, S7,
-# S9, S10, S12 and S8 run one after the other (S12 only with ACCEPT_DISRUPTIVE=1); S6 and the reverse
-# S4 are finished next, then RS3 (it needs the goal S6 ended as not achieved), and S2 (also only
+# about 7.5 minutes, before it pauses the run — while S1, S11, S13, S14, S15, S16, S17, S18, S19,
+# S5, S4, S7, S9, S10, S12 and S8 run one after the other (S12 only with ACCEPT_DISRUPTIVE=1); S6
+# and the reverse S4 are finished next, then RS3 (it needs the goal S6 ended as not achieved), and S2 (also only
 # with ACCEPT_DISRUPTIVE=1) runs last, alone: the kernel's restarts would drop a background goal's
 # checks and every connection to the kernel. No
 # two scenarios have a step's Worker running at the same time, and no two have a write at the http
@@ -1978,6 +1981,141 @@ goal_s18_baseline() {
   pass "s18-left" "alice's goal $GOAL_RUN_ID stands paused before its first step, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)"
 }
 
+# --- S19: what a step's Worker reported is held to what the platform sees (OC-1) ----------------
+#
+# docs/reading-compare-check-design-2026-12-31.md §10. A Worker reads the test ledger through the
+# http gate and reports what it read (fake-llm `goal_reading`); the step's acceptance has the
+# platform read the ledger for itself and hold the two to each other, and the step after it starts
+# only once they agree. Whether the goal was achieved stays the requester's word: a check on a
+# reading says nothing of that.
+#   - `s19-agrees`: a count (`equals`) and a list in another order, one name twice (`same_set`): the
+#     step succeeds on Observations made after its Worker was done, which hold the platform's value
+#     and not the reading;
+#   - `s19-differs`: a count that is not the ledger's: the step fails, the goal pauses for alice, the
+#     next step has no Task. Alice reads both numbers; what the platform audits of the goal and its steps holds neither;
+#   - `s19-drifted`: the ledger changes between the Worker's look and the platform's. Alice has the
+#     step redone, its Worker is told nothing of what the platform saw, and the two agree;
+#   - `s19-not-seen`: a misspelt field and a hidden one are neither agreement nor difference: each
+#     says by its code why it was not seen, and what was hidden is nowhere in the goal's records.
+# With ACCEPT_LEAVE_CHECKPOINT=1 one more goal is left with such a check that cannot be made — the
+# gate never answers for it — for the rollback drill (readings_waiting / readings_kept,
+# scripts/lib/rollback-goals.sh).
+
+# How the goal stands at its step `read`: status, pause reason, the step with what it waits for or
+# failed on, its attempts, those of the step after it, and the checks of the step's latest round.
+S19_AT_EXPR="(() => { const s = Object.fromEntries(d.result.steps.map((x) => [x.stepKey, x])); const a = d.result.acceptance.steps.find((x) => x.stepKey === 'read'); const r = a && a.rounds[a.rounds.length - 1]; return [d.result.status, d.result.pauseReason || '', s.read.status, s.read.waitingReason || s.read.failureCategory || '', s.read.attempts.length, s.after.attempts.length, r ? r.checks.map((c) => [c.checkKey, c.status, c.lastError || ''].join(':')).sort().join('+') : ''].join(','); })()"
+
+# goal_s19_check_json <key> <reading path> <relation> <ledger key> <observed path>: the check.
+goal_s19_check_json() {
+  printf '{"kind":"observe_compare","key":"%s","reading":{"path":"%s"},"observe":{"gatekeeperId":"%s","operation":"ledger.get","params":{"key":"%s"},"path":"%s"},"relation":"%s"}' \
+    "$1" "$2" "$GATEKEEPER_ID_HTTP" "$4" "$5" "$3"
+}
+
+# goal_s19_propose <name> <nonce> <what the Worker is told> <checks JSON>: proposes and confirms the
+# goal: step `read` with the checks, step `after` behind it.
+goal_s19_propose() {
+  schema='{"type":"object","properties":{"count":{"type":"integer"},"names":{"type":"array","items":{"type":"string"}}},"required":["count"],"additionalProperties":false}'
+  read=$(goal_step_json read "ACCEPT_S2_SCENARIO=goal_reading GOAL_NONCE=$2 $3" "\"outputSchema\":$schema,\"acceptance\":[$4]")
+  after=$(goal_step_json after "ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=$2 STEP=after" '"dependsOn":["read"]')
+  goal_propose_confirm "$1" "{\"statement\":\"accept_s2 S19 $2: one ops-runner step reads the test ledger, the platform reads it too.\",\"plan\":{\"steps\":[$read,$after],\"acceptance\":[{\"kind\":\"requester_confirm\",\"key\":\"seen\",\"prompt\":\"both steps reported\"}]},\"budget\":$GOAL_BUDGET,\"idempotencyKey\":\"accept-s2-goal-$1-$2\"}"
+  S19_GOAL_ID=$GOAL_RUN_ID
+}
+
+# goal_s19_stands <name> <expected>: the goal comes to stand as <expected>.
+goal_s19_stands() {
+  goal_wait "$S19_GOAL_ID" 240 "$S19_AT_EXPR" "$2" 'verifying,*' 'paused,*' 'completed,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "$1" "$S19_GOAL_ID" "goal $S19_GOAL_ID reads '$GOAL_WAIT_VALUE' after 240s, expected '$2'"
+  [ "$GOAL_WAIT_VALUE" = "$2" ] || goal_fail "$1" "$S19_GOAL_ID" "goal $S19_GOAL_ID reads '$GOAL_WAIT_VALUE', expected '$2'"
+}
+
+# goal_s19_compared <check key>: what alice reads of the check's two values, in the latest round.
+goal_s19_compared() {
+  goal_get "$S19_GOAL_ID" "(() => { const r = d.result.acceptance.steps.find((x) => x.stepKey === 'read').rounds; const c = r[r.length - 1].checks.find((x) => x.checkKey === '$1'); return JSON.stringify(c.compared); })()"
+}
+
+# goal_s19_end <name>: alice cancels the goal.
+goal_s19_end() {
+  out=$(cap "$ALICE_KEY" cancel_goal "{\"goalRunId\":\"$S19_GOAL_ID\"}" "d.result.status")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || goal_fail "$1" "$S19_GOAL_ID" "cancel_goal HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+}
+
+goal_s19_reading() {
+  n=$(real_token)
+  key="sheet-$n"
+  by_hand=$(ledger_add_by_hand "$key")
+  [ "$by_hand" = "1" ] || fail "s19-agrees" "adding the entry by hand answered '$by_hand', expected 1"
+  goal_s19_propose s19-agrees "$n" "LEDGER_KEY=$key GOAL_NAMES=b.a.b" "$(goal_s19_check_json count count equals "$key" count),$(goal_s19_check_json names names same_set "$key" "rows[].name")"
+  goal_s19_stands "s19-agrees" "verifying,,succeeded,,1,1,count:passed:+names:passed:"
+  rows=$(psql_ws "select string_agg(c.check_key || ' ' || c.reading::text || ' ' || (o.content -> 'value')::text || ' ' || (not o.content ? 'reading' and o.observed_at >= t.completed_at), '; ' order by c.check_key) from step_acceptance_checks c join tasks t on t.workspace_id = c.workspace_id and t.step_run_id = c.step_run_id and t.step_attempt = c.step_attempt left join observations o on o.workspace_id = c.workspace_id and o.id = c.observation_id where c.workspace_id = '$WORKSPACE_ID' and c.goal_run_id = '$S19_GOAL_ID'")
+  [ "$rows" = 'count 1 1 true; names ["b", "a", "b"] ["a", "b"] true' ] \
+    || goal_fail "s19-agrees" "$S19_GOAL_ID" "the checks read '$rows' (reading, the platform's value, seen after the Worker was done and without the reading), expected count 1 1 true; names [b, a, b] [a, b] true"
+  out=$(cap "$ALICE_KEY" confirm_goal_acceptance "{\"goalRunId\":\"$S19_GOAL_ID\"}" "")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || goal_fail "s19-agrees" "$S19_GOAL_ID" "confirm_goal_acceptance HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  goal_wait "$S19_GOAL_ID" 60 "$GOAL_END_EXPR" 'completed,*' || goal_fail "s19-agrees" "$S19_GOAL_ID" "goal $S19_GOAL_ID reads '$GOAL_WAIT_VALUE' 60s after alice confirmed it"
+  [ "$GOAL_WAIT_VALUE" = "completed,achieved,requester," ] || goal_fail "s19-agrees" "$S19_GOAL_ID" "goal $S19_GOAL_ID ended '$GOAL_WAIT_VALUE', expected completed,achieved,requester: a check on a reading is not what a goal is achieved by"
+  pass "s19-agrees" "goal $S19_GOAL_ID: a count and a list in another order agreed with what the platform saw after the Worker was done; the step after it ran, and the goal is achieved on alice's word"
+
+  n=$(real_token)
+  # A number of its own, to look for where it must not be.
+  wrong=7$(printf '%s' "$n" | cksum | cut -c 1-6)
+  goal_s19_propose s19-differs "$n" "LEDGER_KEY=s19-$n GOAL_COUNT=$wrong" "$(goal_s19_check_json count count equals "s19-$n" count)"
+  goal_s19_stands "s19-differs" "paused,needs_decision,failed,verification_failed,1,0,count:failed:reading_differs"
+  compared=$(goal_s19_compared count)
+  [ "$compared" = "{\"reading\":$wrong,\"observed\":0,\"onlyInReading\":null,\"onlyInObserved\":null}" ] \
+    || goal_fail "s19-differs" "$S19_GOAL_ID" "alice reads the two values as '$compared', expected $wrong reported and 0 seen"
+  tasks=$(goal_tasks "$S19_GOAL_ID")
+  audited=$(psql_ws "select count(*) || ',' || count(*) filter (where a.payload::text like '%$wrong%') from audit_records a where a.workspace_id = '$WORKSPACE_ID' and (a.action like 'goal_run.%' or a.action like 'step_run.%') and (a.resource_id = '$S19_GOAL_ID' or a.payload ->> 'goalRunId' = '$S19_GOAL_ID')")
+  case "$tasks|$audited" in
+    "1|0,"*) goal_fail "s19-differs" "$S19_GOAL_ID" "no audit record of the goal or its steps was found, so nothing was shown of what they hold" ;;
+    "1|"*,0) : ;;
+    *) goal_fail "s19-differs" "$S19_GOAL_ID" "the goal has $tasks Task(s), expected the one that read; the platform's audit records of the goal and its steps, and those with the reported number: '$audited', expected none of the second" ;;
+  esac
+  goal_s19_end "s19-differs"
+  pass "s19-differs" "goal $S19_GOAL_ID paused for alice, its Worker having reported $wrong where the platform saw 0; the step after it never started, and nothing the platform audited of the goal holds the number"
+
+  n=$(real_token)
+  key="s19-$n"
+  goal_s19_propose s19-drifted "$n" "LEDGER_KEY=$key HOLD=s19-$n" "$(goal_s19_check_json count count equals "$key" count)"
+  fake_llm_wait_hold "s19-$n" 180 || goal_fail "s19-drifted" "$S19_GOAL_ID" "the Worker did not come to report within 180s"
+  by_hand=$(ledger_add_by_hand "$key")
+  [ "$by_hand" = "1" ] || goal_fail "s19-drifted" "$S19_GOAL_ID" "adding the entry by hand answered '$by_hand', expected 1"
+  fake_llm_release "s19-$n" >/dev/null
+  goal_s19_stands "s19-drifted" "paused,needs_decision,failed,verification_failed,1,0,count:failed:reading_differs"
+  out=$(cap "$ALICE_KEY" resume_goal "{\"goalRunId\":\"$S19_GOAL_ID\",\"retrySteps\":[\"read\"]}" "[d.result.status, d.result.retriedStepRunIds.length].join(',')")
+  [ "$(parse_kv "$out" HTTP_STATUS),$(parse_kv "$out" EXTRACTED)" = "200,running,1" ] || goal_fail "s19-drifted" "$S19_GOAL_ID" "resume_goal redoing the step HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  fake_llm_wait_hold "s19-$n" 180 || goal_fail "s19-drifted" "$S19_GOAL_ID" "the Worker that redoes the step did not come to report within 180s"
+  fake_llm_release "s19-$n" >/dev/null
+  goal_s19_stands "s19-drifted" "verifying,,succeeded,,2,1,count:passed:"
+  told=$(psql_ws "select count(*) || ',' || count(distinct t.input::text) from tasks t join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id where t.workspace_id = '$WORKSPACE_ID' and t.goal_run_id = '$S19_GOAL_ID' and s.step_key = 'read'")
+  [ "$told" = "2,1" ] || goal_fail "s19-drifted" "$S19_GOAL_ID" "the step's Tasks and their different inputs read '$told', expected 2,1: the second is told nothing the first was not"
+  goal_s19_end "s19-drifted"
+  pass "s19-drifted" "goal $S19_GOAL_ID: the ledger changed after its Worker had read it, and the reading differed; redone on alice's word, by a Worker told nothing more, it agreed"
+
+  n=$(real_token)
+  key="sheet-$n"
+  goal_s19_propose s19-not-seen "$n" "LEDGER_KEY=$key" "$(goal_s19_check_json hidden count equals "$key" note),$(goal_s19_check_json misspelt count equals "$key" cuont)"
+  goal_s19_stands "s19-not-seen" "paused,needs_decision,waiting,acceptance_unavailable,1,0,hidden:unavailable:observed_credential+misspelt:unavailable:observed_field_never_there"
+  kept=$(psql_ws "select (select count(*) from step_acceptance_checks c where c.workspace_id = '$WORKSPACE_ID' and c.goal_run_id = '$S19_GOAL_ID' and (c.reading is not null or c::text like '%accept-s2-hidden%')) || ',' || (select count(*) from observations o where o.workspace_id = '$WORKSPACE_ID' and o.content::text like '%accept-s2-hidden%') || ',' || (select count(*) from audit_records a where a.workspace_id = '$WORKSPACE_ID' and a.payload::text like '%accept-s2-hidden%')")
+  compared=$(goal_s19_compared hidden)
+  [ "$compared|$kept" = "null|0,0,0" ] \
+    || goal_fail "s19-not-seen" "$S19_GOAL_ID" "alice reads '$compared' of a value that was not seen; checks with a reading or the hidden text, observations and audit records with it: '$kept', expected null and 0,0,0"
+  goal_s19_end "s19-not-seen"
+  pass "s19-not-seen" "goal $S19_GOAL_ID paused: a misspelt field and a hidden one were not seen, each saying why, and neither counted as agreeing or differing; what was hidden is in none of its records"
+
+  [ "$ACCEPT_LEAVE_CHECKPOINT" = 1 ] || return 0
+  n=$(real_token)
+  s19_started=$GOALS_STARTED
+  goal_s19_propose s19-left "$n" "LEDGER_KEY=s19-$n" "$(goal_s19_check_json count count equals "mute-$n" count)"
+  goal_wait "$S19_GOAL_ID" 240 "$S19_AT_EXPR" 'running,,waiting,acceptance,1,0,count:pending:?*' 'paused,*' 'completed,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "s19-left" "$S19_GOAL_ID" "goal $S19_GOAL_ID reads '$GOAL_WAIT_VALUE' after 240s, expected its step waiting on a look that got no answer"
+  case "$GOAL_WAIT_VALUE" in
+    running,*) : ;;
+    *) goal_fail "s19-left" "$S19_GOAL_ID" "goal $S19_GOAL_ID reads '$GOAL_WAIT_VALUE', expected its step waiting on a look that got no answer" ;;
+  esac
+  GOALS_STARTED=$s19_started
+  pass "s19-left" "alice's goal $S19_GOAL_ID has a step waiting on a check the gate never answers for, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)"
+}
+
 # --- RS3: the requester says afterwards that an achieved goal was not ---------------------------
 #
 # docs/goal-refutation-design-2026-12-23.md §8. A Procedure of the scenario's own, so its counts are
@@ -2089,6 +2227,7 @@ goal_scenarios_step() {
   goal_s16_deliverable
   goal_s17_checkpoint
   goal_s18_baseline
+  goal_s19_reading
   goal_s5_approval
   goal_s4_seen
   goal_s7_cancel_drain

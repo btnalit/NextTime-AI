@@ -819,6 +819,41 @@ function goalStepScenario(messages) {
   ];
 }
 
+/** OC-1 (scripts/lib/accept-s2-goals.sh S19): a goal step whose Worker reports a reading the
+ *  platform then holds to its own. It reads how many entries the test ledger has under
+ *  `LEDGER_KEY=<k>` through the http gate and reports `{count}` — or, with `GOAL_COUNT=<n>`, reports
+ *  `n` whatever it read — and, with `GOAL_NAMES=b.a.b`, `{names: ['b', 'a', 'b']}` beside it. With
+ *  `HOLD=<name>` the report is held, so that the ledger can change after it was read. */
+function goalReadingStepScenario(messages) {
+  const blob = JSON.stringify(messages);
+  const key = extractMarker(blob, 'LEDGER_KEY') ?? 'none';
+  const hold = extractMarker(blob, 'HOLD');
+  const names = extractMarker(blob, 'GOAL_NAMES');
+  const read = /"count\\*"\s*:\s*(\d+)/.exec(
+    findToolResultText(messages, 'accept_s2_api_ledger_get') ?? '',
+  )?.[1];
+  return [
+    { tool: { name: 'accept_s2_api_ledger_get', args: { key } } },
+    {
+      ...(hold ? { hold } : {}),
+      tool: {
+        name: 'report_result',
+        args: {
+          summary: `accept_s2: read the test ledger under ${key}.`,
+          findings: [`ledger.get read ${read ?? 'nothing'} under ${key}`],
+          factsToAssert: [],
+          evidence: [{ kind: 'accept_s2_worker_note', content: { key } }],
+          artifacts: [],
+          output: {
+            count: Number(extractMarker(blob, 'GOAL_COUNT') ?? read ?? -1),
+            ...(names ? { names: names.split('.') } : {}),
+          },
+        },
+      },
+    },
+  ];
+}
+
 /** S11 GO7a (scripts/lib/accept-s2-goals.sh `goal_s1_dag`, plan §7.2 S1): "发起三步验收目标
  *  GOAL_NONCE=<n>" — the entry agent proposes a goal of three report-only steps on the ops-runner
  *  Worker (`goalStepScenario` scripts each): `a` and `b` run side by side, `c` after both
@@ -2085,6 +2120,7 @@ const SCENARIOS = [
   { marker: 'ACCEPT_S2_SCENARIO=ssh_run', build: sshRunScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=goal_step', build: goalStepScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=goal_ledger', build: goalLedgerStepScenario, chat: false },
+  { marker: 'ACCEPT_S2_SCENARIO=goal_reading', build: goalReadingStepScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=goal_three_writes', build: goalThreeWritesScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=goal_handoff', build: goalHandoffStepScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=scheduled_look', build: scheduledLookScenario, chat: false },

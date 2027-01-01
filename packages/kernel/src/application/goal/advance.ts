@@ -81,6 +81,7 @@ import {
   holdMayBeDeclared,
   workStarted,
 } from './check-baselines.js';
+import { READING_DIFFERS } from './compare.js';
 import {
   type NotContinuedReason,
   type StepContinuationDecision,
@@ -335,6 +336,9 @@ function unmetEvidence(check: AcceptanceCheckRow): string {
   if (check.kind === 'fact_predicate') return 'the Fact it saw did not satisfy the predicate';
   if (check.kind === 'observe_absent') {
     return `its observation found the thing still there (${TARGET_STILL_PRESENT}): the gate answered with it, not that it does not exist`;
+  }
+  if (check.kind === 'observe_compare') {
+    return `what the step reported is not what the platform then saw (${READING_DIFFERS}) — the report may be wrong, or the thing may have changed since`;
   }
   return 'its observation did not satisfy the predicate';
 }
