@@ -5,8 +5,11 @@ the host's own Docker Engine. Talks to the Docker Engine API via `dockerode` —
 binary in this image**. As of fix/gate-docker-socket-proxy this container no longer bind-mounts
 `/var/run/docker.sock` directly: `docker-compose.yml` puts it behind its own dedicated
 `docker-socket-proxy-gate` instance (`DOCKER_HOST=tcp://docker-socket-proxy-gate:2375` on the
-`dockerapi-gate` network) — see that service's own compose comment for the endpoint inventory and
-allowlist flags, and `src/docker-client.ts`'s module doc comment for the `DOCKER_HOST` wiring.
+`dockerapi-gate` network) — see that service's own compose comment for the endpoint inventory, and
+`src/docker-client.ts`'s module doc comment for the `DOCKER_HOST` wiring. That proxy lets through the
+seven requests this gate's client sends and nothing else (legacy 1164):
+`deploy/docker-proxy-gate/haproxy.cfg.template`, held against the client by `src/proxy-rules.test.ts`.
+An Operation that needs another Docker call needs its rule there, in the same change.
 `DOCKER_SOCKET_PATH` (a plain Unix socket) survives as the fallback for tests and any non-compose
 run that never sets `DOCKER_HOST`.
 
@@ -111,8 +114,8 @@ section); `container.inspect` returns only the summary above (no env).
 
 `container.restart`, `compose.up` and `compose.down` act only on the compose projects a **platform
 administrator allowed** on this gate's instance, and never on the platform's own. The socket proxy
-in front of the Docker Engine filters by path and method, not by container — what may restart one
-container may restart any — so this check, in `src/change-scope.ts`, is what keeps an approved
+in front of the Docker Engine lets through restart, start and stop, and no other change, but it knows
+methods and paths, not containers — what may restart one container may restart any — so this check, in `src/change-scope.ts`, is what keeps an approved
 change off the platform's kernel and database and every other service on the host. In order:
 
 1. **The platform's own project** — the one this gate's own container is in, read from Docker by the

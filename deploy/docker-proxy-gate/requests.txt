@@ -1,0 +1,84 @@
+# What docker-socket-proxy-gate must let through (allow: it reaches the Docker Engine) and what it
+# must refuse (deny: 403, and it does not). One request a line: the word, the method, the target as
+# it stands in the request line. Read by gatekeepers/docker/src/proxy-rules.test.ts, which holds the
+# rules beside this file to it, and by scripts/check-docker-proxy-rules.mjs, which sends every line
+# to the image.
+
+# The seven requests of the gate's client, with the query strings it sends.
+allow GET /_ping
+allow GET /containers/json?all=true
+allow GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22com.docker.compose.project%3Dshop%22%5D%7D
+allow GET /containers/0123456789ab/json
+allow GET /containers/0123456789ab/logs?follow=false&stdout=true&stderr=true&tail=100&since=1767225600.000&timestamps=true
+allow POST /containers/0123456789ab/restart?t=10
+allow POST /containers/0123456789ab/start
+allow POST /containers/0123456789ab/stop
+allow POST /containers/0123456789ab/stop?t=10
+# A name with every kind of character a container name may have, and the shortest one.
+allow GET /containers/Shop-web_1.2/json
+allow GET /containers/a/logs
+
+# The same paths with another method.
+deny HEAD /_ping
+deny HEAD /containers/json
+deny OPTIONS /containers/json
+deny POST /_ping
+deny POST /containers/json
+deny POST /containers/0123456789ab/json
+deny POST /containers/0123456789ab/logs
+deny DELETE /containers/0123456789ab/json
+deny GET /containers/0123456789ab/restart
+deny GET /containers/0123456789ab/start
+deny PUT /containers/0123456789ab/restart
+deny PUT /containers/0123456789ab/stop
+
+# The rest of the Engine's API, on containers and beside them.
+deny DELETE /containers/0123456789ab
+deny POST /containers/create
+deny POST /containers/prune
+deny GET /containers/0123456789ab/archive?path=/
+deny PUT /containers/0123456789ab/archive?path=/
+deny GET /containers/0123456789ab/export
+deny GET /containers/0123456789ab/top
+deny GET /containers/0123456789ab/stats
+deny GET /containers/0123456789ab/changes
+deny GET /containers/0123456789ab/attach/ws
+deny POST /containers/0123456789ab/attach
+deny POST /containers/0123456789ab/exec
+deny POST /containers/0123456789ab/kill
+deny POST /containers/0123456789ab/pause
+deny POST /containers/0123456789ab/rename?name=json
+deny POST /containers/0123456789ab/update
+deny POST /containers/0123456789ab/wait
+deny GET /version
+deny GET /info
+deny GET /events
+deny GET /images/json
+deny GET /networks
+deny GET /volumes
+deny POST /build
+deny POST /exec/0123456789ab/start
+
+# A path that is not exactly one of the seven.
+deny GET /
+deny GET /v1.43/_ping
+deny GET /v1.43/containers/json
+deny POST /v1.43/containers/0123456789ab/restart
+deny GET /CONTAINERS/json
+deny GET //containers/json
+deny GET /containers//json
+deny GET /containers/json/
+deny GET /containers/0123456789ab/json/
+deny GET /containers/0123456789ab/jsonx
+deny GET /containers/0123456789ab/json/x
+deny GET /containers/-abc/json
+deny GET /containers/.abc/json
+deny GET /containers/%61bc/json
+deny GET /containers/0123456789ab%2Fjson
+deny GET /containers/0123456789ab/json%0a
+deny GET /containers/../info
+deny GET /containers/../json
+deny GET /containers/0123456789ab/../../info
+deny GET /containers/a;b/json
+deny GET http://docker/info
+deny GET http://docker/version

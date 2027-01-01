@@ -42,6 +42,8 @@ jobs:
       test-packages-files: ${{ steps.plan.outputs.test-packages-files }}
       redaction: ${{ steps.plan.outputs.redaction }}
       redaction-files: ${{ steps.plan.outputs.redaction-files }}
+      docker-proxy: ${{ steps.plan.outputs.docker-proxy }}
+      docker-proxy-files: ${{ steps.plan.outputs.docker-proxy-files }}
       test: ${{ steps.plan.outputs.test }}
     steps:
       - name: Checkout
@@ -179,6 +181,9 @@ jobs:
 
       - name: Host apply RESULT line tests (scripts/apply-release.sh — a skipped or failed step is never "RESULT ok")
         run: node --test scripts/apply-release-result.test.mjs
+
+      - name: Docker socket proxy check verdicts (scripts/check-docker-proxies.sh, legacy 1164 — stub compose)
+        run: node --test scripts/check-docker-proxies.test.mjs
 
       - name: Caddy log redaction check verdict tests (scripts/check-caddy-log-redaction.sh — no vacuous pass)
         run: node --test scripts/check-caddy-log-redaction.test.mjs
@@ -496,9 +501,40 @@ jobs:
           TMPDIR: /dev/shm
         run: pnpm --no-bail -r --filter '!@nexttime/kernel' --filter '!@nexttime/web' test
 
+  docker-proxy:
+    name: docker-proxy
+    # Each docker-socket-proxy that has a rule file of its own (legacy 1164), run from the image compose
+    # pins: what its requests.txt allows arrives, everything else is a 403, and the runner's own Docker
+    # Engine answers through it. What the gate's client sends is held against the same rules in
+    # test-packages (gatekeepers/docker/src/proxy-rules.test.ts).
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docker-proxy != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # On a pull request, only the files .github/ci-inputs.json lists for this job.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ${{ needs.changes.outputs.docker-proxy-files }}
+          sparse-checkout-cone-mode: false
+
+      - name: Setup pnpm and Node 22
+        uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
+        with:
+          runtime: node@22
+          cache: true
+          install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Docker socket proxy rules on the pinned image (scripts/check-docker-proxy-rules.mjs)
+        run: node scripts/check-docker-proxy-rules.mjs
+
   test:
     name: test
-    needs: [changes, test-kernel, test-web, test-packages]
+    needs: [changes, test-kernel, test-web, test-packages, docker-proxy]
     # A required check that is skipped counts as passed, so this job skips only when the plan says no
     # part is needed: when a part failed or ran out of time it runs, and fails. When the whole run
     # is cancelled (a newer push) it ends cancelled like the others, which is not a pass; `always()`
@@ -513,9 +549,10 @@ jobs:
           KERNEL: ${{ needs.changes.outputs.test-kernel }} ${{ needs.test-kernel.result }}
           WEB: ${{ needs.changes.outputs.test-web }} ${{ needs.test-web.result }}
           PACKAGES: ${{ needs.changes.outputs.test-packages }} ${{ needs.test-packages.result }}
+          PROXY: ${{ needs.changes.outputs.docker-proxy }} ${{ needs.docker-proxy.result }}
         run: |
           failed=0
-          for part in "test-kernel $KERNEL" "test-web $WEB" "test-packages $PACKAGES"; do
+          for part in "test-kernel $KERNEL" "test-web $WEB" "test-packages $PACKAGES" "docker-proxy $PROXY"; do
             echo "$part"
             case "$part" in
               *' false skipped' | *' success') ;;
