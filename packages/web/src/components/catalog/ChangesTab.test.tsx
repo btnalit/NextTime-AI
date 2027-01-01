@@ -156,7 +156,7 @@ function renderTab(http: CapabilityCaller, initialItemId?: string) {
   );
 }
 
-describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
+describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
   it('lists install records; a record shows what it changed and names the record that replaced it', async () => {
     const http = scriptedHttp({
       get_workspace: () => OWNER_WORKSPACE,
@@ -986,7 +986,7 @@ describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
     });
     renderTab(http);
     expect((await screen.findByTestId('catalog-changes-empty')).textContent).toContain(
-      '在「可安装」里安装或升级一个能力包后',
+      '安装或升级一个能力包后',
     );
   });
 });

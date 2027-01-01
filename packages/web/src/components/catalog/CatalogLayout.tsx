@@ -19,8 +19,9 @@ export interface CatalogRowProps {
   readonly name: ReactNode;
   /** What tells it apart: its code name, its version, the system it is on. */
   readonly line: ReactNode;
-  /** Said only when it is out of the ordinary: published is the ordinary case. */
-  readonly status: string;
+  /** A definition's status, said only when it is out of the ordinary: published is the ordinary
+   *  case. Not given for what is not a definition (a pack, an install record). */
+  readonly status?: string;
   /** The row's one coloured mark, after the status. */
   readonly mark?: ReactNode;
   readonly selected: boolean;
@@ -45,14 +46,14 @@ export function CatalogRow({
       selected={selected}
       onSelect={onSelect}
       trailing={trailing}
-      data={{ 'data-row-status': status }}
+      data={status !== undefined ? { 'data-row-status': status } : undefined}
       className={`rounded-m border border-l px-3 ${
         selected ? 'border-text border-l-text bg-surface-1 shadow-raised' : 'border-transparent'
       }`}
     >
       <span className="catalog-row-line">
         <span className="catalog-row-name">{name}</span>
-        <UnusualStatus status={status} />
+        {status !== undefined ? <UnusualStatus status={status} /> : null}
         {mark}
       </span>
       <span className="catalog-row-facts">{line}</span>

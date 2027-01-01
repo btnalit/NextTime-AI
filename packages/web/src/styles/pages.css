@@ -3137,6 +3137,23 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   padding: var(--space-2) 0 0 22px;
 }
 
+/* 能力包 with none open: the list is the page, one card across it. */
+.pack-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+
+.pack-card > li > button {
+  padding: 14px 16px;
+}
+
+/* What a pack row says is the reason to open it: shown whole. */
+.packs-page .catalog-row-facts {
+  white-space: normal;
+}
+
 /* A row of 能力目录 or 能力包: the name in full, and under it one line that tells it apart. */
 .catalog-row-line {
   align-items: flex-start;

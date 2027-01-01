@@ -45,7 +45,7 @@ const TAB_LABEL: Readonly<Record<DefinitionTab, { readonly zh: string; readonly 
  * 'member'`, open to everyone). Four tabs, one per kind of definition: Operations
  * (`list_operations`), Workers (`list_worker_definitions`), Skills and Procedures
  * (`list_skills`/`list_procedures`), each in its own file under `catalog/` (batch 4a). Console
- * redesign batch 4b (refactor plan §4.2): 能力包 and 安装历史 are their own page
+ * redesign batch 4b (refactor plan §4.2): 能力包 and 安装记录 are their own page
  * (`catalog/PacksPage`), 管理员提案 is 审批中心's; their `#/govern/catalog/<tab>` addresses still
  * open (`routes.tsx`). Publish/deprecate stay the two-step `propose → publish` capabilities already in the
  * registry (docs/wire-contract-conventions.md: "UI 不得提供'直接改分类'的捷径") — never a shortcut,

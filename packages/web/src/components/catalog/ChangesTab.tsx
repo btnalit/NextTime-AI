@@ -32,7 +32,7 @@ import { Confirm } from '../kit/confirm.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { KeyValue } from '../kit/key-value.js';
-import { List, ListRow } from '../kit/list-row.js';
+import { List } from '../kit/list-row.js';
 import { MasterDetail } from '../kit/master-detail.js';
 import { Notice } from '../kit/notice.js';
 import { RedactedNote } from '../kit/redacted-note.js';
@@ -41,6 +41,7 @@ import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import { announceReadinessChange } from '../readiness/useExecutionReadiness.js';
+import { CATALOG_LIST, CatalogFold, CatalogRow } from './CatalogLayout.js';
 import { ChangeVerificationSection } from './ChangeVerification.js';
 
 export interface ChangesTabProps {
@@ -366,7 +367,7 @@ export function typeNamesText(names: OntologyTypeNamesWire, t: Translate): strin
 }
 
 /**
- * components/catalog/ChangesTab: 能力包 · 安装历史 (`#/govern/catalog/changes`, S11 P1-B). Every
+ * components/catalog/ChangesTab: 能力包 · 安装记录 (`#/govern/catalog/changes`, S11 P1-B). Every
  * pack install or upgrade since the ChangePlan core is one **安装记录** (a ChangePlan segment);
  * what it changed are its **改动项** (a new version of an ontology family, a Skill or a Worker,
  * P1-D; a revision of an Operation's approval settings, P1-E). Members read the list
@@ -403,22 +404,16 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
       : undefined) ?? sourceLabel(segment, t);
   const list =
     segments.state.status === 'loading' ? (
-      <SkeletonRows count={4} label={t('正在加载安装历史…', 'Loading install history')} />
+      <SkeletonRows count={4} label={t('正在加载安装记录…', 'Loading install records')} />
     ) : segments.state.status === 'error' ? (
       <ErrorBanner
         error={segments.state.error}
-        title={t('无法加载安装历史', 'Could not load install history')}
+        title={t('无法加载安装记录', 'Could not load install records')}
         onRetry={() => void segments.reload()}
         testId="catalog-changes-error"
       />
     ) : (
       <div className="stack-s">
-        <p className="text-3 text-small">
-          {t(
-            '每次安装或升级能力包会留下一条安装记录，应用管理员提案也会留下一条：谁做的，改了什么（每个改动项是这次写入的一处变化：一个本体、Skill 或 Worker 的新版本），需要时可以整条撤销。启用安装记录之前装上的能力包不在这里。',
-            'Each pack install or upgrade leaves an install record, and so does applying an admin proposal: who did it and what changed (each change is one thing it wrote: a new version of an ontology, a Skill or a Worker); the whole record can be rolled back if needed. Packs installed before records were kept are not here.',
-          )}
-        </p>
         {rows.length === 0 ? (
           <EmptyState
             title={t('还没有安装记录', 'No install records yet')}
@@ -426,8 +421,8 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
             body={
               canInstall
                 ? t(
-                    '在「可安装」里安装或升级一个能力包后，这里会出现它的安装记录。',
-                    'Install or upgrade a pack under Available and its install record shows up here.',
+                    '安装或升级一个能力包后，这里会出现它的安装记录。',
+                    'Install or upgrade a pack and its install record shows up here.',
                   )
                 : t(
                     '工作区所有者安装或升级能力包后，这里会出现安装记录。',
@@ -437,36 +432,39 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
             testId="catalog-changes-empty"
           />
         ) : (
-          <List ariaLabel={t('安装记录', 'Install records')} testId="catalog-changes-list">
+          <List
+            ariaLabel={t('安装记录', 'Install records')}
+            testId="catalog-changes-list"
+            className={CATALOG_LIST}
+          >
             {rows.map((segment) => (
-              <ListRow
+              <CatalogRow
                 key={segment.id}
                 testId={`catalog-change-row-${segment.id}`}
                 selected={segment.id === itemId}
                 onSelect={() => onSelectItem(segment.id)}
-              >
-                <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                  <span className="truncate">{rowTitle(segment)}</span>
-                  <StatusChip machine="changeSegment" status={segment.status} size="s" />
-                </span>
-                <span className="truncate text-3">
-                  {rowTitle(segment) !== sourceLabel(segment, t) ? (
-                    <>
-                      {sourceLabel(segment, t)}
-                      {' · '}
-                    </>
-                  ) : null}
-                  {appliedByText(segment, t)}
-                  {' · '}
-                  <time
-                    dateTime={segment.appliedAt}
-                    title={formatDateTime(segment.appliedAt)}
-                    data-volatile=""
-                  >
-                    {formatRelative(segment.appliedAt, t)}
-                  </time>
-                </span>
-              </ListRow>
+                name={rowTitle(segment)}
+                mark={<StatusChip machine="changeSegment" status={segment.status} size="s" />}
+                line={
+                  <span>
+                    {rowTitle(segment) !== sourceLabel(segment, t) ? (
+                      <>
+                        {sourceLabel(segment, t)}
+                        {' · '}
+                      </>
+                    ) : null}
+                    {appliedByText(segment, t)}
+                    {' · '}
+                    <time
+                      dateTime={segment.appliedAt}
+                      title={formatDateTime(segment.appliedAt)}
+                      data-volatile=""
+                    >
+                      {formatRelative(segment.appliedAt, t)}
+                    </time>
+                  </span>
+                }
+              />
             ))}
           </List>
         )}
@@ -489,6 +487,17 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
             testId="catalog-changes-load-more-error"
           />
         ) : null}
+        <CatalogFold
+          title={t('安装记录里有什么', 'What install records hold')}
+          testId="catalog-changes-about"
+        >
+          <p className="catalog-detail-text text-3">
+            {t(
+              '每次安装或升级能力包会留下一条安装记录，应用管理员提案也会留下一条：谁做的，改了什么（每个改动项是这次写入的一处变化：一个本体、Skill 或 Worker 的新版本），需要时可以整条撤销。启用安装记录之前装上的能力包不在这里。',
+              'Each pack install or upgrade leaves an install record, and so does applying an admin proposal: who did it and what changed (each change is one thing it wrote: a new version of an ontology, a Skill or a Worker); the whole record can be rolled back if needed. Packs installed before records were kept are not here.',
+            )}
+          </p>
+        </CatalogFold>
       </div>
     );
 
@@ -551,7 +560,7 @@ function ChangeSegmentDetail({
     return item ? changeSubjectText(item, t) : `#${ordinal}`;
   };
   return (
-    <div className="stack" data-testid="catalog-change-detail">
+    <div className="catalog-detail" data-testid="catalog-change-detail">
       <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
         <h2 className="catalog-detail-title" data-testid="catalog-change-title">
           {segment.source.kind === 'admin_proposal' ? (

@@ -274,7 +274,7 @@ describe('admin agent links (S11 AA4c-3)', () => {
 });
 
 describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
-  it('能力包 and 安装历史 keep their addresses; only they are 能力包’s tabs', () => {
+  it('能力包 and 安装记录 keep their addresses; only they are 能力包’s tabs', () => {
     expect(routeFromHash('#/govern/catalog/packs/ops-base')).toEqual({
       kind: 'catalog',
       tab: 'packs',

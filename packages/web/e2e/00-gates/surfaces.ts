@@ -259,7 +259,7 @@ export const SURFACES: readonly Surface[] = [
   // body under it changes (Tabs component, `#/govern/catalog/<tab>`).
   {
     id: 'catalog-operations',
-    labelZh: '能力目录 · Operation',
+    labelZh: '能力目录 · 动作',
     hash: '#/govern/catalog/operations',
     role: 'owner',
     ready: (page) => heading(page, '能力目录'),
@@ -292,8 +292,16 @@ export const SURFACES: readonly Surface[] = [
       '[data-testid="worker-detail-capabilities"]',
     ],
   },
-  // Console redesign batch 4b (refactor plan §4.2): 能力包 is its own page — the two tabs keep their
+  // Console redesign batch 4b (refactor plan §4.2): 能力包 is its own page — its tabs have their
   // `#/govern/catalog/<tab>` addresses (`routes.tsx`) — and the admin proposals are 审批中心's.
+  {
+    // Batch 14b: what this workspace has; the nav item opens it.
+    id: 'packs-installed',
+    labelZh: '能力包 · 已安装',
+    hash: '#/govern/catalog/installed',
+    role: 'owner',
+    ready: (page) => heading(page, '能力包'),
+  },
   {
     // S11 P1-C: the capability packs (it replaced the 模块 tab, `catalog-modules`).
     id: 'packs',
@@ -305,7 +313,7 @@ export const SURFACES: readonly Surface[] = [
   {
     // S11 P1-B: the install records (the workspace's default packs, installed by the platform).
     id: 'packs-changes',
-    labelZh: '能力包 · 安装历史',
+    labelZh: '能力包 · 安装记录',
     hash: '#/govern/catalog/changes',
     role: 'owner',
     ready: (page) => heading(page, '能力包'),

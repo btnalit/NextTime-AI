@@ -58,19 +58,19 @@ describe('PacksPage (能力包, batch 4b)', () => {
       list_change_segments: () => ({ items: [] }),
     });
 
-  it('names itself under 能力 and offers its two parts as page tabs, 可安装 first', async () => {
+  it('names itself under 能力 and offers its three parts as page tabs, 已安装 first', async () => {
     render(<Harness http={empty()} initialTab="packs" />);
     expect(screen.getByRole('heading', { level: 1, name: '能力包' })).toBeTruthy();
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' }).textContent).toContain('能力');
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
-    expect(tabs).toEqual(['可安装', '安装历史']);
+    expect(tabs).toEqual(['已安装', '可安装', '安装记录']);
     expect(screen.getByTestId('packs-tab-packs').getAttribute('aria-selected')).toBe('true');
     await screen.findByTestId('catalog-packs-empty');
     // Only the definitions live on 能力目录 now: no Operation / Skill tab here.
-    expect(screen.queryByRole('tab', { name: 'Operation' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /^动作/ })).toBeNull();
   });
 
-  it('安装历史 lists the installs, and reads none of 可安装', async () => {
+  it('安装记录 lists the installs, and reads none of 可安装', async () => {
     const http = empty();
     const onTabChange = vi.fn();
     render(<Harness http={http} initialTab="packs" onTabChange={onTabChange} />);
@@ -81,11 +81,11 @@ describe('PacksPage (能力包, batch 4b)', () => {
     await waitFor(() => expect(http.calls).toContain('list_change_segments'));
   });
 
-  it('opens 安装历史 directly when the address names it', async () => {
+  it('opens 安装记录 directly when the address names it', async () => {
     const http = empty();
     render(<Harness http={http} initialTab="changes" />);
     expect(screen.getByTestId('packs-tab-changes').getAttribute('aria-selected')).toBe('true');
     await screen.findByTestId('catalog-changes-empty');
-    expect(http.calls).not.toContain('list_packs');
+    expect(screen.queryByTestId('catalog-packs')).toBeNull();
   });
 });
