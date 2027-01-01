@@ -1273,8 +1273,8 @@ test('the two refusals counted by their words are still worded so in the kernel'
 
 // The docker gate's two scenarios with the kernel and Docker replaced: a capability answers from
 // RESULT_<name>, read by the real expression; `docker inspect` says what the last one executed left.
-// Two of the kernel's rules are kept, as both scenarios run into them: a member needs the gate
-// granted to ask it for anything, and nobody approves their own request for a high-impact Operation.
+// Three of the kernel's rules are kept: a member needs the gate granted to ask it for anything, and
+// a high-impact request is approved by somebody else than who asked, with a reason.
 const GATE = `
 . scripts/lib/accept-s2-journeys.sh
 ALICE_KEY=alice BOB_KEY=bob BOB_PRINCIPAL_ID=p2 S9_GRANTS= GATEKEEPER_ID_DOCKER=g RESTART_TARGET_PROJECT=target RESTART_TARGET_ID=c1 ADMIN_VALUE=none
@@ -1293,7 +1293,9 @@ cap() {
     request_action)
       [ "$1" = alice ] || [ -e "$DIR/granted" ] || { refuse 'no grant on the gate'; return; }
       echo "$1" >"$DIR/requester" ;;
-    approve) [ "$(cat "$DIR/requester")" != "$1" ] || { refuse 'own ActionRequest'; return; } ;;
+    approve)
+      [ "$(cat "$DIR/requester")" != "$1" ] || { refuse 'own ActionRequest'; return; }
+      case "$3" in *'"reason":"'[!\\"]*) ;; *) refuse 'a reason is required'; return ;; esac ;;
   esac
   case "$2 $3" in *compose.down*) echo false >"$DIR/running" ;; *compose.up*) [ -n "\${UP_FAILS:-}" ] || echo true >"$DIR/running" ;; esac
   eval "_r=\\\${RESULT_$2:-{\\}}"

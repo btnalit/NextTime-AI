@@ -426,7 +426,7 @@ journey_compose_apply() {
   out=$(cap "$BOB_KEY" request_action "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"operation\":\"$1\",\"params\":{\"project\":\"$RESTART_TARGET_PROJECT\"}}" "d.result.id")
   jca_id=$(parse_kv "$out" EXTRACTED)
   [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] && [ -n "$jca_id" ] || fail "journey-compose" "request_action($1) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
-  out=$(cap "$ALICE_KEY" approve "{\"actionRequestId\":\"$jca_id\"}" "")
+  out=$(cap "$ALICE_KEY" approve "{\"actionRequestId\":\"$jca_id\",\"reason\":\"accept_s2: this project is its own test container\"}" "")
   [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-compose" "approve($1) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
   jca_end=""
   attempt=0
@@ -446,9 +446,9 @@ journey_compose_apply() {
 # through its proxy (legacy 1164). S2 itself only ever restarts one container, so without this two
 # of the seven requests the proxy lets through would first be made on a host. The project is the
 # restart target's: S2 has it on the gate's list until it cleans up. Both Operations are of high
-# impact, and nobody approves their own request for one (I8): bob asks, with the docker gate granted
-# to him for this alone, and alice approves. Should it stop half-way, goal_cleanup_grants revokes the
-# grant.
+# impact: nobody approves their own request for one (I8), and the approval says why. So bob asks,
+# with the docker gate granted to him for this alone, and alice approves. Should it stop half-way,
+# goal_cleanup_grants revokes the grant.
 journey_compose() {
   out=$(cap "$ALICE_KEY" connect_gatekeeper "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"principalId\":\"$BOB_PRINCIPAL_ID\"}" "d.result.id")
   [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-compose" "connect_gatekeeper for bob HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
