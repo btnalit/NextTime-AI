@@ -4,7 +4,6 @@ import type { CapabilityCaller } from '../../../lib/clients.js';
 
 export interface ConnectorModeState {
   readonly savingMode: boolean;
-  readonly modeError: unknown | null;
   readonly pendingMode: ConnectorModeWire | null;
   readonly modeConfirmOpen: boolean;
   /** R-41: the pending switch is to `disabled` while the connector has instances — the case where
@@ -23,11 +22,9 @@ export interface ConnectorModeState {
 /**
  * components/platform/integrations/useConnectorMode: one connector row's mode-switch confirm
  * (S8 W1-A7, audit S13/PI1) — split out of `PlatformIntegrationsPage`'s `ConnectorRow` (console
- * redesign P1) because it renders nothing and needs nothing from `components/ui/*`. The select no
- * longer applies on change — it stashes the attempted value and opens a confirm next to itself;
- * cancelling (Escape, Cancel, outside click) leaves `pendingMode` null, so the select's own `value`
- * falls back to `connector.mode` and visually reverts. `set_connector_mode` fires only from the
- * confirm's own `onConfirm` (the page's `changeMode` call).
+ * redesign P1) because it renders nothing and needs nothing from `components/ui/*`. Picking a
+ * mode in the row's 「⋯」 only stashes it and opens a confirm there; `set_connector_mode` fires only
+ * from the confirm's own `onConfirm` (the page's `changeMode` call), which also shows a refusal.
  *
  * R-41 (review 2026-10-02, maintainer decision D-19(a)): switching a connector to `disabled` is
  * catalog visibility plus a gate on NEW connections — the catalog stops listing it, workspaces can
@@ -44,7 +41,6 @@ export function useConnectorMode(
   onChanged: (connector: ConnectorWire) => void,
 ): ConnectorModeState {
   const [savingMode, setSavingMode] = useState(false);
-  const [modeError, setModeError] = useState<unknown | null>(null);
   const [pendingMode, setPendingMode] = useState<ConnectorModeWire | null>(null);
   const [modeConfirmOpen, setModeConfirmOpen] = useState(false);
   const [alsoDisableOperations, setAlsoDisableOperations] = useState(false);
@@ -65,7 +61,6 @@ export function useConnectorMode(
   async function changeMode(mode: ConnectorModeWire): Promise<void> {
     if (savingMode) return;
     setSavingMode(true);
-    setModeError(null);
     try {
       const disabledOperations =
         mode === 'disabled' && alsoDisableOperations ? await everyOperationName() : undefined;
@@ -77,9 +72,6 @@ export function useConnectorMode(
         }),
       );
       setPendingMode(null);
-    } catch (err) {
-      setModeError(err);
-      throw err;
     } finally {
       setSavingMode(false);
     }
@@ -104,7 +96,6 @@ export function useConnectorMode(
 
   return {
     savingMode,
-    modeError,
     pendingMode,
     modeConfirmOpen,
     disablingInUse,

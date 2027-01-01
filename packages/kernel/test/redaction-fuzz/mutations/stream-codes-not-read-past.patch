@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/governance/redaction/secret-stream.ts b/packages/kernel/src/governance/redaction/secret-stream.ts
+--- a/packages/kernel/src/governance/redaction/secret-stream.ts
++++ b/packages/kernel/src/governance/redaction/secret-stream.ts
+@@ -630,7 +630,7 @@
+   /** `text`, with all the codes in it. */
+   function read(text: string, codes: readonly Code[]): Segment[] {
+     if (reading instanceof StreamReading) {
+-      if (codes.length === 0) return reading.take(text);
++      if (codes.length >= 0) return reading.take(text);
+       reading = new ReadingPastCodes(reading);
+     }
+     return reading.take(text, codes);

@@ -412,7 +412,7 @@ export const UPDATE_FEED_TONES: Readonly<Record<PlatformUpdateFeedStatusWire, Ch
   missing: { tone: 'neutral', label: { zh: '尚未取到', en: 'Not fetched yet' } },
 };
 
-/** S11 P1-B: an install record (`ChangeSegmentWire.status`, the 能力目录 安装历史 tab). Verification
+/** S11 P1-B: an install record (`ChangeSegmentWire.status`, the 能力目录 安装记录 tab). Verification
  *  is recorded from P1-C on; until then a record stays 已应用 or becomes 已撤销. */
 export const CHANGE_SEGMENT_TONES: Readonly<Record<ChangeSegmentStatus, ChipStyle>> = {
   applied: { tone: 'ok', label: { zh: '已应用', en: 'Applied' } },

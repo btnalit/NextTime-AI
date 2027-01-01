@@ -140,6 +140,30 @@ describe('PlatformModulesPage default-modules toggle (PM1)', () => {
     expect(toast?.action?.label).toBe('撤销');
   });
 
+  it('batch 10c: the box is not disabled while its write runs, so focus stays; a second press does nothing', async () => {
+    let finish: (value: PlatformSettingsWire) => void = () => {};
+    const http = scriptedHttp({
+      list_modules: () => ({ items: [module()] }),
+      get_platform_settings: () => settings({ defaultModules: [] }),
+      set_default_modules: () =>
+        new Promise<PlatformSettingsWire>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    renderPage(http);
+    const checkbox = (await screen.findByTestId('module-default-ops-assets')) as HTMLInputElement;
+    await waitFor(() => expect(checkbox.disabled).toBe(false));
+    checkbox.focus();
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(checkbox.getAttribute('aria-disabled')).toBe('true'));
+    expect(checkbox.disabled).toBe(false);
+    fireEvent.click(checkbox);
+    expect(http.calls.filter((call) => call.name === 'set_default_modules')).toHaveLength(1);
+    finish(settings({ defaultModules: ['ops-assets'] }));
+    await waitFor(() => expect(checkbox.checked).toBe(true));
+    expect(document.activeElement).toBe(checkbox);
+  });
+
   it('Undo reverts to the list captured before the toggle, not a re-derived toggle of the (by then stale) current state', async () => {
     let currentDefaults: string[] = [];
     const http = scriptedHttp({
