@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/governance/redaction/secret-stream.ts b/packages/kernel/src/governance/redaction/secret-stream.ts
+--- a/packages/kernel/src/governance/redaction/secret-stream.ts
++++ b/packages/kernel/src/governance/redaction/secret-stream.ts
+@@ -81,7 +81,7 @@
+   String.raw`(?:^|(?<=[^A-Za-z0-9_])|${AFTER_JSON_ESCAPE})(bearer|basic)$`,
+   'i',
+ );
+-const SCHEME_WORD_REACH = 12;
++const SCHEME_WORD_REACH = 7;
+ 
+ /** A name at the end of a short slice, with as much of a separator as has arrived: `password`
+  *  followed by `: `, `=`, ` ` (a `--flag`'s separator, or the space before a `:` or `=` still to

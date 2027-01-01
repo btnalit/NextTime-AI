@@ -27,7 +27,7 @@
 | --- | --- | --- | --- | --- |
 | 今天 | `#/work/today`（默认落点；审计员落在审计页） | 问一句就开新对话；等你决定（和铃铛同一份，D10）；我的目标的状态条与最多 3 个没结束的目标；我的智能体（能用几个系统、哪些用不了、去哪里解决，完整的只在这一页）；最近的对话 | 全员；我的目标只给能确认目标的角色，等你决定只数这个角色能处理的，审计员没有我的智能体 | `get_workspace`、`execution_readiness`、`list_goals`、`list_gatekeepers` 与 `list_principals`（只在有动作等你决定时读，取名字）、`list_chats`、`new_chat`、`send_chat_message` |
 | 对话 | `#/work/chats`、`#/work/chats/<id>` | 三栏：对话列表（按今天、昨天、更早分组）加会话。会话里有内联审批卡、目标卡、工具调用；附件和模型选择在输入区里；没有消息时给三个能点的开头；智能体一个系统都用不了、或还没有 Worker 时，输入框上面有一行，链到今天 | 全员 | WebSocket：`subscribe_chat`、`send_chat_message`、`new_chat`、`get_chat_history`；HTTP：`list_chats`、`rename_chat`、`archive_chat`、`stop_agent`、`execution_readiness`、`approve`、`reject` |
-| 审批中心 | `#/work/approvals`、`#/work/approvals/<id>` | 动作审批队列，列表加详情；历史；「总是允许」 | 审批人 | `list_pending`、`get_action`、`approve`、`reject`、`list_action_requests`、`set_auto_approved_action_kind` |
+| 审批中心 | `#/work/approvals`、`#/work/approvals/<id>`；我发起的：`#/work/approvals/mine[/<id>]` | 动作审批队列，列表加详情；历史；「总是允许」。「我发起的」（C-017）：自己和自己的智能体提出的请求走到哪一步、在等谁，分进行中和已结束，只看不批 | 审批人；「我发起的」成员及以上，成员的审批中心只有这一块 | `list_pending`、`get_action`、`approve`、`reject`、`list_action_requests`、`set_auto_approved_action_kind`、`list_my_action_requests` |
 | 目标 | `#/work/goals`、`#/work/goals/<id>` | 目标列表（我的 / 全工作区、按状态和请求人筛选，筛选写在地址里；进度、预算用量、来源）；单个目标的计划、步骤（输出里的长文本可以阅读、复制、下载）、验收、预算、修订；确认、暂停、恢复、取消、修订计划 | 全员（成员只看自己的，所有者看全工作区） | `list_goals`、`get_goal`、`get_goal_revision`、`list_goal_unresolved_actions`、`confirm_goal`、`reject_goal`、`pause_goal`、`resume_goal`、`cancel_goal`、`end_goal`、`release_goal_hold`、`revise_goal`、`decide_plan_revision`、`approve_step_trial`、`confirm_goal_acceptance`、`reconcile_goal_action` |
 | 任务与定时 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情：结果按输出约定显示，评审任务按准则列分数与理由并链到目标的验收；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |
 | 任务与定时 · 定时任务（标签） | `#/work/triggers`、`#/work/triggers/new`、`#/work/triggers/<id>`、`#/work/triggers/<id>/edit` | 定时任务列表（按状态、创建人筛选）；单个定时任务的概览、运行记录、版本；立即运行、暂停（所有者暂停别人的即锁定）、恢复、解除锁定、删除；新建与修改表单（选已发布的流程与参数、时间表与接下来几次的运行时间、每次的预算、只读、连续失败上限） | 审计员以外；成员与构建者只看自己的，运维与所有者看全工作区；建一个要构建者或所有者 | `list_triggers`、`get_trigger`、`list_trigger_runs`、`preview_trigger_schedule`、`create_trigger`、`update_trigger`、`run_trigger_now`、`pause_trigger`、`resume_trigger`、`release_trigger_hold`、`delete_trigger`、`list_procedures` |
@@ -49,13 +49,13 @@
 | 能力包 | `#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]`（第 4b 批之前是能力目录的两个标签，地址不变） | 2 个标签：可安装、安装历史，见 1.5 | 读：全员；安装、升级、撤销：所有者 | 见 1.5 |
 | 评测 | `#/govern/evaluation/<suites\|drafts>[/<id>]` | 用例集与用例、试跑、月度评测预算、草稿评测、评测封存暂停的解除 | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
 | 模型与配额 | `#/govern/models`（`?tab=quotas`、`policies`、`agent`） | 四个标签：模型（三层「谁能选什么」加平台接入的模型，只读）、配额（花费与存储、任务两张卡，日成本和评测预算带已用；用量趋势只给所有者）、审批策略（规则表、「总是允许」清单与收回）、智能体策略；每个标签底部一行「最近变更」 | 模型、智能体策略：全员可看；配额、审批策略：运维及以上可看；修改：所有者，其他人看不到修改入口 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
-| 审计 | `#/govern/audit`（筛选参数 `actorPrincipalId`、`action`、`resourceType`、`resourceId`、`actingThrough`、`reads`、`actionRequestId`；抽屉参数 `nodeId`、`historyOf`） | 一排筛选加审计记录表格，行展开看审批上下文和原始负载；溯源、对象的历史在抽屉里；「高级」里按编号查溯源和历史、追因果、找先例；导出当前结果；保存筛选（只在这个浏览器） | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
+| 审计 | `#/govern/audit`（筛选参数 `actorPrincipalId`、`action`、`resourceType`、`resourceId`、`actingThrough`、`reads`、`actionRequestId`，时间用 `within`（`1h`、`24h`、`7d`、`30d`）或 `from`、`to`；抽屉参数 `nodeId`、`historyOf`） | 一排筛选加审计记录表格，行展开看审批上下文和原始负载；溯源、对象的历史在抽屉里；「高级」里按编号查溯源和历史、追因果、找先例；导出当前结果；保存筛选（只在这个浏览器） | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
 
 ### 1.4 平台管理外壳（13 项，作用于全平台，只有平台管理员；分组见 1 节开头）
 
 | 导航名 | 地址 | 做什么 | 主要接口 |
 | --- | --- | --- | --- |
-| 概览 | `#/platform/overview` | 需要人处理的事项、运行与规模计数、服务健康、版本与更新提醒、开始使用清单、最近平台改动、近 30 天费用、验收残留横幅 | `platform_overview`、`platform_updates`、`list_workspaces` |
+| 概览 | `#/platform/overview` | 需要人处理的事项（含验收残留）、四个指标块、服务健康状态条与版本、最近平台改动、近 30 天费用、开始使用、图谱新鲜度、费用趋势、更新提醒；「刷新」 | `platform_overview`、`platform_status`、`platform_updates`、`platform_llm_usage_daily`、`list_workspaces`、`list_gate_instances`、`list_connectors` |
 | 工作区 | `#/platform/workspaces`（参数 `residue`、`create`） | 建工作区、改名、停用与启用、可用模型、委派所有者、近 30 天用量、清除 | `list_workspaces`、`platform_llm_usage_daily`、`create_workspace`、`update_workspace`、`set_workspace_status`、`set_allowed_models`、`add_membership`、`set_membership_role`、`purge_workspace`、`list_platform_models` |
 | 用户 | `#/platform/users` | 用户目录，可按状态和平台角色筛选：建用户、停用、重置密码、个人预算、管理成员资格、合并、清理待激活用户 | `list_users`、`platform_overview`（账户数）、`create_user`、`update_user`、`set_user_status`、`reset_user_password`、`set_user_budget`、`add_membership`、`set_membership_role`、`remove_membership`、`merge_user`、`purge_user` |
 | 集成 | `#/platform/integrations`、`#/platform/integrations/<门实例 id>`（参数 `tab`、`preset`） | 4 个标签：连接器目录、门实例、自己接入的门、外部运行时；「接入一个系统」向导 | `list_connectors`、`set_connector_mode`、`list_gate_instances`、`create_gate_instance`、`update_gate_instance`、`test_gate_instance`、`confirm_gate_manifest`、`issue_gate_host_token`、`suspend_self_connection`、`resume_self_connection`、`approve_gate_address_change`、`list_external_runtimes`、`revoke_external_runtime` |
@@ -63,9 +63,9 @@
 | 管理员提案 | `#/platform/admin-proposals[/<id>]`、`#/platform/admin-proposals/records[/<id>]` | 2 个标签：提案（平台部分的审阅、应用、驳回、撤回）、平台变更记录（含撤销） | `list_admin_proposals`、`preview_platform_segment`、`apply_platform_segment`、`reject_platform_segment`、`withdraw_admin_proposal`、`list_platform_change_segments`、`roll_back_platform_change_segment`、`export_admin_proposal_pack` |
 | 模块 | `#/platform/modules` | 部署自带的模块与版本、安装数、新工作区默认模块、额外能力包 | `list_modules`、`set_default_modules` |
 | 模型与供应商 | `#/platform/models`（参数 `new`、`provider`） | 供应商增删改、连通性测试、停用、密钥录入（只写不读）、默认模型 | `issue_llm_admin_token` 取短期令牌，再调 `/api/llm-admin/*` |
-| 平台设置 | `#/platform/settings` | 站点、智能体全局指令、默认值、环境管理员（只读） | `get_platform_settings`、`update_platform_settings` |
+| 平台设置 | `#/platform/settings` | 版本与上次修改时间、站点、智能体全局指令、默认值、定时任务、对话附件、环境管理员（只读） | `get_platform_settings`、`update_platform_settings` |
 | 运行层 | `#/platform/runtime` | 活动镜像与回滚、镜像清单、常驻容器与待重建、运行时版本漂移 | `runtime_inventory`、`list_runtime_images`、`set_active_runtime_image`、`rollback_runtime_image`、`roll_entry_containers`、`pi_drift` |
-| 运行状态 | `#/platform/status` | 服务健康、备份新鲜度、30 天用量、最近 50 条平台审计；30 秒自动刷新 | `platform_status` |
+| 运行状态 | `#/platform/status` | 服务健康状态条与逐个服务、备份新鲜度、版本信息、附件处理、30 天用量、最近 50 条平台审计；30 秒自动刷新 | `platform_status` |
 | 平台审计 | `#/platform/audit` | 平台范围的审计流，按动作与执行者筛选 | `platform_audit_query`、`list_users` |
 | 验收残留 | `#/platform/residue` | 跨类别汇总测试留下的工作区、草稿定义、已退出容器；只读，链到各自的清理入口 | `list_workspaces`、`platform_draft_residue`、`runtime_inventory` |
 

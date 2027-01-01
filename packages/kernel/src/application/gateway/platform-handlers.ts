@@ -2003,6 +2003,9 @@ export async function queryPlatformAudit(
     actingThrough?: string;
     /** Legacy 669: leave out the pure reads (`READ_AUDIT_ACTIONS`), except a refused one. */
     excludeReads?: boolean;
+    /** C-021: recorded in `createdFrom` ≤ `created_at` < `createdBefore` (as `queryAuditPage`). */
+    createdFrom?: string;
+    createdBefore?: string;
     cursor?: string;
     limit: number;
   },
@@ -2045,6 +2048,14 @@ export async function queryPlatformAudit(
       `(a.action <> all($${values.length}::text[]) or a.payload ->> 'outcome' = 'refused')`,
     );
   }
+  if (filter.createdFrom) {
+    values.push(filter.createdFrom);
+    conditions.push(`a.created_at >= $${values.length}::timestamptz`);
+  }
+  if (filter.createdBefore) {
+    values.push(filter.createdBefore);
+    conditions.push(`a.created_at < $${values.length}::timestamptz`);
+  }
   if (filter.cursor) {
     const decoded = decodeCursor(filter.cursor);
     if (decoded) {
@@ -2079,6 +2090,8 @@ export const platformAuditQueryHandler: CapabilityHandler = async (
     targetWorkspaceId?: string;
     actingThrough?: string;
     excludeReads?: boolean;
+    createdFrom?: string;
+    createdBefore?: string;
     cursor?: string;
     limit?: number;
   };

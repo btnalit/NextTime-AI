@@ -762,6 +762,13 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '列出各状态的动作请求，可按门或任务筛选。',
     enHint: 'Lists action requests in any status, filterable by gate or task.',
   },
+  list_my_action_requests: {
+    zh: '查看我发起的请求',
+    en: 'My action requests',
+    zhHint: '列出为你发起的动作请求：走到哪一步、在等谁批准、来自哪段对话。',
+    enHint:
+      'Lists the action requests made for you: where each stands, who it waits for, and the conversation it came from.',
+  },
   set_auto_approved_action_kind: {
     zh: '设为总是允许',
     en: 'Always allow',

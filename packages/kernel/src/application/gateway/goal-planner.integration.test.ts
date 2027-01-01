@@ -1756,6 +1756,34 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await goalRow(goalRunId)).current_revision).toBe(1);
     });
 
+    it('OC-0: a revision whose step compares readings is refused at the report, saying where; the round runs on', async () => {
+      const requester = await newPrincipal('member');
+      const { goalRunId } = await failedRunning(requester);
+      const round = await onlyRound(goalRunId);
+      const goal = await getGoal(goalRunId, requester);
+      const task = await plannerTask(round.id);
+      const compare = {
+        kind: 'observe_compare',
+        key: 'as_reported',
+        reading: { path: 'state' },
+        observe: { gatekeeperId: randomUUID(), operation: 'svc.status', path: 'state' },
+        relation: 'equals',
+      };
+      const refused = await refusal(
+        report(task.id, {
+          decision: 'revise',
+          plan: changeStep(goal, 'renew', (entry) => ({ ...entry, acceptance: [compare] })),
+          reason: 'The platform looks for itself.',
+        }),
+      );
+      expect(refused).toMatchObject({ status: 400, code: 'invalid_params' });
+      expect(JSON.stringify(refused.details)).toContain('output.plan');
+      expect(JSON.stringify(refused.details)).toContain('acceptance');
+      expect((await plannerTask(round.id)).status).toBe('running');
+      expect(await onlyRound(goalRunId)).toMatchObject({ status: 'running' });
+      expect((await goalRow(goalRunId)).current_revision).toBe(1);
+    });
+
     describe('A3: the plan’s deliverable', () => {
       const outputSchema = {
         type: 'object',

@@ -169,6 +169,49 @@ export async function resolveGoalChat(
   return resolveDefaultChat(client, workspaceId, goal.onBehalfOf, title);
 }
 
+/** The conversation an ActionRequest came from, as its requester is shown it (C-017). */
+export interface SourceChat {
+  readonly id: string;
+  readonly title: string | null;
+}
+
+/**
+ * Of each of `workerRunIds` — the Workers that raised some of `principalId`'s ActionRequests — the
+ * Chat its work was asked for in: the Turn that invoked the Task, else the goal's (its scheduled
+ * task's conversation, or the Turn it was proposed in). The same origins as `resolveTaskChat` /
+ * `resolveGoalChat` above, but a question rather than a delivery: no fallback to the person's
+ * latest Chat, and nothing created — a run with no conversation behind it is not in the map. Only an
+ * entry Chat `principalId` owns, of a Task that ran for them; a shared Chat of someone else's that
+ * RLS would show is never named. One query, whatever the number of runs.
+ */
+export async function readSourceChatsOfWorkerRuns(
+  client: PoolClient,
+  workspaceId: string,
+  principalId: string,
+  workerRunIds: readonly string[],
+): Promise<ReadonlyMap<string, SourceChat>> {
+  if (workerRunIds.length === 0) return new Map();
+  const result = await client.query<{ worker_run_id: string; id: string; title: string | null }>(
+    `select r.id as worker_run_id, c.id, c.title
+       from worker_runs r
+       join tasks t on t.workspace_id = r.workspace_id and t.id = r.task_id
+       left join activities invoked
+         on invoked.workspace_id = t.workspace_id and invoked.id = t.created_by_activity_id
+       left join goal_runs g on g.workspace_id = t.workspace_id and g.id = t.goal_run_id
+       left join triggers s on s.workspace_id = g.workspace_id and s.id = g.trigger_id
+       left join activities proposed
+         on proposed.workspace_id = g.workspace_id and proposed.id = g.originated_in_turn_id
+       join chats c
+         on c.workspace_id = r.workspace_id
+        and c.id = coalesce(invoked.chat_id, s.chat_id, proposed.chat_id)
+      where r.workspace_id = $1 and r.id = any($2::uuid[])
+        and t.on_behalf_of = $3::uuid and c.owner_principal_id = $3::uuid
+        and c.agent_kind = 'entry'`,
+    [workspaceId, [...new Set(workerRunIds)], principalId],
+  );
+  return new Map(result.rows.map((row) => [row.worker_run_id, { id: row.id, title: row.title }]));
+}
+
 async function triggerChatId(
   client: PoolClient,
   workspaceId: string,

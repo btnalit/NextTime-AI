@@ -1154,7 +1154,7 @@ function ProposedStep({
             {checks.map((check) => (
               <li key={check.key} className="row-wrap">
                 <span className="text-3">{checkKindLabel(check.kind, t)}</span>
-                <span>{planCheckSentence(check, gateNames, t)}</span>
+                <span className="wrap-anywhere">{planCheckSentence(check, gateNames, t)}</span>
               </li>
             ))}
           </ul>

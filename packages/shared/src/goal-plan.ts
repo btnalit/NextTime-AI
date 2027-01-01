@@ -159,6 +159,51 @@ export const StepAcceptanceCheckSchema = z.discriminatedUnion('kind', [
 
 export type StepAcceptanceCheck = z.infer<typeof StepAcceptanceCheckSchema>;
 
+/** OC-0: what the two values of a reading-compare check are held to — `equals`: one scalar on each
+ *  side, equal as JSON; `same_set`: a list of scalars on each side, the same whatever their order
+ *  and repeats. */
+export const OBSERVE_COMPARE_RELATION_VALUES = ['equals', 'same_set'] as const;
+export type ObserveCompareRelation = (typeof OBSERVE_COMPARE_RELATION_VALUES)[number];
+
+const ComparePathSchema = z.string().trim().min(1).max(PREDICATE_PATH_MAX);
+
+/**
+ * OC-0 (docs/reading-compare-check-design-2026-12-31.md §6.1): a reading-compare check — a value the
+ * step's Worker reported, against one the platform observes for itself. `reading.path` takes the
+ * value from the step's own accepted output; `observe` is the observe-class Operation the platform
+ * asks, with the `path` that takes the other value from its answer (both JMESPath, the expressions
+ * predicates use); `relation` is what the two must be to each other. Only a Worker step has an
+ * output to read, so only its acceptance may hold one (I-OC7). This version reads one a later
+ * version stored and makes none: see {@link WorkerStepAcceptanceCheckSchema}.
+ */
+export const ObserveCompareCheckSchema = z
+  .object({
+    kind: z.literal('observe_compare'),
+    key: StepKeySchema,
+    reading: z.object({ path: ComparePathSchema }).strict(),
+    observe: ObservationAbsenceCheckSchema.extend({ path: ComparePathSchema }).strict(),
+    relation: z.enum(OBSERVE_COMPARE_RELATION_VALUES),
+  })
+  .strict();
+
+export type ObserveCompareCheck = z.infer<typeof ObserveCompareCheckSchema>;
+
+/** One acceptance check of a stored Worker step: {@link StepAcceptanceCheckSchema}, or a
+ *  reading-compare check (OC-0). What a plan being written may hold is
+ *  {@link StepAcceptanceCheckSchema} alone. */
+export const WorkerStepAcceptanceCheckSchema = z.discriminatedUnion('kind', [
+  ...StepAcceptanceCheckSchema.options,
+  ObserveCompareCheckSchema,
+]);
+
+export type WorkerStepAcceptanceCheck = z.infer<typeof WorkerStepAcceptanceCheckSchema>;
+
+/** OC-0: whether this version makes a step's acceptance check — a reading-compare check is a later
+ *  version's to make: a plan with one is neither taken nor run here. */
+export function isStepCheckMade(check: WorkerStepAcceptanceCheck): check is StepAcceptanceCheck {
+  return check.kind !== 'observe_compare';
+}
+
 /**
  * S11 GO5d-1 (plan §4.5): one input binding of a step — the value its attempt's input gets at `to`
  * comes from step `from`'s output, read with the JMESPath `path` (the expressions predicates use).
@@ -270,7 +315,7 @@ export const WorkerPlanStepSchema = z
     maxAttempts: z.number().int().min(1).max(MAX_STEP_ATTEMPTS).optional(),
     reconcile: z.array(StepReconcileSchema).min(1).max(MAX_STEP_RECONCILE_DECLARATIONS).optional(),
     acceptance: z
-      .array(StepAcceptanceCheckSchema)
+      .array(WorkerStepAcceptanceCheckSchema)
       .min(1)
       .max(MAX_STEP_ACCEPTANCE_CHECKS)
       .optional(),
@@ -420,7 +465,7 @@ export function longestApprovalWait(
 }
 
 /** The acceptance checks `step` declares; an approval step declares none (GO19). */
-export function stepAcceptance(step: PlanStep): readonly StepAcceptanceCheck[] {
+export function stepAcceptance(step: PlanStep): readonly WorkerStepAcceptanceCheck[] {
   return step.kind === 'approval' ? [] : (step.acceptance ?? []);
 }
 
@@ -546,11 +591,19 @@ export const GoalPlanSchema = z
 
 export type GoalPlan = z.infer<typeof GoalPlanSchema>;
 
+/** OC-0: a Worker step as it is submitted — its acceptance holds no reading-compare check, which
+ *  this version does not make. */
+export const ProposedWorkerPlanStepSchema = WorkerPlanStepSchema.extend({
+  acceptance: z.array(StepAcceptanceCheckSchema).min(1).max(MAX_STEP_ACCEPTANCE_CHECKS).optional(),
+});
+
+export type ProposedWorkerPlanStep = z.infer<typeof ProposedWorkerPlanStepSchema>;
+
 /** GO19a: a step of a plan as it is submitted — a Worker's or a checkpoint; `operation` steps are
  *  not taken yet. A Worker step may say its kind, and is stored without it (the kernel's
  *  `parsePlan`). */
 export const ProposedPlanStepSchema = z.discriminatedUnion('kind', [
-  WorkerPlanStepSchema,
+  ProposedWorkerPlanStepSchema,
   ApprovalPlanStepSchema,
 ]);
 

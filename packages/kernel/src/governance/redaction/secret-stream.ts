@@ -1,4 +1,8 @@
-import { FLAG_SEPARATOR, NAME_SEPARATOR } from '../../substrate/redaction/separators.js';
+import {
+  AFTER_JSON_ESCAPE,
+  FLAG_SEPARATOR,
+  NAME_SEPARATOR,
+} from '../../substrate/redaction/separators.js';
 import {
   type Segment,
   TailMasker,
@@ -70,7 +74,13 @@ const PIECE_SLICE_CHARS = 16_384;
  *  across (a secret's characters are base64, hex and ASCII punctuation). */
 const BREAKS_A_SECRET_RUN = /[\s\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/;
 
-const SCHEME_WORD_BEFORE = /(?:^|[^A-Za-z0-9_])(bearer|basic)$/i;
+/** `Bearer` or `Basic` where its rule in `secret-values.ts` starts one, at the end of a slice of
+ *  `SCHEME_WORD_REACH` characters: the word, and the longest escape before it (`\u000a`). */
+const SCHEME_WORD_BEFORE = new RegExp(
+  String.raw`(?:^|(?<=[^A-Za-z0-9_])|${AFTER_JSON_ESCAPE})(bearer|basic)$`,
+  'i',
+);
+const SCHEME_WORD_REACH = 12;
 
 /** A name at the end of a short slice, with as much of a separator as has arrived: `password`
  *  followed by `: `, `=`, ` ` (a `--flag`'s separator, or the space before a `:` or `=` still to
@@ -215,7 +225,9 @@ function safeCut(raw: string): number {
   let beforeSpace = cut;
   while (beforeSpace > 0 && /\s/.test(raw.charAt(beforeSpace - 1))) beforeSpace -= 1;
   if (beforeSpace < cut) {
-    const scheme = SCHEME_WORD_BEFORE.exec(raw.slice(Math.max(0, beforeSpace - 7), beforeSpace));
+    const scheme = SCHEME_WORD_BEFORE.exec(
+      raw.slice(Math.max(0, beforeSpace - SCHEME_WORD_REACH), beforeSpace),
+    );
     if (scheme?.[1] !== undefined) cut = beforeSpace - scheme[1].length;
   }
 
