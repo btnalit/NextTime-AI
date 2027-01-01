@@ -3,7 +3,7 @@
 // "RESULT ok" and which do not — above all, that a skipped or failed raw-secret scrub is never "ok"
 // (review of #555's runbook) and that the log says what to run again. Also the steps 审查 #488 asked
 // for on #556: stale single-file mounts are refreshed, no acceptance fixture is left running, and
-// the caddy log check runs inside the apply.
+// the caddy log check runs inside the apply; the docker proxy check too (legacy 1164).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -93,12 +93,17 @@ for (const mounted of [
   'deploy/caddy/Caddyfile',
   'deploy/backup/backup.sh',
   'deploy/update-feed/update-feed.sh',
+  'deploy/docker-proxy-gate/haproxy.cfg.template',
 ]) {
   file(path.join(repo, mounted), 'current\n');
 }
 file(
   path.join(repo, 'scripts/check-caddy-log-redaction.sh'),
   'echo "PASS logged url=$1 since=$LOGS_SINCE"\n[ "${STUB_CADDY_CHECK_RC:-0}" -eq 0 ] || echo "FAIL probe lines-with-the-synthetic-value=2"\nexit "${STUB_CADDY_CHECK_RC:-0}"\n',
+);
+file(
+  path.join(repo, 'scripts/check-docker-proxies.sh'),
+  '[ -z "${STUB_PROXIES_FAIL:-}" ] || { echo "FAIL rules stub"; exit 1; }\necho "PASS rules stub since=$LOGS_SINCE"\n',
 );
 file(path.join(repo, 'scripts/build-images.sh'), 'exit 0\n');
 file(
@@ -238,6 +243,32 @@ test('the caddy log check fails: degraded, with the commands to recreate caddy a
   assert.match(
     r.log,
     /^STEP caddy-log-redaction WARNING .* docker compose up -d --no-deps --no-build --force-recreate caddy && sh scripts\/check-caddy-log-redaction\.sh https:\/\/127\.0\.0\.1:8443$/m,
+  );
+});
+
+test('the docker proxy check runs over the log lines since the apply began; failed: degraded, with the command', () => {
+  const ok = apply();
+  assert.match(
+    ok.log,
+    /^STEP docker-proxies PASS rules stub since=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m,
+  );
+  // After S2, which is what sends requests through the docker gate.
+  assert.ok(ok.log.indexOf('STEP docker-proxies') > ok.log.indexOf('STEP S3 '), ok.log);
+  const r = apply({ STUB_PROXIES_FAIL: '1' });
+  assert.equal(r.result, 'RESULT degraded=docker-proxies');
+  assert.match(r.log, /^STEP docker-proxies FAIL rules stub$/m);
+  assert.match(
+    r.log,
+    /^STEP docker-proxies WARNING .* docker compose up -d --no-deps --no-build --force-recreate --wait docker-socket-proxy-gate && sh scripts\/check-docker-proxies\.sh$/m,
+  );
+});
+
+test('a docker socket proxy still reading its old rules is recreated', () => {
+  const r = apply({ STUB_STALE_MOUNT: 'docker-socket-proxy-gate' });
+  assert.equal(r.result, 'RESULT ok');
+  assert.match(
+    r.calls,
+    /^docker compose up -d --no-deps --no-build --force-recreate docker-socket-proxy-gate$/m,
   );
 });
 

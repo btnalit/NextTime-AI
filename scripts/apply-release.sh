@@ -64,8 +64,9 @@
 #      (MOUNT_REFRESH below)
 #   7. acceptance S3 → S1 → S2 → S4 (failures are counted and reported, not fatal: the stack is
 #      already on the new release; read the per-suite logs and decide whether to roll back —
-#      release.md §5); then no acceptance fixture may be left running, and caddy's logs must carry
-#      no credential (scripts/check-caddy-log-redaction.sh, legacy 236)
+#      release.md §5); then no acceptance fixture may be left running, caddy's logs must carry
+#      no credential (scripts/check-caddy-log-redaction.sh, legacy 236), and the docker socket
+#      proxies must run under this release's rules (scripts/check-docker-proxies.sh, legacy 1164)
 #   8. BACKUP_NOW on the new release; keep the newest 3 pre-upgrade dumps (maintainer
 #      2026-10-01) — reached only after 2–6 succeeded, so a failed apply never prunes a rollback
 #      point; keep this project's images of the newest 2 releases (scripts/prune-images.sh);
@@ -76,14 +77,14 @@
 #
 # "Degraded" also covers the data-directory steps before the dump whose failure breaks a service
 # later (backups/last-success, config/update-feed, config/egress-sources.json), a stale mount that
-# could not be refreshed (step 6), an acceptance fixture still running and a failed caddy log check
-# (step 7) — each prints a WARNING and the command to fix it. Not fatal and not "degraded", by
-# design: backup freshness (step 1, reported before this run's own dump), a failed `git fetch` when
-# the tag is already here, the migration dry-run listing (the real apply is checked), the BuildKit
-# frontend pre-pull (acceptance shows its effect), and the housekeeping in step 8 — pre-upgrade
-# dump retention, image retention, expired workspaces — whose failure only leaves extra files,
-# images or workspaces behind for the next apply. Exit status: 1 for "RESULT failed-at=…", else 0 —
-# so exit 0 is not success: read the RESULT line.
+# could not be refreshed (step 6), an acceptance fixture still running and a failed caddy log or
+# docker proxy check (step 7) — each prints a WARNING and the command to fix it. Not fatal and not
+# "degraded", by design: backup freshness (step 1, reported before this run's own dump), a failed
+# `git fetch` when the tag is already here, the migration dry-run listing (the real apply is
+# checked), the BuildKit frontend pre-pull (acceptance shows its effect), and the housekeeping in
+# step 8 — pre-upgrade dump retention, image retention, expired workspaces — whose failure only
+# leaves extra files, images or workspaces behind for the next apply. Exit status: 1 for "RESULT
+# failed-at=…", else 0 — so exit 0 is not success: read the RESULT line.
 set -u
 
 # Step 3 checks out another tag, which can rewrite this very file while sh is still reading it.
@@ -346,11 +347,11 @@ fi
 # 6b. A single-file bind mount keeps the inode the container started with: once `git checkout`
 #     replaced the file, the container still reads the old one, and `up -d` recreates a service only
 #     when its definition or image changed — caddy kept the old Caddyfile (legacy 236), and the
-#     digest-pinned backup / update-feed services keep their old scripts for good. So every
-#     always-on service with such a mount is compared with the checkout and recreated when it
-#     differs. scripts/validate-compose.mjs fails when docker-compose.yml gains a mount not listed
-#     here. Entries: <service>:<file in the checkout>:<path in the container>.
-MOUNT_REFRESH="caddy:deploy/caddy/Caddyfile:/etc/caddy/Caddyfile backup:deploy/backup/backup.sh:/backup.sh update-feed:deploy/update-feed/update-feed.sh:/update-feed.sh"
+#     digest-pinned backup / update-feed / docker-socket-proxy-gate services keep their old files for
+#     good. So every always-on service with such a mount is compared with the checkout and recreated
+#     when it differs. scripts/validate-compose.mjs fails when docker-compose.yml gains a mount not
+#     listed here. Entries: <service>:<file in the checkout>:<path in the container>.
+MOUNT_REFRESH="caddy:deploy/caddy/Caddyfile:/etc/caddy/Caddyfile backup:deploy/backup/backup.sh:/backup.sh update-feed:deploy/update-feed/update-feed.sh:/update-feed.sh docker-socket-proxy-gate:deploy/docker-proxy-gate/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template"
 # The service is already up here, so a failure degrades the apply instead of failing it.
 if mounted=$(mktemp /tmp/apply-release-mount.XXXXXX); then
   for m in $MOUNT_REFRESH; do
@@ -375,7 +376,7 @@ if mounted=$(mktemp /tmp/apply-release-mount.XXXXXX); then
   done
   rm -f "$mounted"
 else
-  echo "STEP mount-refresh WARNING could not create a temp file to compare the mounts — recreate them by hand: docker compose up -d --no-deps --no-build --force-recreate caddy backup update-feed"
+  echo "STEP mount-refresh WARNING could not create a temp file to compare the mounts — recreate them by hand: docker compose up -d --no-deps --no-build --force-recreate caddy backup update-feed docker-socket-proxy-gate"
   degrade mount-refresh
 fi
 sleep 30
@@ -456,6 +457,19 @@ if [ -f scripts/check-caddy-log-redaction.sh ]; then
       echo "STEP caddy-log-redaction WARNING caddy may be reading an old Caddyfile — recreate it and check again: docker compose up -d --no-deps --no-build --force-recreate caddy && sh scripts/check-caddy-log-redaction.sh https://$bind:8443"
       degrade caddy-log-redaction
     fi
+  fi
+fi
+
+# 7d. The docker socket proxies with a rule file run under this release's rules (legacy 1164), and
+#     refused nothing since this apply started — which includes what S2 had the docker gate do.
+#     Read-only.
+if [ -f scripts/check-docker-proxies.sh ]; then
+  LOGS_SINCE="$START" sh scripts/check-docker-proxies.sh </dev/null >"$LOG_DIR/apply-$TAG-$TS-docker-proxies.log" 2>&1
+  proxies_rc=$?
+  sed 's/^/STEP docker-proxies /' "$LOG_DIR/apply-$TAG-$TS-docker-proxies.log"
+  if [ "$proxies_rc" -ne 0 ]; then
+    echo "STEP docker-proxies WARNING a docker socket proxy may be running under other rules than this release's, or refuses a request its service makes — recreate it and check again: docker compose up -d --no-deps --no-build --force-recreate --wait docker-socket-proxy-gate && sh scripts/check-docker-proxies.sh"
+    degrade docker-proxies
   fi
 fi
 
