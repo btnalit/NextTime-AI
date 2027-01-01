@@ -12,6 +12,9 @@ import { defaultWorkerCapabilities } from './handle-mint.js';
  * WorkerSpec `capabilities`, else its WorkerDefinition's, else the platform's default for a
  * definition that names none (`defaultWorkerCapabilities`), which has it.
  *
+ * A Task its Worker starts in turn (`invoke_worker`) goes by its own definition: a declaration is not
+ * handed down, only a Handle's scope is.
+ *
  * Nothing is stored for it: the plan revision and the definition version a Task was created with
  * never change, so the answer does not either. A read-only run's narrowing (`readOnly`, I-T3) is not
  * a declaration of the step and is left out: a scheduled run's report writes Facts as before.

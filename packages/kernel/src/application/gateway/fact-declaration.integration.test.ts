@@ -439,6 +439,26 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(second).not.toBe(first);
         await expectRefused(second, BY_STEP);
       });
+
+      it('a revision made while its attempt runs changes nothing for that attempt', async () => {
+        const goalRunId = await startGoal(plain, { capabilities: ['get_object'] });
+        const running = await latestTask(goalRunId);
+        const change = { goalRunId, actor: { principalId: ownerId, role: 'owner' as const } };
+        await as(ownerId, (client) => pauseGoalRun(client, workspaceId, change));
+        await as(ownerId, (client) =>
+          reviseGoalRun(client, workspaceId, {
+            ...change,
+            basedOnRevision: 1,
+            plan: planOf(plain, { capabilities: ['assert_fact'] }),
+          }),
+        );
+        const [goal] = await raw<{ current_revision: number }>(
+          'select current_revision from goal_runs where workspace_id = $1 and id = $2',
+          [workspaceId, goalRunId],
+        );
+        expect(goal?.current_revision).toBe(2);
+        await expectRefused(running, BY_STEP);
+      });
     });
 
     it('a delegated Worker: its definition’s list decides, and the default writes Facts', async () => {
