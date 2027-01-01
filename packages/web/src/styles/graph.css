@@ -286,6 +286,12 @@
   overflow-wrap: anywhere;
 }
 
+/* Even digits: a masked time takes the same width on every run of the screenshot gate. */
+.graph-row-when,
+.graph-object-line {
+  font-variant-numeric: tabular-nums;
+}
+
 .graph-object-line {
   margin: 0;
   color: var(--text-3);
