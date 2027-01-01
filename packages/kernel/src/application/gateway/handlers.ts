@@ -3279,7 +3279,7 @@ const findProceduresHandler: CapabilityHandler = async (client, workspaceId, par
   let charsLeft = FIND_PROCEDURES_STEPS_CHARS;
   return {
     result: {
-      items: result.map(({ steps, parameters, ...match }) => {
+      items: result.map(({ steps, parameters, pinnedOperations, ...match }) => {
         const takes = { parameters: shownFreeTextIn(parameters) as Record<string, unknown> | null };
         const whole = { steps: procedureStepsAsRead(steps), ...takes };
         const shown = [whole, { ...takes, stepsOmitted: true as const }].find(
@@ -3289,7 +3289,7 @@ const findProceduresHandler: CapabilityHandler = async (client, workspaceId, par
         return {
           ...(shownFreeTextIn(match) as typeof match),
           outcomes: hints.get(`${match.procedureId}@${match.version}`) ?? { achieved: 0, total: 0 },
-          makesGoal: procedureMakesGoal({ steps, parameters }),
+          makesGoal: procedureMakesGoal({ steps, parameters, pinnedOperations }),
           ...(shown ?? { stepsOmitted: true as const }),
         };
       }),

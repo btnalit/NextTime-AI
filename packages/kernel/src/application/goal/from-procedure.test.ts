@@ -42,7 +42,14 @@ function template(
   steps: readonly ProcedureStep[],
   parameters: OutputSchema | null = null,
 ): ProcedureTemplate {
-  return { id: randomUUID(), version: 3, name: 'renew', steps, parameters };
+  return {
+    id: randomUUID(),
+    version: 3,
+    name: 'renew',
+    steps,
+    parameters,
+    pinnedOperations: null,
+  };
 }
 
 /** The problems `fn` is refused with. */

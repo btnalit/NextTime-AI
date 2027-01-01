@@ -2177,9 +2177,16 @@ export type TriggerRunSkipReason = (typeof TRIGGER_RUN_SKIP_REASON_VALUES)[numbe
 export const TriggerRunSkipReasonSchema = asEnum(TRIGGER_RUN_SKIP_REASON_VALUES);
 
 /** Why starting a TriggerRun's GoalRun was refused: its plan no longer passes the plan check
- *  (`plan_refused` — e.g. a Procedure parameter its schema now refuses), or the platform failed
+ *  (`plan_refused` — e.g. a Procedure parameter its schema now refuses), it does not because an
+ *  Operation it calls is no longer published in the definition the Procedure version was published
+ *  with (`operation_changed`, GO19b I-G13: every later run is refused the same way until the
+ *  Procedure has a new version and the Trigger names it), or the platform failed
  *  (`internal_error`). Each counts as one failure toward `pauseAfterFailures`. */
-export const TRIGGER_RUN_FAILURE_VALUES = ['plan_refused', 'internal_error'] as const;
+export const TRIGGER_RUN_FAILURE_VALUES = [
+  'plan_refused',
+  'operation_changed',
+  'internal_error',
+] as const;
 export type TriggerRunFailure = (typeof TRIGGER_RUN_FAILURE_VALUES)[number];
 export const TriggerRunFailureSchema = asEnum(TRIGGER_RUN_FAILURE_VALUES);
 

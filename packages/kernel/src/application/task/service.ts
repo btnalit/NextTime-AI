@@ -31,7 +31,7 @@ import {
   observeRefusal,
   readGatekeeperPlatformPolicy,
 } from '../gates/index.js';
-import { getProcedure, getWorkerDefinition } from '../worker/index.js';
+import { type ProcedureRow, getProcedure, getWorkerDefinition } from '../worker/index.js';
 import { returnChildBudgetToCaller } from './child-budget.js';
 import {
   type ParentAuthority,
@@ -913,6 +913,9 @@ export interface ProcedureMatch extends ProcedureCandidate {
   /** Legacy 1175: the version's steps and parameters schema as stored — the handler shows them. */
   readonly steps: readonly ProcedureStep[];
   readonly parameters: OutputSchema | null;
+  /** GO19b-3: the definitions its operation steps were published with: whether it makes a goal depends
+   *  on them. Not shown. */
+  readonly pinnedOperations: ProcedureRow['pinnedOperations'];
 }
 
 function toProcedureCandidate(object: GraphObject): ProcedureCandidate | undefined {
@@ -1059,7 +1062,12 @@ export async function findProcedures(
       for (const step of procedure.steps) {
         if (!(await stepUsableByCaller(client, workspaceId, caller, step))) return undefined;
       }
-      return { ...found, steps: procedure.steps, parameters: procedure.parameters };
+      return {
+        ...found,
+        steps: procedure.steps,
+        parameters: procedure.parameters,
+        pinnedOperations: procedure.pinnedOperations,
+      };
     },
     limit,
   );

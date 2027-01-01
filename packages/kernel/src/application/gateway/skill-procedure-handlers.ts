@@ -304,8 +304,17 @@ const publishProcedureHandler: CapabilityHandler = async (client, workspaceId, p
       templateProblems: procedureTemplateProblems,
     },
   );
+  const operations = record.pinnedOperations?.map(({ stepIndex, version: operationVersion }) => ({
+    stepIndex,
+    operationVersion,
+  }));
   return {
-    result: { id: record.id, version: record.version, status: record.status },
+    result: {
+      id: record.id,
+      version: record.version,
+      status: record.status,
+      ...(operations ? { operations } : {}),
+    },
     resourceType: 'procedure',
     resourceId: record.id,
     auditPayload: credentialReviewAudit(

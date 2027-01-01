@@ -1,0 +1,758 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { GoalPlan, Operation, OutputSchema, ProcedureStep, Role } from '@nexttime/shared';
+import type { Pool, PoolClient } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runMigrations } from '../../adapters/db/migrate.js';
+import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import type {
+  TaskSpawnInput,
+  TaskSupervisorClientPort,
+} from '../../adapters/supervisor-client/index.js';
+import {
+  markActionRequestExecuted,
+  startActionRequestExecution,
+} from '../../governance/approval/index.js';
+import { generateEphemeralHandleKeyPair } from '../../governance/capability/index.js';
+import {
+  deprecateOperation,
+  getPublishedOperation,
+  operationRecordDigest,
+  proposeOperation,
+  publishOperation,
+  registerGatekeeper,
+} from '../../governance/gatekeepers/index.js';
+import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
+import { startActivity } from '../../substrate/epistemic/index.js';
+import type { DomainEvent } from '../../substrate/outbox/index.js';
+import { advanceGoalRun } from '../goal/advance.js';
+import { listNotifications, registerTriggerUpdatedConsumer } from '../linkage/index.js';
+import type { OutboxDeliveryMeta } from '../outbox/index.js';
+import {
+  type PlatformSettings,
+  readPlatformSettings,
+  updatePlatformSettings,
+} from '../platform/index.js';
+import { completeTaskWithResult } from '../task/index.js';
+import { fireDueTrigger } from '../trigger/index.js';
+import {
+  type PinnedOperation,
+  getProcedure,
+  procedureDraftDigest,
+  proposeProcedure,
+  proposeWorkerDefinition,
+  publishWorkerDefinition,
+} from '../worker/index.js';
+import { withAdminClient } from './auth.js';
+import { dispatchCapability } from './dispatch.js';
+import type { ResolvedCaller } from './resolve-caller.js';
+
+/**
+ * Integration tests (real Postgres; auto-skip without DATABASE_URL) for GO19b-3
+ * (docs/procedure-steps-in-goals-design-2026-12-22.md §9.10, §11): a goal made from a Procedure with
+ * operation and approval steps.
+ *
+ *   - Publishing a Procedure records which definition each operation step calls — once, beside the
+ *     content and not in it.
+ *   - I-G13: a goal made from that version calls that definition. Once another is published, the plan
+ *     is refused — when proposed, when confirmed, when a scheduled task is made or resumed, and when
+ *     one comes due, whose creator is told — until the Procedure has a new version.
+ *   - No scheduled task that only reads runs one.
+ *   - Until GO19b-4 opens it (`goal/open-procedure-steps.ts`), none of this can be reached: `door`
+ *     opens it for the cases of what it will do.
+ *
+ * What a Procedure expands to step by step is `goal/from-procedure-steps.test.ts`'s; how the goal runs
+ * its operation steps, `goal-step-operation-runs.integration.test.ts`'s.
+ */
+const door = vi.hoisted(() => ({ open: false }));
+vi.mock('../goal/open-procedure-steps.js', async (original) => {
+  const kept = await original<typeof import('../goal/open-procedure-steps.js')>();
+  return {
+    procedureStepIsOpen: (step: Pick<ProcedureStep, 'kind'>) =>
+      door.open || kept.procedureStepIsOpen(step),
+  };
+});
+
+const DATABASE_URL = process.env.DATABASE_URL;
+const KERNEL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const MIGRATIONS_DIR = path.join(KERNEL_ROOT, 'migrations');
+
+const BUDGET = { maxTokens: 100_000, maxSteps: 10, maxRevisions: 2, maxWallClockSeconds: 3600 };
+const SITE: OutputSchema = {
+  type: 'object',
+  properties: { site: { type: 'string', minLength: 1 } },
+  required: ['site'],
+};
+const HOSTS: OutputSchema = { type: 'object', properties: { host: { type: 'string' } } };
+
+const REPUBLISH =
+  'is no longer published in the definition this version of the Procedure was published with — publish a new version of the Procedure to call the one published now';
+
+function operation(name: string, overrides: Partial<Operation> = {}): Operation {
+  return {
+    name,
+    binding: { kind: 'http', method: 'POST', path: `/${name}` },
+    params_schema: {
+      type: 'object',
+      properties: { host: { type: 'string' }, site: { type: 'string' } },
+    },
+    mode: 'execute',
+    blast_radius: 'low',
+    reversibility: false,
+    auto_approvable: true,
+    await_decision: false,
+    reads: [],
+    writes: [],
+    ...overrides,
+  };
+}
+/** The same Operation as its gate makes it later: another definition. */
+const V2: Partial<Operation> = { binding: { kind: 'http', method: 'POST', path: '/v2' } };
+
+type TriggerUpdatedEvent = Extract<DomainEvent, { type: 'TriggerUpdated' }>;
+
+const supervisor: TaskSupervisorClientPort = {
+  spawn: async (input: TaskSpawnInput) => ({
+    containerId: `container-${input.workerRunId}`,
+    ip: '198.51.100.31',
+  }),
+  terminate: async () => true,
+  status: async () => undefined,
+};
+
+/** What the HTTP transport answers for the call's refusal (it must refuse). */
+async function refusal(call: Promise<unknown>) {
+  let thrown: unknown;
+  try {
+    await call;
+  } catch (err) {
+    thrown = err;
+  }
+  if (thrown === undefined) throw new Error('expected the call to be refused');
+  return mapCapabilityError(thrown);
+}
+
+describe.runIf(DATABASE_URL !== undefined)(
+  'a goal from a Procedure with operation and approval steps — GO19b-3 (integration, real Postgres)',
+  () => {
+    let pool: Pool;
+    let privateKey: Awaited<ReturnType<typeof generateEphemeralHandleKeyPair>>['privateKey'];
+    let workspaceId: string;
+    let ownerId: string;
+    let gatekeeperId: string;
+    let worker: { definitionId: string; version: number };
+    let keptSettings: PlatformSettings;
+    /** An execute-class Operation of the test's own, published. */
+    let replace: string;
+
+    const as = <T>(principalId: string, fn: (client: PoolClient) => Promise<T>) =>
+      withWorkspace(pool, { workspaceId, principalId }, fn);
+    const admin = <T>(fn: (client: PoolClient) => Promise<T>) =>
+      withWorkspace(pool, { workspaceId, principalId: ownerId }, fn, { skipRoleSwitch: true });
+    /** Triggers off: to set a scene, never to show what a guard does. */
+    const raw = <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      admin(async (client) => {
+        await client.query('set local session_replication_role = replica');
+        return (await client.query(sql, [...params])).rows as T[];
+      });
+
+    const caller = (principalId: string, role: Role): ResolvedCaller => ({
+      channel: 'human',
+      principal: { workspaceId, id: principalId, kind: 'human', role, displayName: null },
+      session: {
+        workspaceId,
+        id: randomUUID(),
+        principalId,
+        kind: 'web',
+        onBehalfOf: principalId,
+        status: 'active',
+        createdAt: new Date(),
+        expiresAt: null,
+      },
+    });
+    /** As the workspace's owner, who asks for every goal here. */
+    const call = async <T = unknown>(name: string, params: Record<string, unknown>) =>
+      (await dispatchCapability({ pool }, caller(ownerId, 'owner'), name, params)) as T;
+    /** The problems `call` is refused with (400 `invalid_params`). */
+    async function problemsOf(name: string, params: Record<string, unknown>) {
+      const mapped = await refusal(call(name, params));
+      expect(mapped).toMatchObject({ status: 400, code: 'invalid_params' });
+      return (mapped.details as { problems: string[] }).problems;
+    }
+
+    const activity = (client: PoolClient, kind: string) =>
+      startActivity(client, workspaceId, { kind, principalId: ownerId });
+    async function publish(proposed: Operation): Promise<void> {
+      await as(ownerId, async (client) => {
+        await proposeOperation(client, workspaceId, {
+          gatekeeperId,
+          operation: proposed,
+          proposedBy: { id: ownerId, kind: 'human' },
+          activityId: (await activity(client, 'test.manifest')).id,
+        });
+        await publishOperation(client, workspaceId, { gatekeeperId, name: proposed.name });
+      });
+    }
+    const live = (name: string) =>
+      as(ownerId, async (client) => {
+        const found = await getPublishedOperation(client, workspaceId, gatekeeperId, name);
+        if (!found) throw new Error(`no published ${name}`);
+        return { version: found.version, digest: operationRecordDigest(found) };
+      });
+
+    const work = (fields: Record<string, unknown> = {}) =>
+      ({ kind: 'worker', ...worker, ...fields }) as ProcedureStep;
+    const act = (fields: Record<string, unknown> = {}) =>
+      ({
+        kind: 'operation',
+        gatekeeperId,
+        operationName: replace,
+        params: { host: 'web-1' },
+        ...fields,
+      }) as ProcedureStep;
+    const approval: ProcedureStep = { kind: 'approval', description: 'Replace it on this host?' };
+
+    interface Version {
+      readonly procedureId: string;
+      readonly version: number;
+      readonly published: Record<string, unknown>;
+      /** Its draft's, which the publisher read. */
+      readonly draftDigest: string;
+    }
+    /** Proposed, then published as the console does — the next version of `procedureId`, if given. */
+    async function procedure(
+      steps: readonly ProcedureStep[],
+      options: { parameters?: OutputSchema; procedureId?: string } = {},
+    ): Promise<Version> {
+      const draft = await as(ownerId, (client) =>
+        proposeProcedure(client, workspaceId, ownerId, {
+          origin: 'human',
+          name: `renew-${randomUUID().slice(0, 8)}`,
+          description: 'Renew the certificate of a host.',
+          steps,
+          ...options,
+        }),
+      );
+      expect(draft.pinnedOperations).toBeNull();
+      const draftDigest = procedureDraftDigest(draft);
+      const published = await call<Record<string, unknown>>('publish_procedure', {
+        procedureId: draft.id,
+        version: draft.version,
+        draftDigest,
+        credentialsReviewed: true,
+      });
+      return { procedureId: draft.id, version: draft.version, published, draftDigest };
+    }
+    const stored = async ({ procedureId, version }: Version) => {
+      const row = await as(ownerId, (client) =>
+        getProcedure(client, workspaceId, { procedureId, version }),
+      );
+      if (!row) throw new Error('no such Procedure version');
+      return row;
+    };
+    /** As published before the definitions were recorded. */
+    const forgetPins = ({ procedureId, version }: Version) =>
+      raw(
+        `update procedures set pinned_operations = null
+          where workspace_id = $1 and id = $2 and version = $3`,
+        [workspaceId, procedureId, version],
+      );
+    const makesGoal = async (of: Version) => {
+      const { name } = await stored(of);
+      const { items } = await call<{
+        items: { procedureId: string; version: number; makesGoal: boolean }[];
+      }>('find_procedures', { need: name });
+      const item = items.find(
+        (found) => found.procedureId === of.procedureId && found.version === of.version,
+      );
+      if (!item) throw new Error('find_procedures does not list it');
+      expect(item).not.toHaveProperty('pinnedOperations');
+      return item.makesGoal;
+    };
+
+    const proposal = (
+      { procedureId, version }: Pick<Version, 'procedureId' | 'version'>,
+      parameters?: Record<string, unknown>,
+    ) => ({
+      // Another each time: the same proposal again is the same run.
+      statement: `renew the certificate ${randomUUID().slice(0, 8)}`,
+      fromProcedure: { procedureId, version, ...(parameters ? { parameters } : {}) },
+      budget: BUDGET,
+    });
+    const park = (goalRunId: string) =>
+      raw('update goal_runs set next_tick_at = null where workspace_id = $1 and id = $2', [
+        workspaceId,
+        goalRunId,
+      ]);
+    async function propose(of: Version, parameters?: Record<string, unknown>): Promise<string> {
+      const { goalRunId } = await call<{ goalRunId: string }>(
+        'propose_goal',
+        proposal(of, parameters),
+      );
+      return goalRunId;
+    }
+    const planOf = async (goalRunId: string): Promise<GoalPlan> => {
+      const [row] = await raw<{ plan: GoalPlan }>(
+        'select plan from plan_revisions where workspace_id = $1 and goal_run_id = $2 and revision = 1',
+        [workspaceId, goalRunId],
+      );
+      if (!row) throw new Error('no revision 1');
+      return row.plan;
+    };
+    async function advance(goalRunId: string) {
+      await advanceGoalRun(
+        { pool, taskRuntime: { pool, privateKey, supervisorClient: supervisor } },
+        { workspaceId, goalRunId, requesterId: ownerId },
+      );
+      const [goal] = await raw<{
+        status: string;
+        pause_reason: string | null;
+        outcome: string | null;
+      }>(
+        'select status, pause_reason, outcome from goal_runs where workspace_id = $1 and id = $2',
+        [workspaceId, goalRunId],
+      );
+      await park(goalRunId);
+      return goal;
+    }
+    const requestsOf = (goalRunId: string) =>
+      raw<{ id: string; params: unknown; operation_digest: string; actor_runtime: string }>(
+        `select a.id, a.params, a.operation_digest, a.actor_runtime from action_requests a
+           join step_runs s on s.workspace_id = a.workspace_id and s.id = a.step_run_id
+          where a.workspace_id = $1 and s.goal_run_id = $2`,
+        [workspaceId, goalRunId],
+      );
+
+    const scheduled = (of: Version, fields: Record<string, unknown> = {}) => ({
+      name: 'Nightly renewal',
+      schedule: { kind: 'cron', expression: '0 3 * * *', timezone: 'UTC' },
+      action: { kind: 'procedure', procedureId: of.procedureId, version: of.version },
+      budget: BUDGET,
+      ...fields,
+    });
+
+    beforeAll(async () => {
+      pool = createPool();
+      await runMigrations(pool, MIGRATIONS_DIR);
+      ({ privateKey } = await generateEphemeralHandleKeyPair());
+      workspaceId = randomUUID();
+      ownerId = randomUUID();
+      await admin(async (client) => {
+        await client.query('insert into workspaces (id, name) values ($1, $2)', [
+          workspaceId,
+          'go19b-from-procedure',
+        ]);
+        await client.query(
+          `insert into principals (workspace_id, id, kind, role, display_name)
+           values ($1, $2, 'human', 'owner', 'owner')`,
+          [workspaceId, ownerId],
+        );
+        await client.query(
+          `insert into quotas (workspace_id, key, value, updated_by)
+           values ($1, 'task.daily_cost_budget_usd', '10'::jsonb, $2)`,
+          [workspaceId, ownerId],
+        );
+      });
+      gatekeeperId = await as(ownerId, async (client) => {
+        const gate = await registerGatekeeper(client, workspaceId, {
+          name: 'certificates',
+          transportKind: 'http',
+          target: 'example-certificates',
+          endpoint: 'http://127.0.0.1:9',
+          activityId: (await activity(client, 'test.connection')).id,
+          registeredBy: { id: ownerId, kind: 'human' },
+        });
+        return gate.gatekeeperId;
+      });
+      await raw(
+        `insert into capability_grants (workspace_id, principal_id, resource_type, resource_id, granted_by)
+         values ($1, $2, 'gatekeeper', $3::uuid, $2)`,
+        [workspaceId, ownerId, gatekeeperId],
+      );
+      worker = await as(ownerId, async (client) => {
+        const proposed = await proposeWorkerDefinition(client, workspaceId, ownerId, {
+          origin: 'human',
+          kind: 'worker',
+          definition: { systemPrompt: 'You do one step of a goal.' },
+        });
+        await publishWorkerDefinition(client, workspaceId, ownerId, {
+          definitionId: proposed.id,
+          version: proposed.version,
+        });
+        return { definitionId: proposed.id, version: proposed.version };
+      });
+      // One global row on the shared test database: put back after.
+      keptSettings = (await withAdminClient(pool, readPlatformSettings)).settings;
+      await withAdminClient(pool, (client) =>
+        updatePlatformSettings(
+          client,
+          { triggersEnabled: true, triggerActiveLimitPerPerson: 100 },
+          null,
+        ),
+      );
+    });
+
+    beforeEach(async () => {
+      door.open = true;
+      replace = `cert.replace-${randomUUID().slice(0, 8)}`;
+      await publish(operation(replace));
+    });
+
+    afterAll(async () => {
+      await withAdminClient(pool, (client) =>
+        updatePlatformSettings(
+          client,
+          {
+            triggersEnabled: keptSettings.triggersEnabled,
+            triggerActiveLimitPerPerson: keptSettings.triggerActiveLimitPerPerson,
+          },
+          null,
+        ),
+      );
+      // Nothing of this file is left for a later file's advancer or timer.
+      await raw(
+        `update goal_runs set status = 'cancelled', pause_reason = null, paused_by = null,
+                paused_by_authority = null, ended_at = now(), next_tick_at = null
+          where workspace_id = $1 and status not in ('completed', 'cancelled', 'failed')`,
+        [workspaceId],
+      );
+      await raw(
+        `update triggers set status = 'paused', pause_reason = 'requested', paused_by = created_by,
+                paused_by_authority = 'creator', next_run_at = null
+          where workspace_id = $1 and status = 'active'`,
+        [workspaceId],
+      );
+      await pool.end();
+    });
+
+    describe('publishing records the definition each operation step calls (I-G13, worker/0018)', () => {
+      it('the one published then, per step, said in the answer — and the digest the reviewer read stands', async () => {
+        const other = `${replace}-other`;
+        await publish(operation(other));
+        await publish(operation(other, V2));
+        const made = await procedure([work(), act(), approval, act({ operationName: other })]);
+        const first = await live(replace);
+        const second = await live(other);
+        expect(second.version).toBe(2);
+        expect(made.published).toEqual({
+          id: made.procedureId,
+          version: 1,
+          status: 'published',
+          operations: [
+            { stepIndex: 1, operationVersion: 1 },
+            { stepIndex: 3, operationVersion: 2 },
+          ],
+        });
+        const row = await stored(made);
+        const pins: PinnedOperation[] = [
+          { stepIndex: 1, mode: 'execute', ...first },
+          { stepIndex: 3, mode: 'execute', ...second },
+        ];
+        expect(row.pinnedOperations).toEqual(pins);
+        expect(procedureDraftDigest(row)).toBe(made.draftDigest);
+
+        // Another definition since changes nothing of it; the next version has it.
+        await publish(operation(replace, V2));
+        expect((await stored(made)).pinnedOperations).toEqual(pins);
+        const next = await procedure([act()], { procedureId: made.procedureId });
+        expect((await stored(next)).pinnedOperations).toEqual([
+          { stepIndex: 0, mode: 'execute', ...(await live(replace)) },
+        ]);
+      });
+
+      it('nothing for a Procedure without such a step', async () => {
+        const made = await procedure([work(), approval]);
+        expect(made.published).toEqual({
+          id: made.procedureId,
+          version: 1,
+          status: 'published',
+        });
+        expect((await stored(made)).pinnedOperations).toBeNull();
+      });
+
+      it('once: the database refuses another, a later first one, and one on a draft', async () => {
+        const made = await procedure([act()]);
+        const older = await procedure([act()]);
+        await forgetPins(older);
+        const pin = (of: Pick<Version, 'procedureId'>, value: string) =>
+          admin((client) =>
+            client.query(
+              'update procedures set pinned_operations = $3::jsonb where workspace_id = $1 and id = $2',
+              [workspaceId, of.procedureId, value],
+            ),
+          );
+        await expect(pin(made, '[]')).rejects.toThrow(/immutable once published/);
+        await expect(pin(older, '[]')).rejects.toThrow(/immutable once published/);
+        const draft = await as(ownerId, (client) =>
+          proposeProcedure(client, workspaceId, ownerId, {
+            origin: 'human',
+            name: 'draft',
+            description: '',
+            steps: [act()],
+          }),
+        );
+        await expect(pin({ procedureId: draft.id }, '[]')).rejects.toThrow(
+          /procedures_pinned_operations_published/,
+        );
+      });
+    });
+
+    describe('the goal made from it', () => {
+      it('runs to achieved: the Worker, the checkpoint, the action the platform takes, the check', async () => {
+        const made = await procedure(
+          [
+            work({ key: 'scan', outputSchema: HOSTS }),
+            approval,
+            act({
+              dependsOn: ['scan', 'step-2'],
+              params: undefined,
+              bindings: [
+                { to: 'site', from: '$params', path: 'site' },
+                { to: 'host', from: 'scan', path: 'host' },
+              ],
+            }),
+            { kind: 'verify', description: 'The site answers with the new certificate.' },
+          ],
+          { parameters: SITE },
+        );
+        expect(await makesGoal(made)).toBe(true);
+        const goalRunId = await propose(made, { site: 'main' });
+        const { digest } = await live(replace);
+        expect((await planOf(goalRunId)).steps).toMatchObject([
+          { key: 'scan' },
+          { key: 'step-2', kind: 'approval', approver: { kind: 'requester' } },
+          {
+            key: 'step-3',
+            kind: 'operation',
+            operation: { gatekeeperId, name: replace, digest },
+            params: { site: 'main' },
+          },
+        ]);
+        await call('confirm_goal', { goalRunId, revision: 1 });
+
+        await advance(goalRunId);
+        const [run] = await raw<{ task_id: string; run_id: string }>(
+          `select t.id as task_id, w.id as run_id from tasks t
+             join worker_runs w on w.workspace_id = t.workspace_id and w.task_id = t.id
+            where t.workspace_id = $1 and t.goal_run_id = $2`,
+          [workspaceId, goalRunId],
+        );
+        if (!run) throw new Error('the Worker step has no run');
+        await as(ownerId, (client) =>
+          completeTaskWithResult(client, workspaceId, ownerId, run.task_id, run.run_id, {
+            summary: 'done',
+            output: { host: 'web-7' },
+          }),
+        );
+        await advance(goalRunId);
+        await advance(goalRunId);
+        expect(await requestsOf(goalRunId)).toEqual([]);
+        const [asked] = await raw<{ id: string }>(
+          'select id from step_approvals where workspace_id = $1 and goal_run_id = $2',
+          [workspaceId, goalRunId],
+        );
+        const card = await call<{ cardDigest: string }>('get_step_approval', {
+          stepApprovalId: asked?.id,
+        });
+        await call('decide_step_approval', {
+          stepApprovalId: asked?.id,
+          decision: 'approve',
+          cardDigest: card.cardDigest,
+        });
+        await advance(goalRunId);
+        await advance(goalRunId);
+        const [request, ...more] = await requestsOf(goalRunId);
+        expect(more).toEqual([]);
+        expect(request).toMatchObject({
+          actor_runtime: 'platform',
+          operation_digest: digest,
+          params: { site: 'main', host: 'web-7' },
+        });
+        await as(ownerId, (client) =>
+          startActionRequestExecution(client, workspaceId, request?.id as string),
+        );
+        await as(ownerId, (client) =>
+          markActionRequestExecuted(client, workspaceId, request?.id as string),
+        );
+        expect(await advance(goalRunId)).toMatchObject({ status: 'verifying' });
+        await advance(goalRunId);
+        await call('confirm_goal_acceptance', { goalRunId });
+        expect(await advance(goalRunId)).toMatchObject({
+          status: 'completed',
+          outcome: 'achieved',
+        });
+      });
+
+      it('of a definition no longer published is refused, proposed or confirmed, until a new version', async () => {
+        const made = await procedure([act()]);
+        const proposed = await propose(made);
+        await publish(operation(replace, V2));
+        const problem = `step "step-1": operation: "${replace}" ${REPUBLISH}`;
+        expect(await problemsOf('propose_goal', proposal(made))).toEqual([problem]);
+        expect(await problemsOf('confirm_goal', { goalRunId: proposed, revision: 1 })).toEqual([
+          problem,
+        ]);
+
+        const next = await procedure([act()], { procedureId: made.procedureId });
+        const goalRunId = await propose(next);
+        expect((await planOf(goalRunId)).steps).toMatchObject([
+          { operation: { digest: (await live(replace)).digest } },
+        ]);
+        await call('confirm_goal', { goalRunId, revision: 1 });
+        await park(goalRunId);
+      });
+
+      it('of an Operation that only looks since is refused for the change, and the next version makes none', async () => {
+        const made = await procedure([act()]);
+        const looks = { mode: 'observe', binding: { kind: 'http', method: 'GET', path: '/' } };
+        await publish(operation(replace, looks as Partial<Operation>));
+        expect(await problemsOf('propose_goal', proposal(made))).toEqual([
+          `step "step-1": operation: "${replace}" ${REPUBLISH}`,
+        ]);
+        // Followed by hand it is published all the same: nothing in it speaks of a plan.
+        const next = await procedure([work(), act({ params: undefined })], {
+          procedureId: made.procedureId,
+        });
+        expect(await makesGoal(next)).toBe(false);
+        expect(await problemsOf('propose_goal', proposal(next))).toEqual([
+          expect.stringMatching(/^Procedure step 2 calls ".+", which is observe-class — /),
+        ]);
+      });
+
+      it('of a version published before that was recorded is refused: a new version has it', async () => {
+        const made = await procedure([act()]);
+        await forgetPins(made);
+        expect(await makesGoal(made)).toBe(false);
+        expect(await problemsOf('propose_goal', proposal(made))).toEqual([
+          expect.stringMatching(/does not record which definition .* publish a new version/),
+        ]);
+      });
+    });
+
+    describe('a scheduled task that runs it (§9.10)', () => {
+      it('cannot be read-only', async () => {
+        const made = await procedure([work(), act()]);
+        expect(await problemsOf('create_trigger', scheduled(made, { readOnly: true }))).toEqual([
+          'step "step-2": a read-only run takes no action — leave its operation steps out',
+        ]);
+        // A checkpoint is no action.
+        const asks = await procedure([work(), approval]);
+        await call('create_trigger', scheduled(asks, { readOnly: true }));
+      });
+
+      it('fails its run once the definition changed, and tells its creator; it is neither made nor resumed so, and a new version runs', async () => {
+        const made = await procedure([act()]);
+        const trigger = await call<{ id: string; nextRunAt: string; revision: number }>(
+          'create_trigger',
+          scheduled(made),
+        );
+        await publish(operation(replace, V2));
+        await fireDueTrigger(
+          { pool },
+          { workspaceId, triggerId: trigger.id, createdBy: ownerId },
+          { now: new Date(trigger.nextRunAt) },
+        );
+        expect(
+          await raw(
+            `select outcome, failure, goal_run_id from trigger_runs
+              where workspace_id = $1 and trigger_id = $2`,
+            [workspaceId, trigger.id],
+          ),
+        ).toEqual([{ outcome: 'failed', failure: 'operation_changed', goal_run_id: null }]);
+        expect(
+          await raw('select id from goal_runs where workspace_id = $1 and trigger_id = $2', [
+            workspaceId,
+            trigger.id,
+          ]),
+        ).toEqual([]);
+
+        // Its creator hears which it was.
+        let consumer:
+          | ((event: TriggerUpdatedEvent, meta: OutboxDeliveryMeta) => Promise<void> | void)
+          | undefined;
+        registerTriggerUpdatedConsumer(
+          {
+            subscribe: (_type, given) => {
+              consumer = given;
+              return () => undefined;
+            },
+          },
+          { pool },
+        );
+        for (const { id, payload } of await raw<{ id: string; payload: TriggerUpdatedEvent }>(
+          `select id, payload from outbox
+            where workspace_id = $1 and event_type = 'TriggerUpdated' and payload->>'triggerId' = $2`,
+          [workspaceId, trigger.id],
+        )) {
+          await consumer?.(payload, { outboxId: String(id), workspaceId });
+        }
+        const { items } = await as(ownerId, (client) =>
+          listNotifications(client, workspaceId, ownerId, {}),
+        );
+        expect(
+          items.filter((note) => note.subjectId === trigger.id).map((note) => note.data),
+        ).toEqual([{ failure: 'operation_changed' }]);
+
+        const problem = `step "step-1": operation: "${replace}" ${REPUBLISH}`;
+        expect(await problemsOf('create_trigger', scheduled(made))).toEqual([problem]);
+        await call('pause_trigger', { triggerId: trigger.id });
+        expect(await problemsOf('resume_trigger', { triggerId: trigger.id })).toEqual([problem]);
+
+        const next = await procedure([act()], { procedureId: made.procedureId });
+        await call('update_trigger', {
+          triggerId: trigger.id,
+          revision: trigger.revision,
+          action: scheduled(next).action,
+        });
+        await call('resume_trigger', { triggerId: trigger.id });
+        const run = await call<{ outcome: string; failure: string | null; goalRunId: string }>(
+          'run_trigger_now',
+          { triggerId: trigger.id },
+        );
+        expect(run).toMatchObject({ outcome: 'started', failure: null });
+        await park(run.goalRunId);
+      });
+
+      it('still fails `plan_refused` for anything else the plan is refused for', async () => {
+        const made = await procedure([act()]);
+        const trigger = await call<{ id: string; nextRunAt: string }>(
+          'create_trigger',
+          scheduled(made),
+        );
+        await as(ownerId, (client) =>
+          deprecateOperation(client, workspaceId, { gatekeeperId, name: replace }),
+        );
+        await fireDueTrigger(
+          { pool },
+          { workspaceId, triggerId: trigger.id, createdBy: ownerId },
+          { now: new Date(trigger.nextRunAt) },
+        );
+        expect(
+          await raw(
+            'select failure from trigger_runs where workspace_id = $1 and trigger_id = $2',
+            [workspaceId, trigger.id],
+          ),
+        ).toEqual([{ failure: 'plan_refused' }]);
+      });
+    });
+
+    describe('until GO19b-4 opens it', () => {
+      it.each([
+        ['operation', () => act({ params: undefined })],
+        ['approval', () => approval],
+      ] as const)(
+        'a Procedure with an %s step is published, its definitions recorded, and makes no goal by any way',
+        async (kind, step) => {
+          door.open = false;
+          const made = await procedure([work(), step()]);
+          expect((await stored(made)).pinnedOperations === null).toBe(kind === 'approval');
+          expect(await makesGoal(made)).toBe(false);
+          const closed = [expect.stringMatching(`^Procedure step 2 is an ${kind} step — `)];
+          expect(await problemsOf('propose_goal', proposal(made))).toEqual(closed);
+          expect(await problemsOf('create_trigger', scheduled(made))).toEqual(closed);
+        },
+      );
+    });
+  },
+);
