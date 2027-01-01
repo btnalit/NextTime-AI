@@ -1195,6 +1195,29 @@ describe.runIf(DATABASE_URL !== undefined)(
       ]);
     });
 
+    it('compares link types as the plan wrote them, and only shows the undeclared ones as one', async () => {
+      const w = await workspace();
+      const first = factOf('f1', FREE_LINK_TYPE);
+      const then = factOf('f1', `other ${FREE_LINK_TYPE}`);
+      await w.goal({
+        revisions: [[first], [then]],
+        looks: [
+          { check: first, seen: 'held' },
+          { check: then, seen: 'noFact' },
+        ],
+        round: { f1: 'passed' },
+      });
+      const { checkShapes } = await w.stats();
+      expect(checkShapes).toHaveLength(1);
+      expect(checkShapes[0]).toMatchObject({
+        kind: 'fact_predicate',
+        linkType: null,
+        uses: 2,
+        before: { held: 1, noFact: 1, notLookedAt: 0 },
+        after: { passed: 1, notPassed: 0, notReached: 1 },
+      });
+    });
+
     it('goes by the first look that settled, where a check was looked at more than once', async () => {
       const w = await workspace();
       const c1 = observe('c1');

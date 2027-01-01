@@ -37798,6 +37798,654 @@
     "sideEffects": false
   },
   {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "goal",
+    "minRole": "owner",
+    "mode": "observe",
+    "name": "get_goal_cost",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "goalRunId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "goalRunId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "goalRunId": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "cacheReadTokens": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "cacheWriteTokens": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "calls": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "costUsd": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "inputTokens": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "model": {
+                "type": "string"
+              },
+              "outputTokens": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "unknownCostCalls": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "calls",
+              "inputTokens",
+              "outputTokens",
+              "cacheReadTokens",
+              "cacheWriteTokens",
+              "costUsd",
+              "unknownCostCalls",
+              "provider",
+              "model"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "totals": {
+          "additionalProperties": false,
+          "properties": {
+            "cacheReadTokens": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cacheWriteTokens": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "calls": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "costUsd": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "inputTokens": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outputTokens": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unknownCostCalls": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "calls",
+            "inputTokens",
+            "outputTokens",
+            "cacheReadTokens",
+            "cacheWriteTokens",
+            "costUsd",
+            "unknownCostCalls"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "goalRunId",
+        "totals",
+        "models"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "goal",
+    "minRole": "owner",
+    "mode": "observe",
+    "name": "get_goal_cost_stats",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "format": "date",
+          "type": "string"
+        },
+        "from": {
+          "format": "date",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested": {
+          "additionalProperties": false,
+          "properties": {
+            "completed": {
+              "additionalProperties": false,
+              "properties": {
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "totals": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheReadTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "cacheWriteTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "calls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "costUsd": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "inputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "outputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "unknownCostCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "calls",
+                    "inputTokens",
+                    "outputTokens",
+                    "cacheReadTokens",
+                    "cacheWriteTokens",
+                    "costUsd",
+                    "unknownCostCalls"
+                  ],
+                  "type": "object"
+                },
+                "withCalls": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "goals",
+                "withCalls",
+                "totals"
+              ],
+              "type": "object"
+            },
+            "models": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "cacheReadTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "cacheWriteTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "goals": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "unknownCostCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "inputTokens",
+                  "outputTokens",
+                  "cacheReadTokens",
+                  "cacheWriteTokens",
+                  "costUsd",
+                  "unknownCostCalls",
+                  "provider",
+                  "model",
+                  "goals"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "notCompleted": {
+              "additionalProperties": false,
+              "properties": {
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "totals": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheReadTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "cacheWriteTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "calls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "costUsd": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "inputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "outputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "unknownCostCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "calls",
+                    "inputTokens",
+                    "outputTokens",
+                    "cacheReadTokens",
+                    "cacheWriteTokens",
+                    "costUsd",
+                    "unknownCostCalls"
+                  ],
+                  "type": "object"
+                },
+                "withCalls": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "goals",
+                "withCalls",
+                "totals"
+              ],
+              "type": "object"
+            },
+            "perCompletedGoal": {
+              "additionalProperties": false,
+              "properties": {
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "medianUsd": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p90Usd": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "goals",
+                "medianUsd",
+                "p90Usd"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "completed",
+            "notCompleted",
+            "perCompletedGoal",
+            "models"
+          ],
+          "type": "object"
+        },
+        "scheduled": {
+          "additionalProperties": false,
+          "properties": {
+            "completed": {
+              "additionalProperties": false,
+              "properties": {
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "totals": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheReadTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "cacheWriteTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "calls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "costUsd": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "inputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "outputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "unknownCostCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "calls",
+                    "inputTokens",
+                    "outputTokens",
+                    "cacheReadTokens",
+                    "cacheWriteTokens",
+                    "costUsd",
+                    "unknownCostCalls"
+                  ],
+                  "type": "object"
+                },
+                "withCalls": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "goals",
+                "withCalls",
+                "totals"
+              ],
+              "type": "object"
+            },
+            "models": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "cacheReadTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "cacheWriteTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "goals": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "unknownCostCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "inputTokens",
+                  "outputTokens",
+                  "cacheReadTokens",
+                  "cacheWriteTokens",
+                  "costUsd",
+                  "unknownCostCalls",
+                  "provider",
+                  "model",
+                  "goals"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "notCompleted": {
+              "additionalProperties": false,
+              "properties": {
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "totals": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheReadTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "cacheWriteTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "calls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "costUsd": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "inputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "outputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "unknownCostCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "calls",
+                    "inputTokens",
+                    "outputTokens",
+                    "cacheReadTokens",
+                    "cacheWriteTokens",
+                    "costUsd",
+                    "unknownCostCalls"
+                  ],
+                  "type": "object"
+                },
+                "withCalls": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "goals",
+                "withCalls",
+                "totals"
+              ],
+              "type": "object"
+            },
+            "perCompletedGoal": {
+              "additionalProperties": false,
+              "properties": {
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "medianUsd": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p90Usd": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "goals",
+                "medianUsd",
+                "p90Usd"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "completed",
+            "notCompleted",
+            "perCompletedGoal",
+            "models"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "from",
+        "before",
+        "requested",
+        "scheduled"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
     "channel": "handle",
     "group": "goal",
     "minRole": "member",

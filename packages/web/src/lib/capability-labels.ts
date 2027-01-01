@@ -974,6 +974,20 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       'Lists goals, newest first: the workspace owner sees every goal, anyone else only their own.',
   },
+  get_goal_cost_stats: {
+    zh: '目标费用统计',
+    en: 'Goal costs',
+    zhHint: '统计一段时间里结束的目标在模型上花了多少，按模型分开；只有所有者看得到。',
+    enHint:
+      'Adds up what the goals that ended in a period spent on models, by model. Only the owner sees it.',
+  },
+  get_goal_cost: {
+    zh: '查看一个目标的模型费用',
+    en: "View a goal's model cost",
+    zhHint: '列出一个目标在每个模型上的调用、token 与费用；只有所有者看得到。',
+    enHint:
+      'Lists what one goal spent on each model: calls, tokens and cost. Only the owner sees it.',
+  },
   get_goal_stats: {
     zh: '目标成效',
     en: 'Goal results',

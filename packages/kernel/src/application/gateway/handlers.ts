@@ -381,6 +381,8 @@ import {
   listGatekeepersHandler,
   listOperationsHandler,
 } from './gatekeeper-read-handlers.js';
+// RS4-3 — what goals spent on model calls, the owner's.
+import { getGoalCostHandler, getGoalCostStatsHandler } from './goal-cost-handlers.js';
 // S11 GO5a: the `goal` reads; S11 GO5b: a person's operations on a run; S11 GO5c: proposing one
 // (goal-handlers.ts).
 import {
@@ -3428,6 +3430,8 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['list_goals', listGoalsHandler],
   // RS4 and AN5 — read-time goal statistics (eval-handlers.ts).
   ['get_goal_stats', getGoalStatsHandler],
+  ['get_goal_cost_stats', getGoalCostStatsHandler],
+  ['get_goal_cost', getGoalCostHandler],
   ['find_goal_precedents', findGoalPrecedentsHandler],
   ['get_goal_revision', getGoalRevisionHandler],
   ['list_goal_unresolved_actions', listGoalUnresolvedActionsHandler],

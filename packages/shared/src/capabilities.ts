@@ -5526,6 +5526,34 @@ const goalCapabilities = [
       'How the workspace’s goals have done, over every goal confirmed and ended in the period (whole UTC days, from ≤ day < before, either may be left out), what people asked for (requested) apart from what scheduled tasks started (scheduled): how each ended; of the goals the platform could check — the plan had a check it makes that expects a change, seen not to hold before the work — how many it saw achieved (platformChecked: a goal achieved over a failed check or refuted since is not one, and the goals it could not check are counted by why); how often people stepped in between confirming a goal and its end (interventions: gate, steer, stop; the opening and the closing confirmation left out); and how many of the goals recorded achieved their requester has refuted since (refutations, a lower bound). Then the checks of the goals no Procedure was the plan of, by what they look at; how people answered action approvals and checkpoints, and how long they took once at least ten were answered; the Skill versions published by what their evaluation had found; and what entry agents handed straight to a Worker beside what went through a goal. Counts only: no goal, Task or person is named, and a check’s parameters and expected values are not shown. Builder floor.',
   },
   {
+    // RS4-3 (docs/goal-stats-read-models-design-2027-01-01.md §3.5): what goals spent. The owner's, as
+    // what each person spent is (`get_llm_usage_daily`), and people alone: an agent that plans by
+    // what its goals cost would be choosing for the owner.
+    name: 'get_goal_cost_stats',
+    group: 'goal',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'owner',
+    actsForPerson: true,
+    paramsSchema: z.object({ from: utcDay.optional(), before: utcDay.optional() }).strict(),
+    resultSchema: wire.GoalCostStatsWireSchema,
+    description:
+      'What the workspace’s goals spent on model calls, over the goals get_goal_stats counts for the same period (confirmed and ended in it, whole UTC days, from ≤ day < before, either may be left out), what people asked for (requested) apart from what scheduled tasks started (scheduled). A goal’s calls are those the Workers of its Tasks made: its steps, the child Tasks they handed on, the planner’s and the reviewers’ — not the conversation that proposed it. For the goals that completed and, apart, those that failed or were cancelled: how many, how many made a call, and their calls, tokens (input, output, cache read, cache write) and cost; the median and the 90th percentile of what one completed goal cost, over those whose every call has a known cost, once there are at least ten; and each model with how many goals called it. unknownCostCalls counts the calls whose cost is not known (a model without a price, an answer without usage): above 0 the cost is a lower bound. A goal’s whole cost is read on the day it ended, so a period does not add up to get_llm_usage_daily’s. Owner only.',
+  },
+  {
+    // RS4-3: apart from `get_goal`, which the requester and agents read too.
+    name: 'get_goal_cost',
+    group: 'goal',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'owner',
+    actsForPerson: true,
+    paramsSchema: z.object({ goalRunId: z.guid() }).strict(),
+    resultSchema: wire.GoalCostWireSchema,
+    description:
+      'What one goal spent on model calls, by model, so far when it has not ended: calls, tokens (input, output, cache read, cache write — together the goal’s usage.tokens) and cost, counted as get_goal_cost_stats counts them. Calls are metered in batches, so the last ones may be a moment late. Who cannot read the run gets 404 not_found. Owner only.',
+  },
+  {
     // S11 GO17 (goal-precedents.ts): the person's own earlier goals of the same kind, as records.
     name: 'find_goal_precedents',
     group: 'goal',
@@ -7060,6 +7088,9 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'set_agent_policy',
   // RS4: the workspace's goal statistics — for the people who maintain it, not for an agent to plan by.
   'get_goal_stats',
+  // RS4-3: and what goals cost, the owner's read as `get_llm_usage_daily` is.
+  'get_goal_cost_stats',
+  'get_goal_cost',
   // S11 GO5b: a person's operations on a GoalRun — the requester's decisions and the owner's stops
   // (the `goal` group comment). Never a Handle-scope member: an agent proposes a goal (GO5c), a
   // person confirms, steers and judges it.
