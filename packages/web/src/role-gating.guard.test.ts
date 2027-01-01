@@ -846,6 +846,10 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
     names: ['disable_principal', 'rotate_api_key'],
     why: 'MembersPage hands it canManage; the page needs list_principals',
   },
+  'components/members/AddMemberBack.tsx': {
+    names: ['add_member'],
+    why: 'C-010: PrincipalDetail shows it on a removed person, behind canManage (create_principal)',
+  },
   'components/members/RolePicker.tsx': {
     names: ['set_principal_role'],
     why: 'MembersTable draws it for an `editable` row and PrincipalDetail for canManage, both MembersPage’s canManage',
@@ -1071,6 +1075,8 @@ const ROUTE_LINK_ALLOWED: Readonly<Record<string, string>> = {
   'components/AuditPage.tsx':
     'its own filters and drawers in its own URL, on the route its reader already opened (batch 9d)',
   'components/audit/ExplainResultView.tsx': 'an in-page re-explain on the audit route, as above',
+  'components/systems/DisconnectSystem.tsx':
+    'C-011: the items of the impact lists; ImpactGroup renders each href as a `RouteLink`',
   'components/audit/SavedAuditFilters.tsx': 'the audit page as filtered now, on that page',
   'lib/saved-audit-filters.ts': 'the audit page’s own filters, kept as its address',
   'session/useSessionMachine.ts':
