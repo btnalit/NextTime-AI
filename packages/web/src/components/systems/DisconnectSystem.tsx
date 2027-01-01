@@ -6,6 +6,7 @@ import type {
 import { type FormEvent, type ReactNode, useCallback, useState } from 'react';
 import { useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
 import { useResource } from '../../hooks/useResource.js';
+import { workerItemId } from '../../lib/catalog.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { actionKindTagText, formatDateTime, formatRelative } from '../../lib/format.js';
 import { detachEndedText, reattachErrors } from '../../lib/gate-detachment.js';
@@ -310,9 +311,9 @@ function DisconnectImpact({ preview }: { readonly preview: GatekeeperDetachPrevi
       key: 'workers',
       title: 'Worker',
       items: preview.workers.map((row) => ({
-        key: row.id,
+        key: workerItemId(row),
         text: row.name,
-        href: hrefs.catalog('workers', row.id),
+        href: hrefs.catalog('workers', workerItemId(row)),
       })),
     },
     {

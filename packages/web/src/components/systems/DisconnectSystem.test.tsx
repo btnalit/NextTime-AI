@@ -8,10 +8,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
+import { workerItemId } from '../../lib/catalog.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
-import type { SystemView } from '../../lib/router.js';
+import { type SystemView, hrefs } from '../../lib/router.js';
 import {
   NO_HELD_BACK,
   SystemAccessDetail,
@@ -252,11 +253,17 @@ describe('disconnecting a system (C-011)', () => {
     );
     expect(text('disconnect-impact-scheduled-tasks')).toBe('定时任务 · 1周一整理（已暂停）');
     expect(text('disconnect-impact-goals')).toBe('进行中的目标 · 1把旧笔记归档');
-    expect(
-      within(within(sheet).getByTestId('disconnect-impact-procedures'))
-        .getByRole('link', { name: '每周归档' })
-        .getAttribute('href'),
-    ).toContain('pr-1');
+    // Each opens the very row its list has: a Worker's is one version of it.
+    for (const [group, name, href] of [
+      ['workers', '整理员', hrefs.catalog('workers', workerItemId({ id: 'wd-1', version: 2 }))],
+      ['procedures', '每周归档', hrefs.catalog('procedures', 'pr-1')],
+    ] as const) {
+      expect(
+        within(within(sheet).getByTestId(`disconnect-impact-${group}`))
+          .getByRole('link', { name })
+          .getAttribute('href'),
+      ).toBe(href);
+    }
     expect(sheet.textContent).toContain(
       '1 个正在执行的请求照常跑完。2 个已发布的动作、历史和审计都保留',
     );
