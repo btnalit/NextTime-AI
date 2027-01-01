@@ -557,9 +557,10 @@ export function revisionProblems(err: unknown): readonly OutputProblem[] | null 
 
 /** The failure of `step` the planner is asked about, or `null` when the platform still moves the
  *  step on its own (a rework due, a transient failure under its attempt limit) or no plan change
- *  can be what it waits for (an outcome to reconcile, lost authority) — or, GO19, the step is of a
- *  kind this version does not run, or (OC-0) has an acceptance check it does not make: a plan that
- *  could be proposed here would only leave the check out. */
+ *  can be what it waits for (an outcome to reconcile, lost authority) — or, GO19, no Worker ran it:
+ *  what an approver said no to, or an action that was not taken, is the requester's to answer — or
+ *  (OC-0) it has an acceptance check this version does not make: a plan that could be proposed here
+ *  would only leave the check out. */
 export async function plannableFailure(
   client: PoolClient,
   workspaceId: string,

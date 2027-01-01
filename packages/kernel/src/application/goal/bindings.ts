@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   type BindingUnavailableReason,
   OUTPUT_MAX_CHARS,
+  type OperationPlanStep,
   type PlanHint,
   SECRET_FIELD_MASK,
   type StepBinding,
@@ -47,6 +48,9 @@ import type { StepRunRow } from './types.js';
  * reads the rest. The audit of the step's start names where (`redactedInput`). Of a Worker step
  * only — the params of an operation go to an external system as they are, and would write the mark
  * there as if it were the value.
+ *
+ * GO19b: an operation step's bindings put their values in its `params` by the same rules; what the
+ * params then hold of a redacted value refuses the request itself (`raiseGovernedRequest`).
  */
 
 export type AssembledInput =
@@ -64,8 +68,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** A binding as a pause names it: `bindings[0] (input.host from step "a", hosts[0])`. */
-function described(step: WorkerPlanStep, binding: StepBinding, index: number): string {
-  return `step ${step.key}: bindings[${index}] (input.${binding.to} from step ${binding.from}, ${binding.path})`;
+function described(
+  step: WorkerPlanStep | OperationPlanStep,
+  binding: StepBinding,
+  index: number,
+): string {
+  const field = step.kind === 'operation' ? 'params' : 'input';
+  return `step ${step.key}: bindings[${index}] (${field}.${binding.to} from step ${binding.from}, ${binding.path})`;
 }
 
 /** A step's accepted output as the bindings that take from it are judged — made once per step,
@@ -359,18 +368,20 @@ async function takeValue(
 }
 
 /**
- * The input attempt of `entry`'s step starts with — see the module comment. `steps` are the run's
- * StepRuns (superseded ones included); the one a binding takes from is the live StepRun of its key.
+ * The input attempt of `entry`'s step starts with — an operation step's params — see the module
+ * comment. `steps` are the run's StepRuns (superseded ones included); the one a binding takes from
+ * is the live StepRun of its key.
  */
 export async function assembleStepInput(
   client: PoolClient,
   workspaceId: string,
-  entry: WorkerPlanStep,
+  entry: WorkerPlanStep | OperationPlanStep,
   steps: readonly StepRunRow[],
 ): Promise<AssembledInput> {
   const bindings = entry.bindings ?? [];
-  if (bindings.length === 0) return { kind: 'ready', input: entry.input };
-  let input: Record<string, unknown> = isRecord(entry.input) ? entry.input : {};
+  const written = entry.kind === 'operation' ? (entry.params ?? {}) : entry.input;
+  if (bindings.length === 0) return { kind: 'ready', input: written };
+  let input: Record<string, unknown> = isRecord(written) ? written : {};
   const judged = judging(client, workspaceId);
   for (const [index, binding] of bindings.entries()) {
     const taken = await takeValue(judged, binding, steps);

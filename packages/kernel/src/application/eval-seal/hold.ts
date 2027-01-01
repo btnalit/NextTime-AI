@@ -143,6 +143,8 @@ export type ProbeHoldPath =
   | 'capability_call'
   /** A Worker start (an `invoke_worker`, a goal step, a retry, an evaluation trial). */
   | 'worker_start'
+  /** The platform's request for an operation step of a goal (GO19b): no Worker, no Handle. */
+  | 'operation_start'
   /** An entry agent's Turn. */
   | 'entry_start';
 

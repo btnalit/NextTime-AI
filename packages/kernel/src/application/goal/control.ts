@@ -387,18 +387,20 @@ export async function cancelGoalRun(
   // S11 GO9a: its planning ends with it; the cancelling run terminates the planner's Task.
   await closePlanning(client, workspaceId, goal.id, input.actor.principalId, 'run_left');
   const steps = await lockStepRuns(client, workspaceId, goal.id);
-  const cancelled: string[] = [];
-  for (const step of steps) {
-    if (ENDED_STEP_STATUSES.has(step.status)) continue;
-    await moveStepRun(client, actor, step, 'cancel', { audit: { reason: 'goal_cancelled' } });
-    cancelled.push(step.id);
-  }
+  // Before the steps end, so that a request the executor starts up to here started before its step
+  // ended (I-G9); their rows are locked, so none is raised in between.
   const withdrawn = await withdrawStepActions(
     client,
     workspaceId,
     steps.map((step) => step.id),
     { actorPrincipalId: input.actor.principalId, reason: GOAL_CANCELLED_WITHDRAW_REASON },
   );
+  const cancelled: string[] = [];
+  for (const step of steps) {
+    if (ENDED_STEP_STATUSES.has(step.status)) continue;
+    await moveStepRun(client, actor, step, 'cancel', { audit: { reason: 'goal_cancelled' } });
+    cancelled.push(step.id);
+  }
   return {
     status,
     changed: true,
