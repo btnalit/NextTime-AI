@@ -494,14 +494,6 @@
   }
 }
 
-/* 「⋯」 holds most of what can be done here, so it is drawn to be seen: the shared icon is a hairline
- * in the faintest text colour. */
-.graph-fact-tools [aria-haspopup="menu"] .icon,
-.graph-object-tools [aria-haspopup="menu"] .icon {
-  color: var(--text-2);
-  stroke-width: 3;
-}
-
 .graph-group-more {
   padding: 6px;
 }
@@ -537,6 +529,7 @@
 .graph-picture-key {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 2px var(--space-3);
   padding: 0 var(--space-3) 10px;
   color: var(--text-3);

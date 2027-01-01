@@ -5,7 +5,9 @@ import { type Freshness, freshnessLabel, freshnessOf } from '../../lib/graph-fre
 import { CENTRE_R, NODE_R, type RingPoint, clipToRoom, ringLayout } from '../../lib/graph-ring.js';
 import { neighbourId } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
+import { infoTip } from '../../lib/info-tips.js';
 import { ownEntry } from '../../lib/own.js';
+import { InfoTip } from '../kit/info-tip.js';
 import { useGraphObjects, useResolvedObjects } from './GraphObjectsContext.js';
 
 export interface NeighbourhoodViewProps {
@@ -114,6 +116,7 @@ export function NeighbourhoodView({
     const [id, edge] = entry;
     return [{ ...point, id, edgeTone: edge.tone, edgeLabel: edge.label, edgeCount: edge.count }];
   });
+  const freshnessTip = infoTip('graphFreshness', t);
   const conflicted = all.some(([, edge]) => edge.tone === 'danger');
 
   function onNodeKey(event: KeyboardEvent<SVGGElement>, id: string): void {
@@ -218,7 +221,10 @@ export function NeighbourhoodView({
       <figcaption className="graph-picture-key">
         <span>{t('实线 新鲜', 'Solid: fresh')}</span>
         <span>{t('点线 陈旧', 'Dotted: aging')}</span>
-        <span>{t('虚线 无观测', 'Dashed: no observation')}</span>
+        <span className="with-info-tip">
+          {t('虚线 无观测', 'Dashed: no observation')}
+          <InfoTip topic={freshnessTip.topic}>{freshnessTip.text}</InfoTip>
+        </span>
         {conflicted ? <span>{t('粗线 冲突', 'Heavy: conflict')}</span> : null}
         {overflow > 0 ? (
           <span>
