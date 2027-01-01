@@ -429,8 +429,10 @@ export function isExecuteClassCapability(name: string): boolean {
 }
 
 /** The only names that change state a read-only run's step keeps: the Worker reporting its own
- *  run — authenticated by the Handle's own session, so they write that run's records and nothing
- *  else ({@link WORKER_INFRASTRUCTURE_CAPABILITY_NAMES}). */
+ *  run — authenticated by the Handle's own session ({@link WORKER_INFRASTRUCTURE_CAPABILITY_NAMES}).
+ *  They write that run's own records and, like any run's report, the Facts it asserts: whether those
+ *  are written goes by what was declared for the Worker (`application/task/fact-declaration.ts`),
+ *  not by this list. */
 const READ_ONLY_RUN_REPORTING_NAMES: ReadonlySet<string> = new Set([
   'report_task_result',
   'report_tool_calls',
@@ -442,8 +444,8 @@ const READ_ONLY_RUN_REPORTING_NAMES: ReadonlySet<string> = new Set([
  * `resolveStepAuthority` applies it to what the step declares and to the Handle it gets). An allow
  * list, not an exclusion: `mode: 'observe'` names (graph reads, observing a gate's systems — §11
  * 观察免审 — reading its own Task) and the Worker reporting its own run; nothing else, so no
- * execute-class name ({@link isExecuteClassCapability}), no proposal (`propose_*`), no graph write,
- * and no state-changing name added later unless it is named here. An unattended run only looks
+ * execute-class name ({@link isExecuteClassCapability}), no proposal (`propose_*`), no graph-write
+ * name, and no state-changing name added later unless it is named here. An unattended run only looks
  * and reports: nothing it does waits on a person's decision later — an action would queue for
  * approval, a proposal (a Skill, a Procedure, a Fact) for review. An unregistered name is not
  * held (a Handle scope never names one — `assertValidScope`).

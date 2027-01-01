@@ -638,7 +638,7 @@ flowchart TB
 | 模式 | 运行处 | 注册的工具 | 注入的上下文 | 会话回传 |
 |------|--------|-----------|---------------|---------|
 | `entry` | 每用户入口容器 | 图的 observe 组（含 `get_task`）、Handle 内各门的 **observe 类 Operation**（投影为 `<gate>.<op>` 工具）、`find_operations` / `find_workers` / `find_procedures`、`invoke_worker`、`request_connection`、`record_decision`、`propose_*`；与 §5.1.4 能力上限一致；S1 只注册图的 observe 组 | 该用户的待审批、进行中的 Task、图概览（按关系类型的事实计数）、最近记录的 Fact、先例（目前恒为空，`gateway/handlers.ts` 的 `precedents: []`）；不含门与 Procedure 摘要，入口 agent 用 `find_operations` / `find_procedures` 现查 | 每轮回传 Turn 与决策 |
-| `worker` | Worker 容器 | 门的 Operation（observe 经 `observe_operation` 直接调、不看门范围，§11"门上的观察"；execute 经 `request_action`、限 Handle 内的门）、`report_result`（事实与提议经结果契约的 `factsToAssert` / `proposedSkill` / `proposedOperations` 交回，不注册独立的 `assert_fact` / `propose_*` 工具） | Task 输入、相关 Fact、装载的 Skill | 全量 JSONL + 结果契约 |
+| `worker` | Worker 容器 | 门的 Operation（observe 经 `observe_operation` 直接调、不看门范围，§11"门上的观察"；execute 经 `request_action`、限 Handle 内的门）、`report_result`（事实与提议经结果契约的 `factsToAssert` / `proposedSkill` / `proposedOperations` 交回，不注册独立的 `assert_fact` / `propose_*` 工具；声明的能力清单——步骤的 `spec.capabilities`，没有则取 WorkerDefinition 的——不含 `assert_fact` 时，内核逐条拒收 `factsToAssert`，报告其余部分照收） | Task 输入、相关 Fact、装载的 Skill | 全量 JSONL + 结果契约 |
 | `interactive` | 你本机的 pi | 同 `entry` 或按 Handle | 同 `entry`，但只读不消费（无 Turn，跨对话 peek） | 默认不回传 |
 | `admin`（S11） | 平台管理员的管理员 Agent 自己的常驻容器，只在试验工作区；容器没有任何出网 | 以内核常量 `ADMIN_AGENT_CEILING_CAPABILITIES` 为上限：探索、起草、试验、提交管理员提案，加试验工作区里各门的 observe 类工具；没有 human 通道能力，没有平台范围的写能力 | 每轮开头一条「可以向哪些工作区提案」（只有 id）；不取入口的实时状态 | 不调 `report_turn`，Turn 的结果由 agent-host 报给内核 |
 

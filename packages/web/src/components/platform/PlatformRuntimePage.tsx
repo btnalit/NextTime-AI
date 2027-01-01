@@ -13,11 +13,12 @@ import type { ResourceState } from '../../hooks/useResource.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { errorToast } from '../../lib/errors.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
-import { useT } from '../../lib/i18n.js';
+import { type Translate, useT } from '../../lib/i18n.js';
 import { containerStateLabel } from '../../lib/labels.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { piUpstreamStateText } from '../../lib/platform-updates.js';
 import { Confirm } from '../kit/confirm.js';
+import { Wells } from '../kit/data-panel.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { PageHeader } from '../kit/page-header.js';
 import { RefChip as KitRefChip } from '../kit/ref-chip.js';
@@ -184,8 +185,8 @@ export function PlatformRuntimePage({ http }: PlatformRuntimePageProps) {
         breadcrumb={breadcrumbFor('platformRuntime', t)}
         title={t('运行层', 'Runtime')}
         description={t(
-          '跑的是哪个版本的 pi / 镜像 / 扩展，谁待重建，怎么升、怎么回滚。',
-          'Which pi / image / extension version is running, what is out of date, and how to roll it forward or back.',
+          '智能体在哪个版本上跑，哪些还没换上，怎么升级和回滚。',
+          'Which version the agents run, which are still behind, and how to upgrade or roll back.',
         )}
         actions={
           <Button
@@ -200,7 +201,19 @@ export function PlatformRuntimePage({ http }: PlatformRuntimePageProps) {
         }
       />
 
-      <Card title={t('pi 运行时', 'pi runtime')}>
+      <Card
+        title={t('pi 运行时', 'pi runtime')}
+        actions={
+          drift.state.status === 'ready' ? (
+            <StatusChip
+              machine="piDrift"
+              status={drift.state.data.status}
+              size="s"
+              testId="pi-drift-status"
+            />
+          ) : undefined
+        }
+      >
         {drift.state.status === 'loading' ? (
           <SkeletonRows
             count={1}
@@ -475,7 +488,7 @@ function RuntimeBody({
     {
       id: 'workspace',
       header: t('工作区', 'Workspace'),
-      cellClassName: 'text-small',
+      cellClassName: 'text-small max-w-56',
       // S8 W1-A6 (audit S10 "常驻容器列显示已清除工作区的 UUID"): `workspaceNames` only has rows
       // for a workspace `list_workspaces` still returns — a purged one is genuinely gone, so this
       // is the chip's own degrade state ("未知 / 已删除"), not a raw id text node. `list_workspaces`
@@ -497,23 +510,21 @@ function RuntimeBody({
       cell: (resident) => resident.image ?? '—',
     },
     {
-      id: 'started',
-      header: t('启动', 'Started'),
-      cellClassName: 'text-small',
-      cell: (resident) => (
-        <time title={formatDateTime(resident.startedAt)}>
-          {formatRelative(resident.startedAt, t)}
-        </time>
-      ),
-    },
-    {
       id: 'idle',
       header: t('空闲', 'Idle'),
-      cellClassName: 'text-small',
+      cellClassName: 'text-small whitespace-nowrap',
       cell: (resident) => (
-        <time title={formatDateTime(resident.lastTouchedAt)}>
-          {formatRelative(resident.lastTouchedAt, t)}
-        </time>
+        <>
+          <time title={formatDateTime(resident.lastTouchedAt)}>
+            {formatRelative(resident.lastTouchedAt, t)}
+          </time>
+          <time className="block text-3" title={formatDateTime(resident.startedAt)}>
+            {t(
+              `启动于${formatRelative(resident.startedAt, t)}`,
+              `started ${formatRelative(resident.startedAt, t)}`,
+            )}
+          </time>
+        </>
       ),
     },
   ];
@@ -771,27 +782,27 @@ function RuntimeBody({
   );
 }
 
-/** The 上游最新 pi row's value: the version (mono) and where it stands relative to this release —
+/** The 上游最新 pi well: the version, and where it stands relative to this release —
  *  `platform_updates.piUpdate`, from the CI-produced release channel record. */
-function UpstreamPi({ pi }: { readonly pi: PlatformUpdatesWire['piUpdate'] }) {
-  const t = useT();
-  return (
-    <span className="stack-s">
-      <span>
-        <span className="mono" data-testid="pi-runtime-upstream-version">
-          {pi.upstreamLatest ?? '—'}
-        </span>{' '}
-        <span className="text-2" data-testid="pi-runtime-upstream-state" data-state={pi.state}>
+function upstreamPi(pi: PlatformUpdatesWire['piUpdate'], t: Translate) {
+  return {
+    value: <span data-testid="pi-runtime-upstream-version">{pi.upstreamLatest ?? '—'}</span>,
+    sub: (
+      <>
+        <span data-testid="pi-runtime-upstream-state" data-state={pi.state}>
           {piUpstreamStateText(pi, t)}
         </span>
-      </span>
-      {pi.checkedAt !== null ? (
-        <span className="text-3 text-small" data-testid="pi-runtime-upstream-checked">
-          {t(`检查于 ${formatDateTime(pi.checkedAt)}`, `Checked ${formatDateTime(pi.checkedAt)}`)}
-        </span>
-      ) : null}
-    </span>
-  );
+        {pi.checkedAt !== null ? (
+          <span className="text-3" data-testid="pi-runtime-upstream-checked">
+            {t(
+              `，检查于 ${formatDateTime(pi.checkedAt)}`,
+              `, checked ${formatDateTime(pi.checkedAt)}`,
+            )}
+          </span>
+        ) : null}
+      </>
+    ),
+  };
 }
 
 /**
@@ -828,38 +839,45 @@ function PiRuntimeBody({
   const stale = (residents ?? []).filter((resident) => resident.needsRebuild);
   const total = residents?.length ?? 0;
   const imageReady = drift.status === 'consistent';
+  const upstream =
+    updates.status === 'ready' ? upstreamPi(updates.data.piUpdate, t) : { value: '—' };
 
   return (
-    <div className="stack-m" data-testid="pi-drift-body">
-      <dl className="definition-list">
-        <dt>{t('状态', 'Status')}</dt>
-        <dd>
-          <StatusChip machine="piDrift" status={drift.status} size="s" testId="pi-drift-status" />
-        </dd>
-        <dt>{t('本版期望的 pi', 'pi this release expects')}</dt>
-        <dd className="mono">{expected ?? t('未知', 'unknown')}</dd>
-        <dt>{t('活动镜像里的 pi', 'pi in the active image')}</dt>
-        <dd className="mono">
-          {activePi === null || activePi === 'dev'
-            ? t('没有版本标签', 'no version label')
-            : activePi}
-        </dd>
-        <dt>{t('上游最新 pi', 'Latest upstream pi')}</dt>
-        <dd data-testid="pi-runtime-upstream">
-          {updates.status === 'ready' ? <UpstreamPi pi={updates.data.piUpdate} /> : '—'}
-        </dd>
-        <dt>platform-extension</dt>
-        <dd className="mono">{drift.platformExtensionVersion ?? '—'}</dd>
-        <dt>{t('常驻智能体', 'Resident agents')}</dt>
-        <dd data-testid="pi-runtime-residents">
-          {residents === null
-            ? '—'
-            : t(
-                `${total} 个，其中 ${stale.length} 个还在旧镜像上`,
-                `${total}, of which ${stale.length} still run an older image`,
-              )}
-        </dd>
-      </dl>
+    <div className="stack" data-testid="pi-drift-body">
+      <Wells
+        items={[
+          {
+            key: 'expected',
+            label: t('本版期望的 pi', 'pi this release expects'),
+            value: expected ?? t('未知', 'unknown'),
+          },
+          {
+            key: 'active',
+            label: t('活动镜像里的 pi', 'pi in the active image'),
+            value:
+              activePi === null || activePi === 'dev'
+                ? t('没有版本标签', 'no version label')
+                : activePi,
+            sub: `platform-extension ${drift.platformExtensionVersion ?? '—'}`,
+          },
+          {
+            key: 'upstream',
+            label: t('上游最新 pi', 'Latest upstream pi'),
+            ...upstream,
+            testId: 'pi-runtime-upstream',
+          },
+          {
+            key: 'residents',
+            label: t('常驻智能体', 'Resident agents'),
+            value: residents === null ? '—' : t(`${total} 个`, `${total}`),
+            sub:
+              residents === null
+                ? undefined
+                : t(`${stale.length} 个还在旧镜像上`, `${stale.length} still on an older image`),
+            testId: 'pi-runtime-residents',
+          },
+        ]}
+      />
 
       {expected === null ? (
         <Notice>
@@ -897,18 +915,20 @@ function PiRuntimeBody({
         </Notice>
       ) : stale.length === 0 ? (
         <p className="text-2" data-testid="pi-runtime-up-to-date">
-          {total === 0
-            ? t(
-                `运行时镜像已是 pi ${expected}；还没有常驻智能体。`,
-                `The runtime image is pi ${expected}; no resident agents yet.`,
-              )
-            : t(
-                `全部 ${total} 个常驻智能体都已在 pi ${expected} 上。`,
-                `All ${total} resident agents run pi ${expected}.`,
-              )}
+          {residents === null
+            ? t(`运行时镜像已是 pi ${expected}。`, `The runtime image is pi ${expected}.`)
+            : total === 0
+              ? t(
+                  `运行时镜像已是 pi ${expected}；还没有常驻智能体。`,
+                  `The runtime image is pi ${expected}; no resident agents yet.`,
+                )
+              : t(
+                  `全部 ${total} 个常驻智能体都已在 pi ${expected} 上。`,
+                  `All ${total} resident agents run pi ${expected}.`,
+                )}
         </p>
       ) : (
-        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="row-wrap justify-between">
           <span className="text-2">
             {t(
               `pi ${expected} 的镜像已就绪，${stale.length} 个常驻智能体还在旧镜像上。`,
