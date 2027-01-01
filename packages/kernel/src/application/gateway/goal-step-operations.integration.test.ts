@@ -320,6 +320,26 @@ describe.runIf(DATABASE_URL !== undefined)(
         await draft(operation(unpublished));
         await publish(operation(retired));
         await deprecate(retired);
+        const cutOff = `cert.cut-${randomUUID().slice(0, 8)}`;
+        await publish(operation(cutOff));
+        // The gate as one enabled from the platform's catalog, whose connector denies that Operation.
+        const connector = `certificates-${randomUUID().slice(0, 8)}`;
+        await raw(
+          `insert into connectors (name, kind, mode, disabled_operations)
+           values ($1, 'http', 'platform_preset', $2::jsonb)`,
+          [connector, JSON.stringify([cutOff])],
+        );
+        await raw(
+          `insert into gate_instances
+             (gate_id, connector, display_name, transport_kind, endpoint, status, trust)
+           values ($1, $1, $1, 'http', 'https://certificates.example.invalid', 'enabled', 'byo')`,
+          [connector],
+        );
+        await raw(
+          `insert into workspace_gate_links (workspace_id, gate_id, gatekeeper_object_id, enabled_by)
+           values ($1, $2, $3, $4)`,
+          [workspaceId, connector, gatekeeperId, ownerId],
+        );
         const on = (key: string, called: Record<string, unknown>) => act({ key }, called);
         expect(
           await problemsOf(
@@ -329,6 +349,7 @@ describe.runIf(DATABASE_URL !== undefined)(
               on('draft', { name: unpublished }),
               on('retired', { name: retired }),
               on('looks', { name: LOOK.name }),
+              on('cut-off', { name: cutOff }),
             ]),
           ),
         ).toEqual([
@@ -337,6 +358,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           `step "draft": operation: "${unpublished}" is not a published Operation of its Gatekeeper`,
           `step "retired": operation: "${retired}" is not a published Operation of its Gatekeeper`,
           'step "looks": operation: "cert.get" is observe-class — an operation step acts; what only looks is an acceptance check, or a Worker\'s step',
+          `step "cut-off": operation: "${cutOff}" is disabled by the platform`,
         ]);
       });
 

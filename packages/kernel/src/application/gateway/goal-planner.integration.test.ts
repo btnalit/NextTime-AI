@@ -1375,6 +1375,38 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await rounds(goalRunId)).toMatchObject([{ status: 'proposed', revision: 2 }]);
     });
 
+    it('GO19b: a changed operation step is refused when the round settles too', async () => {
+      const requester = await newPrincipal('member');
+      const act = {
+        key: 'act',
+        kind: 'operation',
+        operation: { gatekeeperId: await acceptanceGate(), name: RESTART_OPERATION.name },
+        params: { host: 'web-1' },
+        dependsOn: ['renew'],
+      };
+      const start = planOf([{ key: 'renew' }]);
+      const goalRunId = await startGoal(requester, 'propose', { steps: [...start.steps, act] });
+      await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
+      await advanceOnce(goalRunId, requester);
+      const [round] = await rounds(goalRunId);
+      if (!round) throw new Error('no round');
+      const task = await plannerTask(round.id);
+      const plan = (await getGoal(goalRunId, requester)).planRevision.plan;
+      const [renew, kept] = plan.steps;
+      const steps = [{ ...renew, worker: otherWorker }, kept];
+      await report(task.id, { decision: 'revise', plan: { ...plan, steps }, reason: 'Another.' });
+      // The report was held to this already: the stored one is changed behind it.
+      await raw(
+        `update tasks set result = jsonb_set(result, '{output,plan,steps,1,params,host}', '"web-2"')
+          where workspace_id = $1 and id = $2`,
+        [workspaceId, task.id],
+      );
+      await advanceOnce(goalRunId, requester);
+      const [settled] = await rounds(goalRunId);
+      expect(settled).toMatchObject({ status: 'failed', outcome_reason: 'invalid_revision' });
+      expect(settled?.detail).toContain('step "act": a planner adds or changes no operation step');
+    });
+
     it('a rejected proposal stays rejected: no accepting it after, no new round for the same failure', async () => {
       const requester = await newPrincipal('member');
       const { goalRunId } = await proposed(requester);

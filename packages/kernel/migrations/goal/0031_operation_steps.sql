@@ -25,7 +25,7 @@
 -- No backfill: no release before this one starts an operation step, so there is none with an attempt.
 -- `goal-invariant-checks.ts` reports a step whose recorded request is not its own.
 --
--- Rolling back (docs/runbooks/release.md §6): code only, to v0.75.0 or later, as goal/0028. That
+-- Rolling back (docs/runbooks/release.md §6): code only, to v0.76.0 or later, as goal/0029. That
 -- release names neither the column nor the trigger and starts no operation step, so the guard never
 -- refuses it anything. To remove the schema as well, with the kernel stopped: undo governance/0052
 -- first, then `drop trigger step_runs_operation_guard on step_runs`, `drop function

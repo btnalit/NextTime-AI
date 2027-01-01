@@ -102,6 +102,7 @@ begin
      and pr.revision = step.introduced_in_revision and e ->> 'key' = step.step_key;
   if new.gatekeeper_id::text is distinct from lower(entry #>> '{operation,gatekeeperId}')
      or new.action_kind is distinct from entry #>> '{operation,name}'
+     or new.operation_digest is null
      or new.operation_digest is distinct from entry #>> '{operation,digest}' then
     raise exception 'action_requests: the platform requests the Operation its step''s plan entry names, in the definition confirmed there (I-G13)';
   end if;

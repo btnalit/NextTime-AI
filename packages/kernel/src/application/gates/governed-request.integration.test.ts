@@ -992,6 +992,17 @@ describe.runIf(DATABASE_URL !== undefined)(
             /requests the Operation its step's plan entry names/,
           ],
           [
+            // Two gates may publish the same definition, under one digest.
+            'another gate than the plan’s',
+            async (at) =>
+              confirmStep(at, {
+                gatekeeperId: randomUUID(),
+                name: RESTART.name,
+                digest: await publishedDigest(at, RESTART.name),
+              }),
+            /requests the Operation its step's plan entry names/,
+          ],
+          [
             'a plan entry that names no definition',
             (at) => confirmStep(at, { gatekeeperId: at.gatekeeperId, name: RESTART.name }),
             /in the definition confirmed there \(I-G13\)/,
@@ -1005,6 +1016,66 @@ describe.runIf(DATABASE_URL !== undefined)(
             await refusedBy(inScene(at, (client) => raiseIn(client, at, 'platform', { digest }))),
           ).toMatch(message);
           expect(await requestsIn(at)).toBe(0);
+        });
+
+        it('names a definition, even where the plan entry names none (I-G13)', async () => {
+          const at = await scene();
+          await confirmStep(at, { gatekeeperId: at.gatekeeperId, name: RESTART.name });
+          const insert = (digest: string | null) =>
+            refusedBy(
+              inScene(at, (client) =>
+                client.query(
+                  `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
+                     blast_radius, policy_decision, on_behalf_of, actor_runtime, step_run_id,
+                     step_attempt, operation_digest)
+                   values ($1, 'pending_approval', $2, $3, 'low', 'require_approval', $4, 'platform',
+                     $5, 1, $6)`,
+                  [
+                    at.workspaceId,
+                    at.gatekeeperId,
+                    RESTART.name,
+                    at.requesterId,
+                    at.stepRunId,
+                    digest,
+                  ],
+                ),
+              ),
+            );
+          expect(await insert(null)).toMatch(/in the definition confirmed there \(I-G13\)/);
+          const digest = await publishedDigest(at, RESTART.name);
+          await confirmStep(at, { gatekeeperId: at.gatekeeperId, name: RESTART.name, digest });
+          expect(await insert(null)).toMatch(/in the definition confirmed there \(I-G13\)/);
+          expect(await insert(digest)).toBe('written');
+        });
+
+        it('says in the audit that the platform asked, for which step and attempt; a person’s request says none of it', async () => {
+          const at = await scene();
+          const digest = await publishedDigest(at, RESTART.name);
+          const asked = requested(await raise(at, 'platform', { digest }));
+          const own = requested(await raise(at, 'human', { params: { id: 'db' } }));
+          const payloadOf = async (id: string) =>
+            (
+              await asOwnerOfTables(at.workspaceId, (client) =>
+                client.query<{ payload: Record<string, unknown> }>(
+                  `select payload from audit_records
+                    where workspace_id = $1 and resource_id = $2
+                      and action = 'action_request.request'`,
+                  [at.workspaceId, id],
+                ),
+              )
+            ).rows.map((row) => row.payload);
+          expect(await payloadOf(asked.id)).toEqual([
+            expect.objectContaining({
+              actorRuntime: 'platform',
+              stepRunId: at.stepRunId,
+              stepAttempt: 1,
+            }),
+          ]);
+          const [plain] = await payloadOf(own.id);
+          expect(plain).toBeDefined();
+          for (const key of ['actorRuntime', 'stepRunId', 'stepAttempt']) {
+            expect(plain).not.toHaveProperty(key);
+          }
         });
 
         it('is one per attempt (I-G12), and keeps its step, its attempt, its origin and whom it is for', async () => {
