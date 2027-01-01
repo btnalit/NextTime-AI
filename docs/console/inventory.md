@@ -55,7 +55,7 @@
 
 | 导航名 | 地址 | 做什么 | 主要接口 |
 | --- | --- | --- | --- |
-| 概览 | `#/platform/overview` | 需要人处理的事项、运行与规模计数、服务健康、版本与更新提醒、开始使用清单、最近平台改动、近 30 天费用、验收残留横幅 | `platform_overview`、`platform_updates`、`list_workspaces` |
+| 概览 | `#/platform/overview` | 需要人处理的事项（含验收残留）、四个指标块、服务健康状态条与版本、最近平台改动、近 30 天费用、开始使用、图谱新鲜度、费用趋势、更新提醒；「刷新」 | `platform_overview`、`platform_status`、`platform_updates`、`platform_llm_usage_daily`、`list_workspaces`、`list_gate_instances`、`list_connectors` |
 | 工作区 | `#/platform/workspaces`（参数 `residue`、`create`） | 建工作区、改名、停用与启用、可用模型、委派所有者、近 30 天用量、清除 | `list_workspaces`、`platform_llm_usage_daily`、`create_workspace`、`update_workspace`、`set_workspace_status`、`set_allowed_models`、`add_membership`、`set_membership_role`、`purge_workspace`、`list_platform_models` |
 | 用户 | `#/platform/users` | 用户目录，可按状态和平台角色筛选：建用户、停用、重置密码、个人预算、管理成员资格、合并、清理待激活用户 | `list_users`、`platform_overview`（账户数）、`create_user`、`update_user`、`set_user_status`、`reset_user_password`、`set_user_budget`、`add_membership`、`set_membership_role`、`remove_membership`、`merge_user`、`purge_user` |
 | 集成 | `#/platform/integrations`、`#/platform/integrations/<门实例 id>`（参数 `tab`、`preset`） | 4 个标签：连接器目录、门实例、自己接入的门、外部运行时；「接入一个系统」向导 | `list_connectors`、`set_connector_mode`、`list_gate_instances`、`create_gate_instance`、`update_gate_instance`、`test_gate_instance`、`confirm_gate_manifest`、`issue_gate_host_token`、`suspend_self_connection`、`resume_self_connection`、`approve_gate_address_change`、`list_external_runtimes`、`revoke_external_runtime` |
@@ -63,9 +63,9 @@
 | 管理员提案 | `#/platform/admin-proposals[/<id>]`、`#/platform/admin-proposals/records[/<id>]` | 2 个标签：提案（平台部分的审阅、应用、驳回、撤回）、平台变更记录（含撤销） | `list_admin_proposals`、`preview_platform_segment`、`apply_platform_segment`、`reject_platform_segment`、`withdraw_admin_proposal`、`list_platform_change_segments`、`roll_back_platform_change_segment`、`export_admin_proposal_pack` |
 | 模块 | `#/platform/modules` | 部署自带的模块与版本、安装数、新工作区默认模块、额外能力包 | `list_modules`、`set_default_modules` |
 | 模型与供应商 | `#/platform/models`（参数 `new`、`provider`） | 供应商增删改、连通性测试、停用、密钥录入（只写不读）、默认模型 | `issue_llm_admin_token` 取短期令牌，再调 `/api/llm-admin/*` |
-| 平台设置 | `#/platform/settings` | 站点、智能体全局指令、默认值、环境管理员（只读） | `get_platform_settings`、`update_platform_settings` |
+| 平台设置 | `#/platform/settings` | 版本与上次修改时间、站点、智能体全局指令、默认值、定时任务、对话附件、环境管理员（只读） | `get_platform_settings`、`update_platform_settings` |
 | 运行层 | `#/platform/runtime` | 活动镜像与回滚、镜像清单、常驻容器与待重建、运行时版本漂移 | `runtime_inventory`、`list_runtime_images`、`set_active_runtime_image`、`rollback_runtime_image`、`roll_entry_containers`、`pi_drift` |
-| 运行状态 | `#/platform/status` | 服务健康、备份新鲜度、30 天用量、最近 50 条平台审计；30 秒自动刷新 | `platform_status` |
+| 运行状态 | `#/platform/status` | 服务健康状态条与逐个服务、备份新鲜度、版本信息、附件处理、30 天用量、最近 50 条平台审计；30 秒自动刷新 | `platform_status` |
 | 平台审计 | `#/platform/audit` | 平台范围的审计流，按动作与执行者筛选 | `platform_audit_query`、`list_users` |
 | 验收残留 | `#/platform/residue` | 跨类别汇总测试留下的工作区、草稿定义、已退出容器；只读，链到各自的清理入口 | `list_workspaces`、`platform_draft_residue`、`runtime_inventory` |
 

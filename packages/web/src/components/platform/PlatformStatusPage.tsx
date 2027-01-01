@@ -7,16 +7,13 @@ import {
   attachmentParserHealthNote,
   attachmentProcessingText,
 } from '../../lib/attachments.js';
-import { actionLabel } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { formatAuditActor, formatDateTime, formatRelative } from '../../lib/format.js';
+import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { hrefs } from '../../lib/router.js';
 import { labelText, statusChipStyle } from '../../lib/status-tone.js';
-import { AuditFailedAfterCommitChip } from '../audit/AuditFailedAfterCommitChip.js';
-import { AuditRefusedChip } from '../audit/AuditRefusedChip.js';
-import { AuditUnchangedChip } from '../audit/AuditUnchangedChip.js';
+import { Wells } from '../kit/data-panel.js';
 import { PageHeader } from '../kit/page-header.js';
 import { Button } from '../ui/Button.js';
 import { Card } from '../ui/Card.js';
@@ -25,6 +22,8 @@ import { EmptyState } from '../ui/EmptyState.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 import { StatusChip } from '../ui/StatusChip.js';
+import { PlatformChangeMeta, PlatformChangeTitle } from './PlatformChangeRow.js';
+import { ServiceHealthStrip, serviceName } from './ServiceHealth.js';
 
 export interface PlatformStatusPageProps {
   readonly http: CapabilityCaller;
@@ -36,14 +35,17 @@ export interface PlatformStatusPageProps {
  *  a service health flip). */
 const AUTO_REFRESH_MS = 30_000;
 
+/** The newest changes; the rest are under 「查看全部」. */
+const RECENT_CHANGES = 10;
+
 /**
  * components/platform/PlatformStatusPage: 运行状态 Status (`#/platform/status`, admin, read-only
  * — design doc §6.7) — `platform_status`: service health (kernel/postgres probed in-process;
  * llm-proxy/worker-supervisor via a 2s healthz probe; egress-proxy always `unknown`, loopback-only
  * by design; each `list_gate_instances` gate's last-checked health, not re-probed here), the
  * backup's freshness (D-28: the backup service's `last-success` marker — `BackupCard`), a 30-day
- * cross-workspace llm_usage rollup, and the last 50 platform audit rows (same row rendering as
- * `PlatformAuditPage`, via `formatAuditActor`).
+ * cross-workspace llm_usage rollup, and the newest platform changes (the rows
+ * 概览 draws, `PlatformChangeRow.tsx`).
  *
  * Auto-refreshes every 30s while the tab is visible (design §9 P-C's own acceptance line) — paused
  * on `document.visibilityState !== 'visible'` and resumed (with an immediate reload, so switching
@@ -97,8 +99,8 @@ export function PlatformStatusPage({ http }: PlatformStatusPageProps) {
         breadcrumb={breadcrumbFor('platformStatus', t)}
         title={t('运行状态', 'Status')}
         description={t(
-          '哪个服务不健康、队列积压、备份多久了；这个标签页可见时每 30 秒自动刷新一次。',
-          'Which service is unhealthy, and how stale the backup is — auto-refreshes every 30s while this tab is visible.',
+          '哪个服务不健康、备份多久了；页面开着时每 30 秒刷新一次。',
+          'Which service is unhealthy, and how old the backup is; refreshes every 30s while the page is open.',
         )}
         actions={
           <Button
@@ -147,56 +149,57 @@ function StatusBody({
   return (
     <>
       <Card title={t('服务健康', 'Health')}>
-        <div className="row-wrap" data-testid="status-health">
-          {data.health.map((entry) => (
-            // ui-audit ST2: the service name reads first, the chip second — a name-then-status
-            // order matches every other status listing in the console (e.g. the workspaces
-            // table's own 状态 column). The kernel's own `detail` opens from the chip (legacy 1143);
-            // `EgressProxyUnknownNote` below writes out the one case ST2 named explicitly.
-            <span key={entry.service} className="row" data-testid="status-health-entry">
-              <span className="text-small">{entry.service}</span>
-              <StatusChip
-                machine="serviceHealth"
-                status={entry.status}
-                size="s"
-                testId="status-health-chip"
-                tip={entry.detail}
-              />
-              {entry.service === 'egress-proxy' && entry.status === 'unknown' ? (
-                <EgressProxyUnknownNote />
-              ) : null}
-              {entry.service === ATTACHMENT_PARSER_SERVICE ? (
-                <AttachmentParserNote status={entry.status} />
-              ) : null}
-            </span>
-          ))}
+        <div className="overview-card-body">
+          <p className="text-3 text-small">
+            {t(
+              `${data.health.length} 个服务 · 检查于 `,
+              `${data.health.length} service(s) · checked `,
+            )}
+            <span data-volatile="">{formatDateTime(data.checkedAt)}</span>
+          </p>
+          <ServiceHealthStrip health={data.health} testId="status-health-strip" />
+          <ul
+            className="health-list"
+            aria-label={t('各项服务', 'Each service')}
+            data-testid="status-health"
+          >
+            {data.health.map((entry) => (
+              // ui-audit ST2: the service name reads first, the chip second — a name-then-status
+              // order matches every other status listing in the console (e.g. the workspaces
+              // table's own 状态 column). The kernel's own `detail` opens from the chip (legacy
+              // 1143); `EgressProxyUnknownNote` below writes out the one case ST2 named explicitly.
+              <li key={entry.service} data-testid="status-health-entry">
+                <span className="health-name">
+                  {serviceName(entry.service, t)}
+                  {entry.service === 'egress-proxy' && entry.status === 'unknown' ? (
+                    <EgressProxyUnknownNote />
+                  ) : null}
+                  {entry.service === ATTACHMENT_PARSER_SERVICE ? (
+                    <AttachmentParserNote status={entry.status} />
+                  ) : null}
+                  {entry.status === 'degraded' || entry.status === 'down' ? (
+                    <ServicePageLink service={entry.service} />
+                  ) : null}
+                </span>
+                <StatusChip
+                  machine="serviceHealth"
+                  status={entry.status}
+                  size="s"
+                  testId="status-health-chip"
+                  tip={entry.detail}
+                />
+              </li>
+            ))}
+          </ul>
         </div>
       </Card>
 
-      <AttachmentProcessingCard processing={data.attachmentProcessing} />
-
-      <BackupCard backup={data.backup} />
-
-      <UpdateFeedCard updates={updates} />
-
-      <Card title={t('30 天用量', '30-day usage')}>
-        {/* ui-audit ST2 ("用量数字无千分位"): `.toLocaleString()` + the same `.tabular`
-         *  (tabular-nums) class `TaskDetail`/`TasksPage` already use for a token count. */}
-        <dl className="definition-list" data-testid="status-llm-usage">
-          <dt>{t('调用次数', 'Calls')}</dt>
-          <dd className="tabular">{data.llmUsage30d.callCount.toLocaleString()}</dd>
-          <dt>{t('输入 tokens', 'Input tokens')}</dt>
-          <dd className="tabular">{data.llmUsage30d.totalInputTokens.toLocaleString()}</dd>
-          <dt>{t('输出 tokens', 'Output tokens')}</dt>
-          <dd className="tabular">{data.llmUsage30d.totalOutputTokens.toLocaleString()}</dd>
-          <dt>{t('费用', 'Cost')}</dt>
-          <dd className="tabular">
-            {data.llmUsage30d.totalCostUsd !== null
-              ? `$${data.llmUsage30d.totalCostUsd.toFixed(2)}`
-              : '—'}
-          </dd>
-        </dl>
-      </Card>
+      <div className="status-grid">
+        <BackupCard backup={data.backup} />
+        <UpdateFeedCard updates={updates} />
+        <AttachmentProcessingCard processing={data.attachmentProcessing} />
+        <UsageCard usage={data.llmUsage30d} />
+      </div>
 
       <Card
         title={t('最近平台改动', 'Recent platform changes')}
@@ -215,30 +218,55 @@ function StatusBody({
             testId="status-audit-empty"
           />
         ) : (
-          <DataList
-            ariaLabel={t('最近平台改动', 'Recent platform changes')}
-            testId="status-audit-list"
-          >
-            {data.recentAudit.map((row) => (
-              <DataRow
-                key={row.id}
-                testId="status-audit-row"
-                className="audit-row"
-                title={
-                  <>
-                    {actionLabel(row.action, t)}
-                    <AuditRefusedChip payload={row.payload} detailsBelow={false} />
-                    <AuditFailedAfterCommitChip payload={row.payload} detailsBelow={false} />
-                    <AuditUnchangedChip payload={row.payload} />
-                  </>
-                }
-                meta={`${formatAuditActor(row, t)} · ${formatDateTime(row.createdAt)}`}
-              />
-            ))}
-          </DataList>
+          <div className="flush-list">
+            <DataList
+              ariaLabel={t('最近平台改动', 'Recent platform changes')}
+              testId="status-audit-list"
+            >
+              {data.recentAudit.slice(0, RECENT_CHANGES).map((row) => (
+                <DataRow
+                  key={row.id}
+                  testId="status-audit-row"
+                  className="audit-row"
+                  title={<PlatformChangeTitle row={row} />}
+                  meta={<PlatformChangeMeta row={row} />}
+                />
+              ))}
+            </DataList>
+          </div>
         )}
       </Card>
     </>
+  );
+}
+
+/** 30 days across every workspace, as the wells 概览 uses for its version facts. */
+function UsageCard({ usage }: { readonly usage: PlatformStatusWire['llmUsage30d'] }) {
+  const t = useT();
+  return (
+    <Card title={t('30 天用量', '30-day usage')}>
+      <Wells
+        testId="status-llm-usage"
+        items={[
+          { key: 'calls', label: t('调用次数', 'Calls'), value: usage.callCount.toLocaleString() },
+          {
+            key: 'cost',
+            label: t('费用', 'Cost'),
+            value: usage.totalCostUsd !== null ? `$${usage.totalCostUsd.toFixed(2)}` : '—',
+          },
+          {
+            key: 'input',
+            label: t('输入 tokens', 'Input tokens'),
+            value: usage.totalInputTokens.toLocaleString(),
+          },
+          {
+            key: 'output',
+            label: t('输出 tokens', 'Output tokens'),
+            value: usage.totalOutputTokens.toLocaleString(),
+          },
+        ]}
+      />
+    </Card>
   );
 }
 
@@ -387,6 +415,28 @@ function UpdateFeedCard({ updates }: { readonly updates: Resource<PlatformUpdate
   );
 }
 
+/** Design page 7 §03: an unhealthy service leads to the platform page that shows more of it, where
+ *  there is one. A gate's entry carries its display name and no id, so it leads to the list. */
+function ServicePageLink({ service }: { readonly service: string }) {
+  const t = useT();
+  const page = service.startsWith('gate:')
+    ? { href: hrefs.platformIntegrations(), label: t('去「集成」看', 'Open Integrations') }
+    : service === 'llm-proxy'
+      ? {
+          href: hrefs.platformModels(),
+          label: t('去「模型与供应商」看', 'Open Models & providers'),
+        }
+      : service === 'worker-supervisor'
+        ? { href: hrefs.platformRuntime(), label: t('去「运行层」看', 'Open Runtime') }
+        : null;
+  if (page === null) return null;
+  return (
+    <a className="text-small" href={page.href} data-testid="status-health-link">
+      {page.label}
+    </a>
+  );
+}
+
 /**
  * ui-audit ST2 ("egress-proxy 健康'未知'无解释"): the kernel's own `detail` for this entry names
  * an internal file path (`packages/egress-proxy/src/index.ts`) — fine as a hover `title` (an
@@ -399,7 +449,7 @@ function EgressProxyUnknownNote() {
   const t = useT();
   return (
     <span className="text-3 text-small" data-testid="status-egress-proxy-unknown-note">
-      {t('（仅回环探测，按设计不对外暴露，不代表异常）', '(loopback-only by design, not a fault)')}
+      {t('仅回环探测，按设计不对外暴露，不代表异常', 'loopback-only by design, not a fault')}
     </span>
   );
 }

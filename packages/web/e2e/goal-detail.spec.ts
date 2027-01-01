@@ -828,6 +828,107 @@ test.describe('GO19: a goal with a kind of step this version does not run (stand
   }
 });
 
+// OC-0: a plan a later version stored, whose first step it verified by comparing readings; this
+// version shows the check and does not make it.
+const PLAN_COMPARE = {
+  steps: [
+    {
+      ...PLAN_V1.steps[0],
+      acceptance: [
+        {
+          kind: 'observe_predicate',
+          key: 'listed',
+          check: {
+            gatekeeperId: GATE,
+            operation: 'cert.list',
+            expect: { path: 'total', op: 'gt', value: 0 },
+          },
+        },
+        {
+          kind: 'observe_compare',
+          key: 'as_reported',
+          // Two paths with nowhere to break but inside a word.
+          reading: { path: 'services[].status.loadBalancer.ingress[].hostname' },
+          observe: {
+            gatekeeperId: GATE,
+            operation: 'cert.list',
+            params: { withinDays: 30 },
+            path: 'data.result[0].status.loadBalancer.ingress[].hostname',
+          },
+          relation: 'same_set',
+        },
+      ],
+    },
+  ],
+};
+
+test.describe('OC-0: a goal with a check this version does not make (stand-in reads)', () => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY to run this suite');
+
+  for (const width of [1440, 390] as const) {
+    test(`the check and why the run stopped read at ${width}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await answerGoalReads(page);
+      const owner = (await signedInOwner(page)).id;
+      await page.route('**/api/cap/get_goal', async (route) => {
+        const ownerId = await owner;
+        NAMES[ownerId] = { kind: 'principal', name: 'owner' };
+        await route.fulfill(
+          answer('get_goal', {
+            ...DETAIL,
+            onBehalfOf: ownerId,
+            pauseReason: 'needs_decision',
+            planRevision: { ...revision(2), plan: PLAN_COMPARE },
+            steps: [
+              {
+                ...DETAIL.steps[0],
+                status: 'waiting',
+                waitingReason: 'acceptance',
+                endedAt: null,
+              },
+            ],
+          }),
+        );
+      });
+      await page.route('**/api/cap/list_goal_unresolved_actions', (route) =>
+        route.fulfill(answer('list_goal_unresolved_actions', { items: [] })),
+      );
+      await loginAsOwner(page);
+      await page.goto(`/#/work/goals/${GOAL}`);
+
+      await expect(page.getByTestId('goal-state-note')).toContainText(
+        '步骤「fetch」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者取消目标。',
+        { timeout: 15_000 },
+      );
+      const step = page.getByTestId('goal-step');
+      await expect(step).toHaveCount(1);
+      await expect(step).toContainText('读数对照');
+      await expect(step).toContainText(
+        '在门「cert-gate」上以参数 {"withinDays":30} 观察 cert.list',
+      );
+      await expect(step).toContainText(
+        '要和这一步报告的 services[].status.loadBalancer.ingress[].hostname 是同一组',
+      );
+      await expect(step).toContainText('等平台升级后再验收');
+      await expect(step).not.toContainText('平台正在验收这一步');
+      // Shown and waiting, with why: what the page says elsewhere sends its requester to it.
+      await expect(page.getByTestId('goal-op-revise')).toBeDisabled();
+      await expect(page.locator('#goal-op-revise-wait')).toContainText('编辑器装不下它');
+      // The check's sentence breaks inside a path rather than widening the page.
+      await step.getByText('这一步的验收检查').click();
+      await expect(step.getByTestId('goal-step-check').last()).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow).toBe(0);
+      await page.screenshot({
+        path: testInfo.outputPath(`goal-check-compare-${width}.png`),
+        fullPage: true,
+      });
+    });
+  }
+});
+
 // Legacy 1216: the step a run paused at takes a value of an earlier step's output that holds a
 // suspected credential.
 const LONG_PATH = 'config.certificate_rotation.previous_fingerprint_sha256';

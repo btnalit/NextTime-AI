@@ -7,7 +7,7 @@ import {
   TRIGGER_ACTIVE_LIMIT_CEILING,
   TRIGGER_MIN_INTERVAL_FLOOR_MINUTES,
 } from '@nexttime/shared';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   invalidateCapability,
   useCapability,
@@ -25,6 +25,7 @@ import { StillNeeded } from '../kit/still-needed.js';
 import { Button } from '../ui/Button.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
 import { Field, Input, Select, Textarea } from '../ui/Field.js';
+import { Icon } from '../ui/Icon.js';
 import { Notice } from '../ui/Notice.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 import { PlatformError } from './PlatformError.js';
@@ -71,12 +72,6 @@ export function PlatformSettingsPage({ http }: PlatformSettingsPageProps) {
         )}
       />
 
-      {savedVersion !== null ? (
-        <Notice testId="platform-settings-saved">
-          {t('已保存', 'Saved')} — {t('版本', 'version')} {savedVersion}。
-        </Notice>
-      ) : null}
-
       {settings.state.status === 'loading' ? (
         <SkeletonRows
           count={5}
@@ -95,6 +90,7 @@ export function PlatformSettingsPage({ http }: PlatformSettingsPageProps) {
           key={settings.state.data.version}
           http={http}
           initial={settings.state.data}
+          justSaved={savedVersion === settings.state.data.version}
           onSaved={(next) => {
             invalidateCapability(http, 'get_platform_settings');
             settings.mutate(() => next);
@@ -225,10 +221,13 @@ function boundedCount(raw: string, min: number, max: number): number | undefined
 function PlatformSettingsForm({
   http,
   initial,
+  justSaved,
   onSaved,
 }: {
   readonly http: CapabilityCaller;
   readonly initial: PlatformSettingsWire;
+  /** This form took the place of the one just saved: it says so by 保存, and takes the focus. */
+  readonly justSaved: boolean;
   readonly onSaved: (next: PlatformSettingsWire) => void;
 }) {
   const t = useT();
@@ -244,6 +243,19 @@ function PlatformSettingsForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [nothingToSave, setNothingToSave] = useState(false);
+  const [showSaved, setShowSaved] = useState(justSaved);
+  const savedNote = useRef<HTMLParagraphElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const focusSavedNote = useRef(justSaved);
+  useEffect(() => {
+    if (!focusSavedNote.current) return;
+    focusSavedNote.current = false;
+    savedNote.current?.focus();
+  }, []);
+  // 保存 is disabled while the save is on its way, which takes the focus off it.
+  useEffect(() => {
+    if (error !== null) saveButton.current?.focus();
+  }, [error]);
 
   // S8 W1-A6 (audit S10): the default-workspace picker's own data source — every workspace,
   // regardless of status, so a currently-set (possibly disabled) id is still shown by name.
@@ -380,6 +392,7 @@ function PlatformSettingsForm({
     event.preventDefault();
     if (!valid || submitting) return;
     const patch = buildPatch();
+    setShowSaved(false);
     if (Object.keys(patch).length === 0) {
       setNothingToSave(true);
       return;
@@ -399,9 +412,23 @@ function PlatformSettingsForm({
     <form
       className="stack"
       onSubmit={(event) => void handleSubmit(event)}
+      onChange={() => setShowSaved(false)}
       noValidate
       data-testid="platform-settings-form"
     >
+      <p className="text-3 text-small" data-testid="platform-settings-version">
+        {t(`版本 ${initial.version} · `, `Version ${initial.version} · `)}
+        {initial.updatedAt === null
+          ? t('从未修改', 'never changed')
+          : t(
+              <>
+                上次修改于 <span data-volatile="">{formatDateTime(initial.updatedAt)}</span>
+              </>,
+              <>
+                last changed <span data-volatile="">{formatDateTime(initial.updatedAt)}</span>
+              </>,
+            )}
+      </p>
       <FormCard>
         <FormCardSection title={t('站点', 'Site')}>
           <div className="stack">
@@ -424,8 +451,8 @@ function PlatformSettingsForm({
               id="ps-announcement"
               label={t('公告', 'Announcement')}
               hint={t(
-                'Markdown —— 显示在控制台顶部；留空表示没有公告。',
-                'Markdown — shown in the console top bar; empty = none.',
+                '目前只保存在平台设置里，控制台还不会显示给成员。',
+                'Only kept with the platform settings for now; the console does not show it to members yet.',
               )}
             >
               <Textarea
@@ -542,83 +569,89 @@ function PlatformSettingsForm({
               )}
             </p>
 
-            <Field
-              id="ps-default-daily-call-limit"
-              label={t('默认每日调用上限', 'Default daily call limit')}
-              hint={t('留空 = 不限。', 'Empty = none.')}
-              error={
-                dailyLimit === undefined
-                  ? t('必须是非负整数', 'Must be a non-negative integer')
-                  : null
-              }
-            >
-              <Input
+            <div className="settings-pair">
+              <Field
                 id="ps-default-daily-call-limit"
-                value={values.defaultDailyCallLimit}
-                onChange={(event) => set('defaultDailyCallLimit', event.target.value)}
-                disabled={submitting}
-                invalid={dailyLimit === undefined}
-                inputMode="numeric"
-                mono
-              />
-            </Field>
-
-            <Field
-              id="ps-default-monthly-token-budget"
-              label={t('默认每月 token 预算', 'Default monthly token budget')}
-              hint={t('留空 = 不限。', 'Empty = none.')}
-              error={
-                monthlyBudget === undefined
-                  ? t('必须是非负整数', 'Must be a non-negative integer')
-                  : null
-              }
-            >
-              <Input
-                id="ps-default-monthly-token-budget"
-                value={values.defaultMonthlyTokenBudget}
-                onChange={(event) => set('defaultMonthlyTokenBudget', event.target.value)}
-                disabled={submitting}
-                invalid={monthlyBudget === undefined}
-                inputMode="numeric"
-                mono
-              />
-            </Field>
-
-            <Field
-              id="ps-default-platform-role"
-              label={t('新用户默认平台角色', 'Default platform role')}
-            >
-              <Select
-                id="ps-default-platform-role"
-                value={values.defaultPlatformRole}
-                onChange={(event) =>
-                  set('defaultPlatformRole', event.target.value as PlatformRoleWire)
+                label={t('默认每日调用上限', 'Default daily call limit')}
+                hint={t('留空 = 不限。', 'Empty = none.')}
+                error={
+                  dailyLimit === undefined
+                    ? t('必须是非负整数', 'Must be a non-negative integer')
+                    : null
                 }
-                disabled={submitting}
               >
-                <option value="user">{platformRoleLabel('user', t)}</option>
-                <option value="admin">{platformRoleLabel('admin', t)}</option>
-              </Select>
-            </Field>
+                <Input
+                  id="ps-default-daily-call-limit"
+                  value={values.defaultDailyCallLimit}
+                  onChange={(event) => set('defaultDailyCallLimit', event.target.value)}
+                  disabled={submitting}
+                  invalid={dailyLimit === undefined}
+                  inputMode="numeric"
+                  mono
+                />
+              </Field>
 
-            <Field
-              id="ps-password-min-length"
-              label={t('密码最短长度', 'Password minimum length')}
-              hint="8–128。"
-              error={
-                passwordMinLengthValid ? null : t('必须是 8–128 的整数', 'Must be an integer 8–128')
-              }
-            >
-              <Input
+              <Field
+                id="ps-default-monthly-token-budget"
+                label={t('默认每月 token 预算', 'Default monthly token budget')}
+                hint={t('留空 = 不限。', 'Empty = none.')}
+                error={
+                  monthlyBudget === undefined
+                    ? t('必须是非负整数', 'Must be a non-negative integer')
+                    : null
+                }
+              >
+                <Input
+                  id="ps-default-monthly-token-budget"
+                  value={values.defaultMonthlyTokenBudget}
+                  onChange={(event) => set('defaultMonthlyTokenBudget', event.target.value)}
+                  disabled={submitting}
+                  invalid={monthlyBudget === undefined}
+                  inputMode="numeric"
+                  mono
+                />
+              </Field>
+            </div>
+
+            <div className="settings-pair">
+              <Field
+                id="ps-default-platform-role"
+                label={t('新用户默认平台角色', 'Default platform role')}
+              >
+                <Select
+                  id="ps-default-platform-role"
+                  value={values.defaultPlatformRole}
+                  onChange={(event) =>
+                    set('defaultPlatformRole', event.target.value as PlatformRoleWire)
+                  }
+                  disabled={submitting}
+                >
+                  <option value="user">{platformRoleLabel('user', t)}</option>
+                  <option value="admin">{platformRoleLabel('admin', t)}</option>
+                </Select>
+              </Field>
+
+              <Field
                 id="ps-password-min-length"
-                value={values.passwordMinLength}
-                onChange={(event) => set('passwordMinLength', event.target.value)}
-                disabled={submitting}
-                invalid={!passwordMinLengthValid}
-                inputMode="numeric"
-                mono
-              />
-            </Field>
+                label={t('密码最短长度', 'Password minimum length')}
+                hint={t('8–128。', '8–128.')}
+                error={
+                  passwordMinLengthValid
+                    ? null
+                    : t('必须是 8–128 的整数', 'Must be an integer 8–128')
+                }
+              >
+                <Input
+                  id="ps-password-min-length"
+                  value={values.passwordMinLength}
+                  onChange={(event) => set('passwordMinLength', event.target.value)}
+                  disabled={submitting}
+                  invalid={!passwordMinLengthValid}
+                  inputMode="numeric"
+                  mono
+                />
+              </Field>
+            </div>
           </div>
         </FormCardSection>
 
@@ -656,56 +689,58 @@ function PlatformSettingsForm({
               ) : null}
             </div>
 
-            <Field
-              id="ps-trigger-min-interval"
-              label={t('两次运行的最短间隔（分钟）', 'Shortest interval between runs (minutes)')}
-              hint={t(
-                `${intervalRange}，默认 15。比这更密的调度建不了也改不成；只约束之后生效或改动的定时任务，已生效的照旧。`,
-                `${intervalRange}, 15 by default. A schedule that runs more often is refused; applies to tasks made active or changed afterwards, not to those already active.`,
-              )}
-              error={
-                triggerInterval === undefined
-                  ? t(`必须是 ${intervalRange} 的整数`, `Must be an integer ${intervalRange}`)
-                  : null
-              }
-            >
-              <Input
+            <div className="settings-pair">
+              <Field
                 id="ps-trigger-min-interval"
-                value={values.triggerMinIntervalMinutes}
-                onChange={(event) => set('triggerMinIntervalMinutes', event.target.value)}
-                disabled={submitting}
-                invalid={triggerInterval === undefined}
-                inputMode="numeric"
-                mono
-              />
-            </Field>
+                label={t('两次运行的最短间隔（分钟）', 'Shortest interval between runs (minutes)')}
+                hint={t(
+                  `${intervalRange}，默认 15。比这更密的调度建不了也改不成；只约束之后生效或改动的定时任务，已生效的照旧。`,
+                  `${intervalRange}, 15 by default. A schedule that runs more often is refused; applies to tasks made active or changed afterwards, not to those already active.`,
+                )}
+                error={
+                  triggerInterval === undefined
+                    ? t(`必须是 ${intervalRange} 的整数`, `Must be an integer ${intervalRange}`)
+                    : null
+                }
+              >
+                <Input
+                  id="ps-trigger-min-interval"
+                  value={values.triggerMinIntervalMinutes}
+                  onChange={(event) => set('triggerMinIntervalMinutes', event.target.value)}
+                  disabled={submitting}
+                  invalid={triggerInterval === undefined}
+                  inputMode="numeric"
+                  mono
+                />
+              </Field>
 
-            <Field
-              id="ps-trigger-active-limit"
-              label={t('每人同时生效的定时任务数', 'Active scheduled tasks per person')}
-              hint={t(
-                `${limitRange}，默认 5。暂停中的不算；只约束之后生效的，已生效的照旧。`,
-                `${limitRange}, 5 by default. Paused ones do not count; applies to tasks made active afterwards, not to those already active.`,
-              )}
-              error={
-                triggerLimit === undefined
-                  ? t(`必须是 ${limitRange} 的整数`, `Must be an integer ${limitRange}`)
-                  : null
-              }
-            >
-              <Input
+              <Field
                 id="ps-trigger-active-limit"
-                value={values.triggerActiveLimitPerPerson}
-                onChange={(event) => set('triggerActiveLimitPerPerson', event.target.value)}
-                disabled={submitting}
-                invalid={triggerLimit === undefined}
-                inputMode="numeric"
-                mono
-              />
-            </Field>
+                label={t('每人同时生效的定时任务数', 'Active scheduled tasks per person')}
+                hint={t(
+                  `${limitRange}，默认 5。暂停中的不算；只约束之后生效的，已生效的照旧。`,
+                  `${limitRange}, 5 by default. Paused ones do not count; applies to tasks made active afterwards, not to those already active.`,
+                )}
+                error={
+                  triggerLimit === undefined
+                    ? t(`必须是 ${limitRange} 的整数`, `Must be an integer ${limitRange}`)
+                    : null
+                }
+              >
+                <Input
+                  id="ps-trigger-active-limit"
+                  value={values.triggerActiveLimitPerPerson}
+                  onChange={(event) => set('triggerActiveLimitPerPerson', event.target.value)}
+                  disabled={submitting}
+                  invalid={triggerLimit === undefined}
+                  inputMode="numeric"
+                  mono
+                />
+              </Field>
+            </div>
 
             <fieldset className="stack-s" data-testid="platform-settings-prompt-budget">
-              <legend className="field-label">
+              <legend className="field-label mb-2">
                 {t('「一段话」每次运行的预算', 'Budget of each run of a sentence')}
               </legend>
               <div className="row-wrap">
@@ -953,19 +988,28 @@ function PlatformSettingsForm({
             </p>
           ) : null}
 
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <span className="text-3 text-small" data-testid="platform-settings-footer">
-              {t('版本', 'version')} {initial.version} ·{' '}
-              {initial.updatedAt === null
-                ? t('从未修改', 'Never updated')
-                : formatDateTime(initial.updatedAt)}
-            </span>
-            <div className="row">
-              <StillNeeded items={missing} hidden={submitting} testId="platform-settings-missing" />
-              <Button type="submit" variant="primary" loading={submitting} disabled={!valid}>
-                {t('保存', 'Save')}
-              </Button>
-            </div>
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            {showSaved ? (
+              <p
+                ref={savedNote}
+                tabIndex={-1}
+                className="settings-saved"
+                data-testid="platform-settings-saved"
+              >
+                <Icon name="check" size="s" />
+                {t(`已保存，版本 ${initial.version}`, `Saved, version ${initial.version}`)}
+              </p>
+            ) : null}
+            <StillNeeded items={missing} hidden={submitting} testId="platform-settings-missing" />
+            <Button
+              ref={saveButton}
+              type="submit"
+              variant="primary"
+              loading={submitting}
+              disabled={!valid}
+            >
+              {t('保存', 'Save')}
+            </Button>
           </div>
         </FormCardSection>
       </FormCard>

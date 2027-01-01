@@ -348,6 +348,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-X1–I-X17 | 附件抽取（未实现） | `attachment-extraction-design-2026-12-17.md` |
 | I-GA1–I-GA5 | 自接入的门换地址 | 内核 `gate-address-change-handlers.ts` 的头注释 |
 | I-R1–I-R6 | 脱敏边界 | `redaction-boundary-design-2026-11-27.md` |
+| I-R7–I-R9 | 脱敏写入口：每个字符串都过读法（覆盖）、JSON 按段认、名字与标识分开（方案，未实现） | `redaction-write-entry-design-2027-01-01.md` §2 |
 | I-M1–I-M13 | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
 | I-H1–I-H2、I-F1–I-F6、I-Q1–I-Q5 | Handle 撤销与授权、步骤文件交接、动作资源冲突 | 只在代码注释与 `development-tasks.md` 的任务说明里，没有汇总表 |
 

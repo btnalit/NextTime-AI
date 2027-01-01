@@ -5,7 +5,7 @@ import type {
   PlatformStatusWire,
   PlatformWorkspaceWire,
 } from '@nexttime/shared';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -62,6 +62,8 @@ function scriptedHttp(
   const merged: Record<string, (params: unknown) => unknown | Promise<unknown>> = {
     platform_status: () => defaultStatus(),
     platform_llm_usage_daily: () => emptyPlatformUsage(),
+    list_gate_instances: () => ({ items: [] }),
+    list_connectors: () => ({ items: [] }),
     ...handlers,
   };
   return {
@@ -80,6 +82,16 @@ function renderPage(http: CapabilityCaller) {
     <PermissionsProvider>
       <PlatformOverviewPage http={http} />
     </PermissionsProvider>,
+  );
+}
+
+/** One status of the 服务健康 strip: its count, its name and the services it names. */
+function healthCell(status: 'ok' | 'degraded' | 'down' | 'unknown'): string | undefined {
+  return (
+    screen
+      .getByTestId('platform-health-strip')
+      .querySelector(`[data-status="${status}"]`)
+      ?.textContent?.trim() ?? undefined
   );
 }
 
@@ -193,17 +205,17 @@ describe('PlatformOverviewPage', () => {
         .getAttribute('href'),
     ).toBe('#/platform/models');
 
-    const counts = screen.getByTestId('platform-counts');
-    expect(counts.textContent).toContain('3');
-    expect(counts.textContent).toContain('5');
+    expect(screen.getByTestId('platform-count-users-value').textContent).toBe('3');
+    expect(screen.getByTestId('platform-count-models-value').textContent).toBe('5');
+    expect(screen.getByTestId('platform-version-kernel-value').textContent).toBe('0.6.0');
+    expect(screen.getByTestId('platform-version-migrations').textContent).toContain('最新 0020_');
 
-    const health = screen.getByTestId('platform-health');
-    expect(health.textContent).toContain('kernel');
-    // Legacy sweep (console batch, 2026-10-16): the status reads as the serviceHealth label.
-    expect(health.textContent).toContain('kernel: 健康');
-    expect(health.textContent).toContain('postgres: 健康');
-    await waitFor(() => expect(health.textContent).toContain('llm-proxy: 降级'));
-    expect(health.textContent).not.toContain('degraded');
+    // Batch 10b: one strip; a status that is not 健康 names its services.
+    expect(healthCell('ok')).toBe('2健康');
+    expect(healthCell('degraded')).toBe('1降级llm-proxy');
+    expect(healthCell('down')).toBe('0不可用');
+    expect(healthCell('unknown')).toBeUndefined();
+    expect(screen.getByTestId('platform-health').textContent).toContain('3 个服务');
 
     const audit = screen.getByTestId('platform-overview-audit');
     // P1-14: a row is named for what happened, never by its interface name.
@@ -261,9 +273,7 @@ describe('PlatformOverviewPage', () => {
     expect(screen.getByTestId('platform-count-models').textContent).toContain('—');
     expect(document.body.textContent).toContain('模型配置文件读不了，模型都用不了');
     // Legacy 909: llm-proxy answers its probe; a broken file says nothing about it.
-    await waitFor(() =>
-      expect(screen.getByTestId('platform-health').textContent).toContain('llm-proxy: 健康'),
-    );
+    await waitFor(() => expect(healthCell('ok')).toBe('3健康'));
     expect(document.body.textContent).not.toContain('llm-proxy 服务异常');
   });
 
@@ -351,9 +361,7 @@ describe('PlatformOverviewPage', () => {
       // #530 audit P2: a malformed file is not "not written".
       expect(checklist.textContent).toContain(cause);
       expect(screen.getByTestId('checklist-test-provider')).toBeTruthy();
-      expect(
-        screen.getByTestId('platform-count-models').querySelector('.dp-tile-value')?.textContent,
-      ).toBe('—');
+      expect(screen.getByTestId('platform-count-models-value').textContent).toBe('—');
       expect(screen.getByTestId('platform-count-models-sub').textContent).toBe(
         '已配置 14 个，状态未知',
       );
@@ -685,6 +693,40 @@ describe('PlatformOverviewPage', () => {
     expect(within(noCode).queryByTestId('audit-refused-code')).toBeNull();
   });
 
+  it('batch 10b: a recent change names what it was made to when its record carries a name', async () => {
+    const base = overview().recentAudit[0];
+    if (!base) throw new Error('fixture has a recent audit row');
+    const http = scriptedHttp({
+      platform_overview: () =>
+        overview({
+          recentAudit: [
+            {
+              ...base,
+              id: 'a-1',
+              action: 'create_user',
+              payload: { params: { login: 'night-shift', displayName: '运维值班' } },
+            },
+            { ...base, id: 'a-2', action: 'cli.password_set', payload: { login: 'bob' } },
+            {
+              ...base,
+              id: 'a-4',
+              action: 'platform.llm_provider_updated',
+              payload: { providerId: 'example' },
+            },
+            { ...base, id: 'a-3', action: 'set_user_status', payload: { params: { userId: 'u' } } },
+          ],
+        }),
+      list_workspaces: () => ({ items: [] }),
+    });
+    renderPage(http);
+
+    await screen.findByTestId('platform-overview-audit');
+    const names = screen
+      .getAllByTestId('platform-overview-audit-row')
+      .map((row) => within(row).queryByTestId('platform-change-name')?.textContent ?? null);
+    expect(names).toEqual(['「运维值班」', '「bob」', '「example」', null]);
+  });
+
   it('legacy 731: a recent change that changed nothing says 未改变; a changed or refused one does not', async () => {
     const base = overview().recentAudit[0];
     if (!base) throw new Error('fixture has a recent audit row');
@@ -809,14 +851,12 @@ describe('PlatformOverviewPage', () => {
       },
     });
     renderPage(http);
-    const banner = await screen.findByTestId('platform-residue-banner');
-    expect(banner.textContent).toContain('验收残留 2 个工作区待清除');
-    expect(screen.getByTestId('platform-residue-link').getAttribute('href')).toBe(
-      '#/platform/workspaces?residue=1',
-    );
+    const line = (await screen.findByText(/验收残留 2 个工作区待清除/)).closest('li');
+    expect(line?.dataset.testid).toBe('platform-attention-item');
+    expect(line?.querySelector('a')?.getAttribute('href')).toBe('#/platform/workspaces?residue=1');
   });
 
-  it('no banner without residue, and a failed list_workspaces read never blocks the page', async () => {
+  it('no line without residue, and a failed list_workspaces read never blocks the page', async () => {
     const http = scriptedHttp({
       platform_overview: () => overview(),
       list_workspaces: () => Promise.reject(new HttpError('network', 'boom')),
@@ -826,7 +866,7 @@ describe('PlatformOverviewPage', () => {
     await waitFor(() =>
       expect(http.calls.some((call) => call.name === 'list_workspaces')).toBe(true),
     );
-    expect(screen.queryByTestId('platform-residue-banner')).toBeNull();
+    expect(screen.queryByText(/验收残留 \d+ 个工作区/)).toBeNull();
     expect(screen.queryByTestId('platform-overview-error')).toBeNull();
   });
 });
@@ -875,44 +915,243 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     const empty = await screen.findByTestId('platform-attention-empty');
     expect(screen.queryByTestId('platform-attention-item')).toBeNull();
     expect(empty.textContent).toContain('没有需要人工处理的事项');
-    // P3-6 V10: one compact line (`kit/empty-state`'s `inline` variant), never the old block/dashed
-    // empty-state card — asserted on the variant's own row layout (no `flex-col`, the block
-    // variant's stacked centred layout) rather than string-matching an implementation class name.
-    expect(empty.className).not.toContain('flex-col');
-    expect(empty.className).not.toContain('text-center');
+    // P3-6 V10: one quiet line, never a tinted box or an empty-state card.
+    expect(empty.tagName).toBe('P');
+    expect(screen.queryByRole('heading', { name: /需要人处理/ })).toBeNull();
   });
 
-  it('P3-6 V10: the seven stat tiles render as grouped Orbit-style icon tiles with labels and values', async () => {
+  const ATTENTION_READS = [
+    ['platform_status', '各项服务的状态'],
+    ['list_gate_instances', '门实例'],
+    ['list_connectors', '接入包'],
+    ['list_workspaces', '工作区'],
+  ] as const;
+  for (const [read, name] of ATTENTION_READS) {
+    it(`需要人处理: while ${read} is on its way or has failed, never 「没有」; 重试 reads it again and takes the focus`, async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      let fail: (error: unknown) => void = () => undefined;
+      const good = { platform_status: defaultStatus(), list_workspaces: { items: [] } } as Record<
+        string,
+        unknown
+      >;
+      const http = scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => ({ items: [] }),
+        [read]: () =>
+          new Promise((resolve, reject) => {
+            answer = resolve;
+            fail = reject;
+          }),
+      });
+      renderPage(http);
+      await screen.findByTestId('platform-attention-loading');
+      expect(screen.queryByTestId('platform-attention-empty')).toBeNull();
+
+      await act(async () => fail(new HttpError('network', 'boom')));
+      const unread = await screen.findByTestId('platform-attention-unread');
+      expect(unread.textContent).toContain(`没读到：${name}。还不能说有没有要处理的事。`);
+      expect(screen.queryByTestId('platform-attention-empty')).toBeNull();
+
+      const reads = http.calls.filter((call) => call.name === read).length;
+      fireEvent.click(within(unread).getByRole('button', { name: '重试' }));
+      await waitFor(() =>
+        expect(http.calls.filter((call) => call.name === read)).toHaveLength(reads + 1),
+      );
+      // Still there, busy, until the answer is in.
+      expect(screen.getByTestId('platform-attention-unread').textContent).toContain(name);
+      await act(async () => answer(good[read] ?? { items: [] }));
+      await screen.findByTestId('platform-attention-empty');
+      expect(screen.queryByTestId('platform-attention-unread')).toBeNull();
+      expect(document.activeElement).toBe(screen.getByTestId('platform-attention'));
+    });
+  }
+
+  it('需要人处理: with items listed and a part not read, says the list may be incomplete', async () => {
+    renderPage(
+      scriptedHttp({
+        platform_overview: () =>
+          overview({ counts: { ...overview().counts, pendingActivationUsers: 2 } }),
+        list_workspaces: () => Promise.reject(new HttpError('network', 'boom')),
+        list_gate_instances: () => Promise.reject(new HttpError('network', 'boom')),
+      }),
+    );
+    await screen.findByTestId('platform-attention-items');
+    expect((await screen.findByTestId('platform-attention-unread')).textContent).toContain(
+      '没读到：门实例、工作区。上面的清单可能不全。',
+    );
+  });
+
+  it('需要人处理: a refresh that fails takes 「没有」 back', async () => {
+    let broken = false;
+    renderPage(
+      scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => ({ items: [] }),
+        list_gate_instances: () =>
+          broken ? Promise.reject(new HttpError('network', 'boom')) : { items: [] },
+      }),
+    );
+    await screen.findByTestId('platform-attention-empty');
+    broken = true;
+    fireEvent.click(screen.getByTestId('platform-overview-refresh'));
+    await screen.findByTestId('platform-attention-unread');
+    expect(screen.queryByTestId('platform-attention-empty')).toBeNull();
+  });
+
+  it('需要人处理: a gate that is unavailable or degraded is listed, one already listed as offline is not listed twice', async () => {
+    const gate = (gateId: string, displayName: string, status = 'enabled') => ({
+      gateId,
+      displayName,
+      status,
+      pendingManifest: null,
+    });
+    renderPage(
+      scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => ({ items: [] }),
+        platform_status: () => ({
+          ...defaultStatus(),
+          health: [
+            { service: 'gate:Monitor', status: 'down' },
+            { service: 'gate:Tickets', status: 'degraded' },
+            { service: 'gate:Docker prod', status: 'down' },
+            { service: 'gate:Twin', status: 'down' },
+            { service: 'gate:Twin', status: 'down' },
+            { service: 'gate:Fine', status: 'ok' },
+          ],
+        }),
+        list_gate_instances: () => ({
+          items: [
+            gate('g-1', 'Monitor'),
+            gate('g-2', 'Tickets'),
+            gate('g-3', 'Docker prod', 'lost'),
+            gate('g-4', 'Twin'),
+            gate('g-5', 'Twin'),
+            gate('g-6', 'Fine'),
+          ],
+        }),
+      }),
+    );
+    await screen.findByText('门实例「Monitor」不可用');
+    const rows = screen
+      .getAllByTestId('platform-attention-item')
+      .map((row) => [row.querySelector('span')?.textContent, row.querySelector('a')?.hash]);
+    expect(rows).toEqual([
+      ['门实例「Docker prod」离线，先恢复它的门进程', '#/platform/integrations/g-3'],
+      ['门实例「Monitor」不可用', '#/platform/integrations/g-1'],
+      ['门实例「Tickets」降级', '#/platform/integrations/g-2'],
+      ['门实例「Twin」不可用', '#/platform/status'],
+      ['门实例「Twin」不可用', '#/platform/status'],
+    ]);
+    // The strip names three and counts the rest.
+    expect(healthCell('down')).toBe('4不可用门 Monitor、门 Docker prod、门 Twin 等 4 个');
+  });
+
+  it('最近平台改动 says whether an account or a workspace was turned off or on', async () => {
+    const [base] = overview().recentAudit;
+    const row = (id: string, action: string, status: string) => ({
+      ...base,
+      id,
+      action,
+      payload: { params: { status } },
+    });
+    renderPage(
+      scriptedHttp({
+        platform_overview: () =>
+          overview({
+            recentAudit: [
+              row('1', 'set_user_status', 'disabled'),
+              row('2', 'set_user_status', 'active'),
+              row('3', 'set_workspace_status', 'disabled'),
+              row('4', 'set_workspace_status', 'active'),
+              { ...row('5', 'set_user_status', ''), payload: {} },
+            ] as PlatformOverviewWire['recentAudit'],
+          }),
+        list_workspaces: () => ({ items: [] }),
+      }),
+    );
+    const list = await screen.findByTestId('platform-overview-audit');
+    expect(
+      Array.from(list.querySelectorAll('li')).map((li) => li.textContent?.split('admin')[0]),
+    ).toEqual(['停用用户', '启用用户', '停用工作区', '启用工作区', '停用或启用用户']);
+  });
+
+  it('batch 10b: four tiles in the design’s order, the lists behind users and workspaces one click away; models and gates sit with the version', async () => {
+    renderPage(
+      scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => ({ items: [defaultWorkspaceRow()] }),
+      }),
+    );
+    const counts = await screen.findByTestId('platform-counts');
+    await screen.findByText('不含验收残留');
+    const tiles = Array.from(counts.children) as HTMLElement[];
+    expect(
+      tiles.map((tile) => [
+        tile.dataset.testid,
+        tile.querySelector('.dp-tile-label')?.textContent,
+        tile.querySelector('.dp-tile-value')?.textContent,
+        tile.getAttribute('href'),
+      ]),
+    ).toEqual([
+      ['platform-count-pending-action-requests', '待审批', '0', null],
+      ['platform-count-running-tasks', '运行中的任务', '0', null],
+      ['platform-count-users', '用户', '3', '#/platform/users'],
+      ['platform-count-workspaces', '工作区', '1', '#/platform/workspaces'],
+    ]);
+    const health = screen.getByTestId('platform-health');
+    expect(within(health).getByTestId('platform-count-models').textContent).toBe('可用模型5');
+    expect(within(health).getByTestId('platform-count-gatekeepers').textContent).toBe('门实例2');
+  });
+
+  it('开始使用: a ring says how far, the steps left are open, the ones done are folded', async () => {
+    renderPage(
+      scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => ({ items: [defaultWorkspaceRow()] }),
+      }),
+    );
+    const checklist = await screen.findByTestId('platform-checklist');
+    expect(checklist.textContent).toContain('4/5');
+    expect(screen.getByTestId('platform-checklist-left').textContent).toBe('做完 4 步，还差 1 步');
+    expect(screen.getByRole('list', { name: '还没做的步骤' }).textContent).toContain('集成');
+    const done = screen.getByTestId('platform-checklist-done') as HTMLDetailsElement;
+    expect(done.open).toBe(false);
+    expect(within(done).getAllByTestId('platform-checklist-item')).toHaveLength(4);
+  });
+
+  it('刷新 reads the page again, the health probe included', async () => {
     const http = scriptedHttp({
       platform_overview: () => overview(),
       list_workspaces: () => ({ items: [] }),
+      list_gate_instances: () => ({ items: [] }),
     });
     renderPage(http);
-    const counts = await screen.findByTestId('platform-counts');
-
-    // Grouped under two section labels rather than one flat row of seven equal-weight cards.
-    expect(counts.textContent).toContain('运行');
-    expect(counts.textContent).toContain('资源');
-
-    const tiles: readonly [string, string, string | number][] = [
-      ['platform-count-pending-action-requests', '待审批', 0],
-      ['platform-count-running-tasks', '运行中', 0],
-      ['platform-count-users', '用户', 3],
-      ['platform-count-workspaces', '工作区', 0],
-      ['platform-count-gatekeepers', '门实例', 2],
-      ['platform-count-models', '可用模型', 5],
+    await screen.findByTestId('platform-health-strip');
+    const reads = (name: string) => http.calls.filter((call) => call.name === name).length;
+    const names = [
+      'platform_overview',
+      'platform_status',
+      'list_workspaces',
+      'list_gate_instances',
+      'list_connectors',
     ];
-    for (const [testId, label, value] of tiles) {
-      const tile = screen.getByTestId(testId);
-      expect(tile.textContent).toContain(label);
-      expect(tile.textContent).toContain(String(value));
-      // Every tile carries a small tinted icon (MihomoOrbit reference) — `kit`/`ui` primitives
-      // both render an inline `<svg class="icon">`.
-      expect(tile.querySelector('.dp-tile-icon svg')).not.toBeNull();
-    }
+    const before = names.map(reads);
+    fireEvent.click(screen.getByTestId('platform-overview-refresh'));
+    await waitFor(() => expect(names.map(reads)).toEqual(before.map((count) => count + 1)));
+  });
 
-    const freshness = screen.getByTestId('platform-count-graph-freshness');
-    expect(freshness.querySelector('.dp-tile-icon svg')).not.toBeNull();
+  it('服务健康 shows no count before the probe answers', async () => {
+    renderPage(
+      scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => ({ items: [] }),
+        platform_status: () => new Promise(() => {}),
+      }),
+    );
+    expect(await screen.findByTestId('platform-health-loading')).toBeTruthy();
+    expect(screen.queryByTestId('platform-health-strip')).toBeNull();
+    expect(screen.getByTestId('platform-version-kernel')).toBeTruthy();
   });
 
   it('费用（近 30 天）: renders calls, tokens and cost from platform_status', async () => {
@@ -933,8 +1172,9 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     renderPage(http);
     const cost = await screen.findByTestId('platform-cost');
     expect(cost.textContent).toContain('42');
-    expect(cost.textContent).toContain('1000');
-    expect(cost.textContent).toContain('200');
+    // The split between input and output; the exact token counts are on 运行状态.
+    expect(within(cost).getByTestId('platform-token-split').textContent).toContain('输入 83% 1000');
+    expect(within(cost).getByTestId('platform-token-split').textContent).toContain('输出 17% 200');
     expect(screen.getByTestId('platform-cost-value').textContent).toBe('$12.50');
   });
 
@@ -981,10 +1221,9 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     const processing = await screen.findByTestId('platform-attachment-processing');
     expect(processing.textContent).toContain('2 个附件在等着读');
     expect(processing.textContent).toContain('3 分 00 秒');
-    const health = screen.getByTestId('platform-health');
-    expect(health.textContent).toContain('attachment-parser: 不可用');
-    // The kernel row comes from platform_overview alone: platform_status adds only the parser.
-    expect(health.textContent?.match(/kernel:/g)?.length).toBe(1);
+    expect(healthCell('down')).toBe('1不可用attachment-parser');
+    // Kernel and database are in both reads and counted once.
+    expect(healthCell('ok')).toBe('2健康');
     const items = screen.getAllByTestId('platform-attention-item').map((item) => item.textContent);
     expect(items.some((text) => text?.includes('attachment-parser 服务离线'))).toBe(true);
   });
@@ -1007,19 +1246,12 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     });
     renderPage(http);
 
-    const health = await screen.findByTestId('platform-health');
-    await waitFor(() => expect(health.textContent).toContain('llm-proxy: 不可用'));
-    const proxyChips = screen
-      .getAllByTestId('platform-health-chip')
-      .filter((chip) => chip.textContent?.startsWith('llm-proxy:'));
-    expect(proxyChips).toHaveLength(1);
-    expect(proxyChips[0]?.getAttribute('data-status')).toBe('down');
-    // One row per service: the status read adds llm-proxy, never a second kernel or postgres, and
-    // the overview's own set stays what it was (no worker-supervisor or egress-proxy here).
-    expect(health.textContent?.match(/kernel:/g)?.length).toBe(1);
-    expect(health.textContent?.match(/postgres:/g)?.length).toBe(1);
-    expect(health.textContent).not.toContain('worker-supervisor');
-    expect(health.textContent).not.toContain('egress-proxy');
+    // Batch 10b: every service the probe lists is counted, as on 运行状态; kernel and database, in
+    // both reads, once.
+    await screen.findByTestId('platform-health-strip');
+    expect(healthCell('ok')).toBe('2健康');
+    expect(healthCell('down')).toBe(`2不可用${['llm-proxy', 'worker-supervisor'].join('、')}`);
+    expect(healthCell('unknown')).toBe('1未知egress-proxy');
     const proxyItem = screen
       .getAllByTestId('platform-attention-item')
       .find((item) => item.textContent?.includes('llm-proxy 服务离线'));
@@ -1055,7 +1287,7 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     });
   });
 
-  it('legacy 909: no llm-proxy chip while the status read has failed — never one read from the files', async () => {
+  it('legacy 909: no llm-proxy while the status read has failed — never one read from the files', async () => {
     const http = scriptedHttp({
       platform_overview: () => overview(),
       list_workspaces: () => ({ items: [] }),
@@ -1063,9 +1295,9 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     });
     renderPage(http);
     await screen.findByTestId('platform-cost-error');
-    const health = screen.getByTestId('platform-health');
-    expect(health.textContent).toContain('kernel: 健康');
-    expect(health.textContent).not.toContain('llm-proxy');
+    expect(healthCell('ok')).toBe('2健康');
+    expect(screen.getByTestId('platform-health').textContent).not.toContain('llm-proxy');
+    expect(screen.getByTestId('platform-health-partial').textContent).toContain('只有内核和数据库');
   });
 
   it('C-005 AT4d: with no parser configured and nothing looked at yet, the overview adds neither', async () => {
@@ -1135,34 +1367,40 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     expect(screen.getByTestId('platform-count-running-tasks').textContent).toContain('2');
   });
 
-  it('S8 W4-C: 图谱新鲜度 reads "全部新鲜" at zero stale sources', async () => {
-    const http = scriptedHttp({
-      platform_overview: () => overview(),
-      list_workspaces: () => ({ items: [] }),
-    });
-    renderPage(http);
-    const tile = await screen.findByTestId('platform-count-graph-freshness');
-    expect(tile.textContent).toContain('0');
-    expect(screen.getByTestId('platform-count-graph-freshness-sub').textContent).toBe('全部新鲜');
+  it('S8 W4-C: 图谱新鲜度 — nothing stale, and no bar while the workspaces are not known', async () => {
+    renderPage(
+      scriptedHttp({
+        platform_overview: () => overview(),
+        list_workspaces: () => Promise.reject(new HttpError('network', 'boom')),
+      }),
+    );
+    expect((await screen.findByTestId('platform-graph-freshness-text')).textContent).toBe(
+      '没有陈旧的来源',
+    );
+    expect(screen.queryByTestId('platform-graph-freshness-meter')).toBeNull();
   });
 
-  it('S8 W4-C: 图谱新鲜度 shows the stale count and how many workspaces it spans', async () => {
-    const http = scriptedHttp({
-      platform_overview: () =>
-        overview({
-          graphFreshness: {
-            staleThresholdMs: 7_200_000,
-            staleSourceCount: 3,
-            affectedWorkspaceCount: 2,
-          },
+  it('S8 W4-C: 图谱新鲜度 says how many sources are stale, and the bar how many workspaces they are in', async () => {
+    renderPage(
+      scriptedHttp({
+        platform_overview: () =>
+          overview({
+            graphFreshness: {
+              staleThresholdMs: 7_200_000,
+              staleSourceCount: 3,
+              affectedWorkspaceCount: 1,
+            },
+          }),
+        list_workspaces: () => ({
+          items: ['ws-1', 'ws-2', 'ws-3', 'ws-4'].map((id) => defaultWorkspaceRow({ id })),
         }),
-      list_workspaces: () => ({ items: [] }),
-    });
-    renderPage(http);
-    const tile = await screen.findByTestId('platform-count-graph-freshness');
-    expect(tile.textContent).toContain('3');
-    expect(screen.getByTestId('platform-count-graph-freshness-sub').textContent).toBe(
-      '陈旧 · 2 个工作区',
+      }),
+    );
+    expect((await screen.findByTestId('platform-graph-freshness-text')).textContent).toBe(
+      '3 个来源陈旧，在 1 个工作区里',
+    );
+    expect((await screen.findByTestId('platform-graph-freshness-meter')).textContent).toContain(
+      '没有陈旧来源的工作区 75% 3 个; 有陈旧来源的工作区 25% 1 个',
     );
   });
 
@@ -1231,7 +1469,7 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
   describe('S10 U1: the update reminder', () => {
     beforeEach(() => window.localStorage.clear());
 
-    it('sits above the residue banner, and dismissing it leaves the page alone', async () => {
+    it('sits above 需要人处理, and dismissing it leaves the page alone', async () => {
       const http = scriptedHttp({
         platform_overview: () => overview(),
         list_workspaces: () => ({
@@ -1244,14 +1482,14 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
       });
       renderPage(http);
       const reminder = await screen.findByTestId('update-reminder');
-      const residue = await screen.findByTestId('platform-residue-banner');
+      const residue = await screen.findByText(/验收残留 1 个工作区待清除/);
       expect(
         reminder.compareDocumentPosition(residue) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(screen.getByTestId('update-notice-platform-command').textContent).toContain('v0.43.0');
       fireEvent.click(screen.getByTestId('update-notice-platform-dismiss'));
       expect(screen.queryByTestId('update-reminder')).toBeNull();
-      expect(screen.getByTestId('platform-residue-banner')).toBeTruthy();
+      expect(screen.getByText(/验收残留 1 个工作区待清除/)).toBeTruthy();
     });
 
     it('a failed platform_updates read never blocks or errors the overview', async () => {

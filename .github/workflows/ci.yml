@@ -91,6 +91,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # A release ships what the lockfiles name. This was one of `pr-gate.mjs release`'s checks, run only
+      # by whoever merges the release PR; here the required check holds it (docs/runbooks/dev-loop.md §5).
+      # It rests on this job running on every release PR, on the whole repository: scripts/ci-plan.test.mjs
+      # holds that ("every job runs for what they all read, and for a release").
+      - name: A release PR's dependency trees have no high or critical advisory (scripts/pr-gate.mjs audit)
+        if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') }}
+        run: node scripts/pr-gate.mjs audit
+
       - name: Lint
         run: pnpm -r lint
 
@@ -263,6 +271,7 @@ jobs:
           scripts/stack-advance.test.mjs
           scripts/guards/soft-fail.test.mjs
           scripts/guards/base-code-only.test.mjs
+          scripts/guards/red-line.test.mjs
 
       - name: Transaction-wait guard unit tests
         run: node --test scripts/guards/tx-external-calls.test.mjs
@@ -575,6 +584,12 @@ jobs:
         # example, not a real internal address); verified no other tracked file matches.
         run: |
           ! grep -rnE '10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+|192\.168\.[0-9]+\.[0-9]+' --exclude-dir=node_modules --exclude-dir=.git --exclude=pnpm-lock.yaml --exclude=development-tasks.md .
+
+      # The commit messages of the pull request, for the same addresses: the step above reads the tree,
+      # and nothing read what the commits say. The title and body are read on every edit by
+      # review-gate.yml instead: they change without a push.
+      - name: No internal address in the commit messages of this change (scripts/guards/red-line.mjs)
+        run: node scripts/guards/red-line.mjs --base HEAD^1
 
       - name: Kernel purity guard
         run: sh scripts/check-kernel-purity.sh
