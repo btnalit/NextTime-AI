@@ -49,6 +49,9 @@ export interface ChangesTabProps {
   /** The selected install record's id (`#/govern/catalog/changes/<id>`). */
   readonly itemId: string | undefined;
   readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
+  /** A roll-back changed what is installed: 能力包 reads its packs again (its other tabs list and
+   *  count them). */
+  readonly onPacksChanged?: () => void;
 }
 
 /** 「能力包 ops-assets v2」 — what an install record installed: a pack (S11 P1-C: a module is a
@@ -378,7 +381,7 @@ export function typeNamesText(names: OntologyTypeNamesWire, t: Translate): strin
  * A pack installed before records were kept, or published some other way, has no record and is
  * not here (its 能力包 pane says so, per component).
  */
-export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
+export function ChangesTab({ http, itemId, onSelectItem, onPacksChanged }: ChangesTabProps) {
   const t = useT();
   const canInstall = useRoleCan(http)('install_pack') === true;
   const segments = useCapabilityList<ChangeSegmentWire>(http, 'list_change_segments', {});
@@ -393,6 +396,7 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
     invalidateCapability(http, 'get_change_segment');
     invalidateCapability(http, 'list_packs');
     void segments.reload();
+    onPacksChanged?.();
   }
 
   const rows = segments.state.status === 'ready' ? segments.state.data.items : [];

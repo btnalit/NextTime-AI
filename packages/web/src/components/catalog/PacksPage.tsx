@@ -83,7 +83,12 @@ export function PacksPage({
         ]}
       />
       {shown === 'changes' ? (
-        <ChangesTab http={http} itemId={itemId} onSelectItem={onSelectItem} />
+        <ChangesTab
+          http={http}
+          itemId={itemId}
+          onSelectItem={onSelectItem}
+          onPacksChanged={() => void packs.reload()}
+        />
       ) : (
         <PacksTab
           http={http}

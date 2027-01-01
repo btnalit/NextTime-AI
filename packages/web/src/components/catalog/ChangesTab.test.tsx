@@ -6,6 +6,7 @@ import type {
   ChangeSegmentDetailWire,
   ChangeSegmentWire,
   ChangeVerificationWire,
+  PackWire,
 } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
@@ -15,6 +16,7 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { useT } from '../../lib/i18n.js';
 import { ChangesTab, typeNamesText, wideningText } from './ChangesTab.js';
+import { PacksPage } from './PacksPage.js';
 
 afterEach(cleanup);
 
@@ -278,6 +280,54 @@ describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
     const done = screen.getByTestId('catalog-change-rolled-back');
     expect(done.closest('output')).not.toBeNull();
     expect(done.textContent).toContain('已有的对象和事实都保留着');
+  });
+
+  it('batch 14b: a roll-back reads the packs again, so 已安装 and 可安装 stop counting it as installed', async () => {
+    let installed = true;
+    const pack = (): PackWire => ({
+      name: 'ops-assets',
+      source: 'builtin',
+      summary: 'Hosts',
+      latestVersion: 1,
+      versions: [],
+      status: installed ? 'up_to_date' : 'not_installed',
+      installedVersion: installed ? 1 : null,
+      components: [],
+      requirements: [],
+      dependencies: [],
+    });
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_packs: () => ({ items: [pack()] }),
+      list_change_segments: () => ({ items: [segment(FIRST)] }),
+      get_change_segment: () => detail(FIRST),
+      preview_roll_back_change_segment: () => preview(FIRST),
+      roll_back_change_segment: () => {
+        installed = false;
+        return segment(FIRST, { status: 'rolled_back' });
+      },
+    });
+    render(
+      <PermissionsProvider>
+        <PacksPage
+          http={http}
+          tab="changes"
+          itemId={FIRST}
+          onTabChange={() => {}}
+          onSelectItem={() => {}}
+        />
+      </PermissionsProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('packs-tab-installed').textContent).toBe('已安装1'),
+    );
+    fireEvent.click(await screen.findByTestId('catalog-change-rollback-trigger'));
+    await screen.findByTestId('catalog-change-preview');
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('packs-tab-installed').textContent).toBe('已安装0'),
+    );
+    expect(screen.getByTestId('packs-tab-packs').textContent).toBe('可安装1');
   });
 
   it('legacy 303: a rollback that would leave a link type pointing at no declared object type says why and names each end; nothing is called', async () => {
