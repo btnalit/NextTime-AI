@@ -441,6 +441,27 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '允许某个用户的入口 agent 使用一个已有的门。',
     enHint: "Lets a user's entry agent use an existing gate.",
   },
+  // C-011: the workspace's use of the whole gate, not one member's (`revoke_capability`).
+  preview_gatekeeper_detach: {
+    zh: '预览断开系统',
+    en: 'Preview disconnecting a system',
+    zhHint: '列出断开一个系统会结束什么、哪些还在用它；不写任何东西。',
+    enHint: 'Lists what disconnecting a system ends and what still uses it; writes nothing.',
+  },
+  detach_gatekeeper: {
+    zh: '断开系统',
+    en: 'Disconnect a system',
+    zhHint: '让本工作区不再调用一个门：撤销授权和自动批准，驳回待审批的请求；什么都不删。',
+    enHint:
+      'Stops this workspace calling a gate: revokes its grants and automatic approvals and rejects its pending requests; deletes nothing.',
+  },
+  reattach_gatekeeper: {
+    zh: '重新接回系统',
+    en: 'Reconnect a system',
+    zhHint: '接回本工作区断开过的门；授权和自动批准要重新给。',
+    enHint:
+      'Reconnects a gate this workspace disconnected; grants and automatic approvals are given anew.',
+  },
   list_connection_requests: {
     zh: '查看连接申请',
     en: 'List connection requests',
@@ -1441,8 +1462,8 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   add_member: {
     zh: '添加成员',
     en: 'Add member',
-    zhHint: '按登录名把平台用户加入本工作区。',
-    enHint: 'Adds a platform user to this workspace by login.',
+    zhHint: '把平台用户加入本工作区，或让被移出的人重新加入。',
+    enHint: 'Adds a platform user to this workspace, or adds a removed member back.',
   },
   lookup_users: {
     zh: '查找可添加的用户',
@@ -1465,10 +1486,11 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: "Rotates a service principal's key; the old one stops working at once.",
   },
   disable_principal: {
-    zh: '停用成员',
-    en: 'Disable member',
-    zhHint: '停用成员或服务账号，它的密钥和凭证立即失效。',
-    enHint: 'Disables a principal; its key and Handles stop working at once.',
+    zh: '移出成员或停用服务账号',
+    en: 'Remove member or disable service account',
+    zhHint: '把一个人移出本工作区，或停用一个服务账号；会话、密钥和凭证立即失效。',
+    enHint:
+      'Removes a person from this workspace, or disables a service account; sessions, keys and Handles stop working at once.',
   },
   get_workspace: {
     zh: '查看工作区信息',

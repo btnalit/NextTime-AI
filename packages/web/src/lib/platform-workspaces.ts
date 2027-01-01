@@ -224,6 +224,7 @@ const PURGE_COUNT_LABELS = {
   workerRunSkillReads: { zh: 'Skill 正文读取记录', en: 'Skill text read records' },
   workspaceGateLinks: { zh: '已启用的门实例', en: 'Enabled gate instances' },
   workspaceSelfConnections: { zh: '自己接入的门', en: 'Self-connected gates' },
+  workspaceGateDetachments: { zh: '断开系统的记录', en: 'Disconnected-system records' },
 } as const satisfies Readonly<Record<string, { readonly zh: string; readonly en: string }>>;
 
 export type PurgeCountKey = keyof typeof PURGE_COUNT_LABELS;

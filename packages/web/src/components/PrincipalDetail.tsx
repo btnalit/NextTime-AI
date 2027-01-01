@@ -22,6 +22,7 @@ import { KeyValue } from './kit/key-value.js';
 import { Notice } from './kit/notice.js';
 import { RefChip } from './kit/ref-chip.js';
 import { RouteLink } from './kit/route-link.js';
+import { AddMemberBack } from './members/AddMemberBack.js';
 import { MemberAccess } from './members/MemberAccess.js';
 import { RolePicker } from './members/RolePicker.js';
 
@@ -49,10 +50,10 @@ export interface PrincipalDetailProps {
   readonly notify?: (input: ConfirmNotify) => void;
   /** Opens 「角色与权限」 from the role layer. */
   readonly onCompareRoles?: () => void;
-  /** Opened by the row's 「停用…」: the disable question is asked at once. */
+  /** Opened by the row's 「移出工作区…」 / 「停用…」: the question is asked at once. */
   readonly askDisable?: boolean;
-  /** Opens 「添加成员」 from a disabled person's drawer. */
-  readonly onAddAgain?: () => void;
+  /** C-010: a removed person was added back from their drawer, as this new membership. */
+  readonly onAddedBack?: (added: PrincipalRow) => void;
 }
 
 /**
@@ -93,7 +94,7 @@ export function PrincipalDetail({
   notify,
   onCompareRoles,
   askDisable = false,
-  onAddAgain,
+  onAddedBack,
 }: PrincipalDetailProps) {
   const t = useT();
   const [roleError, setRoleError] = useState<unknown | null>(null);
@@ -184,8 +185,8 @@ export function PrincipalDetail({
             {lastActiveOwner ? (
               <p className="text-3 text-small" data-testid="principal-last-owner">
                 {t(
-                  '这是工作区里最后一位有效的所有者，不能改成其他角色，也不能停用；请先把另一位成员设为所有者。',
-                  "This is the workspace's last active owner, so the role cannot change and it cannot be disabled — make another member an owner first.",
+                  '这是工作区里最后一位有效的所有者，不能改成其他角色，也不能移出；请先把另一位成员设为所有者。',
+                  "This is the workspace's last active owner, so the role cannot change and they cannot be removed — make another member an owner first.",
                 )}
               </p>
             ) : disabled ? (
@@ -194,26 +195,38 @@ export function PrincipalDetail({
                 <p className="text-3 text-small">
                   {principal.kind === 'human'
                     ? t(
-                        '这个成员已停用，只留作审计溯源，角色不能再改。要让这个人回到这个工作区，按登录名重新添加成员，会新建一条成员资格，看不到停用前的草稿和目标。',
-                        'This member is disabled and kept only for audit lineage, so the role cannot change. To bring the person back to this workspace, add them again by login, which makes a new membership that does not see the drafts and goals from before.',
+                        '这个人已移出工作区，这条记录只留作审计溯源，角色不能再改。',
+                        'This person was removed from the workspace. This record is kept only for audit lineage, so its role cannot change.',
                       )
                     : t(
                         '这个服务账号已停用，只留作审计溯源，角色不能再改；需要时新建一个服务账号。',
                         'This service account is disabled and kept only for audit lineage, so the role cannot change. Create a new service account if you need one.',
                       )}
                 </p>
-                {principal.kind === 'human' && onAddAgain ? (
-                  <div className="row">
-                    <Button
-                      variant="secondary"
-                      size="s"
-                      onClick={onAddAgain}
-                      data-testid="principal-add-again"
-                    >
-                      {t('重新添加…', 'Add again…')}
-                    </Button>
-                  </div>
-                ) : null}
+                {principal.kind !== 'human' ? null : principal.canBeAddedBack === true ? (
+                  <>
+                    <p className="text-3 text-small">
+                      {t(
+                        '重新加入会新建一条成员资格：原来的对话、草稿、目标和授权都不带回来，要用的系统得重新授权。',
+                        'Adding them back makes a new membership: their chats, drafts, goals and grants from before do not come back, and systems have to be granted again.',
+                      )}
+                    </p>
+                    <AddMemberBack
+                      http={http}
+                      principal={principal}
+                      onAdded={(added) => onAddedBack?.(added)}
+                      onForbidden={onForbidden}
+                      onStale={() => onStale?.()}
+                    />
+                  </>
+                ) : (
+                  <p className="text-3 text-small" data-testid="principal-not-addable-back">
+                    {t(
+                      '这条成员资格已经不属于任何账号：这个人已经加回来，或者账号已合并、清除。',
+                      'This membership no longer belongs to an account: the person was already added back, or the account was merged or purged.',
+                    )}
+                  </p>
+                )}
               </div>
             ) : (
               <div className="member-role">
@@ -370,8 +383,8 @@ export function PrincipalDetail({
               {isSelf
                 ? null
                 : t(
-                    '会话凭证只有本人能看和撤销；停用会立即结束这个人的全部会话与凭证。',
-                    'Only they can see and revoke their session Handles; disabling ends all of their sessions and Handles at once. ',
+                    '会话凭证只有本人能看和撤销；移出工作区会立即结束这个人在这里的全部会话与凭证。',
+                    'Only they can see and revoke their session Handles; removing them ends all of their sessions and Handles here at once. ',
                   )}
               {t(
                 '成员用密码登录，不签发 API key；自动化请用服务账号。',
@@ -390,29 +403,32 @@ export function PrincipalDetail({
           {isSelf ? (
             <p className="text-3 text-small" data-testid="principal-self-no-disable">
               {t(
-                '这是你自己，不能在这里停用自己；需要时请另一位所有者来操作。',
-                'This is you — you cannot disable yourself here; ask another owner.',
+                '这是你自己，不能在这里把自己移出；需要时请另一位所有者来操作。',
+                'This is you — you cannot remove yourself here; ask another owner.',
               )}
             </p>
           ) : confirmingDisable ? (
             <div className="stack-s">
               <Notice tone="warn">
-                {t(
-                  '停用会吊销该成员持有的全部 Handle 与入口会话，且不能从这里撤销。',
-                  'Disabling revokes every Handle and entry session this member holds. This cannot be undone from here.',
-                )}
                 {/* Legacy 725: a person can be added back, as a new membership. */}
                 {principal.kind === 'human'
                   ? t(
-                      '之后可以按登录名把这个人再加回来，但那是一条新的成员资格，看不到停用前的草稿和目标。',
-                      ' The person can be added back by login later, but as a new membership that does not see the drafts and goals from before.',
+                      '移出会立即结束这个人在本工作区的全部会话与凭证，正在跑的任务也会停下；平台账号和 TA 在别的工作区不受影响。之后可以让 TA 重新加入，但那是一条新的成员资格，原来的对话、草稿、目标和授权不带回来。',
+                      'Removing ends all of their sessions and Handles in this workspace at once, and running tasks stop. Their platform account and other workspaces are not affected. They can be added back later, but as a new membership: their chats, drafts, goals and grants from before do not come back.',
                     )
-                  : null}
+                  : t(
+                      '停用会立即清掉这个服务账号的 API key 并撤销它的全部 Handle，用它的自动化会被拒绝。停用后不能再启用，需要时新建一个。',
+                      'Disabling clears this service account’s API key and revokes its Handles at once, and automation that uses it is refused. It cannot be enabled again; create a new one if needed.',
+                    )}
               </Notice>
               {disableError !== null ? (
                 <ErrorBanner
                   error={disableError}
-                  title={t('无法停用', 'Could not disable this member')}
+                  title={
+                    principal.kind === 'human'
+                      ? t('没有移出', 'Not removed')
+                      : t('没有停用', 'Not disabled')
+                  }
                 />
               ) : null}
               <div className="row" style={{ justifyContent: 'flex-end' }}>
@@ -427,14 +443,18 @@ export function PrincipalDetail({
                   {t('取消', 'Cancel')}
                 </Button>
                 <Button variant="danger" onClick={() => void disable()} aria-busy={disabling}>
-                  {t('确认停用', 'Confirm disable')}
+                  {principal.kind === 'human'
+                    ? t('确认移出', 'Confirm removal')
+                    : t('确认停用', 'Confirm disable')}
                 </Button>
               </div>
             </div>
           ) : (
             <div className="row">
               <Button variant="danger" ref={disableRef} onClick={() => setConfirmingDisable(true)}>
-                {t('停用…', 'Disable…')}
+                {principal.kind === 'human'
+                  ? t('移出工作区…', 'Remove from the workspace…')
+                  : t('停用…', 'Disable…')}
               </Button>
             </div>
           )}

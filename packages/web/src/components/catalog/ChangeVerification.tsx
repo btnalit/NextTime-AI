@@ -36,15 +36,16 @@ import { StatusChip } from '../kit/status-chip.js';
  * most once every `CHANGE_VERIFICATION_COOLDOWN_SECONDS`).
  */
 
-/** Where a system in `state` stands, in a sentence, or `null` when it is connected. */
+/** Where a system in `state` stands, in a sentence, or `null` when it is connected: as much as an
+ *  install record's run says, which does not keep whether it was disconnected (C-011). */
 export function requirementHint(state: PackRequirementState, t: Translate): string | null {
   switch (state) {
     case 'connected':
       return null;
     case 'can_enable':
       return t(
-        '平台已经提供，工作区还没启用。',
-        'The platform offers it; the workspace has not enabled it yet.',
+        '平台已经提供，工作区还没启用，或者启用后断开了。',
+        'The platform offers it; the workspace has not enabled it yet, or disconnected it since.',
       );
     case 'needs_platform':
       // Also every instance of it disabled (UX acceptance of #705, P3-3).
@@ -53,6 +54,26 @@ export function requirementHint(state: PackRequirementState, t: Translate): stri
         'The platform does not offer it, or its gate instances are disabled; a platform administrator connects or re-enables one first.',
       );
   }
+}
+
+/** C-011: the gates of a system this workspace disconnected, each leading to its own page, where an
+ *  owner reconnects it — `enable_gate_instance` refuses one that was enabled here before. */
+export function DisconnectedGateLinks({
+  gates,
+  testId,
+}: {
+  readonly gates: readonly { readonly id: string; readonly name: string }[];
+  readonly testId: string;
+}) {
+  const t = useT();
+  return gates.map((gate) => (
+    <span className="row-wrap text-small" key={gate.id}>
+      <span>{gate.name}</span>
+      <RouteLink href={hrefs.gatekeeper(gate.id)} testId={`${testId}-${gate.id}`}>
+        {t('去重新接回', 'Reconnect it')}
+      </RouteLink>
+    </span>
+  ));
 }
 
 /** The version a pack needs of a pack it builds on (S11 P1-F): 「v2 或更高」. */
@@ -110,7 +131,20 @@ export function PackRequirementList({
   return (
     <div className="stack-s" data-testid={testId}>
       {requirements.map((requirement) => {
-        const hint = requirementHint(requirement.state, t);
+        const disconnected = requirement.detached ?? [];
+        // Nothing to enable: the workspace had it, and disconnected it.
+        const onlyReconnect = disconnected.length > 0 && requirement.offered.length === 0;
+        const hint = onlyReconnect
+          ? t(
+              '工作区已断开它，接回后就能用。',
+              'This workspace disconnected it; it works again once reconnected.',
+            )
+          : requirement.state === 'can_enable'
+            ? t(
+                '平台已经提供，工作区还没启用。',
+                'The platform offers it; the workspace has not enabled it yet.',
+              )
+            : requirementHint(requirement.state, t);
         const rowId = `${testId}-${requirement.connector}`;
         return (
           <div
@@ -125,7 +159,13 @@ export function PackRequirementList({
           >
             <span className="row-wrap" role={onChanged ? 'status' : undefined}>
               <span className="mono">{requirement.connector}</span>
-              <StatusChip machine="packRequirement" status={requirement.state} size="s" />
+              {onlyReconnect ? (
+                <span className="chip chip-s chip-neutral" data-testid={`${rowId}-disconnected`}>
+                  {t('已断开', 'Disconnected')}
+                </span>
+              ) : (
+                <StatusChip machine="packRequirement" status={requirement.state} size="s" />
+              )}
             </span>
             {requirement.state === 'connected' && requirement.gatekeepers.length > 0 ? (
               <span className="row-wrap text-3 text-small" data-testid={`${rowId}-gates`}>
@@ -146,7 +186,10 @@ export function PackRequirementList({
               </span>
             ) : null}
             {hint ? <span className="text-3 text-small">{hint}</span> : null}
-            {onChanged && requirement.state === 'can_enable' ? (
+            {onChanged ? (
+              <DisconnectedGateLinks gates={disconnected} testId={`${rowId}-reconnect`} />
+            ) : null}
+            {onChanged && requirement.state === 'can_enable' && !onlyReconnect ? (
               canEnable ? (
                 requirement.offered.map((offer) => (
                   <span className="row-wrap text-small" key={offer.gateId}>
@@ -283,7 +326,7 @@ function RequirementCheck({
           <span>{hint}</span>
           {requirement.state === 'can_enable' ? (
             <RouteLink href={packHref} testId={`${testId}-link`}>
-              {t('去能力包页启用', 'Enable it on the pack’s page')}
+              {t('去能力包页处理', 'See what to do on the pack’s page')}
             </RouteLink>
           ) : null}
         </span>

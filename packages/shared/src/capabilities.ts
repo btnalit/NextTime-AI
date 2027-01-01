@@ -1233,7 +1233,48 @@ const connectionCapabilities = [
     paramsSchema: z.object({ gatekeeperId: id, principalId: id }).strict(),
     resultSchema: wire.CapabilityGrantWireSchema,
     description:
-      'Grant a user’s entry agent use of an existing Gatekeeper (a CapabilityGrant). A user already granted that Gatekeeper (here or with grant_capability) gets that grant back, same id, and nothing changes.',
+      'Grant a user’s entry agent use of an existing Gatekeeper (a CapabilityGrant). A user already granted that Gatekeeper (here or with grant_capability) gets that grant back, same id, and nothing changes. 409 gatekeeper_detached while the gate is detached from the workspace (detach_gatekeeper); revoke_capability, not detach_gatekeeper, takes one user’s grant back.',
+  },
+  {
+    // C-011: "detach", not "disconnect" — `connect_gatekeeper` above grants one user the gate, and
+    // these act on the workspace's use of the whole gate.
+    name: 'preview_gatekeeper_detach',
+    group: 'connection',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'owner',
+    paramsSchema: z.object({ gatekeeperId: id }).strict(),
+    resultSchema: wire.GatekeeperDetachPreviewWireSchema,
+    description:
+      'C-011: preview detaching a Gatekeeper from this workspace. Lists what detaching ends (the grants, the auto-approved Operations, the requests awaiting a decision, an open proposal to move the gate) and what keeps naming the gate and fails on it afterwards (published Operations, Workers, Skills, Procedures, scheduled tasks, goals not ended). A Skill names no gate: it is listed when a Worker that declares the gate mounts it, or when its text names one of the gate’s published Operations (relation says which). Writes nothing and does not contact the gate; pass name as confirmName and previewDigest to detach_gatekeeper. 409 gatekeeper_detached when it is detached already.',
+  },
+  {
+    name: 'detach_gatekeeper',
+    group: 'connection',
+    mode: 'write',
+    channel: 'human',
+    minRole: 'owner',
+    paramsSchema: z
+      .object({
+        gatekeeperId: id,
+        confirmName: z.string().min(1),
+        previewDigest: z.string().min(1),
+      })
+      .strict(),
+    resultSchema: wire.GatekeeperDetachResultWireSchema,
+    description:
+      'C-011: detach a Gatekeeper from this workspace, as previewed (previewDigest from preview_gatekeeper_detach; 409 gatekeeper_detach_preview_changed when what depends on it is no longer what was previewed — goals and requests aside). confirmName must be the system’s name as the preview gave it (400 gatekeeper_name_mismatch). From then on every call to it from this workspace is refused, by people and agents, and the kernel does not contact it. Revokes every grant of it, turns its auto-approvals off, rejects its requests awaiting a decision (each with a Decision by the caller whose reason starts gatekeeper_detached:) and withdraws an open proposal to move it; a request already running at the gate ends as it would have, one approved and not started is refused when its turn comes, also once the gate is reattached. Nothing is deleted: its Operations, Workers, Procedures, requests and audit stay. The gate itself and the credentials it holds are not touched — clear them at the gate. Undone with reattach_gatekeeper, which brings back neither the grants nor the auto-approvals. Detaching one member’s use of it is revoke_capability.',
+  },
+  {
+    name: 'reattach_gatekeeper',
+    group: 'connection',
+    mode: 'write',
+    channel: 'human',
+    minRole: 'owner',
+    paramsSchema: z.object({ gatekeeperId: id }).strict(),
+    resultSchema: wire.GatekeeperReattachResultWireSchema,
+    description:
+      'C-011: reattach a Gatekeeper this workspace detached (409 gatekeeper_not_detached otherwise). Its published observe-class Operations answer the workspace’s agents again at once; its grants and auto-approvals stay revoked — grant it again with connect_gatekeeper. Passes what connecting it anew would: a platform gate instance must still be offered (409 connector_not_preset / gate_not_enabled / gate_not_ready); a gate the workspace connected itself needs its kind self-serve (409 connector_not_self_serve), an address the kernel may still call (400 connection_target_refused) that is no platform gate’s (400 endpoint_is_platform_gate: enable that instance, which reattaches this gate), and no suspension by the platform (409 self_connection_suspended).',
   },
   {
     // S2.13 addition: the owner-facing queue `request_connection` cards land in — same "list a
@@ -1370,7 +1411,7 @@ const connectionCapabilities = [
       .strict(),
     resultSchema: wire.EnableGateInstanceResultWireSchema,
     description:
-      'P-B1: enable a platform gate instance in this workspace — registers its Gatekeeper, imports and publishes its announced Operations (origin import), and links the workspace to the instance so trust and disabled Operations are read live. Idempotent per (workspace, gate). S8 W2-K2 (leftover 73): when an existing Gatekeeper in this workspace already has the same endpoint (the same gate process registered before — a gate the workspace connected itself at that address, or one the removed register-gatekeeper CLI registered), links it instead of registering a duplicate (result carries linkedExisting + drift); more than one match refuses 400 ambiguous_existing_gatekeeper rather than guess. L4-13: a single match already linked to a different gate instance refuses 409 gatekeeper_already_linked (one link per Gatekeeper). R-18 (legacy 311: required): manifestDigest is the digest preview_gate_instance_enable returned; it refuses 409 manifest_changed when the manifest in effect is no longer the previewed one (preview again). An already-enabled gate returns its existing link whatever the digest — nothing is written. Legacy J: an imported draft declaring a param only the gate sets stays a draft, listed in gateOwnedParamDrafts; so does one declaring answers that mean “does not exist”, listed in absentAnswerDrafts, and one whose definition carries suspected credentials, listed in credentialDrafts. P0b: linking a Gatekeeper the workspace connected itself converts it to the catalog origin (its self-connection record goes; audited gatekeeper.self_connection_linked); one the platform suspended refuses 409 self_connection_suspended.',
+      'P-B1: enable a platform gate instance in this workspace — registers its Gatekeeper, imports and publishes its announced Operations (origin import), and links the workspace to the instance so trust and disabled Operations are read live. Idempotent per (workspace, gate). S8 W2-K2 (leftover 73): when an existing Gatekeeper in this workspace already has the same endpoint (the same gate process registered before — a gate the workspace connected itself at that address, or one the removed register-gatekeeper CLI registered), links it instead of registering a duplicate (result carries linkedExisting + drift); more than one match refuses 400 ambiguous_existing_gatekeeper rather than guess. L4-13: a single match already linked to a different gate instance refuses 409 gatekeeper_already_linked (one link per Gatekeeper). R-18 (legacy 311: required): manifestDigest is the digest preview_gate_instance_enable returned; it refuses 409 manifest_changed when the manifest in effect is no longer the previewed one (preview again). An already-enabled gate returns its existing link whatever the digest — nothing is written. Legacy J: an imported draft declaring a param only the gate sets stays a draft, listed in gateOwnedParamDrafts; so does one declaring answers that mean “does not exist”, listed in absentAnswerDrafts, and one whose definition carries suspected credentials, listed in credentialDrafts. P0b: linking a Gatekeeper the workspace connected itself converts it to the catalog origin (its self-connection record goes; audited gatekeeper.self_connection_linked); one the platform suspended refuses 409 self_connection_suspended. C-011: an instance this workspace enabled and has detached since refuses 409 gatekeeper_detached (reattach_gatekeeper); a detached gate the workspace connected itself, at this instance’s address, is reattached by the enable that links it.',
   },
   {
     // S8 W2-K2 (audit J3 "一键写入 ... 没有预览或确认"): the console ConfirmTier's read model for
@@ -1451,7 +1492,8 @@ const connectionCapabilities = [
       'connector deny list refuses are left out. Legacy 674: while the platform suspends a gate ' +
       'the workspace connected itself, platformSuspension says when and the reason given (never ' +
       'who), and its Operations stay listed — kept, refused on every call until resumed; the ' +
-      'gate is not probed then, so health is absent (legacy 872). ' +
+      'gate is not probed then, so health is absent (legacy 872). C-011: the same while the gate ' +
+      'is detached (detach_gatekeeper) — detachment says since when and by whom. ' +
       'Legacy 1185: health misconfigured means the gate answers and its own configuration refuses ' +
       'some Operations whatever their params are; unusableOperations names them. ' +
       'Legacy 701 / 715: for a workspace owner, a gate the workspace connected itself also ' +
@@ -3693,10 +3735,21 @@ const membersCapabilities = [
     mode: 'write',
     channel: 'human',
     minRole: 'owner',
-    paramsSchema: z.object({ login: z.string().min(1), role: RoleSchema }).strict(),
+    // C-010: `principalId` names a removed membership of this workspace instead of a login — the
+    // owner adds the person back from the row they removed, with the same outcome.
+    paramsSchema: z
+      .object({
+        login: z.string().min(1).optional(),
+        principalId: id.optional(),
+        role: RoleSchema,
+      })
+      .strict()
+      .refine((params) => (params.login === undefined) !== (params.principalId === undefined), {
+        message: 'give exactly one of login and principalId',
+      }),
     resultSchema: wire.PrincipalWireSchema,
     description:
-      'Add an existing platform user to this workspace by login with a role (P-A1) — creates the membership Principal (no API key). 404 user_not_found for an unknown or disabled login, 409 already_member if they already belong here. A removed membership does not count: adding the person back creates a new membership, and the removed one stops belonging to them (the row stays, as do the drafts and goals made under it; they do not get those back). The audit row lists it under `detachedPrincipals`.',
+      'Add an existing platform user to this workspace with a role (P-A1) — creates the membership Principal (no API key). Name the person by login, or, to add a removed member back, by the principalId of the removed membership (list_principals says canBeAddedBack). 404 user_not_found for an unknown or disabled user, 409 already_member if they already belong here, 409 conflict (not_addable_back) when the Principal is not a person’s removed membership. A removed membership does not count as belonging: adding the person back creates a new membership with the role given here, and the removed one stops belonging to them (the row stays, as do the grants, drafts and goals under it; they do not get those back). The audit row lists it under `detachedPrincipals`.',
   },
   // Legacy 150 (#517 field inventory): the owner's side of `add_member` — pick the person instead
   // of typing a login blind. A person's read (HUMAN_ONLY_CAPABILITY_NAMES): no agent searches the
@@ -3754,7 +3807,7 @@ const membersCapabilities = [
     paramsSchema: z.object({ principalId: id }).strict(),
     resultSchema: wire.PrincipalWireSchema,
     description:
-      'Disable a human or service Principal: its API key is cleared and every Handle issued on its behalf stops working immediately. Refuses the workspace’s last active human owner, an agent or internal Principal, and disabling oneself. A Principal already disabled is left as it is: nothing is revoked again and the audit row says the call changed nothing.',
+      'Disable a human or service Principal — for a person this is their removal from the workspace, the same as the platform’s remove_membership; they come back only as a new membership (add_member). Its API key is cleared and every Handle issued on its behalf stops working immediately. Refuses the workspace’s last active human owner, an agent or internal Principal, and disabling oneself. A Principal already disabled is left as it is: nothing is revoked again and the audit row says the call changed nothing.',
   },
   {
     name: 'get_workspace',
@@ -5333,7 +5386,7 @@ const modulesCapabilities = [
       .strict(),
     resultSchema: wire.AdminProposalSegmentPreviewWireSchema,
     description:
-      'Dry-run an admin proposal’s segment here, writing nothing: each intent resolves to this workspace’s own object — a Skill or a worker WorkerDefinition by the name its head goes by (none: a new family under an id derived from the proposal’s source name), an ontology family by name, an Operation through the gate instance this workspace enabled — and is planned as a pack’s install plans it: classification and widening reasons, before and after, what changes, and the digest to review. An intent that does not resolve is a blocker (name_taken, name_ambiguous, unresolved_references, gate_not_enabled, operation_not_found, operation_revision_invalid, worker_system_not_connected) and nothing is planned while one is there (digest null); gate_not_enabled says whether the gate instance can be enabled here now (gateAvailability can_enable: enable_gate_instance, then preview again) or the platform has to offer it first (needs_platform), and worker_system_not_connected says the same for a system a Worker names (connector; offered lists the instances to enable). When the proposal has a platform segment (segment.platformSegment), this segment depends on it: until it is applied, and while an instance it created has changed since (platformChanges: gone, or the connector or definition fields that changed), the items show what applying would do and digest is null; the digest covers the platform segment and what its apply recorded. A Worker keeps this workspace’s gates and model (gateBinding.source workspace); one with no gates here that names its systems is bound to this workspace’s connected gates of those systems (gateBinding.source apply, an authority_widening item) — every candidate unless workerGates keeps fewer, keeping none publishes gates: [] —, each candidate marked held when a connect_gatekeeper Grant of yours covers it (binding never grants: give it on Systems & access, 系统与授权); one that names no system publishes no gates (none). 400 invalid_params when workerGates names a Worker the segment does not propose or a gate that is not one of its candidates; a Worker whose head has gates here keeps them, and one that names no system publishes none, whatever workerGates says. Also counts the values that look like credentials in what it writes (paths by intent, items[n]…, never values). 404 admin_proposal_segment_not_found for a segment not addressed here; 409 admin_proposal_segment_not_open once it is no longer proposed (applied, rejected, withdrawn, rolled back). S11 AA5g-2: a segment asking for a pack install (pack_install) is installed with install_pack and its adminProposalSegmentId instead — 409 admin_proposal_segment_is_pack_install (details.pack, details.version), writing nothing.',
+      'Dry-run an admin proposal’s segment here, writing nothing: each intent resolves to this workspace’s own object — a Skill or a worker WorkerDefinition by the name its head goes by (none: a new family under an id derived from the proposal’s source name), an ontology family by name, an Operation through the gate instance this workspace enabled — and is planned as a pack’s install plans it: classification and widening reasons, before and after, what changes, and the digest to review. An intent that does not resolve is a blocker (name_taken, name_ambiguous, unresolved_references, gate_not_enabled, operation_not_found, operation_revision_invalid, worker_system_not_connected) and nothing is planned while one is there (digest null); gate_not_enabled says whether the gate instance can be enabled here now (gateAvailability can_enable: enable_gate_instance, then preview again) or the platform has to offer it first (needs_platform), and worker_system_not_connected says the same for a system a Worker names (connector; offered lists the instances to enable, detached the gates of it this workspace detached: reattach_gatekeeper). When the proposal has a platform segment (segment.platformSegment), this segment depends on it: until it is applied, and while an instance it created has changed since (platformChanges: gone, or the connector or definition fields that changed), the items show what applying would do and digest is null; the digest covers the platform segment and what its apply recorded. A Worker keeps this workspace’s gates and model (gateBinding.source workspace); one with no gates here that names its systems is bound to this workspace’s connected gates of those systems (gateBinding.source apply, an authority_widening item) — every candidate unless workerGates keeps fewer, keeping none publishes gates: [] —, each candidate marked held when a connect_gatekeeper Grant of yours covers it (binding never grants: give it on Systems & access, 系统与授权); one that names no system publishes no gates (none). 400 invalid_params when workerGates names a Worker the segment does not propose or a gate that is not one of its candidates; a Worker whose head has gates here keeps them, and one that names no system publishes none, whatever workerGates says. Also counts the values that look like credentials in what it writes (paths by intent, items[n]…, never values). 404 admin_proposal_segment_not_found for a segment not addressed here; 409 admin_proposal_segment_not_open once it is no longer proposed (applied, rejected, withdrawn, rolled back). S11 AA5g-2: a segment asking for a pack install (pack_install) is installed with install_pack and its adminProposalSegmentId instead — 409 admin_proposal_segment_is_pack_install (details.pack, details.version), writing nothing.',
   },
   {
     name: 'apply_admin_proposal_segment',
@@ -6900,6 +6953,10 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'create_connection',
   'publish_manifest',
   'connect_gatekeeper',
+  // C-011: what the workspace uses at all is its owner's decision, never an agent's.
+  'preview_gatekeeper_detach',
+  'detach_gatekeeper',
+  'reattach_gatekeeper',
   'list_connection_requests',
   'publish_skill',
   'publish_procedure',

@@ -41,6 +41,8 @@ export interface PrincipalRow {
   readonly displayName: string;
   readonly createdAt: string;
   readonly disabledAt?: string | null;
+  /** C-010: on a removed person only — whether `add_member` takes this row's id to add them back. */
+  readonly canBeAddedBack?: boolean;
   /** Set only for `kind: 'agent'` principals (a Worker's own identity) — links back to the
    *  WorkerDefinition that spawns it. */
   readonly workerDefinitionId?: string | null;
@@ -103,8 +105,8 @@ export function ownerCredentialConfirmCopy(t: Translate): {
     ),
     impact: [
       t(
-        '管理成员与凭证（添加、停用、改角色，签发 API key 与 Handle）',
-        'Manage members and credentials: add, disable, change roles, issue API keys and Handles',
+        '管理成员与凭证（添加、移出、改角色，签发 API key 与 Handle）',
+        'Manage members and credentials: add, remove, change roles, issue API keys and Handles',
       ),
       t('批准或驳回动作请求', 'Approve or reject action requests'),
       t('修改授权、策略、配额与系统接入', 'Change grants, policies, quotas and system connections'),
@@ -156,6 +158,8 @@ export interface GatekeeperListRow {
   readonly manifestVersion?: number | null;
   readonly operationCount: number;
   readonly createdAt: string;
+  /** C-011: an owner disconnected it from the workspace — it takes no grant until reconnected. */
+  readonly detached?: true;
 }
 
 export interface GatekeeperDetailOperation {
@@ -188,6 +192,8 @@ export interface GatekeeperDetail extends GatekeeperListRow {
   /** Legacy 674: present only while the platform suspends this self-connected gate — when, and
    *  the reason the administrator gave. Never who. */
   readonly platformSuspension?: { readonly suspendedAt: string; readonly reason?: string };
+  /** C-011: present only while the workspace has it disconnected — since when, and by whom. */
+  readonly detachment?: GatekeeperDetailWire['detachment'];
   /** Legacy 701, for a workspace owner only: the address the kernel calls this self-connected
    *  gate at (user info, query and fragment cut out). */
   readonly endpoint?: GatekeeperDetailWire['endpoint'];

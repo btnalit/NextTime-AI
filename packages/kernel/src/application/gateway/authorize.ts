@@ -5,6 +5,7 @@ import {
   type PrincipalKind,
 } from '@nexttime/shared';
 import { roleMayUseCapability, roleSatisfiesMinRole } from '../../governance/capability/index.js';
+import type { OperationCutoff } from '../gates/index.js';
 import type { ResolvedCaller } from './caller.js';
 
 /**
@@ -56,11 +57,12 @@ export class ForbiddenError extends Error {
   }
 }
 
-/** Why the platform cut an Operation off (`operationPlatformStatus`, application/gates/store.ts):
- *  a catalog gate's connector deny list, or a self-connected gate's suspension (P0b). */
-export type OperationDisabledCutoff = 'connector_deny_list' | 'self_connection_suspended';
+/** Why an Operation is cut off (`operationPlatformStatus`, application/gates/store.ts): by the
+ *  platform — a catalog gate's connector deny list, or a self-connected gate's suspension (P0b) —
+ *  or by the workspace's owner, who detached the gate (C-011). */
+export type OperationDisabledCutoff = OperationCutoff;
 
-/** Legacy 220: a call to an Operation the platform has disabled (P-B1) — still a `ForbiddenError`
+/** Legacy 220: a call to an Operation that is cut off (P-B1, C-011) — still a `ForbiddenError`
  *  everywhere it is answered (403 `forbidden`, the message starting `operation_disabled:`), and
  *  named, so the dispatcher can audit it as a refused gate call (`auditPlatformGateRefusal`). */
 export class OperationDisabledError extends ForbiddenError {

@@ -165,7 +165,11 @@ function GrantGateFormBody({
     gateQuery.trim() ? { q: gateQuery.trim() } : {},
     { autoLoadAll: true, load: lockedGatekeeper ? async () => ({ items: [] }) : undefined },
   );
-  const gateOptions = gatekeepers.state.status === 'ready' ? gatekeepers.state.data.items : [];
+  // C-011: a disconnected system takes no grant until it is reconnected.
+  const gateOptions =
+    gatekeepers.state.status === 'ready'
+      ? gatekeepers.state.data.items.filter((row) => row.detached !== true)
+      : [];
   // Legacy 266: same-name gates are told apart over the whole directory — the picker's own list is
   // filtered by the search (or not read at all for a locked gate), so it can miss the other one.
   const gateSame = useGatekeeperDirectory(http).same;

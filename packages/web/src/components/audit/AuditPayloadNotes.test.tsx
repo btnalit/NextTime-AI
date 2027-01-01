@@ -78,7 +78,7 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
     const note = screen.getByTestId('audit-merge').textContent ?? '';
     expect(note).toContain(`账户 alice.pending → ${target}`);
     expect(note).not.toContain('工作区 ');
-    expect(note).toContain('2 条已停用的成员资格');
+    expect(note).toContain('2 条已移出的成员资格');
     cleanup();
     // A row without both logins (an older merge) says nothing of it.
     render(<AuditPayloadNotes payload={{ sourceLogin: 'alice.pending' }} />);
@@ -113,7 +113,7 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
       />,
     );
     expect(screen.getByTestId('audit-merge').textContent).toBe(
-      `账户 alice.pending → ${target}；2 条已停用的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户：alice.pending 在 Acme 的那条、alice 在 Beta 的那条。`,
+      `账户 alice.pending → ${target}；2 条已移出的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户：alice.pending 在 Acme 的那条、alice 在 Beta 的那条。`,
     );
     // A merge row is not a re-add.
     expect(screen.queryByTestId('audit-readded')).toBeNull();
@@ -512,6 +512,30 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
     } finally {
       localStorage.removeItem('nexttime.lang');
     }
+  });
+
+  it('C-011: a detach_gatekeeper row says how much disconnecting the system ended', () => {
+    const shown = (payload: Record<string, unknown>, action = 'detach_gatekeeper') => {
+      render(<AuditPayloadNotes action={action} payload={payload} />);
+      const text = screen.queryByTestId('audit-disconnected')?.textContent ?? null;
+      cleanup();
+      return text;
+    };
+    const detached = {
+      name: '笔记',
+      revokedGrants: [{ grantId: 'g-1' }, { grantId: 'g-2' }],
+      autoApprovalsTurnedOff: ['note.archive'],
+      rejectedActionRequestIds: [],
+    };
+    expect(shown({ detached })).toBe(
+      '断开时撤销了 2 个授权，关闭了 1 条自动批准，驳回了 0 个等待审批的请求。',
+    );
+    expect(shown({ detached: { ...detached, withdrawnAddressChangeId: 'gac-1' } })).toContain(
+      '并撤回了换地址的申请',
+    );
+    // A call that was refused ended nothing, and says so by having no `detached`.
+    expect(shown({ gatekeeperId: 'gk-1' })).toBeNull();
+    expect(shown({ detached }, 'reattach_gatekeeper')).toBeNull();
   });
 
   it('legacy 1248 (UX on #1998): a user.login_locked row says whose account, until when, and where the wrong passwords were typed', () => {

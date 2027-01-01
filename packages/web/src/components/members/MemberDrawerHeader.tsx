@@ -56,7 +56,7 @@ export function MemberDrawerHeader({
                 data-status="disabled"
                 data-testid="principal-status"
               >
-                {t('已停用', 'Disabled')}
+                {principal.kind === 'human' ? t('已移出', 'Removed') : t('已停用', 'Disabled')}
               </span>
             ) : null}
           </div>
@@ -75,10 +75,15 @@ export function MemberDrawerHeader({
             </time>
             {principal.disabledAt ? (
               <time dateTime={principal.disabledAt} title={formatDateTime(principal.disabledAt)}>
-                {t(
-                  `停用于 ${formatRelative(principal.disabledAt, t)}`,
-                  `Disabled ${formatRelative(principal.disabledAt, t)}`,
-                )}
+                {principal.kind === 'human'
+                  ? t(
+                      `移出于 ${formatRelative(principal.disabledAt, t)}`,
+                      `Removed ${formatRelative(principal.disabledAt, t)}`,
+                    )
+                  : t(
+                      `停用于 ${formatRelative(principal.disabledAt, t)}`,
+                      `Disabled ${formatRelative(principal.disabledAt, t)}`,
+                    )}
               </time>
             ) : null}
             {last !== undefined ? (

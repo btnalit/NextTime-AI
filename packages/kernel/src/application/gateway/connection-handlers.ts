@@ -391,7 +391,7 @@ interface ConnectorAllowance {
  *  `mcp` connection a platform administrator makes in their trial workspace passes a
  *  `platform_preset` connector (`isPlatformAdminInTrialWorkspace`, read only then); a `disabled`
  *  one, or a kind with no connector row, refuses everyone. */
-async function assertConnectorAllowsSelfConnection(
+export async function assertConnectorAllowsSelfConnection(
   client: PoolClient,
   workspaceId: string,
   kind: ConnectionRequestKind,
@@ -411,12 +411,12 @@ async function assertConnectorAllowsSelfConnection(
 
 /** The audit row of one use of the trial exception (S11 AA5a-1), in the call's own transaction — it
  *  stands only if the connection it let through does. */
-async function auditTrialSelfConnect(
+export async function auditTrialSelfConnect(
   client: PoolClient,
   workspaceId: string,
   principalId: string,
   record: {
-    readonly capability: 'request_connection' | 'create_connection';
+    readonly capability: 'request_connection' | 'create_connection' | 'reattach_gatekeeper';
     readonly kind: ConnectionRequestKind;
     readonly connectorMode: string | null;
     readonly resourceType: 'connection_request' | 'gatekeeper';
