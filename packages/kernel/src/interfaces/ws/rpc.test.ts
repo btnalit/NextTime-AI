@@ -42,6 +42,7 @@ import {
   GoalRunForbiddenError,
   GoalRunInputError,
   GoalRunStateError,
+  TurnAlreadyProposedGoalError,
 } from '../../application/goal/index.js';
 import { PackNotFoundError } from '../../application/packs/index.js';
 import { TaskRuntimeNotConfiguredError } from '../../application/task/index.js';
@@ -266,6 +267,7 @@ describe('mapDispatchError — S11 GO5b goal operations', () => {
     const cases: [Error, number][] = [
       [new GoalRunForbiddenError('only the requester'), WS_ERROR_CODES.FORBIDDEN],
       [new GoalRunStateError('not paused'), WS_ERROR_CODES.ILLEGAL_TRANSITION],
+      [new TurnAlreadyProposedGoalError('a-goal', 'proposed'), WS_ERROR_CODES.ILLEGAL_TRANSITION],
       [new GoalRunInputError('a note is too long'), WS_ERROR_CODES.INVALID_PARAMS],
       [new GoalPlanValidationError(['cycle']), WS_ERROR_CODES.INVALID_PARAMS],
       [new TextCarriesCredentialsError('note', 1), WS_ERROR_CODES.INVALID_PARAMS],
