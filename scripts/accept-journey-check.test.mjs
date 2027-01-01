@@ -1273,9 +1273,11 @@ test('the two refusals counted by their words are still worded so in the kernel'
 
 // The docker gate's two scenarios with the kernel and Docker replaced: a capability answers from
 // RESULT_<name>, read by the real expression; `docker inspect` says what the last one executed left.
+// Two of the kernel's rules are kept, as both scenarios run into them: a member needs the gate
+// granted to ask it for anything, and nobody approves their own request for a high-impact Operation.
 const GATE = `
 . scripts/lib/accept-s2-journeys.sh
-ALICE_KEY=k GATEKEEPER_ID_DOCKER=g RESTART_TARGET_PROJECT=target RESTART_TARGET_ID=c1 ADMIN_VALUE=none
+ALICE_KEY=alice BOB_KEY=bob BOB_PRINCIPAL_ID=p2 S9_GRANTS= GATEKEEPER_ID_DOCKER=g RESTART_TARGET_PROJECT=target RESTART_TARGET_ID=c1 ADMIN_VALUE=none
 pass() { echo "PASS $1 $2"; }
 fail() { echo "FAIL $1 $2"; exit 1; }
 sleep() { :; }
@@ -1283,7 +1285,16 @@ parse_kv() { printf '%s\\n' "$1" | sed -n "s/^$2=//p" | tail -n 1; }
 platform_admin_login() { :; }
 admin_cap() { :; }
 publish_manifest_as_read() { echo HTTP_STATUS=200; }
+refuse() { printf 'HTTP_STATUS=403\\nBODY=%s\\n' "$1"; }
 cap() {
+  case "$2" in
+    connect_gatekeeper) : >"$DIR/granted" ;;
+    revoke_capability) rm "$DIR/granted" ;;
+    request_action)
+      [ "$1" = alice ] || [ -e "$DIR/granted" ] || { refuse 'no grant on the gate'; return; }
+      echo "$1" >"$DIR/requester" ;;
+    approve) [ "$(cat "$DIR/requester")" != "$1" ] || { refuse 'own ActionRequest'; return; } ;;
+  esac
   case "$2 $3" in *compose.down*) echo false >"$DIR/running" ;; *compose.up*) [ -n "\${UP_FAILS:-}" ] || echo true >"$DIR/running" ;; esac
   eval "_r=\\\${RESULT_$2:-{\\}}"
   echo HTTP_STATUS=200
@@ -1295,6 +1306,8 @@ RESULT_refresh_operation_governance='{ revisionDrafts: [{ name: "compose.up" }] 
 RESULT_list_operations='{ items: [{ name: "compose.up", status: "published" }] }'
 RESULT_request_action='{ id: "a1" }'
 RESULT_get_action='{ status: "executed" }'
+RESULT_connect_gatekeeper='{ id: "grant1" }'
+RESULT_revoke_capability='{ status: "revoked" }'
 `;
 const gate = (script) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'journey-gate-'));
@@ -1321,7 +1334,10 @@ test('publishing that leaves a draft behind fails, although it answered 200 (leg
 });
 
 test('a compose project is stopped and started through the gate, by what Docker says', () => {
-  assert.match(gate('journey_compose'), /^PASS journey-compose compose\.down and compose\.up of target/m);
+  assert.match(
+    gate('journey_compose; [ -e "$DIR/granted" ] || echo "bob holds nothing, to revoke: [$S9_GRANTS]"'),
+    /^PASS journey-compose compose\.down and compose\.up of target.*\nbob holds nothing, to revoke: \[\]$/m,
+  );
   assert.match(
     gate('UP_FAILS=1; journey_compose'),
     /^FAIL journey-compose after compose\.up the container of target has running='false', expected true$/m,

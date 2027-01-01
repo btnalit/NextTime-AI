@@ -419,11 +419,11 @@ journey_docker_gate_current() {
   pass "journey-docker-gate" "the workspace holds the Operations the docker gate runs (new manifest adopted: $jdg_adopted; revisions published: ${jdg_revised:-none}; drafts left: none)"
 }
 
-# journey_compose_apply <operation> <running after>: alice asks the docker gate for it on the restart
-# target's own compose project and approves it, it ends executed, and Docker says the same container
-# is running, or not.
+# journey_compose_apply <operation> <running after>: bob asks the docker gate for it on the restart
+# target's own compose project, alice approves it, it ends executed, and Docker says the same
+# container is running, or not.
 journey_compose_apply() {
-  out=$(cap "$ALICE_KEY" request_action "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"operation\":\"$1\",\"params\":{\"project\":\"$RESTART_TARGET_PROJECT\"}}" "d.result.id")
+  out=$(cap "$BOB_KEY" request_action "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"operation\":\"$1\",\"params\":{\"project\":\"$RESTART_TARGET_PROJECT\"}}" "d.result.id")
   jca_id=$(parse_kv "$out" EXTRACTED)
   [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] && [ -n "$jca_id" ] || fail "journey-compose" "request_action($1) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
   out=$(cap "$ALICE_KEY" approve "{\"actionRequestId\":\"$jca_id\"}" "")
@@ -445,11 +445,21 @@ journey_compose_apply() {
 # journey_compose: the docker gate stops a compose project and starts it again, on real Docker and
 # through its proxy (legacy 1164). S2 itself only ever restarts one container, so without this two
 # of the seven requests the proxy lets through would first be made on a host. The project is the
-# restart target's: S2 has it on the gate's list until it cleans up.
+# restart target's: S2 has it on the gate's list until it cleans up. Both Operations are of high
+# impact, and nobody approves their own request for one (I8): bob asks, with the docker gate granted
+# to him for this alone, and alice approves. Should it stop half-way, goal_cleanup_grants revokes the
+# grant.
 journey_compose() {
+  out=$(cap "$ALICE_KEY" connect_gatekeeper "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"principalId\":\"$BOB_PRINCIPAL_ID\"}" "d.result.id")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "journey-compose" "connect_gatekeeper for bob HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  jcp_grant=$(parse_kv "$out" EXTRACTED)
+  S9_GRANTS="$S9_GRANTS $jcp_grant"
   journey_compose_apply compose.down false
   journey_compose_apply compose.up true
-  pass "journey-compose" "compose.down and compose.up of $RESTART_TARGET_PROJECT, each approved and executed: its container stopped, and the same one runs again"
+  out=$(cap "$ALICE_KEY" revoke_capability "{\"grantId\":\"$jcp_grant\"}" "d.result.status")
+  [ "$(parse_kv "$out" HTTP_STATUS) $(parse_kv "$out" EXTRACTED)" = "200 revoked" ] || fail "journey-compose" "revoke_capability($jcp_grant) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  S9_GRANTS=""
+  pass "journey-compose" "compose.down and compose.up of $RESTART_TARGET_PROJECT, each asked for by bob, approved by alice and executed: its container stopped, and the same one runs again"
 }
 
 # journey_log_read <what> <more params> <expected>: reads the log of $jlw_name through the docker
