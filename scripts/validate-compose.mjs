@@ -7,13 +7,15 @@
 // `docker compose config` run remain unverified until the target-host checkout (E3) — see
 // docs/development-tasks.md milestone E.
 //
-// Usage: node scripts/validate-compose.mjs [compose file]
-// (the file defaults to the checkout's docker-compose.yml; scripts/validate-compose.test.mjs passes
-// changed copies of it)
+// Usage: node scripts/validate-compose.mjs [compose file [directory of the mounted rule files]]
+// (the file defaults to the checkout's docker-compose.yml, the directory to the checkout;
+// scripts/validate-compose.test.mjs passes changed copies of both)
 
+import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
 
 const composePath = process.argv[2]
@@ -781,6 +783,140 @@ if (!feed) {
   } else {
     console.log(
       `host without IPv6 (legacy 1219): ${proxies.length} docker socket proxies bind IPv4 only`,
+    );
+  }
+}
+
+// Legacy 1164, 1221: what each docker-socket-proxy lets through, and that nothing goes round it. Each
+// is one service's way to the Docker Engine, on a network of its own. One either takes the image's
+// switches, all of them written out, or mounts a rule file of its own, and then the switches do
+// nothing and the file is held to the very lines below. An edit here is a change to what a service
+// may ask of Docker: it goes with the service's own client, never alone.
+{
+  const SOCKET = '/var/run/docker.sock:/var/run/docker.sock:ro';
+  const KEYS = [
+    ...['logging', 'image', 'environment', 'volumes', 'networks', 'healthcheck', 'restart'],
+    ...['read_only', 'tmpfs', 'cap_drop', 'security_opt'],
+  ];
+  const SWITCHES = [
+    ...['ALLOW_PAUSE', 'ALLOW_RESTARTS', 'ALLOW_START', 'ALLOW_STOP', 'ALLOW_UNPAUSE', 'AUTH'],
+    ...['BUILD', 'COMMIT', 'CONFIGS', 'CONTAINERS', 'DISTRIBUTION', 'EVENTS', 'EXEC', 'GRPC'],
+    ...['IMAGES', 'INFO', 'NETWORKS', 'NODES', 'PING', 'PLUGINS', 'POST', 'SECRETS', 'SERVICES'],
+    ...['SESSION', 'SWARM', 'SYSTEM', 'TASKS', 'VERSION', 'VOLUMES'],
+  ];
+  const ID = '[a-zA-Z0-9][a-zA-Z0-9_.-]*';
+  const PROXIES = {
+    'docker-socket-proxy': {
+      network: 'dockerapi',
+      on: [
+        ...['CONTAINERS', 'POST', 'NETWORKS', 'ALLOW_START', 'ALLOW_STOP', 'EVENTS', 'PING'],
+        'VERSION',
+      ],
+    },
+    'docker-socket-proxy-images': {
+      network: 'dockerapi-images',
+      on: ['IMAGES', 'PING', 'VERSION'],
+    },
+    'docker-socket-proxy-gate': {
+      network: 'dockerapi-gate',
+      rules: './deploy/docker-proxy-gate/haproxy.cfg.template',
+      allow: [
+        '{ method GET } { path -m str /_ping /containers/json }',
+        `{ method GET } { path -m reg ^/containers/${ID}/(json|logs)$ }`,
+        `{ method POST } { path -m reg ^/containers/${ID}/(restart|start|stop)$ }`,
+      ],
+    },
+    'docker-socket-proxy-collector': {
+      network: 'dockerapi-collector',
+      on: ['CONTAINERS', 'IMAGES', 'NETWORKS', 'VOLUMES', 'INFO', 'PING', 'VERSION'],
+    },
+  };
+  // A rule file's `global` and `defaults`: the image's own, which check-docker-proxy-rules.mjs
+  // compares with the image. sha256 of their lines, without indentation, comments and empty lines.
+  const IMAGE_PART = '25ae0ff485177a365db6f2e78e78420511bef5eb466486a9bbd81536d432bca8';
+  const rulesDir = process.argv[3] ?? fileURLToPath(new URL('..', import.meta.url));
+
+  const problems = [];
+  const all = Object.entries(doc.services ?? {});
+  const images = new Set(Object.keys(PROXIES).map((name) => doc.services?.[name]?.image));
+  if (images.size !== 1) problems.push('the proxies do not all run one and the same image');
+  for (const [name, service] of all) {
+    const rest = { ...service };
+    if (PROXIES[name]) rest.volumes = undefined;
+    else if (/docker-socket-proxy(?:[:@]|$)/.test(String(service?.image)))
+      problems.push(`${name} runs the proxy image and is not in this check's table`);
+    const holders = (rest.volumes ?? [])
+      .map((entry) => (typeof entry === 'string' ? entry.split(':')[0] : entry?.source))
+      .filter((source) => /^\/((var\/)?run)?\/*$|^\/var\/*$/.test(String(source)));
+    if (JSON.stringify(rest).includes('docker.sock') || holders.length > 0)
+      problems.push(`${name} names docker.sock or mounts what holds it; only the proxies may`);
+  }
+  if (JSON.stringify([doc.volumes, doc.secrets, doc.configs]).includes('docker.sock'))
+    problems.push('a top-level volume, secret or config names docker.sock');
+  for (const [name, { network, on, rules, allow }] of Object.entries(PROXIES)) {
+    const service = doc.services?.[name];
+    if (!service) {
+      problems.push(`no service ${name}`);
+      continue;
+    }
+    const exactly = (what, got, expected) => {
+      if (!isDeepStrictEqual(got, expected))
+        problems.push(
+          `${name}'s ${what} must be ${JSON.stringify(expected)}, not ${JSON.stringify(got)}`,
+        );
+    };
+    // No ports, network_mode, command, entrypoint, env_file, … without an edit here.
+    exactly('keys', Object.keys(service).sort(), [...KEYS].sort());
+    exactly('networks', service.networks, [network]);
+    exactly(`network ${network}`, doc.networks?.[network]?.internal, true);
+    const switches = rules ? [] : SWITCHES.map((key) => [key, on.includes(key) ? '1' : '0']);
+    exactly('environment', service.environment, {
+      DISABLE_IPV6: '1',
+      ...Object.fromEntries(switches),
+    });
+    const mount = {
+      type: 'bind',
+      source: rules,
+      target: '/usr/local/etc/haproxy/haproxy.cfg.template',
+      read_only: true,
+      bind: { create_host_path: false },
+    };
+    exactly('volumes', service.volumes, rules ? [SOCKET, mount] : [SOCKET]);
+    if (!rules) continue;
+    const expected = [
+      ...['backend dockerbackend', 'server dockersocket $SOCKET_PATH'],
+      ...['frontend dockerfrontend', 'bind ${BIND_CONFIG}'],
+      ...allow.map((condition) => `http-request allow if ${condition}`),
+      ...['http-request deny', 'default_backend dockerbackend'],
+    ];
+    let lines = [];
+    try {
+      lines = readFileSync(path.join(rulesDir, rules), 'utf8')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '' && !line.startsWith('#'));
+    } catch (error) {
+      problems.push(`${rules} cannot be read: ${error.code}`);
+      continue;
+    }
+    exactly(
+      `rules, the last ${expected.length} lines of ${rules},`,
+      lines.slice(-expected.length),
+      expected,
+    );
+    const imagePart = createHash('sha256')
+      .update(lines.slice(0, -expected.length).join('\n'))
+      .digest('hex');
+    exactly(`global and defaults in ${rules} (sha256)`, imagePart, IMAGE_PART);
+  }
+  if (problems.length > 0) {
+    for (const problem of problems)
+      console.error(`docker socket proxies (legacy 1164): ${problem}`);
+    process.exitCode = 1;
+  } else {
+    const own = Object.keys(PROXIES).filter((name) => PROXIES[name].rules);
+    console.log(
+      `docker socket proxies (legacy 1164): ${Object.keys(PROXIES).length}, each on its own internal network and open to what is listed here; with a rule file: ${own.join(', ')}`,
     );
   }
 }

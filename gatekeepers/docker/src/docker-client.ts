@@ -219,6 +219,9 @@ export interface CreateDockerClientOptions {
   readonly connection: DockerConnection;
 }
 
+/** No API version is given to dockerode: the proxy's rules (`deploy/docker-proxy-gate/`) name each
+ *  request by its whole path and know no `/vX.Y` in front of it, so with one every call is a 403. A
+ *  request added here needs its rule there; `proxy-rules.test.ts` holds the two together. */
 export function createDockerClient(options: CreateDockerClientOptions): DockerClient {
   const docker =
     options.connection.kind === 'tcp'

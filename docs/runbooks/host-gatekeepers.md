@@ -218,8 +218,20 @@ GATEKEEPER_ID=<gatekeeper-uuid>
 被拒的请求以 `failed` 结束，失败原因是 `operation_refused: change_scope_<规则>: docker gate: …`，规则是
 `list_unset`（没设过名单）、`not_listed`（不在名单上）、`platform_project`（平台自己的项目）、`no_project`
 （不属于任何项目）、`platform_unknown`（认不出平台项目）、`list_unavailable`（取不到名单）之一。审批详情按规则
-说明原因和该找谁，原文在审批历史和审计里。待审批时看不到会不会被拒。门后面的 `docker-socket-proxy-gate` 不分容器：它按路径和
-方法放行 `/containers/*`，所以上面这些只由门的代码保证。
+说明原因和该找谁，原文在审批历史和审计里。待审批时看不到会不会被拒。门后面的 `docker-socket-proxy-gate` 只放行门自己会发的
+七种请求（列出、详情、读日志、重启、启动、停止、`_ping`，遗留 1164），但仍不分容器，所以能改哪些容器只由门的代码保证。
+
+**docker 门前面的代理（遗留 1164）**：规则在 `deploy/docker-proxy-gate/haproxy.cfg.template`，旁边的 `requests.txt` 列出哪些该放行、
+哪些不该。不要在主机上手改它或 compose。
+
+- **核对**（只读，`apply-release.sh` 第 7 步每次都跑）：在检出目录 `sh scripts/check-docker-proxies.sh`，四行都是 `PASS` 才算对：
+  代理健康；跑着的规则就是检出里的这份；它没有拒绝过请求；从门的容器里问，该通的通、该拒的拒。
+- **日志里平时不该有 403。** 代理每个请求记一行，被拒的那行状态是 403，带方法和路径：`docker compose logs docker-socket-proxy-gate | grep ' 403 '`。
+  路径里带 `nexttime-proxy-check` 的两种是核对脚本自己发的。别的 403 都要查：不是规则少放了一条，就是门在发它不该发的请求。
+- **门报错或显示连不上，又说不出原因**：先看上面那条命令。有 403，就是规则挡住了门要用的请求：退回上一个版本，或先停用 docker 门等修好的版本；
+  门坏着的时候只是读不了也改不了，不会放宽什么。
+- **规则文件换了但代理没重建**时它照样显示健康，核对脚本的 `rules` 一行会是 `FAIL`。按它后面给的命令单独重建代理：
+  门的请求中断不到一秒，约六秒后显示健康（2027-01-01 在 Docker Engine 29.10.2 上量的）。
 
 **升级到日志带时间的版本之后（遗留 1187）**：`container.logs_tail` 多了一个参数 `since`（从什么时间起），它的定义
 因此变了。新的门起来以后，已经启用它的工作区调用 `container.logs_tail` 会被拒绝（409 `operation_definition_mismatch`），
@@ -612,7 +624,7 @@ docker compose logs --since 1m gatekeeper-ragflow | grep -ci 'NODE_TLS_REJECT_UN
   socket-proxy，同 Docker 不在这台开发机上的限制）：`wget` 是否存在于该镜像的 userland、
   `cap_drop: [ALL]` 是否会让 haproxy 启动失败——两者都是照抄已有 `docker-socket-proxy` 服务自己已
   记录的同一条 UNVERIFIED 说明（该服务的 image/Dockerfile/entrypoint 与新实例完全相同，只是
-  environment/network 不同），不是重新验证；第一个实例部署时若已经确认这两点在目标主机上没问题，
+  environment/network/规则文件不同），不是重新验证；第一个实例部署时若已经确认这两点在目标主机上没问题，
   第二个实例大概率也没问题，但仍建议 `docker compose up -d docker-socket-proxy-gate` 后单独确认
   一次 `docker compose ps docker-socket-proxy-gate` 是 `healthy` 而不是重启循环。
 

@@ -205,7 +205,9 @@
         "packages/worker-supervisor/**",
         "packages/attachment-parser/**",
         "deploy/worker-runtime/**",
-        "deploy/caddy/**"
+        "deploy/caddy/**",
+        "deploy/docker-proxy-*/**",
+        "scripts/check-docker-prox*"
       ]
     },
     {
