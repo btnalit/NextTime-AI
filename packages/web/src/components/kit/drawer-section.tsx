@@ -1,7 +1,10 @@
 import type { ReactNode } from 'react';
+import { InfoTip } from './info-tip.js';
 
 export interface DrawerSectionProps {
   readonly title: ReactNode;
+  /** A "!" after the heading (`lib/info-tips`). */
+  readonly titleInfo?: { readonly topic: string; readonly text: string };
   readonly children: ReactNode;
   readonly testId?: string;
 }
@@ -21,10 +24,17 @@ export interface DrawerSectionProps {
  * links, for instance) — omit the `DrawerSection` that has nothing to show rather than rendering
  * an empty one.
  */
-export function DrawerSection({ title, children, testId }: DrawerSectionProps) {
+export function DrawerSection({ title, titleInfo, children, testId }: DrawerSectionProps) {
   return (
     <section className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0" data-testid={testId}>
-      <h3 className="text-12 font-semibold uppercase tracking-wider text-text-3">{title}</h3>
+      <div className="with-info-tip">
+        <h3 className="text-12 font-semibold uppercase tracking-wider text-text-3">{title}</h3>
+        {titleInfo !== undefined ? (
+          <InfoTip topic={titleInfo.topic} className="field-info">
+            {titleInfo.text}
+          </InfoTip>
+        ) : null}
+      </div>
       {children}
     </section>
   );

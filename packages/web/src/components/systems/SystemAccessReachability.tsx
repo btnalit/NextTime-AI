@@ -66,8 +66,8 @@ function reasonHere(
 ): string {
   if (reason === 'suspended_by_platform') {
     return t(
-      '平台暂停了它，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。',
-      'The platform suspended it, so every call to it is refused. Nothing in this workspace lifts it; ask a platform administrator to resume it.',
+      '平台暂停了它，对它的每次调用都被拒绝。工作区里解除不了，需要平台管理员恢复。',
+      'The platform suspended it, so every call to it is refused. Nothing in this workspace lifts it; a platform administrator can resume it.',
     );
   }
   return gateReasonText(reason, t, about, refusalKind(mismatch));

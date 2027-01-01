@@ -1653,7 +1653,7 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
     // names who can act (the workspace default here).
     const notice = await screen.findByTestId('chat-model-health-notice');
     expect(notice.textContent).toContain('状态未知');
-    expect(notice.textContent).toContain('请平台管理员测试这个供应商');
+    expect(notice.textContent).toContain('测试这个供应商');
 
     fireEvent.change(select, { target: { value: 'anthropic/claude-sonnet' } });
     await waitFor(() =>

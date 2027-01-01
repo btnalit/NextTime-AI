@@ -123,6 +123,14 @@ export {
   manifestDigest,
   toWireGateOperation,
 } from './manifest-review.js';
+export type {
+  GovernedRequestInput,
+  GovernedRequestOrigin,
+  GovernedRequestRefusal,
+  GovernedRequestResult,
+  GovernedRequestWorker,
+} from './governed-request.js';
+export { principalRoleOf, raiseGovernedRequest } from './governed-request.js';
 export type { ExecuteAccess } from './execute-access.js';
 export {
   entryGatekeeperIds,

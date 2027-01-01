@@ -233,6 +233,13 @@ const TURN_ALREADY_RUNNING_CODE = -32010;
 const UNAUTHORIZED_CODE = -32001;
 const FORBIDDEN_CODE = -32002;
 
+/** The kernel's own answer to `authenticate` that this session, or its membership in the workspace,
+ *  is not valid. A socket that never opened, timed out or closed says nothing about the session —
+ *  the WebSocket counterpart of `lib/auth-api` `isSignedOutError`. */
+export function isSessionRefusal(err: unknown): boolean {
+  return err instanceof RpcError && (err.code === UNAUTHORIZED_CODE || err.code === FORBIDDEN_CODE);
+}
+
 /** Client-side code for a request the kernel never answered (C5). JSON-RPC 2.0 reserves
  *  -32000…-32099 for implementation-defined server errors; the kernel's own `WS_ERROR_CODES`
  *  (interfaces/ws/rpc.ts) use none of that range, so this cannot collide with a real response —

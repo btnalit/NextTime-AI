@@ -1694,8 +1694,8 @@ function AgentUsabilityResult({
     outcome = (
       <Notice tone="warn" testId="launcher-agent-usability-down">
         {t(
-          `接入与授权已经就绪，但 ${gate.displayName} 现在${state}：恢复连接之前，你的智能体调用它会失败。请平台管理员检查这个门实例。`,
-          `Access and grants are in place, but ${gate.displayName} is ${state.toLowerCase()} right now: until it is back, your agent's calls to it fail. Ask a platform administrator to check the gate instance.`,
+          `接入与授权已经就绪，但 ${gate.displayName} 现在${state}：恢复连接之前，你的智能体调用它会失败。需要平台管理员检查这个门实例。`,
+          `Access and grants are in place, but ${gate.displayName} is ${state.toLowerCase()} right now: until it is back, your agent's calls to it fail. A platform administrator can check the gate instance.`,
         )}
       </Notice>
     );
