@@ -514,6 +514,47 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
     }
   });
 
+  it('legacy 1248 (UX on #1998): a user.login_locked row says whose account, until when, and where the wrong passwords were typed', () => {
+    const lockedUntil = '2026-12-26T00:05:00.000Z';
+    const until = formatDateTime(lockedUntil);
+    const lock = { attributedActor: false, login: 'alice', lockedUntil };
+    const shown = (payload: Record<string, unknown>, action = 'user.login_locked') => {
+      render(<AuditPayloadNotes action={action} payload={payload} />);
+      const text = screen.queryByTestId('audit-login-locked')?.textContent ?? null;
+      cleanup();
+      return text;
+    };
+    expect(shown({ ...lock, during: 'sign_in' })).toBe(
+      `锁的是 alice，到 ${until}，登录时连续输错密码。`,
+    );
+    expect(shown({ ...lock, during: 'password_change' })).toBe(
+      `锁的是 alice，到 ${until}，改密码时连续输错当前密码。`,
+    );
+    // A `during` this console does not know: who and until when still stand.
+    expect(shown({ ...lock, during: 'later' })).toBe(`锁的是 alice，到 ${until}。`);
+    // Nothing without the account or the time, nor for the same payload on another action.
+    expect(shown({ lockedUntil, during: 'sign_in' })).toBeNull();
+    expect(shown({ login: 'alice', during: 'sign_in' })).toBeNull();
+    expect(shown({ ...lock, during: 'sign_in' }, 'reset_user_password')).toBeNull();
+
+    localStorage.setItem('nexttime.lang', 'en');
+    try {
+      render(
+        <LangProvider>
+          <AuditPayloadNotes
+            action="user.login_locked"
+            payload={{ ...lock, during: 'password_change' }}
+          />
+        </LangProvider>,
+      );
+      expect(screen.getByTestId('audit-login-locked').textContent).toBe(
+        `Locked alice until ${until}, after wrong current passwords while changing the password.`,
+      );
+    } finally {
+      localStorage.removeItem('nexttime.lang');
+    }
+  });
+
   it('legacy 967 stage 3: says it in English too', () => {
     localStorage.setItem('nexttime.lang', 'en');
     try {
