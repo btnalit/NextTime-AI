@@ -514,6 +514,30 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
     }
   });
 
+  it('C-011: a detach_gatekeeper row says how much disconnecting the system ended', () => {
+    const shown = (payload: Record<string, unknown>, action = 'detach_gatekeeper') => {
+      render(<AuditPayloadNotes action={action} payload={payload} />);
+      const text = screen.queryByTestId('audit-disconnected')?.textContent ?? null;
+      cleanup();
+      return text;
+    };
+    const detached = {
+      name: '笔记',
+      revokedGrants: [{ grantId: 'g-1' }, { grantId: 'g-2' }],
+      autoApprovalsTurnedOff: ['note.archive'],
+      rejectedActionRequestIds: [],
+    };
+    expect(shown({ detached })).toBe(
+      '断开时撤销了 2 个授权，关闭了 1 条自动批准，驳回了 0 个等待审批的请求。',
+    );
+    expect(shown({ detached: { ...detached, withdrawnAddressChangeId: 'gac-1' } })).toContain(
+      '并撤回了换地址的申请',
+    );
+    // A call that was refused ended nothing, and says so by having no `detached`.
+    expect(shown({ gatekeeperId: 'gk-1' })).toBeNull();
+    expect(shown({ detached }, 'reattach_gatekeeper')).toBeNull();
+  });
+
   it('legacy 1248 (UX on #1998): a user.login_locked row says whose account, until when, and where the wrong passwords were typed', () => {
     const lockedUntil = '2026-12-26T00:05:00.000Z';
     const until = formatDateTime(lockedUntil);

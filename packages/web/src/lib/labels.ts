@@ -145,6 +145,8 @@ export const EXECUTION_READINESS_MISSING_CODE_LABELS: Readonly<
   disabled_by_platform: { zh: '被平台停用', en: 'Disabled by the platform' },
   // Legacy 675: the whole gate, not some of its Operations — the cause line says who lifts it.
   suspended_by_platform: { zh: '被平台暂停', en: 'Suspended by the platform' },
+  // C-011: an owner of this workspace disconnected it.
+  detached: { zh: '已断开', en: 'Disconnected' },
   // Legacy 301: also a gate that no longer provides them (`droppedByGate`) — the cause line under
   // it (`missingCauseText`) says which.
   definition_mismatch: {

@@ -3369,7 +3369,10 @@ const ACTION_FAILURE_CODE: Readonly<Record<ActionFailureCode, readonly [string, 
   ],
   gate_not_found: ['门的地址上没有这个门', 'No gate answered at its address'],
   apply_not_received: ['门上没有它执行过的记录', 'The gate has no record of running it'],
-  operation_disabled: ['这个动作在平台上被停用了', 'The Operation is disabled on the platform'],
+  operation_disabled: [
+    '这个动作被平台停用了，或者工作区已经断开这个系统',
+    'The Operation is disabled on the platform, or the workspace disconnected the system',
+  ],
   operation_definition_unavailable: ['没有批准过的定义', 'No approved definition'],
   // Legacy 700: the usual case since legacy 413 is a gate connected at http:// to the public
   // internet — the step has only the code, so the remedy for that case is said here.

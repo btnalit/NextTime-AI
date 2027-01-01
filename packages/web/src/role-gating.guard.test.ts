@@ -934,6 +934,10 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
     names: ['publish_manifest', 'rotate_connection_secret'],
     why: 'SystemsPage hands it canPublish / canManage',
   },
+  'components/systems/DisconnectSystem.tsx': {
+    names: ['detach_gatekeeper', 'reattach_gatekeeper'],
+    why: "C-011: SystemsPage hands SystemAccessDetail can('detach_gatekeeper') / can('reattach_gatekeeper'), which render 「断开…」 and 「重新接回…」",
+  },
   'components/systems/GateAddressChangeSheet.tsx': {
     names: [
       'mint_connection_secret',
@@ -971,6 +975,10 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
 /** Files that read something some role may not, without a `can('<name>')` of their own: each is
  *  only reached by the roles that may read it — where is the reason. Only ever shrinks. */
 const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
+  'components/systems/DisconnectSystem.tsx': {
+    names: ['preview_gatekeeper_detach'],
+    why: 'C-011: read from the sheet 「断开…」 opens, behind canDisconnect (the same role)',
+  },
   'components/systems/GateAddressChangeSheet.tsx': {
     names: ['preview_gate_address_change'],
     why: 'legacy 701: run from the move-address sheet, which SystemAccessDetail opens on its address tab, behind canManage',

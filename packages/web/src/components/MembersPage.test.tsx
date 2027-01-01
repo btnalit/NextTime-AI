@@ -1431,6 +1431,19 @@ describe('MembersPage', () => {
       return form;
     }
 
+    it('C-011: a system the workspace disconnected is not offered', async () => {
+      const form = await openForm(
+        scriptedHttp({
+          list_principals: () => ({ items: [principal()] }),
+          list_gatekeepers: () => ({
+            items: [...systems, { id: 'g-3', name: 'old wiki', detached: true }],
+          }),
+        }),
+      );
+      expect(within(form).getByLabelText('staging')).toBeTruthy();
+      expect(within(form).queryByLabelText('old wiki')).toBeNull();
+    });
+
     it('shows the key first, then grants what was picked; one refused is named and tried again alone', async () => {
       let refuse = true;
       const http = scriptedHttp({

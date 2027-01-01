@@ -441,6 +441,27 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '允许某个用户的入口 agent 使用一个已有的门。',
     enHint: "Lets a user's entry agent use an existing gate.",
   },
+  // C-011: the workspace's use of the whole gate, not one member's (`revoke_capability`).
+  preview_gatekeeper_detach: {
+    zh: '预览断开系统',
+    en: 'Preview disconnecting a system',
+    zhHint: '列出断开一个系统会结束什么、哪些还在用它；不写任何东西。',
+    enHint: 'Lists what disconnecting a system ends and what still uses it; writes nothing.',
+  },
+  detach_gatekeeper: {
+    zh: '断开系统',
+    en: 'Disconnect a system',
+    zhHint: '让本工作区不再调用一个门：撤销授权和自动批准，驳回待审批的请求；什么都不删。',
+    enHint:
+      'Stops this workspace calling a gate: revokes its grants and automatic approvals and rejects its pending requests; deletes nothing.',
+  },
+  reattach_gatekeeper: {
+    zh: '重新接回系统',
+    en: 'Reconnect a system',
+    zhHint: '接回本工作区断开过的门；授权和自动批准要重新给。',
+    enHint:
+      'Reconnects a gate this workspace disconnected; grants and automatic approvals are given anew.',
+  },
   list_connection_requests: {
     zh: '查看连接申请',
     en: 'List connection requests',

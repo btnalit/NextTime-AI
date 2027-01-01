@@ -157,6 +157,8 @@ export interface GatekeeperListRow {
   readonly manifestVersion?: number | null;
   readonly operationCount: number;
   readonly createdAt: string;
+  /** C-011: an owner disconnected it from the workspace — it takes no grant until reconnected. */
+  readonly detached?: true;
 }
 
 export interface GatekeeperDetailOperation {
@@ -187,6 +189,8 @@ export interface GatekeeperDetail extends GatekeeperListRow {
   /** Legacy 674: present only while the platform suspends this self-connected gate — when, and
    *  the reason the administrator gave. Never who. */
   readonly platformSuspension?: { readonly suspendedAt: string; readonly reason?: string };
+  /** C-011: present only while the workspace has it disconnected — since when, and by whom. */
+  readonly detachment?: GatekeeperDetailWire['detachment'];
   /** Legacy 701, for a workspace owner only: the address the kernel calls this self-connected
    *  gate at (user info, query and fragment cut out). */
   readonly endpoint?: GatekeeperDetailWire['endpoint'];

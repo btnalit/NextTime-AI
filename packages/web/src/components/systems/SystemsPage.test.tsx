@@ -1513,6 +1513,99 @@ describe('SystemsPage', () => {
     expect(within(card).queryByTestId('gatekeeper-platform-suspended-tag')).toBeNull();
   });
 
+  it('C-011: an owner disconnects a system from its detail; the list says 已断开 once the page has read it again', async () => {
+    let detached = false;
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({
+          gates: [
+            detached
+              ? gate({ granted: false, status: 'unreachable', reason: 'detached' })
+              : gate({ definitionMismatch: [] }),
+          ],
+        }),
+      get_gatekeeper: () => ({
+        ...listedGate('gk-1', 'Docker prod'),
+        operations: [],
+        ...(detached
+          ? { detachment: { detachedAt: '2027-01-01T00:00:00.000Z', detachedByName: 'Self' } }
+          : { health: 'ok' }),
+      }),
+      preview_gatekeeper_detach: () => ({
+        gatekeeperId: 'gk-1',
+        name: 'Docker prod',
+        operations: ['docker.status'],
+        grants: [],
+        autoApprovedOperations: [],
+        workers: [],
+        skills: [],
+        procedures: [],
+        scheduledTasks: [],
+        goals: [],
+        actionRequests: { pendingCount: 0, pending: [], approvedCount: 0, executingCount: 0 },
+        addressChangePending: false,
+        previewDigest: 'digest-1',
+      }),
+      detach_gatekeeper: () => {
+        detached = true;
+        return {
+          gatekeeperId: 'gk-1',
+          detachedAt: '2027-01-01T00:00:00.000Z',
+          revokedGrantCount: 0,
+          autoApprovalsTurnedOff: [],
+          rejectedActionRequestCount: 0,
+          addressChangeWithdrawn: false,
+        };
+      },
+    });
+    renderPage(http);
+    const card = async () => (await screen.findAllByTestId('gatekeeper-card'))[0] as HTMLElement;
+    expect(within(await card()).queryByTestId('gatekeeper-detached-tag')).toBeNull();
+    fireEvent.click(await within(await systemDetail()).findByTestId('system-disconnect'));
+    await screen.findByTestId('disconnect-impact');
+    const grantReads = http.calls.filter((call) => call.name === 'list_grants').length;
+    fireEvent.change(screen.getByTestId('disconnect-system-name'), {
+      target: { value: 'Docker prod' },
+    });
+    fireEvent.click(screen.getByTestId('disconnect-system-confirm'));
+    // The sheet stays until the page reads the system as disconnected: no moment in between shows
+    // it as still connected.
+    await waitFor(() => expect(screen.queryByTestId('disconnect-system')).toBeNull());
+    expect(within(await card()).getByTestId('gatekeeper-detached-tag').textContent).toBe('已断开');
+    // Nobody can use it, which its tag says: no second mark, and no grants to count.
+    expect(within(await card()).queryByTestId('gatekeeper-row-unusable')).toBeNull();
+    expect((await card()).textContent).not.toContain('授权');
+    expect(within(await systemDetail()).getByTestId('system-disconnected')).toBeTruthy();
+    expect(within(await systemDetail()).queryByTestId('system-access-my-reachability')).toBeNull();
+    expect(http.calls.filter((call) => call.name === 'list_grants').length).toBeGreaterThan(
+      grantReads,
+    );
+  });
+
+  it('C-011: an operator sees that a system is disconnected and whom to ask, with no button', async () => {
+    renderPage(
+      scriptedHttp({
+        get_workspace: () => workspace('operator'),
+        execution_readiness: () =>
+          readiness({
+            gates: [gate({ granted: false, status: 'unreachable', reason: 'detached' })],
+          }),
+        get_gatekeeper: () => ({
+          ...listedGate('gk-1', 'Docker prod'),
+          operations: [],
+          detachment: { detachedAt: '2027-01-01T00:00:00.000Z', detachedByName: 'Ann' },
+        }),
+      }),
+    );
+    const detail = await systemDetail();
+    await waitFor(() =>
+      expect(within(detail).getByTestId('system-disconnected').textContent).toContain('Ann'),
+    );
+    expect(within(detail).getByTestId('system-disconnected-ask')).toBeTruthy();
+    expect(within(detail).queryByTestId('system-reconnect')).toBeNull();
+    expect(within(detail).queryByTestId('system-disconnect')).toBeNull();
+  });
+
   // Legacy 253: a gate the workspace connected itself had no health on its card at all.
   it('legacy 253: a self-connected gate’s card shows its probed health once the health read is back; a catalog gate keeps its instance’s', async () => {
     const http = scriptedHttp({
