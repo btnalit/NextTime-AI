@@ -29,7 +29,7 @@ export function RedactedNote({ value, testId }: RedactedNoteProps) {
   return (
     <span className="text-3 text-small" data-testid={testId}>
       {t(
-        '[redacted] 处的内容看起来像密码、令牌或密钥，控制台和 agent 读到的都是遮住后的样子。',
+        '[redacted] 处的内容看起来像密码、令牌或密钥，控制台和智能体读到的都是遮住后的样子。',
         'Each [redacted] stands for something that looked like a password, token or key; the console and agents only ever read it hidden.',
       )}
     </span>

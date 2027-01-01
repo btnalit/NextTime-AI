@@ -46,7 +46,7 @@ export function roleChangeEnds(from: Role, to: Role, t: Translate): string | nul
   if (roleLosses(from, to, t).length === 0) return null;
   return t(
     '超出新角色的运行中任务和会话凭证立即结束，把角色改回来也不恢复',
-    'Running tasks and Handles that hold more than the new role end at once, and putting the role back does not bring them back',
+    'Running tasks and session credentials that hold more than the new role end at once, and putting the role back does not bring them back',
   );
 }
 
@@ -61,8 +61,8 @@ interface Power {
 const POWERS: readonly Power[] = [
   {
     roles: ['owner'],
-    zh: '管理成员与凭证（添加、移出、改角色，签发 API key 与 Handle）',
-    en: 'Manage members and credentials: add, remove, change roles, issue API keys and Handles',
+    zh: '管理成员与凭证（添加、移出、改角色，签发 API key 与会话凭证）',
+    en: 'Manage members and credentials: add, remove, change roles, issue API keys and session credentials',
   },
   {
     roles: ['owner'],
@@ -76,7 +76,7 @@ const POWERS: readonly Power[] = [
   },
   {
     roles: ['owner', 'operator'],
-    zh: '批准或驳回动作请求',
+    zh: '批准或拒绝动作请求',
     en: 'Approve or reject action requests',
   },
   {
@@ -88,8 +88,8 @@ const POWERS: readonly Power[] = [
   },
   {
     roles: ['owner', 'builder'],
-    zh: '在能力目录里提议、发布和下线 Operation、Worker、Skill 与流程定义',
-    en: 'Propose, publish and deprecate Operations, Workers, Skills and procedures in the catalog',
+    zh: '在能力目录里提议、发布和下线动作、Worker、Skill 与流程定义',
+    en: 'Propose, publish and deprecate actions, Workers, Skills and procedures in the catalog',
   },
   {
     roles: ['owner', 'auditor'],

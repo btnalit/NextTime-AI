@@ -1902,7 +1902,7 @@ function ContentItemChanges({
             {t('能力范围：', 'Capabilities: ')}
             {item.worker.capabilities === null
               ? t(
-                  '平台默认：查询台账、只读查看已接入的系统、提出建议；不能执行需要审批的操作',
+                  '平台默认：查询台账、只读查看已接入的系统、提出建议；不能执行需要审批的动作',
                   'the platform default: read the records, read connected systems, propose; it cannot run anything that needs approval',
                 )
               : item.worker.capabilities
@@ -1913,10 +1913,7 @@ function ContentItemChanges({
           <span className="text-3 text-small" data-testid={`${prefix}-token-budget`}>
             {t('Token 预算：', 'Token budget: ')}
             {item.worker.tokenBudget === null
-              ? t(
-                  '没有声明，按工作区的每 Task 预算',
-                  'not declared: the workspace’s per-Task budget',
-                )
+              ? t('没有声明，按工作区的每任务预算', 'not declared: the workspace’s per-task budget')
               : `${item.worker.tokenBudget.toLocaleString('en-US')} tokens`}
           </span>
           {item.worker.egressDeny.length > 0 ? (

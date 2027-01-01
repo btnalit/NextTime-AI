@@ -9,7 +9,7 @@ const en: Translate = (_z, e) => e;
 
 describe('capabilityHolders', () => {
   it('names the roles the kernel lets through, in the console role labels', () => {
-    expect(capabilityHolders('approve', zh, 'or')).toBe('操作员或工作区所有者');
+    expect(capabilityHolders('approve', zh, 'or')).toBe('运维或工作区所有者');
     expect(capabilityHolders('approve', en, 'or')).toBe('an operator or the workspace owner');
     expect(capabilityHolders('list_action_requests', zh)).toMatch(/^.+和工作区所有者$/);
   });

@@ -163,7 +163,7 @@ const MAJOR_REASON: Readonly<Record<PlannerRevisionMajorReason, readonly [string
     'A step it adds or changes can act or start Workers of its own',
   ],
   gate_added: [
-    '新增或改动的步骤用到了原来这一步没有的 gate，哪怕只是读取',
+    '新增或改动的步骤用到了原来这一步没有的门，哪怕只是读取',
     'A step it adds or changes reaches a gate the step did not, even only to read',
   ],
   admission_blocked: [
@@ -201,7 +201,7 @@ export function majorReasonTexts(
       );
     if (reason.gates && reason.gates.length > 0) {
       const names = reason.gates.map((id) => gateNames.get(id) ?? shortId(id));
-      details.push(t(`gate：${names.join('、')}`, `gates: ${names.join(', ')}`));
+      details.push(t(`门：${names.join('、')}`, `gates: ${names.join(', ')}`));
     }
     return details.length === 0
       ? text

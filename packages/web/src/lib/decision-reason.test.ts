@@ -15,7 +15,7 @@ describe('decisionReasonText', () => {
 
   it('C-011: what disconnecting a system recorded is said by the console, not quoted as a person’s words', () => {
     expect(decisionReasonText(gateDetachedDecisionReason('仓库'), zh)).toEqual({
-      text: '断开「仓库」时一起驳回的',
+      text: '断开「仓库」时一起拒绝的',
       quoted: false,
     });
   });

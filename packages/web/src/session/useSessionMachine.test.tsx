@@ -51,6 +51,10 @@ const stubs = vi.hoisted(() => ({
   refusedWorkspaces: new Set<string>(),
   /** The WebSocket does not open, whatever HTTP answers. */
   socketsDown: false,
+  /** The WebSocket opens once this settles. */
+  socketOpens: undefined as Promise<void> | undefined,
+  /** What `authenticate` answers for a workspace in `refusedWorkspaces`. */
+  refusedWith: -32002,
 }));
 
 vi.mock('../lib/auth-api.js', async (importOriginal) => {
@@ -78,13 +82,14 @@ vi.mock('../lib/ws-client.js', async (importOriginal) => {
       stubs.sockets.push(this);
     }
     async connect(): Promise<void> {
+      if (stubs.socketOpens) await stubs.socketOpens;
       if (stubs.socketsDown) throw new Error('WsClient: connection error');
     }
     async authenticate(credential: unknown): Promise<void> {
       const workspaceId = (credential as { workspaceId?: string }).workspaceId;
       if (workspaceId !== undefined && stubs.refusedWorkspaces.has(workspaceId)) {
         throw new original.RpcError(
-          -32002,
+          stubs.refusedWith,
           'forbidden: no active membership in the requested workspace',
         );
       }
@@ -139,6 +144,8 @@ beforeEach(() => {
   stubs.httpOptions.length = 0;
   stubs.refusedWorkspaces.clear();
   stubs.socketsDown = false;
+  stubs.socketOpens = undefined;
+  stubs.refusedWith = -32002;
 });
 
 afterEach(cleanup);
@@ -192,6 +199,18 @@ describe('useSessionMachine: the kernel ends the published session (R-16)', () =
     await waitFor(() => expect(result.current.preSession.kind).toBe('noWorkspace'));
     expect(result.current.session).toBeNull();
     expect(first.closed).toBe(true);
+  });
+
+  it('-32002: the workspace is chosen again by the same rules as boot', async () => {
+    const { result } = await bootCookieSession([membership('ws-1'), membership('ws-2')]);
+    const first = lastSocket();
+    markSignOutPending();
+    stubs.getMe.mockResolvedValueOnce({ user: BOB, memberships: [membership('ws-2')] });
+    act(() => first.end('membership_gone'));
+    await waitFor(() => expect(result.current.preSession).toEqual({ kind: 'login' }));
+    expect(result.current.session).toBeNull();
+    expect(first.closed).toBe(true);
+    expect(stubs.logout).toHaveBeenCalledTimes(1);
   });
 
   it('-32002 when /api/auth/me itself is now refused → login', async () => {
@@ -631,13 +650,31 @@ describe('useSessionMachine: boot when /api/auth/me is not reached (legacy 868)'
       expect(result.current.preSession).toMatchObject({ kind: 'unreachable', retrying: false });
     });
 
-    it('a WebSocket that refuses the session goes to sign-in', async () => {
+    it('a WebSocket that takes longer than ten seconds to open is waited for, not replaced', async () => {
       const { result } = await unreachable();
       stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
-      stubs.refusedWorkspaces.add('ws-1');
+      let open: () => void = () => undefined;
+      stubs.socketOpens = new Promise((resolve) => {
+        open = resolve;
+      });
       await tenSeconds();
-      expect(result.current.preSession).toEqual({ kind: 'login' });
+      await tenSeconds();
+      expect(stubs.sockets).toHaveLength(1);
+      await act(async () => open());
+      await waitFor(() => expect(result.current.session?.selectedWorkspaceId).toBe('ws-1'));
     });
+
+    it.each([-32001, -32002])(
+      'a WebSocket that refuses the session (%d) goes to sign-in',
+      async (code) => {
+        stubs.refusedWith = code;
+        const { result } = await unreachable();
+        stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
+        stubs.refusedWorkspaces.add('ws-1');
+        await tenSeconds();
+        expect(result.current.preSession).toEqual({ kind: 'login' });
+      },
+    );
 
     describe('goes on by the same rules as boot', () => {
       const SIGNED_IN: MeResult = { user: BOB, memberships: [membership('ws-1')] };

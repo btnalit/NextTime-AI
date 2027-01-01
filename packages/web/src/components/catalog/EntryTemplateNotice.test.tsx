@@ -127,7 +127,7 @@ describe('EntryTemplateNotice (legacy 145)', () => {
     expect(
       capabilities.compareDocumentPosition(promptDiff) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(capabilities.textContent).toMatch(/入口 agent 能做的事与 v2 相比/);
+    expect(capabilities.textContent).toMatch(/智能体能做的事与 v2 相比/);
     const added = within(capabilities).getByTestId('capability-changes-added');
     expect(added.textContent).toMatch(/新增 1 项能力/);
     const goal = added.querySelector('[data-capability="propose_goal"]');

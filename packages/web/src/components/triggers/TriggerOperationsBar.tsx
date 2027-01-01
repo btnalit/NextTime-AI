@@ -300,8 +300,8 @@ export function TriggerOperationsBar({ trigger, viewer, http, onDone }: TriggerO
           ...(trigger.pendingRevision !== null
             ? [
                 t(
-                  `入口智能体提议、还在等确认的第 ${trigger.pendingRevision} 版随之作废`,
-                  `The entry agent’s proposed revision ${trigger.pendingRevision}, still waiting to be confirmed, lapses with it`,
+                  `智能体提议、还在等确认的第 ${trigger.pendingRevision} 版随之作废`,
+                  `The agent’s proposed revision ${trigger.pendingRevision}, still waiting to be confirmed, lapses with it`,
                 ),
               ]
             : []),

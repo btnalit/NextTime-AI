@@ -281,7 +281,7 @@ function ComparedRuns({
 
       <section className="stack-s" data-testid="eval-compare-calls">
         <span className="text-2" style={{ fontWeight: 600 }}>
-          {t('夹具调用', 'Fixture calls')}
+          {t('模拟调用', 'Simulated calls')}
         </span>
         <p className="text-3 text-small">
           {firstCall === null

@@ -193,12 +193,12 @@ describe('平台变更记录 (S11 AA4b)', () => {
     expect(kb.textContent).toContain('还有 50 个没有列出');
     // #936 UX 必须修-1: the per-workspace cut-off first; the connector's says what it costs.
     expect(confirm.textContent).toContain(
-      '需要那个工作区的所有者在「能力目录 → Operation」里停用这个门的 Operation，只影响他们自己的工作区',
+      '需要那个工作区的所有者在「能力目录 → 动作」里停用这个门的动作，只影响他们自己的工作区',
     );
     const cutOff = await within(kb).findByTestId('platform-change-record-connector-cutoff-1');
     await waitFor(() => expect(cutOff.getAttribute('data-instance-count')).toBe('3'));
     expect(cutOff.textContent).toBe(
-      '也可以在「集成 → 接入包」停用 ragflow 的 Operation，但那会切断这个接入包下全部 3 个门宿主实例的调用，不只 知识库。',
+      '也可以在「集成 → 接入包」停用 ragflow 的动作，但那会切断这个接入包下全部 3 个门宿主实例的调用，不只 知识库。',
     );
     expect(named(http.calls, 'list_gate_instances')[0]?.params).toEqual({ connector: 'ragflow' });
     expect(within(kb).getByRole('link', { name: '去「集成 → 接入包」' }).getAttribute('href')).toBe(
@@ -251,7 +251,7 @@ describe('平台变更记录 (S11 AA4b)', () => {
     const only = await screen.findByTestId('platform-change-record-connector-cutoff-1');
     await waitFor(() => expect(only.getAttribute('data-instance-count')).toBe('1'));
     expect(only.textContent).toBe(
-      '也可以在「集成 → 接入包」停用 ragflow 的 Operation：这个接入包下现在只有 知识库 这一个门宿主实例，之后加进来的实例也会被拒绝这些 Operation。',
+      '也可以在「集成 → 接入包」停用 ragflow 的动作：这个接入包下现在只有 知识库 这一个门宿主实例，之后加进来的实例也会被拒绝这些动作。',
     );
     cleanup();
 
@@ -262,7 +262,7 @@ describe('平台变更记录 (S11 AA4b)', () => {
     await waitFor(() => expect(named(down.calls, 'list_gate_instances')).toHaveLength(1));
     expect(unknown.getAttribute('data-instance-count')).toBeNull();
     expect(unknown.textContent).toBe(
-      '也可以在「集成 → 接入包」停用 ragflow 的 Operation，但那会切断这个接入包下所有门宿主实例的调用，不只 知识库。',
+      '也可以在「集成 → 接入包」停用 ragflow 的动作，但那会切断这个接入包下所有门宿主实例的调用，不只 知识库。',
     );
   });
 

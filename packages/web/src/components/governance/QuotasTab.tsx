@@ -386,9 +386,9 @@ export function QuotasTab({ http, quotas, models, onSaved }: QuotasTabProps) {
         isForbiddenError(state.error) ? (
           <EmptyState
             icon={<Icon name="shield" size="l" />}
-            title={t('需要所有者或操作员权限', 'Requires the owner or operator role')}
+            title={t('需要所有者或运维权限', 'Requires the owner or operator role')}
             body={t(
-              '配额只对工作区所有者和操作员可见。',
+              '配额只对工作区所有者和运维可见。',
               'Quotas are visible only to the workspace owner and operators.',
             )}
             testId="quotas-forbidden"

@@ -452,7 +452,7 @@ export function ApprovalDetail({
     },
     {
       key: 'gatekeeper',
-      label: t('门', 'Gatekeeper'),
+      label: t('门', 'Gate'),
       value: <RefChip kind="gatekeeper" id={row.gatekeeperId} name={systemName} size="s" />,
     },
     {
@@ -617,8 +617,8 @@ export function ApprovalDetail({
       {blocking && !ownRequestLocked ? (
         <Notice tone="warn" icon={<Icon name="clock" size="s" />} testId="approval-blocking">
           {t(
-            'Worker 已暂停，等待你的决定。批准后由门执行，智能体拿不到凭证。',
-            'The Worker is blocked until you decide. Once approved the gate runs it; the agent never gets the credential.',
+            'Worker 已暂停，等待你的决定。批准后由门执行，智能体拿不到系统的凭证。',
+            'The Worker is blocked until you decide. Once approved the gate runs it; the agent never gets the system’s credential.',
           )}
         </Notice>
       ) : null}
@@ -974,11 +974,11 @@ export function ApprovalDetail({
               : pending?.alwaysAllow
                 ? t(
                     `批准后门立即执行这次请求，并写入一条自动批准规则：今后门「${gateName}」上的 ${actionKindTagText(row.actionKindTag)} 不论谁发起都直接执行，不再进入审批队列。规则只对这次请求所依据的定义${coveredVersion !== null ? `（v${coveredVersion}）` : ''}有效，以后发布新版本会重新走审批；其他门上的同名动作不受影响。规则可在「模型与配额 → 审批策略」中关闭。`,
-                    `The Gatekeeper executes this request now, and an auto-approval rule is written: from now on ${actionKindTagText(row.actionKindTag)} on gate “${gateName}” runs without approval for every requester. The rule covers only the definition this request was made under${coveredVersion !== null ? ` (v${coveredVersion})` : ''} — a later version goes back through approval — and the same name on other gates is not affected. Turn the rule off under Models & Quotas → Approval rules.`,
+                    `The gate executes this request now, and an auto-approval rule is written: from now on ${actionKindTagText(row.actionKindTag)} on gate “${gateName}” runs without approval for every requester. The rule covers only the definition this request was made under${coveredVersion !== null ? ` (v${coveredVersion})` : ''} — a later version goes back through approval — and the same name on other gates is not affected. Turn the rule off under Models & Quotas → Approval rules.`,
                   )
                 : t(
                     '批准后门立即执行该动作，无法撤回；理由写入审计。',
-                    'The Gatekeeper executes this immediately after approval; it cannot be recalled. The reason is audited.',
+                    'The gate executes this immediately after approval; it cannot be recalled. The reason is audited.',
                   )
           }
           target={
@@ -1157,8 +1157,8 @@ function confirmImpact(
       resourceScopeLabel(row, gatekeeperNames) ??
       (row.resourceScope ? t('整个门', 'the whole gate') : t('未限定', 'no resource scope'))
     }`,
-    `${t('门', 'Gatekeeper')}: ${gatekeeperNames?.get(row.gatekeeperId) ?? row.gatekeeperId}`,
-    `${t('影响范围', 'Blast radius')}: ${labelText(statusChipStyle('blastRadius', row.blastRadius), t)}`,
+    `${t('门', 'Gate')}: ${gatekeeperNames?.get(row.gatekeeperId) ?? row.gatekeeperId}`,
+    `${t('影响级别', 'Impact')}: ${labelText(statusChipStyle('blastRadius', row.blastRadius), t)}`,
   ];
   if (row.onBehalfOf) {
     lines.push(

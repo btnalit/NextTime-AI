@@ -318,9 +318,9 @@ const joinEn = (items: readonly string[]) => items.join(', ');
 
 const SPEC_LIST_LABEL: Readonly<Record<SpecListField, readonly [string, string]>> = {
   skills: ['Skill', 'Skills'],
-  gates: ['门', 'Gatekeepers'],
+  gates: ['门', 'Gates'],
   capabilities: ['能力范围', 'Capabilities'],
-  observeScope: ['观察范围', 'Observation scope'],
+  observeScope: ['读取范围', 'Read scope'],
 };
 
 function listItemsShown(
@@ -346,14 +346,14 @@ function specListEmpty(field: SpecListField, t: Translate): string {
     case 'skills':
       return t('这一步不装载 Skill', 'the step mounts no Skill');
     case 'gates':
-      return t('这一步不作用于任何门', 'the step acts on no gatekeeper');
+      return t('这一步不作用于任何门', 'the step acts on no gate');
     case 'capabilities':
       return t(
         '这一步只有每个 Worker 都有的几项基础能力',
         'the step holds only what every Worker has',
       );
     case 'observeScope':
-      return t('这一步不能观察任何门', 'the step may observe no gatekeeper');
+      return t('这一步不能读取任何门', 'the step may read no gate');
   }
 }
 
@@ -370,19 +370,19 @@ function specListText(
   const scope = change.field === 'observeScope';
   if (change.after === undefined) {
     return scope
-      ? t('观察范围改回不限', 'Observation scope lifted: no limit')
+      ? t('读取范围改回不限', 'Read scope lifted: no limit')
       : t(`${zh}改回沿用 Worker 定义`, `${en} back to the Worker’s own`);
   }
   if (change.before === undefined) {
     if (change.after.length === 0) {
       return scope
-        ? `${t('观察范围改为空：', 'Observation scope set to none: ')}${empty}${t('（原来不限）', ' (no limit before)')}`
+        ? `${t('读取范围改为空：', 'Read scope set to none: ')}${empty}${t('（原来不限）', ' (no limit before)')}`
         : `${t(`${zh}改为空：`, `${en} set to none: `)}${empty}${t('（原来沿用 Worker 定义）', ' (the Worker’s own before)')}`;
     }
     return scope
       ? t(
-          `观察范围限定为门 ${joinZh(shown(change.after))}（原来不限）`,
-          `Observation scope limited to ${joinEn(shown(change.after))} (no limit before)`,
+          `读取范围限定为门 ${joinZh(shown(change.after))}（原来不限）`,
+          `Read scope limited to ${joinEn(shown(change.after))} (no limit before)`,
         )
       : t(
           `${zh}改为 ${joinZh(shown(change.after))}（原来沿用 Worker 定义）`,

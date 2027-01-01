@@ -811,7 +811,7 @@ describe('MembersPage', () => {
     expect(drawer.textContent).toContain('不能自己改回来');
     fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'operator' } });
     const confirm = await screen.findByTestId('principal-role-confirm');
-    expect(confirm.textContent).toContain('把你自己改为操作员');
+    expect(confirm.textContent).toContain('把你自己改为运维');
     expect(confirm.textContent).toContain('把角色改回来也不恢复');
     expect(confirm.textContent).toContain('管理成员与凭证');
     expect(confirm.textContent).not.toContain('批准或驳回动作请求');
@@ -1110,8 +1110,8 @@ describe('MembersPage', () => {
 
     // Asked first (it gives more), then the drawer and the row behind it follow.
     const confirm = await screen.findByTestId('principal-role-confirm');
-    fireEvent.click(within(confirm).getByRole('button', { name: '改为操作员' }));
-    await waitFor(() => expect(within(drawer).getByText('角色：操作员')).toBeTruthy());
+    fireEvent.click(within(confirm).getByRole('button', { name: '改为运维' }));
+    await waitFor(() => expect(within(drawer).getByText('角色：运维')).toBeTruthy());
     expect((within(row).getByLabelText('Bob 的角色') as HTMLSelectElement).value).toBe('operator');
   });
 
@@ -1588,7 +1588,7 @@ describe('MembersPage', () => {
           list_gatekeepers: () => ({ items: systems }),
         }),
       );
-      expect(form.textContent).toContain('不授权也能用已接入系统的只读操作');
+      expect(form.textContent).toContain('不授权也能用已接入系统的只读动作');
       const role = within(form).getByLabelText('角色');
       fireEvent.change(role, { target: { value: 'auditor' } });
       expect(form.textContent).toContain('审计员不能用任何系统');

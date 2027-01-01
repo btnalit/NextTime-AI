@@ -22,7 +22,7 @@ interface BilingualLabel {
 const ACTING_THROUGH_LABELS: Readonly<Record<AuditActingThrough, BilingualLabel>> = {
   person: { zh: '本人', en: 'In person' },
   admin_agent_session: { zh: '管理员智能体', en: 'Admin agent', enInline: 'admin agent' },
-  entry_agent: { zh: '入口智能体', en: 'Entry agent', enInline: 'entry agent' },
+  entry_agent: { zh: '智能体', en: 'Agent', enInline: 'agent' },
   worker_handle: { zh: 'Worker', en: 'Worker' },
   service_handle: { zh: '服务账号', en: 'Service account', enInline: 'service account' },
   member_handle: {

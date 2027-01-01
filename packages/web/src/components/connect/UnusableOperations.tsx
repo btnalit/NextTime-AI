@@ -43,8 +43,8 @@ function fixText(
   }
   return transportKind === 'ssh'
     ? t(
-        '在主机上检查它的命令策略文件（GATE_SSH_POLICY_FILE）：这些操作的命令都要有一条规则放行。改好后重启这个门，再点「测试连接」确认；不用重新接入或重新授权。',
-        'On the host, check its command policy file (GATE_SSH_POLICY_FILE): the command of each of these operations needs a rule that allows it. Restart the gate, then use “Test connection” to confirm; no new onboarding or grant is needed.',
+        '在主机上检查它的命令策略文件（GATE_SSH_POLICY_FILE）：这些动作的命令都要有一条规则放行。改好后重启这个门，再点「测试连接」确认；不用重新接入或重新授权。',
+        'On the host, check its command policy file (GATE_SSH_POLICY_FILE): the command of each of these actions needs a rule that allows it. Restart the gate, then use “Test connection” to confirm; no new onboarding or grant is needed.',
       )
     : t(
         '在主机上检查这个门的配置，改好后重启它，再点「测试连接」确认；不用重新接入或重新授权。',
@@ -71,12 +71,12 @@ export function UnusableOperationsNotice({
         <span>
           {operations.length > 0
             ? t(
-                `这个门在运行，但它自己的配置不放行下面 ${operations.length} 个操作，每次调用都会被它拒绝：`,
-                `This gate is running, but its own configuration refuses ${operations.length === 1 ? 'the operation' : `the ${operations.length} operations`} below on every call:`,
+                `这个门在运行，但它自己的配置不放行下面 ${operations.length} 个动作，每次调用都会被它拒绝：`,
+                `This gate is running, but its own configuration refuses ${operations.length === 1 ? 'the action' : `the ${operations.length} actions`} below on every call:`,
               )
             : t(
-                '这个门在运行，但它自己的配置不放行它的一些操作，调用它们会被它拒绝。',
-                'This gate is running, but its own configuration refuses some of its operations on every call.',
+                '这个门在运行，但它自己的配置不放行它的一些动作，调用它们会被它拒绝。',
+                'This gate is running, but its own configuration refuses some of its actions on every call.',
               )}
         </span>
         {shown.length > 0 ? (
@@ -101,7 +101,7 @@ export function UnusableOperationsNotice({
         ) : null}
         <span>
           {operations.length > 0 && operationCount > operations.length
-            ? `${t('其余操作不受影响。', 'Its other operations are not affected.')}${sentenceGap(t)}`
+            ? `${t('其余动作不受影响。', 'Its other actions are not affected.')}${sentenceGap(t)}`
             : null}
           {fixText(transportKind, reader, t)}
         </span>

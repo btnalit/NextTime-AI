@@ -670,7 +670,7 @@ export function ProceduresTab({ http, itemId, onSelectItem, onCount }: CatalogTa
             title={t('还没有流程', 'No Procedures yet')}
             body={t(
               '用「新建草稿」写第一条有序步骤，或让 Worker 从成功的任务里蒸馏。',
-              'Write the first one with New draft, or let a Worker distil one from a successful Task.',
+              'Write the first one with New draft, or let a Worker distil one from a successful task.',
             )}
             testId="catalog-empty"
           />

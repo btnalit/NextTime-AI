@@ -806,7 +806,7 @@ describe('PlatformIntegrationsPage', () => {
     save.blur();
     fireEvent.click(save);
     await waitFor(() =>
-      expect(document.activeElement).toBe(within(denyList).getByText('允许调用的操作')),
+      expect(document.activeElement).toBe(within(denyList).getByText('允许调用的动作')),
     );
   });
 
@@ -1469,8 +1469,8 @@ describe('PlatformIntegrationsPage', () => {
 
     const confirm = await screen.findByTestId('self-connection-confirm-gk-self-1');
     expect(confirm.getAttribute('data-tier')).toBe('medium');
-    expect(confirm.textContent).toContain('全部 Operation 都被拒绝');
-    expect(confirm.textContent).toContain('连接、它的 Operation 和历史都保留');
+    expect(confirm.textContent).toContain('全部动作都被拒绝');
+    expect(confirm.textContent).toContain('连接、它的动作和历史都保留');
     expect(confirm.textContent).toContain('https://grafana-gate.example');
     fireEvent.change(within(confirm).getByTestId('self-connection-reason-input-gk-self-1'), {
       target: { value: '  它会外发客户数据  ' },

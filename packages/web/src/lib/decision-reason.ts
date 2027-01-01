@@ -43,7 +43,7 @@ export function decisionReasonText(
   const name = visibleLines(system);
   return {
     text: t(
-      `断开「${name}」时一起驳回的`,
+      `断开「${name}」时一起拒绝的`,
       `Rejected when “${name}” was disconnected from the workspace`,
     ),
     quoted: false,

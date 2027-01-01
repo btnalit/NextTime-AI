@@ -130,8 +130,8 @@ function checklistDetail(
     case 'integrations':
       return item.done
         ? t(
-            `已接入 ${counts.gatekeepers} 个门实例`,
-            `${counts.gatekeepers} gatekeeper(s) registered`,
+            `工作区已接入 ${counts.gatekeepers} 个门`,
+            `Workspaces use ${counts.gatekeepers} gate(s)`,
           )
         : t('还没有接入任何系统', 'No system connected yet');
     case 'users':
@@ -319,7 +319,7 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
           attentionReads={[
             readOf(t('平台概览', 'the overview'), overview),
             readOf(t('各项服务的状态', 'service status'), status),
-            readOf(t('门实例', 'gatekeepers'), gateInstances),
+            readOf(t('门实例', 'gate instances'), gateInstances),
             readOf(t('接入包', 'connectors'), connectorsRead),
             readOf(t('工作区', 'workspaces'), workspaces),
           ]}
@@ -698,7 +698,7 @@ function HealthCard({
             },
             {
               key: 'gates',
-              label: t('门实例', 'Gatekeepers'),
+              label: t('工作区接入的门', 'Workspace gates'),
               value: data.counts.gatekeepers,
               testId: 'platform-count-gatekeepers',
             },
@@ -842,7 +842,7 @@ function GraphFreshnessCard({
       titleInfo={{
         topic: t('图谱新鲜度', 'Graph freshness'),
         text: t(
-          `一个来源观察过、但超过 ${hours} 小时没有新的观察，就算陈旧。从没观察过的来源不算。`,
+          `一个来源观测过、但超过 ${hours} 小时没有新的观测，就算陈旧。从没观测过的来源不算。`,
           `A source that has observed before but not in the last ${hours} hours is stale. One that never observed does not count.`,
         ),
       }}
@@ -995,7 +995,7 @@ function buildAttentionItems(
         title:
           entry.status === 'down'
             ? t(`门实例「${name}」不可用`, `Gate instance "${name}" is down`)
-            : t(`门实例「${name}」降级`, `Gate instance "${name}" is degraded`),
+            : t(`门实例「${name}」部分可用`, `Gate instance "${name}" is degraded`),
         href:
           only !== undefined && others.length === 1
             ? hrefs.platformGateInstance(only.gateId)

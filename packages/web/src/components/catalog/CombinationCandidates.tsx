@@ -295,7 +295,7 @@ function KeepAsDefinition({
           </strong>
           <span>
             {t(
-              '它原本只在目标里，只有目标的请求人和 owner 看得到。请先确认里面没有只该留在目标里的内容。',
+              '它原本只在目标里，只有目标的请求人和所有者看得到。请先确认里面没有只该留在目标里的内容。',
               'Until now it was only in goals, seen by their requesters and the owner. Check it holds nothing that should stay in a goal.',
             )}
           </span>

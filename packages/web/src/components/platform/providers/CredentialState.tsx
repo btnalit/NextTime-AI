@@ -61,7 +61,7 @@ export function CredentialState({ provider, withInstruction = false }: Credentia
                 'The stored console key contains a space, a full-width character or a line break, so it cannot be sent and every call fails. Re-enter it below.',
               )
             : t(
-                `环境变量 / 密钥文件 ${provider.apiKeyEnv} 里的密钥有空格、全角字符或换行，所有调用都会失败。可在下方设置控制台密钥（优先），或由操作员修正该文件后重建 llm-proxy。`,
+                `环境变量 / 密钥文件 ${provider.apiKeyEnv} 里的密钥有空格、全角字符或换行，所有调用都会失败。可在下方设置控制台密钥（优先），或由能登录主机的人修正该文件后重建 llm-proxy。`,
                 `The key in env var / key file ${provider.apiKeyEnv} contains a space, a full-width character or a line break, so every call fails. Set a console key below (it takes priority), or have the operator fix that file and recreate llm-proxy.`,
               )}
         </p>
@@ -80,7 +80,7 @@ export function CredentialState({ provider, withInstruction = false }: Credentia
                 )
               : provider.apiKeyEnv
                 ? t(
-                    `尚未配置：可在下方设置控制台密钥，或由操作员在主机 secrets/llm-proxy.env 里加一行 ${provider.apiKeyEnv}=<密钥> 后重建 llm-proxy。`,
+                    `尚未配置：可在下方设置控制台密钥，或由能登录主机的人在 secrets/llm-proxy.env 里加一行 ${provider.apiKeyEnv}=<密钥> 后重建 llm-proxy。`,
                     `Not configured yet — set a console key below, or have the operator add ${provider.apiKeyEnv}=<key> to secrets/llm-proxy.env and recreate llm-proxy.`,
                   )
                 : t(

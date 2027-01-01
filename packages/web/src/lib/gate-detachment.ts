@@ -22,7 +22,7 @@ export function detachEndedText(result: GatekeeperDetachResultWire, t: Translate
     en.push(`${count} automatic approval${count === 1 ? '' : 's'} turned off`);
   }
   if (rejectedActionRequestCount > 0) {
-    zh.push(`驳回了 ${rejectedActionRequestCount} 个等待审批的请求`);
+    zh.push(`拒绝了 ${rejectedActionRequestCount} 个等待审批的请求`);
     en.push(
       `${rejectedActionRequestCount} pending request${rejectedActionRequestCount === 1 ? '' : 's'} rejected`,
     );

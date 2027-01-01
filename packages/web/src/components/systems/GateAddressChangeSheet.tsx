@@ -75,8 +75,8 @@ export function GateAddressChangeSheet({
           </SheetTitle>
           <SheetDescription>
             {t(
-              '门换地址后还是同一扇门：它已发布的 Operation、授权、自动批准和用到它的 Worker 定义都跟过去，不用重新接入。正因为这些都跟过去，换地址要平台管理员批准才生效。',
-              'After the move it is the same gate: its published Operations, grants, automatic approvals and the Worker definitions that use it all follow it, with nothing to connect again. Because all of that follows it, a platform administrator has to approve the move before it takes effect.',
+              '门换地址后还是同一扇门：它已发布的动作、授权、自动批准和用到它的 Worker 定义都跟过去，不用重新接入。正因为这些都跟过去，换地址要平台管理员批准才生效。',
+              'After the move it is the same gate: its published actions, grants, automatic approvals and the Worker definitions that use it all follow it, with nothing to connect again. Because all of that follows it, a platform administrator has to approve the move before it takes effect.',
             )}
           </SheetDescription>
         </SheetHeader>
@@ -294,8 +294,8 @@ function ProposeGateAddressChange({
       ? t('先预览新地址', 'Preview the new address first')
       : problems.length > 0
         ? t(
-            '已发布的 Operation，新地址上的门要先原样提供',
-            'The gate at the new address has to describe the published Operations first',
+            '已发布的动作，新地址上的门要先原样提供',
+            'The gate at the new address has to describe the published actions first',
           )
         : null;
   const endpointId = 'gate-address-change-endpoint';
@@ -374,8 +374,8 @@ function ProposeGateAddressChange({
             <Notice tone="danger" testId="gate-address-change-manifest-mismatch">
               <strong>
                 {t(
-                  '新地址上的门提供的 Operation 和已发布的不一致，不能换过去',
-                  'The gate at the new address does not offer the published Operations — it cannot move there',
+                  '新地址上的门提供的动作和已发布的不一致，不能换过去',
+                  'The gate at the new address does not offer the published actions — it cannot move there',
                 )}
               </strong>
               <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>
@@ -385,16 +385,16 @@ function ProposeGateAddressChange({
               </ul>
               <p className="text-small">
                 {t(
-                  '换地址不改门做什么。先让新地址上的门原样提供已发布的 Operation，换过去之后，再用「重新读取门的清单」同步它的变化。',
-                  'A move never changes what the gate does. Have the gate at the new address describe the published Operations as they are, move it, then bring in its changes with “Re-read the gate’s manifest”.',
+                  '换地址不改门做什么。先让新地址上的门原样提供已发布的动作，换过去之后，再用「重新读取门的清单」同步它的变化。',
+                  'A move never changes what the gate does. Have the gate at the new address describe the published actions as they are, move it, then bring in its changes with “Re-read the gate’s manifest”.',
                 )}
               </p>
             </Notice>
           ) : (
             <Notice tone="info" testId="gate-address-change-manifest-match">
               {t(
-                '新地址上的门原样提供了已发布的 Operation。',
-                'The gate at the new address describes the published Operations as published.',
+                '新地址上的门原样提供了已发布的动作。',
+                'The gate at the new address describes the published actions as published.',
               )}
             </Notice>
           )}

@@ -575,7 +575,7 @@ function ActionsView({
       {canManage && healthInfo.linked && healthInfo.platformGateId !== undefined ? (
         <section className="stack-s" data-testid="system-governance-align">
           <h3 className="field-label">
-            {t('已部署 Operation 的治理字段', 'Deployed operations’ governance fields')}
+            {t('已部署动作的治理字段', 'Deployed actions’ governance fields')}
           </h3>
           <div className="row">
             <RefreshOperationGovernanceConfirm
@@ -737,17 +737,17 @@ function PublishManifest({
                 description={
                   firstPublishes.length > 0 && heldBackLines.length > 0
                     ? t(
-                        `将发布 ${draftCount} 个 Operation。下面先列出其中第一次发布、会写入系统或影响高的，发布后马上可以被调用，请先核对它们的分类；再列出留作草稿、不会发布的。`,
-                        `Publishes ${plural(draftCount, 'operation')}. Listed below first are the ones published for the first time that write to the system or are high impact — they can be called as soon as they are published, so check how they are classified; then the ones that stay drafts and are not published.`,
+                        `将发布 ${draftCount} 个动作。下面先列出其中第一次发布、会写入系统或影响高的，发布后马上可以被调用，请先核对它们的分类；再列出留作草稿、不会发布的。`,
+                        `Publishes ${plural(draftCount, 'action')}. Listed below first are the ones published for the first time that write to the system or are high impact — they can be called as soon as they are published, so check how they are classified; then the ones that stay drafts and are not published.`,
                       )
                     : firstPublishes.length > 0
                       ? t(
-                          `将发布 ${draftCount} 个 Operation。其中下面这些是第一次发布，会写入系统或影响高；发布后马上可以被调用，请先核对它们的分类。`,
-                          `Publishes ${plural(draftCount, 'operation')}. These are published for the first time and write to the system or are high impact; they can be called as soon as they are published — check how they are classified first.`,
+                          `将发布 ${draftCount} 个动作。其中下面这些是第一次发布，会写入系统或影响高；发布后马上可以被调用，请先核对它们的分类。`,
+                          `Publishes ${plural(draftCount, 'action')}. These are published for the first time and write to the system or are high impact; they can be called as soon as they are published — check how they are classified first.`,
                         )
                       : t(
-                          `将发布 ${draftCount} 个 Operation；下面这些留作草稿，不会发布。`,
-                          `Publishes ${plural(draftCount, 'operation')}; the ones below stay drafts and are not published.`,
+                          `将发布 ${draftCount} 个动作；下面这些留作草稿，不会发布。`,
+                          `Publishes ${plural(draftCount, 'action')}; the ones below stay drafts and are not published.`,
                         )
                 }
                 target={gate.name}
@@ -1013,7 +1013,7 @@ function heldBackText(
   if (held.absentAnswers.length > 0) {
     lines.push(
       t(
-        `${names(held.absentAnswers)} 留作草稿：声明了表示不存在的回答，要人在能力目录里确认门用的凭据看得到要查的东西后发布`,
+        `${names(held.absentAnswers)} 留作草稿：声明了表示不存在的回答，要人在能力目录里确认门用的凭证看得到要查的东西后发布`,
         one(held.absentAnswers)
           ? `${names(held.absentAnswers)} stays a draft: it declares answers that mean absent, so a person confirms in the catalog that the gate's credentials can see what it looks up, then publishes it`
           : `${names(held.absentAnswers)} stay drafts: they declare answers that mean absent, so a person confirms in the catalog that the gate's credentials can see what they look up, then publishes them`,

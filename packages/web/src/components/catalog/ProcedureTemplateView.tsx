@@ -29,7 +29,7 @@ import { Notice } from '../kit/notice.js';
 import { RefChip } from '../kit/ref-chip.js';
 
 const KIND_LABEL: Readonly<Record<ProcedureStep['kind'], readonly [string, string]>> = {
-  operation: ['门操作', 'Operation'],
+  operation: ['门动作', 'Gate action'],
   worker: ['Worker', 'Worker'],
   approval: ['审批', 'Approval'],
   verify: ['验证', 'Verify'],
@@ -85,8 +85,8 @@ export function ProcedureTemplateView({
       {noPlan === 'manual_step' ? (
         <Notice testId="procedure-template-manual">
           {t(
-            '这个流程有门操作或审批步骤，只能照着手动执行，不能用来生成目标的计划：目标的步骤只运行 Worker。',
-            'This Procedure has an Operation or approval step, so it is followed by hand and makes no goal plan: a goal’s steps only run Workers.',
+            '这个流程有门动作或审批步骤，只能照着手动执行，不能用来生成目标的计划：目标的步骤只运行 Worker。',
+            'This Procedure has an action or approval step, so it is followed by hand and makes no goal plan: a goal’s steps only run Workers.',
           )}
         </Notice>
       ) : noPlan === 'no_worker' ? (

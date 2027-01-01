@@ -850,7 +850,7 @@ export function ProviderForm({
                     'Only the name was kept; the value after "=" was dropped — values live on the host only.',
                   )
                 : t(
-                    `只填变量名，会自动转成大写和下划线。值由操作员写进主机 secrets/llm-proxy.env（${apiKeyEnv || preset?.apiKeyEnv || 'NAME'}=<密钥>）后重建 llm-proxy。上面填了 API 密钥就不需要它；两者都有时控制台密钥优先。`,
+                    `只填变量名，会自动转成大写和下划线。值由能登录主机的人写进主机的 secrets/llm-proxy.env（${apiKeyEnv || preset?.apiKeyEnv || 'NAME'}=<密钥>）后重建 llm-proxy。上面填了 API 密钥就不需要它；两者都有时控制台密钥优先。`,
                     `The name only, upper-cased automatically. The operator puts ${apiKeyEnv || preset?.apiKeyEnv || 'NAME'}=<key> in secrets/llm-proxy.env and recreates llm-proxy. Not needed when an API key is entered above; the console key wins when both exist.`,
                   )
             }

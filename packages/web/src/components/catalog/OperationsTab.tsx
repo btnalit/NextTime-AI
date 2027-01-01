@@ -489,7 +489,7 @@ function OperationDetailView({
                 // Legacy 749: a fully deprecated Operation takes no new version — proposing or
                 // importing the same name is refused (manifest.ts `proposeOperation` / `importManifest`).
                 description={t(
-                  '弃用后 Agent 不能再调用它；已发生的调用与审计不受影响。弃用不能撤销：除非它已有一份待发布的草稿，弃用后同名的提议和导入都会被拒绝，不能再开新版本。',
+                  '弃用后智能体不能再调用它；已发生的调用与审计不受影响。弃用不能撤销：除非它已有一份待发布的草稿，弃用后同名的提议和导入都会被拒绝，不能再开新版本。',
                   'Once deprecated, agents can no longer call it; past calls and the audit trail are unaffected. It cannot be undone: unless a draft of it is waiting to be published, proposing or importing the same name is refused afterwards, so no new version can be opened.',
                 )}
                 onConfirm={onDeprecate}
@@ -533,7 +533,7 @@ function OperationDetailView({
             liveVersion.version !== undefined ? (
               <>
                 {t(
-                  '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个动作的 ',
+                  '这个版本已弃用，智能体不能再调用它；弃用不能撤销。这个动作的 ',
                   "This version is deprecated: agents can no longer call it, and it cannot be undone. This action's ",
                 )}
                 <a
@@ -549,13 +549,13 @@ function OperationDetailView({
               </>
             ) : (
               t(
-                '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个动作还有未弃用的版本，不受影响。',
+                '这个版本已弃用，智能体不能再调用它；弃用不能撤销。这个动作还有未弃用的版本，不受影响。',
                 'This version is deprecated: agents can no longer call it, and it cannot be undone. This action has a version that is not deprecated, which is not affected.',
               )
             )
           ) : (
             t(
-              '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个动作的版本都已弃用，同名的提议和导入都会被拒绝，不能再开新版本。',
+              '这个版本已弃用，智能体不能再调用它；弃用不能撤销。这个动作的版本都已弃用，同名的提议和导入都会被拒绝，不能再开新版本。',
               'This version is deprecated: agents can no longer call it, and it cannot be undone. Every version of this action is deprecated, and proposing or importing the same name is refused, so no new version can be opened.',
             )
           )}
@@ -1014,7 +1014,7 @@ export function OperationsTab({
             testId="catalog-filter-empty"
           />
         ) : (
-          <List ariaLabel="Operations" testId="catalog-list" className={CATALOG_LIST}>
+          <List ariaLabel={t('动作', 'Actions')} testId="catalog-list" className={CATALOG_LIST}>
             {shown.map((row) => {
               const key = catalogOperationKey(row);
               return (
@@ -1207,7 +1207,7 @@ export function OperationsTab({
                 ? errorToastText(descriptionError, t, {
                     // Legacy 420: said in the field's own terms — every agent reads it.
                     credentials_in_text: t(
-                      '描述里看起来带了凭据（token、key 或密码的值，或 Bearer、Authorization、name=value 这类写法），已拒绝，什么也没保存。描述只写这个动作做什么，每个能用它的 agent 都会读到；凭据交给门保管。',
+                      '描述里看起来带了凭据（token、key 或密码的值，或 Bearer、Authorization、name=value 这类写法），已拒绝，什么也没保存。描述只写这个动作做什么，每个能用它的智能体都会读到；凭据交给门保管。',
                       'The description looks like it carries a credential (a token, key or password value, or a Bearer, Authorization or name=value form), so it was refused and nothing was saved. Say what this action does: every agent that can use it reads this. The credential belongs to the gate.',
                     ),
                     redacted_text_submitted: t(

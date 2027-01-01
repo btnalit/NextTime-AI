@@ -18,7 +18,7 @@ describe('RefChip', () => {
         </LangProvider>,
       );
       expect(screen.getByRole('button', { name: 'Copy account id' })).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Copy gatekeeper id' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Copy gate id' })).toBeTruthy();
     } finally {
       localStorage.removeItem('nexttime.lang');
     }

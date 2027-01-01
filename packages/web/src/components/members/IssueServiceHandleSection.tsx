@@ -263,7 +263,7 @@ export function IssueServiceHandleSection({
           <span className="mono" data-testid="issued-handle-token">
             {issued.handle}
           </span>
-          <CopyButton value={issued.handle} label="Handle" />
+          <CopyButton value={issued.handle} label={t('会话凭证', 'Session credential')} />
         </div>
         <div className="row overlay-actions" style={{ justifyContent: 'flex-end' }}>
           <Button variant="primary" onClick={onDone}>
@@ -387,8 +387,8 @@ export function IssueServiceHandleSection({
             </span>
             <span className="field-hint" style={{ margin: 0 }}>
               {t(
-                '这里只列出允许服务 Handle 使用的能力；成员管理与平台能力永远不在此列。',
-                'Only capabilities a service Handle may hold are listed; member-management and platform ones are never offered.',
+                '这里只列出允许服务账号的会话凭证使用的能力；成员管理与平台能力永远不在此列。',
+                'Only capabilities a service credential may hold are listed; member-management and platform ones are never offered.',
               )}
             </span>
           </legend>
@@ -474,7 +474,7 @@ export function IssueServiceHandleSection({
             unknownPasted.length > 0
               ? t(
                   `不是可签发的能力名：${unknownPasted.join(', ')}`,
-                  `Not issuable to a service Handle: ${unknownPasted.join(', ')}`,
+                  `Not issuable to a service credential: ${unknownPasted.join(', ')}`,
                 )
               : null
           }
@@ -517,7 +517,7 @@ export function IssueServiceHandleSection({
 
         <PlatformError
           error={isNoteRefused(error) ? null : error}
-          title={t('无法签发', 'Could not issue the Handle')}
+          title={t('无法签发', 'Could not issue the session credential')}
         />
 
         <div className="row overlay-actions" style={{ justifyContent: 'flex-end' }}>

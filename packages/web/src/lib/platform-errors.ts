@@ -125,7 +125,7 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'That connector is not in platform-preset mode — a workspace cannot enable it from the catalog',
   },
   // P-B2a（门宿主 gate host）：管理员建实例、录入凭证的失败码。
-  gate_id_taken: { zh: '这个 gate ID 已被占用', en: 'That gate id is already taken' },
+  gate_id_taken: { zh: '这个门 ID 已被占用', en: 'That gate id is already taken' },
   gate_in_use: {
     zh: '还有工作区启用着这个实例，先禁用它们再删除',
     en: 'A workspace still has this instance enabled — disable it there first',
@@ -166,13 +166,13 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
   // second matching Gatekeeper between the preview and the confirm).
   ambiguous_existing_gatekeeper: {
     zh: '工作区里有不止一个门与该实例端点相同，无法确定关联哪一个；先在已注册系统里合并或清理重复的注册',
-    en: 'More than one Gatekeeper in this workspace shares that endpoint — merge or clean up the duplicates in Registered systems first',
+    en: 'More than one gate in this workspace shares that endpoint — merge or clean up the duplicates in Registered systems first',
   },
   // L4-13 (S10 K4): the existing Gatekeeper at this endpoint is already linked to another gate
   // instance (the same endpoint redeployed under a new gate id). Nothing was written.
   gatekeeper_already_linked: {
     zh: '这个端点上已有的门已经关联到另一个平台门实例；一个门只能关联一个实例，本次没有写入任何内容。请先解除旧实例的关联',
-    en: 'The existing Gatekeeper at this endpoint is already linked to another platform gate instance — one Gatekeeper takes one instance, and nothing was written. Remove the old instance’s link first',
+    en: 'The existing gate at this endpoint is already linked to another platform gate instance — one gate takes one instance, and nothing was written. Remove the old instance’s link first',
   },
   // P0b (one landing path): `create_connection` at an address this workspace already connected —
   // a second Gatekeeper there was leftover 73's duplicate. Nothing was written, the minted secret
@@ -201,13 +201,13 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
   // the workspace connected itself re-syncs from its own description instead.
   no_announced_manifest: {
     zh: '这个门在平台门实例的地址上，但不是从能力目录启用的，没有可对齐的清单；请到能力目录启用这个平台门',
-    en: 'This Gatekeeper is at a platform gate instance’s address but was never enabled from the catalog, so there is no manifest to align with — enable that platform gate from the catalog',
+    en: 'This gate is at a platform gate instance’s address but was never enabled from the catalog, so there is no manifest to align with — enable that platform gate from the catalog',
   },
   // Legacy 214: re-reading the gate's own manifest was asked of a Gatekeeper enabled from a platform
   // gate instance (the link appeared between page load and the click). Nothing was written.
   gatekeeper_linked: {
     zh: '这个门是从平台门实例启用的，要按平台公告对齐，不能直接读门的清单；本次没有写入任何内容。请用「与门公告对齐」',
-    en: 'This Gatekeeper was enabled from a platform gate instance — it aligns with the platform’s announcement, not the gate’s own description, and nothing was written. Use “Align with the gate’s announcement”',
+    en: 'This gate was enabled from a platform gate instance — it aligns with the platform’s announcement, not the gate’s own description, and nothing was written. Use “Align with the gate’s announcement”',
   },
   // R-18 (D-18): the manifest shown is no longer the one that would be applied — a workspace
   // enable / refresh after an administrator confirmed a newer manifest, or a platform confirm
@@ -408,7 +408,7 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'That image is not in the list of built images, so it was not set active — build it on the host or in CI first (see the operations runbook), then come back',
   },
   image_not_allowed: {
-    zh: '这个镜像不在运行层的镜像允许列表里，用它启动的容器都会被拒绝，所以没有改动；请运维把它加进主机配置的允许列表后再试',
+    zh: '这个镜像不在运行层的镜像允许列表里，用它启动的容器都会被拒绝，所以没有改动；请能登录主机的人把它加进主机配置的允许列表后再试',
     en: 'That image is not in the runtime’s image allowlist — every container started from it would be refused, so nothing changed. Ask the operator to add it to the host’s allowlist, then retry',
   },
   // STATUS leftover 422: the image was built before the whitelist start's mount layout.
@@ -456,11 +456,11 @@ export function credentialLeftOnGateOf(err: unknown): CredentialLeftOnGate | nul
 export function credentialLeftOnGateMessage(left: CredentialLeftOnGate, t: Translate): string {
   return left === 'stored'
     ? t(
-        '凭据已经存到门上，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+        '凭证已经存到门上，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
         'The credential was stored on the gate and could not be withdrawn: clear it on the gate, or connect again with the same connection secret — the new one overwrites it.',
       )
     : t(
-        '门可能已经存下了凭据，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+        '门可能已经存下了凭证，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
         'The gate may have stored the credential, and it could not be withdrawn: clear it on the gate, or connect again with the same connection secret — the new one overwrites it.',
       );
 }

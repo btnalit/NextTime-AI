@@ -134,7 +134,7 @@ function credentialPlace(credentialKind: CredentialKind, t: Translate): string {
   return credentialKind === 'connected_account'
     ? t('凭据填到下面的「凭证」里。', 'Put the credential in Credentials below.')
     : t(
-        '凭据配置在门上（共享方式下由门自己持有）。',
+        '凭证配置在门上（共享方式下由门自己持有）。',
         'Configure the credential on the gate (in shared mode the gate holds it).',
       );
 }
@@ -153,7 +153,7 @@ export function fieldErrorExplanation(
     if (field === 'endpoint') {
       return `${t(
         '门端点里不能带用户名、密码、查询参数（?）或片段（#），已拒绝，什么也没保存：只填门自己的地址。',
-        'The Gatekeeper endpoint cannot carry a user name, password, query string (?) or fragment (#) — refused, nothing was saved. Enter only the gate’s own address.',
+        'The gate endpoint cannot carry a user name, password, query string (?) or fragment (#) — refused, nothing was saved. Enter only the gate’s own address.',
       )}${credentialPlace(credentialKind, t)}`;
     }
     if (field === 'manifestSource') {
@@ -184,7 +184,7 @@ export function fieldErrorExplanation(
     case 'endpoint':
       return t(
         '门端点不被接受：需要门自己的完整地址，例如 http://gate-host:8080。',
-        "The Gatekeeper endpoint was not accepted — it needs the gate's own full address, such as http://gate-host:8080.",
+        "The gate endpoint was not accepted — it needs the gate's own full address, such as http://gate-host:8080.",
       );
     case 'target':
       return t(
@@ -214,7 +214,7 @@ function targetRefusalExplanation(
           )
         : t(
             '门端点是公网地址，却用的是 http://，已拒绝，什么也没保存：连接密钥和凭证会明文经过互联网。请改成门的 https:// 地址；门在内网时填它的内网地址，可以继续用 http://。',
-            'The Gatekeeper endpoint is on the public internet but uses http:// — refused, nothing was saved: the connection secret and credentials would cross the internet unencrypted. Use the gate’s https:// address, or its in-network address, where http:// is still fine.',
+            'The gate endpoint is on the public internet but uses http:// — refused, nothing was saved: the connection secret and credentials would cross the internet unencrypted. Use the gate’s https:// address, or its in-network address, where http:// is still fine.',
           );
     case 'dns-error':
       return manifest
@@ -224,7 +224,7 @@ function targetRefusalExplanation(
           )
         : t(
             '门端点的主机名解析不出来，已拒绝，什么也没保存：检查拼写，或者填门的 IP 地址。',
-            'The Gatekeeper endpoint’s host name does not resolve — refused, nothing was saved. Check the spelling, or enter the gate’s IP address.',
+            'The gate endpoint’s host name does not resolve — refused, nothing was saved. Check the spelling, or enter the gate’s IP address.',
           );
     case 'bare-hostname':
       return manifest
@@ -234,7 +234,7 @@ function targetRefusalExplanation(
           )
         : t(
             '门端点是单段主机名（平台的服务名或 localhost），平台从这里连不到，已拒绝，什么也没保存：填门完整的域名或 IP 地址。',
-            'The Gatekeeper endpoint is a single-label host name (a platform service name or localhost) the platform cannot reach from here — refused, nothing was saved. Enter the gate’s full domain name or IP address.',
+            'The gate endpoint is a single-label host name (a platform service name or localhost) the platform cannot reach from here — refused, nothing was saved. Enter the gate’s full domain name or IP address.',
           );
     case 'invalid-url':
       return manifest
@@ -244,7 +244,7 @@ function targetRefusalExplanation(
           )
         : t(
             '门端点不是完整的 http:// 或 https:// 地址，已拒绝，什么也没保存。',
-            'The Gatekeeper endpoint is not a full http:// or https:// address — refused, nothing was saved.',
+            'The gate endpoint is not a full http:// or https:// address — refused, nothing was saved.',
           );
     case 'loopback':
     case 'link-local':
@@ -257,7 +257,7 @@ function targetRefusalExplanation(
           )
         : t(
             '门端点指向平台自己的网络或本机，平台不调用这样的地址，已拒绝，什么也没保存：填门在网络上可达的地址。',
-            'The Gatekeeper endpoint points into the platform’s own networks or at the local host, which the platform does not call — refused, nothing was saved. Enter the gate’s network-reachable address.',
+            'The gate endpoint points into the platform’s own networks or at the local host, which the platform does not call — refused, nothing was saved. Enter the gate’s network-reachable address.',
           );
     default:
       return manifest
@@ -267,7 +267,7 @@ function targetRefusalExplanation(
           )
         : t(
             '门端点不是平台允许调用的地址（指向平台自己的网络或本机、主机名解析不出来，或者用 http:// 连公网），已拒绝，什么也没保存：填门在网络上可达的地址，公网地址用 https://。',
-            'The Gatekeeper endpoint is not an address the platform calls (it points into the platform’s own networks or at the local host, its host name does not resolve, or it uses http:// to the public internet) — refused, nothing was saved. Enter the gate’s network-reachable address, and https:// for a public one.',
+            'The gate endpoint is not an address the platform calls (it points into the platform’s own networks or at the local host, its host name does not resolve, or it uses http:// to the public internet) — refused, nothing was saved. Enter the gate’s network-reachable address, and https:// for a public one.',
           );
   }
 }
@@ -454,7 +454,7 @@ export function CompleteConnectionForm({
     if (!endpoint.trim()) {
       errors.endpoint = t(
         '门端点是必填项：填门自己的地址，例如 http://gate-host:8080。',
-        "The Gatekeeper endpoint is required — the gate's own address, e.g. http://gate-host:8080.",
+        "The gate endpoint is required — the gate's own address, e.g. http://gate-host:8080.",
       );
     } else if (!isAbsoluteUrl(endpointValue)) {
       // C15: the kernel only checks non-empty, then fails the gate round trip with a far less
@@ -462,7 +462,7 @@ export function CompleteConnectionForm({
       // scheme is no longer an error (`http://` is prepended); what is left is a malformed host.
       errors.endpoint = t(
         '门端点需要一个完整的地址，例如 http://gate-host:8080（不能有空格）。',
-        'The Gatekeeper endpoint needs a full address, e.g. http://gate-host:8080 (no spaces).',
+        'The gate endpoint needs a full address, e.g. http://gate-host:8080 (no spaces).',
       );
     }
     if (credentialKind === 'connected_account' && !credentials.trim()) {
@@ -659,13 +659,13 @@ export function CompleteConnectionForm({
           <>
             {t(
               '门前面对接的是什么——一个 base URL、host 或服务名。',
-              'What the Gatekeeper fronts — a base URL, host, or service name.',
+              'What the gate fronts — a base URL, host, or service name.',
             )}
             {requestTargetMasked ? (
               <span data-testid="cc-target-masked-note">
                 {sentenceGap(t)}
                 {t(
-                  '这个申请填的地址里带有凭据，平台显示时去掉了凭据，所以不替你预填；请填写不带凭据的地址，凭据放在下面的「凭据」里。',
+                  '这个申请填的地址里带有凭据，平台显示时去掉了凭据，所以不替你预填；请填写不带凭据的地址，凭据放在下面的「凭证」里。',
                   'The address in this request carried a credential, which the platform leaves out when showing it, so it is not filled in for you — enter the address without the credential, and put the credential in Credentials below.',
                 )}
               </span>
@@ -686,7 +686,7 @@ export function CompleteConnectionForm({
 
       <Field
         id="cc-endpoint"
-        label={t('门端点', 'Gatekeeper endpoint')}
+        label={t('门端点', 'Gate endpoint')}
         required
         error={fieldErrors.endpoint}
         errorDetails={
@@ -714,7 +714,7 @@ export function CompleteConnectionForm({
           <>
             {t(
               '正在运行的门实例自己的 HTTP 地址（每种类型，包括 cli/ssh，都由一个门前置）；没写协议时，内网地址补 http://，公网域名或 IP 补 https://。',
-              "The running Gatekeeper instance's own HTTP address (every kind, including cli/ssh, is fronted by one); without a scheme, an in-network address gets http:// and a public domain or IP gets https://.",
+              "The running gate instance's own HTTP address (every kind, including cli/ssh, is fronted by one); without a scheme, an in-network address gets http:// and a public domain or IP gets https://.",
             )}
             {endpointSchemeAdded === 'http' ? (
               <span data-testid="cc-endpoint-scheme-note">
@@ -820,7 +820,7 @@ export function CompleteConnectionForm({
             errorDetails={serverDetails('credentials')}
             hint={t(
               '一个 token，或一个 JSON 对象。只送到门的 ConnectedAccount 存储——内核不会持久化它，提交后这个字段会被清空。',
-              "A token, or a JSON object. Sent to the Gatekeeper's ConnectedAccount store only — the kernel never persists it and this field is cleared on submit.",
+              "A token, or a JSON object. Sent to the gate's ConnectedAccount store only — the kernel never persists it and this field is cleared on submit.",
             )}
           >
             <Textarea
@@ -855,8 +855,8 @@ export function CompleteConnectionForm({
           hint={
             kind === 'http'
               ? t(
-                  '导入 Operation 用的 OpenAPI 文档 URL。留空则使用门自己的 describe_operations。',
-                  'OpenAPI document URL to import operations from. Leave empty to use the gate’s own describe_operations.',
+                  '导入动作用的 OpenAPI 文档 URL。留空则使用门自己的 describe_operations。',
+                  'OpenAPI document URL to import actions from. Leave empty to use the gate’s own describe_operations.',
                 )
               : t(
                   '导入 tools/list 用的 MCP 服务端点。留空则使用门自己的 describe_operations。',
@@ -940,7 +940,7 @@ export function CompleteConnectionForm({
           loading={submitting}
           disabled={connectionSecret === null}
         >
-          {t('注册门', 'Register Gatekeeper')}
+          {t('注册门', 'Register gate')}
         </Button>
       </div>
     </form>
@@ -962,7 +962,7 @@ function secretRefused(err: unknown): boolean {
 function connectionSecretRefusals(t: Translate): ErrorOverrides {
   const next = t(
     '点「生成新的连接密钥」换一把新的（填好的其他内容不用重填），把它写进门的 GATE_KERNEL_TOKEN_FILE 指向的文件、重启门，再点「注册门」。',
-    'Select “Generate a new connection secret” for a new one (what you filled in stays), put it in the file the gate’s GATE_KERNEL_TOKEN_FILE points at, restart the gate, and select “Register Gatekeeper” again.',
+    'Select “Generate a new connection secret” for a new one (what you filled in stays), put it in the file the gate’s GATE_KERNEL_TOKEN_FILE points at, restart the gate, and select “Register gate” again.',
   );
   return {
     connection_secret_expired: `${t(

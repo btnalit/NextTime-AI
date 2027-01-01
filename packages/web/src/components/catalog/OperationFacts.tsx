@@ -31,8 +31,8 @@ export function approvalText(
   }
   return row.autoApprovable === true
     ? t(
-        '可以自动批准：审批策略允许时直接执行，不允许时要有人批准。',
-        'May be approved automatically: it runs at once where the approval policy allows, and waits for a person where it does not.',
+        '可以自动批准：审批规则允许时直接执行，不允许时要有人批准。',
+        'May be approved automatically: it runs at once where the approval rules allow, and waits for a person where it does not.',
       )
     : t('每次都要有人批准，不能自动批准。', 'A person approves every request; never automatic.');
 }

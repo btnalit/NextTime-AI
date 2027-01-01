@@ -186,12 +186,12 @@ export function RequestGateEnable({
         <span data-testid={`${testId}-state`}>
           {current === undefined
             ? t(
-                `在本工作区启用「${gateName}」由工作区所有者完成。申请后，所有者会在「系统与授权 → 连接申请」里看到它；所有者启用后，它会出现在你的「系统与授权」里，写操作还要所有者授权给你。`,
-                `The workspace owner enables “${gateName}” in this workspace. Once you ask, the owner sees it under Systems & access → Connection requests; once the owner enables it, it shows up under Systems & access, and its write operations also need the owner to grant them to you.`,
+                `在本工作区启用「${gateName}」由工作区所有者完成。申请后，所有者会在「系统与授权 → 连接申请」里看到它；所有者启用后，它会出现在你的「系统与授权」里，执行类动作还要所有者授权给你。`,
+                `The workspace owner enables “${gateName}” in this workspace. Once you ask, the owner sees it under Systems & access → Connection requests; once the owner enables it, it shows up under Systems & access, and its write actions also need the owner to grant them to you.`,
               )
             : t(
-                `你已申请在本工作区启用「${gateName}」，等工作区所有者启用。所有者启用后，它会出现在你的「系统与授权」里，写操作还要所有者授权给你。`,
-                `You asked for “${gateName}” to be enabled in this workspace; it waits for the workspace owner. Once the owner enables it, it shows up under Systems & access, and its write operations also need the owner to grant them to you.`,
+                `你已申请在本工作区启用「${gateName}」，等工作区所有者启用。所有者启用后，它会出现在你的「系统与授权」里，执行类动作还要所有者授权给你。`,
+                `You asked for “${gateName}” to be enabled in this workspace; it waits for the workspace owner. Once the owner enables it, it shows up under Systems & access, and its write actions also need the owner to grant them to you.`,
               )}
         </span>
         <span className="row-wrap" style={{ alignItems: 'center' }}>
@@ -226,8 +226,8 @@ function askOverrides(t: Translate): ErrorOverrides {
     ),
     // #1521 UX acceptance: the fifth refusal it shares with the owner's enable.
     gate_not_ready: t(
-      '门宿主还没有接管这个门实例（还没有公告任何 Operation），所有者暂时也启用不了，所以没有提交申请。等它接管后再申请。',
-      'The gate host has not taken this instance over yet (it has announced no Operations), so the owner could not enable it either; nothing was asked. Ask again once it has.',
+      '门宿主还没有接管这个门实例（还没有公告任何动作），所有者暂时也启用不了，所以没有提交申请。等它接管后再申请。',
+      'The gate host has not taken this instance over yet (it has announced no actions), so the owner could not enable it either; nothing was asked. Ask again once it has.',
     ),
   };
 }

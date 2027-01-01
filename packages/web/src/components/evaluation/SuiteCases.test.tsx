@@ -243,13 +243,13 @@ describe('SuiteCases (S10 E3-1b)', () => {
       '2 条（dev 1，holdout 1）',
     );
     expect(within(section).getByTestId('eval-suite-cases-attention').textContent).toMatch(
-      /1 条用例的夹具规则/,
+      /1 条用例的模拟规则/,
     );
     const rows = within(section).getAllByTestId('eval-case');
     expect(rows[0]?.textContent).toContain('回归');
     expect(rows[1]?.textContent).toMatch(/机制：skips the inventory/);
     expect(within(rows[1] as HTMLElement).getByTestId('eval-case-attention').textContent).toBe(
-      '1 条夹具规则需要处理',
+      '1 条模拟规则需要处理',
     );
 
     fireEvent.click(within(rows[1] as HTMLElement).getByTestId('eval-case-open'));
@@ -263,7 +263,7 @@ describe('SuiteCases (S10 E3-1b)', () => {
     expect(rule.textContent).toContain('inventory · hosts.get');
     expect(rule.textContent).toContain('参数满足：host 等于 "web" → 返回数据');
     expect(within(rule).getByTestId('eval-case-view-rule-problem').textContent).toMatch(
-      /已没有这个操作/,
+      /已没有这个动作/,
     );
     const assertions = within(view).getAllByTestId('eval-case-view-assertion');
     expect(assertions).toHaveLength(2);
@@ -306,7 +306,7 @@ describe('SuiteCases (S10 E3-1b)', () => {
     const notice = within(sheet).getByTestId('eval-case-holdout-notice').textContent ?? '';
     expect(notice).toContain('连续 40 个字符');
     expect(notice).toContain('不要用常见套话');
-    expect(notice).toContain('夹具应答的数据不算在内');
+    expect(notice).toContain('模拟系统应答的数据不算在内');
     type(within(sheet).getByTestId('eval-case-input'), 'restart web');
 
     fireEvent.click(within(sheet).getByTestId('eval-case-rule-add'));
@@ -550,7 +550,7 @@ describe('SuiteCases (S10 E3-1b)', () => {
     renderDetail(http);
     const notice = await screen.findByTestId('eval-suite-cases-attention');
     await waitFor(() => expect(notice.textContent).toContain('打开它们查看'));
-    expect(notice.textContent).toContain('在夹具门同步后对不上了');
+    expect(notice.textContent).toContain('在模拟系统同步后对不上了');
     expect(notice.textContent).not.toContain('编辑');
   });
 
@@ -621,7 +621,7 @@ describe('SuiteCases (S10 E3-1b)', () => {
     const confirm = await screen.findByTestId('eval-fixture-gate-sync');
     await waitFor(() =>
       expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
-        '1 条用例的规则用到要移除的操作，同步后会对不上',
+        '1 条用例的规则用到要移除的动作，同步后会对不上',
       ),
     );
   });
@@ -915,7 +915,7 @@ describe('CaseTrials (S10 E3-2a 试跑)', () => {
       const trials = await openCaseTrials(http);
       const shown = await within(trials).findByTestId('eval-case-trial');
       expect(shown.getAttribute('data-status')).toBe('running');
-      expect(shown.textContent).toMatch(/还没有调用夹具门/);
+      expect(shown.textContent).toMatch(/还没有调用模拟系统/);
       const listed = http.calls.filter((c) => c.name === 'list_eval_runs').length;
       const budgets = http.calls.filter((c) => c.name === 'get_eval_budget').length;
 
@@ -970,7 +970,7 @@ describe('CaseTrials (S10 E3-2a 试跑)', () => {
     expect(notice.textContent).toMatch(/holdout 原文或用例集的 canary/);
     expect(within(trials).queryByTestId('eval-case-trial-assertions')).toBeNull();
     expect(within(trials).getByTestId('eval-case-trial-calls').textContent).toMatch(
-      /没有调用夹具门/,
+      /没有调用模拟系统/,
     );
     // A member reads trials and starts none, and is told who does (#822 UX P3-4).
     expect(within(trials).queryByTestId('eval-case-trial-start')).toBeNull();

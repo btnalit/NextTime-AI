@@ -79,7 +79,7 @@ describe('platform-workspaces', () => {
   });
 
   it('purgeCountLabel knows the cascade tables and humanizes anything else', () => {
-    expect(purgeCountLabel('capabilityHandles', zhT)).toBe('Handle');
+    expect(purgeCountLabel('capabilityHandles', zhT)).toBe('会话凭证');
     expect(purgeCountLabel('auditRecords', enT)).toContain('Audit records');
     expect(purgeCountLabel('goalRuns', zhT)).toBe('目标运行');
     expect(purgeCountLabel('planRevisions', zhT)).toBe('计划版本');

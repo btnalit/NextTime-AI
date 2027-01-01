@@ -218,8 +218,8 @@ describe('ProcedureUsageSection (S11 W1a E2-2)', () => {
     expect(proxy?.textContent).toContain('达成 1 · 未达成 0');
     expect(proxy?.textContent).toContain('不计入达成率');
     const claims = within(v2).getByTestId('procedure-usage-claims');
-    expect(claims.textContent).toContain('请求人判达成 1 · 未达成 1');
-    expect(claims.textContent).toContain('agent 自报');
+    expect(claims.textContent).toContain('请求人标解决了 1 · 没解决 1');
+    expect(claims.textContent).toContain('智能体自报');
     expect(screen.getByTestId('procedure-usage-attribution').textContent).toContain(
       '记的是目标被判达成，不是这个流程让它达成',
     );

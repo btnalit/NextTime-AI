@@ -466,11 +466,11 @@ function PlatformSettingsForm({
           </div>
         </FormCardSection>
 
-        <FormCardSection title={t('agent 全局指令', 'Instance instructions')}>
+        <FormCardSection title={t('智能体全局指令', 'Instance instructions')}>
           <div className="stack">
             <Notice tone="warn">
               {t(
-                '这会附加到所有 agent 的 system prompt；只对之后启动的容器生效。',
+                '这会附加到所有智能体的 system prompt；只对之后启动的容器生效。',
                 "Appended to every agent's system prompt — takes effect for containers started afterwards.",
               )}
             </Notice>
@@ -812,8 +812,8 @@ function PlatformSettingsForm({
               {attachmentsEnabled && !initial.attachmentsEnabled ? (
                 <Notice tone="warn" testId="platform-settings-attachments-turning-on">
                   {t(
-                    '保存后，成员可以在对话里上传文本文件。文件先查有没有密钥、密码和评测用例的内容，查过才给入口智能体读；内容存在数据库里，计入各工作区的附件存储配额。',
-                    'Once saved, members can upload text files in their chats. Each file is first checked for keys, passwords and evaluation content, and only then can the entry agent read it; the content is stored in the database and counts toward each workspace’s file storage quota.',
+                    '保存后，成员可以在对话里上传文本文件。文件先查有没有密钥、密码和评测用例的内容，查过才给智能体读；内容存在数据库里，计入各工作区的附件存储配额。',
+                    'Once saved, members can upload text files in their chats. Each file is first checked for keys, passwords and evaluation content, and only then can the agent read it; the content is stored in the database and counts toward each workspace’s file storage quota.',
                   )}
                 </Notice>
               ) : null}
@@ -853,8 +853,8 @@ function PlatformSettingsForm({
               {attachmentsEnabled && attachmentImagesEnabled && !initial.attachmentImagesEnabled ? (
                 <Notice tone="warn" testId="platform-settings-attachment-images-turning-on">
                   {t(
-                    '保存后，成员可以在对话里上传 PNG、JPEG、WebP 图片。图片里没有能查的文字，不像文本文件那样查密钥和密码；只有入口智能体那一轮用的模型标了「能看图」才交给它，交出前只留画面，去掉文件里地点、设备、作者之类的文字。图片计入各工作区的附件存储配额。',
-                    'Once saved, members can upload PNG, JPEG and WebP images in their chats. An image has no text to check, so it is not checked for keys and passwords as a text file is; it goes to the entry agent only when the model that turn runs on is marked as taking images, and only the picture goes — the text a file holds beside it, such as a place, a device or an author, is left out. Images count toward each workspace’s file storage quota.',
+                    '保存后，成员可以在对话里上传 PNG、JPEG、WebP 图片。图片里没有能查的文字，不像文本文件那样查密钥和密码；只有智能体那一轮用的模型标了「能看图」才交给它，交出前只留画面，去掉文件里地点、设备、作者之类的文字。图片计入各工作区的附件存储配额。',
+                    'Once saved, members can upload PNG, JPEG and WebP images in their chats. An image has no text to check, so it is not checked for keys and passwords as a text file is; it goes to the agent only when the model that turn runs on is marked as taking images, and only the picture goes — the text a file holds beside it, such as a place, a device or an author, is left out. Images count toward each workspace’s file storage quota.',
                   )}
                 </Notice>
               ) : null}
@@ -903,8 +903,8 @@ function PlatformSettingsForm({
               !initial.attachmentDocumentsEnabled ? (
                 <Notice tone="warn" testId="platform-settings-attachment-documents-turning-on">
                   {t(
-                    '保存后，成员可以在对话里上传 .docx 文档、.xlsx 表格和 PDF。它们交给单独的解析服务读成文字，扫描件里的字不读；读出的文字与文本文件一样，先查密钥、密码和评测用例的内容，查过才给入口智能体读。计入各工作区的附件存储配额。',
-                    'Once saved, members can upload .docx documents, .xlsx workbooks and PDFs in their chats. A parser of their own reads them into text, and the words in a scan are not read; the text is then checked for keys, passwords and evaluation content as a text file is, and only then can the entry agent read it. They count toward each workspace’s file storage quota.',
+                    '保存后，成员可以在对话里上传 .docx 文档、.xlsx 表格和 PDF。它们交给单独的解析服务读成文字，扫描件里的字不读；读出的文字与文本文件一样，先查密钥、密码和评测用例的内容，查过才给智能体读。计入各工作区的附件存储配额。',
+                    'Once saved, members can upload .docx documents, .xlsx workbooks and PDFs in their chats. A parser of their own reads them into text, and the words in a scan are not read; the text is then checked for keys, passwords and evaluation content as a text file is, and only then can the agent read it. They count toward each workspace’s file storage quota.',
                   )}
                 </Notice>
               ) : null}
