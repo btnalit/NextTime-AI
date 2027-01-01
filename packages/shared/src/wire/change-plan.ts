@@ -267,7 +267,8 @@ export const ChangeItemWireSchema = z.discriminatedUnion('kind', [
 export type ChangeItemWire = z.infer<typeof ChangeItemWireSchema>;
 
 /** A Gatekeeper of the workspace as a verification saw it: its live health, through the gate's own
- *  health endpoint (the probe `get_gatekeeper` makes). */
+ *  health endpoint (the probe `get_gatekeeper` makes). `unreachable`: not confirmed usable, which
+ *  includes a gate `get_gatekeeper` shows as `misconfigured` (legacy 1185). */
 export const ChangeRequirementGateWireSchema = z
   .object({
     id: z.string(),

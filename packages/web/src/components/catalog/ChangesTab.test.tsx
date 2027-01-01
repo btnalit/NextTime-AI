@@ -575,13 +575,16 @@ describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
       '本体 ops-assets已被后来的改动替换',
     );
     const docker = within(result).getByTestId('catalog-change-requirement-docker');
-    expect(docker.textContent).toMatch(/docker已接入但没有一个能连通/);
+    expect(docker.textContent).toMatch(/docker已接入但没有一个确认能用/);
     expect(
       within(docker)
         .getByTestId('catalog-change-requirement-docker-gate-gk-1')
         .getAttribute('href'),
     ).toBe('#/govern/systems/gk-1');
-    expect(docker.textContent).toMatch(/docker-a不可达/);
+    // Legacy 1185: a run keeps `unreachable` also for a gate that answered that it refuses some of
+    // its own Operations, so the page does not call the gate unreachable.
+    expect(docker.textContent).toMatch(/docker-a没确认能用/);
+    expect(result.textContent).not.toContain('不可达');
     expect(within(result).getByTestId('catalog-change-requirement-ragflow').textContent).toMatch(
       /待启用平台已经提供，工作区还没启用。去能力包页启用/,
     );
@@ -677,14 +680,14 @@ describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
     );
     const result = await screen.findByTestId('catalog-change-verification-result');
     expect(within(result).getByTestId('catalog-change-requirements').textContent).toMatch(
-      /^写入的改动项经过的系统和门（每个门都要能连通）：/,
+      /^写入的改动项经过的系统和门（每个门都要确认能用）：/,
     );
     // UX on #1478: a proposal's record was applied, not installed.
     expect(result.textContent).toContain('应用后自动核验（记在 Owner 名下）');
     const tickets = within(result).getByTestId('catalog-change-requirement-tickets');
-    expect(tickets.textContent).toMatch(/tickets已接入但有门连不通/);
+    expect(tickets.textContent).toMatch(/tickets已接入但有门没确认能用/);
     expect(tickets.textContent).toMatch(/tickets-a健康/);
-    expect(tickets.textContent).toMatch(/tickets-b不可达/);
+    expect(tickets.textContent).toMatch(/tickets-b没确认能用/);
     unmount();
 
     renderTab(withRequirements([]), FIRST);

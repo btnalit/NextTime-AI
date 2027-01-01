@@ -21,6 +21,7 @@ import { hrefs } from '../../lib/router.js';
 import { EnableGateConfirm } from '../connect/EnableGateConfirm.js';
 import { Button } from '../kit/button.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { InfoLabel } from '../kit/info-tip.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
 import { StatusChip } from '../kit/status-chip.js';
@@ -235,7 +236,7 @@ function RequirementCheck({
   readonly requirement: ChangeRequirementCheckWire;
   readonly packHref: string;
   /** Legacy 630: an admin proposal's requirement lists the very gates what it wrote runs through,
-   *  and each must answer; a pack's lists every gate of the system, and one is enough. */
+   *  and each must be confirmed usable; a pack's lists every gate of the system, and one is enough. */
   readonly everyGate: boolean;
 }) {
   const t = useT();
@@ -249,8 +250,8 @@ function RequirementCheck({
         {requirement.state === 'connected' && !requirement.met ? (
           <span className="text-small">
             {everyGate
-              ? t('但有门连不通', 'but a gate it runs through does not answer')
-              : t('但没有一个能连通', 'but none of them answers')}
+              ? t('但有门没确认能用', 'but a gate it runs through is not confirmed usable')
+              : t('但没有一个确认能用', 'but none of them is confirmed usable')}
           </span>
         ) : null}
       </span>
@@ -259,7 +260,22 @@ function RequirementCheck({
           <RouteLink href={hrefs.gatekeeper(gate.id)} testId={`${testId}-gate-${gate.id}`}>
             {gate.name}
           </RouteLink>
-          <StatusChip machine="gateHealth" status={gate.health} size="s" />
+          {/* Legacy 1185: a run keeps `unreachable` for every gate it could not confirm — one that
+           *  did not answer, and one that answered that it refuses some of its own Operations. */}
+          {gate.health === 'unreachable' ? (
+            <InfoLabel
+              className="chip chip-s chip-danger"
+              data={{ 'data-status': gate.health, 'data-tone': 'danger' }}
+              tip={t(
+                '核验时它没有应答，或者说自己有操作不放行。点门名看它现在的状态。',
+                'When verified it did not answer, or said it refuses some of its own operations. Open the gate to see how it stands now.',
+              )}
+            >
+              {t('没确认能用', 'Not confirmed usable')}
+            </InfoLabel>
+          ) : (
+            <StatusChip machine="gateHealth" status={gate.health} size="s" />
+          )}
         </span>
       ))}
       {hint ? (
@@ -378,8 +394,8 @@ function VerificationResult({
           <span className="text-small">
             {segment.source.kind === 'admin_proposal'
               ? t(
-                  '写入的改动项经过的系统和门（每个门都要能连通）：',
-                  'The systems and gates what it wrote runs through (each gate must answer):',
+                  '写入的改动项经过的系统和门（每个门都要确认能用）：',
+                  'The systems and gates what it wrote runs through (each gate must be confirmed usable):',
                 )
               : t('要用到的系统：', 'Systems it needs:')}
           </span>
@@ -512,8 +528,8 @@ export function ChangeVerificationSection({
                 'Verification checked whether what this apply wrote was still in effect. It only read; it ran nothing.',
               )
             : t(
-                '核验当时检查的是这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能连通。它只问系统是否在线，不执行任何操作。',
-                'Verification checked whether what this install wrote was still in effect, and whether the systems the pack needs were connected and answering. It only asked whether each system was up; it ran nothing.',
+                '核验当时检查的是这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不执行任何操作。',
+                'Verification checked whether what this install wrote was still in effect, and whether the systems the pack needs were connected and usable. It only asked each gate how it stood; it ran nothing.',
               )
           : segment.source.kind === 'admin_proposal'
             ? t(
@@ -521,8 +537,8 @@ export function ChangeVerificationSection({
                 'Verification checks that what this apply wrote is still in effect. It only reads; it runs nothing.',
               )
             : t(
-                '核验会检查这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能连通。它只问系统是否在线，不会执行任何操作。',
-                'Verification checks that what this install wrote is still in effect, and that the systems the pack needs are connected and answering. It only asks whether each system is up; it runs nothing.',
+                '核验会检查这次安装写入的内容是否还在生效，以及能力包要用到的系统是否已接入、能用。它只问门自己的状态，不会执行任何操作。',
+                'Verification checks that what this install wrote is still in effect, and that the systems the pack needs are connected and usable. It only asks each gate how it stands; it runs nothing.',
               )}
       </p>
       {/* The cooldown describes the result the focus lands on — not a live region, which would

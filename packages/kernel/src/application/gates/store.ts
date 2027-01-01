@@ -66,7 +66,7 @@ export type GateTransportKind = 'http' | 'mcp' | 'cli' | 'ssh';
 export type ConnectorMode = 'disabled' | 'self_serve' | 'platform_preset';
 export type GateInstanceStatus = 'discovered' | 'enabled' | 'disabled' | 'lost';
 export type GateTrust = 'byo' | 'vetted';
-export type GateHealth = 'ok' | 'unreachable' | 'unauthorized' | 'unknown';
+export type GateHealth = 'ok' | 'misconfigured' | 'unreachable' | 'unauthorized' | 'unknown';
 
 export const AnnounceBodySchema = z
   .object({
@@ -84,6 +84,9 @@ export const AnnounceBodySchema = z
     /** Legacy 1153: what this gate's change Operations could act on. Absent for a gate that holds
      *  its changes to no list (most gates). */
     changeScope: GateAnnouncedChangeScopeSchema.optional(),
+    /** Legacy 1185: the Operations the gate's own configuration refuses whatever their params are.
+     *  Absent when there are none (and from a gate built before it). */
+    unusableOperations: z.array(z.string()).max(500).optional(),
   })
   .strict();
 export type AnnounceBody = z.infer<typeof AnnounceBodySchema>;
@@ -151,6 +154,7 @@ interface GateInstanceDbRow {
   pending_announced_at: Date | null;
   change_scope_announced: unknown;
   change_scope_allowed: string[] | null;
+  unusable_operations: string[];
 }
 
 const GATE_INSTANCE_SELECT = `
@@ -158,7 +162,7 @@ const GATE_INSTANCE_SELECT = `
          g.health_endpoint, g.operations, g.status, g.trust, g.health, g.last_seen_at,
          g.last_checked_at, g.created_at, g.updated_at, g.hosted, g.definition,
          g.pending_operations, g.pending_announced_at,
-         g.change_scope_announced, g.change_scope_allowed,
+         g.change_scope_announced, g.change_scope_allowed, g.unusable_operations,
          (select count(*)::int from workspace_gate_links l where l.gate_id = g.gate_id)
            as enabled_workspace_count
     from gate_instances g`;
@@ -246,6 +250,7 @@ export function toWireGateInstance(
     status: row.status,
     trust: row.trust,
     health: row.health,
+    ...(row.health === 'misconfigured' ? { unusableOperations: row.unusable_operations } : {}),
     lastSeenAt: row.last_seen_at ? row.last_seen_at.toISOString() : null,
     lastCheckedAt: row.last_checked_at ? row.last_checked_at.toISOString() : null,
     operationCount: operations.length,
@@ -633,6 +638,13 @@ export async function upsertAnnouncement(
   // identity; never `change_scope_allowed`, which only `update_gate_instance` writes.
   const announcedChangeScope =
     body.changeScope === undefined ? null : JSON.stringify(body.changeScope);
+  // Legacy 1185: a gate that answers but says its own configuration refuses some of the Operations
+  // it lists. Names it does not list say nothing about what it announces, so they do not count.
+  const announcedNames = new Set(body.operations.map((operation) => operation.name));
+  const unusableOperations = [...new Set(body.unusableOperations ?? [])].filter((name) =>
+    announcedNames.has(name),
+  );
+  const health: GateHealth = unusableOperations.length > 0 ? 'misconfigured' : 'ok';
   if (!frozen) {
     // Only where the announced connector is about to be written (`gate_instances.connector`
     // references it) — never for a refused or a frozen announcement. P1 (review of #644): the same
@@ -656,8 +668,10 @@ export async function upsertAnnouncement(
     await client.query(
       `insert into gate_instances
          (gate_id, connector, display_name, transport_kind, target, endpoint, health_endpoint,
-          operations, change_scope_announced, status, health, last_seen_at, updated_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, 'discovered', 'ok', now(), now())`,
+          operations, change_scope_announced, status, health, unusable_operations, last_seen_at,
+          updated_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, 'discovered', $10, $11::text[],
+               now(), now())`,
       [
         body.gateId,
         body.connector,
@@ -668,6 +682,8 @@ export async function upsertAnnouncement(
         body.healthEndpoint ?? null,
         JSON.stringify(body.operations),
         announcedChangeScope,
+        health,
+        unusableOperations,
       ],
     );
   } else if (frozen) {
@@ -685,7 +701,8 @@ export async function upsertAnnouncement(
               change_scope_announced = case when $4 then change_scope_announced else $8::jsonb end,
               status = $6,
               status_before_lost = null,
-              health = case when $4 then 'unknown' else 'ok' end,
+              health = case when $4 then 'unknown' else $9 end,
+              unusable_operations = case when $4 then unusable_operations else $10::text[] end,
               last_seen_at = now(),
               updated_at = now()
         where gate_id = $1`,
@@ -698,6 +715,8 @@ export async function upsertAnnouncement(
         status,
         pendingManifest,
         announcedChangeScope,
+        health,
+        unusableOperations,
       ],
     );
   } else {
@@ -717,7 +736,8 @@ export async function upsertAnnouncement(
               change_scope_announced = $10::jsonb,
               status = $8,
               status_before_lost = null,
-              health = 'ok',
+              health = $11,
+              unusable_operations = $12::text[],
               last_seen_at = now(),
               updated_at = now()
         where gate_id = $1`,
@@ -732,6 +752,8 @@ export async function upsertAnnouncement(
         status,
         pendingManifest,
         announcedChangeScope,
+        health,
+        unusableOperations,
       ],
     );
   }
@@ -920,14 +942,21 @@ export async function confirmPendingManifest(
   };
 }
 
+/** `unusableOperations`: what the gate said when it answered (legacy 1185). Without it, as when it
+ *  did not answer, the names of its last heartbeat stay. */
 export async function recordGateInstanceCheck(
   client: PoolClient,
   gateId: string,
   health: GateHealth,
+  unusableOperations?: readonly string[],
 ): Promise<void> {
   await client.query(
-    'update gate_instances set health = $2, last_checked_at = now() where gate_id = $1',
-    [gateId, health],
+    `update gate_instances
+        set health = $2,
+            unusable_operations = coalesce($3::text[], unusable_operations),
+            last_checked_at = now()
+      where gate_id = $1`,
+    [gateId, health, unusableOperations ?? null],
   );
 }
 
