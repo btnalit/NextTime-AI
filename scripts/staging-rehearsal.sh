@@ -124,8 +124,9 @@ done
 # (docs/runbooks/host-accept-s2.md). It reaches accept_s2 through the target's apply-release.sh.
 export ACCEPT_DISRUPTIVE="${ACCEPT_DISRUPTIVE:-1}"
 # GO19a: S17 then leaves one goal waiting for a person's answer at a checkpoint, for the apply and
-# the rollback drill to run over (checkpoints_waiting / checkpoints_kept). A host that stays leaves it
-# off: there S17 cancels that goal.
+# the rollback drill to run over (checkpoints_waiting / checkpoints_kept), and S18 (RS2) one paused
+# before its first step, for the rollback drill (goals_held / goals_kept_held). A host that stays
+# leaves it off: there S17 cancels its goal and S18 leaves none.
 export ACCEPT_LEAVE_CHECKPOINT="${ACCEPT_LEAVE_CHECKPOINT:-1}"
 # S11 AA4d (AA4 plan F9): the target's accept_s2 runs its admin agent scenario — real pi in the
 # admin container proposing once — only while the kernel has ADMIN_AGENT_ENABLED on, and with this
@@ -530,6 +531,19 @@ elif kept=$(checkpoints_kept "$base_checkpoints" "$LOGS/stack.log") && [ "${kept
 else
   fail checkpoints-upgrade "of those $FROM left waiting, after the apply: $kept"
 fi
+# 10b. a system connected by hand, the way the console's launcher tells an administrator to (legacy
+#      1185): the drill takes its commands and files from the target's own kernel image. The gate it
+#      makes stays, a service of this host's own that no release defines, so that step 14 can say
+#      whether a version switch keeps it.
+local_gate=
+if [ -f scripts/drill-connect-ssh.sh ]; then
+  accept "connect-ssh" scripts/drill-connect-ssh.sh --disposable-host --keep ||
+    fail connect-ssh "a system connected by the launcher's own list does not work — see $LOGS/connect-ssh.log"
+  local_gate=$(sed -n 's/^kept: gate=\([a-z0-9-]*\),.*/\1/p' "$LOGS/connect-ssh.log")
+  [ -n "$local_gate" ] || fail connect-ssh "the drill names no gate it kept — see $LOGS/connect-ssh.log"
+else
+  step "connect-ssh skipped — $TO_TAG predates scripts/drill-connect-ssh.sh"
+fi
 
 # 11. the console, the way an administrator reaches it: a one-off platform admin (bootstrap CLI,
 # random password through stdin) logs in through caddy and mints the 5-minute llm-admin token
@@ -885,6 +899,7 @@ if [ "$rollback_drill" -eq 1 ]; then
   [ -n "$rb_dump" ] || fail rollback-dump "no pre-upgrade dump of the $TO_TAG apply in $D/backups/pre-upgrade"
   step "rollback-drill start $TO_TAG -> $FROM, recovery point $(basename "$rb_dump")"
   rb_checkpoints=$(checkpoints_waiting "$LOGS/stack.log") || fail rollback-code "cannot list the checkpoints $TO_TAG's acceptance left; see $LOGS/stack.log"
+  rb_held=$(goals_held "$LOGS/stack.log") || fail rollback-code "cannot list the goals $TO_TAG's acceptance left paused before their first step; see $LOGS/stack.log"
   rb_script="$WORK/apply-release-$FROM.sh"
   git show "$FROM:scripts/apply-release.sh" >"$rb_script" || fail rollback-code "git show $FROM:scripts/apply-release.sh"
   # Prefetched first, like any apply (release.md §3). A --from too old to prefetch, or whose
@@ -946,14 +961,21 @@ if [ "$rollback_drill" -eq 1 ]; then
   rb_result=$(sed -n 's/^RESULT //p' "$rb_log" | tail -n 1)
   rb_on_from=0
   [ "$(git describe --tags --exact-match HEAD 2>/dev/null)" = "$FROM" ] && rb_on_from=1
+  # Not left undone but refused, for keys the target's schema added: --from is back and passed, so
+  # its kernel reads the goals as after an ok, and the line says what else was found.
+  rb_refused=
+  if rb_keys=$(compaction_refused "$rb_result" "$rb_log"); then
+    rb_result=ok
+    rb_refused="; $FROM's observation compaction refuses to run on this schema and deleted nothing — foreign keys it does not check: $rb_keys"
+  fi
   case "$rb_result" in
     ok)
       if rb_goals=$(rollback_goals_read "$REPO/scripts/lib/rollback-goals-read.mjs" "$LOGS/stack.log"); then
-        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals"
+        rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema, and its kernel reads every goal left there (code-only rollback works on this data): $rb_goals$rb_refused"
       else
         # Now, not with the logs collected at the end: the restore below starts another container.
         docker compose logs --no-color --no-log-prefix kernel >"$LOGS/rollback-unread-kernel.log" 2>&1 || true
-        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log"
+        rb_note="rollback-code NOTE $rb_goals — $FROM's acceptance passes on $TO_TAG's schema, but its kernel was not shown to read every goal left there; a 500 has its reason in $LOGS/rollback-unread-kernel.log, the rest is in $LOGS/stack.log$rb_refused"
       fi ;;
     acceptance-failures=*)
       # Now, for the same reason: --from's own acceptance ran, and says less than the services do.
@@ -972,14 +994,40 @@ if [ "$rollback_drill" -eq 1 ]; then
   esac
   step "$rb_note"
   echo "$rb_note" >"$LOGS/rollback-summary.txt"
+  # The gate step 10b connected: still running, and on --from's gate image like the platform's own.
+  if [ -n "$local_gate" ]; then
+    rb_ran=$(docker inspect --format '{{.State.Running}} {{.Image}}' "$(docker compose ps -q "$local_gate" 2>/dev/null)" 2>/dev/null)
+    if [ "$rb_ran" = "true $(docker image inspect --format '{{.Id}}' nexttime-ai-gate-host 2>/dev/null)" ]; then
+      rb_local="rollback-local-gate ok — the gate connected on this host is still running, on $FROM's image"
+    else
+      rb_local="rollback-local-gate NOTE the gate connected on this host reads '${rb_ran:-gone}' under $FROM, not running on its nexttime-ai-gate-host image — a host with a gate of its own has to bring it back by hand after such a rollback"
+    fi
+    step "$rb_local"
+    echo "$rb_local" >>"$LOGS/rollback-summary.txt"
+  fi
   # GO19a: the goals waiting for a person when the code went back. --from's kernel has advanced them
   # all through its own acceptance by now.
-  if [ -z "$rb_checkpoints" ]; then
+  if [ -z "$rb_checkpoints" ] && acceptance_left s17-waiting "${apply_log%.log}-s2.log"; then
+    rb_kept="rollback-checkpoints NOTE $TO_TAG's acceptance left a goal waiting at one, and none was found: nothing was shown (checkpoints_waiting, scripts/lib/rollback-goals.sh)"
+  elif [ -z "$rb_checkpoints" ]; then
     rb_kept="rollback-checkpoints none — $TO_TAG's acceptance left no goal waiting at one"
   elif rb_kept=$(checkpoints_kept "$rb_checkpoints" "$LOGS/stack.log"); then
     rb_kept="rollback-checkpoints ok — under $FROM, of those left waiting: $rb_kept"
   else
     rb_kept="rollback-checkpoints NOTE under $FROM, of those left waiting: $rb_kept — read release.md §6 for this release before calling a code-only rollback safe with goals waiting"
+  fi
+  step "$rb_kept"
+  echo "$rb_kept" >>"$LOGS/rollback-summary.txt"
+  # RS2: a goal one of whose checks did not stand as it said must not begin its work under a kernel
+  # that never looks at them.
+  if [ -z "$rb_held" ] && acceptance_left s18-left "${apply_log%.log}-s2.log"; then
+    rb_kept="rollback-held NOTE $TO_TAG's acceptance left a goal paused before its first step, and none was found: nothing was shown (goals_held, scripts/lib/rollback-goals.sh)"
+  elif [ -z "$rb_held" ]; then
+    rb_kept="rollback-held none — $TO_TAG's acceptance left no goal paused before its first step"
+  elif rb_kept=$(goals_kept_held "$rb_held" "$LOGS/stack.log"); then
+    rb_kept="rollback-held ok — under $FROM, of those its checks had stopped before the first step: $rb_kept"
+  else
+    rb_kept="rollback-held NOTE under $FROM, of those its checks had stopped before the first step: $rb_kept — read release.md §6 for this release before calling a code-only rollback safe with goals paused"
   fi
   step "$rb_kept"
   echo "$rb_kept" >>"$LOGS/rollback-summary.txt"

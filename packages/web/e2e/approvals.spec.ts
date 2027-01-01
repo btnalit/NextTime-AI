@@ -175,9 +175,14 @@ test.describe('S2.10 acceptance: approval card -> approve -> status update', () 
     );
     await expect(chatCard.getByRole('button', { name: '批准' })).toHaveCount(0);
     // Batch 11a: decided, the card is one line that says who decided; 查看 opens it as it was.
-    // Who decided is read once the line is on screen.
-    await chatCard.scrollIntoViewIfNeeded();
-    await expect(chatCard.getByTestId('action-card-decided')).toContainText('批准了');
+    // Who decided is read once the line is on screen. The chat opens at its end and stays there
+    // while the cards below still fill in, which can take one scroll back.
+    await expect(async () => {
+      await chatCard.scrollIntoViewIfNeeded();
+      await expect(chatCard.getByTestId('action-card-decided')).toContainText('批准了', {
+        timeout: 1_000,
+      });
+    }).toPass({ timeout: 15_000 });
     await expect(chatCard.getByTestId('action-request-card')).toHaveCount(0);
     await chatCard.getByRole('button', { name: /^查看/ }).click();
     await expect(chatCard.getByTestId('action-request-card')).toBeVisible();
@@ -350,9 +355,9 @@ test.describe('legacy 317: 「总是允许」 is offered on a request made under
     expect(actionBody.ok).toBe(true);
     expect(actionBody.result?.status).toMatch(/^(approved|executing|executed|failed)$/);
 
-    // --- and the rule is where the console says it can be turned off (模型与配额 → 策略): this
+    // --- and the rule is where the console says it can be turned off (模型与配额 → 审批策略): this
     //     gate's action kind, auto-approved for v1, the consent current ---
-    await page.goto('/#/govern/models');
+    await page.goto('/#/govern/models?tab=policies');
     const policyRow = page
       .getByTestId('policies-table')
       .locator('[data-testid^="policy-row-"]')
@@ -363,7 +368,7 @@ test.describe('legacy 317: 「总是允许」 is offered on a request made under
     await expect(policyRow.getByTestId('policy-action-kind')).toHaveText(ALWAYS_ALLOW_ACTION_KIND);
     const autoApprove = policyRow.getByTestId('policy-auto-approve');
     await expect(autoApprove).toHaveAttribute('data-consent', 'current');
-    await expect(autoApprove).toHaveText('自动批准 · v1');
+    await expect(autoApprove).toHaveText('总是允许 · 仅 v1');
   });
 });
 
@@ -452,5 +457,71 @@ test.describe('batch 0: rejecting a request in the approval queue', () => {
     const actionBody = (await action.json()) as { ok: boolean; result?: { status?: string } };
     expect(actionBody.ok).toBe(true);
     expect(actionBody.result?.status).toBe('rejected');
+  });
+});
+
+test.describe('C-017: 「我发起的」 — what the reader asked for, and nobody else’s', () => {
+  test.skip(
+    !API_KEY || !ALWAYS_ALLOW_SEED,
+    'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY, and WEB_E2E_ALWAYS_ALLOW_SEED to a seed script (see README.md "Seeding the always-allow scenario") to run this suite',
+  );
+
+  test('the owner follows their own request to its decision; a member’s 审批中心 is this page alone, without it', async ({
+    page,
+    request,
+  }) => {
+    const apiKey = API_KEY as string;
+    const call = async <T>(key: string, name: string, data: unknown): Promise<T> => {
+      const answer = await request.post(`/api/cap/${name}`, {
+        headers: { authorization: `Bearer ${key}` },
+        data,
+      });
+      const body = (await answer.json()) as { ok: boolean; result: T; error?: unknown };
+      expect(body.error).toBeUndefined();
+      return body.result;
+    };
+    const seeded = seedAlwaysAllowRequest(ALWAYS_ALLOW_SEED as string);
+    await login(page, apiKey);
+
+    // --- 进行中: the request is there with who it waits for, and no control to decide it ---
+    await page.goto('/#/work/approvals');
+    await page.getByRole('tab', { name: '我发起的' }).click();
+    await expect(page).toHaveURL(/#\/work\/approvals\/mine/);
+    const row = page
+      .getByTestId('my-request-row')
+      .filter({ has: page.locator(`[data-gatekeeper-id="${seeded.gatekeeperId}"]`) });
+    await expect(row).toHaveCount(1, { timeout: 15_000 });
+    await expect(row.getByTestId('my-request-waits-for')).toContainText('批准');
+    await openRow(row);
+    const drawer = page.getByTestId('my-request-drawer');
+    await expect(drawer.getByText(ALWAYS_ALLOW_ACTION_KIND, { exact: true })).toBeVisible();
+    await expect(drawer.getByRole('button', { name: /^(批准|拒绝)/ })).toHaveCount(0);
+
+    // --- decided elsewhere, it moves to 已结束 by itself, with the reason given ---
+    const reason = 'e2e：我发起的请求被拒绝';
+    await call(apiKey, 'reject', { actionRequestId: seeded.actionRequestId, reason });
+    await expect(row).toHaveCount(0, { timeout: 15_000 });
+    await page.getByRole('tab', { name: '已结束' }).click();
+    await expect(row.getByTestId('my-request-status')).toHaveText('已拒绝', { timeout: 15_000 });
+    await openRow(row);
+    await expect(drawer).toContainText(reason);
+
+    // --- a member: the sidebar's 审批中心 is this page without the queue's tabs; the owner's
+    //     request is in neither list, and its own address leads here and finds nothing ---
+    const member = await call<{ apiKey: string }>(apiKey, 'create_principal', {
+      role: 'member',
+      displayName: `e2e-own-requests-${seeded.actionRequestId.slice(0, 8)}`,
+    });
+    await login(page, member.apiKey);
+    await page.getByRole('link', { name: '审批中心' }).click();
+    await expect(page).toHaveURL(/#\/work\/approvals\/mine$/);
+    await expect(page.getByTestId('my-requests-empty')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('tab', { name: '检查点' })).toHaveCount(0);
+    await page.getByRole('tab', { name: '已结束' }).click();
+    await expect(page.getByTestId('my-requests-empty')).toContainText('还没有结束的请求');
+    await page.goto(`/#/work/approvals/${seeded.actionRequestId}`);
+    await expect(page).toHaveURL(new RegExp(`/approvals/mine/${seeded.actionRequestId}$`));
+    await expect(page.getByTestId('my-request-missing')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(reason)).toHaveCount(0);
   });
 });

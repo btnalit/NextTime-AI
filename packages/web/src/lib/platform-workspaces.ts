@@ -42,6 +42,13 @@ export function purgeRetention(
   return { purgeableAt, daysRemaining: Math.ceil((purgeableAt - now) / DAY_MS) };
 }
 
+/** Whole days since `disabledAt`; `null` when the platform has no record of when that was. */
+export function daysDisabled(disabledAt: string | null, now: number = Date.now()): number | null {
+  if (disabledAt === null) return null;
+  const since = now - new Date(disabledAt).getTime();
+  return Number.isNaN(since) ? null : Math.max(0, Math.floor(since / DAY_MS));
+}
+
 type LifecycleRow = Pick<PlatformWorkspaceWire, 'status' | 'purpose' | 'expiresAt'>;
 
 /** An ephemeral workspace whose `expiresAt` has passed — purgeable whatever its status (the S5.3
@@ -96,7 +103,7 @@ const PURGE_WORKSPACE_REASON_LABELS: Readonly<
     zh: `已停用满 ${WORKSPACE_PURGE_RETENTION_DAYS} 天`,
     en: `Disabled for ${WORKSPACE_PURGE_RETENTION_DAYS}+ days`,
   },
-  ephemeral_expired: { zh: '临时工作区已到期', en: 'Ephemeral workspace past its expiry' },
+  ephemeral_expired: { zh: '临时工作区已到期', en: 'Temporary workspace past its expiry' },
 };
 
 /** `PurgeWorkspaceResultWire.counts` keys — the workspace-scoped tables, camel-cased by the kernel
@@ -121,6 +128,8 @@ const PURGE_COUNT_LABELS = {
     zh: '不存在检查的事先查看',
     en: 'Absence checks’ looks beforehand',
   },
+  // RS2 (goal/0029).
+  goalCheckBaselines: { zh: '验收检查的事先查看', en: 'Acceptance checks’ looks beforehand' },
   goalStepTrialApprovals: { zh: '步骤试用批准', en: 'Step trial approvals' },
   // S11 GO9a (goal/0014).
   goalPlannerDelegations: { zh: '目标规划器授权', en: 'Goal planner leaves' },
@@ -158,7 +167,7 @@ const PURGE_COUNT_LABELS = {
   attachments: { zh: '对话附件', en: 'Chat attachments' },
   capabilityGrants: { zh: '授权', en: 'Grants' },
   // S11 P1 (migrations/governance/0025): what each module install / upgrade changed — the names
-  // 能力包 · 安装历史 uses (one 安装记录 per install or upgrade, its 改动项 under it).
+  // 能力包 · 安装记录 uses (one 安装记录 per install or upgrade, its 改动项 under it).
   changeItems: { zh: '安装记录里的改动项', en: 'Install record changes' },
   changeSegments: { zh: '安装记录', en: 'Install records' },
   // S11 AA3b (migrations/governance/0032): what an admin agent proposed from a trial workspace —

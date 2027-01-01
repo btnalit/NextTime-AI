@@ -169,9 +169,85 @@ test('whatever keeps the goals from being read ends in 1 with the reason', () =>
   }
 });
 
+/** compaction_refused on an apply that ended `result`, its compaction having written `log` (`null`:
+ *  it was skipped and wrote none). */
+function refused(result, log) {
+  const dir = mkdtempSync(path.join(root, 'log-'));
+  const apply = path.join(dir, 'apply-v1-20261226T120512Z.log');
+  writeFileSync(apply, `STEP up ok\nRESULT ${result}\n`);
+  if (log !== null) writeFileSync(apply.replace(/\.log$/, '-compaction.log'), log);
+  const run = spawnSync(
+    'sh',
+    ['-c', '. "$1/rollback-goals.sh"; compaction_refused "$2" "$3"', 'sh', LIB, result, apply],
+    { encoding: 'utf8' },
+  );
+  return [run.status, run.stdout.trim()];
+}
+
+test("a compaction that refused for the target's new keys is told from one that failed", () => {
+  const degraded = 'degraded=observations-compaction';
+  // As a rehearsal left it: compose writes the empty line after a command that failed.
+  const refusal =
+    'compact-observations: failed: compact-observations: refusing to run — foreign keys into observations this compaction does not check: goal_check_baselines:observation_id,workspace_id. Extend condition (a) first\n\n';
+  assert.deepEqual(refused(degraded, refusal), [
+    0,
+    'goal_check_baselines:observation_id,workspace_id',
+  ]);
+  for (const [result, log] of [
+    [degraded, 'compact-observations: failed: connection terminated\n\n'],
+    [degraded, null],
+    ['degraded=observations-compaction,raw-secret-scrub', refusal],
+    ['acceptance-failures=1 degraded=observations-compaction', refusal],
+    ['ok', refusal],
+  ]) {
+    assert.deepEqual(refused(result, log), [1, '']);
+  }
+});
+
+/** acceptance_left for `scenario` on an acceptance log that reads `log` (`null`: there is none). */
+function left(scenario, log) {
+  const file = path.join(mkdtempSync(path.join(root, 's2-')), 'apply-v1-20261226T120512Z-s2.log');
+  if (log !== null) writeFileSync(file, log);
+  return spawnSync(
+    'sh',
+    ['-c', '. "$1/rollback-goals.sh"; acceptance_left "$2" "$3"', 'sh', LIB, scenario, file],
+    { encoding: 'utf8' },
+  ).status;
+}
+
+test('an acceptance that left a goal for the drill is told from one that did not', () => {
+  // As the two scenarios print it.
+  const s17 =
+    "PASS s17-waiting alice's goal 0199aaaa-0000-7000-8000-000000000001 waits at a checkpoint of her own, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)\n";
+  const s18 =
+    "PASS s18-left alice's goal 0199aaaa-0000-7000-8000-000000000002 stands paused before its first step, and is left there (ACCEPT_LEAVE_CHECKPOINT=1)\n";
+  assert.equal(left('s17-waiting', s17 + s18), 0);
+  assert.equal(left('s18-left', s17 + s18), 0);
+  for (const [scenario, log] of [
+    ['s18-left', s17],
+    ['s17-waiting', "PASS s17-waiting alice's goal g waited; cancelled, its request is withdrawn\n"],
+    ['s18-left', s18.replace('PASS', 'FAIL')],
+    ['s18-left', ''],
+    ['s18-left', null],
+  ]) {
+    assert.notEqual(left(scenario, log), 0);
+  }
+});
+
+// The two sentences the drill looks for are the ones the scenarios print.
+test('the scenarios say what they left in the words the drill reads', () => {
+  const scenarios = readFileSync(path.join(LIB, 'accept-s2-goals.sh'), 'utf8');
+  for (const scenario of ['s17-waiting', 's18-left']) {
+    assert.match(
+      scenarios,
+      new RegExp(`pass "${scenario}" ".* is left there \\(ACCEPT_LEAVE_CHECKPOINT=1\\)"`),
+    );
+  }
+});
+
 /** Runs `call` of the library with a psql that answers `has` to whether the table is there and
  *  `rows` to anything else, and writes down the last statement. */
-function checkpoints(call, { has = 'echo t', rows = 'true' } = {}) {
+function overPsql(call, { has = 'echo t', rows = 'true' } = {}) {
   const dir = mkdtempSync(path.join(root, 'cp-'));
   const docker = path.join(dir, 'docker');
   writeFileSync(
@@ -194,20 +270,20 @@ case "$sql" in *to_regclass*) ${has} ;; *) printf '%s' "$sql" >"${dir}/sql"; ${r
 }
 
 test('the checkpoints left waiting are listed, none where the release has no such table', () => {
-  assert.deepEqual(checkpoints('checkpoints_waiting', { has: 'echo f' }), {
+  assert.deepEqual(overPsql('checkpoints_waiting', { has: 'echo f' }), {
     rc: 0,
     out: '',
     sql: '',
   });
-  const two = checkpoints('checkpoints_waiting', { rows: 'echo a-1; echo a-2' });
+  const two = overPsql('checkpoints_waiting', { rows: 'echo a-1; echo a-2' });
   assert.deepEqual([two.rc, two.out], [0, 'a-1\na-2']);
   for (const broken of [{ has: 'exit 1' }, { rows: 'exit 1' }]) {
-    assert.equal(checkpoints('checkpoints_waiting', broken).rc, 1);
+    assert.equal(overPsql('checkpoints_waiting', broken).rc, 1);
   }
 });
 
 test('checkpoints kept waiting or held are 0; one that went anywhere else, or was not read, is 1', () => {
-  const kept = (line) => checkpoints(`checkpoints_kept 'a-1\na-2'`, { rows: line });
+  const kept = (line) => overPsql(`checkpoints_kept 'a-1\na-2'`, { rows: line });
   const both = kept("echo '1 held, 1 waiting'");
   assert.deepEqual([both.rc, both.out], [0, '1 held, 1 waiting']);
   assert.match(both.sql, /unnest\(array\['a-1','a-2'\]::uuid\[\]\)/);
@@ -215,6 +291,29 @@ test('checkpoints kept waiting or held are 0; one that went anywhere else, or wa
   assert.deepEqual([lost.rc, lost.out], [1, '1 goal paused step failed request expired, 1 waiting']);
   const gone = kept("echo '1 gone, 1 waiting'");
   assert.deepEqual([gone.rc, gone.out], [1, '1 gone, 1 waiting']);
+  for (const unread of ['true', 'exit 1']) {
+    assert.deepEqual([kept(unread).rc, kept(unread).out], [1, 'not read']);
+  }
+});
+
+test('the goals held before their first step are listed, none where the release has no such table', () => {
+  assert.deepEqual(overPsql('goals_held', { has: 'echo f' }), { rc: 0, out: '', sql: '' });
+  const two = overPsql('goals_held', { rows: 'echo g-1; echo g-2' });
+  assert.deepEqual([two.rc, two.out], [0, 'g-1\ng-2']);
+  for (const broken of [{ has: 'exit 1' }, { rows: 'exit 1' }]) {
+    assert.equal(overPsql('goals_held', broken).rc, 1);
+  }
+});
+
+test('goals still held are 0; one that began its work, or was not read, is 1', () => {
+  const kept = (line) => overPsql(`goals_kept_held 'g-1\ng-2'`, { rows: line });
+  const both = kept("echo '2 held'");
+  assert.deepEqual([both.rc, both.out], [0, '2 held']);
+  assert.match(both.sql, /unnest\(array\['g-1','g-2'\]::uuid\[\]\)/);
+  const begun = kept("echo '1 goal running tasks 1, 1 held'");
+  assert.deepEqual([begun.rc, begun.out], [1, '1 goal running tasks 1, 1 held']);
+  const gone = kept("echo '1 gone, 1 held'");
+  assert.deepEqual([gone.rc, gone.out], [1, '1 gone, 1 held']);
   for (const unread of ['true', 'exit 1']) {
     assert.deepEqual([kept(unread).rc, kept(unread).out], [1, 'not read']);
   }

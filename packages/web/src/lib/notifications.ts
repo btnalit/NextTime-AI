@@ -11,6 +11,7 @@ import {
 } from '@nexttime/shared';
 import { goalPauseReasonLabel } from './goals.js';
 import type { Translate } from './i18n.js';
+import { actionRequestHref } from './my-requests.js';
 import { hrefs } from './router.js';
 
 /**
@@ -265,30 +266,34 @@ export function notificationSubjectLabel(
 
 /**
  * Where the notification opens: the page of what it is about, when the reader may open it
- * (`canOpen`, `hooks/useCanOpen` — the route table: an action request's page is the approvals
- * queue, which a member cannot open). `null` where they may not.
+ * (`canOpen`, `hooks/useCanOpen` — the route table). `null` where they may not.
  */
 export function notificationHref(
   notification: NotificationWire,
   canOpen: (href: string) => boolean | null,
 ): string | null {
-  const href = subjectHref(notification);
+  // C-017: a member reads of their own request where they follow it.
+  if (notification.subject.type === 'action_request') {
+    return actionRequestHref(notification.subject.id, canOpen);
+  }
+  const href = subjectHref(notification.subject);
   return href !== null && canOpen(href) !== false ? href : null;
 }
 
-function subjectHref(notification: NotificationWire): string | null {
-  switch (notification.subject.type) {
-    case 'action_request':
-      return hrefs.approval(notification.subject.id);
+function subjectHref(
+  subject: Exclude<NotificationWire['subject'], { readonly type: 'action_request' }>,
+): string | null {
+  switch (subject.type) {
     case 'step_approval':
-      return hrefs.checkpoint(notification.subject.id);
+      return hrefs.checkpoint(subject.id);
     case 'task':
-      return hrefs.task(notification.subject.id);
+      return hrefs.task(subject.id);
     case 'goal_run':
-      return hrefs.goal(notification.subject.id);
+      return hrefs.goal(subject.id);
     case 'workspace':
-      return hrefs.models();
+      // The one workspace notification is the daily-cost warning: 配额 holds the limit and the spend.
+      return hrefs.modelsTab('quotas');
     case 'trigger':
-      return hrefs.trigger(notification.subject.id);
+      return hrefs.trigger(subject.id);
   }
 }

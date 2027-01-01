@@ -21,7 +21,8 @@ import type { BlastRadius, CapabilityScope, PolicyDecision } from '@nexttime/sha
  *   - `allow`  — I8's double signal: the Operation itself declares `auto_approvable` **and** the
  *                effective rule enables auto-approval for this `action_kind` — a gate-scoped
  *                rule for this Gatekeeper, or the compiled-in `low` default; a workspace-wide
- *                rule can only opt out (R-20 / D-15, `WorkspacePolicyInput.scope`). `high`
+ *                rule can only opt out (R-20 / D-15, `WorkspacePolicyInput.scope`), and does so
+ *                wherever the gate-scoped one has no say (`everyGatePolicy`). `high`
  *                blast radius can never resolve to `allow`, regardless of either signal (§5.4 I8
  *                "工作区不能关闭"; the DB CHECK on `policies.auto_approve` — migrations/governance/
  *                0002_policy.sql — already forbids the *workspace rule* from doing this; this
@@ -35,7 +36,8 @@ import type { BlastRadius, CapabilityScope, PolicyDecision } from '@nexttime/sha
  * `requesterCanApprove` (§5.4 I8, §5.8 "blast_radius=high 默认 requester_can_approve=false，工作区
  * 可覆盖"): defaults to `true` for every blast radius except `high` (defaults to `false`), and is
  * overridden by `workspacePolicy.requesterCanApprove` when the workspace has set one explicitly
- * (`policies.requester_can_approve`, nullable — `undefined`/`null` means "use the default").
+ * (`policies.requester_can_approve`, nullable — `undefined`/`null` means the rule does not say:
+ * `ruleRequesterCanApprove`).
  */
 
 // -------------------------------------------------------------------------------------------
@@ -61,12 +63,14 @@ export interface WorkspacePolicyInput {
   readonly scope: 'gatekeeper' | 'workspace';
   /** `auto_approve` (signal 2 of I8's double signal). */
   readonly autoApprove: boolean;
-  /** `requester_can_approve` — `undefined`/`null` means "use the blast-radius default". */
+  /** `requester_can_approve` — `undefined`/`null` means the rule does not say
+   *  (`ruleRequesterCanApprove`). */
   readonly requesterCanApprove?: boolean | null;
   /**
    * Legacy 218: whether a gate-scoped rule's `autoApprove: true` was given for the definition this
    * request is made against (`policies.ts` `autoApproveConsent`). `false` turns that opt-in into
-   * "no opinion" — the compiled-in default applies, exactly as if the rule did not exist — because
+   * "no opinion" — exactly as if the rule did not exist: the workspace-wide rule applies
+   * (`PolicyEvaluationInput.everyGatePolicy`, legacy 1251), else the compiled-in default — because
    * the person who allowed it never saw this definition. An opt-out (`autoApprove: false`) needs
    * no consent and always applies. `undefined` (callers predating 218, unit tests) means `true`.
    */
@@ -98,6 +102,12 @@ export interface PolicyEvaluationInput {
   readonly paramsCarrySuspectedSecrets?: boolean | undefined;
   /** The workspace's policy row for this `action_kind`, or `undefined` if none exists. */
   readonly workspacePolicy?: WorkspacePolicyInput | undefined;
+  /** Legacy 1251: the workspace-wide row that stands behind a gate-scoped `workspacePolicy`, or
+   *  `undefined` when there is none (or `workspacePolicy` is that row itself). It decides what the
+   *  gate-scoped one leaves open: auto-approval while that one is suspended
+   *  (`ruleAutoApprove`), and a self-approval it says nothing about (`ruleRequesterCanApprove`).
+   *  `policies.ts` `toPolicyEvaluationInput` fills both from one read. */
+  readonly everyGatePolicy?: WorkspacePolicyInput | undefined;
   /** The requesting Handle's scope (design doc §5.1.4 CapabilityHandle; `@nexttime/shared`
    *  `CapabilityScope` — `{capabilities, resources}`). Used only for the coverage/`deny` check
    *  below; `evaluate()` does not otherwise care which capabilities the scope lists (that is
@@ -171,9 +181,9 @@ export function hasGatekeeperScope(scope: CapabilityScope, gatekeeperId: string)
 
 /**
  * A rule row's own say on auto-approval for this action_kind (I8 signal 2): `true` / `false` when
- * it opts in / out, `undefined` when it has none and the compiled-in default applies — no row,
- * (R-20 / D-15) a workspace-wide row's `autoApprove: true`, see `WorkspacePolicyInput.scope`, or
- * (legacy 218) a gate-scoped opt-in given for another definition, see `allowsThisDefinition`.
+ * it opts in / out, `undefined` when it has none — no row, (R-20 / D-15) a workspace-wide row's
+ * `autoApprove: true`, see `WorkspacePolicyInput.scope`, or (legacy 218) a gate-scoped opt-in given
+ * for another definition, see `allowsThisDefinition`.
  */
 function ruleAutoApprove(workspacePolicy: WorkspacePolicyInput | undefined): boolean | undefined {
   if (!workspacePolicy) return undefined;
@@ -191,15 +201,20 @@ function isOptInForAnotherDefinition(workspacePolicy: WorkspacePolicyInput | und
   );
 }
 
-/** I8/§5.8: `requester_can_approve` defaults `false` for `high`, `true` otherwise; a workspace row
- *  overrides the default in either direction when explicitly set (non-null/non-undefined). */
-function resolveRequesterCanApprove(
-  blastRadius: BlastRadius,
-  workspacePolicy: WorkspacePolicyInput | undefined,
-): boolean {
-  const override = workspacePolicy?.requesterCanApprove;
-  if (override !== undefined && override !== null) return override;
-  return blastRadius !== 'high';
+/**
+ * What the rules in force say about the requester approving their own request (§5.8), or
+ * `undefined` when they leave it to the blast-radius default. The rule that applies has the last
+ * word when it says `true` or `false`. A gate-scoped rule that does not say lifts nothing: a
+ * workspace-wide `false` stays in force under it, whatever became of its own auto-approval (legacy
+ * 1251). A workspace-wide `true` does not reach under it — not saying never loosens the default.
+ */
+export function ruleRequesterCanApprove(
+  rule: Pick<WorkspacePolicyInput, 'requesterCanApprove'> | undefined,
+  everyGateRule: Pick<WorkspacePolicyInput, 'requesterCanApprove'> | undefined,
+): boolean | undefined {
+  return (
+    rule?.requesterCanApprove ?? (everyGateRule?.requesterCanApprove === false ? false : undefined)
+  );
 }
 
 /**
@@ -208,7 +223,10 @@ function resolveRequesterCanApprove(
  * `operationAutoApprovable: false`, not by an error).
  */
 export function evaluate(input: PolicyEvaluationInput): PolicyEvaluationResult {
-  const requesterCanApprove = resolveRequesterCanApprove(input.blastRadius, input.workspacePolicy);
+  // I8/§5.8: the default is `false` for `high`, `true` otherwise; a rule overrides it either way.
+  const requesterCanApprove =
+    ruleRequesterCanApprove(input.workspacePolicy, input.everyGatePolicy) ??
+    input.blastRadius !== 'high';
 
   if (!hasGatekeeperScope(input.requesterScope, input.gatekeeperId)) {
     return {
@@ -250,9 +268,11 @@ export function evaluate(input: PolicyEvaluationInput): PolicyEvaluationResult {
     };
   }
 
-  // I8 signal 2: the rule row's own say, else the compiled-in default ("on" only for `low` — S2.3's
-  // default-policy-table note: "low 自动批准、medium / high 与未分类要人批").
-  const ruleOpinion = ruleAutoApprove(input.workspacePolicy);
+  // I8 signal 2: the rule row's own say, else the workspace-wide rule's behind it (legacy 1251),
+  // else the compiled-in default ("on" only for `low` — S2.3's default-policy-table note: "low
+  // 自动批准、medium / high 与未分类要人批").
+  const ruleOpinion =
+    ruleAutoApprove(input.workspacePolicy) ?? ruleAutoApprove(input.everyGatePolicy);
   const workspaceAutoApprove = ruleOpinion ?? input.blastRadius === 'low';
   if (!workspaceAutoApprove) {
     const reason: PolicyEvaluationReason =

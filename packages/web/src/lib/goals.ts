@@ -22,6 +22,7 @@ import type {
   ObjectiveOutcome,
   ObservationAbsenceCheck,
   ObservationCheck,
+  ObserveCompareCheck,
   OutputJsonValue,
   OutputSchema,
   OutputSchemaType,
@@ -41,6 +42,7 @@ import type {
   UnresolvedGoalActionWire,
   WorkerPlanStep,
   WorkerSpec,
+  WorkerStepAcceptanceCheck,
 } from '@nexttime/shared';
 import {
   CACHE_READ_PERMILLE,
@@ -48,11 +50,13 @@ import {
   type EvaluationStartRefusal,
   GOAL_PLANNER_NO_PROGRESS_LIMIT,
   PLAN_HINT_ADMISSION,
+  isStepCheckMade,
   isWorkerPlanStep,
   stepAcceptance,
   visibleText,
 } from '@nexttime/shared';
 import { actionLabel } from './capability-labels.js';
+import { baselinePause } from './check-baselines.js';
 import { clipMiddle, redactSensitive, shortId } from './format.js';
 import {
   currentPlanningConclusion,
@@ -736,6 +740,7 @@ const CHECK_KIND: Readonly<Record<GoalAcceptanceCheckKind, readonly [string, str
   fact_predicate: ['事实判定', 'Fact check'],
   requester_confirm: ['请求人确认', 'Requester confirms'],
   review: ['独立评审', 'Independent review'],
+  observe_compare: ['读数对照', 'Reading comparison'],
 };
 
 /** Legacy 454: the Procedure a goal's plan was made from — revision 1's, the only one that can be
@@ -910,6 +915,10 @@ function reviewInputUnseen(
 
 interface PlanHintArgs {
   readonly step: string;
+  /** RS2: the acceptance checks an `acceptance_change_without_execution` hint is about. */
+  readonly checks: readonly string[];
+  /** RS2: whether a step of the plan can act (`planActs`). */
+  readonly acts: boolean;
   /** Where the hint is read: a proposal can be turned down, a revision is in force already. */
   readonly context: PlanHintContext;
   /** What to do about a missing grant, where the hint is read. */
@@ -992,6 +1001,12 @@ const CHANGE_WORKER: readonly [string, string] = [
   'pick a published Worker version for the step under “Revise plan…”, or remove the step there',
 ];
 
+/** RS2 (§5.3): what a plan that can act gives up when the platform makes none of its checks. */
+const ACTS_UNCHECKED: readonly [string, string] = [
+  '它会动手，平台不在开工前核对现状。',
+  ' Its steps can act, and the platform does not check how things are before the work.',
+];
+
 /**
  * A plan hint as a sentence. `requester_confirm_only` is about the plan; the S11 GO5c codes are the
  * confirmation card's check of the requester's authority, worked out whenever the proposal is read:
@@ -1000,21 +1015,45 @@ const CHANGE_WORKER: readonly [string, string] = [
 const PLAN_HINT: Readonly<
   Record<PlanHint['code'], (args: PlanHintArgs) => readonly [string, string]>
 > = {
-  requester_confirm_only: () => [
-    '这个计划没有平台能做的验收检查：目标是否达成只凭请求人确认。',
-    'No check the platform makes: the goal is achieved only on the requester’s word.',
+  requester_confirm_only: ({ acts }) => [
+    `这个计划没有平台能做的验收检查：目标是否达成只凭请求人确认。${acts ? ACTS_UNCHECKED[0] : ''}`,
+    `No check the platform makes: the goal is achieved only on the requester’s word.${acts ? ACTS_UNCHECKED[1] : ''}`,
   ],
   // S11 GO18 (independent review N4): reviews alone decide.
-  review_only: () => [
-    '这个计划没有平台能做的验收检查，也不请请求人确认：评审打分过线，目标就算达成，只凭模型的打分。',
-    'No check the platform makes and no confirmation asked of the requester: the goal is achieved once its reviews pass, on a model’s scores alone.',
+  review_only: ({ acts }) => [
+    `这个计划没有平台能做的验收检查，也不请请求人确认：评审打分过线，目标就算达成，只凭模型的打分。${acts ? ACTS_UNCHECKED[0] : ''}`,
+    `No check the platform makes and no confirmation asked of the requester: the goal is achieved once its reviews pass, on a model’s scores alone.${acts ? ACTS_UNCHECKED[1] : ''}`,
   ],
   // S11 GO18 (UX acceptance of #1102): reviews and the requester's word — a review below its line
   // fails the goal, whatever the requester would say.
-  review_and_confirm: () => [
-    '这个计划没有平台能做的验收检查：评审打分过线、再由请求人确认，目标才算达成。',
-    'No check the platform makes: the goal is achieved only when its reviews pass and the requester then confirms it.',
+  review_and_confirm: ({ acts }) => [
+    `这个计划没有平台能做的验收检查：评审打分过线、再由请求人确认，目标才算达成。${acts ? ACTS_UNCHECKED[0] : ''}`,
+    `No check the platform makes: the goal is achieved only when its reviews pass and the requester then confirms it.${acts ? ACTS_UNCHECKED[1] : ''}`,
   ],
+  // RS2: advice — such a goal pauses before its first step when what it only looks at holds already.
+  acceptance_change_without_execution: ({ checks, context }) => {
+    const [zh, en] = namesIn(checks);
+    const one = checks.length === 1;
+    // One that holds already is enough to stop the goal. A plan in force may have steps behind it,
+    // so nothing is said there of the time before the work.
+    const holds = one
+      ? ['已经成立的话', 'if it holds already']
+      : ['有一条已经成立的话', 'if any of them holds already'];
+    const [whatZh, whatEn] =
+      context === 'proposal'
+        ? [
+            `平台会在开工前先看一次，${holds[0]}，目标在第一步之前就停下。只是要确认现状的话，可以驳回，让助手把${one ? '它' : '它们'}写成「要求保持」。`,
+            `the platform looks before the work, and the goal stops before its first step ${holds[1]}. If the goal only confirms how things are, turn the plan down so the assistant has ${one ? 'it' : 'them'} say “must stay so”.`,
+          ]
+        : [
+            `平台会先看一次，${holds[0]}，目标会停下来，等请求人决定。`,
+            `the platform looks first: ${holds[1]}, the goal stops for the requester to decide.`,
+          ];
+    return [
+      `这个计划的步骤都不能动手，验收检查${zh}却期望目标带来变化：${whatZh}`,
+      `No step of this plan can act, yet acceptance ${one ? 'check' : 'checks'} ${en} ${one ? 'expects' : 'expect'} the goal to change something: ${whatEn}`,
+    ];
+  },
   // Legacy 1182: the reviewer is given what its subjects produced, nothing they were given.
   review_input_unseen: ({ step, context }) =>
     reviewInputUnseen([step], context === 'proposal' ? 'proposed' : 'paused'),
@@ -1272,6 +1311,8 @@ export function planHintText(
   if (!entry) return hint.message;
   const [zh, en] = entry({
     step: hint.stepKey ?? '',
+    checks: hint.checkKeys ?? [],
+    acts: hint.planActs === true,
     context,
     next: GRANT_NEXT_STEP[context],
     accountNext: ACCOUNT_NEXT_STEP[context],
@@ -1787,7 +1828,7 @@ export function observationSentence(
 
 /** Two checks of one operation differ only in their params, so a sentence names them —
  *  secret-named fields masked, though the kernel has masked them already. */
-function observeParamsText(check: ObservationCheck | ObservationAbsenceCheck): string | null {
+function observeParamsText(check: Pick<ObservationAbsenceCheck, 'params'>): string | null {
   return check.params && Object.keys(check.params).length > 0
     ? visibleText(clipMiddle(JSON.stringify(redactSensitive(check.params)), OBSERVE_PARAMS_MAX))
     : null;
@@ -1878,10 +1919,19 @@ export function checkErrorLabel(code: string, t: Translate): string {
 }
 
 /** Why a try did not succeed, for a sentence that already says it did not (#786 UX P3): the
- *  label of a known code, else just the code — not 「上次没成功」 again. */
+ *  label of a known code — a gate answers a check with the codes it answers an action with — else
+ *  just the code, not 「上次没成功」 again. */
 export function checkErrorReason(code: string, t: Translate): string {
   const known = CHECK_ERROR[code];
   if (known) return t(known[0], known[1]);
+  const answered = (
+    ACTION_FAILURE_CODE as Readonly<Record<string, readonly [string, string] | undefined>>
+  )[code];
+  // Those stand as sentences of their own elsewhere.
+  if (answered) {
+    const [zh, en] = answered;
+    return t(zh, `${en.charAt(0).toLowerCase()}${en.slice(1)}`);
+  }
   const shown = visibleText(code);
   return t(`代码 ${shown}`, `code ${shown}`);
 }
@@ -1945,9 +1995,27 @@ export function factCheckSentence(
   );
 }
 
+/** OC-0: a reading-compare check as a sentence — the value the platform takes from its own look, and
+ *  the one the step reports. */
+function compareSentence(
+  { reading, observe, relation }: ObserveCompareCheck,
+  gateName: string | null,
+  t: Translate,
+): string {
+  const gate = gateName ?? shortId(observe.gatekeeperId);
+  const params = observeParamsText(observe);
+  const seen = visibleText(observe.path);
+  const reported = visibleText(reading.path);
+  const same = relation === 'same_set';
+  return t(
+    `在门「${gate}」上${params === null ? '' : `以参数 ${params} `}观察 ${observe.operation}，取 ${seen}，要和这一步报告的 ${reported} ${same ? '是同一组' : '相等'}`,
+    `Observe ${observe.operation}${params === null ? '' : ` with ${params}`} on gate “${gate}”: its ${seen} must ${same ? 'be the same set as' : 'equal'} the ${reported} the step reports`,
+  );
+}
+
 /** A check of the plan as a sentence; `gateNames` names the gatekeepers known so far. */
 export function planCheckSentence(
-  check: AcceptanceCheck,
+  check: AcceptanceCheck | WorkerStepAcceptanceCheck,
   gateNames: ReadonlyMap<string, string>,
   t: Translate,
   objectNames: ObjectNames = NO_NAMES,
@@ -1958,6 +2026,8 @@ export function planCheckSentence(
       return observationSentence(check.check, gateNames.get(check.check.gatekeeperId) ?? null, t);
     case 'fact_predicate':
       return factCheckSentence(check.fact, t, objectNames);
+    case 'observe_compare':
+      return compareSentence(check, gateNames.get(check.observe.gatekeeperId) ?? null, t);
     case 'requester_confirm':
       return check.prompt;
     // S11 GO18: what the review scores and its line; its criteria are on the goal's detail. The
@@ -2222,6 +2292,8 @@ export interface GoalStateNote {
    *  reported run's results are (`chatId`, `null` if it has none). The page makes it a link for
    *  whoever may open that conversation: the requester, who made the task (UX on #1721). */
   readonly chat?: { readonly chatId: string | null; readonly text: string };
+  /** What can be done about it, a line each under the text. */
+  readonly ways?: readonly string[];
 }
 
 /** S11 GO10b: the goal's verification round a planning round was for, when it was for one (the
@@ -2235,10 +2307,12 @@ function acceptanceRoundOf(round: PlanningRoundWire | undefined): number | null 
  * `list_goal_unresolved_actions` when it was read (`undefined` while loading or refused): with it,
  * a goal paused for a check whose findings are all recorded says it can go on. With the run's
  * `acceptance` (get_goal), a goal paused because the platform's look before its work did not see
- * what an absence check removes says so (S11 「门确认不存在」 B-c). With its `planRevision`, a goal
- * paused at a step that would not start says which step and why (S11 GO8a: a paused run's read
- * carries the hints of its steps that have not started). `readerIsRequester`: the reader is the
- * person the goal acts for, who alone confirms or ends it — a wait on them is said to them.
+ * what an absence check removes says so (S11 「门确认不存在」 B-c), and one paused because the goal's
+ * own checks were not as the plan says before the work says which, and what can be done (RS2). With
+ * its `planRevision`, a goal paused at a step that would not start says which step and why (S11
+ * GO8a: a paused run's read carries the hints of its steps that have not started).
+ * `readerIsRequester`: the reader is the person the goal acts for, who alone confirms or ends it —
+ * a wait on them is said to them.
  */
 export function goalStateNote(
   goal: GoalRunWire &
@@ -2252,6 +2326,7 @@ export function goalStateNote(
         | 'revisions'
         | 'planningRounds'
         | 'requesterAgentsPaused'
+        | 'planner'
       >
     >,
   unresolved: readonly UnresolvedGoalActionWire[] | undefined,
@@ -2261,13 +2336,26 @@ export function goalStateNote(
 ): GoalStateNote | null {
   const [whoZh, whoEn] = requesterNamed(readerIsRequester);
   switch (goal.status) {
-    case 'proposed':
+    case 'proposed': {
+      const later = goal.planRevision && laterVersionPart(goal.planRevision.plan);
       return {
         tone: 'warn',
-        text: `${t(
-          `等${whoZh}确认计划、验收检查和预算；确认之后才开始。`,
-          `Waiting for ${whoEn} to confirm the plan, its checks and budget; nothing starts before that.`,
-        )}${
+        text: `${
+          later === 'step'
+            ? t(
+                `计划里有这个版本的平台不执行的操作步：等平台升级后${whoZh}才能确认，现在只能驳回。`,
+                `The plan has an operation step, which this version of the platform does not run: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
+              )
+            : later === 'check'
+              ? t(
+                  `计划里有这个版本的平台不做的读数对照检查：等平台升级后${whoZh}才能确认，现在只能驳回。`,
+                  `The plan has a check that compares readings, which this version of the platform does not make: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
+                )
+              : t(
+                  `等${whoZh}确认计划、验收检查和预算；确认之后才开始。`,
+                  `Waiting for ${whoEn} to confirm the plan, its checks and budget; nothing starts before that.`,
+                )
+        }${
           goal.requesterAgentsPaused === true
             ? t(
                 `另外，评测防泄漏暂停了代${whoZh}行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「治理 → 评测」解除暂停。`,
@@ -2276,6 +2364,7 @@ export function goalStateNote(
             : ''
         }`,
       };
+    }
     case 'running':
       // UX P2 on #1486: the next step's start will be refused, and the run stop for it.
       return goal.requesterAgentsPaused === true
@@ -2351,6 +2440,7 @@ function pausedNote(
         | 'revisions'
         | 'planningRounds'
         | 'requesterAgentsPaused'
+        | 'planner'
       >
     >,
   unresolved: readonly UnresolvedGoalActionWire[] | undefined,
@@ -2607,12 +2697,25 @@ function pausedNote(
           };
         }
       }
-      if (
-        goal.acceptance?.absenceBaselines.some(
-          (baseline) =>
-            baseline.status === 'never_seen_present' || baseline.status === 'unavailable',
-        )
-      ) {
+      const absenceUnseen = goal.acceptance?.absenceBaselines.some(
+        (baseline) => baseline.status === 'never_seen_present' || baseline.status === 'unavailable',
+      );
+      // RS2: what the platform saw of the goal's own checks is not what the plan says of them.
+      const baselines = baselinePause(goal, t, toRequester);
+      if (baselines !== null) {
+        const besides = absenceUnseen
+          ? t(
+              '另外，某条“不存在”检查要删的东西也没看到它在（或者没能看），见下面标出的检查。',
+              ' Besides, what an absence check removes was not seen there (or could not be looked for); see the checks marked below.',
+            )
+          : '';
+        const can = t(
+          `${toRequester ? '你' : '请求人'}可以：`,
+          ` ${toRequester ? 'You' : 'The requester'} can:`,
+        );
+        return { tone: 'warn', text: `${baselines.why}${besides}${can}`, ways: baselines.ways };
+      }
+      if (absenceUnseen) {
         return {
           tone: 'warn',
           text: t(
@@ -2661,7 +2764,9 @@ function pausedNote(
         }
       }
       // GO19: the run stopped at a step this version does not run.
-      const unsupported = !aStepFailed(goal) ? unsupportedStepPauseText(goal, t) : null;
+      const unsupported = aStepFailed(goal)
+        ? failedLaterCheckText(goal, t)
+        : unsupportedStepPauseText(goal, t);
       if (unsupported) return { tone: 'warn', text: unsupported };
       const checkpoint = checkpointPauseText(
         goal,
@@ -2842,11 +2947,42 @@ export function stepHeldLabel(
     : t('没有开始（被拦下）', 'Not started (held back)');
 }
 
-/** GO19: a plan a later version made may hold a step this version does not run (`operation`): the
- *  run pauses when it gets there — at the first such step its earlier ones let start, or that was
- *  under way. `null` when none is. */
+/** What of a plan only a later version of the platform does: a step of a kind this one does not run
+ *  (GO19), or a step's acceptance check it does not make (OC-0). `null` when there is none. */
+export function laterVersionPart(plan: GoalPlan): 'step' | 'check' | null {
+  if (plan.steps.some((step) => step.kind === 'operation')) return 'step';
+  return plan.steps.some(hasLaterCheck) ? 'check' : null;
+}
+
+function hasLaterCheck(step: PlanStep): boolean {
+  return stepAcceptance(step).some((check) => !isStepCheckMade(check));
+}
+
+/** OC-0: every step that failed has a check this version does not make: tried again, the run would
+ *  only pause there. `null` when none failed, or one failed that can be tried again here. */
+function failedLaterCheckText(
+  goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
+  t: Translate,
+): string | null {
+  const failed = (goal.steps ?? []).filter(
+    (run) => run.status === 'failed' && run.supersededInRevision === null,
+  );
+  const later = new Set(
+    (goal.planRevision?.plan.steps ?? []).filter(hasLaterCheck).map((step) => step.key),
+  );
+  if (failed.length === 0 || !failed.every((run) => later.has(run.stepKey))) return null;
+  const [zh, en] = namesIn(failed.map((run) => run.stepKey));
+  return t(
+    `需要人决定：步骤${zh}失败了，它的验收里有读数对照检查，这个版本的平台不做这种检查，现在重试只会再停在这里。平台升级到能做它的版本后按「继续」重试，或者结束目标。`,
+    `A person must decide: ${failed.length === 1 ? 'step' : 'steps'} ${en} failed and is checked by comparing readings, which this version of the platform does not do, so trying again would only stop here. Resume and retry once the platform runs a version that does, or end the goal.`,
+  );
+}
+
+/** GO19: a plan a later version made may hold a step this version does not run (`operation`), or one
+ *  with an acceptance check it does not make (OC-0): the run pauses when it gets there — at the
+ *  first such step its earlier ones let start, or that was under way. `null` when none is. */
 function unsupportedStepPauseText(
-  goal: Partial<Pick<GoalDetailWire, 'steps'>>,
+  goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
   t: Translate,
 ): string | null {
   const step = goal.steps?.find(
@@ -2855,7 +2991,25 @@ function unsupportedStepPauseText(
       run.supersededInRevision === null &&
       (run.status === 'ready' || run.status === 'running' || run.status === 'waiting'),
   );
-  if (!step) return null;
+  if (!step) {
+    // One whose Worker still runs has not come to its checks.
+    const unchecked = goal.planRevision?.plan.steps.find(
+      (entry) =>
+        hasLaterCheck(entry) &&
+        goal.steps?.some(
+          (run) =>
+            run.stepKey === entry.key &&
+            run.supersededInRevision === null &&
+            (run.status === 'ready' || run.status === 'waiting'),
+        ),
+    );
+    return unchecked === undefined
+      ? null
+      : t(
+          `需要人决定：步骤「${unchecked.key}」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者取消目标。`,
+          `A person must decide: step “${unchecked.key}” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or cancel the goal.`,
+        );
+  }
   const [zh, en] = STEP_KIND[step.kind];
   return t(
     `需要人决定：步骤「${step.stepKey}」是${zh}，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。`,

@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/substrate/redaction/secret-values.ts b/packages/kernel/src/substrate/redaction/secret-values.ts
+--- a/packages/kernel/src/substrate/redaction/secret-values.ts
++++ b/packages/kernel/src/substrate/redaction/secret-values.ts
+@@ -822,7 +822,7 @@
+   // after it on the line is not.
+   {
+     pattern: new RegExp(
+-      String.raw`(?:(?<![A-Za-z0-9-])|${AFTER_JSON_ESCAPE})((?:proxy-)?authorization|(?:set-)?cookie)([ \t]{0,8}:[ \t]{0,8})(?![ \t]*\[redacted\][ \t]*(?:[\r\n]|$))[^\r\n]+`,
++      String.raw`(?<![A-Za-z0-9-])((?:proxy-)?authorization|(?:set-)?cookie)([ \t]{0,8}:[ \t]{0,8})(?![ \t]*\[redacted\][ \t]*(?:[\r\n]|$))[^\r\n]+`,
+       'gi',
+     ),
+     redact: (_match, [name, separator]) => `${name}${separator}${REDACTED}`,

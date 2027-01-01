@@ -814,11 +814,11 @@ interface AllowedNames {
  *  (and the platform audit page, which uses only its static suggestions) reach (review of #554,
  *  P3-3). Only ever shrinks. */
 const AUDIT_PICKER_IMPORTERS: Readonly<Record<string, string>> = {
-  'components/AuditPage.tsx': 'the audit route',
-  'components/audit/AuditLogSection.tsx': 'the audit route',
-  'components/audit/ExplainSection.tsx': 'the audit route',
+  'components/audit/AuditAdvanced.tsx': 'the audit route',
+  'components/audit/AuditFilters.tsx': 'the audit route',
   'components/audit/ProvenanceToolsSection.tsx': 'the audit route',
-  'components/platform/PlatformAuditPage.tsx': 'only the static platformAuditActionSuggestions()',
+  'components/platform/audit/PlatformAuditFilters.tsx':
+    'only the static platformAuditActionSuggestions()',
   'lib/audit-id-picker.tsx': 'the picker component: types and optionMatches, no loader',
 };
 
@@ -989,13 +989,16 @@ const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
     why: 'the members route, gated on list_principals by the route table',
   },
   'components/AuditPage.tsx': {
-    names: ['reconstruct'],
-    why: 'the audit route, gated on audit_query by the route table (reconstruct: the same roles)',
+    names: ['audit_query'],
+    why: 'the audit route, gated on audit_query by the route table',
   },
-  'components/audit/AuditLogSection.tsx': { names: ['audit_query'], why: 'AuditPage, as above' },
-  'components/audit/ExplainSection.tsx': {
-    names: ['export_prov'],
-    why: 'AuditPage, as above (export_prov: the same roles)',
+  'components/audit/AuditDrawers.tsx': {
+    names: ['reconstruct'],
+    why: 'AuditPage, as above (reconstruct: the same roles)',
+  },
+  'components/audit/AuditRowDetail.tsx': {
+    names: ['export_prov', 'get_action'],
+    why: "AuditPage, as above (export_prov: the same roles); the request is read only when can('get_action')",
   },
   'components/audit/ApprovalContext.tsx': {
     names: ['get_action'],
@@ -1037,6 +1040,7 @@ const ROUTE_LINK_ALLOWED: Readonly<Record<string, string>> = {
   'lib/nav.ts': "the sidebar's items; Sidebar filters them with roleMayOpen",
   'lib/graph-route.ts': 'builds auditHrefForNode; its callers render it through the table',
   'lib/platform-workspaces.ts': 'builds the residue href for the platform pages',
+  'lib/platform-audit.ts': "builds 平台审计's filtered links for that page",
   'components/platform/PlatformOverviewPage.tsx':
     'a platform page (requireAdmin): every platform route is open to its reader',
   'components/platform/PlatformModelsPage.tsx': 'a platform page, as above',
@@ -1058,8 +1062,11 @@ const ROUTE_LINK_ALLOWED: Readonly<Record<string, string>> = {
   'routes.tsx':
     'in-page navigation on a route the reader already opened (approvals, platform integrations), ' +
     'and the platform-only landing redirect',
-  'components/audit/ExplainSection.tsx':
-    'an in-page re-explain on the audit route, which its reader already opened',
+  'components/AuditPage.tsx':
+    'its own filters and drawers in its own URL, on the route its reader already opened (batch 9d)',
+  'components/audit/ExplainResultView.tsx': 'an in-page re-explain on the audit route, as above',
+  'components/audit/SavedAuditFilters.tsx': 'the audit page as filtered now, on that page',
+  'lib/saved-audit-filters.ts': 'the audit page’s own filters, kept as its address',
   'session/useSessionMachine.ts':
     'lands a platform-only session (an administrator, no workspace) on the platform overview',
 };

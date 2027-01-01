@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
+--- a/packages/kernel/src/substrate/redaction/tail-check.ts
++++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+@@ -258,7 +258,7 @@
+     const own = match[4] === '' ? nameAfterEscape(match.input, match.index, name) : undefined;
+     return (
+       namesASecretInText(name) ||
+-      (own !== undefined && namesASecretInText(own)) ||
++      (own !== undefined && name === own) ||
+       endsWithASecretEnvName(match, name)
+     );
+   }

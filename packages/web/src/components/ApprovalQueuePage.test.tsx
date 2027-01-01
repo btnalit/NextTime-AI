@@ -979,7 +979,7 @@ describe('ApprovalQueuePage decisions (S6-A B2 / C25)', () => {
       within(strip)
         .getAllByRole('tab')
         .map((tab) => tab.textContent),
-    ).toEqual(['动作', '检查点', '管理员提案2', '连接申请']);
+    ).toEqual(['动作', '检查点', '管理员提案2', '连接申请', '我发起的']);
     // Batch 4b: the header says what the whole center holds, so it still fits on every tab.
     const header = screen.getByRole('heading', { level: 1, name: '审批中心' }).parentElement;
     expect(header?.querySelector('summary')?.textContent).toContain(
@@ -1009,7 +1009,7 @@ describe('ApprovalQueuePage decisions (S6-A B2 / C25)', () => {
         within(screen.getByRole('tablist', { name: '审批中心' }))
           .getAllByRole('tab')
           .map((tab) => tab.textContent),
-      ).toEqual(['动作', '检查点']),
+      ).toEqual(['动作', '检查点', '我发起的']),
     );
     // The header names only the kinds this reader's tabs show.
     const operatorHeader = screen.getByRole('heading', {

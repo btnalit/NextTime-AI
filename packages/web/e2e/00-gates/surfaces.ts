@@ -9,6 +9,7 @@ import {
 } from '../lib/auth.js';
 import { settleForCapture } from '../lib/determinism.js';
 import { test } from '../lib/test.js';
+import { orderTiedPlatformChanges, standInAudit, standInPlatformAudit } from './stand-ins.js';
 
 /**
  * e2e/00-gates/surfaces.ts: the enumerated set of console routes S8 W1-B's three CI gates
@@ -54,6 +55,9 @@ export interface Surface {
   /** Parts of this surface that differ from run to run on the CI stack's own data and are
    *  masked in its screenshot, on top of the base `MASK_SELECTORS`. */
   readonly masks?: readonly string[];
+  /** Reads answered for its screenshot only (`stand-ins.ts`), where the stack's own data puts
+   *  other rows on the first screen every run; `content.spec.ts` checks the real ones. */
+  readonly standIns?: (page: Page) => Promise<void>;
 }
 
 function heading(page: Page, name: string): Locator {
@@ -255,7 +259,7 @@ export const SURFACES: readonly Surface[] = [
   // body under it changes (Tabs component, `#/govern/catalog/<tab>`).
   {
     id: 'catalog-operations',
-    labelZh: '能力目录 · Operation',
+    labelZh: '能力目录 · 动作',
     hash: '#/govern/catalog/operations',
     role: 'owner',
     ready: (page) => heading(page, '能力目录'),
@@ -288,8 +292,16 @@ export const SURFACES: readonly Surface[] = [
       '[data-testid="worker-detail-capabilities"]',
     ],
   },
-  // Console redesign batch 4b (refactor plan §4.2): 能力包 is its own page — the two tabs keep their
+  // Console redesign batch 4b (refactor plan §4.2): 能力包 is its own page — its tabs have their
   // `#/govern/catalog/<tab>` addresses (`routes.tsx`) — and the admin proposals are 审批中心's.
+  {
+    // Batch 14b: what this workspace has; the nav item opens it.
+    id: 'packs-installed',
+    labelZh: '能力包 · 已安装',
+    hash: '#/govern/catalog/installed',
+    role: 'owner',
+    ready: (page) => heading(page, '能力包'),
+  },
   {
     // S11 P1-C: the capability packs (it replaced the 模块 tab, `catalog-modules`).
     id: 'packs',
@@ -301,7 +313,7 @@ export const SURFACES: readonly Surface[] = [
   {
     // S11 P1-B: the install records (the workspace's default packs, installed by the platform).
     id: 'packs-changes',
-    labelZh: '能力包 · 安装历史',
+    labelZh: '能力包 · 安装记录',
     hash: '#/govern/catalog/changes',
     role: 'owner',
     ready: (page) => heading(page, '能力包'),
@@ -328,14 +340,39 @@ export const SURFACES: readonly Surface[] = [
     labelZh: '模型与配额',
     hash: '#/govern/models',
     role: 'owner',
-    ready: (page) => heading(page, '模型与配额'), // ModelsPage.tsx
+    ready: (page) => page.getByTestId('model-scope'), // models/ModelsTab.tsx
+  },
+  {
+    id: 'models-quotas',
+    labelZh: '模型与配额 · 配额',
+    hash: '#/govern/models?tab=quotas',
+    role: 'owner',
+    ready: (page) => page.getByTestId('quota-eval-used'), // governance/QuotasTab.tsx, its last read
+  },
+  {
+    // No rule in the CI workspace: `state: approval rules` has them.
+    id: 'models-policies',
+    labelZh: '模型与配额 · 审批策略',
+    hash: '#/govern/models?tab=policies',
+    role: 'owner',
+    ready: (page) => page.getByTestId('policies-empty').or(page.getByTestId('policies-table')),
+  },
+  {
+    id: 'models-agent',
+    labelZh: '模型与配额 · 智能体策略',
+    hash: '#/govern/models?tab=agent',
+    role: 'owner',
+    ready: (page) => page.getByTestId('agent-policy-form'), // AgentPolicyForm.tsx
   },
   {
     id: 'audit',
     labelZh: '审计',
     hash: '#/govern/audit',
     role: 'owner',
-    ready: (page) => heading(page, '审计'), // AuditPage.tsx
+    // AuditPage.tsx: its records, or on a stack nobody has changed anything on, that there are none
+    // (the content gate reads the real log; the screenshot gate always has rows, `standIns`).
+    ready: (page) => page.getByTestId('audit-row').or(page.getByTestId('audit-empty')).first(),
+    standIns: standInAudit,
   },
 
   // --- the platform shell (admin only, lib/nav.ts) --------------------------------------------
@@ -344,10 +381,11 @@ export const SURFACES: readonly Surface[] = [
     labelZh: '平台 · 概览',
     hash: '#/platform/overview',
     role: 'admin',
-    // PlatformOverviewPage.tsx. Legacy 909: llm-proxy's chip comes from the page's own
-    // `platform_status` read (the healthz probe), which lands after the heading — waiting for the
-    // chip keeps all three widths on the loaded page rather than whichever the probe beat.
-    ready: (page) => page.getByTestId('platform-health-chip').filter({ hasText: 'llm-proxy' }),
+    // PlatformOverviewPage.tsx. Legacy 909: the service strip counts what the page's own
+    // `platform_status` read (the healthz probe) found, which lands after the heading — waiting for
+    // it keeps all three widths on the loaded page rather than whichever the probe beat.
+    ready: (page) => page.getByTestId('platform-health-strip'),
+    standIns: orderTiedPlatformChanges,
   },
   {
     id: 'platform-workspaces',
@@ -438,15 +476,11 @@ export const SURFACES: readonly Surface[] = [
     labelZh: '平台 · 平台审计',
     hash: '#/platform/audit',
     role: 'admin',
-    ready: (page) => heading(page, '平台审计'), // PlatformAuditPage.tsx
-    // Legacy 669: with the reads left out by the kernel, the first screen is the stack's own
-    // writes — ids minted for this run (a model management token's), and rows written in one
-    // transaction, whose order ties on a random id. Their text is masked; the rows' layout
-    // is still compared.
-    masks: [
-      '[data-testid="platform-audit-row"] .data-row-title',
-      '[data-testid="platform-audit-row"] .data-row-meta',
-    ],
+    // PlatformAuditPage.tsx: as 审计 above, the content gate reads the real log and the screenshot
+    // gate the same made-up rows every run.
+    ready: (page) =>
+      page.getByTestId('platform-audit-row').or(page.getByTestId('platform-audit-empty')).first(),
+    standIns: standInPlatformAudit,
   },
   {
     id: 'platform-residue',

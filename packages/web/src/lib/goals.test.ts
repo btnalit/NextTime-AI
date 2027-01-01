@@ -15,7 +15,13 @@ import {
   validateOutput,
 } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
-import { goalDetail, goalRun, stepRun } from '../components/goals/goal-fixtures.test-helpers.js';
+import {
+  GATE_ID,
+  checkBaseline,
+  goalDetail,
+  goalRun,
+  stepRun,
+} from '../components/goals/goal-fixtures.test-helpers.js';
 import {
   type GoalMilestone,
   absenceOperationKey,
@@ -1742,6 +1748,8 @@ describe('lib/goals', () => {
           rounds: [{ round: 1, planRevision: 1, openedAt: '2026-10-20T00:04:00.000Z', checks: [] }],
           steps: [],
           absenceBaselines: [],
+          baselinesRequired: true,
+          checkBaselines: [],
           overriddenChecks: [],
         } as unknown as GoalDetailWire['acceptance'],
       });
@@ -1831,6 +1839,8 @@ describe('lib/goals', () => {
       rounds: [],
       steps: [],
       absenceBaselines: [look(status)],
+      baselinesRequired: true,
+      checkBaselines: [],
       overriddenChecks: [],
     });
     for (const status of ['never_seen_present', 'unavailable'] as const) {
@@ -1841,6 +1851,44 @@ describe('lib/goals', () => {
     for (const read of [goal, { ...goal, acceptance: acceptance('seen_present') }]) {
       expect(goalStateNote(read, undefined, budget, zh)?.text).toMatch(/^需要人决定：验收没通过/);
     }
+  });
+
+  it('RS2: a decision pause on the goal’s own checks names them and what to do, and an absence check beside them too', () => {
+    const goal = goalDetail({
+      status: 'paused',
+      pauseReason: 'needs_decision',
+      steps: [stepRun({ status: 'pending', attemptCount: 0, attempts: [] })],
+      acceptance: { ...goalDetail().acceptance, checkBaselines: [checkBaseline()] },
+    });
+    const note = goalStateNote(goal, undefined, goalBudgetRows(goal, zh), zh, {
+      readerIsRequester: true,
+    });
+    expect(note?.tone).toBe('warn');
+    expect(note?.text).toMatch(/^需要人决定：平台在开工前先看了验收检查，「certs」已经成立/);
+    const gone = {
+      ...goal,
+      acceptance: {
+        ...goal.acceptance,
+        absenceBaselines: [
+          {
+            stepKey: null,
+            checkKey: 'gone',
+            take: 1,
+            look: 1,
+            status: 'never_seen_present' as const,
+            attempts: 1,
+            lastError: null,
+            observationId: null,
+            createdAt: '2026-10-20T00:00:00.000Z',
+            settledAt: '2026-10-20T00:01:00.000Z',
+          },
+        ],
+      },
+    };
+    expect(
+      goalStateNote(gone, undefined, goalBudgetRows(gone, zh), zh, { readerIsRequester: true })
+        ?.text,
+    ).toMatch(/「certs」已经成立.*另外，某条“不存在”检查要删的东西也没看到它在/);
   });
 
   it('when the run’s first attempt started — of any step, superseded ones too — or null before any (#786 review #501)', () => {
@@ -1875,6 +1923,8 @@ describe('lib/goals', () => {
         rounds: [round(status)],
         steps: [],
         absenceBaselines: [],
+        baselinesRequired: true,
+        checkBaselines: [],
         overriddenChecks: [],
       }) as unknown as GoalDetailWire['acceptance'];
     for (const status of ['failed', 'unavailable'] as const) {
@@ -1925,6 +1975,92 @@ describe('lib/goals', () => {
     }
     expect(goalStateNote(paused({ status: 'failed' }, act), undefined, budget, zh)?.text).toMatch(
       /^需要人决定：验收没通过、动作被拒绝或过期/,
+    );
+  });
+
+  it('OC-0: a run paused at a step with a check this version does not make says which, and what is left to do', () => {
+    const budget = goalBudgetRows(goalRun(), zh);
+    const base = goalDetail();
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'expiring' },
+      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+      relation: 'equals',
+    } as const;
+    const [step] = base.planRevision.plan.steps;
+    const paused = (run: Partial<StepRunWire>, acceptance: readonly object[] = [compare]) => ({
+      ...base,
+      status: 'paused' as const,
+      pauseReason: 'needs_decision' as const,
+      planRevision: {
+        ...base.planRevision,
+        plan: { steps: [{ ...step, key: 'fetch', acceptance }] } as GoalPlan,
+      },
+      steps: [stepRun({ attempts: [], stepKey: 'fetch', ...run })],
+    });
+    const note = (goal: GoalDetailWire, t = zh) => goalStateNote(goal, undefined, budget, t)?.text;
+    for (const status of ['ready', 'waiting'] as const) {
+      expect(note(paused({ status })), status).toBe(
+        '需要人决定：步骤「fetch」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者取消目标。',
+      );
+    }
+    expect(note(paused({ status: 'waiting' }), en)).toBe(
+      'A person must decide: step “fetch” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or cancel the goal.',
+    );
+    // Not one whose Worker still runs, that is done, not reached or replaced — nor a check made here.
+    for (const other of [
+      { status: 'running' },
+      { status: 'succeeded' },
+      { status: 'pending' },
+      { status: 'waiting', supersededInRevision: 2 },
+    ] as const) {
+      expect(note(paused(other)), JSON.stringify(other)).not.toContain('读数对照');
+    }
+    const made = { kind: 'observe_absent', key: 'gone', check: compare.observe };
+    expect(note(paused({ status: 'waiting' }, [made]))).not.toContain('读数对照');
+
+    // Failed itself: said before its requester tries it again, which would only stop there.
+    expect(note(paused({ status: 'failed' }))).toBe(
+      '需要人决定：步骤「fetch」失败了，它的验收里有读数对照检查，这个版本的平台不做这种检查，现在重试只会再停在这里。平台升级到能做它的版本后按「继续」重试，或者结束目标。',
+    );
+    expect(note(paused({ status: 'failed' }, [made]))).not.toContain('读数对照');
+    // Beside one that can be tried again here, the steps marked below are what there is to decide.
+    const one = paused({ status: 'failed' });
+    const beside = { ...one, steps: [...one.steps, stepRun({ stepKey: 'go', status: 'failed' })] };
+    expect(note(beside)).not.toContain('读数对照');
+  });
+
+  it('GO19, OC-0: a proposal this version cannot start says so first, not that it waits to be confirmed', () => {
+    const budget = goalBudgetRows(goalRun(), zh);
+    const base = goalDetail({ status: 'proposed', currentRevision: null });
+    const note = (steps: readonly object[], readerIsRequester: boolean) =>
+      goalStateNote(
+        { ...base, planRevision: { ...base.planRevision, plan: { steps } as GoalPlan } },
+        undefined,
+        budget,
+        zh,
+        { readerIsRequester },
+      )?.text;
+    const worker = { key: 'fetch', worker: { definitionId: 'w', version: 1 } };
+    const act = {
+      key: 'act',
+      kind: 'operation',
+      operation: { gatekeeperId: GATE_ID, name: 'cert.replace' },
+    };
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'expiring' },
+      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+      relation: 'equals',
+    };
+    expect(note([worker], true)).toBe('等你确认计划、验收检查和预算；确认之后才开始。');
+    expect(note([worker, act], true)).toBe(
+      '计划里有这个版本的平台不执行的操作步：等平台升级后你才能确认，现在只能驳回。',
+    );
+    expect(note([{ ...worker, acceptance: [compare] }], false)).toBe(
+      '计划里有这个版本的平台不做的读数对照检查：等平台升级后请求人才能确认，现在只能驳回。',
     );
   });
 
@@ -2192,6 +2328,43 @@ describe('lib/goals', () => {
     expect(isStepContractHint(hint('collect'))).toBe(false);
   });
 
+  it('RS2: a plan that cannot act, with checks that expect a change, says when the goal would stop — and, on a proposal, what to ask for', () => {
+    const hint = (...checkKeys: string[]) => ({
+      code: 'acceptance_change_without_execution' as const,
+      checkKeys,
+      message: 'm',
+    });
+    expect(planHintText(hint('up'), zh)).toBe(
+      '这个计划的步骤都不能动手，验收检查「up」却期望目标带来变化：平台会在开工前先看一次，已经成立的话，目标在第一步之前就停下。只是要确认现状的话，可以驳回，让助手把它写成「要求保持」。',
+    );
+    // One that holds already is enough to stop the goal.
+    expect(planHintText(hint('up', 'open'), zh)).toContain('先看一次，有一条已经成立的话，目标');
+    expect(planHintText(hint('up', 'open'), en)).toMatch(
+      /acceptance checks “up”, “open” expect the goal.* if any of them holds already\..*has them say “must stay so”\.$/,
+    );
+    // A plan in force may have steps behind it: nothing is said of the time before the work.
+    expect(planHintText(hint('up'), zh, new Map(), 'revision')).toBe(
+      '这个计划的步骤都不能动手，验收检查「up」却期望目标带来变化：平台会先看一次，已经成立的话，目标会停下来，等请求人决定。',
+    );
+    expect(planHintText(hint('up'), en, new Map(), 'revision')).toMatch(
+      /the platform looks first: if it holds already, the goal stops for the requester to decide\.$/,
+    );
+    expect(isStepAuthorityHint(hint('up'))).toBe(false);
+  });
+
+  it('RS2: a plan that can act with no check the platform makes says nothing is looked at first; one that only looks does not', () => {
+    for (const code of ['requester_confirm_only', 'review_only', 'review_and_confirm'] as const) {
+      const only = planHintText({ code, message: 'm' }, zh);
+      expect(planHintText({ code, message: 'm', planActs: false }, zh)).toBe(only);
+      expect(planHintText({ code, message: 'm', planActs: true }, zh)).toBe(
+        `${only}它会动手，平台不在开工前核对现状。`,
+      );
+      expect(planHintText({ code, message: 'm', planActs: true }, en)).toMatch(
+        /\. Its steps can act, and the platform does not check how things are before the work\.$/,
+      );
+    }
+  });
+
   it('S11 GO18 (UX acceptance of #1102): a plan reviewed and then confirmed says both decide; the review row does not repeat its label', () => {
     const both = planHintText({ code: 'review_and_confirm', message: 'm' }, zh);
     expect(both).toBe(
@@ -2247,6 +2420,31 @@ describe('lib/goals', () => {
     expect(checkErrorLabel('absence_not_reviewed', en)).toMatch(/^Nobody confirmed/);
   });
 
+  it('OC-0: a reading-compare check reads as what is looked at and what it is held to, in both languages', () => {
+    const observe = {
+      gatekeeperId: '66000000-0000-4000-8000-0000000000d1',
+      operation: 'svc.list',
+      path: 'data[].name',
+    };
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'services' },
+      observe,
+      relation: 'same_set',
+    } as const;
+    const gates = new Map([[observe.gatekeeperId, 'svc-gate']]);
+    expect(planCheckSentence(compare, gates, zh)).toBe(
+      '在门「svc-gate」上观察 svc.list，取 data[].name，要和这一步报告的 services 是同一组',
+    );
+    const secret = { ...observe, params: { host: 'web-1', token: 'plain' } };
+    expect(planCheckSentence({ ...compare, observe: secret, relation: 'equals' }, gates, en)).toBe(
+      'Observe svc.list with {"host":"web-1","token":"[redacted]"} on gate “svc-gate”: its data[].name must equal the services the step reports',
+    );
+    expect(checkKindLabel('observe_compare', zh)).toBe('读数对照');
+    expect(checkKindLabel('observe_compare', en)).toBe('Reading comparison');
+  });
+
   it('lists the plan’s absence checks, the goal’s before each step’s, and keys them by gate and Operation', () => {
     const gone = { gatekeeperId: '66000000-0000-4000-8000-0000000000d1', operation: 'svc.lookup' };
     const plan: GoalPlan = {
@@ -2286,6 +2484,9 @@ describe('lib/goals', () => {
     // #786 UX P3: inside a sentence that already says the try failed, only why.
     expect(checkErrorReason('gate_timeout', en)).toBe('code gate_timeout');
     expect(checkErrorReason('gate_unreachable', zh)).toBe('连不上门');
+    // A gate's refusal, inside the sentence that says the look went nowhere (RS2).
+    expect(checkErrorReason('invalid_params', zh)).toBe('门认为参数不对');
+    expect(checkErrorReason('invalid_params', en)).toBe('the gate found the parameters invalid');
     expect(checkErrorLabel('gate_unreachable', zh)).toBe('连不上门');
   });
 });

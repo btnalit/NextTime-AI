@@ -4,7 +4,7 @@ import {
   visibleLines,
 } from '@nexttime/shared';
 import type { ActionRequestFailureKind, ActionRequestStatus } from '@nexttime/shared';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAdminProposalCountValue } from '../hooks/useAdminProposalCount.js';
 import { useAnsweredFilter } from '../hooks/useAnsweredFilter.js';
 import { useAskForAccess } from '../hooks/useAskForAccess.js';
@@ -34,13 +34,13 @@ import type { ActionRequestRow, GatekeeperListRow } from '../lib/governance.js';
 import { type Translate, useT } from '../lib/i18n.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { capabilityHolders } from '../lib/role-holders.js';
-import type { NavigateOptions } from '../lib/router.js';
-import type { ApprovalsTab } from '../lib/router.js';
+import { type ApprovalsTab, type NavigateOptions, hrefs } from '../lib/router.js';
 import { labelText, statusChipStyle } from '../lib/status-tone.js';
 import { ActionFailureLine } from './approvals/ActionFailure.js';
 import { ActionWaitingLine } from './approvals/ActionWaiting.js';
 import { ApprovalDetail } from './approvals/ApprovalDetail.js';
 import { ConnectionRequestsTab } from './approvals/ConnectionRequestsTab.js';
+import { MyRequestsTab } from './approvals/MyRequestsTab.js';
 import { useApprovalQueue } from './approvals/useApprovalQueue.js';
 import {
   nameOf,
@@ -62,6 +62,7 @@ import { List, ListRow } from './kit/list-row.js';
 import { MasterDetail, nothingToPick } from './kit/master-detail.js';
 import { PageHeader } from './kit/page-header.js';
 import { RedactedNote } from './kit/redacted-note.js';
+import { RouteLink } from './kit/route-link.js';
 import { SameNameId } from './kit/same-name-id.js';
 import { SkeletonRows } from './kit/skeleton.js';
 import { StatusChip } from './kit/status-chip.js';
@@ -71,10 +72,11 @@ import { Tabs } from './kit/tabs.js';
 // 已批准 / 已拒绝 toasts a silent no-op (same reason as `AgentProfilePage.tsx`).
 import { useToast } from './ui/Toast.js';
 
-/** What each 审批中心 tab holds, for the page's own description (batch 4b). */
+/** What each 审批中心 tab that waits for a decision holds, for the page's own description (batch
+ *  4b). 「我发起的」 waits for other people: the description says it apart. */
 const SECTION_KIND: Readonly<
   Record<
-    ApprovalsTab,
+    Exclude<ApprovalsTab, 'mine'>,
     {
       readonly shortZh: string;
       readonly shortEn: string;
@@ -163,7 +165,60 @@ const HISTORY_PAGE_SIZE = 50;
  * — no auto-select. In the wide layout, nothing selected renders a `kit/empty-state` naming the
  * object instead of a blank pane.
  */
-export function ApprovalQueuePage({
+export function ApprovalQueuePage(props: ApprovalQueuePageProps) {
+  const { http, section = 'actions', selectedId, onSection } = props;
+  const can = useRoleCan(http);
+  // C-017: a role that reads no queue has one part of this page, its own requests, and nothing of
+  // the queue once the role is known. The center's own addresses lead there too: the sidebar gives the
+  // plain one while the role is still being read, and a request's own (`#/work/approvals/<id>`) is
+  // what 「复制催办消息」 puts in a message its sender may open as well.
+  const leadsToMine =
+    section === 'actions' &&
+    can('list_pending') === false &&
+    can('list_my_action_requests') === true;
+  const goToMine = useRef(onSection);
+  goToMine.current = onSection;
+  useEffect(() => {
+    if (leadsToMine) goToMine.current?.('mine', selectedId, { replace: true });
+  }, [leadsToMine, selectedId]);
+  return leadsToMine ? (
+    <MyRequestsPage {...props} sectionItemId={selectedId ?? null} />
+  ) : section === 'mine' && can('list_pending') !== true ? (
+    <MyRequestsPage {...props} />
+  ) : (
+    <ApprovalCenter {...props} />
+  );
+}
+
+/** 审批中心 for a member (C-017): 「我发起的」 alone, with no strip of one tab. */
+function MyRequestsPage({ http, pushes, sectionItemId, onSection }: ApprovalQueuePageProps) {
+  const t = useT();
+  return (
+    <div className="page approvals-page">
+      <PageHeader
+        breadcrumb={breadcrumbFor('approvals', t)}
+        title={t('审批中心', 'Approvals')}
+        description={t(
+          '你发起的动作请求走到了哪一步、在等谁批准。',
+          'Where the actions you asked for stand, and who they wait for.',
+        )}
+        more={t(
+          `你自己或你的智能体提出的执行类动作。批准由${capabilityHolders('approve', t)}来做；这里只有你自己的请求。`,
+          `Execute-class actions you or your agent asked for. ${capabilityHolders('approve', t)} approve them; only your own are listed here.`,
+        )}
+      />
+      <MyRequestsTab
+        http={http}
+        pushes={pushes}
+        itemId={sectionItemId ?? undefined}
+        onSelectItem={(itemId, options) => onSection?.('mine', itemId ?? undefined, options)}
+      />
+    </div>
+  );
+}
+
+/** 审批中心 for a role that reads the queue. */
+function ApprovalCenter({
   http,
   pushes,
   selectedId,
@@ -207,6 +262,7 @@ export function ApprovalQueuePage({
   const showsCheckpoints = can('list_step_approvals') === true;
   const showsProposals = can('list_admin_proposal_segments') === true;
   const showsRequests = can('list_connection_requests') === true;
+  const showsMine = can('list_my_action_requests') === true;
   const requestCount = decisions.items.filter((item) => item.kind === 'connectionRequest').length;
   const checkpointCount = decisions.items.filter((item) => item.kind === 'checkpoint').length;
   const sections: { value: ApprovalsTab; label: string; count?: number; testId: string }[] = [
@@ -246,15 +302,27 @@ export function ApprovalQueuePage({
           },
         ]
       : []),
+    // C-017: no count — what is here waits for other people.
+    ...(showsMine
+      ? [
+          {
+            value: 'mine' as const,
+            label: t('我发起的', 'My requests'),
+            testId: 'approvals-section-mine',
+          },
+        ]
+      : []),
   ];
   const shownSection: ApprovalsTab = sections.some((option) => option.value === section)
     ? section
     : 'actions';
   // Batch 4b: the header says what the whole center holds for this reader — the kinds of tab they
   // are shown, not only the actions queue — so it still fits on 管理员提案 or 连接申请.
-  const shownKinds = sections.map((option) => SECTION_KIND[option.value]);
+  const shownKinds = sections.flatMap((option) =>
+    option.value === 'mine' ? [] : [SECTION_KIND[option.value]],
+  );
   const more =
-    sections.length > 1
+    shownKinds.length > 1
       ? t(
           `等你决定的事：${shownKinds.map((kind) => kind.zh).join('、')}。`,
           `What waits for your decision: ${shownKinds.map((kind) => kind.en).join('; ')}.`,
@@ -350,6 +418,13 @@ export function ApprovalQueuePage({
         />
       ) : shownSection === 'requests' ? (
         <ConnectionRequestsTab http={http} />
+      ) : shownSection === 'mine' ? (
+        <MyRequestsTab
+          http={http}
+          pushes={pushes}
+          itemId={sectionItemId ?? undefined}
+          onSelectItem={(itemId, options) => onSection?.('mine', itemId ?? undefined, options)}
+        />
       ) : (
         <>
           <div className="approvals-toolbar">
@@ -410,6 +485,7 @@ export function ApprovalQueuePage({
                   pending={pending}
                   rows={rows}
                   forbidden={forbidden}
+                  showsMine={showsMine}
                   selectedId={selectedId}
                   onSelect={onSelect}
                   principalNames={principalNames}
@@ -537,6 +613,8 @@ interface PendingListProps {
   readonly pending: ReturnType<typeof useApprovalQueue>['pending'];
   readonly rows: readonly ActionRequestRow[];
   readonly forbidden: boolean;
+  /** The reader has a 「我发起的」 to go to. */
+  readonly showsMine: boolean;
   readonly selectedId: string | undefined;
   readonly onSelect: (id: string | null) => void;
   readonly principalNames: ReadonlyMap<string, string>;
@@ -550,6 +628,7 @@ function PendingList({
   pending,
   rows,
   forbidden,
+  showsMine,
   selectedId,
   onSelect,
   principalNames,
@@ -571,6 +650,19 @@ function PendingList({
             'operator',
             'approve',
           )}`}
+          // C-017: refused before the role was known — what was made for them is among their own.
+          {...(showsMine
+            ? {
+                action: (
+                  <RouteLink
+                    href={hrefs.myActionRequests(selectedId)}
+                    testId="approvals-forbidden-mine"
+                  >
+                    {t('看你发起的请求', 'See the requests you made')}
+                  </RouteLink>
+                ),
+              }
+            : {})}
           testId="approvals-forbidden"
         />
       );

@@ -24,7 +24,7 @@
   关闭遗留的改动必须落到 STATUS 的遗留表。多线程协作时 `docs/STATUS.md`、`docs/development-tasks.md`、
   `docs/status-history.md` 只由合并线程在随后的成批记录里写（`docs/runbooks/dev-loop.md` §6），
   其他 PR 不改它们，在正文「合入后由合并线程写入的状态」一节写明要记什么、关哪条；
-  单会话工作时在同一 PR 或紧随的 docs PR 里自己改。
+  单会话工作时在紧随的 docs PR 里自己改。
 - 实现细节追加到 `docs/development-tasks.md` 对应任务的"实现说明"；评估与反思写
   `docs/retrospective-*.md`，STATUS 只链接不复制。
 
@@ -48,7 +48,8 @@
 
 - 主机别名、内网 IP 与网段、数据目录与检出路径、密钥、Handle / token、外部系统的 ID 只存在
   gitignored 的 `docs/private/` 与主机 `.env` / `secrets/`；不写进任何入库文件、commit
-  message、PR 描述、issue。
+  message、PR 描述、issue。其中只有内网地址有机器查（树里除 `docs/development-tasks.md` 外的文件、提交信息、PR 标题与正文，`dev-loop.md` §5），而且是推送之后；
+  别名、路径、id 和评论、issue 没有东西查，靠自己。推送前、贴正文前跑 `node scripts/guards/red-line.mjs [--text <文件>]`。
 - 三条设计底线不可降级：agent / kernel 进程不持凭证；触及有凭证、内部或有状态系统的动作
   必经审批；隔离与审计只增不减。
 

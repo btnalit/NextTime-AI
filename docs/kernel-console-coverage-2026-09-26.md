@@ -171,8 +171,8 @@ platform-human-only by design).
 | `resolve_refs` | members | human | R | kit/ref-chip.tsx | - |  |
 | `search` | graph | handle | R | graph/ObjectSearch.tsx; OnboardingWizardReview.tsx; access/GrantGateForm.tsx (resource picker, via search cap in scope) | entry+worker |  |
 | `state_at` | graph | handle | R | graph/ObjectView.tsx | entry |  |
-| `explain` | epistemic | handle | R | audit/ExplainSection.tsx; graph/ProvenanceDrawer.tsx; chat/MessageReferences.tsx | entry |  |
-| `audit_query` | audit | human | R | audit/AuditLogSection.tsx | - |  |
+| `explain` | epistemic | handle | R | audit/AuditDrawers.tsx; graph/ProvenanceDrawer.tsx; chat/MessageReferences.tsx | entry |  |
+| `audit_query` | audit | human | R | AuditPage.tsx | - |  |
 | `reconstruct` | audit | human | R | AuditPage.tsx | - |  |
 | `list_chats` | chat | human | R | ChatListPage.tsx; chat/useChatSummary.ts | - |  |
 | `new_chat` | chat | human | W | ChatListPage.tsx | - |  |
@@ -271,7 +271,7 @@ platform-human-only by design).
 | `list_ontology_versions` | ontology | handle | R | graph/OntologyTypesDrawer.tsx | - | New capability (closing wave C5b, G1 part 2): mirrors `list_worker_definitions`/`list_skills` for visibility/channel (published rows + own drafts, I16). Backs the drawer's new 「提案 Proposals」 tab — see propose_ontology_change/publish_ontology_version rows below. |
 | `propose_ontology_change` | ontology | handle | W | (none) | entry | Still no console caller — by design, not a gap: proposing an ontology change is an agent's own job (§7.10); no console form is meant to hand-author one. **G1 part 2 closed 2026-09-27 (closing wave C5b)**: what *is* now covered is reviewing/publishing what an agent already proposed — see `list_ontology_versions`/`publish_ontology_version` rows. |
 | `publish_ontology_version` | ontology | human | W | graph/OntologyTypesDrawer.tsx | - | G1 part 2 closed 2026-09-27 (closing wave C5b): the Proposals tab's own 发布 Publish, behind a `tier="irreversible"` confirm as this row itself predicted (a one-way `draft -> published` transition, I12: the DB trigger blocks any further update to `definition` once published, and no unpublish/deprecate exists for `ontology_versions`). Was: no console caller anywhere. **Separate finding, not fixed here**: this capability declares no `minRole` — `roleSatisfiesMinRole` treats an absent `minRole` as satisfied by every human role, so any role (including `member`/`auditor`) can publish, not just `owner`/`builder` (`packages/kernel/src/governance/capability/roles.ts` `roleSatisfiesMinRole`; `packages/shared/src/capabilities.ts`'s `publish_ontology_version` entry). Reported to the maintainer, not changed. |
-| `export_prov` | audit | human | R | audit/ExplainSection.tsx (AuditPage) | - |  |
+| `export_prov` | audit | human | R | audit/AuditDrawers.tsx; audit/AuditRowDetail.tsx | - |  |
 | `register_source` | ingest | handle | W | (none) | - | No console caller. Ingest is pipeline/collector-only (API key), which is plausibly correct -- flagged for confirmation rather than as a clear defect. |
 | `submit_observations` | ingest | handle | W | (none) | - | No console caller. Same as register_source -- plausibly pipeline-only by design. |
 | `runtime_inventory` | platform | human | R | PlatformResiduePage.tsx; PlatformRuntimePage.tsx | - |  |

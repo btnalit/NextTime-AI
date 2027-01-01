@@ -24,7 +24,8 @@ export interface AuditRecordInput {
    *  detail); migration core 0036 extends the same allowance to the operator CLI's five `cli.*`
    *  identity actions (R-28 / L1-14, `cli/bootstrap.ts` `writeCliIdentityAudit`), core 0040
    *  to `cli.observations_compacted` (leftover 103, `cli/compact-observations.ts`), and core 0043
-   *  to `cli.raw_secrets_scrubbed` (legacy 183–187, `cli/scrub-raw-secrets.ts`). Any other
+   *  to `cli.raw_secrets_scrubbed` (legacy 183–187, `cli/scrub-raw-secrets.ts`), and core 0073 to
+   *  `user.login_locked` (legacy 1248, `application/identity/users.ts`). Any other
    *  actor-less platform row is still rejected by the DB constraint — this
    *  interface does not enforce that narrower shape itself, so get it exactly right at the call
    *  site or the INSERT fails. */
@@ -32,7 +33,7 @@ export interface AuditRecordInput {
   /** FK to `principals` — the acting Principal (I13: for a Handle call, its `on_behalf_of`). */
   readonly actorPrincipalId: string | null;
   /** The acting platform user, for platform rows (`workspace_id is null`) — omitted only for the
-   *  unattributed operator-CLI cases above. */
+   *  unattributed cases above. */
   readonly actorUserId?: string;
   /** The governed action name — the capability name for capability-dispatch audit rows. */
   readonly action: string;
@@ -176,6 +177,12 @@ export interface AuditQueryFilter {
    *  capped page afterwards, where newer rows of other actions could take every slot). Internal
    *  only — `audit_query`'s wire filter never sets it. */
   readonly actions?: readonly string[];
+  /** C-021: only rows recorded in `createdFrom` ≤ `created_at` < `createdBefore` (ISO 8601 with an
+   *  offset, checked by the capability's schema). Compared on the column as stored: the range is
+   *  the reader's own, not a row's `createdAt` handed back, so nothing is cut to milliseconds and
+   *  `audit_records_workspace_created_idx` serves it. */
+  readonly createdFrom?: string;
+  readonly createdBefore?: string;
   /** Only rows recorded at or before this instant (legacy 291: `reconstruct`'s `at` cutoff, which
    *  a newest-first capped page filtered afterwards could miss entirely). Compared at millisecond
    *  precision like the cursor below — a JS `Date` taken from a row's own `createdAt` must still
@@ -264,6 +271,8 @@ export async function queryAuditPage(
        and ($5::uuid is null or resource_id = $5)
        and ($9::text[] is null or action = any($9))
        and ($10::timestamptz is null or date_trunc('milliseconds', created_at) <= $10)
+       and ($13::timestamptz is null or created_at >= $13)
+       and ($14::timestamptz is null or created_at < $14)
        and (
          $11::text is null
          or acting_through = $11
@@ -294,6 +303,8 @@ export async function queryAuditPage(
       filter.createdAtOrBefore ?? null,
       filter.actingThrough ?? null,
       filter.hiddenReadActions ? [...filter.hiddenReadActions] : null,
+      filter.createdFrom ?? null,
+      filter.createdBefore ?? null,
     ],
   );
   const rows = result.rows.slice(0, limit).map(mapAuditRecordRow);

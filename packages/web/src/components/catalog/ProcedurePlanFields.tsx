@@ -1,10 +1,12 @@
 import {
+  ACCEPTANCE_CHECK_INTENT_VALUES,
+  type AcceptanceCheckIntent,
+  GoalPlatformCheckSchema,
   MAX_STEP_ATTEMPTS,
   MAX_STEP_BINDINGS,
   type OutputSchema,
   PROCEDURE_PARAMS_SOURCE,
   type ProcedureStep,
-  StepAcceptanceCheckSchema,
   visibleText,
 } from '@nexttime/shared';
 import { useRef, useState } from 'react';
@@ -23,6 +25,7 @@ import {
   stepDeliverableFields,
   stepDeliverableProblem,
 } from '../../lib/catalog.js';
+import { checkIntentLabel, checkIntentMeaning } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { DEFAULT_ATTEMPTS } from '../../lib/goal-plan-draft.js';
 import { absenceOperationKey, factCheckObjectIds, planCheckSentence } from '../../lib/goals.js';
@@ -798,7 +801,7 @@ export function VerifyCheckFields({
     step.checkKind === 'json'
       ? ['none', 'observe_predicate', 'observe_absent', 'fact_predicate', 'json']
       : ['none', 'observe_predicate', 'observe_absent', 'fact_predicate'];
-  const parsed = StepAcceptanceCheckSchema.safeParse(wire.check);
+  const parsed = GoalPlatformCheckSchema.safeParse(wire.check);
   const gateNames = new Map((gatekeepers ?? []).map((row) => [row.id, row.name]));
   const objectNames = useObjectLabels(
     http,
@@ -881,6 +884,33 @@ export function VerifyCheckFields({
             aria-describedby={describedBy(`${id}-key`, true, keyError !== null)}
             data-testid="procedure-step-check-key"
           />
+        </Field>
+      ) : null}
+      {step.checkKind === 'observe_predicate' || step.checkKind === 'fact_predicate' ? (
+        <Field
+          id={`${id}-intent`}
+          label={t('开工前的要求', 'Before the work')}
+          hint={t(
+            `${checkIntentMeaning(step.checkIntent, t)}。目标第一步开始前平台先看一次，不是这样目标就停下来等请求人决定。`,
+            `It ${checkIntentMeaning(step.checkIntent, t)}. Before the goal’s first step the platform looks once; if it is not so, the goal pauses for its requester.`,
+          )}
+        >
+          <Select
+            id={`${id}-intent`}
+            aria-label={t('开工前的要求', 'Before the work')}
+            value={step.checkIntent}
+            onChange={(event) =>
+              onChange({ checkIntent: event.target.value as AcceptanceCheckIntent })
+            }
+            disabled={busy}
+            data-testid="procedure-step-check-intent"
+          >
+            {ACCEPTANCE_CHECK_INTENT_VALUES.map((intent) => (
+              <option key={intent} value={intent}>
+                {checkIntentLabel(intent, t)}
+              </option>
+            ))}
+          </Select>
         </Field>
       ) : null}
       {step.checkKind === 'observe_predicate' || step.checkKind === 'observe_absent' ? (

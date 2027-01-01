@@ -1,374 +1,402 @@
-import type { PlatformAuditRecordWire, UserWire } from '@nexttime/shared';
-import { useMemo, useRef, useState } from 'react';
+import type { PlatformAuditRecordWire, PlatformWorkspaceWire, UserWire } from '@nexttime/shared';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
-import {
-  ACTING_THROUGH_OPTIONS,
-  actingThroughFilterNote,
-  actingThroughLabel,
-} from '../../lib/acting-through.js';
-import { useDebounced } from '../../lib/audit-id-picker.js';
-import { platformAuditActionSuggestions } from '../../lib/audit-pickers.js';
-import { isReadAuditAction } from '../../lib/audit.js';
-import { actionLabel } from '../../lib/capability-labels.js';
+import { useFocusWhenKeyLost } from '../../hooks/useFocusWhenLost.js';
+import { isAuditTimeBackwards } from '../../lib/audit-time.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { isForbiddenError } from '../../lib/errors.js';
 import {
   auditPayloadShown,
   formatAuditActor,
   formatDateTime,
+  formatRelative,
   prettyJsonVisible,
   shortId,
 } from '../../lib/format.js';
-import { useT } from '../../lib/i18n.js';
+import { type Translate, useT } from '../../lib/i18n.js';
 import { auditResourceTypeLabel } from '../../lib/labels.js';
 import { breadcrumbFor } from '../../lib/nav.js';
-import { ActingThroughChip } from '../audit/ActingThroughChip.js';
-import { AuditFailedAfterCommitChip } from '../audit/AuditFailedAfterCommitChip.js';
-import { AuditPayloadNotes } from '../audit/AuditPayloadNotes.js';
-import { AuditRefusedChip } from '../audit/AuditRefusedChip.js';
-import { AuditUnchangedChip } from '../audit/AuditUnchangedChip.js';
-import { Combobox } from '../kit/combobox.js';
-import { FilterBar, FilterCheckbox, FilterField, FilterSelect } from '../kit/filter-bar.js';
+import {
+  PLATFORM_ITSELF,
+  type PlatformAuditEntry,
+  isPlatformAuditHash,
+  platformAuditEntryFromHash,
+  platformAuditFilter,
+  platformAuditHref,
+  platformAuditMemberUserId,
+  platformAuditRow,
+  platformAuditShowsReads,
+} from '../../lib/platform-audit.js';
+import { AuditExportDialog } from '../audit/AuditExportDialog.js';
+import { AuditTable } from '../audit/AuditTable.js';
+import { CopyButton } from '../kit/copy-button.js';
 import { PageHeader } from '../kit/page-header.js';
+import { RouteLink } from '../kit/route-link.js';
 import { Button } from '../ui/Button.js';
 import { EmptyState } from '../ui/EmptyState.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
-import { Input } from '../ui/Field.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
+import { PlatformAuditFilters } from './audit/PlatformAuditFilters.js';
 
 export interface PlatformAuditPageProps {
   readonly http: CapabilityCaller;
 }
 
-interface AppliedFilters {
-  readonly action?: string;
-  readonly actorUserId?: string;
-  /** Legacy 666: what the act came through (`lib/acting-through.ts`). */
-  readonly actingThrough?: string;
-}
-
 const PAGE_SIZE = 50;
-const USER_SEARCH_DEBOUNCE_MS = 250;
 
 /**
  * components/platform/PlatformAuditPage: 平台审计 Platform audit (`/platform/audit`, design doc
  * §6.7) — `platform_audit_query`, the `workspace_id is null` audit stream (every platform-scope
- * write, one row each). Filterable by `action` and actor (client-side apply, matching `AuditPage`'s
- * own `AuditQueryCard` convention), cursor-paged via `useCapabilityList`'s `loadMore` — the same
- * "加载更多" pattern every other governance list page in this console uses. Reachable only for
- * `platformRole === 'admin'` (gated in `App.tsx`'s `Routed`).
+ * call, one row each). Reachable only for `platformRole === 'admin'` (gated in `App.tsx`'s
+ * `Routed`).
  *
- * S8 W4-A (ui-audit AU1 "平台审计页停止要求裸 UUID 输入", copy-guard baseline: 2 UUID entries):
- * the actor filter is a `<select>` over `list_users` (degrades to a raw-id text input only when
- * that call is refused/fails, same convention `AuditLogSection`'s own actor filter already uses);
- * each row's own actor resolves through the same `list_users` result before falling back to
- * `formatAuditActor`'s `shortId`-truncated id (there is no `resolve_refs` kind for a platform
- * user, so a `RefChip` cannot self-resolve one) — never a bare full UUID. `resourceId` in the row
- * meta line is `shortId`-truncated the same way.
+ * Console redesign batch 10c: the workspace audit's table, result chips, notes and export
+ * (`components/audit/*`, batch 9d), under the platform's own filters (`PlatformAuditFilters`). The
+ * filter is in the address and takes effect as it is chosen. Pure reads are left out by the kernel
+ * (`excludeReads`, legacy 669) before paging, so a page of writes is a whole page.
  *
- * S8 W4-A (ui-audit PA1 "见 S11"): the subtitle used to claim "every platform-scope write", but
- * `platform_audit_query`'s stream is the same `workspace_id is null` table every platform-scope
- * capability dispatch audits itself under, reads included — same "default hides pure reads, a
- * toggle shows them" fix `AuditLogSection`'s own S11 fix applies; the subtitle now says what the
- * stream actually is. Legacy 669: the reads are left out by the kernel (`excludeReads`), before
- * paging, not here after it.
+ * A row's actor and object are named from `list_users` and `list_workspaces`; what neither names
+ * shows a shortened id, never a whole one.
  */
 export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
   const t = useT();
-  const [actionInput, setActionInput] = useState('');
-  const [actorUserIdInput, setActorUserIdInput] = useState('');
-  const [actingThroughInput, setActingThroughInput] = useState('');
-  const [applied, setApplied] = useState<AppliedFilters>({});
-  const [showReads, setShowReads] = useState(false);
+  const [entry, setEntry] = usePlatformAuditEntry();
+  const [exporting, setExporting] = useState(false);
   const showReadsToggle = useRef<HTMLInputElement>(null);
+  const showReads = platformAuditShowsReads(entry);
+  // C-021: a span counts back from when it was asked for, not from each render.
+  const filter = useMemo(() => platformAuditFilter(entry, Date.now()), [entry]);
+  const filtered = Object.keys(filter).length > 0;
 
-  // Legacy 669: the kernel leaves the reads out before paging (`excludeReads`, a refused read
-  // kept — legacy 628), so a page of writes is a whole page; the toggle asks again.
   const params = useMemo(
-    () => ({ limit: PAGE_SIZE, ...applied, ...(showReads ? {} : { excludeReads: true }) }),
-    [applied, showReads],
+    () => ({
+      limit: PAGE_SIZE,
+      ...filter,
+      ...(showReads ? {} : { excludeReads: true }),
+    }),
+    [filter, showReads],
   );
   const audit = useCapabilityList<PlatformAuditRecordWire>(http, 'platform_audit_query', params);
-
-  // S8 W4-A (ui-audit AU1 "平台审计页停止要求裸 UUID 输入"): a `<select>` over `list_users` when
-  // readable — same degrade-to-text-input convention `AuditLogSection`'s own actor filter already
-  // uses when `list_principals` is refused (`principalsUnavailable`).
-  // Field-inventory §11: the actor `<select>` used to hold only `list_users`'s first page (50).
-  // Typing in the search box re-asks `list_users{query}` (login or display name, kernel-side), so
-  // any user is reachable. An empty box is the plain directory read, exactly as before.
-  const [actorQuery, setActorQuery] = useState('');
-  const debouncedActorQuery = useDebounced(actorQuery.trim(), USER_SEARCH_DEBOUNCE_MS);
-  const searching = debouncedActorQuery !== '';
-  const userParams = useMemo(
-    () => (searching ? { query: debouncedActorQuery.slice(0, 100), limit: PAGE_SIZE } : {}),
-    [searching, debouncedActorQuery],
+  const workspaces = useCapabilityList<PlatformWorkspaceWire>(http, 'list_workspaces', {});
+  const workspaceRows = workspaces.state.status === 'ready' ? workspaces.state.data.items : [];
+  const workspaceNames = useMemo(
+    () => new Map(workspaceRows.map((row) => [row.id, row.name])),
+    [workspaceRows],
   );
-  const users = useCapabilityList<UserWire>(http, 'list_users', userParams);
-  const userRows = users.state.status === 'ready' ? users.state.data.items : undefined;
-  // Only the plain directory read decides "unreadable" — a failed search keeps the picker and
-  // shows its own banner.
-  const usersUnavailable = users.state.status === 'error' && !searching;
-  const usersRefused = usersUnavailable && isForbiddenError(users.state.error);
-  // Every user seen so far (directory and searches): rows keep their actor names, and the picked
-  // actor keeps its option, after the search moves on.
-  const knownUsers = useRef(new Map<string, UserWire>());
-  for (const user of userRows ?? []) knownUsers.current.set(user.id, user);
-  const userName = (id: string): string | undefined => {
-    const user = knownUsers.current.get(id);
-    return user ? `${user.displayName} (${user.login})` : undefined;
-  };
-  const pickedUser = actorUserIdInput === '' ? undefined : knownUsers.current.get(actorUserIdInput);
-  const actionSuggestions = useMemo(() => platformAuditActionSuggestions(), []);
-  const actorOptions = [
-    ...(pickedUser && !(userRows ?? []).some((u) => u.id === pickedUser.id) ? [pickedUser] : []),
-    ...(userRows ?? []),
-  ].map((user) => ({ value: user.id, label: `${user.displayName} (${user.login})` }));
-  // A deep-linked or pasted id the directory has not named keeps an option, so it shows.
-  if (actorUserIdInput !== '' && !pickedUser) {
-    actorOptions.push({ value: actorUserIdInput, label: actorUserIdInput });
-  }
 
-  function applyFilters(): void {
-    const next: { action?: string; actorUserId?: string; actingThrough?: string } = {};
-    if (actionInput.trim()) next.action = actionInput.trim();
-    if (actorUserIdInput.trim()) next.actorUserId = actorUserIdInput.trim();
-    if (actingThroughInput) next.actingThrough = actingThroughInput;
-    // #501 on #1040 (P3-1): asking for a read by name shows the reads, the same rule a deep link
-    // follows — never an empty page that says nothing matched while the rows are there.
-    if (next.action !== undefined && isReadAuditAction(next.action)) setShowReads(true);
-    setApplied(next);
-  }
+  const knownUsers = useRef(new Map<string, string>());
+  const [, namesChanged] = useState(0);
+  const rememberUsers = useCallback((users: readonly UserWire[]) => {
+    for (const user of users) {
+      knownUsers.current.set(user.id, `${user.displayName} (${user.login})`);
+    }
+    namesChanged((n) => n + 1);
+  }, []);
+  const userName = (id: string) => knownUsers.current.get(id);
 
   const rows = audit.state.status === 'ready' ? audit.state.data.items : [];
-  const nextCursor = audit.state.status === 'ready' ? audit.state.data.nextCursor : undefined;
+  const more = audit.state.status === 'ready' && audit.state.data.nextCursor !== undefined;
+  // The last page takes 「加载更多」 away: focus goes to the count beside it.
+  const loaded = useRef<HTMLSpanElement>(null);
+  useFocusWhenKeyLost(audit.state.status === 'ready' ? String(more) : null, (before) =>
+    before === 'true' ? loaded.current : null,
+  );
+  // 「只看这个用户的记录」 goes away as it is followed: focus stays on the list while its rows reload.
+  const section = useRef<HTMLElement>(null);
+  useFocusWhenKeyLost(platformAuditHref(entry), () => section.current);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const logins = new Map(
+    rows.flatMap((row) =>
+      row.actorUserId && row.actorLogin ? [[row.actorUserId, row.actorLogin] as const] : [],
+    ),
+  );
+  const memberUsers = new Map(
+    rows.flatMap((row) => {
+      const userId = platformAuditMemberUserId(row);
+      return row.resourceId && userId ? [[row.resourceId, userId] as const] : [];
+    }),
+  );
+  /** A user's, a member's or a workspace's name; `''` and `PLATFORM_ITSELF` are rows nobody signed. */
+  function nameOf(id: string): string | undefined {
+    if (id === '' || id === PLATFORM_ITSELF) {
+      return formatAuditActor({ actorLogin: null, actorUserId: null, actingThrough: id }, t);
+    }
+    const userId = memberUsers.get(id) ?? id;
+    return userName(userId) ?? logins.get(userId) ?? workspaceNames.get(id);
+  }
+  const tableRows = rows.map(platformAuditRow);
+
   return (
     <div className="page">
       <PageHeader
         breadcrumb={breadcrumbFor('platformAudit', t)}
         title={t('平台审计', 'Platform audit')}
         description={t(
-          '每一次平台范围的调用（workspace_id 为空）：谁做了什么、什么时候——默认隐藏纯读操作。',
-          'Every platform-scope call (workspace_id is null): who did what, and when — pure reads are hidden by default.',
+          '在平台管理里，谁在什么时候改了什么。',
+          'Who changed what in platform administration, and when.',
         )}
+        more={t(
+          '每一次平台范围的调用都有一条，按时间从新到旧；默认隐藏纯读操作，被拦下的读取除外。工作区里发生的事在各工作区自己的「审计」里。',
+          'Every platform-scope call has a record, newest first; pure reads are hidden by default, except the refused ones. What happens inside a workspace is in that workspace’s own Audit.',
+        )}
+        actions={
+          rows.length > 0 ? (
+            <Button
+              variant="secondary"
+              onClick={() => setExporting(true)}
+              data-testid="platform-audit-export"
+            >
+              {t('导出当前结果', 'Export these results')}
+            </Button>
+          ) : undefined
+        }
       />
 
-      <FilterBar
-        testId="platform-audit-filter-form"
-        onSubmit={applyFilters}
-        onReset={
-          actionInput !== '' ||
-          actorUserIdInput !== '' ||
-          actingThroughInput !== '' ||
-          Object.keys(applied).length > 0
-            ? () => {
-                setActionInput('');
-                setActorUserIdInput('');
-                setActorQuery('');
-                setActingThroughInput('');
-                setApplied({});
-              }
-            : undefined
-        }
+      <PlatformAuditFilters
+        http={http}
+        entry={entry}
+        onChange={setEntry}
+        workspaces={workspaceRows}
+        userName={userName}
+        onUsers={rememberUsers}
+        showReadsRef={showReadsToggle}
+      />
+
+      <section
+        ref={section}
+        tabIndex={-1}
+        className="section audit-log"
+        aria-label={t('平台审计记录', 'Platform audit records')}
       >
-        <FilterField id="platform-audit-action" label={t('动作', 'Action')}>
-          <Input
-            id="platform-audit-action"
-            value={actionInput}
-            onChange={(event) => setActionInput(event.target.value)}
-            list="platform-audit-action-options"
-            placeholder={t('整个动作名', 'The whole action name')}
-            mono
+        {audit.state.status === 'loading' ? (
+          <SkeletonRows
+            count={5}
+            label={t('正在加载平台审计…', 'Loading platform audit')}
+            testId="platform-audit-loading"
           />
-          <datalist id="platform-audit-action-options" data-testid="platform-audit-action-options">
-            {actionSuggestions.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-        </FilterField>
-        <FilterField id="platform-audit-actor" label={t('操作者', 'Actor')}>
-          {usersUnavailable ? (
-            <Input
-              id="platform-audit-actor"
-              value={actorUserIdInput}
-              onChange={(event) => setActorUserIdInput(event.target.value)}
-              placeholder={t('粘贴用户 ID', 'Paste a user id')}
-              mono
-              data-testid="platform-audit-actor-input"
-            />
-          ) : (
-            // Legacy 153 ①: one searchable field — typing re-asks `list_users{query}`; empty
-            // (or ×) is 任意. It used to be a search box plus a `<select>`.
-            <Combobox
-              id="platform-audit-actor"
-              options={actorOptions}
-              value={actorUserIdInput}
-              onChange={setActorUserIdInput}
-              inputValue={actorQuery}
-              onInputValueChange={setActorQuery}
-              onBlur={() => setActorQuery('')}
-              loading={users.state.status === 'loading'}
-              placeholder={t('任意，可搜登录名或名称', 'Any, or search by login or name')}
-              emptyText={
-                searching
-                  ? t('没有匹配的用户。', 'No matching users.')
-                  : t('还没有用户。', 'No users yet.')
-              }
-              testId="platform-audit-actor-select"
-            />
-          )}
-        </FilterField>
-        <FilterSelect
-          id="platform-audit-acting-through"
-          label={t('经由', 'Through')}
-          value={actingThroughInput}
-          onChange={setActingThroughInput}
-        >
-          <option value="">{t('任意', 'Any')}</option>
-          {ACTING_THROUGH_OPTIONS.map((value) => (
-            <option key={value} value={value}>
-              {actingThroughLabel(value, t)}
-            </option>
-          ))}
-        </FilterSelect>
-        <Button type="submit" variant="secondary">
-          {t('应用', 'Apply')}
-        </Button>
-        <FilterCheckbox
-          label={t('显示读操作', 'Show reads')}
-          checked={showReads}
-          onChange={setShowReads}
-          inputRef={showReadsToggle}
-          data-testid="platform-audit-show-reads-toggle"
-        />
-      </FilterBar>
-      {usersRefused ? (
-        <p className="field-hint">
-          {t(
-            '无权读取用户目录，请粘贴用户 ID。',
-            'The user directory is not readable — paste a user id.',
-          )}
-        </p>
-      ) : users.state.status === 'error' ? (
-        <ErrorBanner
-          error={users.state.error}
-          title={
-            searching
-              ? t('无法搜索用户', 'Could not search users')
-              : t('无法读取用户目录', 'Could not load the user directory')
-          }
-          onRetry={() => void users.reload()}
-          testId={searching ? 'platform-audit-actor-search-error' : 'platform-audit-users-error'}
-        />
-      ) : searching && userRows !== undefined && userRows.length === 0 ? (
-        <p className="field-hint" data-testid="platform-audit-actor-empty">
-          {t('没有匹配的用户', 'No matching users')}
-        </p>
-      ) : null}
-      {applied.actingThrough ? (
-        <p className="text-3 text-small" data-testid="platform-audit-acting-through-note">
-          {actingThroughFilterNote(applied.actingThrough, t)}
-        </p>
-      ) : null}
+        ) : audit.state.status === 'error' ? (
+          <ErrorBanner
+            error={audit.state.error}
+            title={t('无法加载平台审计', 'Could not load the platform audit')}
+            onRetry={() => void audit.reload()}
+            testId="platform-audit-error"
+          />
+        ) : rows.length === 0 ? (
+          <EmptyState
+            icon="search"
+            title={t('没有匹配的平台审计记录', 'No matching platform audit rows')}
+            // A stretch that ends before it starts holds no reads either; the filters say so.
+            {...(showReads || isAuditTimeBackwards(entry)
+              ? filtered
+                ? {
+                    body: t(
+                      '现在带着筛选条件，可以清除几项再看。',
+                      'Filters are on; clear some to see more.',
+                    ),
+                  }
+                : {}
+              : {
+                  body: filtered
+                    ? t(
+                        '现在带着筛选条件，可以清除几项再看；读操作默认也不列出，勾选「显示读操作」可一并查看。',
+                        'Filters are on; clear some to see more. Reads are not listed by default either; check “Show reads” to include them.',
+                      )
+                    : t(
+                        '读操作默认不列出；勾选「显示读操作」可一并查看。',
+                        'Reads are not listed by default; check “Show reads” to include them.',
+                      ),
+                  action: (
+                    <Button
+                      variant="secondary"
+                      size="s"
+                      data-testid="platform-audit-empty-show-reads"
+                      onClick={() => {
+                        setEntry({ ...entry, reads: '1' });
+                        // Legacy 479 (same class): this button goes away as the reads show; focus
+                        // lands on the toggle that now says they are shown.
+                        showReadsToggle.current?.focus();
+                      }}
+                    >
+                      {t('显示读操作', 'Show reads')}
+                    </Button>
+                  ),
+                })}
+            testId="platform-audit-empty"
+          />
+        ) : (
+          <AuditTable
+            idPrefix="platform-audit"
+            rows={tableRows}
+            nameOf={nameOf}
+            workspaceNames={workspaceNames}
+            detail={(row) => {
+              const record = byId.get(row.id);
+              return record ? (
+                <PlatformAuditDetail row={record} nameOf={nameOf} entry={entry} />
+              ) : null;
+            }}
+          />
+        )}
 
-      {audit.state.status === 'loading' ? (
-        <SkeletonRows
-          count={5}
-          label={t('正在加载平台审计…', 'Loading platform audit')}
-          testId="platform-audit-loading"
-        />
-      ) : audit.state.status === 'error' ? (
-        <ErrorBanner
-          error={audit.state.error}
-          title={t('无法加载平台审计流', 'Could not load the platform audit log')}
-          onRetry={() => void audit.reload()}
-          testId="platform-audit-error"
-        />
-      ) : rows.length === 0 ? (
-        <EmptyState
-          icon="search"
-          title={t('没有匹配的平台审计记录', 'No matching platform audit rows')}
-          {...(showReads
-            ? {}
-            : {
-                body: t(
-                  '读操作默认不列出；勾选「显示读操作」可一并查看。',
-                  'Reads are not listed by default; check “Show reads” to include them.',
-                ),
-                action: (
-                  <Button
-                    variant="secondary"
-                    size="s"
-                    data-testid="platform-audit-empty-show-reads"
-                    onClick={() => {
-                      setShowReads(true);
-                      // Legacy 479 (same class): this button goes away as the reads show; focus
-                      // lands on the toggle that now says they are shown.
-                      showReadsToggle.current?.focus();
-                    }}
-                  >
-                    {t('显示读操作', 'Show reads')}
-                  </Button>
-                ),
-              })}
-          testId="platform-audit-empty"
-        />
-      ) : (
-        <>
-          <ul
-            className="data-list"
-            aria-label={t('平台审计', 'Platform audit')}
-            data-testid="platform-audit-list"
-          >
-            {rows.map((row) => (
-              <li className="data-row" key={row.id} data-testid="platform-audit-row">
-                <div className="data-row-main">
-                  <div className="data-row-title audit-row-title">
-                    <span className="mono text-small">{formatDateTime(row.createdAt)}</span> —{' '}
-                    {actionLabel(row.action, t)} <AuditRefusedChip payload={row.payload} />{' '}
-                    <AuditFailedAfterCommitChip payload={row.payload} />
-                    <AuditUnchangedChip payload={row.payload} />{' '}
-                    <span className="mono text-3 text-small">{row.action}</span>
-                  </div>
-                  <div className="data-row-meta">
-                    {(row.actorUserId ? userName(row.actorUserId) : undefined) ??
-                      formatAuditActor(row, t)}
-                    {row.resourceType
-                      ? ` · ${auditResourceTypeLabel(row.resourceType, t)}${row.resourceId ? `:${shortId(row.resourceId)}` : ''}`
-                      : ''}
-                    <ActingThroughChip actingThrough={row.actingThrough} payload={row.payload} />
-                  </div>
-                  <AuditPayloadNotes payload={row.payload} action={row.action} />
-                  <details className="platform-audit-payload">
-                    <summary>{t('负载', 'Payload')}</summary>
-                    <pre className="code-block pre-wrap">
-                      {prettyJsonVisible(auditPayloadShown(row.payload))}
-                    </pre>
-                  </details>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-
-      {audit.state.status === 'ready' && nextCursor !== undefined ? (
-        <div className="row" style={{ justifyContent: 'center' }}>
-          <Button
-            variant="secondary"
-            loading={audit.loadingMore}
-            onClick={() => void audit.loadMore()}
-          >
-            {t('加载更多', 'Load more')}
-          </Button>
-        </div>
-      ) : null}
-      {audit.loadMoreError !== null ? (
-        <ErrorBanner
-          error={audit.loadMoreError}
-          title={t('无法加载更多平台审计记录', 'Could not load more platform audit rows')}
-          testId="platform-audit-load-more-error"
+        {rows.length > 0 ? (
+          <div className="audit-more">
+            <span
+              ref={loaded}
+              tabIndex={-1}
+              className="text-3 text-small"
+              aria-live="polite"
+              data-testid="platform-audit-count"
+            >
+              {more
+                ? t(`已加载 ${rows.length} 条，从新到旧`, `${rows.length} loaded, newest first`)
+                : t(`共 ${rows.length} 条，从新到旧`, `${rows.length} in all, newest first`)}
+            </span>
+            {more ? (
+              <Button
+                variant="secondary"
+                onClick={() => void audit.loadMore()}
+                aria-busy={audit.loadingMore}
+                data-testid="platform-audit-load-more"
+              >
+                {audit.loadingMore ? t('正在加载…', 'Loading…') : t('加载更多', 'Load more')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {audit.loadMoreError !== null ? (
+          <ErrorBanner
+            error={audit.loadMoreError}
+            title={t('无法加载更多平台审计记录', 'Could not load more platform audit rows')}
+            testId="platform-audit-load-more-error"
+          />
+        ) : null}
+      </section>
+      {exporting ? (
+        <AuditExportDialog
+          name="platform-audit"
+          rows={tableRows}
+          records={rows}
+          filter={filter}
+          readsShown={showReads}
+          more={more}
+          nameOf={nameOf}
+          onClose={() => setExporting(false)}
         />
       ) : null}
     </div>
   );
+}
+
+/** What an open row says beyond the table: its raw names and payload, and the other records about
+ *  the same user or workspace. */
+function PlatformAuditDetail({
+  row,
+  nameOf,
+  entry,
+}: {
+  readonly row: PlatformAuditRecordWire;
+  readonly nameOf: (id: string) => string | undefined;
+  readonly entry: PlatformAuditEntry;
+}) {
+  const t = useT();
+  const related = relatedRecords(row, entry, t);
+  return (
+    <>
+      <div className="audit-detail-top">
+        <div className="audit-detail-facts">
+          <dl className="audit-facts">
+            <dt>{t('时间', 'Time')}</dt>
+            <dd data-volatile="">
+              {formatDateTime(row.createdAt)} · {formatRelative(row.createdAt, t)}
+            </dd>
+            <dt>{t('动作名', 'Action name')}</dt>
+            <dd className="mono">{row.action}</dd>
+            {row.resourceId !== null ? (
+              <>
+                <dt>{t('对象', 'Object')}</dt>
+                <dd>
+                  <span className="audit-object">
+                    {row.resourceType !== null ? (
+                      <span>{auditResourceTypeLabel(row.resourceType, t)}</span>
+                    ) : null}
+                    {nameOf(row.resourceId) !== undefined ? (
+                      <span>{nameOf(row.resourceId)}</span>
+                    ) : null}
+                    <span className="mono text-3" data-volatile="">
+                      {shortId(row.resourceId)}
+                    </span>
+                    <CopyButton value={row.resourceId} label={t('对象的编号', 'the object’s id')} />
+                  </span>
+                </dd>
+              </>
+            ) : null}
+          </dl>
+        </div>
+        {related !== null ? (
+          <ul className="audit-detail-links">
+            <li>
+              <RouteLink href={related.href} testId="platform-audit-row-only">
+                {related.label}
+              </RouteLink>
+            </li>
+          </ul>
+        ) : null}
+      </div>
+      <div className="audit-payload">
+        <span className="text-3 text-small">{t('负载', 'Payload')}</span>
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long payload scrolls in its own box,
+            and the keyboard must reach it (axe: scrollable-region-focusable). */}
+        <pre className="code-block pre-wrap" tabIndex={0} data-testid="platform-audit-payload">
+          {prettyJsonVisible(auditPayloadShown(row.payload))}
+        </pre>
+      </div>
+    </>
+  );
+}
+
+function relatedRecords(
+  row: PlatformAuditRecordWire,
+  entry: PlatformAuditEntry,
+  t: Translate,
+): { readonly href: string; readonly label: string } | null {
+  const id = row.resourceId;
+  if (id === null) return null;
+  const userId = row.resourceType === 'user' ? id : platformAuditMemberUserId(row);
+  if (userId !== undefined && entry.targetUserId !== userId) {
+    return {
+      href: platformAuditHref({ targetUserId: userId }),
+      label: t('只看这个用户的记录', 'Only this user’s records'),
+    };
+  }
+  if (row.resourceType === 'workspace' && entry.targetWorkspaceId !== id) {
+    return {
+      href: platformAuditHref({ targetWorkspaceId: id }),
+      label: t('只看这个工作区的记录', 'Only this workspace’s records'),
+    };
+  }
+  return null;
+}
+
+/** The page's filter from its address, followed as links change it; setting it replaces the
+ *  address, which fires no `hashchange`. */
+function usePlatformAuditEntry(): readonly [
+  PlatformAuditEntry,
+  (next: PlatformAuditEntry) => void,
+] {
+  const [entry, setEntry] = useState<PlatformAuditEntry>(() =>
+    platformAuditEntryFromHash(window.location.hash),
+  );
+  useEffect(() => {
+    const sync = () => {
+      const { hash } = window.location;
+      if (isPlatformAuditHash(hash)) setEntry(platformAuditEntryFromHash(hash));
+    };
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+  const replace = useCallback((next: PlatformAuditEntry) => {
+    const href = platformAuditHref(next);
+    window.history.replaceState(window.history.state, '', href);
+    setEntry(platformAuditEntryFromHash(href));
+  }, []);
+  return [entry, replace];
 }

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type {
+  AcceptanceCheck,
   ApprovalPlanStep,
   GoalDetailWire,
   PlanRevisionWire,
@@ -1101,6 +1102,40 @@ describe('the planner card after the UX review of #866', () => {
     expect(within(confirm).getByTestId('confirm-impact').textContent).toContain('目标的验收新增：');
   });
 
+  it('RS2: a proposal that only changes what a check asks of the time before the work says that, once', async () => {
+    const detail = proposedDetail({
+      planner: 'apply_minor',
+      planningRounds: [
+        round({
+          kind: 'autonomous',
+          revisionClass: 'major',
+          classReasons: [{ code: 'goal_acceptance_changed', stepKey: null }],
+        }),
+      ],
+    });
+    const plan = proposedPlan(detail);
+    const [certs] = plan.plan.acceptance as [AcceptanceCheck];
+    const proposed = {
+      ...plan,
+      plan: {
+        ...plan.plan,
+        acceptance: [
+          { ...certs, intent: 'hold' },
+          { ...certs, key: 'site-up' },
+        ],
+      },
+    } as PlanRevisionWire;
+    renderPage(
+      scriptedHttp(
+        handlers(detail, workspace('p-alice', 'member'), { get_goal_revision: () => proposed }),
+      ),
+    );
+    const diff = await screen.findByTestId('goal-planner-acceptance-diff');
+    expect(diff.textContent).toContain('验收检查 certs 从「期望变化」改成「要求保持」：');
+    expect(diff.textContent).not.toContain('原来「');
+    expect(diff.textContent).toContain('目标的验收新增（期望变化）：');
+  });
+
   it('P2-3: pausing while the planner finds another way says the round is dropped', async () => {
     const detail = goalDetail({
       planner: 'apply_minor',
@@ -1176,6 +1211,8 @@ describe('the planner when the goal’s acceptance did not pass (S11 GO10b)', ()
         ],
         steps: [],
         absenceBaselines: [],
+        baselinesRequired: true,
+        checkBaselines: [],
         overriddenChecks: [],
       } as unknown as GoalDetailWire['acceptance'],
       ...overrides,
@@ -1262,6 +1299,8 @@ describe('the planner when the goal’s acceptance did not pass (S11 GO10b)', ()
         ],
         steps: [],
         absenceBaselines: [],
+        baselinesRequired: true,
+        checkBaselines: [],
         overriddenChecks: [],
       } as unknown as GoalDetailWire['acceptance'],
     });

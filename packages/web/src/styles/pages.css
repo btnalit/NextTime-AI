@@ -2173,22 +2173,6 @@
   }
 }
 
-/* Legacy 666 (UX P3-2 on #1035): the audit stream's filters are a grid, so a field that wraps to
- * the next row keeps a column's width instead of stretching across the whole row. The Apply button
- * keeps its own width. */
-.inline-form.audit-query-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-}
-
-.inline-form.audit-query-grid .field {
-  min-width: 0;
-}
-
-.inline-form.audit-query-grid > button {
-  justify-self: start;
-}
-
 /* Review of #1038 (P3-3): an audit row's 「经由 Worker · …」 never runs past the row; a long name
  * ends in an ellipsis and the chip opens to the whole of it. */
 .audit-acting-through {
@@ -2263,13 +2247,11 @@
  * and the time each move to the next line as a whole, and a monospace name or code too long for
  * the line breaks anywhere. The recent-audit lists (overview, status) use `DataRow`, whose title
  * row they reach through the row's `audit-row` class. */
-.audit-row-title,
 .audit-row > .data-row-main > .data-row-title {
   flex-wrap: wrap;
   row-gap: 2px;
 }
 
-.audit-row-title > .mono,
 .audit-refused-code {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -2921,7 +2903,7 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   color: var(--text);
 }
 
-/* ---- 审批中心 (batch 11a, docs/console/modules-design-2026-12-24.md 11.6) --------------------
+/* ---- 审批中心 (batch 11a, docs/console/modules-design-2026-12-24.md 11.6), 能力目录 and 能力包 (14b) --
  * The list stands on the page, the open request in the card beside it: six parts from how far it
  * reaches to the decision, which stays at the bottom of the window (or of the sheet). */
 .approvals-toolbar {
@@ -2937,11 +2919,13 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   font-size: var(--fs-12);
 }
 
-.approvals-page .md-layout--wide:has(.approval-list) {
+.approvals-page .md-layout--wide:has(.approval-list),
+.catalog-page .md-layout--wide {
   grid-template-columns: 384px minmax(0, 1fr);
 }
 
-.approvals-page .md-list-pane:has(.approval-list) {
+.approvals-page .md-list-pane:has(.approval-list),
+.catalog-page .md-list-pane {
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -2949,16 +2933,19 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   overflow: visible;
 }
 
-.approvals-page .md-list-pane:has(.approval-list) > .md-pane-body {
+.approvals-page .md-list-pane:has(.approval-list) > .md-pane-body,
+.catalog-page .md-list-pane > .md-pane-body {
   padding: 0;
   overflow: visible;
 }
 
-.approval-list {
+.approval-list,
+.catalog-list {
   gap: var(--space-1);
 }
 
-.approval-row-line {
+.approval-row-line,
+.catalog-row-line {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -2986,7 +2973,8 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 }
 
 .approval-row-line > .approval-row-time,
-.approval-row-line > .chip {
+.approval-row-line > .chip,
+.catalog-row-line > .chip {
   flex-shrink: 0;
 }
 
@@ -2996,7 +2984,8 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   padding: 20px 24px 0;
 }
 
-.approval-detail {
+.approval-detail,
+.catalog-detail {
   flex: 1 0 auto;
   display: flex;
   flex-direction: column;
@@ -3005,17 +2994,21 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 }
 
 .approval-detail-top,
-.approval-detail-tools {
+.approval-detail-tools,
+.catalog-detail-top,
+.catalog-detail-tools {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
 
-.approval-detail-top {
+.approval-detail-top,
+.catalog-detail-top {
   flex-wrap: wrap;
 }
 
-.approval-detail-tools {
+.approval-detail-tools,
+.catalog-detail-tools {
   margin-left: auto;
 }
 
@@ -3026,14 +3019,17 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   overflow-wrap: anywhere;
 }
 
-.approval-section {
+.approval-section,
+.catalog-section {
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
 }
 
-.approval-section-title {
+.approval-section-title,
+.catalog-section-title,
+.catalog-detail .section-title {
   align-self: flex-start;
   margin: 0;
   color: var(--text-3);
@@ -3054,27 +3050,31 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 
 /* The parameters: what the gate is called with. A long value is shown whole — the decision stays
  * in view anyway, and a value cut off in a box of its own is one an approver may not know of. */
-.approval-params {
+.approval-params,
+.catalog-params {
   border: 1px solid var(--border);
   border-radius: var(--radius-inner);
   overflow: hidden;
 }
 
-.approval-params table {
+.approval-params table,
+.catalog-params table {
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--fs-13);
 }
 
-.approval-params :is(th, td) {
+.approval-params :is(th, td),
+.catalog-params :is(th, td) {
   padding: 9px 12px;
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
 }
 
-.approval-params th {
+.approval-params th,
+.catalog-params th {
   color: var(--text-2);
   font-size: var(--fs-12);
   font-weight: 500;
@@ -3084,7 +3084,8 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   width: 200px;
 }
 
-.approval-params td {
+.approval-params td,
+.catalog-params td {
   border-top: 1px solid var(--border);
 }
 
@@ -3092,13 +3093,15 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   white-space: pre-wrap;
 }
 
-.approval-facts {
+.approval-facts,
+.catalog-facts {
   grid-template-columns: 104px minmax(0, 1fr);
   row-gap: 10px;
   margin: 0;
 }
 
-.approval-technical > summary {
+.approval-technical > summary,
+.catalog-fold > summary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -3111,21 +3114,175 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   cursor: pointer;
 }
 
-.approval-technical > summary::-webkit-details-marker {
+.approval-technical > summary::-webkit-details-marker,
+.catalog-fold > summary::-webkit-details-marker {
   display: none;
 }
 
-.approval-technical > summary .icon-chevron {
+.approval-technical > summary .icon-chevron,
+.catalog-fold > summary .icon-chevron {
   flex-shrink: 0;
   color: var(--text-3);
   transition: transform var(--transition);
 }
 
-.approval-technical[open] > summary .icon-chevron {
+.approval-technical[open] > summary .icon-chevron,
+.catalog-fold[open] > summary .icon-chevron {
   transform: rotate(90deg);
 }
 
 .approval-technical > .approval-facts {
+  padding: var(--space-2) 0 0 22px;
+}
+
+/* 能力包 with none open: the list is the page, one card across it. */
+.pack-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+
+/* The card clips at its corners, so a row's focus ring is drawn inside the row. */
+.pack-card li > button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The names inside 能力目录 and 能力包 are said as they are spelled: 「Worker 定义」, not 「WORKER」. */
+:is(.catalog-page, .packs-page, .catalog-detail) .section-title {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* What a pack row says is the reason to open it: shown whole. */
+.packs-page .catalog-row-facts {
+  white-space: normal;
+}
+
+/* A row of 能力目录 or 能力包: the name in full, and under it one line that tells it apart. */
+.catalog-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.catalog-row-line {
+  align-items: flex-start;
+}
+
+.catalog-row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-14);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.catalog-row-facts {
+  display: flex;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  white-space: pre;
+}
+
+.catalog-row-facts > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A pack's name keeps room to be read: its marks go under it before it breaks letter by letter. */
+.packs-page .catalog-row-line {
+  flex-wrap: wrap;
+}
+
+.packs-page .catalog-row-name {
+  flex-basis: 8rem;
+}
+
+/* Narrow, 「看改了什么」 stands under the row it belongs to. */
+@media (max-width: 767px) {
+  .pack-card li:has(> button + span) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .pack-card li > button + span {
+    padding: 0 0 12px 13px;
+  }
+}
+
+/* Wide, a row's marks and its button stand on one line, against both lines of text. */
+@media (min-width: 768px) {
+  .pack-card .catalog-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 8px;
+  }
+
+  .pack-card .catalog-row-line {
+    display: contents;
+  }
+
+  .pack-card .catalog-row-name {
+    grid-area: 1 / 1;
+  }
+
+  .pack-card .catalog-row-facts {
+    grid-area: 2 / 1;
+  }
+
+  .pack-card .catalog-row-name + * {
+    grid-area: 1 / 2 / 3;
+  }
+
+  .pack-card .catalog-row-name + * + * {
+    grid-area: 1 / 3 / 3;
+  }
+}
+
+/* The system is what tells two actions of one name apart: a long code name gives way to it. */
+.catalog-row-facts > .catalog-row-where {
+  flex-shrink: 0;
+  max-width: 60%;
+}
+
+.catalog-page .md-detail-pane > .md-pane-body:has(.catalog-detail) {
+  padding: 20px 24px;
+}
+
+.catalog-detail-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.catalog-detail-tools {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.catalog-detail-line {
+  color: var(--text-3);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+
+.catalog-detail-text {
+  margin: 0;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.catalog-params th:first-child {
+  width: 46%;
+}
+
+.catalog-fold-body {
   padding: var(--space-2) 0 0 22px;
 }
 
@@ -3235,7 +3392,8 @@ html:has(.md-layout--wide .approval-footer) {
     min-height: 44px;
   }
 
-  .approval-facts {
+  .approval-facts,
+  .catalog-facts {
     grid-template-columns: 84px minmax(0, 1fr);
   }
 
@@ -3470,6 +3628,13 @@ html:has(.md-layout--wide .approval-footer) {
 .goal-page ol {
   list-style: none;
   padding: 0;
+}
+
+/* RS2: what can be done about a pause, a choice each — prose, so bulleted. */
+.goal-page .goal-ways {
+  list-style: disc;
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
 }
 
 /* S11 GO5d-2 (UX acceptance of #722): a Procedure's steps on its catalog page are numbered cards
@@ -3794,16 +3959,55 @@ html:has(.md-layout--wide .approval-footer) {
 
 /* Legacy 599: below 768px the platform workspaces table pins only the name column, so the name
  * cell also carries the workspace's purpose chip, under the name. */
-.workspace-name-cell {
+/* 平台 · 用户 / 工作区 (console batch 10a): the name and, after it, the login or the tags. */
+.account-cell {
+  min-width: 128px;
+}
+
+.account-line {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-2);
   min-width: 0;
 }
 
-.workspace-name-cell > .truncate {
-  max-width: 100%;
+.account-name,
+.account-login {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-name {
+  font-weight: 500;
+}
+
+.workspace-status-cell,
+.workspace-lifecycle,
+.workspace-models-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workspace-lifecycle {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.budget-cell > span {
+  display: block;
+}
+
+/* A model's name may break anywhere, but not one letter a line. */
+.workspace-models-cell {
+  min-width: 104px;
+}
+
+.workspace-models-cell > .mono {
+  overflow-wrap: anywhere;
 }
 
 /* Console redesign batch 1b (D7), laid out anew in 14a: 今天. A greeting, the ask box, then two
@@ -4480,155 +4684,310 @@ html:has(.md-layout--wide .approval-footer) {
   padding-top: var(--space-3);
 }
 
-/* Console redesign batch 5 (refactor plan §4.5): 模型与配额's "where models come from" chain —
- * four layers, widest first, joined by a rail between their numbers; the layers shown on this
- * page carry an accent number and a 「本页」 tag. Stacks into a vertical rail at ≤768px. */
-.model-scope {
+/* Console redesign batch 9b: 模型与配额 (design 7cf6e227). One tab's parts, a card's gap apart. */
+.models-tab {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--space-4);
+  min-width: 0;
+}
+
+/* 模型 · the layers a model is chosen in, widest first: a number, the layer, what it allows now and
+ * where it is set. The reader's own layer is the one filled. */
+.model-scope {
   border: 1px solid var(--border);
   border-radius: var(--radius-l);
   background: var(--surface-1);
-}
-
-.model-scope-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-}
-
-.model-scope-title {
-  margin: 0;
-  color: var(--text);
-  font-size: var(--fs-14);
-  font-weight: 600;
-}
-
-.model-scope-lead {
-  margin: 0;
-  color: var(--text-3);
-  font-size: var(--fs-12);
+  overflow: hidden;
 }
 
 .model-scope-steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .model-scope-step {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
 }
 
-/* The rail: from just past this step's number to the next step's number. */
-.model-scope-step:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 11px;
-  left: 30px;
-  right: calc(var(--space-2) - var(--space-4));
-  height: 1px;
-  background: var(--border-strong);
+.model-scope-step[data-mine] {
+  background: var(--surface-3);
 }
 
 .model-scope-index {
+  grid-row: span 2;
+  align-self: start;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--border-strong);
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
-  background: var(--surface-1);
-  color: var(--text-2);
+  background: var(--text);
+  color: var(--surface-1);
   font-size: var(--fs-12);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.model-scope-step[data-here] .model-scope-index {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-.model-scope-text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
+.model-scope-step[data-mine] .model-scope-index {
+  background: var(--primary);
+  color: var(--text-on-primary);
 }
 
 .model-scope-label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  /* The 「本页」 tag's height, so a title with and without it sits on the same line. */
-  min-height: 20px;
   color: var(--text);
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: 600;
-  line-height: var(--lh-tight);
 }
 
-.model-scope-here {
-  padding: 0 var(--space-2);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: var(--fs-12);
-  font-weight: 500;
-  line-height: 20px;
-}
-
-.model-scope-sub {
+.model-scope-now {
+  grid-column: 2;
   color: var(--text-2);
-  font-size: var(--fs-12);
-  line-height: var(--lh-tight);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
 }
 
 .model-scope-links {
+  grid-column: 3;
+  grid-row: 1 / span 2;
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--space-1) var(--space-3);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
+}
+
+.model-scope-foot {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-2);
+  font-size: var(--fs-13);
 }
 
 @media (max-width: 768px) {
-  .model-scope-steps {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
+  .model-scope-links {
+    grid-column: 2;
+    grid-row: auto;
+    justify-content: flex-start;
   }
 
-  .model-scope-step {
-    flex-direction: row;
-    gap: var(--space-3);
+  .model-scope-links:empty {
+    display: none;
   }
 
   .model-scope-index {
-    flex: none;
+    grid-row: span 3;
   }
+}
 
-  /* The rail turns vertical: down from this number to the next. */
-  .model-scope-step:not(:last-child)::after {
-    top: 26px;
-    bottom: calc(var(--space-1) - var(--space-3));
-    left: 11px;
-    right: auto;
-    width: 1px;
-    height: auto;
+/* The last line of a tab: who changed it last. */
+.recent-change {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.recent-change > .icon {
+  flex: none;
+  transform: translateY(2px);
+  color: var(--text-3);
+}
+
+.recent-change-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 审批策略 · the filters, and 新增规则 at the row's right end (its own row on a phone). */
+.policy-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-3);
+}
+
+.policy-toolbar > .filter-bar {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+/* An action in a rule: its exact name, and what its system says it does in at most two lines. */
+/* A dotted action name may break anywhere, so its column would shrink to a letter without this. */
+.rule-action {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 9.5rem;
+}
+
+/* A short name stays on one line; a long one wraps after it. */
+.system-name {
+  display: inline-block;
+  min-width: 4.5rem;
+}
+
+.policy-requester-head,
+.policy-requester {
+  white-space: nowrap;
+}
+
+.rule-action-name {
+  overflow-wrap: anywhere;
+}
+
+.rule-action-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+
+.changed-by,
+.allowed-version {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
+}
+
+.changed-by > time {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* The list takes the focus once a rule is taken back, not the reader's next Tab stop. */
+.always-allow:focus-visible {
+  border-radius: var(--radius-l);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 配额 · two cards, side by side where there is room. */
+.quota-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-4);
+}
+
+@media (max-width: 1100px) {
+  .quota-cards {
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.quota-rows {
+  margin: 0;
+  padding: 0 var(--space-4);
+  list-style: none;
+}
+
+.quota-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+}
+
+.quota-row + .quota-row {
+  border-top: 1px solid var(--border);
+}
+
+.quota-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 28px;
+}
+
+.quota-name {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text);
+  font-size: var(--fs-14);
+  overflow-wrap: anywhere;
+}
+
+/* The limit and its 修改 stay together: on a phone they go to the next line as one. */
+.quota-limit {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  font-size: var(--fs-13);
+}
+
+.quota-value {
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-spend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.quota-bar {
+  width: 100%;
+}
+
+.quota-note,
+.quota-source {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.quota-source {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+/* 智能体策略 · a tick box with what it does under it, and the form's own last row. */
+.checkbox-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-policy-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+}
+
+.agent-policy-foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.agent-policy-foot-row > p {
+  flex: 1 1 280px;
+  margin: 0;
 }
 
 /* Legacy 1104: a model's price, folded under its row in the provider form. */
@@ -5205,4 +5564,555 @@ td .goal-row-standing {
   gap: var(--space-1);
   margin: 0;
   padding-inline-start: var(--space-4);
+}
+
+/* Console redesign batch 10b: 平台 · 概览 and 运行状态. */
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.overview-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.overview-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* A list inside a card: the card is its edge. */
+.overview-column .data-list,
+.flush-list > .data-list {
+  border: 0;
+  border-radius: 0 0 var(--radius-l) var(--radius-l);
+  box-shadow: none;
+}
+
+.setup-head + .data-list {
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 1100px) {
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.attention-panel {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-inner);
+  background: var(--warn-soft);
+}
+
+.attention-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.attention-title .icon {
+  flex: none;
+  color: var(--warn);
+}
+
+.attention {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.attention-unread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inner);
+  color: var(--text);
+  font-size: var(--fs-13);
+}
+
+.attention-unread p {
+  display: flex;
+  flex: 1 1 240px;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+}
+
+.attention-unread .icon {
+  flex: none;
+  align-self: center;
+  color: var(--warn);
+}
+
+.settings-saved {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-m);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-13);
+}
+
+.settings-saved .icon {
+  color: var(--ok);
+}
+
+.attention-panel ul {
+  margin: var(--space-1) 0 0;
+  padding: 0 0 0 26px;
+  list-style: none;
+}
+
+.attention-panel li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--text);
+  font-size: var(--fs-13);
+}
+
+.attention-panel li > span {
+  min-width: 0;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.attention-panel li > a {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 36px;
+}
+
+.attention-clear {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.attention-clear .icon {
+  color: var(--ok);
+}
+
+/* The names under a count are what the cell is for: they wrap, never cut. */
+.health-strip .dp-strip-sub {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.cost-figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-figure strong {
+  color: var(--text);
+  font-size: var(--fs-24);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.cost-figure strong[data-none] {
+  font-size: var(--fs-16);
+  letter-spacing: 0;
+}
+
+.setup-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.setup-done {
+  border-top: 1px solid var(--border);
+}
+
+.setup-done > summary {
+  padding: 10px var(--space-4);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--space-4);
+}
+
+.health-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  column-gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.health-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.health-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+
+/* Two short values side by side, each still with its own hint and error. */
+.settings-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.status-grid .dp-wells {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* ---- 审计 (console batch 9d) ------------------------------------------------------------ */
+.audit-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.audit-filters #audit-action {
+  min-width: 150px;
+}
+
+.audit-filters .filter-select select {
+  max-width: 220px;
+}
+
+/* A date and a time, as wide as they are: the row keeps both ends of a stretch together. */
+.audit-filters .filter-field:has(> input[type="datetime-local"]) {
+  flex: 0 1 auto;
+}
+
+/* A suggestion list that failed says so on a line of its own under the filters. */
+.audit-filter-error {
+  flex: 1 0 100%;
+  order: 1;
+}
+
+.audit-saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.audit-saved .pick-chip {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  padding-block: 2px;
+  font-family: var(--font-sans);
+}
+
+.audit-saved .pick-chip a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.audit-saved .pick-chip a:hover {
+  text-decoration: underline;
+}
+
+.audit-saved .pick-chip a[aria-current] {
+  font-weight: 600;
+}
+
+.audit-saved .pick-chip-remove {
+  width: 24px;
+  height: 24px;
+}
+
+.audit-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.audit-who,
+.audit-object {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  /* A narrow row's facts are cut at one line, which hides the end of a long name. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.audit-who {
+  min-width: 5em;
+}
+
+.audit-what {
+  display: inline-block;
+  min-width: 7em;
+  font-weight: 500;
+}
+
+/* The whole row opens it: the button's area covers the row, under what can be pressed in it. */
+tr.audit-row {
+  position: relative;
+}
+
+.audit-open {
+  width: 28px;
+  padding: 0;
+}
+
+tr.audit-row .audit-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+tr.audit-row :is(a, button):not(.audit-open) {
+  position: relative;
+  z-index: 1;
+}
+
+.audit-open-icon {
+  transform: rotate(-90deg);
+  transition: transform var(--transition);
+}
+
+.audit-open[aria-expanded="true"] .audit-open-icon {
+  transform: none;
+}
+
+.audit-under {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-1);
+}
+
+/* On cards it follows the card's own fields. */
+li > .audit-under {
+  margin-top: var(--space-3);
+}
+
+.audit-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.audit-detail-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+}
+
+.audit-detail-facts {
+  display: flex;
+  flex: 1 1 420px;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  min-width: 0;
+}
+
+.audit-facts {
+  display: grid;
+  flex: 1 1 260px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-content: start;
+  gap: 6px var(--space-4);
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+.audit-facts dt {
+  color: var(--text-3);
+}
+
+.audit-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The copy button keeps its own tap size without making the line taller. */
+.audit-facts .audit-object button {
+  margin-block: -10px;
+}
+
+.audit-detail-links {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+
+.audit-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.audit-link:hover {
+  text-decoration: underline;
+}
+
+.audit-payload {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-payload .code-block {
+  max-height: 280px;
+  margin: 0;
+  overflow: auto;
+}
+
+.audit-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.audit-advanced > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+
+.audit-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.audit-advanced > summary .text-3 {
+  font-weight: 400;
+}
+
+.audit-advanced-icon {
+  transition: transform var(--transition);
+}
+
+.audit-advanced[open] .audit-advanced-icon {
+  transform: rotate(90deg);
+}
+
+/* The two tools of one section stand as far apart as the sections do. */
+.audit-advanced-body .stack {
+  gap: var(--space-5);
+}
+
+.audit-drawer .definition-list {
+  margin: 0;
+}
+
+/* The drawer is as narrow as a phone page whatever the window is: the chain reads downwards. */
+.audit-drawer .prov-segments {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.audit-drawer .prov-segment + .prov-segment::before {
+  top: calc(-1 * var(--space-3));
+  left: 50%;
+  width: 1px;
+  height: var(--space-3);
+}
+
+.audit-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding-top: var(--space-3);
+}
+
+.audit-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+
+.audit-history-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+}
+
+.audit-log:focus {
+  outline: none;
+}
+
+.audit-export-formats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  border: 0;
 }

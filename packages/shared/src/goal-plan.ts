@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { GoalStepKind } from './enums.js';
+import type { GoalCheckBaselineStatus, GoalStepKind } from './enums.js';
 import {
   MAX_OUTPUT_PROBLEMS,
   OUTPUT_SCHEMA_MAX_PROPERTY_NAME_CHARS,
@@ -159,6 +159,51 @@ export const StepAcceptanceCheckSchema = z.discriminatedUnion('kind', [
 
 export type StepAcceptanceCheck = z.infer<typeof StepAcceptanceCheckSchema>;
 
+/** OC-0: what the two values of a reading-compare check are held to — `equals`: one scalar on each
+ *  side, equal as JSON; `same_set`: a list of scalars on each side, the same whatever their order
+ *  and repeats. */
+export const OBSERVE_COMPARE_RELATION_VALUES = ['equals', 'same_set'] as const;
+export type ObserveCompareRelation = (typeof OBSERVE_COMPARE_RELATION_VALUES)[number];
+
+const ComparePathSchema = z.string().trim().min(1).max(PREDICATE_PATH_MAX);
+
+/**
+ * OC-0 (docs/reading-compare-check-design-2026-12-31.md §6.1): a reading-compare check — a value the
+ * step's Worker reported, against one the platform observes for itself. `reading.path` takes the
+ * value from the step's own accepted output; `observe` is the observe-class Operation the platform
+ * asks, with the `path` that takes the other value from its answer (both JMESPath, the expressions
+ * predicates use); `relation` is what the two must be to each other. Only a Worker step has an
+ * output to read, so only its acceptance may hold one (I-OC7). This version reads one a later
+ * version stored and makes none: see {@link WorkerStepAcceptanceCheckSchema}.
+ */
+export const ObserveCompareCheckSchema = z
+  .object({
+    kind: z.literal('observe_compare'),
+    key: StepKeySchema,
+    reading: z.object({ path: ComparePathSchema }).strict(),
+    observe: ObservationAbsenceCheckSchema.extend({ path: ComparePathSchema }).strict(),
+    relation: z.enum(OBSERVE_COMPARE_RELATION_VALUES),
+  })
+  .strict();
+
+export type ObserveCompareCheck = z.infer<typeof ObserveCompareCheckSchema>;
+
+/** One acceptance check of a stored Worker step: {@link StepAcceptanceCheckSchema}, or a
+ *  reading-compare check (OC-0). What a plan being written may hold is
+ *  {@link StepAcceptanceCheckSchema} alone. */
+export const WorkerStepAcceptanceCheckSchema = z.discriminatedUnion('kind', [
+  ...StepAcceptanceCheckSchema.options,
+  ObserveCompareCheckSchema,
+]);
+
+export type WorkerStepAcceptanceCheck = z.infer<typeof WorkerStepAcceptanceCheckSchema>;
+
+/** OC-0: whether this version makes a step's acceptance check — a reading-compare check is a later
+ *  version's to make: a plan with one is neither taken nor run here. */
+export function isStepCheckMade(check: WorkerStepAcceptanceCheck): check is StepAcceptanceCheck {
+  return check.kind !== 'observe_compare';
+}
+
 /**
  * S11 GO5d-1 (plan §4.5): one input binding of a step — the value its attempt's input gets at `to`
  * comes from step `from`'s output, read with the JMESPath `path` (the expressions predicates use).
@@ -200,7 +245,8 @@ const WorkerSpecRefSchema = z.string().trim().min(1).max(200);
  * gates the step's Task may observe (S11 GO11, `tasks.observe_scope`); `tokenBudget` is each
  * attempt's budget in place of the definition's or the workspace default — legacy 967 stage 4:
  * it may be more than the default, never more than the workspace's `task.max_token_budget` nor
- * what is left of the goal's.
+ * what is left of the goal's. `capabilities` without `assert_fact` declares a step that writes no
+ * Facts, whatever its base says (legacy 1186): the kernel refuses each one its report asserts.
  *
  * A WorkerSpec is never published and never reused: GO16 proposes a combination that kept working
  * as a WorkerDefinition. Whether a step with one may start is the kernel's admission
@@ -269,7 +315,7 @@ export const WorkerPlanStepSchema = z
     maxAttempts: z.number().int().min(1).max(MAX_STEP_ATTEMPTS).optional(),
     reconcile: z.array(StepReconcileSchema).min(1).max(MAX_STEP_RECONCILE_DECLARATIONS).optional(),
     acceptance: z
-      .array(StepAcceptanceCheckSchema)
+      .array(WorkerStepAcceptanceCheckSchema)
       .min(1)
       .max(MAX_STEP_ACCEPTANCE_CHECKS)
       .optional(),
@@ -419,7 +465,7 @@ export function longestApprovalWait(
 }
 
 /** The acceptance checks `step` declares; an approval step declares none (GO19). */
-export function stepAcceptance(step: PlanStep): readonly StepAcceptanceCheck[] {
+export function stepAcceptance(step: PlanStep): readonly WorkerStepAcceptanceCheck[] {
   return step.kind === 'approval' ? [] : (step.acceptance ?? []);
 }
 
@@ -464,8 +510,38 @@ export const ACCEPTANCE_CHECK_INTENT_VALUES = ['change', 'hold'] as const;
 export const AcceptanceCheckIntentSchema = z.enum(ACCEPTANCE_CHECK_INTENT_VALUES);
 export type AcceptanceCheckIntent = z.infer<typeof AcceptanceCheckIntentSchema>;
 
+/** RS2: whether a check's baseline is what the check says of the time before the work. */
+export const CHECK_BASELINE_VERDICT_VALUES = [
+  'pending',
+  'as_expected',
+  'not_as_expected',
+  'not_seen',
+] as const;
+export const CheckBaselineVerdictSchema = z.enum(CHECK_BASELINE_VERDICT_VALUES);
+export type CheckBaselineVerdict = z.infer<typeof CheckBaselineVerdictSchema>;
+
+/** RS2 (§3.1): the verdict on a baseline in `status` for a check of `intent` — `change` wants it not
+ *  to have held, `hold` wants it to have. A superseded baseline says nothing: `pending`, for it is
+ *  taken again. The database passes a check on the same rule (goal/0029, I-BL1, I-BL2). */
+export function checkBaselineVerdict(
+  intent: AcceptanceCheckIntent,
+  status: GoalCheckBaselineStatus,
+): CheckBaselineVerdict {
+  switch (status) {
+    case 'satisfied':
+      return intent === 'hold' ? 'as_expected' : 'not_as_expected';
+    case 'unsatisfied':
+      return intent === 'hold' ? 'not_as_expected' : 'as_expected';
+    case 'unavailable':
+      return 'not_seen';
+    default:
+      return 'pending';
+  }
+}
+
 /** A check the platform makes, as the goal's own acceptance holds it: a step's, and — `observe_absent`
- *  is always a change — its `intent` (RS2). This version reads an `intent` and does not act on it. */
+ *  is always a change — its `intent` (RS2). A plan is stored with `hold` or without one: `change` is
+ *  the check that says none (the kernel's `parsePlan`). */
 export const GoalPlatformCheckSchema = z.discriminatedUnion('kind', [
   ObservePredicateCheckSchema.extend({ intent: AcceptanceCheckIntentSchema.optional() }),
   ObserveAbsentCheckSchema,
@@ -515,32 +591,31 @@ export const GoalPlanSchema = z
 
 export type GoalPlan = z.infer<typeof GoalPlanSchema>;
 
-/** RS2: one acceptance check of a plan as it is submitted — with no `intent` to say. */
-const ProposedAcceptanceCheckSchema = z.discriminatedUnion('kind', [
-  ...StepAcceptanceCheckSchema.options,
-  RequesterConfirmCheckSchema,
-  ReviewCheckSchema,
-]);
+/** OC-0: a Worker step as it is submitted — its acceptance holds no reading-compare check, which
+ *  this version does not make. */
+export const ProposedWorkerPlanStepSchema = WorkerPlanStepSchema.extend({
+  acceptance: z.array(StepAcceptanceCheckSchema).min(1).max(MAX_STEP_ACCEPTANCE_CHECKS).optional(),
+});
+
+export type ProposedWorkerPlanStep = z.infer<typeof ProposedWorkerPlanStepSchema>;
 
 /** GO19a: a step of a plan as it is submitted — a Worker's or a checkpoint; `operation` steps are
  *  not taken yet. A Worker step may say its kind, and is stored without it (the kernel's
  *  `parsePlan`). */
 export const ProposedPlanStepSchema = z.discriminatedUnion('kind', [
-  WorkerPlanStepSchema,
+  ProposedWorkerPlanStepSchema,
   ApprovalPlanStepSchema,
 ]);
 
 export type ProposedPlanStep = z.infer<typeof ProposedPlanStepSchema>;
 
 /**
- * GO19: the plan `propose_goal` and `revise_goal` take — {@link ProposedPlanStepSchema} steps, and
- * (RS2) checks with no `intent`.
+ * GO19: the plan `propose_goal` and `revise_goal` take — {@link ProposedPlanStepSchema} steps.
  * {@link GoalPlanSchema} is what a stored plan is read with: it knows the rest, so a goal a later
  * version made still reads here.
  */
 export const ProposedGoalPlanSchema = GoalPlanSchema.extend({
   steps: z.array(ProposedPlanStepSchema).min(1).max(MAX_PLAN_STEPS),
-  acceptance: z.array(ProposedAcceptanceCheckSchema).max(MAX_PLAN_ACCEPTANCE_CHECKS).optional(),
 });
 
 export type ProposedGoalPlan = z.infer<typeof ProposedGoalPlanSchema>;
@@ -589,6 +664,9 @@ export type StepTrialDraftInfo = z.infer<typeof StepTrialDraftInfoSchema>;
  *     from the output or the files of `stepKey`, which that review does not name as a subject: its
  *     reviewer is not given what `stepKey` produced, so it cannot tell what the scored step left
  *     out or got wrong. One hint for each such step, whatever other checks the plan has;
+ *   - RS2, `acceptance_change_without_execution` (the kernel's `planHints`) — no step of the plan can
+ *     act, yet the checks `checkKeys` expect a change: a goal that only looks usually means `hold`,
+ *     and one whose check holds already pauses before its first step;
  *   - S11 GO5c, the confirmation card's check of the requester's authority (the kernel's
  *     `planAuthorityHints`, worked out when it is read, for a proposed run — authority changes):
  *     what would stop a step's first attempt from starting, the goal then pausing for a person
@@ -652,7 +730,7 @@ export type StepTrialDraftInfo = z.infer<typeof StepTrialDraftInfoSchema>;
  *     value. Refused until the plan is revised: that output does not change, so resuming alone
  *     pauses there again. Only on a run whose earlier step has ended, so never on a proposed one.
  *   Where they appear: every hint but `requester_confirm_only`, `review_only`,
- *   `review_and_confirm` and `review_input_unseen` is on the proposal of a run still proposed and — S11 GO8a — on the current revision of a paused run, for
+ *   `review_and_confirm`, `review_input_unseen` and `acceptance_change_without_execution` is on the proposal of a run still proposed and — S11 GO8a — on the current revision of a paused run, for
  *   its steps that have not started an attempt, so a pause can say which step would not start and
  *   why.
  */
@@ -661,6 +739,7 @@ export const PLAN_HINT_CODE_VALUES = [
   'review_only',
   'review_and_confirm',
   'review_input_unseen',
+  'acceptance_change_without_execution',
   'requester_cannot_start_workers',
   'step_gate_not_held',
   'step_capability_not_held',
@@ -714,6 +793,11 @@ export const PlanHintSchema = z
     message: z.string(),
     /** The step the hint is about (the `step_*` codes, `review_input_unseen`). */
     stepKey: StepKeySchema.optional(),
+    /** RS2: on the hints of a plan with no check the platform makes, whether a step of it can act —
+     *  then nothing is looked at before it does. */
+    planActs: z.boolean().optional(),
+    /** RS2: the acceptance checks an `acceptance_change_without_execution` hint is about. */
+    checkKeys: z.array(StepKeySchema).optional(),
     /** The gates a `step_gate_not_held` step declares and the requester cannot act on; for
      *  `step_account_not_connected`, those on which the requester has not connected an account; for
      *  `step_approval_no_approver`, the gate whose approvers it asks. */
@@ -769,13 +853,15 @@ export type PlanHintAdmission = 'refused' | 'needs_approval' | 'note' | 'plan';
  *   - `note` — the step starts as the plan says: advice about its Worker's contract, or what
  *     happens once it runs (a gate refuses calls for want of the requester's account);
  *   - `plan` — about the plan, not a step's start (`requester_confirm_only`, `review_only`,
- *     `review_and_confirm`, `review_input_unseen`, `approval_outlasts_budget`).
+ *     `review_and_confirm`, `review_input_unseen`, `acceptance_change_without_execution`,
+ *     `approval_outlasts_budget`).
  */
 export const PLAN_HINT_ADMISSION = {
   requester_confirm_only: 'plan',
   review_only: 'plan',
   review_and_confirm: 'plan',
   review_input_unseen: 'plan',
+  acceptance_change_without_execution: 'plan',
   requester_cannot_start_workers: 'refused',
   step_gate_not_held: 'refused',
   step_capability_not_held: 'refused',

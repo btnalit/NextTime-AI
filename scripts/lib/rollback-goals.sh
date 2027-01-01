@@ -47,6 +47,13 @@ $_rg_plans
   esac
 }
 
+# acceptance_left <scenario> <log>: 0 when the acceptance that wrote <log> says its <scenario> left a
+# goal behind for the drill (ACCEPT_LEAVE_CHECKPOINT=1). When the list of such goals comes back empty
+# all the same, it is the list that is wrong, and the drill has shown nothing.
+acceptance_left() {
+  grep -q "^PASS $1 .* is left there (ACCEPT_LEAVE_CHECKPOINT=1)" "$2" 2>/dev/null
+}
+
 # checkpoints_waiting [log] prints the id of every checkpoint a person has yet to answer in a goal
 # that runs, one a line (GO19a; accept-s2-goals.sh S17 leaves one with ACCEPT_LEAVE_CHECKPOINT=1).
 # None, and 0, on a database without the table. The ids are for checkpoints_kept, not for a log.
@@ -68,6 +75,42 @@ checkpoints_kept() {
   _rg_stand=$(_rollback_goals_psql "select string_agg(n || ' ' || stand, ', ' order by stand) from (select count(*) as n, case when g.id is null or s.id is null then 'gone' when a.status = 'pending' and s.status = 'waiting' and g.status = 'running' then 'waiting' when a.status = 'pending' and s.status = 'waiting' and g.status = 'paused' and g.pause_reason = 'needs_decision' then 'held' else 'goal ' || g.status || ' step ' || s.status || ' request ' || a.status end as stand from unnest(array['$_rg_ids']::uuid[]) as asked(id) left join step_approvals a on a.id = asked.id left join goal_runs g on g.workspace_id = a.workspace_id and g.id = a.goal_run_id left join step_runs s on s.workspace_id = a.workspace_id and s.id = a.step_run_id group by 2) t") || _rg_stand=
   echo "${_rg_stand:-not read}"
   case "$_rg_stand" in *goal* | *gone* | '') return 1 ;; esac
+}
+
+# goals_held [log] prints the id of every goal that stands paused needs_decision after the platform
+# looked at its checks and before any step of it had a Task, one a line (RS2; accept-s2-goals.sh S18
+# leaves one with ACCEPT_LEAVE_CHECKPOINT=1). None, and 0, on a database without the table. The ids
+# are for goals_kept_held, not for a log.
+goals_held() {
+  _rg_log=${1:-/dev/null}
+  _rg_has=$(_rollback_goals_psql "select to_regclass('goal_check_baselines') is not null") || return 1
+  [ "$_rg_has" = t ] || return 0
+  _rollback_goals_psql "select g.id from goal_runs g where g.status = 'paused' and g.pause_reason = 'needs_decision' and exists (select from goal_check_baselines b where b.workspace_id = g.workspace_id and b.goal_run_id = g.id) and not exists (select from tasks t where t.workspace_id = g.workspace_id and t.goal_run_id = g.id and t.step_run_id is not null) order by g.created_at"
+}
+
+# goals_kept_held <ids> [log]: how those goals stand under the kernel now running, which may not know
+# why they stopped: `held` — paused needs_decision still, no Task for any step — as they were left.
+# Returns 0 when each is; else 1, naming how the others stand, `gone` when its row is not there any
+# more. One line of counts and statuses.
+goals_kept_held() {
+  _rg_log=${2:-/dev/null}
+  _rg_ids=$(printf '%s' "$1" | tr -s ' \n' ',,' | sed "s/,\$//; s/,/','/g")
+  _rg_stand=$(_rollback_goals_psql "select string_agg(n || ' ' || stand, ', ' order by stand) from (select count(*) as n, case when g.id is null then 'gone' when g.status = 'paused' and g.pause_reason = 'needs_decision' and t.n = 0 then 'held' else 'goal ' || g.status || ' tasks ' || t.n end as stand from unnest(array['$_rg_ids']::uuid[]) as asked(id) left join goal_runs g on g.id = asked.id left join lateral (select count(*) as n from tasks where workspace_id = g.workspace_id and goal_run_id = g.id and step_run_id is not null) t on true group by 2) x") || _rg_stand=
+  echo "${_rg_stand:-not read}"
+  case "$_rg_stand" in *goal* | *gone* | '') return 1 ;; esac
+}
+
+# compaction_refused <result> <apply log>: 0 when all that --from's apply left undone is its
+# observation compaction, and that refused because the target's schema has foreign keys into
+# `observations` it does not check (goal 0029): it deleted nothing, and would refuse again on this
+# schema. Prints those keys. Any other result is a 1, printing nothing. Read from the compaction's
+# own log beside the apply's: compose ends it with an empty line when the command fails, and the
+# last line is all the apply's log quotes.
+compaction_refused() {
+  [ "$1" = degraded=observations-compaction ] || return 1
+  _rg_keys=$(sed -n 's/^compact-observations: .*refusing to run — foreign keys into observations this compaction does not check: \(.*\)\. Extend condition .*/\1/p' "${2%.log}-compaction.log" 2>/dev/null | tail -n 1)
+  [ -n "$_rg_keys" ] || return 1
+  printf '%s\n' "$_rg_keys"
 }
 
 # One statement over the stack's own psql, its rows bare.

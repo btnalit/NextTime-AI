@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { LOOP_STATE, REPO_ROOT } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, route } from './review-route.mjs';
-import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, baseSide, bringsOnly, checkProblems, compareCommits, counted, filesOf, freezeProblems, gateSourceCheck, isRecordPull, isVersionOnly, latestVerdicts, mergeChecks, once, only, onlyAddsChecks, releaseChecks, render, statusOf, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers } from './pr-gate.mjs';
+import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, baseSide, bringsOnly, changedBy, checkProblems, compareCommits, counted, filesOf, filesOfSeat, freezeProblems, gateSourceCheck, isRecordPull, isVersionOnly, latestVerdicts, mergeChecks, once, only, onlyAddsChecks, outsideSeat, RELEASE_STATUS, releaseChecks, render, statusOf, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -207,6 +207,116 @@ test('verdictCovers: the head itself, or only merges of main after it', () => {
   assert.equal(verdictCovers('bbbbbbb', other, isBaseMerge), false);
 });
 
+test('verdictCovers: a later commit that is outside the seat leaves its pass standing', () => {
+  const isBaseMerge = (c) => c.parents.length === 2 && c.parents[1].startsWith('main');
+  const commits = [
+    { sha: 'aaaaaaa1', parents: ['p0'] },
+    { sha: 'bbbbbbb2', parents: ['aaaaaaa1'] },
+    { sha: 'ccccccc3', parents: ['bbbbbbb2', 'main1'] },
+    { sha: 'ddddddd4', parents: ['ccccccc3'] },
+  ];
+  const outside = (...shas) => (c) => shas.includes(c.sha);
+  assert.equal(verdictCovers('aaaaaaa', commits, isBaseMerge, outside('bbbbbbb2', 'ddddddd4')), true);
+  // One commit that is the seat's own is enough to ask again, wherever it comes.
+  assert.equal(verdictCovers('aaaaaaa', commits, isBaseMerge, outside('bbbbbbb2')), false);
+  assert.equal(verdictCovers('aaaaaaa', commits, isBaseMerge, outside('ddddddd4')), false);
+  // Nobody said what is outside: as before, every plain commit asks.
+  assert.equal(verdictCovers('ccccccc', commits, isBaseMerge), false);
+});
+
+test('filesOfSeat: the files whose own rule names the seat', () => {
+  const changed = ['packages/kernel/src/redaction/a.ts', 'packages/kernel/src/a.ts', 'packages/web/src/a.tsx', 'docs/x.md', 'tool.sh'];
+  assert.deepEqual(filesOfSeat(MAP, 'credentials', changed), ['packages/kernel/src/redaction/a.ts']);
+  assert.deepEqual(filesOfSeat(MAP, 'kernel', changed).sort(), ['packages/kernel/src/a.ts', 'packages/kernel/src/redaction/a.ts', 'tool.sh']); // the default rule is the kernel's
+  assert.deepEqual(filesOfSeat(MAP, 'ux', changed), ['packages/web/src/a.tsx']);
+  assert.deepEqual(filesOfSeat(MAP, 'ux', ['docs/x.md']), []);
+});
+
+test('outsideSeat: a plain commit none of whose files routes to the seat', () => {
+  const lists = { docs: ['docs/x.md'], web: ['packages/web/src/a.tsx', 'docs/x.md'], kernel: ['docs/x.md', 'packages/kernel/src/a.ts'], empty: [], cut: undefined };
+  const changedBy = (c) => lists[c.sha];
+  const plain = (sha) => ({ sha, parents: ['p'] });
+  const kernel = outsideSeat({ seat: 'kernel', map: MAP, changedBy });
+  assert.equal(kernel(plain('docs')), true);
+  assert.equal(kernel(plain('web')), true); // the ux seat's, which has to pass it
+  assert.equal(kernel(plain('kernel')), false);
+  assert.equal(outsideSeat({ seat: 'ux', map: MAP, changedBy })(plain('web')), false);
+  // A list nobody has whole says nothing; a merge is never outside, whatever its files.
+  assert.equal(kernel(plain('cut')), false);
+  assert.equal(kernel({ sha: 'docs', parents: ['p', 'q'] }), false);
+  assert.equal(kernel({ sha: 'docs', parents: ['p', 'q', 'r'] }), false);
+  // A seat a label asks for looks at every head: its reason is not a file.
+  assert.equal(outsideSeat({ seat: 'kernel', map: MAP, changedBy, always: ['kernel'] })(plain('docs')), false);
+  assert.equal(outsideSeat({ seat: 'ux', map: MAP, changedBy, always: ['kernel'] })(plain('docs')), true);
+});
+
+test('changedBy: what a plain commit changed, with the name a file was renamed from', () => {
+  const asked = [];
+  const compare = (a, b) => {
+    asked.push(`${a}...${b}`);
+    return { merge_base_commit: { sha: a }, files: [{ filename: 'docs/new.md', previous_filename: 'packages/kernel/src/old.ts' }, { filename: 'docs/x.md' }] };
+  };
+  assert.deepEqual(changedBy(compare, { sha: 'c1', parents: ['p0'] }), ['docs/new.md', 'docs/x.md', 'packages/kernel/src/old.ts']);
+  assert.deepEqual(asked, ['p0...c1']);
+  // The file moved out of the kernel: the old name is still the kernel seat's.
+  const moved = outsideSeat({ seat: 'kernel', map: MAP, changedBy: (c) => changedBy(compare, c) });
+  assert.equal(moved({ sha: 'c1', parents: ['p0'] }), false);
+  // An answer of the compare API without its list is not a commit that changed nothing: the seat is asked.
+  assert.equal(changedBy(() => ({}), { sha: 'c1', parents: ['p0'] }), undefined);
+  assert.equal(outsideSeat({ seat: 'kernel', map: MAP, changedBy: (c) => changedBy(() => ({}), c) })({ sha: 'c1', parents: ['p0'] }), false);
+  // A list at the compare API's cap that git cannot complete is not known (filesOf).
+  const many = () => ({ merge_base_commit: { sha: 'p0' }, files: Array.from({ length: 300 }, (_, i) => ({ filename: `docs/${i}.md` })) });
+  assert.equal(changedBy(many, { sha: 'c1', parents: ['p0'] }, () => undefined), undefined);
+  assert.deepEqual(changedBy(many, { sha: 'c1', parents: ['p0'] }, () => 'docs/a.md\0docs/b.md\0'), ['docs/a.md', 'docs/b.md']);
+});
+
+test('mergeChecks: a seat is not asked again about a commit that changed none of its files', () => {
+  const REDACTION = 'packages/kernel/src/redaction/a.ts'; // R3, credentials and kernel
+  const KERNEL = 'packages/kernel/src/a.ts'; // R1, kernel
+  const commits = [{ sha: '1111111aaaa', parents: ['p0'] }, { sha: '2222222bbbb', parents: ['1111111aaaa'] }, { sha: HEAD, parents: ['2222222bbbb', 'main1'] }];
+  const reviews = ({ later, files = [REDACTION, KERNEL, ...later], comments = [verdict('credentials', '1111111'), verdict('kernel', '1111111')], ...over }) =>
+    merge({ files, commits, comments, changedBy: (c) => ({ '2222222bbbb': later })[c.sha], ...over }).find((c) => c.name === 'reviews');
+
+  // The fix after both passes touched only the kernel's file: credentials is not asked, kernel is, and is told where to look.
+  const fix = reviews({ later: [KERNEL] });
+  assert.equal(fix.ok, false);
+  assert.equal(fix.detail, `kernel: passed 1111111, but the head ${HEAD.slice(0, 8)} has later changes to ${KERNEL}`);
+  const again = reviews({ later: [KERNEL], comments: [verdict('credentials', '1111111'), verdict('kernel', '2222222')] });
+  assert.equal(again.ok, true);
+  // The gate's output is the record of a pass that was carried over.
+  assert.equal(again.detail, "R3: kernel, credentials; credentials's pass of 1111111 stands: 1 later commit(s) change no file it answers for");
+  // A file both seats answer for asks both.
+  assert.match(reviews({ later: [REDACTION] }).detail, /^kernel: passed 1111111.*; credentials: passed 1111111/);
+  // Docs route to no seat: both passes stand.
+  assert.equal(reviews({ later: ['docs/x.md'] }).ok, true);
+  // A commit that brings in another seat's file: that seat has no verdict yet, the others are not asked again.
+  const web = reviews({ later: ['packages/web/src/a.tsx'], runs: [...GREEN, run('web-e2e')] });
+  assert.equal(web.detail, 'ux: no verdict');
+  // What the commit changed is not known: nothing is carried over.
+  assert.match(reviews({ later: undefined, files: [REDACTION, KERNEL] }).detail, /^kernel: passed 1111111, but the head abcdef12 has later changes; credentials: passed 1111111, but the head abcdef12 has later changes$/);
+  // A block is not a pass to carry over.
+  assert.equal(reviews({ later: ['docs/x.md'], comments: [verdict('credentials', '1111111', 'block'), verdict('kernel', '1111111')] }).detail, 'credentials: block');
+  // A seat that a label asks for looks at every head, whatever the files.
+  const labelled = reviews({ later: ['docs/x.md'], files: ['docs/x.md', 'docs/y.md'], comments: [verdict('kernel', '1111111')], labels: ['ratchet-raise'] });
+  assert.equal(labelled.detail, `kernel: passed 1111111, but the head ${HEAD.slice(0, 8)} has later changes`);
+});
+
+test('mergeChecks: main merged in after a carried-over pass is still looked at for the seat\'s R3 files', () => {
+  const REDACTION = 'packages/kernel/src/redaction/a.ts';
+  const commits = [{ sha: '1111111aaaa', parents: ['p0'] }, { sha: '2222222bbbb', parents: ['1111111aaaa'] }, { sha: HEAD, parents: ['2222222bbbb', 'main1'] }];
+  const reviews = (brought) =>
+    merge({
+      files: [REDACTION, 'docs/x.md'],
+      commits,
+      changedBy: () => ['docs/x.md'],
+      // Asked of the merge only: a plain commit has no second parent to compare with.
+      baseSide: ({ parents }) => (assert.equal(parents.length, 2), { files: brought, from: 'fork', to: parents[1] }),
+      comments: [verdict('credentials', '1111111'), verdict('kernel', '1111111')],
+    }).find((c) => c.name === 'reviews');
+  assert.equal(reviews(['docs/of-main.md']).ok, true);
+  assert.match(reviews([REDACTION]).detail, /^kernel: main changed .* after your pass/);
+});
+
 test('checkProblems: required checks must have run; nothing failed or still running', () => {
   assert.deepEqual(checkProblems(GREEN, ['guards', 'quality', 'test']), []);
   // A docs-only change skips quality and test: skipped is green unless the name must succeed.
@@ -220,6 +330,11 @@ test('checkProblems: required checks must have run; nothing failed or still runn
     ['redaction has not run'],
   );
   assert.deepEqual(checkProblems([...GREEN, run('web-e2e', 'failure')], ['guards']), ['web-e2e is failure']);
+  // Code scanning's own check (`CodeQL`: failure when the pull request brings an alert at or over the
+  // repository's threshold) is not required by branch protection; the gate stops on it all the same,
+  // and passes the neutral it gives for alerts below the threshold.
+  assert.deepEqual(checkProblems([...GREEN, run('CodeQL', 'failure')], ['guards', 'quality', 'test']), ['CodeQL is failure']);
+  assert.deepEqual(checkProblems([...GREEN, run('CodeQL', 'neutral')], ['guards', 'quality', 'test']), []);
   assert.deepEqual(checkProblems([run('guards', null, 'in_progress')], ['guards']), ['guards is in_progress']);
   // The same name twice: one red run is red.
   assert.deepEqual(checkProblems([run('changes'), run('changes', 'cancelled')], []), ['changes is cancelled']);
@@ -333,6 +448,28 @@ test('RELEASE_AUDITS: every lockfile in the repository is audited before a relea
 
 test('releaseChecks: a release PR with notes, green checks, no blocker and a clean audit passes', () => {
   assert.deepEqual(failed(release()), []);
+});
+
+test('RELEASE_STATUS: every name is a release check, and what it leaves out is held elsewhere', () => {
+  const names = release().map((c) => c.name);
+  assert.deepEqual(RELEASE_STATUS.filter((n) => !names.includes(n)), []);
+  // Branch protection holds the checks and "not behind"; the `quality` job runs the audits on a release PR.
+  assert.deepEqual(names.filter((n) => !RELEASE_STATUS.includes(n)), ['open', 'checks', 'up-to-date', 'audit']);
+  const ci = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(ci, /startsWith\(github\.head_ref, 'release-please--'\)[^\n]*\n\s+run: node scripts\/pr-gate\.mjs audit\n/);
+  const gate = readFileSync(join(REPO_ROOT, '.github/workflows/review-gate.yml'), 'utf8');
+  assert.ok(gate.includes(`--only ${STATUS_CHECKS} --status review-gate`), 'the tests judge the status by the checks the workflow names');
+});
+
+test('public-text: an internal address in the title or body stops a merge and a release', () => {
+  const address = ['10', '1', '2', '3'].join('.');
+  assert.deepEqual(failed(merge()), []);
+  assert.deepEqual(failed(merge({ pr: pr({ title: `fix(kernel): reach ${address}` }) })), ['public-text']);
+  const said = merge({ pr: pr({ body: `## 合入后由合并线程写入的状态\n- ran on ${address}` }) }).find((c) => c.name === 'public-text');
+  // By place, never by the text: the status and the run's log are public.
+  assert.deepEqual(said.problems, ['the body, line 2: an internal address']);
+  const notes = pr({ title: 'chore(main): release 0.70.1', head: { sha: HEAD, ref: 'release-please--branches--main' }, body: `升级须知 这一版是什么 已知问题 回滚 ${address}` });
+  assert.deepEqual(failed(release({ pr: notes })), ['public-text']);
 });
 
 test('releaseChecks: each gate fails on its own', () => {
@@ -696,7 +833,10 @@ test('filesOf: a list at the compare API\'s cap is read from git, or is not know
   const never = () => assert.fail('GitHub had the whole list');
   assert.deepEqual(filesOf(listed(2), 'b', never), ['f0.ts', 'f1.ts']);
   assert.equal(filesOf(listed(299), 'b', never).length, 299);
-  assert.deepEqual(filesOf({}, 'b', never), []);
+  assert.deepEqual(filesOf({ files: [] }, 'b', never), []);
+  // An answer without a list is not known, which is not the same as nothing changed.
+  assert.equal(filesOf({}, 'b', never), undefined);
+  assert.equal(filesOf({ files: null }, 'b', never), undefined);
 
   // `answers` by command: what each call of it gives, in turn.
   const asked = [];
@@ -887,7 +1027,9 @@ process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer
     rmSync(dir, { recursive: true, force: true });
   }
 }
-const writeStatus = (answers) => runMerge(['--only', 'reviews,steward-only', '--status', 'review-gate'], answers);
+// The checks review-gate.yml names.
+const STATUS_CHECKS = 'reviews,steward-only,handoff,public-text';
+const writeStatus = (answers) => runMerge(['--only', STATUS_CHECKS, '--status', 'review-gate'], answers);
 const PULL = pr({ number: 7, commits: 1, changed_files: 1, base: { ref: 'main', sha: 'ba5e', repo: { default_branch: 'main' } }, user: { login: 'o' } });
 const comment = (body, association = 'OWNER') => ({ created_at: '2026-12-26T00:00:00Z', body, author_association: association });
 const ANSWERS = {
@@ -909,12 +1051,34 @@ test('--status: writes what the seats said on the head it judged, without readin
     endpoint: `repos/o/r/statuses/${HEAD}`,
     state: 'success',
     context: 'review-gate',
-    description: 'R1: kernel; hot docs untouched',
+    description: 'R1: kernel; hot docs untouched; the body says what to record; no internal address in the title or body',
     target_url: 'https://github.com/o/r/actions/runs/9',
   });
   // Its token may not read them, and its own run is one of them.
   assert.deepEqual(read.filter((endpoint) => endpoint.includes('check-runs')), []);
   assert.equal(writeStatus({ ...ANSWERS, 'repos/o/r/issues/7/comments': [] }).posted.state, 'pending');
+});
+
+test('--status: a pass stands over a later commit that GitHub shows to change none of the seat\'s files', () => {
+  const FIRST = '1111111111111111111111111111111111111111';
+  const answers = (changed) => ({
+    ...ANSWERS,
+    'repos/o/r/pulls/7': { ...PULL, commits: 2, changed_files: 2 },
+    'repos/o/r/pulls/7/files': [{ filename: 'packages/kernel/src/a.ts' }, { filename: 'docs/x.md' }],
+    [`repos/o/r/compare/ba5e...${HEAD}`]: { total_commits: 2, commits: [{ sha: FIRST, parents: [{ sha: 'ba5e' }] }, { sha: HEAD, parents: [{ sha: FIRST }] }] },
+    'repos/o/r/issues/7/comments': [comment(line('kernel', FIRST))],
+    ...(changed && { [`repos/o/r/compare/${FIRST}...${HEAD}`]: { merge_base_commit: { sha: FIRST }, files: changed } }),
+  });
+  const docs = writeStatus(answers([{ filename: 'docs/x.md' }]));
+  assert.equal(docs.code, 0, docs.stderr);
+  assert.equal(docs.posted.state, 'success');
+  assert.match(docs.posted.description, /^R1: kernel; kernel's pass of 1{40} stands: 1 later commit\(s\) change no file it answers for/);
+  const own = writeStatus(answers([{ filename: 'docs/x.md' }, { filename: 'packages/kernel/src/a.ts' }])).posted;
+  assert.deepEqual([own.state, own.description], ['failure', `kernel: passed ${FIRST}, but the head ${HEAD.slice(0, 8)} has later changes to packages/kernel/src/a.ts`]);
+  // The file left the kernel in that commit: its old name is the one the seat passed.
+  assert.equal(writeStatus(answers([{ filename: 'docs/a.md', previous_filename: 'packages/kernel/src/a.ts' }])).posted.state, 'failure');
+  // What the commit changed cannot be read: an error, not a pass that stands.
+  assert.equal(writeStatus(answers(undefined)).posted.state, 'error');
 });
 
 test('--status: what cannot be read is an error, never a pass', () => {
@@ -939,9 +1103,45 @@ test('--status: a draft waits, a record and a release pass without a seat', () =
   assert.equal(as({ title: 'docs(status): record v0.76.0' }, ['docs/STATUS.md']).state, 'success');
   assert.equal(as({ title: 'docs(status): record v0.76.0' }, ['docs/STATUS.md', 'packages/kernel/src/a.ts']).state, 'failure');
   assert.equal(as({ title: 'docs: record v0.76.0' }, ['docs/STATUS.md']).state, 'failure');
-  const release = { user: { login: 'github-actions[bot]' }, head: { sha: HEAD, ref: 'release-please--branches--main' } };
-  assert.match(as(release, ['CHANGELOG.md']).description, /^release PR/);
-  assert.equal(as(release, ['CHANGELOG.md', 'packages/kernel/src/a.ts']).state, 'pending');
+  // A record that needs no seat still may not publish what the repository must not hold.
+  const leaky = as({ title: 'docs(status): record v0.76.0', body: `seen on ${['10', '1', '2', '3'].join('.')}` }, ['docs/STATUS.md']);
+  assert.deepEqual([leaky.state, leaky.description], ['failure', 'the body, line 1: an internal address']);
+});
+
+test('--status: a release PR may merge when it may be released, and waits for its notes', () => {
+  const NOTES = '### 升级须知\n**这一版是什么**\n**已知问题**\n**回滚**';
+  const release = { title: 'chore(main): release 0.80.0', body: 'release-please wrote this', user: { login: 'github-actions[bot]' }, head: { sha: HEAD, ref: 'release-please--branches--main' } };
+  const as = (over, files = ['CHANGELOG.md'], more = {}) =>
+    writeStatus({
+      ...ANSWERS,
+      'repos/o/r/pulls/7': { ...PULL, changed_files: files.length, ...release, ...over },
+      'repos/o/r/issues/7/comments': [],
+      'repos/o/r/pulls/7/files': files.map((filename) => ({ filename })),
+      'repos/o/r/contents/docs/STATUS.md': STATUS_MD('开放'),
+      [`repos/o/r/contents/${LOOP_STATE}`]: '{}',
+      ...more,
+    });
+  // The notes go in last: until then it waits, it is not wrong.
+  assert.deepEqual([as({}).posted.state, as({}).posted.description.slice(0, 20)], ['pending', 'no 「升级须知」 in the bod']);
+  const ready = as({ body: NOTES });
+  assert.equal(ready.posted.state, 'success', ready.stderr);
+  assert.match(ready.posted.description, /^chore\(main\): release 0\.80\.0; hand-written notes are in the body; no open release blocker/);
+  // It asks no seat, runs no audit and reads no check run: branch protection and `quality` hold those.
+  assert.deepEqual(ready.read.filter((e) => /check-runs|compare|comments/.test(e)), []);
+  assert.doesNotMatch(ready.stdout, /audit|up-to-date|checks —/);
+  // An open blocker, a freeze that is not met and an internal address in the notes each stop it, notes or not.
+  const blocked = { 'repos/o/r/contents/docs/STATUS.md': STATUS_MD('开放（发版前必须关闭）') };
+  assert.deepEqual([as({ body: NOTES }, undefined, blocked).posted.state, as({}, undefined, blocked).posted.state], ['failure', 'failure']);
+  const frozen = { [`repos/o/r/contents/${LOOP_STATE}`]: '{"release":{"freeze":{"version":"0.80.0","since":"2026-12-30","tasks":[{"id":"RS2","what":"x"}],"legacy":[]}}}' };
+  assert.equal(as({ body: NOTES }, undefined, frozen).posted.state, 'failure');
+  assert.equal(as({ body: `${NOTES}\nrolled back on ${['10', '1', '2', '3'].join('.')}` }).posted.state, 'failure');
+  // What cannot be read has not passed.
+  const { 'repos/o/r/contents/docs/STATUS.md': gone, ...unread } = { ...ANSWERS, 'repos/o/r/pulls/7': { ...PULL, ...release, body: NOTES }, 'repos/o/r/pulls/7/files': [{ filename: 'CHANGELOG.md' }], [`repos/o/r/contents/${LOOP_STATE}`]: '{}' };
+  assert.equal(writeStatus(unread).posted.state, 'error');
+  // A commit of anybody else's on its branch needs its seats: then it is judged as any pull request.
+  const mixed = as({ body: NOTES }, ['CHANGELOG.md', 'packages/kernel/src/a.ts']).posted;
+  assert.equal(mixed.state, 'failure');
+  assert.match(mixed.description, /^kernel: no verdict; the body has no 「合入后/);
 });
 
 test('--status: a pull request against another branch writes none, not even on the same head', () => {

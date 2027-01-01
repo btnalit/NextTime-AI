@@ -1632,6 +1632,12 @@ export function isForbiddenError(err: unknown): boolean {
   return describeError(err).code === 'forbidden';
 }
 
+/** The kernel could not read what it was given (400 `invalid_params`) — for a read by an id that came
+ *  from the address, a link that lost part of it. */
+export function isInvalidParamsError(err: unknown): boolean {
+  return describeError(err).code === 'invalid_params';
+}
+
 /** #1198 UX P2: a member-management refusal with this `details.reason` (`principalRefusalCode`). */
 export function isPrincipalRefusal(err: unknown, reason: PrincipalRefusalReason): boolean {
   return err instanceof HttpError && err.kind === 'capability_error'

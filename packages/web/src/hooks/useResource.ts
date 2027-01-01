@@ -10,6 +10,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * A first load that fails is `error` (the page shows `ErrorBanner` + Retry); a *re*load that
  * fails keeps the data on screen and surfaces `refreshError` beside it instead of blanking the
  * list. Out-of-order responses are dropped by a request counter, and nothing is set after unmount.
+ * A change made here (`mutate`) while a read is on its way outlives its answer, as in
+ * `useCapability`: the answer may be from before the change, so the list is read once more.
  */
 export type ResourceState<T> =
   | { readonly status: 'loading' }
@@ -32,9 +34,8 @@ export interface Resource<T> {
 export function useResource<T>(loader: () => Promise<T>): Resource<T> {
   const [state, setState] = useState<ResourceState<T>>({ status: 'loading' });
   const requestSeq = useRef(0);
+  const changes = useRef(0);
   const mounted = useRef(true);
-  const stateRef = useRef(state);
-  stateRef.current = state;
 
   useEffect(() => {
     mounted.current = true;
@@ -43,17 +44,18 @@ export function useResource<T>(loader: () => Promise<T>): Resource<T> {
     };
   }, []);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (): Promise<void> => {
     const seq = ++requestSeq.current;
-    const current = stateRef.current;
-    if (current.status === 'ready') {
-      setState({ ...current, refreshing: true, refreshError: null });
-    } else {
-      setState({ status: 'loading' });
-    }
+    const changesBefore = changes.current;
+    setState((prev) =>
+      prev.status === 'ready'
+        ? { ...prev, refreshing: true, refreshError: null }
+        : { status: 'loading' },
+    );
     try {
       const data = await loader();
       if (!mounted.current || seq !== requestSeq.current) return;
+      if (changes.current !== changesBefore) return reload();
       setState({ status: 'ready', data, refreshing: false, refreshError: null });
     } catch (error) {
       if (!mounted.current || seq !== requestSeq.current) return;
@@ -70,6 +72,7 @@ export function useResource<T>(loader: () => Promise<T>): Resource<T> {
   }, [reload]);
 
   const mutate = useCallback((update: (data: T) => T) => {
+    changes.current += 1;
     setState((prev) => (prev.status === 'ready' ? { ...prev, data: update(prev.data) } : prev));
   }, []);
 

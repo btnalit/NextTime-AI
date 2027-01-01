@@ -56,6 +56,7 @@ import {
   type GoalPlan,
   GoalPlanValidationError,
   type PlanStep,
+  checksNotMade,
   planAsRead,
 } from './plan.js';
 import {
@@ -221,9 +222,11 @@ const PLANNER_RULES: readonly string[] = [
   'name only Worker versions listed in workers',
   'a Worker with startable false would not start for the requester now (why says why): a step naming it pauses the goal there',
   'a Worker’s inputSchema is the input it expects; its outputSchema is what it reports — a step is held to an output, and a later step can bind to it, only when the step sets outputSchema itself (copy the Worker’s); contractOmitted means the Worker declares a contract left out here for size',
+  'a step whose spec.capabilities — or, without them, its Worker’s — leave out assert_fact writes no Facts: every factsToAssert entry it reports is refused, the rest of its report stands',
   'workers[].hints are platform statistics over each version’s own recent Tasks (median tokens, primary outcomes), not a ranking: choose a Worker for what it does and its contract, and give little weight to a hint whose sufficient is false',
   'never write a credential: a gate authenticates with the credentials configured on it',
   `a review check is the requester's: keep it exactly as read (its criteria and passAt are sealed as ${REVIEW_SEALED}), or leave it out (a change to the goal's acceptance, for the requester to decide); write no review check of your own; a step a kept review names in subjects stays in the plan under its key`,
+  'an observe_predicate or fact_predicate check of the goal says in intent how it stands before the work: change (the default: not so yet) or hold (so already, and still so at the end); a step’s own checks take no intent. When the platform makes any check of the goal and a step can act (its spec.capabilities, or without them its Worker’s, name an execute-class one such as request_action, or it declares a reconcile), at least one check expects a change — intent change, or an observe_absent — or the plan is refused, naming the step',
   'deliverable, when the plan has one, names the text the goal hands its requester: the step and the field of that step’s output. Keep it; when another step now writes that text (its work redone under a new key), name that step — a change for the requester to decide. A plan that has none gets none from you',
   'a step of kind approval is a checkpoint: no Worker runs it, a person answers its prompt before the steps that depend on it start, and it reports nothing. Keep each exactly as read; one added, changed or left out, or a step that no longer waits on one, is a change for the requester to decide',
   'the budget does not change with a revision',
@@ -553,7 +556,8 @@ export function revisionProblems(err: unknown): readonly OutputProblem[] | null 
 /** The failure of `step` the planner is asked about, or `null` when the platform still moves the
  *  step on its own (a rework due, a transient failure under its attempt limit) or no plan change
  *  can be what it waits for (an outcome to reconcile, lost authority) — or, GO19, the step is of a
- *  kind this version does not run. */
+ *  kind this version does not run, or (OC-0) has an acceptance check it does not make: a plan that
+ *  could be proposed here would only leave the check out. */
 export async function plannableFailure(
   client: PoolClient,
   workspaceId: string,
@@ -562,6 +566,7 @@ export async function plannableFailure(
 ): Promise<PlanningFailureCategory | null> {
   const category = step.failureCategory;
   if (step.status !== 'failed' || category === null || !isWorkerPlanStep(entry)) return null;
+  if (checksNotMade(entry).length > 0) return null;
   if (!(PLANNING_FAILURE_CATEGORY_VALUES as readonly string[]).includes(category)) return null;
   const plannable = category as PlanningFailureCategory;
   if (plannable === 'contract_violation') {

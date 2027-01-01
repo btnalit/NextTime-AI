@@ -67,9 +67,8 @@ describe('renderVocabulary (legacy 968)', () => {
   it('says to leave factsToAssert empty when nothing can be written — ObjectTypes or not (review #481 on #1633)', () => {
     const none =
       '### Ontology vocabulary\n' +
-      'This workspace’s ontology declares no LinkType a Worker can write a Fact with: leave ' +
-      '`factsToAssert` empty and put your conclusions in `findings`, with what backs them in ' +
-      '`evidence`.';
+      'There is no LinkType you can write a Fact with: leave `factsToAssert` empty and put your ' +
+      'conclusions in `findings`, with what backs them in `evidence`.';
     expect(renderVocabulary(vocabulary([], []))).toBe(none);
     expect(
       renderVocabulary(vocabulary([['Host', ['hostname'], true]], [], { objectTypes: 3 })),

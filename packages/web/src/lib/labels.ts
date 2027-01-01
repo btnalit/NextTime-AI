@@ -176,7 +176,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
   agent_policy: { zh: '工作区策略', en: 'Agent policy' },
   agent_profile: { zh: '智能体配置', en: 'Agent profile' },
   capability_grant: { zh: '授权', en: 'Capability grant' },
-  // S11 P1-B (UX acceptance of #650, P3-1/P3-2): one name per concept, the 安装历史 tab's — a
+  // S11 P1-B (UX acceptance of #650, P3-1/P3-2): one name per concept, the 安装记录 tab's — a
   // module install or upgrade is one 安装记录, each thing it changed one 改动项.
   change_item: { zh: '改动项', en: 'Change' },
   change_segment: { zh: '安装记录', en: 'Install record' },
@@ -223,9 +223,9 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
 export const PLATFORM_AUDIT_RESOURCE_TYPE_LABELS: Readonly<
   Record<PlatformAuditResourceType, BilingualLabel>
 > = {
-  connector: { zh: '连接器', en: 'Connector' },
+  connector: { zh: '接入包', en: 'Connector' },
   llm_admin_token: { zh: '模型管理令牌', en: 'LLM admin token' },
-  llm_provider: { zh: '模型服务商', en: 'LLM provider' },
+  llm_provider: { zh: '供应商', en: 'Provider' },
   observations: { zh: '观测', en: 'Observations' },
   platform: { zh: '平台', en: 'Platform' },
   platform_settings: { zh: '平台设置', en: 'Platform settings' },
@@ -286,6 +286,11 @@ export function actorRuntimeLabel(runtime: string, t: Translate): string {
  *  visibly, via `statusChipStyle`'s own `unknown` fallback (never silently blanked). */
 export function roleLabel(role: string, t: Translate): string {
   return labelText(statusChipStyle('role', role), t);
+}
+
+/** What an account may do on the platform itself, as the words the users page uses for it. */
+export function platformRoleLabel(role: string, t: Translate): string {
+  return labelText(statusChipStyle('platformRole', role), t);
 }
 
 /** A workspace's name with its `purpose` spelled out where it is not the ordinary one — 「（试验）」

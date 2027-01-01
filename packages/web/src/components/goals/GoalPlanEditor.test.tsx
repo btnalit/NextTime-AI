@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import type { ApprovalPlanStep, GoalDetailWire, WorkerPlanStep } from '@nexttime/shared';
+import type {
+  AcceptanceCheck,
+  ApprovalPlanStep,
+  GoalDetailWire,
+  PlanStep,
+  WorkerPlanStep,
+} from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -8,7 +14,13 @@ import { HttpError } from '../../lib/http-client.js';
 import { stepApproval } from '../checkpoints/checkpoint-fixtures.test-helpers.js';
 import { GoalDetailPage } from './GoalDetailPage.js';
 import { GoalPlanEditor } from './GoalPlanEditor.js';
-import { GATE_ID, WORKER_ID, goalDetail, stepRun } from './goal-fixtures.test-helpers.js';
+import {
+  GATE_ID,
+  WORKER_ID,
+  checkBaseline,
+  goalDetail,
+  stepRun,
+} from './goal-fixtures.test-helpers.js';
 
 afterEach(cleanup);
 
@@ -857,6 +869,177 @@ describe('the plan editor on the goal page (S11 GO6, revise_goal)', () => {
     expect(confirm.contains(document.activeElement)).toBe(true);
     fireEvent.click(within(confirm).getByTestId('goal-plan-check-remove'));
     expect(focusedId()).toBe('goal-plan-add-confirm');
+  });
+
+  describe('RS2: what a check asks of the time before the work', () => {
+    const held = (over: Parameters<typeof checkBaseline>[0] = {}, intent?: 'hold') => {
+      const base = goalDetail();
+      return paused({
+        pauseReason: 'needs_decision',
+        pausedBy: null,
+        planRevision: {
+          ...base.planRevision,
+          plan: {
+            ...base.planRevision.plan,
+            acceptance: base.planRevision.plan.acceptance?.map(
+              (check) => ({ ...check, ...(intent ? { intent } : {}) }) as AcceptanceCheck,
+            ),
+          },
+        },
+        acceptance: { ...base.acceptance, checkBaselines: [checkBaseline(over)] },
+      });
+    };
+    const sentCheck = (http: { calls: { name: string; params: unknown }[] }) =>
+      (
+        http.calls.filter((call) => call.name === 'revise_goal').at(-1)?.params as {
+          plan: { acceptance: unknown[] };
+        }
+      ).plan.acceptance[0];
+    const accepted = {
+      revise_goal: () => ({ goalRunId: 'goal-1', revision: 2, status: 'accepted', hints: [] }),
+    };
+
+    it('要求保持 alone is a revision: the impact says so and the check is sent with it', async () => {
+      const detail = held({ holdMayBeDeclared: true });
+      const http = scriptedHttp(handlers(detail, workspace('p-alice', 'member'), accepted));
+      renderPage(http);
+      await openEditor();
+      const select = screen.getByTestId('goal-plan-check-intent') as HTMLSelectElement;
+      expect([...select.options].map((option) => option.textContent)).toEqual([
+        '期望变化',
+        '要求保持',
+      ]);
+      expect(select.value).toBe('change');
+      expect(screen.getByText('开工前应当还不成立，做完才成立。')).toBeTruthy();
+      fireEvent.change(select, { target: { value: 'hold' } });
+      expect(screen.getByText('开工前就应当成立，做完仍然成立。')).toBeTruthy();
+      const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
+      await waitFor(() => expect(submit.disabled).toBe(false));
+      fireEvent.click(submit);
+      const confirm = await screen.findByTestId('goal-plan-confirm');
+      expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
+        '验收检查 certs 从「期望变化」改成「要求保持」',
+      );
+      fireEvent.click(within(confirm).getByTestId('confirm-button'));
+      await waitFor(() =>
+        expect(http.calls.some((call) => call.name === 'revise_goal')).toBe(true),
+      );
+      expect(sentCheck(http)).toEqual({
+        ...detail.planRevision.plan.acceptance?.[0],
+        intent: 'hold',
+      });
+    });
+
+    it('back to 期望变化 is sent as the check that says none; put back as it was, nothing has changed', async () => {
+      const http = scriptedHttp(
+        handlers(
+          held({ intent: 'hold', status: 'unsatisfied' }, 'hold'),
+          workspace('p-alice', 'member'),
+          accepted,
+        ),
+      );
+      renderPage(http);
+      await openEditor();
+      const select = screen.getByTestId('goal-plan-check-intent') as HTMLSelectElement;
+      expect(select.value).toBe('hold');
+      const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
+      fireEvent.change(select, { target: { value: 'change' } });
+      await waitFor(() => expect(submit.disabled).toBe(false));
+      fireEvent.change(select, { target: { value: 'hold' } });
+      await waitFor(() => expect(submit.disabled).toBe(true));
+      fireEvent.change(select, { target: { value: 'change' } });
+      await send();
+      await waitFor(() =>
+        expect(http.calls.some((call) => call.name === 'revise_goal')).toBe(true),
+      );
+      expect(sentCheck(http)).toEqual(goalDetail().planRevision.plan.acceptance?.[0]);
+    });
+
+    it('a plan that acts is refused with nothing but 要求保持: warned at the choice, and the refusal reads in the reader’s words until something changes', async () => {
+      const http = scriptedHttp(
+        handlers(held({ holdMayBeDeclared: false }), workspace('p-alice', 'member'), {
+          revise_goal: () => {
+            throw new HttpError('capability_error', 'plan: invalid', 'invalid_params', {
+              problems: [
+                'acceptance[0] "certs": every check the platform makes says intent "hold", so none can tell whether the work was done, and step "apply" can act on something outside the platform — give at least one check that expects a change',
+              ],
+            });
+          },
+        }),
+      );
+      renderPage(http);
+      await openEditor();
+      const select = screen.getByTestId('goal-plan-check-intent');
+      expect(select.closest('li, div')?.parentElement?.textContent).toContain(
+        '所以改成「要求保持」会被拒绝',
+      );
+      fireEvent.change(select, { target: { value: 'hold' } });
+      await send();
+      const problem = await screen.findByTestId('goal-plan-acceptance-problem');
+      expect(problem.textContent).toContain('步骤「apply」却会动手');
+      expect(problem.textContent).not.toContain('intent');
+      fireEvent.change(within(step('apply')).getByTestId('goal-plan-step-attempts'), {
+        target: { value: '3' },
+      });
+      await waitFor(() => expect(screen.queryByTestId('goal-plan-acceptance-problem')).toBeNull());
+    });
+
+    it('of two checks that both hold already, one can say 要求保持: only the last that expects a change is warned of', async () => {
+      const detail = held({ holdMayBeDeclared: false });
+      const [certs] = detail.planRevision.plan.acceptance as [AcceptanceCheck];
+      const http = scriptedHttp(
+        handlers(
+          {
+            ...detail,
+            planRevision: {
+              ...detail.planRevision,
+              plan: {
+                ...detail.planRevision.plan,
+                acceptance: [certs, { ...certs, key: 'site' } as AcceptanceCheck],
+              },
+            },
+          },
+          workspace('p-alice', 'member'),
+        ),
+      );
+      renderPage(http);
+      await openEditor();
+      const checks = screen.getAllByTestId('goal-plan-check') as [HTMLElement, HTMLElement];
+      const warned = () =>
+        checks.map((check) => /这个计划会动手，[^。]*。/.exec(check.textContent ?? '')?.[0]);
+      const say = (index: 0 | 1, value: 'change' | 'hold') =>
+        fireEvent.change(within(checks[index]).getByTestId('goal-plan-check-intent'), {
+          target: { value },
+        });
+      expect(warned()).toEqual([undefined, undefined]);
+      say(0, 'hold');
+      expect(warned()).toEqual([
+        undefined,
+        '这个计划会动手，没有别的检查期望变化，所以改成「要求保持」会被拒绝。',
+      ]);
+      say(1, 'hold');
+      const refused = '这个计划会动手，现在没有一条检查期望变化，这样提交会被拒绝。';
+      expect(warned()).toEqual([refused, refused]);
+      say(0, 'change');
+      expect(warned()).toEqual([
+        '这个计划会动手，没有别的检查期望变化，所以改成「要求保持」会被拒绝。',
+        undefined,
+      ]);
+    });
+
+    it('is not asked on a goal an earlier release confirmed: nothing was looked at, nor will be', async () => {
+      const detail = paused();
+      const http = scriptedHttp(
+        handlers(
+          { ...detail, acceptance: { ...detail.acceptance, baselinesRequired: false } },
+          workspace('p-alice', 'member'),
+        ),
+      );
+      renderPage(http);
+      await openEditor();
+      expect(screen.getAllByTestId('goal-plan-check')).toHaveLength(1);
+      expect(screen.queryByTestId('goal-plan-check-intent')).toBeNull();
+    });
   });
 
   it('A3: the deliverable is picked from what the steps declare; changing it alone is a revision, and says so', async () => {
@@ -2077,5 +2260,30 @@ describe('the plan editor across an unmount (legacy 662)', () => {
     await screen.findByTestId('goal-detail');
     await waitFor(() => expect(sessionStorage.getItem('nexttime.drafts')).toBeNull());
     expect(screen.queryByTestId('goal-plan-editor')).toBeNull();
+  });
+
+  it('OC-0: nor while its plan has a check this version does not make; what was changed is kept for the upgrade', async () => {
+    const first = renderPage(scriptedHttp(handlers(paused(), workspace('p-alice', 'member'))));
+    await openEditor();
+    fireEvent.change(attempts(), { target: { value: '3' } });
+    await waitFor(() => expect(sessionStorage.getItem('nexttime.drafts')).not.toBeNull());
+    first.unmount();
+
+    const { planRevision } = goalDetail();
+    const [fetch, ...rest] = planRevision.plan.steps;
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'expiring' },
+      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+      relation: 'equals',
+    };
+    const steps = [{ ...fetch, acceptance: [compare] } as PlanStep, ...rest];
+    const later = paused({ planRevision: { ...planRevision, plan: { steps } } });
+    renderPage(scriptedHttp(handlers(later, workspace('p-alice', 'member'))));
+    const revise = (await screen.findByTestId('goal-op-revise')) as HTMLButtonElement;
+    expect(revise.disabled).toBe(true);
+    expect(screen.queryByTestId('goal-plan-editor')).toBeNull();
+    expect(sessionStorage.getItem('nexttime.drafts')).not.toBeNull();
   });
 });

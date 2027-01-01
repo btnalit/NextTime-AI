@@ -16,6 +16,7 @@ import {
 import { type ReactNode, useCallback, useState } from 'react';
 import { useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
+import { checkIntent, checkIntentLabel, intentChangeLine } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import {
   formatDateTime,
@@ -579,6 +580,7 @@ function PlannerProposal({
         result.hints
           .filter((hint) => isStepAuthorityHint(hint) || isStepContractHint(hint))
           .map((hint) => planHintText(hint, t, gateNames, 'revision')),
+      { goesOn: (result) => result.decision !== 'reject' && result.resumed },
     );
   const openProps = (decision: Decision) => ({
     open: open === decision,
@@ -850,7 +852,8 @@ function diffImpact(
 }
 
 /** UX P2-1 on #866: each acceptance check of the goal a revision added, dropped or changed, as
- *  its sentence (a changed one before and after). */
+ *  its sentence (a changed one before and after), with what an added one says of the time before the
+ *  work, and what a kept one says differently of it (RS2). */
 function acceptanceLines(
   acceptance: AcceptanceDiff,
   gateNames: ReadonlyMap<string, string>,
@@ -859,18 +862,35 @@ function acceptanceLines(
   const sentence = (check: AcceptanceDiff['added'][number]) =>
     planCheckSentence(check, gateNames, t);
   return [
-    ...acceptance.added.map((check) =>
-      t(`目标的验收新增：${sentence(check)}`, `Goal check added: ${sentence(check)}`),
-    ),
+    ...acceptance.added.map((check) => {
+      const intent = checkIntent(check);
+      const [zh, en] =
+        intent === null
+          ? ['', '']
+          : [`（${checkIntentLabel(intent, t)}）`, ` (${checkIntentLabel(intent, t)})`];
+      return t(
+        `目标的验收新增${zh}：${sentence(check)}`,
+        `Goal check added${en}: ${sentence(check)}`,
+      );
+    }),
     ...acceptance.removed.map((check) =>
       t(`目标的验收去掉：${sentence(check)}`, `Goal check dropped: ${sentence(check)}`),
     ),
-    ...acceptance.changed.map(({ before, after }) =>
-      t(
-        `目标的验收 ${after.key} 改了：原来「${sentence(before)}」，改为「${sentence(after)}」`,
-        `Goal check ${after.key} changed: was “${sentence(before)}”, now “${sentence(after)}”`,
-      ),
-    ),
+    ...acceptance.changed.flatMap(({ before, after }) => {
+      const intent = intentChangeLine(before, after, t);
+      const same = intent !== null && sentence(before) === sentence(after);
+      return [
+        ...(same
+          ? []
+          : [
+              t(
+                `目标的验收 ${after.key} 改了：原来「${sentence(before)}」，改为「${sentence(after)}」`,
+                `Goal check ${after.key} changed: was “${sentence(before)}”, now “${sentence(after)}”`,
+              ),
+            ]),
+        ...(intent === null ? [] : [same ? `${intent}${t('：', ': ')}${sentence(after)}` : intent]),
+      ];
+    }),
   ];
 }
 
@@ -1134,7 +1154,7 @@ function ProposedStep({
             {checks.map((check) => (
               <li key={check.key} className="row-wrap">
                 <span className="text-3">{checkKindLabel(check.kind, t)}</span>
-                <span>{planCheckSentence(check, gateNames, t)}</span>
+                <span className="wrap-anywhere">{planCheckSentence(check, gateNames, t)}</span>
               </li>
             ))}
           </ul>

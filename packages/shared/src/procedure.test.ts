@@ -253,14 +253,51 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
     for (const step of steps) expect(proposes(step)).toBe(false);
   });
 
-  it("RS2: a verify step's check may say its intent, read but not proposed", () => {
+  it('OC-0: a worker step may hold the checks of its plan step, read but not proposed', () => {
+    const { check: declared } = verify.check;
+    const compare = {
+      kind: 'observe_compare',
+      key: 'as_reported',
+      reading: { path: 'hosts' },
+      observe: {
+        gatekeeperId: DEF,
+        operation: declared.operation,
+        params: { site: 'main' },
+        path: 'hosts',
+      },
+      relation: 'same_set',
+    };
+    const proposes = (sent: unknown) =>
+      ProposeProcedureContentSchema.safeParse({ name: 'n', description: 'd', steps: [sent] })
+        .success;
+    expect(proposes(fetch)).toBe(true);
+    for (const acceptance of [[verify.check], [compare], [verify.check, compare]]) {
+      const step = { ...fetch, acceptance };
+      const read = ProcedureStepSchema.parse(step);
+      expect(read).toEqual(step);
+      expect(usesPlanTemplateFields({ steps: [read] })).toBe(true);
+      expect(proposes(step)).toBe(false);
+    }
+    // Only there: not in an operation step, nor as what a verify step checks.
+    const operation = { kind: 'operation', gatekeeperId: 'gk-1', operationName: 'cert.replace' };
+    expect(
+      ProcedureStepSchema.safeParse({ ...operation, acceptance: [verify.check] }).success,
+    ).toBe(true);
+    expect(ProcedureStepSchema.safeParse({ ...operation, acceptance: [compare] }).success).toBe(
+      false,
+    );
+    expect(ProcedureStepSchema.safeParse({ ...verify, check: compare }).success).toBe(false);
+  });
+
+  it("RS2: a verify step's check may say its intent", () => {
     const step = { ...verify, check: { ...verify.check, intent: 'hold' } };
     expect(ProcedureStepSchema.parse(step)).toEqual(step);
     const proposes = (sent: unknown) =>
       ProposeProcedureContentSchema.safeParse({ name: 'n', description: 'd', steps: [sent] })
         .success;
     expect(proposes(verify)).toBe(true);
-    expect(proposes(step)).toBe(false);
+    expect(proposes(step)).toBe(true);
+    expect(proposes({ ...verify, check: { ...verify.check, intent: 'keep' } })).toBe(false);
   });
 
   it("A3: a worker step may say the goal's deliverable is its own, naming the field alone", () => {

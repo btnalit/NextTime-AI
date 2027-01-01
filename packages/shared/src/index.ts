@@ -58,6 +58,7 @@ export * from './correlation.js';
 export * from './metrics.js';
 export * from './net-address.js';
 export * from './outbound-target.js';
+export * from './packaged-gate.js';
 export * from './release-channel.js';
 export * from './provider-health.js';
 export * from './secret-field-name.js';

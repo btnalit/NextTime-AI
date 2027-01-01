@@ -65,6 +65,7 @@ import {
   type TaskRow,
   type WorkerRunRow,
   cancelTaskRow,
+  factsUndeclaredBy,
   findGoalPlannerFamily,
   findGoalReviewerFamily,
   findOperations,
@@ -152,6 +153,7 @@ import {
   parseSetPolicyPayload,
   readEffectivePolicy,
   readGatekeeperPolicy,
+  ruleRequesterCanApprove,
   setAutoApprovedActionKind,
   setPolicy,
 } from '../../governance/policy/index.js';
@@ -423,6 +425,7 @@ import {
   setPrincipalRoleHandler,
 } from './members-handlers.js';
 import { listModelsHandler, readModelCatalog } from './models-catalog-handler.js';
+import { listMyActionRequestsHandler } from './my-action-requests-handler.js';
 import { assertVersionNameWithin } from './name-length.js';
 import { listNotificationsHandler, markNotificationsReadHandler } from './notification-handlers.js';
 import {
@@ -768,14 +771,18 @@ function toAuditQueryFilter(filter: Record<string, unknown> | undefined): AuditQ
 // `truncated: true` (docs/wire-contract-conventions.md §3), the convention `search` and
 // `list_action_requests` already follow.
 const auditQueryHandler: CapabilityHandler = async (client, workspaceId, params) => {
-  const { filter, limit, cursor } = params as {
+  const { filter, createdFrom, createdBefore, limit, cursor } = params as {
     filter?: Record<string, unknown>;
+    createdFrom?: string;
+    createdBefore?: string;
     limit?: number;
     cursor?: string;
   };
   const effectiveLimit = limit ?? toAuditQueryFilter(filter).limit;
   const page = await queryAuditPage(client, workspaceId, {
     ...toAuditQueryFilter(filter),
+    createdFrom,
+    createdBefore,
     limit: effectiveLimit,
     cursor,
   });
@@ -2266,10 +2273,11 @@ const listActionRequestsHandler: CapabilityHandler = async (client, workspaceId,
  *
  *  Legacy 218: it is ticked on one ActionRequest (`actionRequestId`), and allows the definition
  *  that request was made against — the one the person looked at — only: the rule records its
- *  digest, and a later revision with another definition goes back through approval
- *  (`policies.ts` `autoApproveConsent`). The request must be on the same gate and action kind
- *  (400), visible to the caller (404, like `get_action`), and made against the definition published
- *  now (409 `version_changed` otherwise: allowing "the latest" would allow one nobody saw).
+ *  digest, and has no say under a later revision with another definition (`policies.ts`
+ *  `autoApproveConsent`; legacy 1251: the workspace-wide rule applies, else the default). The
+ *  request must be on the same gate and action kind (400), visible to the caller (404, like
+ *  `get_action`), and made against the definition published now (409 `version_changed` otherwise:
+ *  allowing "the latest" would allow one nobody saw).
  *
  *  Who may tick it (legacy 218, found by the leftover-232 sweep and review #493): whoever may
  *  approve that very request — `assertMayApprove`, the gates `approve` itself applies: the
@@ -2310,8 +2318,13 @@ const setAutoApprovedActionKindHandler: CapabilityHandler = async (client, works
   // An "always allow" outlives this request: the self-approval narrowing in force now applies too,
   // even if it was set after the request was made (its own snapshot is what `approve` reads).
   if (caller.id === request.onBehalfOf) {
-    const rule = await readEffectivePolicy(client, workspaceId, gatekeeperId, actionKindTag);
-    if (rule?.requesterCanApprove === false) {
+    const { rule, everyGateRule } = await readEffectivePolicy(
+      client,
+      workspaceId,
+      gatekeeperId,
+      actionKindTag,
+    );
+    if (ruleRequesterCanApprove(rule ?? undefined, everyGateRule ?? undefined) === false) {
       throw new SelfApprovalNotAllowedError(request.id, caller.id);
     }
   }
@@ -2378,7 +2391,7 @@ async function definitionInForce(client: PoolClient, workspaceId: string, row: P
  *  workspace-wide any string became a row in the policy list every member reads. A gate-scoped
  *  `autoApprove: true` allows one published definition — the `operationVersion` the caller looked
  *  at (400 without it, 409 `version_changed` when another version is published now). The rule
- *  records that version's digest; a revision published later goes back through approval. */
+ *  records that version's digest and has no say under a revision published later. */
 const setPolicyHandler: CapabilityHandler = async (client, workspaceId, params) => {
   const { policy } = params as { policy: unknown };
   const payload = parseSetPolicyPayload(policy);
@@ -2916,12 +2929,19 @@ function toWireVocabulary(vocabulary: WorkerVocabulary | null) {
 /** Legacy 968: the vocabulary a Worker writes its Facts with — the workspace's published ontology
  *  less what a Handle may not write, the types its own Operations read and write first
  *  (`substrate/ontology/vocabulary.ts`). `null` when the workspace has published no ontology at
- *  all: then no Link write is checked (`ontology-guard.ts`) and there is no vocabulary to keep to. */
+ *  all: then no Link write is checked (`ontology-guard.ts`) and there is no vocabulary to keep to.
+ *  Legacy 1186: empty, ontology or not, for a Worker not declared to write Facts — its report's
+ *  are all refused (`worker-result-handler.ts`), so its context tells it to leave them out and put
+ *  what it found in `findings`. */
 async function readWorkerVocabulary(
   client: PoolClient,
   workspaceId: string,
+  taskId: string,
   ctx: Parameters<CapabilityHandler>[3],
 ): Promise<WorkerVocabulary | null> {
+  if ((await factsUndeclaredBy(client, workspaceId, taskId)) !== null) {
+    return { objectTypes: [], linkTypes: [], omittedObjectTypes: 0, omittedLinkTypes: 0 };
+  }
   const ontology = await loadPublishedOntology(client, workspaceId);
   if (ontology.linkTypes.size === 0) return null;
   const allowed = await readAllowedOperations(client, workspaceId, ctx);
@@ -3009,7 +3029,7 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
       // evaluation trial's Worker (review #501 on #1633): its world is the suite's fixtures, closed
       // to the workspace (application/eval-session), and its report writes no Fact.
       ...(ownWorker && task.purpose !== 'evaluation'
-        ? { ontologyVocabulary: await readWorkerVocabulary(client, workspaceId, ctx) }
+        ? { ontologyVocabulary: await readWorkerVocabulary(client, workspaceId, task.id, ctx) }
         : {}),
     }),
     resourceType: 'task',
@@ -3534,6 +3554,7 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['list_pending', listPendingHandler],
   ['get_action', getActionHandler],
   ['list_action_requests', listActionRequestsHandler],
+  ['list_my_action_requests', listMyActionRequestsHandler],
   ['set_auto_approved_action_kind', setAutoApprovedActionKindHandler],
   ['set_policy', setPolicyHandler],
   ['grant_capability', grantCapabilityHandler],

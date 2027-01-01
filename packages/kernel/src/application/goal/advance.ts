@@ -9,6 +9,7 @@ import {
   type StepRunWaitingReason,
   type TaskStatus,
   type WorkerPlanStep,
+  isStepCheckMade,
   isWorkerPlanStep,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -73,6 +74,15 @@ import {
 import { assembleStepInput } from './bindings.js';
 import { type CancellingOptions, advanceCancellingGoalRun } from './cancelling.js';
 import {
+  FACT_NOT_ADMISSIBLE,
+  type JudgedCheckBaseline,
+  NO_MATCHING_BASELINE,
+  declaredBaselineChecks,
+  ensureCheckBaselines,
+  holdMayBeDeclared,
+  workStarted,
+} from './check-baselines.js';
+import {
   type NotContinuedReason,
   type StepContinuationDecision,
   chainStalled,
@@ -82,7 +92,10 @@ import { type StepActionEffect, actionDisposition, stepActionEffect } from './di
 import { type GoalMoveActor, moveGoalRun, moveStepRun } from './moves.js';
 import {
   DEFAULT_MAX_ATTEMPTS,
+  GoalPlanSchema,
   type PlanStep,
+  type StepAcceptanceCheck,
+  checksNotMade,
   isPlatformAcceptanceCheck,
   kindNotRun,
   planStep,
@@ -157,7 +170,10 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      its Task, it moves nothing) and the GoalRun pauses `needs_decision`. So it does, whatever
  *      the phase, at a step of a kind this version does not run (GO19: `operation` — only the plan of
  *      a goal a later version made holds one): nothing of it is judged or started, and it stays where
- *      it is for the version that runs it.
+ *      it is for the version that runs it. And at a Worker step with an acceptance check this version
+ *      does not make (OC-0: `observe_compare`, likewise): no attempt of it starts and no round of it
+ *      opens or is judged; an attempt that was running is recorded, and the step waits on its
+ *      acceptance.
  *      **An approval step** (GO19a, `step-approvals.ts`) has no Task: it waits for a person
  *      (`waiting(step_approval)`), whose decision moves it in its own transaction. Here, only its
  *      time running out does: the request `expired` and the step `failed(not_approved)` together,
@@ -205,6 +221,14 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      before the run goes on, not before its work — the pause then says an earlier step may have
  *      removed the thing. The requester revises the check's params, or resumes, which looks again
  *      (`control.ts`). Every one that saw the thing → phase D.
+ *      RS2 (docs/pre-work-baseline-design-2026-12-23.md, I-BL1–I-BL5): so are the goal's own
+ *      `observe_predicate` and `fact_predicate` checks, in a run confirmed with
+ *      `baselines_required` (`check-baselines.ts`): each is judged once by its own rule before
+ *      anything starts — an approval step included — and must have come out as its `intent` says:
+ *      not held for a `change`, held for a `hold`. Once every baseline of both kinds has settled,
+ *      one that did not pauses the run `needs_decision`, naming all of them. Nobody can wave a
+ *      baseline through: the requester restores what a `hold` check expects and resumes, revises
+ *      the plan, or cancels.
  *   D. **Start** (running only). Every live step succeeded → `verifying`, a verification round
  *      opened and phase V run at once — once nothing of the run is left running: no Task of it (a
  *      step let finish after a revision) and no request of a superseded step still in flight (one
@@ -348,6 +372,34 @@ function unseenBaseline(
     return `${named}: before the goal's work ${afterWork ? 'went on' : 'started'} the gate answered with data that does not show the thing there (${PRESENCE_NOT_CONFIRMED}: an empty result, or not the shape the Operation's result mapping declares) — the params may name nothing, so the check could never show this goal removed it`;
   }
   return `${named}: the platform could not look before the goal's work ${afterWork ? 'went on' : 'started'} (${baseline.lastError ?? 'no reason recorded'})`;
+}
+
+/** RS2: a pause's detail for a check that was not made because its baseline is not as it expects
+ *  (I-BL1, I-BL2) — a revision or an earlier release let the run get this far. `null` for any other
+ *  check. */
+function noMatchingBaseline(check: AcceptanceCheckRow): string | null {
+  return check.lastError === NO_MATCHING_BASELINE
+    ? `acceptance check ${check.checkKey}: what the platform saw before the goal's work is not what the check expects, or it did not look (${NO_MATCHING_BASELINE}), so the check could not show what this goal did`
+    : null;
+}
+
+/** RS2: a pause's detail for one of the goal's own checks whose baseline is not as it expects
+ *  (before phase D). */
+function unexpectedBaseline({ check, baseline, verdict }: JudgedCheckBaseline): string {
+  const named = `acceptance check ${check.checkKey}`;
+  const afterWork = baseline.afterStepsStarted === true;
+  if (verdict === 'not_seen') {
+    return baseline.lastError === FACT_NOT_ADMISSIBLE
+      ? `${named}: before the goal's work ${afterWork ? 'went on' : 'started'} the graph held a Fact that satisfies it, but not one it may rest on (${FACT_NOT_ADMISSIBLE}: recorded by the requester's own source or by this goal, or not observed), so the platform cannot tell whether it held`
+      : `${named}: the platform could not look before the goal's work ${afterWork ? 'went on' : 'started'} (${baseline.lastError ?? 'no reason recorded'})`;
+  }
+  const when = afterWork
+    ? "the platform first looked after the goal's steps had started (the plan changed the check)"
+    : "the platform looked before the goal's work";
+  if (check.intent === 'change') {
+    return `${named}: ${when} and it held already${afterWork ? ' — an earlier step may have made it so' : ''}; it expects a change, so holding later would not show this goal made it`;
+  }
+  return `${named}: ${when} and it did not hold${baseline.lastError ? ` (${baseline.lastError})` : ''}; it says intent "hold", so it has to hold before the work as well as after it`;
 }
 
 /** A pause's detail for an `unavailable` fact check that saw no Fact it may rest on — told apart
@@ -547,6 +599,15 @@ function sealRefusedStartDetail(
  *  stands, so the version that runs it goes on from there. */
 function kindNotRunDetail(entry: PlanStep): string {
   return `${kindNotRun(entry)} — resume the run once the platform does, or cancel it`;
+}
+
+/** OC-0: why the run pauses at a step with acceptance checks this version does not make; `null` when
+ *  it makes them all. */
+function checksNotMadeDetail(entry: PlanStep): string | null {
+  const notMade = checksNotMade(entry);
+  return notMade.length === 0
+    ? null
+    : `${notMade.join('; ')} — resume the run once the platform does, or cancel it`;
 }
 
 /** Legacy 967 stage 3 (W3-3b): the pause's detail when an attempt that continues another is not
@@ -832,7 +893,7 @@ class Advance {
         }
       }
       await this.unblockSteps(await this.lockSteps());
-      if (this.status === 'running' && (await this.absenceBaselinesSeen(await this.lockSteps()))) {
+      if (this.status === 'running' && (await this.baselinesHold(await this.lockSteps()))) {
         await this.startSteps(await this.lockSteps());
       }
       if (this.status === 'running') await this.pauseIfStuck(await this.lockSteps());
@@ -989,6 +1050,17 @@ class Advance {
       'needs_decision',
       entry ? kindNotRunDetail(entry) : `step ${step.stepKey}: its plan entry is unreadable`,
     );
+    return null;
+  }
+
+  /** The acceptance checks `entry` declares, when this version makes each of them; otherwise `null`,
+   *  and the run pauses for a person (OC-0). */
+  private async checksToMake(
+    entry: WorkerPlanStep,
+  ): Promise<readonly StepAcceptanceCheck[] | null> {
+    const notMade = checksNotMadeDetail(entry);
+    if (notMade === null) return (entry.acceptance ?? []).filter(isStepCheckMade);
+    await this.pause('needs_decision', notMade);
     return null;
   }
 
@@ -1156,7 +1228,9 @@ class Advance {
           return;
         }
         // A paused run observes nothing: its resume opens the round (`verifyStep`).
-        if (this.status === 'running') await this.openStepRound(step, entry);
+        if (this.status !== 'running') return;
+        const checks = await this.checksToMake(entry);
+        if (checks) await this.openStepRound(step, checks);
         return;
       }
       await this.moveStep(step, 'succeed', { audit: delivered });
@@ -1339,16 +1413,18 @@ class Advance {
   /**
    * GO4b: a step waiting on its acceptance — see the module comment, phase A. Its current round is
    * the latest one opened since it started waiting; a round with a superseded check ended under a
-   * pause, so the run verifies the step again in a new one once it runs.
+   * pause, so the run verifies the step again in a new one once it runs. With a check this version
+   * does not make (OC-0) the step stays as it is, whatever its round came to.
    */
   private async verifyStep(step: StepRunRow): Promise<void> {
+    const entry = await this.workerEntry(step);
+    const checks = entry && (await this.checksToMake(entry));
+    if (!checks) return;
     if (step.waitingReason === 'acceptance_unavailable') {
       // Waits on a person, for whom the run paused: their resume verifies the step again.
       if (this.status !== 'running') return;
-      const entry = await this.workerEntry(step);
-      if (!entry) return;
       await this.holdStep(step, 'acceptance', { reverify: true });
-      await this.openStepRound(step, entry);
+      await this.openStepRound(step, checks);
       return;
     }
     const round = await readCurrentStepAcceptanceRound(
@@ -1359,9 +1435,7 @@ class Advance {
     );
     if (round.length === 0 || round.some((check) => check.status === 'superseded')) {
       if (this.status !== 'running') return;
-      const entry = await this.workerEntry(step);
-      if (!entry) return;
-      await this.openStepRound(step, entry);
+      await this.openStepRound(step, checks);
       return;
     }
     // The platform's settlement of each sets the run due.
@@ -1382,6 +1456,7 @@ class Advance {
         ? `acceptance check ${check.checkKey}: ${unmetEvidence(check)}`
         : (noFactSeen(check) ??
           neverSeenPresent(check) ??
+          noMatchingBaseline(check) ??
           `acceptance check ${check.checkKey}: could not be made (${check.lastError ?? 'no reason recorded'})`),
     );
     if (failed.length > 0) {
@@ -1409,15 +1484,18 @@ class Advance {
     });
   }
 
-  /** Opens a verification round of `step`'s declared checks for its current attempt. */
-  private async openStepRound(step: StepRunRow, entry: WorkerPlanStep): Promise<void> {
+  /** Opens a verification round of `step`'s declared `checks` for its current attempt. */
+  private async openStepRound(
+    step: StepRunRow,
+    checks: readonly StepAcceptanceCheck[],
+  ): Promise<void> {
     await openStepAcceptanceRound(this.client, this.ws, {
       goalRunId: this.goal.id,
       stepRunId: step.id,
       stepKey: step.stepKey,
       stepAttempt: step.attemptCount,
       planRevision: step.introducedInRevision,
-      checks: entry.acceptance ?? [],
+      checks,
       actorPrincipalId: this.requester,
     });
   }
@@ -1515,38 +1593,54 @@ class Advance {
 
   // ----- before D -----------------------------------------------------------------------------
 
-  /** S11 「门确认不存在」 B-c — see the module comment, before phase D. Whether every absence check
-   *  that needs a baseline has one that saw the thing; one still pending makes the run wait (its
-   *  settlement sets the run due), one that did not see it pauses the run for the requester. */
-  private async absenceBaselinesSeen(steps: readonly StepRunRow[]): Promise<boolean> {
+  /** S11 「门确认不存在」 B-c, RS2 — see the module comment, before phase D. Whether every baseline
+   *  the run goes by is as its check expects; one still pending makes the run wait (its settlement
+   *  sets the run due), and one that is not, once all have settled, pauses the run for the
+   *  requester. */
+  private async baselinesHold(steps: readonly StepRunRow[]): Promise<boolean> {
     const current = this.goal.currentRevision;
     if (current === null) throw new Error('advanceGoalRun: a running goal run has no revision');
-    const checks = requiredAbsenceChecks(await this.plan(current), steps);
-    if (!checks) {
+    const plan = GoalPlanSchema.safeParse(await this.plan(current)).data;
+    const absenceChecks = requiredAbsenceChecks(plan, steps);
+    const ownChecks = this.goal.baselinesRequired ? declaredBaselineChecks(plan) : [];
+    if (!plan || !absenceChecks || !ownChecks) {
       await this.pause('needs_decision', `revision ${current}: its plan is unreadable`);
       return false;
     }
-    if (checks.length === 0) return true;
-    const baselines = await ensureAbsenceBaselines(this.client, this.ws, {
-      goalRunId: this.goal.id,
-      checks,
-      retake: false,
-      actorPrincipalId: this.requester,
-    });
-    const unseen = baselines.filter(
-      ({ baseline }) =>
-        baseline.status === 'never_seen_present' || baseline.status === 'unavailable',
+    const taken = { goalRunId: this.goal.id, retake: false, actorPrincipalId: this.requester };
+    const absences =
+      absenceChecks.length > 0
+        ? await ensureAbsenceBaselines(this.client, this.ws, { ...taken, checks: absenceChecks })
+        : [];
+    const own =
+      ownChecks.length > 0
+        ? await ensureCheckBaselines(this.client, this.ws, { ...taken, checks: ownChecks })
+        : [];
+    if ([...absences, ...own].some(({ baseline }) => baseline.status === 'pending')) return false;
+    const unseen = absences.filter(({ baseline }) => baseline.status !== 'seen_present');
+    const unexpected = own.filter(({ verdict }) => verdict !== 'as_expected');
+    if (unseen.length === 0 && unexpected.length === 0) return true;
+    // No attempt starts while a look is pending, so one started at all started before this look.
+    const afterWork = steps.some((step) => step.attemptCount > 0);
+    const holdMay = await holdMayBeDeclared(
+      this.client,
+      this.ws,
+      plan,
+      { readOnly: this.goal.readOnly },
+      own,
     );
-    if (unseen.length > 0) {
-      // No attempt starts while a look is pending, so one started at all started before this look.
-      const afterWork = steps.some((step) => step.attemptCount > 0);
-      await this.pause(
-        'needs_decision',
-        `${unseen.map(({ check, baseline }) => unseenBaseline(check, baseline, afterWork)).join('; ')}; revise the check's params or the plan, resume to look again, ${afterWork ? "end the run on the requester's word (end_goal), " : ''}or cancel`,
-      );
-      return false;
-    }
-    return baselines.every(({ baseline }) => baseline.status === 'seen_present');
+    const named = [
+      ...unseen.map(({ check, baseline }) => unseenBaseline(check, baseline, afterWork)),
+      ...unexpected.map(unexpectedBaseline),
+    ];
+    const ways = [
+      `revise the check's params or the plan${holdMay === true ? ' (a check that is to hold all along says intent "hold")' : ''}`,
+      `resume to look again${unexpected.some(({ check }) => check.intent === 'hold') ? ' once what a "hold" check expects is restored' : ''}`,
+      ...(workStarted(steps) ? ["end the run on the requester's word (end_goal)"] : []),
+      'or cancel',
+    ];
+    await this.pause('needs_decision', `${named.join('; ')}; ${ways.join(', ')}`);
+    return false;
   }
 
   // ----- D ------------------------------------------------------------------------------------
@@ -1794,7 +1888,7 @@ class Advance {
     steps: readonly StepRunRow[],
   ): Promise<'started' | 'later' | 'stop'> {
     const entry = await this.workerEntry(step);
-    if (!entry) return 'stop';
+    if (!entry || !(await this.checksToMake(entry))) return 'stop';
     if (!(await this.inCurrentPlan(step))) {
       await this.pause('needs_decision', `step ${step.stepKey}: no longer in the current plan`);
       return 'stop';
@@ -1975,10 +2069,17 @@ class Advance {
     // `control.ts`): say so rather than send them to a retry that is refused.
     const waits: string[] = [];
     for (const step of failed) {
-      // GO19: nor does a retry run a step of a kind this version does not run.
+      // GO19: nor does a retry run a step of a kind this version does not run, or (OC-0) one with
+      // an acceptance check it does not make.
       const entry = await this.entry(step);
-      if (entry?.kind === 'operation') {
-        waits.push(`${kindNotRun(entry)} — resume the run once the platform does`);
+      const notDone =
+        entry === null
+          ? []
+          : entry.kind === 'operation'
+            ? [kindNotRun(entry)]
+            : checksNotMade(entry);
+      if (notDone.length > 0) {
+        waits.push(`${notDone.join('; ')} — resume the run once the platform does`);
         continue;
       }
       // GO19a: who said no, and why, is on the request, for whoever may read it.
@@ -2126,6 +2227,7 @@ class Advance {
           ? `acceptance check ${check.checkKey}: ${unmetEvidence(check)}`
           : (noFactSeen(check) ??
             neverSeenPresent(check) ??
+            noMatchingBaseline(check) ??
             `acceptance check ${check.checkKey}: ${check.status} (${check.lastError ?? 'no reason recorded'})`),
     );
     await this.pause(

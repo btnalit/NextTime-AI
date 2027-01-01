@@ -48,7 +48,7 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'That account already has a password — it cannot be merged',
   },
   last_admin: {
-    zh: '不能停用或降级最后一个活跃管理员',
+    zh: '平台至少要留一位启用的平台管理员，不能停用或降级最后一位',
     en: 'The last active administrator cannot be disabled or demoted',
   },
   // C10 (console-completion-plan §2b): the kernel split "you cannot disable yourself" out of
@@ -97,7 +97,7 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
   // verbatim.
   workspace_active: {
     zh: '该工作区仍在启用中，先停用（停用满 7 天后可清除）或等临时工作区到期',
-    en: 'The workspace is still active — disable it first (purgeable 7 days later), or wait for an ephemeral one to expire',
+    en: 'The workspace is still active — disable it first (purgeable 7 days later), or wait for a temporary one to expire',
   },
   retention_not_elapsed: {
     zh: '停用未满 7 天，还不能清除',
@@ -329,8 +329,8 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'What would change, or what the workspace has now, moved after you looked — nothing was written. Refresh, look again, then decide',
   },
   change_segment_not_found: {
-    zh: '这个工作区里没有这条安装记录，它可能属于另一个工作区。回到「安装历史」重新选择',
-    en: 'This workspace has no such install record — it may belong to another workspace. Pick it again from Install history',
+    zh: '这个工作区里没有这条安装记录，它可能属于另一个工作区。回到「安装记录」重新选择',
+    en: 'This workspace has no such install record — it may belong to another workspace. Pick it again from Install records',
   },
   change_segment_rolled_back: {
     zh: '这条安装记录已经撤销过了，本次没有写入任何内容。刷新后查看它现在的状态',
@@ -394,8 +394,8 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'A gate-host instance it created was changed after it was applied, so it is not what the rollback preview showed — nothing was written. Refresh to see what changed: put it back as it was under Integrations → Gate instances first, or deal with it by hand',
   },
   dependent_segments_applied: {
-    zh: '这份管理员提案的工作区部分已经在工作区里应用了，它们要用这些门宿主实例，所以不能撤销，本次没有写入任何内容。请这些工作区的所有者先在「安装历史」撤销它们',
-    en: 'Workspace parts of this admin proposal were applied and use these gate-host instances, so it cannot be rolled back — nothing was written. Ask those workspaces’ owners to roll theirs back in Install history first',
+    zh: '这份管理员提案的工作区部分已经在工作区里应用了，它们要用这些门宿主实例，所以不能撤销，本次没有写入任何内容。请这些工作区的所有者先在「安装记录」撤销它们',
+    en: 'Workspace parts of this admin proposal were applied and use these gate-host instances, so it cannot be rolled back — nothing was written. Ask those workspaces’ owners to roll theirs back in Install records first',
   },
   platform_change_segment_rolled_back: {
     zh: '这条平台变更记录已经撤销过了，本次没有写入任何内容。刷新后查看它现在的状态',

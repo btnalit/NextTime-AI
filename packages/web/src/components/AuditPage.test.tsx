@@ -3,9 +3,10 @@ import type { ExplainResultWire } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../hooks/usePermissions.js';
-import type { AuditRecordRow } from '../lib/audit.js';
+import { type AuditEntry, type AuditRecordRow, auditHref } from '../lib/audit.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { HttpError } from '../lib/http-client.js';
+import { saveAuditFilter } from '../lib/saved-audit-filters.js';
 import { AuditPage } from './AuditPage.js';
 import {
   comboboxOptionTexts,
@@ -103,11 +104,13 @@ const principalsPage = () => ({
   ],
 });
 
-function renderPage(http: CapabilityCaller, entry?: Parameters<typeof AuditPage>[0]['entry']) {
+/** The page's state is its address. */
+function renderPage(http: CapabilityCaller, entry?: AuditEntry) {
+  if (entry) window.location.hash = auditHref(entry);
   return render(
     <PermissionsProvider>
       <ToastProvider>
-        <AuditPage http={http} entry={entry} />
+        <AuditPage http={http} />
       </ToastProvider>
     </PermissionsProvider>,
   );
@@ -126,6 +129,27 @@ beforeEach(() => {
   window.location.hash = '';
 });
 
+/** Opens a row (its 「…的详情」 button) and returns what it shows. */
+function openRow(row: HTMLElement): HTMLElement {
+  fireEvent.click(within(row).getByTestId('audit-row-toggle'));
+  const id = within(row).getByTestId('audit-row-toggle').getAttribute('aria-controls');
+  return document.getElementById(id ?? '') as HTMLElement;
+}
+
+/** The tools by id are read only once 「高级」 is open. jsdom does not toggle a `<details>`. */
+function openAdvanced(): void {
+  const details = screen.getByTestId('audit-advanced') as HTMLDetailsElement;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+}
+
+/** The log's own page (limit 50): the pickers' audit scans ask for 200. */
+function logPages(http: { readonly calls: Call[] }): Call[] {
+  return http.calls.filter(
+    (c) => c.name === 'audit_query' && (c.params as { limit?: number }).limit === 50,
+  );
+}
+
 /** AuditPage.test.tsx (C22; S6-A A4 / C27, console-completion-plan §5.5). */
 describe('AuditPage entry points', () => {
   it('?nodeId= auto-runs explain and renders the Fact → Activity → Source chain with the WorkerRun links; Export calls export_prov{nodeId}', async () => {
@@ -133,6 +157,7 @@ describe('AuditPage entry points', () => {
     const http = scriptedHttp({
       explain: () => factExplain(),
       export_prov: () => ({ format: 'prov-json', document: { prefix: {} } }),
+      resolve_refs: () => ({ items: [{ id: 'task-1', kind: 'task', name: '每日对账' }] }),
       audit_query: () => ({ items: [] }),
       list_principals: principalsPage,
       list_gatekeepers: () => ({ items: [] }),
@@ -147,15 +172,15 @@ describe('AuditPage entry points', () => {
     expect(within(result).getByTestId('explain-link-task').getAttribute('data-ref-id')).toBe(
       'task-1',
     );
-    expect(
-      within(result).getByTestId('explain-link-task').querySelector('a')?.getAttribute('href'),
-    ).toBe('#/work/tasks/task-1');
+    // The Task by its own name, and a link to it.
+    const task = await within(result).findByRole('link', { name: /每日对账/ });
+    expect(task.getAttribute('href')).toBe('#/work/tasks/task-1');
     expect(within(result).getByTestId('explain-link-worker-run').getAttribute('data-ref-id')).toBe(
       'run-1',
     );
     expect(within(result).getByTestId('prov-raw')).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId('explain-export'));
+    fireEvent.click(screen.getByTestId('audit-export-prov'));
     await waitFor(() =>
       expect(http.calls.find((c) => c.name === 'export_prov')?.params).toEqual({
         nodeId: 'fact-1',
@@ -164,55 +189,64 @@ describe('AuditPage entry points', () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   });
 
-  it('?resourceType=&resourceId= pre-fills and runs the audit_query filter; rows show named actors and linked resources; Load more follows the cursor; Export serializes the loaded rows', async () => {
+  it('?resourceType=&resourceId= filters the log; names, load more, the export as a file, and a filter that applies as it is picked', async () => {
     const create = stubDownload();
-    const queries: unknown[] = [];
     const http = scriptedHttp({
-      audit_query: (params) => {
-        // The audit log's own page (limit 50) — the id pickers' audit scans ask for 200.
-        if ((params as { limit?: number }).limit === 50) queries.push(params);
-        const cursor = (params as { cursor?: string }).cursor;
-        return cursor === undefined
+      audit_query: (params) =>
+        (params as { cursor?: string }).cursor === undefined
           ? { items: [auditRow()], nextCursor: 'c-1' }
-          : { items: [auditRow({ id: 'audit-2', action: 'action_request.complete' })] };
-      },
+          : { items: [auditRow({ id: 'audit-2', action: 'action_request.complete' })] },
+      get_action: () => Promise.reject(new HttpError('network', 'offline')),
       list_principals: principalsPage,
       list_gatekeepers: () => ({ items: [] }),
     });
     renderPage(http, { resourceType: 'action_request', resourceId: 'ar-1' });
     const row = await screen.findByTestId('audit-row');
     // Legacy 669: the reads are left out by the kernel, before paging.
-    expect(queries[0]).toEqual({
+    expect(logPages(http)[0]?.params).toEqual({
       filter: { resourceType: 'action_request', resourceId: 'ar-1', excludeReads: true },
       limit: 50,
     });
     await waitFor(() => expect(row.textContent).toContain('Alice'));
-    expect(row.querySelector('[data-ref-kind="object"] a')?.getAttribute('href')).toBe(
+    // The raw record is in the opened row, secrets masked; closed, the row does not carry it.
+    expect(screen.queryByTestId('audit-payload')).toBeNull();
+    const detail = openRow(row);
+    expect(within(detail).getByTestId('audit-payload').textContent).toContain('[redacted]');
+    expect(document.body.textContent).not.toContain('sk-1');
+    expect(within(detail).getByTestId('audit-row-open').getAttribute('href')).toBe(
       '#/work/approvals/ar-1',
     );
-    expect(row.textContent).toContain('[redacted]');
-    expect(row.textContent).not.toContain('sk-1');
-    expect((screen.getByLabelText('资源 ID') as HTMLInputElement).value).toBe('ar-1');
+    // The list is already this object's: the row offers no link to narrow it to that.
+    expect(within(detail).queryByTestId('audit-row-only')).toBeNull();
     expect((screen.getByTestId('audit-actor-select') as HTMLSelectElement).value).toBe('');
+    expect((screen.getByLabelText('对象') as HTMLSelectElement).value).toBe('action_request');
 
-    fireEvent.click(screen.getByRole('button', { name: /加载更多/ }));
+    const loadMore = screen.getByRole('button', { name: /加载更多/ });
+    loadMore.focus();
+    fireEvent.click(loadMore);
     await waitFor(() => expect(screen.getAllByTestId('audit-row')).toHaveLength(2));
-    expect(queries[1]).toMatchObject({ cursor: 'c-1' });
+    // That was the last page: the button is gone, and focus stays beside where it was.
+    expect(document.activeElement).toBe(screen.getByTestId('audit-count'));
+    expect(logPages(http)[1]?.params).toMatchObject({ cursor: 'c-1' });
 
     fireEvent.click(screen.getByTestId('audit-export'));
+    const dialog = await screen.findByTestId('audit-export-dialog');
+    expect(within(dialog).getByTestId('audit-export-note').textContent).toContain('不会记入审计');
+    expect(dialog.textContent).toContain('全部 2 条');
+    fireEvent.click(within(dialog).getByLabelText(/JSON/));
+    fireEvent.click(within(dialog).getByTestId('audit-export-save'));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(http.calls.filter((c) => c.name === 'export_prov')).toHaveLength(0);
     // Legacy 669 (#501 P3-2): the file says whether the reads were in it.
     const exported = JSON.parse(
       await ((create.mock.calls[0] as unknown[] | undefined)?.[0] as Blob).text(),
     ) as { readsShown: boolean; count: number };
-    expect(exported).toMatchObject({ readsShown: false, count: 2 });
+    expect(exported).toMatchObject({ readsShown: false, truncated: false, count: 2 });
 
-    // Applying a new filter from the form re-queries with only the non-blank keys.
+    // A picked filter asks again at once, and is in the address.
     fireEvent.change(screen.getByTestId('audit-actor-select'), { target: { value: 'p-1' } });
-    fireEvent.click(screen.getByTestId('audit-apply'));
     await waitFor(() =>
-      expect(queries[queries.length - 1]).toEqual({
+      expect(logPages(http).at(-1)?.params).toEqual({
         filter: {
           actorPrincipalId: 'p-1',
           resourceType: 'action_request',
@@ -222,6 +256,255 @@ describe('AuditPage entry points', () => {
         limit: 50,
       }),
     );
+    expect(window.location.hash).toContain('actorPrincipalId=p-1');
+  });
+
+  it('an open row of a request says how it was decided and carried out, and leads to its provenance and history', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => ({ id: 'ws-1', name: 'Acme', caller: { id: 'p-1', role: 'owner' } }),
+      audit_query: () => ({ items: [auditRow()] }),
+      get_action: () => ({
+        id: 'ar-1',
+        status: 'executed',
+        gatekeeperId: 'gk-1',
+        actionKindTag: 'docker.container_restart',
+        resourceScope: 'web-1',
+        blastRadius: 'high',
+        awaitDecision: true,
+        params: {},
+        onBehalfOf: 'p-1',
+        actorRuntime: 'worker',
+        policyDecision: 'require_approval',
+        requestedAt: '2026-09-03T00:00:00.000Z',
+        executedAt: '2026-09-03T00:02:00.000Z',
+        parentWorkerRunId: 'run-1',
+        approvalDecisionId: 'dec-1',
+        decidedBy: 'p-1',
+        decidedAt: '2026-09-03T00:01:00.000Z',
+        decisionReason: 'change window',
+      }),
+      explain: () => factExplain(),
+      reconstruct: () => ({ object: null, facts: [], auditRecords: [auditRow()] }),
+      resolve_refs: () => ({ items: [] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http, { action: 'action_request.approve' });
+    const detail = openRow(await screen.findByTestId('audit-row'));
+    const facts = await within(detail).findByTestId('audit-request-facts');
+    expect(facts.textContent).toContain('change window');
+    expect(facts.textContent).toContain('已执行');
+    const [explainLink, historyLink] = [
+      within(detail).getByTestId('audit-row-explain'),
+      within(detail).getByTestId('audit-row-history'),
+    ];
+    // Over the same filtered list, so closing the drawer is back where the reader was.
+    expect(explainLink.getAttribute('href')).toBe(
+      auditHref({ action: 'action_request.approve', nodeId: 'dec-1' }),
+    );
+
+    window.location.hash = historyLink.getAttribute('href') as string;
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await screen.findByTestId('reconstruct-records');
+    expect(http.calls.find((c) => c.name === 'reconstruct')?.params).toEqual({ entityId: 'ar-1' });
+    fireEvent.click(
+      within(screen.getByTestId('audit-history')).getByRole('button', { name: '关闭' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('audit-history')).toBeNull());
+    expect(window.location.hash).toBe(auditHref({ action: 'action_request.approve' }));
+  });
+
+  it('typing in 动作 and pressing Enter takes a real action; only a whole name is offered as typed', async () => {
+    const http = scriptedHttp({
+      audit_query: () => ({ items: [auditRow()] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http);
+    const box = await screen.findByLabelText('动作');
+    openCombobox(box);
+    fireEvent.change(box, { target: { value: 'set_prin' } });
+    fireEvent.change(box, { target: { value: 'set_princ' } });
+    // It could be a whole name, so it is offered, after what it finds.
+    await waitFor(() => expect(comboboxOptionValues(box).at(-1)).toBe('set_princ'));
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() =>
+      expect(window.location.hash).toBe(auditHref({ action: 'set_principal_role' })),
+    );
+    fireEvent.change(box, { target: { value: '角色' } });
+    await waitFor(() => expect(comboboxOptionValues(box)).toContain('set_principal_role'));
+    expect(comboboxOptionValues(box)).not.toContain('角色');
+  });
+
+  it('an object without a name shows its short id; one named by a key shows the key', async () => {
+    const http = scriptedHttp({
+      audit_query: () => ({
+        items: [
+          auditRow({
+            id: 'a-1',
+            action: 'goal_run.pause',
+            resourceType: 'goal_run',
+            resourceId: '0f8c3706-1111-4222-8333-444455556666',
+            payload: { resultingStatus: 'paused' },
+          }),
+          auditRow({
+            id: 'a-2',
+            action: 'publish_operation',
+            resourceType: 'operation',
+            resourceId: null,
+            payload: { resourceRef: 'gk-1:container_restart' },
+          }),
+        ],
+      }),
+      resolve_refs: () => ({ items: [] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http);
+    const objects = await screen.findAllByTestId('audit-object');
+    expect(objects.map((object) => object.textContent)).toEqual([
+      '目标0f8c3706',
+      'Operationcontainer_restart',
+    ]);
+    expect(screen.getAllByTestId('audit-row')[0]?.textContent).toContain('已暂停');
+  });
+
+  it('an object’s history says what came of each act, leaves the reads out until asked, and says where it stops', async () => {
+    const reads = Array.from({ length: 998 }, (_, i) =>
+      auditRow({ id: `r-${i}`, action: 'get_action', payload: {} }),
+    );
+    const http = scriptedHttp({
+      get_workspace: () => ({ id: 'ws-1', name: 'Acme', caller: { id: 'p-1', role: 'owner' } }),
+      audit_query: () => ({ items: [auditRow()] }),
+      reconstruct: () => ({
+        object: null,
+        facts: [],
+        auditRecords: [
+          auditRow({
+            id: 'h-1',
+            action: 'approve_action',
+            payload: { outcome: 'refused', refusal: { code: 'forbidden', status: 403 } },
+          }),
+          auditRow({ id: 'h-2', payload: { resultingStatus: 'approved' } }),
+          ...reads,
+        ],
+      }),
+      resolve_refs: () => ({ items: [] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http, { historyOf: 'ar-1' });
+    const records = await screen.findByTestId('reconstruct-records');
+    const lines = within(records).getAllByRole('listitem');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]?.textContent).toContain('被拦下');
+    expect(lines[1]?.textContent).toContain('已批准');
+    expect(screen.getByTestId('reconstruct-capped').textContent).toContain('1000');
+    fireEvent.click(screen.getByLabelText('显示读操作（998 条）'));
+    expect(within(screen.getByTestId('reconstruct-records')).getAllByRole('listitem')).toHaveLength(
+      1000,
+    );
+  });
+
+  it('a history of nothing but reads says nothing changed it only when it holds every record', async () => {
+    const open = async (count: number) => {
+      const http = scriptedHttp({
+        audit_query: () => ({ items: [auditRow()] }),
+        reconstruct: () => ({
+          object: null,
+          facts: [],
+          auditRecords: Array.from({ length: count }, (_, i) =>
+            auditRow({ id: `r-${i}`, action: 'get_action', payload: {} }),
+          ),
+        }),
+        resolve_refs: () => ({ items: [] }),
+        list_principals: principalsPage,
+        list_gatekeepers: () => ({ items: [] }),
+      });
+      renderPage(http, { historyOf: 'ar-1' });
+      const text = (await screen.findByTestId('reconstruct-empty')).textContent;
+      cleanup();
+      return text;
+    };
+    expect(await open(3)).toBe('没有改动过它的记录，只有读操作。');
+    expect(await open(1000)).toBe('这 1000 条里都是读操作。');
+  });
+
+  it('a drawer a link opened over filters keeps them for the next node, and leaves focus on the list', async () => {
+    const http = scriptedHttp({
+      audit_query: () => ({ items: [auditRow()] }),
+      explain: () => factExplain(),
+      resolve_refs: () => ({ items: [] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http, { action: 'action_request.approve', nodeId: 'fact-1' });
+    const chain = await screen.findByTestId('explain-chain');
+    const hrefs = within(chain)
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'));
+    expect(hrefs).toContain(auditHref({ action: 'action_request.approve', nodeId: 'act-1' }));
+    fireEvent.click(
+      within(screen.getByTestId('audit-provenance')).getByRole('button', { name: '关闭' }),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('audit-log')));
+  });
+
+  it('「只看这个对象的记录」 leaves focus on the narrowed list', async () => {
+    const row = auditRow({ action: 'revoke_grant', resourceType: 'capability_grant' });
+    const http = scriptedHttp({
+      audit_query: () => ({ items: [row] }),
+      resolve_refs: () => ({ items: [] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http);
+    const link = within(openRow(await screen.findByTestId('audit-row'))).getByTestId(
+      'audit-row-only',
+    );
+    link.focus();
+    window.location.hash = link.getAttribute('href') as string;
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('audit-log')));
+  });
+
+  it('a thirteenth set of filters says which one it takes the place of, before it is saved', async () => {
+    window.localStorage.clear();
+    for (let i = 1; i <= 12; i++) saveAuditFilter('p-1', `set ${i}`, { action: `a.${i}` });
+    const http = scriptedHttp({
+      get_workspace: () => ({ id: 'ws-1', name: 'Acme', caller: { id: 'p-1', role: 'owner' } }),
+      audit_query: () => ({ items: [auditRow()] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http, { actingThrough: 'person' });
+    fireEvent.click(await screen.findByTestId('audit-save-filter'));
+    const dialog = await screen.findByTestId('audit-save-filter-dialog');
+    expect(dialog.textContent).toContain('最早的「set 1」会被删掉');
+    // One of the same name takes that one's place and no other.
+    fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: 'set 5' } });
+    expect(dialog.textContent).not.toContain('set 1');
+  });
+
+  it('a set of filters can be kept under a name, for this account in this browser, and removed', async () => {
+    window.localStorage.clear();
+    const http = scriptedHttp({
+      get_workspace: () => ({ id: 'ws-1', name: 'Acme', caller: { id: 'p-1', role: 'owner' } }),
+      audit_query: () => ({ items: [auditRow()] }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http, { actingThrough: 'person' });
+    fireEvent.click(await screen.findByTestId('audit-save-filter'));
+    const dialog = await screen.findByTestId('audit-save-filter-dialog');
+    expect(dialog.textContent).toContain('只存在这个浏览器里');
+    fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: '本人做的' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }));
+    const link = await screen.findByRole('link', { name: '本人做的' });
+    expect(link.getAttribute('href')).toBe(auditHref({ actingThrough: 'person' }));
+    expect(link.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '删除保存的筛选「本人做的」' }));
+    expect(screen.queryByTestId('audit-saved')).toBeNull();
   });
 
   it('?resourceType=__proto__ in the URL renders the page instead of crashing it', async () => {
@@ -296,8 +579,9 @@ describe('AuditPage entry points', () => {
     renderPage(http, { actionRequestId: 'ar-1' });
     const notice = await screen.findByTestId('approval-context-unavailable');
     expect(notice.textContent).toContain('操作员和工作区所有者');
-    const chip = await screen.findByText((_, el) => el?.getAttribute('data-ref-id') === 'ar-1');
-    expect(chip.querySelector('a')).toBeNull();
+    const detail = openRow(await screen.findByTestId('audit-row'));
+    expect(within(detail).getByTestId('audit-request-not-readable')).toBeTruthy();
+    expect(within(detail).queryByTestId('audit-row-open')).toBeNull();
     expect(http.calls.some((c) => c.name === 'get_action')).toBe(false);
   });
 
@@ -346,7 +630,7 @@ describe('AuditPage entry points', () => {
     },
   );
 
-  it('?actionRequestId= shows the approval context, explains its decision node and filters the audit log on the request', async () => {
+  it('?actionRequestId= shows the approval context, leads to its decision’s provenance and filters the audit log on the request', async () => {
     const http = scriptedHttp({
       get_action: () => ({
         id: 'ar-1',
@@ -410,6 +694,8 @@ describe('AuditPage entry points', () => {
       '#/work/approvals/ar-1',
     );
 
+    expect(http.calls.some((c) => c.name === 'explain')).toBe(false);
+    fireEvent.click(screen.getByTestId('approval-context-explain'));
     const result = await screen.findByTestId('explain-result');
     expect(http.calls.find((c) => c.name === 'explain')?.params).toEqual({ nodeId: 'dec-1' });
     // Legacy sweep (console batch, 2026-10-16): the Decision status reads as a label.
@@ -447,17 +733,16 @@ describe('AuditPage entry points', () => {
       within(row).getByTestId('audit-acting-through').getAttribute('data-acting-through');
     expect(rows.map(through)).toEqual(['person', 'worker_handle', 'unrecorded']);
     expect(within(rows[0] as HTMLElement).getByTestId('audit-acting-through').textContent).toBe(
-      '经由 本人',
+      '本人',
     );
     expect(within(rows[2] as HTMLElement).getByTestId('audit-acting-through').textContent).toBe(
-      '经由 未记录',
+      '未记录',
     );
 
-    const form = screen.getByTestId('audit-query-form');
-    const select = within(form).getByLabelText('经由') as HTMLSelectElement;
+    const select = screen.getByLabelText('经由') as HTMLSelectElement;
     expect(select.tagName).toBe('SELECT');
     expect([...select.options].map((option) => option.textContent)).toEqual([
-      '任意',
+      '全部',
       '本人',
       '管理员智能体',
       '入口智能体',
@@ -468,11 +753,10 @@ describe('AuditPage entry points', () => {
       '定时任务',
     ]);
     fireEvent.change(select, { target: { value: 'entry_agent' } });
-    fireEvent.click(within(form).getByRole('button', { name: '应用' }));
     await waitFor(() =>
-      expect(http.calls.at(-1)).toEqual({
-        name: 'audit_query',
-        params: { filter: { actingThrough: 'entry_agent', excludeReads: true }, limit: 50 },
+      expect(logPages(http).at(-1)?.params).toEqual({
+        filter: { actingThrough: 'entry_agent', excludeReads: true },
+        limit: 50,
       }),
     );
     // The narrowed list says which rows it can hold: none of the unrecorded ones.
@@ -489,9 +773,7 @@ describe('AuditPage entry points', () => {
     });
     renderPage(http);
     await screen.findByTestId('audit-empty');
-    const toggle = screen
-      .getByTestId('audit-show-reads-toggle')
-      .querySelector('input') as HTMLInputElement;
+    const toggle = screen.getByLabelText('显示读操作') as HTMLInputElement;
     expect(toggle.checked).toBe(false);
     const pages = () =>
       http.calls.filter(
@@ -499,8 +781,7 @@ describe('AuditPage entry points', () => {
       );
 
     // A write by name: the reads stay out.
-    fireEvent.change(screen.getByLabelText('动作'), { target: { value: 'assert_fact' } });
-    fireEvent.click(screen.getByTestId('audit-apply'));
+    await pickComboboxOption(screen.getByLabelText('动作'), 'assert_fact');
     await waitFor(() =>
       expect(pages().at(-1)?.params).toEqual({
         filter: { action: 'assert_fact', excludeReads: true },
@@ -510,8 +791,7 @@ describe('AuditPage entry points', () => {
     expect(toggle.checked).toBe(false);
 
     // A read by name: asked for with the reads, the toggle says so.
-    fireEvent.change(screen.getByLabelText('动作'), { target: { value: 'list_grants' } });
-    fireEvent.click(screen.getByTestId('audit-apply'));
+    await pickComboboxOption(screen.getByLabelText('动作'), 'list_grants');
     await waitFor(() =>
       expect(pages().at(-1)?.params).toEqual({ filter: { action: 'list_grants' }, limit: 50 }),
     );
@@ -549,7 +829,7 @@ describe('AuditPage entry points', () => {
     expect(pages().at(-1)?.params).toEqual({ limit: 50 });
     expect(screen.queryByTestId('audit-empty')).toBeNull();
     // Legacy 479 (same class): the button went away; focus is on the toggle that now says so.
-    const toggle = screen.getByTestId('audit-show-reads-toggle').querySelector('input');
+    const toggle = screen.getByLabelText('显示读操作') as HTMLInputElement;
     expect(document.activeElement).toBe(toggle);
     expect(toggle?.checked).toBe(true);
   });
@@ -579,9 +859,7 @@ describe('AuditPage entry points', () => {
     const list = await screen.findByTestId('audit-list');
     const rows = within(list).getAllByTestId('audit-row');
     const rowOf = (action: string) => {
-      const found = rows.find((row) =>
-        Array.from(row.querySelectorAll('.mono')).some((el) => el.textContent === action),
-      );
+      const found = rows.find((row) => row.dataset.action === action);
       if (!found) throw new Error(`no row for ${action}`);
       return found;
     };
@@ -589,7 +867,6 @@ describe('AuditPage entry points', () => {
     const unchanged = within(rowOf('set_principal_role')).getByTestId('audit-unchanged');
     expect(unchanged.textContent).toBe('未改变');
     expect(tipOf(unchanged)).toContain('什么也没有写');
-    expect(unchanged.parentElement?.classList.contains('audit-row-title')).toBe(true);
     const refused = rowOf('rotate_api_key');
     expect(within(refused).getByTestId('audit-refused')).toBeTruthy();
     expect(within(refused).queryByTestId('audit-unchanged')).toBeNull();
@@ -619,9 +896,7 @@ describe('AuditPage entry points', () => {
     const list = await screen.findByTestId('audit-list');
     const rows = within(list).getAllByTestId('audit-row');
     const rowOf = (action: string) => {
-      const found = rows.find((row) =>
-        Array.from(row.querySelectorAll('.mono')).some((el) => el.textContent === action),
-      );
+      const found = rows.find((row) => row.dataset.action === action);
       if (!found) throw new Error(`no row for ${action}`);
       return found;
     };
@@ -676,15 +951,11 @@ describe('AuditPage entry points', () => {
     const list = await screen.findByTestId('audit-list');
     const rows = within(list).getAllByTestId('audit-row');
     const rowOf = (action: string) => {
-      const found = rows.find((row) =>
-        Array.from(row.querySelectorAll('.mono')).some((el) => el.textContent === action),
-      );
+      const found = rows.find((row) => row.dataset.action === action);
       if (!found) throw new Error(`no row for ${action}`);
       return found;
     };
-    const meta = (row: HTMLElement) => row.querySelector('.data-row-meta') as HTMLElement;
-
-    const migration = meta(rowOf('principal.disabled_api_key_cleared'));
+    const migration = rowOf('principal.disabled_api_key_cleared');
     expect(within(migration).getByTestId('audit-by-migration').textContent).toBe('升级时写入');
     expect(tipOf(within(migration).getByTestId('audit-by-migration'))).toContain(
       '不是哪位成员的操作',
@@ -693,37 +964,30 @@ describe('AuditPage entry points', () => {
       'core/0059_disabled_principal_no_api_key',
     );
     expect(within(migration).queryByTestId('audit-acting-through')).toBeNull();
-    // The member it acted on is still there, as what the row is about — not as its actor.
-    expect(migration.querySelector('[data-ref-kind="principal"]')).toBeNull();
-    const subject = migration.querySelector('[data-ref-kind="object"][data-ref-id="p-1"]');
-    // UX acceptance of #1220 (P2): by its name, not only its id.
-    expect(subject?.querySelector('.ref-chip-name')?.textContent).toBe(
-      `账号 ${principal.displayName}`,
+    // The member it acted on is still there, as what the row is about — not as its actor — and by
+    // name (UX acceptance of #1220, P2).
+    expect(within(migration).getByTestId('audit-object').textContent).toBe(
+      `账号${principal.displayName}`,
     );
-
     // It acted on that member, so no 「记在 …」 repeats them.
     expect(within(migration).queryByTestId('audit-by-migration-recorded-under')).toBeNull();
 
     // A row about something else keeps whose rule it was, as 「记在 [member]」 — not as its actor.
-    const policyRow = meta(rowOf('policy.auto_approve_definition_unproven'));
+    const policyRow = rowOf('policy.auto_approve_definition_unproven');
     // UX acceptance of #1220 (P3): governance 0020's rows read by their label, not the action name.
-    expect(rowOf('policy.auto_approve_definition_unproven').textContent).toContain(
-      '自动批准规则已暂停',
-    );
+    expect(policyRow.textContent).toContain('自动批准规则已暂停');
     expect(within(policyRow).getByTestId('audit-by-migration').textContent).toBe('升级时写入');
     expect(within(policyRow).queryByTestId('audit-acting-through')).toBeNull();
-    const recordedUnder = within(policyRow).getByTestId('audit-by-migration-recorded-under');
-    expect(recordedUnder.textContent).toContain('记在');
     expect(
-      recordedUnder.querySelector('[data-ref-kind="principal"][data-ref-id="p-1"]'),
-    ).not.toBeNull();
-    expect(policyRow.querySelectorAll('[data-ref-kind="principal"]')).toHaveLength(1);
+      within(policyRow).getByTestId('audit-by-migration-recorded-under').textContent,
+    ).toContain(`记在 ${principal.displayName}`);
+    expect(within(policyRow).getAllByText(principal.displayName)).toHaveLength(1);
 
     for (const action of ['disable_principal', 'set_principal_role']) {
-      const person = meta(rowOf(action));
+      const person = rowOf(action);
       expect(within(person).queryByTestId('audit-by-migration')).toBeNull();
       expect(within(person).getByTestId('audit-acting-through')).toBeTruthy();
-      expect(person.querySelector('[data-ref-kind="principal"][data-ref-id="p-1"]')).not.toBeNull();
+      expect(within(person).getByText(principal.displayName)).toBeTruthy();
     }
   });
 
@@ -761,9 +1025,7 @@ describe('AuditPage entry points', () => {
     const list = await screen.findByTestId('audit-list');
     const rows = within(list).getAllByTestId('audit-row');
     const rowOf = (action: string) => {
-      const found = rows.find((row) =>
-        Array.from(row.querySelectorAll('.mono')).some((el) => el.textContent === action),
-      );
+      const found = rows.find((row) => row.dataset.action === action);
       if (!found) throw new Error(`no row for ${action}`);
       return found;
     };
@@ -779,7 +1041,6 @@ describe('AuditPage entry points', () => {
     // tooltip names the section the reason is in.
     const chip = within(write).getByTestId('audit-refused');
     expect(chip.parentElement?.className).toBe('audit-refused');
-    expect(chip.parentElement?.parentElement?.classList.contains('audit-row-title')).toBe(true);
     expect(tipOf(chip)).toContain('「负载」');
     expect(within(rowOf('list_grants')).getByTestId('audit-refused-code').textContent).toBe(
       'forbidden',
@@ -882,7 +1143,7 @@ describe('AuditPage entry points', () => {
 });
 
 describe('AuditPage degraded states', () => {
-  it('audit_query 403 → auditor-role explanation; explain error → banner with the code; principals 403 → the actor filter is a text input', async () => {
+  it('audit_query 403 → auditor-role explanation; explain error → banner with the code', async () => {
     const http = scriptedHttp({
       audit_query: () =>
         Promise.reject(new HttpError('capability_error', 'role "member"', 'forbidden')),
@@ -893,11 +1154,12 @@ describe('AuditPage degraded states', () => {
     });
     renderPage(http);
     await screen.findByTestId('audit-query-forbidden');
-    await screen.findByTestId('audit-actor-input');
-    expect(screen.queryByTestId('audit-actor-select')).toBeNull();
+    // Nothing to filter: only who may read it. The tools by id are still there.
+    expect(screen.queryByTestId('audit-filters')).toBeNull();
 
-    fireEvent.change(screen.getByLabelText('节点 ID'), { target: { value: 'nope' } });
-    fireEvent.submit(screen.getByTestId('explain-form'));
+    openAdvanced();
+    fireEvent.change(await screen.findByLabelText('哪一条'), { target: { value: 'nope' } });
+    fireEvent.submit(screen.getAllByTestId('explain-form')[0] as HTMLElement);
     const banner = await screen.findByTestId('explain-error');
     expect(banner.getAttribute('data-error-code')).toBe('not_found');
     // Legacy 421: a Decision the reader may not see answers like a missing one; the banner says so.
@@ -917,26 +1179,27 @@ describe('AuditPage degraded states', () => {
     });
     renderPage(http, { nodeId: 'fact-1' });
     await screen.findByTestId('explain-result');
-    fireEvent.click(screen.getByTestId('explain-export'));
-    const error = await screen.findByTestId('explain-export-error');
+    fireEvent.click(screen.getByTestId('audit-export-prov'));
+    const error = await screen.findByTestId('audit-export-prov-error');
     expect(error.textContent).toMatch(/或者你无权查看它/);
     // Legacy 430: the node is a Fact, so nothing about who may see Decisions.
     expect(error.textContent).not.toMatch(/决定/);
   });
 
-  it('export_prov 403 explains the auditor requirement instead of failing silently', async () => {
+  it('a role that may not export provenance is told who may, with no button to be refused by', async () => {
     const http = scriptedHttp({
+      get_workspace: () => ({ id: 'ws-1', name: 'Acme', caller: { id: 'p-1', role: 'member' } }),
       explain: () => factExplain(),
-      export_prov: () =>
-        Promise.reject(new HttpError('capability_error', 'role "member"', 'forbidden')),
-      audit_query: () => ({ items: [] }),
+      audit_query: forbidden,
       list_principals: principalsPage,
       list_gatekeepers: () => ({ items: [] }),
     });
     renderPage(http, { nodeId: 'fact-1' });
     await screen.findByTestId('explain-result');
-    fireEvent.click(screen.getByTestId('explain-export'));
-    await screen.findByTestId('explain-export-forbidden');
+    expect((await screen.findByTestId('audit-export-prov-refused')).textContent).toContain(
+      '审计员',
+    );
+    expect(screen.queryByTestId('audit-export-prov')).toBeNull();
   });
 });
 
@@ -974,7 +1237,7 @@ function optionValues(select: HTMLElement): string[] {
 
 /** Field-inventory §11 / issues 5, 6, 14: the audit page's id filters offer what exists. */
 describe('AuditPage pickers', () => {
-  it('resource id: no type → a note; a type → its list capability (list_gatekeepers) as choices; picking fills the id and the filter', async () => {
+  it('object: no type → no second filter; a type → its list capability (list_gatekeepers) as choices; picking one filters', async () => {
     const queries: unknown[] = [];
     const http = scriptedHttp({
       audit_query: (params) => {
@@ -998,20 +1261,16 @@ describe('AuditPage pickers', () => {
       search: () => ({ items: [] }),
     });
     renderPage(http);
-    await screen.findByTestId('audit-resource-id-no-source');
-    const box = screen.getByLabelText('资源 ID');
-    openCombobox(box);
-    expect(comboboxOptionValues(box)).toEqual([]);
+    const type = await screen.findByLabelText('对象');
+    expect(screen.queryByLabelText('哪一个')).toBeNull();
 
-    fireEvent.change(screen.getByLabelText('资源类型'), { target: { value: 'gatekeeper' } });
+    fireEvent.change(type, { target: { value: 'gatekeeper' } });
+    const box = await screen.findByLabelText('哪一个');
     await findComboboxOption(box, 'docker-prod');
     expect(comboboxOptionValues(box)).toContain('gk-1');
 
     await pickComboboxOption(box, 'docker-prod');
-    expect((screen.getByLabelText('资源 ID') as HTMLInputElement).value).toBe('gk-1');
-    expect(screen.getByTestId('audit-resource-id-picked').textContent).toContain('docker-prod');
-
-    fireEvent.click(screen.getByTestId('audit-apply'));
+    expect((screen.getByLabelText('哪一个') as HTMLInputElement).value).toContain('docker-prod');
     await waitFor(() =>
       expect(queries.at(-1)).toEqual({
         filter: { resourceType: 'gatekeeper', resourceId: 'gk-1', excludeReads: true },
@@ -1039,17 +1298,111 @@ describe('AuditPage pickers', () => {
       search: () => ({ items: [] }),
     });
     renderPage(http);
-    fireEvent.change(await screen.findByLabelText('资源类型'), {
+    fireEvent.change(await screen.findByLabelText('对象'), {
       target: { value: 'action_request' },
     });
-    await screen.findByTestId('audit-resource-id-degraded');
-    const box = screen.getByLabelText('资源 ID');
+    const box = await screen.findByLabelText('哪一个');
     await findComboboxOption(box, 'docker.restart');
+    expect(document.body.textContent).toContain('你的角色读不到完整列表');
     expect(comboboxOptionValues(box)).toContain('ar-9');
     expect(http.calls.find((c) => c.name === 'resolve_refs')?.params).toEqual({ ids: ['ar-9'] });
   });
 
-  it('resource id: typing narrows a loaded list in the browser and says when nothing matches', async () => {
+  it('C-021: 时间 asks for a recent span or for a stretch, as parameters of their own, and stands in the address', async () => {
+    const http = scriptedHttp({
+      audit_query: (params) => {
+        const { createdFrom, createdBefore } = params as Record<string, string | undefined>;
+        const backwards = (createdBefore ?? '9') <= (createdFrom ?? '');
+        return { items: backwards ? [] : [auditRow()] };
+      },
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+      resolve_refs: () => ({ items: [] }),
+      get_workspace: () => ({
+        id: 'ws-1',
+        name: 'Acme',
+        caller: { id: 'p-1', role: 'owner', displayName: 'Alice', kind: 'human' },
+      }),
+    });
+    renderPage(http);
+    const time = await screen.findByLabelText('时间');
+    const last = () => logPages(http).at(-1)?.params as Record<string, unknown>;
+    await waitFor(() => expect(last()).toEqual({ filter: { excludeReads: true }, limit: 50 }));
+
+    const before = Date.now();
+    fireEvent.change(time, { target: { value: '24h' } });
+    await waitFor(() => expect(last().createdFrom).toBeTypeOf('string'));
+    const since = Date.parse(last().createdFrom as string) + 24 * 3_600_000;
+    expect(since).toBeGreaterThanOrEqual(before);
+    expect(since).toBeLessThanOrEqual(Date.now());
+    expect(last()).toEqual({
+      filter: { excludeReads: true },
+      createdFrom: last().createdFrom,
+      limit: 50,
+    });
+    expect(window.location.hash).toBe('#/govern/audit?within=24h');
+    // The span is one question however often the page renders.
+    const asked = logPages(http).length;
+    fireEvent.click(screen.getByTestId('audit-export'));
+    expect(logPages(http)).toHaveLength(asked);
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.getByTestId('audit-save-filter')).toBeTruthy();
+
+    // 指定时间 starts from this morning; the other end stays open until it is given one.
+    fireEvent.change(time, { target: { value: 'stretch' } });
+    const from = await screen.findByLabelText('从');
+    expect((from as HTMLInputElement).value).toMatch(/T00:00$/);
+    fireEvent.change(from, { target: { value: '2026-12-25T23:00' } });
+    fireEvent.blur(from);
+    const to = screen.getByLabelText('到') as HTMLInputElement;
+    // Left with a date and no time, which to the page is an empty value: what was typed goes, and
+    // it says so — the list was never asked about it.
+    const half = (value: boolean) =>
+      Object.defineProperty(to, 'validity', { value: { badInput: value }, configurable: true });
+    const rewritten = vi.spyOn(to, 'value', 'set');
+    const askedOnce = logPages(http).length;
+    half(true);
+    fireEvent.blur(to);
+    expect(screen.getByTestId('audit-time-to-dropped').textContent).toContain('「到」没有填全');
+    expect(rewritten).toHaveBeenCalledWith('');
+    rewritten.mockRestore();
+    expect(logPages(http)).toHaveLength(askedOnce);
+    half(false);
+    fireEvent.focus(to);
+    expect(screen.queryByTestId('audit-time-to-dropped')).toBeNull();
+    fireEvent.change(to, { target: { value: '2026-12-26T07:00' } });
+    fireEvent.blur(to);
+    const stretch = {
+      createdFrom: new Date('2026-12-25T23:00').toISOString(),
+      createdBefore: new Date('2026-12-26T07:00').toISOString(),
+    };
+    await waitFor(() =>
+      expect(last()).toEqual({ filter: { excludeReads: true }, ...stretch, limit: 50 }),
+    );
+    expect(window.location.hash).not.toContain('within');
+
+    // Another filter keeps the time; a stretch that runs backwards says why it is empty.
+    fireEvent.change(screen.getByLabelText('经由'), { target: { value: 'handle' } });
+    await waitFor(() => expect(last()).toMatchObject(stretch));
+    expect(screen.queryByTestId('audit-time-backwards')).toBeNull();
+    fireEvent.change(to, { target: { value: '2026-12-25T07:00' } });
+    fireEvent.blur(to);
+    expect(await screen.findByTestId('audit-time-backwards')).toBeTruthy();
+    // No record falls in between, a read no more than anything else.
+    expect((await screen.findByTestId('audit-empty')).textContent).not.toContain('读操作');
+    half(true);
+    fireEvent.blur(to);
+    expect(screen.getByTestId('audit-time-to-dropped').textContent).toContain('仍按原来的时间');
+    expect(to.value).toBe('2026-12-25T07:00');
+    half(false);
+
+    fireEvent.click(screen.getByTestId('audit-filters-reset'));
+    await waitFor(() => expect(window.location.hash).toBe('#/govern/audit'));
+    expect(screen.queryByLabelText('从')).toBeNull();
+    expect((time as HTMLSelectElement).value).toBe('');
+  });
+
+  it('resource id: typing narrows a loaded list in the browser, and an id it does not hold can still be asked for', async () => {
     const http = scriptedHttp({
       audit_query: (params) =>
         (params as { limit?: number }).limit === 200
@@ -1077,8 +1430,8 @@ describe('AuditPage pickers', () => {
       search: () => ({ items: [] }),
     });
     renderPage(http);
-    fireEvent.change(await screen.findByLabelText('资源类型'), { target: { value: 'fact' } });
-    const box = screen.getByLabelText('资源 ID');
+    fireEvent.change(await screen.findByLabelText('对象'), { target: { value: 'fact' } });
+    const box = await screen.findByLabelText('哪一个');
     openCombobox(box);
     await waitFor(() => expect(comboboxOptionValues(box)).toEqual(['f-1', 'f-2']));
 
@@ -1086,9 +1439,21 @@ describe('AuditPage pickers', () => {
     // never its raw name, so that is what typing narrows on.
     expect(comboboxOptionTexts(box).join(' ')).not.toContain('verify_fact');
     fireEvent.change(box, { target: { value: '验证' } });
+    // A few letters are a search, never an id of their own: Enter takes the row they found.
     await waitFor(() => expect(comboboxOptionValues(box)).toEqual(['f-2']));
-    fireEvent.change(screen.getByLabelText('资源 ID'), { target: { value: 'zzz' } });
-    await screen.findByTestId('audit-resource-id-empty');
+    fireEvent.change(box, { target: { value: 'zzz' } });
+    await waitFor(() => expect(comboboxOptionValues(box)).toEqual([]));
+    // A whole id is a choice though the list lacks it: the audit may hold more than the list.
+    const id = '0f8c3706-1111-4222-8333-444455556666';
+    fireEvent.change(box, { target: { value: id } });
+    await waitFor(() => expect(comboboxOptionValues(box)).toEqual([id]));
+    fireEvent.click(await findComboboxOption(box, id));
+    await waitFor(() =>
+      expect(logPages(http).at(-1)?.params).toEqual({
+        filter: { resourceType: 'fact', resourceId: id, excludeReads: true },
+        limit: 50,
+      }),
+    );
   });
 
   it('actor: when list_principals is refused (auditor) the id box stays, explains why, and offers the actors of recent audit rows by name', async () => {
@@ -1105,11 +1470,11 @@ describe('AuditPage pickers', () => {
       search: () => ({ items: [] }),
     });
     renderPage(http);
-    const input = await screen.findByTestId('audit-actor-input');
+    await waitFor(() => expect(screen.queryByTestId('audit-actor-select')).toBeNull());
+    const input = await screen.findByLabelText('谁');
+    await findComboboxOption(input, 'Grace');
     expect(screen.getByText(/看不到成员名单/)).toBeTruthy();
     await pickComboboxOption(input, 'Grace');
-    expect((input as HTMLInputElement).value).toBe('p-7');
-    fireEvent.click(screen.getByTestId('audit-apply'));
     await waitFor(() =>
       expect(queries.at(-1)).toEqual({
         filter: { actorPrincipalId: 'p-7', excludeReads: true },
@@ -1129,12 +1494,13 @@ describe('AuditPage pickers', () => {
       search: () => ({ items: [] }),
     });
     renderPage(http);
-    const box = screen.getByLabelText('节点 ID');
+    openAdvanced();
+    const box = await screen.findByLabelText('哪一条');
     await findComboboxOption(box, 'approve restart');
     expect(http.calls.find((c) => c.name === 'query_decisions')?.params).toEqual({ limit: 50 });
 
     await pickComboboxOption(box, 'approve restart');
-    expect((screen.getByLabelText('节点 ID') as HTMLInputElement).value).toBe('dec-7');
+    expect((screen.getByLabelText('哪一条') as HTMLInputElement).value).toBe('dec-7');
     fireEvent.submit(screen.getByTestId('explain-form'));
     await screen.findByTestId('explain-result');
     expect(http.calls.find((c) => c.name === 'explain')?.params).toEqual({ nodeId: 'dec-7' });
@@ -1160,7 +1526,8 @@ describe('AuditPage pickers', () => {
       reconstruct: () => ({ object: null, facts: [], auditRecords: [] }),
     });
     renderPage(http);
-    const box = screen.getByLabelText('实体 ID');
+    openAdvanced();
+    const box = await screen.findByTestId('reconstruct-entity-id');
     await findComboboxOption(box, 'db-01');
     expect(searches[0]).toEqual({ query: '', limit: 50 });
 
@@ -1190,9 +1557,10 @@ describe('AuditPage pickers', () => {
       search: () => ({ items: [] }),
     });
     renderPage(http);
+    openAdvanced();
     const banner = await screen.findByTestId('explain-node-id-error');
     fail = false;
     fireEvent.click(within(banner).getByRole('button', { name: '重试' }));
-    await findComboboxOption(screen.getByLabelText('节点 ID'), 'second try');
+    await findComboboxOption(screen.getByLabelText('哪一条'), 'second try');
   });
 });

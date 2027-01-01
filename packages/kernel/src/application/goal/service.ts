@@ -13,6 +13,7 @@ import { citedPrecedentProblems } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
 import { type PlanSource, planFromProcedure, refuseProcedureParameters } from './from-procedure.js';
 import { moveGoalRun } from './moves.js';
+import { actingStepKeys } from './plan-acts.js';
 import {
   type GoalPlan,
   GoalPlanValidationError,
@@ -56,7 +57,9 @@ import type { GoalControlActor, GoalRunBudget, GoalRunRow } from './types.js';
  *     WorkerDefinition may have been deprecated since), revision 1 is accepted, then adopted
  *     (`current_revision`, I-G3 — accept first, the guard adopts accepted revisions only), the run
  *     moves to `running` and is due at once (`next_tick_at`), and every step of the plan gets its
- *     StepRun, `pending`, under that revision with no attempts (I-G1, I-G2). A confirmation sent
+ *     StepRun, `pending`, under that revision with no attempts (I-G1, I-G2). RS2 (I-BL5): the same
+ *     update has the platform look at the goal's own checks before its work
+ *     (`baselines_required`, `check-baselines.ts`). A confirmation sent
  *     again once that revision is accepted changes nothing (`changed: false`, scenario S3): the
  *     state is the idempotency key — revision 1 is decided once, by the requester.
  *   - {@link rejectGoalRun}: the requester, or a workspace owner (who may stop anything in the
@@ -116,6 +119,22 @@ export class ProposedGoalLimitError extends Error {
     );
     this.name = 'ProposedGoalLimitError';
     this.details = { limit, proposed };
+  }
+}
+
+/** 409 `turn_already_proposed_goal` — the Turn the call comes from already proposed a goal, and a
+ *  Turn starts at most one GoalRun (`goal_runs_one_per_turn`, goal/0001), whatever became of it
+ *  since. Nothing was written. The message is for the agent: the goal to talk about, and when
+ *  another proposal can be made. */
+export class TurnAlreadyProposedGoalError extends Error {
+  readonly code = 'turn_already_proposed_goal' as const;
+  readonly details: { readonly goalRunId: string; readonly status: GoalRunStatus };
+  constructor(goalRunId: string, status: GoalRunStatus) {
+    super(
+      `this turn already proposed goal ${goalRunId} (now ${status}), and one turn proposes at most one goal; nothing was proposed. Do not propose again in this turn: tell the person about that goal. Another goal, or this one planned differently (they reject this proposal first), is proposed in a later turn, after their next message`,
+    );
+    this.name = 'TurnAlreadyProposedGoalError';
+    this.details = { goalRunId, status };
   }
 }
 
@@ -247,6 +266,19 @@ async function proposedRunOfKey(
   return row ? { goalRunId: row.id, requesterId: row.on_behalf_of, status: row.status } : null;
 }
 
+/** The run a Turn proposed, whatever its status now — at most one (`goal_runs_one_per_turn`). */
+async function goalRunOfTurn(
+  client: PoolClient,
+  workspaceId: string,
+  turnId: string,
+): Promise<{ readonly id: string; readonly status: GoalRunStatus } | undefined> {
+  const result = await client.query<{ id: string; status: GoalRunStatus }>(
+    'select id, status from goal_runs where workspace_id = $1 and originated_in_turn_id = $2',
+    [workspaceId, turnId],
+  );
+  return result.rows[0];
+}
+
 /** How many runs for this requester are proposed — waiting to be confirmed or rejected. */
 async function proposedRunsOf(
   client: PoolClient,
@@ -284,6 +316,8 @@ async function replayProposal(
   if (!parsed.success) {
     throw new Error(`createGoalRun: goal run ${run.goalRunId}'s proposal no longer parses`);
   }
+  // Only `propose_goal` names a key, and only a scheduled task's run is read-only.
+  const acting = await actingStepKeys(client, workspaceId, parsed.data, { readOnly: false });
   const contract =
     run.status === 'proposed' ? await planContractHints(client, workspaceId, parsed.data) : [];
   const approvals =
@@ -308,7 +342,12 @@ async function replayProposal(
     goalRunId: run.goalRunId,
     planRevisionId: stored.id,
     plan: parsed.data,
-    hints: [...planHints(parsed.data), ...contract, ...approvals, ...(authority?.hints ?? [])],
+    hints: [
+      ...planHints(parsed.data, { acts: acting.length > 0 }),
+      ...contract,
+      ...approvals,
+      ...(authority?.hints ?? []),
+    ],
     accountHints: authority?.accountHints ?? null,
     status: run.status,
     changed: false,
@@ -366,6 +405,13 @@ export async function createGoalRun(
     if (existing)
       return replayProposal(client, workspaceId, existing, input.checkAccounts === true);
   }
+  // After the replay (a retry in the same Turn is answered), before the cap: rejecting a goal to
+  // make room would not help this Turn. Two calls of one Turn at once come from one requester, so
+  // the lock above orders them; the index stays the guarantee.
+  if (input.originatedInTurnId !== undefined) {
+    const ofTurn = await goalRunOfTurn(client, workspaceId, input.originatedInTurnId);
+    if (ofTurn) throw new TurnAlreadyProposedGoalError(ofTurn.id, ofTurn.status);
+  }
   if (input.maxProposed !== undefined) {
     const proposed = await proposedRunsOf(client, workspaceId, input.requesterId);
     if (proposed >= input.maxProposed)
@@ -381,10 +427,13 @@ export async function createGoalRun(
     written = made.plan;
     source = made.source;
   }
+  const readOnly = input.fromTrigger?.readOnly ?? false;
   const plan = await validatePlan(client, workspaceId, written, input.requesterId, {
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
+    readOnly,
   });
-  const hints = planHints(plan);
+  const acting = await actingStepKeys(client, workspaceId, plan, { readOnly });
+  const hints = planHints(plan, { acts: acting.length > 0 });
   if (input.idempotencyKey !== undefined) {
     await client.query('SAVEPOINT create_goal_run_insert');
     try {
@@ -583,6 +632,7 @@ export async function confirmGoalRun(
   }
   const plan = await validatePlan(client, workspaceId, stored.plan, goal.onBehalfOf, {
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
+    readOnly: goal.readOnly,
   });
 
   await client.query(
@@ -605,7 +655,7 @@ export async function confirmGoalRun(
   await client.query(
     `update goal_runs
         set status = 'running', current_revision = 1, confirmed_at = now(), updated_at = now(),
-            next_tick_at = now()
+            next_tick_at = now(), baselines_required = true
       where workspace_id = $1 and id = $2`,
     [workspaceId, goal.id],
   );

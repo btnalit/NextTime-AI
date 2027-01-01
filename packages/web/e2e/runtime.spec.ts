@@ -94,7 +94,7 @@ test.describe('S7-E acceptance: platform runtime page, honest empty state in thi
     // carries the raw wire value.
     const drift = page.getByTestId('pi-drift-body');
     await expect(drift).toBeVisible({ timeout: 15_000 });
-    await expect(drift.getByTestId('pi-drift-status')).toHaveAttribute('data-status', 'unknown');
-    await expect(drift.getByTestId('pi-drift-status')).toHaveText('未知');
+    await expect(page.getByTestId('pi-drift-status')).toHaveAttribute('data-status', 'unknown');
+    await expect(page.getByTestId('pi-drift-status')).toHaveText('未知');
   });
 });

@@ -13,6 +13,7 @@ import {
   readGoalAcceptance,
   readGoalListFilter,
   readIntegrationsTab,
+  readModelsTab,
   readOpenAdminAgentChat,
   readSystemView,
   routeFromHash,
@@ -192,6 +193,18 @@ describe('readIntegrationsTab (legacy 380)', () => {
   });
 });
 
+describe('readModelsTab (console redesign batch 9b)', () => {
+  it('reads the tab hrefs.modelsTab writes; 模型 keeps the old address and reads as null', () => {
+    for (const tab of ['quotas', 'policies', 'agent'] as const) {
+      expect(readModelsTab(hrefs.modelsTab(tab))).toBe(tab);
+      expect(routeFromHash(hrefs.modelsTab(tab))).toEqual({ kind: 'models' });
+    }
+    expect(hrefs.modelsTab('models')).toBe('#/govern/models');
+    expect(readModelsTab('#/govern/models')).toBeNull();
+    expect(readModelsTab('#/govern/models?tab=bogus')).toBeNull();
+  });
+});
+
 describe('readConnectorPresetLink (S11 P1-F)', () => {
   it('reads the preset hrefs.platformConnectorPreset names, on the instances tab', () => {
     const href = hrefs.platformConnectorPreset('ragflow');
@@ -261,7 +274,7 @@ describe('admin agent links (S11 AA4c-3)', () => {
 });
 
 describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
-  it('能力包 and 安装历史 keep their addresses; only they are 能力包’s tabs', () => {
+  it('能力包 and 安装记录 keep their addresses; only they are 能力包’s tabs', () => {
     expect(routeFromHash('#/govern/catalog/packs/ops-base')).toEqual({
       kind: 'catalog',
       tab: 'packs',
@@ -342,6 +355,7 @@ describe('sectionOf', () => {
     expect(sectionOf({ kind: 'chat', chatId: 'c-1' })).toBe('chats');
     expect(sectionOf({ kind: 'chats' })).toBe('chats');
     expect(sectionOf({ kind: 'approvals', actionRequestId: 'ar-1' })).toBe('approvals');
+    expect(sectionOf({ kind: 'myActionRequests' })).toBe('approvals');
     expect(sectionOf({ kind: 'systems', gatekeeperId: 'gk-1' })).toBe('systems');
     expect(sectionOf({ kind: 'catalog', tab: 'skills' })).toBe('catalog');
     expect(sectionOf({ kind: 'memberAgent', principalId: 'p-1' })).toBe('members');
@@ -367,6 +381,8 @@ describe('hrefs', () => {
       { kind: 'chat', chatId: 'c-1' },
       { kind: 'approvals' },
       { kind: 'approvals', actionRequestId: 'ar-1' },
+      { kind: 'myActionRequests' },
+      { kind: 'myActionRequests', actionRequestId: 'ar 1/x' },
       { kind: 'goals' },
       { kind: 'goals', goalRunId: 'g-1' },
       { kind: 'tasks' },
@@ -434,6 +450,8 @@ function hrefFor(route: Route): string {
       return hrefs.chat(route.chatId);
     case 'approvals':
       return route.actionRequestId ? hrefs.approval(route.actionRequestId) : hrefs.approvals();
+    case 'myActionRequests':
+      return hrefs.myActionRequests(route.actionRequestId);
     case 'goals':
       return route.goalRunId ? hrefs.goal(route.goalRunId) : hrefs.goals();
     case 'tasks':

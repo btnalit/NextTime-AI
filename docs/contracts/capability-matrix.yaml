@@ -21,7 +21,7 @@
 ratchet:
   console_unexplained: 9
   kernel_test_missing: 1
-  e2e_waived: 53
+  e2e_waived: 52
   repeat_unclear: 0
 capabilities:
   add_eval_case:
@@ -554,6 +554,9 @@ capabilities:
     console: required
     agents: []
   list_modules:
+    console: required
+    agents: []
+  list_my_action_requests:
     console: required
     agents: []
   list_notifications:
@@ -1127,7 +1130,7 @@ capabilities:
   set_policy:
     console: required
     agents: []
-    e2e: "waived: 657"
+    e2e: observed
     repeat: repeats  # a second write of the same value rewrites the row's updated_at
   set_principal_role:
     console: required

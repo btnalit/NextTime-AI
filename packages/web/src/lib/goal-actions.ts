@@ -5,8 +5,14 @@ import type {
   PlanRevisionSummaryWire,
   UnresolvedGoalActionWire,
 } from '@nexttime/shared';
+import { goalWorkStarted } from './check-baselines.js';
 import { runningPlanningRound } from './goal-planner.js';
-import { type ObjectNames, planCheckSentence, roundCheckSentence } from './goals.js';
+import {
+  type ObjectNames,
+  laterVersionPart,
+  planCheckSentence,
+  roundCheckSentence,
+} from './goals.js';
 import type { Translate } from './i18n.js';
 
 /**
@@ -47,8 +53,9 @@ export interface GoalOperations {
   readonly revise?: GoalOperation;
   readonly cancel?: GoalOperation;
   readonly release?: GoalOperation;
-  /** `achieved`: whether ending as achieved is open (from paused only). */
-  readonly end?: GoalOperation & { readonly achieved: boolean };
+  /** `achieved`: whether ending as achieved is open — from paused only, and (RS2, I-BL4) only once a
+   *  step that does work has started; `nothingStarted`: it is not, for that reason alone. */
+  readonly end?: GoalOperation & { readonly achieved: boolean; readonly nothingStarted: boolean };
   /** The requester's confirmation of the current round's `requester_confirm` check. */
   readonly confirmAcceptance?: GoalOperation & { readonly check: GoalAcceptanceCheckWire };
   /** RS3: the requester saying, after the goal ended achieved, that it was not. */
@@ -111,20 +118,28 @@ export function goalOperations(
     -readonly [K in keyof GoalOperations]: GoalOperations[K];
   } = {};
   const open = { disabledReason: null };
-  // GO19: what a later version put in the plan, this one shows but neither starts nor edits.
-  const runsEveryStep = detail.planRevision.plan.steps.every((step) => step.kind !== 'operation');
+  // GO19, OC-0: what a later version put in the plan, this one shows but neither starts nor edits.
+  const later = laterVersionPart(detail.planRevision.plan);
 
   switch (detail.status) {
     case 'proposed':
       if (requester) {
-        ops.confirm = runsEveryStep
-          ? open
-          : {
-              disabledReason: t(
-                '计划里有这个版本的平台不执行的操作步：等平台升级后再确认，或者驳回它。',
-                'The plan has an operation step, which this version of the platform does not run: confirm it once the platform is upgraded, or reject it.',
-              ),
-            };
+        ops.confirm =
+          later === 'step'
+            ? {
+                disabledReason: t(
+                  '计划里有这个版本的平台不执行的操作步：等平台升级后再确认，或者驳回它。',
+                  'The plan has an operation step, which this version of the platform does not run: confirm it once the platform is upgraded, or reject it.',
+                ),
+              }
+            : later === 'check'
+              ? {
+                  disabledReason: t(
+                    '计划里有这个版本的平台不做的读数对照检查：等平台升级后再确认，或者驳回它。',
+                    'The plan has a check that compares readings, which this version of the platform does not make: confirm it once the platform is upgraded, or reject it.',
+                  ),
+                }
+              : open;
       }
       if (stopper) ops.reject = open;
       break;
@@ -153,8 +168,25 @@ export function goalOperations(
             }
           : open;
       }
-      // Nor does the plan editor hold such a step.
-      if (requester && runsEveryStep) ops.revise = open;
+      if (requester) {
+        // Nor does the plan editor hold such a step, or send such a check.
+        ops.revise =
+          later === 'step'
+            ? {
+                disabledReason: t(
+                  '计划里有这个版本的平台不执行的操作步，编辑器装不下它：等平台升级后再修订。',
+                  'The plan has an operation step, which this version of the platform does not run and its editor cannot hold: revise it once the platform is upgraded.',
+                ),
+              }
+            : later === 'check'
+              ? {
+                  disabledReason: t(
+                    '计划里有这个版本的平台不做的读数对照检查，编辑器装不下它：等平台升级后再修订。',
+                    'The plan has a check that compares readings, which this version of the platform does not make and its editor cannot hold: revise it once the platform is upgraded.',
+                  ),
+                }
+              : open;
+      }
       if (owner && !requester && !held) ops.hold = open;
       if (owner && held) ops.release = open;
       if (stopper) ops.cancel = open;
@@ -176,8 +208,10 @@ export function goalOperations(
     // UX P2-5 on #864: the planner's Task is the goal's too — the kernel refuses to end it while
     // that runs, and says so.
     const planning = runningPlanningRound(detail);
+    const started = goalWorkStarted(detail);
     ops.end = {
-      achieved: detail.status === 'paused',
+      achieved: detail.status === 'paused' && started,
+      nothingStarted: detail.status === 'paused' && !started,
       disabledReason:
         live.length > 0
           ? t(

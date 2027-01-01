@@ -9,6 +9,7 @@ import {
 import { clickNav, newChatButton } from '../lib/nav.js';
 import { type Locator, type Page, expect, test } from '../lib/test.js';
 import {
+  APPROVAL_OPERATIONS,
   GATEKEEPERS,
   GRAPH_CENTRE,
   GRAPH_FACTS,
@@ -17,10 +18,12 @@ import {
   OPERATIONS,
   ORDERS_EU,
   REVIEW_TASK,
+  approvalRules,
   connectedSystems,
   connectionRequests,
   goalRows,
   standIn,
+  standInAudit,
   standInFor,
   taskRows,
 } from './stand-ins.js';
@@ -70,6 +73,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     test(surface.id, async ({ page }) => {
       test.slow();
       await freezeClock(page);
+      await surface.standIns?.(page);
       await goToSurface(page, surface);
       await captureWidths(page, surface.id, surface.masks);
     });
@@ -178,7 +182,7 @@ test.describe('S8 W1-B screenshot gate', () => {
   // Legacy 1022: the states below show a page with the data a change was about, which the stack
   // has none of while the gates run (`stand-ins.ts` says why and what each one stands in for).
 
-  // #1669: 能力目录 · Operation with rows — the filter bar, its count, and two gates sharing a
+  // #1669: 能力目录 · 动作 with rows — the filter bar, its count, and two gates sharing a
   // name, each marked with its short id in the rows and the system filter.
   test('state: operations with rows', async ({ page }) => {
     test.slow();
@@ -188,10 +192,9 @@ test.describe('S8 W1-B screenshot gate', () => {
     await standIn(page, 'list_gatekeepers', { items: GATEKEEPERS });
     await loginAsOwner(page);
     await page.goto('/#/govern/catalog/operations');
-    await expect(page.getByTestId('operation-filter-count')).toHaveText(
-      `共 ${OPERATIONS.length} 条`,
-      { timeout: 20_000 },
-    );
+    await expect(page.getByTestId('operation-filter-count')).toHaveText(`${OPERATIONS.length} 个`, {
+      timeout: 20_000,
+    });
     await expect(page.getByTestId('catalog-row')).toHaveCount(50);
     await captureWidths(page, 'state-operations-rows');
   });
@@ -211,6 +214,21 @@ test.describe('S8 W1-B screenshot gate', () => {
     await page.goto('/#/work/approvals?tab=requests');
     await expect(page.getByTestId('approvals-request-row')).toHaveCount(2, { timeout: 20_000 });
     await captureWidths(page, 'state-connection-requests');
+  });
+
+  // Console batch 9d: 审计 with a record open: how the request was decided and carried out, its raw
+  // payload, and where to go from it.
+  test('state: an audit record open', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    await standInAudit(page);
+    await loginAsOwner(page);
+    await page.goto('/#/govern/audit');
+    const record = page.getByTestId('audit-row').first();
+    await expect(record).toContainText('重启 web-staging', { timeout: 20_000 });
+    await record.getByRole('button', { name: '「动作请求已批准」的详情' }).click();
+    await expect(page.getByTestId('audit-row-detail')).toContainText('docker.container_restart');
+    await captureWidths(page, 'state-audit-record');
   });
 
   // Console batch 9c: 系统与授权 with a system open on 「授权」 — who is granted, whether it works for
@@ -236,6 +254,28 @@ test.describe('S8 W1-B screenshot gate', () => {
     await expect(page.getByTestId('system-access-row')).toContainText('owner');
     await expect(page.getByTestId('gatekeeper-health')).toHaveText('健康');
     await captureWidths(page, 'state-system-access');
+  });
+
+  // Console batch 9b: 审批策略 with rules — the filters, the table, a suspended 「总是允许」 and the
+  // list each one can be taken back from.
+  test('state: approval rules', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    const owner = await signedInOwner(page);
+    await standInFor(page, 'list_policies', async () => ({
+      items: approvalRules(await owner.id),
+    }));
+    await standIn(page, 'list_operations', { items: APPROVAL_OPERATIONS });
+    await standIn(page, 'list_gatekeepers', { items: GATEKEEPERS });
+    await loginAsOwner(page);
+    await page.goto('/#/govern/models?tab=policies');
+    await expect(page.getByTestId('policies-table')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('always-allow-count')).toContainText('3 条');
+    // Said once the published actions, a read of their own, are in.
+    await expect(page.getByTestId('always-allow-table')).toContainText('已回到逐次审批');
+    // The setter's name comes from a read of its own; until then the row shows a short id.
+    await expect(page.getByTestId('recent-change')).toContainText('owner');
+    await captureWidths(page, 'state-approval-rules');
   });
 
   // Console batch 11b: 目标 with rows — one chip a row, the steps done and the budget bars.

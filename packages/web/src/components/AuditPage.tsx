@@ -1,80 +1,169 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import type { AdminAgentStatusWire } from '@nexttime/shared';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAskForAccess } from '../hooks/useAskForAccess.js';
+import { useCanOpen } from '../hooks/useCanOpen.js';
+import { useCapability, useCapabilityList } from '../hooks/useCapability.js';
+import { useFocusWhenKeyLost } from '../hooks/useFocusWhenLost.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
-import { AuditIdPicker } from '../lib/audit-id-picker.js';
-import { objectSource } from '../lib/audit-pickers.js';
+import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
+import { auditTimeParams, isAuditTimeBackwards, isAuditTimeSet } from '../lib/audit-time.js';
 import {
   type AuditEntry,
-  type AuditFilter,
+  type AuditRecordRow,
   auditEntryFromHash,
   auditFilterFromEntry,
+  auditHref,
+  auditListEntry,
+  auditShowsReads,
   isEmptyFilter,
 } from '../lib/audit.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { isForbiddenError } from '../lib/errors.js';
-import { prettyJsonVisible, redactSensitive } from '../lib/format.js';
-import type { ActionRequestRow } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
 import { infoTip } from '../lib/info-tips.js';
+import { principalShownName } from '../lib/labels.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { capabilityHolders } from '../lib/role-holders.js';
+import { hrefs, navigate } from '../lib/router.js';
 import { useGatekeeperNames, usePrincipalDirectory } from './approvals/useDirectoryNames.js';
 import { ApprovalContext } from './audit/ApprovalContext.js';
-import { AuditLogSection } from './audit/AuditLogSection.js';
-import { ExplainSection } from './audit/ExplainSection.js';
-import { ProvenanceToolsSection } from './audit/ProvenanceToolsSection.js';
+import { AuditAdvanced } from './audit/AuditAdvanced.js';
+import { HistoryDrawer, ProvenanceDrawer } from './audit/AuditDrawers.js';
+import { AuditExportDialog } from './audit/AuditExportDialog.js';
+import { AuditFilters } from './audit/AuditFilters.js';
+import { adminProposalBreakerTarget } from './audit/AuditPayloadNotes.js';
+import { AuditRowDetail } from './audit/AuditRowDetail.js';
+import { AuditTable } from './audit/AuditTable.js';
+import {
+  SaveAuditFilterButton,
+  SavedAuditFilterList,
+  useSavedAuditFilters,
+} from './audit/SavedAuditFilters.js';
+import { Button } from './kit/button.js';
+import { EmptyState } from './kit/empty-state.js';
+import { ErrorBanner } from './kit/error-banner.js';
 import { Notice } from './kit/notice.js';
 import { PageHeader } from './kit/page-header.js';
-import { Button } from './ui/Button.js';
-import { EmptyState } from './ui/EmptyState.js';
-import { ErrorBanner } from './ui/ErrorBanner.js';
+import { useResolveRefs } from './kit/ref-chip.js';
+import { SkeletonRows } from './kit/skeleton.js';
 
 export interface AuditPageProps {
   readonly http: CapabilityCaller;
-  /** The entry point (a deep link's pre-filled ids). When omitted the page reads it from the
-   *  hash itself (`#/govern/audit?nodeId=…`, `lib/audit.ts` `auditEntryFromHash`) and follows
-   *  `hashchange` — so a route table that only recognises the bare route still lands here with
-   *  the entry applied once the router lets the `?…` suffix through. */
-  readonly entry?: AuditEntry;
 }
 
+const PAGE_SIZE = 50;
+
 /**
- * components/AuditPage: 审计 Audit (`/govern/audit`) — S6-A A4 / C27 (docs/console-completion-
- * plan.md §5.5 "审计：上下文关联", §5.9 "审计"). Three sections over the three existing
- * capabilities plus `export_prov`:
+ * components/AuditPage: 审计 (`/govern/audit`; console redesign batch 9d, design round 4 page 5) —
+ * the workspace's audit log first: one row of filters over one table, each row opening to its
+ * approval, its raw record and where to go from it.
  *
- *   - 溯源 `explain{nodeId}` (member) → `ui/ProvenanceChain` + Decision / links; 导出 →
- *     `export_prov{nodeId}` (auditor) as a PROV-JSON download (`audit/ExplainSection`).
- *   - 审批上下文 (`audit/ApprovalContext`, only when opened from an approval): `get_action`,
- *     read-only card; its `approvalDecisionId` becomes the explain root, its id the audit filter.
- *   - 重建 `reconstruct{entityId}` (auditor) — raw, redacted JSON (no fixed rendering exists).
- *   - 审计流 `audit_query{filter, limit, cursor}` (auditor) — structured rows, actor / action /
- *     resource-type selectors, keyset "加载更多", export of the loaded page
- *     (`audit/AuditLogSection`).
+ * The page's state is its address (`lib/audit.ts` `AuditEntry`): the filters, and which drawer is
+ * open. The three ways in from other pages are three uses of it: `?nodeId=` opens 溯源 over the
+ * list (a fact in a chat, a decision), `?resourceType=&resourceId=` (or `actorPrincipalId`,
+ * `action`) filters it, and `?actionRequestId=` filters it to one approval with that request above
+ * the table. A filter replaces the address, a drawer adds to it, so going back closes the drawer
+ * and then leaves the page.
  *
- * Entry points (§5.5): `?nodeId=` (explain), `?resourceType=&resourceId=` (audit filter),
- * `?actionRequestId=` (approval context + its decision's explain + the `action_request` rows) —
- * each auto-runs. Acceptance chain "Fact → Activity → WorkerRun → Source": a Fact's explain shows
- * the chain with the Activity's `metadata.workerRunId` / `taskId` as links; an approval's
- * decision explains to its `governance.approval_decision` Activity (that Activity does not itself
- * chain on to the WorkerRun — the request's `parentWorkerRunId` is shown on the card instead).
+ * The reads are left out by the kernel (`filter.excludeReads`, a refused read kept: legacy 628,
+ * 669), before paging, so a page of writes and decisions is a whole page.
  */
-export function AuditPage({ http, entry: entryProp }: AuditPageProps) {
+export function AuditPage({ http }: AuditPageProps) {
   const t = useT();
-  const canOpenApproval = useRoleCan(http)('get_action');
-  const entry = useAuditEntry(entryProp);
+  const canOpen = useCanOpen(http);
+  const canReadRequest = useRoleCan(http)('get_action');
+  const ask = useAskForAccess(http);
+  const { principalId } = useWorkspaceIdentity(http);
+  const [entry, setEntry] = useAuditEntry();
   const principals = usePrincipalDirectory(http);
   const gatekeeperNames = useGatekeeperNames(http);
-  // `ApprovalContext` is keyed on the request id, so a new entry remounts it and reports its
-  // own row; a stale row from a previous entry is ignored here rather than reset by an effect.
-  const [approval, setApproval] = useState<ActionRequestRow | null>(null);
-  const approvalRow = approval && approval.id === entry.actionRequestId ? approval : null;
+  const saved = useSavedAuditFilters(principalId);
+  const [exporting, setExporting] = useState(false);
+  const showReadsToggle = useRef<HTMLInputElement>(null);
 
-  const requestedNodeId = entry.nodeId ?? approvalRow?.approvalDecisionId ?? undefined;
-  const requestedFilter = useMemo<AuditFilter | undefined>(() => {
-    const filter = auditFilterFromEntry(entry);
-    return isEmptyFilter(filter) ? undefined : filter;
-  }, [entry]);
+  const filter = auditFilterFromEntry(entry);
+  const showReads = auditShowsReads(entry);
+  const list = auditListEntry(entry);
+  // C-021: a span counts back from when it was asked for, not from each render.
+  const { within, from, to } = entry;
+  const time = useMemo(() => auditTimeParams({ within, from, to }, Date.now()), [within, from, to]);
+  const params = {
+    ...(showReads
+      ? isEmptyFilter(filter)
+        ? {}
+        : { filter }
+      : { filter: { ...filter, excludeReads: true } }),
+    ...time,
+    limit: PAGE_SIZE,
+  };
+  const audit = useCapabilityList<AuditRecordRow>(http, 'audit_query', params);
+  const ready = audit.state.status === 'ready' ? audit.state.data : null;
+  const rows = ready?.items ?? [];
+  const more = ready?.nextCursor !== undefined;
+  // The last page takes 「加载更多」 away: focus goes to the count beside it.
+  const loaded = useRef<HTMLSpanElement>(null);
+  useFocusWhenKeyLost(ready === null ? null : String(more), (before) =>
+    before === 'true' ? loaded.current : null,
+  );
+  // 「只看这个对象的记录」 goes away as it is followed, and a drawer another page's link opened has
+  // nothing to hand focus back to: both leave it on the list, which stands while its rows reload.
+  const section = useRef<HTMLElement>(null);
+  const focusList = () => section.current?.focus();
+  useFocusWhenKeyLost(auditHref(list), () => section.current);
+  const forbidden = audit.state.status === 'error' && isForbiddenError(audit.state.error);
+
+  // Names: the member directory where the reader has it, `resolve_refs` for the rest (an auditor
+  // reads no member list, and an object has no directory here).
+  const unnamed = [
+    ...new Set(
+      [
+        ...rows.flatMap((row) => [row.actorPrincipalId, row.resourceId]),
+        filter.actorPrincipalId,
+        filter.resourceId,
+        entry.historyOf,
+      ].filter((id): id is string => typeof id === 'string' && !principals.names.has(id)),
+    ),
+  ];
+  const refs = useResolveRefs(http, unnamed);
+  const nameOf = useCallback(
+    (id: string): string | undefined => {
+      const member = principals.names.get(id);
+      if (member !== undefined) return principalShownName(member, t) ?? member;
+      const ref = refs.get(id);
+      if (!ref?.name) return undefined;
+      return ref.kind === 'principal' ? (principalShownName(ref.name, t) ?? ref.name) : ref.name;
+    },
+    [principals.names, refs, t],
+  );
+
+  // S11 AA5a-2 (#956 UX P2-1): a row the rejection breaker refused names its target workspace,
+  // from the administrator's own admin agent targets — read only when such a row is loaded and the
+  // reader is a platform administrator (no one else reads them); a short id otherwise.
+  const adminAgent = useCapability<AdminAgentStatusWire>(
+    http,
+    'get_admin_agent_status',
+    undefined,
+    {
+      enabled:
+        canOpen(hrefs.platformAdminAgent()) === true &&
+        rows.some((row) => adminProposalBreakerTarget(row.payload) !== undefined),
+    },
+  );
+  const workspaceNames = useMemo(
+    () =>
+      new Map(
+        adminAgent.state.status === 'ready'
+          ? adminAgent.state.data.workspaces.flatMap((trial) =>
+              trial.targets.map((target) => [target.workspaceId, target.name] as const),
+            )
+          : [],
+      ),
+    [adminAgent.state],
+  );
+
+  const open = (over: Pick<AuditEntry, 'nodeId' | 'historyOf'>) =>
+    navigate(auditHref({ ...list, ...over }));
+  const closeDrawer = () => setEntry(list);
 
   return (
     <div className="page">
@@ -83,149 +172,241 @@ export function AuditPage({ http, entry: entryProp }: AuditPageProps) {
         title={t('审计', 'Audit')}
         titleInfo={infoTip('auditAppendOnly', t)}
         description={t(
-          '按 ID 或筛选做溯源（explain / reconstruct）与审计流查询；从任务、审批与对话中的事实一键进入。',
-          'Provenance lookups (explain, reconstruct) and the audit log, by id or filter — reachable from tasks, approvals and facts in a chat.',
+          '本工作区的每一次写操作和被拒的请求。',
+          'Every write in this workspace, and every refused request.',
         )}
+        more={t(
+          '任务、审批和对话里的「查看审计」会带着筛选到这里。只读的调用默认不列出，勾选「显示读操作」一起看。这里只能看和导出，任何人都不能修改或删除审计记录。',
+          '“View audit” on a task, an approval or a chat comes here with its filter set. Reads are not listed until “Show reads” is checked. Records can be read and exported here; nobody can change or delete one.',
+        )}
+        actions={
+          rows.length > 0 ? (
+            <Button onClick={() => setExporting(true)} data-testid="audit-export">
+              {t('导出当前结果…', 'Export these results…')}
+            </Button>
+          ) : undefined
+        }
       />
-      {entry.actionRequestId && canOpenApproval === false ? (
+      {entry.actionRequestId && canReadRequest === false ? (
         // #541 acceptance (coordinator's decision): an auditor may not read an ActionRequest
-        // (`get_action` is operator) — say so instead of a 「无法加载」; the audit log below is
-        // already filtered to this request's rows.
+        // (`get_action` is operator) — say so instead of a 「无法加载」; the log below is already
+        // filtered to this request's rows.
         <Notice testId="approval-context-unavailable">
           {t(
-            `审批请求本身只有${capabilityHolders('get_action', t)}能打开；下面的审计流已按这条请求筛选。`,
-            `Only ${capabilityHolders('get_action', t, 'or')} can open the request itself; the audit log below is already filtered to it.`,
+            `审批请求本身只有${capabilityHolders('get_action', t)}能打开；下面的审计记录已按这条请求筛选。`,
+            `Only ${capabilityHolders('get_action', t, 'or')} can open the request itself; the audit records below are already filtered to it.`,
           )}
         </Notice>
-      ) : entry.actionRequestId && canOpenApproval === true ? (
+      ) : entry.actionRequestId && canReadRequest === true ? (
         <ApprovalContext
           key={entry.actionRequestId}
           http={http}
           actionRequestId={entry.actionRequestId}
           principalNames={principals.names}
           gatekeeperNames={gatekeeperNames}
-          onLoaded={setApproval}
+          onExplain={(nodeId) => open({ nodeId })}
         />
       ) : null}
-      <ExplainSection
+
+      <section
+        ref={section}
+        tabIndex={-1}
+        className="section audit-log"
+        aria-label={t('审计记录', 'Audit records')}
+        data-testid="audit-log"
+      >
+        {forbidden ? (
+          <EmptyState
+            title={t(
+              '审计记录只有审计员和工作区所有者能看',
+              'Only auditors and the workspace owner see the audit log',
+            )}
+            body={ask('auditor', 'see')}
+            testId="audit-query-forbidden"
+          />
+        ) : (
+          <>
+            <AuditFilters
+              http={http}
+              entry={entry}
+              onChange={setEntry}
+              principals={principals.rows}
+              principalsUnavailable={principals.failed}
+              nameOf={nameOf}
+              showReadsRef={showReadsToggle}
+            >
+              {principalId !== null && (!isEmptyFilter(filter) || isAuditTimeSet(entry)) ? (
+                <SaveAuditFilterButton
+                  sets={saved.sets}
+                  onSave={(name) => saved.save(name, savedEntry(entry))}
+                />
+              ) : null}
+            </AuditFilters>
+            <SavedAuditFilterList
+              sets={saved.sets}
+              current={savedEntry(entry)}
+              onRemove={saved.remove}
+            />
+            {audit.state.status === 'loading' ? (
+              <SkeletonRows
+                count={5}
+                label={t('正在加载审计记录…', 'Loading audit records')}
+                testId="audit-loading"
+              />
+            ) : audit.state.status === 'error' ? (
+              <ErrorBanner
+                error={audit.state.error}
+                title={t('审计记录没有加载出来', 'Could not load the audit log')}
+                onRetry={() => void audit.reload()}
+                testId="audit-query-error"
+              />
+            ) : rows.length === 0 ? (
+              <EmptyState
+                title={t('没有匹配的审计记录', 'No matching audit records')}
+                // A stretch that ends before it starts holds no reads either; the filters say so.
+                {...(showReads || isAuditTimeBackwards(entry)
+                  ? {}
+                  : {
+                      body: t(
+                        '读操作默认不列出；勾选「显示读操作」可一并查看。',
+                        'Reads are not listed by default; check “Show reads” to include them.',
+                      ),
+                      action: (
+                        <Button
+                          size="s"
+                          data-testid="audit-empty-show-reads"
+                          onClick={() => {
+                            setEntry({ ...entry, reads: '1' });
+                            // Legacy 479 (same class): this button goes away as the reads show;
+                            // focus lands on the toggle that now says they are shown.
+                            showReadsToggle.current?.focus();
+                          }}
+                        >
+                          {t('显示读操作', 'Show reads')}
+                        </Button>
+                      ),
+                    })}
+                testId="audit-empty"
+              />
+            ) : (
+              <>
+                {audit.state.refreshError ? (
+                  <ErrorBanner
+                    error={audit.state.refreshError}
+                    onRetry={() => void audit.reload()}
+                  />
+                ) : null}
+                <AuditTable
+                  rows={rows}
+                  nameOf={nameOf}
+                  workspaceNames={workspaceNames}
+                  detail={(row) => (
+                    <AuditRowDetail
+                      http={http}
+                      row={row}
+                      entry={entry}
+                      nameOf={nameOf}
+                      canReadRequest={canReadRequest}
+                      canOpen={canOpen}
+                    />
+                  )}
+                />
+                <div className="audit-more">
+                  <span
+                    ref={loaded}
+                    tabIndex={-1}
+                    className="text-3 text-small"
+                    aria-live="polite"
+                    data-testid="audit-count"
+                  >
+                    {more
+                      ? t(
+                          `已加载 ${rows.length} 条，从新到旧`,
+                          `${rows.length} loaded, newest first`,
+                        )
+                      : t(`共 ${rows.length} 条，从新到旧`, `${rows.length} in all, newest first`)}
+                  </span>
+                  {more ? (
+                    <Button
+                      onClick={() => void audit.loadMore()}
+                      aria-busy={audit.loadingMore}
+                      data-testid="audit-load-more"
+                    >
+                      {audit.loadingMore ? t('正在加载…', 'Loading…') : t('加载更多', 'Load more')}
+                    </Button>
+                  ) : null}
+                </div>
+                {audit.loadMoreError !== null ? (
+                  <ErrorBanner
+                    error={audit.loadMoreError}
+                    title={t('更早的记录没有加载出来', 'Could not load older records')}
+                    testId="audit-load-more-error"
+                  />
+                ) : null}
+              </>
+            )}
+          </>
+        )}
+      </section>
+
+      <AuditAdvanced
         http={http}
-        requestedNodeId={requestedNodeId}
-        principalNames={principals.names}
+        onExplain={(nodeId) => open({ nodeId })}
+        onHistory={(historyOf) => open({ historyOf })}
       />
-      <ProvenanceToolsSection http={http} />
-      <ReconstructCard http={http} />
-      <AuditLogSection
+
+      <ProvenanceDrawer
         http={http}
-        requestedFilter={requestedFilter}
-        principals={principals.rows}
+        nodeId={entry.nodeId}
+        list={list}
         principalNames={principals.names}
-        principalsUnavailable={principals.failed}
+        onClose={closeDrawer}
+        onFocusLost={focusList}
       />
+      <HistoryDrawer
+        http={http}
+        objectId={entry.nodeId === undefined ? entry.historyOf : undefined}
+        nameOf={nameOf}
+        onClose={closeDrawer}
+        onFocusLost={focusList}
+      />
+      {exporting ? (
+        <AuditExportDialog
+          rows={rows}
+          filter={{ ...filter, ...time }}
+          readsShown={showReads}
+          more={more}
+          nameOf={nameOf}
+          onClose={() => setExporting(false)}
+        />
+      ) : null}
     </div>
   );
 }
 
-/** The entry from the prop, or — when the route table does not carry it — from the hash, kept
- *  in sync with `hashchange` so a second deep link into the already-mounted page re-runs. */
-function useAuditEntry(entryProp: AuditEntry | undefined): AuditEntry {
-  const read = useCallback(
-    () => entryProp ?? auditEntryFromHash(window.location.hash),
-    [entryProp],
-  );
-  const [entry, setEntry] = useState<AuditEntry>(read);
+/** What a kept set holds: the filters as filters, so one kept from an approval's page still says
+ *  which request it is about. */
+function savedEntry(entry: AuditEntry): AuditEntry {
+  const { reads, within, from, to } = entry;
+  return { ...auditFilterFromEntry(entry), reads, within, from, to };
+}
+
+/** The page's state from its address, followed as links change it; setting it replaces the
+ *  address, which fires no `hashchange`. */
+function useAuditEntry(): readonly [AuditEntry, (next: AuditEntry) => void] {
+  const [entry, setEntry] = useState<AuditEntry>(() => auditEntryFromHash(window.location.hash));
   useEffect(() => {
-    setEntry(read());
-    if (entryProp !== undefined) return;
-    const sync = () => setEntry(auditEntryFromHash(window.location.hash));
+    const sync = () => {
+      const { hash } = window.location;
+      if (hash.split('?')[0] === hrefs.audit()) setEntry(auditEntryFromHash(hash));
+    };
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
-  }, [read, entryProp]);
-  return entry;
-}
-
-interface LookupState {
-  readonly busy: boolean;
-  readonly error: unknown | null;
-  readonly result: unknown | null;
-}
-
-const IDLE: LookupState = { busy: false, error: null, result: null };
-
-function ReconstructCard({ http }: { readonly http: CapabilityCaller }) {
-  const t = useT();
-  const ask = useAskForAccess(http);
-  const [entityId, setEntityId] = useState('');
-  // Graph Objects to pick from (`search`, member + auditor): the most recently updated ones, or
-  // the ones matching what the reader types.
-  const source = useMemo(() => objectSource(t), [t]);
-  const [state, setState] = useState<LookupState>(IDLE);
-  const forbidden = state.error !== null && isForbiddenError(state.error);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const trimmed = entityId.trim();
-    if (!trimmed || state.busy) return;
-    setState({ busy: true, error: null, result: null });
-    try {
-      const result = await http.call('reconstruct', { entityId: trimmed });
-      setState({ busy: false, error: null, result });
-    } catch (err) {
-      setState({ busy: false, error: err, result: null });
-    }
-  }
-
-  return (
-    <section className="section" aria-labelledby="reconstruct-title">
-      <div className="section-header">
-        <h2 id="reconstruct-title">{t('重建', 'Reconstruct')}</h2>
-      </div>
-      <form
-        className="inline-form"
-        onSubmit={(event) => void handleSubmit(event)}
-        data-testid="reconstruct-form"
-      >
-        <AuditIdPicker
-          http={http}
-          id="reconstruct-entity-id"
-          label={t('实体 ID', 'Entity id')}
-          hint={t(
-            '图对象 ID：从审计记录重建其历史。输入名称可搜索对象。',
-            'A graph Object id — its history rebuilt from the audit records. Type a name to search Objects.',
-          )}
-          value={entityId}
-          onChange={setEntityId}
-          source={source}
-          placeholder={t('粘贴对象 ID，或输入名称搜索', 'Paste an Object id or type a name')}
-          disabled={state.busy}
-          testId="reconstruct-entity-id"
-        />
-        {/* ux-lint-allow-disabled: one field — nothing typed or picked yet. */}
-        <Button type="submit" variant="secondary" loading={state.busy} disabled={!entityId.trim()}>
-          {t('重建', 'Reconstruct')}
-        </Button>
-      </form>
-      {forbidden ? (
-        <EmptyState
-          icon="shield"
-          title={t(
-            '重建只有审计员和工作区所有者能做',
-            'Only auditors and the workspace owner can reconstruct',
-          )}
-          body={ask('auditor', 'reconstruct')}
-          testId="reconstruct-forbidden"
-        />
-      ) : state.error !== null ? (
-        <ErrorBanner
-          error={state.error}
-          title={t('无法重建该实体', 'Could not reconstruct this entity')}
-          testId="reconstruct-error"
-        />
-      ) : null}
-      {state.result !== null ? (
-        <pre className="code-block pre-wrap" data-testid="reconstruct-result">
-          {prettyJsonVisible(redactSensitive(state.result))}
-        </pre>
-      ) : null}
-    </section>
-  );
+  }, []);
+  const replace = useCallback((next: AuditEntry) => {
+    const href = auditHref(next);
+    window.history.replaceState(window.history.state, '', href);
+    setEntry(auditEntryFromHash(href));
+  }, []);
+  return [entry, replace];
 }

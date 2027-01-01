@@ -50,6 +50,7 @@ on:
       - scripts/derive-internal-tokens.sh
       - scripts/check-backup-freshness.sh
       - scripts/check-caddy-log-redaction.sh
+      - scripts/drill-connect-ssh.sh
       - scripts/journey-prompt.sh
       - scripts/journey-recheck.sh
       - scripts/prune-images.sh
@@ -65,6 +66,7 @@ on:
       - deploy/worker-runtime/**
       - docker-compose.yml
       - packages/kernel/migrations/**
+      - packages/shared/src/packaged-gate.ts
   workflow_dispatch:
     inputs:
       to:

@@ -10,6 +10,7 @@ import { EmptyState } from './components/ui/EmptyState.js';
 import { useToast } from './components/ui/Toast.js';
 import { RouteAccessProvider, useCanOpen } from './hooks/useCanOpen.js';
 import { usePushToasts } from './hooks/usePushToasts.js';
+import { hashPath } from './hooks/useRenderedPath.js';
 import { useWorkspaceIdentity } from './hooks/useWorkspaceIdentity.js';
 import type { MeResult, SessionResult, WireUser } from './lib/auth-api.js';
 import { describeError, errorToast } from './lib/errors.js';
@@ -217,17 +218,28 @@ const PlatformWorkspacesPage = lazy(() =>
 
 /** The current hash route in React state, plus `syncRoute` — a synchronous re-read for the one
  *  caller that cannot wait for the asynchronous `hashchange` event (`useSessionMachine`'s
- *  `proceedAfterCookieAuth`, which publishes a session right after navigating). */
-export function useHashRoute(): { readonly route: Route; readonly syncRoute: () => void } {
-  const [route, setRoute] = useState<Route>(() => routeFromHash(window.location.hash));
+ *  `proceedAfterCookieAuth`, which publishes a session right after navigating). `renderedPath` is
+ *  the address the route was read from, for `RenderedPathContext`: one state with the route, so no
+ *  render ever sees the one without the other. */
+export function useHashRoute(): {
+  readonly route: Route;
+  readonly renderedPath: string;
+  readonly syncRoute: () => void;
+} {
+  const [current, setCurrent] = useState(readHash);
   const syncRoute = useCallback((): void => {
-    setRoute(routeFromHash(window.location.hash));
+    setCurrent(readHash());
   }, []);
   useEffect(() => {
     window.addEventListener('hashchange', syncRoute);
     return () => window.removeEventListener('hashchange', syncRoute);
   }, [syncRoute]);
-  return { route, syncRoute };
+  return { ...current, syncRoute };
+}
+
+function readHash(): { readonly route: Route; readonly renderedPath: string } {
+  const hash = window.location.hash;
+  return { route: routeFromHash(hash), renderedPath: hashPath(hash) };
 }
 
 export interface RoutedProps {
@@ -389,6 +401,19 @@ export function Routed({
       );
       break;
     }
+    case 'myActionRequests':
+      page = (
+        <ApprovalQueuePage
+          http={session.http}
+          pushes={session.ws}
+          onSelect={(id, options) => navigate(id ? hrefs.approval(id) : hrefs.approvals(), options)}
+          section="mine"
+          sectionItemId={route.actionRequestId}
+          onSection={(tab, itemId, options) => navigate(hrefs.approvalsTab(tab, itemId), options)}
+          platformAdmin={session.user?.platformRole === 'admin'}
+        />
+      );
+      break;
     case 'goals': {
       const checkpointId = readCheckpoint(window.location.hash);
       page =
@@ -542,7 +567,7 @@ export function Routed({
       break;
     case 'catalog': {
       // Batch 4b (refactor plan §4.2): every `#/govern/catalog/<tab>` still opens — the four kinds
-      // of definition on 能力目录, 能力包 and 安装历史 on 能力包, and an old 管理员提案 link in
+      // of definition on 能力目录, 能力包 and 安装记录 on 能力包, and an old 管理员提案 link in
       // 审批中心, where the proposals are now.
       const { tab, itemId } = route;
       if (tab === 'proposals') {
@@ -555,7 +580,16 @@ export function Routed({
             tab={tab}
             onTabChange={(next) => navigate(hrefs.catalog(next))}
             itemId={itemId}
-            onSelectItem={(id, options) => navigate(hrefs.catalog(tab, id ?? undefined), options)}
+            // A pack's address is `packs/<name>` whether it is installed or not: what opens it
+            // from elsewhere need not know, and installing it does not move it.
+            onSelectItem={(id, options) =>
+              navigate(
+                id !== null && tab === 'installed'
+                  ? hrefs.catalog('packs', id)
+                  : hrefs.catalog(tab, id ?? undefined),
+                options,
+              )
+            }
             platformAdmin={session.user?.platformRole === 'admin'}
           />
         );

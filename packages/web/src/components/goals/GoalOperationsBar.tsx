@@ -13,6 +13,7 @@ import {
 import { type ReactNode, useCallback, useId, useState } from 'react';
 import { useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
+import { unexpectedBaselines } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { ErrorOverrides } from '../../lib/errors.js';
 import {
@@ -55,6 +56,7 @@ import { Select } from '../kit/select.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { Textarea } from '../kit/textarea.js';
 import { AbsenceChecksBasis } from './AbsenceBasis.js';
+import { IntentChecksBasis } from './CheckBaseline.js';
 import { RefuteConfirm } from './RefuteConfirm.js';
 import type { AbsenceOperations } from './useAbsenceOperations.js';
 import { useProcedureParameterDescriptions } from './useProcedureParameterDescriptions.js';
@@ -111,6 +113,9 @@ export type GoalOperationOutcome =
       /** The control that was pressed goes away with what it did (a mark made or taken back), so
        *  once the goal is read again the page moves focus to the message. */
       readonly takesFocus?: boolean;
+      /** It set the goal going, from the goal as given: once the goal is read paused again, the
+       *  message no longer says where it stands. */
+      readonly wentOnFrom?: GoalMark;
     }
   | {
       readonly kind: 'stale';
@@ -341,6 +346,8 @@ export function GoalOperationsBar({
                         'Goal confirmed: it is starting. When a step fails, the goal planner looks for another way first; minor revisions are adopted by the platform on your leave, any other waits for your decision.',
                       )
                     : t('目标已确认，开始执行', 'Goal confirmed: it is starting'),
+              undefined,
+              { goesOn: () => true },
             )
           }
         >
@@ -348,6 +355,11 @@ export function GoalOperationsBar({
             value={planner}
             onChange={setPlanner}
             maxRounds={goal.budget.maxRevisions}
+          />
+          <IntentChecksBasis
+            plan={goal.planRevision.plan}
+            gateNames={gateNames}
+            objectNames={objectNames}
           />
           {absenceOperations ? (
             <AbsenceChecksBasis
@@ -466,6 +478,8 @@ export function GoalOperationsBar({
                       `Goal resumed, retrying ${result.retriedStepRunIds.length} steps`,
                     )
                   : t('目标已继续', 'Goal resumed'),
+              undefined,
+              { goesOn: () => true },
             )
           }
         />
@@ -474,17 +488,23 @@ export function GoalOperationsBar({
   }
 
   if (ops.revise && onRevise && can('revise_goal') !== false) {
+    const { disabledReason } = ops.revise;
+    const label = t('修订计划…', 'Revise plan…');
     buttons.push(
       <Button
         key="revise"
         variant="secondary"
         size="s"
+        disabled={disabledReason !== null}
+        aria-describedby={disabledReason !== null ? 'goal-op-revise-wait' : undefined}
         onClick={onRevise}
         data-testid="goal-op-revise"
       >
-        {t('修订计划…', 'Revise plan…')}
+        {label}
       </Button>,
     );
+    if (disabledReason !== null)
+      waits.push({ op: 'revise', reason: `${label}：${disabledReason}` });
   }
 
   if (ops.pause && can('pause_goal') !== false) {
@@ -600,6 +620,7 @@ export function GoalOperationsBar({
         {...openProps('end')}
         anchor={anchor}
         achievedAllowed={endOp.achieved}
+        nothingStarted={endOp.nothingStarted}
         overridden={checksOverriddenByEnding(goal, gateNames, t, objectNames)}
         plannerDropped={plannerWorkDropped(goal, t)}
         onEnd={(outcome, note) =>
@@ -724,9 +745,12 @@ export function useOperationDone(onDone: (outcome: GoalOperationOutcome) => void
       notes?: (result: R) => readonly string[],
       {
         takesFocus = false,
+        goesOn,
         staleMessage,
       }: {
         readonly takesFocus?: boolean;
+        /** Whether what it did set the goal going (`wentOnFrom`). */
+        readonly goesOn?: (result: R) => boolean;
         readonly staleMessage?: string;
       } = {},
     ): Promise<void> => {
@@ -741,7 +765,13 @@ export function useOperationDone(onDone: (outcome: GoalOperationOutcome) => void
       }
       onDone(
         result.changed
-          ? { kind: 'done', message: done(result), notes: notes?.(result) ?? [], takesFocus }
+          ? {
+              kind: 'done',
+              message: done(result),
+              notes: notes?.(result) ?? [],
+              takesFocus,
+              ...(goesOn?.(result) ? { wentOnFrom: { status, updatedAt } } : {}),
+            }
           : {
               kind: 'done',
               message: t('它已经是这样了，没有变化', 'Already so: nothing changed'),
@@ -1017,6 +1047,15 @@ function ResumeConfirm({
         ]
       : []),
     ...plannerWorkDropped(goal, t),
+    // RS2: resuming is how the platform looks again.
+    ...(unexpectedBaselines(goal).length > 0
+      ? [
+          t(
+            '平台先重新看一次没对上的验收检查；还是对不上的话，目标会再次暂停，不开始新的步骤',
+            'The platform first looks again at the acceptance checks that were not as the plan says; if they still are not, the goal pauses again and starts no step',
+          ),
+        ]
+      : []),
     // Legacy 1216: nor does it change what an earlier step handed back.
     ...(bindingStep !== null
       ? [
@@ -1102,12 +1141,15 @@ type EndOutcome = 'not_achieved' | 'achieved';
 
 function EndConfirm({
   achievedAllowed,
+  nothingStarted,
   overridden,
   plannerDropped,
   onEnd,
   ...control
 }: OpenControl & {
   readonly achievedAllowed: boolean;
+  /** RS2 (I-BL4): no step that does work has started, so ending as achieved is not offered. */
+  readonly nothingStarted: boolean;
   /** The acceptance checks that ending as achieved records as the requester's decision. */
   readonly overridden: readonly OverriddenCheck[];
   /** UX P2-5 on #864: what ending does to the planner's work for this pause. */
@@ -1151,7 +1193,18 @@ function EndConfirm({
       confirmDisabled={note.tooLong}
       onConfirm={() => onEnd(outcome, note.params)}
     >
-      <Field id={id} label={t('结果', 'Outcome')}>
+      <Field
+        id={id}
+        label={t('结果', 'Outcome')}
+        hint={
+          nothingStarted
+            ? t(
+                '还没有步骤做过事，不能记为达成。',
+                'No step has done any work yet, so it cannot be recorded as achieved.',
+              )
+            : undefined
+        }
+      >
         <Select
           id={id}
           aria-label={t('结果', 'Outcome')}

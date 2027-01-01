@@ -28,6 +28,8 @@
 | [`s10-evolution-plan-2026-10-04.md`](s10-evolution-plan-2026-10-04.md) | S10 方案与 11 项决定（可升级运行时、受治理的自进化、能力包 / Pack Contract v1）；剩余工作由全局推进计划排序 |
 | [`admin-agent-packs-design-2026-11-06.md`](admin-agent-packs-design-2026-11-06.md) | S11 AA5g：管理员智能体看见并提议安装能力包 |
 | [`pre-work-baseline-design-2026-12-23.md`](pre-work-baseline-design-2026-12-23.md) | RS2 开工前基线推广的方案（未实现）：验收检查分期望变化与要求保持，平台在第一步之前先看一次，不符就暂停；附一页「读数对照类检查」 |
+| [`reading-compare-check-design-2026-12-31.md`](reading-compare-check-design-2026-12-31.md) | 读数对照检查的方案（未实现；协调线程 2026-12-31 定了排进车道 A 的 OC-0 到 OC-3，可撤回）：采集那一步报告的数量或名单，由平台自己经门看一次来对；只做步骤级，展开开工前基线方案的附录 A |
+| [`agent-authored-programs-design-2026-12-31.md`](agent-authored-programs-design-2026-12-31.md) | agent 起草的工作区程序的方案（未实现；维护者 2026-12-31 认可设计，不进当前阶段，按触发条件挂）：agent 起草、平台在固件门上评测、人发布，在没有模型、网络、凭证的运行器里执行；I-N1 原文不动，取代的只有 S10 §5.7「明确不做」的一句 |
 | [`wire-contract-conventions.md`](wire-contract-conventions.md)、[`contracts/`](contracts/) | 线上契约与语义约定，`pnpm contract:check` 校验快照 |
 | [`kernel-transactions.md`](kernel-transactions.md) | 内核事务里等外部调用的规则（遗留 1074）：A、B 两档与改法、守卫怎么查、登记的调用点 |
 | [`console-usability-dod.md`](console-usability-dod.md) | 控制台可用性完成标准（11 条） |
@@ -39,6 +41,8 @@
 | [`attachment-parser-design-2026-12-11.md`](attachment-parser-design-2026-12-11.md) | 对话附件第二期（AT4）的默认方案：没有网络的解析服务（第 12 个镜像）、解析库的选择、文档、表格与 PDF 的定位与检查；第 14 节是 AT5、AT6 需要什么 |
 | [`attachment-extraction-design-2026-12-17.md`](attachment-extraction-design-2026-12-17.md) | 对话附件第三期（AT6）的默认方案：抽取运行与抽取候选、平台核对原文位置、本人逐条接受后写成 `extracted` 的 Fact、可见性与冲突；第 19 节是五个分叉与协调线程的决定 |
 | [`redaction-boundary-design-2026-11-27.md`](redaction-boundary-design-2026-11-27.md) | 脱敏换边界的设计决定（类遗留 962 及其队列） |
+| [`redaction-write-entry-design-2027-01-01.md`](redaction-write-entry-design-2027-01-01.md) | 脱敏写入口的一页设计（未实现；凭据席位 2027-01-01 定了 D1–D7）：类遗留 1016 与遗留 1239 的共同边界，分三片做 |
+| [`docker-gate-proxy-design-2027-01-01.md`](docker-gate-proxy-design-2027-01-01.md) | docker 门前面的代理只放行门用到的七种请求（遗留 1164，未实现），以及平台自己的容器能不能读的三个选项（等维护者定） |
 | [`tool-result-and-budget-design-2026-11-27.md`](tool-result-and-budget-design-2026-11-27.md) | 门工具结果与 Task 预算的设计（遗留 967） |
 
 ## 3. 已完成或被接替的阶段方案

@@ -49,7 +49,8 @@ import {
  *     {@link PROCEDURE_PARAMS_SOURCE} is filled in now: its `path` selects a value of the
  *     parameters the goal is proposed with, which is put in the step's input at `to`, so the plan
  *     stored is concrete; its `deliverable` (A3) names the plan's, by the step's key — one step of a
- *     Procedure at most says it;
+ *     Procedure at most says it. Its `acceptance` (OC-0) is not taken yet: a Procedure with a step
+ *     that says one is neither published nor made a plan of, rather than have the checks left out;
  *   - a `verify` step is an acceptance check of the goal: its `check`, which the platform makes, or
  *     — without one — what the requester confirms. A plan has at most one check the requester
  *     confirms, so every such step goes into one (key `verify`), its descriptions numbered;
@@ -121,6 +122,11 @@ function workerStep(
     }
   }
   bindingPositions.set(key, kept);
+  if (step.acceptance !== undefined) {
+    problems.push(
+      `step "${key}": acceptance: this version makes no plan of a Procedure whose worker step says its own`,
+    );
+  }
   if (fromParameters.length > 0 && input !== undefined && !isRecord(input)) {
     problems.push(
       `step "${key}": the input must be an object when the step has bindings — a binding fills a field of it`,

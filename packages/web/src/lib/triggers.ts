@@ -112,6 +112,21 @@ const SKIP_REASON: Readonly<Record<TriggerRunSkipReason, Pair>> = {
   missed: ['平台停机时错过了这个时间', 'The platform was down at that time'],
 };
 
+/** RS2 (design §4, I-T5 `overlap`): what a run that stops for its person does to the times after it —
+ *  said where a scheduled task is made and confirmed. A run of a Procedure also stops before its first
+ *  step, on what the platform sees of its checks. */
+export function pausedRunText(kind: TriggerWire['action']['kind'], t: Translate): string {
+  return kind === 'procedure'
+    ? t(
+        '某次运行停下来等你决定时，之后每个时间点都会跳过，直到你处理完那一次；开工前的检查和流程写的不一样，也会让它停在第一步之前',
+        'While a run waits for your decision, every later time is skipped until you deal with that run; it also stops before its first step when the checks looked at beforehand are not as the Procedure says',
+      )
+    : t(
+        '某次运行停下来等你决定时，之后每个时间点都会跳过，直到你处理完那一次',
+        'While a run waits for your decision, every later time is skipped until you deal with that run',
+      );
+}
+
 /** Why a run was skipped (`skipReason`); `actionKind` as for {@link triggerPauseReasonLabel}. */
 export function triggerSkipReasonLabel(
   reason: TriggerRunSkipReason,

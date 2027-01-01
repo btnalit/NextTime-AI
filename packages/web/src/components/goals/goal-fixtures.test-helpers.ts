@@ -1,4 +1,9 @@
-import type { GoalDetailWire, GoalRunWire, StepRunWire } from '@nexttime/shared';
+import type {
+  GoalCheckBaselineWire,
+  GoalDetailWire,
+  GoalRunWire,
+  StepRunWire,
+} from '@nexttime/shared';
 
 /** Goal fixtures shared by the goal pages' tests (`wire/goal.ts` shapes). */
 
@@ -83,6 +88,36 @@ export function stepRun(overrides: Partial<StepRunWire> = {}): StepRunWire {
   };
 }
 
+/** A step of the fixture plan that has not started. */
+export function idleStep(overrides: Partial<StepRunWire> = {}): StepRunWire {
+  return stepRun({ status: 'pending', attemptCount: 0, attempts: [], ...overrides });
+}
+
+/** RS2: what the platform saw of the fixture plan's check "certs" before the work — already so. */
+export function checkBaseline(
+  overrides: Partial<GoalCheckBaselineWire> = {},
+): GoalCheckBaselineWire {
+  return {
+    checkKey: 'certs',
+    kind: 'observe_predicate',
+    intent: 'change',
+    take: 1,
+    look: 1,
+    status: 'satisfied',
+    verdict: 'not_as_expected',
+    afterStepsStarted: false,
+    attempts: 1,
+    lastError: null,
+    observationId: 'obs-look-0001',
+    factId: null,
+    factConfirmedAt: null,
+    holdMayBeDeclared: null,
+    createdAt: '2026-10-20T00:01:00.000Z',
+    settledAt: '2026-10-20T00:01:05.000Z',
+    ...overrides,
+  };
+}
+
 export function goalDetail(overrides: Partial<GoalDetailWire> = {}): GoalDetailWire {
   const run = goalRun();
   return {
@@ -157,7 +192,14 @@ export function goalDetail(overrides: Partial<GoalDetailWire> = {}): GoalDetailW
         attempts: [],
       }),
     ],
-    acceptance: { rounds: [], steps: [], absenceBaselines: [], overriddenChecks: [] },
+    acceptance: {
+      rounds: [],
+      steps: [],
+      absenceBaselines: [],
+      baselinesRequired: true,
+      checkBaselines: [],
+      overriddenChecks: [],
+    },
     leftovers: null,
     trialApprovals: [],
     planner: null,
