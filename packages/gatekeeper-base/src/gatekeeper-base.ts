@@ -83,6 +83,10 @@ export interface HealthResult {
    *  (`null` when it carried none); a caller driving this class itself without an
    *  `operationDigest` skips the check (`GatekeeperBaseCallContext.operationDigest`). */
   readonly checksOperationDigest?: true;
+  /** Legacy 1185: the Operations this gate's own configuration refuses whatever their params are
+   *  (`GatekeeperBase.unusableOperations`), present when there are some — the gate is `degraded`
+   *  then: it answers, and cannot do what it lists. */
+  readonly unusableOperations?: readonly string[];
 }
 
 export interface GatekeeperBaseCallContext {
@@ -431,10 +435,23 @@ export class GatekeeperBase {
     return { data: result.data };
   }
 
+  /** Legacy 1185: `Transport.unusableOperations` over this gate's manifest. */
+  unusableOperations(): readonly string[] {
+    return this.options.transport.unusableOperations?.(this.options.manifest) ?? [];
+  }
+
   async health(): Promise<HealthResult> {
-    const health: HealthResult = this.options.transport.health
+    let health: HealthResult = this.options.transport.health
       ? await this.options.transport.health()
       : { status: 'ok' };
+    const unusableOperations = this.unusableOperations();
+    if (unusableOperations.length > 0) {
+      health = {
+        ...health,
+        status: health.status === 'ok' ? 'degraded' : health.status,
+        unusableOperations,
+      };
+    }
     // Legacy 215: every call through this class has its digest checked (`observe`, `simulate`,
     // `apply`, `revert`; `server.ts` passes the request's own, `null` when it carried none), so the
     // gate says so where the kernel already asks how it is.

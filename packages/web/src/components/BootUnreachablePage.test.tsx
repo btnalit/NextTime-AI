@@ -33,10 +33,15 @@ describe('BootUnreachablePage (legacy 868)', () => {
   });
 
   it('while trying again, both buttons wait', () => {
-    render(<BootUnreachablePage error={NETWORK} retrying onRetry={vi.fn()} onSignIn={vi.fn()} />);
+    const onRetry = vi.fn();
+    render(<BootUnreachablePage error={NETWORK} retrying onRetry={onRetry} onSignIn={vi.fn()} />);
     const retry = screen.getByTestId('boot-unreachable-retry');
     expect(retry.textContent).toBe('正在重试…');
-    expect((retry as HTMLButtonElement).disabled).toBe(true);
+    // It keeps the focus while it waits, and a press does nothing.
+    expect(retry.getAttribute('aria-disabled')).toBe('true');
+    expect((retry as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(retry);
+    expect(onRetry).not.toHaveBeenCalled();
     expect((screen.getByRole('button', { name: '去登录' }) as HTMLButtonElement).disabled).toBe(
       true,
     );

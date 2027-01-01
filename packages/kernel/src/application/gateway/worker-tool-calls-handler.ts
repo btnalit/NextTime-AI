@@ -1,5 +1,6 @@
 import {
   type ReportToolCallsParams,
+  type ReportedToolCall,
   type ToolCallMessageContent,
   storableValue,
 } from '@nexttime/shared';
@@ -23,11 +24,11 @@ import type { CapabilityHandler } from './capability-handler.js';
  * **What is kept.** Each call becomes the record a chat Turn's tool call becomes
  * (`buildToolCallRecord`, application/chat/tool-call-record.ts — the same reading bound, the same
  * redaction: a secret-named key, the values the arguments hid wherever the result repeats them,
- * anything that looks like a secret), U+0000 and half surrogate pairs stored visibly
- * (`storableValue`, legacy 320 / 837 — this capability is in `HANDLERS_SETTLING_UNSTORABLE_TEXT`:
- * the calls are already made, refusing would only lose them). A `not_finished` call keeps no
- * result. The run's records are numbered in the order reported, the first record of an id kept
- * (`storeWorkerToolCalls`).
+ * anything that looks like a secret, in the call's id and its tool's name too), U+0000 and half
+ * surrogate pairs stored visibly (`storableValue`, legacy 320 / 837 — this capability is in
+ * `HANDLERS_SETTLING_UNSTORABLE_TEXT`: the calls are already made, refusing would only lose them).
+ * A `not_finished` call keeps no result. The run's records are numbered in the order reported, the
+ * first record of an id kept (`storeWorkerToolCalls`).
  *
  * **What it is.** The Worker runtime's account of its own run. The model's shell holds the same
  * Handle, so a record is as trustworthy as the run's answer and no more; what the run did at a gate
@@ -94,9 +95,9 @@ export const reportToolCallsHandler: CapabilityHandler = async (
     client,
     workspaceId,
     workerRun.id,
-    calls.map((call, index) => ({
-      ...call,
-      toolCallId: records[index]?.toolCallId ?? call.toolCallId,
+    records.map((record, index) => ({
+      ...(calls[index] as ReportedToolCall),
+      toolCallId: record.toolCallId,
     })),
   );
   return {

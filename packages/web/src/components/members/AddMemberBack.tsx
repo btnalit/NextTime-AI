@@ -89,8 +89,8 @@ export function AddMemberBack({
       {accountOff ? (
         <p className="field-error" role="alert" data-testid="add-back-account-off">
           {t(
-            '这个人的平台账号没有启用，所以没有加回来。请平台管理员先启用账号。',
-            'Their platform account is not active, so they were not added back. Ask a platform administrator to enable it first.',
+            '这个人的平台账号没有启用，所以没有加回来。需要平台管理员先启用账号。',
+            'Their platform account is not active, so they were not added back. A platform admin has to enable it first.',
           )}
         </p>
       ) : error !== null ? (

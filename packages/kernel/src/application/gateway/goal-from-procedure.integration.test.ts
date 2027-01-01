@@ -712,6 +712,63 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(credential.message).not.toContain(FAKE);
       });
 
+      it('OC-0: one whose worker step says its own acceptance is neither proposed nor published here; published by a later version, it reads masked and makes no goal', async () => {
+        const acceptance = [
+          {
+            kind: 'observe_compare',
+            key: 'as_reported',
+            reading: { path: 'hosts' },
+            observe: {
+              gatekeeperId: randomUUID(),
+              operation: 'cert.hosts',
+              params: { site: 'main', password: 'should-not-show' },
+              path: 'hosts',
+            },
+            relation: 'same_set',
+          },
+        ];
+        const step = workerStep({ key: 'fetch', acceptance });
+        expect(
+          await refusal(
+            dispatchCapability({ pool }, owner(), 'propose_procedure', {
+              name: 'renew',
+              description: 'Renew the certificates of a site.',
+              steps: [step],
+            }),
+          ),
+        ).toMatchObject({
+          status: 400,
+          code: 'invalid_params',
+        });
+        const problem =
+          'step "fetch": acceptance: this version makes no plan of a Procedure whose worker step says its own';
+        expect(await publishRefusal([step])).toMatchObject({
+          status: 400,
+          code: 'invalid_params',
+          details: { problems: [problem] },
+        });
+
+        const later = await publishedProcedure([workerStep({ key: 'fetch' })]);
+        await raw(
+          'update procedures set steps = $3::jsonb where workspace_id = $1 and id = $2 and version = 1',
+          [workspaceId, later.procedureId, JSON.stringify([step])],
+        );
+        const before = await goalCount();
+        expect(await problemsOf(proposalFrom({ procedureId: later.procedureId }))).toEqual([
+          problem,
+        ]);
+        expect(await goalCount()).toBe(before);
+        const found = (await call(owner(), 'find_procedures', { need: later.name })) as {
+          items: { procedureId: string; steps?: unknown; makesGoal: boolean }[];
+        };
+        const { observe, ...rest } = acceptance[0] as (typeof acceptance)[number];
+        const shown = { ...observe, params: { site: 'main', password: '[redacted]' } };
+        expect(found.items.find((item) => item.procedureId === later.procedureId)).toMatchObject({
+          makesGoal: false,
+          steps: [{ key: 'fetch', acceptance: [{ ...rest, observe: shown }] }],
+        });
+      });
+
       it('one with an approval step is published, and list_procedures shows its parameters', async () => {
         const procedure = await publishedProcedure(
           [

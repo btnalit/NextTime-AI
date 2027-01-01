@@ -13,7 +13,7 @@
  * S1/S2 acceptance surface), `settings/*` (the reader's own settings; `me/*` aliases, S3.13's first mount point), `govern/*` (the
  * owner/operator control plane, S3.11's mount point). `NavSection` is one-to-one with a Sidebar nav
  * item; `sectionOf` collapses route variants (`chat` detail → `chats` section, a definition tab →
- * `catalog`, 能力包 / 安装历史 → `packs`) onto their nav item for `aria-current`/active-state.
+ * `catalog`, 能力包 / 安装记录 → `packs`) onto their nav item for `aria-current`/active-state.
  */
 export type NavSection =
   | 'today'
@@ -56,6 +56,9 @@ export const CATALOG_TAB_VALUES = [
   'skills',
   'procedures',
   'workers',
+  // Batch 14b: 能力包 · 已安装, the packs this workspace has. A pack's own address stays
+  // `packs/<name>` whether it is installed or not.
+  'installed',
   // S11 P1-C: 能力包 — the capability packs this deployment ships (`list_packs`), each reviewed
   // before it is installed; the item route is a pack's name. It replaces the 模块 tab (a module is a
   // pack with one ontology part): `#/govern/catalog/modules` still opens it (`LEGACY_CATALOG_TABS`).
@@ -64,18 +67,18 @@ export const CATALOG_TAB_VALUES = [
   // (`list_admin_proposal_segments`), for its owner to review, apply or reject; the item route is a
   // segment's id. Owners only: the tab is not offered to anyone else.
   'proposals',
-  // S11 P1-B: 安装历史 — the workspace's install records (`list_change_segments`); the item route
+  // S11 P1-B: 安装记录 — the workspace's install records (`list_change_segments`); the item route
   // is a record's id.
   'changes',
 ] as const;
 export type CatalogTab = (typeof CATALOG_TAB_VALUES)[number];
 
 /** Console redesign batch 4b (refactor plan §4.2): 能力目录 keeps the four kinds of definition;
- *  能力包 and 安装历史 are their own page (能力包, `PacksPage`); 管理员提案 is 审批中心's. Every
+ *  能力包 and 安装记录 are their own page (能力包, `PacksPage`); 管理员提案 is 审批中心's. Every
  *  `#/govern/catalog/<tab>` address still opens — only which page and nav item it is changed. */
 export const DEFINITION_TABS = ['operations', 'workers', 'skills', 'procedures'] as const;
 export type DefinitionTab = (typeof DEFINITION_TABS)[number];
-export const PACK_TABS = ['packs', 'changes'] as const;
+export const PACK_TABS = ['installed', 'packs', 'changes'] as const;
 export type PackTab = (typeof PACK_TABS)[number];
 
 export function isPackTab(tab: CatalogTab): tab is PackTab {
@@ -98,12 +101,23 @@ export type ModelsTab = (typeof MODELS_TAB_VALUES)[number];
 /** The tabs of one system's detail in 系统与授权 (`?view=`); 授权 is the default. */
 export const SYSTEM_VIEW_VALUES = ['actions', 'access', 'secret', 'address'] as const;
 export type SystemView = (typeof SYSTEM_VIEW_VALUES)[number];
-export const APPROVALS_TAB_VALUES = ['actions', 'checkpoints', 'proposals', 'requests'] as const;
+/** C-017: `mine` — the reader's own requests — has an address of its own
+ *  (`#/work/approvals/mine[/<id>]`, route `myActionRequests`) instead of a `?tab=`: every member
+ *  opens it, the rest of 审批中心 only a role that reads the queue (`lib/route-access` decides by
+ *  route). An ActionRequest id is a uuid, so `mine` never is one. */
+export const APPROVALS_TAB_VALUES = [
+  'actions',
+  'checkpoints',
+  'proposals',
+  'requests',
+  'mine',
+] as const;
 export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
 
-/** 评测 Evaluation's tabs: 用例集 (S10 E3-1a; a suite's cases and 试跑 are in its detail) and
- *  草稿评测 (E3-2b). The item route is a suite's id, or a draft evaluation's. */
-export const EVALUATION_TAB_VALUES = ['suites', 'drafts'] as const;
+/** 评测 Evaluation's tabs: 用例集 (S10 E3-1a; a suite's cases and 试跑 are in its detail),
+ *  草稿评测 (E3-2b) and 暂停中的封存 (`holds`, batch 14d: for who may read the evaluation seal's
+ *  pauses). The item route is a suite's id, or a draft evaluation's. */
+export const EVALUATION_TAB_VALUES = ['suites', 'drafts', 'holds'] as const;
 export type EvaluationTab = (typeof EVALUATION_TAB_VALUES)[number];
 
 /** 集成 Integrations' tabs. Legacy 380: the one shown is in the URL (`?tab=`), so a reload or a
@@ -144,6 +158,11 @@ export interface GoalListFilter {
 
 export const NO_GOAL_FILTER: GoalListFilter = { scope: 'all', status: 'all', requester: null };
 
+/** RS4-1: how far back 目标 → 成效 counts — the last 30 or 90 UTC days, or everything. */
+export const GOAL_RESULTS_PERIODS = ['30', '90', 'all'] as const;
+export type GoalResultsPeriod = (typeof GOAL_RESULTS_PERIODS)[number];
+const DEFAULT_GOAL_RESULTS_PERIOD: GoalResultsPeriod = '90';
+
 export type Route =
   | { readonly kind: 'login' }
   | { readonly kind: 'today' }
@@ -153,6 +172,7 @@ export type Route =
   | { readonly kind: 'chats' }
   | { readonly kind: 'chat'; readonly chatId: string }
   | { readonly kind: 'approvals'; readonly actionRequestId?: string }
+  | { readonly kind: 'myActionRequests'; readonly actionRequestId?: string }
   | { readonly kind: 'goals'; readonly goalRunId?: string }
   | { readonly kind: 'tasks'; readonly taskId?: string }
   /** S11 TR2b: 定时任务 — the list, one scheduled task's page, and the form that makes or changes
@@ -236,6 +256,12 @@ export function routeFromHash(fullHash: string): Route {
   if (chat?.[1]) return { kind: 'chat', chatId: decodeURIComponent(chat[1]) };
   if (hash === '#/work/chats') return { kind: 'chats' };
 
+  const mine = /^#\/work\/approvals\/mine(?:\/(.+))?$/.exec(hash);
+  if (mine) {
+    return mine[1]
+      ? { kind: 'myActionRequests', actionRequestId: decodeURIComponent(mine[1]) }
+      : { kind: 'myActionRequests' };
+  }
   const approval = /^#\/work\/approvals(?:\/(.+))?$/.exec(hash);
   if (approval) {
     return approval[1]
@@ -388,16 +414,22 @@ export function sectionOf(route: Route): NavSection {
     // Batch 5: a member's agent is one of 成员's pages.
     case 'memberAgent':
       return 'members';
+    // C-017: 我发起的 is a part of 审批中心.
+    case 'myActionRequests':
+      return 'approvals';
     // S11 TR2b: 定时任务 is a tab of 任务.
     case 'triggers':
       return 'tasks';
-    // Batch 4b: 能力包 and 安装历史 light 能力包; an old 管理员提案 link lands in 审批中心.
+    // Batch 4b: 能力包 and 安装记录 light 能力包; an old 管理员提案 link lands in 审批中心.
     case 'catalog':
       return isPackTab(route.tab) ? 'packs' : route.tab === 'proposals' ? 'approvals' : 'catalog';
     default:
       return route.kind;
   }
 }
+
+const myActionRequests = (actionRequestId?: string): string =>
+  `#/work/approvals/mine${actionRequestId !== undefined ? `/${encodeURIComponent(actionRequestId)}` : ''}`;
 
 export const hrefs = {
   login: () => '#/login',
@@ -409,10 +441,14 @@ export const hrefs = {
   chatsOpenAdminAgent: () => '#/work/chats?open=admin_agent',
   approvals: () => '#/work/approvals',
   approval: (actionRequestId: string) => `#/work/approvals/${encodeURIComponent(actionRequestId)}`,
+  /** C-017: the reader's own action requests, and one of them. */
+  myActionRequests,
   approvalsTab: (tab: ApprovalsTab, itemId?: string) =>
     tab === 'actions'
       ? '#/work/approvals'
-      : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
+      : tab === 'mine'
+        ? myActionRequests(itemId)
+        : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
   goals: (filter: GoalListFilter = NO_GOAL_FILTER) => {
     const params = new URLSearchParams();
     if (filter.scope !== 'all') params.set('scope', filter.scope);
@@ -421,6 +457,11 @@ export const hrefs = {
     const query = params.toString();
     return query === '' ? '#/work/goals' : `#/work/goals?${query}`;
   },
+  /** RS4-1: 目标's 成效 tab, on a period. */
+  goalResults: (period: GoalResultsPeriod = DEFAULT_GOAL_RESULTS_PERIOD) =>
+    period === DEFAULT_GOAL_RESULTS_PERIOD
+      ? '#/work/goals?view=results'
+      : `#/work/goals?view=results&period=${period}`,
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
   /** Console batch 11d: a goal's page at its 验收 — on one check of one round when the link names
    *  them (a review Task does). */
@@ -586,6 +627,18 @@ export function readGoalListFilter(hash: string): GoalListFilter {
       : 'all',
     requester: params.get('requester') || null,
   };
+}
+
+/** The period of 目标's 成效 tab `hrefs.goalResults` names, `null` when the address is not that tab. */
+export function readGoalResults(hash: string): GoalResultsPeriod | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const params = new URLSearchParams(hash.slice(query + 1));
+  if (params.get('view') !== 'results') return null;
+  const period = params.get('period') ?? '';
+  return (GOAL_RESULTS_PERIODS as readonly string[]).includes(period)
+    ? (period as GoalResultsPeriod)
+    : DEFAULT_GOAL_RESULTS_PERIOD;
 }
 
 /** Where in a goal's 验收 `hrefs.goalAcceptance` points, `null` when the address names no such

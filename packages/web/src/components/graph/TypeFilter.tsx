@@ -1,50 +1,52 @@
 import type { OntologyObjectTypeWire } from '@nexttime/shared';
 import { useT } from '../../lib/i18n.js';
 import { FilterField, FilterSelect } from '../kit/filter-bar.js';
-import { Input } from '../ui/Field.js';
 
 export interface TypeFilterProps {
   readonly id: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
-  /** `list_types{kind:'object'}` rows (already filtered / sorted by `objectTypeOptions`).
-   *  `undefined` while loading or when the call failed — the control degrades to a text input so
-   *  a type can still be typed (the kernel's `search{objectType}` takes any string). */
+  /** `list_types{kind:'object'}` rows (already filtered / sorted by `objectTypeOptions`);
+   *  `undefined` while loading, or when the call failed. */
   readonly types: readonly OntologyObjectTypeWire[] | undefined;
-  readonly disabled?: boolean;
+  /** The list could not be read: the control degrades to a text field, so that a type can still be
+   *  typed (the kernel's `search{objectType}` takes any string). */
+  readonly failed: boolean;
 }
 
-/** components/graph/TypeFilter: the ObjectType selector of the search form — every ObjectType of
- *  the workspace's published ontology (`list_types`), plus "全部类型 All types". */
-export function TypeFilter({ id, value, onChange, types, disabled }: TypeFilterProps) {
+/** components/graph/TypeFilter: the ObjectType selector of the search row — every ObjectType of the
+ *  workspace's published ontology (`list_types`), or all of them. */
+export function TypeFilter({ id, value, onChange, types, failed }: TypeFilterProps) {
   const t = useT();
   const label = t('类型', 'Type');
-  if (types === undefined) {
+  if (failed) {
     return (
       <FilterField id={id} label={label}>
-        <Input
+        <input
           id={id}
+          className="input mono"
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          placeholder="ObjectType"
-          disabled={disabled}
-          mono
+          placeholder={t('全部', 'All')}
           data-testid="graph-type-input"
         />
       </FilterField>
     );
   }
+  // A type the list does not hold (a link kept from before, or the list still loading) is still
+  // what the results are filtered on, so the control says it.
+  const listed = value === '' || (types ?? []).some((type) => type.name === value);
   return (
     <FilterSelect
       id={id}
       label={label}
       value={value}
       onChange={onChange}
-      disabled={disabled}
       data-testid="graph-type-select"
     >
       <option value="">{t('全部', 'All')}</option>
-      {types.map((type) => (
+      {listed ? null : <option value={value}>{value}</option>}
+      {(types ?? []).map((type) => (
         <option key={type.name} value={type.name} title={type.description}>
           {type.name}
         </option>

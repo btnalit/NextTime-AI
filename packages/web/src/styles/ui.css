@@ -238,6 +238,16 @@ tr[aria-current="true"] .chip:not(.chip-unknown) {
   white-space: nowrap;
 }
 
+/* A tag whose text can be longer than its container: an Operation name may have 128 characters. */
+.tag-wrap {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--tag-h);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* ---- Card ---------------------------------------------------------------------------- */
 .card {
   background: var(--surface-1);
@@ -409,7 +419,7 @@ tr[aria-current="true"] .chip:not(.chip-unknown) {
 }
 
 /* Legacy 335 (#628 UX P2-1): at phone width a right-hand action column squeezed the body to a
- * ~170px strip. Below 640px the actions drop under the body (aligned with it, past the icon) and
+ * ~170px strip. Below 640px the actions drop under the body (aligned with it, past the icon when there is one) and
  * the body keeps the full width. */
 @media (max-width: 640px) {
   .error-banner {
@@ -422,6 +432,9 @@ tr[aria-current="true"] .chip:not(.chip-unknown) {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+  }
+
+  .error-banner > .icon ~ .error-banner-actions {
     padding-left: calc(16px + var(--space-3));
   }
 
@@ -2431,9 +2444,40 @@ a.dp-strip-link:hover {
 
 /* A filled key-value block inside a card (the board's 「浅底块」): no border, no shadow. */
 .dp-well {
+  min-width: 0;
   padding: var(--space-3) 14px;
   border-radius: var(--radius-inner);
-  background: var(--surface-2);
+  background: var(--surface-3);
+}
+
+.dp-wells {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.dp-well dt {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.dp-well dd {
+  margin: 0;
+}
+
+.dp-well-value {
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.dp-well-sub {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
 }
 
 /* CB8-2: the column chart (`components/kit/daily-bars.tsx`) — one column a day on one baseline.

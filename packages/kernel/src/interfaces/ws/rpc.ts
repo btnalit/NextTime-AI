@@ -142,6 +142,7 @@ import {
   StepApprovalChangedError,
   StepApprovalNotFoundError,
   StepTrialChangedError,
+  TurnAlreadyProposedGoalError,
 } from '../../application/goal/index.js';
 // S11 P1-C: a domain module's error, imported directly like the two above.
 import {
@@ -942,8 +943,13 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
   if (err instanceof GoalRunForbiddenError) {
     return { code: WS_ERROR_CODES.FORBIDDEN, message: err.message };
   }
-  // S11 GO5c: mirrors HTTP 409 `proposed_goal_limit` (the message names the count and the cap).
-  if (err instanceof GoalRunStateError || err instanceof ProposedGoalLimitError) {
+  // S11 GO5c: mirrors HTTP 409 `proposed_goal_limit` (the message names the count and the cap) and
+  // `turn_already_proposed_goal` (the message names the goal).
+  if (
+    err instanceof GoalRunStateError ||
+    err instanceof ProposedGoalLimitError ||
+    err instanceof TurnAlreadyProposedGoalError
+  ) {
     return { code: WS_ERROR_CODES.ILLEGAL_TRANSITION, message: err.message };
   }
   // S11 GO8b, GO19a: mirror HTTP 409 `draft_changed` and `card_changed` (capability-route.ts).

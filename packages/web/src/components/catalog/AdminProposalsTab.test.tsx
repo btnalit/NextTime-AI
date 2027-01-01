@@ -1364,7 +1364,7 @@ describe('AdminProposalsTab — a proposal asking for a pack install (S11 AA5g-3
     expect(screen.getByTestId('catalog-proposal-intent-1').textContent).toMatch(
       /^能力包 ops-base v2$/,
     );
-    expect(screen.getByTestId('catalog-proposal-record').textContent).toMatch(/安装历史/);
+    expect(screen.getByTestId('catalog-proposal-record').textContent).toMatch(/安装记录/);
     expect(named(http.calls, 'apply_admin_proposal_segment')).toEqual([]);
   });
 
@@ -1397,7 +1397,7 @@ describe('AdminProposalsTab — a proposal asking for a pack install (S11 AA5g-3
       expect(named(http.calls, 'get_change_segment').map((call) => call.params)).toEqual([
         { segmentId: RECORD },
       ]);
-      expect(screen.getByTestId('catalog-proposal-record').textContent).toMatch(/安装历史/);
+      expect(screen.getByTestId('catalog-proposal-record').textContent).toMatch(/安装记录/);
       cleanup();
     }
     // Rolled back: the record says what that means; nothing is read here.

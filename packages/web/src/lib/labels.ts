@@ -178,7 +178,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
   agent_policy: { zh: '工作区策略', en: 'Agent policy' },
   agent_profile: { zh: '智能体配置', en: 'Agent profile' },
   capability_grant: { zh: '授权', en: 'Capability grant' },
-  // S11 P1-B (UX acceptance of #650, P3-1/P3-2): one name per concept, the 安装历史 tab's — a
+  // S11 P1-B (UX acceptance of #650, P3-1/P3-2): one name per concept, the 安装记录 tab's — a
   // module install or upgrade is one 安装记录, each thing it changed one 改动项.
   change_item: { zh: '改动项', en: 'Change' },
   change_segment: { zh: '安装记录', en: 'Install record' },
@@ -225,9 +225,9 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
 export const PLATFORM_AUDIT_RESOURCE_TYPE_LABELS: Readonly<
   Record<PlatformAuditResourceType, BilingualLabel>
 > = {
-  connector: { zh: '连接器', en: 'Connector' },
+  connector: { zh: '接入包', en: 'Connector' },
   llm_admin_token: { zh: '模型管理令牌', en: 'LLM admin token' },
-  llm_provider: { zh: '模型服务商', en: 'LLM provider' },
+  llm_provider: { zh: '供应商', en: 'Provider' },
   observations: { zh: '观测', en: 'Observations' },
   platform: { zh: '平台', en: 'Platform' },
   platform_settings: { zh: '平台设置', en: 'Platform settings' },
@@ -526,8 +526,8 @@ export const TASK_FAILURE_REASON_LABELS: Readonly<
   evaluation_withheld: {
     short: { zh: '含评测保留的内容', en: 'Reserved for evaluation' },
     detail: {
-      zh: 'Worker 要读的内容（任务输入、系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分，所以 Worker 没有启动。在任务输入里的话，去掉那一段再试；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；在系统提示词或 Skill 里的话，请找工作区的所有者或构建者修改。',
-      en: 'What the Worker would read (the task input, its system prompt, the platform’s appended instructions or a mounted Skill) holds text an evaluation suite keeps for testing, so the Worker was not started. If it is in the task input, remove that part and try again; if it is in the platform’s appended instructions, a platform administrator can change them in Platform settings; if it is in the system prompt or a Skill, ask a workspace owner or builder to change it.',
+      zh: 'Worker 要读的内容（任务输入、系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分，所以 Worker 没有启动。在任务输入里的话，去掉那一段再试；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；在系统提示词或 Skill 里的话，需要工作区的所有者或构建者修改。',
+      en: 'What the Worker would read (the task input, its system prompt, the platform’s appended instructions or a mounted Skill) holds text an evaluation suite keeps for testing, so the Worker was not started. If it is in the task input, remove that part and try again; if it is in the platform’s appended instructions, a platform administrator can change them in Platform settings; if it is in the system prompt or a Skill, a workspace owner or builder can change it.',
     },
   },
   evaluation_paused: {

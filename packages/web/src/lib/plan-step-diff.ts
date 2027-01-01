@@ -5,10 +5,10 @@ import {
   type GoalPlan,
   type GoalStepKind,
   type PlanStep,
-  type StepAcceptanceCheck,
   type StepBinding,
   type WorkerPlanStep,
   type WorkerSpec,
+  type WorkerStepAcceptanceCheck,
   isWorkerPlanStep,
   planStepKind,
 } from '@nexttime/shared';
@@ -88,11 +88,11 @@ export type StepFieldChange =
   | { readonly kind: 'outputSchema'; readonly before: boolean; readonly after: boolean }
   | {
       readonly kind: 'acceptance';
-      readonly added: readonly StepAcceptanceCheck[];
-      readonly removed: readonly StepAcceptanceCheck[];
+      readonly added: readonly WorkerStepAcceptanceCheck[];
+      readonly removed: readonly WorkerStepAcceptanceCheck[];
       readonly changed: readonly {
-        readonly before: StepAcceptanceCheck;
-        readonly after: StepAcceptanceCheck;
+        readonly before: WorkerStepAcceptanceCheck;
+        readonly after: WorkerStepAcceptanceCheck;
       }[];
     }
   | { readonly kind: 'reconcile' }
@@ -527,7 +527,8 @@ export function stepFieldChangeText(
           ? t('去掉输出约定', 'Drops its output contract')
           : t('输出约定改了', 'Its output contract changed');
     case 'acceptance': {
-      const sentence = (check: StepAcceptanceCheck) => planCheckSentence(check, names.gateNames, t);
+      const sentence = (check: WorkerStepAcceptanceCheck) =>
+        planCheckSentence(check, names.gateNames, t);
       const zh = [
         ...change.added.map((check) => `新增「${sentence(check)}」`),
         ...change.removed.map((check) => `去掉「${sentence(check)}」`),

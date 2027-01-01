@@ -39,16 +39,16 @@ export function detachEndedText(result: GatekeeperDetachResultWire, t: Translate
  *  system answers with too, whose usual next steps are for a system that is not here yet. */
 export function reattachErrors(t: Translate): ErrorOverrides {
   const notOffered = t(
-    '平台现在没有把这个系统提供给工作区，所以接不回来，什么也没改。请平台管理员在「平台 · 集成」里启用它，再重新接回。',
-    'The platform does not offer this system to workspaces right now, so it cannot be reconnected and nothing changed. Ask a platform administrator to enable it under Platform · Integrations, then reconnect it.',
+    '平台现在没有把这个系统提供给工作区，所以接不回来，什么也没改。需要平台管理员先在「平台 · 集成」里启用它，才能重新接回。',
+    'The platform does not offer this system to workspaces right now, so it cannot be reconnected and nothing changed. A platform admin has to enable it under Platform · Integrations before it can be reconnected.',
   );
   return {
     connector_not_preset: notOffered,
     gate_not_enabled: notOffered,
     gate_not_ready: notOffered,
     connector_not_self_serve: t(
-      '平台现在不允许工作区自己接入这类系统，所以接不回来，什么也没改。请平台管理员在「平台 · 集成」里开放它，再重新接回。',
-      'The platform does not let a workspace connect this kind of system itself right now, so it cannot be reconnected and nothing changed. Ask a platform administrator to allow it under Platform · Integrations, then reconnect it.',
+      '平台现在不允许工作区自己接入这类系统，所以接不回来，什么也没改。需要平台管理员先在「平台 · 集成」里开放它，才能重新接回。',
+      'The platform does not let a workspace connect this kind of system itself right now, so it cannot be reconnected and nothing changed. A platform admin has to allow it under Platform · Integrations before it can be reconnected.',
     ),
     connection_target_refused: t(
       '这个系统原来的地址不再是平台允许接入的，所以接不回来，什么也没改。用「接入一个系统」按新地址重新接入它。',
@@ -59,8 +59,8 @@ export function reattachErrors(t: Translate): ErrorOverrides {
       'This address is now a system the platform provides, and nothing changed. Enable it under Available and this system is reconnected with it; its grants still have to be given again.',
     ),
     self_connection_suspended: t(
-      '平台暂停了这个系统，所以接不回来，什么也没改。请平台管理员先恢复它，再重新接回。',
-      'The platform suspended this system, so it cannot be reconnected and nothing changed. Ask a platform administrator to resume it first, then reconnect it.',
+      '平台暂停了这个系统，所以接不回来，什么也没改。需要平台管理员先恢复它，才能重新接回。',
+      'The platform suspended this system, so it cannot be reconnected and nothing changed. A platform admin has to resume it before it can be reconnected.',
     ),
   };
 }

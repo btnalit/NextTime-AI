@@ -561,7 +561,16 @@ export type GateInstanceStatusWire = z.infer<typeof GateInstanceStatusWireSchema
 export const GateTrustWireSchema = z.enum(['byo', 'vetted']);
 export type GateTrustWire = z.infer<typeof GateTrustWireSchema>;
 
-export const GateHealthWireSchema = z.enum(['ok', 'unreachable', 'unauthorized', 'unknown']);
+/** `misconfigured` (legacy 1185): the gate runs and answers, and its own configuration refuses some
+ *  of the Operations it lists, whatever their params are — an ssh gate with no policy file refuses
+ *  every read. The others work, so nothing is held back for it; it is shown. */
+export const GateHealthWireSchema = z.enum([
+  'ok',
+  'misconfigured',
+  'unreachable',
+  'unauthorized',
+  'unknown',
+]);
 export type GateHealthWire = z.infer<typeof GateHealthWireSchema>;
 
 /** Legacy J: a param an `http` Operation declares that only the gate sets — a request header that
@@ -831,6 +840,9 @@ export const GateInstanceWireSchema = z
     status: GateInstanceStatusWireSchema,
     trust: GateTrustWireSchema,
     health: GateHealthWireSchema,
+    /** Legacy 1185: the Operations the gate says its own configuration refuses. Present exactly when
+     *  `health` is `misconfigured`, and then at least one. */
+    unusableOperations: z.array(z.string()).optional(),
     lastSeenAt: z.string().nullable(),
     lastCheckedAt: z.string().nullable(),
     operationCount: z.number().int().nonnegative(),
@@ -874,6 +886,8 @@ export const GateInstanceTestResultWireSchema = z
   .object({
     gateId: z.string(),
     health: GateHealthWireSchema,
+    /** As `GateInstanceWire.unusableOperations`, from this answer (legacy 1185). */
+    unusableOperations: z.array(z.string()).optional(),
     /** Operations the gate described just now; `null` when it could not be reached. */
     describedOperationCount: z.number().int().nonnegative().nullable(),
     checkedAt: z.string(),

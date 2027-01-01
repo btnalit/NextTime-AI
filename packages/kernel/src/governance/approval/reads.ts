@@ -265,14 +265,64 @@ export async function listActionRequestsForApprover(
     ],
   );
 
-  const rows = result.rows.slice(0, limit);
-  const items = rows.map(mapActionRequestRow);
+  return pageOfActionRequests(result.rows, limit);
+}
+
+/**
+ * `list_my_action_requests` (C-017): the ActionRequests made on `principalId`'s behalf — the whole
+ * rule is `on_behalf_of`. No role and no grant widens it, not even the workspace owner's, so it
+ * takes neither: what a caller may see of other people's requests is `listActionRequestsForApprover`
+ * above. Order, cursor and limits are that list's.
+ */
+export async function listActionRequestsMadeFor(
+  client: PoolClient,
+  workspaceId: string,
+  principalId: string,
+  filter: Pick<ListActionRequestsFilter, 'status' | 'limit' | 'cursor'> & {
+    readonly actionRequestId?: string;
+  },
+): Promise<ActionRequestListPage> {
+  const limit = Math.min(
+    Math.max(filter.limit ?? DEFAULT_ACTION_REQUEST_LIST_LIMIT, 1),
+    MAX_ACTION_REQUEST_LIST_LIMIT,
+  );
+  const statuses = filter.status === undefined ? null : [filter.status].flat();
+  const cursor = decodeActionRequestCursor(filter.cursor);
+  const result = await client.query<ActionRequestDbRow>(
+    `select ${ACTION_REQUEST_ROW_COLUMNS} from action_requests ar
+     where ar.workspace_id = $1
+       and ar.on_behalf_of = $2::uuid
+       and ($7::uuid is null or ar.id = $7::uuid)
+       and ($3::text[] is null or ar.status = any($3::text[]))
+       and (
+         $5::timestamptz is null
+         or (date_trunc('milliseconds', ar.requested_at), ar.id) < ($5::timestamptz, $6::uuid)
+       )
+     order by date_trunc('milliseconds', ar.requested_at) desc, ar.id desc
+     limit $4`,
+    [
+      workspaceId,
+      principalId,
+      statuses,
+      limit + 1,
+      cursor?.requestedAt ?? null,
+      cursor?.id ?? null,
+      filter.actionRequestId ?? null,
+    ],
+  );
+  return pageOfActionRequests(result.rows, limit);
+}
+
+/** One page out of `limit` + 1 rows: the extra one proves there is a next page. */
+function pageOfActionRequests(
+  rows: readonly ActionRequestDbRow[],
+  limit: number,
+): ActionRequestListPage {
+  const items = rows.slice(0, limit).map(mapActionRequestRow);
   const last = items[items.length - 1];
-  const nextCursor =
-    result.rows.length > limit && last
-      ? encodeActionRequestCursor(last.requestedAt, last.id)
-      : undefined;
-  return nextCursor === undefined ? { items } : { items, nextCursor };
+  return rows.length > limit && last
+    ? { items, nextCursor: encodeActionRequestCursor(last.requestedAt, last.id) }
+    : { items };
 }
 
 // -------------------------------------------------------------------------------------------

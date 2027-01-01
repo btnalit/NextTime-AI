@@ -3,6 +3,7 @@ import { useToast } from '../components/ui/Toast.js';
 import type { CapabilityCaller, PushSource } from '../lib/clients.js';
 import { shortId } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
+import { actionRequestHref } from '../lib/my-requests.js';
 import { capabilityHolders } from '../lib/role-holders.js';
 import { type NavSection, hrefs, navigate } from '../lib/router.js';
 import { labelText, statusChipStyle } from '../lib/status-tone.js';
@@ -14,8 +15,9 @@ import { useCanOpen } from './useCanOpen.js';
  * only when the reader is not already looking at that section — the page itself shows the change.
  *
  * #541 review N2: the kernel also pushes `action.pending`/`action.updated` to the member an action
- * was requested for, who may not open approvals — for that reader the toast says who decides and
- * carries no action onto a page they cannot read (`hooks/useCanOpen`).
+ * was requested for, who may not open approvals — for that reader the toast says who decides, and
+ * opens their own request (C-017, `lib/my-requests`' `actionRequestHref`), never a page they cannot
+ * read.
  */
 export function usePushToasts(
   pushes: PushSource,
@@ -27,6 +29,10 @@ export function usePushToasts(
   const canOpen = useCanOpen(http);
   const opensApprovals = canOpen(hrefs.approvals()) !== false;
   useEffect(() => {
+    const openAction = (actionRequestId: string, label: string) => {
+      const href = actionRequestHref(actionRequestId, canOpen);
+      return href === null ? {} : { action: { label, onClick: () => navigate(href) } };
+    };
     const unsubPending = pushes.onActionPending((event) => {
       toast.push(
         opensApprovals
@@ -62,6 +68,7 @@ export function usePushToasts(
                 `等待${capabilityHolders('approve', t, 'or')}处理；结果会显示在对话里。`,
                 `Waiting for ${capabilityHolders('approve', t, 'or')}; the result shows up in the chat.`,
               ),
+              ...openAction(event.actionRequestId, t('看进度', 'Follow it')),
               durationMs: 8000,
             },
       );
@@ -76,14 +83,7 @@ export function usePushToasts(
           `审批请求 ${shortId(event.id)}：${labelText(style, t)}`,
           `Action ${shortId(event.id)}: ${labelText(style, t).toLowerCase()}`,
         ),
-        ...(opensApprovals
-          ? {
-              action: {
-                label: t('打开', 'Open'),
-                onClick: () => navigate(hrefs.approval(event.id)),
-              },
-            }
-          : {}),
+        ...openAction(event.id, t('打开', 'Open')),
       });
     });
     const unsubTask = pushes.onTaskUpdated((event) => {
@@ -105,5 +105,5 @@ export function usePushToasts(
       unsubUpdated();
       unsubTask();
     };
-  }, [pushes, active, toast, t, opensApprovals]);
+  }, [pushes, active, toast, t, opensApprovals, canOpen]);
 }

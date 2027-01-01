@@ -32,6 +32,7 @@ export * from './received-admin-proposal.js';
 export * from './platform-change.js';
 export * from './packs.js';
 export * from './procedure-stats.js';
+export * from './goal-stats.js';
 export * from './skill-stats.js';
 export * from './worker-definition-stats.js';
 export * from './combination-candidates.js';

@@ -79,14 +79,17 @@ import {
   externalCallInTransaction,
   guardExternalPort,
 } from '../../substrate/tx-external-call/index.js';
-import type { GatekeeperPlatformPolicy, ObserveRefusal } from '../gates/index.js';
+import type {
+  GovernedRequestOrigin,
+  GovernedRequestRefusal,
+  ObserveRefusal,
+} from '../gates/index.js';
 import {
   NO_OBSERVE_EXCLUSIONS,
-  narrowScopeToExecutableGates,
   observeRefusal,
   operationPlatformStatus,
-  platformTrustOf,
-  readExecuteAccess,
+  principalRoleOf,
+  raiseGovernedRequest,
   readGatekeeperPlatformPolicy,
 } from '../gates/index.js';
 import type { WithTransactionFn } from './action-executor.js';
@@ -101,7 +104,11 @@ import {
   type OperationDisabledCutoff,
   OperationDisabledError,
 } from './authorize.js';
-import type { CapabilityHandler, CapabilityHandlerResult } from './capability-handler.js';
+import type {
+  CapabilityHandler,
+  CapabilityHandlerContext,
+  CapabilityHandlerResult,
+} from './capability-handler.js';
 import { resolveGateTarget } from './gate-target.js';
 import { writeObservedFacts } from './observed-facts.js';
 
@@ -208,7 +215,7 @@ import { writeObservedFacts } from './observed-facts.js';
  * — so a later attempt of the step replays what an earlier one already ran, and a request of an
  * Operation the step holds an unreconciled outcome-unknown request of is refused (409, audited by
  * dispatch.ts). Because of this, the
- * decision table above is necessary but not sufficient — `runGovernedRequest`'s switch handles
+ * decision table above is necessary but not sufficient — `followGovernedRequest`'s switch handles
  * every `ActionRequestStatus`, not just the three a *fresh* resolution can produce, since a replay
  * can return a row already carried to any status (including terminal) by an earlier call.
  */
@@ -834,48 +841,18 @@ async function pollAndExecute(
 // else — the approval card's simulation included — to `afterCommit`.
 // -------------------------------------------------------------------------------------------
 
-interface RunGovernedRequestArgs {
+/** A raised request and what following it up takes ({@link followGovernedRequest}). */
+interface GovernedRequestFollowUp {
+  readonly actionRequest: ActionRequestRow;
   readonly gatekeeper: GatekeeperRecord;
   readonly operationName: string;
   readonly operationParams: Record<string, unknown>;
   readonly onBehalfOf: string;
-  readonly actorRuntime: string;
-  readonly requesterScope: CapabilityScope;
-  readonly blastRadius: 'low' | 'medium' | 'high';
-  readonly autoApprovable: boolean;
-  /** P-B1: `true` when an MCP tool's auto-approval was refused by the trust rule — surfaced as its
-   *  own policy reason so the audit row says why (`mcp_gate_not_vetted`). */
-  readonly mcpTrustBlocked?: boolean;
   readonly awaitDecision: boolean;
-  /** P1-1 fix — always populated by the caller (`requestActionHandler`, explicit or derived
-   *  default), threaded straight through to `requestAction()`. */
-  readonly idempotencyKey: string;
-  /** P1-2 fix — the Worker's own WorkerRun (resolved from `claims.sid`), so
-   *  `application/task/reaper.ts`'s ActionRequestPending/Updated routing can move the right Task
-   *  to/from `waiting_approval`. `undefined` for a human caller (no WorkerRun to attribute to). */
-  readonly parentWorkerRunId?: string;
-  /** S8 W5-A (leftover 75): the same row `parentWorkerRunId` above is derived from — threaded
-   *  through so the `afterCommit` branches below can record a `recordWorkerGateObservation` once
-   *  the execute outcome is known (`agentPrincipalId` in particular, which `parentWorkerRunId`
-   *  alone does not carry). `undefined` for a human caller, same condition as `parentWorkerRunId`. */
+  /** S8 W5-A (leftover 75): the calling Worker's run, so the `afterCommit` branches below can record
+   *  a `recordWorkerGateObservation` once the execute outcome is known. `undefined` for a human
+   *  caller, or a Handle whose session is not a WorkerRun. */
   readonly workerRun?: WorkerRunRow;
-  /** #1746 review: the session and Handle a Handle caller made this call with (`claims.sid`,
-   *  `claims.jti`), held until the request commits ({@link runGovernedRequest}); `undefined` for a
-   *  human caller. */
-  readonly callerHandle?: { readonly sessionId: string; readonly jti: string };
-  /** S3.13: `onBehalfOf`'s own resolved `effective.autoApproveLow` — threaded straight through to
-   *  `requestAction`/`evaluate()`'s field of the same name (see that module's own doc comment). */
-  readonly principalAutoApproveLowEnabled: boolean;
-  /** Legacy K: the digest of the definition this request is made against — the published
-   *  Operation's, or for an unpublished one (I17) its current draft's; `undefined` when the
-   *  workspace holds no definition of it at all. Stored on the ActionRequest
-   *  (`operation_digest`) for the executor; the simulation sends the row's copy. */
-  readonly operationDigest: string | undefined;
-  /** S11 GO12: the one instance the call acts on, from the published Operation's declaration and
-   *  the call's params (`actionTargetOf`); `null` — the whole Gatekeeper — for an unpublished
-   *  Operation (I17: a declaration nobody reviewed never narrows the order), or one that declares
-   *  none, or a call whose declared params are missing or not of their schema's type (I-Q3). */
-  readonly target: ActionTarget | null;
 }
 
 /** Best-effort — see `gate-observation.ts`'s own doc comment. Unlike the observe path
@@ -890,7 +867,7 @@ async function recordGateExecuteObservationSafely(
   withTransaction: WithTransactionFn,
   workspaceId: string,
   systemActorId: string,
-  args: RunGovernedRequestArgs,
+  args: GovernedRequestFollowUp,
   outcome: {
     readonly status: string;
     readonly data?: unknown;
@@ -1036,7 +1013,7 @@ async function askGateToSimulate(
   });
 }
 
-/** The phase-1 `{result, resourceType, resourceId}` shape every branch of `runGovernedRequest`'s
+/** The phase-1 `{result, resourceType, resourceId}` shape every branch of `followGovernedRequest`'s
  *  switch below starts from — only the branches that need one add an `afterCommit`. `result` is
  *  the ActionRequest wire projection (§2 identity — `toWireActionRequest`, keyed `id`, never a
  *  top-level `actionRequestId` duplicate). */
@@ -1049,8 +1026,8 @@ function phase1Result(actionRequest: ActionRequestRow): CapabilityHandlerResult 
 }
 
 /**
- * Resolves an ActionRequest through the policy engine (`requestAction`, I6/I11) and then decides
- * what phase 1 returns and what — if anything — phase 2 (`afterCommit`) does next.
+ * What phase 1 returns for a request just raised (`raiseGovernedRequest`) and what — if anything —
+ * phase 2 (`afterCommit`) does next.
  *
  * **Idempotent replay changes what "the resolved status" can be** (P1-1 fix): with an
  * `idempotencyKey`, `requestAction` may return an *existing* row instead of a freshly-resolved
@@ -1061,74 +1038,11 @@ function phase1Result(actionRequest: ActionRequestRow): CapabilityHandlerResult 
  * *that* status (and, where relevant, its already-recorded result) rather than being coerced
  * through logic written only for a brand-new row.
  */
-async function runGovernedRequest(
-  client: PoolClient,
+function followGovernedRequest(
   workspaceId: string,
-  args: RunGovernedRequestArgs,
-): Promise<CapabilityHandlerResult> {
-  // #1746 review: a Handle caller's request is written only while the Handle it was made with is
-  // live, and a revocation that comes after it waits for it (`holdCallerHandle`, below). A crash
-  // retry decides whether to run the Worker again from the requests its run tree made, in the
-  // transaction that revoked that tree (`application/task/lifecycle.ts`, legacy 1064): without the
-  // hold, a request authenticated before the revocation could commit after that decision. The lock
-  // order (governance/capability/handles.ts): the shared authority locks first, before this
-  // transaction locks or writes anything; the StepRun next, as a goal cancel takes it before it
-  // revokes its Workers; then the session and the Handle.
-  if (args.callerHandle) await lockIssuingAuthority(client, workspaceId, args.onBehalfOf);
-  // S11 GO1: a request from a Worker whose Task runs for a goal step records that StepRun (the
-  // step's own attempt and its nested child Tasks alike), so the step's requests can be withdrawn
-  // with it (I-G9) and the advancer can read them by step.
-  const goalStep = args.workerRun
-    ? await readTaskGoalStep(client, workspaceId, args.workerRun.taskId)
-    : null;
-  // S11 GO3a (I-G9): only a running or waiting step raises actions. The StepRun stays share-locked
-  // until this transaction commits, so a cancel (or revision) that closes the step either sees the
-  // new row and withdraws it, or this call finds the step closed (409, nothing created).
-  if (goalStep) {
-    await lockGoalStepForNewWork(client, workspaceId, goalStep.stepRunId, 'request_action');
-  }
-  // Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): outside a goal, a Worker of a segment
-  // that continues earlier work — the continuing Task's, or one of a Task it started — is given
-  // back what the segments before it asked: the step's rule with the chain in place of the step
-  // (`request-action.ts`'s module doc comment). In a goal the step's identity already spans its
-  // attempts and the Tasks they start.
-  const earlierWorkerRunIds =
-    args.workerRun && !goalStep
-      ? await readEarlierSegmentWorkerRuns(client, workspaceId, args.workerRun.id)
-      : [];
-  if (args.callerHandle) {
-    await holdCallerHandle(client, workspaceId, args.callerHandle.sessionId, args.callerHandle.jti);
-  }
-  const actionRequest = await requestAction(client, workspaceId, {
-    gatekeeperId: args.gatekeeper.gatekeeperId,
-    actionKind: args.operationName,
-    // Item 2 fix (review job 652a4abc: "resource_scope never populated (NULL) → scoped grants
-    // never match"): every governed request now snapshots the Gatekeeper it targets as its own
-    // `resource_scope` at request time — I14's approve-time scope check (`decide.ts`'s
-    // `assertApproverScope`/`reads.ts`'s `approverHasScope`) and the `list_pending`/holder-routing
-    // reads (`reads.ts`/`routing.ts`) can then actually narrow by gate, not just by bare
-    // `action_kind` (which, per `getPublishedOperation`'s own shape, is just the Operation's own
-    // name — the same op name could exist on multiple Gatekeepers).
-    resourceScope: args.gatekeeper.gatekeeperId,
-    blastRadius: args.blastRadius,
-    operationAutoApprovable: args.autoApprovable,
-    mcpTrustBlocked: args.mcpTrustBlocked,
-    awaitDecision: args.awaitDecision,
-    onBehalfOf: args.onBehalfOf,
-    actorRuntime: args.actorRuntime,
-    requesterScope: args.requesterScope,
-    params: args.operationParams,
-    idempotencyKey: args.idempotencyKey,
-    parentWorkerRunId: args.parentWorkerRunId,
-    ...(goalStep ? { stepRunId: goalStep.stepRunId } : {}),
-    ...(args.workerRun && earlierWorkerRunIds.length > 0
-      ? { continuation: { taskId: args.workerRun.taskId, earlierWorkerRunIds } }
-      : {}),
-    principalAutoApproveLowEnabled: args.principalAutoApproveLowEnabled,
-    ...(args.operationDigest !== undefined ? { operationDigest: args.operationDigest } : {}),
-    target: args.target,
-  });
-
+  args: GovernedRequestFollowUp,
+): CapabilityHandlerResult {
+  const { actionRequest } = args;
   switch (actionRequest.status) {
     case 'denied':
       // P2-1 fix (review job 652a4abc: "denials leave zero trace"): phase 1 returns
@@ -1349,81 +1263,11 @@ async function runGovernedRequest(
 // the capability handler
 // -------------------------------------------------------------------------------------------
 
-/**
- * Resolves the calling human Principal's `role` (authority-tightening fix, review job 652a4abc
- * item 1) — a direct `principals` lookup by id, the same query `handlers.ts`'s own local
- * `currentPrincipalRole` runs, kept as a small local duplicate here rather than importing that
- * unexported helper (would require either exporting it from `handlers.ts`, which imports *this*
- * module's `requestActionHandler`/`observeOperationHandler` and would create a circular import, or
- * moving it to a shared module outside this task's owned files). `ctx.principalId` (the caller's
- * own id, dispatch.ts's `callerContext()`) is already in hand for a human caller — this only adds
- * the `role` column dispatch.ts does not thread through `CapabilityHandlerContext` today.
- */
-async function resolvePrincipalRole(
-  client: PoolClient,
-  workspaceId: string,
-  principalId: string,
-): Promise<Role> {
-  const result = await client.query<{ role: Role }>(
-    'select role from principals where workspace_id = $1 and id = $2',
-    [workspaceId, principalId],
-  );
-  const role = result.rows[0]?.role;
-  if (!role) {
-    throw new Error(
-      `request_action/observe_operation: principal ${principalId} not found in workspace ${workspaceId}`,
-    );
-  }
-  return role;
-}
-
-/**
- * The real authorization gate for a **human** caller of `request_action`/`observe_operation`
- * (authority-tightening fix, review job 652a4abc lane3 P1-5 / lane2 P1: "resolveRequesterScope
- * synthesizes gate coverage for every human caller, so policy's own deny check could never fire" —
- * `minRole` alone cannot express this, see `request_action`'s own registry doc comment). A
- * non-owner human must hold an active `capability='gatekeeper'` Grant for `gatekeeperId`
- * (`hasActiveGrant`, the same convention `agent-host-runtime.ts`'s `ensureEntryHandle` already
- * flows into an entry Handle's `resources.gatekeeper` scope, S2.13). `auditor` is excluded
- * outright, before any grant lookup — §5.1.1 frames it as the one role deliberately scoped to
- * read-only (+secrets) access; a read-only role must never reach a Gatekeeper, granted or not.
- * `owner` bypasses the grant lookup entirely (§5.8/I14 "workspace owner 视为持有一切范围").
- *
- * Never called for a `handle`-channel caller: a Worker/entry Handle's own scope (checked by
- * `authorize.ts`'s `authorizeCapabilityCall` before this handler ever runs) is the actual gate for
- * that channel — this function is human-channel-only, matching this task's own scope.
- *
- * `request_action` only (leftover 97, maintainer 2026-09-27 "也放开吧"): a person *observing*
- * through `observe_operation` needs no Grant any more — that handler runs only the role half,
- * `assertRoleMayReachGatekeeper` below, then `observeRefusal`. A Grant is execute authority.
- */
-async function assertHumanGatekeeperAccess(
-  client: PoolClient,
-  workspaceId: string,
-  principalId: string,
-  role: Role,
-  gatekeeperId: string,
-): Promise<void> {
-  assertRoleMayReachGatekeeper(role, 'request_action');
-  if (role === 'owner') return;
-
-  const allowed = await hasActiveGrant(client, workspaceId, {
-    principalId,
-    resourceType: GATEKEEPER_RESOURCE_SCOPE_KEY,
-    resourceId: gatekeeperId,
-  });
-  if (!allowed) {
-    throw new ForbiddenError(
-      `request_action/observe_operation: principal ${principalId} holds no active ` +
-        `"${GATEKEEPER_RESOURCE_SCOPE_KEY}" grant for gatekeeper ${gatekeeperId}`,
-    );
-  }
-}
-
-/** The role half of the gate, shared by `request_action` (inside `assertHumanGatekeeperAccess`)
- *  and `observe_operation` (alone — leftover 97), on both channels (R-35: for a Handle caller the
- *  on-behalf-of Principal's role, read per call, so a Handle minted before a role change or
- *  before R-35 cannot reach a gate the role may not). It is the one role predicate
+/** The role half of the gate, for a read (`observe_operation`, `request_action` of an observe-class
+ *  Operation), on both channels (R-35: for a Handle caller the on-behalf-of Principal's role, read
+ *  per call, so a Handle minted before a role change or before R-35 cannot reach a gate the role may
+ *  not); a governed request is held to the same predicate where it is raised
+ *  (`raiseGovernedRequest`). It is the one role predicate
  *  (`roleMayUseCapability`, governance/capability/roles.ts) that `authorizeCapabilityCall` and
  *  `entryScope({ role })` also apply, asked about the capability being called — so `auditor`, the
  *  read-only role (§5.1.1 "auditor 只读含密钥元数据"; D-07), never reaches a Gatekeeper, observe or
@@ -1433,50 +1277,17 @@ function assertRoleMayReachGatekeeper(
   capabilityName: 'request_action' | 'observe_operation',
 ): void {
   if (!roleMayUseCapability(role, getCapability(capabilityName))) {
-    throw new ForbiddenError(
-      `${capabilityName}: role "${role}" may not call a Gatekeeper (${role === 'auditor' ? 'read-only role, R-35 / D-07' : 'role'})`,
-    );
+    throw roleRefusalError(role, capabilityName);
   }
 }
 
-/** The `gatekeeper` resource-scope key `evaluate()` reads (see `governance/policy/engine.ts`'s
- *  own `GATEKEEPER_RESOURCE_SCOPE_KEY` doc comment) — defense-in-depth alongside
- *  `assertHumanGatekeeperAccess` above (the real gate for a human caller), not a replacement for
- *  it: a Handle caller's own scope is returned unchanged here (its Handle carries the attenuated
- *  scope it was minted with) and narrowed to the caller's current executable gates before the
- *  governed path (R-37 / D-20, `governedScope` in `requestActionHandler`). A human caller's scope is built from their real active `'gatekeeper'` Grants
- *  (`listActiveGrantResourceScopes`, item 1's own instruction) rather than synthesized to always
- *  cover whichever Gatekeeper is being asked about (the pre-fix behavior, which made policy's own
- *  `deny` decision unreachable for any human). `owner` is unconstrained — represented here by
- *  always including `gatekeeperId` itself (owner already bypassed the real gate above; no grant
- *  row is expected to exist for an owner testing a gate directly). For a non-owner, `gatekeeperId`
- *  is still unioned in explicitly: `assertHumanGatekeeperAccess` may have accepted a *wildcard*
- *  `'gatekeeper'` Grant (`resourceScope` unset) that `listActiveGrantResourceScopes` cannot
- *  represent as a concrete id (see that function's own doc comment: "skipped ... there is no
- *  single id to add") — without the union, a wildcard-granted principal would pass the real gate
- *  above only to have `evaluate()`'s own coverage check deny it a moment later. */
-async function resolveRequesterScope(
-  client: PoolClient,
-  workspaceId: string,
-  channel: CapabilityChannel,
-  scope: CapabilityScope | undefined,
-  role: Role | undefined,
-  principalId: string,
-  gatekeeperId: string,
-): Promise<CapabilityScope> {
-  if (channel === 'handle' && scope) return scope;
-
-  if (role === 'owner') {
-    return { capabilities: [], resources: { gatekeeper: [gatekeeperId] } };
-  }
-
-  const granted = await listActiveGrantResourceScopes(client, workspaceId, {
-    principalId,
-    resourceType: GATEKEEPER_RESOURCE_SCOPE_KEY,
-  });
-  const resourceIds = new Set(granted);
-  resourceIds.add(gatekeeperId);
-  return { capabilities: [], resources: { gatekeeper: [...resourceIds] } };
+function roleRefusalError(
+  role: Role,
+  capabilityName: 'request_action' | 'observe_operation',
+): ForbiddenError {
+  return new ForbiddenError(
+    `${capabilityName}: role "${role}" may not call a Gatekeeper (${role === 'auditor' ? 'read-only role, R-35 / D-07' : 'role'})`,
+  );
 }
 
 /**
@@ -1510,7 +1321,7 @@ async function resolveRequesterScope(
  *     and AgentProfile configure the member's *agent* (S3.13), not the person's own reads. Only the
  *     role rule stays (`assertRoleMayReachGatekeeper`: `auditor` never reaches a Gatekeeper).
  *     `request_action` on the human channel reads an observe-class Operation the same way (no
- *     Grant); its execute-class and unclassified paths keep `assertHumanGatekeeperAccess`.
+ *     Grant); its execute-class and unclassified requests need one (`raiseGovernedRequest`).
  *
  * Either way the params pass the same credential review first (`runObserve`, legacy 175) — a
  * literal credential is a 400 `credentials_in_observe_params`, nothing reaches the gate — and the
@@ -1535,7 +1346,7 @@ export const observeOperationHandler: CapabilityHandler = async (
   const channel: CapabilityChannel = ctx?.channel ?? 'handle';
   // R-35: both channels — for a Handle, the role of the member it acts for.
   assertRoleMayReachGatekeeper(
-    await resolvePrincipalRole(client, workspaceId, onBehalfOf),
+    await principalRoleOf(client, workspaceId, onBehalfOf),
     'observe_operation',
   );
 
@@ -1597,42 +1408,43 @@ export const requestActionHandler: CapabilityHandler = async (client, workspaceI
   if (!onBehalfOf) {
     throw new Error('request_action: caller context is required (dispatch.ts must supply it)');
   }
-  const actorRuntime = channel === 'human' ? 'human' : 'pi';
-
-  // Item 1 fix (review job 652a4abc lane3 P1-5 / lane2 P1): resolved once, before *any* branch
-  // below (including the observe fallthrough and the I17 unclassified path) — every way this
-  // handler can reach a Gatekeeper on the human channel goes through the same gate.
-  // Leftover 97 (2026-09-27): the role check stays up front, but the Grant check moves below the
-  // observe branch — reading a published observe-class Operation needs no Grant on either
-  // channel; execute-class and unclassified (I17) calls still hit `assertHumanGatekeeperAccess`
-  // before anything else can reach the Gatekeeper.
-  let role: Role | undefined;
-  // R-35: a Handle caller is held to the role of the member it acts for, read now. Legacy 232
-  // (review #493 M1): the same role decides which Operation drafts the call may name.
-  const onBehalfOfRole = await resolvePrincipalRole(client, workspaceId, onBehalfOf);
-  if (channel === 'human') role = onBehalfOfRole;
-  assertRoleMayReachGatekeeper(onBehalfOfRole, 'request_action');
-
-  const requesterScope = await resolveRequesterScope(
-    client,
-    workspaceId,
-    channel,
-    ctx?.scope,
-    role,
-    onBehalfOf,
-    gatekeeperId,
-  );
   const resolvedParams = operationParams ?? {};
   const sid = channel === 'handle' ? ctx?.claims?.sid : undefined;
+
+  // P1-2 fix: a Handle caller's own WorkerRun (resolved by `sid`, the same identity `report_task_
+  // result` already trusts — `worker-result-handler.ts`'s own doc comment) becomes the
+  // ActionRequest's `parent_worker_run_id`, so `application/task/reaper.ts`'s routing consumer can
+  // move the *right* Task to/from `waiting_approval`. `null` for a human caller, or a Handle
+  // whose session is not a WorkerRun (e.g. an entry session) — `request_action` structurally
+  // cannot be called from an entry Handle anyway (governance/capability/handles.ts's
+  // `ENTRY_CEILING_CAPABILITIES` never contains it), so this only ever resolves for a real Worker.
+  // S8 W5-A (leftover 75): the same resolved row also drives `recordWorkerGateObservation` — the
+  // whole `WorkerRunRow`, not just its id, since that write needs `agentPrincipalId` too.
+  const workerRun = sid ? await findWorkerRunBySessionId(client, workspaceId, sid) : null;
+
+  // Leftover 97: reading a *published observe-class* Operation needs no Grant on either channel and
+  // makes no request; everything else — execute-class, unclassified (I17) — is a governed request.
+  const published = await getPublishedOperation(client, workspaceId, gatekeeperId, operationName);
+  if (published?.operation.mode === 'observe') {
+    return observeForRequest(client, workspaceId, {
+      channel,
+      published,
+      gatekeeperId,
+      operationName,
+      operationParams: resolvedParams,
+      onBehalfOf,
+      sid,
+      workerRun: workerRun ?? undefined,
+      adminSessionId: ctx?.adminAgent?.sessionId,
+    });
+  }
 
   // P1-1 fix: an explicit key is scoped to (on_behalf_of, sid) before it reaches the DB's
   // (workspace_id, idempotency_key) unique index (workspace scoping is the DB's own job — see
   // `scopeExplicitIdempotencyKey`'s doc comment); omitted, a default is derived from (sid|
   // principal, gatekeeperId, operation, stable params hash) so an unmarked retry still collapses
   // onto the same row — while that row is in flight; after it is terminal an identical call is a
-  // new intent (R-53 / D-12, this module's doc comment). Only `mode:'execute'` calls reach
-  // `runGovernedRequest` (an ActionRequest is only ever created there) — the observe path below
-  // never needs one.
+  // new intent (R-53 / D-12, this module's doc comment).
   const idempotencyKey = callerIdempotencyKey
     ? scopeExplicitIdempotencyKey({ onBehalfOf, sid, key: callerIdempotencyKey })
     : deriveDefaultIdempotencyKey({
@@ -1641,205 +1453,176 @@ export const requestActionHandler: CapabilityHandler = async (client, workspaceI
         operationName,
         params: resolvedParams,
       });
-
-  // P1-2 fix: a Handle caller's own WorkerRun (resolved by `sid`, the same identity `report_task_
-  // result` already trusts — `worker-result-handler.ts`'s own doc comment) becomes the
-  // ActionRequest's `parent_worker_run_id`, so `application/task/reaper.ts`'s routing consumer can
-  // move the *right* Task to/from `waiting_approval`. `undefined` for a human caller, or a Handle
-  // whose session is not a WorkerRun (e.g. an entry session) — `request_action` structurally
-  // cannot be called from an entry Handle anyway (governance/capability/handles.ts's
-  // `ENTRY_CEILING_CAPABILITIES` never contains it), so this only ever resolves for a real Worker.
-  // S8 W5-A (leftover 75): the same resolved row also drives `recordWorkerGateObservation` — the
-  // whole `WorkerRunRow`, not just its id, since that write needs `agentPrincipalId` too.
-  const workerRun = sid ? await findWorkerRunBySessionId(client, workspaceId, sid) : null;
-  const parentWorkerRunId = workerRun?.id;
-  // #1746 review: what `runGovernedRequest` holds for a Handle caller. `dispatch.ts` hands every
-  // Handle caller its verified claims; one without them is refused, never let through unheld.
-  let callerHandle: { sessionId: string; jti: string } | undefined;
-  if (channel === 'handle') {
-    const claims = ctx?.claims;
-    if (!claims) {
-      throw new Error(
-        'request_action: a Handle caller carries its claims (dispatch.ts supplies them)',
-      );
-    }
-    callerHandle = { sessionId: claims.sid, jti: claims.jti };
+  const raised = await raiseGovernedRequest(client, workspaceId, {
+    origin:
+      channel === 'human'
+        ? { kind: 'human', idempotencyKey }
+        : await handleOrigin(client, workspaceId, ctx, onBehalfOf, workerRun, idempotencyKey),
+    onBehalfOf,
+    gatekeeperId,
+    operationName,
+    params: resolvedParams,
+  });
+  if (raised.kind === 'refused') {
+    throw requestRefusalError(raised.refusal, onBehalfOf, gatekeeperId, operationName);
   }
-
-  // Leftover 97: a human caller reading a *published observe-class* Operation needs no Grant; every
-  // other human call (execute-class, unclassified I17) keeps the Grant check, and keeps it *before*
-  // the Gatekeeper lookup below as it always was — an ungranted person learns nothing about which
-  // gate ids exist from a 403 vs 404 difference.
-  if (channel === 'human' && role !== undefined) {
-    const target = await getPublishedOperation(client, workspaceId, gatekeeperId, operationName);
-    if (!(target && target.operation.mode === 'observe')) {
-      await assertHumanGatekeeperAccess(client, workspaceId, onBehalfOf, role, gatekeeperId);
-    }
-  }
-
-  const gatekeeper = await getGatekeeper(client, workspaceId, gatekeeperId);
-  if (!gatekeeper) throw new GatekeeperNotFoundError(gatekeeperId);
-
-  // P-B1 (design §6.3): a connector-disabled Operation is refused per call, whatever Handle or
-  // catalog view the caller holds; the platform link also carries the MCP trust read below.
-  const platformPolicy = await readGatekeeperPlatformPolicy(client, workspaceId, gatekeeperId);
-  assertOperationEnabled(platformPolicy, gatekeeperId, operationName);
-
-  const published = await getPublishedOperation(client, workspaceId, gatekeeperId, operationName);
-
-  if (published && published.operation.mode === 'observe') {
-    // The observe branch never reaches `governance/policy`'s coverage check (that only runs for the
-    // governed execute path below), and needs none: observation is decided by `observeRefusal`
-    // (application/gates/observe-access.ts; D4 revoked 2026-09-27), the same predicate
-    // `observe_operation` and `list_allowed_operations` use. Gate enabled, not platform-disabled
-    // and published observe-class are already established above, so for a Handle caller only the
-    // AgentPolicy cap / AgentProfile exclusion — or, for a Worker of a scoped Task, that Task's
-    // observation scope (S11 GO11) — can refuse here; a human caller (leftover 97) reads with no
-    // Grant and no agent exclusions — the same rule `observe_operation` applies.
-    if (channel === 'handle') {
-      const exclusions = await readHandleObserveExclusions(client, workspaceId, {
-        principalId: onBehalfOf,
-        sessionId: sid,
-      });
-      const refusal = observeRefusal(exclusions, {
-        gatekeeperId,
-        gateEnabled: true,
-        operationName,
-        publishedMode: published.operation.mode,
-        platformPolicy,
-      });
-      if (refusal) throw observeRefusalError(refusal, gatekeeperId, operationName);
-    }
-    return runObserve(
-      client,
-      workspaceId,
-      gatekeeper,
-      published,
-      resolvedParams,
-      onBehalfOf,
-      workerRun ?? undefined,
-      ctx?.adminAgent?.sessionId,
-    );
-  }
-
-  // R-37 / D-20: a Handle's gates were fixed when it was minted; execution is re-checked against
-  // what `onBehalfOf` may act on *now* — their current `effective.enabledGatekeepers` (Grants
-  // minus My Agent exclusions, capped by the AgentPolicy; for an owner, the Handle's own gates
-  // minus the same exclusions) — the rule `execution_readiness` reports. A gate dropped since the
-  // Handle was minted falls outside the requester scope, so `evaluate()` records a `deny`
-  // ActionRequest and the caller gets 403 (application/gates/execute-access.ts). The human
-  // channel's scope is already built from current Grants (`resolveRequesterScope`) and the
-  // person's own console calls are not their agent's (AgentProfile / AgentPolicy configure the
-  // agent), so it is unchanged.
-  const governedScope =
-    channel === 'handle'
-      ? narrowScopeToExecutableGates(
-          requesterScope,
-          await readExecuteAccess(client, workspaceId, onBehalfOf),
-        )
-      : requesterScope;
-
-  // S3.13 / R-21 (decision D-16): `onBehalfOf`'s resolved `effective.autoApproveLow` — the same
-  // predicate (`resolveAutoApproveLow`) the "当前生效" read model shows. The workspace AgentPolicy's
-  // `allowMemberAutoApproveLow: false` is an enforced narrowing for every requester; the
-  // principal's own AgentProfile `false` narrows further; `null` / `true` follow the policy. Until
-  // D-16 this read only the profile (`profile ?? true`), so an owner's narrowing displayed as
-  // effective but was ignored. The policy's compiled-in default is `true` since the same change
-  // (`defaultAgentPolicy`), so a workspace with no policy row keeps auto-approving low — the
-  // regression an earlier version of S3.13 hit when it resolved against a `false` default.
-  // Resolved once, here, so both `runGovernedRequest` call sites below narrow identically (a
-  // no-op on the I17 unclassified path, whose `blastRadius` is always `'medium'`, but threaded
-  // through uniformly rather than special-cased).
-  const principalAutoApproveLowEnabled = resolveAutoApproveLow(
-    await readAgentProfile(client, workspaceId, onBehalfOf),
-    await readAgentPolicy(client, workspaceId),
-  );
-
-  if (!published) {
-    // I17: a draft Operation → unclassified, always require_approval, never auto-executed.
-    // Legacy K: the definition it is requested against is its current draft — the gate then runs
-    // it after approval only if it still runs that definition.
-    const current = await getOperation(client, workspaceId, gatekeeperId, operationName);
-    // Legacy 232: with no draft the workspace holds no definition, and a request against none can
-    // never execute (`approvedOperationDigest`, action-executor.ts) — refused here rather than
-    // queued for approval under a caller-chosen name. Only for a gate inside the caller's governed
-    // scope: outside it the request is still recorded as `denied` below (I7, P2-1), so a 404 here
-    // cannot tell a caller which names exist on a gate it may not act on.
-    // Review #493 M1: only a draft the caller may see counts (D-26 — its proposer, or the owner /
-    // a builder; for a Handle, the member it acts for). Anyone else's draft answers exactly what no
-    // draft would — 404 `none`, or `deprecated` when the identity was once published — so the 404
-    // cannot tell an agent which names other people have drafted (I17).
-    const draft =
-      current?.status === 'draft' &&
-      operationVisibleTo({ principalId: onBehalfOf, role: onBehalfOfRole }, current)
-        ? current
-        : null;
-    if (
-      draft === null &&
-      (governedScope.resources[GATEKEEPER_RESOURCE_SCOPE_KEY] ?? []).includes(gatekeeperId)
-    ) {
-      // Review #493 on #593 (P3): one query, whatever `current` is — an unseen draft, a
-      // deprecated identity and no row at all take the same path, so their timing does not tell
-      // them apart either.
-      const deprecated = await hasDeprecatedOperation(
-        client,
-        workspaceId,
-        gatekeeperId,
-        operationName,
-      );
-      throw new UnknownOperationError(gatekeeperId, deprecated ? 'deprecated' : 'none');
-    }
-    return runGovernedRequest(client, workspaceId, {
-      operationDigest: draft !== null ? operationRecordDigest(draft) : NO_OPERATION_DEFINITION,
-      target: null,
-      gatekeeper,
-      operationName,
-      operationParams: resolvedParams,
-      onBehalfOf,
-      actorRuntime,
-      requesterScope: governedScope,
-      blastRadius: 'medium',
-      autoApprovable: false,
-      awaitDecision: true,
-      idempotencyKey,
-      parentWorkerRunId,
-      workerRun: workerRun ?? undefined,
-      callerHandle,
-      principalAutoApproveLowEnabled,
-    });
-  }
-
-  const operation = published.operation;
-  // P-B1 决定 ② (cloudflare-os `classifyTool`): an execute-class MCP tool auto-approves only when
-  // the linked platform instance is `vetted` ∧ `!destructiveHint` ∧ `idempotentHint`, read now — a
-  // BYO MCP endpoint (no link) never does. Non-MCP gates keep I8's double signal untouched.
-  const mcpTrustBlocked =
-    gatekeeper.transportKind === 'mcp' &&
-    !mcpAutoApproveAllowed({
-      trust: platformTrustOf(platformPolicy),
-      destructiveHint: operation.destructive_hint,
-      idempotentHint: operation.idempotent_hint,
-    });
-  return runGovernedRequest(client, workspaceId, {
-    operationDigest: operationRecordDigest(published),
-    target: actionTargetOf(operation, resolvedParams),
-    gatekeeper,
+  return followGovernedRequest(workspaceId, {
+    actionRequest: raised.actionRequest,
+    gatekeeper: raised.gatekeeper,
     operationName,
     operationParams: resolvedParams,
     onBehalfOf,
-    actorRuntime,
-    principalAutoApproveLowEnabled,
-    requesterScope: governedScope,
-    blastRadius: operation.blast_radius,
-    autoApprovable: operation.auto_approvable && !mcpTrustBlocked,
-    mcpTrustBlocked,
-    awaitDecision: operation.await_decision,
-    idempotencyKey,
-    parentWorkerRunId,
+    awaitDecision: raised.awaitDecision,
     workerRun: workerRun ?? undefined,
-    callerHandle,
   });
 };
+
+/** A Handle caller's request, with the locks it holds before it is raised
+ *  (governance/capability/handles.ts): the shared authority locks first, before this transaction
+ *  locks or writes anything; the StepRun next, as a goal cancel takes it before it revokes its
+ *  Workers; the session and the Handle last, by `raiseGovernedRequest` (#1746 review). */
+async function handleOrigin(
+  client: PoolClient,
+  workspaceId: string,
+  ctx: CapabilityHandlerContext | undefined,
+  onBehalfOf: string,
+  workerRun: WorkerRunRow | null,
+  idempotencyKey: string,
+): Promise<Extract<GovernedRequestOrigin, { kind: 'handle' }>> {
+  // `dispatch.ts` hands every Handle caller its verified claims and their scope; one without them is
+  // refused, never let through unheld.
+  const claims = ctx?.claims;
+  if (!claims) {
+    throw new Error(
+      'request_action: a Handle caller carries its claims (dispatch.ts supplies them)',
+    );
+  }
+  await lockIssuingAuthority(client, workspaceId, onBehalfOf);
+  const origin = {
+    kind: 'handle' as const,
+    idempotencyKey,
+    scope: ctx.scope ?? claims.scope,
+    sessionId: claims.sid,
+    jti: claims.jti,
+  };
+  if (!workerRun) return origin;
+  // S11 GO1: a request from a Worker whose Task runs for a goal step records that StepRun (the
+  // step's own attempt and its nested child Tasks alike), so the step's requests can be withdrawn
+  // with it (I-G9) and the advancer can read them by step.
+  const goalStep = await readTaskGoalStep(client, workspaceId, workerRun.taskId);
+  // S11 GO3a (I-G9): only a running or waiting step raises actions. The StepRun stays share-locked
+  // until this transaction commits, so a cancel (or revision) that closes the step either sees the
+  // new row and withdraws it, or this call finds the step closed (409, nothing created).
+  if (goalStep) {
+    await lockGoalStepForNewWork(client, workspaceId, goalStep.stepRunId, 'request_action');
+    return { ...origin, worker: { workerRunId: workerRun.id, stepRunId: goalStep.stepRunId } };
+  }
+  // Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): outside a goal, a Worker of a segment
+  // that continues earlier work — the continuing Task's, or one of a Task it started — is given
+  // back what the segments before it asked: the step's rule with the chain in place of the step
+  // (`request-action.ts`'s module doc comment). In a goal the step's identity already spans its
+  // attempts and the Tasks they start.
+  const earlierWorkerRunIds = await readEarlierSegmentWorkerRuns(client, workspaceId, workerRun.id);
+  return {
+    ...origin,
+    worker: {
+      workerRunId: workerRun.id,
+      ...(earlierWorkerRunIds.length > 0
+        ? { continuation: { taskId: workerRun.taskId, earlierWorkerRunIds } }
+        : {}),
+    },
+  };
+}
+
+/** `request_action` naming a published observe-class Operation: read, not requested — the rule
+ *  `observe_operation` applies (application/gates/observe-access.ts; D4 revoked 2026-09-27). For a
+ *  Handle caller only the AgentPolicy cap / AgentProfile exclusion — or, for a Worker of a scoped
+ *  Task, that Task's observation scope (S11 GO11) — can refuse besides the gate being gone or the
+ *  Operation disabled; a human caller (leftover 97) reads with no Grant and no agent exclusions. */
+async function observeForRequest(
+  client: PoolClient,
+  workspaceId: string,
+  call: {
+    readonly channel: CapabilityChannel;
+    readonly published: OperationRecord;
+    readonly gatekeeperId: string;
+    readonly operationName: string;
+    readonly operationParams: Record<string, unknown>;
+    readonly onBehalfOf: string;
+    readonly sid: string | undefined;
+    readonly workerRun: WorkerRunRow | undefined;
+    readonly adminSessionId: string | undefined;
+  },
+): Promise<CapabilityHandlerResult> {
+  const { channel, published, gatekeeperId, operationName, onBehalfOf } = call;
+  assertRoleMayReachGatekeeper(
+    await principalRoleOf(client, workspaceId, onBehalfOf),
+    'request_action',
+  );
+  const gatekeeper = await getGatekeeper(client, workspaceId, gatekeeperId);
+  const refusal = observeRefusal(
+    channel === 'handle'
+      ? await readHandleObserveExclusions(client, workspaceId, {
+          principalId: onBehalfOf,
+          sessionId: call.sid,
+        })
+      : NO_OBSERVE_EXCLUSIONS,
+    {
+      gatekeeperId,
+      gateEnabled: gatekeeper !== null,
+      operationName,
+      publishedMode: published.operation.mode,
+      platformPolicy: await readGatekeeperPlatformPolicy(client, workspaceId, gatekeeperId),
+    },
+  );
+  if (refusal) throw observeRefusalError(refusal, gatekeeperId, operationName);
+  if (!gatekeeper) throw new GatekeeperNotFoundError(gatekeeperId); // narrowing only — refused above
+  return runObserve(
+    client,
+    workspaceId,
+    gatekeeper,
+    published,
+    call.operationParams,
+    onBehalfOf,
+    call.workerRun,
+    call.adminSessionId,
+  );
+}
+
+/** `raiseGovernedRequest`'s refusal as the error each has always surfaced as. The last three reach no
+ *  caller here: `definition_changed` and `redacted_params` refuse a goal step's request alone, and
+ *  this handler reads an observe-class Operation before it asks — unless one was published in
+ *  between, and then calling again reads it. */
+function requestRefusalError(
+  refusal: GovernedRequestRefusal,
+  onBehalfOf: string,
+  gatekeeperId: string,
+  operationName: string,
+): Error {
+  switch (refusal.reason) {
+    case 'role':
+      return roleRefusalError(refusal.role, 'request_action');
+    case 'gate_not_granted':
+      return new ForbiddenError(
+        `request_action/observe_operation: principal ${onBehalfOf} holds no active ` +
+          `"${GATEKEEPER_RESOURCE_SCOPE_KEY}" grant for gatekeeper ${gatekeeperId}`,
+      );
+    case 'gate_not_enabled':
+      return new GatekeeperNotFoundError(gatekeeperId);
+    case 'gatekeeper_detached':
+      return operationDisabledError(gatekeeperId, operationName, undefined, refusal.reason);
+    case 'disabled_by_platform':
+      return operationDisabledError(gatekeeperId, operationName, refusal.connector, refusal.cutoff);
+    case 'unknown_operation':
+      return new UnknownOperationError(gatekeeperId, refusal.operationStatus);
+    case 'not_execute_class':
+    case 'definition_changed':
+    case 'redacted_params':
+      return new ForbiddenError(
+        `request_action: the definition of ${quotedName(operationName)} on gatekeeper ${gatekeeperId} was published anew while this call ran — nothing was requested, call again`,
+      );
+  }
+}
 
 /** `observeRefusal`'s answer as the error each condition has always surfaced as (404 for an
  *  unknown gate / unpublished Operation, 403 `operation_disabled` for the platform deny list, 403
@@ -1912,25 +1695,4 @@ function operationDisabledError(
     operationName,
     cutoff,
   );
-}
-
-/** P-B1: the per-call half of "按 Operation 开关" — no policy = disables nothing; a catalog gate's
- *  connector deny list and a self-connected gate's suspension (P0b) are the two platform cut-offs,
- *  a gate its workspace's owner detached (C-011) the workspace's own.
- *  Routes through `operationPlatformStatus`
- *  (application/gates/store.ts), the one shared predicate `disabledOperationsFor`
- *  (gatekeeper-read-handlers.ts) and `computeCapabilityReachability` (capability-reachability.ts)
- *  also consult now — the production incident this fixes was exactly the console's own reachability
- *  read model re-deriving this decision on its own and getting it wrong (never consulting the deny
- *  list at all). `request_action` calls it for every mode (the execute path too); the observe
- *  path's own check is the same predicate inside `observeRefusal`. */
-function assertOperationEnabled(
-  platformPolicy: GatekeeperPlatformPolicy | null,
-  gatekeeperId: string,
-  operationName: string,
-): void {
-  const status = operationPlatformStatus(platformPolicy, operationName);
-  if (status.disabled) {
-    throw operationDisabledError(gatekeeperId, operationName, status.connector, status.reason);
-  }
 }

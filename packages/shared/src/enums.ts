@@ -846,7 +846,10 @@ export const GoalRefutationCauseSchema = asEnum(GOAL_REFUTATION_CAUSE_VALUES);
  *     is `reviewer_assessed`.
  * A step's own acceptance (S11 GO4b, `step_acceptance_checks`, goal/0006) has the platform's kinds
  * only (`observe_predicate`, `observe_absent`, `fact_predicate`): a step's acceptance never waits
- * on a person, and is never reviewed.
+ * on a person, and is never reviewed. A Worker step's may also hold
+ *   - `observe_compare` (读数对照, OC-0): a value its Worker reported, against one the platform
+ *     observes for itself (`ObserveCompareCheck`) — never a goal's own check. This version reads
+ *     one a later version stored and makes none.
  */
 export const GOAL_ACCEPTANCE_CHECK_KIND_VALUES = [
   'observe_predicate',
@@ -854,6 +857,7 @@ export const GOAL_ACCEPTANCE_CHECK_KIND_VALUES = [
   'fact_predicate',
   'requester_confirm',
   'review',
+  'observe_compare',
 ] as const;
 export type GoalAcceptanceCheckKind = (typeof GOAL_ACCEPTANCE_CHECK_KIND_VALUES)[number];
 export const GoalAcceptanceCheckKindSchema = asEnum(GOAL_ACCEPTANCE_CHECK_KIND_VALUES);

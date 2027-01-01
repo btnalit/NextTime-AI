@@ -1,7 +1,7 @@
 # Runbook：dev-loop（AI 开发闭环：角色、交接、门、巡检）
 
-对应交付物：`docs/state/loop.json`、`docs/state/stage.json`、`docs/state/journeys.json`、`docs/state/review-map.json`、`scripts/guards/loop-ledger.mjs`、
-`scripts/guards/stage-ledger.mjs`、`scripts/guards/journeys.mjs`、`scripts/loop-health.mjs`、`scripts/review-route.mjs`、`scripts/pr-gate.mjs`、`scripts/host-upgrade-brief.mjs`。
+对应交付物：`docs/state/loop.json`、`docs/state/stage.json`、`docs/state/journeys.json`、`docs/state/review-map.json`、`docs/state/loop-changes.json`、`scripts/guards/loop-ledger.mjs`、
+`scripts/guards/stage-ledger.mjs`、`scripts/guards/journeys.mjs`、`scripts/guards/loop-changes.mjs`、`scripts/guards/gate-loosened.mjs`、`scripts/loop-health.mjs`、`scripts/review-route.mjs`、`scripts/pr-gate.mjs`、`scripts/host-upgrade-brief.mjs`。
 前置阅读：`CLAUDE.md`、`docs/STATUS.md` §5、`docs/runbooks/release.md` §1。
 
 这份手册写的是「这个仓库的开发流程自己怎么转」：谁做哪一步、每次换手交什么、哪条规则由机器检查、
@@ -63,7 +63,7 @@
   `review-map.json` 的 `labelSeats` 让带过这个标签的 PR（加过就算，撤掉也算）不论改了什么文件都另要 host-ci 席位。
   e2e 定位器基线变小的，只要 ux。
 - **门在最新 main 的检出上跑**：路由表 `pr-gate` 从 base 分支读，门脚本和 base 的不一样时报 `gate-source` 失败，
-  PR 分支上跑不出 `RESULT ok`。GitHub 不跑整道门，只把其中的席位裁定算成 PR 上的一个状态 `review-gate`（§3）。
+  PR 分支上跑不出 `RESULT ok`。GitHub 不跑整道门，只把其中从 PR 本身读得出的几项（席位裁定、热文档、交接一节、标题正文里的内网地址；release PR 是发版的三项）算成 PR 上的一个状态 `review-gate`（§3）。
 - **几条车道都会改的文件**（`docs/contracts/capability-matrix.yaml`、`docs/state/review-map.json`、`docs/console/`）：
   后合入的一方把 main 合进来解决冲突，不 rebase、不 force-push。
 
@@ -132,7 +132,7 @@
 换手不靠对话转述，要交的东西都在 PR 上。
 
 1. **作者**：开工前查认领、开工即开 draft PR 占号（§2.1）。PR 正文按模板写，结尾有「合入后由合并线程写入的状态」一节（合并后要记什么、关哪条遗留、
-   要登记的新发现按 §4 给出的档）。CI 绿后跑 `node scripts/review-route.mjs --base origin/main`，
+   要登记的新发现按 §4 给出的档）。改流程的 PR 在账本里加一行（§9）。CI 绿后跑 `node scripts/review-route.mjs --base origin/main`，
    把风险级和席位写进正文，然后**直接**把 PR 链接和 head 发给这些席位的线程，再转 ready。不经协调线程。
    - **一轮改完**：要的席位都对这个 head 说过话再推修复，不来一条推一次（`block` 让做法重来的，先叫还没看的席位停下）。
      推完只找 `review-gate` 状态里还缺的席位：提交没改到归它的文件的，原来的通过继续有效（第 3 条）。
@@ -182,18 +182,24 @@
    过了门的纯文档 PR 和代码 PR 同时在等时，先连着合完文档，再合代码：文档 PR 的 CI 约一分钟，这样后面的代码 PR 只把 main 合进来一次
    （2026-12-23 量过近两周 153 个合入的 PR：代码 PR 把 main 合进来 76 次，13 次只因为文档或发版合入；专门把文档攒成一批不值得做）。
 
-**席位裁定也是 PR 上的一个状态**（2026-12-25）。「席位都通过才合」原来只靠合并的人记得跑 `pr-gate`，不跑门直接点合并没有东西拦，
-事后也看不出来。`.github/workflows/review-gate.yml` 在 PR 的 head 上写状态 `review-gate`，内容就是 `pr-gate` 的 `reviews` 和 `steward-only` 两项：
+**合并门里读得出的几项也是 PR 上的一个状态**（2026-12-25；2026-12-31 扩到四项和 release PR）。「席位都通过才合」原来只靠合并的人记得跑 `pr-gate`，
+不跑门直接点合并没有东西拦，事后也看不出来。`.github/workflows/review-gate.yml` 在 PR 的 head 上写状态 `review-gate`，内容是 `pr-gate` 的四项：
+`reviews`（席位）、`steward-only`（热文档）、`handoff`（正文有交接一节）、`public-text`（标题和正文里没有内网地址，见 §5 的红线一行）。
 
-- `success`：要的席位都通过了，或者不要席位；`pending`：draft，或者有席位还没给裁定；`failure`：`block`、通过之后又有新提交、裁定行读不懂、
-  不该改的热文档；`error`：没读到评论，或者 PR 的文件没有读全，读不到不算通过，在那次运行上点重跑。连 PR 本身都读不到时没有地方写，那次运行是红的，同样重跑。
-  描述里写缺哪个席位，全文在运行日志。
+- `success`：要的席位都通过了（或者不要席位），另外三项也过；`pending`：draft，或者只差席位的裁定；`failure`：`block`、通过之后又有归它的新提交、
+  裁定行读不懂、不该改的热文档、没有交接一节、标题或正文里有内网地址；`error`：没读到评论，或者 PR 的文件没有读全，读不到不算通过，在那次运行上点重跑。
+  连 PR 本身都读不到时没有地方写，那次运行是红的，同样重跑。描述里写缺什么，全文在运行日志；内网地址只写在第几行，不写原文。
 - 只给对 main 开的 PR 写：状态跟着提交走，不跟着 PR 走。叠在别的分支上的 PR，改成对 main 之后才有。
-- 席位评论之后它自己重算，不用推提交。写在 review 总评里的裁定算数，但不触发重算，等下一次推送或裁定评论，所以裁定写在普通评论里。
+- 席位评论之后它自己重算，不用推提交；改标题、正文也重算。写在 review 总评里的裁定算数，但不触发重算，等下一次推送或裁定评论，所以裁定写在普通评论里。
 - 工作流没有人替它带 `--steward`：仓库所有者开的、标题以 `docs(status)` 开头、只改 `docs/` 和 `CLAUDE.md` 的 PR 算合并线程的记录 PR，可以改热文档，要的席位照样要；记录 PR 的标题照这样写。
-  release-please 开的、只改版本的 PR（`package.json` 只动 `version` 那一行）不要席位，由 `pr-gate release` 检查。
-- 它只看裁定，不代替 `pr-gate`：合并线程照旧跑整道门。现在它不是必过检查；巡检的 `merged-without-review-gate` 列出合入时不是 `success` 的 PR，
-  连续一周没有、也没有误报，协调线程请维护者把它设成必过。设了以后巡检这一条留着：管理员能绕过分支保护，绕过时只有它看得见。
+- **release-please 开的、只改版本的 PR**（`package.json` 只动 `version` 那一行）不要席位，它的状态是「这一版能不能发」：标题是发版标题、手写说明四节都在
+  （没写之前是 `pending`，说明照旧最后才 PATCH 进去，`release.md` §2）、没有标「发版前必须关闭」的开放遗留、发版前提冻结已满足、说明里没有内网地址。
+  release-please 自己推的提交不触发工作流，状态在合并线程更新分支或改正文时写。`pnpm audit` 那一项不在状态里，由 CI `quality` 在 release PR 上跑（§5）。
+- **它和 `pr-gate`、分支保护怎么分**：必过检查全绿、不落后 main、不是 draft 由分支保护拦；上面几项由这个状态拦（设成必过之后）；还有三项只有 `pr-gate merge`
+  查：head 上非必过的检查没绿（CodeQL 报了这个 PR 带进来的告警、staging 的 `rehearsal` 红了，§5），记录 PR 一天不超过两次（巡检事后也报），
+  控制台路径的 `web-e2e` 必须真的跑过而不是跳过。所以合并线程照旧在合并前跑 `pr-gate`：忘了跑时，进了状态的那几项还有 GitHub 看着，这三项没有。
+  现在它还不是必过检查：巡检的 `merged-without-review-gate` 列出合入时不是 `success` 的 PR，连续一周没有、也没有误拦，协调线程请维护者把它
+  （和 `redaction`，`pr-gate` 一直要它而分支保护没列）设成必过。设了以后巡检这一条留着：管理员能绕过分支保护，绕过时只有它看得见（release PR 除外，巡检这一条不看它）。
 
 风险级由路径算出，作者不能自己降级：一个文件命中 R3，整个 PR 按 R3 走。
 
@@ -317,7 +323,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | PR 上哪些检查可以不跑：一个作业只在它读的文件都没改时跳过，检出里只有它列出的文件；main 与发版跑全套（`docs/testing.md` §4b） | `scripts/ci-plan.mjs`、`.github/ci-inputs.json`，两个工作流的写法由 `scripts/ci-plan.test.mjs` 查 | `ci.yml`、`e2e.yml` 的 `changes` 作业、CI `quality` |
 | 开工前有没有开放 PR 认领了同一个遗留号或 C-号 | `scripts/claims.mjs` | 作者开工前 |
 | 队列项的一页交接（`brief`）是仓库里的文件、不超过 6,000 字；合入的项不再带它，去掉字段的 PR 也删掉了文件（§2.2） | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
-| PR 每次推送、转 ready、改标题正文或标签，和每条裁定之后，席位的裁定与热文档两项算成 head 上的状态 `review-gate`（§3） | `scripts/pr-gate.mjs merge --only reviews,steward-only --status review-gate` | GitHub Actions `.github/workflows/review-gate.yml`，跑 main 上的脚本；还不是必过检查 |
+| PR 每次推送、转 ready、改标题正文或标签，和每条裁定之后，席位的裁定、热文档、交接一节、标题正文里的内网地址四项算成 head 上的状态 `review-gate`；release PR 算的是手写说明、发版阻塞遗留、发版前提冻结和说明里的内网地址（§3） | `scripts/pr-gate.mjs merge --only reviews,steward-only,handoff,public-text --status review-gate`（release PR 用 `RELEASE_STATUS`） | GitHub Actions `.github/workflows/review-gate.yml`，跑 main 上的脚本；还不是必过检查 |
 | 近 `cadence.mergeAuditDays` 天合入的 PR，合入时 `review-gate` 是不是 `success` | `scripts/loop-health.mjs --github`（`merged-without-review-gate`） | 协调线程的定时巡检 |
 | 由 `pull_request_target`、`issue_comment`、`workflow_run` 触发的工作流带仓库的 token 跑，只检出 main，不取 PR 的代码 | `scripts/guards/base-code-only.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 内核事务开着时不等没登记的外部调用；登记写明 A、B 档，两档的数与基线一致、只降不升；只在允许的文件里手开事务（规则见 `docs/kernel-transactions.md`） | `packages/kernel/src/substrate/tx-external-call`（测试里抛错、生产里警告）、`scripts/guards/tx-external-calls.mjs`、`ratchet-shrinks.mjs` | 内核测试、CI `quality`、`pnpm ci:guards` |
@@ -330,6 +336,9 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 要带参照的席位的 pass 写了对照什么，认领了某份输入的任务时对照的是那份输入（§3） | `scripts/pr-gate.mjs merge` | 合并前 |
 | 任务合入了而它要补的缺口还在旅程表里；开着的缺口有几处、上主机前必须补的是哪些 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 阶段的每条出口有负责人、核对办法和做到它的途径，出口点名的任务在某条车道的队列里；输入有任务覆盖或写明不做；队列的 id 认领得出来、依赖不成环；对 base，出口不增、不删，`what` 与 `verify` 不改写，阶段不换，带 `ratchet-raise` 标签的除外 | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| 流程改动账本每行写明预期动哪个读数、护栏、回看日与怎么撤回，同一读数最多两行在等结论；对 base，行不删，预期、护栏和基线不改写，没到回看日不写留下、只能提前撤回，延期不超过 28 天，带 `ratchet-raise` 标签的除外（§9） | `scripts/guards/loop-changes.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| PR 让门槛变松（已有文件的风险级降了或少问一个席位、标签少问一个席位、必过检查少一项）时，带 `ratchet-raise` 标签，并在账本新加一行写明谁批准的 T3。先不拦合并，误报为 0 一周后再进必过的守卫。它只认这四种。从 `pr-gate.mjs` 里去掉一项检查、给 CI 作业加跳过条件，靠主机/CI 席位看；`verdictRef`、`stewardOnly`、一天的记录上限放宽，靠文档席位看 | `scripts/guards/gate-loosened.mjs` | CI `guards`，红了不拦 |
+| 流程改动到了回看日，只按读数给结论；近 `cadence.mergeAuditDays` 天改了门槛或流程文件而账本里没有的 PR；合入后门槛变松的 PR | `scripts/loop-health.mjs`，读数要 `--github` | 协调线程的定时巡检 |
 | 编号不小于 `legacy.foundRequiredFromId` 的遗留写明发现于哪一层、哪天，词在固定词表里，日期不晚于今天（§4 第 2 条） | `scripts/guards/loop-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 效率、质量、完成度三个数，和评审轮数这个读数（§7） | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 每条出口的任务走到哪了；有任务可做的车道没有开放 PR；合入的 PR 做完的任务 `stage.json` 还没记；开着的功能与修复 PR 什么都没认领 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
@@ -343,8 +352,16 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 可选建议的主题词在第二个 PR 出现而没有登记 | `scripts/loop-health.mjs --github` | 同上 |
 | 主机上次升级前就「待主机」的 P3 还在「待主机」 | 同上 | 同上 |
 | main 超过 `cadence.stallAlarmIdleHours` 小时没有记录以外的新提交、又有本仓库分支开的 PR 在等（release-please 与 fork 的除外；停转告知，§7） | `scripts/stall-alarm.mjs` | GitHub Actions 每 6 小时（`.github/workflows/stall-alarm.yml`），不依赖会话 |
+| 这个 PR 新带进来的 CodeQL 告警到了仓库设的失败线（默认 high 及以上）就不合并：GitHub 在 head 上给的 `CodeQL` 检查那时是 failure。它不是必过检查，分支保护不拦，合并门拦：head 上任何一个没绿的检查都算问题，低于失败线的告警是 neutral、算通过。纯文档 PR 不分析（近 100 个合入里 82 个有这项结果，都在合并前到齐，18 个是纯文档） | `scripts/pr-gate.mjs` 的 `checks` | 合并线程，合并前 |
+| 公开仓库红线里有固定写法的那一项，内网地址：提交信息里没有，标题和正文里也没有（树里的是 `guards` 里原有的那一步）。命中只报位置，不报原文。红线里没有固定写法的（主机别名、路径、外部系统的 id）机器认不出来，仍归作者和评审；评论和 issue 没有东西查。它在推送之后才跑，查到时内容已经公开在分支上，要在线程里告诉维护者 | `scripts/guards/red-line.mjs`；标题正文是 `scripts/pr-gate.mjs` 的 `public-text` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards`；`review-gate` 状态。推送前自己跑：`node scripts/guards/red-line.mjs [--text <正文文件>]` |
+| release PR 上，随版本发出去的依赖树没有 high 及以上的通告（原来只在 `pr-gate release` 里，靠合并的人记得跑） | `scripts/pr-gate.mjs audit` | CI `quality`，只在 release-please 的 PR 上 |
+| 1.0.0 之前，`feat!` 和 `BREAKING CHANGE` 只升 minor，不会把版本带到 1.0.0（原来靠每个线程记得不写） | `release-please-config.json` 的 `bump-minor-pre-major` | release-please |
 
 没被机器检查的规则（合并顺序、发版时机、设计取舍）写在这份手册、`CLAUDE.md` 或 `release.md` 里。
+每次都要发生的事放 CI 和 PR 上的状态，不放 Claude Code hook（2026-12-31 核过）：本项目的云端线程挂着两个仓库，从检出的上一级目录启动，
+hook 只从启动目录的 `.claude/settings.json` 读，仓库里放一份不会生效；`.gitignore` 也不让它入库。
+有几条特意没做成门，留作规则：空提交和重复认领事后拦没有补救动作，分片任务本来就同时认领同一项；推送前的自验收机器判断不了；
+红线里没有固定写法的词（主机别名、路径、外部系统的 id）要靠一份放在仓库外、由维护者保管的词表才查得了，维护者 2026-12-31 定不做：配置和维护它比它拦下的东西重。
 项目记忆只放三类：指向仓库文档的指针、席位与线程的对应、当期状态。一条规则写进仓库后，从记忆里删掉。
 
 ## 6. 记录与归档的节奏
@@ -410,6 +427,9 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 一条出口看来已经做到（`stage-exit`，「留意」） | 协调线程 | 照它的 `verify` 核对，成立就让合并线程改 `state` 并写 `evidence` |
 | 同一条「该处理」连续报到第 3 天（`act-streak`） | 协调线程 | 换处置、写成规则或删掉这条检查（见上） |
 | 合入时席位裁定没有过门（`merged-without-review-gate`） | 协调线程 | 请状态里写的席位评审合入的 head，在 PR 上给裁定行，状态变成 `success` 这一条就消失；有问题按 §4 登记并开修复 PR。席位其实都给过的是误报，交给闭环代码线程 |
+| 流程改动到了回看日（`loop-change:LC-…`） | 协调线程 | 照报告里的结论办：留下、撤回，或样本不够延一次；延过一次样本仍不够的，由协调线程定留还是撤。撤回会去掉或放宽检查的，先要维护者同意（§9）。合并线程把 `state` 和 `review` 写进账本 |
+| 改了门槛或流程文件的 PR 账本里没有（`loop-change-missing`） | 合并线程 | 问作者要预期、护栏和回看日，下一批记录里加一行；不算流程改动的写进 `withoutRow` 并说明理由 |
+| 合入的 PR 让门槛变松（`gate-loosened`，「留意」） | 协调线程 | 写进给维护者的进度；没写批准的，问清是谁定的 |
 | 「阶段内处理」超上限、有开放的 P1、有「待分档」的行 | 协调线程 | 定档或重新分档；第 5 条规则（§4） |
 | 周新 P3 超软上限（「留意」） | 合并线程 | 本周其余新登记默认进挂起档（§4 第 4 条），不用另做决定 |
 | 今天或昨天的记录提交超过一天的上限（门会拦，报出来的是放行过或没经过门的） | 合并线程 | 把接下来合入的攒到下一批（§6） |
@@ -508,8 +528,8 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 
 「在记忆里记一条下次注意」不在这个列表里。
 
-改过的流程要回看效果（2026-12-31）：阶段关闭时，协调线程把这个阶段加的规则和检查过一遍，同类问题还在出、或三个数和评审轮数没有变好的，撤掉或换做法；
-从没拦住过东西的也删掉。评审和合并门的要求不由会话自己放宽，放宽由维护者定；嫌慢就去减少不过的原因。
+改流程的 PR 自己在 `docs/state/loop-changes.json` 加一行：预期动哪个读数、护栏、回看日；没有读数会动的写进 `withoutRow`。到期由巡检按读数定留还是撤（§7）。
+账本之前加的规则和检查，阶段关闭时照旧过一遍；从没拦住过东西的删掉。评审和合并门的要求不由会话自己放宽，放宽由维护者定；嫌慢就去减少不过的原因。
 
 新的判定器（守卫、门脚本里的检查、对答案脚本、评审规则）合入前要红过一次：PR 正文写明拿什么反例喂过它、它拦住了。
 只见过它通过的判定器不知道会不会拦（2026-12-23：评审给依据不全的报告打了满分；可用性清单里没有「照设计稿」这一条，照它验收一直是通过）。
@@ -518,7 +538,8 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 
 - **遗留表还是 Markdown。** 现在是把它当数据来检查和统计；把它拆成一条一文件或 JSON 账本、
   让 `STATUS.md` §4 由脚本生成，是一次要单独设计的迁移（编号分配、九百多个被引用的旧编号）。
-- **评审裁定还没有 CI 门。** `pr-gate merge` 由合并线程在合并前跑，不是必过检查。
+- **`review-gate` 还不是必过检查。** 状态已经在每个 PR 上算（§3），设成必过要维护者改分支保护；在那之前仍靠合并线程跑 `pr-gate merge`。
+- **评论和 issue 里的红线没有东西查，红线里只有内网地址有机器查（§5）。** 谁都能评论，拿它拦合并等于谁都能拦；事后扫描所有者写的评论并告知，要先定告知给谁、怎么删修订历史。
 - **主机结果靠维护者贴回。** 云端与主机之间没有任务通道；要不要让主机上的本地会话自己开结果 PR，由维护者决定。
 - **旅程表查不了 staging 和真实模型的场景最近一次有没有跑绿。** 它只查场景在不在；跑没跑过看演练记录，上主机时由升级简报的 `--staging-run` 核对那一次。
 - **流程指标没有趋势页。** `loop-health` 给的是当下读数；要看趋势可以在任一历史提交上重跑它。

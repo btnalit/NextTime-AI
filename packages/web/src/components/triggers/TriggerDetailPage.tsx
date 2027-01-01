@@ -8,6 +8,7 @@ import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { describeError } from '../../lib/errors.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
+import { infoTip } from '../../lib/info-tips.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { hrefs } from '../../lib/router.js';
 import {
@@ -27,6 +28,7 @@ import { usePrincipalNames } from '../approvals/useDirectoryNames.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { WithInfoTip } from '../kit/info-tip.js';
 import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
 import { Notice } from '../kit/notice.js';
 import { PageHeader } from '../kit/page-header.js';
@@ -182,7 +184,14 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
   const overview: KeyValueItem[] = [
     {
       key: 'creator',
-      label: t('创建人', 'Creator'),
+      label: (
+        <WithInfoTip
+          topic={infoTip('triggerCreator', t).topic}
+          tip={infoTip('triggerCreator', t).text}
+        >
+          {t('创建人', 'Creator')}
+        </WithInfoTip>
+      ),
       value: (
         <RefChip
           kind="principal"

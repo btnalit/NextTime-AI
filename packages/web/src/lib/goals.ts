@@ -22,6 +22,7 @@ import type {
   ObjectiveOutcome,
   ObservationAbsenceCheck,
   ObservationCheck,
+  ObserveCompareCheck,
   OutputJsonValue,
   OutputSchema,
   OutputSchemaType,
@@ -41,6 +42,7 @@ import type {
   UnresolvedGoalActionWire,
   WorkerPlanStep,
   WorkerSpec,
+  WorkerStepAcceptanceCheck,
 } from '@nexttime/shared';
 import {
   CACHE_READ_PERMILLE,
@@ -48,6 +50,7 @@ import {
   type EvaluationStartRefusal,
   GOAL_PLANNER_NO_PROGRESS_LIMIT,
   PLAN_HINT_ADMISSION,
+  isStepCheckMade,
   isWorkerPlanStep,
   stepAcceptance,
   visibleText,
@@ -737,6 +740,7 @@ const CHECK_KIND: Readonly<Record<GoalAcceptanceCheckKind, readonly [string, str
   fact_predicate: ['事实判定', 'Fact check'],
   requester_confirm: ['请求人确认', 'Requester confirms'],
   review: ['独立评审', 'Independent review'],
+  observe_compare: ['读数对照', 'Reading comparison'],
 };
 
 /** Legacy 454: the Procedure a goal's plan was made from — revision 1's, the only one that can be
@@ -838,11 +842,11 @@ export type PlanHintContext = 'proposal' | 'revision';
  *  revise it again without the step (a revision). */
 const GRANT_NEXT_STEP: Readonly<Record<PlanHintContext, readonly [string, string]>> = {
   proposal: [
-    '可以请工作区所有者在「成员」给请求人开通，或者驳回，让助手换个做法。',
+    '可以由工作区所有者在「成员」给请求人开通，或者驳回，让助手换个做法。',
     'A workspace owner can grant it in Members, or turn the plan down so the assistant tries another way.',
   ],
   revision: [
-    '可以请工作区所有者在「成员」给请求人开通，或者再修订计划，换掉或移除这一步。',
+    '可以由工作区所有者在「成员」给请求人开通，或者再修订计划，换掉或移除这一步。',
     'A workspace owner can grant it in Members, or revise the plan again to change or remove the step.',
   ],
 };
@@ -1054,7 +1058,7 @@ const PLAN_HINT: Readonly<
   review_input_unseen: ({ step, context }) =>
     reviewInputUnseen([step], context === 'proposal' ? 'proposed' : 'paused'),
   requester_cannot_start_workers: () => [
-    '请求人现在不能启动 Worker（角色不允许，或已被停用）：这个计划的步骤都不会开始，目标会在第一步就停下等人处理。可以请工作区所有者在「成员」查看请求人的角色和状态。',
+    '请求人现在不能启动 Worker（角色不允许，或已被停用）：这个计划的步骤都不会开始，目标会在第一步就停下等人处理。可以由工作区所有者在「成员」查看请求人的角色和状态。',
     'The requester cannot start Workers now (their role, or they are disabled): no step of this plan would start, and the goal would pause at its first step for a person. A workspace owner can check the requester’s role and status in Members.',
   ],
   step_gate_not_held: ({ step, gates, next, consequence }) => {
@@ -1824,7 +1828,7 @@ export function observationSentence(
 
 /** Two checks of one operation differ only in their params, so a sentence names them —
  *  secret-named fields masked, though the kernel has masked them already. */
-function observeParamsText(check: ObservationCheck | ObservationAbsenceCheck): string | null {
+function observeParamsText(check: Pick<ObservationAbsenceCheck, 'params'>): string | null {
   return check.params && Object.keys(check.params).length > 0
     ? visibleText(clipMiddle(JSON.stringify(redactSensitive(check.params)), OBSERVE_PARAMS_MAX))
     : null;
@@ -1991,9 +1995,27 @@ export function factCheckSentence(
   );
 }
 
+/** OC-0: a reading-compare check as a sentence — the value the platform takes from its own look, and
+ *  the one the step reports. */
+function compareSentence(
+  { reading, observe, relation }: ObserveCompareCheck,
+  gateName: string | null,
+  t: Translate,
+): string {
+  const gate = gateName ?? shortId(observe.gatekeeperId);
+  const params = observeParamsText(observe);
+  const seen = visibleText(observe.path);
+  const reported = visibleText(reading.path);
+  const same = relation === 'same_set';
+  return t(
+    `在门「${gate}」上${params === null ? '' : `以参数 ${params} `}观察 ${observe.operation}，取 ${seen}，要和这一步报告的 ${reported} ${same ? '是同一组' : '相等'}`,
+    `Observe ${observe.operation}${params === null ? '' : ` with ${params}`} on gate “${gate}”: its ${seen} must ${same ? 'be the same set as' : 'equal'} the ${reported} the step reports`,
+  );
+}
+
 /** A check of the plan as a sentence; `gateNames` names the gatekeepers known so far. */
 export function planCheckSentence(
-  check: AcceptanceCheck,
+  check: AcceptanceCheck | WorkerStepAcceptanceCheck,
   gateNames: ReadonlyMap<string, string>,
   t: Translate,
   objectNames: ObjectNames = NO_NAMES,
@@ -2004,6 +2026,8 @@ export function planCheckSentence(
       return observationSentence(check.check, gateNames.get(check.check.gatekeeperId) ?? null, t);
     case 'fact_predicate':
       return factCheckSentence(check.fact, t, objectNames);
+    case 'observe_compare':
+      return compareSentence(check, gateNames.get(check.observe.gatekeeperId) ?? null, t);
     case 'requester_confirm':
       return check.prompt;
     // S11 GO18: what the review scores and its line; its criteria are on the goal's detail. The
@@ -2312,13 +2336,26 @@ export function goalStateNote(
 ): GoalStateNote | null {
   const [whoZh, whoEn] = requesterNamed(readerIsRequester);
   switch (goal.status) {
-    case 'proposed':
+    case 'proposed': {
+      const later = goal.planRevision && laterVersionPart(goal.planRevision.plan);
       return {
         tone: 'warn',
-        text: `${t(
-          `等${whoZh}确认计划、验收检查和预算；确认之后才开始。`,
-          `Waiting for ${whoEn} to confirm the plan, its checks and budget; nothing starts before that.`,
-        )}${
+        text: `${
+          later === 'step'
+            ? t(
+                `计划里有这个版本的平台不执行的操作步：等平台升级后${whoZh}才能确认，现在只能驳回。`,
+                `The plan has an operation step, which this version of the platform does not run: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
+              )
+            : later === 'check'
+              ? t(
+                  `计划里有这个版本的平台不做的读数对照检查：等平台升级后${whoZh}才能确认，现在只能驳回。`,
+                  `The plan has a check that compares readings, which this version of the platform does not make: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
+                )
+              : t(
+                  `等${whoZh}确认计划、验收检查和预算；确认之后才开始。`,
+                  `Waiting for ${whoEn} to confirm the plan, its checks and budget; nothing starts before that.`,
+                )
+        }${
           goal.requesterAgentsPaused === true
             ? t(
                 `另外，评测防泄漏暂停了代${whoZh}行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「治理 → 评测」解除暂停。`,
@@ -2327,6 +2364,7 @@ export function goalStateNote(
             : ''
         }`,
       };
+    }
     case 'running':
       // UX P2 on #1486: the next step's start will be refused, and the run stop for it.
       return goal.requesterAgentsPaused === true
@@ -2493,11 +2531,11 @@ function pausedNote(
           tone: 'warn',
           text: toRequester
             ? t(
-                '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员」查看你的角色和状态；恢复之后才能继续。',
+                '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以由工作区所有者在「成员」查看你的角色和状态；恢复之后才能继续。',
                 'You cannot start Workers now (your role, or your account is disabled), so the goal is paused. A workspace owner can check your role and status in Members; it goes on once that is back.',
               )
             : t(
-                '请求人现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员」查看请求人的角色和状态；恢复之后才能继续。',
+                '请求人现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以由工作区所有者在「成员」查看请求人的角色和状态；恢复之后才能继续。',
                 'The requester cannot start Workers now (their role, or they are disabled), so the goal is paused. A workspace owner can check their role and status in Members; it goes on once that is back.',
               ),
         };
@@ -2726,7 +2764,9 @@ function pausedNote(
         }
       }
       // GO19: the run stopped at a step this version does not run.
-      const unsupported = !aStepFailed(goal) ? unsupportedStepPauseText(goal, t) : null;
+      const unsupported = aStepFailed(goal)
+        ? failedLaterCheckText(goal, t)
+        : unsupportedStepPauseText(goal, t);
       if (unsupported) return { tone: 'warn', text: unsupported };
       const checkpoint = checkpointPauseText(
         goal,
@@ -2907,11 +2947,42 @@ export function stepHeldLabel(
     : t('没有开始（被拦下）', 'Not started (held back)');
 }
 
-/** GO19: a plan a later version made may hold a step this version does not run (`operation`): the
- *  run pauses when it gets there — at the first such step its earlier ones let start, or that was
- *  under way. `null` when none is. */
+/** What of a plan only a later version of the platform does: a step of a kind this one does not run
+ *  (GO19), or a step's acceptance check it does not make (OC-0). `null` when there is none. */
+export function laterVersionPart(plan: GoalPlan): 'step' | 'check' | null {
+  if (plan.steps.some((step) => step.kind === 'operation')) return 'step';
+  return plan.steps.some(hasLaterCheck) ? 'check' : null;
+}
+
+function hasLaterCheck(step: PlanStep): boolean {
+  return stepAcceptance(step).some((check) => !isStepCheckMade(check));
+}
+
+/** OC-0: every step that failed has a check this version does not make: tried again, the run would
+ *  only pause there. `null` when none failed, or one failed that can be tried again here. */
+function failedLaterCheckText(
+  goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
+  t: Translate,
+): string | null {
+  const failed = (goal.steps ?? []).filter(
+    (run) => run.status === 'failed' && run.supersededInRevision === null,
+  );
+  const later = new Set(
+    (goal.planRevision?.plan.steps ?? []).filter(hasLaterCheck).map((step) => step.key),
+  );
+  if (failed.length === 0 || !failed.every((run) => later.has(run.stepKey))) return null;
+  const [zh, en] = namesIn(failed.map((run) => run.stepKey));
+  return t(
+    `需要人决定：步骤${zh}失败了，它的验收里有读数对照检查，这个版本的平台不做这种检查，现在重试只会再停在这里。平台升级到能做它的版本后按「继续」重试，或者结束目标。`,
+    `A person must decide: ${failed.length === 1 ? 'step' : 'steps'} ${en} failed and is checked by comparing readings, which this version of the platform does not do, so trying again would only stop here. Resume and retry once the platform runs a version that does, or end the goal.`,
+  );
+}
+
+/** GO19: a plan a later version made may hold a step this version does not run (`operation`), or one
+ *  with an acceptance check it does not make (OC-0): the run pauses when it gets there — at the
+ *  first such step its earlier ones let start, or that was under way. `null` when none is. */
 function unsupportedStepPauseText(
-  goal: Partial<Pick<GoalDetailWire, 'steps'>>,
+  goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
   t: Translate,
 ): string | null {
   const step = goal.steps?.find(
@@ -2920,7 +2991,25 @@ function unsupportedStepPauseText(
       run.supersededInRevision === null &&
       (run.status === 'ready' || run.status === 'running' || run.status === 'waiting'),
   );
-  if (!step) return null;
+  if (!step) {
+    // One whose Worker still runs has not come to its checks.
+    const unchecked = goal.planRevision?.plan.steps.find(
+      (entry) =>
+        hasLaterCheck(entry) &&
+        goal.steps?.some(
+          (run) =>
+            run.stepKey === entry.key &&
+            run.supersededInRevision === null &&
+            (run.status === 'ready' || run.status === 'waiting'),
+        ),
+    );
+    return unchecked === undefined
+      ? null
+      : t(
+          `需要人决定：步骤「${unchecked.key}」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者取消目标。`,
+          `A person must decide: step “${unchecked.key}” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or cancel the goal.`,
+        );
+  }
   const [zh, en] = STEP_KIND[step.kind];
   return t(
     `需要人决定：步骤「${step.stepKey}」是${zh}，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。`,

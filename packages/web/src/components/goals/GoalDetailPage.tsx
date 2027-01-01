@@ -136,9 +136,10 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
     reopenCheckedFor.current = goalRunId;
     const scope = draftScope(principalId, goalRevisionDraftTarget(goalRunId));
     if (loadDraftValue(scope) === null) return;
-    if (goalOperations(loadedGoal, { principalId, isOwner: viewer.isOwner }, t).revise)
-      setRevising(true);
-    else forgetDraft(scope);
+    const { revise } = goalOperations(loadedGoal, { principalId, isOwner: viewer.isOwner }, t);
+    // OC-0: one that waits for the platform's upgrade stays kept until then.
+    if (!revise) forgetDraft(scope);
+    else if (revise.disabledReason === null) setRevising(true);
   }, [identity.principalId, viewer.isOwner, loadedGoal, goalRunId, t]);
   // The goal as it was read before an operation that takes its own button away (`takesFocus`).
   const [focusOnceReread, setFocusOnceReread] = useState<GoalDetailWire | null>(null);

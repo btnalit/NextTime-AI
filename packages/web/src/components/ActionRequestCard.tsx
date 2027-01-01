@@ -151,6 +151,10 @@ export function ActionRequestCard({
   const cardClass = folds ? 'action-card action-card-decided' : 'action-card';
 
   if (!card.isHolder) {
+    // C-017: in the requester's own conversation the card is status only; where it stands, and with
+    // whom, is among their requests.
+    const mine = hrefs.myActionRequests(card.actionRequestId);
+    const followHref = canOpen(mine) !== false ? mine : null;
     if (folds && !showCard) {
       return (
         <div
@@ -176,7 +180,16 @@ export function ActionRequestCard({
           {card.resourceScope ? <span className="text-3 mono">{card.resourceScope}</span> : null}
         </div>
         <p className="text-2 text-small pre-wrap">{card.description}</p>
-        {folds ? null : outcome}
+        {folds ? null : (
+          <div className="row-wrap">
+            {outcome}
+            {followHref !== null ? (
+              <a href={followHref} data-testid="action-card-follow">
+                {t('看它在等谁', 'See who it waits for')}
+              </a>
+            ) : null}
+          </div>
+        )}
       </div>
     );
   }

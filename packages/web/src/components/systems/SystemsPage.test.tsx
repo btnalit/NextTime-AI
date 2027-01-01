@@ -697,6 +697,7 @@ describe('SystemsPage', () => {
       renderPage(http);
       const notice = await screen.findByTestId('available-gates-credential-missing');
       expect(notice.textContent).toContain('不在下面的平台实例里');
+      expect(notice.textContent).toContain('到「已接入」里打开它');
       expect(document.activeElement).not.toBe(screen.getByTestId('gate-credential-token-button'));
     } finally {
       window.location.hash = '';
@@ -1254,9 +1255,18 @@ describe('SystemsPage', () => {
     fireEvent.click(await screen.findByTestId('enable-gate-stock'));
     const confirm = await screen.findByTestId('enable-gate-stock-confirm');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
-    const next = await screen.findByTestId('systems-next-step');
-    fireEvent.click(within(next).getByRole('button', { name: '稍后' }));
-    expect(screen.queryByTestId('systems-next-step')).toBeNull();
+    // Press in the very commit that shows it, before that commit's effects have run.
+    const seen = new Promise<HTMLElement>((resolve) => {
+      new MutationObserver((_, observer) => {
+        const el = document.querySelector<HTMLElement>('[data-testid="systems-next-step"]');
+        if (el === null) return;
+        observer.disconnect();
+        el.querySelectorAll('button')[1]?.click();
+        resolve(el);
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await seen;
+    await waitFor(() => expect(screen.queryByTestId('systems-next-step')).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: /^可启用/ }));
   });
 

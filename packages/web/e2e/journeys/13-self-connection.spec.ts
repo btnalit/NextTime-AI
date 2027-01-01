@@ -407,7 +407,7 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     // administrator gave and who lifts it, above the Operations it keeps.
     await expect(detail).toContainText('平台暂停了这个门');
     await expect(detail).toContainText(`原因：${SUSPENSION_REASON}`);
-    await expect(detail).toContainText('请找平台管理员恢复它');
+    await expect(detail).toContainText('请平台管理员恢复它');
     await expect(detail).not.toContainText('这个门没有 Operation');
     for (const name of IMPORTED) await expect(detail).toContainText(name);
     const gate = await ownerGatekeeper(page);

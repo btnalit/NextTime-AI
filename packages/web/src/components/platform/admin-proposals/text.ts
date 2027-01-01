@@ -186,13 +186,13 @@ export function platformBlockerText(
   switch (reason) {
     case 'gate_id_taken':
       return t(
-        `${subject}：平台上已经有这个 gate id 的门宿主实例。只能拒绝，或请提议它的平台管理员换个 id 重新提议。`,
-        `${subject}: a gate-host instance with that gate id already exists on the platform. Reject it, or ask the platform administrator who proposed it to propose it again under another id.`,
+        `${subject}：平台上已经有这个 gate id 的门宿主实例。只能拒绝；要换个 id，需要提议它的平台管理员重新提议。`,
+        `${subject}: a gate-host instance with that gate id already exists on the platform. Reject it; the platform administrator who proposed it can propose it again under another id.`,
       );
     case 'connector_preset_not_found':
       return t(
-        `${subject}：它用的预设在这个部署里没有。只能拒绝，或请提议它的平台管理员改用已有的预设。`,
-        `${subject}: this deployment ships no connector preset by that name. Reject it, or ask the platform administrator who proposed it to use a preset that exists.`,
+        `${subject}：它用的预设在这个部署里没有。只能拒绝；要改用已有的预设，需要提议它的平台管理员重新提议。`,
+        `${subject}: this deployment ships no connector preset by that name. Reject it; the platform administrator who proposed it can use a preset that exists.`,
       );
     case 'connector_kind_mismatch':
       return t(

@@ -85,7 +85,7 @@ import { InstallPack, nothingToInstall } from './PacksTab.js';
  * (`apply_admin_proposal_segment`) carries the reviewed digest, each authority-widening item ticked,
  * the gates the owner kept for a proposed Worker it binds (`workerGates`, S11 AA5f: part of the
  * review, so a new choice reads it again) and — when it holds values that look like credentials —
- * the owner's confirmation; it leaves one install record (安装历史), from where it is rolled back,
+ * the owner's confirmation; it leaves one install record (安装记录), from where it is rolled back,
  * and is verified once right after (its result said beside that record). Rejecting
  * (`reject_admin_proposal_segment`) takes a reason, which this workspace and the platform's
  * administrators read; the admin agent reads only that it was rejected.
@@ -104,7 +104,7 @@ export interface AdminProposalsTabProps {
 type StatusFilter = AdminProposalSegmentStatus | 'all';
 
 /** The reads a decision here makes stale: the list, and — an apply writes versions and leaves an
- *  install record — the catalog's own lists and 安装历史. */
+ *  install record — the catalog's own lists and 安装记录. */
 const DECISION_STALE_READS = [
   'list_admin_proposal_segments',
   'preview_admin_proposal_segment',
@@ -126,7 +126,7 @@ const STALE_CODES = new Set([
   'admin_proposal_target_no_longer_chosen',
 ]);
 
-/** 「平台管理员 Ada 的管理员智能体」 — who proposed it, by the name they had then (as 安装历史 says
+/** 「平台管理员 Ada 的管理员智能体」 — who proposed it, by the name they had then (as 安装记录 says
  *  it, `ChangesTab`). */
 function proposerText(segment: ReceivedAdminProposalSegmentWire, t: Translate): string {
   const { proposedBy } = segment.proposal;
@@ -276,8 +276,8 @@ function blockerText(
   switch (blocker.reason) {
     case 'name_taken':
       return t(
-        `${subject}：这个名字在本工作区是入口智能体配置的，不能当作 Worker 发布。只能拒绝，或请平台管理员换个名字重新提议。`,
-        `${subject}: here that name is the entry agent configuration’s, so it cannot be published as a Worker. Reject it, or ask a platform administrator to propose it again under another name.`,
+        `${subject}：这个名字在本工作区是入口智能体配置的，不能当作 Worker 发布。只能拒绝；要换个名字，需要平台管理员重新提议。`,
+        `${subject}: here that name is the entry agent configuration’s, so it cannot be published as a Worker. Reject it; a platform administrator can propose it again under another name.`,
       );
     case 'name_ambiguous':
       return t(
@@ -306,13 +306,13 @@ function blockerText(
             );
     case 'operation_not_found':
       return t(
-        `${subject}：本工作区启用的这个系统里没有叫这个名字的 Operation。可能是系统的版本不同；只能拒绝，或请平台管理员核对后重新提议。`,
-        `${subject}: the system this workspace enabled has no Operation by that name — it may run another version. Reject it, or ask a platform administrator to check and propose it again.`,
+        `${subject}：本工作区启用的这个系统里没有叫这个名字的 Operation。可能是系统的版本不同。只能拒绝；要改，需要平台管理员核对后重新提议。`,
+        `${subject}: the system this workspace enabled has no Operation by that name — it may run another version. Reject it; a platform administrator can check and propose it again.`,
       );
     case 'operation_revision_invalid':
       return t(
-        `${subject}：它要改的设置对本工作区里的这个 Operation 不成立（例如系统自己定死的字段）。只能拒绝，或请平台管理员改过后重新提议。`,
-        `${subject}: what it sets does not make a valid revision of this Operation here (such as a field the system itself fixes). Reject it, or ask a platform administrator to revise and propose it again.`,
+        `${subject}：它要改的设置对本工作区里的这个 Operation 不成立（例如系统自己定死的字段）。只能拒绝；要改，需要平台管理员改过后重新提议。`,
+        `${subject}: what it sets does not make a valid revision of this Operation here (such as a field the system itself fixes). Reject it; a platform administrator can revise and propose it again.`,
       );
     case 'worker_system_not_connected': {
       const system = blocker.connector ?? '';
@@ -439,8 +439,8 @@ export function AdminProposalsTab({
       <div className="stack-s">
         <p className="text-3 text-small">
           {t(
-            '平台管理员的管理员智能体在试验工作区里做好改动后，会把要用到本工作区的部分发到这里。审阅后应用的，会在「安装历史」留下一条记录，需要时可以整条撤销；不需要的就写明理由拒绝。',
-            'When a platform administrator’s admin agent has tried a change out in a trial workspace, the part of it for this workspace arrives here. What you apply after reviewing it leaves an install record under Install history, which can be rolled back as a whole; reject what is not needed, with your reason.',
+            '平台管理员的管理员智能体在试验工作区里做好改动后，会把要用到本工作区的部分发到这里。审阅后应用的，会在「安装记录」留下一条记录，需要时可以整条撤销；不需要的就写明理由拒绝。',
+            'When a platform administrator’s admin agent has tried a change out in a trial workspace, the part of it for this workspace arrives here. What you apply after reviewing it leaves an install record under Install records, which can be rolled back as a whole; reject what is not needed, with your reason.',
           )}
         </p>
         {rows.length === 0 ? (
@@ -769,7 +769,7 @@ function AdminProposalSegmentDetail({
                 ? t('应用后又撤销了：', 'Applied, then rolled back: ')
                 : t('应用后记成了一条安装记录：', 'Applying it left an install record: ')}
               <RouteLink href={hrefs.catalog('changes', segment.appliedSegmentId)}>
-                {t('在「安装历史」查看', 'Open it under Install history')}
+                {t('在「安装记录」查看', 'Open it under Install records')}
               </RouteLink>
             </span>
           ) : null}
@@ -1098,8 +1098,8 @@ function SegmentReview({
           <span className="stack-s">
             <span>
               {t(
-                '平台部分建好的门宿主实例，之后在平台上被改过，和你要审阅的已经不一样，现在不能应用。可以拒绝它，或请平台管理员改回原样：',
-                'A gate-host instance the platform part created was changed on the platform since, so it is not what you would be reviewing; it cannot be applied now. Reject it, or ask a platform administrator to put it back as it was:',
+                '平台部分建好的门宿主实例，之后在平台上被改过，和你要审阅的已经不一样，现在不能应用。可以拒绝它；要应用的话，需要平台管理员先改回原样：',
+                'A gate-host instance the platform part created was changed on the platform since, so it is not what you would be reviewing; it cannot be applied now. Reject it; a platform administrator can put it back as it was:',
               )}
             </span>
             {data.platformChanges.map((change) => (
@@ -1218,8 +1218,8 @@ function SegmentReview({
                     'The versions it publishes are recorded as drafted by an admin agent and published by you',
                   ),
                   t(
-                    '需要时可以在「安装历史」里整条撤销',
-                    'It can be rolled back as a whole under Install history if needed',
+                    '需要时可以在「安装记录」里整条撤销',
+                    'It can be rolled back as a whole under Install records if needed',
                   ),
                 ]}
                 confirmLabel={t('应用', 'Apply')}
@@ -1417,16 +1417,16 @@ function PackInstallProposalReview({
       {installedHere ? (
         <Notice testId="catalog-proposal-pack-installed-here">
           {t(
-            `已装上 ${asked.pack} v${asked.version}，这份管理员提案记为已应用。安装记录在「安装历史」里，需要时可以整条撤销。`,
-            `${asked.pack} v${asked.version} is installed and this admin proposal reads applied. The install record is under Install history, where it can be rolled back as a whole.`,
+            `已装上 ${asked.pack} v${asked.version}，这份管理员提案记为已应用。这次安装留在「安装记录」里，需要时可以整条撤销。`,
+            `${asked.pack} v${asked.version} is installed and this admin proposal reads applied. The install record is under Install records, where it can be rolled back as a whole.`,
           )}
         </Notice>
       ) : known !== null && standing === null ? (
         // UX P3-2: how installing answers it — said only while it can be installed from here.
         <Notice testId="catalog-proposal-pack-ask">
           {t(
-            `它请求在本工作区安装能力包 ${asked.pack} 的 v${asked.version}。安装前先看它会改动什么，审阅和在「能力包」页安装时一样；装上后这份管理员提案记为已应用，安装记录的来源是这个能力包，在「安装历史」里可以整条撤销。`,
-            `It asks this workspace to install v${asked.version} of the pack ${asked.pack}. Review what it changes first, the same review as installing it from Packs; once installed, this admin proposal reads applied, and the install record — its source the pack — can be rolled back as a whole under Install history.`,
+            `它请求在本工作区安装能力包 ${asked.pack} 的 v${asked.version}。安装前先看它会改动什么，审阅和在「能力包」页安装时一样；装上后这份管理员提案记为已应用，安装记录的来源是这个能力包，在「安装记录」里可以整条撤销。`,
+            `It asks this workspace to install v${asked.version} of the pack ${asked.pack}. Review what it changes first, the same review as installing it from Packs; once installed, this admin proposal reads applied, and the install record — its source the pack — can be rolled back as a whole under Install records.`,
           )}
         </Notice>
       ) : null}

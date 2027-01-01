@@ -19,10 +19,10 @@ import {
   isVersionChangedError,
 } from '../../lib/errors.js';
 import {
+  actionKindLabel,
   actionKindRaw,
   actionKindTagText,
   actionKindTagToastText,
-  formatRelative,
   shortId,
 } from '../../lib/format.js';
 import {
@@ -56,12 +56,12 @@ import {
 import { GuardedCancelButton } from '../kit/discard-guard.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { Field, describedBy } from '../kit/field.js';
-import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
-import { List, ListRow } from '../kit/list-row.js';
+import type { KeyValueItem } from '../kit/key-value.js';
+import { List } from '../kit/list-row.js';
 import { MasterDetail, nothingToPick } from '../kit/master-detail.js';
 import { Notice } from '../kit/notice.js';
 import { RedactedNote, showsRedaction } from '../kit/redacted-note.js';
-import { RefChip } from '../kit/ref-chip.js';
+import { RouteLink } from '../kit/route-link.js';
 import { SameNameId } from '../kit/same-name-id.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { Textarea } from '../kit/textarea.js';
@@ -77,6 +77,14 @@ import {
   useAbsentAnswersReview,
 } from './AbsentAnswersReview.js';
 import {
+  CATALOG_LIST,
+  CatalogDetailHead,
+  CatalogFacts,
+  CatalogFold,
+  CatalogRow,
+  CatalogSection,
+} from './CatalogLayout.js';
+import {
   type CatalogTabProps,
   DegradedList,
   DeprecateConfirm,
@@ -85,13 +93,21 @@ import {
   SelectionPlaceholder,
   catalogSectionTab,
   isOwnDraftOrUnknown,
+  listedCount,
   listedKey,
   proposerItem,
   proposerOnlyFor,
   useCatalogTabFocusFallback,
+  useReportCount,
 } from './CatalogTabParts.js';
 import { AgentDraftMark, operationOriginItem } from './DraftOrigin.js';
 import { GateOwnedParamsNotice } from './GateOwnedParamsNotice.js';
+import {
+  OperationParams,
+  OperationUsage,
+  type SystemWorker,
+  approvalText,
+} from './OperationFacts.js';
 import {
   ANY_OPERATION,
   OPERATION_PAGE,
@@ -116,17 +132,6 @@ import {
  *  selectable on its own to be published from here (R-19) — and a retired (`deprecated`) version,
  *  which shares it with the version that replaced it (UX acceptance of #538: the two rows had one
  *  React key), so it is keyed by its version. */
-/** Operation names that more than one gate declares. */
-function operationNamesOnSeveralGates(rows: readonly OperationCatalogRow[]): ReadonlySet<string> {
-  const gates = new Map<string, Set<string>>();
-  for (const row of rows) {
-    const seen = gates.get(row.name) ?? new Set<string>();
-    seen.add(row.gatekeeperId);
-    gates.set(row.name, seen);
-  }
-  return new Set([...gates].filter(([, seen]) => seen.size > 1).map(([name]) => name));
-}
-
 /** UX acceptance of #571 P3-2: the identities listed more than once (a published version beside
  *  the deprecated ones it replaced, a revision draft beside its published version) — their rows
  *  say the version, which is what tells them apart. */
@@ -315,7 +320,10 @@ function OperationDetailView({
   http,
   row,
   usage,
+  statsStatus,
+  workers,
   gatekeeperNames,
+  gateSame,
   canPublish,
   canDeprecate,
   proposerOnly,
@@ -336,7 +344,12 @@ function OperationDetailView({
   readonly http: CapabilityCaller;
   readonly row: OperationCatalogRow;
   readonly usage: OperationStatsRow | undefined;
+  readonly statsStatus: 'loading' | 'ready' | 'error';
+  /** The published Workers that may act on this action's system; `null` while not read. */
+  readonly workers: readonly SystemWorker[] | null;
   readonly gatekeeperNames: ReadonlyMap<string, string>;
+  /** Gates whose name another one also has. */
+  readonly gateSame: ReadonlySet<string>;
   readonly canPublish: boolean;
   readonly canDeprecate: boolean;
   /** D-24: Publish / Deprecate withheld on this row because the caller is proven not its proposer
@@ -385,68 +398,20 @@ function OperationDetailView({
     row.draftDigest !== undefined;
   // Publish waits on both questions: suspected credentials, and the answers meaning "not there".
   const publishBlocked = credentialReview.blocked || absentReview.blocked;
-  const items: KeyValueItem[] = [
+  const observe = row.mode === 'observe';
+  const governed: KeyValueItem[] = [
     {
-      key: 'gatekeeper',
-      label: t('门', 'Gatekeeper'),
-      value: (
-        <RefChip
-          kind="gatekeeper"
-          id={row.gatekeeperId}
-          name={nameOf(gatekeeperNames, row.gatekeeperId)}
-          href={hrefs.gatekeeper(row.gatekeeperId)}
-          size="s"
-        />
-      ),
-    },
-    {
-      key: 'description',
-      label: t('描述', 'Description'),
-      value:
-        row.description && row.description.trim().length > 0 ? (
-          <span className="stack-s">
-            <span>{row.description}</span>
-            <RedactedNote value={row.description} testId="catalog-detail-description-redacted" />
-          </span>
-        ) : (
-          <span className="text-3">{t('未填写描述', 'No description yet')}</span>
-        ),
+      key: 'approval',
+      label: t('审批', 'Approval'),
+      value: <span data-testid="catalog-detail-approval">{approvalText(row, t)}</span>,
     },
   ];
-  // Legacy 597: for a proposal whose it is, then who wrote this version — the gate's own manifest
-  // is nobody's draft, so it names no proposer.
-  if (row.proposedBy !== undefined && row.origin !== undefined && row.origin !== 'import') {
-    items.push(proposerItem(http, row.proposedBy, t, 'operation-detail-proposer'));
-  }
-  const originItem = operationOriginItem(row.origin, row.status, t);
-  if (originItem !== null) items.push(originItem);
-  if (row.mode) {
-    items.push({
-      key: 'mode',
-      label: t('模式', 'Mode'),
-      value: <StatusChip machine="operationMode" status={row.mode} size="s" />,
-    });
-  }
-  items.push({
-    key: 'autoApprovable',
-    label: t('自动批准', 'Auto-approvable'),
-    value: (
-      <StatusChip machine="autoApprovable" status={String(row.autoApprovable ?? false)} size="s" />
-    ),
-  });
-  if (row.blastRadius) {
-    items.push({
-      key: 'blastRadius',
-      label: t('影响范围', 'Blast radius'),
-      value: <StatusChip machine="blastRadius" status={row.blastRadius} size="s" />,
-    });
-  }
   // S11 GO12: what an execute call queues with — the same instance, or every call of the system —
   // so a reviewer sees whether publishing it lets calls on other instances run past each other.
   if (row.mode === 'execute') {
-    items.push({
+    governed.push({
       key: 'queueScope',
-      label: t('排队范围', 'Queue scope'),
+      label: t('排队', 'Queue'),
       value: (
         <span data-testid="catalog-detail-queue-scope">
           {operationQueueScopeText(row.target, t)}
@@ -457,9 +422,9 @@ function OperationDetailView({
   // S11 「门确认不存在」 A: which of the target's answers mean "not there" — the gate then
   // answers the observation as absent, so a reviewer sees it before publishing.
   if (row.absentAnswers) {
-    items.push({
+    governed.push({
       key: 'absentAnswers',
-      label: t('表示不存在的回答', 'Means “not there”'),
+      label: t('查不到时', 'When not there'),
       value: (
         <span className="stack-s">
           <span data-testid="catalog-detail-absent-answers">
@@ -471,47 +436,92 @@ function OperationDetailView({
       ),
     });
   }
-  items.push({
-    key: 'usage',
-    label: t('用量', 'Usage'),
-    value: (
-      <span
-        data-testid="catalog-row-usage"
-        title={
-          usage
-            ? `${usage.calls} calls, ${usage.approved} approved, ${usage.rejected} rejected in the trailing window`
-            : 'No usage data for this Operation (stats unavailable, or no calls in the window)'
-        }
-      >
-        {usage
-          ? `${usage.calls} 调用 · ${usage.approved} 批准 · ${usage.rejected} 拒绝 · ${formatRelative(usage.lastCalledAt, t)}`
-          : '—'}
-      </span>
-    ),
-  });
+  // Legacy 597: for a proposal whose it is, then who wrote this version — the gate's own manifest
+  // is nobody's draft, so it names no proposer.
+  const written: KeyValueItem[] = [];
+  if (row.proposedBy !== undefined && row.origin !== undefined && row.origin !== 'import') {
+    written.push(proposerItem(http, row.proposedBy, t, 'operation-detail-proposer'));
+  }
+  const originItem = operationOriginItem(row.origin, row.status, t);
+  if (originItem !== null) written.push(originItem);
+  const isDraft = row.status === 'draft';
 
   return (
-    <div className="stack" data-testid="operation-detail" data-operation-key={key}>
-      <header className="stack-s">
-        <div className="row-wrap">
-          <StatusChip machine="publishable" status={row.status} size="s" />
-          <strong
+    <div className="catalog-detail" data-testid="operation-detail" data-operation-key={key}>
+      <CatalogDetailHead
+        marks={
+          <>
+            {row.mode ? <StatusChip machine="operationMode" status={row.mode} size="s" /> : null}
+            {row.blastRadius ? (
+              <StatusChip machine="blastRadius" status={row.blastRadius} size="s" />
+            ) : null}
+          </>
+        }
+        // Legacy 750: which version this is — after a refused deprecate (`version_changed`) the
+        // detail shows the newer one, and its head says so.
+        version={row.version}
+        status={row.status}
+        versionTestId="operation-detail-version"
+        tools={
+          <>
+            {canEditDescription ? (
+              <Button
+                variant="secondary"
+                size="s"
+                onClick={onEditDescription}
+                data-testid={`operation-edit-description-${key}`}
+              >
+                {t('编辑描述', 'Edit description')}
+              </Button>
+            ) : null}
+            {canDeprecate && row.status === 'published' ? (
+              <DeprecateConfirm
+                busy={busy}
+                target={actionKindTagText(row.name)}
+                impact={
+                  usage
+                    ? [
+                        t(`${usage.calls} 次调用`, `${usage.calls} calls in the trailing window`),
+                        t(`${usage.approved} 次批准`, `${usage.approved} approved`),
+                      ]
+                    : undefined
+                }
+                // Legacy 749: a fully deprecated Operation takes no new version — proposing or
+                // importing the same name is refused (manifest.ts `proposeOperation` / `importManifest`).
+                description={t(
+                  '弃用后 Agent 不能再调用它；已发生的调用与审计不受影响。弃用不能撤销：除非它已有一份待发布的草稿，弃用后同名的提议和导入都会被拒绝，不能再开新版本。',
+                  'Once deprecated, agents can no longer call it; past calls and the audit trail are unaffected. It cannot be undone: unless a draft of it is waiting to be published, proposing or importing the same name is refused afterwards, so no new version can be opened.',
+                )}
+                onConfirm={onDeprecate}
+                testId={`operation-deprecate-confirm-${key}`}
+              />
+            ) : null}
+          </>
+        }
+        title={
+          <h2
             tabIndex={-1}
-            className="catalog-detail-title mono wrap-anywhere"
+            className="catalog-detail-title wrap-anywhere"
             title={actionKindRaw(row.name)}
           >
-            {actionKindTagText(row.name)}
-          </strong>
-          {/* Legacy 750: which version this is — after a refused deprecate (`version_changed`)
-           *  the detail shows the newer one, and the title says so. */}
-          {row.version !== undefined ? (
-            <span className="text-3 text-small" data-testid="operation-detail-version">
-              v{row.version}
-            </span>
-          ) : null}
-        </div>
-      </header>
-      <KeyValue items={items} />
+            {actionKindLabel(row.name)}
+          </h2>
+        }
+        line={
+          <>
+            <span className="mono">{actionKindTagText(row.name)}</span>
+            {' · '}
+            <RouteLink
+              href={hrefs.gatekeeper(row.gatekeeperId)}
+              className="link-inline"
+              testId="operation-detail-system"
+            >
+              {nameOf(gatekeeperNames, row.gatekeeperId) ?? shortId(row.gatekeeperId)}
+            </RouteLink>
+            <SameNameId id={row.gatekeeperId} same={gateSame} />
+          </>
+        }
+      />
       {row.status === 'deprecated' ? (
         // Legacy 501: no button brings a deprecated version back — the detail says what does.
         // Legacy 749: what is true of the name — another version still live, or none, and then a
@@ -523,8 +533,8 @@ function OperationDetailView({
             liveVersion.version !== undefined ? (
               <>
                 {t(
-                  '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个 Operation 的 ',
-                  "This version is deprecated: agents can no longer call it, and it cannot be undone. This Operation's ",
+                  '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个动作的 ',
+                  "This version is deprecated: agents can no longer call it, and it cannot be undone. This action's ",
                 )}
                 <a
                   href={hrefs.catalog('operations', catalogOperationKey(liveVersion))}
@@ -539,20 +549,60 @@ function OperationDetailView({
               </>
             ) : (
               t(
-                '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个 Operation 还有未弃用的版本，不受影响。',
-                'This version is deprecated: agents can no longer call it, and it cannot be undone. This Operation has a version that is not deprecated, which is not affected.',
+                '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个动作还有未弃用的版本，不受影响。',
+                'This version is deprecated: agents can no longer call it, and it cannot be undone. This action has a version that is not deprecated, which is not affected.',
               )
             )
           ) : (
             t(
-              '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个 Operation 的版本都已弃用，同名的提议和导入都会被拒绝，不能再开新版本。',
-              'This version is deprecated: agents can no longer call it, and it cannot be undone. Every version of this Operation is deprecated, and proposing or importing the same name is refused, so no new version can be opened.',
+              '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个动作的版本都已弃用，同名的提议和导入都会被拒绝，不能再开新版本。',
+              'This version is deprecated: agents can no longer call it, and it cannot be undone. Every version of this action is deprecated, and proposing or importing the same name is refused, so no new version can be opened.',
             )
           )}
         </Notice>
       ) : null}
       {row.status === 'draft' && row.governanceChange ? (
         <RevisionDiff row={row} published={publishedVersion} />
+      ) : null}
+      <CatalogSection title={t('做什么', 'What it does')}>
+        {row.description && row.description.trim().length > 0 ? (
+          <>
+            <p className="catalog-detail-text" data-testid="operation-detail-description">
+              {row.description}
+            </p>
+            <RedactedNote value={row.description} testId="catalog-detail-description-redacted" />
+          </>
+        ) : (
+          <p className="catalog-detail-text text-3" data-testid="operation-detail-description">
+            {t('未填写描述', 'No description yet')}
+          </p>
+        )}
+      </CatalogSection>
+      <CatalogSection title={t('怎么管', 'How it is governed')}>
+        {/* Who wrote a draft is part of what whoever publishes it weighs; for a version past that
+            it is a technical detail. */}
+        <CatalogFacts items={isDraft ? [...governed, ...written] : governed} />
+      </CatalogSection>
+      {row.params !== undefined ? (
+        <CatalogSection title={t('参数', 'Parameters')}>
+          <OperationParams params={row.params} />
+        </CatalogSection>
+      ) : null}
+      <CatalogSection title={t('谁在用', 'Who uses it')}>
+        <OperationUsage
+          observe={observe}
+          workers={row.status === 'published' ? workers : null}
+          usage={usage}
+          statsStatus={statsStatus}
+        />
+      </CatalogSection>
+      {!isDraft && written.length > 0 ? (
+        <CatalogFold
+          title={t('技术细节：谁写的这一版', 'Technical details: who wrote this version')}
+          testId="operation-detail-technical"
+        >
+          <CatalogFacts items={written} />
+        </CatalogFold>
       ) : null}
       {rewrittenFrom !== null && gateOwned.length === 0 ? (
         <Notice testId="operation-rewritten">
@@ -620,27 +670,6 @@ function OperationDetailView({
           >
             {t('发布', 'Publish')}
           </Button>
-        ) : canDeprecate && row.status === 'published' ? (
-          <DeprecateConfirm
-            busy={busy}
-            target={actionKindTagText(row.name)}
-            impact={
-              usage
-                ? [
-                    t(`${usage.calls} 次调用`, `${usage.calls} calls in the trailing window`),
-                    t(`${usage.approved} 次批准`, `${usage.approved} approved`),
-                  ]
-                : undefined
-            }
-            // Legacy 749: a fully deprecated Operation takes no new version — proposing or
-            // importing the same name is refused (manifest.ts `proposeOperation` / `importManifest`).
-            description={t(
-              '弃用后 Agent 不能再调用它；已发生的调用与审计不受影响。弃用不能撤销：除非它已有一份待发布的草稿，弃用后同名的提议和导入都会被拒绝，不能再开新版本。',
-              'Once deprecated, agents can no longer call it; past calls and the audit trail are unaffected. It cannot be undone: unless a draft of it is waiting to be published, proposing or importing the same name is refused afterwards, so no new version can be opened.',
-            )}
-            onConfirm={onDeprecate}
-            testId={`operation-deprecate-confirm-${key}`}
-          />
         ) : proposerOnly !== null && !heldBack ? (
           <ProposerOnlyHint action={proposerOnly} />
         ) : null}
@@ -653,22 +682,12 @@ function OperationDetailView({
                 : actionKindTagText(row.name)
             }
             description={t(
-              '这份草稿会移出能力目录，不会被调用。它不会被删除：谁提议的、谁丢弃的、为什么，都留在审计里。之后再导入或提议这个 Operation，会作为新版本出现。',
-              'This draft leaves the catalog and is never called. It is not deleted: who proposed it, who discarded it and why stay in the audit log. If this Operation is imported or proposed again, it comes back as a new version.',
+              '这份草稿会移出能力目录，不会被调用。它不会被删除：谁提议的、谁丢弃的、为什么，都留在审计里。之后再导入或提议这个动作，会作为新版本出现。',
+              'This draft leaves the catalog and is never called. It is not deleted: who proposed it, who discarded it and why stay in the audit log. If this action is imported or proposed again, it comes back as a new version.',
             )}
             onConfirm={onDiscard}
             testId={`operation-discard-confirm-${key}`}
           />
-        ) : null}
-        {canEditDescription ? (
-          <Button
-            variant="ghost"
-            size="s"
-            onClick={onEditDescription}
-            data-testid={`operation-edit-description-${key}`}
-          >
-            {t('编辑描述', 'Edit description')}
-          </Button>
         ) : null}
       </div>
     </div>
@@ -707,7 +726,16 @@ const OPERATION_DESCRIPTION_MAX_LENGTH = 2000;
  * (`operationKey`). Selecting one shows a read-only detail (`OperationDetailView`) with the same
  * Publish / Deprecate / Edit description actions the row used to carry inline.
  */
-export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
+export function OperationsTab({
+  http,
+  itemId,
+  onSelectItem,
+  onCount,
+  workersOn,
+}: CatalogTabProps & {
+  /** The published Workers that may act on a system, from what the page read; `null` before that. */
+  readonly workersOn?: (gatekeeperId: string) => readonly SystemWorker[] | null;
+}) {
   const t = useT();
   const permissions = usePermissions();
   const can = useRoleCan(http);
@@ -740,12 +768,10 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   const descriptionBoxRef = useRef<HTMLTextAreaElement>(null);
 
   const rows = operations.state.status === 'ready' ? operations.state.data.items : [];
+  useReportCount(onCount, listedCount(operations.state));
   useCatalogTabFocusFallback(
     operations.state.status === 'ready' ? listedKey(itemId, rows, catalogOperationKey) : null,
   );
-  // UX acceptance of #567 P3 (#561's same-name class, on Operations): one name on two gates read
-  // as two identical rows — those rows name their gate.
-  const sharedNames = operationNamesOnSeveralGates(rows);
   const versioned = identitiesListedTwice(rows);
 
   const selected = itemId
@@ -954,14 +980,14 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
         status={operations.state.status === 'loading' ? 'loading' : 'error'}
         error={operations.state.status === 'error' ? operations.state.error : undefined}
         reload={() => void operations.reload()}
-        capabilityLabel="list_operations"
+        what={t('动作', 'actions')}
       />
     ) : rows.length === 0 ? (
       <EmptyState
-        title={t('还没有导入任何 Operation', 'No operations imported yet')}
+        title={t('还没有动作', 'No actions yet')}
         body={t(
-          'Operation 来自已接入系统发布的清单，或接入向导的提议。',
-          "Operations come from a connected system's published manifest, or the onboarding wizard's proposals.",
+          '动作来自已接入系统发布的清单，或接入向导的提议。',
+          "Actions come from a connected system's published manifest, or the onboarding wizard's proposals.",
         )}
         testId="catalog-empty"
       />
@@ -969,7 +995,7 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
       <>
         {matched.length === 0 ? (
           <EmptyState
-            title={t('没有符合筛选的 Operation', 'No operations match these filters')}
+            title={t('没有符合筛选的动作', 'No actions match these filters')}
             action={
               <Button
                 variant="secondary"
@@ -988,60 +1014,45 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
             testId="catalog-filter-empty"
           />
         ) : (
-          <List ariaLabel="Operations" testId="catalog-list">
+          <List ariaLabel="Operations" testId="catalog-list" className={CATALOG_LIST}>
             {shown.map((row) => {
               const key = catalogOperationKey(row);
-              const gateLabel = sharedNames.has(row.name)
-                ? (nameOf(gatekeeperNames, row.gatekeeperId) ?? shortId(row.gatekeeperId))
-                : null;
               return (
-                <ListRow
+                <CatalogRow
                   key={key}
                   testId="catalog-row"
                   selected={row === selected}
                   onSelect={() => onSelectItem(key)}
-                >
-                  {/* The mode chip keeps the first line's right edge; a long name or gate label
-                      wraps inside its own half instead of pushing the chip under it. */}
-                  <span
-                    className="row"
-                    style={{
-                      justifyContent: 'space-between',
-                      alignItems: 'flex-start',
-                      minWidth: 0,
-                    }}
-                  >
-                    <span className="row-wrap grow">
-                      <StatusChip machine="publishable" status={row.status} size="s" />
-                      <span className="mono wrap-anywhere" title={actionKindRaw(row.name)}>
-                        {actionKindTagText(row.name)}
-                      </span>
+                  name={<span title={actionKindRaw(row.name)}>{actionKindLabel(row.name)}</span>}
+                  status={row.status}
+                  mark={
+                    <>
+                      <AgentDraftMark origin={row.origin} status={row.status} />
+                      {row.mode ? (
+                        <StatusChip machine="operationMode" status={row.mode} size="s" />
+                      ) : null}
+                    </>
+                  }
+                  line={
+                    <>
+                      <span className="mono">{actionKindTagText(row.name)}</span>
+                      {/* UX acceptance of #571 P3-2: two versions of one action read alike. */}
                       {versioned.has(operationKey(row)) && row.version !== undefined ? (
-                        <span
-                          className="text-3 text-small"
-                          data-testid={`catalog-row-version-${key}`}
-                        >
-                          v{row.version}
+                        <span className="catalog-row-where">
+                          {' · '}
+                          <span data-testid={`catalog-row-version-${key}`}>v{row.version}</span>
                         </span>
                       ) : null}
-                      <AgentDraftMark origin={row.origin} status={row.status} />
-                      {gateLabel !== null ? (
-                        <span className="text-3 truncate" data-testid={`catalog-row-gate-${key}`}>
-                          {t(`门：${gateLabel}`, `Gate: ${gateLabel}`)}
+                      <span className="catalog-row-where">
+                        {' · '}
+                        <span data-testid={`catalog-row-gate-${key}`}>
+                          {nameOf(gatekeeperNames, row.gatekeeperId) ?? shortId(row.gatekeeperId)}
                           <SameNameId id={row.gatekeeperId} same={gateSame} />
                         </span>
-                      ) : null}
-                    </span>
-                    {row.mode ? (
-                      <StatusChip machine="operationMode" status={row.mode} size="s" />
-                    ) : null}
-                  </span>
-                  <span className="truncate text-3" data-testid={`catalog-row-description-${key}`}>
-                    {row.description && row.description.trim().length > 0
-                      ? row.description
-                      : t('未填写描述', 'No description yet')}
-                  </span>
-                </ListRow>
+                      </span>
+                    </>
+                  }
+                />
               );
             })}
           </List>
@@ -1096,7 +1107,10 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
       http={http}
       row={selected}
       usage={statsFor(selected)}
+      statsStatus={stats.state.status}
+      workers={workersOn?.(selected.gatekeeperId) ?? null}
       gatekeeperNames={gatekeeperNames}
+      gateSame={gateSame}
       canPublish={can('publish_operation') !== false && proposerOnly === null}
       canDeprecate={can('deprecate_operation') !== false && proposerOnly === null}
       proposerOnly={proposerOnly}
@@ -1134,10 +1148,7 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
     <SelectionPlaceholder
       itemId={itemId}
       ready={operations.state.status === 'ready'}
-      emptyTitle={t(
-        '选择左侧一个 Operation，查看详情',
-        'Select an Operation on the left to see its detail',
-      )}
+      emptyTitle={t('选择左侧一个动作，查看详情', 'Select an action on the left to see its detail')}
     />
   );
 
@@ -1157,7 +1168,7 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
         }
         open={itemId !== undefined}
         onClose={() => onSelectItem(null)}
-        sheetTitle={t('Operation 详情', 'Operation detail')}
+        sheetTitle={t('动作详情', 'Action detail')}
         detailTestId="catalog-detail"
         closeFocusFallback={catalogSectionTab}
       />
@@ -1188,16 +1199,16 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
             id={descriptionFieldId}
             label={t('描述', 'Description')}
             hint={t(
-              '说明这个 Operation 做什么——会用于自然语言检索与在目录 / 审批卡片里展示。',
-              "What this Operation does — used for natural-language search and shown wherever it's listed.",
+              '说明这个动作做什么——会用于自然语言检索与在目录 / 审批卡片里展示。',
+              "What this action does — used for natural-language search and shown wherever it's listed.",
             )}
             error={
               descriptionError !== null
                 ? errorToastText(descriptionError, t, {
                     // Legacy 420: said in the field's own terms — every agent reads it.
                     credentials_in_text: t(
-                      '描述里看起来带了凭据（token、key 或密码的值，或 Bearer、Authorization、name=value 这类写法），已拒绝，什么也没保存。描述只写这个 Operation 做什么，每个能用它的 agent 都会读到；凭据交给门保管。',
-                      'The description looks like it carries a credential (a token, key or password value, or a Bearer, Authorization or name=value form), so it was refused and nothing was saved. Say what this Operation does: every agent that can use it reads this. The credential belongs to the gate.',
+                      '描述里看起来带了凭据（token、key 或密码的值，或 Bearer、Authorization、name=value 这类写法），已拒绝，什么也没保存。描述只写这个动作做什么，每个能用它的 agent 都会读到；凭据交给门保管。',
+                      'The description looks like it carries a credential (a token, key or password value, or a Bearer, Authorization or name=value form), so it was refused and nothing was saved. Say what this action does: every agent that can use it reads this. The credential belongs to the gate.',
                     ),
                     redacted_text_submitted: t(
                       '没有保存：描述里还留着 [redacted]。把这一段重新写成不带凭据的说明再保存。',

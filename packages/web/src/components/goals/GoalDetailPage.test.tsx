@@ -6,6 +6,7 @@ import type {
   GoalDetailWire,
   GoalReviewWire,
   PlanRevisionWire,
+  PlanStep,
   StepApprovalWire,
   WorkerPlanStep,
 } from '@nexttime/shared';
@@ -63,6 +64,15 @@ function renderPage(http: CapabilityCaller, pushes: PushSource = SILENT_PUSH_SOU
 }
 
 const FIELD = 'report';
+
+const reader = (id: string, role: string) => () => ({
+  id: 'ws-1',
+  name: 'Acme',
+  createdAt: '2026-01-01T00:00:00Z',
+  principalCount: 2,
+  gatekeeperCount: 1,
+  caller: { id, role, displayName: id, kind: 'human' },
+});
 
 describe('GoalDetailPage (S11 GO6, read-only)', () => {
   describe('11d: a link into the 验收', () => {
@@ -1033,6 +1043,74 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       );
       expect(within(spec).queryByTestId('goal-step-spec-base')).toBeNull();
       expect(within(spec).getByTestId('goal-step-spec-model').textContent).toBe('small-model');
+    });
+
+    it('each step that writes no facts says so in one sentence, whoever’s capabilities leave 断言事实 out (legacy 1186)', async () => {
+      const SILENT_WORKER = '77777777-7777-4777-8777-777777777777';
+      const HIDDEN_WORKER = '88888888-8888-4888-8888-888888888888';
+      const writes = { definitionId: WORKER_ID, version: 2 };
+      const silent = { definitionId: SILENT_WORKER, version: 1 };
+      const hidden = { definitionId: HIDDEN_WORKER, version: 1 };
+      const steps = [
+        { key: 'own-list', worker: writes, spec: { capabilities: ['get_object'] } },
+        { key: 'own-empty', worker: writes, spec: { capabilities: [] } },
+        { key: 'kept-list', worker: silent, spec: { instructions: 'Look only.' } },
+        { key: 'nothing-set', worker: silent },
+        { key: 'kept-unread', worker: hidden, spec: { instructions: 'Look only.' } },
+        { key: 'nothing-set-unread', worker: hidden },
+        { key: 'own-writes', worker: silent, spec: { capabilities: ['assert_fact'] } },
+        { key: 'default-writes', worker: writes },
+      ];
+      const goal = (status: 'proposed' | 'completed') => {
+        const base = goalDetail();
+        return goalDetail({
+          status,
+          steps: [],
+          planRevision: {
+            ...base.planRevision,
+            plan: { ...base.planRevision.plan, steps },
+          },
+        });
+      };
+      const handlers = (status: 'proposed' | 'completed') => ({
+        ...baseHandlers(goal(status)),
+        get_worker_definition: (params: unknown) => {
+          const { definitionId } = params as { definitionId: string };
+          if (definitionId === HIDDEN_WORKER) return null;
+          return definitionId === SILENT_WORKER
+            ? { ...definition, id: SILENT_WORKER, definition: { capabilities: ['get_object'] } }
+            : definition;
+        },
+      });
+      const lines = () =>
+        screen.getAllByTestId('goal-step').map((row) => [
+          row.dataset.stepKey,
+          ...within(row)
+            .queryAllByTestId('goal-step-facts')
+            .map((line) => line.textContent),
+        ]);
+      const none = '这一步不写事实：它的能力里没有「断言事实」，报告的事实不会进图谱。';
+      const unknown = '看不出这一步写不写事实：它沿用 Worker 定义的能力，而这个版本的定义读不到。';
+      const { unmount } = renderPage(scriptedHttp(handlers('proposed')));
+      await waitFor(() =>
+        expect(lines()).toEqual([
+          ['own-list', none],
+          ['own-empty', none],
+          ['kept-list', none],
+          ['nothing-set', none],
+          ['kept-unread', unknown],
+          ['nothing-set-unread', unknown],
+          ['own-writes'],
+          ['default-writes'],
+        ]),
+      );
+      unmount();
+      // A goal that ended may have run before the kernel went by this: nothing is claimed of it.
+      renderPage(scriptedHttp(handlers('completed')));
+      await waitFor(() =>
+        expect(screen.getAllByTestId('goal-step-spec-base-unreadable')).toHaveLength(1),
+      );
+      expect(screen.queryByTestId('goal-step-facts')).toBeNull();
     });
 
     it('on a running goal, a step with a WorkerSpec says it was admitted when it started', async () => {
@@ -2458,7 +2536,9 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
         }),
       ],
     });
-    renderPage(scriptedHttp(baseHandlers(detail)));
+    renderPage(
+      scriptedHttp({ ...baseHandlers(detail), get_workspace: reader('p-alice', 'member') }),
+    );
 
     const steps = await screen.findAllByTestId('goal-step');
     const kinds = steps.map((step) => within(step).getByTestId('goal-step-kind').textContent);
@@ -2475,10 +2555,109 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(act.textContent).toContain('结果不明时平台这样核对：');
     expect(act.textContent).toContain('web-1');
     expect(act.textContent).not.toContain('should-not-show');
-    expect(screen.queryByTestId('goal-op-revise')).toBeNull();
+    const revise = await screen.findByTestId('goal-op-revise');
+    expect((revise as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      document.getElementById(revise.getAttribute('aria-describedby') ?? '')?.textContent,
+    ).toBe('修订计划…：计划里有这个版本的平台不执行的操作步，编辑器装不下它：等平台升级后再修订。');
     expect(document.body.textContent).toContain(
       '步骤「act」是操作步，这个版本的平台不执行这种步骤',
     );
+  });
+
+  it('OC-0: a step waiting on a check only a later version makes waits for the upgrade, never “being verified”', async () => {
+    const base = goalDetail();
+    const compare = {
+      kind: 'observe_compare' as const,
+      key: 'as_reported',
+      reading: { path: 'expiring' },
+      observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+      relation: 'equals' as const,
+    };
+    const up = {
+      kind: 'observe_predicate' as const,
+      key: 'up',
+      check: {
+        gatekeeperId: GATE_ID,
+        operation: 'cert.list',
+        expect: { path: 'total', op: 'gt' as const, value: 0 },
+      },
+    };
+    const [fetch] = base.planRevision.plan.steps;
+    const row = (check: typeof compare | typeof up, status: 'pending' | 'superseded') => ({
+      checkKey: check.key,
+      kind: check.kind,
+      status,
+      check: check.kind === 'observe_predicate' ? check.check : null,
+      fact: null,
+      prompt: null,
+      review: null,
+      attempts: 0,
+      lastError: null,
+      observationId: null,
+      factId: null,
+      decisionId: null,
+      nextAttemptAt: null,
+      settledAt: null,
+      overridden: false,
+    });
+    const shown = async (
+      acceptance: readonly (typeof compare | typeof up)[],
+      status: 'pending' | 'superseded',
+    ) => {
+      const detail = goalDetail({
+        status: 'paused',
+        pauseReason: 'needs_decision',
+        planRevision: {
+          ...base.planRevision,
+          plan: { steps: [{ ...fetch, acceptance } as PlanStep] },
+        },
+        steps: [stepRun({ status: 'waiting', waitingReason: 'acceptance' })],
+        acceptance: {
+          ...base.acceptance,
+          steps: [
+            {
+              stepRunId: 'sr-fetch',
+              stepKey: 'fetch',
+              attempt: 1,
+              state: 'verifying',
+              rounds: [
+                {
+                  round: 1,
+                  stepAttempt: 1,
+                  planRevision: 1,
+                  openedAt: '2026-10-20T01:00:00.000Z',
+                  checks: acceptance.map((check) => row(check, status)),
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const view = renderPage(
+        scriptedHttp({ ...baseHandlers(detail), get_workspace: reader('p-alice', 'member') }),
+      );
+      const text = (await screen.findByTestId('goal-step')).textContent ?? '';
+      const revise = (await screen.findByTestId('goal-op-revise')) as HTMLButtonElement;
+      const revisable = !revise.disabled;
+      view.unmount();
+      return { text, revisable };
+    };
+
+    for (const status of ['pending', 'superseded'] as const) {
+      const { text, revisable } = await shown([compare], status);
+      expect(text).toContain(
+        '这一步的验收里有这个版本的平台不做的读数对照检查：等平台升级后再验收',
+      );
+      expect(text, status).not.toContain('验收中');
+      expect(text).not.toContain('平台正在验收这一步');
+      expect(revisable).toBe(false);
+    }
+    // One this version makes reads as before.
+    const { text, revisable } = await shown([up], 'pending');
+    expect(text).toContain('平台正在验收这一步');
+    expect(text).toContain('验收中');
+    expect(revisable).toBe(true);
   });
 
   describe('GO19a-2: a goal with a checkpoint', () => {
@@ -2520,15 +2699,6 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
         ...over,
       });
     }
-
-    const reader = (id: string, role: string) => () => ({
-      id: 'ws-1',
-      name: 'Acme',
-      createdAt: '2026-01-01T00:00:00Z',
-      principalCount: 2,
-      gatekeeperCount: 1,
-      caller: { id, role, displayName: id, kind: 'human' },
-    });
 
     function notices() {
       const created = new Set<Parameters<PushSource['onNotificationCreated']>[0]>();
@@ -2767,6 +2937,43 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       );
       await screen.findByTestId('goal-step-checkpoint-outcome');
       expect(screen.queryByTestId('checkpoint-ask-again')).toBeNull();
+    });
+
+    it('OC-0: asking again does not send its requester to a plan editor this version cannot open', async () => {
+      const refused = atCheckpoint(
+        { status: 'rejected', mayDecide: false, settledAt: '2026-12-01T07:00:00Z' },
+        { status: 'paused', pauseReason: 'needs_decision' },
+        'failed',
+      );
+      const { plan } = refused.planRevision;
+      const operation: PlanStep = {
+        key: 'act',
+        kind: 'operation',
+        operation: { gatekeeperId: GATE_ID, name: 'cert.replace' },
+        dependsOn: ['go'],
+      };
+      const withLater = {
+        ...refused,
+        planRevision: {
+          ...refused.planRevision,
+          plan: { ...plan, steps: [...plan.steps, operation] },
+        },
+      };
+      for (const [goal, offered] of [
+        [refused, true],
+        [withLater, false],
+      ] satisfies [GoalDetailWire, boolean][]) {
+        const view = renderPage(
+          scriptedHttp({
+            ...baseHandlers(goal),
+            get_workspace: reader(goal.onBehalfOf ?? '', 'operator'),
+          }),
+        );
+        fireEvent.click(await screen.findByTestId('checkpoint-ask-again'));
+        const { textContent } = await screen.findByTestId('checkpoint-ask-again-confirm');
+        expect(textContent?.includes('用「修订计划…」')).toBe(offered);
+        view.unmount();
+      }
     });
 
     it('legacy 1241: asking again says when the goal has less time left than the checkpoint may wait', async () => {

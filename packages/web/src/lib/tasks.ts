@@ -162,12 +162,49 @@ function rawTaskNeed(input: unknown): string | undefined {
   return undefined;
 }
 
+/** One Fact a report asserted and the kernel did not write (`factsRejected`, the kernel's
+ *  application/task/result.ts): the relation it named and the kernel's reason code. */
+export interface RefusedFactView {
+  readonly linkType: string;
+  readonly reason: string;
+}
+
+/** Why the kernel wrote none of these Facts, by its reason code; a code of a newer kernel says only
+ *  that the platform refused it. */
+export function refusedFactReason(reason: string, t: Translate): string {
+  switch (reason) {
+    case 'assert_fact_not_declared':
+      return t(
+        '这个 Worker 的能力清单里没有「断言事实」，所以它报告的事实不写进图谱。要写，就在步骤或 Worker 定义的能力里加上「断言事实」',
+        'The capabilities set for this Worker leave out “Assert fact”, so the facts it reports are not written. For them to be, add “Assert fact” to the step’s or the Worker definition’s capabilities',
+      );
+    case 'undeclared_link_type':
+      return t('工作区的本体里没有这种关系', 'The workspace ontology declares no such relation');
+    case 'domain_range_violation':
+      return t(
+        '工作区的本体里，这种关系连接的不是这两类对象',
+        'In the workspace ontology this relation connects other object types',
+      );
+    case 'meta_ontology_type':
+      return t(
+        '它指向平台自己的记录，Worker 不能写',
+        'It points at one of the platform’s own records, which a Worker may not write',
+      );
+    case 'object_not_found':
+      return t('它指向的对象不存在', 'An object it points at does not exist');
+    default:
+      return t('平台没有接受', 'The platform refused it');
+  }
+}
+
 /** The S2.9 result contract (`packages/shared/src/worker-result.ts` `WorkerResultContract`) as
  *  far as the page can tell without the Zod schema at runtime: an object with a string `summary`. */
 export interface ResultContractView {
   readonly summary: string;
   readonly findings: readonly string[];
-  readonly factsToAssert: readonly Record<string, unknown>[];
+  /** The Facts its report wrote, and the ones the kernel refused and recorded instead. */
+  readonly factIds: readonly string[];
+  readonly factsRejected: readonly RefusedFactView[];
   readonly evidence: readonly Record<string, unknown>[];
   readonly artifacts: readonly {
     readonly path: string;
@@ -198,7 +235,13 @@ export function asResultContract(result: unknown): ResultContractView | undefine
     findings: Array.isArray(record.findings)
       ? record.findings.filter((item): item is string => typeof item === 'string')
       : [],
-    factsToAssert: arr(record.factsToAssert),
+    factIds: Array.isArray(record.factIds)
+      ? record.factIds.filter((item): item is string => typeof item === 'string')
+      : [],
+    factsRejected: arr(record.factsRejected).map((item) => ({
+      linkType: typeof item.linkType === 'string' ? item.linkType : '',
+      reason: typeof item.reason === 'string' ? item.reason : '',
+    })),
     evidence: arr(record.evidence),
     artifacts: arr(record.artifacts)
       .filter(

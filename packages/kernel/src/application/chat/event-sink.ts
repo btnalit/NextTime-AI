@@ -20,6 +20,8 @@ import {
   redactMessageContent,
   redactToolArgs,
   redactToolResult,
+  shownToolCallId,
+  shownToolName,
 } from './tool-call-record.js';
 import { requeueTurn } from './turn-queue.js';
 import {
@@ -66,12 +68,12 @@ import {
  * order; it is dropped when the Turn ends.
  *
  * Tool calls: `toolCallStarted`/`toolCallEnded` still go out only as `chat.stream` deltas — with
- * their arguments and result redacted first (tool-call-record.ts: an agent's `bash` can print its
- * own Handle) — and, when a call ends, one `role='tool'` record of it is stored and pushed as a
- * `chat.message`, so the Turn's tool calls survive a reload. A call still open when its Turn ends
- * is recorded `not_finished` before the Turn's end is written. A record that cannot be stored is
- * logged and skipped: it is evidence about the Turn, not its answer, so — unlike a lost `message`
- * — it does not fail the Turn. What the sink holds per Turn for this is bounded
+ * their id, name, arguments and result redacted first (tool-call-record.ts: an agent's `bash` can
+ * print its own Handle) — and, when a call ends, one `role='tool'` record of it is stored and
+ * pushed as a `chat.message`, so the Turn's tool calls survive a reload. A call still open when its
+ * Turn ends is recorded `not_finished` before the Turn's end is written. A record that cannot be
+ * stored is logged and skipped: it is evidence about the Turn, not its answer, so — unlike a lost
+ * `message` — it does not fail the Turn. What the sink holds per Turn for this is bounded
  * (`MAX_TOOL_CALL_RECORDS_PER_TURN`) and dropped when the Turn ends.
  */
 
@@ -121,14 +123,14 @@ function toChatStreamPayload(
     case 'toolCallStarted':
       return {
         streamKind: 'toolCallStarted' as const,
-        toolCallId: event.toolCallId,
-        name: event.name,
+        toolCallId: shownToolCallId(event.toolCallId).value,
+        name: shownToolName(event.name).value,
         ...('args' in event ? { args: redactToolArgs(event.args, event.name).value } : {}),
       };
     case 'toolCallEnded':
       return {
         streamKind: 'toolCallEnded' as const,
-        toolCallId: event.toolCallId,
+        toolCallId: shownToolCallId(event.toolCallId).value,
         ...('result' in event
           ? { result: redactToolResult(event.result, toolName, args).value }
           : {}),

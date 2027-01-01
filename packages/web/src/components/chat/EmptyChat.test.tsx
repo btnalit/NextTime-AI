@@ -29,6 +29,7 @@ function shell(overrides: Partial<ShellActions> = {}): ShellActions {
     creatingChat: false,
     canSwitchWorkspace: true,
     switchWorkspace: null,
+    workspaces: [],
     singleKeys: false,
     ...overrides,
   };

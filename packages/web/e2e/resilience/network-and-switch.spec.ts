@@ -254,5 +254,20 @@ test.describe('batch C3: an open console page across a network cut and a switch 
     await expect(reloadInto).toHaveCount(0);
     await openNewChat(page);
     await sendAndSeeReply(page, `switch-after-${Date.now()}`);
+
+    // Batch 14d, while this person is in two workspaces: 设置 · 连接 names the workspace it shows, and
+    // its header menu goes back to the first, staying on the page with the keyboard on the menu.
+    await page.goto('/#/settings/connections');
+    const connections = page.getByRole('heading', { name: '连接', exact: true });
+    await expect(connections).toBeVisible();
+    const menu = page.getByRole('button', { name: /^工作区：/ });
+    await expect(menu).toContainText('ci-e2e-switch');
+    await menu.click();
+    await page.getByRole('menuitemradio', { checked: false }).click();
+    await expect(menu).not.toContainText('ci-e2e-switch', { timeout: 15_000 });
+    await expect(menu).toBeFocused();
+    await expect(connections).toBeVisible();
+    await page.goto('/#/work/chats');
+    await expectWorkspace(page, here);
   });
 });

@@ -1058,7 +1058,7 @@ describe('MembersPage', () => {
       const drawer = await openRemoved(http);
       fireEvent.click(within(drawer).getByTestId('principal-add-back'));
       expect((await screen.findByTestId('add-back-account-off')).textContent).toContain(
-        '请平台管理员先启用账号',
+        '需要平台管理员先启用账号',
       );
       refusal = new HttpError('capability_error', 'not addable back', 'conflict', {
         reason: 'not_addable_back',

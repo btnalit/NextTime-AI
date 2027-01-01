@@ -71,6 +71,7 @@ export type { PublishEvidenceAudit, PublishEvidenceTarget } from './publish-evid
 export {
   checkPublishEvidence,
   readSkillPublishEvidence,
+  readSkillPublishStats,
   readSkillPublishRecord,
 } from './publish-evidence.js';
 export { EVALUATION_PRINCIPAL_DISPLAY_NAME } from './principal.js';

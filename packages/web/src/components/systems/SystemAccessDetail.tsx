@@ -14,7 +14,7 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import type { DraftAsRead, ManifestPublishPlan } from '../../lib/connections.js';
 import { isDraftChangedError } from '../../lib/errors.js';
 import { actionKindTagText, formatDateTime, formatTime, shortId } from '../../lib/format.js';
-import { type GatekeeperDetail, operationKey } from '../../lib/governance.js';
+import { type GatekeeperDetail, gateRefusal, operationKey } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { transportKindLabel } from '../../lib/labels.js';
 import { type SystemView, hrefs } from '../../lib/router.js';
@@ -22,6 +22,7 @@ import { DefinitionMismatchNotice } from '../connect/DefinitionDrift.js';
 import { ManifestPublishResultNotice } from '../connect/GateOwnedParams.js';
 import { type FirstPublish, firstPublishConsequence } from '../connect/GovernanceChange.js';
 import { RefreshOperationGovernanceConfirm } from '../connect/RefreshOperationGovernanceConfirm.js';
+import { UnusableOperationsNotice } from '../connect/UnusableOperations.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { EmptyState } from '../kit/empty-state.js';
@@ -181,6 +182,8 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
     if (probed !== undefined) onHealthRead?.(gate.gateId, probed);
   }, [probed, gate.gateId, onHealthRead]);
   const health = read?.health ?? healthInfo.health;
+  // Legacy 1185: when it is every read, nobody can call it directly, whatever their access reads.
+  const refusal = gateRefusal(health, read, gate.definitionMismatch);
   const suspended = gate.reason === 'suspended_by_platform' || read?.platformSuspension;
   // C-011: while it is disconnected nothing about it is managed here but bringing it back.
   const detached = read?.detachment !== undefined || gate.reason === 'detached';
@@ -296,7 +299,9 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
           ) : null}
         </div>
         {/* The notice below says nobody here can use it, and who brings it back. */}
-        {detached ? null : <MyReachability gate={gate} health={health} reader={reader} />}
+        {detached ? null : (
+          <MyReachability gate={gate} health={health} refusal={refusal} reader={reader} />
+        )}
       </header>
 
       {detail.state.status === 'error' ? (
@@ -338,13 +343,23 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
           </DisconnectedNotice>
         </div>
       ) : (
-        <DefinitionMismatchNotice
-          mismatch={gate.definitionMismatch}
-          platformAdmin={platformAdmin}
-          platformGateId={healthInfo.platformGateId}
-          canManage={canManage}
-          testId="system-definition-mismatch"
-        />
+        <>
+          <UnusableOperationsNotice
+            health={read?.health}
+            operations={read?.unusableOperations}
+            operationCount={gate.observeOperationCount + gate.executeOperationCount}
+            transportKind={healthInfo.transportKind}
+            reader={platformAdmin ? 'keeper' : 'member'}
+            testId="system-unusable-operations"
+          />
+          <DefinitionMismatchNotice
+            mismatch={gate.definitionMismatch}
+            platformAdmin={platformAdmin}
+            platformGateId={healthInfo.platformGateId}
+            canManage={canManage}
+            testId="system-definition-mismatch"
+          />
+        </>
       )}
       {canManage && healthInfo.linked && healthInfo.platformGateId !== undefined ? (
         <GovernanceDriftNotice
@@ -414,6 +429,8 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
           http={http}
           gate={gate}
           health={health}
+          refusal={refusal}
+          refusedOperations={read?.unusableOperations}
           directory={directory}
           members={props.members}
           operations={props.operations}
@@ -439,6 +456,7 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
         <AddressView
           http={http}
           gate={gate}
+          platformAdmin={platformAdmin}
           detail={detail.state}
           pendingMove={pendingMove}
           onWithdrawn={(id) => {
@@ -880,6 +898,7 @@ function SecretView({
 function AddressView({
   http,
   gate,
+  platformAdmin,
   detail,
   pendingMove,
   onWithdrawn,
@@ -887,6 +906,7 @@ function AddressView({
 }: {
   readonly http: CapabilityCaller;
   readonly gate: ExecutionReadinessGateWire;
+  readonly platformAdmin: boolean;
   readonly detail: ResourceState<GatekeeperDetail>;
   readonly pendingMove: NonNullable<GatekeeperDetail['pendingAddressChange']> | null;
   readonly onWithdrawn: (changeId: string) => void;
@@ -944,6 +964,7 @@ function AddressView({
         }}
         gatekeeperId={gate.gateId}
         gateName={gate.name}
+        platformAdmin={platformAdmin}
       />
     </div>
   );

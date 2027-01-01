@@ -7044,6 +7044,14 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
+        "createdBefore": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "createdFrom": {
+          "format": "date-time",
+          "type": "string"
+        },
         "cursor": {
           "minLength": 1,
           "type": "string"
@@ -9351,6 +9359,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
@@ -10131,6 +10140,12 @@
             "vetted"
           ],
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "updatedAt": {
           "type": "string"
@@ -11900,6 +11915,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
@@ -12680,6 +12696,12 @@
             "vetted"
           ],
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "updatedAt": {
           "type": "string"
@@ -16922,7 +16944,8 @@
                   "observe_absent",
                   "fact_predicate",
                   "requester_confirm",
-                  "review"
+                  "review",
+                  "observe_compare"
                 ],
                 "type": "string"
               },
@@ -17112,6 +17135,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -18418,7 +18442,8 @@
                                 "observe_absent",
                                 "fact_predicate",
                                 "requester_confirm",
-                                "review"
+                                "review",
+                                "observe_compare"
                               ],
                               "type": "string"
                             },
@@ -18545,7 +18570,8 @@
                         "observe_absent",
                         "fact_predicate",
                         "requester_confirm",
-                        "review"
+                        "review",
+                        "observe_compare"
                       ],
                       "type": "string"
                     },
@@ -19491,6 +19517,77 @@
                                       "kind",
                                       "key",
                                       "fact"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                        "type": "string"
+                                      },
+                                      "kind": {
+                                        "const": "observe_compare",
+                                        "type": "string"
+                                      },
+                                      "observe": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "gatekeeperId": {
+                                            "format": "uuid",
+                                            "type": "string"
+                                          },
+                                          "operation": {
+                                            "maxLength": 200,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "params": {
+                                            "additionalProperties": {},
+                                            "type": "object"
+                                          },
+                                          "path": {
+                                            "maxLength": 512,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "gatekeeperId",
+                                          "operation",
+                                          "path"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "reading": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "path": {
+                                            "maxLength": 512,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "path"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "relation": {
+                                        "enum": [
+                                          "equals",
+                                          "same_set"
+                                        ],
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "key",
+                                      "reading",
+                                      "observe",
+                                      "relation"
                                     ],
                                     "type": "object"
                                   }
@@ -21703,6 +21800,462 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "acceptance": {
+                          "items": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "check": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expect": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "const": "exists",
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "enum": [
+                                                  "eq",
+                                                  "ne",
+                                                  "gt",
+                                                  "gte",
+                                                  "lt",
+                                                  "lte",
+                                                  "contains"
+                                                ],
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              "value": {}
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op",
+                                              "value"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "all": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "all"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "any": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "any"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "not": {}
+                                            },
+                                            "required": [
+                                              "not"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "gatekeeperId": {
+                                        "format": "uuid",
+                                        "type": "string"
+                                      },
+                                      "operation": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "params": {
+                                        "additionalProperties": {},
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "gatekeeperId",
+                                      "operation",
+                                      "expect"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "observe_predicate",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "check"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "check": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "gatekeeperId": {
+                                        "format": "uuid",
+                                        "type": "string"
+                                      },
+                                      "operation": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "params": {
+                                        "additionalProperties": {},
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "gatekeeperId",
+                                      "operation"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "observe_absent",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "check"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fact": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expect": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "const": "exists",
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "enum": [
+                                                  "eq",
+                                                  "ne",
+                                                  "gt",
+                                                  "gte",
+                                                  "lt",
+                                                  "lte",
+                                                  "contains"
+                                                ],
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              "value": {}
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op",
+                                              "value"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "all": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "all"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "any": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "any"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "not": {}
+                                            },
+                                            "required": [
+                                              "not"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "linkType": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "source": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "objectId": {
+                                                "format": "uuid",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectId"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "identity": {
+                                                "additionalProperties": {},
+                                                "type": "object"
+                                              },
+                                              "objectType": {
+                                                "maxLength": 200,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectType",
+                                              "identity"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "target": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "objectId": {
+                                                "format": "uuid",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectId"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "identity": {
+                                                "additionalProperties": {},
+                                                "type": "object"
+                                              },
+                                              "objectType": {
+                                                "maxLength": 200,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectType",
+                                              "identity"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "linkType",
+                                      "source",
+                                      "target"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "fact_predicate",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "fact"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "observe_compare",
+                                    "type": "string"
+                                  },
+                                  "observe": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "gatekeeperId": {
+                                        "format": "uuid",
+                                        "type": "string"
+                                      },
+                                      "operation": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "params": {
+                                        "additionalProperties": {},
+                                        "type": "object"
+                                      },
+                                      "path": {
+                                        "maxLength": 512,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "gatekeeperId",
+                                      "operation",
+                                      "path"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "reading": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "path": {
+                                        "maxLength": 512,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "path"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "relation": {
+                                    "enum": [
+                                      "equals",
+                                      "same_set"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "reading",
+                                  "observe",
+                                  "relation"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 8,
+                          "minItems": 1,
+                          "type": "array"
+                        },
                         "bindings": {
                           "items": {
                             "additionalProperties": false,
@@ -24212,6 +24765,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -29738,6 +30292,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
@@ -30519,6 +31074,12 @@
           ],
           "type": "string"
         },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "updatedAt": {
           "type": "string"
         }
@@ -30596,6 +31157,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized"
           ],
@@ -31338,6 +31900,12 @@
         "status": {
           "const": "active",
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -31595,7 +32163,8 @@
                       "observe_absent",
                       "fact_predicate",
                       "requester_confirm",
-                      "review"
+                      "review",
+                      "observe_compare"
                     ],
                     "type": "string"
                   },
@@ -32015,7 +32584,8 @@
                             "observe_absent",
                             "fact_predicate",
                             "requester_confirm",
-                            "review"
+                            "review",
+                            "observe_compare"
                           ],
                           "type": "string"
                         },
@@ -32712,7 +33282,8 @@
                                   "observe_absent",
                                   "fact_predicate",
                                   "requester_confirm",
-                                  "review"
+                                  "review",
+                                  "observe_compare"
                                 ],
                                 "type": "string"
                               },
@@ -34563,6 +35134,77 @@
                                     "kind",
                                     "key",
                                     "fact"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "key": {
+                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "const": "observe_compare",
+                                      "type": "string"
+                                    },
+                                    "observe": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "gatekeeperId": {
+                                          "format": "uuid",
+                                          "type": "string"
+                                        },
+                                        "operation": {
+                                          "maxLength": 200,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "params": {
+                                          "additionalProperties": {},
+                                          "type": "object"
+                                        },
+                                        "path": {
+                                          "maxLength": 512,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "gatekeeperId",
+                                        "operation",
+                                        "path"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "reading": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "path": {
+                                          "maxLength": 512,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "path"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "relation": {
+                                      "enum": [
+                                        "equals",
+                                        "same_set"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "key",
+                                    "reading",
+                                    "observe",
+                                    "relation"
                                   ],
                                   "type": "object"
                                 }
@@ -38447,6 +39089,77 @@
                                 "fact"
                               ],
                               "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "key": {
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "observe_compare",
+                                  "type": "string"
+                                },
+                                "observe": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "gatekeeperId": {
+                                      "format": "uuid",
+                                      "type": "string"
+                                    },
+                                    "operation": {
+                                      "maxLength": 200,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "params": {
+                                      "additionalProperties": {},
+                                      "type": "object"
+                                    },
+                                    "path": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "gatekeeperId",
+                                    "operation",
+                                    "path"
+                                  ],
+                                  "type": "object"
+                                },
+                                "reading": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "path": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "path"
+                                  ],
+                                  "type": "object"
+                                },
+                                "relation": {
+                                  "enum": [
+                                    "equals",
+                                    "same_set"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "key",
+                                "reading",
+                                "observe",
+                                "relation"
+                              ],
+                              "type": "object"
                             }
                           ]
                         },
@@ -39664,6 +40377,956 @@
         "checkedStepKeys",
         "fromProcedure",
         "citedPrecedents"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "goal",
+    "minRole": "builder",
+    "mode": "observe",
+    "name": "get_goal_stats",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "format": "date",
+          "type": "string"
+        },
+        "from": {
+          "format": "date",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "actionApprovals": {
+          "additionalProperties": false,
+          "properties": {
+            "approved": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expired": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "medianSeconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "p90Seconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rejected": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "approved",
+            "rejected",
+            "expired",
+            "medianSeconds",
+            "p90Seconds"
+          ],
+          "type": "object"
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkShapes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "additionalProperties": false,
+                "properties": {
+                  "notPassed": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "notReached": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "passed": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "passed",
+                  "notPassed",
+                  "notReached"
+                ],
+                "type": "object"
+              },
+              "before": {
+                "additionalProperties": false,
+                "properties": {
+                  "held": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "noFact": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "notHeld": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "notLookedAt": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "notRecorded": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "notSeen": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "undetermined": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "held",
+                  "notHeld",
+                  "undetermined",
+                  "noFact",
+                  "notSeen",
+                  "notLookedAt",
+                  "notRecorded"
+                ],
+                "type": "object"
+              },
+              "gateName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "gatekeeperId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "goals": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "intent": {
+                "enum": [
+                  "change",
+                  "hold"
+                ],
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "observe_predicate",
+                  "observe_absent",
+                  "fact_predicate",
+                  "requester_confirm",
+                  "review",
+                  "observe_compare"
+                ],
+                "type": "string"
+              },
+              "linkType": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "operation": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "overridden": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "passedThenRefuted": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "intent",
+              "gatekeeperId",
+              "gateName",
+              "operation",
+              "linkType",
+              "goals",
+              "before",
+              "after",
+              "overridden",
+              "passedThenRefuted"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "checkpoints": {
+          "additionalProperties": false,
+          "properties": {
+            "approved": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expired": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "medianSeconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "p90Seconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rejected": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "approved",
+            "rejected",
+            "expired",
+            "medianSeconds",
+            "p90Seconds"
+          ],
+          "type": "object"
+        },
+        "delegation": {
+          "additionalProperties": false,
+          "properties": {
+            "direct": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "directActing": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goalSteps": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goalStepsActing": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turns": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turnsWithSeveral": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "withoutTurn": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "direct",
+            "directActing",
+            "goalSteps",
+            "goalStepsActing",
+            "withoutTurn",
+            "turns",
+            "turnsWithSeveral"
+          ],
+          "type": "object"
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested": {
+          "additionalProperties": false,
+          "properties": {
+            "goals": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cancelled": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ended": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "failed": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notAchieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "reported": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ended",
+                "achieved",
+                "notAchieved",
+                "reported",
+                "cancelled",
+                "failed"
+              ],
+              "type": "object"
+            },
+            "interventions": {
+              "additionalProperties": false,
+              "properties": {
+                "gate": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
+                },
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "goalsWithNone": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "steer": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
+                },
+                "stop": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "goals",
+                "goalsWithNone",
+                "gate",
+                "steer",
+                "stop"
+              ],
+              "type": "object"
+            },
+            "platformChecked": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lookedAtLate": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notAchieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notCheckable": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alreadyTrue": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "holdBroken": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "holdOnly": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "noPlatformCheck": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "noPlatformCheckActing": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notLookedAt": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notRecorded": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notSeen": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "noPlatformCheckActing",
+                    "noPlatformCheck",
+                    "holdOnly",
+                    "alreadyTrue",
+                    "holdBroken",
+                    "notRecorded",
+                    "notSeen",
+                    "notLookedAt"
+                  ],
+                  "type": "object"
+                },
+                "notConfirmed": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "onRequesterWord": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "refuted": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "total": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "total",
+                "achieved",
+                "notAchieved",
+                "refuted",
+                "onRequesterWord",
+                "notConfirmed",
+                "lookedAtLate",
+                "notCheckable"
+              ],
+              "type": "object"
+            },
+            "refutations": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "byBasis": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "achieved": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "basis": {
+                        "enum": [
+                          "verified_by_check",
+                          "requester",
+                          "reviewer_assessed"
+                        ],
+                        "type": "string"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "achieved",
+                      "refuted"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "byCause": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cause": {
+                        "enum": [
+                          "wrong_at_completion",
+                          "surfaced_later",
+                          "not_by_this_run"
+                        ],
+                        "type": "string"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "cause",
+                      "refuted"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "refuted": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "achieved",
+                "refuted",
+                "byBasis",
+                "byCause"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "goals",
+            "platformChecked",
+            "interventions",
+            "refutations"
+          ],
+          "type": "object"
+        },
+        "scheduled": {
+          "additionalProperties": false,
+          "properties": {
+            "goals": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cancelled": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ended": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "failed": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notAchieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "reported": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ended",
+                "achieved",
+                "notAchieved",
+                "reported",
+                "cancelled",
+                "failed"
+              ],
+              "type": "object"
+            },
+            "interventions": {
+              "additionalProperties": false,
+              "properties": {
+                "gate": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
+                },
+                "goals": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "goalsWithNone": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "steer": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
+                },
+                "stop": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "acts": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "goals": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "acts",
+                    "goals"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "goals",
+                "goalsWithNone",
+                "gate",
+                "steer",
+                "stop"
+              ],
+              "type": "object"
+            },
+            "platformChecked": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lookedAtLate": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notAchieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "notCheckable": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alreadyTrue": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "holdBroken": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "holdOnly": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "noPlatformCheck": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "noPlatformCheckActing": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notLookedAt": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notRecorded": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "notSeen": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "noPlatformCheckActing",
+                    "noPlatformCheck",
+                    "holdOnly",
+                    "alreadyTrue",
+                    "holdBroken",
+                    "notRecorded",
+                    "notSeen",
+                    "notLookedAt"
+                  ],
+                  "type": "object"
+                },
+                "notConfirmed": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "onRequesterWord": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "refuted": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "total": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "total",
+                "achieved",
+                "notAchieved",
+                "refuted",
+                "onRequesterWord",
+                "notConfirmed",
+                "lookedAtLate",
+                "notCheckable"
+              ],
+              "type": "object"
+            },
+            "refutations": {
+              "additionalProperties": false,
+              "properties": {
+                "achieved": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "byBasis": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "achieved": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "basis": {
+                        "enum": [
+                          "verified_by_check",
+                          "requester",
+                          "reviewer_assessed"
+                        ],
+                        "type": "string"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "achieved",
+                      "refuted"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "byCause": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cause": {
+                        "enum": [
+                          "wrong_at_completion",
+                          "surfaced_later",
+                          "not_by_this_run"
+                        ],
+                        "type": "string"
+                      },
+                      "refuted": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "cause",
+                      "refuted"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "refuted": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "achieved",
+                "refuted",
+                "byBasis",
+                "byCause"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "goals",
+            "platformChecked",
+            "interventions",
+            "refutations"
+          ],
+          "type": "object"
+        },
+        "skillPublishes": {
+          "additionalProperties": false,
+          "properties": {
+            "deprecated": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "inconclusive": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "noEvaluation": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "notRecorded": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "published": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "published",
+            "inconclusive",
+            "noEvaluation",
+            "notRecorded",
+            "deprecated"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "from",
+        "before",
+        "requested",
+        "scheduled",
+        "checkShapes",
+        "actionApprovals",
+        "checkpoints",
+        "skillPublishes",
+        "delegation"
       ],
       "type": "object"
     },
@@ -51176,6 +52839,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -54517,6 +56181,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -55297,6 +56962,12 @@
                   "vetted"
                 ],
                 "type": "string"
+              },
+              "unusableOperations": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "updatedAt": {
                 "type": "string"
@@ -56394,6 +58065,364 @@
               "versions",
               "installedWorkspaceCount",
               "newerAvailableCount"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "truncated": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "channel": "human",
+    "group": "governance",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "list_my_action_requests",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "actionRequestId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "proposed",
+                "policy_evaluated",
+                "auto_approved",
+                "pending_approval",
+                "approved",
+                "rejected",
+                "expired",
+                "denied",
+                "executing",
+                "executed",
+                "failed",
+                "verified",
+                "compensated",
+                "withdrawn"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "enum": [
+                  "proposed",
+                  "policy_evaluated",
+                  "auto_approved",
+                  "pending_approval",
+                  "approved",
+                  "rejected",
+                  "expired",
+                  "denied",
+                  "executing",
+                  "executed",
+                  "failed",
+                  "verified",
+                  "compensated",
+                  "withdrawn"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "actionKindTag": {
+                "type": "string"
+              },
+              "blastRadius": {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "type": "string"
+              },
+              "chat": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "decidedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "decidedBy": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "deciders": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "operators": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "owners": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "requesterMayDecide": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "owners",
+                      "operators",
+                      "requesterMayDecide"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "decisionReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "executedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "failedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "failureKind": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "not_delivered",
+                      "refused",
+                      "outcome_unknown"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fromGoalStep": {
+                "additionalProperties": false,
+                "properties": {
+                  "goalRunId": {
+                    "type": "string"
+                  },
+                  "statement": {
+                    "type": "string"
+                  },
+                  "statementTruncated": {
+                    "type": "boolean"
+                  },
+                  "stepKey": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "goalRunId",
+                  "statement",
+                  "statementTruncated",
+                  "stepKey"
+                ],
+                "type": "object"
+              },
+              "fromTrigger": {
+                "additionalProperties": false,
+                "properties": {
+                  "chatId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "triggerId": {
+                    "type": "string"
+                  },
+                  "triggerName": {
+                    "type": "string"
+                  },
+                  "triggerRunId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "triggerId",
+                  "triggerName",
+                  "triggerRunId",
+                  "chatId"
+                ],
+                "type": "object"
+              },
+              "gatekeeperId": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "outcomeInDoubt": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "since": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "since"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "queuedBehind": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "outcomeInDoubt": {
+                        "type": "boolean"
+                      },
+                      "scope": {
+                        "enum": [
+                          "target",
+                          "gate"
+                        ],
+                        "type": "string"
+                      },
+                      "status": {
+                        "enum": [
+                          "pending_approval",
+                          "executing"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "outcomeInDoubt"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "requestedAt": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "proposed",
+                  "policy_evaluated",
+                  "auto_approved",
+                  "pending_approval",
+                  "approved",
+                  "rejected",
+                  "expired",
+                  "denied",
+                  "executing",
+                  "executed",
+                  "failed",
+                  "verified",
+                  "compensated",
+                  "withdrawn"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "gatekeeperId",
+              "actionKindTag",
+              "blastRadius",
+              "requestedAt",
+              "decidedBy",
+              "decidedAt",
+              "decisionReason",
+              "executedAt",
+              "failedAt",
+              "failureKind",
+              "deciders",
+              "outcomeInDoubt",
+              "queuedBehind",
+              "chat"
             ],
             "type": "object"
           },
@@ -60941,6 +62970,462 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "acceptance": {
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "check": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "expect": {
+                                            "anyOf": [
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "op": {
+                                                    "const": "exists",
+                                                    "type": "string"
+                                                  },
+                                                  "path": {
+                                                    "maxLength": 512,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "path",
+                                                  "op"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "op": {
+                                                    "enum": [
+                                                      "eq",
+                                                      "ne",
+                                                      "gt",
+                                                      "gte",
+                                                      "lt",
+                                                      "lte",
+                                                      "contains"
+                                                    ],
+                                                    "type": "string"
+                                                  },
+                                                  "path": {
+                                                    "maxLength": 512,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  "value": {}
+                                                },
+                                                "required": [
+                                                  "path",
+                                                  "op",
+                                                  "value"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "all": {
+                                                    "items": {},
+                                                    "maxItems": 16,
+                                                    "minItems": 1,
+                                                    "type": "array"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "all"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "any": {
+                                                    "items": {},
+                                                    "maxItems": 16,
+                                                    "minItems": 1,
+                                                    "type": "array"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "any"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "not": {}
+                                                },
+                                                "required": [
+                                                  "not"
+                                                ],
+                                                "type": "object"
+                                              }
+                                            ]
+                                          },
+                                          "gatekeeperId": {
+                                            "format": "uuid",
+                                            "type": "string"
+                                          },
+                                          "operation": {
+                                            "maxLength": 200,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "params": {
+                                            "additionalProperties": {},
+                                            "type": "object"
+                                          }
+                                        },
+                                        "required": [
+                                          "gatekeeperId",
+                                          "operation",
+                                          "expect"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "key": {
+                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                        "type": "string"
+                                      },
+                                      "kind": {
+                                        "const": "observe_predicate",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "key",
+                                      "check"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "check": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "gatekeeperId": {
+                                            "format": "uuid",
+                                            "type": "string"
+                                          },
+                                          "operation": {
+                                            "maxLength": 200,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "params": {
+                                            "additionalProperties": {},
+                                            "type": "object"
+                                          }
+                                        },
+                                        "required": [
+                                          "gatekeeperId",
+                                          "operation"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "key": {
+                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                        "type": "string"
+                                      },
+                                      "kind": {
+                                        "const": "observe_absent",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "key",
+                                      "check"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "fact": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "expect": {
+                                            "anyOf": [
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "op": {
+                                                    "const": "exists",
+                                                    "type": "string"
+                                                  },
+                                                  "path": {
+                                                    "maxLength": 512,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "path",
+                                                  "op"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "op": {
+                                                    "enum": [
+                                                      "eq",
+                                                      "ne",
+                                                      "gt",
+                                                      "gte",
+                                                      "lt",
+                                                      "lte",
+                                                      "contains"
+                                                    ],
+                                                    "type": "string"
+                                                  },
+                                                  "path": {
+                                                    "maxLength": 512,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  "value": {}
+                                                },
+                                                "required": [
+                                                  "path",
+                                                  "op",
+                                                  "value"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "all": {
+                                                    "items": {},
+                                                    "maxItems": 16,
+                                                    "minItems": 1,
+                                                    "type": "array"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "all"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "any": {
+                                                    "items": {},
+                                                    "maxItems": 16,
+                                                    "minItems": 1,
+                                                    "type": "array"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "any"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "not": {}
+                                                },
+                                                "required": [
+                                                  "not"
+                                                ],
+                                                "type": "object"
+                                              }
+                                            ]
+                                          },
+                                          "linkType": {
+                                            "maxLength": 200,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "source": {
+                                            "anyOf": [
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "objectId": {
+                                                    "format": "uuid",
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "objectId"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "identity": {
+                                                    "additionalProperties": {},
+                                                    "type": "object"
+                                                  },
+                                                  "objectType": {
+                                                    "maxLength": 200,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "objectType",
+                                                  "identity"
+                                                ],
+                                                "type": "object"
+                                              }
+                                            ]
+                                          },
+                                          "target": {
+                                            "anyOf": [
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "objectId": {
+                                                    "format": "uuid",
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "objectId"
+                                                ],
+                                                "type": "object"
+                                              },
+                                              {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                  "identity": {
+                                                    "additionalProperties": {},
+                                                    "type": "object"
+                                                  },
+                                                  "objectType": {
+                                                    "maxLength": 200,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "objectType",
+                                                  "identity"
+                                                ],
+                                                "type": "object"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "linkType",
+                                          "source",
+                                          "target"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "key": {
+                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                        "type": "string"
+                                      },
+                                      "kind": {
+                                        "const": "fact_predicate",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "key",
+                                      "fact"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                        "type": "string"
+                                      },
+                                      "kind": {
+                                        "const": "observe_compare",
+                                        "type": "string"
+                                      },
+                                      "observe": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "gatekeeperId": {
+                                            "format": "uuid",
+                                            "type": "string"
+                                          },
+                                          "operation": {
+                                            "maxLength": 200,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "params": {
+                                            "additionalProperties": {},
+                                            "type": "object"
+                                          },
+                                          "path": {
+                                            "maxLength": 512,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "gatekeeperId",
+                                          "operation",
+                                          "path"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "reading": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "path": {
+                                            "maxLength": 512,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "path"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "relation": {
+                                        "enum": [
+                                          "equals",
+                                          "same_set"
+                                        ],
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "key",
+                                      "reading",
+                                      "observe",
+                                      "relation"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "maxItems": 8,
+                              "minItems": 1,
+                              "type": "array"
+                            },
                             "bindings": {
                               "items": {
                                 "additionalProperties": false,
@@ -62295,6 +64780,462 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "acceptance": {
+                          "items": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "check": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expect": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "const": "exists",
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "enum": [
+                                                  "eq",
+                                                  "ne",
+                                                  "gt",
+                                                  "gte",
+                                                  "lt",
+                                                  "lte",
+                                                  "contains"
+                                                ],
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              "value": {}
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op",
+                                              "value"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "all": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "all"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "any": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "any"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "not": {}
+                                            },
+                                            "required": [
+                                              "not"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "gatekeeperId": {
+                                        "format": "uuid",
+                                        "type": "string"
+                                      },
+                                      "operation": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "params": {
+                                        "additionalProperties": {},
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "gatekeeperId",
+                                      "operation",
+                                      "expect"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "observe_predicate",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "check"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "check": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "gatekeeperId": {
+                                        "format": "uuid",
+                                        "type": "string"
+                                      },
+                                      "operation": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "params": {
+                                        "additionalProperties": {},
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "gatekeeperId",
+                                      "operation"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "observe_absent",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "check"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fact": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expect": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "const": "exists",
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "enum": [
+                                                  "eq",
+                                                  "ne",
+                                                  "gt",
+                                                  "gte",
+                                                  "lt",
+                                                  "lte",
+                                                  "contains"
+                                                ],
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              "value": {}
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op",
+                                              "value"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "all": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "all"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "any": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "any"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "not": {}
+                                            },
+                                            "required": [
+                                              "not"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "linkType": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "source": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "objectId": {
+                                                "format": "uuid",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectId"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "identity": {
+                                                "additionalProperties": {},
+                                                "type": "object"
+                                              },
+                                              "objectType": {
+                                                "maxLength": 200,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectType",
+                                              "identity"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "target": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "objectId": {
+                                                "format": "uuid",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectId"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "identity": {
+                                                "additionalProperties": {},
+                                                "type": "object"
+                                              },
+                                              "objectType": {
+                                                "maxLength": 200,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectType",
+                                              "identity"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "linkType",
+                                      "source",
+                                      "target"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "fact_predicate",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "fact"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "observe_compare",
+                                    "type": "string"
+                                  },
+                                  "observe": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "gatekeeperId": {
+                                        "format": "uuid",
+                                        "type": "string"
+                                      },
+                                      "operation": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "params": {
+                                        "additionalProperties": {},
+                                        "type": "object"
+                                      },
+                                      "path": {
+                                        "maxLength": 512,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "gatekeeperId",
+                                      "operation",
+                                      "path"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "reading": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "path": {
+                                        "maxLength": 512,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "path"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "relation": {
+                                    "enum": [
+                                      "equals",
+                                      "same_set"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "reading",
+                                  "observe",
+                                  "relation"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 8,
+                          "minItems": 1,
+                          "type": "array"
+                        },
                         "bindings": {
                           "items": {
                             "additionalProperties": false,
@@ -68013,6 +70954,14 @@
           "minLength": 1,
           "type": "string"
         },
+        "createdBefore": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "createdFrom": {
+          "format": "date-time",
+          "type": "string"
+        },
         "cursor": {
           "minLength": 1,
           "type": "string"
@@ -69235,6 +72184,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -97978,6 +100928,7 @@
               "health": {
                 "enum": [
                   "ok",
+                  "misconfigured",
                   "unreachable",
                   "unauthorized",
                   "unknown"
@@ -102811,11 +105762,18 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
           ],
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -103250,6 +106208,7 @@
         "health": {
           "enum": [
             "ok",
+            "misconfigured",
             "unreachable",
             "unauthorized",
             "unknown"
@@ -104030,6 +106989,12 @@
             "vetted"
           ],
           "type": "string"
+        },
+        "unusableOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "updatedAt": {
           "type": "string"

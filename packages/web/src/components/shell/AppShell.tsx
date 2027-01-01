@@ -16,7 +16,7 @@ import { useT } from '../../lib/i18n.js';
 import { workspaceNameWithPurpose } from '../../lib/labels.js';
 import { breadcrumbFor, navItemOf, surfaceOf } from '../../lib/nav.js';
 import { rememberWorkspace } from '../../lib/recent-workspaces.js';
-import { roleMayOpen } from '../../lib/route-access.js';
+import { navHrefFor } from '../../lib/route-access.js';
 import { type NavSection, hrefs } from '../../lib/router.js';
 import { loadSidebarCollapsed, saveSidebarCollapsed } from '../../lib/shortcuts.js';
 import { useApiKeyDraftBoundary } from '../../session/useApiKeyDraftBoundary.js';
@@ -157,11 +157,13 @@ export function AppShell({
         ? (target?.role as Role)
         : null;
       pendingSwitchNotice = null;
+      const itemHref =
+        item !== undefined && targetRole !== null ? navHrefFor(targetRole, item) : null;
       let destination = hrefs.today();
       if (item !== undefined && surfaceOf(active) === 'platform') {
         destination = item.href;
-      } else if (item !== undefined && targetRole !== null && roleMayOpen(targetRole, item.href)) {
-        destination = item.href;
+      } else if (itemHref !== null) {
+        destination = itemHref;
       } else if (item !== undefined && item.section !== 'today' && target !== undefined) {
         const name = workspaceNameWithPurpose(target.workspaceName, target.workspacePurpose, t);
         const page = t(item.label, item.sub);

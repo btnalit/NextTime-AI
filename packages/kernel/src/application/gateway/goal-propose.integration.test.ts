@@ -477,6 +477,117 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    describe('one Turn proposes at most one goal', () => {
+      /** The person's entry agent, and the Turn it is running; `next` ends it and starts another. */
+      const turnsOf = async (obo: string) => {
+        const agent = await sessionAgent(obo, 'entry');
+        const [chat] = await raw<{ id: string }>(
+          `insert into chats (workspace_id, owner_principal_id, visibility)
+           values ($1, $2, 'private') returning id`,
+          [workspaceId, obo],
+        );
+        let sequence = 0;
+        const end = () =>
+          raw(
+            `update activities set status = 'completed', ended_at = now()
+              where workspace_id = $1 and chat_id = $2 and status = 'running'`,
+            [workspaceId, chat?.id],
+          );
+        const next = async () => {
+          await end();
+          sequence += 1;
+          await raw(
+            `insert into activities (workspace_id, kind, chat_id, sequence, status, started_by)
+             values ($1, 'agent_turn', $2, $3, 'running', $4)`,
+            [workspaceId, chat?.id, sequence, obo],
+          );
+        };
+        await next();
+        return { agent, next, end };
+      };
+
+      it('a second, different proposal is refused (409) naming the goal it already proposed; nothing is written, a retry is still answered, and the next Turn proposes again', async () => {
+        const person = await newPrincipal('member');
+        const { agent, next, end } = await turnsOf(person);
+        // No room for a second waiting goal either: the refusal is still the Turn's, which making
+        // room would not lift.
+        process.env.GOAL_MAX_PROPOSED_PER_REQUESTER = '1';
+        try {
+          const params = proposalOf('patch the staging hosts');
+          const first = await propose(agent, params);
+          const stored = await goalRow(first.goalRunId);
+          const before = await goalCount();
+
+          const refused = await refusal(
+            dispatchCapability({ pool }, agent, 'propose_goal', proposalOf('patch them in pairs')),
+          );
+          expect(refused).toMatchObject({
+            status: 409,
+            code: 'turn_already_proposed_goal',
+            details: { goalRunId: first.goalRunId, status: 'proposed' },
+          });
+          // What the agent reads: which goal, and when it may propose again.
+          expect(refused.message).toContain(first.goalRunId);
+          expect(refused.message).toContain('in a later turn');
+          expect(await goalCount()).toBe(before);
+          expect(await goalRow(first.goalRunId)).toEqual(stored);
+
+          // A retry proposes nothing, so it is answered.
+          expect(await propose(agent, params)).toEqual({ ...first, changed: false });
+
+          // Turned down while the Turn still runs, the goal is still the one this Turn proposed —
+          // for the same proposal again too.
+          await call(human(person, 'member'), 'reject_goal', {
+            goalRunId: first.goalRunId,
+            revision: 1,
+          });
+          expect(
+            await refusal(dispatchCapability({ pool }, agent, 'propose_goal', params)),
+          ).toMatchObject({
+            status: 409,
+            code: 'turn_already_proposed_goal',
+            details: { goalRunId: first.goalRunId, status: 'cancelled' },
+          });
+          expect(await goalCount()).toBe(before);
+
+          await next();
+          expect(await propose(agent, proposalOf('patch them in pairs'))).toMatchObject({
+            status: 'proposed',
+            changed: true,
+          });
+        } finally {
+          process.env.GOAL_MAX_PROPOSED_PER_REQUESTER = FILE_PROPOSED_CAP;
+          await end();
+        }
+      });
+
+      it('two different proposals at once from one Turn: one goal, the other refused the same way', async () => {
+        const person = await newPrincipal('member');
+        const { agent, end } = await turnsOf(person);
+        try {
+          const before = await goalCount();
+          const settled = await Promise.allSettled(
+            ['one way', 'another way'].map((statement) => propose(agent, proposalOf(statement))),
+          );
+          const made = settled.flatMap((one) => (one.status === 'fulfilled' ? [one.value] : []));
+          const refused = settled.flatMap((one) =>
+            one.status === 'rejected' ? [mapCapabilityError(one.reason)] : [],
+          );
+          expect(made).toHaveLength(1);
+          expect(refused).toMatchObject([
+            {
+              status: 409,
+              code: 'turn_already_proposed_goal',
+              details: { goalRunId: made[0]?.goalRunId, status: 'proposed' },
+            },
+          ]);
+          expect(await goalCount()).toBe(before + 1);
+        } finally {
+          await end();
+        }
+      });
+    });
+
     describe('what a proposal may not carry', () => {
       it('a credential or the [redacted] mark in the statement or the plan is refused (400) with the place named; nothing is written', async () => {
         const agent = entryAgent(requesterId);

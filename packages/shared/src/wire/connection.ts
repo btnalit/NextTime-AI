@@ -277,7 +277,11 @@ export const GatekeeperDetailWireSchema = GatekeeperSummaryWireSchema.extend({
    *  suspends this self-connected gate (`platformSuspension`) — the kernel does not contact it on
    *  the workspace's behalf then, and no call to it gets through whatever it would answer. C-011:
    *  absent the same way while the gate is detached (`detachment`). */
-  health: z.enum(['ok', 'unreachable', 'unauthorized']).optional(),
+  health: z.enum(['ok', 'misconfigured', 'unreachable', 'unauthorized']).optional(),
+  /** Legacy 1185: the Operations the gate says its own configuration refuses, of those the caller
+   *  sees in `operations`. Only when `health` is `misconfigured`; absent then too when the caller
+   *  sees none of them. */
+  unusableOperations: z.array(z.string()).optional(),
   /** Legacy 215: from the same live probe — `declared` when the gate says it refuses every call
    *  whose `operationDigest` is not its own definition's (legacy K; the gate's own word);
    *  `undeclared` when it answered without saying so — either a gate on `gatekeeper-base` from

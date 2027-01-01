@@ -58,9 +58,6 @@ const ELSEWHERE: Readonly<Record<string, readonly Kept[]>> = {
   'components/chat/ChatAttachmentViews.tsx': [
     { title: '下载 ${attachment.filename}', where: '链接本身就是文件名，点了就下载' },
   ],
-  'components/graph/FactRow.tsx': [
-    { title: 'DIRECTION_LABEL[direction]', where: '同一处的箭头，读屏另有文字；是名字不是说明' },
-  ],
   'components/graph/TypeFilter.tsx': [
     { title: 'type.description', where: '图谱 → 本体类型抽屉，每个类型下写着它的说明' },
   ],

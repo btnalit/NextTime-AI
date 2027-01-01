@@ -6,6 +6,7 @@ import {
 } from '../../lib/acting-through.js';
 import { useDebounced, usePickerOptions } from '../../lib/audit-id-picker.js';
 import { type PickerSource, auditActorSource, resourceIdSource } from '../../lib/audit-pickers.js';
+import { isAuditTimeBackwards, isAuditTimeSet } from '../../lib/audit-time.js';
 import {
   AUDIT_RESOURCE_TYPES,
   type AuditEntry,
@@ -25,6 +26,7 @@ import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
 import { Combobox, type ComboboxOption } from '../kit/combobox.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { FilterBar, FilterCheckbox, FilterField, FilterSelect } from '../kit/filter-bar.js';
+import { AuditTimeFilter } from './AuditTimeFilter.js';
 
 export interface AuditFiltersProps {
   readonly http: CapabilityCaller;
@@ -42,7 +44,7 @@ export interface AuditFiltersProps {
 
 /**
  * components/audit/AuditFilters (console redesign batch 9d, design round 4 page 5): the audit's one
- * row of filters: who, what, which object, through what. Each applies as it changes and stands in
+ * row of filters: who, what, which object, through what, when (C-021). Each applies as it changes and stands in
  * the address, so 「查看审计」 anywhere lands here with its filter visible and changeable.
  */
 export function AuditFilters({
@@ -80,11 +82,14 @@ export function AuditFilters({
       resourceId: filter.resourceId,
       actingThrough: filter.actingThrough,
       reads: entry.reads,
+      within: entry.within,
+      from: entry.from,
+      to: entry.to,
       ...patch,
     });
   }
 
-  const filtered = !isEmptyFilter(filter) || entry.reads !== undefined;
+  const filtered = !isEmptyFilter(filter) || entry.reads !== undefined || isAuditTimeSet(entry);
   const actorName = (p: PrincipalRow) => principalShownName(p.displayName, t) ?? p.displayName;
   const actorSame = sameNameIds(principals, (p) => p.id, actorName);
   // Legacy 729 (#1193 UX P3): someone added back after a removal has two memberships of one name;
@@ -196,6 +201,7 @@ export function AuditFilters({
             </option>
           ))}
         </FilterSelect>
+        <AuditTimeFilter value={entry} onChange={change} />
         <FilterCheckbox
           label={t('显示读操作', 'Show reads')}
           checked={showReads}
@@ -208,6 +214,14 @@ export function AuditFilters({
       {filter.actingThrough ? (
         <p className="text-3 text-small" data-testid="audit-acting-through-note">
           {actingThroughFilterNote(filter.actingThrough, t)}
+        </p>
+      ) : null}
+      {isAuditTimeBackwards(entry) ? (
+        <p className="text-warn text-small" data-testid="audit-time-backwards">
+          {t(
+            '「到」不晚于「从」，这段时间里不会有记录。',
+            '“To” is not after “From”, so no record falls in between.',
+          )}
         </p>
       ) : null}
     </div>
@@ -231,11 +245,14 @@ function withTyped(
 /** `approve_action`, `goal_run.pause`: never a word of a label. */
 const isActionName = (text: string) => /^[a-z][a-z0-9]*([._][a-z0-9]+)+$/i.test(text);
 
-function ActionFilter({
+/** An action by its label or its name; also 平台审计's (batch 10c). */
+export function ActionFilter({
+  id = 'audit-action',
   options,
   value,
   onChange,
 }: {
+  readonly id?: string;
   readonly options: readonly ComboboxOption[];
   readonly value: string;
   readonly onChange: (action: string) => void;
@@ -247,9 +264,9 @@ function ActionFilter({
       ? options
       : [{ value, label: actionLabel(value, t), secondary: value }, ...options];
   return (
-    <FilterField id="audit-action" label={t('动作', 'Action')}>
+    <FilterField id={id} label={t('动作', 'Action')}>
       <Combobox
-        id="audit-action"
+        id={id}
         options={withTyped(known, typed, isActionName, (text) =>
           t(`动作名就是「${text}」`, `The action named “${text}”`),
         )}
@@ -259,7 +276,7 @@ function ActionFilter({
         onInputValueChange={setTyped}
         onBlur={() => setTyped('')}
         placeholder={t('全部', 'Any')}
-        testId="audit-action"
+        testId={id}
       />
     </FilterField>
   );

@@ -429,8 +429,10 @@ export function isExecuteClassCapability(name: string): boolean {
 }
 
 /** The only names that change state a read-only run's step keeps: the Worker reporting its own
- *  run — authenticated by the Handle's own session, so they write that run's records and nothing
- *  else ({@link WORKER_INFRASTRUCTURE_CAPABILITY_NAMES}). */
+ *  run — authenticated by the Handle's own session ({@link WORKER_INFRASTRUCTURE_CAPABILITY_NAMES}).
+ *  They write that run's own records and, like any run's report, the Facts it asserts: whether those
+ *  are written goes by what was declared for the Worker (`application/task/fact-declaration.ts`),
+ *  not by this list. */
 const READ_ONLY_RUN_REPORTING_NAMES: ReadonlySet<string> = new Set([
   'report_task_result',
   'report_tool_calls',
@@ -442,8 +444,8 @@ const READ_ONLY_RUN_REPORTING_NAMES: ReadonlySet<string> = new Set([
  * `resolveStepAuthority` applies it to what the step declares and to the Handle it gets). An allow
  * list, not an exclusion: `mode: 'observe'` names (graph reads, observing a gate's systems — §11
  * 观察免审 — reading its own Task) and the Worker reporting its own run; nothing else, so no
- * execute-class name ({@link isExecuteClassCapability}), no proposal (`propose_*`), no graph write,
- * and no state-changing name added later unless it is named here. An unattended run only looks
+ * execute-class name ({@link isExecuteClassCapability}), no proposal (`propose_*`), no graph-write
+ * name, and no state-changing name added later unless it is named here. An unattended run only looks
  * and reports: nothing it does waits on a person's decision later — an action would queue for
  * approval, a proposal (a Skill, a Procedure, a Fact) for review. An unregistered name is not
  * held (a Handle scope never names one — `assertValidScope`).
@@ -1115,6 +1117,46 @@ export async function lockIssuingAuthority(
     [workspaceId, principalId],
   );
   return result.rows[0]?.user_id ?? null;
+}
+
+/**
+ * GO19b-1: throws unless this transaction holds the issuance locks for `principalId`
+ * ({@link lockIssuingAuthority}: its workspace, its user when it has one, itself) — for code that
+ * decides by the Principal's authority but runs after row locks, where taking them itself would
+ * turn the lock order around. A programming error, never an answer to a caller: nothing catches it
+ * by type.
+ */
+export async function assertIssuingAuthorityHeld(
+  client: PoolClient,
+  workspaceId: string,
+  principalId: string,
+): Promise<void> {
+  // `7241034`: governance 0043's lock class, registered in adapters/db/advisory-lock-namespaces.ts
+  // (which governance may not import; its test refuses a number the registry does not list).
+  // `pg_locks` shows the two keys of an advisory lock unsigned (`classid`, `objid`, with `objsubid`
+  // 2), and `authority_lock_instance` is a signed hash: compared modulo 2^32. Shared or exclusive
+  // alike, and only this backend's own: a transaction-level lock lasts until the transaction ends.
+  const result = await client.query<{ held: boolean }>(
+    `select not exists (
+       select from (
+         select authority_lock_instance('workspace', $1::uuid) as key
+         union all select authority_lock_instance('principal', $2::uuid)
+         union all select authority_lock_instance('user', p.user_id) from principals p
+                    where p.workspace_id = $1::uuid and p.id = $2::uuid and p.user_id is not null
+       ) wanted
+       where not exists (
+         select from pg_locks l
+          where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted
+            and l.database = (select oid from pg_database where datname = current_database())
+            and l.classid = 7241034 and l.objsubid = 2
+            and l.objid = (wanted.key::bigint & 4294967295)::oid)) as held`,
+    [workspaceId, principalId],
+  );
+  if (result.rows[0]?.held !== true) {
+    throw new Error(
+      `the issuance locks for principal ${principalId} are not held — lockIssuingAuthority comes first in this transaction`,
+    );
+  }
 }
 
 /**

@@ -514,8 +514,8 @@ export function DisconnectedNotice({
       {children ?? (
         <p className="text-small" data-testid="system-disconnected-ask">
           {t(
-            '还要用它，请工作区所有者重新接回。',
-            'To use it again, ask a workspace owner to reconnect it.',
+            '工作区所有者重新接回后才能再用。',
+            'It can be used again once a workspace owner reconnects it.',
           )}
         </p>
       )}

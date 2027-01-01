@@ -276,6 +276,97 @@ describe('a plan with steps that are not a Worker’s (GO19)', () => {
   });
 });
 
+describe('a plan whose worker step compares readings (OC-0)', () => {
+  const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+  const gatekeeperId = randomUUID();
+  const predicate = {
+    kind: 'observe_predicate',
+    key: 'up',
+    check: {
+      gatekeeperId,
+      operation: 'svc.status',
+      expect: { path: 'state', op: 'eq', value: 'running' },
+    },
+  };
+  const compare = (key: string, params: object = { host: 'web-1' }) => ({
+    kind: 'observe_compare',
+    key,
+    reading: { path: 'services[].name' },
+    observe: { gatekeeperId, operation: 'svc.list', params, path: 'items[].name' },
+    relation: 'same_set',
+  });
+  const refused = (at: number, key: string) =>
+    `step "a": acceptance[${at}] "${key}": this version does not make observe_compare checks`;
+
+  it('refuses it, each check named in its place, with no other problem made of it', () => {
+    const plan = {
+      steps: [step('a', { acceptance: [compare('one'), predicate, compare('two')] }), step('b')],
+    };
+    expect(problemsOf(plan)).toEqual([refused(0, 'one'), refused(2, 'two')]);
+    expect(planShape(plan).steps).toEqual(plan.steps);
+  });
+
+  it('still counts its key among the step’s: two of one name are said', () => {
+    const plan = { steps: [step('a', { acceptance: [compare('up'), predicate] })] };
+    expect(problemsOf(plan)).toEqual([
+      'step "a": acceptance[1] "up": the key appears more than once',
+      refused(0, 'up'),
+    ]);
+  });
+
+  it('reads it with the call’s arguments masked, and one entry as it is stored', () => {
+    const secret = compare('one', { host: 'web-1', password: 'plain', note: `Bearer ${FAKE}` });
+    const stored = planShape({ steps: [step('a', { acceptance: [predicate, secret] })] });
+    const read = {
+      ...secret,
+      observe: {
+        ...secret.observe,
+        params: { host: 'web-1', password: '[redacted]', note: 'Bearer [redacted]' },
+      },
+    };
+    expect(planAsRead(stored).steps).toEqual([step('a', { acceptance: [predicate, read] })]);
+    expect(planStep(stored, 'a')).toEqual(step('a', { acceptance: [predicate, secret] }));
+    // The same step of a Procedure, which a later version may write.
+    const template = (check: object) =>
+      [{ kind: 'worker', ...worker, acceptance: [predicate, check] }] as ProcedureStep[];
+    expect(procedureStepsAsRead(template(secret))).toEqual(template(read));
+  });
+
+  it('refuses a credential in it: the call’s arguments and each path, named in place', () => {
+    const withSecrets = {
+      ...compare('one', { password: 'plain' }),
+      reading: { path: `services[?auth=='Bearer ${FAKE}'].name` },
+    };
+    let error: unknown;
+    try {
+      refusePlanCredentials(
+        planShape({ steps: [step('a', { acceptance: [predicate, withSecrets] })] }),
+      );
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toBeInstanceOf(TextCarriesCredentialsError);
+    const check = 'plan.steps.0.acceptance.1';
+    expect((error as TextCarriesCredentialsError).details).toMatchObject({
+      suspectedSecretPaths: [`${check}.observe.params.password`, `${check}.reading.path`],
+    });
+    expect(JSON.stringify(error)).not.toContain(FAKE);
+  });
+
+  it('is the same check only with the same content', () => {
+    const plan = (check: object) => planShape({ steps: [step('a', { acceptance: [check] })] });
+    const base = compare('one');
+    expect(samePlanEntry(plan(base), plan(compare('one')), 'a')).toBe(true);
+    for (const change of [
+      { relation: 'equals' },
+      { reading: { path: 'services' } },
+      { observe: { ...base.observe, path: 'items' } },
+    ]) {
+      expect(samePlanEntry(plan(base), plan({ ...base, ...change }), 'a')).toBe(false);
+    }
+  });
+});
+
 describe('procedureStepsAsRead (legacy 1175)', () => {
   const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
   const gatekeeperId = randomUUID();
@@ -942,9 +1033,9 @@ describe('parsePlan — absence is never proof, wherever a predicate sits (S11 G
     // The requester's word carries none, nor does an absence check (S11 「门确认不存在」 B): the
     // gate's answer is the check, and its schema refuses a predicate (`predicate.test.ts`); nor
     // does a review (S11 GO18): the platform's arithmetic over a reviewer's scores is its verdict.
-    const judged = GOAL_ACCEPTANCE_CHECK_KIND_VALUES.filter(
-      (kind) => kind !== 'requester_confirm' && kind !== 'observe_absent' && kind !== 'review',
-    );
+    // A reading-compare check (OC-0) holds two values to each other, and is refused whole.
+    const without = ['requester_confirm', 'observe_absent', 'review', 'observe_compare'];
+    const judged = GOAL_ACCEPTANCE_CHECK_KIND_VALUES.filter((kind) => !without.includes(kind));
     expect(Object.keys(PLACES).sort()).toEqual(
       ['reconcile', ...judged.flatMap((kind) => [`goal ${kind}`, `step ${kind}`])].sort(),
     );

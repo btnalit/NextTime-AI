@@ -391,6 +391,185 @@ function arrow(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
   return doc.row();
 }
 
+// ---- a log line among a program's output, its message more than one line (legacy 1016) -----------
+
+/** `FLAG_SEPARATORS` with spaces alone for blanks, as a command in a message is written. */
+const SPACED_SEPARATORS = FLAG_SEPARATORS.filter((separator) => !separator.includes('\t'));
+
+/** A value a scheme word or a header carries: one that looks issued. */
+const issued = (r: Rng) => `${word(r, 16, 40)}${between(r, 0, 9)}`;
+
+/** A line of a message that holds a secret: a request's header, a command, an assignment. */
+function secretLine(r: Rng, doc: Doc): void {
+  const name = pick(r, SECRET_NAMES);
+  switch (int(r, 6)) {
+    case 0:
+      doc.add(`${pick(r, ['Bearer', 'bearer', 'Basic'])} `).secret(issued(r));
+      return;
+    case 1:
+      doc
+        .add(`${pick(r, ['Authorization', 'authorization', 'Proxy-Authorization'])}: `)
+        .add(`${pick(r, ['Bearer', 'token', 'ApiKey', 'Negotiate'])} `)
+        .secret(issued(r));
+      return;
+    case 2:
+      doc.add(
+        pick(r, [
+          'Cookie: theme=dark; sid=',
+          'Set-Cookie: sid=',
+          'cookie: sid=',
+          'cookie : theme=dark; sid=',
+        ]),
+      );
+      doc.secret(word(r, 16, 40));
+      if (r() < 0.5) doc.add('; Path=/');
+      return;
+    case 3: {
+      const q = pick(r, ['', '', '"', "'"]);
+      doc.add(`--${kebab(name)}${pick(r, SPACED_SEPARATORS)}${q}`);
+      doc.secret(secretValue(r, q ? pick(r, ['symbols', 'spaces'] as const) : 'word'));
+      doc.add(q);
+      if (r() < 0.5) doc.add(pick(r, [' --verbose', ' --env prod']));
+      return;
+    }
+    case 4:
+      doc.add(pick(r, ['', 'export ']));
+      doc.add(`${pick(r, [upper(name), 'WORKER_HANDLE', 'PGPASSWORD'])}=`);
+      doc.secret(secretValue(r, 'word'));
+      return;
+    default:
+      doc.add(`${pick(r, [name, camel(name), 'handle'])}${pick(r, [': ', '=', ' = '])}`);
+      doc.secret(secretValue(r, 'word'));
+  }
+}
+
+/** A message of two to five lines: the first without a secret, one or two of the rest with one. */
+function message(r: Rng): Doc {
+  const doc = new Doc();
+  const br = pick(r, ['\n', '\n', '\n', '\r\n', '\n\t']);
+  const plain = () =>
+    pick(r, ['GET /v1/orders', 'request failed', 'retrying', 'Host: api.example.invalid', 'ok']);
+  doc.add(plain());
+  const lines = between(r, 1, 4);
+  const first = int(r, lines);
+  for (let i = 0; i < lines; i += 1) {
+    doc.add(br);
+    if (i === first || r() < 0.2) secretLine(r, doc);
+    else doc.add(plain());
+  }
+  return doc;
+}
+
+/** `inner` written as a string's characters between `before` and `after`. */
+function within(before: string, inner: Doc, after: string): Doc {
+  const doc = new Doc();
+  const { chars, spans } = inString(inner);
+  doc.add(before + chars + after);
+  for (const [s, e] of spans) doc.spans.push([s + before.length, e + before.length]);
+  return doc;
+}
+
+/** Output with one line a logger wrote, the message's line breaks escaped in it: a JSON log line,
+ *  one whose field holds another (a container's output read through a tool), a logfmt line. The
+ *  text as a whole is not JSON, so nothing decodes the string before it is read. */
+function logLines(r: Rng): Row {
+  const level = pick(r, ['info', 'debug', 'error']);
+  const logLine = (): Doc =>
+    within(
+      `{"level":"${level}","${pick(r, ['msg', 'message', 'cmd', 'body'])}":"`,
+      message(r),
+      pick(r, ['"}', '","status":200}', '","ts":"2026-12-26T05:38:05Z"}']),
+    );
+  const form = int(r, 4);
+  const line =
+    form === 0
+      ? within(`level=${level} msg="`, message(r), pick(r, ['"', '" status=200']))
+      : form === 1
+        ? within('{"exitCode":0,"stdout":"', logLine(), pick(r, ['"}', '\\n","stderr":""}']))
+        : logLine();
+  const before = pick(r, ['', 'starting up\n', 'data: ', 'web-1  | ', '[INFO] ', 'up\nINFO ']);
+  const doc = new Doc().add(before || 'log: ');
+  const at = doc.t.length;
+  doc.add(line.t).add(pick(r, ['', '\ndone', '\nexit status 1']));
+  for (const [s, e] of line.spans) doc.spans.push([s + at, e + at]);
+  return doc.row();
+}
+
+// ---- a program's output with a terminal's style codes in it (legacy 1273) --------------------------
+
+const STYLES = [
+  '[32m',
+  '[1;31m',
+  '[38;5;214m',
+  '[1;38;2;255;255;255;48;2;255;255;255m',
+  '[90m',
+  '[1m',
+  '[01;31m\u001b[K',
+];
+const PLAIN_AGAIN = ['[0m', '[0m', '[39m', '[m\u001b[K', '[m', '(B\u001b[m'];
+/** Those of them that are known for one with nothing written for their `ESC`. */
+const KNOWN_WITHOUT_ESC = 4;
+const MOVES = ['[20G', '[5;10H', '[10C'];
+/** `ESC` as it is, as a script writes it, and as a program that does not pass it on does. */
+const ESC_WRITTEN = [
+  ...['\u001b', '\u001b', '\u001b', '\u001b', '\u001b', '\u001b'],
+  ...['\\033', '\\x1b', '\\e'],
+  ...['#033', '^[', 'ESC', '\ufffd', '', ''],
+];
+
+/** `doc` with some of its stretches coloured — whole lines, words, or a few characters of one (what
+ *  a search marks) — or with some of its blanks written as a move of the cursor. A code in a secret
+ *  is no part of it. */
+function coloured(r: Rng, doc: Doc): Doc {
+  const esc = pick(r, ESC_WRITTEN);
+  const codes = new Map<number, string>();
+  const moved = new Set<number>();
+  const secret = (at: number) => doc.spans.some(([s, e]) => s <= at && at < e);
+  const written = (code: string) => `${esc}${code.replace('\u001b', esc)}`;
+  const again = esc === '' ? PLAIN_AGAIN.slice(0, KNOWN_WITHOUT_ESC) : PLAIN_AGAIN;
+  const colour = (from: number, to: number) => {
+    codes.set(from, (codes.get(from) ?? '') + written(pick(r, STYLES)));
+    codes.set(to, written(pick(r, again)) + (codes.get(to) ?? ''));
+  };
+  const form = int(r, esc === '' ? 3 : 4);
+  const stretch = form === 0 ? /[^\r\n]+/g : form === 3 ? / /g : /[\w.-]{2,}/g;
+  for (const { 0: found, index } of doc.t.matchAll(stretch)) {
+    if (r() < 0.4) continue;
+    if (form === 3) {
+      if (secret(index)) continue;
+      codes.set(index, written(pick(r, MOVES)));
+      moved.add(index);
+      continue;
+    }
+    const from = form === 2 ? int(r, found.length) : 0;
+    const to = form === 2 ? between(r, from + 1, found.length) : found.length;
+    colour(index + from, index + to);
+  }
+  const out = new Doc();
+  for (let at = 0; at <= doc.t.length; at += 1) {
+    out.add(codes.get(at) ?? '');
+    const char = doc.t.slice(at, at + 1);
+    if (char === '') break;
+    if (moved.has(at)) continue;
+    const last = out.spans.at(-1);
+    if (!secret(at)) out.add(char);
+    else if (last?.[1] === out.t.length) {
+      out.add(char);
+      out.spans[out.spans.length - 1] = [last[0], last[1] + 1];
+    } else out.secret(char);
+  }
+  return out;
+}
+
+/** Coloured output as it is, as a tool's JSON holds it, or as one of its lines does. */
+function colouredLines(r: Rng): Row {
+  const doc = coloured(r, message(r));
+  const form = int(r, 4);
+  if (form === 0) return within('{"exitCode":0,"stdout":"', doc, '","stderr":""}').row();
+  if (form === 1) return within('up\n{"level":"info","msg":"', doc, '"}\ndone').row();
+  return doc.row();
+}
+
 // ---- JSON keys as encoders spell them (design doc §7 stage 2, legacy 938 and 943) ---------------
 
 /** A secret's key holding more than its name, as encoders write such keys: each reads as the name
@@ -502,4 +681,6 @@ export const REAL_FORMAT_GENERATORS: Record<string, Generator> = {
   'formats/arrow': of(arrow),
   'formats/field-names': of(fieldNames),
   'formats/key-spellings': of(keySpellings),
+  'formats/log-lines': of(logLines),
+  'formats/coloured-lines': of(colouredLines),
 };

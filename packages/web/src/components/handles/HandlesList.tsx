@@ -411,8 +411,8 @@ function SessionRow({
               : revocable === undefined
                 ? t('你不能撤销这个会话。', 'You cannot revoke this session.')
                 : t(
-                    '你的角色只能查看，不能撤销；要提前结束，请平台管理员在「集成 → 外部运行时」里吊销。',
-                    'Your role can only look, not revoke; to end it sooner, ask a platform administrator to revoke it under Integrations → External runtimes.',
+                    '你的角色只能查看，不能撤销；要提前结束，需要平台管理员在「集成 → 外部运行时」里吊销。',
+                    'Your role can only look, not revoke; to end it sooner, a platform administrator can revoke it under Integrations → External runtimes.',
                   )}
           </span>
         ) : (

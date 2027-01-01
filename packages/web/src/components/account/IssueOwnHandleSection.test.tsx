@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { actionHint } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -19,7 +19,7 @@ describe('IssueOwnHandleSection', () => {
           principalId: 'p-1',
           sessionId: 's-1',
           expiresAt: '2026-09-10T00:00:00.000Z',
-          scope: [],
+          scope: { capabilities: [], resources: {} },
         };
       }
       throw new Error(`unscripted ${name}`);
@@ -30,10 +30,11 @@ describe('IssueOwnHandleSection', () => {
     );
     // Legacy 147: what is granted later needs a new Handle.
     expect(screen.getByTestId('ioh-reissue-note').textContent).toContain('重新签发一个');
-    const ttl = screen.getByLabelText(/有效期/) as HTMLSelectElement;
-    expect(Array.from(ttl.options).map((option) => option.value)).toEqual(['1', '7', '30']);
-    expect(ttl.value).toBe('1');
-    fireEvent.change(ttl, { target: { value: '7' } });
+    const ttl = within(screen.getByRole('radiogroup', { name: '有效期' }));
+    const days = ttl.getAllByRole('radio') as HTMLInputElement[];
+    expect(days.map((day) => day.value)).toEqual(['1', '7', '30']);
+    expect(days[0]?.checked).toBe(true);
+    fireEvent.click(days[1] as HTMLInputElement);
     fireEvent.click(screen.getByTestId('ioh-submit'));
     await waitFor(() =>
       expect(call).toHaveBeenCalledWith('issue_handle', {
@@ -49,7 +50,11 @@ describe('IssueOwnHandleSection', () => {
       throw new Error(`unscripted ${name}`);
     });
     render(<IssueOwnHandleSection http={{ call } as unknown as CapabilityCaller} />);
-    const hint = screen.getByText(/写这个凭证给谁用/).textContent ?? '';
+    // Under the field in short, and whole in 「签发前要知道的三件事」 (batch 14d).
+    expect(document.getElementById('ioh-note-hint')?.textContent).toContain(
+      '所有者、审计员和平台管理员看得到',
+    );
+    const hint = screen.getByTestId('ioh-note-readers').textContent ?? '';
     expect(hint).toContain('能看本工作区审计的人（所有者、审计员）在那里看得到');
     expect(hint).toContain('平台管理员在「集成 → 外部运行时」里也看得到');
     // Not as if platform administrators read it in the audit log.
@@ -79,7 +84,10 @@ describe('IssueOwnHandleSection', () => {
           sessionNote: 'laptop',
           onBehalfOf: 'p-1',
           expiresAt: '2026-09-10T00:00:00.000Z',
-          scope: { capabilities: [], resources: {} },
+          scope: {
+            capabilities: ['get_fact', 'propose_goal', '<gate>.<op>'],
+            resources: { gatekeeper: ['gk-1'] },
+          },
         };
       }
       throw new Error(`unscripted ${name}`);
@@ -106,6 +114,14 @@ describe('IssueOwnHandleSection', () => {
     expect(session.textContent).toContain('0f3a9c21');
     expect(session.textContent).toContain('，备注：');
     expect(session.textContent).toContain('laptop');
+    // What the kernel says it can do, not what the form was left at.
+    expect(screen.getByTestId('issue-own-handle-scope').textContent).toBe(
+      '能做 2 项，能用 1 个系统。',
+    );
+    // Closing it gives the keyboard back to the button that opened it.
+    fireEvent.click(screen.getByTestId('issue-own-handle-done'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('ioh-submit')));
+    expect(note.value).toBe('');
   });
 
   it('legacy 439 / 440: says what the unrestricted scope holds, and lists each capability by its console name and description', () => {
@@ -115,10 +131,13 @@ describe('IssueOwnHandleSection', () => {
     });
     render(<IssueOwnHandleSection http={{ call } as unknown as CapabilityCaller} />);
     const ceiling = entryCeilingCapabilities();
-    const unrestricted = screen.getByLabelText(/^不限（入口智能体能用的全部/) as HTMLInputElement;
-    expect(unrestricted.parentElement?.textContent).toContain(`全部 ${ceiling.length} 项能力`);
-    expect(unrestricted.parentElement?.textContent).not.toContain('观察类');
-    fireEvent.click(unrestricted);
+    const scope = within(screen.getByTestId('ioh-capabilities'));
+    const all = scope.getByRole('radio', { name: `智能体能用的全部（${ceiling.length} 项）` });
+    expect((all as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByTestId('ioh-capabilities').textContent).toContain(
+      '包括查询、提议、委派 Worker、汇报与记录',
+    );
+    fireEvent.click(scope.getByRole('radio', { name: '自己选…' }));
     const list = screen.getByTestId('ioh-capability-list');
     // Grouped by the kinds the unrestricted option names, reads first (#718 UX P3).
     const groups = Array.from(list.querySelectorAll('fieldset legend')).map((l) => l.textContent);
@@ -138,5 +157,70 @@ describe('IssueOwnHandleSection', () => {
       expect(list.textContent).toContain(hint ?? '');
     }
     expect(list.querySelector('[title]')).toBeNull();
+  });
+
+  it('batch 14d: a narrowed scope is sent as picked, and 「全部」 sends none', async () => {
+    const call = vi.fn(async (name: string) => {
+      if (name === 'list_gatekeepers') {
+        return { items: [{ id: 'gk-1', name: 'GitLab' }], nextCursor: null };
+      }
+      throw new HttpError('capability_error', 'stop here', 'internal');
+    });
+    render(<IssueOwnHandleSection http={{ call } as unknown as CapabilityCaller} />);
+    const capabilities = within(screen.getByTestId('ioh-capabilities'));
+    fireEvent.click(capabilities.getByRole('radio', { name: '自己选…' }));
+    // None picked yet: a Handle that can do nothing is not issued, and the form says what is missing.
+    const submit = screen.getByTestId('ioh-submit') as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByTestId('ioh-still-needed').textContent).toBe('还差：至少选一项能力');
+    fireEvent.click(capabilities.getByRole('checkbox', { name: /propose_goal/ }));
+    expect(submit.disabled).toBe(false);
+    expect(screen.queryByTestId('ioh-still-needed')).toBeNull();
+    const gates = within(screen.getByTestId('ioh-gatekeepers'));
+    fireEvent.click(gates.getByRole('radio', { name: '自己选…' }));
+    fireEvent.click(await gates.findByRole('checkbox', { name: 'GitLab' }));
+    fireEvent.click(screen.getByTestId('ioh-submit'));
+    await waitFor(() =>
+      expect(call).toHaveBeenLastCalledWith('issue_handle', {
+        sessionKind: 'interactive',
+        ttlSeconds: 86400,
+        scope: { capabilities: ['propose_goal'], resources: { gatekeeper: ['gk-1'] } },
+      }),
+    );
+    await screen.findByText('无法签发');
+    fireEvent.click(gates.getByRole('radio', { name: '我被授权的全部' }));
+    fireEvent.click(capabilities.getByRole('radio', { name: /智能体能用的全部/ }));
+    fireEvent.click(screen.getByTestId('ioh-submit'));
+    await waitFor(() =>
+      expect(call).toHaveBeenLastCalledWith('issue_handle', {
+        sessionKind: 'interactive',
+        ttlSeconds: 86400,
+      }),
+    );
+  });
+
+  it('batch 14d: with no system in scope, the dialog speaks of reading only when the Handle can read', async () => {
+    for (const [capabilities, said] of [
+      [['observe_operation', '<gate>.<op>'], '能做 1 项，除了只读的调用，没有能用的系统。'],
+      [['propose_goal'], '能做 1 项，没有能用的系统。'],
+    ] as const) {
+      const call = vi.fn(async (name: string) =>
+        name === 'list_gatekeepers'
+          ? { items: [], nextCursor: null }
+          : {
+              handle: 'h_own',
+              sessionId: 's-1',
+              sessionShortId: '0f3a9c21',
+              sessionNote: null,
+              onBehalfOf: 'p-1',
+              expiresAt: '2026-09-10T00:00:00.000Z',
+              scope: { capabilities, resources: {} },
+            },
+      );
+      render(<IssueOwnHandleSection http={{ call } as unknown as CapabilityCaller} />);
+      fireEvent.click(screen.getByTestId('ioh-submit'));
+      expect((await screen.findByTestId('issue-own-handle-scope')).textContent).toBe(said);
+      cleanup();
+    }
   });
 });

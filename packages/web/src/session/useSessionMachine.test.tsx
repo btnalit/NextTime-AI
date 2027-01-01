@@ -3,6 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MeResult, WireMembership, WireUser } from '../lib/auth-api.js';
 import { type HttpClientOptions, HttpError } from '../lib/http-client.js';
+import { isSignOutPending, markSignOutPending } from '../lib/session.js';
 import type { WsSessionEndReason } from '../lib/ws-client.js';
 
 /** The kernel's own answer to `GET /api/auth/me` with no signed-in user (legacy 868). */
@@ -48,6 +49,8 @@ const stubs = vi.hoisted(() => ({
   httpOptions: [] as HttpClientOptions[],
   /** R-64: workspaces whose WS `authenticate` the (stub) kernel refuses. */
   refusedWorkspaces: new Set<string>(),
+  /** The WebSocket does not open, whatever HTTP answers. */
+  socketsDown: false,
 }));
 
 vi.mock('../lib/auth-api.js', async (importOriginal) => {
@@ -74,11 +77,16 @@ vi.mock('../lib/ws-client.js', async (importOriginal) => {
     constructor() {
       stubs.sockets.push(this);
     }
-    async connect(): Promise<void> {}
+    async connect(): Promise<void> {
+      if (stubs.socketsDown) throw new Error('WsClient: connection error');
+    }
     async authenticate(credential: unknown): Promise<void> {
       const workspaceId = (credential as { workspaceId?: string }).workspaceId;
       if (workspaceId !== undefined && stubs.refusedWorkspaces.has(workspaceId)) {
-        throw new Error('forbidden: no active membership in the requested workspace');
+        throw new original.RpcError(
+          -32002,
+          'forbidden: no active membership in the requested workspace',
+        );
       }
       this.authenticatedWith = credential;
     }
@@ -130,6 +138,7 @@ beforeEach(() => {
   stubs.sockets.length = 0;
   stubs.httpOptions.length = 0;
   stubs.refusedWorkspaces.clear();
+  stubs.socketsDown = false;
 });
 
 afterEach(cleanup);
@@ -507,7 +516,7 @@ describe('useSessionMachine: boot when /api/auth/me is not reached (legacy 868)'
     expect(stubs.getMe).toHaveBeenCalledTimes(1);
   });
 
-  it('still not reached after the tries: unreachable, not sign-in; 「重试」 opens the session', async () => {
+  it('still not reached after the tries: unreachable, not sign-in; 「立即重试」 opens the session', async () => {
     stubs.getMe.mockRejectedValue(NETWORK);
     const { result } = renderHook(() => useSessionMachine({ syncRoute: () => undefined }));
     await waitFor(() =>
@@ -545,6 +554,142 @@ describe('useSessionMachine: boot when /api/auth/me is not reached (legacy 868)'
       retrying: false,
     });
     expect(stubs.getMe).toHaveBeenCalledTimes(8);
+  });
+
+  describe('the unreachable page asks again by itself (legacy 1249)', () => {
+    async function unreachable() {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true });
+      stubs.getMe.mockRejectedValue(NETWORK);
+      const view = renderHook(() => useSessionMachine({ syncRoute: () => undefined }));
+      await waitFor(() => expect(view.result.current.preSession.kind).toBe('unreachable'));
+      stubs.getMe.mockClear();
+      return view;
+    }
+    const tenSeconds = () => act(() => vi.advanceTimersByTimeAsync(10_000));
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('once every ten seconds, and nothing on the page changes while it is still out', async () => {
+      const { result } = await unreachable();
+      const before = result.current.preSession;
+      await tenSeconds();
+      await tenSeconds();
+      expect(stubs.getMe).toHaveBeenCalledTimes(2);
+      expect(result.current.preSession).toBe(before);
+    });
+
+    it('opens the session once the platform answers, and stops asking', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
+      await tenSeconds();
+      await waitFor(() => expect(result.current.session?.selectedWorkspaceId).toBe('ws-1'));
+      await tenSeconds();
+      expect(stubs.getMe).toHaveBeenCalledTimes(1);
+    });
+
+    it('goes to sign-in when the platform says nobody is signed in', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockRejectedValue(SIGNED_OUT);
+      await tenSeconds();
+      expect(result.current.preSession).toEqual({ kind: 'login' });
+    });
+
+    it('an answer that comes after 「去登录」 does not open a session over the sign-in page', async () => {
+      const { result } = await unreachable();
+      let answer: (me: MeResult) => void = () => undefined;
+      stubs.getMe.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      await tenSeconds();
+      await act(() => result.current.leaveUnreachable());
+      await act(async () => answer({ user: BOB, memberships: [membership('ws-1')] }));
+      expect(result.current.session).toBeNull();
+      expect(result.current.preSession).toEqual({ kind: 'login' });
+    });
+
+    it('HTTP answers and the WebSocket does not yet: still unreachable, and the session opens once it does', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
+      stubs.socketsDown = true;
+      await tenSeconds();
+      await tenSeconds();
+      expect(stubs.sockets).toHaveLength(2);
+      expect(result.current.preSession).toMatchObject({ kind: 'unreachable', retrying: false });
+      stubs.socketsDown = false;
+      await tenSeconds();
+      expect(result.current.session?.selectedWorkspaceId).toBe('ws-1');
+    });
+
+    it('「立即重试」 with only the WebSocket still out stays on the page too', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
+      stubs.socketsDown = true;
+      await act(() => result.current.retryBoot());
+      expect(result.current.preSession).toMatchObject({ kind: 'unreachable', retrying: false });
+    });
+
+    it('a WebSocket that refuses the session goes to sign-in', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
+      stubs.refusedWorkspaces.add('ws-1');
+      await tenSeconds();
+      expect(result.current.preSession).toEqual({ kind: 'login' });
+    });
+
+    describe('goes on by the same rules as boot', () => {
+      const SIGNED_IN: MeResult = { user: BOB, memberships: [membership('ws-1')] };
+      function expectSignInPage(result: { current: ReturnType<typeof useSessionMachine> }) {
+        expect(result.current.session).toBeNull();
+        expect(result.current.preSession).toEqual({ kind: 'login' });
+        expect(stubs.logout).toHaveBeenCalledTimes(1);
+        expect(isSignOutPending()).toBe(false);
+      }
+
+      it('on the ten-second read', async () => {
+        const { result } = await unreachable();
+        markSignOutPending();
+        stubs.getMe.mockResolvedValue(SIGNED_IN);
+        await tenSeconds();
+        expectSignInPage(result);
+      });
+
+      it('on 「立即重试」', async () => {
+        const { result } = await unreachable();
+        markSignOutPending();
+        stubs.getMe.mockResolvedValue(SIGNED_IN);
+        await act(() => result.current.retryBoot());
+        expectSignInPage(result);
+      });
+
+      it.each(['the ten-second read', '「立即重试」'])(
+        'when it changes while %s is on its way',
+        async (way) => {
+          const { result } = await unreachable();
+          let answer: (me: MeResult) => void = () => undefined;
+          stubs.getMe.mockReturnValue(
+            new Promise((resolve) => {
+              answer = resolve;
+            }),
+          );
+          let retried: Promise<void> | undefined;
+          if (way === 'the ten-second read') await tenSeconds();
+          else
+            await act(async () => {
+              retried = result.current.retryBoot();
+            });
+          await waitFor(() => expect(stubs.getMe).toHaveBeenCalledTimes(1));
+          markSignOutPending();
+          await act(async () => {
+            answer(SIGNED_IN);
+            await retried;
+          });
+          expectSignInPage(result);
+        },
+      );
+    });
   });
 
   it('membership gone, and the re-read hits a network blip: tried again, the session reopens', async () => {

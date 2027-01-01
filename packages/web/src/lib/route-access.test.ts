@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { auditHref } from './audit.js';
 import { auditHrefForNode } from './graph-route.js';
-import { roleMayOpen, routeRequirement } from './route-access.js';
+import { navHrefFor, roleMayOpen, routeRequirement } from './route-access.js';
 import { hrefs } from './router.js';
 
 describe('lib/route-access (#541 review N2)', () => {
@@ -36,5 +36,24 @@ describe('lib/route-access (#541 review N2)', () => {
     expect(roleMayOpen('auditor', auditHrefForNode('n'))).toBe(true);
     expect(roleMayOpen('auditor', hrefs.members())).toBe(false);
     expect(roleMayOpen('member', hrefs.systems())).toBe(true);
+  });
+
+  it('C-017: a member opens their own requests and nothing else of 审批中心; an auditor neither', () => {
+    for (const role of ['member', 'builder', 'operator', 'owner'] as const) {
+      expect(roleMayOpen(role, hrefs.myActionRequests('ar-1')), role).toBe(true);
+    }
+    expect(roleMayOpen('auditor', hrefs.myActionRequests())).toBe(false);
+    for (const tab of ['actions', 'checkpoints', 'proposals', 'requests'] as const) {
+      expect(roleMayOpen('member', hrefs.approvalsTab(tab)), tab).toBe(false);
+    }
+    expect(hrefs.approvalsTab('mine', 'ar-1')).toBe(hrefs.myActionRequests('ar-1'));
+  });
+
+  it('a nav item leads each role to the part of its page it opens, or is not there', () => {
+    const item = { href: hrefs.approvals(), memberHref: hrefs.myActionRequests() };
+    expect(navHrefFor('operator', item)).toBe(item.href);
+    expect(navHrefFor('member', item)).toBe(item.memberHref);
+    expect(navHrefFor('auditor', item)).toBeNull();
+    expect(navHrefFor('member', { href: hrefs.members() })).toBeNull();
   });
 });

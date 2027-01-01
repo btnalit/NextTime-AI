@@ -5,7 +5,7 @@ import type {
   OperationSummaryWire,
   Role,
 } from '@nexttime/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   invalidateCapability,
   useCapability,
@@ -34,6 +34,7 @@ import { describeError, isForbiddenError } from '../../lib/errors.js';
 import { formatDateTime, formatRelative, shortId } from '../../lib/format.js';
 import type { GatekeeperDetail, GrantRow, PrincipalRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
+import { infoTip } from '../../lib/info-tips.js';
 import { principalShownName, transportKindLabel } from '../../lib/labels.js';
 import { launcherStepsText } from '../../lib/launcher-steps.js';
 import { breadcrumbFor } from '../../lib/nav.js';
@@ -633,7 +634,7 @@ export function SystemsPage({
   }
   // The button pressed is gone with the row it was on, so focus goes on to the next step.
   const nextStepButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (justEnabled !== null) nextStepButton.current?.focus();
   }, [justEnabled]);
   // 「找系统…」 in the list.
@@ -918,6 +919,7 @@ export function SystemsPage({
     <div className="page systems-page">
       <PageHeader
         title={t('系统与授权', 'Systems & access')}
+        titleInfo={infoTip('gate', t)}
         description={t(
           '工作区接入的系统，每个系统能做什么、授权给了谁。',
           'The systems this workspace is connected to, what each can do and who is granted it.',
@@ -1599,8 +1601,8 @@ function LinkedRequestNotice({ note }: { readonly note: LinkedRequestNote }) {
     return (
       <Notice tone="info" testId="linked-request-note">
         {t(
-          '你从对话打开的连接申请还在等人完成，但你的角色不能完成连接：请工作区所有者在下面的列表里完成它。',
-          'The connection request you opened from the chat is still waiting, but your role cannot complete connections: ask a workspace owner to complete it in the list below.',
+          '你从对话打开的连接申请还在等人完成，但你的角色不能完成连接：需要工作区所有者在下面的列表里完成它。',
+          'The connection request you opened from the chat is still waiting, but your role cannot complete connections: a workspace owner can complete it in the list below.',
         )}
       </Notice>
     );

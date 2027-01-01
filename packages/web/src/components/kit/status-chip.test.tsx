@@ -17,7 +17,7 @@ describe('kit/StatusChip', () => {
 
   it('applies the s size class', () => {
     render(<StatusChip machine="operationMode" status="observe" size="s" />);
-    expect(screen.getByText('观察').className).toContain('chip-s');
+    expect(screen.getByText('只读').className).toContain('chip-s');
   });
 
   it('renders an unknown value dashed with the raw string, never mis-styled', () => {

@@ -160,6 +160,14 @@ function heldPreview(rewritable: boolean) {
   };
 }
 
+const workerOn = (
+  id: string,
+  version: number,
+  status: string,
+  gates: readonly string[],
+  name: string,
+) => ({ id, version, kind: 'worker', status, definition: { name, gates } });
+
 describe('CatalogPage', () => {
   it('defaults to the Operations tab and switches on click, loading each tab’s own capability', async () => {
     const http = scriptedHttp({
@@ -169,15 +177,13 @@ describe('CatalogPage', () => {
     });
     renderPage(http);
     await waitFor(() => expect(http.calls.some((c) => c.name === 'list_operations')).toBe(true));
-    // S8 W1-A10: the tab label is bilingual now (default zh-CN keeps Operation/Skill/Procedure/
-    // Worker as English proper nouns — 流程, 能力包 and 安装历史 are zh terms).
-    expect(screen.getByRole('tab', { name: 'Operation' }).getAttribute('aria-selected')).toBe(
-      'true',
-    );
+    // A tab's name is its label and how many it lists (batch 14b).
+    const actions = await screen.findByRole('tab', { name: /^动作\s*0$/ });
+    expect(actions.getAttribute('aria-selected')).toBe('true');
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Skill' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Skill/ }));
     await waitFor(() => expect(http.calls.some((c) => c.name === 'list_skills')).toBe(true));
-    expect(screen.getByRole('tab', { name: 'Skill' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /^Skill/ }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('renders a not_found from a tab capability as an ordinary error banner (B6: the "not live yet" branch is gone)', async () => {
@@ -264,14 +270,149 @@ describe('CatalogPage', () => {
     expect(within(detail).getByTestId('catalog-detail-absent-answers').textContent).toBe(
       '目标系统回答 404 或 410 时，表示要查的东西不存在：这次观察记为“不存在”，不算调用失败。',
     );
-    expect(detail.textContent).toContain('表示不存在的回答');
+    expect(detail.textContent).toContain('查不到时');
     detail = await selectRow(await rowNamed('unit.show'));
     expect(within(detail).getByTestId('catalog-detail-absent-answers').textContent).toContain(
       '命令以退出码 4 结束时',
     );
     detail = await selectRow(await rowNamed('stock.list'));
     expect(within(detail).queryByTestId('catalog-detail-absent-answers')).toBeNull();
-    expect(detail.textContent).not.toContain('表示不存在的回答');
+    expect(detail.textContent).not.toContain('查不到时');
+  });
+
+  it('batch 14b: an action’s detail says what it does, who approves it, its parameters and who uses it', async () => {
+    const http = scriptedHttp({
+      list_operations: () => ({
+        items: [
+          {
+            gatekeeperId: 'gk-1',
+            name: 'container.restart',
+            status: 'published',
+            version: 2,
+            mode: 'execute',
+            blastRadius: 'medium',
+            autoApprovable: true,
+            description: 'Restarts one container.',
+            proposedBy: 'p-1',
+            origin: 'human',
+            params: [
+              { name: 'id', type: 'string', required: true },
+              { name: 'timeout', type: 'integer', required: false },
+              { name: 'Authorization', required: false, gateOwned: true },
+            ],
+          },
+          {
+            gatekeeperId: 'gk-1',
+            name: 'host.reboot',
+            status: 'published',
+            mode: 'execute',
+            blastRadius: 'high',
+            autoApprovable: true,
+            params: [],
+          },
+        ],
+      }),
+      get_operation_stats: () => ({
+        items: [
+          {
+            gatekeeperId: 'gk-1',
+            operationName: 'container.restart',
+            calls: 12,
+            approved: 1,
+            autoApproved: 2,
+            rejected: 4,
+            failed: 0,
+            lastCalledAt: new Date().toISOString(),
+          },
+        ],
+      }),
+      list_worker_definitions: () => ({
+        items: [
+          // Counted once, by its newest published version; a draft and another system's do not.
+          workerOn('wd-1', 1, 'published', ['gk-1'], 'Fixer'),
+          workerOn('wd-1', 2, 'published', ['gk-1'], 'Fixer'),
+          workerOn('wd-2', 1, 'draft', ['gk-1'], 'Drafted'),
+          workerOn('wd-3', 1, 'published', ['gk-2'], 'Elsewhere'),
+        ],
+      }),
+    });
+    renderPage(http);
+    const rows = await screen.findAllByTestId('catalog-row');
+    const detail = await selectRow(rows[0] as HTMLElement);
+    expect(
+      within(detail)
+        .getAllByRole('heading', { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual(['做什么', '怎么管', '参数', '谁在用']);
+    expect(within(detail).getByTestId('catalog-detail-approval').textContent).toBe(
+      '可以自动批准：审批策略允许时直接执行，不允许时要有人批准。',
+    );
+    expect(
+      within(within(detail).getByTestId('operation-detail-params'))
+        .getAllByRole('row')
+        .map((row) => row.textContent),
+    ).toEqual(['名字类型', 'id文字 · 必填', 'timeout整数', 'Authorization没有写明 · 只能由门设置']);
+    await waitFor(() =>
+      expect(within(detail).getByTestId('operation-detail-workers').textContent).toBe(
+        `1 个 Worker 能用这个系统：${'Fixer v2'}`,
+      ),
+    );
+    // The kernel counts requests by where they are now: nothing here may read as "approved N times".
+    const usage = within(detail).getByTestId('catalog-row-usage').textContent ?? '';
+    expect(usage).toContain('近 30 天请求 12 次，3 次已批准、等着执行，4 次被拒绝');
+    // Past draft, who wrote it is folded away.
+    expect(
+      within(detail).getByTestId('operation-detail-technical').querySelector('summary')
+        ?.textContent,
+    ).toBe('技术细节：谁写的这一版');
+
+    const reboot = await selectRow(rows[1] as HTMLElement);
+    expect(within(reboot).getByTestId('catalog-detail-approval').textContent).toBe(
+      '高影响：每次都要有人批准，不能自动批准。',
+    );
+    expect(within(reboot).getByTestId('operation-detail-params-none').textContent).toBe(
+      '不需要参数。',
+    );
+  });
+
+  it('batch 14b: each tab says how many it lists, a list with pages unread says nothing, and a Worker counts once', async () => {
+    const http = scriptedHttp({
+      list_operations: () => ({
+        items: [{ gatekeeperId: 'gk-1', name: 'docker.ps', status: 'published' }],
+        nextCursor: 'more',
+      }),
+      get_operation_stats: () => ({ items: [] }),
+      list_skills: () => ({ items: [] }),
+      list_procedures: () => ({ items: [] }),
+      list_worker_definitions: () => ({
+        items: [
+          workerOn('wd-1', 1, 'published', [], 'Fixer'),
+          workerOn('wd-1', 2, 'published', [], 'Fixer'),
+          workerOn('wd-2', 1, 'draft', [], 'Drafted'),
+        ],
+      }),
+    });
+    renderPage(http);
+    await screen.findByTestId('catalog-row');
+    await waitFor(() =>
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+        '动作',
+        'Worker2',
+        'Skill0',
+        '流程0',
+      ]),
+    );
+  });
+
+  it('batch 14b (legacy 1229): a list that could not be read is named in the page’s words, not the capability’s', async () => {
+    const http = scriptedHttp({
+      list_operations: () =>
+        Promise.reject(new HttpError('capability_error', 'no handler', 'not_found')),
+    });
+    renderPage(http);
+    const banner = await screen.findByTestId('catalog-error');
+    expect(banner.textContent).toContain('无法加载动作');
+    expect(banner.textContent).not.toContain('list_operations');
   });
 
   it('S11 GO12: an execute Operation’s detail says what its calls queue with; an observe one says nothing', async () => {
@@ -319,7 +460,7 @@ describe('CatalogPage', () => {
     expect(within(detail).getByTestId('catalog-detail-queue-scope').textContent).toBe(
       '按目标：Container（参数 id）。同一个 Container 上的请求按提出顺序执行；不同 Container 上的请求各自排队，互不等待。',
     );
-    expect(detail.textContent).toContain('排队范围');
+    expect(detail.textContent).toContain('排队');
     detail = await selectRow(await rowNamed('host.reboot'));
     expect(within(detail).getByTestId('catalog-detail-queue-scope').textContent).toBe(
       '整个系统：这个系统上的请求按提出顺序逐个执行。',
@@ -788,11 +929,10 @@ describe('CatalogPage', () => {
     });
     renderPage(http);
     await screen.findAllByTestId('catalog-row');
-    expect(screen.getByTestId('catalog-row-gate-gk-1::orders.lookup').textContent).toContain(
-      '门：',
-    );
-    expect(screen.getByTestId('catalog-row-gate-gk-2::orders.lookup')).toBeTruthy();
-    expect(screen.queryByTestId('catalog-row-gate-gk-1::stock.get')).toBeNull();
+    // Batch 14b: every row names its system, not only the ones another gate also declares.
+    expect(screen.getByTestId('catalog-row-gate-gk-1::orders.lookup').textContent).toBe('gk-1');
+    expect(screen.getByTestId('catalog-row-gate-gk-2::orders.lookup').textContent).toBe('gk-2');
+    expect(screen.getByTestId('catalog-row-gate-gk-1::stock.get').textContent).toBe('gk-1');
   });
 
   it('review #501 on #571 ①: a held draft someone proposed is never rewritten by the gate, so the rewrite is not offered and the text says who has to fix it', async () => {
@@ -1448,7 +1588,7 @@ describe('CatalogPage', () => {
     }
   });
 
-  it('Operations: renders usage counters from get_operation_stats, degrading to "—" for a row with no matching stats', async () => {
+  it('Operations: renders usage counters from get_operation_stats, and says a row with no matching stats was not called', async () => {
     const http = scriptedHttp({
       list_operations: () => ({
         items: [
@@ -1480,10 +1620,12 @@ describe('CatalogPage', () => {
     expect(within(detail1).getByTestId('catalog-row-usage').textContent).toContain('12');
     expect(within(detail1).getByTestId('catalog-row-usage').textContent).toContain('3');
     const detail2 = await selectRow(rows[1] as HTMLElement);
-    expect(within(detail2).getByTestId('catalog-row-usage').textContent).toBe('—');
+    expect(within(detail2).getByTestId('catalog-row-usage').textContent).toBe(
+      '近 30 天没有调用过。',
+    );
   });
 
-  it('Operations: a get_operation_stats failure degrades the usage column to "—" without blocking the list', async () => {
+  it('Operations: a get_operation_stats failure says the counts were not read, without blocking the list', async () => {
     const http = scriptedHttp({
       list_operations: () => ({
         items: [{ gatekeeperId: 'gk-1', name: 'docker.restart', status: 'published' }],
@@ -1494,7 +1636,7 @@ describe('CatalogPage', () => {
     renderPage(http);
     const row = await screen.findByTestId('catalog-row');
     const detail = await selectRow(row);
-    expect(within(detail).getByTestId('catalog-row-usage').textContent).toBe('—');
+    expect(within(detail).getByTestId('catalog-row-usage').textContent).toBe('调用次数没有读到。');
   });
 
   it('Workers tab: only offers Deprecate (list_worker_definitions never returns drafts)', async () => {
@@ -2124,10 +2266,13 @@ describe('CatalogPage', () => {
     renderPage(http);
     const rows = await screen.findAllByTestId('catalog-row');
     expect(rows).toHaveLength(2);
-    expect(screen.getByTestId('catalog-row-description-gk-1::docker.restart').textContent).toBe(
+    // Batch 14b: the description is the first part of the detail, not a line of the row.
+    const blank = await selectRow(rows[0] as HTMLElement);
+    expect(within(blank).getByTestId('operation-detail-description').textContent).toBe(
       '未填写描述',
     );
-    expect(screen.getByTestId('catalog-row-description-gk-1::docker.stop').textContent).toBe(
+    const described = await selectRow(rows[1] as HTMLElement);
+    expect(within(described).getByTestId('operation-detail-description').textContent).toBe(
       'Stops a container.',
     );
   });
@@ -2179,7 +2324,7 @@ describe('CatalogPage', () => {
       expect(http.calls.filter((c) => c.name === 'list_operations')).toHaveLength(2),
     );
     await waitFor(() =>
-      expect(screen.getByTestId('catalog-row-description-gk-1::docker.restart').textContent).toBe(
+      expect(screen.getByTestId('operation-detail-description').textContent).toBe(
         'new description',
       ),
     );
@@ -5399,16 +5544,14 @@ describe('legacy 493 and the deprecated Operation’s detail (UX acceptance of #
     renderPage(http);
     const rows = await screen.findAllByTestId('catalog-row');
     const noteOf = async (key: string) => {
-      const row = rows.find((el) =>
-        el.querySelector(`[data-testid="catalog-row-description-${key}"]`),
-      );
+      const row = rows.find((el) => el.querySelector(`[data-testid="catalog-row-gate-${key}"]`));
       if (!row) throw new Error(`no row ${key}`);
       const detail = await selectRow(row);
       expect(within(detail).getByTestId('operation-detail-version').textContent).toBe('v1');
       return within(detail).getByTestId('operation-deprecated-note');
     };
     const restart = await noteOf('gk-1::docker.restart@v1');
-    expect(restart.textContent).toMatch(/这个 Operation 的 v2（已发布）不受影响/);
+    expect(restart.textContent).toMatch(/这个动作的 v2（已发布）不受影响/);
     expect(restart.textContent).not.toMatch(/版本都已弃用/);
     // Legacy 753: the version named links to its own detail.
     const restartLink = within(restart).getByTestId('operation-deprecated-live-link');
@@ -5417,7 +5560,7 @@ describe('legacy 493 and the deprecated Operation’s detail (UX acceptance of #
       '#/govern/catalog/operations/gk-1%3A%3Adocker.restart',
     );
     const stop = await noteOf('gk-1::docker.stop@v1');
-    expect(stop.textContent).toMatch(/这个 Operation 的 v2（草稿）不受影响/);
+    expect(stop.textContent).toMatch(/这个动作的 v2（草稿）不受影响/);
     expect(within(stop).getByTestId('operation-deprecated-live-link').getAttribute('href')).toBe(
       '#/govern/catalog/operations/gk-1%3A%3Adocker.stop',
     );
@@ -6174,6 +6317,8 @@ describe('CatalogPage 起草方 (legacy 597)', () => {
     const skill = await selectRow(await screen.findByTestId('catalog-row'));
     const origin = within(skill).getByTestId('skill-detail-origin');
     expect(origin.getAttribute('data-origin')).toBe('agent');
+    // In the open, never folded away under 「技术细节」: whoever publishes has to see it.
+    expect(origin.closest('details')).toBeNull();
     expect(origin.querySelector('.chip')?.getAttribute('data-tone')).toBe('warn');
     expect(origin.querySelector('.chip')?.textContent).toBe('智能体');
     expect(within(origin).getByTestId('skill-detail-origin-note').textContent).toBe(
@@ -7148,10 +7293,10 @@ describe('Operations list filters (design review P2-16)', () => {
     renderPage(filtersHttp());
     await screen.findAllByTestId('catalog-row');
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(50);
-    expect(screen.getByTestId('operation-filter-count').textContent).toBe('共 120 条');
+    expect(screen.getByTestId('operation-filter-count').textContent).toBe('120 个');
     fireEvent.click(screen.getByTestId('operation-show-more'));
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(100);
-    expect(screen.getByTestId('operation-show-more').textContent).toBe('再显示 20 条');
+    expect(screen.getByTestId('operation-show-more').textContent).toBe('再显示 20 个');
     fireEvent.click(screen.getByTestId('operation-show-more'));
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(120);
     expect(screen.queryByTestId('operation-show-more')).toBeNull();
@@ -7168,13 +7313,13 @@ describe('Operations list filters (design review P2-16)', () => {
     ).toEqual(['全部', 'billing', 'prod-docker']);
     fireEvent.change(gate, { target: { value: 'gk-2' } });
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(15);
-    fireEvent.change(screen.getByRole('combobox', { name: '按模式筛选' }), {
+    fireEvent.change(screen.getByRole('combobox', { name: '按类型筛选' }), {
       target: { value: 'execute' },
     });
     // Odd indexes that are multiples of 3: 3, 9, 15, 21, 27.
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(5);
-    expect(screen.getByTestId('operation-filter-count').textContent).toBe('5 / 30 条');
-    fireEvent.change(screen.getByRole('combobox', { name: '按影响级别筛选' }), {
+    expect(screen.getByTestId('operation-filter-count').textContent).toBe('5 / 30 个');
+    fireEvent.change(screen.getByRole('combobox', { name: '按影响筛选' }), {
       target: { value: 'low' },
     });
     expect(screen.queryByTestId('catalog-list')).toBeNull();

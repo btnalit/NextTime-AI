@@ -74,11 +74,16 @@ function humanCaller(workspaceId: string, principalId: string, role: Role): Reso
 }
 
 /** A health client answering by endpoint; anything else is unreachable. */
-function fakeHealthClient(answers: ReadonlyMap<string, 'ok' | 'unauthorized'>): GatekeeperClient {
+function fakeHealthClient(
+  answers: ReadonlyMap<string, 'ok' | 'misconfigured' | 'unauthorized'>,
+): GatekeeperClient {
   return {
     health: async (target: GateTarget) => {
       const answer = answers.get(target.endpoint);
       if (answer === 'ok') return { status: 'ok' };
+      if (answer === 'misconfigured') {
+        return { status: 'degraded', unusableOperations: ['host.uptime'] };
+      }
       if (answer === 'unauthorized') {
         throw new GatekeeperClientError('no', { code: 'unauthorized', status: 401 });
       }
@@ -422,6 +427,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       await addConnector(connector('ap-unused'), 'self_serve');
       const up = await connectSelf(ws, connector('ap-runs'));
       const down = await connectSelf(ws, connector('ap-runs'));
+      const partial = await connectSelf(ws, connector('ap-runs'));
       const suspended = await connectSelf(ws, connector('ap-cut'), true);
       const alsoCut = await connectSelf(ws, connector('ap-cut'));
       const disabled = await linkCatalogGate(ws, connector('ap-catalog'), 'disabled');
@@ -431,6 +437,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         gatekeeperClient: fakeHealthClient(
           new Map([
             [up.endpoint, 'ok'],
+            [partial.endpoint, 'misconfigured'],
             [alsoCut.endpoint, 'ok'],
             [untouched.endpoint, 'ok'],
           ]),
@@ -456,6 +463,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       const found = await check([
         { id: up.gatekeeperId, name: 'up' },
         { id: down.gatekeeperId, name: 'down' },
+        { id: partial.gatekeeperId, name: 'partial' },
         { id: suspended.gatekeeperId, name: 'suspended' },
         { id: alsoCut.gatekeeperId, name: 'also-cut' },
         { id: disabled, name: 'disabled' },
@@ -477,6 +485,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         new Map([
           [up.gatekeeperId, 'ok'],
           [down.gatekeeperId, 'unreachable'],
+          // Legacy 1185: it refuses some of its own Operations. Recorded as not confirmed, in a
+          // value the previous release can read back.
+          [partial.gatekeeperId, 'unreachable'],
         ]),
       );
       // A suspended connection makes its system the platform's to bring back; the other listed gate

@@ -15,6 +15,7 @@ import {
   formatDateTimeSecondsRange,
   formatDuration,
   formatRelative,
+  formatSeen,
   formatStepsDuration,
   formatTime,
   formatTimeSeconds,
@@ -225,6 +226,21 @@ describe('format', () => {
 
     it('a different year gets a year prefix', () => {
       expect(formatRelative('2025-08-01T12:00:00.000Z', ZH, NOW)).toBe('2025-08-01');
+    });
+  });
+
+  describe('formatSeen — against an instant the reader went back to', () => {
+    it('reads as formatRelative up to that instant, a clock that runs a little ahead included', () => {
+      for (const at of ['2026-09-03T11:20:00.000Z', '2026-09-02T09:59:00.000Z']) {
+        expect(formatSeen(at, ZH, NOW)).toBe(formatRelative(at, ZH, NOW));
+      }
+      expect(formatSeen(new Date(NOW + 30_000).toISOString(), ZH, NOW)).toBe('刚刚');
+      expect(formatSeen(null, ZH, NOW)).toBe('—');
+    });
+
+    it('says what came after it by date and time, never as 明天 or 「2 小时后」', () => {
+      expect(formatSeen('2026-09-03T14:05:00.000Z', ZH, NOW)).toBe('09-03 14:05');
+      expect(formatSeen('2026-09-04T09:05:00.000Z', ZH, NOW)).toBe('09-04 09:05');
     });
   });
 

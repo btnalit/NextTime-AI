@@ -13,7 +13,7 @@ import {
   surfaceOf,
 } from '../../lib/nav.js';
 import { type WorkspaceRole, isProvenMember } from '../../lib/role.js';
-import { roleMayOpen } from '../../lib/route-access.js';
+import { navHrefFor } from '../../lib/route-access.js';
 import { type NavSection, hrefs, routeFromHash, sectionOf } from '../../lib/router.js';
 import { modLabel } from '../../lib/shortcuts.js';
 import {
@@ -393,21 +393,26 @@ export function visibleNavGroups(
 ): readonly { readonly group: NavGroup; readonly items: readonly NavItem[] }[] {
   const { role, authMode, selectedWorkspaceId, isAdmin } = reader;
   const showGovern = governVisible(role, authMode, selectedWorkspaceId);
-  const roleSeesItem = (item: NavItem) =>
-    role.kind !== 'known' || roleMayOpen(role.role, item.href);
+  const forRole = (items: readonly NavItem[]): readonly NavItem[] =>
+    role.kind !== 'known'
+      ? items
+      : items.flatMap((item) => {
+          const href = navHrefFor(role.role, item);
+          return href === null ? [] : [href === item.href ? item : { ...item, href }];
+        });
   const hasWorkspace = authMode === 'apiKey' || selectedWorkspaceId != null;
   const groupItems = (group: NavGroup): readonly NavItem[] => {
     if (group.surface === 'platform') return isAdmin ? group.items : [];
     // Batch 2: 我的智能体 and 连接 are a workspace's — not offered with none in scope.
     if (group.surface === 'settings') {
-      return group.items.filter(
-        (item) =>
-          (hasWorkspace || (item.section !== 'agent' && item.section !== 'connections')) &&
-          roleSeesItem(item),
+      return forRole(
+        group.items.filter(
+          (item) => hasWorkspace || (item.section !== 'agent' && item.section !== 'connections'),
+        ),
       );
     }
     if ((group.id === 'capability' || group.id === 'manage') && !showGovern) return [];
-    return group.items.filter(roleSeesItem);
+    return forRole(group.items);
   };
   return NAV_GROUPS.filter((group) => group.surface === surface)
     .map((group) => ({ group, items: groupItems(group) }))

@@ -353,7 +353,7 @@ describe('disconnecting a system (C-011)', () => {
     await screen.findByTestId('system-disconnected');
     expect(screen.queryByTestId('system-reconnect')).toBeNull();
     expect(screen.getByTestId('system-disconnected-ask').textContent).toBe(
-      '还要用它，请工作区所有者重新接回。',
+      '工作区所有者重新接回后才能再用。',
     );
     unmount();
     render(<Page k={kernel()} props={props} />);
@@ -443,7 +443,7 @@ describe('reconnecting a system (C-011)', () => {
     const confirm = await screen.findByTestId('system-reconnect-confirm');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     expect((await screen.findByTestId('confirm-error')).textContent).toContain(
-      '请平台管理员在「平台 · 集成」里启用它，再重新接回',
+      '需要平台管理员先在「平台 · 集成」里启用它，才能重新接回',
     );
     expect(screen.getByTestId('system-disconnected')).toBeTruthy();
   });

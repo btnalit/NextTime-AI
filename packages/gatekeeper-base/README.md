@@ -12,7 +12,7 @@ An HTTP server (`createGatekeeperServer`, Fastify) exposes seven operations unde
 | Method | Path | Body | Notes |
 |---|---|---|---|
 | GET | `/gate/describe_operations` | — | Returns the whole manifest. |
-| GET | `/gate/health` | — | `{status: 'ok'\|'degraded'\|'down'}`. |
+| GET | `/gate/health` | — | `{status: 'ok'\|'degraded'\|'down'}`. `degraded` with `unusableOperations: string[]` when the gate's own configuration refuses some of the Operations it lists, whatever their params are (`Transport.unusableOperations`); the kernel shows such a gate as `misconfigured`. |
 | POST | `/gate/observe` | `{operation, params, onBehalfOf?, operationDigest}` | Only `mode: 'observe'` Operations. `result.absent` only for a declared "not there" answer (see "Manifest format"). |
 | POST | `/gate/simulate` | `{operation, params, onBehalfOf?, operationDigest}` | Dry-run description, never executes. |
 | POST | `/gate/apply` | `{operation, params, onBehalfOf?, actionRequestId, operationDigest}` | Only `mode: 'execute'`; idempotent by `actionRequestId`. |
@@ -318,6 +318,16 @@ anything runs, the rendered command is classified by the first rules that match 
   refused** (`command classifies as unclassified`);
 - an `execute` Operation may run unmatched, but an unmatched or composed command counts as at least
   `medium`, so one that declares `low` is refused.
+
+A gate that lists Operations its policy can never let run says so: a warning in its log at start,
+`unusableOperations` in its health answer and its announcement, and `misconfigured` on the platform.
+It reports only what is certain from the policy alone: a command with placeholders counts only when
+no rule could allow it, whatever the values are.
+
+The file is checked when the gate starts. A rule with an unknown `mode` or `blastRadius`, a `pattern`
+that is empty or not a regular expression, or an `autoApprovable` that is not a boolean stops the
+start with the rule's number and field; a file that cannot be read or is not JSON stops it with the
+variable's name. What the file holds is never logged.
 
 A value that starts with `[` is read as the JSON itself. Write each `pattern` for the whole command
 (`^uptime$`). The deployment the console shows, with a policy that fits its sample manifest, is

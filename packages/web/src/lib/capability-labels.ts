@@ -495,7 +495,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   request_gate_instance_enable: {
     zh: '申请启用门实例',
     en: 'Ask to enable gate instance',
-    zhHint: '请工作区所有者在本工作区启用一个平台门实例；同一个门只留一条待处理的申请。',
+    zhHint: '向工作区所有者申请，在本工作区启用一个平台门实例；同一个门只留一条待处理的申请。',
     enHint:
       'Asks the workspace owner to enable a platform gate instance here; one open request per gate.',
   },
@@ -783,6 +783,13 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '列出各状态的动作请求，可按门或任务筛选。',
     enHint: 'Lists action requests in any status, filterable by gate or task.',
   },
+  list_my_action_requests: {
+    zh: '查看我发起的请求',
+    en: 'My action requests',
+    zhHint: '列出为你发起的动作请求：走到哪一步、在等谁批准、来自哪段对话。',
+    enHint:
+      'Lists the action requests made for you: where each stands, who it waits for, and the conversation it came from.',
+  },
   set_auto_approved_action_kind: {
     zh: '设为总是允许',
     en: 'Always allow',
@@ -966,6 +973,14 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '列出目标，最新的在前：工作区所有者看到全部，其他人只看到自己发起的。',
     enHint:
       'Lists goals, newest first: the workspace owner sees every goal, anyone else only their own.',
+  },
+  get_goal_stats: {
+    zh: '目标成效',
+    en: 'Goal results',
+    zhHint:
+      '统计目标怎么结束、人介入了几次、有多少事后被标为没达成，以及检查、审批用时和直接委派；只给数字。',
+    enHint:
+      'Counts how goals ended, how often people stepped in and how many were marked as not achieved afterwards, with checks, approval times and direct delegations. Numbers only.',
   },
   get_goal_revision: {
     zh: '查看目标计划版本',
@@ -2020,7 +2035,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '应用管理员提案',
     en: 'Apply an admin proposal',
     zhHint:
-      '在本工作区应用发来的管理员提案，记成一条安装历史，可从那里撤销；发布的版本记为智能体起草、由你发布。提案带平台部分时，要等平台管理员先应用它。',
+      '在本工作区应用发来的管理员提案，记成一条安装记录，可从那里撤销；发布的版本记为智能体起草、由你发布。提案带平台部分时，要等平台管理员先应用它。',
     enHint:
       'Applies an admin proposal sent here as one install record, which can be rolled back from there; each version it publishes is recorded as drafted by an agent and published by you. When the proposal has a platform part, a platform administrator applies that part first.',
   },
@@ -2157,10 +2172,10 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       "Installs the pack's latest version into this workspace as reviewed, leaving an install record.",
   },
-  // S11 P1-B: 能力包 · 安装历史.
+  // S11 P1-B: 能力包 · 安装记录.
   list_change_segments: {
-    zh: '查看安装历史',
-    en: 'List install history',
+    zh: '列出安装记录',
+    en: 'List install records',
     zhHint: '列出本工作区每次安装或升级能力包留下的安装记录，最新的在前。',
     enHint:
       'Lists the install records each pack install or upgrade left in this workspace, newest first.',
@@ -2187,7 +2202,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       'Returns each change of an install record to what it was (each ontology, Skill or Worker goes back a version, or is no longer installed; an Operation publishes its previous approval settings again); data already written stays.',
   },
-  // S11 P1-E: 安装历史 · 核验.
+  // S11 P1-E: 安装记录 · 核验.
   verify_change_segment: {
     zh: '核验安装记录',
     en: 'Verify install record',
@@ -2421,15 +2436,15 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '写入的关系不符合本体约束，被拒绝或告警。',
     enHint: 'A link write did not fit the ontology; it was refused or flagged.',
   },
-  // UX acceptance of #650 (P3-1/P3-2): named as 能力包 · 安装历史 names them — each pack install
+  // UX acceptance of #650 (P3-1/P3-2): named as 能力包 · 安装记录 names them — each pack install
   // or upgrade is one 安装记录, each thing it changed one 改动项.
   'change_item.apply': {
     zh: '改动项已写入',
     en: 'Change written',
     zhHint:
-      '安装或升级能力包时，安装记录里的一项改动已写入（如发布的本体版本），记下来源、前后版本和确认人。在「能力包 · 安装历史」里查看。',
+      '安装或升级能力包时，安装记录里的一项改动已写入（如发布的本体版本），记下来源、前后版本和确认人。在「能力包 · 安装记录」里查看。',
     enHint:
-      'A change of an install record was written when a pack was installed or upgraded (such as the ontology version it published), with its source, before / after and who confirmed it. See Packs · Install history.',
+      'A change of an install record was written when a pack was installed or upgraded (such as the ontology version it published), with its source, before / after and who confirmed it. See Packs · Install records.',
   },
   'change_item.roll_back': {
     zh: '改动项已撤销',
@@ -3307,6 +3322,27 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
 export function actionLabel(name: string, t: Translate): string {
   const copy = ownEntry(ACTION_COPY, name);
   return copy ? t(copy.zh, copy.en) : name;
+}
+
+/** What an audit record says was done. Two actions turn an account or a workspace off and on again;
+ *  the status asked for is in the record, so it reads as the one of the two it was. */
+export function recordActionLabel(
+  record: { readonly action: string; readonly payload: unknown },
+  t: Translate,
+): string {
+  const params = (record.payload as { readonly params?: { readonly status?: unknown } } | null)
+    ?.params;
+  const status = params?.status;
+  if (status === 'active' || status === 'disabled') {
+    const off = status === 'disabled';
+    if (record.action === 'set_user_status') {
+      return off ? t('停用用户', 'Disable user') : t('启用用户', 'Enable user');
+    }
+    if (record.action === 'set_workspace_status') {
+      return off ? t('停用工作区', 'Disable workspace') : t('启用工作区', 'Enable workspace');
+    }
+  }
+  return actionLabel(record.action, t);
 }
 
 /** One-line description of a capability name or audit action, or null when the table has none. */

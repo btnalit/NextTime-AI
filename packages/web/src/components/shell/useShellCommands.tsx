@@ -29,7 +29,7 @@ import {
 } from './CommandPalette.js';
 import { ShortcutsDialog } from './ShortcutsDialog.js';
 import { visibleNavGroups } from './Sidebar.js';
-import type { ShellActions } from './shell-actions.js';
+import type { ShellActions, ShellWorkspace } from './shell-actions.js';
 
 /** How many recent chats the palette lists. */
 const PALETTE_CHATS = 5;
@@ -148,6 +148,26 @@ export function useShellCommands(input: ShellCommandsInput): {
     };
   }, [palette.open, chatClient, hasWorkspace]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `byRecency` reads browser storage, which a switch or another tab changes — read again on each page and each time the palette opens
+  const workspaces = useMemo(
+    (): ShellWorkspace[] =>
+      switchable
+        ? (userId === undefined
+            ? (memberships ?? [])
+            : byRecency(userId, memberships ?? [], (m) => m.workspaceId)
+          ).map((membership) => ({
+            id: membership.workspaceId,
+            name: workspaceNameWithPurpose(
+              membership.workspaceName,
+              membership.workspacePurpose,
+              t,
+            ),
+            role: roleLabel(membership.role, t),
+            current: membership.workspaceId === selectedWorkspaceId,
+          }))
+        : [],
+    [switchable, userId, memberships, selectedWorkspaceId, t, active, palette.open],
+  );
   const sections = useMemo((): PaletteSection[] => {
     const actions: PaletteItem[] = [];
     if (canChat && !onPlatform) {
@@ -239,23 +259,16 @@ export function useShellCommands(input: ShellCommandsInput): {
       })),
     );
 
-    const workspaces: PaletteItem[] = switchable
-      ? (userId === undefined
-          ? (memberships ?? [])
-          : byRecency(userId, memberships ?? [], (m) => m.workspaceId)
-        ).map((membership) => ({
-          id: `workspace:${membership.workspaceId}`,
-          label: workspaceNameWithPurpose(membership.workspaceName, membership.workspacePurpose, t),
-          detail: roleLabel(membership.role, t),
-          icon: 'grid' as const,
-          current: membership.workspaceId === selectedWorkspaceId,
-          run: () => {
-            if (membership.workspaceId !== selectedWorkspaceId) {
-              onSwitchWorkspace?.(membership.workspaceId);
-            }
-          },
-        }))
-      : [];
+    const workspaceItems: PaletteItem[] = workspaces.map((workspace) => ({
+      id: `workspace:${workspace.id}`,
+      label: workspace.name,
+      detail: workspace.role,
+      icon: 'grid' as const,
+      current: workspace.current,
+      run: () => {
+        if (!workspace.current) onSwitchWorkspace?.(workspace.id);
+      },
+    }));
 
     const recent: PaletteItem[] = hasWorkspace
       ? chats.map((chat) => ({
@@ -270,7 +283,7 @@ export function useShellCommands(input: ShellCommandsInput): {
     return [
       { id: 'actions', title: t('操作', 'Actions'), items: actions },
       { id: 'pages', title: t('页面', 'Pages'), items: pages },
-      { id: 'workspaces', title: t('工作区', 'Workspaces'), items: workspaces },
+      { id: 'workspaces', title: t('工作区', 'Workspaces'), items: workspaceItems },
       { id: 'chats', title: t('最近对话', 'Recent chats'), items: recent },
     ];
   }, [
@@ -289,11 +302,10 @@ export function useShellCommands(input: ShellCommandsInput): {
     role,
     authMode,
     selectedWorkspaceId,
-    userId,
     isAdmin,
     hasWorkspace,
     active,
-    memberships,
+    workspaces,
     onSwitchWorkspace,
     chats,
   ]);
@@ -345,6 +357,7 @@ export function useShellCommands(input: ShellCommandsInput): {
     creatingChat,
     canSwitchWorkspace: switchable,
     switchWorkspace: switchable && onSwitchWorkspace !== undefined ? onSwitchWorkspace : null,
+    workspaces,
     singleKeys,
   };
   const overlays = (

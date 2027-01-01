@@ -126,7 +126,7 @@ function scriptedHttp(script: Script): CapabilityCaller & {
   };
 }
 
-function show(http: CapabilityCaller) {
+function show(http: CapabilityCaller, platformAdmin = false) {
   render(
     <GateAddressChangeSheet
       http={http}
@@ -134,6 +134,7 @@ function show(http: CapabilityCaller) {
       onOpenChange={vi.fn()}
       gatekeeperId={GATE}
       gateName="notes"
+      platformAdmin={platformAdmin}
     />,
   );
 }
@@ -170,6 +171,14 @@ describe('GateAddressChangeSheet (legacy 701)', () => {
     fireEvent.click(proposeButton());
     await screen.findByTestId('gate-address-change-pending');
     expect(screen.queryByTestId('gate-address-change-outcome')).toBeNull();
+  });
+
+  it.each([
+    [false, '提交后请尽快联系平台管理员审批'],
+    [true, '提交后尽快审批'],
+  ])('platform administrator %s: who decides the move soon — %s', async (platformAdmin, words) => {
+    show(scriptedHttp({}), platformAdmin);
+    expect((await screen.findByTestId('gate-address-change-secret')).textContent).toContain(words);
   });
 
   it('mints a secret for the new address, previews it with that secret, and proposes what was previewed', async () => {
