@@ -956,9 +956,10 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   get_goal_stats: {
     zh: '目标成效',
     en: 'Goal results',
-    zhHint: '统计目标的达成、人的介入和事后反证，以及检查、审批用时和直接委派的次数；只给数字。',
+    zhHint:
+      '统计目标怎么结束、人介入了几次、有多少事后被标为没达成，以及检查、审批用时和直接委派；只给数字。',
     enHint:
-      'Counts how goals ended, how often people stepped in and what was refuted later, with checks, approval times and direct delegations. Numbers only.',
+      'Counts how goals ended, how often people stepped in and how many were marked as not achieved afterwards, with checks, approval times and direct delegations. Numbers only.',
   },
   get_goal_revision: {
     zh: '查看目标计划版本',
