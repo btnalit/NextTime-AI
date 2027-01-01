@@ -35,6 +35,7 @@ import {
   goalSteps,
   isStepAuthorityHint,
   isStepContractHint,
+  isTerminalGoalStatus,
   planCheckSentence,
   planHintKey,
   planHintText,
@@ -69,6 +70,7 @@ import { AbsenceBaselineLine, AbsenceBasis } from './AbsenceBasis.js';
 import { ActionChip } from './ActionChip.js';
 import type { GoalOperationOutcome } from './GoalOperationsBar.js';
 import { OutputContractFields, OutputProblemList } from './OutputContract.js';
+import { WorkerFactsLine } from './StepFactsLine.js';
 import { StepKindChip, StepKindFields } from './StepKindFields.js';
 import { StepTrialApproval } from './StepTrialApproval.js';
 import { WorkerSpecFields } from './WorkerSpecFields.js';
@@ -403,6 +405,9 @@ function StepItem({
     : null;
   // Legacy 582: a step the pause says did not start does not read 「可以开始」.
   const held = detail && run ? stepHeldLabel(detail, view.key, t) : null;
+  // Legacy 1186: not on a goal that ended. Its steps may have run before the kernel went by their
+  // capabilities, and each one's task says how many facts it wrote.
+  const factsLine = detail !== undefined && !isTerminalGoalStatus(detail.status);
   return (
     <li
       className="goal-step stack-s"
@@ -480,8 +485,11 @@ function StepItem({
           worker={workerStep.worker}
           http={http}
           gateNames={gateNames}
+          facts={factsLine}
           t={t}
         />
+      ) : workerStep && factsLine ? (
+        <WorkerFactsLine worker={workerStep.worker} http={http} t={t} />
       ) : null}
 
       {admission && (admission.kind === 'checked' || workerStep?.spec) ? (

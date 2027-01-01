@@ -314,6 +314,8 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
    alice 同意后才继续，走到达成（`journey-checkpoint`）。走的就是真实模型那条场景的代码（`host-accept-real-model.md` §10），只有计划是写好的；
    再拿几份答案已知的计划核对判定：没有检查点的、由别人决定的、没人要求却有的，都要认得出（`journey-checkpoint-told-apart`）。
 
+平时还多一行 `NOTE journey-house-rule not run: …`：本地约定的巡检只在演练带 `--house-rule` 时跑，见 `host-accept-real-model.md` §13。
+
 没设 `ACCEPT_JOURNEYS=1` 时什么也不埋，日志里一行 `NOTE journeys the journey scenarios not run: …`，最后照样是 `S2 OK`。
 `scripts/staging-rehearsal.sh` 设了这一项，所以每次预演都跑。**不要在生产主机上设**：埋的容器里有几个是故意坏的，会出现在维护者的巡检里。
 同样的旅程在真实模型下走，见 `host-accept-real-model.md` §10。

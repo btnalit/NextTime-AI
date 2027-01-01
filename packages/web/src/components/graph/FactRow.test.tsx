@@ -8,10 +8,9 @@ import { FactRow } from './FactRow.js';
 import { parseFactValue, valueChanges } from './SupersedeFactDialog.js';
 import { FACTS, NOW, type ScriptedHttp, fact, iso, scriptedHttp } from './test-fixtures.js';
 
-// The row pushes its toasts through the app's toast hook; observe the pushes directly (this test
-// file stays off the legacy `components/ui/*` import allowlist).
+// The row pushes its toasts through the app's toast hook; observe the pushes directly.
 const toastPush = vi.hoisted(() => vi.fn());
-vi.mock('../ui/Toast.js', () => ({
+vi.mock('../kit/toast.js', () => ({
   useToast: () => ({ push: toastPush, dismiss: () => undefined }),
 }));
 
@@ -27,7 +26,7 @@ function expectToast(title: string): void {
 /**
  * components/graph/FactRow.test: the Fact row's write actions — STATUS leftover 89's 附人工确认
  * (`attest_fact`, then 验证 goes through) and coverage gap G2's 取代 / 作废 (`supersede_fact`,
- * `invalidate_fact`), each behind its own confirm surface, all from the row's 更多 menu.
+ * `invalidate_fact`), each behind its own confirm surface, all from the row's 「⋯」 menu.
  */
 
 const F1 = FACTS[0] as FactWire;
@@ -85,12 +84,67 @@ describe('FactRow — row menu availability', () => {
     expect(screen.queryByTestId('graph-fact-menu')).toBeNull();
   });
 
-  it('lists 附人工确认, 取代 and 作废', async () => {
+  it('lists 溯源, 附人工确认, 取代 and 作废', async () => {
     renderRow({ http: scriptedHttp() });
     openMenu();
+    expect((await screen.findByTestId('graph-fact-provenance')).textContent).toBe('溯源');
     expect((await screen.findByTestId('graph-fact-attest')).textContent).toBe('附人工确认');
     expect(screen.getByTestId('graph-fact-supersede').textContent).toBe('取代…');
     expect(screen.getByTestId('graph-fact-invalidate').textContent).toBe('作废…');
+  });
+});
+
+describe('FactRow — what the row says (modules-design 11.6)', () => {
+  const second = () => document.querySelector('.graph-fact-facts')?.textContent;
+
+  it('reads relation, direction and neighbour, then how it is known and when', () => {
+    renderRow({
+      http: scriptedHttp(),
+      fact: fact({ id: 'f-a', lastObservedAt: iso(-10 * 60_000) }),
+    });
+    expect(
+      screen.getByTestId('graph-fact-row').querySelector('.graph-fact-line')?.textContent,
+    ).toBe(`runs_on ←${'来自'} c-1`);
+    expect(second()).toBe('观测10 分钟前');
+    cleanup();
+    renderRow({
+      http: scriptedHttp(),
+      fact: fact({ id: 'f-b', epistemicStatus: 'inferred', lastObservedAt: null }),
+    });
+    expect(second()).toBe('推断还没验证');
+    cleanup();
+    // Verified by a person, never observed: 「还没验证」 would contradict the word before it.
+    renderRow({
+      http: scriptedHttp(),
+      fact: fact({
+        id: 'f-c',
+        epistemicStatus: 'verified',
+        lastObservedAt: null,
+        recordedAt: iso(-3 * 60_000),
+      }),
+    });
+    expect(second()).toBe('已验证3 分钟前记录');
+  });
+
+  it('leaves 溯源 as a button where it is the only thing to do, and a plain click walks', () => {
+    const onExpand = vi.fn();
+    render(
+      <ul>
+        <FactRow
+          fact={F1}
+          objectId="h-1"
+          asOf={NOW}
+          onExpand={onExpand}
+          onProvenance={() => undefined}
+        />
+      </ul>,
+    );
+    expect(screen.getByTestId('graph-fact-provenance').tagName).toBe('BUTTON');
+    const name = screen.getByTestId('graph-fact-neighbour');
+    fireEvent.click(name, { ctrlKey: true });
+    expect(onExpand).not.toHaveBeenCalled();
+    fireEvent.click(name);
+    expect(onExpand).toHaveBeenCalledWith('c-1');
   });
 });
 

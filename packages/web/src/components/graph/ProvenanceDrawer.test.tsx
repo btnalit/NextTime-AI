@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { formatDateTime } from '../../lib/format.js';
 import { HttpError } from '../../lib/http-client.js';
 import { ProvenanceDrawer } from './ProvenanceDrawer.js';
 import { CONFLICT, EXPLAIN_F1, FACTS, NOW, iso, scriptedHttp } from './test-fixtures.js';
@@ -71,6 +72,37 @@ describe('ProvenanceDrawer', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  // What the Fact row has no room for stands here.
+  it('says how the Fact is known, how sure, and since when it holds', async () => {
+    const fact = { ...(FACTS[0] as (typeof FACTS)[number]), confidence: 0.9 };
+    const from = '2026-09-01T08:00:00.000Z';
+    const until = '2026-09-02T08:00:00.000Z';
+    const { rerender } = render(
+      <ProvenanceDrawer
+        http={scriptedHttp()}
+        fact={{ ...fact, validFrom: from, validUntil: null }}
+        asOf={NOW}
+        onClose={() => undefined}
+      />,
+    );
+    const details = () => screen.getByTestId('graph-provenance-facts').textContent;
+    expect(details()).toContain('认知状态观测');
+    expect(details()).toContain('置信0.90');
+    expect(details()).toContain(`有效期自 ${formatDateTime(from)}`);
+    expect(details()).toContain(`记录${formatDateTime(fact.recordedAt)}`);
+    rerender(
+      <ProvenanceDrawer
+        http={scriptedHttp()}
+        fact={{ ...fact, validFrom: from, validUntil: until, confidence: null }}
+        asOf={NOW}
+        onClose={() => undefined}
+      />,
+    );
+    expect(details()).toContain(`${formatDateTime(from)} – ${formatDateTime(until)}`);
+    expect(details()).not.toContain('置信');
+    await screen.findByTestId('graph-provenance-chain');
   });
 
   // STATUS leftover 89: a person's own confirmation shows as its own labelled row — who, when,

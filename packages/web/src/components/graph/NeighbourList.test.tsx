@@ -25,12 +25,11 @@ describe('NeighbourList / FactRow', () => {
     expect(rows.map((row) => row.getAttribute('data-fact-id'))).toEqual(['f-3', 'f-1', 'f-2']);
     expect(rows.map((row) => row.getAttribute('data-direction'))).toEqual(['out', 'in', 'in']);
     const f2 = rows[2] as HTMLElement;
-    expect(within(f2).getByTestId('graph-fact-conflict')).toBeTruthy();
     expect(f2.getAttribute('data-freshness')).toBe('conflict');
-    // Without a page-level Object cache the neighbour chip is the bare-id fallback, never empty.
-    expect(within(f2).getByTestId('graph-fact-neighbour').className).toContain('ref-chip-bare');
+    // Without a page-level Object cache the neighbour is its short id, never empty.
+    expect(within(f2).getByTestId('graph-fact-neighbour').textContent).toBe('c-2');
 
-    fireEvent.click(within(f2).getByTestId('graph-fact-expand'));
+    fireEvent.click(within(f2).getByTestId('graph-fact-neighbour'));
     expect(onExpand).toHaveBeenCalledWith('c-2');
     fireEvent.click(within(f2).getByTestId('graph-fact-provenance'));
     expect(onProvenance).toHaveBeenCalledWith(FACTS[1]);
@@ -52,7 +51,7 @@ describe('NeighbourList / FactRow', () => {
     );
     expect(screen.getAllByTestId('graph-fact-row')).toHaveLength(GROUP_PREVIEW_ROWS);
     const more = screen.getByTestId('graph-group-show-all');
-    expect(more.textContent).toContain(`(${GROUP_PREVIEW_ROWS + 3})`);
+    expect(more.textContent).toBe('还有 3 条 runs_on，显示全部');
     fireEvent.click(more);
     expect(screen.getAllByTestId('graph-fact-row')).toHaveLength(GROUP_PREVIEW_ROWS + 3);
     expect(screen.queryByTestId('graph-group-show-all')).toBeNull();
@@ -62,7 +61,7 @@ describe('NeighbourList / FactRow', () => {
     );
   });
 
-  it('shows a self-link without an Expand button', () => {
+  it('shows a self-link as itself, with nowhere to walk to', () => {
     const self = fact({ id: 'f-self', sourceObjectId: 'h-1', targetObjectId: 'h-1' });
     render(
       <NeighbourList
@@ -76,7 +75,7 @@ describe('NeighbourList / FactRow', () => {
     );
     const row = screen.getByTestId('graph-fact-row');
     expect(row.getAttribute('data-direction')).toBe('self');
-    expect(within(row).queryByTestId('graph-fact-expand')).toBeNull();
+    expect(within(row).getByTestId('graph-fact-neighbour').tagName).toBe('SPAN');
     expect(within(row).getByTestId('graph-fact-provenance')).toBeTruthy();
   });
 });

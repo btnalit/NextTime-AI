@@ -76,6 +76,7 @@ import {
 import { StepAdmissionLine } from './GoalStepsSection.js';
 import { OutputContractFields } from './OutputContract.js';
 import { StepChangeList } from './StepChangeList.js';
+import { WorkerFactsLine } from './StepFactsLine.js';
 import { StepKindChip, StepKindFields } from './StepKindFields.js';
 import { WorkerSpecFields } from './WorkerSpecFields.js';
 
@@ -1126,8 +1127,11 @@ function ProposedStep({
             worker={workerStep.worker}
             http={http}
             gateNames={gateNames}
+            facts
             t={t}
           />
+        ) : workerStep ? (
+          <WorkerFactsLine worker={workerStep.worker} http={http} t={t} />
         ) : null}
         {workerStep?.bindings && workerStep.bindings.length > 0 ? (
           <ul className="stack-s wrap-anywhere">
