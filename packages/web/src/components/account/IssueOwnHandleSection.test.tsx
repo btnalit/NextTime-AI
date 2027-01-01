@@ -198,4 +198,29 @@ describe('IssueOwnHandleSection', () => {
       }),
     );
   });
+
+  it('batch 14d: with no system in scope, the dialog speaks of reading only when the Handle can read', async () => {
+    for (const [capabilities, said] of [
+      [['observe_operation', '<gate>.<op>'], '能做 1 项，除了只读的调用，没有能用的系统。'],
+      [['propose_goal'], '能做 1 项，没有能用的系统。'],
+    ] as const) {
+      const call = vi.fn(async (name: string) =>
+        name === 'list_gatekeepers'
+          ? { items: [], nextCursor: null }
+          : {
+              handle: 'h_own',
+              sessionId: 's-1',
+              sessionShortId: '0f3a9c21',
+              sessionNote: null,
+              onBehalfOf: 'p-1',
+              expiresAt: '2026-09-10T00:00:00.000Z',
+              scope: { capabilities, resources: {} },
+            },
+      );
+      render(<IssueOwnHandleSection http={{ call } as unknown as CapabilityCaller} />);
+      fireEvent.click(screen.getByTestId('ioh-submit'));
+      expect((await screen.findByTestId('issue-own-handle-scope')).textContent).toBe(said);
+      cleanup();
+    }
+  });
 });

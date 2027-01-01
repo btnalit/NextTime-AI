@@ -104,7 +104,9 @@ function issuedScopeText(
   const named = gates.length > 0 && gates.length <= 3 && known.length === gates.length;
   const systems =
     gates.length === 0
-      ? t('除了只读的调用，没有能用的系统', 'no system beyond reading')
+      ? scope.capabilities.includes('observe_operation')
+        ? t('除了只读的调用，没有能用的系统', 'no system beyond reading')
+        : t('没有能用的系统', 'no system')
       : named
         ? t(`能用的系统：${known.join('、')}`, `systems: ${known.join(', ')}`)
         : t(`能用 ${gates.length} 个系统`, `${gates.length} systems`);

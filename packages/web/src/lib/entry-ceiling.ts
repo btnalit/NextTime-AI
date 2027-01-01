@@ -56,8 +56,8 @@ const ENTRY_CEILING_EXTRA_CAPABILITY_NAMES: readonly CapabilityName[] = [
   'read_attachment',
 ];
 
-/** The kernel's placeholder for reading through any gate: in every scope it answers with, and not a
- *  capability a person picks or counts. */
+/** The kernel's placeholder for reading through any gate: in the scope it answers with when none was
+ *  asked for, and not a capability a person picks or counts. */
 const GATE_OBSERVE_PLACEHOLDER = '<gate>.<op>';
 
 /** How many capabilities a Handle's answered scope holds, counted as the form counts them. */
