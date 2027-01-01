@@ -36,7 +36,7 @@
  * request names one of them. So the batch is sent with `storableText` of every string
  * (`storable-text.ts`); the queue and this proxy's own log line keep the record as it was.
  */
-import type { LlmUsageRefusalScope, LlmUsageStatus } from '@nexttime/shared';
+import type { LlmUsagePurpose, LlmUsageRefusalScope, LlmUsageStatus } from '@nexttime/shared';
 import { storableText } from './storable-text.js';
 
 export interface LlmUsageRecord {
@@ -63,6 +63,9 @@ export interface LlmUsageRecord {
   /** On a `refused` record only — which workspace budget ran out (legacy 589), or
    *  `workspace_allowed_models` (M1). */
   readonly refusalScope?: LlmUsageRefusalScope;
+  /** E4-1b: what the request said it was for (`MODEL_CALL_PURPOSE_HEADER`), copied as said — the
+   *  kernel decides whether this session may say it. Absent when it said nothing it knows. */
+  readonly purpose?: LlmUsagePurpose;
   /** R-67: a UUID minted for the one upstream request this record meters (proxy.ts), resent
    *  unchanged on every retry — the kernel's dedupe key, so concurrent requests under one Handle
    *  that start in the same millisecond stay separate records. */

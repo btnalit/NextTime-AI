@@ -67,13 +67,13 @@ describe.runIf(DATABASE_URL !== undefined)('recordUsage — integration (real Po
     return id;
   }
 
-  async function insertSession(ws: string, principalId: string): Promise<string> {
+  async function insertSession(ws: string, principalId: string, kind = 'entry'): Promise<string> {
     return withWorkspace(pool, { workspaceId: ws, principalId }, async (client) => {
       const id = randomUUID();
       await client.query(
         `insert into sessions (workspace_id, id, principal_id, kind, on_behalf_of, status)
-         values ($1, $2, $3, 'entry', $4, 'ready')`,
-        [ws, id, principalId, principalId],
+         values ($1, $2, $3, $5, $4, 'ready')`,
+        [ws, id, principalId, principalId, kind],
       );
       return id;
     });
@@ -380,6 +380,103 @@ describe.runIf(DATABASE_URL !== undefined)('recordUsage — integration (real Po
       skipRoleSwitch: true,
     });
     expect(totals.find((row) => row.workspaceId === freshWorkspaceId)?.total).toBe(850);
+  });
+
+  // E4-1b (migrations/llm-usage/0006): a call the entry agent made for its memory, not in a Turn.
+  describe('what a call was for (E4-1b)', () => {
+    async function purposeWorkspace(name: string, kind = 'entry') {
+      const id = await adminInsertWorkspace(name);
+      const owner = await adminInsertPrincipal(id, 'owner');
+      const session = await insertSession(id, owner, kind);
+      const jti = await issueTestHandle(id, owner, session);
+      const scope = { workspaceId: id, principalId: session };
+      const record = (overrides: Partial<LlmUsageRecord> = {}): LlmUsageRecord =>
+        baseRecord({
+          workspaceId: id,
+          sessionId: session,
+          jti,
+          requestId: randomUUID(),
+          ...overrides,
+        });
+      const stored = () =>
+        withWorkspace(pool, scope, async (client) => {
+          const res = await client.query<{ purpose: string | null; turn_id: string | null }>(
+            `select purpose, turn_id from llm_usage where workspace_id = $1
+              order by purpose nulls last`,
+            [id],
+          );
+          return res.rows;
+        });
+      return { id, scope, record, stored };
+    }
+
+    it('stores an entry agent’s memory call with its purpose and no Turn, whichever Turn is running', async () => {
+      const ws = await purposeWorkspace('llm-usage-purpose-entry');
+      const runningTurn = randomUUID();
+      const asked: string[] = [];
+      const memory = ws.record({ purpose: 'memory', startedAt: '2026-12-01T10:00:00.000Z' });
+      const inTurn = ws.record({ startedAt: '2026-12-01T10:00:01.000Z' });
+      const result = await withWorkspace(pool, ws.scope, (client) =>
+        recordUsage(client, [memory, inTurn], {
+          resolveTurnId: (_sessionId, startedAt) => {
+            asked.push(startedAt);
+            return runningTurn;
+          },
+        }),
+      );
+      expect(result).toEqual({ inserted: 2, rejected: 0 });
+      expect(await ws.stored()).toEqual([
+        { purpose: 'memory', turn_id: null },
+        { purpose: null, turn_id: runningTurn },
+      ]);
+      expect(asked).toEqual([inTurn.startedAt]);
+    });
+
+    it.each(['worker_run', 'admin_agent', 'mcp_session', 'web', 'service'])(
+      'ignores what a %s session’s call says it was for: no purpose stored, its Turn as before',
+      async (kind) => {
+        const ws = await purposeWorkspace(`llm-usage-purpose-${kind}`, kind);
+        const turnId = randomUUID();
+        await withWorkspace(pool, ws.scope, (client) =>
+          recordUsage(client, [ws.record({ purpose: 'memory' })], { resolveTurnId: () => turnId }),
+        );
+        expect(await ws.stored()).toEqual([{ purpose: null, turn_id: turnId }]);
+      },
+    );
+
+    it('counts a memory call toward both daily budgets, as any other call', async () => {
+      const ws = await purposeWorkspace('llm-usage-purpose-budget');
+      const result = await withWorkspace(pool, ws.scope, (client) =>
+        recordUsage(
+          client,
+          [ws.record({ purpose: 'memory', inputTokens: 900, outputTokens: 0, costUsd: 9 })],
+          { dailyTokenBudgetTokens: 1000, dailyCostBudgetUsd: 10 },
+        ),
+      );
+      expect(result.budgetWarnings).toEqual([
+        { budget: 'workspace_daily_tokens', percent: expect.closeTo(90, 5) },
+        { budget: 'workspace_daily_cost', percent: expect.closeTo(90, 5) },
+      ]);
+    });
+
+    it('the database takes no purpose on a Turn’s call, and none it does not know', async () => {
+      const ws = await purposeWorkspace('llm-usage-purpose-check');
+      await withWorkspace(pool, ws.scope, (client) =>
+        recordUsage(client, [ws.record()], { resolveTurnId: () => randomUUID() }),
+      );
+      const set = (assignment: string) =>
+        withWorkspace(
+          pool,
+          ws.scope,
+          (client) =>
+            client.query(`update llm_usage set ${assignment} where workspace_id = $1`, [ws.id]),
+          { skipRoleSwitch: true },
+        );
+      await expect(set("purpose = 'memory'")).rejects.toThrow(/llm_usage_purpose/);
+      await expect(set("purpose = 'billing', turn_id = null")).rejects.toThrow(/llm_usage_purpose/);
+      await set("purpose = 'memory', turn_id = null");
+      expect(await ws.stored()).toEqual([{ purpose: 'memory', turn_id: null }]);
+    });
   });
 
   // M2: the daily cost quota warns at 80% the same way — once, on the batch that crosses it.
