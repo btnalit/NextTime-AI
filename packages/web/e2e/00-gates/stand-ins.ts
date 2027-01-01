@@ -634,6 +634,22 @@ const AUDIT_ROWS = [
   }),
 ];
 
+/** 平台 · 概览: the kernel's own answer, with the changes written at one instant put in order of their
+ *  action. One transaction can write two of them (issuing the model admin token does), which come
+ *  back in order of a random id — and the first row's title is the last thing on this screen. */
+export async function orderTiedPlatformChanges(page: Page): Promise<void> {
+  await page.route('**/api/cap/platform_overview', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      result?: { recentAudit: { readonly createdAt: string; readonly action: string }[] };
+    };
+    body.result?.recentAudit.sort(
+      (a, b) => b.createdAt.localeCompare(a.createdAt) || a.action.localeCompare(b.action),
+    );
+    await route.fulfill({ response, json: body });
+  });
+}
+
 /** The stack's own first screen of audit records is not the same on two runs: rows written in one
  *  transaction tie on time, and the names in them are minted per run. */
 export async function standInAudit(page: Page): Promise<void> {

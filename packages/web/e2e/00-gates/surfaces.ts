@@ -9,7 +9,7 @@ import {
 } from '../lib/auth.js';
 import { settleForCapture } from '../lib/determinism.js';
 import { test } from '../lib/test.js';
-import { standInAudit } from './stand-ins.js';
+import { orderTiedPlatformChanges, standInAudit } from './stand-ins.js';
 
 /**
  * e2e/00-gates/surfaces.ts: the enumerated set of console routes S8 W1-B's three CI gates
@@ -377,6 +377,7 @@ export const SURFACES: readonly Surface[] = [
     // `platform_status` read (the healthz probe) found, which lands after the heading — waiting for
     // it keeps all three widths on the loaded page rather than whichever the probe beat.
     ready: (page) => page.getByTestId('platform-health-strip'),
+    standIns: orderTiedPlatformChanges,
   },
   {
     id: 'platform-workspaces',
