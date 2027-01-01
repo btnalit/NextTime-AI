@@ -28,7 +28,7 @@ export const TERMS: readonly Term[] = [
     zh: '动作',
     en: 'action',
     means:
-      '门发布的一件能做的事。只读的直接调用；执行类的要授权，并按审批规则审批。「操作」只用作普通的词（这个按钮、这次点击），审计里的「读操作」指平台能力的调用',
+      '门上已发布的一件能做的事。只读的直接调用；执行类的要授权，并按审批规则审批。「操作」只用作普通的词（这个按钮、这次点击），审计里的「读操作」指平台能力的调用',
     retired: {
       zh: /(?<![\w./-])(Operations?|(?<!GitHub )Actions?)(?![\w./-])|(已发布的?|只读|执行类|可调用的?|高影响|门|任何|任何只读|其余|… ?个|不放行的)操作|操作步/,
       en: /(?<![\w./-])Operations?\b(?![./])|\b(published|read|write|execute-class|gate|an|this gate’s) operations?\b(?!\.md)/,
@@ -62,7 +62,16 @@ export const TERMS: readonly Term[] = [
     concept: 'Principal (human)',
     zh: '成员',
     en: 'member',
+    means: '工作区里的任何一个人，不论角色。说 member 这个角色时把「角色」写出来，例如「角色：成员」',
     retired: { zh: /人类(用户|成员|所有者)|Principals?(?!\w)/, en: /\bPrincipals?\b/ },
+  },
+  {
+    concept: 'ActionType',
+    zh: '动作类型',
+    en: 'action type',
+    means:
+      '本体里的一条声明，和对象类型、关系并列。不是「动作」的种类：没有哪个动作指到它，审批和执行只看动作自己的设置',
+    retired: {},
   },
   {
     concept: 'Role owner',
@@ -92,6 +101,8 @@ export const TERMS: readonly Term[] = [
     concept: 'CapabilityHandle',
     zh: '会话凭证',
     en: 'Handle',
+    means:
+      '智能体、Worker 和平台外的客户端调用平台用的，限定范围、会到期。系统的凭证是另一回事：只在门里，智能体拿不到',
     retired: { zh: /(?<![\w./-])Handles?(?![\w./-])/, en: /\bsession credentials?\b/ },
   },
   {

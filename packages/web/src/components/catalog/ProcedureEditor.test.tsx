@@ -1922,7 +1922,7 @@ describe('ProcedureEditor (S6-A A2)', () => {
     expect(disabledInput.disabled).toBe(true);
     // Legacy 498: and whoever focuses it hears why, and where to go.
     expect(disabledInput.getAttribute('aria-describedby')?.split(' ')).toContain(none.id);
-    expect(step.textContent).not.toContain('手动输入：与门发布的动作名完全一致');
+    expect(step.textContent).not.toContain('手动输入：与门上已发布的动作名完全一致');
 
     // Only the declared and confirmed Operation is offered — not the unconfirmed one, nor one that
     // declares nothing.

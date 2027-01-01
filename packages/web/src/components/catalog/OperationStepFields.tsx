@@ -174,7 +174,7 @@ export function OperationStepFields({
           hint={
             manual && !noAbsenceChoice
               ? t(
-                  '手动输入：与门发布的动作名完全一致（区分大小写）。',
+                  '手动输入：与门上已发布的动作名完全一致（区分大小写）。',
                   'Manual entry: the action name exactly as the gate publishes it (case-sensitive).',
                 )
               : undefined

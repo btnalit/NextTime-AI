@@ -291,7 +291,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 
 ### 5.9 术语表（2026-12-22 对照 main）
 
-同一个概念在代码里、控制台上、对外说法里各叫什么。「代码里的名字」指 `packages/shared` 里的类型或枚举；那里没有同名类型的，写明它在哪。新写文档、提示词、控制台文案按「对外的说法」一列，不另造词。
+同一个概念在代码里、控制台上、对外说法里各叫什么。「代码里的名字」指 `packages/shared` 里的类型或枚举；那里没有同名类型的，写明它在哪。新写文档、提示词按「对外的说法」一列，不另造词。控制台上用哪个词以 `packages/web/src/terminology.ts` 为准（`terminology.guard.test.ts` 检查），本表和它不一致时改本表。
 
 | 概念 | 代码里的名字 | 对外的说法 | 不这样叫，以及边界 |
 |------|------------|-----------|------------------|
@@ -307,7 +307,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | 到点自动发起 | `Trigger`、`TriggerRevision`、`TriggerRun` | 定时任务 | 不是「事件 → WorkerDefinition 的映射」。它只建 GoalRun |
 | 门后外部系统里已有的一个流程 | 尚无。接入后它对平台就是一个 Operation | 静态 workflow | 不为它新建实体 |
 | 本体里的动作声明 | `ActionTypeDefinition`（本体 YAML 的 `actionTypes`） | 动作类型 | 和下一行是两套词表：策略、审批、执行读的是 Operation，不是它。两者不一致时系统不报错。**现状的规则**：一律以 Operation 上的治理字段为准，ActionType 上的同名字段只是声明；要不要在发布时核对两者一致，协调线程 2026-12-22 已定：不核对（两者之间没有映射，也没有本体声明过 `actionTypes`），ActionType 上的治理字段是声明性的，守卫 `scripts/guards/action-type-declarative.mjs`（`ci:guards`）不许策略、审批、执行路径读它（理由与将来做映射的触发条件见 `procedure-steps-in-goals-design-2026-12-22.md` §21） |
-| 门上一个可调用的接口 | `Operation`（接口清单的一行，带 `mode`、`blast_radius`、`auto_approvable` 等） | 接口（Operation） | 治理字段以它为准（I8、I17） |
+| 门上一个可调用的接口 | `Operation`（接口清单的一行，带 `mode`、`blast_radius`、`auto_approvable` 等） | 动作 | 治理字段以它为准（I8、I17）。不是上一行「动作类型」的一种 |
 | 验收条件的一项 | `AcceptanceCheck`，五种：`observe_predicate`、`observe_absent`、`fact_predicate`、`requester_confirm`、`review` | 验收检查 | 「平台检查」只指前三种（平台自己去观察）。执行者自报不是一种验收（I-G5） |
 | 做完了没有，做对了没有 | 执行状态 `GoalRunStatus`；目标结果 `GoalOutcome`（`achieved` / `not_achieved` / `reported`）与依据 `GoalOutcomeBasis` | 执行状态、目标结果 | 两个分开记。`completed` 不等于达成；`reported` 是只读定时运行的「已汇报」，不判达成 |
 | 达成之后请求人说它其实没达成 | `GoalRefutation`，原因 `GoalRefutationCause`；能力 `refute_goal`、`withdraw_goal_refutation` | 事后反证；按钮和记录里写「标为实际没达成」 | 不改目标结果，也不是一种目标结果：结论照旧是达成，旁边多一条记录。不是评测里草稿的判定 `refuted`（那是说草稿没有变好） |
@@ -316,7 +316,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | 管理员 Agent 交给人的一份提案 | `AdminProposal`、`AdminProposalSegment` | 管理员提案 | 它是变更计划的一种来源，不是另一套应用机制：工作区段被应用时记成一条 ChangeSegment，平台段记在平台自己的段表里（§5.10.5） |
 | 代码改动提议 | 尚无（`ChangeProposal` 只是方案里的名字，W5 的决策门没过） | — | 不要和上两行混用 |
 | agent 起草、人发布、不经模型执行的一段确定性逻辑 | 尚无（方案 `agent-authored-programs-design-2026-12-31.md` 里叫 Program、ProgramVersion、ProgramRun，未实现） | 程序 | 不是平台代码，也不是上一行的代码改动提议；不叫「工具」（已指 pi 内置工具、门工具、MCP 工具）。不能充当验收检查 |
-| 平台管理员的 agent | 会话种类 `admin_agent`、`ChatAgentKind`；能力上限是内核常量 `ADMIN_AGENT_CEILING_CAPABILITIES` | 管理员 Agent | 不是新的 Principal 种类：主体是那位管理员本人，靠会话种类区分 |
+| 平台管理员的 agent | 会话种类 `admin_agent`、`ChatAgentKind`；能力上限是内核常量 `ADMIN_AGENT_CEILING_CAPABILITIES` | 管理员智能体 | 不是新的 Principal 种类：主体是那位管理员本人，靠会话种类区分 |
 | 管理员 Agent 试东西的地方 | `workspaces.purpose = 'admin_trial'`、`AdminAgentTrialWorkspaceWire` | 试验工作区 | 普通工作区，没有特权；不是 2026-09 否决的「平台工作区」 |
 | 可装卸的一组内容 | 能力包：`packs/<name>/<version>/pack.yaml`，线上 `Pack*`、`PackInstallStatus` | 能力包 | 「领域包」仍指一个本体族文件，是能力包的一种组件；「模块」是只含一个本体组件的能力包 |
 | 草稿发布前的对比试跑 | `EvalSuite*`、`EvalCase*`、`EvalRun*`、`DraftEvaluation*` | 评测 | 对人全可见，对 agent 封闭（I-E4）。唯一的例外：提议者经 Handle 通道读得到自己草稿在开发集上的判定（`get_skill_draft_verdicts`），没有用例，也没有计数 |
