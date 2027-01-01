@@ -3080,6 +3080,12 @@ describe.runIf(DATABASE_URL !== undefined)(
             { key: 'tidy', worker, maxAttempts: 1, acceptance: [await serving()] },
           ],
         });
+        // Two that fail in one advance tie on when they did; the one created first is asked about.
+        await raw(
+          `update step_runs set created_at = created_at - interval '1 second'
+            where workspace_id = $1 and goal_run_id = $2 and step_key = 'renew'`,
+          [workspaceId, goalRunId],
+        );
         // All three failures are there for the one advance to read.
         await reportState(goalRunId, { read: 'another', tidy: 'done' }, requester);
         await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
