@@ -30,6 +30,7 @@
       "owner": "A",
       "tasks": ["RS2", "RS3", "RS3-3"],
       "verify": "staging：开工前已为真的目标暂停等决定（RS2）、被反证的目标不再是正面先例（RS3）；两项随上机版本上主机，第二轮真实目标里各出现过一次",
+      "reading": "RS2 那一半以第二轮至少一个真实目标记下了开工前的结果为准，「发现不对就暂停」由 staging S18 证明（维护者 2026-12-31 定）；RS3 那一半不变",
       "state": "open"
     },
     {
@@ -102,7 +103,7 @@
         { "id": "GO19a-2", "plan": "A5", "what": "审批步（检查点）的控制台，放开入口；带 staging 场景 S17", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19a-1"], "host": true, "mergedIn": 1976 },
         { "id": "RS2", "plan": "A6", "what": "开工前基线推广：契约 #1904、内核 #1986、控制台 #2007、提示词与 staging 场景 #2015；附一页「读数对照类检查」的设计", "design": "docs/pre-work-baseline-design-2026-12-23.md", "needs": ["GO19a-2"], "host": true, "mergedIn": 2015, "awaitsReal": { "since": "2026-12-31", "round": "v0.80.0 发版前的真实模型回归，带一个「重启」目标" } },
         { "id": "遗留 1186", "plan": "A7", "what": "一步可以声明不写事实，这一步就不给断言事实的能力", "needs": ["goal-deliverable"] },
-        { "id": "OC-0", "what": "读数对照检查：存下来的计划与流程读得懂它，输入仍然拒收，内核遇到就暂停；不带行为。内核、凭据席位对方案都通过后才开工；排在 RS2 最后一片合入之后，赶得上 v0.80.0 就带，赶不上随再下一版，不为它推迟发版", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["RS2"], "brief": "docs/briefs/OC-0.md" },
+        { "id": "OC-0", "what": "读数对照检查：存下来的计划与流程读得懂它，输入仍然拒收，内核遇到就暂停；不带行为。内核、凭据席位对方案都通过后才开工；#2022 已过评审，等 v0.80.0 的 tag 打出后合，随再下一版（协调线程 2026-12-31 定）", "pr": 2022, "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["RS2"], "brief": "docs/briefs/OC-0.md" },
         { "id": "OC-1", "what": "读数对照检查的内核与迁移（R3）。带 OC-0 的那一版发出之后才合入（版本定了由合并线程填 needsTag），合入后那一版是回滚底线", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["OC-0", "遗留 1186"], "brief": "docs/briefs/OC-1.md" },
         { "id": "OC-2", "what": "读数对照检查的控制台：确认卡、目标页步骤区、计划编辑器", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["OC-1"] },
         { "id": "OC-3", "what": "读数对照检查的提示词与旅程：入口与规划器提示词，巡检、盘点两条旅程，真实模型一轮", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["OC-2"] },
@@ -163,8 +164,8 @@
         { "id": "C-038", "plan": "C4", "what": "Task 带出所属 GoalRun 的引用", "host": true, "mergedIn": 1978 },
         { "id": "遗留 1238", "what": "记录每次运行有没有读技能正文，达成率、归因、草稿评测分开计数；点名挂载的技能正文直接放进系统提示（pi、内核、凭证三席位）", "host": true, "mergedIn": 1988 },
         { "id": "遗留 1251", "what": "审批规则：某个系统的规则暂停后，和针对所有系统的规则怎么接上（内核、凭证两个席位）；必须进 v0.80.0", "host": true, "mergedIn": 2002 },
-        { "id": "遗留 1248", "what": "登录失败的回答统一（内核、凭证两个席位）", "host": true, "pr": 1998 },
-        { "id": "遗留 1185", "plan": "C5", "what": "接入一个 SSH 系统的正式路径：清单三条、主机本地叠加文件的约定、接入演练", "host": true, "pr": 1999 },
+        { "id": "遗留 1248", "what": "登录失败的回答统一（内核、凭证两个席位）", "host": true, "mergedIn": 1998 },
+        { "id": "遗留 1185", "plan": "C5", "what": "接入一个 SSH 系统的正式路径：清单三条、主机本地叠加文件的约定、接入演练（第一片 #1999，已合入）；第二片：策略没配好的门不再显示健康（#2023），v0.80.0 的 tag 打出后合，赶在下一个上机版本之前", "host": true, "pr": 2023 },
         { "id": "遗留 1016", "what": "类遗留 1016 与遗留 1239：先出一页设计找共同边界，凭证席位定，再改", "needs": ["遗留 1248"] },
         { "id": "C-010", "what": "工作区侧重新启用、移出成员（协调线程 2026-12-26 定：排在遗留 1185 之后、1164 之前）" },
         { "id": "C-011", "what": "工作区侧断开系统（同上）" },
