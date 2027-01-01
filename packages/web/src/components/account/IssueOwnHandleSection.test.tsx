@@ -85,7 +85,7 @@ describe('IssueOwnHandleSection', () => {
           onBehalfOf: 'p-1',
           expiresAt: '2026-09-10T00:00:00.000Z',
           scope: {
-            capabilities: ['get_fact', 'propose_goal'],
+            capabilities: ['get_fact', 'propose_goal', '<gate>.<op>'],
             resources: { gatekeeper: ['gk-1'] },
           },
         };

@@ -12,7 +12,8 @@ import { CAPABILITY_REGISTRY, type Capability, type CapabilityName } from '@next
  * The kernel module is not importable from web (different package, and it is not re-exported
  * through `@nexttime/shared`), so this mirrors its two building blocks by hand:
  *   - every `group: 'graph'` capability (observe-only by construction) or `propose_*`-prefixed one
- *     — computed from the registry, never drifts;
+ *     that a Handle may carry at all (`channel: 'handle'`; some proposals are a person's only, made
+ *     in the console) — computed from the registry, never drifts;
  *   - the fixed extra names below, which must be kept in sync by hand with kernel's own
  *     `ENTRY_CEILING_EXTRA_CAPABILITY_NAMES` if that list ever changes.
  *
@@ -34,6 +35,7 @@ const ENTRY_CEILING_EXTRA_CAPABILITY_NAMES: readonly CapabilityName[] = [
   'explain',
   'list_allowed_operations',
   'report_task_result',
+  'report_tool_calls',
   'observe_operation',
   // S11 GO5c: the goals the Handle's person requested (`propose_goal` joins by its prefix).
   'get_goal',
@@ -42,11 +44,31 @@ const ENTRY_CEILING_EXTRA_CAPABILITY_NAMES: readonly CapabilityName[] = [
   'list_goal_unresolved_actions',
   // S11 GO17: the person's own earlier goals of the same kind, read before writing a plan.
   'find_goal_precedents',
+  // S10 E3-3: how the evaluations of the person's own Skill drafts came out.
+  'get_skill_draft_verdicts',
+  // C-006 TR3c: the person's own scheduled tasks (`propose_trigger` joins by its prefix).
+  'list_triggers',
+  'get_trigger',
+  'list_trigger_runs',
+  // C-005 AT2: the files the person sent in a message.
+  'list_chat_attachments',
+  'get_attachment',
+  'read_attachment',
 ];
+
+/** The kernel's placeholder for reading through any gate: in every scope it answers with, and not a
+ *  capability a person picks or counts. */
+const GATE_OBSERVE_PLACEHOLDER = '<gate>.<op>';
+
+/** How many capabilities a Handle's answered scope holds, counted as the form counts them. */
+export function scopeCapabilityCount(names: readonly string[]): number {
+  return names.filter((name) => name !== GATE_OBSERVE_PLACEHOLDER).length;
+}
 
 export function entryCeilingCapabilities(): readonly Capability[] {
   const names = new Set<string>(ENTRY_CEILING_EXTRA_CAPABILITY_NAMES);
   for (const capability of CAPABILITY_REGISTRY) {
+    if (capability.channel !== 'handle') continue;
     // S11 AA3b: what only an admin agent calls (`propose_admin_proposal`) is in no other Handle, as
     // the kernel's ceiling leaves it out.
     if (capability.adminAgentOnly) continue;

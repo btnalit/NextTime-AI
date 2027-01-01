@@ -2,7 +2,7 @@ import { type Capability, getCapability } from '@nexttime/shared';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { actionHint, actionLabel } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { entryCeilingCapabilities } from '../../lib/entry-ceiling.js';
+import { entryCeilingCapabilities, scopeCapabilityCount } from '../../lib/entry-ceiling.js';
 import {
   OWN_HANDLE_TTL_PRESET_DAYS,
   SECONDS_PER_DAY,
@@ -98,6 +98,7 @@ function issuedScopeText(
   names: ReadonlyMap<string, string>,
   t: Translate,
 ): string {
+  const count = scopeCapabilityCount(scope.capabilities);
   const gates = scope.resources.gatekeeper ?? [];
   const known = gates.map((id) => names.get(id)).filter((name) => name !== undefined);
   const named = gates.length > 0 && gates.length <= 3 && known.length === gates.length;
@@ -107,10 +108,7 @@ function issuedScopeText(
       : named
         ? t(`能用的系统：${known.join('、')}`, `systems: ${known.join(', ')}`)
         : t(`能用 ${gates.length} 个系统`, `${gates.length} systems`);
-  return t(
-    `能做 ${scope.capabilities.length} 项，${systems}。`,
-    `Capabilities: ${scope.capabilities.length}; ${systems}.`,
-  );
+  return t(`能做 ${count} 项，${systems}。`, `Capabilities: ${count}; ${systems}.`);
 }
 
 export interface IssueOwnHandleSectionProps {
@@ -155,7 +153,7 @@ function ScopeChoice({
   children,
 }: {
   readonly label: string;
-  readonly all: string;
+  readonly all: ReactNode;
   readonly unrestricted: boolean;
   readonly onChange: (unrestricted: boolean) => void;
   readonly disabled: boolean;
@@ -341,10 +339,16 @@ export function IssueOwnHandleSection({ http, onIssued, footnote }: IssueOwnHand
 
       <ScopeChoice
         label={t('能做什么', 'What it may do')}
-        all={t(
-          `智能体能用的全部（${entryCeiling.length} 项）`,
-          `All the agent may use (${entryCeiling.length})`,
-        )}
+        all={
+          <>
+            {t('智能体能用的全部（', 'All the agent may use (')}
+            {/* Grows with the registry: the screenshot gate must not fail for that. */}
+            <span className="tabular" data-volatile="">
+              {entryCeiling.length}
+            </span>
+            {t(' 项）', ')')}
+          </>
+        }
         unrestricted={capabilitiesUnrestricted}
         onChange={setCapabilitiesUnrestricted}
         disabled={submitting}
