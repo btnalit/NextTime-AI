@@ -338,7 +338,14 @@ const enumsUnderTest = [
     'GoalAcceptanceCheckKind',
     GOAL_ACCEPTANCE_CHECK_KIND_VALUES,
     GoalAcceptanceCheckKindSchema,
-    ['observe_predicate', 'observe_absent', 'fact_predicate', 'requester_confirm', 'review'],
+    [
+      'observe_predicate',
+      'observe_absent',
+      'fact_predicate',
+      'requester_confirm',
+      'review',
+      'observe_compare',
+    ],
   ],
   [
     'GoalAcceptanceCheckStatus',

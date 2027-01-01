@@ -27,6 +27,7 @@ import {
   PlanStepSchema,
   type Predicate,
   type ProcedureStep,
+  type ProposedWorkerPlanStep,
   STEP_KEY_PATTERN,
   type StepAcceptanceCheck,
   StepAcceptanceCheckSchema,
@@ -35,12 +36,15 @@ import {
   StepReconcileSchema,
   type WorkerPlanStep,
   type WorkerSpec,
+  type WorkerStepAcceptanceCheck,
   boundedEcho,
+  isStepCheckMade,
   isWorkerPlanStep,
   namesASecretField,
   operationAbsentAnswers,
   planStepKind,
   quotedName,
+  stepAcceptance,
   visibleText,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -152,6 +156,9 @@ import { actingStepKeys } from './plan-acts.js';
  * so a goal a later version made still reads here — masked as every plan is ({@link planAsRead}) —
  * but this version does not run them: `parsePlan` refuses a plan that holds one
  * ({@link kindNotRun}), and a running goal that reaches one pauses for a person (`advance.ts`).
+ * So with a Worker step's `observe_compare` acceptance check (OC-0, docs/reading-compare-check-
+ * design-2026-12-31.md): the schema knows it, and this version does not make it
+ * ({@link checksNotMade}).
  *
  * The plan's `acceptance` (S11 GO4a, plan §4.6, I-G5) — what has to hold before the goal is
  * achieved, checked once every step is done (`advance.ts` phase V, `acceptance-check.ts`); each
@@ -236,8 +243,9 @@ export {
 };
 export type { AcceptanceCheck, GoalPlan, PlanHint, PlanStep, StepAcceptanceCheck, StepReconcile };
 
-/** A step this version runs (GO19): a Worker's, or a person's to decide. */
-export type RunnablePlanStep = WorkerPlanStep | ApprovalPlanStep;
+/** A step this version runs (GO19): a Worker's — each acceptance check of it one this version makes
+ *  (OC-0) — or a person's to decide. */
+export type RunnablePlanStep = ProposedWorkerPlanStep | ApprovalPlanStep;
 
 /** A plan this version runs. */
 export type RunnablePlan = Omit<GoalPlan, 'steps'> & { readonly steps: RunnablePlanStep[] };
@@ -283,6 +291,18 @@ export function nestedProblem(key: string): string {
  *  whose plan already holds it pauses with. */
 export function kindNotRun(step: PlanStep): string {
   return `step "${step.key}": this version does not run ${planStepKind(step)} steps`;
+}
+
+/** OC-0: the acceptance checks of `step` this version does not make — why a plan with one is
+ *  refused, and what a goal whose plan already holds one pauses with. */
+export function checksNotMade(step: PlanStep): readonly string[] {
+  return stepAcceptance(step).flatMap((check, index) =>
+    isStepCheckMade(check)
+      ? []
+      : [
+          `step "${step.key}": acceptance[${index}] "${check.key}": this version does not make ${check.kind} checks`,
+        ],
+  );
 }
 
 /** RS2: `check` but for its `intent`. */
@@ -339,6 +359,7 @@ export function parsePlan(plan: unknown): RunnablePlan {
     problems.push(...reconcileShapeProblems(step, shaped.acceptance ?? [], lintBudget));
     problems.push(
       ...acceptanceShapeProblems(step.acceptance ?? [], lintBudget, `step "${step.key}": `),
+      ...checksNotMade(step),
     );
   }
   problems.push(...acceptanceShapeProblems(shaped.acceptance ?? [], lintBudget, ''));
@@ -350,8 +371,10 @@ export function parsePlan(plan: unknown): RunnablePlan {
     steps: shaped.steps.flatMap((step): RunnablePlanStep[] => {
       if (step.kind === 'operation') return [];
       if (step.kind === 'approval') return [step];
-      const { kind, ...entry } = step;
-      return [entry];
+      const { kind, acceptance, ...entry } = step;
+      return [
+        { ...entry, ...(acceptance ? { acceptance: acceptance.filter(isStepCheckMade) } : {}) },
+      ];
     }),
     ...(shaped.acceptance ? { acceptance: shaped.acceptance.map(withoutDefaultIntent) } : {}),
   };
@@ -376,7 +399,7 @@ function approvalPromptProblems(step: ApprovalPlanStep): readonly string[] {
  *  suspected credentials — the rules a reconcile check's predicate is under, for the same reasons —
  *  and no identity a fact check names an Object by carrying one ({@link factSelectorProblems}). */
 function acceptanceShapeProblems(
-  acceptance: readonly (AcceptanceCheck | StepAcceptanceCheck)[],
+  acceptance: readonly (AcceptanceCheck | WorkerStepAcceptanceCheck)[],
   lintBudget: PredicateLintBudget,
   prefix: string,
 ): readonly string[] {
@@ -402,6 +425,10 @@ function acceptanceShapeProblems(
     }
     // GO18: a review's own rules are `reviewShapeProblems`'s.
     if (check.kind === 'review') return;
+    // OC-0: refused whole ({@link checksNotMade}). The version that makes it (OC-1) judges its two
+    // paths here — their length in `lintBudget`, and the credential rule by name (I-OC5); no type
+    // asks for that.
+    if (check.kind === 'observe_compare') return;
     if (check.kind === 'fact_predicate') {
       for (const problem of factSelectorProblems(check.fact)) problems.push(`${where}: ${problem}`);
     }
@@ -938,35 +965,44 @@ function paramsMappers(map: MapParams) {
     at: string,
   ): V =>
     value.params === undefined ? value : { ...value, params: map(value.params, `${at}.params`) };
-  const observation = <C extends AcceptanceCheck | StepAcceptanceCheck>(check: C, at: string): C =>
+  const observation = <C extends AcceptanceCheck | WorkerStepAcceptanceCheck>(
+    check: C,
+    at: string,
+  ): C =>
     check.kind === 'observe_predicate' || check.kind === 'observe_absent'
       ? { ...check, check: withParams(check.check, `${at}.check`) }
-      : check;
-  return { withParams, observation };
+      : check.kind === 'observe_compare'
+        ? { ...check, observe: withParams(check.observe, `${at}.observe`) }
+        : check;
+  /** What a step says as `acceptance`: each observation's `params` mapped, or nothing. */
+  const acceptanceOf = <C extends WorkerStepAcceptanceCheck>(
+    step: { readonly acceptance?: readonly C[] },
+    at: string,
+  ): { acceptance?: C[] } =>
+    step.acceptance === undefined
+      ? {}
+      : {
+          acceptance: step.acceptance.map((check, j) =>
+            observation(check, `${at}.acceptance[${j}]`),
+          ),
+        };
+  return { withParams, observation, acceptanceOf };
 }
 
 /** `plan` with each of its call arguments — a step's `input` (an operation step's `params`), a
  *  reconcile declaration's action and check `params`, every acceptance observation's `params` —
  *  mapped by `map` (`at`: its path in the plan); the rest as it is. */
 function mapPlanParams(plan: GoalPlan, map: MapParams): GoalPlan {
-  const { withParams, observation } = paramsMappers(map);
+  const { withParams, observation, acceptanceOf } = paramsMappers(map);
   const mapStep = (step: PlanStep, at: string): PlanStep => {
     if (step.kind === 'approval') return step;
-    const acceptance =
-      step.acceptance === undefined
-        ? {}
-        : {
-            acceptance: step.acceptance.map((check, j) =>
-              observation(check, `${at}.acceptance[${j}]`),
-            ),
-          };
     if (step.kind === 'operation') {
       return {
         ...withParams(step, at),
         ...(step.reconcile !== undefined
           ? { reconcile: { check: withParams(step.reconcile.check, `${at}.reconcile.check`) } }
           : {}),
-        ...acceptance,
+        ...acceptanceOf(step, at),
       };
     }
     return {
@@ -981,7 +1017,7 @@ function mapPlanParams(plan: GoalPlan, map: MapParams): GoalPlan {
             })),
           }
         : {}),
-      ...acceptance,
+      ...acceptanceOf(step, at),
     };
   };
   return {
@@ -1037,20 +1073,24 @@ export function procedureParametersAsRead(
  *  `params` as call arguments, the rest as a stored document. Publishing had a person confirm each
  *  suspected credential in them; a read an agent gets still never carries one. */
 export function procedureStepsAsRead(steps: readonly ProcedureStep[]): ProcedureStep[] {
-  const { withParams, observation } = paramsMappers((params) => paramsAsRead(params).value);
+  const { withParams, observation, acceptanceOf } = paramsMappers(
+    (params) => paramsAsRead(params).value,
+  );
   const shown = steps.map((step): ProcedureStep => {
     switch (step.kind) {
       case 'worker':
-        return step.input === undefined ? step : { ...step, input: paramsAsRead(step.input).value };
+        return {
+          ...step,
+          ...(step.input !== undefined ? { input: paramsAsRead(step.input).value } : {}),
+          ...acceptanceOf(step, ''),
+        };
       case 'operation':
         return {
           ...withParams(step, ''),
           ...(step.reconcile !== undefined
             ? { reconcile: { check: withParams(step.reconcile.check, '') } }
             : {}),
-          ...(step.acceptance !== undefined
-            ? { acceptance: step.acceptance.map((check) => observation(check, '')) }
-            : {}),
+          ...acceptanceOf(step, ''),
         };
       case 'verify':
         return step.check === undefined ? step : { ...step, check: observation(step.check, '') };

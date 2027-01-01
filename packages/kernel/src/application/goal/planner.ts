@@ -56,6 +56,7 @@ import {
   type GoalPlan,
   GoalPlanValidationError,
   type PlanStep,
+  checksNotMade,
   planAsRead,
 } from './plan.js';
 import {
@@ -554,7 +555,8 @@ export function revisionProblems(err: unknown): readonly OutputProblem[] | null 
 /** The failure of `step` the planner is asked about, or `null` when the platform still moves the
  *  step on its own (a rework due, a transient failure under its attempt limit) or no plan change
  *  can be what it waits for (an outcome to reconcile, lost authority) — or, GO19, the step is of a
- *  kind this version does not run. */
+ *  kind this version does not run, or (OC-0) has an acceptance check it does not make: a plan that
+ *  could be proposed here would only leave the check out. */
 export async function plannableFailure(
   client: PoolClient,
   workspaceId: string,
@@ -563,6 +565,7 @@ export async function plannableFailure(
 ): Promise<PlanningFailureCategory | null> {
   const category = step.failureCategory;
   if (step.status !== 'failed' || category === null || !isWorkerPlanStep(entry)) return null;
+  if (checksNotMade(entry).length > 0) return null;
   if (!(PLANNING_FAILURE_CATEGORY_VALUES as readonly string[]).includes(category)) return null;
   const plannable = category as PlanningFailureCategory;
   if (plannable === 'contract_violation') {
