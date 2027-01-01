@@ -19,7 +19,7 @@
 | `#/settings[/account]`（旧 `#/me/account` 永久保留为别名） | 设置 · 账户：显示名、登录名与平台角色（只读）、我的工作区（各自角色，可就地切换）；API key 会话在这里设密码 | 设置 |
 | `#/settings/appearance` | 设置 · 外观：主题（跟随系统、浅色、深色，第 6 批，决定 D6）与界面语言 | 设置 |
 | `#/settings/agent`（旧 `#/me/agent` 永久保留为别名） | 设置 · 我的智能体（S3.13：模型/Skills/系统接入/Worker 定义/提示词附加/自动批准低风险，均为 Grant∩Policy 的子集投影；页头写当前工作区与工作区策略上次由谁、何时修改。只管自己的：所有者改别人的在成员详情里，见下一行） | 设置 |
-| `#/settings/connections` | 设置 · 连接：我在各系统上的账户（本工作区从平台启用的系统，逐个「录入我的凭证」）；接 Claude Code / MCP（所有者签发自己的 Handle） | 设置 |
+| `#/settings/connections` | 设置 · 连接：我在各系统上的账户（本工作区从平台启用的系统，一行一个，写明用谁的账户；要自己录的在行尾「录入我的凭证」）；给本机的 Claude Code 等客户端签发凭证（所有者签发自己的 Handle） | 设置 |
 | `#/settings/security` | 设置 · 安全：密码、绑定 API key、会话凭证（列出与撤销）、这台浏览器登出 / 清除密钥 | 设置 |
 | `#/govern/members[/<id>]` | 成员（尾段打开这个成员的抽屉） | 管理 |
 | `#/govern/members/<id>/agent` | 某位成员的智能体（第 5 批：所有者从成员抽屉的「实际能做什么」进入，和我的智能体同一个表单；只给所有者，服务凭证与已停用成员不显示表单） | 管理（高亮「成员」） |
@@ -28,7 +28,7 @@
 | `#/govern/catalog[/<tab>]` | 能力目录（operations/workers/skills/procedures 四个 tab，四类定义） | 能力 |
 | `#/govern/catalog/installed`、`#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]` | 能力包（已安装、可安装、安装记录三个 tab，默认已安装；打开一个包的地址总是 `packs/<包名>`，旧链接照样打开） | 能力 |
 | `#/govern/catalog/proposals[/<段 id>]` | 旧地址：替换成 `#/work/approvals?tab=proposals[&item=<段 id>]`（审批中心的管理员提案），返回键不会回到旧地址 | —（审批） |
-| `#/govern/evaluation[/<tab>[/<id>]]` | 评测（S10 E3-1a：用例集；E3-1b：用例；E3-2a：单条用例「试跑」与本月评测预算；E3-2b：草稿评测。tab 是 `suites`（尾段为用例集 id）或 `drafts`（尾段为草稿评测 id），未知 tab 回到用例集并丢掉尾段） | 能力 |
+| `#/govern/evaluation[/<tab>[/<id>]]` | 评测（S10 E3-1a：用例集；E3-1b：用例；E3-2a：单条用例「试跑」与本月评测预算；E3-2b：草稿评测。tab 是 `suites`（尾段为用例集 id）或 `drafts`（尾段为草稿评测 id）或 `holds`（暂停中的封存，所有者与审计员可读），未知 tab 回到用例集并丢掉尾段） | 能力 |
 | `#/govern/models` | 模型与配额 | 管理 |
 | `#/govern/audit[?nodeId&resourceType&resourceId&actionRequestId&actorPrincipalId&action]` | 审计（explain / reconstruct / audit_query；S6-A 起从任务 / 审批 / 图谱页带入口参数进入） | 管理 |
 | `#/platform/integrations[/<gateId>]` | 集成（S6-C：尾段打开该门实例抽屉） | 平台管理 · 接入与模型 |
