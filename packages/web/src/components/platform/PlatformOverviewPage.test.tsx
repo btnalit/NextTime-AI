@@ -1320,6 +1320,8 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
       outputTokens: 0,
       costUsd,
       unpricedCalls: 0,
+      memoryCalls: 0,
+      memoryCostUsd: 0,
       groups: [],
     });
     const http = scriptedHttp({

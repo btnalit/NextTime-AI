@@ -25,6 +25,8 @@ type Figures = {
   outputTokens: number;
   costUsd: number;
   unpricedCalls: number;
+  memoryCalls: number;
+  memoryCostUsd: number;
 };
 
 const DAY_MS = 86_400_000;
@@ -50,6 +52,9 @@ function figures(costUsd: number, share: number): Figures {
     outputTokens: calls * 350,
     costUsd: cost,
     unpricedCalls: 0,
+    // E4-1b: on the busier days, some of it the agents' background memory learning.
+    memoryCalls: cost > 1 ? Math.floor(calls / 4) : 0,
+    memoryCostUsd: cost > 1 ? Math.round(cost * 6) / 100 : 0,
   };
 }
 
@@ -62,8 +67,19 @@ function sum(rows: readonly Figures[]): Figures {
       outputTokens: total.outputTokens + row.outputTokens,
       costUsd: Math.round((total.costUsd + row.costUsd) * 100) / 100,
       unpricedCalls: total.unpricedCalls + row.unpricedCalls,
+      memoryCalls: total.memoryCalls + row.memoryCalls,
+      memoryCostUsd: Math.round((total.memoryCostUsd + row.memoryCostUsd) * 100) / 100,
     }),
-    { calls: 0, refusedCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, unpricedCalls: 0 },
+    {
+      calls: 0,
+      refusedCalls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+      unpricedCalls: 0,
+      memoryCalls: 0,
+      memoryCostUsd: 0,
+    },
   );
 }
 
@@ -191,6 +207,17 @@ async function realReadAnswered(page: Page, testId: string): Promise<void> {
   await expect(page.getByTestId(`${testId}-error`)).toHaveCount(0);
 }
 
+/** E4-1b: what memory learning took is named under the figures it is part of, and per day in the
+ *  table of days. */
+async function memoryNamedApart(page: Page, testId: string): Promise<void> {
+  await expect(page.getByTestId(`${testId}-figures-memory`)).toContainText('其中记忆学习');
+  const table = page.getByTestId(`${testId}-table`);
+  await table.getByText('每天的数字').click();
+  await expect(table).toContainText('其中记忆学习');
+  await noSidewaysScroll(page);
+  await table.getByText('每天的数字').click();
+}
+
 /** Hovering a day moves the readout to it; leaving the chart moves it back to the window. */
 async function hoverReadsOneDay(page: Page, testId: string): Promise<void> {
   const when = page.getByTestId(`${testId}-readout-when`);
@@ -261,6 +288,7 @@ test.describe('CB8-2: model usage per day, and today’s spend against the daily
       await card.getByRole('tab', { name: '近 30 天' }).click();
       await expect(page.getByTestId('usage-trend-chart').locator('.dp-bar')).toHaveCount(30);
       await hoverReadsOneDay(page, 'usage-trend');
+      await memoryNamedApart(page, 'usage-trend');
 
       await card.getByRole('tab', { name: '按人' }).click();
       const rows = page.getByTestId('usage-group-row');
@@ -323,6 +351,7 @@ test.describe('CB8-2: model usage per day, and today’s spend against the daily
         30,
       );
       await hoverReadsOneDay(page, 'platform-usage-trend');
+      await memoryNamedApart(page, 'platform-usage-trend');
 
       await card.getByRole('tab', { name: '按工作区' }).click();
       const rows = page.getByTestId('usage-group-row');

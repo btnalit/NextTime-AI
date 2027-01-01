@@ -275,7 +275,7 @@ function UsageBody({
             data={[...data.days].reverse()}
             getRowId={(day) => day.date}
             rowTestId={(day) => `${testId}-day-${day.date}`}
-            columns={dayColumns(t, lang)}
+            columns={dayColumns(t, lang, totals.memoryCalls > 0)}
           />
         </details>
       )}
@@ -292,7 +292,8 @@ function DayTime({ date, lang }: { readonly date: string; readonly lang: Lang })
 /** The readout's figures: cost first (with how many calls had no price), then calls, the calls the
  *  platform stopped before any model saw them (a spent daily budget, a model the workspace does not
  *  allow: 「平台拦下」, not a model refusing a request, #1758 UX P3) and tokens. Values lead, in the
- *  text ink. */
+ *  text ink. What the agents' background memory learning took of them is named apart (E4-1b), and
+ *  only where there was any: with memory off, nothing here mentions it. */
 function Figures({
   figures,
   testId,
@@ -331,6 +332,14 @@ function Figures({
           {t(
             `其中 ${formatCount(figures.unpricedCalls, lang)} 次调用的模型没有配置价格，费用只算了有价格的部分。`,
             `${formatCount(figures.unpricedCalls, lang)} of the calls were to a model with no price set; the cost counts only the priced ones.`,
+          )}
+        </p>
+      ) : null}
+      {figures.memoryCalls > 0 ? (
+        <p className="usage-figures-note text-3 text-small" data-testid={`${testId}-memory`}>
+          {t(
+            `其中记忆学习 ${formatCount(figures.memoryCalls, lang)} 次，费用 ${formatCost(figures.memoryCostUsd)}。这是智能体在后台整理长期记忆时的调用，不算在任何一轮对话里，照样计入日成本上限。`,
+            `${formatCount(figures.memoryCalls, lang)} of the calls, ${formatCost(figures.memoryCostUsd)}, were memory learning. Agents make them in the background to build their long-term memory; they belong to no chat turn and still count toward the daily cost limit.`,
           )}
         </p>
       ) : null}
@@ -474,6 +483,7 @@ function GroupName({
 function dayColumns(
   t: Translate,
   lang: Lang,
+  withMemory: boolean,
 ): readonly DataTableColumn<UsageDailyWire['days'][number]>[] {
   return [
     {
@@ -516,5 +526,20 @@ function dayColumns(
       cellClassName: 'tabular-nums',
       cell: (day) => formatCount(day.unpricedCalls, lang),
     },
+    ...(withMemory
+      ? [
+          {
+            id: 'memory',
+            header: t('其中记忆学习', 'Of which memory learning'),
+            priority: 'low' as const,
+            cellClassName: 'tabular-nums',
+            cell: (day: UsageDailyWire['days'][number]) =>
+              t(
+                `${formatCost(day.memoryCostUsd)} · ${formatCount(day.memoryCalls, lang)} 次`,
+                `${formatCost(day.memoryCostUsd)} · ${formatCount(day.memoryCalls, lang)} calls`,
+              ),
+          },
+        ]
+      : []),
   ];
 }
