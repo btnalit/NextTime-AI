@@ -17,7 +17,7 @@ import {
   redactSuspectedSecrets,
   repairSplitQuotedMasks,
   scrubSecretValues,
-  tailChecked,
+  tailCheckedPastCodes,
 } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import { scrubGraphProperties } from '../../substrate/graph/index.js';
@@ -141,7 +141,7 @@ import { GATE_OBSERVATION_ACTIVITY_KIND, gatePayloadKeptRaw } from '../task/gate
  * (`TOKEN = [redacted]'hex');`) is counted as `TOKEN="[redacted]"<secret>y` is, and the check
  * cannot tell them apart — so nothing is rewritten for it (design D3): the counts of the first
  * host upgrade decide whether a later release does. The three rewritten categories are read by the
- * check alone (`tailChecked`, a tool-call record's escaped JSON strings decoded as the rewrite
+ * check alone (`tailCheckedPastCodes`, a tool-call record's escaped JSON strings decoded as the rewrite
  * reads them, `storedToolCallResultTailUnproven`); the five counted ones by their reading with the
  * check (the write path's default). `gateCallObservations` is not split: a row is counted there
  * by the rule a raw copy is now kept by, the check included (`gatePayloadKeptRaw`).
@@ -355,7 +355,9 @@ const TAIL_UNPROVEN: Finding = { values: 0, tailUnproven: true };
 
 /** Whether the tail check alone would hide more in any of `texts` (non-strings skipped). */
 function tailUnproven(texts: readonly unknown[]): boolean {
-  return texts.some((text) => typeof text === 'string' && tailChecked(text).value !== text);
+  return texts.some(
+    (text) => typeof text === 'string' && tailCheckedPastCodes(text).value !== text,
+  );
 }
 
 interface Scan {
