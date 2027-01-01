@@ -24,7 +24,7 @@ import {
   scrubSecretValues,
   scrubbedCut,
   secretFieldLiterals,
-  tailChecked,
+  tailCheckedPastCodes,
   tailCountsOf,
   withTailCounts,
 } from '../../governance/redaction/index.js';
@@ -266,7 +266,7 @@ export function rescrubStoredToolCallResult(
   };
 }
 
-/** Whether the tail check alone (`tailChecked`, `docs/redaction-boundary-design-2026-11-27.md`
+/** Whether the tail check alone (`tailCheckedPastCodes`, `docs/redaction-boundary-design-2026-11-27.md`
  *  §4.2) would hide more in a stored record's result preview, read the way the record is read: its
  *  escaped JSON strings decoded, then the rest of the text as it is (`rescrubStoredToolCallResult`).
  *  For a row that rewrite leaves as it is, this is «收尾未证明» (`cli/scrub-raw-secrets.ts`'s
@@ -276,8 +276,14 @@ export function storedToolCallResultTailUnproven(content: Record<string, unknown
   const result = content.result as { text?: unknown } | null | undefined;
   if (content.kind !== TOOL_CALL_MESSAGE_KIND || typeof result?.text !== 'string') return false;
   const name = typeof content.name === 'string' ? content.name : null;
-  const fields = redactSecretFieldsInJsonText(result.text, secretKeyRule(name), tailChecked);
-  return scrubOutsideSpans(fields.value, fields.decodedSpans, tailChecked).value !== result.text;
+  const fields = redactSecretFieldsInJsonText(
+    result.text,
+    secretKeyRule(name),
+    tailCheckedPastCodes,
+  );
+  return (
+    scrubOutsideSpans(fields.value, fields.decodedSpans, tailCheckedPastCodes).value !== result.text
+  );
 }
 
 /** Whether a stored record's id or tool name holds a value a record written now would not show
