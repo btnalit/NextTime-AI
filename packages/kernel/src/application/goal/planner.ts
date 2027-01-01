@@ -221,6 +221,7 @@ const PLANNER_RULES: readonly string[] = [
   'name only Worker versions listed in workers',
   'a Worker with startable false would not start for the requester now (why says why): a step naming it pauses the goal there',
   'a Worker’s inputSchema is the input it expects; its outputSchema is what it reports — a step is held to an output, and a later step can bind to it, only when the step sets outputSchema itself (copy the Worker’s); contractOmitted means the Worker declares a contract left out here for size',
+  'a step whose spec.capabilities — or, without them, its Worker’s — leave out assert_fact writes no Facts: every factsToAssert entry it reports is refused, the rest of its report stands',
   'workers[].hints are platform statistics over each version’s own recent Tasks (median tokens, primary outcomes), not a ranking: choose a Worker for what it does and its contract, and give little weight to a hint whose sufficient is false',
   'never write a credential: a gate authenticates with the credentials configured on it',
   `a review check is the requester's: keep it exactly as read (its criteria and passAt are sealed as ${REVIEW_SEALED}), or leave it out (a change to the goal's acceptance, for the requester to decide); write no review check of your own; a step a kept review names in subjects stays in the plan under its key`,

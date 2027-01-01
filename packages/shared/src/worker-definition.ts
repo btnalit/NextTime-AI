@@ -150,7 +150,9 @@ export const MAX_DECLARED_TOKEN_BUDGET = 10_000_000;
  * execute-class capability and {@link WORKER_DERIVATION_CAPABILITY_NAMES} (least-privilege: a
  * definition that never says it needs to act on a system gets an observe/propose-only Handle, and
  * one that never says it starts Workers of its own starts none); `gates` (Gatekeeper Object ids
- * this definition `can_act_on`) omitted defaults to no gates at all.
+ * this definition `can_act_on`) omitted defaults to no gates at all. Legacy 1186: a list without
+ * `assert_fact` also says the Worker writes no Facts — the kernel refuses each one its report
+ * asserts (`application/task/fact-declaration.ts`); omitted, it writes them.
  *
  * `egressDeny` (feat/egress-definition-lists): same shape and semantics as the entry schema's own
  * field below — design doc §7.9 "按来源容器解析到 WorkerRun / 入口会话，套用其 WorkerDefinition 的允许 /

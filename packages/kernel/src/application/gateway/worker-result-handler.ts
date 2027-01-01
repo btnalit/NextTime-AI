@@ -11,11 +11,13 @@ import type { PoolClient } from 'pg';
 import { plannerReportProblems, reviewerReportProblems } from '../../application/goal/index.js';
 import type {
   ContractPreRejections,
+  FactsUndeclaredBy,
   RejectedResultFact,
   RejectedResultProposal,
 } from '../../application/task/index.js';
 import {
   TaskOutputRejectedError,
+  factsUndeclaredBy,
   failTaskForModelRefusal,
   findWorkerRunBySessionId,
   postWorkerResult,
@@ -84,6 +86,11 @@ import {
  * the whole call (`postWorkerResult`'s `preRejected`): the entry is never written, so I16 holds
  * exactly as before, and the Task keeps its result — a real-model Worker inventing a `Gatekeeper`
  * ref or a `gatekeeperId` must not turn an executed action into `failed / no_result`.
+ *
+ * **Who may write Facts at all** (legacy 1186): `factsToAssert` is written by this call, not by
+ * `assert_fact`, so the calling Handle's scope does not decide it. The capabilities declared for the
+ * Worker do (`application/task/fact-declaration.ts`): when they leave `assert_fact` out, every
+ * entry is refused the same way — recorded, never written — and the rest of the report stands.
  */
 
 const graphStore = new SqlGraphStore();
@@ -129,23 +136,42 @@ async function checkObjectRef(
   return undefined;
 }
 
+/** Legacy 1186: why a fact of a Worker not declared to write any is refused, by whose list. */
+const FACTS_UNDECLARED_DETAIL: Readonly<Record<FactsUndeclaredBy, string>> = {
+  step: 'the capabilities this step sets for its Worker (spec.capabilities) leave out assert_fact, so it writes no Fact',
+  definition:
+    'the capabilities this WorkerDefinition names leave out assert_fact, so its Worker writes no Fact',
+};
+
 /** Checks every `factsToAssert[]`/`evidence[]`/`proposedOperations[]` entry's cross-references
  *  before any write runs (§ module doc comment) and returns the per-entry refusals for
- *  `postWorkerResult` to skip and record — a model-generated entry that names a meta-ontology
- *  type (I16), a missing `objectId`, a `gatekeeperId` that is no Gatekeeper, a proposal
- *  `proposeOperation` would refuse (a new name breaking the name rule, an identity `proposerId`
- *  may not write over — review #493 on #593), or an `evidence[].factIndex` out of range costs
- *  that entry, not the Task's result. Nothing here throws for a per-entry problem;
+ *  `postWorkerResult` to skip and record — any fact of a Worker not declared to write one (legacy
+ *  1186), a model-generated entry that names a meta-ontology type (I16), a missing `objectId`, a
+ *  `gatekeeperId` that is no Gatekeeper, a proposal `proposeOperation` would refuse (a new name
+ *  breaking the name rule, an identity `proposerId` may not write over — review #493 on #593), or
+ *  an `evidence[].factIndex` out of range costs that entry, not the Task's result. Nothing here throws for a per-entry problem;
  *  contract-level shape errors are already the capability boundary's Zod validation. */
 async function validateContract(
   client: PoolClient,
   workspaceId: string,
+  taskId: string,
   contract: WorkerResultCapabilityParams,
   proposerId: string,
 ): Promise<ContractPreRejections> {
   const contractFacts = contract.factsToAssert ?? [];
   const facts: RejectedResultFact[] = [];
+  const undeclaredBy =
+    contractFacts.length > 0 ? await factsUndeclaredBy(client, workspaceId, taskId) : null;
   for (const [index, fact] of contractFacts.entries()) {
+    if (undeclaredBy !== null) {
+      facts.push({
+        index,
+        linkType: fact.linkType,
+        reason: 'assert_fact_not_declared',
+        detail: FACTS_UNDECLARED_DETAIL[undeclaredBy],
+      });
+      continue;
+    }
     const refusal =
       (await checkObjectRef(client, workspaceId, fact.source)) ??
       (await checkObjectRef(client, workspaceId, fact.target));
@@ -437,7 +463,7 @@ export const reportTaskResultHandler: CapabilityHandler = async (
   // Proposed Operations are owned by `onBehalfOf` (application/task/result.ts), so that is whose
   // own draft a proposal may revise.
   const preRejected = withUnstorableRefusals(
-    await validateContract(client, workspaceId, contract, onBehalfOf),
+    await validateContract(client, workspaceId, workerRun.taskId, contract, onBehalfOf),
     unstorableProposals,
   );
   // `agentPrincipalId` is resolved once, at spawn time (`spawn.ts`'s `ensureWorkerAgentPrincipal`),
