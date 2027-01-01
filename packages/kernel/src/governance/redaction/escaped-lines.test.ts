@@ -35,6 +35,7 @@ const RULE_LINES: readonly Line[] = [
   [`Authorization: Bearer ${K}`],
   [`Proxy-Authorization: Negotiate ${K}`],
   [`Cookie: theme=dark; sid=${K}`],
+  [`cookie : theme=dark; sid=${K}`],
   [`Set-Cookie: theme=dark; sid=${K}; Path=/`],
   [`API_TOKEN=${K}`],
   [`PGPASSWORD=${K}`],
