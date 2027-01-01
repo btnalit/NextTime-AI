@@ -45,7 +45,7 @@ export type { InjectedCredentialMask } from './injected-credential.js';
 export { CliTransport, renderCommandTemplate } from './cli.js';
 export type { CliTransportOptions, ExecFileFn } from './cli.js';
 
-export { SshTransport, classifyCommand } from './ssh.js';
+export { SshPolicyTableSchema, SshTransport, classifyCommand } from './ssh.js';
 export type {
   SshTransportOptions,
   SshTarget,

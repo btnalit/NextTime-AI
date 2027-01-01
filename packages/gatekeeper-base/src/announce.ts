@@ -55,6 +55,11 @@ export interface AnnouncerOptions {
    *  announcement (`docker compose` projects come and go). A gate that holds its changes to no
    *  list leaves it out. It must settle promptly and never reject: the heartbeat waits for it. */
   readonly changeScope?: () => Promise<GateAnnouncedChangeScope>;
+  /** Legacy 1185: the Operations of `manifest` the gate's own configuration refuses whatever their
+   *  params are (`GatekeeperBase.unusableOperations`). Sent only when there are some: the kernel
+   *  then shows the gate as misconfigured, and one from before 1185 refuses a field it does not
+   *  know, so a gate with nothing to report still registers with it. */
+  readonly unusableOperations?: readonly string[];
   readonly log?: (line: string) => void;
   readonly fetchImpl?: typeof fetch;
   readonly setTimeoutImpl?: typeof setTimeout;
@@ -72,6 +77,8 @@ export interface AnnounceBody {
   readonly operations: readonly Operation[];
   /** Legacy 1153: only a gate that holds its changes to a list of targets sends it. */
   readonly changeScope?: GateAnnouncedChangeScope;
+  /** Legacy 1185: only a gate with some sends it. */
+  readonly unusableOperations?: readonly string[];
 }
 
 function transportKindOf(env: NodeJS.ProcessEnv): AnnounceBody['transportKind'] {
@@ -214,7 +221,11 @@ export function createAnnouncer(options: AnnouncerOptions): Announcer {
     );
     return NOOP_ANNOUNCER;
   }
-  const announceBody: AnnounceBody = body;
+  const unusableOperations = options.unusableOperations ?? [];
+  const announceBody: AnnounceBody = {
+    ...body,
+    ...(unusableOperations.length > 0 ? { unusableOperations } : {}),
+  };
   const token = loadInternalToken(env);
   const url = `${(env.KERNEL_URL as string).replace(/\/$/, '')}/internal/gates/announce`;
   const intervalMs =

@@ -170,7 +170,7 @@ export interface GatekeeperDetailOperation {
 }
 
 /** `get_gatekeeper`'s live health probe (`GatekeeperDetailWireSchema.health`): `'ok' |
- *  'unreachable' | 'unauthorized'`, rendered with the same `gateHealth` chip every other gate
+ *  'misconfigured' | 'unreachable' | 'unauthorized'`, rendered with the same `gateHealth` chip every other gate
  *  health in the console uses (legacy 271 — an earlier lenient reader of guessed shapes showed
  *  every gate as 未知). */
 export type GatekeeperHealth = NonNullable<GatekeeperDetailWire['health']>;
@@ -180,6 +180,8 @@ export interface GatekeeperDetail extends GatekeeperListRow {
   /** Legacy 872: absent while the platform suspends this self-connected gate
    *  (`platformSuspension`) — the kernel does not probe it then. */
   readonly health?: GatekeeperHealth;
+  /** Legacy 1185: the Operations the gate's own configuration refuses, of those listed here. */
+  readonly unusableOperations?: GatekeeperDetailWire['unusableOperations'];
   /** Legacy 215: from the same probe — whether the gate says it checks each call against the
    *  definition the platform approved. Absent when the gate gave no answer. */
   readonly operationDigestCheck?: GatekeeperDetailWire['operationDigestCheck'];
@@ -193,6 +195,28 @@ export interface GatekeeperDetail extends GatekeeperListRow {
   readonly pendingAddressChange?: GatekeeperDetailWire['pendingAddressChange'];
   /** Legacy 715: how the gate's latest proposal to move ended — owners only. */
   readonly lastAddressChangeOutcome?: GatekeeperDetailWire['lastAddressChangeOutcome'];
+}
+
+/** Legacy 1185: how much of a system the gate's own configuration refuses — every published
+ *  Operation (`all`), every read (`reads`), or not that much (`some`: also while the names are not
+ *  known). `undefined` for a gate that is not `misconfigured`. */
+export type GateRefusal = 'all' | 'reads' | 'some';
+
+export function gateRefusal(
+  health: string | undefined,
+  detail: Pick<GatekeeperDetail, 'operations' | 'unusableOperations'> | undefined,
+  /** What the platform's own check refuses already (`definitionMismatch`): not left to call. */
+  mismatched: readonly { readonly operation: string }[],
+): GateRefusal | undefined {
+  if (health !== 'misconfigured') return undefined;
+  const refused = new Set(detail?.unusableOperations ?? []);
+  const isRefused = (op: GatekeeperDetailOperation) => refused.has(op.name);
+  const published = (detail?.operations ?? []).filter(
+    (op) => op.status === 'published' && !mismatched.some((entry) => entry.operation === op.name),
+  );
+  if (published.length > 0 && published.every(isRefused)) return 'all';
+  const reads = published.filter((op) => op.mode !== 'execute');
+  return reads.length > 0 && reads.every(isRefused) ? 'reads' : 'some';
 }
 
 // -------------------------------------------------------------------------------------------

@@ -143,4 +143,45 @@ describe('loadSshPolicyTable (review lane 5, P3 batch)', () => {
     writeFileSync(file, JSON.stringify(rule));
     expect(await loadSshPolicyTable(file)).toEqual(rule);
   });
+
+  it('refuses a rule it could not hold a command to, naming the rule (legacy 1185)', async () => {
+    const rule = { pattern: '^show', mode: 'observe', blastRadius: 'low', autoApprovable: true };
+    const load = (...rules: unknown[]) => loadSshPolicyTable(JSON.stringify(rules));
+    await expect(load(rule, { ...rule, blastRadius: 'hihg' })).rejects.toThrow(
+      /GATE_SSH_POLICY_FILE: rule 2 blastRadius/,
+    );
+    await expect(load({ ...rule, mode: 'read' })).rejects.toThrow(/rule 1 mode/);
+    await expect(load({ ...rule, pattern: '(' })).rejects.toThrow(/rule 1 pattern: not a valid/);
+    await expect(load({ ...rule, pattern: '' })).rejects.toThrow(/rule 1 pattern/);
+    // The rule's number and field, never what the file holds.
+    const refusal = await load({ pattern: '(s3cret', mode: 's3cret', blastRadius: 's3cret' }).catch(
+      (err: unknown) => String(err),
+    );
+    expect(refusal).toMatch(/rule 1 pattern.*rule 1 mode.*rule 1 blastRadius/);
+    expect(refusal).not.toContain('s3cret');
+    await expect(load({ ...rule, blast_radius: 'low', blastRadius: undefined })).rejects.toThrow(
+      /rule 1 blastRadius/,
+    );
+    const file = join(dir, 'object.json');
+    writeFileSync(file, JSON.stringify({ rules: [rule] }));
+    await expect(loadSshPolicyTable(file)).rejects.toThrow(/the table/);
+  });
+
+  it('takes a rule that ran before: a note of the operator’s own, no autoApprovable', async () => {
+    const rule = { pattern: '^show', mode: 'observe', blastRadius: 'low' };
+    expect(await loadSshPolicyTable(JSON.stringify([{ ...rule, comment: 'reads' }]))).toEqual([
+      { ...rule, autoApprovable: false },
+    ]);
+  });
+
+  it('says which variable is wrong when the text is not JSON or the file cannot be read, never what it holds', async () => {
+    const file = join(dir, 'not-json.json');
+    writeFileSync(file, 's3cret');
+    const refusal = (raw: string) => loadSshPolicyTable(raw).catch((err: unknown) => String(err));
+    expect(await refusal(file)).toBe('Error: GATE_SSH_POLICY_FILE: not valid JSON');
+    expect(await refusal('[s3cret')).toBe('Error: GATE_SSH_POLICY_FILE: not valid JSON');
+    expect(await refusal(join(dir, 'absent.json'))).toBe(
+      'Error: GATE_SSH_POLICY_FILE: the file could not be read (ENOENT)',
+    );
+  });
 });

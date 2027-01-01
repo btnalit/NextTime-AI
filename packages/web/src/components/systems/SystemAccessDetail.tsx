@@ -13,7 +13,7 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import type { DraftAsRead, ManifestPublishPlan } from '../../lib/connections.js';
 import { isDraftChangedError } from '../../lib/errors.js';
 import { actionKindTagText, formatDateTime, formatTime, shortId } from '../../lib/format.js';
-import { type GatekeeperDetail, operationKey } from '../../lib/governance.js';
+import { type GatekeeperDetail, gateRefusal, operationKey } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { transportKindLabel } from '../../lib/labels.js';
 import { type SystemView, hrefs } from '../../lib/router.js';
@@ -21,6 +21,7 @@ import { DefinitionMismatchNotice } from '../connect/DefinitionDrift.js';
 import { ManifestPublishResultNotice } from '../connect/GateOwnedParams.js';
 import { type FirstPublish, firstPublishConsequence } from '../connect/GovernanceChange.js';
 import { RefreshOperationGovernanceConfirm } from '../connect/RefreshOperationGovernanceConfirm.js';
+import { UnusableOperationsNotice } from '../connect/UnusableOperations.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { EmptyState } from '../kit/empty-state.js';
@@ -170,6 +171,8 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
     if (probed !== undefined) onHealthRead?.(gate.gateId, probed);
   }, [probed, gate.gateId, onHealthRead]);
   const health = read?.health ?? healthInfo.health;
+  // Legacy 1185: when it is every read, nobody can call it directly, whatever their access reads.
+  const refusal = gateRefusal(health, read, gate.definitionMismatch);
   const suspended = gate.reason === 'suspended_by_platform' || read?.platformSuspension;
 
   // R-01 (D-01): a gate the workspace connected itself (not a catalog instance) authenticates the
@@ -266,7 +269,7 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
             </Button>
           ) : null}
         </div>
-        <MyReachability gate={gate} health={health} reader={reader} />
+        <MyReachability gate={gate} health={health} refusal={refusal} reader={reader} />
       </header>
 
       {detail.state.status === 'error' ? (
@@ -290,6 +293,14 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
       {read?.platformSuspension ? (
         <GateSuspensionNotice suspension={read.platformSuspension} />
       ) : null}
+      <UnusableOperationsNotice
+        health={read?.health}
+        operations={read?.unusableOperations}
+        operationCount={gate.observeOperationCount + gate.executeOperationCount}
+        transportKind={healthInfo.transportKind}
+        reader={platformAdmin ? 'keeper' : 'member'}
+        testId="system-unusable-operations"
+      />
       <DefinitionMismatchNotice
         mismatch={gate.definitionMismatch}
         platformAdmin={platformAdmin}
@@ -350,6 +361,8 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
           http={http}
           gate={gate}
           health={health}
+          refusal={refusal}
+          refusedOperations={read?.unusableOperations}
           directory={directory}
           members={props.members}
           operations={props.operations}
