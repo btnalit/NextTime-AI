@@ -1587,7 +1587,7 @@ function LinkedRequestNotice({ note }: { readonly note: LinkedRequestNote }) {
     return (
       <Notice tone="info" testId="linked-request-note">
         {t(
-          '你从对话打开的连接申请还在等人完成，但你的角色不能完成连接：由工作区所有者在下面的列表里完成它。',
+          '你从对话打开的连接申请还在等人完成，但你的角色不能完成连接：需要工作区所有者在下面的列表里完成它。',
           'The connection request you opened from the chat is still waiting, but your role cannot complete connections: a workspace owner can complete it in the list below.',
         )}
       </Notice>

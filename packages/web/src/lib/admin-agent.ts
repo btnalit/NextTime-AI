@@ -29,7 +29,7 @@ export const ADMIN_AGENT_REFUSAL_TEXT: Readonly<
     en: 'Only a person can use the admin agent, not an agent or a service identity.',
   },
   no_platform_user: {
-    zh: '你在这个工作区的成员身份没有绑定平台用户。由平台管理员在「平台 → 用户」里绑定。',
+    zh: '你在这个工作区的成员身份没有绑定平台用户。需要平台管理员在「平台 → 用户」里绑定。',
     en: 'Your membership here is not bound to a platform user. A platform administrator can bind it in Platform → Users.',
   },
   principal_disabled: {

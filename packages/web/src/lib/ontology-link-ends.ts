@@ -219,7 +219,7 @@ export function ontologyLinkEndpointOutsideRequiresMessage(
       ? `its requires.packs needs ${packs.join(', ')}`
       : 'it needs to require a pack that declares these types, or to change these link types';
   return t(
-    `这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型：${shown}。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以本次没有安装任何内容。这要改能力包本身（${zhFix}），由平台管理员处理。`,
-    `A link type of this pack ends on an object type of an ontology it does not declare it builds on: ${shown}. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so nothing was installed. The pack itself needs changing (${enFix}); a platform administrator handles it.`,
+    `这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型：${shown}。能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以本次没有安装任何内容。这要改能力包本身（${zhFix}），需要平台管理员处理。`,
+    `A link type of this pack ends on an object type of an ontology it does not declare it builds on: ${shown}. A pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so nothing was installed. The pack itself needs changing (${enFix}); it needs a platform administrator.`,
   );
 }

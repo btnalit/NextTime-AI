@@ -308,8 +308,8 @@ function ProposeGateAddressChange({
         </span>
         <p className="field-hint">
           {t(
-            `把它配给新地址上的门，门才答得出它的清单。批准之前，内核仍用现在的密钥调用现在的地址；如果新旧地址其实是同一扇门（比如只是从 http 换成 https），换上新密钥之后旧地址的调用会被门拒绝，直到批准——这种情况下，${platformAdmin ? '提交后尽快审批' : '提交后请尽快联系平台管理员审批'}；撤回、被驳回或过期之后，在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复。`,
-            `Give it to the gate at the new address so it can answer for its manifest. Until the move is approved, the kernel keeps calling the current address with the current secret; if both addresses reach the same gate (only http to https, say), calls to the current address are refused by the gate once it holds the new secret, until the move is approved — so in that case, ${platformAdmin ? 'decide it soon after you propose it' : 'ask a platform administrator to decide it soon after you propose it'}; if it is withdrawn, rejected or expires, use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.`,
+            `把它配给新地址上的门，门才答得出它的清单。批准之前，内核仍用现在的密钥调用现在的地址；如果新旧地址其实是同一扇门（比如只是从 http 换成 https），换上新密钥之后旧地址的调用会被门拒绝，直到批准——这段时间门不可用，${platformAdmin ? '提交后尽快审批' : '提交后请尽快联系平台管理员审批'}；撤回、被驳回或过期之后，在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复。`,
+            `Give it to the gate at the new address so it can answer for its manifest. Until the move is approved, the kernel keeps calling the current address with the current secret; if both addresses reach the same gate (only http to https, say), calls to the current address are refused by the gate once it holds the new secret, until the move is approved — the gate cannot be used in between, so ${platformAdmin ? 'decide it soon after you propose it' : 'ask a platform administrator to decide it soon after you propose it'}; if it is withdrawn, rejected or expires, use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.`,
           )}
         </p>
         {secretError !== null ? (

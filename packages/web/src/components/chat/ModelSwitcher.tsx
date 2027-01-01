@@ -175,7 +175,7 @@ export function ModelSwitcher({
         )
       : policyRefused
         ? t(
-            '工作区策略不允许成员修改自己的模型；要换模型，由工作区所有者处理。',
+            '工作区策略不允许成员修改自己的模型；要换模型，需要工作区所有者处理。',
             'Workspace policy does not let members change their model; a workspace owner can.',
           )
         : undefined;

@@ -11,7 +11,6 @@ import {
   objectTypeOptions,
 } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
-import { infoTip } from '../../lib/info-tips.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { Button } from '../kit/button.js';
 import { useAutoSelect } from '../kit/master-detail.js';
@@ -218,7 +217,6 @@ export function GraphPage({ http }: GraphPageProps) {
       <PageHeader
         breadcrumb={breadcrumbFor('graph', t)}
         title={t('图谱', 'Graph')}
-        titleInfo={infoTip('graphFreshness', t)}
         description={t(
           '平台记住的对象、它们之间的关系，和每条事实是从哪来的。',
           'The objects the platform remembers, how they relate, and where each fact came from.',

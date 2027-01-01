@@ -151,7 +151,7 @@ export function SystemAccessOperations({
             )}
             {sentenceGap(t)}
             <RouteLink
-              href={hrefs.platformIntegrationsTab('instances')}
+              href={hrefs.platformIntegrationsTab('connectors')}
               className="link-inline"
               testId="gatekeeper-platform-disabled-enable"
               refused={t(
@@ -159,7 +159,10 @@ export function SystemAccessOperations({
                 'To use them again, ask a platform administrator to enable them.',
               )}
             >
-              {t('去「平台 · 集成」重新启用', 'Enable them again in Platform · Integrations')}
+              {t(
+                '去「平台 · 集成 → 接入包」重新启用',
+                'Enable them again in Platform · Integrations → Connectors',
+              )}
             </RouteLink>
           </p>
         </Notice>

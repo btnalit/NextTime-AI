@@ -218,7 +218,7 @@ describe('CombinationCandidatesSection (S11 GO16b)', () => {
     const card = await screen.findByTestId(id);
     expect(within(card).getByTestId(`${id}-label`).textContent).toContain('编号 #1');
     expect(within(card).getByTestId(`${id}-unreadable`).textContent).toContain(
-      '由工作区所有者或这些目标的请求人来沉淀',
+      '需要工作区所有者或这些目标的请求人来沉淀',
     );
     expect(within(card).queryByTestId(`${id}-keep`)).toBeNull();
   });

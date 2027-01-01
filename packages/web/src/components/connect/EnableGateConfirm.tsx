@@ -184,7 +184,7 @@ export function EnableGateConfirm({
           // Review of #549: an instance stored with a credential in its target is not copied into
           // this workspace; only a platform administrator can recreate it.
           credentials_in_connection_params: t(
-            '这个平台门实例的目标地址里带了凭据，没有启用，本工作区也没有写入任何东西。由平台管理员在「集成」里按不带凭据的地址重新创建这个实例。',
+            '这个平台门实例的目标地址里带了凭据，没有启用，本工作区也没有写入任何东西。需要平台管理员在「集成」里按不带凭据的地址重新创建这个实例。',
             'This platform gate instance’s target carries a credential, so it was not enabled and nothing was written to this workspace. A platform administrator can recreate the instance under Integrations with an address that carries no credential.',
           ),
         }}

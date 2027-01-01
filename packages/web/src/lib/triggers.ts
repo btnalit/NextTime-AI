@@ -522,7 +522,7 @@ export function triggerErrors(t: Translate): ErrorOverrides {
       'Scheduled tasks are turned off for this platform, so it cannot be made active or run now. A platform administrator turns them on in Platform settings.',
     ),
     daily_cost_cap_unset: t(
-      '工作区还没有设日成本上限，定时任务不能生效。由工作区所有者先在「模型与配额」里设一个。',
+      '工作区还没有设日成本上限，定时任务不能生效。需要工作区所有者先在「模型与配额」里设一个。',
       'The workspace has no daily cost cap, so a scheduled task cannot be active. A workspace owner sets one in Models & quotas first.',
     ),
     active_trigger_limit: t(
@@ -530,7 +530,7 @@ export function triggerErrors(t: Translate): ErrorOverrides {
       'You already have as many active scheduled tasks as the platform allows each person. Pause or delete one, then try again.',
     ),
     no_read_only_worker: t(
-      '工作区里还没有你能用的只读 Worker 来接这段话：要有一个已发布、不声明执行类能力、也没被你的智能体配置排除的 Worker。由工作区所有者先装一个，比如能力包 ops-base 里带的那个。',
+      '工作区里还没有你能用的只读 Worker 来接这段话：要有一个已发布、不声明执行类能力、也没被你的智能体配置排除的 Worker。需要工作区所有者先装一个，比如能力包 ops-base 里带的那个。',
       'The workspace has no read-only Worker you may use to carry the sentence: one that is published, declares no execute-class capability and your agent profile does not exclude. A workspace owner installs one first; the ops-base pack brings one.',
     ),
     credentials_in_text: t(

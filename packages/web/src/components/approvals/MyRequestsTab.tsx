@@ -513,7 +513,7 @@ function WhoDecides({
           </span>
         ) : (
           t(
-            '现在没有人能批准它：工作区里没有别的所有者，也没有持有这个系统授权的操作员。没人处理的话，到了策略规定的时间会自动过期。由工作区所有者给一位操作员授权，或者再添一位所有者。',
+            '现在没有人能批准它：工作区里没有别的所有者，也没有持有这个系统授权的操作员。没人处理的话，到了策略规定的时间会自动过期。需要工作区所有者给一位操作员授权，或者再添一位所有者。',
             'Nobody can approve it now: the workspace has no other owner, and no operator holds a grant on this system. If nobody handles it, it expires after the time the policy sets. A workspace owner can grant an operator access, or add another owner.',
           )
         )}

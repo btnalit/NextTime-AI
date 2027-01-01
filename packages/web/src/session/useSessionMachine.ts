@@ -24,7 +24,7 @@ import {
   saveApiKey,
   saveSelectedWorkspaceId,
 } from '../lib/session.js';
-import { WsClient } from '../lib/ws-client.js';
+import { WsClient, isSessionRefusal } from '../lib/ws-client.js';
 import { wsUrl } from '../lib/ws-url.js';
 import { isDefaultLanding } from '../routes.js';
 import type { PreSessionState, Session } from './types.js';
@@ -274,9 +274,15 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
         // rather than a blank screen.
         console.warn('openCookieSession: authenticate failed', err);
         setSession(null);
-        setPreSession(
-          memberships.length === 0 ? { kind: 'noWorkspace', user, memberships } : { kind: 'login' },
-        );
+        if (memberships.length === 0) {
+          setPreSession({ kind: 'noWorkspace', user, memberships });
+        } else if (isSessionRefusal(err)) {
+          setPreSession({ kind: 'login' });
+        } else {
+          // Legacy 1249: HTTP answers and the WebSocket does not yet (the platform has just come
+          // back). The login is fine, so it is asked again rather than taken for signed out.
+          setPreSession({ kind: 'unreachable', error: err, retrying: false });
+        }
         return { kind: 'fellBack' };
       }
     },
@@ -494,9 +500,13 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
   }, [bootFromMe]);
 
   /** Legacy 1249: while the unreachable page is open, `/api/auth/me` is asked once every
-   *  {@link UNREACHABLE_RETRY_MS}. Nothing on the page changes until it answers, so the reader is
+   *  {@link UNREACHABLE_RETRY_MS}. Nothing on the page changes until a session opens, so the reader is
    *  not interrupted every ten seconds; a 「立即重试」 or 「去登录」 pressed meanwhile wins. */
+  // The WebSocket may take longer than the interval to open: one try at a time, or each would
+  // replace the one before it.
+  const opening = useRef(false);
   const recheckBoot = useCallback(async (): Promise<void> => {
+    if (opening.current) return;
     const myAttempt = attempt.current;
     const waiting = () =>
       attempt.current === myAttempt &&
@@ -512,15 +522,18 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
     }
     if (!waiting() || preSessionRef.current.kind !== 'unreachable') return;
     if (await finishedPendingSignOut()) return;
-    setPreSession({ ...preSessionRef.current, retrying: true });
+    opening.current = true;
     try {
       await proceedAfterCookieAuth(me.user, me.memberships);
     } catch {
       await bootUnauthenticated();
+    } finally {
+      opening.current = false;
     }
   }, [proceedAfterCookieAuth, bootUnauthenticated, finishedPendingSignOut]);
 
-  const waitingForPlatform = preSession.kind === 'unreachable' && !preSession.retrying;
+  const waitingForPlatform =
+    session === null && preSession.kind === 'unreachable' && !preSession.retrying;
   useEffect(() => {
     if (!waitingForPlatform) return;
     const timer = setInterval(() => void recheckBoot(), UNREACHABLE_RETRY_MS);

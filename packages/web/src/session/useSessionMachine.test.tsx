@@ -49,6 +49,8 @@ const stubs = vi.hoisted(() => ({
   httpOptions: [] as HttpClientOptions[],
   /** R-64: workspaces whose WS `authenticate` the (stub) kernel refuses. */
   refusedWorkspaces: new Set<string>(),
+  /** The WebSocket does not open, whatever HTTP answers. */
+  socketsDown: false,
 }));
 
 vi.mock('../lib/auth-api.js', async (importOriginal) => {
@@ -75,11 +77,16 @@ vi.mock('../lib/ws-client.js', async (importOriginal) => {
     constructor() {
       stubs.sockets.push(this);
     }
-    async connect(): Promise<void> {}
+    async connect(): Promise<void> {
+      if (stubs.socketsDown) throw new Error('WsClient: connection error');
+    }
     async authenticate(credential: unknown): Promise<void> {
       const workspaceId = (credential as { workspaceId?: string }).workspaceId;
       if (workspaceId !== undefined && stubs.refusedWorkspaces.has(workspaceId)) {
-        throw new Error('forbidden: no active membership in the requested workspace');
+        throw new original.RpcError(
+          -32002,
+          'forbidden: no active membership in the requested workspace',
+        );
       }
       this.authenticatedWith = credential;
     }
@@ -131,6 +138,7 @@ beforeEach(() => {
   stubs.sockets.length = 0;
   stubs.httpOptions.length = 0;
   stubs.refusedWorkspaces.clear();
+  stubs.socketsDown = false;
 });
 
 afterEach(cleanup);
@@ -599,6 +607,35 @@ describe('useSessionMachine: boot when /api/auth/me is not reached (legacy 868)'
       await act(() => result.current.leaveUnreachable());
       await act(async () => answer({ user: BOB, memberships: [membership('ws-1')] }));
       expect(result.current.session).toBeNull();
+      expect(result.current.preSession).toEqual({ kind: 'login' });
+    });
+
+    it('HTTP answers and the WebSocket does not yet: still unreachable, and the session opens once it does', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
+      stubs.socketsDown = true;
+      await tenSeconds();
+      await tenSeconds();
+      expect(stubs.sockets).toHaveLength(2);
+      expect(result.current.preSession).toMatchObject({ kind: 'unreachable', retrying: false });
+      stubs.socketsDown = false;
+      await tenSeconds();
+      expect(result.current.session?.selectedWorkspaceId).toBe('ws-1');
+    });
+
+    it('「立即重试」 with only the WebSocket still out stays on the page too', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
+      stubs.socketsDown = true;
+      await act(() => result.current.retryBoot());
+      expect(result.current.preSession).toMatchObject({ kind: 'unreachable', retrying: false });
+    });
+
+    it('a WebSocket that refuses the session goes to sign-in', async () => {
+      const { result } = await unreachable();
+      stubs.getMe.mockResolvedValue({ user: BOB, memberships: [membership('ws-1')] });
+      stubs.refusedWorkspaces.add('ws-1');
+      await tenSeconds();
       expect(result.current.preSession).toEqual({ kind: 'login' });
     });
 

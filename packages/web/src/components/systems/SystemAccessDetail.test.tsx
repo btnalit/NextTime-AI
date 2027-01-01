@@ -771,7 +771,7 @@ describe('SystemAccessDetail', () => {
       const detail = gate([{ name: 'stock.list', status: 'published', mode: 'observe' }]);
       renderDetail(detail, { counts: card(1, 1, ['stock.sell']) }, true);
       const link = await screen.findByTestId('gatekeeper-platform-disabled-enable');
-      expect(link.getAttribute('href')).toBe('#/platform/integrations?tab=instances');
+      expect(link.getAttribute('href')).toBe('#/platform/integrations');
       expect(screen.getByTestId('gatekeeper-platform-disabled').textContent).not.toContain(
         '请平台管理员',
       );

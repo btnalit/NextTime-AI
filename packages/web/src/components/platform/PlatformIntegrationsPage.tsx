@@ -1568,7 +1568,7 @@ function externalRuntimeColumns(
 function revokeRuntimeEffect(kind: string, t: Translate): string {
   if (kind === 'web') {
     return t(
-      '只结束这一个会话。它是用 API key 打开的，key 还能用，下一次请求会再开一个会话。要停掉它，由工作区所有者在「成员」里轮换它的 API key，或者停用这个服务账号。',
+      '只结束这一个会话。它是用 API key 打开的，key 还能用，下一次请求会再开一个会话。要停掉它，需要工作区所有者在「成员」里轮换它的 API key，或者停用这个服务账号。',
       'This ends this one session only. An API key opened it, and the key still works: its next request opens another session. To stop it, a workspace owner can rotate its API key or disable the service account under Members.',
     );
   }

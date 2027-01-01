@@ -250,8 +250,8 @@ export function llmAdminErrorMessage(error: unknown, t: Translate): string | nul
     // the 「技术细节」 disclosure (`lib/errors.ts` `presentError`), not in this body (P1-1).
     case 'network':
       return t(
-        '无法连接模型代理：检查网络，或由平台管理员确认模型代理正在运行。',
-        'Could not reach the model proxy. Check the network, or a platform administrator can confirm the model proxy is running.',
+        '无法连接模型代理。先检查网络；网络没问题的话，需要平台管理员确认模型代理正在运行。',
+        'Could not reach the model proxy. Check the network first; if that is fine, a platform administrator needs to confirm the model proxy is running.',
       );
     case 'invalid_response':
       return t(

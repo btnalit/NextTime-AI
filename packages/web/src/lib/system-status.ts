@@ -270,7 +270,7 @@ export function modelCallFailedReading(
       label: t('模型调用被拒绝', 'Model call refused'),
       tone: 'danger',
       text: t(
-        '这条消息没有处理完：智能体的模型调用被拒绝了，原样再发一次多半还会被拒绝。可能是模型不接受这次请求，比如对话太长了，可以开一个新对话再问；也可能是智能体不能用这个模型，或者模型预算用完了，这两种由管理员检查。',
+        '这条消息没有处理完：智能体的模型调用被拒绝了，原样再发一次多半还会被拒绝。可能是模型不接受这次请求，比如对话太长了，可以开一个新对话再问；也可能是智能体不能用这个模型，或者模型预算用完了，这两种需要管理员检查。',
         'This message was not finished: the agent’s model call was refused, and sending the same message again will likely be refused too. The model may not accept this request (the conversation may be too long; a new chat can help), or the agent may not be allowed this model or its model budget may be used up, which an administrator can check.',
       ),
     };
@@ -291,7 +291,7 @@ export function modelCallFailedReading(
       label,
       tone: 'warn',
       text: t(
-        '这条消息没有处理完：模型还没回答，调用就失败了。请再发一次；一直失败的话，由管理员检查平台的模型服务。',
+        '这条消息没有处理完：模型还没回答，调用就失败了。请再发一次；一直失败的话，需要管理员检查平台的模型服务。',
         'This message was not finished: the model call failed before the model answered. Send it again; if it keeps failing, an administrator can check the platform’s model service.',
       ),
     };
@@ -320,13 +320,13 @@ export function turnNotStartedText(
   }
   if (line.reason === 'evaluation_withheld' && agentKind === 'admin_agent') {
     return t(
-      '管理员智能体要读的内容（它内置的系统提示词或平台的附加指令）里有评测用例集留作测试的部分，所以它没有启动，这条消息没有回复。在平台的附加指令里的话，你可以在「平台设置」里修改；其他的由这个工作区的所有者或构建者修改。',
+      '管理员智能体要读的内容（它内置的系统提示词或平台的附加指令）里有评测用例集留作测试的部分，所以它没有启动，这条消息没有回复。在平台的附加指令里的话，你可以在「平台设置」里修改；其他的需要这个工作区的所有者或构建者修改。',
       'What the admin agent would read (its built-in system prompt or the platform’s appended instructions) holds text an evaluation suite keeps for testing, so it was not started and this message has no reply. If it is in the platform’s appended instructions, you can change them in Platform settings; otherwise an owner or builder of this workspace can change it.',
     );
   }
   if (line.reason === 'evaluation_withheld') {
     return t(
-      '智能体要读的内容（它的系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分，所以它没有启动，这条消息没有回复。如果在你自己加的补充说明里，或是你可以排除的 Skill，到「我的智能体」里修改；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；其他的由工作区所有者或构建者修改。',
+      '智能体要读的内容（它的系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分，所以它没有启动，这条消息没有回复。如果在你自己加的补充说明里，或是你可以排除的 Skill，到「我的智能体」里修改；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；其他的需要工作区所有者或构建者修改。',
       'What the agent would read (its system prompt, the platform’s appended instructions or a Skill it mounts) holds text an evaluation suite keeps for testing, so it was not started and this message has no reply. If it is in your own prompt addendum or a Skill you can exclude, change it in My Agent; if it is in the platform’s appended instructions, a platform administrator can change them in Platform settings; otherwise a workspace owner or builder can change it.',
     );
   }
@@ -344,13 +344,13 @@ export function turnNotStartedText(
   }
   if (line.reason === 'agent_unavailable') {
     return t(
-      '平台没有连上运行智能体的服务，这条消息没有交给智能体，所以没有回复。过一会儿再发一次；一直这样的话，由管理员检查这个服务。',
+      '平台没有连上运行智能体的服务，这条消息没有交给智能体，所以没有回复。过一会儿再发一次；一直这样的话，需要管理员检查这个服务。',
       'The platform is not connected to the service that runs agents, so this message was not handed to one and there is no reply. Send it again in a moment; if it keeps failing, an administrator can check that service.',
     );
   }
   if (line.reason === 'agent_busy') {
     return t(
-      '智能体一直停在更早的一条消息上，没能接下这条，所以没有回复。再发一次；还是不行的话，由管理员重启你的智能体。',
+      '智能体一直停在更早的一条消息上，没能接下这条，所以没有回复。再发一次；还是不行的话，需要管理员重启你的智能体。',
       'The agent stayed on an earlier message and never took this one, so there is no reply. Send it again; if it keeps failing, an administrator can restart your agent.',
     );
   }
@@ -362,7 +362,7 @@ export function turnNotStartedText(
   }
   if (line.reason === 'agent_start_failed') {
     return t(
-      '智能体没能启动，或者没有及时接下这条消息，所以没有回复。再发一次；一直失败的话，由管理员查看平台日志。',
+      '智能体没能启动，或者没有及时接下这条消息，所以没有回复。再发一次；一直失败的话，需要管理员查看平台日志。',
       'The agent could not be started, or did not take this message in time, so there is no reply. Send it again; if it keeps failing, an administrator can check the platform’s logs.',
     );
   }

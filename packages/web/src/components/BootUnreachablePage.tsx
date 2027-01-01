@@ -57,14 +57,17 @@ export function BootUnreachablePage({
             testId="boot-unreachable"
           />
 
-          <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
             <Button variant="ghost" onClick={onSignIn} disabled={retrying}>
               {t('去登录', 'Go to sign-in')}
             </Button>
+            {/* ux-lint-allow-disabled: the button itself says it is trying again. `aria-disabled`
+                keeps the focus on it, so the keyboard can press it again. */}
             <Button
               variant="primary"
-              onClick={onRetry}
-              disabled={retrying}
+              onClick={retrying ? undefined : onRetry}
+              aria-disabled={retrying || undefined}
+              className="aria-disabled:cursor-default aria-disabled:opacity-55"
               aria-busy={retrying || undefined}
               data-testid="boot-unreachable-retry"
             >

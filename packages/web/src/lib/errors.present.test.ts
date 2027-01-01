@@ -711,7 +711,7 @@ describe('legacy 700: the gate address is not an allowed target', () => {
     // Review #501: never sends the reader to the allow list (it skips every check).
     expect(general).not.toContain('允许列表');
     expect(ERROR_NEXT_STEPS.target_refused?.en).not.toContain('allow list');
-    expect(general).toContain('由平台管理员把它做成平台提供的门');
+    expect(general).toContain('需要平台管理员把它做成平台提供的门');
     expect(
       presentError(refused('platform-subnet', { reason: 'platform-subnet' }), zh).message,
     ).toBe(general);

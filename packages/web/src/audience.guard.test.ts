@@ -11,7 +11,8 @@ import { describe, expect, it } from 'vitest';
  * - the page knows (a `platformAdmin`, `isOwner`, `can…` in the condition around it): the reader who
  *   can is told what to do, with the way there; the others are told whom to ask;
  * - the text does not know who reads it (an error map, a status line): it says who does it as a fact
- *   — 「由平台管理员在「集成」里开放」, “a platform admin can …” — which reads right to both.
+ *   — 「需要平台管理员在「集成」里开放」, “a platform admin can …” — which reads right to both, and
+ *   does not sound as if somebody had been told already (「由……处理」 does).
  *
  * `ASKED_ANYWAY` lists the sentences that stay, and why. It only shrinks: an entry that no longer
  * matches fails too.
@@ -39,7 +40,7 @@ const ASKED_ANYWAY: Readonly<Record<string, readonly Kept[]>> = {
 };
 
 const ZH =
-  /(请|找|联系)(本|那个|这个|你的)?(工作区)?的?(( ?owner|所有者|平台管理|管理员(?!智能体|提案)))/;
+  /(请|找|联系)(提议它的)?(本|那个|这个|你的)?(工作区)?的?(( ?owner|所有者|平台管理|管理员(?!智能体|提案)))/;
 const EN =
   /\b(ask|contact|tell|see)\s+(the|a|an|your|this|that)?\s*((workspace|platform)(’s|'s)?\s+)?(owner|admin)/i;
 /** A condition that settles who reads it. */
@@ -123,7 +124,9 @@ describe('a sentence that sends the reader to a role (legacy 1144)', () => {
     const found = (body: string) => asks('a.tsx', body).length;
     expect(found("t('请平台管理员处理。', 'x')")).toBe(1);
     expect(found("t('x', 'Ask the workspace owner to raise it.')")).toBe(1);
-    expect(found("t('由平台管理员在「集成」里开放。', 'A platform admin can allow it.')")).toBe(0);
+    expect(found("t('需要平台管理员在「集成」里开放。', 'A platform admin can allow it.')")).toBe(
+      0,
+    );
     expect(found("platformAdmin ? t('你可以处理。', 'x') : t('请平台管理员处理。', 'x')")).toBe(0);
     expect(
       found("function a() { if (canOpen) return 1; return t('找工作区所有者。', 'x'); }"),
