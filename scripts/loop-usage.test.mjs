@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assessUsage, lintUsage, misallocated, parseSnapshots, residents, tokens, usedSince } from './loop-usage.mjs';
+import { assessUsage, misallocated, parseSnapshots, residents, tokens, usedSince } from './loop-usage.mjs';
 
 // The token counts of five sessions as they were first read on 2026-12-31 and eleven hours later; no
 // amounts of money, and the sessions' names are not theirs. The seat's first line is later than its
@@ -162,15 +162,6 @@ test('assessUsage: nothing merged or judged in the window is a reading with no s
   assert.match(found['usage-item'].message, /没有合入的队列项/);
   assert.deepEqual([found['usage-item'].values.samples, found['usage-item'].values.tokens], [0, undefined]);
   assert.deepEqual(found['usage-verdict'].values, { samples: 0, tokens: undefined });
-});
-
-test('lintUsage: the lines are numbers, the one not drawn yet is null, and every role has a model', () => {
-  assert.deepEqual(lintUsage(CFG), []);
-  assert.match(lintUsage({ ...CFG, contextLine: 0 })[0], /contextLine/);
-  assert.match(lintUsage({ ...CFG, itemOverMedianPercent: 20 })[0], /must be null/);
-  assert.match(lintUsage({ ...CFG, residentRoles: [] })[0], /residentRoles/);
-  assert.match(lintUsage({ ...CFG, allocation: { merge: {} } })[0], /allocation\.merge/);
-  assert.match(lintUsage({ ...CFG, allocation: {} })[0], /at least one role/);
 });
 
 test('tokens: as the report writes them', () => {

@@ -269,7 +269,6 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   assert.equal(lintConfig({ ...CONFIG, goals: undefined }).length, 2);
   assert.deepEqual(lintConfig({ ...CONFIG, standingWork: ['weekly-maintenance'] }), []);
   assert.match(lintConfig({ ...CONFIG, standingWork: ['Weekly'] })[0], /standingWork/);
-  assert.match(lintConfig({ ...CONFIG, usage: {} })[0], /^docs\/state\/loop\.json: "usage\.contextLine"/);
   assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, foundRequiredFromId: undefined } })[0], /foundRequiredFromId/);
   for (const parkedExpiryDays of [undefined, 0, 7.5]) {
     assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, parkedExpiryDays } })[0], /parkedExpiryDays/);
@@ -294,6 +293,24 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   for (const requiredChecks of [undefined, [], ['guards', '']]) {
     assert.match(lintConfig({ ...CONFIG, repository: { ...repository, requiredChecks } })[0], /repository\.requiredChecks/);
   }
+});
+
+test('lintConfig: the usage lines are numbers, the one not drawn yet is null, and every role has a model', () => {
+  const usage = {
+    contextLine: 150_000,
+    overLineHours: 20,
+    loopSharePercentMax: 5,
+    itemOverMedianPercent: null,
+    residentRoles: ['merge'],
+    allocation: { merge: { 'claude-opus-5-6': ['medium'] }, patrol: { 'claude-sonnet-5-6': [] } },
+  };
+  const of = (over) => lintConfig({ ...CONFIG, usage: { ...usage, ...over } });
+  assert.deepEqual(of({}), []);
+  assert.match(of({ contextLine: 0 })[0], /^docs\/state\/loop\.json: "usage\.contextLine"/);
+  assert.match(of({ itemOverMedianPercent: 20 })[0], /must be null/);
+  assert.match(of({ residentRoles: [] })[0], /residentRoles/);
+  assert.match(of({ allocation: { merge: {} } })[0], /allocation\.merge/);
+  assert.match(of({ allocation: {} })[0], /at least one role/);
 });
 
 const FREEZE = {
